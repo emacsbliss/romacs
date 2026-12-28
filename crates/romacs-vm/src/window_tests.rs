@@ -643,7 +643,7 @@ fn g3a_buffer_assignment_resets_recorded_end_distance() {
             r#"(progn (set-buffer (get-buffer-create "recorded-end")) (insert "Ωabcdef") (set-window-buffer nil (current-buffer)))"#,
         );
         let frame = vm.frame_snapshot(640, 480).unwrap();
-        vm.display_apply_layout(&[crate::WindowEnd { id: frame.windows[0].snapshot.id, end: 4, visible_end: 0, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None }])
+        vm.display_apply_layout(&[crate::WindowEnd { publication: frame.windows[0].publication, id: frame.windows[0].snapshot.id, end: 4, visible_end: 0, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None }])
             .unwrap();
         assert_eq!(run(&mut vm, "(window-end)").as_integer().unwrap(), 4);
         run(
@@ -673,7 +673,7 @@ fn g3a_geometry_and_layout_end_journal() {
     );
     let snapshot = vm.display_snapshot(800, 576).unwrap();
     yes(&mut vm, "(and (= (frame-native-height) 600) (= (window-pixel-height) 576))");
-    vm.display_apply_layout(&[crate::WindowEnd { id: snapshot.id, end: 4, visible_end: 0, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None }]).unwrap();
+    vm.display_apply_layout(&[crate::WindowEnd { publication: 0, id: snapshot.id, end: 4, visible_end: 0, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None }]).unwrap();
     yes(&mut vm, "(= (window-end nil) 4)");
     // UPDATE answers a current end as recorded; a stale one lays the window
     // out again, which needs the host's layout attached.
@@ -810,10 +810,10 @@ fn unchanged_windows_redisplay_only_their_cursor_and_mode_line() {
     let counts = |vm: &mut Vm| (run(vm, "walks").as_integer().unwrap(), run(vm, "evals").as_integer().unwrap());
     let first = snapshot(&mut vm);
     // The host showed the whole buffer; the first hosted redisplay is full.
-    vm.display_apply_layout(&[whole(&first)]).unwrap();
+    vm.display_apply_layout(&[whole(&vm, &first)]).unwrap();
     // As the GUI does after each paint: the rows reuse rests on.
     let full = snapshot(&mut vm);
-    vm.display_apply_layout(&[whole(&full)]).unwrap();
+    vm.display_apply_layout(&[whole(&vm, &full)]).unwrap();
     let (walks, evals) = counts(&mut vm);
     assert!(walks > 0);
 
@@ -835,7 +835,7 @@ fn unchanged_windows_redisplay_only_their_cursor_and_mode_line() {
     let edited = snapshot(&mut vm);
     assert!(edited.text.utf8.contains("new line 3"), "an edit redisplays the text");
     assert!(counts(&mut vm).0 > walks, "an edit walks the text");
-    vm.display_apply_layout(&[whole(&edited)]).unwrap();
+    vm.display_apply_layout(&[whole(&vm, &edited)]).unwrap();
     snapshot(&mut vm);
     let (walks, _) = counts(&mut vm);
     run(&mut vm, "(overlay-put (make-overlay 1 3) 'face 'bold)");
@@ -874,7 +874,7 @@ fn a_collection_in_a_reused_windows_mode_line_moves_nothing_it_reads() {
                           (setq collect nil)
                           (set (make-local-variable 'mode-line-format) '((:eval (progn (if collect (garbage-collect)) "m")))))"#);
     let frame = vm.frame_snapshot(800, 576).unwrap();
-    let ends: Vec<_> = frame.windows.iter().map(|w| whole(&w.snapshot)).collect();
+    let ends: Vec<_> = frame.windows.iter().map(|w| whole(&vm, &w.snapshot)).collect();
     vm.display_apply_layout(&ends).unwrap();
     vm.frame_snapshot(800, 576).unwrap();
     // Dead only now: the reused redisplay's collection moves the window down.
@@ -904,7 +904,7 @@ fn face_changes_in_a_reused_windows_mode_line_redisplay_it_fully() {
                                        (set-window-buffer nil (current-buffer)) (setq change nil)
                                        (setq mode-line-format '((:eval (progn (when change (setq change nil) {change}) "m")))))"##));
         let first = vm.frame_snapshot(800, 576).unwrap().windows[0].snapshot.clone();
-        vm.display_apply_layout(&[whole(&first)]).unwrap();
+        vm.display_apply_layout(&[whole(&vm, &first)]).unwrap();
         vm.frame_snapshot(800, 576).unwrap();
         run(&mut vm, "(setq change t)");
         let changed = vm.frame_snapshot(800, 576).expect(change).windows[0].snapshot.clone();
@@ -925,7 +925,7 @@ fn a_remapping_added_after_a_paint_makes_a_band_new() {
                            (set-window-buffer nil (current-buffer))
                            (setq mode-line-format (list (propertize "m" 'face 'band-face))))"##);
     let first = vm.frame_snapshot(800, 576).unwrap().windows[0].snapshot.clone();
-    vm.display_apply_layout(&[whole(&first)]).unwrap();
+    vm.display_apply_layout(&[whole(&vm, &first)]).unwrap();
     assert!(first.mode_line.is_some(), "the band is shown");
     run(&mut vm, r##"(set (make-local-variable 'face-remapping-alist) '((default :foreground "#00ff00")))"##);
     let window = vm.selected_window_value().unwrap();
@@ -1022,9 +1022,9 @@ fn unchanged_windows_redisplay_their_header_line_too() {
     let counts = |vm: &mut Vm| (run(vm, "walks").as_integer().unwrap(), run(vm, "heads").as_integer().unwrap());
     let header = |snapshot: &romacs_layout_input::WindowSnapshot| snapshot.header_line.as_ref().map(|band| band.utf8.clone());
     let first = snapshot(&mut vm);
-    vm.display_apply_layout(&[whole(&first)]).unwrap();
+    vm.display_apply_layout(&[whole(&vm, &first)]).unwrap();
     let full = snapshot(&mut vm);
-    vm.display_apply_layout(&[whole(&full)]).unwrap();
+    vm.display_apply_layout(&[whole(&vm, &full)]).unwrap();
     assert_eq!(header(&full).as_deref(), Some("H1 h"));
     let (walks, heads) = counts(&mut vm);
 
@@ -1037,7 +1037,7 @@ fn unchanged_windows_redisplay_their_header_line_too() {
     run(&mut vm, "(progn (setq header-line-format nil) (force-window-update))");
     let bare = snapshot(&mut vm);
     assert_eq!(header(&bare), None);
-    vm.display_apply_layout(&[whole(&bare)]).unwrap();
+    vm.display_apply_layout(&[whole(&vm, &bare)]).unwrap();
     snapshot(&mut vm);
     let (walks, _) = counts(&mut vm);
     run(&mut vm, "(set-window-parameter nil 'header-line-format \"P\")");
@@ -1048,9 +1048,9 @@ fn unchanged_windows_redisplay_their_header_line_too() {
 
 /// The layout journal of a host that showed all of SNAPSHOT's text on
 /// whole rows.
-fn whole(snapshot: &romacs_layout_input::WindowSnapshot) -> crate::WindowEnd {
+fn whole(vm: &Vm, snapshot: &romacs_layout_input::WindowSnapshot) -> crate::WindowEnd {
     let len = snapshot.text.utf8.len();
-    crate::WindowEnd { id: snapshot.id, end: len, visible_end: len + 1, body_height: romacs_display_protocol::px::of(snapshot.height), rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None }
+    crate::WindowEnd { publication: vm.display_state.publication(snapshot.id).unwrap(), id: snapshot.id, end: len, visible_end: len + 1, body_height: romacs_display_protocol::px::of(snapshot.height), rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None }
 }
 
 /// Overlay calls that change nothing a window may show leave its record
@@ -1071,7 +1071,7 @@ fn overlay_calls_that_change_nothing_keep_the_window() {
     // Each frame painted, as the GUI does: the record cursor moves reuse.
     let frame = |vm: &mut Vm| {
         let snapshot = vm.frame_snapshot(800, 576).unwrap().windows[0].snapshot.clone();
-        vm.display_apply_layout(&[whole(&snapshot)]).unwrap();
+        vm.display_apply_layout(&[whole(vm, &snapshot)]).unwrap();
     };
     let walks = |vm: &mut Vm| run(vm, "walks").as_integer().unwrap();
     frame(&mut vm);

@@ -122,7 +122,7 @@ fn picture(clips: bool) -> TypingPicture {
 
 fn end(visible_end: usize, point: Option<romacs_layout_input::PointPlace>) -> crate::WindowEnd {
     let rows = [(0, -4.0), (10, 16.0), (20, 36.0)].map(|(start, y)| romacs_layout_input::Row { start, y, height: 20.0 }).to_vec();
-    crate::WindowEnd { id: 4, end: 30, visible_end, body_height: 60.0, rows, visual_spans: vec![], origin_y: 0.0, point }
+    crate::WindowEnd { publication: 0, id: 4, end: 30, visible_end, body_height: 60.0, rows, visual_spans: vec![], origin_y: 0.0, point }
 }
 
 #[test]

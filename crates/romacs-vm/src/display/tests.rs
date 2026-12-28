@@ -105,15 +105,15 @@ fn a_function_height_stays_in_the_lface_and_realizes_over_the_default_height() {
 fn a_band_shows_control_characters_as_gnu_display_does() {
     // TAB, ^A and U+0085 in a header line: caret forms and an octal
     // escape, the face runs moved with the text they cover.
-    let (text, runs, _) = super::shown_band("a\tb\u{1}c\u{85}d", vec![(0..1, 'x'), (1..4, 'y'), (4..8, 'z')], &[]);
+    let (text, runs, _, _) = super::shown_band("a\tb\u{1}c\u{85}d", vec![(0..1, 'x'), (1..4, 'y'), (4..8, 'z')], &[]);
     assert_eq!(text, "a^Ib^Ac\\205d");
     assert_eq!(runs, vec![(0..1, 'x'), (1..6, 'y'), (6..12, 'z')]);
-    let (plain, same, _) = super::shown_band("plain", vec![(0..5, 'x')], &[]);
+    let (plain, same, _, _) = super::shown_band("plain", vec![(0..5, 'x')], &[]);
     assert_eq!((plain.as_str(), same), ("plain", vec![(0..5, 'x')]));
     // A `(space ...)' run shows as one placeholder at its stretch, the
     // runs after it moved back.
     let align = romacs_layout_input::StretchWidth::AlignTo(40, romacs_layout_input::AlignEdge::Left);
-    let (spaced, runs, stretches) = super::shown_band("ab   cd", vec![(0..2, 'x'), (2..5, 'y'), (5..7, 'z')], &[(2..5, align)]);
+    let (spaced, runs, stretches, _) = super::shown_band("ab   cd", vec![(0..2, 'x'), (2..5, 'y'), (5..7, 'z')], &[(2..5, align)]);
     assert_eq!(spaced, "ab cd");
     assert_eq!(runs, vec![(0..2, 'x'), (2..3, 'y'), (3..5, 'z')]);
     assert_eq!(stretches, vec![romacs_layout_input::Stretch { byte: 2, width: align, tree: None, rule: None }]);
@@ -171,4 +171,53 @@ fn busy_badge_can_target_a_command_before_its_first_park() {
     let owner = vm.window(vm.selected_window_peek()).unwrap().buffer;
     let id = vm.busy_buffer_id(owner).expect("visible owner has a display id before input");
     assert!(frame.windows.iter().any(|placed| placed.buffer_id == Some(id)));
+}
+
+#[test]
+fn scaled_band_column_is_cached_per_face_revision() {
+    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
+    struct Counting { calls: Arc<AtomicUsize>, fail_next: Arc<AtomicBool> }
+    impl crate::LayoutHost for Counting {
+        fn measure(&mut self, input: &romacs_layout_input::MeasureInput, _: &dyn romacs_layout_input::Columns) -> std::result::Result<romacs_layout_input::Measured, String> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            if self.fail_next.swap(false, Ordering::Relaxed) { return Err("stopped".into()); }
+            let width = romacs_display_protocol::px::extent(input.faces[0].pixel_size).max(1);
+            Ok(romacs_layout_input::Measured {
+                glyphs: vec![(width, 20)],
+                face_heights: vec![20],
+                ascents: vec![16],
+                face_ascents: vec![16],
+                fallback: vec![false],
+            })
+        }
+        fn lay_out(&mut self, _: &romacs_layout_input::FrameSnapshot, _: &dyn romacs_layout_input::Columns) -> std::result::Result<Vec<crate::WindowEnd>, String> { Ok(vec![]) }
+        fn query(&mut self, _: &dyn romacs_layout_input::TextView, _: &romacs_layout_input::WindowCtx<'_>, _: &dyn romacs_layout_input::Columns, _: romacs_layout_input::Query) -> std::result::Result<romacs_layout_input::Reply, String> { unreachable!() }
+    }
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let fail_next = Arc::new(AtomicBool::new(false));
+    vm.set_layout_host(Some(Box::new(Counting { calls: calls.clone(), fail_next: fail_next.clone() })));
+    vm.eval_source("(internal-set-lisp-face-attribute 'header-line :height 200 (selected-frame))").unwrap();
+    let window = vm.selected_window_peek();
+    let buffer = vm.window(window).unwrap().buffer;
+    let table = vm.display_faces_for(window, buffer).unwrap();
+    // Populate default_cell first, then fail the first scaled band measurement.
+    let default_width = vm.default_cell(&table)[1];
+    fail_next.store(true, Ordering::Relaxed);
+    assert_eq!(vm.band_column(&table, "header-line").unwrap(), vm.window_state.column.max(1));
+    let after_fail = calls.load(Ordering::Relaxed);
+    // Next call must re-measure (not stick on fallback) and then stay cached.
+    let first = vm.band_column(&table, "header-line").unwrap();
+    assert!(first > default_width);
+    assert_eq!(calls.load(Ordering::Relaxed), after_fail + 1);
+    for _ in 0..3 { assert_eq!(vm.band_column(&table, "header-line").unwrap(), first); }
+    assert_eq!(calls.load(Ordering::Relaxed), after_fail + 1, "cached scaled band column must not re-measure");
+    vm.eval_source("(internal-set-lisp-face-attribute 'header-line :height 300 (selected-frame))").unwrap();
+    let table = vm.display_faces_for(window, buffer).unwrap();
+    let grown = vm.band_column(&table, "header-line").unwrap();
+    assert!(grown > first);
+    let after_grown = calls.load(Ordering::Relaxed);
+    assert_eq!(vm.band_column(&table, "header-line").unwrap(), grown);
+    assert_eq!(calls.load(Ordering::Relaxed), after_grown, "updated scaled band column stays cached");
 }

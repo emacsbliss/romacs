@@ -287,16 +287,17 @@ pub(crate) mod tests {
         vm.enter_busy();
         vm.eval_source("(progn (insert (make-string 20000 ?x)) (goto-char 1))").unwrap();
         let window = vm.selected_window_value().unwrap();
+        let column = vm.canonical_cell().1;
         assert!(signal.interrupt(), "a busy evaluator takes the press");
         crate::host::inspect_request();
-        let shown = crate::prim::Leaf::new(&mut vm).window_shown_elements(window, 1, 20001, None);
+        let shown = crate::prim::Leaf::new(&mut vm).window_shown_elements(window, 1, 20001, None, column);
         // Each character delivered, plain ones in runs.
         let characters = |elements: Vec<crate::prim::Shown>| elements.iter().map(|e| match e.kind { crate::prim::ShownKind::Run { len, .. } => len, _ => 1 }).sum::<usize>();
         assert_eq!(shown.map(|elements| characters(elements.shown)).ok(), Some(20000));
         assert!(vm.mutator.quit.due(), "redisplay took the quit");
         assert!(!crate::host::inspect_pending(), "redisplay left the inspection unanswered");
         vm.mutator.native_quit = true;
-        assert!(crate::prim::Leaf::new(&mut vm).window_shown_elements(window, 1, 20001, None).is_err(), "a Lisp-called motion did not quit");
+        assert!(crate::prim::Leaf::new(&mut vm).window_shown_elements(window, 1, 20001, None, column).is_err(), "a Lisp-called motion did not quit");
     }
 
     /// An inspection a loop answers inside a leaf a site runs with no

@@ -244,7 +244,7 @@ impl Vm {
         self.lambda_list_writes.clear();
         // An escape deferred in the builder is that session's own.
         self.drop_deferred_escapes();
-        self.pane_headers = crate::display::HeaderParts::default();
+        self.forget_display_bands();
         self.ui.idle_since = None;
         // HOST(slot:exec-path, slot:initial-environment, slot:process-environment): clears the
         // environment lists before a world capture; restore rebuilds them

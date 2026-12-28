@@ -284,7 +284,7 @@ mod tests {
         let mut leaf = Leaf::new(&mut vm);
         let view = View {
             window: Value::NIL, buffer: leaf.current_buffer().map_err(|_| "current buffer")?,
-            begv: 1, zv: 2, column: 1, box_width: 80, left_margin: 0, right_margin: 0,
+            begv: 1, zv: 2, column: 1, font_width: 1, box_width: 80, left_margin: 0, right_margin: 0,
         };
         let mut source = Source::new(&mut leaf, view, 1).map_err(|_| "display source")?;
         for (index, code) in [65, 66, 32, 32].into_iter().enumerate() {

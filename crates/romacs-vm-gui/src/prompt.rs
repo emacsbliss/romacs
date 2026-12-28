@@ -230,7 +230,11 @@ impl Shared {
     pub fn unchanged(&self, frame: &romacs_layout_input::FrameSnapshot, selected: u64) -> Option<Vec<romacs_vm::WindowEnd>> {
         let (painted, shown, presentation, ends) = self.painted.as_ref()?;
         (*presentation == self.presentation && self.in_flight.is_none_or(|(p, _)| p == *presentation)
-            && *shown == Some(selected) && crate::render::frames_alike(painted, frame)).then(|| ends.to_vec())
+            && *shown == Some(selected) && crate::render::frames_alike(painted, frame)).then(|| {
+                let mut kept = ends.to_vec();
+                frame.bind_ends(&mut kept);
+                kept
+            })
     }
 
     /// The frame either loop last painted, if it is still on screen.

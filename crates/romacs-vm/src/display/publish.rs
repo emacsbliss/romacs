@@ -1,9 +1,11 @@
 //! Window publication, shown-window cache keys, invalidation reads,
 //! shortcut reuse, fresh band refresh, and full window rebuilds.
-use super::{Bands, ShownText, WindowFaces, shown_rows};
+mod assembly;
+use super::shown_rows;
 use crate::{Result, Value, Vm, data::Object};
 use super::read_copy::ReadCopy;
-use romacs_layout_input::{BandStretches, FaceHandle, Faces, TextSlice, WindowSnapshot};
+use super::bands::Clicks;
+use romacs_layout_input::WindowSnapshot;
 use std::sync::Arc;
 
 /// Copies of the lists a conversion read, each with its value as read.
@@ -235,6 +237,8 @@ impl ShownKey {
 
 #[derive(romacs_snapshot::Snapshot)]
 pub(super) struct Shown {
+    /// Zero until placed in a frame. A standalone window has no placement.
+    pub(super) publication: u64,
     pub(super) view_generation: u64,
     pub(super) text_revision: Option<u64>,
     pub(super) key: ShownKey,
@@ -268,34 +272,6 @@ pub(super) struct Shown {
     pub(super) region: Option<super::region::Region>,
 }
 
-/// A reused window's bands as painted (`Vm::fresh_bands`): their text,
-/// stretches and faces, and its table's list where that has grown past
-/// its last publication's.
-struct FreshBands {
-    mode_line: Option<TextSlice>,
-    header_line: Option<TextSlice>,
-    band_stretches: BandStretches,
-    header_line_rule: Option<[u8; 3]>,
-    mode_line_face: FaceHandle,
-    header_line_face: FaceHandle,
-    grown: Option<Faces>,
-}
-
-impl FreshBands {
-    /// SNAPSHOT, a reused window's last publication, painting these bands.
-    fn apply(self, snapshot: &mut Arc<WindowSnapshot>) {
-        if self.grown.is_none() && self.mode_line == snapshot.mode_line && self.header_line == snapshot.header_line
-            && self.band_stretches == snapshot.band_stretches && self.header_line_rule == snapshot.header_line_rule
-            && self.mode_line_face == snapshot.mode_line_face && self.header_line_face == snapshot.header_line_face {
-            return;
-        }
-        let snapshot = Arc::make_mut(snapshot);
-        (snapshot.mode_line, snapshot.header_line, snapshot.band_stretches, snapshot.header_line_rule) = (self.mode_line, self.header_line, self.band_stretches, self.header_line_rule);
-        (snapshot.mode_line_face, snapshot.header_line_face) = (self.mode_line_face, self.header_line_face);
-        if let Some(faces) = self.grown { snapshot.faces = faces; }
-    }
-}
-
 impl Vm {
     pub(super) fn snapshot_window_inner(
         &mut self,
@@ -306,6 +282,7 @@ impl Vm {
     ) -> Result<Arc<WindowSnapshot>> {
         match self.reuse_shown(root, slot, width, height)? {
             Some(snapshot) => {
+                if let Some(shown) = self.display_state.shown.get_mut(&snapshot.id) { shown.publication = 0; }
                 self.display_state.stats.reused += 1;
                 let snapshot = self.publish_window(snapshot);
                 self.check_reuse(self.var(root), height, &snapshot)?;
@@ -330,6 +307,7 @@ impl Vm {
     /// that the next redisplay reuses it by.
     fn rebuild_window(&mut self, root: usize, slot: usize, width: u32, height: u32) -> Result<Arc<WindowSnapshot>> {
         self.display_state.stats.rebuilt += 1;
+        let before = self.window(self.var(root))?.shows;
         let bands = self.redisplay_and_build_mode_line(root, slot, height, true)?;
         let window = self.var(root);
         let band_face = self.mode_line_face_name(window)?;
@@ -348,7 +326,7 @@ impl Vm {
         // caught because width and height are compared per window below.
         self.display_state.width = width;
         self.display_state.height = height;
-        let (at_zv, table_id, marks, snapshot) = self.assemble_window_snapshot(root, (width, height), shown, bands, (&band_face, &header_face))?;
+        let (at_zv, table_id, marks, snapshot, clicks) = self.assemble_window_snapshot(root, (width, height), shown, bands, (&band_face, &header_face))?;
         let len = snapshot.text.utf8.len();
         let snapshot = self.publish_window(Arc::new(snapshot));
         let point = self.window_point_value(window)?.as_integer()?;
@@ -356,59 +334,12 @@ impl Vm {
         let (read, strings, images) = self.reads_of(&key, &snapshot);
         // The frame on screen keeps its names until submission.
         let literal = self.display_state.conversion.as_ref().and_then(|c| c.literal_bands);
-        let band = super::bands::PublishedBands { literal, stamp: self.band_stamp(key.buffer) };
-        self.display_state.shown.insert(id, Shown { band, region, source_end, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
+        // A band form may have replaced what the window shows.
+        let clicks = if before == view_generation { clicks } else { Clicks::default() };
+        let band = super::bands::PublishedBands { literal, clicks, stamp: self.band_stamp(key.buffer) };
+        self.display_state.shown.insert(id, Shown { publication: 0, band, region, source_end, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
         self.display_state.laid.remove(&id);
         Ok(snapshot)
-    }
-    /// Assemble a `WindowSnapshot` from its converted `ShownText` and expanded
-    /// `Bands`; runs no Lisp.
-    fn assemble_window_snapshot(
-        &mut self,
-        root: usize,
-        (width, height): (u32, u32),
-        mut shown: ShownText,
-        bands: Bands,
-        (band_face, header_face): (&str, &str),
-    ) -> Result<(bool, u64, Option<shown_rows::Published>, WindowSnapshot)> {
-        let window = self.var(root);
-        let w = self.window(window)?;
-        let (id, buffer) = (w.id, w.buffer);
-        let bidi = self.shown_bidi(window, buffer, &shown)?;
-        let line_numbers = self.line_numbers(window, &shown)?;
-        self.display_state.bases.insert(id, shown.base);
-        match shown.segments.take() {
-            Some(segments) => { self.display_state.segments.insert(id, segments); }
-            None => { self.display_state.segments.remove(&id); }
-        }
-        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, indicators, wrap_flips, prefixes, strips, blocks, films, marks, region: _ } = shown;
-        let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, band_face, header_face)?;
-        let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
-        // Before FACES is published: what it asks for is realised as it asks.
-        let mut chrome = self.text_chrome(window, &table, range.start, at_zv)?;
-        chrome.indicators.rows = indicators;
-        let snapshot = WindowSnapshot {
-            bidi,
-            id, width, height, start_byte, point_byte,
-            buffer_version: self.display_state.version,
-            text: text.into(),
-            mode_line,
-            mode_line_face: self.named(self.face_table(&table), band_face).ok_or("mode-line face required")?,
-            header_line,
-            header_line_face: self.named(self.face_table(&table), header_face).ok_or("header-line face required")?,
-            vscroll_px: self.window(window)?.vscroll_px,
-            hscroll: self.window_hscroll_px(window, buffer)?,
-            faces: faces.published(self.face_table(&table)),
-            tab_width: self.buffer_tab_width(buffer)?,
-            wrap: self.window_line_wrap(window, buffer)?,
-            spacing: self.window_spacing(window, buffer)?,
-            cursor_off: self.window(window)?.cursor_off,
-            cursor: self.window_cursor_kinds(window, buffer)?,
-            stretches, images, wrap_flips, prefixes, strips, blocks, films, line_numbers, chrome,
-            underline_rules: self.buffer_underline_rules(buffer),
-            band_stretches, header_line_rule,
-        };
-        Ok((at_zv, table.id(), marks, snapshot))
     }
     /// Record SNAPSHOT as its window's last publication.
     fn publish_window(&mut self, mut snapshot: Arc<WindowSnapshot>) -> Arc<WindowSnapshot> {
@@ -651,12 +582,12 @@ impl Vm {
         }
         let mode = if snapshot.mode_line.is_some() { self.window_mode_line_format(window)? } else { None };
         let Some(bands) = self.fresh_bands(root, slot, width, height, &key)? else { return Ok(None) };
-        bands.apply(&mut snapshot);
+        let clicks = bands.apply(&mut snapshot);
         let band = self.band_stamp(key.buffer);
         let Some(shown) = self.display_state.shown.get_mut(&id) else { return Ok(None) };
         // A new override reuses the text but has no recorded reads until a full conversion.
         if shown.band.literal != Some([key.header, mode.unwrap_or(Value::NIL)]) { shown.band.literal = None; }
-        (shown.point, shown.band.stamp) = (point, band);
+        (shown.point, shown.band.stamp, shown.band.clicks) = (point, band, clicks);
         Ok(Some(snapshot))
     }
     /// The new cursor offset when point can move on the published rows.
@@ -686,41 +617,6 @@ impl Vm {
             return Ok(None);
         }
         Ok(Some(offset))
-    }
-    /// The bands of the window in ROOT expanded again over its last full
-    /// snapshot's record KEY, as reuse paints them (`reuse_shown`), with
-    /// the faces they ask for; None when their Lisp changed what the window
-    /// shows or what the record rests on, so a full redisplay is due.
-    fn fresh_bands(&mut self, root: usize, slot: usize, width: u32, height: u32, key: &ShownKey) -> Result<Option<FreshBands>> {
-        let id = self.window(self.var(root))?.id;
-        let Some(old) = self.display_state.previous.get(&id) else { return Ok(None) };
-        let bands = if old.mode_line.is_none() && old.header_line.is_none() && self.window_band_formats(self.var(root))? == [Value::NIL; 2] {
-            Bands::default()
-        } else {
-            // Band Lisp can collect, invalidate the publication or change what the window shows.
-            let version = self.display_state.version;
-            let bands = self.redisplay_and_build_mode_line(root, slot, height, false)?;
-            if self.gc.stats.collections != key.collections || self.display_state.version != version
-                || !self.display_state.previous.contains_key(&id) || self.shown_key(self.var(root), width, height)? != *key {
-                return Ok(None);
-            }
-            bands
-        };
-        let window = self.var(root);
-        let (face, header_face) = (self.mode_line_face_name(window)?, self.header_line_face_name(window)?);
-        let table = self.window_faces(window)?;
-        // A remapping changes the table with no change of face: the
-        // reused text's handles index the table it was published with.
-        if self.display_state.shown.get(&id).map(|shown| shown.table) != Some(table.id()) { return Ok(None); }
-        let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, &face, &header_face)?;
-        let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
-        let ft = self.face_table(&table);
-        let mode_line_face = self.named(ft, &face).ok_or("mode-line face required")?;
-        let header_line_face = self.named(ft, &header_face).ok_or("header-line face required")?;
-        // The bands may have asked for faces the published list predates.
-        let grown = self.display_state.previous.get(&id).filter(|p| ft.len() > p.faces.len())
-            .map(|p| WindowFaces { default: p.faces[0].clone() }.published(ft));
-        Ok(Some(FreshBands { mode_line, header_line, band_stretches, header_line_rule, mode_line_face, header_line_face, grown }))
     }
 }
 
@@ -809,7 +705,7 @@ mod tests {
             assert!(reused.paints_like(&fresh), "{change}");
             let len = fresh.text.utf8.len();
             vm.display_apply_layout(&[crate::WindowEnd {
-                id: fresh.id, end: len, visible_end: len + 1, body_height: 580.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None,
+                publication: 0, id: fresh.id, end: len, visible_end: len + 1, body_height: 580.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None,
             }]).unwrap();
         }
     }
