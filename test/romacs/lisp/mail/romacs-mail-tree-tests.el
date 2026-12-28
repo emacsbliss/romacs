@@ -21,7 +21,7 @@
           (romacs-mail-tree-toggle-subtree))
         (should (string-search "2 unread" (buffer-string)))
         (should (equal (string-search "○" (aref (funcall romacs-mail-tree--format 0) 1)) 1))
-        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 112)))
+        (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) 112)))
           (should (string-search "}" (romacs-mail-tree--header-line))))
         (let ((restore (romacs-mail-tree-message-read (current-buffer) "m4@example.org")))
           (romacs-list-rows--freshen t)
@@ -58,7 +58,7 @@
       (save-window-excursion
         (set-window-buffer nil (current-buffer))
         (cl-flet ((header (width)
-                    (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+                    (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) width)))
                       (let ((text (romacs-mail-tree--header-line)))
                         (should (<= (string-width text) width))
                         text)))
