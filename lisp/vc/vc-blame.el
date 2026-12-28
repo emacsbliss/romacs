@@ -135,7 +135,7 @@ author, age and summary, on the heading's background, cut to WIDTH columns
   (with-memoization (gethash (plist-get chunk :id) vc-blame--headings)
     (vc-blame-heading chunk now (vc-fit-columns))))
 
-(defun vc-blame--fit ()
+(defun vc-blame--fit (_columns)
   "Cut the headings anew to the columns the buffer's windows give now."
   (clrhash vc-blame--headings)
   (dolist (overlay vc-blame--overlays)
@@ -239,6 +239,7 @@ buffer's revision."
         (add-hook 'before-change-functions #'vc-blame--changed nil t)
         (add-hook 'read-only-mode-hook #'vc-blame--writable nil t)
         (vc-fit-watch #'vc-blame--fit)
+        (vc-fit-draw #'ignore)          ; No heading yet: each comes fitted.
         (vc-blame--start))
     (t (vc-blame--off)
        (signal (car err) (cdr err)))))

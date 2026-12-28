@@ -4,15 +4,17 @@
 
 ;;; Commentary:
 ;; A buffer whose rows are cut to its narrowest window asks `vc-fit-columns'
-;; as it draws them, and `vc-fit-watch' to have them fitted again, in place,
-;; once its windows give it other columns.  At the same width nothing runs.
+;; as it draws a part of them, draws all of them in `vc-fit-draw', and asks
+;; `vc-fit-watch' to have them fitted again once its windows give it other
+;; columns.  At the same width nothing runs.
 
 ;;; Code:
 
 (require 'romacs-list)
 
 (defvar-local vc-fit--function nil "What fits the buffer's text to its windows again.")
-(defvar-local vc-fit--drawn nil "The columns the buffer's text was last fitted to.")
+(defvar-local vc-fit--drawn nil "The columns the buffer's text was last fitted to, nil before it was
+drawn, or `unfinished' where that stopped midway.")
 
 (defun vc-fit-columns ()
   "The columns the current buffer's rows have now: its narrowest window's,
@@ -20,23 +22,29 @@ or, while none shows it, those they were last fitted to, if they were."
   ;; Measuring a window selects it, which moves the buffer's point to its:
   ;; a draw under way goes on where it was.
   (save-excursion
-    (setq vc-fit--drawn (if (or (null vc-fit--drawn) (romacs-list-windows (current-buffer)))
-                            (romacs-list-columns (current-buffer))
-                          vc-fit--drawn))))
+    (if (and (integerp vc-fit--drawn) (null (romacs-list-windows (current-buffer)))) vc-fit--drawn
+      (romacs-list-columns (current-buffer)))))
+
+(defun vc-fit-draw (function)
+  "Call FUNCTION with the columns the buffer's text is to fit in.
+Only once it returns are they what the text fits: one that a quit or an
+error stops is called for again."
+  (let ((columns (vc-fit-columns)))
+    (setq vc-fit--drawn 'unfinished)
+    (prog1 (funcall function columns) (setq vc-fit--drawn columns))))
 
 (defun vc-fit--again ()
   "Fit the buffer's text again if a window shows it in other columns."
-  (let ((drawn vc-fit--drawn))
-    (when (and vc-fit--function drawn (not (eql drawn (vc-fit-columns))))
-      (funcall vc-fit--function))))
+  (when (and vc-fit--function vc-fit--drawn (not (eql vc-fit--drawn (vc-fit-columns))))
+    (vc-fit-draw vc-fit--function)))
 
 (defun vc-fit--sized (window)
   "Fit the buffer's text again if WINDOW, whose size or buffer changed, shows it."
   (when (eq (window-buffer window) (current-buffer)) (vc-fit--again)))
 
 (defun vc-fit-watch (function)
-  "Call FUNCTION in the current buffer once its windows give it other columns
-than `vc-fit-columns' last said; with nil, no more."
+  "Call FUNCTION in the current buffer, with the columns, once its windows
+give it others than `vc-fit-draw' last drew its text for; with nil, no more."
   (setq vc-fit--function function vc-fit--drawn nil)
   (pcase-dolist (`(,hook . ,run) '((window-size-change-functions . vc-fit--sized)
                                    (window-buffer-change-functions . vc-fit--sized)

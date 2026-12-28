@@ -157,10 +157,10 @@ Recent commits exclude commits already listed in Unpushed."
       (when-let* ((commits (vc-status--commits kind)))
         (vc-status--insert-commits spec kind commits now width))))))
 
-(defun vc-status--fit ()
-  "Draw the rows again for the buffer's windows as they are now, each in
-place: folds, patches and points stay, and nothing is read."
-  (let ((width (vc-fit-columns)) (now (float-time)) (largest (vc-file-row-largest (plist-get vc-status--data :files))))
+(defun vc-status--fit (width)
+  "Draw the rows again WIDTH columns wide, each in place: folds, patches and
+what stands in them stay, and nothing is read."
+  (let ((now (float-time)) (largest (vc-file-row-largest (plist-get vc-status--data :files))))
     (vc-status--show-header)
     (dolist (top (romacs-sections-roots))
       (pcase (vc-change-row-kind top)
@@ -173,9 +173,12 @@ place: folds, patches and points stay, and nothing is read."
 
 (defun vc-status--render ()
   "Lay the buffer out again from its status."
+  (vc-fit-draw #'vc-status--draw))
+
+(defun vc-status--draw (width)
+  "Lay the buffer out from its status, WIDTH columns wide."
   (let ((inhibit-read-only t)
-        (now (float-time))
-        (width (vc-fit-columns)))
+        (now (float-time)))
     (erase-buffer)
     (romacs-sections-reset)
     (insert (vc-status--header))

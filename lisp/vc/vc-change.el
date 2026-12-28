@@ -268,13 +268,15 @@ Return the sections."
 
 (defun vc-change--render ()
   "Lay the view out again: the header and a folded section per file."
-  (let ((inhibit-read-only t))
-    (erase-buffer)
-    (romacs-sections-reset)
-    (insert (vc-change--header))
-    (when vc-change--files
-      (vc-change-insert-files (vc-change--resolved-change) vc-change--files))
-    (goto-char (point-min))))
+  (vc-fit-draw
+   (lambda (_columns)
+     (let ((inhibit-read-only t))
+       (erase-buffer)
+       (romacs-sections-reset)
+       (insert (vc-change--header))
+       (when vc-change--files
+         (vc-change-insert-files (vc-change--resolved-change) vc-change--files))
+       (goto-char (point-min))))))
 
 ;;;; Patches
 
@@ -880,7 +882,7 @@ and status buffers.
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               revert-buffer-function (lambda (&rest _) (vc-change-refresh)))
   (setq vc-change--reviewed (make-hash-table :test #'equal))
-  (vc-fit-watch (lambda () (vc-change-fit-files (romacs-sections-roots))))
+  (vc-fit-watch (lambda (_columns) (vc-change-fit-files (romacs-sections-roots))))
   (setq header-line-format '(:eval (vc-change--hints))))
 
 ;; Across a restart: the change, then the files unfolded and the one at point.

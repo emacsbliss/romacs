@@ -668,6 +668,23 @@ on the same thing and column after a resize: `s' stages what is there."
           (should (equal (mapcar #'vc-status-tests--place (list (point) (mark t) (window-point other))) before))
           (should (= (window-point) (point))))))))
 
+(ert-deftest vc-status-fits-again-what-was-not-finished ()
+  "A quit midway, or a header drawn between the split and its hook, leaves
+rows of the old width: the next resize fits them."
+  (vc-status-tests--with-wide-status
+    (let ((other (split-window-right)) (render (symbol-function 'vc-status-render-entry)))
+      (cl-letf (((symbol-function 'vc-status-render-entry) (lambda (&rest _) (signal 'quit nil))))
+        (condition-case nil (vc-status-tests--resized) (quit nil)))
+      (should (eq (symbol-function 'vc-status-render-entry) render))
+      (vc-status-tests--resized)
+      (should (<= (vc-status-tests--widest) (window-body-width)))
+      (delete-window other)
+      (vc-status-tests--resized)
+      (split-window-right)
+      (vc-status--show-header)
+      (vc-status-tests--resized)
+      (should (<= (vc-status-tests--widest) (window-body-width))))))
+
 (ert-deftest vc-status-shows-its-row-at-point-once-drawn-again ()
   "No command follows a refresh, which draws every row anew."
   (vc-status-tests--with-repo
