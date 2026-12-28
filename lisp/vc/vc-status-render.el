@@ -178,7 +178,9 @@ Return nil when DATA is nil."
        " · "))))
 
 (defun vc-status-render-header-line (root data worktrees busy-p &optional tree-summary)
-  "Render the status buffer's persistent header line without key hints.
+  "Render the status buffer's persistent header line without key hints:
+a narrow pane drops its last parts first, so the root comes after the
+branch and the counts.
 ROOT is the repository root, DATA the status plist, WORKTREES the
 worktree summary plist, and BUSY-P non-nil while reading.
 When TREE-SUMMARY is non-nil, reuse that precomputed summary instead of
@@ -189,14 +191,14 @@ scanning DATA's files."
                 (or tree-summary (vc-status-render-tree-summary-data data))))
          (wt (vc-status-render--worktrees-summary worktrees))
          (parts (delq nil
-                      (list (concat (vc-icon-space 'worktree 'vc-status-worktree-path)
-                                    (propertize (vc-status-render--escape-ml (abbreviate-file-name (directory-file-name (or root ""))))
-                                                'face 'vc-status-worktree-path))
-                            (when data
+                      (list (when data
                               (concat (if branch (vc-ref-tag-words 'current (vc-status-render--escape-ml branch)) (vc-ref-tag-words 'head "detached"))
                                       (unless (string-empty-p ab) (concat " " ab))))
                             (unless (string-empty-p tree) (string-trim-left tree))
                             wt
+                            (concat (vc-icon-space 'worktree 'vc-status-worktree-path)
+                                    (propertize (vc-status-render--escape-ml (abbreviate-file-name (directory-file-name (or root ""))))
+                                                'face 'vc-status-worktree-path))
                             (when busy-p (propertize "..." 'face 'vc-status-label))))))
     (concat " " (string-join parts "   "))))
 
