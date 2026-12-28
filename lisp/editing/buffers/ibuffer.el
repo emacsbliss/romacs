@@ -2190,15 +2190,10 @@ If optional arg SILENT is non-nil, do not display progress messages."
   (ibuffer-forward-line 0)
   (unless silent
     (message "Redisplaying current buffer list..."))
-  (let ((blist (ibuffer-current-state-list)))
-    (when (and (null blist)
-	       (featurep 'ibuf-ext)
-	       (or ibuffer-filtering-qualifiers ibuffer-hidden-filter-groups))
-      (message "No buffers! (note: filtering in effect)"))
-    (ibuffer-redisplay-engine blist t)
-    (unless silent
-      (message "Redisplaying current buffer list...done"))
-    (ibuffer-forward-line 0)))
+  (ibuffer-redisplay-engine (ibuffer-current-state-list) t)
+  (unless silent
+    (message "Redisplaying current buffer list...done"))
+  (ibuffer-forward-line 0))
 
 (defun ibuffer-update (arg &optional silent)
   "Regenerate the list of all buffers.
@@ -2224,10 +2219,6 @@ If optional arg SILENT is non-nil, do not display progress messages."
 		   (cadr bufs))
 		 (ibuffer-current-buffers-with-marks bufs)
 		 ibuffer-display-maybe-show-predicates)))
-    (and (null blist)
-	 (featurep 'ibuf-ext)
-	 ibuffer-filtering-qualifiers
-	 (message "No buffers! (note: filtering in effect)"))
     (unless silent
       (message "Updating buffer list..."))
     (ibuffer-redisplay-engine blist arg)
