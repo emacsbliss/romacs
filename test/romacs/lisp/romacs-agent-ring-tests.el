@@ -356,7 +356,9 @@ be its last, after the reply."
                       host dir sock
                       (list "--ring" "--log" log)
                       (list "python3" script log control native)))
-          (romacs-agent-ring-tests--wait (lambda () (file-exists-p sock)) 5 "socket")
+          ;; The socket exists between bind and listen.  Load only once
+          ;; the new host has published its ring metadata.
+          (romacs-agent-ring-tests--wait (lambda () (file-exists-p (expand-file-name "host.json" dir))) 5 "host.json")
           (let ((session (romacs-agent--load dir)))
             (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "attach")
             (funcall fn (list :id id :native native :dir dir :cfg cfg :log log
@@ -1522,36 +1524,42 @@ drawn, where that is."
                   (string-search "❯ a second" (funcall said chat))))
        (should (equal (concat (romacs-agent-ring-tests--whole (plist-get ctx :id)) " ❯ a second") (funcall said chat)))))))
 
+(defun romacs-agent-ring-tests--hear-action (ctx action last)
+  "Run ACTION and wait for CTX's session to hear its LAST output.
+The harness marks the action done when it flushes stdout.  Until the
+host reads that output the session can be caught up with an older ring."
+  (let ((session (plist-get ctx :session)))
+    (romacs-agent-ring-tests--action (plist-get ctx :control) action)
+    (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session last)) 5 action)
+    (romacs-agent-ring-tests--caught-up session)))
+
 (ert-deftest romacs-agent-ring-chat-goes-on-above-a-sent-prompt ()
   "What a turn says before the record of a prompt sent in it is drawn above
 the prompt: the rest of a reply, unbroken, and a call's output, under
 its call; a gap or a chat drawn afresh changes nothing of that."
-  (pcase-dolist (`(,begun ,shown ,more ,came)
-                 '(("open-reply" "o199x" "more" "o199xo200x") ("call" "make-it" "call-fails" "it-failed")))
+  (pcase-dolist (`(,begun ,shown ,more ,last ,came)
+                 '(("open-reply" "o199x" "more" "o209x" "o199xo200x")
+                   ("call" "make-it" "call-fails" "it-failed" "it-failed")))
     (dolist (gap '(nil t))
       (romacs-agent-ring-tests--with-live
        nil
        (lambda (ctx)
-         (let* ((session (plist-get ctx :session)) (control (plist-get ctx :control)) (id (plist-get ctx :id)) chat
+         (let* ((session (plist-get ctx :session)) (id (plist-get ctx :id)) chat
                 (romacs-agent-log-ring-records 1000)
-                (go-on (lambda ()
-                         (romacs-agent-ring-tests--action control more)
-                         (romacs-agent-ring-tests--caught-up session)))
+                (go-on (lambda () (romacs-agent-ring-tests--hear-action ctx more last)))
                 (said (lambda () (romacs-agent-ring-tests--said chat)))
                 (check (lambda ()
                          (should (string-search came (funcall said)))
                          (should (equal (funcall said) (concat (romacs-agent-ring-tests--whole id) " ❯ ordinal"))))))
            (romacs-agent-ring-tests--send-prompt session "durable")
-           (romacs-agent-ring-tests--action control begun)
-           (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session shown)) 5 "begun")
-           (romacs-agent-ring-tests--caught-up session)
+           (romacs-agent-ring-tests--hear-action ctx begun shown)
            (setq chat (romacs-agent-ring-tests--board-open id))
            (romacs-agent-ring-tests--sends chat "ordinal" "d1")
            (if gap (romacs-agent-ring-tests--missed session go-on) (funcall go-on))
            (romacs-agent-ring-tests--drawn chat)
            (funcall check)
-           (romacs-agent-ring-tests--missed session (lambda () (romacs-agent-ring-tests--action control "ring-fuller")
-                                                      (romacs-agent-ring-tests--caught-up session)))
+           (romacs-agent-ring-tests--missed
+            session (lambda () (romacs-agent-ring-tests--hear-action ctx "ring-fuller" "actual suffix")))
            (romacs-agent-ring-tests--drawn chat)
            (funcall check)
            (with-current-buffer chat
