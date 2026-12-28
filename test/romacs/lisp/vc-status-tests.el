@@ -721,6 +721,26 @@ draw takes the width that the draw began with."
       (should (equal (funcall columns) shown))
       (should (equal (buffer-substring-no-properties (point-min) (point-max)) text)))))
 
+(ert-deftest vc-status-narrowed-fits-all-its-rows ()
+  "Those outside the narrowing too, whatever it is to, and it stays."
+  (vc-status-tests--with-wide-status
+    (let ((columns (lambda () (vc-status-tests--counts-columns '(unstaged "a.txt") (list 'staged long)))) narrow)
+      (split-window-right)
+      (vc-status-tests--resized)
+      (setq narrow (list (funcall columns) (vc-status-tests--widest)))
+      (dolist (kind '(staged recent))
+        (delete-other-windows)
+        (vc-status-tests--resized)
+        (should-not (equal (funcall columns) (car narrow)))
+        (let ((section (vc-status-tests--section kind)))
+          (narrow-to-region (romacs-section-start section) (romacs-section-end section))
+          (split-window-right)
+          (vc-status-tests--resized)
+          (should (= (point-min) (romacs-section-start section)))
+          (should (= (point-max) (romacs-section-end section))))
+        (widen)
+        (should (equal (list (funcall columns) (vc-status-tests--widest)) narrow))))))
+
 (ert-deftest vc-status-resized-keeps-what-a-command-acts-on ()
   "Point, the mark and another window's point, in the header or in a row, are
 on the same thing and column after a resize: `s' stages what is there."
