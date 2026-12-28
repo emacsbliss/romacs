@@ -46,6 +46,17 @@
         (setq at (match-end 0) width (max width (1+ (- at (match-beginning 0))))))
       (let ((ticks (make-string width ?`))) (concat ticks pad text pad ticks)))))
 
+(defun romacs-agent-codex-markup--file-destination (path)
+  "Read PATH without expanding it, or return nil if expansion could expose a host."
+  (if-let* ((host (file-remote-p path 'host 'never)))
+      (cons host (or (file-remote-p path 'localname 'never) ""))
+    ;; Only the opener knows the base directory.  Expanding here could
+    ;; contact a host if removing components exposes a remote prefix.
+    (unless (string-match-p (rx (or "//" "/./" (seq (or bos "/") "../"))
+                                (* (not (in "/:"))) ":")
+                            path)
+      (cons nil path))))
+
 (defun romacs-agent-codex-markup--destination (path)
   "Return (HOST . PATHNAME) for a linkable PATH, with nil HOST for local files."
   (when (and path (not (string-blank-p path)) (not (string-match-p "[<>[:cntrl:]\\\\]" path)))
@@ -55,8 +66,7 @@
        ((string-match https path)
         (cons (match-string 1 path) (or (match-string 2 path) "")))
        ((string-match-p "#\\|\\`[[:alpha:]][[:alnum:]+.-]*:" path) nil)
-       (t (let ((host (file-remote-p path 'host 'never)))
-            (cons host (if host (file-remote-p path 'localname 'never) path))))))))
+       (t (romacs-agent-codex-markup--file-destination path))))))
 
 (defun romacs-agent-codex-markup--link (path place fragment)
   "Link PATH with its name, host and PLACE.  Append FRAGMENT if absent."
