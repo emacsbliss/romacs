@@ -750,8 +750,8 @@ mod tests {
 
         assert_eq!(make_hard_link(&at("missing"), &at("old"), true).unwrap_err().code, ErrorCode::NotFound);
         assert_eq!(fs::read(at("old")).unwrap(), b"old");
-        // No file system keeps a link to nothing.
-        assert!(make_symlink(Path::new(""), &at("old"), true).is_err());
+        // Longer than any system's path. macOS makes a link to nothing.
+        assert!(make_symlink(Path::new(&"x".repeat(8192)), &at("old"), true).is_err());
         assert_eq!(fs::read(at("old")).unwrap(), b"old");
         assert!(make_hard_link(&at("same"), &at("same"), true).is_ok());
         assert_eq!(fs::read(at("same")).unwrap(), b"same");
