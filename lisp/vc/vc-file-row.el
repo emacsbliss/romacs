@@ -53,10 +53,10 @@
           (propertize (format "−%d" deleted) 'face 'vc-change-removed)))
 
 (defun vc-file-row--shown-name (name)
-  "The file NAME with its control characters escaped: a line break in it
-would end its row."
+  "The file NAME with its control characters as their pictures, a line break
+as ␊: it would end its row.  An escape could be what another name says."
   (replace-regexp-in-string (rx (any (0 . 31) 127))
-                            (lambda (c) (pcase (aref c 0) (?\n "\\n") (?\t "\\t") (char (format "\\%03o" char))))
+                            (lambda (c) (string (if (equal c "\C-?") ?␡ (+ ?␀ (aref c 0)))))
                             name t t))
 
 (defun vc-file-row-path (entry)
