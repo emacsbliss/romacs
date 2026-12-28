@@ -535,12 +535,18 @@ to the row ID, while point is still on the row AT, nil for none.")
                     (if font (aref (font-info font frame) 3) header))))
       (<= (cdr (window-text-pixel-size window start (1- end) nil (1+ room) 'mode-line)) room))))
 
+(defun romacs-agent-board--show-entry (window)
+  "Keep WINDOW's entry in view, preferring the top of the list if it must scroll."
+  (unless (romacs-agent-board--fits-p window)
+    (set-window-start window (point-min) t)
+    (unless (romacs-agent-board--fits-p window)
+      (set-window-start window (window-point window) t))))
+
 (defun romacs-agent-board--return (id)
   "Go to the row ID here and in the windows; nil when it does not show."
   (when-let* ((at (romacs-list-goto id)))
     (romacs-desktop-view-goto at)
-    (dolist (window (romacs-list-windows (current-buffer)))
-      (unless (romacs-agent-board--fits-p window) (set-window-start window at t)))
+    (dolist (window (romacs-list-windows (current-buffer))) (romacs-agent-board--show-entry window))
     (romacs-list-highlight)
     at))
 

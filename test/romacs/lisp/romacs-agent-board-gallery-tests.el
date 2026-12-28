@@ -127,7 +127,8 @@ WIDTH columns wide."
   (romacs-agent-board-gallery-tests--with
     (save-window-excursion
       (let ((romacs-agent-board--name (buffer-name))
-            (romacs-agent-board-display 'window))
+            (romacs-agent-board-display 'window)
+            (plan (gethash "plan" romacs-agent--sessions)))
         (switch-to-buffer (current-buffer))
         (draw 55)
         ;; Fourteen lines between header and footer.  Only half of "unstarted" fits.
@@ -148,8 +149,21 @@ WIDTH columns wide."
               (romacs-agents)
               (should (= (window-start) (point-min)))
               (check (if (equal id "failed") id "asker")))
+            ;; The saved thread arrives in view after the user scrolled.
+            (let ((start (romacs-list-goto "approval")))
+              (set-window-start nil start t)
+              (setq romacs-agent-board--wanted '("plan" . "approval"))
+              (puthash "plan" plan romacs-agent--sessions)
+              (romacs-agent-board--redraw t)
+              (should (= (window-start) start))
+              (check "plan"))
             (let ((romacs-desktop-view--recipe '(board :row "detached"))) (romacs-agents))
-            (check "detached")))))))
+            (check "detached")
+            ;; A refresh after > returns to the first thread with its heading.
+            (goto-char (point-max))
+            (romacs-agent-board--redraw t)
+            (should (= (window-start) (point-min)))
+            (check "asker")))))))
 
 ;; Defect: moving stopped on headings, a box of another size between threads.
 (ert-deftest romacs-agent-board-gallery-moves-from-thread-to-thread ()

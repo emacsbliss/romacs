@@ -706,7 +706,7 @@ those recorded by others that want it."
             (with-selected-window window
               (goto-char (point-min))
               (romacs-agent-board--skip-heading)
-              (unless (romacs-agent-board--fits-p window) (set-window-start nil (point) t)))
+              (romacs-agent-board--show-entry window))
             (romacs-list-highlight)))
         (romacs-agent-board--catch-up))
       (when window (romacs-agent-board--acknowledge window)))
