@@ -61,7 +61,7 @@ def group(pgid):
     found = []
     for stat in Path('/proc').glob('[0-9]*/stat'):
         try:
-            state, _, pgrp = stat.read_text().rpartition(')')[2].split()[:3]
+            state, _, pgrp = stat.read_text(errors='replace').rpartition(')')[2].split()[:3]
         except (OSError, ValueError):
             continue
         if int(pgrp) == pgid and state != 'Z':
