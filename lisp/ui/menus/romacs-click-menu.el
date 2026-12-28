@@ -29,7 +29,7 @@
   "Menus shown where one clicks."
   :group 'romacs-popup)
 
-(defcustom romacs-click-menu-glyphs '((on . "✓") (submenu . "›") (back . "‹") (above . "∧") (below . "∨"))
+(defcustom romacs-click-menu-glyphs '((on . "✓") (submenu . "›") (back . "‹") (above . "▴") (below . "▾"))
   "The glyphs of a menu, (ROLE . STRING): `on' marks an item that is on,
 `submenu' one that opens a menu, `back' the way out of that, `above' and
 `below' an edge past which a menu taller than its room goes on."
@@ -259,7 +259,7 @@ its items ask about the buffer, they ask of that one.")
   (let ((mark (make-overlay (1- (pos-eol)) (pos-eol))))
     (overlay-put mark 'romacs-click-menu-edge t)
     (overlay-put mark 'evaporate t)
-    (overlay-put mark 'display (concat " " (propertize (alist-get role romacs-click-menu-glyphs "") 'face 'romacs-popup-dim)))))
+    (overlay-put mark 'display (concat " " (propertize (alist-get role romacs-click-menu-glyphs "") 'face 'romacs-ui-muted)))))
 
 (defun romacs-click-menu--edges (window start)
   "Mark the edges of WINDOW, showing the menu from START, that cut it.
