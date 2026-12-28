@@ -17,9 +17,9 @@
     ("<Suspense> never shows its fallback")
     ("After clear" nil "<command-name>/clear</command-name>")
     ("Add exponential backoff")
+    ("<command-name>/clear</command-name> is source")
     ("<<<<<<< HEAD\nours" "<<<<<<< HEAD")
-    ("# AGENTS.md instructions for testing")
-    ("<command-name>/clear</command-name>")))
+    ("# AGENTS.md instructions for testing")))
 
 (defun romacs-agent-prompts--user (content &rest fields)
   (apply #'romacs-mcp--object "type" "user" "message"
@@ -130,7 +130,7 @@
           (romacs-agent-prompts--write path
                                        (format "{\"out\":%s}" romacs-agent-prompts--call)
                                        "{\"in\":{\"type\":\"user\",\"message\":{\"content\":\"more\"}}}"
-                                       (format "{\"in\":{\"type\":\"user\",\"message\":{\"content\":%s}}}"
+                                       (format "{\"out\":{\"type\":\"user\",\"message\":{\"content\":%s}}}"
                                                romacs-agent-prompts--result))
           (romacs-agent-prompts--check-pair path 'journal))
       (delete-file path))))
@@ -211,6 +211,7 @@
             (should (eq (plist-get mismatch :reason) 'no-identity))
             (should-not (romacs-agent-history-find 'codex root id)))
           (should (eq (plist-get (read-head id "subagent" parent) :reason) 'child))
+          (should (equal (plist-get (romacs-agent-history-find 'codex root id) :path) path))
           (should-not (romacs-agent-history--scan-native (list (list root 'codex "test" root))
                                                         (make-hash-table) (make-hash-table))))
       (delete-directory root t))))
@@ -226,7 +227,7 @@
         (progn
           (romacs-agent-prompts--write path
                                        (romacs-agent-prompts--user note "promptSource" "system" "cwd" "/tmp")
-                                       (romacs-agent-prompts--user command)
+                                       (romacs-agent-prompts--user command "origin" origin)
                                        (romacs-agent-prompts--user "<local-command-stdout>ok</local-command-stdout>"))
           (let ((item (car (romacs-agent-history--scan-native (list (list root 'claude "test" root))
                                                               (make-hash-table) (make-hash-table)))))
@@ -235,4 +236,76 @@
             (romacs-agent-prompts--preview item "/review the build"))
           (romacs-agent-prompts--write path (romacs-agent-prompts--user note "origin" origin))
           (should (equal (plist-get (romacs-agent-history-first-request 'claude (list :path path)) :text) note)))
+      (delete-directory root t))))
+
+(defun romacs-agent-prompts--head (path &optional harness)
+  (romacs--agent-transcript-describe path (file-attribute-size (file-attributes path)) (or harness 'claude)))
+
+(ert-deftest romacs-agent-contract-prompts-after-commands ()
+  (let* ((root (make-temp-file "commands-" t))
+         (path (romacs-agent-prompts--fixture root 'claude 1 "ask" nil))
+         (stdout (romacs-agent-prompts--user "<local-command-stdout>ok</local-command-stdout>")))
+    (unwind-protect
+        (progn
+          (romacs-agent-prompts--write path
+             (romacs-agent-prompts--user "<command-name>/clear</command-name>" "cwd" "/tmp") stdout
+             (romacs-agent-prompts--user "<command-name>/model</command-name>") stdout
+             (romacs-agent-prompts--user "After setup" "promptSource" "typed"))
+          (let ((item (car (romacs-agent-history--scan-native (list (list root 'claude "test" root))
+                                                              (make-hash-table) (make-hash-table)))))
+            (should (equal (plist-get item :title) "After setup"))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-contract-prompts-stop-at-request ()
+  (let* ((root (make-temp-file "tail-" t))
+         (path (romacs-agent-prompts--fixture root 'claude 1 "ask" nil))
+         (end (file-attribute-size (file-attributes path))))
+    (unwind-protect
+        (progn
+          (write-region (concat "{\"type\":\"attachment\",\"data\":\"" (make-string 1048576 ?x) "\"}\n") nil path t 'silent)
+          (let ((head (romacs-agent-prompts--head path)))
+            (should-not (plist-get head :reason))
+            (should (<= end (plist-get head :scanned) 16384))
+            (should (equal (plist-get head :end) end))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-contract-prompts-final-line ()
+  (let* ((root (make-temp-file "complete-" t))
+         (path (romacs-agent-prompts--fixture root 'claude 1 "ask" nil)))
+    (unwind-protect
+        (progn
+          (with-temp-file path (insert (json-serialize (romacs-agent-prompts--user "complete" "cwd" "/tmp"))))
+          (let ((head (romacs-agent-prompts--head path)))
+            (should-not (plist-get head :reason))
+            (should (string-search "complete" (plist-get head :record))))
+          (write-region "{\"type\":" nil path nil 'silent)
+          (should (eq (plist-get (romacs-agent-prompts--head path) :reason) 'truncated)))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-contract-prompts-five ()
+  (let* ((root (make-temp-file "five-" t))
+         (path (romacs-agent-prompts--fixture root 'claude 1 "ask" nil)))
+    (unwind-protect
+        (progn
+          (dolist (cwd '(nil "/tmp"))
+            (apply #'romacs-agent-prompts--write path (make-list 5 (romacs-agent-prompts--user "ask" "cwd" cwd)))
+            (should-not (plist-get (romacs-agent-prompts--head path) :reason)))
+          (apply #'romacs-agent-prompts--write path
+                 (make-list 5 "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"ask\"}}"))
+          (should (eq (plist-get (romacs-agent-prompts--head path 'codex) :reason) 'no-identity)))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-contract-prompts-image ()
+  (let* ((root (make-temp-file "image-" t))
+         (image (vector (romacs-mcp--object "type" "image" "source" (romacs-mcp--object "type" "base64" "data" "eA=="))))
+         (path (romacs-agent-prompts--fixture root 'claude 1 image nil)))
+    (unwind-protect
+        (progn
+          (write-region (concat (json-serialize (romacs-agent-prompts--user "describe")) "\n") nil path t 'silent)
+          (let* ((item (car (romacs-agent-history--scan-native (list (list root 'claude "test" root))
+                                                               (make-hash-table) (make-hash-table))))
+                 (first (romacs-agent-history-first-request 'claude item)))
+            (should (eq (plist-get first :type) 'input))
+            (should (equal (plist-get first :text) ""))
+            (should (equal (plist-get item :title) "describe"))))
       (delete-directory root t))))

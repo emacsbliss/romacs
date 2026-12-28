@@ -49,12 +49,11 @@ fn scans_claude_codex_cache_late_head_and_unreadable() {
     ];
     let res = scan_transcripts(&places, 50, &HashMap::new(), &|| false);
     assert_eq!(res.len(), 2);
-    assert_eq!(res[0].head.records.len(), 1);
-    assert!(res[0].head.records[0].contains("real claude"));
+    assert!(res[0].head.record.as_deref().unwrap().contains("real claude"));
     assert_eq!(res[1].head.id, None);
     assert_eq!(res[1].head.reason, Some("no-identity"));
-    assert!(res[1].head.records[0].contains("late codex"));
+    assert!(res[1].head.record.as_deref().unwrap().contains("late codex"));
     let cache: HashMap<_, _> = res.iter().map(|r| (r.path.clone(), (r.size, r.mtime))).collect();
     assert!(scan_transcripts(&places, 50, &cache, &|| false).iter().all(|r| r.cached));
-    assert_eq!(describe_file(&tmp.path().join("missing.jsonl"), 10, TranscriptHarness::Claude).reason, Some("unreadable"));
+    assert_eq!(describe_file(&tmp.path().join("missing.jsonl"), 10, TranscriptHarness::Claude, 0).reason, Some("unreadable"));
 }

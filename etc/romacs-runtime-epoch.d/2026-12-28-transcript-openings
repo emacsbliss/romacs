@@ -1,1 +1,1 @@
-Transcript discovery returns opening records and an exclusion or preview reason for Lisp adapters.
+Transcript discovery returns one record, byte offset and cost, with optional continuation from that offset.

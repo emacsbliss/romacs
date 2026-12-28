@@ -72,15 +72,13 @@ there, Claude Code resumes from that one and writes to it."
                       (list :title (string-trim-right body "</pasted_content\\(?: [^>]*\\)?>[ \t\n]*"))))))))
 
 (defun romacs-agent-claude-history--arrivals (line text)
-  "Read complete incoming records from LINE, preserving its UUID."
-  (when-let* ((incoming (if (string-match-p "</task-notification>[ \t\n]*\\'" text)
-                            (romacs-agent--claude-incoming text)
-                          (romacs-agent-incoming-of text))))
-    (let ((time (romacs-agent-transcript-time (gethash "timestamp" line)))
-          (uuid (gethash "uuid" line)))
-      (mapcar (lambda (note)
-                (append (list :type 'arrival :time time) note (and (stringp uuid) (list :uuid uuid))))
-              incoming))))
+  "Attach LINE's coordinates to complete notifications and incoming messages."
+  (unless (and (string-match-p "\\`[ \t\n]*<task-notification>" text)
+               (not (string-match-p "</task-notification>[ \t\n]*\\'" text)))
+    (let ((uuid (romacs-agent--value (gethash "uuid" line)))
+          (time (romacs-agent-transcript-time (gethash "timestamp" line))))
+      (mapcar (lambda (ev) (append ev (list :time time) (and uuid (list :uuid uuid))))
+              (romacs-agent--claude-arrivals text nil)))))
 
 (defun romacs-agent-claude-history--interrupted-p (line content text)
   "A lone marker block can carry a promptId, as can a literal scalar prompt."
@@ -90,7 +88,7 @@ there, Claude Code resumes from that one and writes to it."
          (or (eq (gethash "interruptedByCancel" line) t) (not (stringp (gethash "promptId" line)))))))
 
 (defun romacs-agent-claude-history--user (line turn)
-  "Project a Claude user LINE in TURN. Explicit human origin wins."
+  "Project a Claude user LINE in TURN. Recognize whole commands before origin."
   (let* ((message (gethash "message" line))
          (content (and (hash-table-p message) (gethash "content" message)))
          (origin (gethash "origin" line))
@@ -102,15 +100,15 @@ there, Claude Code resumes from that one and writes to it."
     (cond
      ((and (vectorp content) (romacs-agent--claude-tool-result-p content))
       (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))
+     ((when-let* ((command (and text (romacs-agent-claude-history--command text))))
+        (romacs-agent-claude-history--input line command t)))
+     ((and text (or (equal kind "human") (equal source "typed"))) (romacs-agent-claude-history--input line text))
      ((or (not text) (string-empty-p text)) (list (list :type 'status :text "[No text]")))
-     ((or (equal kind "human") (equal source "typed")) (romacs-agent-claude-history--input line text))
      ((romacs-agent-claude-history--arrivals line text))
      ((or kind (equal source "system")) (list (list :type 'status :text text)))
      ((romacs-agent-claude-history--interrupted-p line content text)
       (list (list :type 'done :error t :interrupted t :reason text
                   :duration (romacs-agent-transcript-duration turn stamp))))
-     ((when-let* ((command (romacs-agent-claude-history--command text)))
-        (romacs-agent-claude-history--input line command t)))
      ((string-match-p "\\`[ \t\n]*<local-command-\\(stdout\\|stderr\\)>\\(?:.\\|\n\\)*</local-command-\\1>[ \t\n]*\\'" text)
       (or (romacs-agent--claude-injected text nil) (list (list :type 'status :text text))))
      (t (romacs-agent-claude-history--input line text)))))

@@ -176,12 +176,12 @@ fn agent_owner_lock(cx, root: Value, action: Value) {
     cx.agent_owner_lock(root, action)
 }}
 
-// (romacs--agent-transcript-describe PATH SIZE HARNESS): incrementally read up
-// to 1 MiB of Claude/Codex transcript PATH and return (:id ID :cwd CWD
-// :records LINES :reason SYMBOL). LINES are opening user records as JSON.
+// (romacs--agent-transcript-describe PATH SIZE HARNESS &optional START):
+// read one candidate from the first MiB. Return (:id ID :cwd CWD :record
+// JSON :end NEXT-BYTE :scanned BYTES :reason SYMBOL). Identity comes from the first read.
 defsubr! { name = "romacs--agent-transcript-describe", gnu = "romacs:agent-log", effect = Global,
-fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value) {
-    cx.agent_transcript_describe(path, size.0, harness)
+fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value; optional start: Value) {
+    cx.agent_transcript_describe(path, size.0, harness, start)
 }}
 
 // (romacs--agent-transcripts-scan PLACES LIMIT CACHE): scan PLACES (list of

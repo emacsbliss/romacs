@@ -367,23 +367,26 @@ impl Leaf<'_> {
     }
 
     /// Incrementally describe one Claude/Codex transcript file up to 1 MiB.
-    pub(crate) fn agent_transcript_describe(&mut self, path: Value, size: i64, harness: Value) -> Out {
+    pub(crate) fn agent_transcript_describe(&mut self, path: Value, size: i64, harness: Value, start: Value) -> Out {
         gated()?;
         let path = self.file_name_path(path)?;
         let size = u64::try_from(size.max(0)).unwrap_or(0);
-        let head = transcripts::describe_file(&path, size, self.parse_transcript_harness(harness)?);
-        let fields = self.transcript_head(&head);
+        let start = if start == Value::NIL { 0 } else {
+            start.as_integer().ok().and_then(|n| u64::try_from(n).ok()).ok_or(Fault::Wrong("natnump", start))?
+        };
+        let head = transcripts::describe_file(&path, size, self.parse_transcript_harness(harness)?, start);
+        let fields = self.transcript_head(&head)?;
         Ok(self.plist(&fields))
     }
 
-    fn transcript_head(&mut self, head: &transcripts::HeadResult) -> [(&'static str, Value); 4] {
-        let lines: Vec<_> = head.records.iter().map(|line| self.string(line)).collect();
-        [
+    fn transcript_head(&mut self, head: &transcripts::HeadResult) -> Result<[(&'static str, Value); 6]> {
+        Ok([
             (":id", self.opt_str(head.id.as_deref())),
             (":cwd", self.opt_str(head.cwd.as_deref())),
-            (":records", self.vm.list_value(&lines)),
+            (":record", self.opt_str(head.record.as_deref())), (":end", number(head.end)?),
+            (":scanned", number(head.scanned)?),
             (":reason", head.reason.map_or(Value::NIL, |name| self.intern(name))),
-        ]
+        ])
     }
 
     fn decode_transcript_places(&self, places: Value) -> Result<Vec<TranscriptPlace>> {
@@ -428,7 +431,7 @@ impl Leaf<'_> {
             (":provider", self.string(&item.provider)), (":config-dir", self.opt_str(item.config_dir.as_deref())),
         ];
         if !item.cached {
-            fields.extend(self.transcript_head(&item.head));
+            fields.extend(self.transcript_head(&item.head)?);
         }
         Ok(self.plist(&fields))
     }

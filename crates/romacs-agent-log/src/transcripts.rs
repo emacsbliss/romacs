@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::fs::File;
 use std::hash::BuildHasher;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// Maximum bytes read from a transcript's head (1 MiB).
@@ -46,7 +46,9 @@ pub struct HeadResult {
     pub reason: Option<&'static str>,
     pub id: Option<String>,
     pub cwd: Option<String>,
-    pub records: Vec<String>,
+    pub record: Option<String>,
+    pub end: u64,
+    pub scanned: u64,
 }
 
 /// One transcript entry returned by `scan_transcripts`.
@@ -145,104 +147,80 @@ fn discover_codex(dir: &Path, limit: usize, stop: super::Stop<'_>) -> Vec<(PathB
     found
 }
 
-/// Opening candidates, in order. Only the adapter can decide which is a
-/// request, so include alternatives after a command or notice.
-const OPENINGS: usize = 4;
-
-#[derive(Default)]
-struct Opening {
-    head: HeadResult,
-    header: bool,
-    spoken: bool,
-}
-
-impl Opening {
-    fn feed(&mut self, harness: TranscriptHarness, line: &[u8]) {
-        let format = match harness {
-            TranscriptHarness::Claude => super::Format::Claude,
-            TranscriptHarness::Codex => super::Format::Codex,
-        };
-        let Some(record) = super::claude::Record::parse_for(format, line) else {
-            self.head.reason = Some("malformed");
-            return;
-        };
-        if !self.header && harness == TranscriptHarness::Codex
-            && let Ok(rec) = serde_json::from_slice::<Json>(line)
-            && rec["type"] == "session_meta"
-        {
-            self.header = true;
-            let payload = &rec["payload"];
-            self.head.id = payload["id"].as_str().map(str::to_owned);
-            self.head.cwd = directory(payload);
-            if payload["thread_source"] == "subagent" {
-                self.head.reason = Some("child");
-            }
-        }
-        if harness == TranscriptHarness::Claude && self.head.cwd.is_none()
-            && !record.sidechain && record.kind == super::claude::Kind::User
-            && let Ok(rec) = serde_json::from_slice::<Json>(line)
-        {
-            self.head.cwd = directory(&rec);
-        }
-        self.spoken |= record.shown();
-        if record.prompt && let Ok(text) = std::str::from_utf8(line) {
-            self.head.records.push(text.to_owned());
-        }
-    }
-
-    fn finish(mut self, path: &Path, harness: TranscriptHarness, truncated: bool) -> HeadResult {
-        let head = &mut self.head;
-        let stem = path.file_stem().and_then(|s| s.to_str());
-        head.id = match harness {
-            TranscriptHarness::Claude => stem.filter(|id| is_uuid(id)).map(str::to_owned),
-            TranscriptHarness::Codex => head.id.take().filter(|id| {
-                is_uuid(id) && stem.is_some_and(|s| s.strip_suffix(id).is_some_and(|p| p.ends_with('-')))
-            }),
-        };
-        head.reason = if head.reason == Some("child") {
-            head.id = None;
-            Some("child")
-        } else if truncated {
-            Some("truncated")
-        } else if let Some(reason) = head.reason {
-            Some(reason)
-        } else if !self.spoken {
-            Some("empty")
-        } else if head.id.is_none() {
-            Some("no-identity")
-        } else if head.cwd.is_none() {
-            Some("no-cwd")
-        } else if head.records.is_empty() {
-            Some("no-input")
-        } else {
-            None
-        };
-        self.head
-    }
-}
-
 fn directory(rec: &Json) -> Option<String> {
     rec["cwd"].as_str().filter(|s| !s.trim().is_empty()).map(str::to_owned)
 }
 
-/// Return complete opening records from a bounded snapshot of PATH.
+// Only these two record types can supply a Codex identity or opening.
+// Escaped field values and unterminated lines always take the full parser.
+fn codex_candidate(line: &[u8]) -> bool {
+    use memchr::memmem::find;
+    find(line, br#""event_msg""#).is_some() || find(line, br#""session_meta""#).is_some() || find(line, br"\u").is_some()
+}
+
+fn codex_header(head: &mut HeadResult, stem: Option<&str>, payload: &Json) {
+    head.id = payload["id"].as_str().filter(|id| is_uuid(id)
+        && stem.is_some_and(|s| s.strip_suffix(*id).is_some_and(|p| p.ends_with('-')))).map(str::to_owned);
+    head.cwd = directory(payload);
+    if payload["thread_source"] == "subagent" { head.reason = Some("child"); }
+}
+
+/// Return the first candidate after START, always within the original head.
 #[must_use]
-pub fn describe_file(path: &Path, size: u64, harness: TranscriptHarness) -> HeadResult {
+pub fn describe_file(path: &Path, size: u64, harness: TranscriptHarness, start: u64) -> HeadResult {
     let unreadable = || HeadResult { reason: Some("unreadable"), ..HeadResult::default() };
     // HOST(File::open, acquisition): open transcript file for bounded head scan
-    let Ok(file) = File::open(path) else { return unreadable() };
-    let mut reader = BufReader::with_capacity(CHUNK_BYTES, file.take(size.min(MAX_HEAD_BYTES)));
-    let mut opening = Opening::default();
+    let Ok(mut file) = File::open(path) else { return unreadable() };
+    // HOST(File::seek, pure): continue at the end of the last candidate.
+    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() { return unreadable() }
+    let limit = size.min(MAX_HEAD_BYTES).saturating_sub(start);
+    let mut reader = BufReader::with_capacity(CHUNK_BYTES, file.take(limit));
+    let mut head = HeadResult { end: start, ..HeadResult::default() };
+    let stem = path.file_stem().and_then(|s| s.to_str());
+    if harness == TranscriptHarness::Claude { head.id = stem.filter(|id| is_uuid(id)).map(str::to_owned); }
+    let (mut header, mut spoken) = (start != 0, false);
     let mut line = Vec::new();
-    let mut read = 0;
-    while read < size && opening.head.records.len() < OPENINGS && opening.head.reason != Some("child") {
+    let mut deferred = Vec::new();
+    while head.end < size {
         line.clear();
         let Ok(n) = reader.read_until(b'\n', &mut line) else { return unreadable() };
-        if line.pop() != Some(b'\n') { break; }
-        read += n as u64;
-        opening.feed(harness, &line);
+        head.end += n as u64;
+        let complete = line.last() == Some(&b'\n');
+        if complete { line.pop(); } else if head.end < size { head.reason = Some("truncated"); break }
+        // Decode bulky rollout context only if needed to distinguish an
+        // assistant-only transcript from an empty one.
+        if complete && harness == TranscriptHarness::Codex && !codex_candidate(&line) {
+            if !spoken { deferred.push(std::mem::take(&mut line)); }
+            continue;
+        }
+        let Ok(obj) = serde_json::from_slice::<Json>(&line) else {
+            if complete { continue }
+            head.reason = Some("truncated");
+            break;
+        };
+        if harness == TranscriptHarness::Codex && !header && obj["type"] == "session_meta" {
+            header = true;
+            codex_header(&mut head, stem, &obj["payload"]);
+            if head.reason.is_some() { break }
+        }
+        let Some(record) = (match harness {
+            TranscriptHarness::Claude => super::claude::Record::claude(&obj),
+            TranscriptHarness::Codex => super::claude::Record::codex(&obj),
+        }) else { continue };
+        if harness == TranscriptHarness::Claude && head.cwd.is_none() && !record.sidechain && record.kind == super::claude::Kind::User {
+            head.cwd = directory(&obj);
+        }
+        spoken |= record.shown();
+        if record.prompt { head.record = String::from_utf8(line).ok(); break }
     }
-    opening.finish(path, harness, read < size)
+    head.scanned = limit - reader.get_ref().limit();
+    if head.reason.is_none() && !spoken
+        && !deferred.iter().any(|bytes| super::claude::Record::parse_codex(bytes).is_some_and(|r| r.shown()))
+    {
+        head.reason = Some("empty");
+    }
+    if start == 0 && head.id.is_none() && !matches!(head.reason, Some("empty" | "child")) { head.reason = Some("no-identity"); }
+    head
 }
 
 /// Scan `places` for up to `limit` newest Claude/Codex transcripts per place.
@@ -279,7 +257,7 @@ pub fn scan_transcripts<S: BuildHasher>(
     }
     for part in super::par_map_chunks(&uncached, 16, |chunk| {
         chunk.iter().take_while(|_| !stop()).map(|c| {
-            let h = describe_file(&c.path, c.size, c.harness);
+            let h = describe_file(&c.path, c.size, c.harness, 0);
             (c.slot, ScannedTranscript {
                 cached: false, head: h, path: c.path_str.clone(), size: c.size, mtime: c.mtime,
                 harness: c.harness, provider: c.provider.clone(), config_dir: c.config_dir.clone(),

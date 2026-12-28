@@ -37,7 +37,7 @@ more than SCAN bytes of it read (`romacs--harness-log-fill')."
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
 (declare-function romacs--harness-log-close "crates/romacs-vm/src/prims/agent_log.rs" (handle))
-(declare-function romacs--agent-transcript-describe "crates/romacs-vm/src/prims/agent_log.rs" (path size harness))
+(declare-function romacs--agent-transcript-describe "crates/romacs-vm/src/prims/agent_log.rs" (path size harness &optional start))
 (declare-function romacs--agent-transcripts-scan "crates/romacs-vm/src/prims/agent_log.rs" (places limit cache))
 (declare-function romacs--agent-romacs-lookup "crates/romacs-vm/src/prims/agent_log.rs" (path uuids limit))
 
@@ -46,7 +46,7 @@ more than SCAN bytes of it read (`romacs--harness-log-fill')."
 its instructions before the first prompt.")
 
 (defvar romacs-agent-history--descriptions (make-hash-table :test #'equal)
-  "Map each path to (PATH SIZE MTIME DESCRIPTION) for the next scan.")
+  "Map each path to (SIZE MTIME . DESCRIPTION) for the next scan.")
 
 (defvar romacs-agent-history--listing nil
   "The transcripts the last listing described, newest first per directory.")
@@ -89,37 +89,43 @@ first instance of that harness, run with the default directory)."
   "First user request in EVENTS, excluding commands and arrivals."
   (cl-find-if (lambda (ev) (and (eq (plist-get ev :type) 'input) (not (plist-get ev :command)))) events))
 
-(defun romacs-agent-history--opening-title (harness records)
-  "Ask HARNESS to project opening RECORDS exactly as it reads chat."
-  (let* ((objects (delq nil (mapcar #'romacs-agent-transcript-parse records)))
-         (events (funcall (romacs-agent-history--get harness :events) objects))
-         (type (lambda (ev) (plist-get ev :type))))
-    (or (romacs-agent-transcript-title (romacs-agent-history--request events))
-        (romacs-agent-transcript-title (cl-find-if (lambda (ev) (plist-get ev :command)) events))
-        (romacs-agent-transcript-title (cl-find 'arrival events :key type))
-        "Untitled conversation")))
-
-(defun romacs-agent-history--native-desc (harness entry)
-  "Describe ENTRY for HARNESS. Only publish a resume ID with a directory."
-  (let ((reason (plist-get entry :reason))
-        (cwd (plist-get entry :cwd)))
-    (unless (memq reason '(empty child unreadable))
-      (list :harness harness :reason reason :id (and cwd (plist-get entry :id)) :cwd cwd
-            :title (romacs-agent-history--opening-title harness (plist-get entry :records))))))
+(defun romacs-agent-history--native-desc (harness path size mtime head)
+  "Decode HEAD and ask for another candidate only while the title needs it."
+  (let ((reason (plist-get head :reason)) (id (plist-get head :id)) (cwd (plist-get head :cwd))
+        (decode (romacs-agent-history--get harness :events)) title command arrival)
+    (while (and (not title) (plist-get head :record))
+      (let* ((object (romacs-agent-transcript-parse (plist-get head :record)))
+             (events (and object (funcall decode (list object))))
+             (end (plist-get head :end)))
+        (setq title (romacs-agent-transcript-title (romacs-agent-history--request events)))
+        (unless title
+          (setq command (or command (cl-find-if (lambda (ev) (plist-get ev :command)) events))
+                arrival (or arrival (cl-find 'arrival events :key (lambda (ev) (plist-get ev :type))))
+                head (when (< end size)
+                       (romacs-yield)
+                       (romacs--agent-transcript-describe path size harness end))
+                cwd (or cwd (plist-get head :cwd)))
+          (when (memq (plist-get head :reason) '(truncated unreadable))
+            (setq reason (or reason (plist-get head :reason)))))))
+    (unless (eq (plist-get head :reason) 'unreadable)
+      (let ((desc (unless (eq reason 'empty)
+                    (list :title (unless (eq reason 'child)
+                                   (or title (romacs-agent-transcript-title command)
+                                       (romacs-agent-transcript-title arrival) "Untitled conversation"))
+                          :id (and cwd id) :cwd cwd :harness harness :reason reason
+                          :path path :size size :mtime mtime))))
+        (puthash path (cons size (cons mtime desc)) romacs-agent-history--descriptions)
+        desc))))
 
 (defun romacs-agent-history--describe (path size mtime harness)
   "PATH's description, read from its head once per SIZE and MTIME.
 Claude and Codex use the native incremental head reader; custom drivers
 use their `:describe' hook.  I/O failures are never cached."
   (let ((cached (gethash path romacs-agent-history--descriptions)))
-    (if (and cached (eql (nth 1 cached) size) (equal (nth 2 cached) mtime))
-        (nth 3 cached)
+    (if (and cached (eql (car cached) size) (equal (cadr cached) mtime))
+        (cddr cached)
       (if (memq harness '(claude codex))
-          (let* ((head (romacs--agent-transcript-describe path size harness))
-                 (desc (romacs-agent-history--native-desc harness head)))
-            (unless (eq (plist-get head :reason) 'unreadable)
-              (puthash path (list path size mtime desc) romacs-agent-history--descriptions))
-            desc)
+          (romacs-agent-history--native-desc harness path size mtime (romacs--agent-transcript-describe path size harness))
         (let ((description nil) (heads romacs-agent-history--heads))
           (while heads
             (setq description (funcall (romacs-agent-history--get harness :describe)
@@ -127,7 +133,8 @@ use their `:describe' hook.  I/O failures are never cached."
                                                                      (romacs-agent-history--get harness :keep))
                                        path))
             (setq heads (and (not (plist-get description :title)) (> size (car heads)) (cdr heads))))
-          (puthash path (list path size mtime description) romacs-agent-history--descriptions)
+          (setq description (append (list :path path :size size :mtime mtime) description))
+          (puthash path (cons size (cons mtime description)) romacs-agent-history--descriptions)
           description)))))
 
 (declare-function romacs-agent-t3-thread-titles "romacs-agent-t3" (store))
@@ -152,39 +159,35 @@ use their `:describe' hook.  I/O failures are never cached."
               ((not (string-empty-p trimmed))))
     (truncate-string-to-width trimmed 60 nil nil t)))
 
-(defun romacs-agent-history--build-item (from-t3 stores path size mtime provider config-dir description)
+(defun romacs-agent-history--build-item (from-t3 stores provider config-dir description)
   "Build one listing plist from DESCRIPTION, applying any T3 title override."
   (when (plist-get description :title)
-    (let ((title (and from-t3 (romacs-agent-history--t3-title from-t3 stores provider (plist-get description :id)))))
-      (nconc (and title (list :title title))
-             (list :path path :size size :mtime mtime :provider provider :config-dir config-dir)
-             description))))
+    (let ((title (romacs-agent-history--t3-title from-t3 stores provider (plist-get description :id)))
+          (item `(:provider ,provider :config-dir ,config-dir . ,description)))
+      (if title (cons :title (cons title item)) item))))
 
 (defun romacs-agent-history--cache-entries ()
-  "Reuse the cache records. The native scan reads only the first three fields."
-  (hash-table-values romacs-agent-history--descriptions))
+  "Return cached `(PATH SIZE MTIME)' tuples from the description cache."
+  (let ((entries nil))
+    (maphash (lambda (path value) (push (list path (car value) (cadr value)) entries))
+             romacs-agent-history--descriptions)
+    entries))
 
 (defun romacs-agent-history--native-items (entries from-t3 stores)
   "Describe native ENTRIES, keeping unchanged heads and titles."
-  (cl-loop with titles = (and (> (hash-table-count from-t3) 0) from-t3)
-           with left = 0
+  (cl-loop with left = 0
            for entry in entries
            for path = (plist-get entry :path)
-           for size = (plist-get entry :size)
-           for mtime = (plist-get entry :mtime)
            for description = (if (plist-get entry :cached)
-                                 (nth 3 (gethash path romacs-agent-history--descriptions))
+                                 (cddr (gethash path romacs-agent-history--descriptions))
                                (when (zerop left)
                                  (romacs-yield)
                                  (setq left 16))
                                (cl-decf left)
-                               (let ((desc (romacs-agent-history--native-desc (plist-get entry :harness) entry)))
-                                 (unless (eq (plist-get entry :reason) 'unreadable)
-                                   (puthash path (list path size mtime desc) romacs-agent-history--descriptions))
-                                 desc))
+                               (romacs-agent-history--native-desc (plist-get entry :harness) path
+                                                                  (plist-get entry :size) (plist-get entry :mtime) entry))
            for item = (romacs-agent-history--build-item
-                       titles stores path size mtime
-                       (plist-get entry :provider) (plist-get entry :config-dir) description)
+                       from-t3 stores (plist-get entry :provider) (plist-get entry :config-dir) description)
            when item collect item))
 
 (defun romacs-agent-history--by-place (rows)
@@ -225,7 +228,7 @@ eightfold wider: a scan revisits every file."
              (cl-loop for (path size mtime) in (seq-take files romacs-agent-history-limit)
                       for desc = (romacs-agent-history--describe path size mtime harness)
                       for item = (romacs-agent-history--build-item
-                                  from-t3 stores path size mtime provider config-dir desc)
+                                  from-t3 stores provider config-dir desc)
                       when item collect item))))
 
 (defun romacs-agent-history--scan ()
@@ -258,7 +261,7 @@ resumable transcript matches."
              (mtime (float-time (file-attribute-modification-time attributes)))
              (desc (romacs-agent-history--describe path size mtime harness)))
         (when (or (not (memq harness '(claude codex))) (equal (plist-get desc :id) id))
-          (append (list :path path :size size :mtime mtime :harness harness :id id :config-dir config-dir) desc))))))
+          (append (list :harness harness :id id :config-dir config-dir) desc))))))
 
 (defun romacs-agent-history--loaded ()
   "A table of the conversations and transcripts the loaded sessions continue."

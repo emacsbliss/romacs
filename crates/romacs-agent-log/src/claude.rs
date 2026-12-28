@@ -4,7 +4,6 @@
 //! `uuid`/`parentUuid` link, which tells a seam.  What it says is the Lisp
 //! adapter's to read (`romacs-agent-claude-history--events`).
 
-use serde::Deserialize;
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,25 +42,6 @@ pub(crate) struct Record {
     pub prompt: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Raw {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    subtype: Option<String>,
-    uuid: Option<String>,
-    parent_uuid: Option<String>,
-    is_sidechain: Option<bool>,
-    is_meta: Option<bool>,
-    is_compact_summary: Option<bool>,
-    message: Option<RawMessage>,
-}
-
-#[derive(Deserialize)]
-struct RawMessage {
-    content: Option<Value>,
-}
-
 impl Record {
     /// The record of a transcript line's BYTES for FORMAT, or None for what is
     /// not a JSON object.
@@ -98,7 +78,7 @@ impl Record {
                 )
             ) || matches!(update, Some("agent_message_chunk" | "agent_thought_chunk"))
                 || out.get("type").and_then(Value::as_str) == Some("stream_event");
-            (if delta { Kind::Delta } else { Kind::Assistant }, false)
+            (if delta { Kind::Delta } else if out["type"] == "user" { Kind::User } else { Kind::Assistant }, false)
         } else if map.contains_key("written") {
             (Kind::Delta, false)
         } else if map.contains_key("note") || map.contains_key("exit") || map.contains_key("err") {
@@ -106,19 +86,17 @@ impl Record {
         } else {
             (Kind::Other, false)
         };
-        let content = match kind {
-            Kind::User => obj.pointer("/in/message/content"),
-            Kind::Assistant => obj.pointer("/out/message/content"),
-            _ => None,
-        };
-        let (calls, results) = tool_ids(kind, content);
+        let (calls, results) = tool_ids(kind, obj.pointer("/out/message/content"));
         Some(Record { kind, uuid: None, parent: None, sidechain: false, meta: false, calls, results, prompt })
     }
 
     /// The record of a Codex rollout line's BYTES, or None for what is not a
     /// JSON object.
     pub fn parse_codex(bytes: &[u8]) -> Option<Record> {
-        let obj: Value = serde_json::from_slice(bytes).ok()?;
+        Self::codex(&serde_json::from_slice(bytes).ok()?)
+    }
+
+    pub fn codex(obj: &Value) -> Option<Record> {
         let map = obj.as_object()?;
         let outer = map.get("type").and_then(Value::as_str);
         let payload = map.get("payload").and_then(Value::as_object);
@@ -135,7 +113,7 @@ impl Record {
                 let role = payload.and_then(|p| p.get("role")).and_then(Value::as_str);
                 (if role == Some("assistant") { Kind::Assistant } else { Kind::Other }, Vec::new(), Vec::new(), false)
             }
-            (Some("response_item"), Some("reasoning")) if codex_has_summary(&obj) => {
+            (Some("response_item"), Some("reasoning")) if codex_has_summary(obj) => {
                 (Kind::Assistant, Vec::new(), Vec::new(), false)
             }
             (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
@@ -170,24 +148,26 @@ impl Record {
     /// The record of a transcript line's BYTES, or None for what is not a
     /// JSON object.
     pub fn parse(bytes: &[u8]) -> Option<Record> {
-        let raw: Raw = serde_json::from_slice(bytes).ok()?;
-        let kind = match (raw.kind.as_deref(), raw.subtype.as_deref()) {
+        Self::claude(&serde_json::from_slice(bytes).ok()?)
+    }
+
+    pub fn claude(obj: &Value) -> Option<Record> {
+        obj.as_object()?;
+        let kind = match (obj["type"].as_str(), obj["subtype"].as_str()) {
             (Some("user"), _) => Kind::User,
             (Some("assistant"), _) => Kind::Assistant,
             (Some("progress"), _) => Kind::Progress,
             (Some("system"), Some("compact_boundary")) => Kind::Boundary,
             _ => Kind::Other,
         };
-        let content = raw.message.and_then(|m| m.content);
-        let (calls, results) = tool_ids(kind, content.as_ref());
-        let sidechain = raw.is_sidechain.unwrap_or(false);
-        let meta = raw.is_meta.unwrap_or(false);
-        let prompt = kind == Kind::User
-            && !sidechain
-            && !meta
-            && !raw.is_compact_summary.unwrap_or(false)
-            && !content.as_ref().is_some_and(has_result);
-        Some(Record { kind, uuid: raw.uuid, parent: raw.parent_uuid, sidechain, meta, calls, results, prompt })
+        let content = obj.pointer("/message/content");
+        let (calls, results) = tool_ids(kind, content);
+        let sidechain = obj["isSidechain"] == true;
+        let meta = obj["isMeta"] == true;
+        let prompt = kind == Kind::User && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(has_result);
+        let uuid = obj["uuid"].as_str().map(str::to_owned);
+        let parent = obj["parentUuid"].as_str().map(str::to_owned);
+        Some(Record { kind, uuid, parent, sidechain, meta, calls, results, prompt })
     }
 
     /// Whether the line is one the chat shows: a message of the session's
