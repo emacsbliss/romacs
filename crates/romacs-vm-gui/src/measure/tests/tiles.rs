@@ -534,13 +534,20 @@ fn whitespace_mode_preserves_tile_cards_and_selection_pixels() {
     let card_fill = pixel_at(&card_pixels, size, fill_rect.x + 10.0, fill_rect.y + 2.0);
     assert_ne!(card_fill, bg, "text-free card interior must differ from window background");
     assert!(pixels_distinct_from(&card_pixels, size, fill_rect, &[bg]) > 0, "unselected card c2 fill must paint visible pixels");
-    // Sample inside the progress bar clear of rounded corners: pixels must differ from both window bg and card fill.
-    let rule_rect = romacs_display_protocol::Rect::new(
-        c2_rule.bounds.x + 12.0, c2_rule.bounds.y, (c2_rule.bounds.width - 24.0).max(2.0), c2_rule.bounds.height,
+    // Sample the interior of the progress bar strictly above the 1px bottom card outline:
+    // pixels must differ from bg, card fill, and card edge, and match the rule's accent fill (#7aa2f7 -> BGRA).
+    let card_edge = pixel_at(&card_pixels, size, fill_rect.x + 10.0, c2_box.bounds.bottom() - 0.5);
+    let rule_interior = romacs_display_protocol::Rect::new(
+        c2_rule.bounds.x + 12.0, c2_rule.bounds.y, (c2_rule.bounds.width - 24.0).max(2.0), (c2_rule.bounds.height - 1.5).max(1.0),
     );
     let above_rule = pixel_at(&card_pixels, size, fill_rect.x + 10.0, c2_rule.bounds.y - 4.0);
     assert_eq!(above_rule, card_fill, "text-free region just above rule should hold card fill");
-    assert!(pixels_distinct_from(&card_pixels, size, rule_rect, &[bg, card_fill]) > 0, "c2 progress bar must differ from both window bg and card fill");
+    assert!(pixels_distinct_from(&card_pixels, size, rule_interior, &[bg, card_fill, card_edge]) > 0,
+            "c2 progress bar interior must differ from window bg, card fill, and card outline");
+    let rule_px = pixel_at(&card_pixels, size, rule_interior.x + 8.0, rule_interior.y + 0.5);
+    let expected_bgra = [0xf7u8, 0xa2, 0x7a, 0xff];
+    assert!(rule_px.iter().zip(expected_bgra).all(|(&got, want)| got.abs_diff(want) <= 2),
+            "c2 progress bar interior pixel {rule_px:?} must match accent fill {expected_bgra:?}");
 
     h.eval("(progn (romacs-page-next 3) (romacs-list-highlight))");
     assert_eq!(h.eval("(romacs-page-selected-name)"), "(subjects \"maps\")");

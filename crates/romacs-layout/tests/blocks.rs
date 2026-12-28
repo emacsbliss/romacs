@@ -536,13 +536,30 @@ fn a_shared_row_untiled_tile_uses_text_runs_instead_of_overlapping_full_width() 
 fn a_bidi_shared_row_tile_selection_clips_each_run_to_its_own_parent() {
     let bidi = "ab \u{5d0}\u{5d1} \u{5d2}\u{5d3} cd\n";
     let bidi_end = bidi.find('\u{5d0}').unwrap() + 4;
-    let bidi_card = Block { depth: 0, edge: true, radius: 8.0, ..block(0..bidi_end, Extent::Tile) };
-    let bidi_pick = Block { depth: 0, radius: 0.0, moves: Some(romacs_layout_input::Moves::Selected(4)), ..block(0..bidi_end, Extent::Tile) };
-    let bidi_made = boxes(&window(bidi, 4, vec![bidi_card, bidi_pick]));
-    let bidi_cards: Vec<_> = bidi_made.iter().filter(|b| b.selected.is_none()).collect();
-    let bidi_picks: Vec<_> = bidi_made.iter().filter(|b| b.selected.is_some()).collect();
-    assert_eq!((bidi_cards.len(), bidi_picks.len()), (2, 2), "bidi_made: {bidi_made:?}");
-    for (card, pick) in bidi_cards.iter().zip(&bidi_picks) {
+    for bleed in [(0.0, [0.0; 2]), (25.0, [0.0; 2])] {
+        let bidi_card = Block { depth: 0, edge: true, radius: 8.0, bleed, ..block(0..bidi_end, Extent::Tile) };
+        let bidi_pick = Block { depth: 0, radius: 0.0, bleed, moves: Some(romacs_layout_input::Moves::Selected(4)), ..block(0..bidi_end, Extent::Tile) };
+        let bidi_made = boxes(&window(bidi, 4, vec![bidi_card, bidi_pick]));
+        let bidi_cards: Vec<_> = bidi_made.iter().filter(|b| b.selected.is_none()).collect();
+        let bidi_picks: Vec<_> = bidi_made.iter().filter(|b| b.selected.is_some()).collect();
+        assert_eq!((bidi_cards.len(), bidi_picks.len()), (2, 2), "bleed {bleed:?}: {bidi_made:?}");
+        for (card, pick) in bidi_cards.iter().zip(&bidi_picks) {
+            assert_eq!(pick.within, Some(RoundBox { bounds: card.bounds, radius: card.radius, edge: true }), "bleed {bleed:?}");
+        }
+    }
+}
+
+#[test]
+fn join_tiles_does_not_merge_wrapped_selections_with_distinct_within_clips() {
+    let text = format!("{} tail\n", "a".repeat(45));
+    let card = Block { depth: 0, edge: true, radius: 8.0, ..block(0..45, Extent::Tile) };
+    let pick = Block { depth: 0, radius: 0.0, moves: Some(romacs_layout_input::Moves::Selected(5)), ..block(0..45, Extent::Tile) };
+    let made = boxes(&window(&text, 6, vec![card, pick]));
+    let cards: Vec<_> = made.iter().filter(|b| b.selected.is_none()).collect();
+    let picks: Vec<_> = made.iter().filter(|b| b.selected.is_some()).collect();
+    assert_eq!((cards.len(), picks.len()), (3, 3), "wrapped pieces with distinct within must stay separate: {made:?}");
+    for (card, pick) in cards.iter().zip(&picks) {
+        assert_eq!(pick.bounds, card.bounds);
         assert_eq!(pick.within, Some(RoundBox { bounds: card.bounds, radius: card.radius, edge: true }));
     }
 }
