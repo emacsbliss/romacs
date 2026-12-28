@@ -164,17 +164,20 @@ elisp byte-compiler."
 	     (string-match ibuffer-compressed-file-name-regexp
 			   buffer-file-name))
 	font-lock-doc-face)
-    (20 (string-match "^\\*" (buffer-name)) font-lock-keyword-face)
+    ;; An ordinary name, though read-only: a theme may draw code's faces
+    ;; in its error red.
+    (20 (string-match "^\\*" (buffer-name)) bold)
     (25 (ibuffer-hidden-buffer-p) italic)
     (30 (memq major-mode ibuffer-help-buffer-modes) font-lock-comment-face)
-    (35 (derived-mode-p 'dired-mode) font-lock-function-name-face)
+    (35 (derived-mode-p 'dired-mode) bold)
     (40 (and (boundp 'emacs-lock-mode) emacs-lock-mode) ibuffer-locked-buffer))
   "An alist describing how to fontify buffers.
 Each element should be of the form (PRIORITY FORM FACE), where
 PRIORITY is an integer, FORM is an arbitrary form to evaluate in the
 buffer, and FACE is the face (a symbol) to use for fontification.
 If the FORM evaluates to non-nil, then FACE will be put on the buffer
-name.  The element with the highest PRIORITY takes precedence.
+name, else `bold'.  The element with the highest PRIORITY takes
+precedence.
 
 If you change this variable, you must kill the Ibuffer buffer and
 recreate it for the change to take effect."
@@ -1833,7 +1836,7 @@ If point is on a group name, this function operates on that group."
 	 ibuffer-deletion-face)
 	(t
 	 (let ((level -1)
-	       result)
+	       (result 'bold))
 	   (dolist (e ibuffer-fontification-alist result)
 	     (when (and (> (car e) level)
 			(with-current-buffer buf

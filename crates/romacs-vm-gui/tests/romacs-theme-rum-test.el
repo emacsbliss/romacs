@@ -25,8 +25,9 @@
 ;; and heights are relative to the default face's; an unspecified weight,
 ;; slant or width is normal.
 (defconst romacs-theme-test-rum-divergences
-  '(flymake-error flymake-note flymake-note-echo flymake-warning flymake-warning-echo
-    flyspell-incorrect font-lock-comment-delimiter-face mode-line-active vertical-border)
+  '(bookmark-menu-bookmark flymake-error flymake-note flymake-note-echo flymake-warning flymake-warning-echo
+    flyspell-incorrect font-lock-comment-delimiter-face mode-line-active vertical-border
+    xref-file-header)
   "Faces `rum' shows otherwise, on purpose: dividers in the window
 background under pane chrome (ledger/divergences VM2-PANE-CHROME); comment
 delimiters inheriting the comment face, as GNU's defface has them, so
@@ -36,7 +37,9 @@ attribute for attribute, so a buffer's remapping of `mode-line' reaches
 it (same look); misspellings waved in the warning colour, not the error
 one, as jinx's (ledger/divergences LISP-SPELL); Flymake's waves and echo
 glyphs derived from the interface's error, warning and info colours by
-`romacs-ui-faces' (ledger/divergences LISP-ELISP-FLYMAKE).")
+`romacs-ui-faces' (ledger/divergences LISP-ELISP-FLYMAKE); names in
+bookmarks and xref in bold alone, as code's colours are some themes'
+error red.")
 
 (defun romacs-theme-test--normalise (attributes default)
   (let ((base (plist-get default :height)) out)
