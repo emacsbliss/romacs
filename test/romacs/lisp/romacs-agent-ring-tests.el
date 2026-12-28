@@ -1595,22 +1595,41 @@ records before it."
          (should (= 1 (romacs-agent-ring-tests--count once (romacs-agent-ring-tests--said chat)))))
        (should-not (buffer-local-value 'romacs-agent-log--drawn-ahead chat))))))
 
+(defun romacs-agent-ring-tests--attach-reply (client frames)
+  "Pick CLIENT's attachment decision out of the replay in FRAMES."
+  (dolist (line frames)
+    (let* ((record (json-parse-string (decode-coding-string line 'utf-8)))
+           (kind (romacs-agent--attachment-record-kind record nil)))
+      (when (memq kind '(attached refused))
+        (process-put client 'reply kind)
+        (set-process-filter client #'ignore)))))
+
 (defun romacs-agent-ring-tests--turns-while-detached (ctx texts)
   "Have CTX's session, detached, end a logged turn of each of TEXTS, sent by
 another client now; then attach it."
-  (let* ((session (plist-get ctx :session))
-         (client (make-network-process :name "ring-other" :family 'local :noquery t :filter #'ignore
-                                       :service (romacs-agent-host-socket session))))
+  (let ((session (plist-get ctx :session)) client)
     (unwind-protect
         (progn
-          (process-send-string client "{\"attach\":{\"from\":1}}\n")
+          ;; The host can still see the connection we just dropped.
+          (romacs-agent-ring-tests--wait
+           (lambda ()
+             (when (or (null client) (eq (process-get client 'reply) 'refused))
+               (when client (delete-process client))
+               (setq client (make-network-process :name "ring-other" :family 'local :noquery t
+                                                  :service (romacs-agent-host-socket session)
+                                                  :coding 'no-conversion
+                                                  :filter #'romacs-agent-ring-tests--attach-reply))
+               (romacs-agent--frame client)
+               (process-send-string client "{\"attach\":{\"from\":1}}\n"))
+             (eq (process-get client 'reply) 'attached))
+           5 "other client attached")
           (dolist (text texts)
             (romacs-agent-ring-tests--client-prompt client text nil nil (current-time))
             (romacs-agent-ring-tests--wait
              (lambda () (romacs-agent-ring-tests--snap-has session (concat "reply-" text))) 5 text)
             (dolist (action (list "result" (concat "flush-" text)))
               (romacs-agent-ring-tests--action (plist-get ctx :control) action))))
-      (delete-process client))
+      (when client (delete-process client)))
     (romacs-agent--attach session)
     (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "attach")))
 
