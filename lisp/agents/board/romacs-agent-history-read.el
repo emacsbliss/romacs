@@ -259,10 +259,17 @@ resumable transcript matches."
   (let ((path (and (funcall (or (plist-get (romacs-agent--driver-of harness) :native-id-p) #'stringp) id)
                    (funcall (romacs-agent-history--get harness :find) (romacs-agent--home harness config-dir) id))))
     (when path
-      (let* ((attributes (file-attributes path))
+      (let* ((file (romacs-agent-history-path harness path t))
+             (attributes (romacs-agent-history-attributes path file))
              (size (file-attribute-size attributes))
              (mtime (float-time (file-attribute-modification-time attributes)))
-             (desc (romacs-agent-history--describe path size mtime harness)))
+             (romacs-agent-history--descriptions
+              (if (equal path file) romacs-agent-history--descriptions (make-hash-table :test #'equal)))
+             (desc (romacs-agent-history--describe file size mtime harness)))
+        (unless (equal path file)
+          (when (or (null desc) (eq (plist-get desc :reason) 'unreadable))
+            (user-error "Compressed history unavailable, try opening it again"))
+          (setq desc (plist-put (copy-sequence desc) :path path)))
         (when (or (not (memq harness '(claude codex))) (equal (plist-get desc :id) id))
           (append (list :harness harness :id id :config-dir config-dir) desc))))))
 
@@ -378,10 +385,10 @@ Read configured instances in batch. Count compressed rollouts unopened."
         (unless (memq reason '(child unreadable))
           (romacs-agent-history--audit-file harness (plist-get entry :path)))))
     (pcase-dolist (`(,dir ,harness . ,_) places)
-      (when (eq harness 'codex)
-        (dolist (pattern '("sessions/*/*/*/rollout-*.jsonl.zst" "archived_sessions/rollout-*.jsonl.zst"))
-          (when-let* ((files (file-expand-wildcards (expand-file-name pattern dir))))
-            (romacs-agent--unread harness "compressed" (length files))))))
+      (when-let* ((count (romacs-agent-history--get harness :archives))
+                  (total (funcall count dir))
+                  ((> total 0)))
+        (romacs-agent--unread harness "compressed" total)))
     (dolist (file (file-expand-wildcards (expand-file-name "*/journal.jsonl" (romacs-agent--state-root))))
       (when-let* ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" (file-name-directory file))))
                   ((hash-table-p manifest)))
@@ -392,14 +399,29 @@ Read configured instances in batch. Count compressed rollouts unopened."
     (maphash (lambda (key count) (push (append key (list count)) rows)) romacs-agent--audit-counts)
     rows))
 
-(defun romacs-agent-history--logs (imported)
-  (when-let* ((path (plist-get imported :path)) ((file-readable-p path)))
+(defun romacs-agent-history-log-open (harness logs)
+  "Open LOGS for the pager, reporting loss of an unpacked copy explicitly."
+  (let ((files (mapcar (lambda (entry)
+                         (if (consp entry)
+                             (cons (romacs-agent-history-path harness (car entry) t) (cdr entry))
+                           (romacs-agent-history-path harness entry t)))
+                       logs)))
+    (condition-case err
+        (romacs--harness-log-open files harness)
+      (error
+       (if (equal files logs) (signal (car err) (cdr err))
+         (user-error "Compressed history unavailable, try opening it again"))))))
+
+(defun romacs-agent-history--logs (harness imported)
+  (when-let* ((source (plist-get imported :path))
+              (path (romacs-agent-history-path harness source))
+              ((file-readable-p path)))
     (list (cons path (plist-get imported :size)))))
 
 (defun romacs-agent-history-first-request (harness imported)
   "Read forward in IMPORTED for HARNESS's first request, or nil."
   (if-let* ((decode (romacs-agent-history--get harness :page-events)))
-      (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported) harness)))
+      (when-let* ((handle (romacs-agent-history-log-open harness (romacs-agent-history--logs harness imported))))
         (unwind-protect
             (cl-loop for above = nil then t
                      for page = (romacs-agent-history--fill harness handle 'down romacs-agent-history-page)
@@ -687,7 +709,7 @@ the byte offset of the page start in its segment if anything remains."
 first), read within BUDGET: (EVENTS . HANDLE), HANDLE naming the unread
 rest for `romacs-agent-history-page' and `romacs-agent-history-close', nil
 when read whole."
-  (if-let* ((handle (romacs--harness-log-open logs harness)))
+  (if-let* ((handle (romacs-agent-history-log-open harness logs)))
       (let ((keep nil))
         (unwind-protect
             (let ((page (romacs-agent-history-page harness handle budget)))
@@ -699,7 +721,10 @@ when read whole."
 (defun romacs-agent-history-open-run (run &optional budget)
   "Open a `paged' segment RUN and return `(EVENTS . HANDLE)'."
   (when (eq (plist-get run :kind) 'paged)
-    (romacs-agent-history-open-logs (plist-get run :harness) (plist-get run :paths) budget)))
+    (condition-case err
+        (romacs-agent-history-open-logs (plist-get run :harness) (plist-get run :paths) budget)
+      (user-error (signal (car err) (cdr err)))
+      (error nil))))
 
 (defun romacs-agent-history-open-page (harness imported &optional budget)
   "The last page of the transcript IMPORTED names (:path, and :size, how
@@ -708,7 +733,7 @@ HARNESS's history within BUDGET: (EVENTS . HANDLE), HANDLE naming the
 rest of it, for `romacs-agent-history-page' and then
 `romacs--harness-log-close', nil when it was read whole; nil when the file
 is gone."
-  (when-let* ((logs (romacs-agent-history--logs imported)))
+  (when-let* ((logs (romacs-agent-history--logs harness imported)))
     (romacs-agent-history-open-logs harness logs budget)))
 
 (defun romacs-agent-history--window (harness imported)
@@ -734,7 +759,7 @@ where HARNESS reads it whole, its page of that many bytes otherwise.
 Return (EVENTS . CUT), CUT the start offset of a partial page, t for a
 cut window, nil for a whole file.  Return nil when the file is gone."
   (if (romacs-agent-history-paged-p harness)
-      (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported) harness)))
+      (when-let* ((handle (romacs-agent-history-log-open harness (romacs-agent-history--logs harness imported))))
         (unwind-protect
             (romacs-agent-history-page harness handle
                                        (list most-positive-fixnum romacs-agent-history-view-bytes romacs-agent-history-view-bytes))

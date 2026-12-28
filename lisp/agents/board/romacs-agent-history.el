@@ -52,9 +52,10 @@ for SESSION: its end, from a prompt on."
 (defun romacs-agent-history-refresh (&optional force)
   "Read the transcript again if changed, always with FORCE or interactively."
   (interactive (list t) romacs-agent-history-mode)
-  (let* ((path (plist-get romacs-agent-history--item :path))
+  (let* ((path (romacs-agent-history-path (plist-get romacs-agent-history--item :harness)
+                                          (plist-get romacs-agent-history--item :path)))
          (attrs (file-attributes path))
-         (stamp (list (file-attribute-size attrs) (file-attribute-modification-time attrs))))
+         (stamp (list path (file-attribute-size attrs) (file-attribute-modification-time attrs))))
     (cond ((and romacs-agent-history--stamp (not (and attrs (file-readable-p path))))
            (message "Cannot read %s. Keeping the last transcript" path))
           ((or force (not (equal stamp romacs-agent-history--stamp)))

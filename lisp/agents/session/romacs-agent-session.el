@@ -159,7 +159,10 @@ THREAD itself as their id."
           (setq session (romacs-agent--create
                          :id id :harness harness :provider provider :config-dir config-dir :cwd cwd :title title
                          :harness-session thread :options options
-                         :imported (list :path transcript :size (file-attribute-size (file-attributes transcript)))))
+                         :imported (let ((file (romacs-agent-history-path harness transcript t)))
+                                     (list :path transcript
+                                           :size (file-attribute-size
+                                                  (romacs-agent-history-attributes transcript file))))))
           (if (romacs-agent--per-turn-p session)
               (romacs-agent--manifest session nil)
             (let ((argv (romacs-agent--argv session t)))
@@ -193,6 +196,7 @@ Romacs is resuming THREAD.  Once started, the supervisor owns it."
   (unless (funcall (or (plist-get (romacs-agent--driver-of harness) :native-id-p) #'stringp) thread)
     (user-error "Not a conversation id: %s" thread))
   ;; Its transcript is what it goes on from: none, nothing is made.
+  (when (stringp transcript) (setq transcript (romacs-agent-history-path harness transcript)))
   (unless (and (stringp transcript) (file-readable-p transcript))
     (user-error "No transcript of conversation %s to go on from: %s" thread (or transcript "none given")))
   (romacs-agent--check-config-dir provider config-dir)

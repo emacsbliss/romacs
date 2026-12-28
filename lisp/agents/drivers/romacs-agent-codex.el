@@ -484,7 +484,8 @@ thread: its rollout, wherever its day put it, compressed or not."
   "Existing Codex rollout JSONL path for SESSION, or nil for a fresh thread."
   (when-let* ((thread (romacs-agent-harness-session session))
               (home (romacs-agent--home 'codex (romacs-agent-config-dir session))))
-    (romacs-agent-codex-history--find home thread)))
+    (when-let* ((source (romacs-agent-codex-history--find home thread)))
+      (romacs-agent-codex-history--plain source))))
 
 (romacs-agent-define-harness 'codex
   :display "Codex" :icon 'codex :t3-driver "codex"
@@ -533,6 +534,10 @@ thread: its rollout, wherever its day put it, compressed or not."
   :ring t
   :log-path #'romacs-agent--codex-log-path
   :history '(:find romacs-agent-codex-history--find
+             :source-path romacs-agent-codex-history--source
+             :plain-path romacs-agent-codex-history--plain
+             :read-path romacs-agent-codex-history--read-path
+             :archives romacs-agent-codex-history--archives
              :keep romacs-agent-codex-history--keep
              :events romacs-agent-codex-history--events
              :page-events romacs-agent-codex-history--page-events

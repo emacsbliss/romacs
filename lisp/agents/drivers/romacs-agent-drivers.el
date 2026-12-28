@@ -255,7 +255,11 @@ instances) is derived again when it changes.")
   :external-reply-line (ADDRESS)   optional: reply instruction line for an
       external peer at ADDRESS on this harness;
   :history PLIST   optional transcript reader.  :files (DIRECTORY LIMIT)
-      returns (PATH SIZE MTIME) rows; :find (DIRECTORY ID) returns a path
+      returns (PATH SIZE MTIME) rows. :source-path (PATH) follows a
+      saved file across compression and resume. :read-path (SOURCE) returns a
+      temporary path for reading only; :plain-path (SOURCE) the path
+      written on resume; :archives (DIR) counts compressed logs without
+      opening them. :find (DIRECTORY ID) returns a source path
       or nil.  :find-from (DIRECTORY ID CWD), optional, returns the same
       for a session run in CWD, a hint of where to look first, or nil
       when it has none.  :keep (OBJECT) selects parsed JSON lines.  :describe
@@ -328,6 +332,19 @@ that `require' can locate on `load-path'."
 
 (defun romacs-agent--harness-get (session key)
   (plist-get (romacs-agent--driver session) key))
+
+(defun romacs-agent-history-path (harness source &optional read)
+  "The current source for HARNESS's SOURCE, or with READ its readable copy.
+The latter is for an immediate read only. Never save it."
+  (let* ((history (plist-get (romacs-agent--driver-of harness) :history))
+         (resolve (plist-get history (if read :read-path :source-path))))
+    (if resolve (funcall resolve source) source)))
+
+(defun romacs-agent-history-attributes (source file)
+  "Attributes of readable FILE. Signal if SOURCE's temporary copy was evicted."
+  (or (and (file-readable-p file) (file-attributes file))
+      (unless (equal source file)
+        (user-error "Compressed history unavailable, try opening it again"))))
 
 (defvar romacs-agent--unread-seen (make-hash-table :test #'equal))
 (defvar romacs-agent--audit-counts nil)
