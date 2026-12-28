@@ -7,6 +7,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'subr-x)
 (declare-function romacs-agent--task-line "romacs-agent-core" (text))
 
@@ -66,11 +67,31 @@ newline when END is the file's end."
           (goto-char (if newline newline (point-max)))))
       (nreverse objects))))
 
-(defun romacs-agent-transcript-request-p (event)
-  "Whether EVENT is a user request suitable for a title."
+(defun romacs-agent-transcript-delegator (event)
+  "The recorded parent who assigned EVENT as the opening task."
+  (let ((arrival (car (plist-get event :arrivals))))
+    (when-let* ((id (plist-get arrival :delegator)) ((stringp id)))
+      (list :session id :name (plist-get arrival :from)))))
+
+(defun romacs-agent-transcript-parent-message (messages)
+  "The first of MESSAGES sent by a parent, if any."
+  (cl-find "parent" messages :key (lambda (m) (plist-get m :kind)) :test #'equal))
+
+(defun romacs-agent-transcript-parent-p (event)
+  "Whether input EVENT carries an order from the task's parent."
+  (and (eq (plist-get event :type) 'input)
+       (or (romacs-agent-transcript-delegator event)
+           (romacs-agent-transcript-parent-message (plist-get event :messages)))))
+
+(defun romacs-agent-transcript-human-p (event)
+  "Whether EVENT is a user's request."
   (and (eq (plist-get event :type) 'input)
        (or (not (plist-get event :own)) (plist-member event :arrivals))
        (not (or (plist-get event :command) (plist-get event :messages) (plist-get event :arrivals)))))
+
+(defun romacs-agent-transcript-request-p (event)
+  "Whether EVENT supplies a request suitable for a title."
+  (or (romacs-agent-transcript-human-p event) (romacs-agent-transcript-delegator event)))
 
 (defun romacs-agent-transcript-title (event)
   "Format the title of EVENT without changing its text."

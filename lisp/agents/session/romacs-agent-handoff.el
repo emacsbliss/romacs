@@ -17,6 +17,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-state)
+(require 'romacs-agent-transcript)
 (require 'romacs-agent-ring)
 (require 'seq)
 (require 'romacs-quantity)
@@ -43,7 +44,7 @@ not replayed: read files again before relying on them."
 
 (defun romacs-agent-handoff--chosen (items budget)
   "The indexes of ITEMS, chronological plists of :role and :text, a brief
-keeps within BUDGET characters: the first and last user's, the last
+keeps within BUDGET: the first parent order, first and last user's, last
 assistant's, then the latest of the rest, unbroken, while it lasts."
   (let* ((n (length items))
          (vec (vconcat items))
@@ -51,10 +52,12 @@ assistant's, then the latest of the rest, unbroken, while it lasts."
          (last-of (lambda (role) (cl-loop for i downfrom (1- n) to 0
                                           when (eq (plist-get (aref vec i) :role) role) return i)))
          (first-user (cl-loop for i below n when (eq (plist-get (aref vec i) :role) 'user) return i))
+         (parent (cl-loop for i below n when (plist-get (aref vec i) :parent-order) return i))
          ;; A note (what an import left out) always says so, and a brief
          ;; the thread began with is always carried on.
          (notes (cl-loop for i below n when (memq (plist-get (aref vec i) :role) '(note context)) collect i))
-         (kept (delete-dups (append notes (delq nil (list first-user (funcall last-of 'user) (funcall last-of 'assistant))))))
+         (requests (list parent first-user (funcall last-of 'user) (funcall last-of 'assistant)))
+         (kept (delete-dups (append notes (delq nil requests))))
          (used (apply #'+ (mapcar size kept))))
     ;; The latest stretch, unbroken: an older item that would fit after
     ;; one that did not is no part of it.
@@ -116,6 +119,13 @@ A separately delivered notice is already visible in the chat."
   "Who sent MESSAGE, another session's, as a brief names it."
   (format "%s (%s)" (plist-get (plist-get message :from) :name) (plist-get message :kind)))
 
+(defun romacs-agent-handoff--message-item (messages text)
+  "Label TEXT by its MESSAGES' senders before applying the budget."
+  (let ((names (delete-dups (mapcar #'romacs-agent-handoff-sender messages))))
+    (append (list :role 'tool :text (format "Message from %s: %s" (string-join names ", ") text))
+            (when (romacs-agent-transcript-parent-message messages)
+              '(:parent-order t)))))
+
 (defun romacs-agent-handoff--message-items (messages text)
   "A brief's items for an input of TEXT, MESSAGES' (other sessions', not
 the user's request).  One turn may take several (romacs#405): each with
@@ -124,17 +134,15 @@ texts kept bounded, or one delivery's results) one item of TEXT naming
 every sender."
   (if (and (cdr messages)
            (equal (mapconcat (lambda (m) (or (plist-get m :text) "")) messages "\n\n") text))
-      (mapcar (lambda (m) (list :role 'tool :text (format "Message from %s: %s" (romacs-agent-handoff-sender m)
-                                                          (plist-get m :text))))
-              messages)
-    (list (list :role 'tool :text (format "Message from %s: %s"
-                                          (string-join (delete-dups (mapcar #'romacs-agent-handoff-sender messages)) ", ")
-                                          text)))))
+      (mapcar (lambda (m) (romacs-agent-handoff--message-item (list m) (plist-get m :text))) messages)
+    (list (romacs-agent-handoff--message-item messages text))))
 
 (defun romacs-agent-handoff--input (event)
   "Items for EVENT, keeping commands and arrivals as context."
   (when-let* ((text (plist-get event :text)))
-    (if-let* ((messages (plist-get event :messages)))
+    (if-let* ((messages (or (plist-get event :messages)
+                            (when-let* ((parent (romacs-agent-transcript-delegator event)))
+                              (list (list :kind "parent" :from parent))))))
         (romacs-agent-handoff--message-items messages text)
       (list (list :role (if (or (plist-get event :arrivals) (plist-get event :command)) 'tool 'user)
                   :text text)))))

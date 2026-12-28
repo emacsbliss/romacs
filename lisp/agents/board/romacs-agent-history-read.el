@@ -86,7 +86,7 @@ first instance of that harness, run with the default directory)."
                collect (progn (puthash key t seen) place)))))
 
 (defun romacs-agent-history--request (events)
-  "First user request in EVENTS, excluding commands and arrivals."
+  "First request in EVENTS suitable for a title."
   (cl-find-if #'romacs-agent-transcript-request-p events))
 
 (defun romacs-agent-history--native-desc (harness path size mtime head)
@@ -375,28 +375,43 @@ Read configured instances in batch. Count compressed rollouts unopened."
     (list (cons path (plist-get imported :size)))))
 
 (defun romacs-agent-history--opening-page (events opening)
-  "Extend OPENING from EVENTS up to the first human request."
-  (catch 'found
-    (dolist (event events opening)
-      (cond ((romacs-agent-transcript-request-p event)
-             (throw 'found (append opening (list event))))
-            ((plist-get event :handoff) (setq opening (list event)))))))
+  "Extend OPENING with the first parent and human inputs in EVENTS."
+  (let ((parent (cl-find-if #'romacs-agent-transcript-parent-p opening))
+        (human (cl-find-if #'romacs-agent-transcript-human-p opening))
+        (result (reverse opening)))
+    (dolist (event events (nreverse result))
+      (when (plist-get event :handoff)
+        (setq parent nil human nil result nil))
+      (cond ((and (not parent) (romacs-agent-transcript-parent-p event))
+             (setq parent event)
+             (push event result))
+            ((and (not human) (romacs-agent-transcript-human-p event))
+             (setq human event)
+             (push event result))
+            ((plist-get event :handoff) (push event result))))))
+
+(defun romacs-agent-history--delegated-p (imported)
+  "Whether IMPORTED belongs to a delegated task."
+  (when-let* ((session (plist-get imported :session)))
+    (plist-get (romacs-agent-options session) :parent)))
 
 (defun romacs-agent-history-opening (harness imported)
-  "Read HARNESS's incoming handoff and first user request in IMPORTED.
+  "Read HARNESS's handoff, parent order and first user request in IMPORTED.
 A default continuation can carry the handoff pages before the first
 request.  An edited continuation supplies both in one event."
   (if (romacs-agent-history-paged-p harness)
       (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported) harness)))
         (unwind-protect
             (cl-loop with context
+                     with delegated = (romacs-agent-history--delegated-p imported)
                      for above = nil then t
                      for page = (romacs-agent-history--fill harness handle 'down romacs-agent-history-page)
                      for more = (plist-get page :hole)
                      for events = (romacs-agent-history-decode-page
                                    harness (plist-get page :items) above more (plist-get imported :session))
                      do (setq context (romacs-agent-history--opening-page events context))
-                     while (and more (not (romacs-agent-history--request context)))
+                     while (and more (or (not (cl-find-if #'romacs-agent-transcript-human-p context))
+                                         (and delegated (not (cl-find-if #'romacs-agent-transcript-parent-p context)))))
                      finally return context)
           (romacs-agent-history-close handle)))
     (when-let* ((path (plist-get imported :path)) ((file-readable-p path))
@@ -406,8 +421,11 @@ request.  An edited continuation supplies both in one event."
       (list first))))
 
 (defun romacs-agent-history-first-request (harness imported)
-  "Read forward in IMPORTED for HARNESS's first request, or nil."
-  (romacs-agent-history--request (romacs-agent-history-opening harness imported)))
+  "Read HARNESS's first request in IMPORTED, including a task's order."
+  (let ((opening (romacs-agent-history-opening harness imported)))
+    (or (and (romacs-agent-history--delegated-p imported)
+             (cl-find-if #'romacs-agent-transcript-parent-p opening))
+        (romacs-agent-history--request opening))))
 
 (defun romacs-agent-history--called (events)
   "EVENTS but a result whose call is not among them: it shows nothing."
@@ -565,7 +583,8 @@ when SESSION has recorded segments but no readable transcript."
 (defun romacs-agent-history--sender (send)
   "The single non-user author of SEND, if known."
   (when (consp send)
-    (or (and (plist-get send :arrivals) 'romacs)
+    (or (romacs-agent-transcript-delegator send)
+        (and (plist-get send :arrivals) 'romacs)
         (let ((senders (delete-dups (mapcar (lambda (m) (plist-get m :from)) (plist-get send :messages)))))
           (unless (cdr senders) (car senders))))))
 

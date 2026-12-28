@@ -148,6 +148,14 @@ A Codex steer belongs to the turn that was already in progress."
                   :images (append (gethash "images" input) nil))
             (and incoming (list :messages (plist-get incoming :messages))))))
 
+(defun romacs-agent--record-arrival (notice)
+  "Decode a stored NOTICE, including the parent of an opening order."
+  (when (hash-table-p notice)
+    (let ((parent (gethash "delegator" notice)))
+      (list (append (list :from (gethash "from" notice) :state (gethash "state" notice)
+                          :text (gethash "text" notice))
+                    (when (stringp parent) (list :delegator parent)))))))
+
 (defun romacs-agent--record-input-context (input steer sender-fields)
   "The decoded context for INPUT's request, messages, or uuid, when present.
 STEER is non-nil when the journal already records a turn under way.
@@ -162,9 +170,7 @@ SENDER-FIELDS as for `romacs-agent--message-sender-of'."
               (when-let* ((brief (gethash "romacsHandoff" input)) ((stringp brief))) (list :handoff brief))
               (and (stringp queued) (list :queued queued))
               (and (stringp uuid) (list :uuid uuid))
-              (and notice (list :arrivals (when (hash-table-p notice)
-                                            (list (list :from (gethash "from" notice) :state (gethash "state" notice)
-                                                        :text (gethash "text" notice))))))
+              (and notice (list :arrivals (romacs-agent--record-arrival notice)))
               (and messages (list :messages messages))
               (and own (list :own own))
               (and steer (list :steer t))))))
