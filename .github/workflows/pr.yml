@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: 0
+
 # Shift-left Linux CI: every beta push gets fast Linux + macOS cross-check
 # answers in minutes. Real macOS builds run on our own Mac / Namespace before
 # releases; ARM Linux release tarballs build on ci/full and manual runs.
@@ -30,7 +33,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev \
             xvfb xauth x11-utils
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      # actions/cache avoids Swatinem/rust-cache#408, which wipes >7-day external
+      # crates on any partial match (e.g. a one-line Cargo.lock change).
+      - name: Cache Cargo dependencies
+        id: cargo-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+          restore-keys: |
+            v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media -p romacs-relay
         env:
           ROMACS_DISPLAY_TOOLS: /usr/bin
@@ -44,7 +59,7 @@ jobs:
           src="$(dirname "$manifest")/src"
           cc -shared -fPIC -I "$src" "$src/parser.c" -o target/debug/deps/libtree-sitter-c.so
       # macos.yml runs these files too. Here they reach Linux's own code:
-      # inotify, forked zygotes, image files and sealed memfds, X11 selections.
+      # inotify, forked zygotes, image files and sealed memfds.
       - name: Test file watches, process attributes, the clipboard, isolates and live images
         shell: bash
         run: |
@@ -62,14 +77,15 @@ jobs:
             for tests in isolates:: isolate_interrupt:: isolate_lifecycle::; do
               cargo test --locked -p romacs-vm --test all -- "$tests" --test-threads=1 || exit
             done
-            cargo test --locked -p romacs-vm --test live_image -- --test-threads=1 &&
-            # The live tests take the clipboard of a private display.
-            xvfb-run -a bash -c 'ROMACS_CLIPBOARD_LIVE_TEST=1 ROMACS_TEST_X11_DISPLAY=$DISPLAY \
-              cargo test --locked -p romacs-display-runtime --lib -- clipboard:: --test-threads=1 --nocapture'
+            cargo test --locked -p romacs-vm --test live_image -- --test-threads=1 || exit
           } 2>&1 | tee "$log" || exit
           if grep -E 'skipped:|^test result: ok\. 0 passed' "$log"; then exit 1; fi
+      - name: Clean workspace artifacts before saving cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo clean --workspace --locked
 
-  # Apart from the job above, so that each ends in minutes.
+  # Apart from the job above, so that each ends in minutes and only this job
+  # compiles the display/renderer/PDF dependency graph.
   linux-editor:
     name: Linux editor
     runs-on: ubuntu-24.04
@@ -81,9 +97,20 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev
+          sudo apt-get install -y --no-install-recommends libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev \
+            xvfb xauth
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Cargo dependencies
+        id: cargo-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+          restore-keys: |
+            v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: Test the Lisp compiler's processes
         shell: bash
         run: |
@@ -97,6 +124,23 @@ jobs:
           target/debug/romacs-vm-gui -Q --batch -l ert \
             -l test/romacs/lisp/file-notify-native-tests.el \
             -l test/romacs/lisp/file-acl-native-tests.el -f ert-run-tests-batch-and-exit
+      # Runs here rather than in linux so romacs-display-runtime reuses the editor's GPU/PDF build.
+      # Selecting both packages keeps Cargo's resolved dependency features aligned with romacs-vm-gui.
+      - name: Test X11 clipboard selections
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/clipboard-tests.log"
+          bin=$(cargo test --locked --no-run --message-format=json \
+            -p romacs-vm-gui -p romacs-display-runtime --lib |
+            jq -er 'select(.reason == "compiler-artifact" and .target.name == "romacs_display_runtime" and (.target.kind | index("lib") != null) and .profile.test == true and .executable != null) | .executable')
+          xvfb-run -a bash -c 'ROMACS_CLIPBOARD_LIVE_TEST=1 ROMACS_TEST_X11_DISPLAY="$DISPLAY" \
+            "$1" clipboard:: --test-threads=1 --nocapture' _ "$bin" \
+            2>&1 | tee "$log"
+          if grep -E 'skipped:|^test result: ok\. 0 passed' "$log"; then exit 1; fi
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+      - name: Clean workspace artifacts before saving cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo clean --workspace --locked
 
   # Type-checks the macOS side of every crate, tests included, without a Mac.
   # Real macOS builds and tests run on our own Mac / Namespace before releases.
@@ -113,8 +157,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Cargo dependencies
+        id: cargo-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+          restore-keys: |
+            v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - run: tools/check-macos
+      - name: Clean workspace artifacts before saving cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo clean --workspace --locked --target-dir target/check-macos
+          cargo clean --workspace --locked --target-dir target/check-macos --target aarch64-apple-darwin
 
   # Heavy release build: run before promotion (ci/full) or manually, not on every PR/beta push.
   linux-arm:
@@ -132,10 +191,23 @@ jobs:
           sudo apt-get install -y --no-install-recommends libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev \
             fonts-dejavu-core
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Cargo dependencies
+        id: cargo-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+          restore-keys: |
+            v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: Build, package and run the release as a new user would
         run: |
           export JEMALLOC_SYS_WITH_LG_PAGE=16  # as release.yml: pages of up to 64 KiB
           tools/build-release
           tools/package-release romacs-aarch64-linux target/release dist
           tools/ci/smoke-release dist/romacs-aarch64-linux.tar.gz "$RUNNER_TEMP/smoke"
+      - name: Clean workspace artifacts before saving cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo clean --workspace --locked --release
