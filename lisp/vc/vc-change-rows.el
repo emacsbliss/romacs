@@ -6,7 +6,8 @@
 ;; A row is a section's heading line, but a hunk's: a file, a commit, a
 ;; stash, a worktree, or the heading over them.  What names one outlives a
 ;; refresh, which makes every section anew.  A file's fits the narrowest
-;; window of its buffer, and is drawn again in place as that changes.
+;; window of its buffer: as it shows, `display' properties shorten what is
+;; too long there, and its text stays as it is.
 
 ;;; Code:
 
@@ -48,29 +49,65 @@ have their own colours."
   "Whether ENTRY is marked reviewed."
   (and vc-change--reviewed (gethash (vc-change--review-key entry) vc-change--reviewed)))
 
-(defun vc-change--file-layout (files &optional largest)
-  "How FILES' rows are laid out in the buffer's windows as they are now, what
-`vc-change--file-heading' takes after a file: (WIDTH LARGEST COLUMNS).
-LARGEST is the bars' scale, by default the most lines one of FILES changed."
-  (let ((columns (vc-fit-columns)) (largest (or largest (vc-file-row-largest files))))
-    (list (vc-file-row-width files (- columns 2) largest) largest columns)))
-
-(defun vc-change--file-heading (entry width largest &optional columns)
-  "ENTRY's heading line in COLUMNS (`vc-file-row'), dimmed when marked reviewed."
-  (let* ((reviewed (vc-change--reviewed-p entry))
+(defun vc-change--file-heading (entry)
+  "ENTRY's heading line, dimmed when marked reviewed."
+  (let* ((reviewed (vc-change--reviewed-p entry)) (rows (plist-get entry :rows))
          (line (concat (if reviewed (or (vc-icon 'check) "+") " ") " "
-                       (vc-file-row entry width largest (and columns (- columns 2))))))
+                       (vc-file-row entry (vc-file-rows-width rows) (vc-file-rows-largest rows)))))
     (when reviewed (add-face-text-property 0 (length line) 'vc-change-reviewed t line))
     line))
 
-(defun vc-change-fit-files (sections &optional largest)
-  "Draw the rows of SECTIONS, a group of files', again for the buffer's
-windows as they are now, each in place: its patch and fold stay.  LARGEST is
-as for `vc-change--file-layout'."
-  (let ((layout (vc-change--file-layout (mapcar #'romacs-section-data sections) largest)))
-    (dolist (section sections)
-      (romacs-sections-set-heading section (apply #'vc-change--file-heading (romacs-section-data section) layout)))
-    (romacs-list-highlight)))
+(defun vc-change-file-rows (files &optional largest)
+  "How FILES' rows are laid out in the buffer's windows as they are now, the
+:rows of each one's section; LARGEST is as for `vc-file-rows'."
+  (let ((rows (vc-file-rows files largest)))
+    (setf (vc-file-rows-cut rows) (vc-file-rows-cut-for rows (- (vc-fit-columns) 2)))
+    rows))
+
+(defun vc-change-fit-files (sections columns)
+  "Have the rows of SECTIONS, a group of files', drawn anew to fit COLUMNS,
+each as it shows."
+  (when-let* ((sections) (rows (plist-get (romacs-section-data (car sections)) :rows)))
+    (let ((cut (vc-file-rows-cut-for rows (- columns 2))))
+      (unless (equal cut (vc-file-rows-cut rows))
+        (with-silent-modifications
+          (dolist (section sections)
+            (let ((start (romacs-section-start section))) (put-text-property start (1+ start) 'fontified nil))))
+        (setf (vc-file-rows-cut rows) cut)))))
+
+(defun vc-change--draw-row (entry end)
+  "Draw ENTRY's row, from point to END, as its rows are now."
+  (let* ((path (text-property-any (point) end 'vc-file-part 'path))
+         (cuts (vc-file-row-cuts entry (plist-get entry :rows) 2)))
+    (remove-list-of-text-properties path end '(display help-echo))
+    (pcase-dolist (`(,part ,from ,to . ,display) cuts)
+      (when-let* ((start (text-property-any path end 'vc-file-part part)))
+        (put-text-property (+ start from) (if to (+ start to) (next-single-property-change start 'vc-file-part nil end))
+                           'display display)
+        (when (eq part 'path)
+          (put-text-property path (next-single-property-change path 'vc-file-part nil end) 'help-echo
+                             (substring-no-properties (vc-file-row-path entry))))))))
+
+(defun vc-change--draw-rows (start end)
+  "Draw the files' rows between START and END as they show, for `jit-lock-mode'."
+  (save-excursion
+    (goto-char start)
+    (forward-line 0)
+    (with-silent-modifications
+      (while (< (point) end)
+        (let* ((section (romacs-sections-at)) (entry (and section (romacs-section-data section))))
+          (when (and (plist-get entry :rows) (= (point) (romacs-section-start section)))
+            (vc-change--draw-row entry (pos-eol))))
+        (forward-line 1)))))
+
+(defun vc-change-whole-rows (text)
+  "TEXT, copied from a view, with its files' rows drawn whole."
+  (let ((pos 0))
+    (while (setq pos (text-property-not-all pos (length text) 'vc-file-part nil text))
+      (let ((end (next-single-property-change pos 'vc-file-part text (length text))))
+        (remove-list-of-text-properties pos end '(display help-echo vc-file-part) text)
+        (setq pos end)))
+    text))
 
 (provide 'vc-change-rows)
 ;;; vc-change-rows.el ends here

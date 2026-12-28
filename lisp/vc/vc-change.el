@@ -259,10 +259,10 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
 its endpoints resolved; each section's patch is fetched as it unfolds.
 With LARGEST, scale diffstat bars against it across sections.
 Return the sections."
-  (let ((layout (vc-change--file-layout files largest)))
+  (let ((rows (vc-change-file-rows files largest)))
     (mapcar (lambda (entry)
-              (let ((entry (append entry (list :change change))))
-                (romacs-sections-insert (apply #'vc-change--file-heading entry layout)
+              (let ((entry (append entry (list :change change :rows rows))))
+                (romacs-sections-insert (vc-change--file-heading entry)
                                         :data entry :fill #'vc-change--fetch-patch)))
             files)))
 
@@ -675,7 +675,7 @@ reviewed; on a file marked reviewed, take the mark away."
          (entry (romacs-section-data section))
          (key (vc-change--review-key entry)))
     (vc-change--mark key (not (gethash key vc-change--reviewed)))
-    (romacs-sections-set-heading section (apply #'vc-change--file-heading entry (vc-change--file-layout vc-change--files)))
+    (romacs-sections-set-heading section (vc-change--file-heading entry))
     (vc-change--replace-header)
     (when (gethash key vc-change--reviewed)
       (romacs-sections-collapse section)
@@ -833,8 +833,8 @@ the whole refresh sees one state of the repository, however its refs move."
 
 (defun vc-change--filter-substring (beg end &optional delete)
   "The text between BEG and END, as copying takes it: without the view's
-display-only indentation (`buffer-substring--filter' with DELETE)."
-  (let ((text (buffer-substring--filter beg end delete)))
+display-only indentation, its rows whole (`buffer-substring--filter' with DELETE)."
+  (let ((text (vc-change-whole-rows (buffer-substring--filter beg end delete))))
     (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix) text)
     text))
 
@@ -862,6 +862,8 @@ and status buffers.
   (setq-local filter-buffer-substring-function #'vc-change--filter-substring)
   (setq vc-change--refined (make-hash-table :test #'eq :weakness 'key))
   (jit-lock-register #'vc-change--fontify)
+  (jit-lock-register #'vc-change--draw-rows)
+  (buffer-disable-undo)                 ; What a view shows is made, never typed.
   (romacs-list-select-lines #'vc-change-row-name)
   (add-hook 'kill-buffer-hook #'vc-change-stop nil t)
   ;; The buffer made again for another change or mode.
@@ -882,7 +884,7 @@ and status buffers.
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               revert-buffer-function (lambda (&rest _) (vc-change-refresh)))
   (setq vc-change--reviewed (make-hash-table :test #'equal))
-  (vc-fit-watch (lambda (_columns) (vc-change-fit-files (romacs-sections-roots))))
+  (vc-fit-watch (lambda (columns) (vc-change-fit-files (romacs-sections-roots) columns)))
   (setq header-line-format '(:eval (vc-change--hints))))
 
 ;; Across a restart: the change, then the files unfolded and the one at point.

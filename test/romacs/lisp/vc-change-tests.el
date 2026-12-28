@@ -13,25 +13,45 @@
   (should (commandp 'vc-change-backend))
   (should (equal (func-arity #'vc-change-backend) '(2 . 2))))
 
-(ert-deftest vc-file-row-fits-its-columns-with-its-counts-whole ()
-  "Paths give way first, then the bar: a row past its window wraps its bar."
-  (let* ((moved '(:file "src/a/deeply/nested/module/renamed_handler.py" :old "src/a/deeply/nested/handler.py"
-                  :status renamed :added 1200 :deleted 34))
-         (files (list moved '(:file "src/a/deeply/nested/module/long_handler_implementation.py" :status modified :added 5 :deleted 17)
-                      '(:file "README" :status modified :added 1 :deleted 0)))
-         (largest (vc-file-row-largest files)))
-    (dolist (columns '(45 60 84 160))
-      (let ((width (vc-file-row-width files columns largest)))
-        (dolist (file files)
-          (let ((row (vc-file-row file width largest columns)))
-            ;; A bar's glyph is drawn up to two columns wide.
-            (should (<= (+ (string-width row) (cl-count ?■ row)) columns))
-            (should (string-search (substring-no-properties (vc-file-row-counts (plist-get file :added) (plist-get file :deleted))) row))))))
-    (should (equal (get-text-property 10 'help-echo (vc-file-row moved (vc-file-row-width files 60 largest) largest 60))
-                   "src/a/deeply/nested/handler.py → src/a/deeply/nested/module/renamed_handler.py"))
-    ;; Whole where there is room, and where no columns are given, as in a chat.
-    (should (string-search (vc-file-row-path moved) (vc-file-row moved 90 largest 160)))
-    (should (string-search (vc-file-row-path moved) (vc-file-row moved 20 largest)))))
+;;;; Rows in their window
+
+(defun vc-change-tests--drawn (start end)
+  "The text between START and END as it is drawn, its `display' applied."
+  (let ((out ""))
+    (while (< start end)
+      (let ((next (next-single-property-change start 'display nil end)))
+        (setq out (concat out (pcase (get-text-property start 'display)
+                                ((and (pred stringp) shown) shown)
+                                (`(space :align-to ,column) (make-string (max 0 (- column (string-width out))) ?\s))
+                                (_ (buffer-substring-no-properties start next))))
+              start next)))
+    out))
+
+(ert-deftest vc-change-rows-keep-their-counts-in-any-window ()
+  "Paths give way first, then the bars; a count that wraps is a count misread.
+A row's own text, and what is copied from it, stay whole."
+  (let ((files '((:file "src/a/deeply/nested/module/renamed_handler.py" :old "src/a/deeply/nested/handler.py"
+                  :status renamed :added 12000 :deleted 34567)
+                 (:file "src/a/deeply/nested/module/long_handler_implementation.py" :status modified :added 5 :deleted 17)
+                 (:file "README" :status modified :added 1 :deleted 0))))
+    (dolist (columns '(26 33 45 60 84 160))
+      (with-temp-buffer
+        (vc-change-mode)
+        (cl-letf (((symbol-function 'vc-fit-columns) (lambda () columns)))
+          (let ((sections (vc-change-insert-files nil files)) (inhibit-read-only t))
+            (jit-lock-fontify-now)
+            (cl-mapc (lambda (section file)
+                       (let* ((start (romacs-section-start section)) (end (save-excursion (goto-char start) (pos-eol)))
+                              (row (vc-change-tests--drawn start end)))
+                         ;; A bar's glyph is drawn up to two columns wide.
+                         (should (<= (+ (string-width row) (cl-count ?■ row)) columns))
+                         (should (string-search (substring-no-properties (vc-file-row-counts (plist-get file :added) (plist-get file :deleted))) row))
+                         (should (string-search (vc-file-row-path file) (filter-buffer-substring start end)))
+                         (should-not (text-property-not-all 0 (- end start) 'display nil (filter-buffer-substring start end)))
+                         (when (and (< columns 84) (plist-get file :old))
+                           (should (string-search "…" row))
+                           (should (equal (get-text-property (+ start 6) 'help-echo) (substring-no-properties (vc-file-row-path file)))))))
+                     sections files)))))))
 
 (ert-deftest vc-change-endpoint-labels ()
   (should (equal (vc-change--endpoint-label nil nil) "empty tree"))
@@ -703,8 +723,9 @@ the refusal.  MEANWHILE runs before the answer."
 
 (ert-deftest vc-change-file-icons-by-name ()
   (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () t)))
-    (let ((rust (vc-change--file-heading '(:file "crates/x/src/lib.rs" :status modified :added 1 :deleted 0) 30 1))
-          (lisp (vc-change--file-heading '(:file "lisp/vc/vc-change.el" :status modified :added 1 :deleted 0) 30 1)))
+    (let* ((rows (vc-file-rows nil))
+           (rust (vc-change--file-heading `(:file "crates/x/src/lib.rs" :status modified :added 1 :deleted 0 :rows ,rows)))
+           (lisp (vc-change--file-heading `(:file "lisp/vc/vc-change.el" :status modified :added 1 :deleted 0 :rows ,rows))))
       (should (romacs-icons-for-file "lib.rs"))
       (should (string-search (romacs-icons-for-file "lib.rs") rust))
       (should (string-search (romacs-icons-for-file "vc-change.el") lisp))

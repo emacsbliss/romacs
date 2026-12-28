@@ -160,12 +160,12 @@ Recent commits exclude commits already listed in Unpushed."
 (defun vc-status--fit (width)
   "Draw the rows again WIDTH columns wide, each in place: folds, patches and
 what stands in them stay, and nothing is read."
-  (let ((now (float-time)) (largest (vc-file-row-largest (plist-get vc-status--data :files))))
+  (let ((now (float-time)))
     (vc-status--show-header)
     (dolist (top (romacs-sections-roots))
       (pcase (vc-change-row-kind top)
         ('worktrees (vc-status-worktrees-redraw top width))
-        ((or 'conflict 'untracked 'unstaged 'staged) (vc-change-fit-files (romacs-section-children top) largest))
+        ((or 'conflict 'untracked 'unstaged 'staged) (vc-change-fit-files (romacs-section-children top) width))
         (kind (dolist (row (romacs-section-children top))
                 (romacs-sections-set-heading
                  row (vc-status-render-entry kind (plist-get (romacs-section-data row) :commit) now width))))))

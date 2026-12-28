@@ -629,14 +629,14 @@ and LONG, a file of a long name, staged."
 
 (ert-deftest vc-status-fits-its-windows-in-place ()
   "Split and whole again: its rows fit the narrower window, and folds, an
-unfolded patch and the sections stay, nothing read."
+unfolded patch and the sections stay, nothing read, nothing to undo."
   (vc-status-tests--with-wide-status
     (let* ((patch (vc-status-tests--expand 'unstaged "a.txt"))
            (wide (buffer-substring-no-properties (point-min) (point-max))) (sections (romacs-sections-roots)))
       (vc-status-tests--goto-line patch "+changed")
       (set-window-point nil (point))
       (cl-letf (((symbol-function 'vc-git-status) (lambda (&rest _) (ert-fail "Read again"))))
-        (let ((other (split-window-right)))
+        (let ((other (split-window-right)) (undo buffer-undo-list))
           (vc-status-tests--resized)
           (should (<= (vc-status-tests--widest) (window-body-width)))
           (should (looking-at-p "\\+changed$"))
@@ -647,7 +647,8 @@ unfolded patch and the sections stay, nothing read."
             (should (= (buffer-chars-modified-tick) tick)))
           (delete-window other)
           (vc-status-tests--resized)
-          (should (equal wide (buffer-substring-no-properties (point-min) (point-max)))))))))
+          (should (equal wide (buffer-substring-no-properties (point-min) (point-max))))
+          (should (eq buffer-undo-list undo)))))))
 
 (ert-deftest vc-status-resized-keeps-what-a-command-acts-on ()
   "Point, the mark and another window's point, in the header or in a row, are
@@ -1809,7 +1810,7 @@ rows of the old width: the next resize fits them."
                 (cons 'commit (lambda () (vc-log-graph--header)))
                 (cons 'commit (lambda () (vc-region-history--header "f" '(:function "g") 1 1 t nil nil)))
                 (cons 'branch (lambda () (vc-change--header)))
-                (cons 'check (lambda () (vc-change--file-heading '(:file "f" :status modified :added 1 :deleted 0) 20 1))))))
+                (cons 'check (lambda () (vc-change--file-heading (list :file "f" :status 'modified :added 1 :deleted 0 :rows (vc-file-rows nil))))))))
     (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () t))
               ((symbol-function 'vc-change--reviewed-p) (lambda (_) t)))
       (pcase-dolist (`(,mode ,surfaces ,source ,ascii ,shown)
