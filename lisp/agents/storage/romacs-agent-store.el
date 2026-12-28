@@ -13,6 +13,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-incoming)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-record)
 (require 'romacs-agent-transport)
@@ -222,7 +223,7 @@ Lisp caller's string can hold) goes to no harness and no store."
 
 (defun romacs-agent-store--item-from-object (id position object)
   "Decode a queued item from ID, POSITION, and parsed JSON OBJECT strictly."
-  (let ((text (gethash "text" object))
+  (let ((text (gethash "text" object)) (notice (gethash "notice" object))
         (user (gethash "user" object))
         (own (gethash "own" object))
         (images (gethash "images" object))
@@ -243,13 +244,14 @@ Lisp caller's string can hold) goes to no harness and no store."
       (error "queued.json entry has invalid images field"))
     (unless (or (null messages) (vectorp messages))
       (error "queued.json entry has invalid messages field"))
-    ;; None in a row kept before it was kept.
     (unless (memq sending '(t :false))
       (error "queued.json entry has invalid sending field"))
     (unless (memq front '(nil t :false))
       (error "queued.json entry has invalid front field"))
-    (when-let* ((notice (gethash "notice" object)) ((hash-table-p notice)))
-      (put-text-property 0 (length text) 'romacs-agent-notice notice text))
+    (when-let* (((eq user :false))
+                (mark (if notice (and (hash-table-p notice) notice)
+                        (romacs-agent--without (romacs-agent--notice-of text) '(:full)))))
+      (put-text-property 0 (length text) 'romacs-agent-notice mark text))
     (romacs-agent-item text
                        :images (append images nil) :skills (romacs-agent-store--queued-skills object)
                        :messages (mapcar #'romacs-agent-store--queued-message messages)

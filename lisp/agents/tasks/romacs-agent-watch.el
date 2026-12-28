@@ -218,10 +218,11 @@ stay due until idle.  The last tick retires the watch."
   (when-let* ((task (romacs-agent-get id))
               ((>= now (plist-get watch :next-at)))
               ((memq watch (gethash id romacs-agent-watch--watches))))
-    (let* ((every (plist-get watch :every))
+    (let* ((every (plist-get watch :every)) (name (plist-get watch :interval)) (prompt (plist-get watch :prompt))
            (busy (romacs-agent-watch--busy-p task now))
            (ticks (1+ (plist-get watch :ticks)))
            (max (plist-get watch :max-ticks))
+           (tick (if max (format "#%d/%d" ticks max) (format "#%d" ticks)))
            (due (plist-put (copy-sequence watch) :next-at (+ now every))))
       ;; Reserve the period, not the tick.  A refused admission leaves it
       ;; due next period.  A stop or replacement wins across either write.
@@ -230,9 +231,9 @@ stay due until idle.  The last tick retires the watch."
         (when (and (not busy) (memq due (gethash id romacs-agent-watch--watches))
                    (not (romacs-agent-watch--busy-p task now))
                    (memq (romacs-agent-tools--tell
-                          task (format "[watch: %s #%d%s] (romacs_task_watch, every %ds)\n%s"
-                                       (plist-get watch :interval) ticks (if max (format "/%d" max) "")
-                                       every (plist-get watch :prompt))
+                          task (propertize (format "[watch: %s %s] (romacs_task_watch, every %ds)\n%s"
+                                                   name tick every prompt)
+                                           'romacs-agent-notice (list :from name :state (concat "watch " tick) :text prompt))
                           nil nil nil nil (lambda () (and (eq task (gethash id romacs-agent--sessions))
                                                          (memq due (gethash id romacs-agent-watch--watches)))))
                          '(queued sent steered interrupting)))
