@@ -61,7 +61,7 @@ have their own colours."
   "How FILES' rows are laid out in the buffer's windows as they are now, the
 :rows of each one's section; LARGEST is as for `vc-file-rows'."
   (let ((rows (vc-file-rows files largest)))
-    (setf (vc-file-rows-cut rows) (vc-file-rows-cut-for rows (- (vc-fit-columns) 2)))
+    (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows (- (vc-fit-columns) 2)))
     rows))
 
 (defun vc-change-keep-row (section)
@@ -78,12 +78,12 @@ a tile, by a list of its own: a run of one list is read whole at each motion."
   "Have the rows of SECTIONS, a group of files', drawn anew to fit COLUMNS,
 each as it shows."
   (when-let* ((sections) (rows (plist-get (romacs-section-data (car sections)) :rows)))
-    (let ((cut (vc-file-rows-cut-for rows (- columns 2))))
-      (unless (equal cut (vc-file-rows-cut rows))
+    (let ((layout (vc-file-rows-layout-in rows (- columns 2))))
+      (unless (equal layout (vc-file-rows-layout rows))
         (with-silent-modifications
           (dolist (section sections)
             (let ((start (romacs-section-start section))) (put-text-property start (1+ start) 'fontified nil))))
-        (setf (vc-file-rows-cut rows) cut)))))
+        (setf (vc-file-rows-layout rows) layout)))))
 
 (defun vc-change--draw-row (entry end)
   "Draw ENTRY's row, from point to END, as its rows are now."

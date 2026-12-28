@@ -306,12 +306,19 @@ new one comes, folds and point kept."
   (unless (romacs-desktop-view-refill) (vc-status--read (vc-status--kept))))
 
 (defun vc-status--read (state)
-  "Read the status for `vc-status-refresh', STATE kept."
+  "Read the status for `vc-status-refresh', STATE kept.  The header line says
+whether one is read then: a read that cannot start has stopped the last."
+  (unwind-protect (vc-status--start-read state)
+    (vc-status--show-header-line)))
+
+(defun vc-status--start-read (state)
+  "Stop the read under way and start one, STATE kept."
   (let ((slow vc-status--slow))
+    (setq vc-status--reading nil)
     (vc-change-stop)
     (vc-status--settled)
     (when slow (vc-status--show-header))
-    (setq vc-status--reading nil vc-ops-stale nil vc-change--refine-queue nil
+    (setq vc-ops-stale nil vc-change--refine-queue nil
           vc-change--refined (make-hash-table :test #'eq :weakness 'key))
     (let ((buffer (current-buffer)) (generation vc-change--generation))
       (cl-flet ((current (fn) (when (buffer-live-p buffer)
@@ -330,8 +337,7 @@ new one comes, folds and point kept."
                              (lambda () (current (lambda () (when (vc-change-busy-p)
                                                               (setq vc-status--slow t)
                                                               (vc-status--show-header))))))))
-        (vc-status-worktrees-refresh #'vc-status--worktrees-changed)
-        (vc-status--show-header-line)))))
+        (vc-status-worktrees-refresh #'vc-status--worktrees-changed)))))
 
 (defun vc-status--settled ()
   "No read is under way to call slow."

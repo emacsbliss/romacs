@@ -315,6 +315,23 @@ that holds the git whose command line has the word `hold' names, until
              ,@body)
          (release)))))
 
+(ert-deftest vc-status-refresh-that-cannot-start-reads-nothing ()
+  "With a read under way: that one is stopped, and the header says so."
+  (vc-status-tests--with-repo
+    (vc-status-tests--open root)
+    (vc-status-tests--with-holding-hook
+      (let ((moved (concat (directory-file-name root) "-moved")) (vc-status-slow-after 0.1))
+        (hold "status")
+        (vc-status-refresh)
+        (wait (lambda () (and vc-status--slow (equal (held) "status") (not (vc-status-worktrees-busy-p)))))
+        (should (string-suffix-p "..." header-line-format))
+        (rename-file (directory-file-name root) moved)
+        (unwind-protect (should-error (vc-status-refresh))
+          (rename-file moved (directory-file-name root)))
+        (should-not (vc-change-busy-p))
+        (should-not (string-suffix-p "..." header-line-format))
+        (should-not (string-search "Slow:" (buffer-string)))))))
+
 (ert-deftest vc-status-stop-and-the-write-lock ()
   (vc-status-tests--with-repo
     (vc-status-tests--write root "a.txt" "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n10\n")
