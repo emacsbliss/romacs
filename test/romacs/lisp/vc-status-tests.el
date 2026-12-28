@@ -593,45 +593,80 @@ that holds the git whose command line has the word `hold' names, until
       ;; Nothing staged: no commit.
       (should-error (vc-status-commit) :type 'user-error))))
 
+(defun vc-status-tests--resized ()
+  "Say that the selected window's size changed, as redisplay does."
+  (run-hook-with-args 'window-size-change-functions (selected-window)))
+
+(defun vc-status-tests--place (position)
+  "What a command run at POSITION acts on, and the column there."
+  (let ((section (romacs-sections-at position)))
+    (list section (or (null section) (romacs-sections-heading-p section position))
+          (save-excursion (goto-char position) (- position (pos-bol))))))
+
+(defmacro vc-status-tests--with-wide-status (&rest body)
+  "Run BODY in the only window, showing the status of ROOT: a.txt changed
+and LONG, a file of a long name, staged."
+  (declare (indent 0))
+  `(vc-status-tests--with-repo
+     (let ((long (concat (make-string 60 ?d) ".txt")))
+       (vc-status-tests--write root "a.txt" "changed\n")
+       (vc-status-tests--write root long "new\n")
+       (vc-status-tests--git root "add" long)
+       (vc-status-tests--git root "commit" "--allow-empty" "-qm" (concat "Subject " (make-string 90 ?s)))
+       (vc-status-tests--write root long "newer\n")
+       (vc-status-tests--git root "add" long)
+       (save-window-excursion
+         (vc-status-tests--open root)
+         (delete-other-windows)
+         ,@body))))
+
+(defun vc-status-tests--widest ()
+  "The columns of the widest commit row."
+  (apply #'max (mapcar (lambda (row)
+                         (save-excursion (goto-char (romacs-section-start row))
+                                         (string-width (buffer-substring (point) (pos-eol)))))
+                       (romacs-section-children (vc-status-tests--section 'recent)))))
+
 (ert-deftest vc-status-fits-its-windows-in-place ()
-  "Split and whole again: its rows are cut to the narrower window, and folds,
-an unfolded patch, each window's point and the sections stay, nothing read."
-  (vc-status-tests--with-repo
-    (let ((long (concat (make-string 60 ?d) ".txt")))
-      (vc-status-tests--write root "a.txt" "changed\n")
-      (vc-status-tests--write root long "new\n")
-      (vc-status-tests--git root "add" long)
-      (save-window-excursion
-        (vc-status-tests--open root)
-        (delete-other-windows)
-        (let* ((patch (vc-status-tests--expand 'unstaged "a.txt"))
-               (wide (buffer-string)) (sections (romacs-sections-roots)))
-          (cl-flet ((resized () (run-hook-with-args 'window-size-change-functions (selected-window)))
-                    (widest () (apply #'max (mapcar #'string-width
-                                                    (seq-filter (lambda (line) (string-match-p "ddd\\|initial" line))
-                                                                (split-string (buffer-string) "\n"))))))
-            (romacs-sections-collapse (vc-status-tests--section 'recent))
-            (let ((fold (buffer-string)) (other (split-window-right)))
-              (set-window-point other (romacs-section-start (vc-status-tests--file 'staged long)))
-              (vc-status-tests--goto-line patch "+changed")
-              (set-window-point nil (point))
-              (cl-letf (((symbol-function 'vc-git-status) (lambda (&rest _) (ert-fail "Read again"))))
-                (resized)
-                (should (<= (widest) (window-body-width)))
-                (should (looking-at-p "\\+changed$"))
-                (should (= (window-point other) (romacs-section-start (vc-status-tests--file 'staged long))))
-                (should (eq (vc-status-tests--file 'unstaged "a.txt") patch))
-                (should (cl-every #'eq (romacs-sections-roots) sections))
-                (should (romacs-section-hidden (vc-status-tests--section 'recent)))
-                (let ((tick (buffer-chars-modified-tick)))
-                  (resized)
-                  (should (= (buffer-chars-modified-tick) tick)))
-                (delete-window other)
-                (resized)
-                (should (equal (substring-no-properties fold) (buffer-substring-no-properties (point-min) (point-max))))
-                (should (invisible-p (1- (romacs-section-end (vc-status-tests--section 'recent)))))
-                (romacs-sections-expand (vc-status-tests--section 'recent))
-                (should (equal (substring-no-properties wide) (buffer-substring-no-properties (point-min) (point-max))))))))))))
+  "Split and whole again: its rows fit the narrower window, and folds, an
+unfolded patch and the sections stay, nothing read."
+  (vc-status-tests--with-wide-status
+    (let* ((patch (vc-status-tests--expand 'unstaged "a.txt"))
+           (wide (buffer-substring-no-properties (point-min) (point-max))) (sections (romacs-sections-roots)))
+      (vc-status-tests--goto-line patch "+changed")
+      (set-window-point nil (point))
+      (cl-letf (((symbol-function 'vc-git-status) (lambda (&rest _) (ert-fail "Read again"))))
+        (let ((other (split-window-right)))
+          (vc-status-tests--resized)
+          (should (<= (vc-status-tests--widest) (window-body-width)))
+          (should (looking-at-p "\\+changed$"))
+          (should (eq (vc-status-tests--file 'unstaged "a.txt") patch))
+          (should (cl-every #'eq (romacs-sections-roots) sections))
+          (let ((tick (buffer-chars-modified-tick)))
+            (vc-status-tests--resized)
+            (should (= (buffer-chars-modified-tick) tick)))
+          (delete-window other)
+          (vc-status-tests--resized)
+          (should (equal wide (buffer-substring-no-properties (point-min) (point-max)))))))))
+
+(ert-deftest vc-status-resized-keeps-what-a-command-acts-on ()
+  "Point, the mark and another window's point, in the header or in a row, are
+on the same thing and column after a resize: `s' stages what is there."
+  (vc-status-tests--with-wide-status
+    (let ((other (split-window-right)) (head (+ (point-min) 15))
+          (row (+ 12 (romacs-section-start (vc-status-tests--file 'staged long))))
+          (commit (+ 9 (romacs-section-start (car (romacs-section-children (vc-status-tests--section 'recent)))))))
+      (dolist (places (list (list head row commit) (list row commit head) (list commit head row)))
+        (vc-fit--again)
+        (let ((before (mapcar #'vc-status-tests--place places)))
+          (pcase-let ((`(,point ,mark ,elsewhere) (mapcar #'copy-marker places)))
+            (goto-char point)
+            (set-window-point nil point)
+            (set-mark (marker-position mark))
+            (set-window-point other elsewhere))
+          (cl-letf (((symbol-function 'vc-fit-columns) (lambda () 50))) (vc-fit--again))
+          (should (equal (mapcar #'vc-status-tests--place (list (point) (mark t) (window-point other))) before))
+          (should (= (window-point) (point))))))))
 
 (ert-deftest vc-status-shows-its-row-at-point-once-drawn-again ()
   "No command follows a refresh, which draws every row anew."

@@ -330,12 +330,8 @@ new one comes, folds and point kept."
 (defun vc-status--show-header ()
   "Make the text above the sections say the buffer's state again, in place."
   (if (not (markerp vc-status--header-end)) (vc-status--render)
-    (let ((inhibit-read-only t) (end (marker-position vc-status--header-end)))
-      (save-excursion
-        (goto-char (point-min))
-        (insert (vc-status--header))
-        (delete-region (point) (+ (point) (- end (point-min)))))
-      (force-mode-line-update))))
+    (romacs-sections-replace-text 1 (1- vc-status--header-end) (substring (vc-status--header) 0 -1))
+    (force-mode-line-update)))
 
 (defun vc-status-stop ()
   "Stop reading the status; the buffer keeps showing the last one read.

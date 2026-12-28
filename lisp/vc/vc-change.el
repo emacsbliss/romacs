@@ -251,12 +251,8 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
 
 (defun vc-change--replace-header ()
   "Draw the header again, above the file sections."
-  (let ((inhibit-read-only t)
-        (end (if-let* ((first (car (romacs-sections-roots)))) (marker-position (romacs-section-start first)) (point-max))))
-    (save-excursion
-      (goto-char (point-min))
-      (insert (vc-change--header))
-      (delete-region (point) (+ (point) (- end (point-min)))))))
+  (let ((end (if-let* ((first (car (romacs-sections-roots)))) (romacs-section-start first) (point-max))))
+    (romacs-sections-replace-text 1 (max 1 (1- end)) (substring (vc-change--header) 0 -1))))
 
 (defun vc-change-insert-files (change files &optional largest)
   "Insert at point a folded section per entry of FILES, CHANGE's files with
