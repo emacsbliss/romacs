@@ -166,7 +166,8 @@ every sender."
             (push why errors)
             (push (list :role 'tool :text (concat "Error: " why)) items))
           (when (memq type '(gap input done)) (setq errors nil))
-          (when (memq type '(gap input arrival done)) (setq reply nil streamed nil)))))
+          (when (and (memq type '(gap input arrival done)) (not (plist-get event :unconfirmed)))
+            (setq reply nil streamed nil)))))
     ;; Compare raw replies before projecting the surviving text.
     (cl-loop for item in (nreverse items)
              for text = (unless (plist-get item :role)

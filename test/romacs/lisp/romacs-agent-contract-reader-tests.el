@@ -379,5 +379,35 @@
     (dolist (view '("messages" "activity"))
       (should-not (romacs-agent-task-read-items events view)))))
 
+(defun romacs-agent-reader-tests--steer (confirmed)
+  (romacs-agent-codex-steer-tests--chat
+    (let* ((events nil)
+           (romacs-agent-event-functions (cons (lambda (_ event) (push event events)) romacs-agent-event-functions))
+           (id (steer)))
+      (notify "item/agentMessage/delta" "itemId" "m" "delta" "Answer")
+      (notify "item/completed" "item" (romacs-mcp--object "type" "agentMessage" "id" "m" "text" "Answer"))
+      (when confirmed
+        (notify "item/started" "item" (romacs-mcp--object "type" "userMessage" "clientId" id))
+        (notify "item/completed" "item" (romacs-mcp--object "type" "agentMessage" "id" "n" "text" "Answer")))
+      (notify "turn/completed" "turn" (romacs-mcp--object "id" "t" "status" "completed"))
+      (nreverse events))))
+
+(ert-deftest romacs-agent-reader-steer-during-checkpoint ()
+  (romacs-agent-codex-steer-tests--chat
+    (romacs-agent--apply-driver-state session '(:checkpoint (:turn "t" :ack t :marker "resume" :continue "go on")))
+    (steer)
+    (notify "item/completed" "item" (romacs-mcp--object "type" "agentMessage" "id" "m" "text" "progress\nresume"))
+    (notify "turn/completed" "turn" (romacs-mcp--object "id" "t" "status" "completed"))
+    (should (equal (plist-get (romacs-agent-driver-state session) :checkpoint-ready) "resume"))
+    (should (equal (plist-get (romacs-agent-driver-state session) :renew-continuation) "go on"))))
+
+(ert-deftest romacs-agent-reader-steer-reply-identity ()
+  (dolist (confirmed '(t nil))
+    (let* ((events (romacs-agent-reader-tests--steer confirmed))
+           (expected (append '("Answer" "Combine them") (and confirmed '("Answer")))))
+      (should (equal (mapcar (lambda (items) (mapcar (lambda (item) (string-trim (plist-get item :text))) items))
+                             (list (romacs-agent-handoff-items events) (romacs-agent-task-read-items events "messages")))
+                     (list expected expected))))))
+
 (provide 'romacs-agent-contract-reader-tests)
 ;;; romacs-agent-contract-reader-tests.el ends here

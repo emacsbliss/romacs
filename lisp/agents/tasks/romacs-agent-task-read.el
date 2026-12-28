@@ -380,7 +380,7 @@ view, so is the end, failed or interrupted as it says."
   (let ((top (not (plist-get event :parent))) (activity (romacs-agent-task-read--fold-activity fold)))
     (pcase (plist-get event :type)
       ('input (romacs-agent-task-read--flush fold "completed")
-              (setf (romacs-agent-task-read--fold-replied fold) nil)
+              (unless (plist-get event :unconfirmed) (setf (romacs-agent-task-read--fold-replied fold) nil))
               (when (plist-get event :text) (romacs-agent-task-read--input fold event)))
       ('arrival (when top (romacs-agent-task-read--arrival fold event)))
       ('delta (when (and top (stringp (plist-get event :text)))
