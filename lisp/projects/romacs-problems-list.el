@@ -292,12 +292,14 @@ moving."
   (fit-window-to-buffer window 15 8))
 
 (defun romacs-problems--at-event ()
-  "The problem at point, or at a click on the mark or its indicator, or nil."
+  "The problem at point, or at a click on the mark or its indicator, or nil.
+A click selects its window, whose problems it asks for."
   (if (not (mouse-event-p last-command-event)) (car (romacs-problems (point)))
     (let* ((end (event-end last-command-event)) (at (posn-point end)))
-      ;; A click on a header or a mode line is at no text.
-      (when (integerp at)
-        (with-selected-window (posn-window end)
+      (when (window-live-p (posn-window end))
+        (select-window (posn-window end))
+        ;; A click on a header or a mode line is at no text.
+        (when (integerp at)
           (save-excursion
             (goto-char at)
             (car (or (romacs-problems (point)) (romacs-problems (pos-bol) (pos-eol))))))))))

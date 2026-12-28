@@ -73,6 +73,13 @@ text, keeps the list from showing."
      (goto-char (point-min))
      (delete-other-windows)
      (let ((last-command-event event)) (call-interactively #'flymake-show-buffer-diagnostics))
+     (should (get-buffer-window listing)))
+   ;; A click in another window asks for that one's.
+   (let ((last-command-event `(mouse-1 (,(selected-window) mode-line (9 . 9) 0))))
+     (delete-other-windows)
+     (with-selected-window (split-window) (switch-to-buffer "*scratch*"))
+     (other-window 1)
+     (call-interactively #'flymake-show-buffer-diagnostics)
      (should (get-buffer-window listing)))))
 
 (ert-deftest flymake-listing-stays-put-while-its-source-is-edited ()
