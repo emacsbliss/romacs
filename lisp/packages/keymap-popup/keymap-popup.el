@@ -1451,7 +1451,7 @@ target.  Inapt-key handling is folded into the keep-pred via
                  (plist-get active :descriptions)))
          (exit (plist-get active :exit-key))
          (controls (delq nil (mapcar #'keymap-popup--key-events
-                                     (cl-list* exit "C-u" (keymap-popup--paging-keys exit t))))))
+                                     (cl-list* exit "<escape>" "C-u" (keymap-popup--paging-keys exit t))))))
     ;; These keys are popup controls, regardless of their source bindings.
     ;; Do not advertise (or make clickable) an action they cannot execute.
     (keymap-popup--map-groups
@@ -2316,6 +2316,13 @@ recursive edit it opens (a minibuffer) sees none."
   (and keymap-popup--pressed (= (car keymap-popup--pressed) (recursion-depth))
        (cdr keymap-popup--pressed)))
 
+;; Romacs: Escape leaves every floating surface (doc/ui.org).  Unbound here it
+;; would be read as ESC, the prefix of the Meta keys.
+(defun keymap-popup--exits-p (key-str active)
+  "Whether KEY-STR leaves the popup in state ACTIVE: its exit key or Escape."
+  (or (keymap-popup--same-key-p key-str (plist-get active :exit-key))
+      (equal key-str "<escape>")))
+
 (defun keymap-popup--keep-command-p (buf session)
   "Return non-nil if the current command keeps BUF's popup SESSION open."
   (let* ((active (plist-get session :active))
@@ -2342,7 +2349,7 @@ recursive edit it opens (a minibuffer) sees none."
               keymap-popup--prefix-argument
               keymap-popup-next-page keymap-popup-previous-page
               describe-key describe-key-briefly)))
-     ((keymap-popup--same-key-p key-str (plist-get active :exit-key)) nil)
+     ((keymap-popup--exits-p key-str active) nil)
      ((eq this-command 'keyboard-quit) nil)
      ((keymap-popup--inapt-key-p buf key-str)
       ;; Lookup preceded earlier pre-command hooks.  Enforce the
@@ -2392,7 +2399,7 @@ remove the native exit hook while leaving its transient map installed."
 
 (defun keymap-popup--make-on-exit (buf)
   "Return an on-exit callback for `set-transient-map' closing BUF.
-Pops the sub-menu stack if exit-key or \\`C-g' caused the exit,
+Pops the sub-menu stack if exit-key, \\`<escape>' or \\`C-g' caused the exit,
 otherwise tears down completely."
   (lambda ()
     (when (buffer-live-p buf)
@@ -2403,7 +2410,7 @@ otherwise tears down completely."
         (unless (plist-get session :closing)
           (if (and stack
                    (not (keymap-popup--display-deleted-p session))
-                   (or (keymap-popup--same-key-p key-str (plist-get active :exit-key))
+                   (or (keymap-popup--exits-p key-str active)
                        (equal key-str "C-g")))
               (progn
                 (keymap-popup--set-session
@@ -2507,9 +2514,10 @@ C-M-v and C-M-S-v too) that neither begin EXIT-KEY nor begin with it
 
 (defun keymap-popup--core-overrides (exit-key)
   "Return alist of core overrides for EXIT-KEY and prefix toggle.
-The exit key is bound to `ignore'; the keep-pred exits on the key
-itself, so the binding only needs to exist and do nothing."
+The exit key and Escape are bound to `ignore'; the keep-pred exits on the
+key itself, so the binding only needs to exist and do nothing."
   (cl-list* (cons exit-key #'ignore)
+            (cons "<escape>" #'ignore)
             (cons "C-u" #'keymap-popup--prefix-argument)
             (mapcar (lambda (key)
                       (cons key (if (member key '("C-v" "C-M-v")) #'keymap-popup-next-page
@@ -2827,7 +2835,7 @@ Activates KEYMAP as a transient map.  Switch keys execute and re-render
 without closing.  Inapt keys are refused with \"Command unavailable\"
 and keep the popup open; outside a popup, `:inapt-if' does not block
 dispatch.  Sub-menu keys push a navigation stack.
-The exit key, \\[universal-argument], and C-v and M-v (and C-M-v and C-M-S-v:
+The exit key, Escape, \\[universal-argument], and C-v and M-v (and C-M-v and C-M-S-v:
 a popup too big for its room pages, its source keeping focus) are popup controls; source actions
 shadowed by those controls are omitted from the displayed entries.
 \\[universal-argument] toggles prefix mode.
