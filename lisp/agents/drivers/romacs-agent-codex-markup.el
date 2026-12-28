@@ -38,7 +38,8 @@
 
 (defun romacs-agent-codex-markup--literal (text)
   "Use code spans where Markdown escapes would show in chat."
-  (if (not (string-match-p "[][~*_`<>\\\\]" text)) text
+  (when (string-match-p "[\r\n]" text) (setq text (json-serialize text)))
+  (if (not (string-match-p "[][{}&|~*_`<>\\\\]" text)) text
     (let ((at 0) (width 1) (pad (if (or (string-prefix-p "`" text) (string-suffix-p "`" text)) " " "")))
       (while (string-match "`+" text at)
         (setq at (match-end 0) width (max width (1+ (- at (match-beginning 0))))))
@@ -46,29 +47,33 @@
 
 (defun romacs-agent-codex-markup--link (path place fragment)
   "Link PATH with PLACE after its name and FRAGMENT after its target."
-  (when (and path (not (string-empty-p path))
-             (not (string-match-p "[<>#\n\r\\\\]\\|\\`[[:alpha:]][[:alnum:]+.-]*:" path)))
-    (let* ((target (concat path fragment))
-           (name (file-name-nondirectory (directory-file-name path)))
+  (when (and path (not (string-blank-p path)) (not (string-match-p "[<>[:cntrl:]\\\\]" path))
+             (or (let ((case-fold-search t)) (string-match-p "\\`https://[^/?#[:space:]][^[:space:]]*\\'" path))
+                 (not (string-match-p "#\\|\\`[[:alpha:]][[:alnum:]+.-]*:" path))))
+    (let* ((target (string-replace "&" "&amp;" (concat path (unless (string-search "#" path) fragment))))
+           (file (if (string-prefix-p "https://" path t) (car (split-string path "[?#]")) path))
+           (name (file-name-nondirectory (directory-file-name file)))
            (label (concat (if (string-empty-p name) path name) place)))
       (format "[%s](%s)" (romacs-agent-codex-markup--literal label)
               (if (string-match-p "[ ()]" target) (concat "<" target ">") target)))))
 
 (defun romacs-agent-codex-markup--citation (fields)
-  "A citation showing all locators in FIELDS, nil if any would be lost."
-  (let ((page (cdr (assoc "page_number" fields))) (sheet (cdr (assoc "sheet" fields)))
-        (locators '("object_kind" "object_id" "label")))
-    (when (and (or (not page) (string-match-p "\\`[1-9][0-9]*\\'" page))
-               (cl-loop for ((key . value) . rest) on fields always
-                        (and (or (member key locators) (member key '("path" "purpose" "artifact_kind" "mode"
-                                                                     "page_number" "sheet" "range")))
-                             (not (assoc key rest)) (not (string-empty-p value)))))
-      (romacs-agent-codex-markup--link
-       (cdr (assoc "path" fields))
-       (concat (and page (concat ", p. " page)) (and sheet (concat ", " sheet))
-               (when-let* ((range (cdr (assoc "range" fields)))) (concat (if sheet " " ", ") range))
-               (mapconcat (lambda (k) (when-let* ((v (cdr (assoc k fields)))) (concat ", " v))) locators ""))
-       (and page (concat "#page=" page))))))
+  "Use each locator once and keep unused FIELDS in source order."
+  (let ((rest (reverse fields)))
+    (cl-flet ((take (key &optional pattern)
+                (when-let* ((pair (assoc key rest)) ((string-match-p (or pattern ".") (cdr pair))))
+                  (setq rest (delq pair rest))
+                  (cdr pair))))
+      (let* ((path (take "path")) (page (take "page_number" "\\`[1-9][0-9]*\\'"))
+             (sheet (take "sheet")) (range (take "range"))
+             (place (concat (and page (concat ", p. " page)) (and sheet (concat ", " sheet))
+                            (and range (concat (if sheet " " ", ") range))
+                            (mapconcat (lambda (k) (when-let* ((v (take k))) (concat ", " v)))
+                                       '("object_kind" "object_id" "label") "")))
+             (link (romacs-agent-codex-markup--link path place (and page (concat "#page=" page))))
+             (extra (cl-loop for (k . v) in (if link rest (reverse fields))
+                             collect (romacs-agent-codex-markup--literal (concat k "=" v)))))
+        (string-join (if link (cons link extra) extra) " ")))))
 
 (defun romacs-agent-codex-markup--comment-body (beg body)
   "Keep BODY inside a list item at BEG."
