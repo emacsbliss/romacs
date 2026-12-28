@@ -2484,9 +2484,9 @@ The pane header keeps a text until its buffer asks for another."
 
 (defun ibuffer--row-name ()
   "What names the row at point, a buffer's or a filter group's, or nil."
-  (cond ((get-text-property (point) 'ibuffer-filter-group-name)
-         (buffer-substring-no-properties (point) (pos-eol)))
-        ((ibuffer-current-buffer) (buffer-name (ibuffer-current-buffer)))))
+  (if-let* ((group (get-text-property (point) 'ibuffer-filter-group-name)))
+      (cons 'group group)
+    (when-let* ((buffer (ibuffer-current-buffer))) (buffer-name buffer))))
 
 (put 'ibuffer-mode 'mode-class 'special)
 (define-derived-mode ibuffer-mode special-mode "IBuffer"
