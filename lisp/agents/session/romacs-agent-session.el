@@ -159,10 +159,8 @@ THREAD itself as their id."
           (setq session (romacs-agent--create
                          :id id :harness harness :provider provider :config-dir config-dir :cwd cwd :title title
                          :harness-session thread :options options
-                         :imported (let ((file (romacs-agent-history-path harness transcript t)))
-                                     (list :path transcript
-                                           :size (file-attribute-size
-                                                  (romacs-agent-history-attributes transcript file))))))
+                         :imported (let ((info (romacs-agent-history-required-file harness transcript)))
+                                     (list :path transcript :size (file-attribute-size (cdr info))))))
           (if (romacs-agent--per-turn-p session)
               (romacs-agent--manifest session nil)
             (let ((argv (romacs-agent--argv session t)))

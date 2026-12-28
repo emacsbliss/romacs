@@ -430,7 +430,11 @@ impl Leaf<'_> {
             harness: self.parse_transcript_harness(*harness)?,
             provider: self.string_text(*provider)?,
             config_dir: self.agent_rows_opt_str(*config)?,
-            archives: options.first().is_some_and(|v| *v != Value::NIL),
+            rollouts: match options.first().copied().unwrap_or(Value::NIL) {
+                v if v == Value::NIL => transcripts::Rollouts::Plain,
+                mode if self.symbol_name_ref(mode).ok() == Some("audit") => transcripts::Rollouts::Audit,
+                _ => transcripts::Rollouts::Sessions,
+            },
         })
     }
 

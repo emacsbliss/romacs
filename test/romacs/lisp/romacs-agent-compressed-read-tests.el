@@ -1,0 +1,344 @@
+;;; romacs-agent-compressed-read-tests.el --- Archived Codex history -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(require 'ert)
+(require 'cl-lib)
+(let ((load-path (cons (file-name-directory load-file-name) load-path)))
+  (require 'romacs-agent-test-state)
+  (require 'romacs-agent-test-rollout)
+  (require 'romacs-agent-test-stored))
+(require 'romacs-agent)
+(require 'romacs-agent-codex)
+(require 'romacs-agent-history)
+(require 'romacs-agent-handoff)
+(require 'romacs-agent-task-read)
+(require 'romacs-agent-service-history)
+
+(require 'romacs-agent-renew)
+(require 'romacs-agent-service)
+(require 'romacs-agent-claude)
+
+(defun romacs-agent-compressed--renew (session switch)
+  "Try SESSION's renewal or SWITCH with its worker run inline in batch."
+  (let ((romacs-agent-providers '(("claude" :harness claude :enabled t)))
+        (deadline (+ (float-time) 5)) result launched)
+    (cl-letf (((symbol-function 'isolate-spawn)
+               (lambda (fn &rest args) (list (apply fn (seq-take-while (lambda (a) (not (keywordp a))) args)))))
+              ((symbol-function 'isolate-on-done) (lambda (future callback) (funcall callback future)))
+              ((symbol-function 'isolate-await) #'car)
+              ((symbol-function 'romacs-agent--relaunch) (lambda (&rest _) (setq launched t)))
+              ((symbol-function 'romacs-agent--launch) (lambda (&rest _) (setq launched t)))
+              ((symbol-function 'romacs-agent--line) (lambda (&rest _) (setq launched t))))
+      (let ((then (lambda (value) (setq result value))))
+        (if switch (romacs-agent-switch-harness session "claude" nil nil nil then)
+          (romacs-agent-renew session nil then)))
+      (while (and (not launched) (not result) (< (float-time) deadline)) (accept-process-output nil 0.02))
+      (should-not launched)
+      (should (string-search "The conversation is unchanged" (plist-get result :error))))))
+
+(ert-deftest romacs-agent-compressed-read-refuses-loss ()
+  (dolist (broken '(cache archive))
+    (dolist (switch '(nil t))
+      (ert-info ((format "%s switch=%s" broken switch))
+        (romacs-agent-compressed--with
+          (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+                (romacs-agent--sessions (make-hash-table :test #'equal)))
+            (setenv "XDG_STATE_HOME" root)
+            (setq session (romacs-agent--create :id id :provider "codex" :harness 'codex :harness-session id
+                                               :config-dir root :cwd root :title "Saved" :state 'idle :turns 2))
+            (romacs-agent--manifest session nil)
+            (with-temp-file (expand-file-name "host.json" (romacs-agent-dir session)) (insert "{\"ring\":true}"))
+            (with-temp-file (if (eq broken 'archive) archive (expand-file-name "cache" root)) (insert "bad"))
+            (romacs-agent-compressed--renew session switch)
+            (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 1))))))))
+
+(ert-deftest romacs-agent-compressed-read-older-gap ()
+  (romacs-agent-compressed--with
+    (with-temp-file archive (insert "bad"))
+    (setf (romacs-agent-imported session) (list :path archive :harness 'codex))
+    (let ((brief (romacs-agent-handoff-conversation '((:type input :text "Healthy")) session)))
+      (should (string-search "Gap in history" (prin1-to-string brief)))
+      (should (string-search "Healthy" (prin1-to-string brief))))))
+
+(ert-deftest romacs-agent-compressed-read-evicted ()
+  (romacs-agent-compressed--with
+    (let ((unpack (symbol-function 'romacs-agent-codex-history--unpack)) (calls 0))
+      (cl-letf (((symbol-function 'romacs-agent-codex-history--unpack)
+                 (lambda (source)
+                   (let ((copy (funcall unpack source)))
+                     (when (= 1 (cl-incf calls)) (delete-file copy))
+                     copy))))
+        (should (string-search "Last reply" (prin1-to-string (romacs-agent-task-read-events session))))
+        (should (= 2 calls))))))
+
+(ert-deftest romacs-agent-compressed-read-longer-quit ()
+  (romacs-agent-compressed--with
+    (setq chat (romacs-agent-log-chat session))
+    (with-current-buffer chat
+      (let ((before (buffer-string)) stopped)
+        (cl-letf (((symbol-function 'romacs-agent-log-ring-snapshot) (lambda (_) (signal 'quit nil))))
+          (condition-case nil
+              (romacs-agent-log--redraw-session session (list :after 2 :meta (romacs-mcp--object "seq" 3)))
+            (quit (setq stopped t))))
+        (should stopped)
+        (should (equal (buffer-string) before))))))
+
+(ert-deftest romacs-agent-compressed-read-stale-cursor ()
+  (romacs-agent-compressed--with
+    (let* ((other "22222222-2222-4222-8222-222222222222")
+           (new (string-replace id other plain))
+           (ops (list :index (list nil) :unit-budget 100000 :epoch (lambda (_) 1)
+                      :adapter #'symbol-name :bounded (lambda (evs _) (vconcat (mapcar #'prin1-to-string evs))))))
+      (with-temp-file new
+        (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Newest\"}}\n"))
+      (romacs-agent--record-segment session 'codex root other)
+      (cl-labels ((page (seq)
+                    (romacs-agent-service-history-read nil ops session seq nil 3 100))
+                  (earlier ()
+                    (let ((first (page 0)))
+                      (should (string-search "Newest" (json-serialize first)))
+                      (1- (gethash "from" first))))
+                  (stale (seq)
+                    (let ((reply (page seq)))
+                      (should (eq (gethash "reset" reply) t))
+                      (should (equal (gethash "units" reply) [])))))
+        (let ((before (earlier)))
+          (with-temp-file archive (insert "corrupt"))
+          (should (string-search "Gap in history" (json-serialize (page before)))))
+        (let ((broken (earlier)) (coding-system-for-write 'no-conversion))
+          (write-region romacs-agent-compressed--sample nil archive nil 'silent)
+          (should (string-search "Gap in history" (json-serialize (page broken)))))
+        (let ((saved (earlier)))
+          (should (string-search "First prompt" (json-serialize (page saved))))
+          (setf (plist-get ops :index) (list nil))
+          (stale saved))
+        (let ((saved (earlier)))
+          (write-region "{}\n" nil new t 'silent)
+          (should (string-search "First prompt" (json-serialize (page saved))))
+          (with-temp-file plain (insert "{}\n"))
+          (stale saved))))))
+
+(ert-deftest romacs-agent-compressed-read-newer-redraw ()
+  (romacs-agent-compressed--with
+    (setq chat (romacs-agent-log-chat session))
+    (with-current-buffer chat
+      (let ((unpack (symbol-function 'romacs-agent-codex-history--unpack))
+            (newer (list :meta (romacs-mcp--object "seq" 3 "logPath" plain "logEnd" 0)
+                         :records '((:type error :text "More recent")))))
+        (cl-letf (((symbol-function 'romacs-agent-codex-history--unpack)
+                   (lambda (path) (romacs-agent-log--redraw-session session newer) (funcall unpack path))))
+          (romacs-agent-log--redraw-session session))
+        (should (string-search "More recent" (buffer-string)))
+        (should-not (string-search "Last reply" (buffer-string)))))))
+
+(ert-deftest romacs-agent-compressed-read-wait-twice ()
+  (romacs-agent-compressed--with
+    (setq chat (romacs-agent-log-chat session))
+    (with-current-buffer chat
+      (let ((snap (list :meta (romacs-mcp--object "seq" 0))))
+        (romacs-agent-log--wait)
+        (romacs-agent-log-fill-meanwhile session '(:type error :text "No record"))
+        (cl-letf (((symbol-function 'romacs-agent-log--go-on) (lambda (&rest _) (romacs-agent-log--wait))))
+          (romacs-agent-log--redraw-session session snap))
+        (romacs-agent-log--redraw-session session snap)
+        (should (= (how-many "No record" (point-min) (point-max)) 1))))))
+
+(ert-deftest romacs-agent-compressed-read-no-turn ()
+  (romacs-agent-compressed--with
+    (setf (romacs-agent-imported session) (list :path archive :harness 'codex))
+    (with-temp-file archive (insert "corrupt"))
+    (should-error (romacs-agent-handoff-conversation nil session) :type 'romacs-agent-history-unreadable)
+    (delete-file archive)
+    (cl-letf (((symbol-function 'romacs-agent-handoff--ring)
+               (lambda (_) (list :meta (romacs-mcp--object "logPath" plain "logEnd" 42)))))
+      (should-error (romacs-agent-handoff-native-items session t) :type 'romacs-agent-history-unreadable))))
+
+(ert-deftest romacs-agent-compressed-read-clear ()
+  (romacs-agent-compressed--with
+    (let ((romacs-agent--sessions (make-hash-table :test #'equal)) read submitted)
+      (setenv "XDG_STATE_HOME" root)
+      (setq session (romacs-agent--create :id id :provider "codex" :harness 'codex :harness-session id
+                                         :config-dir root :cwd root :title "Saved" :state 'idle :turns 2))
+      (with-temp-file archive (insert "broken"))
+      (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) (setq read t)))
+                ((symbol-function 'romacs-agent-renew--journal) (lambda (&rest _) (setq submitted t))))
+        (romacs-agent-clear-soon session)
+        (let ((end (+ (float-time) 3)))
+          (while (and (not (or read submitted)) (< (float-time) end)) (accept-process-output nil 0.02)))
+        (should-not read)
+        (should submitted)))))
+
+(ert-deftest romacs-agent-compressed-read-fallback-quit ()
+  (romacs-agent-compressed--with
+    (require 'romacs-agent-agy)
+    (setq chat (romacs-agent-log-chat session))
+    (with-current-buffer chat
+      (setf (romacs-agent-harness session) 'agy
+            (romacs-agent-dir session) root
+            (romacs-agent-imported session) (list :path archive :harness 'codex))
+      (romacs-agent--set-segments session nil)
+      (let ((before (buffer-string)) stopped)
+        (cl-letf (((symbol-function 'romacs-agent-codex-history--unpack) (lambda (_) (signal 'quit nil))))
+          (condition-case nil (romacs-agent-log--redraw-session session) (quit (setq stopped t))))
+        (should stopped)
+        (should (equal before (buffer-string)))))))
+
+(ert-deftest romacs-agent-compressed-read-required ()
+  "Each required opening stops at its own failure and counts it once."
+  (romacs-agent-compressed--with
+    (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      (setenv "XDG_STATE_HOME" root)
+      (with-temp-file archive (insert "corrupt"))
+      (should-error (romacs-agent-history-find 'codex root id) :type 'user-error)
+      (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts 0) 1))
+      (should-error (romacs-agent--import-create id 'codex id archive root "Test" "codex" root nil) :type 'user-error)
+      (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts 0) 2))
+      (setf (romacs-agent-imported session) (list :path archive :harness 'codex))
+      (should-error (romacs-agent-handoff-thread session '((:type gap :text "More omitted")))
+                    :type 'romacs-agent-history-unreadable))))
+
+(ert-deftest romacs-agent-compressed-read-open-error ()
+  (romacs-agent-compressed--with
+    (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      (cl-letf (((symbol-function 'romacs--harness-log-open) (lambda (&rest _) (error "Open failed"))))
+        (should (string-search "Gap in history" (prin1-to-string (romacs-agent-task-read-events session))))
+        (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 1))
+        (should-error (romacs-agent-handoff-native-items session) :type 'romacs-agent-history-unreadable)
+        (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 2))))))
+
+(ert-deftest romacs-agent-compressed-read-reopen ()
+  "A lost session or connection restarts Earlier once, never the first page."
+  (require 'romacs-agent-remote)
+  (romacs-agent-compressed--with
+    (let* ((other "22222222-2222-4222-8222-222222222222")
+           (rpc (romacs-agent-rpc-make nil (romacs-agent-service--peer-make)))
+           (client (romacs-agent-client--make))
+           (source (romacs-agent-remote--make :client client))
+           (romacs-agent--sessions (make-hash-table :test #'equal))
+           (romacs-agent-client-session-functions '(romacs-agent-client--followed))
+           (opens 0) drawn
+           (romacs-agent-client-follow-functions
+            (list (lambda (_client _id notice) (when (eq (car notice) 'drawn) (push notice drawn))))))
+      (puthash id session romacs-agent--sessions)
+      (with-temp-file (string-replace id other plain)
+        (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"New turn\"}}\n"))
+      (romacs-agent--record-segment session 'codex root other)
+      (cl-letf (((symbol-function 'romacs-agent-client-request)
+                 (lambda (_ method params then)
+                   (funcall then
+                            (pcase method
+                              ("agents/session.open"
+                               (should (<= (cl-incf opens) 3))
+                               (romacs-agent-rpc-object "revision" 0 "cursor" (romacs-agent-service--cursor session 0)))
+                              ("agents/session.history" (romacs-agent-service--history rpc params)))
+                            nil))))
+        (romacs-agent-client-follow client id 3 100)
+        (dolist (lost '(session connection))
+          (let ((from (nth 2 (car drawn))))
+            (should (< from 0))
+            (if (eq lost 'session)
+                (progn (romacs-agent-service--close rpc (romacs-agent-rpc-object "id" id))
+                       (with-temp-file archive (insert "corrupt")))
+              (setq rpc (romacs-agent-rpc-make nil (romacs-agent-service--peer-make)))
+              (let ((coding-system-for-write 'no-conversion))
+                (write-region romacs-agent-compressed--sample nil archive nil 'silent)))
+            (with-temp-buffer
+              (let ((romacs-agent-log--from from) (romacs-agent-remote--earlier (list from)))
+                (romacs-agent-client-earlier
+                 client id (1- from) 3 100
+                 (lambda (answer)
+                   (should (equal answer '(reset)))
+                   (romacs-agent-remote--earlier-read
+                    (current-buffer) source client session romacs-agent-remote--earlier answer)))))))
+        (should (= opens 3))
+        (should (= (length drawn) 3))
+        (dolist (snapshot drawn) (should (string-search "New turn" (prin1-to-string snapshot))))
+        (romacs-agent-client-earlier client id (1- (nth 2 (car drawn))) 3 100
+                                     (lambda (answer)
+                                       (should (string-search "First prompt" (prin1-to-string answer)))
+                                       (should-not (string-search "New turn" (prin1-to-string answer)))))))))
+
+(ert-deftest romacs-agent-compressed-read-shift-within-run ()
+  "A cursor in a joined run depends on the lengths of its earlier files."
+  (romacs-agent-compressed--with
+    (let* ((other (expand-file-name "next.jsonl" root))
+           (ops (list :index (list nil) :bounded (lambda (evs _) (vconcat (mapcar #'prin1-to-string evs)))))
+           (plan (list (list :kind 'paged :harness 'claude :paths (list plain other))))
+           (romacs-agent-history-page '(1 65536 65536)))
+      (cl-labels ((turn (text) (concat "{\"type\":\"user\",\"message\":{\"content\":\"" text "\"}}\n")))
+        (with-temp-file plain (insert (turn "first")))
+        (with-temp-file other (insert (turn "second") (turn "last")))
+        (cl-letf (((symbol-function 'romacs-agent-history-segment-plan) (lambda (_) plan)))
+          (let* ((first (romacs-agent-service-history--log-page ops session nil 0))
+                 (earlier (1- (plist-get first :from))))
+            (should-not (plist-get (romacs-agent-service-history--log-page ops session nil earlier) :reset))
+            (write-region "{}\n" nil plain t 'silent)
+            (should (plist-get (romacs-agent-service-history--log-page ops session nil earlier) :reset))))))))
+
+(ert-deftest romacs-agent-compressed-read-missing-import ()
+  "A missing plain import says it is gone. A promised Codex prefix is a counted gap."
+  (require 'romacs-agent-agy)
+  (dolist (case '((claude nil) (codex 42) (claude 42)))
+    (ert-info ((format "Import %S" case))
+      (romacs-agent-compressed--with
+        (delete-file archive)
+        (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+          (romacs-agent--set-segments session nil)
+          (setf (romacs-agent-harness session) 'agy
+                (romacs-agent-dir session) root
+                (romacs-agent-imported session) (list :path plain :harness (car case) :size (cadr case)))
+          (setq chat (romacs-agent-log-chat session))
+          (with-current-buffer chat
+            (if (eq (car case) 'codex)
+                (progn
+                  (should (string-search "Gap in history" (buffer-string)))
+                  (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts 0) 1)))
+              (should (string-search (concat (abbreviate-file-name plain) " is gone") (buffer-string)))
+              (should (zerop (hash-table-count romacs-agent--audit-counts))))))))))
+
+(ert-deftest romacs-agent-compressed-read-overlapping-opens ()
+  "A late first page cannot replace the next opening's recovered index."
+  (romacs-agent-compressed--with
+    (let* ((rpc (romacs-agent-rpc-make nil (romacs-agent-service--peer-make)))
+           (romacs-agent--sessions (make-hash-table :test #'equal))
+           (index (symbol-function 'romacs-agent-service-history--indexed-runs))
+           (other "22222222-2222-4222-8222-222222222222")
+           newest)
+      (puthash id session romacs-agent--sessions)
+      (with-temp-file (string-replace id other plain)
+        (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Newest\"}}\n"))
+      (romacs-agent--record-segment session 'codex root other)
+      (with-temp-file archive (insert "corrupt"))
+      (cl-labels ((page (seq)
+                    (romacs-agent-service--history rpc (romacs-agent-rpc-object "id" id "upto" seq))))
+        (cl-letf (((symbol-function 'romacs-agent-service-history--indexed-runs)
+                   (lambda (&rest args)
+                     (prog1 (apply index args)
+                       (let ((coding-system-for-write 'no-conversion))
+                         (write-region romacs-agent-compressed--sample nil archive nil 'silent))
+                       (cl-letf (((symbol-function 'romacs-agent-service-history--indexed-runs) index))
+                         (setq newest (page 0)))))))
+          (page 0))
+        (should (string-search "Newest" (json-serialize newest)))
+        (should (string-search "First prompt" (json-serialize (page (1- (gethash "from" newest))))))))))
+
+(ert-deftest romacs-agent-compressed-read-empty-before-gap ()
+  "An empty file occupies no position and must not consume the next run's index."
+  (romacs-agent-compressed--with
+    (let* ((empty (expand-file-name "empty.jsonl" root))
+           (new (expand-file-name "new.jsonl" root))
+           (plan (list (list :kind 'paged :harness 'claude :paths (list empty))
+                       (list :kind 'paged :harness 'codex :paths (list archive))
+                       (list :kind 'paged :harness 'claude :paths (list new))))
+           (romacs-agent--audit-counts (make-hash-table :test #'equal))
+           (ops (list :index (list nil) :bounded (lambda (evs _) (vconcat (mapcar #'prin1-to-string evs))))))
+      (with-temp-file empty)
+      (with-temp-file new (insert "{\"type\":\"user\",\"message\":{\"content\":\"Newest\"}}\n"))
+      (cl-letf (((symbol-function 'romacs-agent-history-segment-plan) (lambda (_) plan)))
+        (let* ((first (romacs-agent-service-history--log-page ops session nil 0))
+               (earlier (1- (plist-get first :from))))
+          (with-temp-file archive (insert "corrupt"))
+          (dotimes (_ 2)
+            (should (string-search "Gap in history"
+                                   (prin1-to-string (romacs-agent-service-history--log-page ops session nil earlier)))))
+          (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts 0) 1)))))))

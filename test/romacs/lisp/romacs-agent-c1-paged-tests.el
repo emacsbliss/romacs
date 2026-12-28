@@ -158,7 +158,7 @@
                  (romacs-agent-history--descriptions (make-hash-table :test #'equal))
                  (romacs-agent-history--listing nil)
                  (other (expand-file-name "other" root))
-                 (scans nil)
+                 (scans nil) (submitted 0)
                  (paths (lambda (dir first)
                           (mapcar (lambda (n) (car (romacs-agent-c1-tests--external dir h (+ first n) 1 (+ first n))))
                                   '(4 3 2 1))))
@@ -176,12 +176,16 @@
                       ((symbol-function 'romacs--agent-transcripts-scan)
                        (lambda (places limit cache)
                          (unless (integerp places) (push (car places) scans))
+                         (cl-incf submitted (length cache))
                          (funcall scan places limit cache))))
               (romacs-agent-history-list)
               (should (equal (mapcar (lambda (item) (plist-get item :path)) (romacs-agent-history-items))
                              (append (seq-take free 2) (seq-take deep 2))))
               ;; Even the home needing two batches was ranked only once.
-              (should (equal (nreverse scans) (list root other))))))
+              (should (equal (nreverse scans) (list root other)))
+              ;; A relist submits each cached generation once across both folders.
+              (romacs-agent-history-list)
+              (should (= submitted 78)))))
       (delete-directory root t))))
 
 (ert-deftest romacs-agent-c1-abandoned-history ()

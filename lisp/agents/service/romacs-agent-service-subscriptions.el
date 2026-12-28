@@ -407,6 +407,7 @@ It reads nothing."
   "`agents/session.close': session ID's subscription let go."
   (let ((id (gethash "id" params)))
     (romacs-agent-service--drop-completion (romacs-agent-rpc-data rpc) id)
+    (remhash id (romacs-agent-service--peer-indexes (romacs-agent-rpc-data rpc)))
     (remhash id (romacs-agent-service--peer-open (romacs-agent-rpc-data rpc)))
     (unless (romacs-agent-service--subscriptions id) (remhash id romacs-agent-service--units))
     (romacs-agent-rpc-object)))

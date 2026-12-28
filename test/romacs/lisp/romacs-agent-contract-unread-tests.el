@@ -66,7 +66,13 @@
          "KLUv/QRYdQMAckYVGYC3Ovb9R8KJmNpGOJbFDGr67eE40JgCFgLE7jqvA/zBCssgKMbrC5dtpbwyws"
          "ukxo8Tuw4YGQ/LxeaYAzjGyMicIKNqBaKci5U+k9HYe39GvkPUSQgAQxlAc3fHDGgojw5rBQRA6VoN"
          "rgyDti2n"))
-       nil archive nil 'silent))
+       nil archive nil 'silent)
+      ;; An archived conversation remains auditable after leaving the board.
+      (let ((folder (expand-file-name "archived_sessions/" dir)))
+        (make-directory folder)
+        (copy-file archive folder)
+        (with-temp-file (expand-file-name "rollout-old.jsonl" folder)
+          (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"ArchivedEvent\"}}\n"))))
     (dotimes (_ 2)
       (let ((handle (romacs--harness-log-open (list codex) 'codex)))
         (unwind-protect (romacs-agent-history-page 'codex handle)
@@ -75,7 +81,7 @@
       (should (= (cl-count "FutureItem" issues :key (lambda (ev) (plist-get (cddr ev) :reason)) :test #'equal) 1))
       (let ((rows (romacs-agent-history-audit)))
         (dolist (row '((claude "queued_command" 1) (claude "invalid" 1)
-                       (codex "FutureItem" 1) (codex "ArchivedItem" 1)))
+                       (codex "FutureItem" 1) (codex "ArchivedItem" 2) (codex "ArchivedEvent" 1)))
           (should (member row rows)))
         (dolist (name '("unreadable" "compressed"))
           (should-not (assoc name (mapcar #'cdr rows))))

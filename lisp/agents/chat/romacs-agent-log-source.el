@@ -65,6 +65,16 @@ before it; nil when none has, or its host is still to answer.")
 (defvar-local romacs-agent-log--awaited nil
   "The `romacs-agent-log-fill-wait' of a chat that lacks records its live
 host has sent, until it has them: those that come meanwhile are not drawn.")
+
+(defun romacs-agent-log--resume-tail (selections window)
+  "Install SELECTIONS and WINDOW for the incoming ring snapshot."
+  (setq romacs-agent-log--selections selections romacs-agent-log--ring window)
+  (when window (romacs-agent-log--begin-at 'ring)))
+
+(defun romacs-agent-log--resume-wait (wait)
+  "Keep WAIT as this chat's outstanding request."
+  (setq romacs-agent-log--awaited wait))
+
 (defvar-local romacs-agent-log--earlier-segments nil
   "Earlier segment-plan runs above the active transcript handle.")
 
@@ -201,25 +211,23 @@ source takes this editor's commands only (`romacs-agent-log--commands-p')."
 
 ;;; Replay
 
-(defun romacs-agent-log--replay (session from end)
-  "Draw SESSION's records from place FROM to place END at the transcript's
-end, replayed into a copy so the session is not touched."
-  (let ((scratch (romacs-agent-replay-copy session from)) (buffer (current-buffer)))
-    ;; Its message is the live session's: a delta before the first message
-    ;; begun here is of none, and marks none as streamed, so that one is
-    ;; drawn whole whose own deltas are passed over.
+(defun romacs-agent-log--replay-copy (session from)
+  "A replay of SESSION from FROM must not inherit the live message.
+Otherwise a delta before the first message here marks the live one as
+streamed, suppressing the whole reply when its deltas are skipped."
+  (let ((scratch (romacs-agent-replay-copy session from)))
     (romacs-agent--clear-message scratch)
-    (let ((romacs-agent-event-functions
-           (list (lambda (_ event)
-                   (with-current-buffer buffer
-                     (let ((romacs-agent-log--replaying scratch))
-                       (romacs-agent-log-draw session event))
-                     (when-let* ((seq (plist-get event :seq))) (setq romacs-agent-log--seq (max romacs-agent-log--seq seq))))))))
-      ;; What a whole record says again is drawn from that.
-      (romacs-agent-log-work-at-once
-        (romacs-agent--read-journal session (lambda (record) (romacs-agent-replay-record scratch record)) from end
-                                    (romacs-agent--harness-get session :streamed-skip))))
-    (romacs-agent-log--close-stream)))
+    scratch))
+
+(defun romacs-agent-log--replay (session from end &optional defer)
+  "Replay SESSION's records from FROM to END into a scratch copy.
+With DEFER, read now and return a function to draw after a redraw commits."
+  (let ((scratch (romacs-agent-log--replay-copy session from)) records)
+    (romacs-agent--read-journal session (lambda (record) (push record records)) from end
+                                (romacs-agent--harness-get session :streamed-skip))
+    (setq records (nreverse records))
+    (let ((draw (lambda () (romacs-agent-log--replay-ring session records nil nil scratch))))
+      (if defer draw (funcall draw)))))
 
 (defun romacs-agent-log--earlier-line (from)
   "Format the earlier-turns marker for position FROM."
@@ -251,18 +259,21 @@ its first line says so.  Return the position after that line."
       (dolist (event events) (romacs-agent-log-draw session event)))
     (romacs-agent-log--close-stream)))
 
-(defun romacs-agent-log-prepare-imported (session imported)
+(defun romacs-agent-log-prepare-imported (session imported &optional required)
   "Read for SESSION the end of the harness transcript IMPORTED names (:path,
 :size): a page of it where its harness reads it a page at a time
 \=(`romacs-agent-history-open-page'), its unread rest kept to draw above as
 asked; from a prompt on otherwise (`romacs-agent-history-events').
+With REQUIRED, signal a read failure instead of drawing a gap.
 Return (DRAW . REST) without changing the chat. DRAW returns the events
 it draws. REST is nil or (HANDLE . HARNESS). Close HANDLE if discarding it."
   (let* ((path (plist-get imported :path))
          (harness (or (plist-get imported :harness) (romacs-agent-harness session)))
          (paged (romacs-agent-history-paged-p harness))
-         (read (if paged (romacs-agent-history-open-page harness imported)
-                 (romacs-agent-history-events harness imported)))
+         (result (romacs-agent-history-read-segment
+                  harness (if paged #'romacs-agent-history-open-page #'romacs-agent-history-events)
+                  harness imported))
+         (read (if required (romacs-agent-history-require result) (romacs-agent-history-gap result)))
          (handle (and paged (cdr read))))
     (cons (lambda ()
             (if (null read)
@@ -377,7 +388,8 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
 
 (defun romacs-agent-log--open-run (session run)
   "Open RUN with SESSION's recorded senders and model selections."
-  (romacs-agent-history-open-run run :session session :selections romacs-agent-log--selections))
+  (romacs-agent-history-gap
+   (romacs-agent-history-open-run run :session session :selections romacs-agent-log--selections)))
 
 (defun romacs-agent-log--pop-earlier-segment (session)
   "Draw the newest remaining earlier segment of SESSION above the chat."
@@ -517,16 +529,15 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
             events))
       (unless ready (romacs-agent-log--close-transcript)))))
 
-(defun romacs-agent-log--draw-segment-plan (session plan)
-  "Draw SESSION's segment PLAN in order, returning non-nil when anything drew."
+(defun romacs-agent-log--draw-segment-plan (session plan opened)
+  "Draw SESSION's segment PLAN from OPENED without reopening any log."
   (let ((split (romacs-agent-log--split-plan plan)))
     (if (null split)
         (progn
           (dolist (seg plan) (romacs-agent-log--draw-missing-segment seg))
           (and plan t))
       (pcase-let* ((`(,before ,last-run ,after) split)
-                   (harness (plist-get last-run :harness))
-                   (opened (romacs-agent-log--open-run session last-run)))
+                   (harness (plist-get last-run :harness)))
         (when (and opened (or (car opened) (cdr opened)))
           (let ((inline-before (and before (null (cdr opened))
                                     (cl-every (lambda (r) (not (romacs-agent-log--renderable-run-p r))) before))))
@@ -539,23 +550,44 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
               (dolist (seg after) (romacs-agent-log--draw-missing-segment seg))
               (or events t))))))))
 
-(defun romacs-agent-log--replay-ring (session records &optional keep-stream window)
+(defun romacs-agent-log--prepare-tail (session records running window)
+  "Read just far enough into RECORDS to know whether WINDOW has an entry.
+Continue from that record's state when drawing SESSION's RUNNING tail.
+In particular, approvals must be drawn before their answers are replayed."
+  (let ((scratch (romacs-agent-log--replay-copy session nil)) pending)
+    (let ((romacs-agent-event-functions
+           (list (lambda (_ event)
+                   (dolist (draw (romacs-agent-log-ring-take window event)) (push draw pending))))))
+      (while (and records (not (romacs-agent-log-ring-window-started window)))
+        (let ((record (pop records)))
+          (if (hash-table-p record) (romacs-agent-replay-record scratch record)
+            (push 'close pending)
+            (push record pending)))))
+    (setq pending (nreverse pending))
+    (lambda ()
+      (let ((romacs-agent-log--replaying scratch))
+        (romacs-agent-log-work-at-once
+          (dolist (event pending)
+            (if (eq event 'close) (romacs-agent-log--close-stream)
+              (romacs-agent-log-draw session event)))))
+      (romacs-agent-log--replay-ring session records running window scratch))))
+
+(defun romacs-agent-log--replay-ring (session records &optional keep-stream window scratch)
   "Replay ring RECORDS into the current chat for SESSION; one that is an
 event (a `large' record's) is drawn as it is.
 When KEEP-STREAM is non-nil, leave any open streaming block unclosed.
-WINDOW, when given, says which of their events to draw."
-  (let* ((scratch (romacs-agent-replay-copy session nil))
+WINDOW says which events to draw. SCRATCH may continue a prepared replay."
+  (let* ((scratch (or scratch (romacs-agent-log--replay-copy session nil)))
          (buffer (current-buffer))
          (draw (lambda (event)
                  (let ((romacs-agent-log--replaying scratch))
                    (romacs-agent-log-draw session event)))))
-    (romacs-agent--clear-message scratch)
     (let ((romacs-agent-event-functions
            (list (lambda (_ event)
                    (with-current-buffer buffer
                      (mapc draw (if window (romacs-agent-log-ring-take window event) (list event)))
                      (when-let* ((seq (plist-get event :seq)))
-                       (setq romacs-agent-log--seq (max romacs-agent-log--seq seq))))))))
+                       (romacs-agent-log--advance seq)))))))
       (romacs-agent-log-work-at-once
         (dolist (record records)
           (if (hash-table-p record)

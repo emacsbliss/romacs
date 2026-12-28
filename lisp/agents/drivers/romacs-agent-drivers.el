@@ -338,17 +338,68 @@ that `require' can locate on `load-path'."
   "How HARNESS's history is read: its driver's :history KEY."
   (plist-get (plist-get (romacs-agent--driver-of harness) :history) key))
 
+(define-error 'romacs-agent-history-unreadable "Cannot read history" 'user-error)
+
+(define-error 'romacs-agent-history-evicted "Decoded history was evicted" 'romacs-agent-history-unreadable)
+
+(cl-defstruct (romacs-agent-history-failure (:copier nil))
+  "The original error of a segment already counted as unreadable."
+  error)
+
+(defun romacs-agent-history-read-segment (harness reader &rest args)
+  "Read one HARNESS segment with READER and ARGS.
+Return its result or a counted failure, never a synthetic event.
+A quit cancels the caller and is not a failure."
+  (condition-case err
+      (apply reader args)
+    ((romacs-agent-history-unreadable file-error)
+     (romacs-agent--unread harness "unreadable")
+     (make-romacs-agent-history-failure :error err))))
+
+(defun romacs-agent-history-require (read)
+  "Return READ, propagating its original error if the segment is required."
+  (if (romacs-agent-history-failure-p read)
+      (let ((err (romacs-agent-history-failure-error read))) (signal (car err) (cdr err)))
+    read))
+
+(defun romacs-agent-history-gap (read &optional kind)
+  "Present a failed READ as one visible gap of KIND, else return READ."
+  (if (romacs-agent-history-failure-p read)
+      (list (list (list :type (or kind 'status) :text "Gap in history: unreadable log")))
+    read))
+
+(defun romacs-agent-history-log-key (harness path)
+  "The writable name of HARNESS's PATH, independent of compression."
+  (funcall (or (romacs-agent-history--get harness :plain-path) #'identity) path))
+
 (defun romacs-agent-history-path (harness source &optional read)
   "The current source for HARNESS's SOURCE, or with READ its readable copy.
 The latter is for an immediate read only. Never save it."
-  (let ((resolve (romacs-agent-history--get harness (if read :read-path :source-path))))
-    (if resolve (funcall resolve source) source)))
+  (let* ((resolve (romacs-agent-history--get harness :source-path))
+         (path (if resolve (funcall resolve source) source))
+         (prepare (and read (romacs-agent-history--get harness :read-path))))
+    (if prepare (funcall prepare path) path)))
 
 (defun romacs-agent-history-attributes (source file)
   "Attributes of readable FILE. Signal if SOURCE's temporary copy was evicted."
   (or (and (file-readable-p file) (file-attributes file))
-      (unless (equal source file)
-        (user-error "Compressed history unavailable, try opening it again"))))
+      (if (equal source file)
+          (signal 'romacs-agent-history-unreadable '("Transcript is unavailable"))
+        (signal 'romacs-agent-history-evicted nil))))
+
+(defun romacs-agent-history-inspect (harness path)
+  "Return (FILE . ATTRIBUTES) for HARNESS's PATH, retrying an evicted copy."
+  (let ((file (romacs-agent-history-path harness path t)))
+    (condition-case nil
+        (cons file (romacs-agent-history-attributes path file))
+      (romacs-agent-history-evicted
+       (setq file (romacs-agent-history-path harness path t))
+       (cons file (romacs-agent-history-attributes path file))))))
+
+(defun romacs-agent-history-required-file (harness path)
+  "Inspect HARNESS's PATH before importing it, counting and signalling failure."
+  (romacs-agent-history-require
+   (romacs-agent-history-read-segment harness #'romacs-agent-history-inspect harness path)))
 
 (defvar romacs-agent--unread-seen (make-hash-table :test #'equal))
 (defvar romacs-agent--audit-counts nil)

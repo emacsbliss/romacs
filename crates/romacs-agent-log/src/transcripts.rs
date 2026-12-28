@@ -33,6 +33,14 @@ impl TranscriptHarness {
     }
 }
 
+/// Which Codex rollouts a caller wants to discover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rollouts {
+    Plain,
+    Sessions,
+    Audit,
+}
+
 /// One configured harness history directory to scan.
 #[derive(Clone, Debug)]
 pub struct TranscriptPlace {
@@ -40,7 +48,7 @@ pub struct TranscriptPlace {
     pub harness: TranscriptHarness,
     pub provider: String,
     pub config_dir: Option<String>,
-    pub archives: bool,
+    pub rollouts: Rollouts,
 }
 
 /// Outcome of reading a single transcript head.
@@ -119,23 +127,24 @@ fn plain_sibling(path: &Path) -> bool {
     path.with_extension("").is_file()
 }
 
-fn discover_codex(dir: &Path, archives: bool, stop: super::Stop<'_>) -> Vec<(PathBuf, u64, f64)> {
-    let mut found = Vec::new();
+fn discover_codex(dir: &Path, rollouts: Rollouts, stop: super::Stop<'_>) -> Vec<(PathBuf, u64, f64)> {
     // The folder dates the first turn. A resumed conversation can be anywhere.
-    for year in numeric_subdirs(&dir.join("sessions")).take_while(|_| !stop()) {
-        for month in numeric_subdirs(&year).take_while(|_| !stop()) {
-            for day in numeric_subdirs(&month).take_while(|_| !stop()) {
-                for (name, path) in read_dir_entries(&day).take_while(|_| !stop()) {
-                    if !name.starts_with("rollout-") { continue; }
-                    // Select the source before ordering: an old plain sibling
-                    // wins even if the archive would rank above the cutoff.
-                    let archive = archives && name.ends_with(".jsonl.zst") && !plain_sibling(&path);
-                    if (name.strip_suffix(".jsonl").is_some() || archive)
-                        && let Some((size, mtime)) = statx_size_mtime(&path)
-                    {
-                        found.push((path, size, mtime));
-                    }
-                }
+    let days = numeric_subdirs(&dir.join("sessions"))
+        .take_while(|_| !stop())
+        .flat_map(|year| numeric_subdirs(&year))
+        .take_while(|_| !stop())
+        .flat_map(|month| numeric_subdirs(&month));
+    let archived = (rollouts == Rollouts::Audit).then(|| dir.join("archived_sessions"));
+    let mut found = Vec::new();
+    for folder in days.chain(archived).take_while(|_| !stop()) {
+        for (name, path) in read_dir_entries(&folder).take_while(|_| !stop()) {
+            if !name.starts_with("rollout-") { continue; }
+            // Prefer a plain sibling before ranking by date.
+            let archive = rollouts != Rollouts::Plain && name.ends_with(".jsonl.zst") && !plain_sibling(&path);
+            if (name.strip_suffix(".jsonl").is_some() || archive)
+                && let Some((size, mtime)) = statx_size_mtime(&path)
+            {
+                found.push((path, size, mtime));
             }
         }
     }
@@ -290,7 +299,7 @@ impl Walk {
     ) -> Self {
         let mut found = match place.harness {
             TranscriptHarness::Claude => discover_claude(&place.dir, stop),
-            TranscriptHarness::Codex => discover_codex(&place.dir, place.archives, stop),
+            TranscriptHarness::Codex => discover_codex(&place.dir, place.rollouts, stop),
         };
         found.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
         let files = found.into_iter().map(|(path, size, mtime)| {

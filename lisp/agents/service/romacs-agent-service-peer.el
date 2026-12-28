@@ -34,8 +34,10 @@ or nil: told every client in hello's server info (`init_failure').")
 (cl-defstruct (romacs-agent-service--peer (:constructor romacs-agent-service--peer-make) (:copier nil))
   "Connection state after the transport and hello exchanges.
 TOKENS holds continuations as (TOKEN TIME . STATE).  OPEN maps session
-ids to `romacs-agent-service--subscription' records."
-  hello identity instance complete-p completion watching tokens (open (make-hash-table :test #'equal)))
+ids to `romacs-agent-service--subscription' records. INDEXES keeps one
+backward paging index per session, including unsubscribed readers."
+  hello identity instance complete-p completion watching tokens
+  (open (make-hash-table :test #'equal)) (indexes (make-hash-table :test #'equal)))
 
 (define-error 'romacs-agent-service-error "Agent protocol error")
 
