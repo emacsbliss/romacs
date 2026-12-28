@@ -4884,7 +4884,10 @@ this subdir."
                      (eq (char-after (match-beginning 1)) ?l))
                    (not (equal dired-marker-char dired-del-marker)))
            (delete-char 1)
-           (insert dired-marker-char))))))))
+           (insert dired-marker-char)))))
+    ;; Past the last file, back to it, as the movement commands do.
+    (when (and interactive dired-movement-style (eobp))
+      (dired-previous-line 1)))))
 
 (defun dired-unmark (arg &optional interactive)
   "Unmark the file at point in the Dired buffer.

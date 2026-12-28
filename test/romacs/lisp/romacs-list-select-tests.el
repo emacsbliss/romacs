@@ -1,10 +1,12 @@
 ;;; romacs-list-select-tests.el --- The row at point of a view of lines  -*- lexical-binding: t; -*-
 
+(require 'bookmark)
 (require 'cl-lib)
 (require 'dired)
 (require 'ert)
 (require 'ert-x)
 (require 'ibuffer)
+(require 'package)
 (require 'proced)
 (require 'wdired)
 
@@ -90,13 +92,25 @@
     (condition-case nil (call-interactively this-command) ((beginning-of-buffer end-of-buffer) nil))))
 
 (ert-deftest romacs-list-select-line-motion-stays-on-the-rows ()
-  "No key of line motion leaves the last row for the empty line after it."
+  "No key that moves or marks leaves the last row for the empty line after it."
   (ert-with-temp-directory dir
     :suffix ""
     (write-region "" nil (expand-file-name "last" dir) nil 'silent)
     (save-window-excursion
       (delete-other-windows)
-      (dolist (view `((,(lambda () (dired dir)) ,#'dired-move-to-filename) (,#'proced ,#'proced-pid-at-point)
+      (dolist (view `((,(lambda () (dired dir)) ,#'dired-move-to-filename "m" "d" "u")
+                      (,#'proced ,#'proced-pid-at-point "m" "u")
+                      (,(lambda ()
+                          (let ((bookmark-alist '(("one") ("two"))))
+                            (switch-to-buffer (generate-new-buffer "*bookmarks*"))
+                            (bookmark-bmenu-mode)
+                            (bookmark-bmenu--revert)))
+                       ,#'tabulated-list-get-id "m" "d" "u")
+                      (,(lambda ()
+                          (switch-to-buffer (generate-new-buffer "*packages*"))
+                          (package-menu-mode)
+                          (package-menu--generate nil '(ert seq)))
+                       ,#'tabulated-list-get-id "i" "d" "u")
                       (,(lambda ()
                           (switch-to-buffer (generate-new-buffer "*tabulated*"))
                           (tabulated-list-mode)
@@ -106,7 +120,8 @@
                        ,#'tabulated-list-get-id)))
         (funcall (car view))
         (unwind-protect
-            (pcase-dolist (`(,key ,count) '(("n" nil) ("C-n" nil) ("<down>" nil) ("n" 9999) ("p" -9999)))
+            (pcase-dolist (`(,key ,count) `(("n" nil) ("C-n" nil) ("<down>" nil) ("n" 9999) ("p" -9999)
+                                            ,@(mapcar #'list (cddr view))))
               (goto-char (point-max))
               (romacs-list-select-tests--press "p")
               (let ((last (pos-bol)))

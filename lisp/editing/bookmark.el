@@ -2216,7 +2216,8 @@ If the annotation does not exist, do nothing."
   "Mark bookmark on this line to be displayed by \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-select]."
   (interactive nil bookmark-bmenu-mode)
   (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag ">" t))
+  (tabulated-list-put-tag ">" t)
+  (bookmark-bmenu-ensure-position))
 
 
 (defun bookmark-bmenu-mark-all ()
@@ -2397,7 +2398,8 @@ Optional BACKUP means move up."
   ;; well, we don't have this now, so maybe later.
   (bookmark-bmenu-ensure-position)
   (tabulated-list-put-tag " ")
-  (forward-line (if backup -1 1)))
+  (forward-line (if backup -1 1))
+  (bookmark-bmenu-ensure-position))
 
 
 (defun bookmark-bmenu-backup-unmark ()
@@ -2405,9 +2407,7 @@ Optional BACKUP means move up."
   (interactive nil bookmark-bmenu-mode)
   (forward-line -1)
   (bookmark-bmenu-ensure-position)
-  (bookmark-bmenu-unmark)
-  (forward-line -1)
-  (bookmark-bmenu-ensure-position))
+  (tabulated-list-put-tag " "))
 
 
 (defun bookmark-bmenu-unmark-all ()
@@ -2425,15 +2425,17 @@ Optional BACKUP means move up."
 To carry out the deletions that you've marked, use \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-execute-deletions]."
   (interactive nil bookmark-bmenu-mode)
   (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag "D" t))
+  (tabulated-list-put-tag "D" t)
+  (bookmark-bmenu-ensure-position))
 
 
 (defun bookmark-bmenu-delete-backwards ()
   "Mark bookmark on this line to be deleted, then move up one line.
 To carry out the deletions that you've marked, use \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-execute-deletions]."
   (interactive nil bookmark-bmenu-mode)
-  (bookmark-bmenu-delete)
-  (forward-line -2))
+  (bookmark-bmenu-ensure-position)
+  (tabulated-list-put-tag "D")
+  (forward-line -1))
 
 
 (defun bookmark-bmenu-delete-all ()
