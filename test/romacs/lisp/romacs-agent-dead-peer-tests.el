@@ -9,6 +9,14 @@
 
 (require 'romacs-agent-dead-host-tests)
 
+(defun romacs-agent-dead-peer-tests--await-host (host what pred)
+  "Wait until PRED holds of HOST, else fail saying WHAT.
+Only HOST is waited for: what a connection has to read stays unread."
+  (let ((end (+ (float-time) 15)))
+    (while (not (funcall pred host))
+      (when (> (float-time) end) (ert-fail (list 'timeout what)))
+      (accept-process-output host 0.02 nil 1))))
+
 ;; Called as each connection is made, before a word is sent on it.
 (defun romacs-agent-dead-peer-tests--dying (run seen fn)
   "Call FN, RUN's host killed once it is connected to, its end SEEN or not.
@@ -22,12 +30,8 @@ Return that connection."
                      (signal-process host 'SIGKILL)
                      (if seen (romacs-agent-dead-host-tests--wait "end" (lambda () (not (process-live-p process))))
                        ;; The host is reaped once all its threads are gone and its
-                       ;; socket closed.  Only the host is waited for: the
-                       ;; connection's end is there, unread.
-                       (let ((end (+ (float-time) 15)))
-                         (while (process-live-p host)
-                           (when (> (float-time) end) (ert-fail "the host lives on"))
-                           (accept-process-output host 0.02 nil 1)))
+                       ;; socket closed.
+                       (romacs-agent-dead-peer-tests--await-host host "death" (lambda (h) (not (process-live-p h))))
                        (should (process-live-p process))))))))
       (funcall fn))
     (should connection)
@@ -36,13 +40,16 @@ Return that connection."
 (defun romacs-agent-dead-peer-tests--disconnect (session)
   "End SESSION's connection unnoticed: nothing is scheduled for its end."
   (set-process-sentinel (romacs-agent-connection session) #'ignore)
-  (delete-process (romacs-agent-connection session)))
+  (delete-process (romacs-agent-connection session))
+  (setf (romacs-agent-connection session) nil))
 
 (defun romacs-agent-dead-peer-tests--dying-after-write (run fn)
   "Call FN, RUN's host killed once the first write to it went through.
 Stopped before, it takes the connection and the write and reads neither."
   (let ((send (symbol-function 'process-send-string)) (host (romacs-agent-dead-host-tests--host run)) (written nil))
     (signal-process host 'SIGSTOP)
+    ;; On a busy CPU it still runs a while, and could answer.
+    (romacs-agent-dead-peer-tests--await-host host "stop" (lambda (h) (eq (process-status h) 'stop)))
     (cl-letf (((symbol-function 'process-send-string)
                (lambda (process string)
                  (prog1 (funcall send process string)
@@ -61,10 +68,10 @@ one not reached: no error leaves the attempt, and its turn ends once."
      (lambda (run)
        (let ((session (romacs-agent-dead-host-tests--session run)))
          (romacs-agent-dead-host-tests--prompt run 'claude)
-         (delete-process (romacs-agent-connection session))
+         (romacs-agent-dead-peer-tests--disconnect session)
          (should-not (process-live-p (romacs-agent-dead-peer-tests--dying
                                       run seen (lambda () (romacs-agent--attach session 0)))))
-         (should-not (process-live-p (romacs-agent-connection session)))
+         (should-not (romacs-agent-connection session))
          (romacs-agent-dead-host-tests--settle)
          (should (= (romacs-agent-dead-host-tests--exits run) 1))
          (should (= (romacs-agent-dead-host-tests--told run) 1)))))))
@@ -111,6 +118,7 @@ and its turn ends once."
        (puthash id (list (romacs-mcp--object "type" "title" "title" "kept" "romacsNote" "held")) romacs-agent--held-notes)
        (romacs-agent-dead-peer-tests--dying-after-write run (lambda () (romacs-agent--notes-connect session 0)))
        (setq first (gethash id romacs-agent--note-hosts))
+       (should (processp first))
        (romacs-agent-dead-host-tests--wait "the note" (lambda () (null (gethash id romacs-agent--held-notes))))
        (should-not (process-live-p first))
        (romacs-agent-dead-host-tests--wait "the second host's end" (lambda () (null (gethash id romacs-agent--note-hosts))))
