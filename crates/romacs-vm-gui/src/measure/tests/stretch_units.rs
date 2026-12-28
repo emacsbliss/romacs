@@ -93,3 +93,43 @@ fn tabulated_columns_follow_live_zoom() {
           (let ((tabulated-list--native {native})) (tabulated-list-print))"#));
     }
 }
+
+#[test]
+fn ruled_header_reserves_its_pixel_in_height_and_scroll() {
+    let mut h = windowed();
+    h.eval(r#"(progn (require 'romacs-pane-header)
+      (modify-frame-parameters nil '((romacs-pane-header . pill)))
+      (setq mode-line-format nil header-line-format "Title" romacs-pane-header t)
+      (dotimes (i 40) (insert (format "row-%02d\n" i)))
+      (goto-char (point-min)))"#);
+    let line: u32 = h.eval("(frame-char-height)").parse().unwrap();
+    let tab: u32 = h.eval("(window-tab-line-height)").parse().unwrap();
+    assert!(tab > 0);
+    // Exact k * line + header(line) + tab + minibuffer(line) => body is k * line - 1 with the 1 px rule.
+    let k: u32 = 10;
+    let total = tab + line + k * line + line;
+    let col: u32 = h.eval("(frame-char-width)").parse().unwrap();
+    h.height = total;
+    h.vm.set_frame_geometry(h.width, total, line, col).unwrap();
+    h.paint();
+    let header_h: u32 = h.eval("(window-header-line-height)").parse().unwrap();
+    let body_h: u32 = h.eval("(window-body-height nil t)").parse().unwrap();
+    assert_eq!(header_h, line + 1, "ruled header reserves 1 px below its text row");
+    assert_eq!(body_h, k * line - 1, "body loses exactly the rule pixel");
+    // Move to the kth line (0-indexed k-1): it cannot fit whole in k * line - 1 px, so redisplay must scroll.
+    h.eval(&format!("(progn (goto-char (point-min)) (forward-line {}))", k - 1));
+    h.paint();
+    let start_line: u32 = h.eval("(line-number-at-pos (window-start))").parse().unwrap();
+    assert!(start_line > 1, "point on the clipped {k}th row must scroll into full view, start={start_line}");
+    // scroll-up from a whole visible row must advance normally without recentring past it.
+    h.eval("(progn (goto-char (point-min)) (set-window-start nil (point-min)))");
+    h.paint();
+    h.eval(&format!("(forward-line {})", k - 2));
+    h.paint();
+    let before_scroll: u32 = h.eval("(line-number-at-pos (window-start))").parse().unwrap();
+    assert_eq!(before_scroll, 1);
+    h.eval("(scroll-up)");
+    h.paint();
+    let after_scroll: u32 = h.eval("(line-number-at-pos (window-start))").parse().unwrap();
+    assert!(after_scroll <= k, "scroll-up should not recentre before scrolling: start={after_scroll}");
+}

@@ -255,12 +255,17 @@ impl Vm {
         self.poll_quit()?;
         self.mode_line_string(&band.text, &band.runs, &band.props, face)
     }
+    /// Whether WINDOW's header line carries a 1 px rule below it: stacked
+    /// under a pane header.
+    pub(super) fn header_line_has_rule(&mut self, window: Value, header_line: bool) -> Result<bool> {
+        Ok(header_line && self.window_tab_line_height(window)? > 0)
+    }
     /// The colour of the 1 px rule under WINDOW's header line
     /// (`WindowSnapshot::header_line_rule`), where it shows one (`header_line`)
     /// stacked under its pane header: `romacs-pane-header-rule`'s
     /// foreground in TABLE, else `romacs-pane-border`'s, else the default's.
     pub(super) fn header_line_rule(&mut self, window: Value, table: &TableRef, header_line: bool) -> Result<Option<[u8; 3]>> {
-        if !header_line || self.window_tab_line_height(window)? == 0 { return Ok(None); }
+        if !self.header_line_has_rule(window, header_line)? { return Ok(None); }
         let ft = self.face_table(table);
         let face = ["romacs-pane-header-rule", "romacs-pane-border"].iter().find_map(|n| self.band_face(ft, n, "default")).unwrap_or(FaceHandle(0));
         Ok(Some(ft.face(face).foreground))

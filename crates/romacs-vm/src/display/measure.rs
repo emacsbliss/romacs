@@ -311,7 +311,7 @@ impl Vm {
         } else {
             let table = self.window_faces(window)?;
             let band = if header { self.header_line_face_name(window)? } else { self.mode_line_face_name(window)? };
-            let rule = header && self.header_line_rule(window, &table, true)?.is_some();
+            let rule = header && self.header_line_has_rule(window, true)?;
             let ft = self.face_table(&table);
             let face = self.named(ft, &band).ok_or("band face required")?;
             (WindowFaces::new(ft).published(ft), vec![face], rule)
