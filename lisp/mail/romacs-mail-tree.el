@@ -104,25 +104,25 @@
          (clear-w (if clearable (string-width (romacs-mail-tree--clear-hint)) 0))
          (subject (or (and (> (length rows) 0) (gethash "subject" (aref rows 0))) "Loading thread..."))
          (parts (and (> (length rows) 0) (romacs-mail-tree--summary-parts (romacs-mail-tree--thread-summary))))
-         (unread (car parts))
-         (keys (and unread (romacs-mail-tree--unread-keys narrow)))
-         (counts (cond (romacs-mail-tree--truncated
-                        (propertize (format "  first %d shown" (length rows)) 'face 'romacs-mail-count))
-                       (parts (concat "  " (cadr parts))) (t "")))
-         (avail (max 0 (- width clear-w 4)))
+         (keys (when (car parts)
+                 (romacs-key-hints (if narrow
+                                       '((romacs-mail-tree-previous-unread . "↑") (romacs-mail-tree-next-unread . "↓"))
+                                     '((romacs-mail-tree-previous-unread . "prev") (romacs-mail-tree-next-unread . "next")))
+                                   'romacs-mail-muted nil "  ")))
+         (avail (max 0 (- width clear-w (if (< width 50) 4 6))))
          (min-f (romacs-mail-find-min-badge-width (or (romacs-mail-tree--filter) (romacs-list-rows-filter-text))
                                                   (romacs-mail-tree--only) romacs-mail-tree--query-matches avail))
-         (room (- avail min-f))
-         (reserve (+ (string-width (or unread "")) (if (and keys (not romacs-mail-tree--truncated)) (+ 6 (string-width keys)) 0)))
-         (counts (if (<= (+ (string-width counts) reserve) room) counts ""))
-         (lead (romacs-mail-tree--header-lead subject narrow unread keys (- room (string-width counts))))
-         (filter (romacs-mail-tree--header-filter (- avail (string-width lead) (string-width counts))))
+         (filter (romacs-mail-tree--header-filter (max min-f (min 32 (- avail 38)))))
+         (lead (romacs-mail-tree--header-title subject narrow parts keys (and romacs-mail-tree--truncated (length rows))
+                                               (- avail (string-width filter))))
+         (filter (romacs-mail-tree--header-filter (- avail (string-width lead))))
          (details (if (and parts (not narrow) (not clearable)) (concat "  " (caddr parts)) ""))
-         (used (+ (string-width lead) (string-width counts) (string-width filter)))
+         (used (+ (string-width lead) (string-width filter)))
          (details (if (<= (+ used (string-width details) (max 24 (+ clear-w 6))) width) details ""))
-         (hints (romacs-mail-tree--header-hints-str clearable (- width used (string-width details) 4))))
+         (hints (romacs-mail-tree--header-hints-str clearable (- (+ avail clear-w) used (string-width details)))))
     (romacs-mail-find-escape-header
-     (concat lead counts filter details (if (string-empty-p hints) "" (concat "   " hints))))))
+     (concat lead filter details (if (string-empty-p hints) "" (concat "   " hints))
+             (propertize " " 'display '(space :align-to right))))))
 
 ;;; Loading
 
@@ -727,7 +727,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (setq-local romacs-mail-point-row-function
               (lambda (name) (and romacs-mail-tree--index (gethash name romacs-mail-tree--index))))
   (face-remap-set-base 'romacs-mail-header-subject 'bold 'romacs-mail-subject)
-  (face-remap-set-base 'romacs-mail-hit-mark 'romacs-mail-tree-match-node)
+  (face-remap-set-base 'romacs-mail-hit-mark 'romacs-mail-muted)
   (romacs-mail-point-guard #'romacs-mail-tree--at-point)
   (add-hook 'romacs-list-highlight-hook #'romacs-mail-point-drawn nil t)
   (add-hook 'window-size-change-functions #'romacs-mail-tree--resized nil t)

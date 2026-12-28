@@ -205,7 +205,7 @@ An open ring means only the folded replies have unread mail."
                    ((and hidden (> (cdr hidden) 0))
                     (propertize "○" 'face 'romacs-mail-unread-mark 'help-echo "Unread replies inside"))))
         (hit (and match (romacs-mail-glyph 'hit 'romacs-mail-hit-mark))))
-    (concat (romacs-ui-state-slots (list dot hit)) " " (or (romacs-mail-find-secondary-mark tags) " "))))
+    (romacs-ui-state-slots (list dot hit (romacs-mail-find-secondary-mark tags)))))
 
 (defun romacs-mail-tree--thread-cell (lead hit snippet chips room &optional lead-w char-px)
   "Format Thread cell with LEAD, HIT or SNIPPET, and right-aligned CHIPS.
@@ -357,29 +357,31 @@ CONTEXT marks rows shown only for their matching replies."
     (vector (gethash "id" row) state date author thread
             (concat author (romacs-mail-tree--author-anchor author (plist-get ctx :narrow) (plist-get ctx :char-px)) thread))))
 
-(defun romacs-mail-tree--unread-keys (narrow)
-  "Show the bound unread keys, using arrows on a NARROW header."
-  (romacs-key-hints (if narrow
-                        '((romacs-mail-tree-previous-unread . "↑") (romacs-mail-tree-next-unread . "↓"))
-                      '((romacs-mail-tree-previous-unread . "prev") (romacs-mail-tree-next-unread . "next")))
-                    'romacs-mail-muted nil "  "))
+(defun romacs-mail-tree--header-title (subject narrow parts keys truncated room)
+  "Fit SUBJECT and summary PARTS in ROOM, with KEYS for a NARROW or wide tree.
+TRUNCATED is the number of messages shown in an incomplete thread."
+  (let* ((unread (car parts))
+         (notice (and truncated (propertize (format "  first %d shown" truncated) 'face 'romacs-mail-count)))
+         (warning (and notice (<= (+ (string-width notice) (string-width (or unread ""))) room) notice))
+         (lead (romacs-mail-tree--header-lead subject narrow unread keys (- room (length warning))))
+         (count (and parts (not truncated) (concat "  " (cadr parts)))))
+    (concat lead (or warning (and count (<= (+ (string-width lead) (string-width count)) room) count)))))
 
 (defun romacs-mail-tree--header-lead (subject narrow unread keys room)
   "Fit UNREAD, navigation KEYS and SUBJECT into ROOM for a NARROW or wide tree."
-  (let* ((room (min room (if narrow (if unread 32 24) 64)))
-         (icon (unless narrow (romacs-mail-icon 'mail 'romacs-mail-section)))
+  (let* ((icon (unless narrow (romacs-mail-icon 'mail 'romacs-mail-section)))
          (prefix (if (length> icon 0) (concat " " icon " ") " "))
          (full (and unread (romacs-mail-tree--unread-badge unread)))
          (badge (cond ((null unread) "")
                       ((<= (string-width full) room) full)
                       ((<= (string-width unread) room) unread)
                       (t "")))
-         (lead (if (and keys (<= (+ (string-width badge) 2 (string-width keys)) room))
+         (lead (if (and (length> keys 0) (<= (+ (string-width badge) 8 (string-width keys)) room))
                    (concat badge "  " keys) badge))
          (spare (- room (string-width lead)))
          (margin (if (string-empty-p lead) "" (make-string (min 2 (max 0 spare)) ?\s)))
          (gap (if (string-empty-p lead) "" " "))
-         (left (- spare (length margin) (length gap) (string-width prefix))))
+         (left (min (if narrow (if unread 32 24) 54) (- spare (length margin) (length gap) (string-width prefix)))))
     (concat margin lead
             (when (> left 1)
               (concat gap prefix (propertize (romacs-mail-truncate-width subject left)
