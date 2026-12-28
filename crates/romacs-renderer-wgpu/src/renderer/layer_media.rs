@@ -34,6 +34,14 @@ impl Media {
         Self { glyph: self.glyph.clone(), offset: (self.offset.0, self.offset.1 + dy) }
     }
 
+    /// The part of a buffer picture's box that can show, in frame coordinates.
+    pub(super) fn buffer_bounds(&self) -> Option<Rect> {
+        if self.glyph.row_role()?.is_chrome() { return None; }
+        let rect = self.glyph.geometry()?;
+        let (x, y, width, height) = super::clip::clip_geometry(rect.x, rect.y, rect.width, rect.height, self.glyph.clip_rect().as_ref())?;
+        Some(Rect::new(x + self.offset.0, y + self.offset.1, width, height))
+    }
+
     /// The top and bottom of its box.
     pub(super) fn y_extent(&self) -> Option<(f32, f32)> {
         let (FrameGlyph::Image { y, height, .. } | FrameGlyph::Surface { y, height, .. }) = &self.glyph else { return None };

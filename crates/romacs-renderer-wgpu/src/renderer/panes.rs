@@ -1,5 +1,5 @@
 //! The root frame's panes (ledger/divergences VM2-PANE-CHROME), drawn over its
-//! glyphs: each pane but the selected one dimmed toward the frame
+//! text, under buffer media: unselected panes dimmed toward the frame
 //! background, its corners rounded into that background, and an edge one
 //! device pixel wide round it.
 //!
@@ -7,7 +7,8 @@
 //! the root pass's layers (`GlyphLayers`). Must
 //! not: move or animate a pane; the layout's rectangles are drawn as given.
 
-use super::geometry::add_rect;
+use super::geometry::{add_rect, add_rounded_rect};
+use super::layer_media::Media;
 use super::frame_pass::FramePassCtx;
 use super::glyph_pass::{Upload, Uploading, upload};
 use crate::vertex::{RectInstance, RoundedRectVertex};
@@ -107,6 +108,8 @@ fn corner_quad(out: &mut Vec<RoundedRectVertex>, corner: &Corner, color: Color, 
 /// The panes' chrome: dims, edges, and the corners' rounded-rect quads.
 #[derive(Default)]
 pub(super) struct PaneVertices {
+    under_media: Vec<RectInstance>,
+    pills: Vec<RoundedRectVertex>,
     dims: Vec<RectInstance>,
     edges: Vec<RectInstance>,
     rounded: Vec<RoundedRectVertex>,
@@ -114,11 +117,11 @@ pub(super) struct PaneVertices {
 
 impl PaneVertices {
     /// FRAME's, on the device pixels of SCALE.
-    pub(super) fn of(frame: &FrameGlyphBuffer, scale: f32) -> Self {
+    pub(super) fn of(frame: &FrameGlyphBuffer, scale: f32, media: &[Media]) -> Self {
         let geometry = pane_geometry(&frame.panes, frame.background, scale);
         let mut out = Self::default();
         for (rect, color) in &geometry.dims {
-            add_rect(&mut out.dims, rect.x, rect.y, rect.width, rect.height, color);
+            out.dim(*rect, color, media, frame);
         }
         for (rect, color) in &geometry.edges {
             add_rect(&mut out.edges, rect.x, rect.y, rect.width, rect.height, color);
@@ -130,8 +133,35 @@ impl PaneVertices {
         out
     }
 
+    /// Dim the rows spanned by pictures after text but before media. Keep the
+    /// dim above the rest (including header and mode lines). A floating
+    /// header covers the picture with opaque pills, so dim those on top too.
+    fn dim(&mut self, pane: Rect, color: &Color, media: &[Media], frame: &FrameGlyphBuffer) {
+        let pictures = media.iter().filter_map(Media::buffer_bounds).filter(|b| pane.intersects(b));
+        let Some((mut top, mut bottom)) = pictures.map(|b| (b.y, b.bottom()))
+            .reduce(|(t, b), (y, end)| (t.min(y), b.max(end))) else {
+            add_rect(&mut self.dims, pane.x, pane.y, pane.width, pane.height, color);
+            return;
+        };
+        for pill in frame.rounded_fills.iter().filter(|f| f.opaque && pane.intersects(&f.bounds)) {
+            let b = pill.bounds;
+            top = top.min(b.y);
+            bottom = bottom.max(b.bottom());
+            add_rounded_rect(&mut self.pills, b.x, b.y, b.width, b.height, 0.0, pill.radius, color);
+        }
+        // Share the picture's logical edges, including at fractional scales.
+        let top = pane.y.max(top);
+        let bottom = pane.bottom().min(bottom);
+        if top > pane.y { add_rect(&mut self.dims, pane.x, pane.y, pane.width, top - pane.y, color); }
+        add_rect(&mut self.under_media, pane.x, top, pane.width, bottom - top, color);
+        if bottom < pane.bottom() { add_rect(&mut self.dims, pane.x, bottom, pane.width, pane.bottom() - bottom, color); }
+    }
+
     pub(super) fn upload(&self, (device, queue, arenas): Uploading<'_>) -> PaneUploads {
         PaneUploads {
+            bands: self.under_media.clone(),
+            under_media: upload(device, queue, &mut arenas.quad, &self.under_media),
+            pills: upload(device, queue, &mut arenas.rounded, &self.pills),
             dims: upload(device, queue, &mut arenas.quad, &self.dims),
             rounded: upload(device, queue, &mut arenas.rounded, &self.rounded),
             edges: upload(device, queue, &mut arenas.quad, &self.edges),
@@ -142,20 +172,55 @@ impl PaneVertices {
 /// `PaneVertices` in vertex buffers.
 #[derive(Default)]
 pub(super) struct PaneUploads {
+    bands: Vec<RectInstance>,
+    under_media: Option<Upload>,
+    pills: Option<Upload>,
     dims: Option<Upload>,
     rounded: Option<Upload>,
     edges: Option<Upload>,
 }
 
 impl PaneUploads {
-    /// Draw the dims, then the corners over them, then the edges, after the
+    /// Front cursors and borders move independently of the retained picture.
+    /// Where the dim already ran, blend their ink toward the same background
+    /// before compositing. Leave the opacity of a ghost cursor alone.
+    pub(super) fn dim_front(&self, quads: &mut Vec<RectInstance>) {
+        for band in &self.bands {
+            let [left, top, right, bottom] = band.bounds;
+            for i in 0..quads.len() {
+                let mut part = quads[i];
+                let [x, y, end, base] = part.bounds;
+                // A snapped pane edge may overlap the next window's cursor by a fraction of a pixel.
+                if !(left..right).contains(&x.midpoint(end)) || base <= top || y >= bottom { continue; }
+                if y < top {
+                    quads.push(RectInstance { bounds: [x, y, end, top], ..part });
+                    part.bounds[1] = top;
+                }
+                if base > bottom {
+                    quads.push(RectInstance { bounds: [x, bottom, end, base], ..part });
+                    part.bounds[3] = bottom;
+                }
+                for (ink, bg) in part.color[..3].iter_mut().zip(band.color) {
+                    *ink += (bg - *ink) * band.color[3];
+                }
+                quads[i] = part;
+            }
+        }
+    }
+
+    pub(super) fn dim_under_media(&self, ctx: &mut FramePassCtx<'_, '_>) {
+        if let Some(dims) = &self.under_media { dims.draw_quads(&mut ctx.pass, ctx.pipes.quad()); }
+    }
+
+    /// Draw the remaining dims, then the corners and edges, after the
     /// root pass's content: so the root picture, its retained copy and its
     /// GPU time include them. The number of quads.
     pub(super) fn draw(&self, ctx: &mut FramePassCtx<'_, '_>) -> usize {
         if let Some(dims) = &self.dims { dims.draw_quads(&mut ctx.pass, ctx.pipes.quad()); }
+        if let Some(pills) = &self.pills { pills.draw_vertices(&mut ctx.pass, ctx.pipes.rounded_fill()); }
         if let Some(rounded) = &self.rounded { rounded.draw_vertices(&mut ctx.pass, ctx.pipes.rounded_rect()); }
         if let Some(edges) = &self.edges { edges.draw_quads(&mut ctx.pass, ctx.pipes.quad()); }
         let count = |upload: &Option<Upload>| upload.as_ref().map_or(0, |upload| upload.count as usize);
-        count(&self.dims) + count(&self.edges) + count(&self.rounded) / 6
+        count(&self.under_media) + count(&self.dims) + count(&self.edges) + (count(&self.rounded) + count(&self.pills)) / 6
     }
 }

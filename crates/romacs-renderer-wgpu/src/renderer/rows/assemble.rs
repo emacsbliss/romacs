@@ -64,7 +64,7 @@ impl WgpuRenderer {
             cache.frame += 1;
             let refusals = atlas.refusals();
             let mut layers = self.assemble(params, atlas, cache);
-            layers.panes = PaneVertices::of(frame, self.scale_factor);
+            layers.panes = PaneVertices::of(frame, self.scale_factor, &layers.media);
             cache.picture.show(under, params, (layers, atlas.refusals() == refusals), (&self.device, &self.queue), epoch);
             cache.evict();
         }
