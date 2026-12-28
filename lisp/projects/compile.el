@@ -2120,11 +2120,14 @@ process from additional information inserted by Romacs."
 (defun compilation--insert-header (mode command)
   "Insert what this buffer is, for saving and later reloading it: a setter
 of MODE, if it is empty, and when COMMAND started.  The setter shows as the
-directory alone and the time not at all.  Then insert COMMAND."
+directory alone, here and in no text copied from it, and the time not at
+all.  Then insert COMMAND."
   (when (zerop (buffer-size))
     (let ((directory (abbreviate-file-name default-directory)) (start (point)))
       (compilation-insert-annotation "-*- mode: " mode "; default-directory: " (prin1-to-string directory) " -*-")
-      (put-text-property start (point) 'display (propertize directory 'face 'shadow))
+      (let ((shown (make-overlay start (point))))
+        (overlay-put shown 'evaporate t)
+        (overlay-put shown 'display (propertize directory 'face 'shadow)))
       (compilation-insert-annotation "\n")))
   (let ((start (point)))
     (compilation-insert-annotation (format "%s started at %s\n\n" mode-name (substring (current-time-string) 0 19)))
