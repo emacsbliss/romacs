@@ -35,6 +35,7 @@
 (require 'org-macs)
 (require 'org-fold)
 
+(declare-function org-inlinetask-in-task-p "org-inlinetask" ())
 (declare-function org-element-type-p "org-element-ast" (node types))
 (declare-function org-element-property "org-element-ast" (property node))
 (declare-function org-element-post-affiliated "org-element" (node))
@@ -287,12 +288,10 @@ STATE should be one of the symbols listed in the docstring of
 (defun org-cycle--to-heading ()
   "Go to this entry's heading, or to the first one from the text above it.
 Stay when there is no heading."
-  (if (org-before-first-heading-p)
-      (let ((heading (save-excursion
-                       (and (re-search-forward org-outline-regexp-bol nil t)
-                            (match-beginning 0)))))
-        (when heading (goto-char heading)))
-    (org-back-to-heading)))
+  (cond ((or (not (org-before-first-heading-p))
+             (and (featurep 'org-inlinetask) (org-inlinetask-in-task-p)))
+         (org-back-to-heading))
+        ((re-search-forward (org-get-limited-outline-regexp t) nil t) (goto-char (match-beginning 0)))))
 
 ;;;###autoload
 (defun org-cycle (&optional arg)

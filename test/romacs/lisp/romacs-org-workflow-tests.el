@@ -68,6 +68,20 @@
     (should (= (tab "Intro\n* One\n") 7))
     (should (= (tab "Intro\n") 2))))
 
+(ert-deftest romacs-org-capture-header-has-the-keys-bound-now ()
+  "A key changed as the capture opens is the one its header names."
+  (with-temp-buffer
+    (org-mode)
+    (let* ((map (define-keymap "C-c C-k" #'ignore "<f9>" #'org-capture-kill))
+           (org-capture-mode-hook
+            (list (lambda () (setq-local minor-mode-overriding-map-alist (list (cons 'org-capture-mode map)))))))
+      (org-capture-mode 1)
+      (let ((header header-line-format))
+        (should (string-search "<f9>" header))
+        (should-not (string-search "C-c C-k" header)))
+      (org-capture-mode -1)
+      (should-not (local-variable-p 'header-line-format)))))
+
 (ert-deftest romacs-org-entry-capture-edit-at-end ()
   (save-window-excursion
     (let ((original "* H\n* T\n"))
