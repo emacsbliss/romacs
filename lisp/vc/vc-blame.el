@@ -138,9 +138,10 @@ author, age and summary, on the heading's background, cut to WIDTH columns
 (defun vc-blame--fit (width)
   "Cut the headings anew to WIDTH columns."
   (clrhash vc-blame--headings)
-  (dolist (overlay vc-blame--overlays)
-    (when-let* ((chunk (car (overlay-get overlay 'vc-blame))))
-      (overlay-put overlay 'before-string (vc-blame--heading-of chunk (float-time) width)))))
+  (let ((now (float-time)))
+    (dolist (overlay (seq-filter #'overlay-buffer vc-blame--overlays)) ; Not those joined to another.
+      (overlay-put overlay 'before-string
+                   (vc-blame--heading-of (car (overlay-get overlay 'vc-blame)) now width)))))
 
 (defun vc-blame--place (chunk start end now width)
   "Show CHUNK over START..END, read at NOW: one heading, of WIDTH columns,
