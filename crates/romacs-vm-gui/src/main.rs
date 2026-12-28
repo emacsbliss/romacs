@@ -23,6 +23,7 @@ use romacs_vm_gui::{bundled_fonts, command, echo, fonts, grammars, host_wait, lo
 mod latency;
 mod render;
 mod session;
+mod launch;
 mod title;
 mod selected_window;
 mod trigger;
@@ -293,10 +294,10 @@ struct Evaluator {
     session: cli::Session,
     display: DisplaySelection,
     size: (u32, u32),
-    quit: Option<std::sync::Arc<romacs_vm::QuitSignal>>,
+    quit: Option<std::sync::Arc<quit::QuitHook>>,
     // The session or its failure screen takes the receiver to wait for
     // this window. Dropping the last receiver destroys an opening window.
-    early_window: Option<Opening>,
+    early_window: launch::Window,
 }
 
 fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<startup::Phases>) -> Result<exit::Exit, String> {
@@ -314,16 +315,21 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     // small screen: with no size given, it fills the screen instead.
     if live && session.geometry.is_none() && display.wayland_socket().is_none() { host.maximize_primary(); }
     // A live session's C-g quits a busy evaluator out of band (quit.rs).
-    let quit = live.then(|| std::sync::Arc::new(romacs_vm::QuitSignal::new()));
-    if let Some(quit) = &quit { host.set_input_interrupt(std::sync::Arc::new(quit::QuitHook(quit.clone(), sender.input_cutoff().clone()))); }
+    let quit = live.then(|| std::sync::Arc::new(quit::QuitHook::new(
+        std::sync::Arc::new(romacs_vm::QuitSignal::new()), sender.input_cutoff().clone(), session.server.launches_frame(),
+    )));
+    if let Some(quit) = &quit { host.set_input_interrupt(quit.clone()); }
     if let Some(phases) = &mut phases { phases.mark("window"); }
     let (result_tx, result_rx) = crossbeam_channel::bounded(1);
     #[cfg(target_os = "linux")]
     if live && display.wayland_socket().is_none() { display_loss::watch_x11(result_rx.clone(), host.x11_connection())?; }
     let start = phases.as_ref().map(startup::Phases::start);
-    let early_window = if serving && session.server.frame {
-        Some(sender.realize(romacs_display_runtime::paint_host::INITIAL_FRAME, width, height, "romacs".into())?)
-    } else { None };
+    // Standalone already adopted the primary. Realizing that same frame
+    // keeps its native geometry and asks for the surface reply too.
+    let early_window = if live && (!serving || session.server.frame) {
+        let title = if serving { "romacs" } else { title };
+        launch::Window::Opening(host.launch(&sender, title.into())?)
+    } else { launch::Window::Session };
     let evaluator = Evaluator { session, display, size: (width, height), quit, early_window };
     let worker = spawn_evaluator(move || evaluator.start(sender, store, &result_tx, start, input_epoch))?;
     host.run(Box::new(move |host| end_session(host, &result_rx, worker)))
@@ -375,7 +381,7 @@ impl Evaluator {
         // startup's screen waits for its window and holds after it, so a
         // display that ends meanwhile still ends the session with it.
         let screen = send_end_then(result_tx, Ended { held: failed, end },
-                                   || error.and_then(|error| failed_screen(&host, &mut self.early_window, &error)));
+                                   || error.and_then(|error| failed_screen(&host, &sender, &mut self.early_window, &error)));
         if let Some(screen) = screen { hold_failed_startup(screen, &sender, &host); }
         // A screen still up stops before the window goes: its painter holds it.
         drop(host);
@@ -383,7 +389,7 @@ impl Evaluator {
     }
 
     fn launch_screen(&self, sender: &std::sync::Arc<PaintSender>) -> Option<loading::Loading> {
-        if !self.session.live || (self.session.server.name.is_some() && !self.session.server.frame) { return None; }
+        if !matches!(self.early_window, launch::Window::Opening(_)) { return None; }
         let (width, height) = self.size;
         let look = loading::Look::new(world::LaunchFont::session().screen(), loading::Colours::given());
         loading::start(sender.clone(), (width, height), look, loading::profile_path(), self.session.restart.restoring).ok()
@@ -414,37 +420,19 @@ mod send_end_tests;
 /// whose wake went with the session.
 const FAILED_SIGNAL_LOOK: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// Startup failed with ERROR: its launch screen, taken from HOST and saying
-/// so.  There is one before the session's first paint takes the window,
-/// and only while that window shows: a server's window that Lisp hid
-/// shows nothing, and no close would come for it.  A server's window asked
-/// for at its start (`early_window`, not yet taken while the screen is
-/// up) is waited for as the session waits for it: one never made shows
-/// nothing either.
-fn failed_screen(host: &std::cell::RefCell<prompt::Shared>, early_window: &mut Option<Opening>,
+/// Bootstrap can fail before the session installed its waker. Wait for
+/// that window only if the init gate did not already take its reply.
+fn failed_screen(host: &std::cell::RefCell<prompt::Shared>, sender: &PaintSender, window: &mut launch::Window,
                  error: &str) -> Option<loading::Loading> {
-    // No screen to show: no wait for a window to show it in.
-    host.borrow().loading.as_ref().filter(|loading| loading.shown())?;
-    // A window asked for at the start is not yet shown, only being made.
-    let early = early_window.take().map(|ready| made(&ready));
-    if early == Some(false) { return None; }
-    let screen = { let mut shared = host.borrow_mut(); if early.is_some() || shared.window_shown() { shared.loading.take() } else { None } }?;
+    let mut shared = host.borrow_mut();
+    shared.loading.as_ref()?;
+    let visible = match window {
+        launch::Window::Session => shared.window_shown(),
+        _ => window.ready(&mut shared, sender.input(), &crossbeam_channel::never()).ok()?,
+    };
+    if !visible || !shared.loading.as_ref()?.shown() { return None; }
     loading::fail(error, startup::first_noted_lisp_error().as_deref());
-    Some(screen)
-}
-
-/// Whether the window READY answers for was made within the 30 s the
-/// session would wait; a termination signal ends the wait.
-fn made(ready: &Opening) -> bool {
-    let deadline = Instant::now() + std::time::Duration::from_secs(30);
-    while Instant::now() < deadline && romacs_vm::host::termination_signal(true).is_none() {
-        match ready.recv_timeout(FAILED_SIGNAL_LOOK) {
-            Ok(made) => return made.is_ok(),
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return false,
-        }
-    }
-    false
+    shared.loading.take()
 }
 
 /// Keep a failed startup's SCREEN until the user closes the window, a
@@ -614,19 +602,26 @@ fn run_surface_event(
 }
 
 /// A native close: GUI quit, lent like any Lisp the loop runs, whose
-/// confirmation may read input. Whether to shut down.
+/// confirmation may read input. Whether to shut down. If not, a server that
+/// lost its launch window has finished launching, and a question waits to show.
 fn close_window(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>, lent: Lent<'_>) -> Result<bool, String> {
     vm.acknowledge_terminal_close();
     terminate(vm, host, Lent { live: &mut *lent.live, width: &mut *lent.width, height: &mut *lent.height })?;
     // A server's window is a resource of the session: closing it ends the
     // session only when Lisp says so (lisp/session/romacs-server.el).
-    if host.borrow().server.is_some() {
-        return lent.run(host, |live| {
+    let server = host.borrow().server.is_some();
+    let quit = lent.run(host, |live| {
+        let quit = if server {
             live.changed();
             presentation::close_answer(vm, "(romacs-server-window-closed)")
-        }).0;
-    }
-    lent.run(host, |live| live.window_close(vm)).0
+        } else { live.window_close(vm) };
+        // The next paint shows the question. A second close can quit this
+        // Lisp: that close is queued and asks again.
+        if quit == Ok(false) { let _ = echo::sync_current_message(vm); }
+        quit
+    }).0?;
+    if !quit { host.borrow_mut().outlive_close(vm.variable_non_nil("romacs-gui-pending") == Some(true))?; }
+    Ok(quit)
 }
 
 /// A display failure or termination signal must unwind a nested read.

@@ -31,6 +31,13 @@ fn unwrap_ref(mut event: &InputEvent) -> &InputEvent {
     event
 }
 
+/// Whether EVENT is a key the user typed. The platform's request to quit
+/// comes as a key too, but `AppKit` waits for its reply.
+#[must_use]
+pub fn is_typed(event: &InputEvent) -> bool {
+    matches!(unwrap_ref(event), InputEvent::Key { .. }) && romacs_display_runtime::thread_comm::is_discardable_user_input(event)
+}
+
 /// The id of the top-level frame EVENT came from, None for sentinel 0 or an
 /// event without a frame (model, document, key edge, surface).
 #[must_use]

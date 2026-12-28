@@ -57,7 +57,8 @@ that leaves nothing for a `y' to consent to."
                  (t "Modified file buffers exist; discard unsaved changes?"))
            " (\\`y'/\\`n'; \\`C-g' cancels)"))))
     (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
-    (romacs-gui-echo question))
+    ;; `y' discards the text: what silences messages must not hide this.
+    (let ((inhibit-message nil)) (romacs-gui-echo question)))
   (let ((map (make-sparse-keymap)) (buffer (current-buffer)))
     ;; Any other key cancels the question before it is looked up
     ;; (presentation.rs), so one that still comes here is an answer typed
