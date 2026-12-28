@@ -98,13 +98,7 @@ fn draw_root_with_children(
     view: &wgpu::TextureView,
     root: &FrameGlyphBuffer,
 ) {
-    let style = ChildFrameStyle {
-        corner_radius: 0.0,
-        shadow_enabled: false,
-        shadow_layers: 0,
-        shadow_offset: 0.0,
-        shadow_opacity: 0.0,
-    };
+    let style = crate::render_thread::state::CHILD_FRAME_STYLE;
     draw_root(renderer, render, view, root);
     render_frame_content_overlays(renderer, (W, H), render, view, root, false, &style).unwrap();
 }

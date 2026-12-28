@@ -156,10 +156,6 @@ fn child_background_alpha_and_frame_opacity_apply_once() {
                     H,
                     false,
                     radius,
-                    false,
-                    0,
-                    0.0,
-                    0.0,
                     alpha,
                 )
                 .expect("child picture admitted");
@@ -189,10 +185,6 @@ fn draw_popup(h: &mut Harness, child: &FrameGlyphBuffer, radius: f32, alpha: f32
             H,
             false,
             radius,
-            false,
-            0,
-            0.0,
-            0.0,
             alpha,
         )
         .expect("child picture admitted");
@@ -279,10 +271,6 @@ fn mandatory_child_picture_refusal_is_typed_and_recovers_after_lease_release() {
             W,
             H,
             false,
-            0.0,
-            false,
-            0,
-            0.0,
             0.0,
             alpha,
         )

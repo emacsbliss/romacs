@@ -202,10 +202,6 @@ fn draw_child(
         (atlas, Some(picture)),
         cursor_visible,
         style.corner_radius,
-        style.shadow_enabled,
-        style.shadow_layers,
-        style.shadow_offset,
-        style.shadow_opacity,
     );
     tracing::debug!(parent_frame_id = parent, frame_id = id, "child_frame_lifecycle: render_child_frame_done");
 }

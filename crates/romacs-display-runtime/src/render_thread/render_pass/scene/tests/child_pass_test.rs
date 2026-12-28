@@ -31,11 +31,46 @@ fn a_dismissed_childs_ghost_fades_then_draws_nothing() {
     assert!((0..H).all(|y| (0..W).all(|x| px(&data, x, y)[..3] == [0, 0, 0])), "nothing of it is left");
 }
 
+/// A blank child frame of the page's colour, filled or clear as a page's
+/// sides are, shows at no moment of its reveal and fade: its edges then lie
+/// within a pixel, and what is cut off beyond them must not show there.
+#[test]
+fn a_moving_child_shows_nothing_beyond_its_edges() {
+    use romacs_display_protocol::frame_time::{EventTime, observe_platform_now};
+    use std::time::Duration;
+    let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
+    let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
+    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
+    root.background = Color::WHITE;
+    let draw_at = drawer(root.clone());
+    for fill in [1.0, 0.0] {
+        let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
+        render.set_current_frame(Some(root.clone()));
+        render.compositor.child_frames.set_motion(true);
+        let mut child = FrameGlyphBuffer::with_size(64.0, 48.0);
+        crate::render_thread::place_frame(&mut child, DisplayFrameId::new(43), DisplayFrameId::new(42), 8.0, 8.0, 1, 0.0, Color::BLACK, fill);
+        child.background = Color::WHITE;
+        assert!(render.update_child_frame(child));
+        let mut stays_blank = |render: &mut GuiFrameRenderState, start: EventTime, what: &str| {
+            render.compositor.child_frames.begin_pending(start);
+            for ms in (0..130).step_by(5) {
+                let data = draw_at(&mut renderer, render, start.plus(Duration::from_millis(ms)));
+                let row = (0..H).find(|&y| (0..W).any(|x| px(&data, x, y).iter().any(|&part| part < 254)));
+                assert_eq!(row, None, "a row shows {ms} ms into its {what}, filled {fill}");
+            }
+        };
+        let start = observe_platform_now();
+        stays_blank(&mut render, start, "reveal");
+        assert!(render.remove_child_frame(43));
+        stays_blank(&mut render, start.plus(Duration::from_millis(200)), "fade");
+    }
+}
+
 /// A pass drawing ROOT and its child frames at a given moment, presented
 /// at once, through the opacity picture where one is needed; its pixels.
 fn drawer(root: FrameGlyphBuffer) -> impl Fn(&mut WgpuRenderer, &mut GuiFrameRenderState, romacs_display_protocol::frame_time::EventTime) -> Vec<u8> {
     use romacs_display_protocol::frame_time::FrameSample;
-    let style = ChildFrameStyle { corner_radius: 0.0, shadow_enabled: false, shadow_layers: 0, shadow_offset: 0.0, shadow_opacity: 0.0 };
+    let style = crate::render_thread::state::CHILD_FRAME_STYLE;
     let size = romacs_renderer_wgpu::SnapshotSize::new(W, H).unwrap();
     move |renderer: &mut WgpuRenderer, render: &mut GuiFrameRenderState, at| {
         renderer.set_frame_sample(FrameSample::new(at, std::time::Duration::ZERO));
@@ -87,7 +122,7 @@ fn only_a_child_drawn_on_the_target_by_a_pass_that_succeeds_is_recorded() {
     render.compositor.child_frames.frames.get_mut(&45).unwrap().applied_frame_alpha = 0.5;
     render.child_opacity_src = None;
     renderer.set_frame_sample(romacs_display_protocol::frame_time::FrameSample::new(shown, Duration::ZERO));
-    let style = ChildFrameStyle { corner_radius: 0.0, shadow_enabled: false, shadow_layers: 0, shadow_offset: 0.0, shadow_opacity: 0.0 };
+    let style = crate::render_thread::state::CHILD_FRAME_STYLE;
     let target = target(&renderer);
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     draw_root(&mut renderer, &mut render, &view, &root);
