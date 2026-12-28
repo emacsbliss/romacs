@@ -289,6 +289,8 @@ Lengths count Lisp characters, like substring.  Keep TEXT only if changed."
                                                 (map-nested-elt wire '("params" "input")))))
               (data (romacs-mcp--object "length" (length body))))
     (romacs-agent--decorate-input-record data request t)
+    (when (and (eq (romacs-agent-harness session) 'claude) (string-prefix-p "/" (string-trim-left body)))
+      (puthash "slash" t data))
     (unless (equal text body) (puthash "text" text data))
     (cons id (or (not (romacs-agent-dir session))
                  (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" data "uuid" id))))))

@@ -52,16 +52,25 @@
          (romacs-agent--audit-counts (make-hash-table :test #'equal)))
     (unwind-protect
         (let ((live (romacs-agent-verdict--send session file item)))
-          (should (string-search expected (romacs-agent-verdict--chat 'claude (list live))))
+          (should (string-search (string-trim expected) (romacs-agent-verdict--chat 'claude (list live))))
           (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk 'claude dir file)))
             (should (equal expected (plist-get first :text)))
-            (should (equal expected (romacs-agent-transcript-title first)))
+            (should (equal (string-trim expected) (romacs-agent-transcript-title first)))
             (should (string-search "❯ " (romacs-agent-verdict--chat 'claude chat)))
-            (should (string-search expected (romacs-agent-verdict--chat 'claude chat)))
+            (should (string-search (string-trim expected) (romacs-agent-verdict--chat 'claude chat)))
             (should (equal expected (plist-get (car (romacs-agent-task-read-items task "messages")) :text)))
             (should (equal (list (list :role 'user :text expected)) (romacs-agent-handoff-items handoff)))
-            (should-not (gethash '(claude "user") romacs-agent--audit-counts))))
+            (should-not (gethash '(claude "user") romacs-agent--audit-counts))
+            (should (eq (string-prefix-p "/" (string-trim-left expected)) (plist-get first :slash)))))
       (delete-directory dir t))))
+
+(ert-deftest romacs-agent-reader-literal-command ()
+  (romacs-agent-reader-tests--literal "<command-name>/clear</command-name>")
+  (romacs-agent-reader-tests--literal "  <command-name>/clear</command-name>"))
+
+(ert-deftest romacs-agent-reader-slash-text ()
+  (romacs-agent-reader-tests--literal "/etc/hosts is wrong")
+  (romacs-agent-reader-tests--literal "  /clear"))
 
 (ert-deftest romacs-agent-reader-literal-output ()
   (romacs-agent-reader-tests--literal "<local-command-stdout>ok</local-command-stdout>"))
@@ -165,6 +174,28 @@
                 (should (equal "From Sender unknown" (plist-get (car items) :title)))
                 (should (equal text (plist-get (car items) :text))))
               (should (equal (list (list :role 'tool :text text)) (romacs-agent-handoff-items handoff))))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-agent-reader-queued-human ()
+  (let* ((dir (make-temp-file "human" t)) (file (expand-file-name "log" dir))
+         (session (romacs-agent--make :id "v" :dir dir :harness 'claude :state 'running))
+         (wire (romacs-agent-verdict--capture session (romacs-agent-item "Go" :own "renew-note"))))
+    (unwind-protect
+        (progn
+          (dolist (id (list (gethash "uuid" wire) "terminal"))
+            (romacs-agent-verdict--save
+             file (list :type "attachment" :attachment
+                        (list :type "queued_command" :commandMode "prompt" :source_uuid id
+                              :prompt "Go" :origin '(:kind "human")))))
+          (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk 'claude dir file '(20 8192 100000))))
+            (should (equal "terminal" (plist-get first :uuid)))
+            (should (equal "Go" (romacs-agent-transcript-title first)))
+            (let ((page (romacs-agent-verdict--chat 'claude chat)))
+              (should (string-search "← Romacs" page))
+              (should (string-search "↪ Go" page)))
+            (should (equal '("message" "user")
+                           (mapcar (lambda (i) (plist-get i :type)) (romacs-agent-task-read-items task "messages"))))
+            (should (equal '(tool user) (mapcar (lambda (i) (plist-get i :role)) (romacs-agent-handoff-items handoff))))))
       (delete-directory dir t))))
 
 (ert-deftest romacs-agent-reader-queued-peer ()
