@@ -14,6 +14,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'subr-x)
+(require 'text-property-search)
 (require 'romacs-agent-board-now)
 (require 'romacs-agent-board-row)
 (require 'romacs-agent-board-view)
@@ -39,6 +40,8 @@ It shows beside the floating drawer alone, where the frame has room."
 (defconst romacs-agent-board-card--buffer " *romacs-agent-board-card*")
 (defconst romacs-agent-board-card--columns '(32 . 52) "The least and most columns of the card.")
 (defconst romacs-agent-board-card--least-lines 6 "The least lines worth a card.")
+(defconst romacs-agent-board-card--inset 2
+  "The columns before the card's text, the drawer over the edge of the first.")
 (defconst romacs-agent-board-card--rest-lines 8
   "The lines a card has however little it says, so that short ones keep still.")
 
@@ -64,9 +67,12 @@ It shows beside the floating drawer alone, where the frame has room."
     (concat (propertize label 'face (if face (list 'bold face) 'romacs-agent-board-card-label)) "\n" text)))
 
 (defun romacs-agent-board-card--state (row)
-  "ROW's state in a word, in its colour."
-  (let* ((key (romacs-agent-board--row-priority row)) (mark (assq (romacs-agent-ui--chip-kind key) romacs-agent-ui--marks)))
-    (propertize (pcase key ((or 'waiting 'watching) "waiting") ('queued "queued") (_ (nth 4 mark))) 'face (nth 2 mark))))
+  "ROW's state in a word, in its colour; one that only waits has none."
+  (let ((key (romacs-agent-board--row-priority row)))
+    (pcase key
+      ((or 'waiting 'watching 'queued) (propertize (if (eq key 'queued) "queued" "waiting") 'face 'romacs-ui-card-note))
+      (_ (pcase-let ((`(,_ ,_ ,face ,_ ,word) (assq (romacs-agent-ui--chip-kind key) romacs-agent-ui--marks)))
+           (propertize word 'face face))))))
 
 (defun romacs-agent-board-card--head (row width)
   "ROW's title over what it runs on, where and its state, WIDTH columns wide."
@@ -76,8 +82,8 @@ It shows beside the floating drawer alone, where the frame has room."
                         'face 'romacs-popup-title)
             "\n"
             (propertize (romacs-truncate on (- width (string-width state) 2)) 'face 'romacs-ui-card-note)
-            (propertize " " 'display `(space :align-to ,(- (1+ width) (string-width state)))) state "\n"
-            (romacs-ui-rule :align-to (1+ width)))))
+            (propertize " " 'display `(space :align-to ,(- (+ romacs-agent-board-card--inset width) (string-width state)))) state "\n"
+            (romacs-ui-rule :align-to (+ romacs-agent-board-card--inset width)))))
 
 (defun romacs-agent-board-card--ask (row width)
   "What ROW needs of the user or why it failed, WIDTH columns wide, or nil."
@@ -95,22 +101,25 @@ It shows beside the floating drawer alone, where the frame has room."
   "ROW's call whole, or as much as three lines of WIDTH columns hold, over
 what it said if it failed; nil when ROW made none this turn."
   (when-let* (((eq (plist-get row :key) 'working)) ((not (romacs-agent-board--over-p row)))
-              (call (romacs-agent-board-call row)))
-    (let ((mark (romacs-agent-board--call-mark (car call))) (said (romacs-agent-board-call-error row)))
+              (call (romacs-agent-board-call (plist-get row :summary))))
+    (let ((mark (romacs-agent-board--call-mark (car call))) (said (cddr call)))
       (romacs-agent-board-card--part
        (if mark "Last call" "Now")
-       (concat (propertize (romacs-agent-board-card--lines (cdr call) (- width 3) 3) 'face (if mark 'romacs-ui-card-note 'default))
+       (concat (propertize (romacs-agent-board-card--lines (cadr call) (- width 3) 3) 'face (if mark 'romacs-ui-card-note 'default))
                (when mark (propertize (concat " " mark) 'face 'romacs-ui-card-note))
-               (when said (concat "\n" (propertize (romacs-agent-board-card--lines said width 2) 'face 'romacs-agent-error))))))))
+               (when said (concat "\n" (romacs-agent-board-card--lines said width 2))))))))
 
 (defun romacs-agent-board-card--worker (worker width)
-  "WORKER's name over the call it is in, small, WIDTH columns wide."
-  (let ((doing (romacs-agent-board-worker-doing worker)))
-    (concat (romacs-agent-board-mark (plist-get worker :key)) " "
+  "WORKER's name over the call it is in, small and quiet, WIDTH columns wide.
+Air under its last line sets it apart from the next."
+  (let* ((doing (romacs-agent-board-worker-doing worker))
+         (air (propertize " " 'face 'romacs-ui-row-tall 'display '(space :width 1)))
+         ;; Its mark says already that it works.
+         (call (unless (equal (cadr doing) "working")
+                 (romacs-agent-board--call-text doing (- (romacs-agent-board--small-room (- width 2)) 2)))))
+    (concat (romacs-agent-board-mark (plist-get worker :key)) (if call " " air)
             (romacs-truncate (or (romacs-agent-board--worker-title worker) "Subagent") (- width 2))
-            ;; Its mark says already that it works.
-            (unless (equal (cdr doing) "working")
-              (concat "\n  " (romacs-agent-board--call-text doing (- (romacs-agent-board--small-room (- width 2)) 2)))))))
+            (when call (concat "\n " air (propertize call 'face 'romacs-agent-board-meta))))))
 
 (defun romacs-agent-board-card--workers (row width room)
   "ROW's workers in at most ROOM lines of WIDTH columns, or nil without any."
@@ -129,9 +138,8 @@ what it said if it failed; nil when ROW made none this turn."
       (pcase (plist-get row :key)
         ('watching (romacs-agent-board-card--part "Waiting on" (lines (romacs-agent-board-jobs row))))
         ('queued (let ((queued (delq nil (mapcar (lambda (entry) (plist-get entry :line)) (romacs-agent-summary-queued summary)))))
-                   (romacs-agent-board-card--part
-                    "Queued" (if queued (lines queued)
-                               (romacs-counted (or (romacs-agent-summary-queue-length summary) 1) "message")))))
+                   (if queued (romacs-agent-board-card--part "Next in its queue" (lines queued))
+                     (concat (romacs-counted (or (romacs-agent-summary-queue-length summary) 1) "message") " queued"))))
         ('limited (romacs-agent-board-card--part
                    "Usage limit" (let ((resets (plist-get (romacs-agent-summary-limited summary) :resets)))
                                    (if (numberp resets) (format-time-string "Resets %b %-d, %H:%M" resets) "Its reset is not known"))
@@ -168,8 +176,9 @@ RIGHT), PADDING what the card has between its edge and text, all in
 pixels.  Nil when no card worth showing fits."
   (pcase-let* ((`(,width ,bottom ,cw ,ch) root) (`(,side ,left ,top ,right) drawer)
                (pads (* 2 padding))
-               ;; What shows of the frame keeps the two apart, each with its edge.
-               (gap 10)
+               ;; It lies over the drawer's edge: one line parts the two, and
+               ;; no sliver of the text behind shows between them.
+               (gap -8)
                (room (- (if (eq side 'right) left (- width right)) gap romacs-layer-margin pads))
                (columns (min (cdr romacs-agent-board-card--columns) (/ room cw)))
                (lines (/ (- bottom top pads) ch)))
@@ -219,6 +228,14 @@ the card has none to show or something else floats over the board."
                   ((not (assq window romacs-agent-board--lost))))
         (romacs-agent-board--fresh row)))))
 
+(defun romacs-agent-board-card--height ()
+  "How many plain lines the card's text is high, its higher ones counted so."
+  (save-excursion
+    (goto-char (point-min))
+    (let ((high 0))
+      (while (text-property-search-forward 'face 'romacs-ui-row-tall t) (cl-incf high))
+      (+ (count-lines (point-min) (point-max)) (ceiling (* 0.3 high))))))
+
 (defun romacs-agent-board-card--draw (text place)
   "Show TEXT at PLACE, touching nothing that is as it was."
   (pcase-let ((`(,left ,top ,columns ,lines) place) (buffer (get-buffer-create romacs-agent-board-card--buffer)))
@@ -230,12 +247,14 @@ the card has none to show or something else floats over the board."
         (put 'romacs-agent-board-card--draw 'place place)
         (romacs-popup-show 'card buffer :anchor (cons left top) :columns columns
                            :lines (min lines (max romacs-agent-board-card--rest-lines
-                                                  (count-lines (point-min) (point-max)))))))))
+                                                  (romacs-agent-board-card--height))))))))
 
 (defun romacs-agent-board-card--page (row place)
-  "The text of ROW's card at PLACE, a column clear of its edges."
+  "The text of ROW's card at PLACE, clear of its edges."
   (with-current-buffer romacs-agent-board--name
-    (replace-regexp-in-string "^" " " (romacs-agent-board-card-text row (- (nth 2 place) 3) (nth 3 place)) t t)))
+    (replace-regexp-in-string
+     "^" (make-string romacs-agent-board-card--inset ?\s)
+     (romacs-agent-board-card-text row (- (nth 2 place) romacs-agent-board-card--inset 1) (nth 3 place)) t t)))
 
 (defun romacs-agent-board-card--update ()
   "Show the card of the thread at point now, or hide it when it has none."

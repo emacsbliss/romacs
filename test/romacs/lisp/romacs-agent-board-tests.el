@@ -506,7 +506,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
     (mk "rest" "rest" 'idle 10)
     (let ((solo (cl-find "solo" (rows) :key (lambda (r) (plist-get r :id)) :test #'equal))
           (rest (cl-find "rest" (rows) :key (lambda (r) (plist-get r :id)) :test #'equal)))
-      (should (equal (romacs-agent-board-activity solo) '(nil . "romacs_eval")))
+      (should (equal (romacs-agent-board-activity solo) '(nil "romacs_eval")))
       (should (equal (substring-no-properties (romacs-agent-board-time solo)) "1m"))
       ;; Its state's word stands for a mark, where marks are off.
       (should (equal (substring-no-properties (romacs-agent-board-doing rest)) "Idle"))

@@ -42,11 +42,11 @@
               (romacs-agent-now--after calls (list :type 'tool :state state :id id :name "Bash" :output output))))
     (let ((session (list 'session)) (failed (after (after nil 'started "a") 'failed "a" "ran 14\nleft 2, right 3\n\n")))
       (cl-letf (((gethash session romacs-agent-now--calls) failed))
-        (should (equal (romacs-agent-now-error session) "left 2, right 3"))
+        (should (equal (cddr (romacs-agent-now session)) "left 2, right 3"))
         (puthash session (after failed 'started "b") romacs-agent-now--calls)
-        (should-not (romacs-agent-now-error session))
+        (should-not (cddr (romacs-agent-now session)))
         (puthash session (after (after failed 'started "b") 'completed "b" "fine") romacs-agent-now--calls)
-        (should-not (romacs-agent-now-error session))))))
+        (should-not (cddr (romacs-agent-now session)))))))
 
 ;; Defect: a harness's way to give a call its input leaves only the tool's name.
 (ert-deftest romacs-agent-now-says-a-call-in-words ()
@@ -65,21 +65,21 @@
 
 ;; Defect: a long call cut together with the mark that it is over reads as running.
 (ert-deftest romacs-agent-board-keeps-the-mark-of-an-ended-call ()
-  (let ((text (romacs-agent-board--call-text (cons 'failed (make-string 90 ?x)) 20)))
+  (let ((text (romacs-agent-board--call-text (list 'failed (make-string 90 ?x)) 20)))
     (should (string-suffix-p "✗" text))
     (should (<= (string-width text) 20))))
 
-;; Defect: a card clamped over the drawer, or off the frame, where there is no room.
+;; Defect: a card whose text lies under the drawer, or off the frame, where there is no room.
 (ert-deftest romacs-agent-board-card-stays-beside-its-drawer ()
   (let ((root '(1400 880 10 25)))
     (pcase-let ((`(,left ,top ,columns ,lines) (romacs-agent-board-card--place root '(left 6 40 590) 12)))
-      (should (>= left 590))
+      (should (> (+ left 12) 590 left))
       (should (= top 40))
       (should (<= (+ left 24 (* 10 columns)) 1400))
       (should (<= (+ top 24 (* 25 lines)) 880)))
     (pcase-let ((`(,left ,_ ,columns ,_) (romacs-agent-board-card--place root '(right 810 40 1394) 12)))
       (should (>= left 0))
-      (should (<= (+ left 24 (* 10 columns)) 810)))
+      (should (< (+ left 12 (* 10 columns)) 810 (+ left 24 (* 10 columns)))))
     (should-not (romacs-agent-board-card--place '(900 880 10 25) '(left 6 40 590) 12))
     (should-not (romacs-agent-board-card--place '(1400 150 10 25) '(left 6 40 590) 12))))
 

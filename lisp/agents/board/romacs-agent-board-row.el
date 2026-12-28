@@ -153,13 +153,13 @@ line of small text."
 
 (defun romacs-agent-board-mark (key)
   "The mark of state KEY, its word on hover: its state's (`romacs-agent-ui--marks'),
-but a solid dot while at work, a small hollow one while it waits on others
-and a circle at rest.  Empty without glyphs."
+but a solid dot while at work, a small hollow one while something holds it
+up that is not the user and a circle at rest.  Empty without glyphs."
   (let ((kind (romacs-agent-ui--chip-kind key)))
     (cond ((not romacs-agent-glyphs) "")
           ((not (memq kind '(idle working limited))) (romacs-agent-ui--mark kind))
           (t (propertize (romacs-agent-glyph (cond ((eq kind 'idle) 'chip-rests)
-                                                   ((memq key '(waiting watching queued)) 'board-waits)
+                                                   ((memq key romacs-agent-board-held-keys) 'board-waits)
                                                    (t 'board-mark)))
                          'face (nth 2 (assq kind romacs-agent-ui--marks))
                          'help-echo (nth 2 (romacs-agent-ui--state-of key)))))))
@@ -384,11 +384,11 @@ while ROW works."
      time width t)))
 
 (defun romacs-agent-board--call-text (call width)
-  "CALL, (STATE . TEXT), in WIDTH columns.  One that is over is quiet, and
+  "CALL, (STATE TEXT), in WIDTH columns.  One that is over is quiet, and
 the mark of how it went stays however long its text."
   (let ((mark (romacs-agent-board--call-mark (car call))))
-    (concat (propertize (romacs-agent-board--cut (cdr call) (if mark (- width 2) width))
-                        'face (cond ((get-text-property 0 'face (cdr call)))
+    (concat (propertize (romacs-agent-board--cut (cadr call) (if mark (- width 2) width))
+                        'face (cond ((get-text-property 0 'face (cadr call)))
                                     ((eq (car call) 'started) 'romacs-agent-board-small)
                                     (t 'romacs-agent-board-meta)))
             (when mark (propertize (concat " " mark) 'face 'romacs-agent-board-meta)))))
@@ -453,7 +453,7 @@ That shows only when it needs the user, but is what light on the row fills."
 
 (defun romacs-agent-board--counts-text (row width)
   "The counts of folded ROW, keeping the parts visible at WIDTH."
-  (let* ((parts (cl-loop for (kind word face) in '((you "waiting" romacs-agent-approval)
+  (let* ((parts (cl-loop for (kind word face) in '((you "asking" romacs-agent-approval)
                                                    (failed "failed" romacs-agent-error)
                                                    (ready "ready" romacs-agent-done)
                                                    (working "working" romacs-agent-running)

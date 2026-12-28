@@ -12,7 +12,6 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'subr-x)
-(require 'romacs-agent-now)
 (require 'romacs-agent-summary)
 (require 'romacs-agent-rows)
 (require 'romacs-agent-status)
@@ -22,25 +21,19 @@
 
 (defvar romacs-agent-board-source)
 
-(defconst romacs-agent-board-active-keys '(working waiting watching queued limited)
+(defconst romacs-agent-board-held-keys '(waiting watching queued limited)
+  "The states of a thread that something other than the user holds up.")
+(defconst romacs-agent-board-active-keys (cons 'working romacs-agent-board-held-keys)
   "The states of a thread in which something goes on or holds it up.")
 
 ;;; Its call
 
-(defun romacs-agent-board--loaded (id)
-  "The session ID names when it runs here and is loaded, else nil."
-  (and (romacs-agent-log-local-source-p romacs-agent-board-source) (romacs-agent-loaded id)))
-
-(defun romacs-agent-board-call (row)
-  "The call ROW's thread is in or made last, as (STATE . TEXT).
-STATE is nil where only a tool's name is known, as of another machine's."
-  (let ((summary (plist-get row :summary)))
-    (or (when-let* ((session (romacs-agent-board--loaded (plist-get row :id)))) (romacs-agent-now session))
-        (when-let* ((tool (romacs-agent-summary-active-tool summary))) (cons nil (romacs-agent-rows-name tool t))))))
-
-(defun romacs-agent-board-call-error (row)
-  "What the last call of ROW's thread said as it failed, or nil."
-  (when-let* ((session (romacs-agent-board--loaded (plist-get row :id)))) (romacs-agent-now-error session)))
+(defun romacs-agent-board-call (summary)
+  "The call SUMMARY's thread is in or made last, as (STATE TEXT . SAID)
+as `romacs-agent-now' has it.  STATE is nil where only a tool's name is
+known, as of a machine with an older Romacs."
+  (or (romacs-agent-summary-call summary)
+      (when-let* ((tool (romacs-agent-summary-active-tool summary))) (list nil (romacs-agent-rows-name tool t)))))
 
 (defun romacs-agent-board--call-mark (state)
   "How a call that is over went by its STATE, or nil for one that runs."
@@ -74,15 +67,15 @@ are known by their states alone."
     (string-join names ", ")))
 
 (defun romacs-agent-board-worker-doing (worker)
-  "What WORKER does, as (STATE . TEXT) as `romacs-agent-board-call' has it.
+  "What WORKER does, as (STATE TEXT) as `romacs-agent-board-call' has it.
 What a harness told of its own is what it did last."
   (let* ((key (plist-get worker :key)) (id (plist-get worker :id))
-         (session (and id (eq key 'working) (romacs-agent-board--loaded id)))
+         (summary (and id (eq key 'working) (romacs-agent-summary id romacs-agent-board-source)))
          (told (plist-get worker :activity)))
-    (cond ((and session (romacs-agent-now session)))
+    (cond ((and summary (romacs-agent-summary-call summary)))
           ((and (not id) (plist-get worker :heard) (stringp told) (not (string-blank-p told)))
-           (cons nil (concat "last: " (romacs-first-line told))))
-          (t (cons nil (pcase key
+           (list nil (concat "last: " (romacs-first-line told))))
+          (t (list nil (pcase key
                          ((or 'approval 'question) "needs you")
                          ('waiting "waiting on workers")
                          ('watching "waiting on a job")
@@ -117,21 +110,21 @@ What a harness told of its own is what it did last."
   (and (plist-get row :return-at) t))
 
 (defun romacs-agent-board-activity (row)
-  "What ROW's thread does now, as (STATE . TEXT) as `romacs-agent-board-call' has it."
+  "What ROW's thread does now, as (STATE TEXT) as `romacs-agent-board-call' has it."
   (pcase (plist-get row :key)
-    ('working (cond ((romacs-agent-board--over-p row) '(nil . "turn ended"))
-                    ((romacs-agent-board-call row))
-                    (t '(nil . "working"))))
+    ('working (cond ((romacs-agent-board--over-p row) '(nil "turn ended"))
+                    ((romacs-agent-board-call (plist-get row :summary)))
+                    (t '(nil "working"))))
     ('watching (let ((jobs (romacs-agent-board-jobs row)))
-                 (cons nil (concat "waiting: " (or (car jobs) "a job")
+                 (list nil (concat "waiting: " (or (car jobs) "a job")
                                    (when (cdr jobs) (format " +%d" (length (cdr jobs))))))))
     ('queued (let ((count (or (romacs-agent-summary-queue-length (plist-get row :summary)) 0)))
-               (cons nil (if (> count 1) (format "%d queued" count) "queued"))))
-    ('limited (cons nil (propertize (downcase (romacs-agent-log-threads--limit
+               (list nil (if (> count 1) (format "%d queued" count) "queued"))))
+    ('limited (list nil (propertize (downcase (romacs-agent-log-threads--limit
                                                (plist-get (romacs-agent-summary-limited (plist-get row :summary)) :resets) (float-time)))
                                     'face '(romacs-agent-limited romacs-agent-board-small))))
     ;; `waiting', or at rest with a worker still at it.
-    (_ (cons nil (or (romacs-agent-board-worker-names row) (romacs-agent-board--command row)
+    (_ (list nil (or (romacs-agent-board-worker-names row) (romacs-agent-board--command row)
                      (if (> (romacs-agent-board-worker-count row) 0) "waiting on workers" "background work"))))))
 
 (provide 'romacs-agent-board-now)

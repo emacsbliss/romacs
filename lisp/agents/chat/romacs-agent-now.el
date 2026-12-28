@@ -12,6 +12,7 @@
 (require 'cl-lib)
 (require 'romacs-agent-rows)
 (require 'romacs-agent-shell)
+(require 'romacs-agent-summary-cache)
 (require 'romacs-truncate)
 
 ;;; A call in a few plain words
@@ -59,19 +60,20 @@ no glyph, directory or payload, for a view with room for a few words."
 
 (defun romacs-agent-now--after (calls event)
   "CALLS once EVENT happened: (OPEN . LAST), or nil for none this turn.
-OPEN are those running, newest first, each (ID NAME . INPUT); LAST is the
-one that ended last, (STATE SAID NAME . INPUT), SAID the last line of a
-failed one.  A subagent's do not count."
+OPEN are those running, newest first, each (ID . TEXT) with TEXT as
+`romacs-agent-now-brief' has it; LAST is the one that ended last,
+\(STATE TEXT . SAID), SAID the last line of a failed one.  A subagent's do
+not count."
   (pcase (plist-get event :type)
     ((or 'done 'exit 'run 'unstarted) nil)
     ((and 'tool (guard (not (plist-get event :parent))))
-     (let* ((id (plist-get event :id)) (open (car calls)) (ended (assoc id open)))
-       (cond ((eq (plist-get event :state) 'started)
-              (cons (cons (cl-list* id (plist-get event :name) (plist-get event :input)) (remq ended open)) (cdr calls)))
-             (ended (let ((state (plist-get event :state)))
-                      (cons (remq ended open)
-                            (cl-list* state (and (eq state 'failed) (romacs-agent-now--last-line (plist-get event :output)))
-                                      (cdr ended)))))
+     (let* ((id (plist-get event :id)) (state (plist-get event :state)) (open (car calls)) (ended (assoc id open)))
+       (cond ((eq state 'started)
+              (cons (cons (cons id (romacs-agent-now-brief (plist-get event :name) (plist-get event :input))) (remq ended open))
+                    (cdr calls)))
+             (ended (cons (remq ended open)
+                          (cl-list* state (cdr ended)
+                                    (and (eq state 'failed) (romacs-agent-now--last-line (plist-get event :output))))))
              (t calls))))
     (_ calls)))
 
@@ -80,21 +82,18 @@ failed one.  A subagent's do not count."
   (when (memq (plist-get event :type) '(tool done exit run unstarted))
     (if-let* ((calls (romacs-agent-now--after (gethash session romacs-agent-now--calls) event)))
         (puthash session calls romacs-agent-now--calls)
-      (remhash session romacs-agent-now--calls))))
+      (remhash session romacs-agent-now--calls))
+    (romacs-agent--summary-stale (romacs-agent-id session))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-now-follow)
 
 (defun romacs-agent-now (session)
-  "SESSION's call as (STATE . TEXT), nil when its turn made none yet.
+  "SESSION's call as (STATE TEXT . SAID), nil when its turn made none yet.
 STATE is `started' while the call runs, else how it ended, `completed'
-or `failed'; TEXT is `romacs-agent-now-brief''s."
-  (when-let* ((calls (gethash session romacs-agent-now--calls))
-              (call (if (car calls) (cl-list* 'started nil (cdaar calls)) (cdr calls))))
-    (cons (car call) (romacs-agent-now-brief (nth 2 call) (nthcdr 3 call)))))
-
-(defun romacs-agent-now-error (session)
-  "What SESSION's last call said as it failed, nil while another runs."
-  (pcase (gethash session romacs-agent-now--calls) (`(nil failed ,said . ,_) said)))
+or `failed'; TEXT is `romacs-agent-now-brief''s, SAID the last line of a
+failed one, else nil.  Views read it of a summary (`romacs-agent-summary-call')."
+  (when-let* ((calls (gethash session romacs-agent-now--calls)))
+    (if (car calls) (list 'started (cdaar calls)) (cdr calls))))
 
 (provide 'romacs-agent-now)
 ;;; romacs-agent-now.el ends here

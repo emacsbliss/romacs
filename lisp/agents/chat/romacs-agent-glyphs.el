@@ -90,7 +90,7 @@
     (chip-rests agent-todo "A thread not at work, that needs nothing of the user")
     ;; The board and the answering layer
     (board-mark "•" "Before a thread on the board that works or has news")
-    (board-waits "◦" "Before a thread on the board that waits on its workers, a job or its queue")
+    (board-waits "◦" "Before a thread on the board that waits on workers, a job, its queue or a limit")
     (board-history "◇" "Before a session from history on the board")
     (board-closed "▸" "Before what the board folds")
     (board-open "▾" "Before a project on the board whose threads show")
