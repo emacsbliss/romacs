@@ -136,10 +136,9 @@ BARS the glyphs of the longest bar.  LAYOUT is how they are drawn now, as
       (vc-file-row--bar-length added (plist-get entry :deleted) largest)
     0))
 
-(defun vc-file-rows (files &optional largest)
-  "How FILES' rows are laid out, their bars scaled against LARGEST, by
-default the most lines one of them changed."
-  (let ((largest (or largest (vc-file-row-largest files))) (path 0) (counts 0) (bars 0))
+(defun vc-file-rows (files)
+  "How FILES' rows are laid out."
+  (let ((largest (vc-file-row-largest files)) (path 0) (counts 0) (bars 0))
     (dolist (file files)
       (setq path (max path (string-width (vc-file-row-path file)))
             counts (max counts (vc-file-row--counts-width file))

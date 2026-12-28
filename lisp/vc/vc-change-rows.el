@@ -57,10 +57,10 @@ have their own colours."
     (when reviewed (add-face-text-property 0 (length line) 'vc-change-reviewed t line))
     line))
 
-(defun vc-change-file-rows (files &optional largest)
+(defun vc-change-file-rows (files)
   "How FILES' rows are laid out in the buffer's windows as they are now, the
-:rows of each one's section; LARGEST is as for `vc-file-rows'."
-  (let ((rows (vc-file-rows files largest)))
+:rows of each one's section."
+  (let ((rows (vc-file-rows files)))
     (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows (- (vc-fit-columns) 2)))
     rows))
 
@@ -75,8 +75,8 @@ a tile, by a list of its own: a run of one list is read whole at each motion."
   section)
 
 (defun vc-change-fit-files (sections columns)
-  "Have the rows of SECTIONS, a group of files', drawn anew to fit COLUMNS,
-each as it shows."
+  "Have the rows of SECTIONS, files' of one `vc-change-file-rows', drawn anew
+to fit COLUMNS, each as it shows."
   (when-let* ((sections) (rows (plist-get (romacs-section-data (car sections)) :rows)))
     (let ((layout (vc-file-rows-layout-in rows (- columns 2))))
       (unless (equal layout (vc-file-rows-layout rows))

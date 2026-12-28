@@ -254,12 +254,12 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
   (let ((end (if-let* ((first (car (romacs-sections-roots)))) (romacs-section-start first) (point-max))))
     (romacs-sections-replace-text 1 (max 1 (1- end)) (substring (vc-change--header) 0 -1))))
 
-(defun vc-change-insert-files (change files &optional largest)
+(defun vc-change-insert-files (change files &optional rows)
   "Insert at point a folded section per entry of FILES, CHANGE's files with
 its endpoints resolved; each section's patch is fetched as it unfolds.
-With LARGEST, scale diffstat bars against it across sections.
+ROWS, by default FILES' own `vc-change-file-rows', is how they are laid out.
 Return the sections."
-  (let ((rows (vc-change-file-rows files largest)))
+  (let ((rows (or rows (vc-change-file-rows files))))
     (mapcar (lambda (entry)
               (let ((entry (append entry (list :change change :rows rows))))
                 (vc-change-keep-row (romacs-sections-insert (vc-change--file-heading entry)
