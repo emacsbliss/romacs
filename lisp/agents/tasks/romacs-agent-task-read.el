@@ -317,9 +317,8 @@ onto FOLD's items; return it."
   (if (or (plist-get event :messages) (plist-get event :arrivals))
       (romacs-agent-task-read--arrival fold event)
     (let ((command (plist-get event :command)))
-      (when (or (not command) (romacs-agent-task-read--fold-activity fold))
-        (romacs-agent-task-read--push fold (if command "notice" "user") event :status "completed"
-                                      :title (and command "Command") :text (romacs-agent-transcript-input-text event))))))
+      (romacs-agent-task-read--push fold (if command "notice" "user") event :status "completed"
+                                    :title (and command "Command") :text (romacs-agent-transcript-input-text event)))))
 
 (defun romacs-agent-task-read--tool (fold event)
   "Fold tool EVENT into FOLD: a call started is an item, running; its end
