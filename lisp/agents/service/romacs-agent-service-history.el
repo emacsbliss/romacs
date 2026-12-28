@@ -226,13 +226,14 @@ called with their units and gives (UNITS . REPORT-FROM), the reply's."
          (error (fail (error-message-string err)))))
      #'fail)))
 
-(defun romacs-agent-service-history--replay-respond (rpc ops session pager start-place from upto after epoch report-from)
-  "Return an async responder replaying PAGER from START-PLACE into a reply."
+(defun romacs-agent-service-history--replay-respond (rpc ops session pager start-place from upto after epoch compose)
+  "Return an async responder replaying PAGER from START-PLACE into a reply.
+COMPOSE is as `romacs-agent-service-history--replay-reply' takes it."
   (lambda (respond)
     (condition-case err
         (romacs-agent-service-history--replay-reply
          rpc ops session (romacs-agent-service-history--paged-records pager start-place)
-         from upto (or after (1- from)) epoch respond (lambda (units) (cons units report-from)))
+         from upto (or after (1- from)) epoch respond compose)
       (error (funcall respond (list 'error -32603 "internal" (error-message-string err)))))))
 
 ;;; SQLite and plain journal backends
@@ -250,13 +251,16 @@ called with their units and gives (UNITS . REPORT-FROM), the reply's."
       (romacs-agent-service-history--replay-respond
        rpc ops session (romacs-agent-events-pager session from)
        (cons (1- from) most-positive-fixnum) from upto after epoch
-       (and (not after) (> from 0) from)))))
+       (lambda (units) (cons units (and (not after) (> from 0) from)))))))
 
 (defun romacs-agent-service-history--journal-range (session journal size upto after turns records)
   "Compute replay bounds for plain JOURNAL (SIZE bytes).
 Returns `reset', `empty', or (FROM-SEQ START-BYTE REPORT-FROM)."
   (cond
-   ((and after (> (- upto after) romacs-agent-service--catch-up)) 'reset)
+   ((and after (or (> (- upto after) romacs-agent-service--catch-up)
+                   ;; What came before its first record is in no journal.
+                   (< (1+ after) (or (romacs-agent-events--first-seq journal) 1))))
+    'reset)
    (after
     (let* ((from (or (romacs-agent-service-history--turn-start session (+ after 2)) 0))
            (start (or (car (romacs-agent-events--past journal from)) 0)))
@@ -284,7 +288,11 @@ Returns `reset', `empty', or (FROM-SEQ START-BYTE REPORT-FROM)."
         (`(,from-seq ,start-byte ,report-from)
          (let ((pager (cons (lambda (offset) (romacs-agent--journal-lines journal offset size)) #'ignore)))
            (romacs-agent-service-history--replay-respond
-            rpc ops session pager start-byte from-seq upto after epoch report-from)))))))
+            rpc ops session pager start-byte from-seq upto after epoch
+            (lambda (units)
+              (if (or after report-from (romacs-agent-events-journal-whole-p session))
+                  (cons units report-from)
+                (romacs-agent-service-history--after-logs ops session nil upto units))))))))))
 
 ;;; Ring host and native harness transcript backend
 
@@ -442,6 +450,12 @@ at the logs' end: where its ring's records begin, by its META, if any."
           ops session runs (and earlier (+ upto romacs-agent-service--transcript-zero 1))
           earlier (if earlier upto -1)))))
 
+(defun romacs-agent-service-history--after-logs (ops session meta upto units)
+  "UNITS, from the first record SESSION's ring of META or its journal
+holds, after the last page of the harness logs before it: (UNITS . FROM)."
+  (let ((page (romacs-agent-service-history--log-page ops session meta upto)))
+    (cons (append (plist-get page :units) units) (plist-get page :from))))
+
 (defun romacs-agent-service-history--latest (units)
   "The last of UNITS, as many as `romacs-agent-service--history-bytes' hold."
   (let ((bytes 0) (kept nil) (left (reverse units)))
@@ -485,8 +499,7 @@ when given, else after the end of SESSION's harness logs."
      (let ((kept (romacs-agent-service-history--latest units)))
        (cond ((length< kept (length units)) (cons kept (caar kept)))
              (after (cons units (1+ after)))
-             (t (let ((page (romacs-agent-service-history--log-page ops session (plist-get snap :meta) upto)))
-                  (cons (append (plist-get page :units) units) (plist-get page :from)))))))))
+             (t (romacs-agent-service-history--after-logs ops session (plist-get snap :meta) upto units)))))))
 
 (defun romacs-agent-service-history--log-reply (rpc ops session meta upto epoch)
   "A reply with SESSION's page of harness logs through UPTO, its ring's META
@@ -539,7 +552,11 @@ Returns either a JSON-RPC reply hash-table or an async responder function."
       (romacs-agent-service-history--transcript rpc ops session upto after records epoch))
      ((and journal (file-readable-p journal) (not (file-directory-p journal))
            ;; Beside a ring host's logs it can be a few late notes, or empty.
+           ;; A harness that keeps no log has its turns here alone, after the
+           ;; logs of those the session switched from: UPTO may be in those.
            (or (romacs-agent-events-journal-whole-p session)
+               (and (not (romacs-agent-history-paged-p (romacs-agent-harness session)))
+                    (<= (or (romacs-agent-events--first-seq journal) most-positive-fixnum) upto))
                (not (romacs-agent-history-segment-plan session))))
       (romacs-agent-service-history--journal rpc ops session journal upto after turns records epoch))
      (t
