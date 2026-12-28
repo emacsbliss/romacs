@@ -64,6 +64,17 @@ two that say the same too."
    (should (string-match-p "six" (flymake-listing-tests--row)))
    (should (= (line-number-at-pos) 6))))
 
+(ert-deftest flymake-listing-shows-from-anywhere ()
+  "Neither point off a problem nor a click on a header, which is at no
+text, keeps the list from showing."
+  (flymake-listing-tests--with
+   (select-window (get-buffer-window source))
+   (dolist (event `(?l (mouse-1 (,(selected-window) tab-line (9 . 9) 0 nil nil (1 . 0) nil (9 . 9) (10 . 25)))))
+     (goto-char (point-min))
+     (delete-other-windows)
+     (let ((last-command-event event)) (call-interactively #'flymake-show-buffer-diagnostics))
+     (should (get-buffer-window listing)))))
+
 (ert-deftest flymake-listing-stays-put-while-its-source-is-edited ()
   "An update leaves a listing's windows on their diagnostics, where they
 were in the window; one that is gone leaves its line."
