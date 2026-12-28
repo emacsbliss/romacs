@@ -237,9 +237,9 @@ what the turn it goes on from answered; any other its MESSAGES' own
 \=(`romacs-agent--answered')."
   (if (equal own romacs-agent--limit-continue) answering (romacs-agent--answered messages)))
 
-(defun romacs-agent--decorate-input-record (record request switched)
-  "Attach REQUEST's metadata to RECORD.  A SWITCHED session can have
-received its brief from a supervisor whose records are gone."
+(defun romacs-agent--decorate-input-record (record request keep-handoff)
+  "Attach REQUEST's metadata to RECORD.  KEEP-HANDOFF saves the history
+when the renewal note may be gone.  A recovery warning carries none."
   (puthash "romacsRequest" (plist-get request :id) record)
   (puthash "romacsNotice" (or (plist-get request :notice) :null) record)
   (cl-loop for (key . field) in '((:own . "romacsOwn") (:queued . "romacsQueued"))
@@ -252,7 +252,8 @@ received its brief from a supervisor whose records are gone."
     (puthash "romacsMessages" (vconcat (mapcar #'romacs-agent--message-json messages)) record))
   (when-let* ((brief (plist-get request :brief)))
     (puthash "romacsBrief" t record)
-    (when switched (puthash "romacsHandoff" brief record))))
+    (when-let* (keep-handoff (history (romacs-agent--brief-history brief)))
+      (puthash "romacsHandoff" history record))))
 
 (defvar romacs-agent--message-uuid nil
   "Turn UUID shared by journal and wire messages during `romacs-agent--input'.")

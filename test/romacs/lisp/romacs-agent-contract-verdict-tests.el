@@ -390,8 +390,9 @@
       (setf (romacs-agent-brief session)
             (romacs-agent-handoff-brief '((:role assistant :text "Earlier thread.")) "first" "")))
     (when (and (eq route 'renew) (eq harness 'agy))
-      (romacs-agent-verdict--save file (romacs-mcp--object "seq" 1 "note"
-                                                          (romacs-mcp--object "type" "renew" "brief" (romacs-agent-brief session)))))
+      (let* ((brief (romacs-agent-brief session))
+             (note (romacs-mcp--object "type" "renew" "brief" brief "historyRange" (get-text-property 0 'romacs-handoff brief))))
+        (romacs-agent-verdict--save file (romacs-mcp--object "seq" 1 "note" note))))
     (let ((live (romacs-agent-verdict--send session file item)))
       (romacs-agent-verdict--check row live arrival)
       (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk harness dir file)))

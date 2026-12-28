@@ -374,23 +374,34 @@ Read configured instances in batch. Count compressed rollouts unopened."
   (when-let* ((path (plist-get imported :path)) ((file-readable-p path)))
     (list (cons path (plist-get imported :size)))))
 
-(defun romacs-agent-history-first-request (harness imported)
-  "Read forward in IMPORTED for HARNESS's first request, or nil."
+(defun romacs-agent-history-opening (harness imported)
+  "Read HARNESS's incoming handoff and first user request in IMPORTED.
+A default continuation can carry the handoff pages before the first
+request.  An edited continuation supplies both in one event."
   (if-let* ((decode (romacs-agent-history--get harness :page-events)))
       (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported) harness)))
         (unwind-protect
-            (cl-loop for above = nil then t
+            (cl-loop with context
+                     for above = nil then t
                      for page = (romacs-agent-history--fill harness handle 'down romacs-agent-history-page)
                      for more = (plist-get page :hole)
                      for raw = (funcall decode (plist-get page :items) above more)
-                     thereis (romacs-agent-history--request (romacs-agent-history-enrich-session-page (plist-get imported :session) raw))
-                     while more)
-          (romacs--harness-log-close handle)))
+                     for events = (romacs-agent-history-enrich-session-page (plist-get imported :session) raw)
+                     thereis (cl-loop for event in events
+                                      when (romacs-agent-transcript-request-p event) return (append context (list event))
+                                      when (plist-get event :handoff) do (setq context (list event)))
+                     while more
+                     finally return context)
+          (romacs-agent-history-close handle)))
     (when-let* ((path (plist-get imported :path)) ((file-readable-p path))
-                (end (min (or (plist-get imported :size) (file-attribute-size (file-attributes path)) 0) (* 512 1024))))
-      (romacs-agent-history--request
-       (funcall (romacs-agent-history--get harness :events)
-                (romacs-agent-transcript-read path 0 end (romacs-agent-history--get harness :keep)))))))
+                (end (min (or (plist-get imported :size) (file-attribute-size (file-attributes path)) 0) (* 512 1024)))
+                (raw (romacs-agent-transcript-read path 0 end (romacs-agent-history--get harness :keep)))
+                (first (romacs-agent-history--request (funcall (romacs-agent-history--get harness :events) raw))))
+      (list first))))
+
+(defun romacs-agent-history-first-request (harness imported)
+  "Read forward in IMPORTED for HARNESS's first request, or nil."
+  (romacs-agent-history--request (romacs-agent-history-opening harness imported)))
 
 (defun romacs-agent-history--called (events)
   "EVENTS but a result whose call is not among them: it shows nothing."

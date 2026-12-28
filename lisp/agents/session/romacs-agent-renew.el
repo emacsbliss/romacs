@@ -247,6 +247,7 @@ RENEWED means the turns counted may all precede the last renewal."
            (funcall (romacs-agent-renewal-then token) result))))
       (romacs-agent--note session (apply #'romacs-mcp--object "type" "renew" "from" from "to" (or native :null)
                                          "why" (or (romacs-agent-renewal-why token) :null) "brief" brief "summary" source
+                                         "historyRange" (or (get-text-property 0 'romacs-handoff brief) :null)
                                          "continue" (or (romacs-agent-renewal-continuation token) :null)
                                          "context" (or (romacs-agent-context-used session) :null)
                                          (and switch (romacs-agent-renew--target-fields target)))))))

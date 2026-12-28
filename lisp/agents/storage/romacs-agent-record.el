@@ -223,12 +223,24 @@ NOTES-ONLY is non-nil when the connection was opened for a notes host."
                (t 'attached)))
         (t 'journal)))
 
+(defun romacs-agent--brief-history (brief)
+  "The recorded history within BRIEF, excluding its frame and any warnings."
+  (when-let* (((stringp brief)) ((not (string-empty-p brief)))
+              (span (get-text-property 0 'romacs-handoff brief))
+              ((vectorp span)) ((= (length span) 2))
+              (start (aref span 0)) (end (aref span 1))
+              ((and (natnump start) (natnump end) (<= start end (length brief)))))
+    (substring-no-properties brief start end)))
+
 (defun romacs-agent--record-renewal (note)
   "Decode a renewal NOTE, including the selection when changing harness."
-  (let ((harness (gethash "harness" note)))
+  (let ((harness (gethash "harness" note)) (brief (gethash "brief" note)))
     (append (list :type 'renewed :why (romacs-agent--value (gethash "why" note))
                   :from (romacs-agent--value (gethash "from" note))
-                  :to (romacs-agent--value (gethash "to" note)) :brief (gethash "brief" note)
+                  :to (romacs-agent--value (gethash "to" note))
+                  ;; Old renewal notes carry their whole brief as context.
+                  :brief (when (stringp brief)
+                           (propertize brief 'romacs-handoff (gethash "historyRange" note (vector 0 (length brief)))))
                   :provider (romacs-agent--value (gethash "provider" note))
                   :switch (stringp harness))
             (and (stringp harness) (list :harness harness :selection (romacs-agent--selection-of note))))))
