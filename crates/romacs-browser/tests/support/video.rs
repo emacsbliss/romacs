@@ -153,7 +153,8 @@ fn video_snapshot_isolates_a_player_from_a_noisy_iframe() {
         };
         document.body.appendChild(noisy); true");
     session.until("player fetch", |push| matches!(push, Push::State { state, .. } if state.title == "ready"));
-    let first = snapshot(&mut session, 1).expect("player");
+    // The renderer can set the title before CEF reports the last completed request.
+    let first = wait_for(&mut session, |v| v["sources"].as_array().is_some_and(|s| s.len() == 2));
     for list in ["late", "large", "empty"] {
         session.evaluate(3, &format!(r"
             noisy.onload = () => noisy.contentWindow.eval(`(async () => {{
