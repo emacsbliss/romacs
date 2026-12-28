@@ -51,9 +51,9 @@ Each is (TITLE . BODY), its TITLE without the tag."
                 "\n\n\n")
         (fill-region start (point))))))
 
-;; A text mode, so a warm restart carries the practice text, and enters the
-;; mode again.
-(define-derived-mode romacs-tutorial-mode text-mode "Tutorial"
+;; No text mode: neither the speller nor the user's hooks for writing belong
+;; here.  `warm-restart-text-modes' names it, so a restart keeps your place.
+(define-derived-mode romacs-tutorial-mode nil "Tutorial"
   "Major mode of the text `romacs-tutorial' shows to practise in."
   :interactive nil
   (romacs-set-page-default 100))

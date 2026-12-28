@@ -4,6 +4,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'flyspell)
 (require 'romacs-tutorial)
 (require 'warm-restart)
 
@@ -78,6 +79,14 @@
             (with-current-buffer buffer (set-buffer-modified-p nil))
             (kill-buffer buffer))
           (delete-directory dir t))))))
+
+(ert-deftest romacs-tutorial-is-not-spell-checked ()
+  (let ((on global-flyspell-mode))
+    (unwind-protect
+        (progn
+          (global-flyspell-mode 1)
+          (romacs-tutorial-tests--in (should-not flyspell-mode)))
+      (global-flyspell-mode (if on 1 -1)))))
 
 (ert-deftest romacs-tutorial-teaches-vim-keys-to-vim ()
   (require 'evil)
