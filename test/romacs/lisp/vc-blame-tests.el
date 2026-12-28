@@ -153,6 +153,27 @@ the buffer as it was once quit."
     (should-not buffer-read-only)
     (should-not (vc-blame-tests--headings))))
 
+(ert-deftest vc-blame-headings-fit-the-narrowest-window ()
+  "One wrapped takes the line numbers of the lines below it."
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--commit root "f.txt" "a\n" (make-string 300 ?s))
+    (vc-ops-tests--commit root "f.txt" "a\nb\n" (make-string 300 ?t))
+    (save-window-excursion
+      (delete-other-windows)
+      (find-file (expand-file-name "f.txt" root))
+      (vc-blame)
+      (vc-blame-tests--wait)
+      (cl-flet ((widest () (apply #'max (mapcar #'string-width (vc-blame-tests--headings))))
+                (resized () (run-hook-with-args 'window-size-change-functions (selected-window))))
+        (let ((wide (widest)))
+          (should (<= 40 wide (window-body-width)))
+          (split-window-right)
+          (resized)
+          (should (<= (widest) (window-body-width)))
+          (delete-other-windows)
+          (resized)
+          (should (= (widest) wide)))))))
+
 (ert-deftest vc-blame-moves-between-stretches ()
   "Next and previous go to the stretches' first lines."
   (vc-blame-tests--with-file
