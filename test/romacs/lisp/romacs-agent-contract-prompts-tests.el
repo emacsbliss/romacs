@@ -497,6 +497,33 @@
             (should (equal (plist-get item :title) "[1 image]"))))
       (delete-directory root t))))
 
+(ert-deftest romacs-agent-contract-prompts-merged-image ()
+  "The image belongs to the second send, even when it has no text."
+  (dolist (text '("Look" ""))
+    (let* ((dir (make-temp-file "merged" t)) (file (expand-file-name "log" dir))
+           (session (romacs-agent--make :id "v" :dir dir :harness 'claude :state 'running))
+           (parent (romacs-agent-summary--make :id "p" :title "Lead"))
+           (order (romacs-agent-item (romacs-agent-tools--order "Go" parent)))
+           (photo (make-temp-file (expand-file-name "photo" dir) nil ".png" "image"))
+           (user (romacs-agent-item text :user t :images (list photo)))
+           (expected (if (string-empty-p text) "[1 image]" "Look  [1 image]")))
+      (unwind-protect
+          (let* ((first (romacs-agent-verdict--capture session order))
+                 (second (romacs-agent-verdict--capture session user))
+                 (blocks (vconcat (vector (romacs-agent--claude-text-block "Go\n"))
+                                  (map-nested-elt second '("message" "content")))))
+            (romacs-agent-verdict--save file (romacs-agent-verdict--merge (list first second) blocks))
+            (pcase-let ((`(,chat ,task ,handoff ,_) (romacs-agent-verdict--disk 'claude dir file)))
+              (let ((page (romacs-agent-verdict--chat 'claude chat)))
+                (should (string-search "← Lead" page))
+                (should (string-search (concat "❯ " expected) page)))
+              (let ((items (romacs-agent-task-read-items task "messages")))
+                (should (equal '("message" "user") (mapcar (lambda (i) (plist-get i :type)) items)))
+                (should (equal (list "Go" expected) (mapcar (lambda (i) (plist-get i :text)) items))))
+              (should (equal (list "Message from Lead (parent): Go" expected)
+                             (mapcar (lambda (i) (plist-get i :text)) (romacs-agent-handoff-items handoff))))))
+        (delete-directory dir t)))))
+
 (defun romacs-agent-prompts--command (dir file draft command &optional parent)
   "Send DRAFT and let Claude log COMMAND in its complete command form."
   (let* ((session (romacs-agent--make :id "v" :dir dir :state 'idle :harness 'claude))

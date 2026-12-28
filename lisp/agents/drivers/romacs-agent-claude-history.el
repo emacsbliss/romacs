@@ -60,14 +60,16 @@ there, Claude Code resumes from that one and writes to it."
       (string-trim-right (concat (match-string 1 text) " " (match-string 2 text))))))
 
 (defun romacs-agent-claude-history--input (line text &optional command)
-  "Begin a request or COMMAND from LINE, retaining its original TEXT."
+  "Begin a request or COMMAND from LINE with display TEXT.
+A merged input also needs the wire body without image labels for splitting."
   (let ((uuid (romacs-agent--value (gethash "uuid" line)))
         (case-fold-search nil))
     (list (list :type 'meta :permission-mode (gethash "permissionMode" line))
           (append (list :type 'input :text text :time (romacs-agent-transcript-time (gethash "timestamp" line)))
                   (and uuid (list :uuid uuid))
-                  (when-let* ((ids (gethash "mergedSendUuids" line)))
-                    (list :merged (if (vectorp ids) (append ids nil) '(nil))))
+                  (when-let* ((ids (gethash "mergedSendUuids" line))
+                              (merged (if (vectorp ids) (append ids nil) '(nil))))
+                    (list :merged merged :body (romacs-agent--text-of (map-nested-elt line '("message" "content")))))
                   (and command '(:command t))
                   (when (string-match "\\`[ \t\n]*<pasted_content\\(?: [^>]*\\)?>" text)
                     (let ((body (substring text (match-end 0))))

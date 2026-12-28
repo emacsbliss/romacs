@@ -582,12 +582,11 @@ when SESSION has recorded segments but no readable transcript."
                             (stringp (plist-get notice :state))
                             (stringp (plist-get notice :text))))
                    (cl-every #'romacs-agent-history--message-p (plist-get context :messages)))
-          (let ((text (gethash "text" data)) (images (gethash "images" data)))
+          (let ((images (gethash "images" data)))
             (append (list :length (gethash "length" data)
                           :slash (eq (gethash "slash" data) t)
-                          :original (if (and text (vectorp images))
-                                        (romacs-agent-transcript-with-images text (length images))
-                                      text))
+                          :original (gethash "text" data)
+                          :image-count (if (vectorp images) (length images) 0))
                     context)))))))
 
 (defun romacs-agent-history--sender (send)
@@ -604,6 +603,14 @@ when SESSION has recorded segments but no readable transcript."
     (when (and (car authors) (not (cdr authors)))
       (list :arrivals (list (list :from (if (eq (car authors) 'romacs) "Romacs" (plist-get (car authors) :name))
                                   :text text))))))
+
+(defun romacs-agent-history--send-text (send body start end merged)
+  "Label images on SEND's own text or its slice of a MERGED BODY.
+A single native input already includes its image label."
+  (let ((original (plist-get send :original)))
+    (if (or original merged)
+        (romacs-agent-transcript-with-images (or original (substring body start end)) (plist-get send :image-count))
+      body)))
 
 (defun romacs-agent-history--inputs (event requests)
   "Recover the inputs in EVENT by id from REQUESTS, never by wording."
@@ -626,9 +633,10 @@ when SESSION has recorded segments but no readable transcript."
                                      (= end (length body))))
                    return nil
                    collect (romacs-agent--record-notice
-                            (append (list :type 'input :text (or (plist-get s :original) (substring body start end))
-                                          :uuid id) where s)))
-          (list (append event (romacs-agent-history--whole sends body))))))))
+                            (append (list :type 'input :uuid id
+                                          :text (romacs-agent-history--send-text s body start end (cdr ids)))
+                                    where s)))
+          (list (append event (romacs-agent-history--whole sends (plist-get event :text)))))))))
 
 (defun romacs-agent-history-romacs-index (session &optional uuids)
   "Read SESSION's `romacs.jsonl' into `(REQUESTS . ANSWERS)', or nil.
