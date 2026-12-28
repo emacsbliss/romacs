@@ -81,7 +81,7 @@ there.  Its first character names the line for a narrower window
                    (nreverse (delete-dups (romacs-mail-message--draft-forms icon label titles hints ends))) line)
       ;; On one character: printed, each run of faces that had it would have all the narrower lines.
       (setq line (concat (propertize " " 'romacs-header-narrower line)
-                         (romacs-mail-find-escape-header
+                         (romacs-key-hint-escape-percent
                           (concat lead (cond ((string-empty-p lead) "") ((equal lead icon) " ") (t "  ")) keys)))))))
 
 ;;; MIME and decoded bodies
