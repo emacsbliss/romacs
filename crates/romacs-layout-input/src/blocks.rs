@@ -38,6 +38,8 @@ pub struct BlockRule {
     pub share: Option<f32>,
 }
 
+// SMELL(wide-struct): Keep one snapshot per box. Both decorations and
+// structural boxes can have zero room, so the paint pass needs its own flag.
 /// One box behind the text of BYTES, display bytes of the window's text. A
 /// window lists its outer blocks before the ones nested in them, whose
 /// ranges need no other order, and its lights last.
