@@ -146,7 +146,7 @@ so on the user's state root a test would reach their real ones."
         (should (= (length lines) 2))
         (should (= (string-width (car lines)) (1- width)))
         (should (string-match-p "\\` +Port the theme +now\\'" (car lines)))
-        (should (string-match-p "\\` +claude working *\\'" (cadr lines)))))
+        (should (string-match-p "\\` +claude thinking *\\'" (cadr lines)))))
     ;; What it is about is on hover; over, how it ended: its reply's first line, plain.
     (setf (romacs-agent-reply (romacs-agent-get "b")) "\n**Done.** It is `in`.\nMore")
     (cl-flet ((hover (row) (get-text-property 0 'help-echo (romacs-agent-board-title row))))
@@ -644,7 +644,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (let ((span (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                   (overlay-end romacs-list--selection-ov))))
         (should (string-search "Beta" span))
-        (should (string-search "claude working" span))))))
+        (should (string-search "claude thinking" span))))))
 
 ;; Defects: a box lost while a drawer over the board has the keys, or left
 ;; twice as a key goes to the board alone.

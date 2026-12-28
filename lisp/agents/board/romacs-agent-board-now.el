@@ -73,6 +73,7 @@ What a harness told of its own is what it did last."
          (summary (and id (eq key 'working) (romacs-agent-summary id romacs-agent-board-source)))
          (told (plist-get worker :activity)))
     (cond ((and summary (romacs-agent-summary-call summary)))
+          (summary (list nil "thinking"))
           ((and (not id) (plist-get worker :heard) (stringp told) (not (string-blank-p told)))
            (list nil (concat "last: " (romacs-first-line told))))
           (t (list nil (pcase key
@@ -114,7 +115,7 @@ What a harness told of its own is what it did last."
   (pcase (plist-get row :key)
     ('working (cond ((romacs-agent-board--over-p row) '(nil "turn ended"))
                     ((romacs-agent-board-call (plist-get row :summary)))
-                    (t '(nil "working"))))
+                    (t '(nil "thinking"))))
     ('watching (let ((jobs (romacs-agent-board-jobs row)))
                  (list nil (concat "waiting: " (or (car jobs) "a job")
                                    (when (cdr jobs) (format " +%d" (length (cdr jobs))))))))

@@ -89,13 +89,13 @@ It shows beside the floating drawer alone, where the frame has room."
   "What ROW needs of the user or why it failed, WIDTH columns wide, or nil."
   (when-let* ((tone (romacs-agent-board--tone row)))
     (let* ((own (cddr (romacs-agent-summary-ask (plist-get row :summary))))
-           (key (romacs-agent-board--row-priority row)))
-      (romacs-agent-board-card--part
-       (nth 2 (romacs-agent-ui--state-of key))
-       (romacs-agent-board-card--lines
-        (if (and own (eq key (plist-get row :key)) (not (string-blank-p own))) own (romacs-agent-board--ask row))
-        width 6)
-       (if (eq tone 'error) 'romacs-agent-error 'romacs-agent-approval)))))
+           (key (romacs-agent-board--row-priority row))
+           (text (romacs-agent-board-card--lines
+                  (if (and own (eq key (plist-get row :key)) (not (string-blank-p own))) own (romacs-agent-board--ask row))
+                  width 6)))
+      ;; Its state says already that it failed.
+      (if (eq tone 'error) text
+        (romacs-agent-board-card--part (nth 2 (romacs-agent-ui--state-of key)) text 'romacs-agent-approval)))))
 
 (defun romacs-agent-board-card--call (row width)
   "ROW's call whole, or as much as three lines of WIDTH columns hold, over
@@ -109,41 +109,41 @@ what it said if it failed; nil when ROW made none this turn."
                (when mark (propertize (concat " " mark) 'face 'romacs-ui-card-note))
                (when said (concat "\n" (romacs-agent-board-card--lines said width 2))))))))
 
-(defun romacs-agent-board-card--worker (worker width)
-  "WORKER's name over the call it is in, small and quiet, WIDTH columns wide.
-Air under its last line sets it apart from the next."
-  (let* ((doing (romacs-agent-board-worker-doing worker))
-         (air (propertize " " 'face 'romacs-ui-row-tall 'display '(space :width 1)))
-         ;; Its mark says already that it works.
-         (call (unless (equal (cadr doing) "working")
-                 (romacs-agent-board--call-text doing (- (romacs-agent-board--small-room (- width 2)) 2)))))
-    (concat (romacs-agent-board-mark (plist-get worker :key)) (if call " " air)
-            (romacs-truncate (or (romacs-agent-board--worker-title worker) "Subagent") (- width 2))
-            (when call (concat "\n " air (propertize call 'face 'romacs-agent-board-meta))))))
+(defun romacs-agent-board-card--worker (worker width lastp)
+  "WORKER's name over what it does, small and quiet, WIDTH columns wide.
+Unless LASTP, air under it sets it apart from the next."
+  (concat (romacs-agent-board-mark (plist-get worker :key)) " "
+          (romacs-truncate (or (romacs-agent-board--worker-title worker) "Subagent") (- width 2)) "\n "
+          (if lastp " " (propertize " " 'face 'romacs-ui-row-tall 'display '(space :width 1)))
+          (propertize (romacs-agent-board--call-text (romacs-agent-board-worker-doing worker)
+                                                     (- (romacs-agent-board--small-room (- width 2)) 2))
+                      'face 'romacs-agent-board-meta)))
 
 (defun romacs-agent-board-card--workers (row width room)
   "ROW's workers in at most ROOM lines of WIDTH columns, or nil without any."
   (when-let* ((workers (romacs-agent-board-workers row)))
-    (let ((said nil) (left (1- room)) (names (mapcar (lambda (worker) (romacs-agent-board-card--worker worker width)) workers)))
-      (while (and names (>= (- left (1+ (cl-count ?\n (car names)))) (if (cdr names) 1 0)))
-        (cl-decf left (1+ (cl-count ?\n (car names))))
-        (push (pop names) said))
-      (when names (push (propertize (format "+%d more" (length names)) 'face 'romacs-ui-card-note) said))
-      (romacs-agent-board-card--part (romacs-counted (length workers) "worker") (string-join (nreverse said) "\n")))))
+    ;; Two lines and some air each, under the heading; one line says how many more.
+    (let* ((count (length workers)) (shown (min count (max 1 (floor (- room 2) 2.4)))))
+      (romacs-agent-board-card--part
+       (romacs-counted count "worker")
+       (concat (string-join (cl-loop for worker in workers for at from 1 to shown
+                                     collect (romacs-agent-board-card--worker worker width (= at count)))
+                            "\n")
+               (when (> count shown) (propertize (format "\n+%d more" (- count shown)) 'face 'romacs-ui-card-note)))))))
 
 (defun romacs-agent-board-card--waits (row width)
   "What holds ROW back that is no worker, WIDTH columns wide, or nil."
   (let ((summary (plist-get row :summary)))
-    (cl-flet ((lines (texts) (mapconcat (lambda (text) (romacs-truncate text width)) (take 4 texts) "\n")))
+    (cl-flet ((lines (texts)
+                (mapconcat (lambda (text) (concat (propertize "· " 'face 'romacs-ui-card-note) (romacs-truncate text (- width 2))))
+                           (take 4 texts) "\n")))
       (pcase (plist-get row :key)
         ('watching (romacs-agent-board-card--part "Waiting on" (lines (romacs-agent-board-jobs row))))
         ('queued (let ((queued (delq nil (mapcar (lambda (entry) (plist-get entry :line)) (romacs-agent-summary-queued summary)))))
                    (if queued (romacs-agent-board-card--part "Next in its queue" (lines queued))
                      (concat (romacs-counted (or (romacs-agent-summary-queue-length summary) 1) "message") " queued"))))
-        ('limited (romacs-agent-board-card--part
-                   "Usage limit" (let ((resets (plist-get (romacs-agent-summary-limited summary) :resets)))
-                                   (if (numberp resets) (format-time-string "Resets %b %-d, %H:%M" resets) "Its reset is not known"))
-                   'romacs-agent-limited))))))
+        ('limited (let ((resets (plist-get (romacs-agent-summary-limited summary) :resets)))
+                    (if (numberp resets) (format-time-string "Resets %b %-d, %H:%M" resets) "Its reset is not known")))))))
 
 (defun romacs-agent-board-card--result (row width)
   "What ROW's last turn came to, WIDTH columns wide, unless another runs."
@@ -152,7 +152,7 @@ Air under its last line sets it apart from the next."
               (reply (romacs-agent-summary-reply (plist-get row :summary))))
     (romacs-agent-board-card--part
      "Last reply"
-     (romacs-agent-board-card--lines (romacs-markdown-plain-string (substring reply 0 (min (length reply) 1200)))
+     (romacs-agent-board-card--lines (substring-no-properties (romacs-markdown-plain-string (substring reply 0 (min (length reply) 1200))))
                                      width (if (romacs-agent-board-active-p row) 4 14)))))
 
 (defun romacs-agent-board-card-text (row width room)
