@@ -174,8 +174,10 @@ Lisp caller's string can hold) goes to no harness and no store."
   (expand-file-name "queued.json" (expand-file-name id (romacs-agent--state-root))))
 
 (defun romacs-agent-item-notice (item)
-  "The report a watch or restart marked on ITEM, never a user's draft."
-  (unless (romacs-agent-item-user item) (get-text-property 0 'romacs-agent-notice (romacs-agent-item-text item))))
+  "The report marked on all of ITEM, never a user's draft."
+  (when-let* (((not (romacs-agent-item-user item))) (text (romacs-agent-item-text item))
+              (notice (get-text-property 0 'romacs-agent-notice text)))
+    (unless (next-single-property-change 0 'romacs-agent-notice text) notice)))
 
 (defun romacs-agent-store--item-object (item)
   "Encode queued ITEM as a JSON-serializable hash table."
