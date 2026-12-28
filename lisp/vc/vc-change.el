@@ -45,6 +45,7 @@
 (require 'vc-change-hunk)
 (require 'vc-change-patch)
 (require 'vc-change-root)
+(require 'vc-change-rows)
 (require 'romacs-desktop-view)
 (require 'vc-commit)
 (require 'vc-icon)
@@ -223,15 +224,6 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
   "The added and deleted lines of FILES, as (ADDED . DELETED)."
   (cons (apply #'+ (mapcar (lambda (f) (or (plist-get f :added) 0)) files))
         (apply #'+ (mapcar (lambda (f) (or (plist-get f :deleted) 0)) files))))
-
-(defun vc-change--review-key (entry)
-  "The key ENTRY's reviewed mark is kept under: its file and its new content,
-by object name or, for a file on disk, by fingerprint; a deletion by the
-object name of the content it deletes."
-  (cons (plist-get entry :file)
-        (if (and (eq (plist-get entry :status) 'deleted) (plist-get entry :old-oid))
-            (list 'deleted (plist-get entry :old-oid))
-          (or (plist-get entry :new-oid) (plist-get entry :fingerprint)))))
 
 (defun vc-change--reviewed-p (entry)
   "Whether ENTRY is marked reviewed."
@@ -757,12 +749,6 @@ Report a failed save without interrupting the view that requested it."
   (cons (vc-change--open-files)
         (and (romacs-sections-at) (plist-get (romacs-section-data (vc-change--entry-at-point)) :file))))
 
-(defun vc-change--review-print (entry attributes)
-  "What the reviewed mark of ENTRY, a file with ATTRIBUTES, is kept by: size,
-time and ENTRY's counts.  Marks are stored: another form drops them all."
-  (list (file-attribute-size attributes) (file-attribute-modification-time attributes)
-        (plist-get entry :added) (plist-get entry :deleted)))
-
 (defun vc-change--file-identity (attributes)
   "Which very file has ATTRIBUTES, to check before destroying it: another put
 in its place can keep its size and time.  How many names it has and its
@@ -796,6 +782,7 @@ mark (`vc-change--review-print'), its :identity (`vc-change--file-identity')."
       (romacs-sections-expand-all reopen))
     (when-let* ((back (seq-find (lambda (s) (equal (plist-get (romacs-section-data s) :file) at)) sections)))
       (romacs-desktop-view-goto (romacs-section-start back))))
+  (romacs-list-highlight)
   (unless error (romacs-desktop-view-settle)))
 
 (defun vc-change--list-files ()
@@ -889,6 +876,7 @@ and status buffers.
   (setq-local filter-buffer-substring-function #'vc-change--filter-substring)
   (setq vc-change--refined (make-hash-table :test #'eq :weakness 'key))
   (jit-lock-register #'vc-change--fontify)
+  (romacs-list-select-lines #'vc-change-row-name)
   (add-hook 'kill-buffer-hook #'vc-change-stop nil t)
   ;; The buffer made again for another change or mode.
   (add-hook 'change-major-mode-hook #'vc-change-stop nil t))

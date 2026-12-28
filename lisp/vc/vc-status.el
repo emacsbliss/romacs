@@ -215,30 +215,17 @@ Recent commits exclude commits already listed in Unpushed."
 
 ;;;; Keeping state over a refresh
 
-(defun vc-status--kind (section)
-  "The kind of the top section SECTION is in."
-  (plist-get (romacs-section-data (romacs-sections-top section)) :kind))
-
-(defun vc-status--key (section)
-  "What names SECTION over a refresh."
-  (let ((data (romacs-section-data section)))
-    (cons (vc-status--kind section)
-          (or (plist-get data :file)
-              (plist-get (plist-get data :commit) :id)
-              (plist-get (plist-get data :worktree) :path)
-              (and (plist-get data :worktrees-more) 'more)))))
-
 (defun vc-status--state ()
   "What a refresh keeps: (FOLDED OPEN AT SLOT HUNK)."
   (let* ((roots (romacs-sections-roots))
          (at (romacs-sections-at))
          (item (and at (or (vc-change-file-section at) at)))
          (hunk (and at (let ((s at)) (while (and s (not (vc-change-hunk-p s))) (setq s (romacs-section-parent s))) s))))
-    (list (mapcar #'vc-status--kind (seq-filter #'romacs-section-hidden roots))
-          (mapcar #'vc-status--key
+    (list (mapcar #'vc-change-row-kind (seq-filter #'romacs-section-hidden roots))
+          (mapcar #'vc-change-row-key
                   (seq-remove #'romacs-section-hidden
                               (mapcan (lambda (r) (copy-sequence (romacs-section-children r))) roots)))
-          (and item (vc-status--key item))
+          (and item (vc-change-row-key item))
           (and item (romacs-section-parent item)
                (seq-position (romacs-section-children (romacs-section-parent item)) item))
           (and hunk (seq-position (romacs-section-children item) hunk)))))
@@ -257,16 +244,17 @@ Recent commits exclude commits already listed in Unpushed."
         (dolist (k open) (puthash k t want))
         (dolist (r (romacs-sections-roots))
           (dolist (s (romacs-section-children r))
-            (when (gethash (vc-status--key s) want) (push s reopen))))
+            (when (gethash (vc-change-row-key s) want) (push s reopen))))
         (when reopen (romacs-sections-expand-all (nreverse reopen)))))
     (let* ((top (and at (vc-status--find (car at))))
            (children (and top (romacs-section-children top)))
-           (target (or (and (cdr at) (seq-find (lambda (s) (equal (vc-status--key s) at)) children))
+           (target (or (and (cdr at) (seq-find (lambda (s) (equal (vc-change-row-key s) at)) children))
                        (and slot children (nth (min slot (1- (length children))) children))
                        top
                        (car (romacs-sections-roots)))))
-      (setq vc-status--goal (and hunk target (equal (vc-status--key target) at) (cons at hunk)))
-      (romacs-desktop-view-goto (if target (romacs-section-start target) (point-min))))))
+      (setq vc-status--goal (and hunk target (equal (vc-change-row-key target) at) (cons at hunk)))
+      (romacs-desktop-view-goto (if target (romacs-section-start target) (point-min))))
+    (romacs-list-highlight)))
 
 (defun vc-status--kept ()
   "The state the next layout keeps: a restored buffer's saved one until
@@ -282,7 +270,7 @@ its rows have come, else what shows."
 
 (defun vc-status--patch-came (file)
   "FILE's patch came: put point on the hunk `vc-status--goal' names in it."
-  (when (and vc-status--goal (equal (vc-status--key file) (car vc-status--goal)))
+  (when (and vc-status--goal (equal (vc-change-row-key file) (car vc-status--goal)))
     (when-let* ((hunks (romacs-section-children file)))
       (goto-char (romacs-section-start (nth (min (cdr vc-status--goal) (1- (length hunks))) hunks)))
       (when-let* ((window (get-buffer-window (current-buffer)))) (set-window-point window (point))))
@@ -437,7 +425,7 @@ status buffers."
   "What point is on: (KIND FILE-SECTION HUNK)."
   (let* ((section (or (vc-change-section-at-point) (user-error "Nothing here")))
          (file (vc-change-file-section section)))
-    (list (vc-status--kind section) file (and (vc-change-hunk-p section) section))))
+    (list (vc-change-row-kind section) file (and (vc-change-hunk-p section) section))))
 
 (defun vc-status--entry (file)
   "The entry of FILE, a file section."
@@ -626,7 +614,7 @@ a file's line, the full review dashboard, or toggle a section."
          (data (and section (romacs-section-data section))))
     (cond ((plist-get data :worktree) (vc-status-worktrees-uncommitted))
           ((plist-get data :commit) (vc-status--show-commit (plist-get data :commit)))
-          ((and section (eq (vc-status--kind section) 'staged)) (vc-status-diff-staged))
+          ((and section (eq (vc-change-row-kind section) 'staged)) (vc-status-diff-staged))
           (t (vc-status-diff-unstaged)))))
 
 (defun vc-status-open-other ()

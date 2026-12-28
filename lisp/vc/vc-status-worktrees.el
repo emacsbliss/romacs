@@ -323,6 +323,7 @@ Return non-nil if updated in place, nil when a full render is needed."
                children shown)
       (when (romacs-section-hidden section)
         (romacs-sections-collapse section)))
+    (romacs-list-highlight)
     (force-mode-line-update)
     t))
 

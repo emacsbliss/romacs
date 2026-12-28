@@ -593,6 +593,23 @@ that holds the git whose command line has the word `hold' names, until
       ;; Nothing staged: no commit.
       (should-error (vc-status-commit) :type 'user-error))))
 
+(ert-deftest vc-status-shows-its-row-at-point-once-drawn-again ()
+  "No command follows a refresh, which draws every row anew."
+  (vc-status-tests--with-repo
+    (vc-status-tests--write root "a.txt" "changed\n")
+    (vc-status-tests--write root "b.txt" "bee\nhive\n")
+    (vc-status-tests--open root)
+    (cl-flet ((shown () (and romacs-list--selection-ov (overlay-start romacs-list--selection-ov))))
+      (goto-char (romacs-section-start (vc-status-tests--file 'unstaged "b.txt")))
+      (vc-status-tests--write root "a.txt" "changed\nmore\n")
+      (vc-status-refresh)
+      (vc-status-tests--settle)
+      (should (eql (shown) (marker-position (romacs-section-start (vc-status-tests--file 'unstaged "b.txt")))))
+      ;; A hunk's lines have their own colours.
+      (vc-status-tests--goto-line (vc-status-tests--expand 'unstaged "b.txt") "+hive")
+      (romacs-list-highlight)
+      (should-not (shown)))))
+
 (ert-deftest vc-status-refresh-keeps-folds-and-point ()
   (vc-status-tests--with-repo
     (vc-status-tests--write root "a.txt" "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n10\n")
