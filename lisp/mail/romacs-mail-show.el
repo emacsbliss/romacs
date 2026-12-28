@@ -100,9 +100,11 @@ a bad-signature warning gets priority."
               (propertize (format " %d" att-count) 'face 'romacs-mail-count)))))
 
 (defun romacs-mail-show--window-width ()
-  "Return target column width for fitting message header strips."
-  (let ((win (get-buffer-window (current-buffer))))
-    (max 20 (- (if win (window-body-width win) (frame-width)) 4))))
+  "Return target column width for fitting message header strips: that of the
+narrowest window, as all show the same text.  A hidden frame's count too:
+showing it again changes no size."
+  (let ((windows (get-buffer-window-list nil nil t)))
+    (max 20 (- (if windows (apply #'min (mapcar #'window-max-chars-per-line windows)) (frame-width)) 4))))
 
 (defun romacs-mail-show--build-header-line (msg expanded sig-status sig-info max-w)
   "Build a single-line header strip for MSG fitting inside MAX-W columns.
@@ -412,13 +414,13 @@ just asked.  The index there is now has numbers of its own."
         (unless (or (romacs-mail-view-asked-p "show") (romacs-desktop-view-refill) (null romacs-mail-show--messages))
           (romacs-mail-show--fetch))))))
 
-(defun romacs-mail-show--resized (window)
-  "Refit the header strips of the thread in WINDOW when its width changes."
-  (with-current-buffer (window-buffer window)
+(defun romacs-mail-show--resized (&optional window)
+  "Refit the header strips of the thread, in WINDOW if given, to its new width."
+  (with-current-buffer (if window (window-buffer window) (current-buffer))
     (when (and romacs-mail-show--messages
                (not romacs-mail-show--rendering)
                romacs-mail-show--last-width
-               (get-buffer-window)
+               (get-buffer-window nil t)
                (/= (romacs-mail-show--window-width) romacs-mail-show--last-width))
       (romacs-mail-show--render))))
 
@@ -731,7 +733,10 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
               romacs-mail-context-function #'romacs-mail-show--view-context
               romacs-mail-show--body-cache (make-hash-table :test #'equal)
               revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh)))
+  (romacs-set-page-default romacs-mail-find-measure)
   (add-hook 'window-size-change-functions #'romacs-mail-show--resized nil t)
+  (add-hook 'romacs-window-left-hook #'romacs-mail-show--resized nil t)
+  (add-hook 'text-scale-mode-hook #'romacs-mail-show--resized nil t)
   (setq-local romacs-mail-point-row-function #'romacs-mail-desktop-start romacs-mail-point-keep-function #'romacs-mail-desktop-keep-place)
   (romacs-mail-point-guard #'romacs-mail-show--at-point))
 
