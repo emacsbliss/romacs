@@ -82,6 +82,17 @@ A row's own text, and what is copied from it, stay whole."
         (should (equal (get-text-property (+ start 6) 'help-echo) (substring-no-properties (vc-file-row-path file)))))
    '((:file "src/new_name.txt" :old "src/old_name.txt" :status renamed :added 120000 :deleted 120000))))
 
+(ert-deftest vc-file-rows-in-a-third-of-a-small-frame ()
+  "A pane of 19 columns, of which a list leaves the last three."
+  (vc-file-row-tests--rows
+   16 (lambda (file row &rest _)
+        (should (= (cl-count ?… row) 1))
+        (if (not (plist-get file :added)) (should (<= (string-width row) 16))
+          (should (<= (string-width row) 19))
+          (should (string-search " +1010 −100" row))))
+   '((:file "file.txt" :status modified :added 1010 :deleted 100)
+     (:file "an_untracked_file_of_a_long_name.txt" :status untracked))))
+
 (ert-deftest vc-file-rows-of-a-short-name-give-its-bar-the-rest ()
   (should (equal (mapcar (lambda (columns)
                            (let (bars)
@@ -96,16 +107,18 @@ A row's own text, and what is copied from it, stay whole."
 
 (ert-deftest vc-file-row-layout-gives-way-in-order ()
   "In every room: bars before paths, bars never fewer in a wider one, and
-nothing out of the room while the counts leave a path four columns."
+nothing out of the room while the counts leave a path two columns."
   (dolist (path '(1 8 23 40 100))
     (dolist (counts '(0 6 8 16))
       (dolist (longest (if (zerop counts) '(0) '(0 1 2 5 10)))
         (let ((whole (+ path (if (zerop counts) 0 2))) (last 0))
-          (dolist (room (number-sequence 20 140))
-            (pcase-let ((`(,column . ,bars) (vc-file-row-layout room path counts longest)))
-              (ert-info ((format "%S" (list room path counts longest column bars)))
+          (dolist (room (number-sequence (+ counts 2) 140))
+            (pcase-let ((`(,column ,bars ,bare) (vc-file-row-layout room path counts longest)))
+              (ert-info ((format "%S" (list room path counts longest column bars bare)))
                 (should (<= (+ column counts (* 2 bars)) room))
                 (should (<= last bars longest))
+                (should (= bare (min path room)))
+                (should (<= (min whole 2) column whole))
                 (when (< column whole) (should (<= bars 3)))
                 (when (< column (min whole 24)) (should (<= bars 0)))
                 ;; What is left out would not have fitted.
