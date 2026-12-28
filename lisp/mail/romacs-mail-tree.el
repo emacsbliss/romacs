@@ -34,7 +34,7 @@
 
 (defconst romacs-mail-tree--header-hints
   '(romacs-mail-tree-show-message romacs-mail-tree-filter romacs-mail-tree-reply-sender
-    romacs-mail-tree-help romacs-mail-tree-next-unread romacs-mail-tree-toggle-subtree
+    romacs-mail-tree-help romacs-mail-tree-toggle-subtree
     romacs-mail-tree-toggle-view)
   "Commands the tree header line names as space permits, in order.")
 
@@ -105,7 +105,9 @@
          (clear-w (if clearable (string-width (romacs-mail-tree--clear-hint)) 0))
          (subject (or (and (> (length rows) 0) (gethash "subject" (aref rows 0))) "Loading thread..."))
          (parts (and (> (length rows) 0) (romacs-mail-tree--summary-parts (romacs-mail-tree--thread-summary))))
-         (counts (concat (if parts (concat "  " (car parts)) "")
+         (unread (car parts))
+         (keys (and unread (romacs-key-hints '(((romacs-mail-tree-previous-unread romacs-mail-tree-next-unread) . "")))))
+         (counts (concat (if parts (concat "  " (cadr parts)) "")
                          (if romacs-mail-tree--truncated
                              (propertize (format " · first %d shown" (length rows)) 'face 'romacs-mail-count) "")))
          (avail (max 0 (- width clear-w 4)))
@@ -113,13 +115,11 @@
                                                   (romacs-mail-tree--only) romacs-mail-tree--query-matches avail))
          (icon (romacs-mail-icon 'mail 'romacs-mail-section))
          (icon-str (if (or (string-empty-p icon) narrow) " " (concat " " icon " ")))
-         (lead-room (min (if narrow 24 66) (max 0 (- avail min-f (string-width icon-str)))))
-         (lead (if (> lead-room 0)
-                   (concat icon-str (propertize (romacs-mail-truncate-width subject lead-room) 'face 'romacs-mail-header-subject))
-                 ""))
-         (counts (if (and clearable (> (+ (string-width lead) (string-width counts) min-f) avail)) "" counts))
+         (lead (romacs-mail-tree--header-lead subject icon-str unread keys
+                                              (min (if narrow 32 76) (- avail min-f))))
+         (counts (if (> (+ (string-width lead) (string-width counts) min-f) avail) "" counts))
          (filter (romacs-mail-tree--header-filter (- avail (string-width lead) (string-width counts))))
-         (details (if (and parts (not narrow) (not clearable)) (concat "  " (cdr parts)) ""))
+         (details (if (and parts (not narrow) (not clearable)) (concat "  " (caddr parts)) ""))
          (used (+ (string-width lead) (string-width counts) (string-width filter)))
          (details (if (<= (+ used (string-width details) (max 24 (+ clear-w 6))) width) details ""))
          (hints (romacs-mail-tree--header-hints-str clearable (- width used (string-width details) 4))))

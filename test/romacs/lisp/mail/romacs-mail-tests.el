@@ -1542,10 +1542,10 @@ the one that took its number has its own.")
       (should (= (plist-get sum :unread) 2))
       (should (equal (plist-get sum :authors) '("Ann" "Bo" "Cy")))
       (should (= (plist-get sum :others) 0))
-      (should (equal (substring-no-properties (car parts)) "5 messages · 2 unread"))
-      (should (string-prefix-p "Ann, Bo, Cy" (cdr parts))))
+      (should (equal (seq-take parts 2) '("2 unread" "5 messages")))
+      (should (string-prefix-p "Ann, Bo, Cy" (caddr parts))))
     (should (equal (substring-no-properties
-                    (car (romacs-mail-tree--summary-parts (romacs-mail-tree--summary (vector (aref rows 0))))))
+                    (cadr (romacs-mail-tree--summary-parts (romacs-mail-tree--summary (vector (aref rows 0))))))
                    "1 message"))))
 
 (ert-deftest romacs-mail-tree-formats-only-the-rows-shown ()
@@ -1795,9 +1795,8 @@ last reply; a selected row lights the rails and branches up to its root."
                           :node-face romacs-mail-unread-mark)))
     (should (eq (get-text-property 0 'romacs-mail-graph (aref reply 4)) t))
     (should (= (romacs-mail-tree--graph-width (aref reply 4) 8) 5))
-    (should (eq (get-text-property (- (length (aref reply 4)) 1) 'face (aref reply 4)) 'romacs-mail-snippet))
-    ;; Unread is signalled by the filled tree node, not duplicated in the gutter.
-    (should-not (string-match-p (concat (romacs-mail-glyph 'unread)) (aref reply 1)))
+    (should (memq 'bold (get-text-property (1- (length (aref reply 4))) 'face (aref reply 4))))
+    (should (equal (string-search (romacs-mail-glyph 'unread) (aref reply 1)) 1))
     ;; Tags not on every message chip at the right edge; state/common tags do not.
     (should (string-match-p "\\`╰─● ▸ 1 Side topic · Side\\. +• project\\'" (substring-no-properties (aref side 4))))
     ;; The chips sit at the window's right edge, whatever the graph's width.
@@ -1813,15 +1812,15 @@ last reply; a selected row lights the rails and branches up to its root."
     (should (eq (get-text-property (- (length (aref context 4)) 1) 'face (aref context 4)) 'romacs-mail-context))
     ;; Narrow: first name without redundant initial chip; fixed state slots.
     (should (equal (substring-no-properties (aref narrow 3)) "Ann"))
-    (should (= (string-width (aref narrow 1)) 3))
+    (should (= (string-width (aref narrow 1)) 5))
     ;; The Thread cell fits itself to its room: the list never cuts it.
     (let ((cell (romacs-mail-tree--thread-cell "○ " nil (make-string 200 ?x) nil 40)))
       (should (= (string-width cell) 40))
       (should (string-suffix-p "…" cell)))
     (should-not (nth 2 (car (last romacs-mail-tree--columns))))
     (should-not (nth 2 (car (last romacs-mail-tree--narrow-columns))))
-    (should (= (string-width (aref reply 1)) 5))
-    (should (= (string-width (aref context 1)) 5))
+    (should (= (string-width (aref reply 1)) 7))
+    (should (= (string-width (aref context 1)) 7))
     ;; Same sender, same colour, wherever it shows.
     (should (equal (romacs-mail-author-face "Ann <ann@example.org>")
                    (romacs-mail-author-face "Ann <ann@example.org>")))
