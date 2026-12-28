@@ -1,4 +1,4 @@
-;;; romacs-media-bar.el --- A transient timeline over playing video  -*- lexical-binding: t; -*-
+;;; romacs-media-bar.el --- A transient timeline over playing media  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
@@ -17,12 +17,12 @@
 (declare-function romacs-media--go "romacs-media" (seconds how))
 
 (defcustom romacs-media-bar-visibility 'auto
-  "When to show the video timeline, including inline videos."
+  "When to show the timeline of audio and video, including inline videos."
   :type '(choice (const auto) (const always) (const hidden))
   :group 'romacs-media)
 
 (defcustom romacs-media-bar-delay 3
-  "Seconds to show the automatic timeline at video start and after activity."
+  "Seconds to show the automatic timeline at the start and after activity."
   :type 'number :group 'romacs-media)
 
 (defcustom romacs-media-bar-pause-delay 1.5
@@ -32,11 +32,11 @@ keeps it visible until the pointer leaves."
   :type 'number :group 'romacs-media)
 
 (defface romacs-media-bar-played '((t :inherit romacs-ui-rule-accent))
-  "Played portion and handle of the video timeline."
+  "Played portion and handle of the timeline."
   :group 'romacs-media)
 
 (cl-defstruct (romacs-media-bar (:conc-name romacs-media-bar--))
-  "Video status, player ownership and the source buffer's transient layer."
+  "Playback status, player ownership and the source buffer's transient layer."
   owner overlay status timer layer placement press pointer hover until)
 
 (defvar-local romacs-media-bar--current nil)
@@ -270,7 +270,7 @@ keeps it visible until the pointer leaves."
     (romacs-media-bar--hide bar)))
 
 (defun romacs-media-bar-close ()
-  "Release this source's video timer and layer."
+  "Release this source's timer and layer."
   (when-let* ((bar romacs-media-bar--current))
     (setq romacs-media-bar--current nil)
     (remove-hook 'kill-buffer-hook #'romacs-media-bar-close t)
@@ -280,7 +280,7 @@ keeps it visible until the pointer leaves."
       (kill-buffer (romacs-media-bar--layer bar)))))
 
 (defun romacs-media-bar-status (status &optional overlay)
-  "Track video STATUS in this buffer, optionally at inline OVERLAY."
+  "Track playback STATUS in this buffer, optionally at inline OVERLAY."
   (when (and (display-graphic-p) (not noninteractive))
     (unless romacs-media-bar--current
       (let ((bar (make-romacs-media-bar
