@@ -278,7 +278,7 @@ impl HostInput for Counted<Box<dyn HostInput>> {
         fn focus_frame(&mut self, frame: u64);
         fn keep_reading(&mut self);
         fn close_stops_turn(&mut self) -> bool;
-        fn discard_input(&mut self, readers: &[u64]);
+        fn discard_input(&mut self, readers: &[u64], quit: bool);
     }
 }
 

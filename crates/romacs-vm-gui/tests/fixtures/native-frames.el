@@ -126,9 +126,15 @@
 (defun nf-command-error (data context caller)
   "Record command error DATA immediately and delegate to `nf-orig-command-error'."
   (if (and (equal nf-scenario "quit") (eq (car-safe data) 'quit))
-      (nf-write-whole "quit" (nf-kv `(("frame" . ,(frame-id (selected-frame)))
-                                      ("command" . ,this-command)
-                                      ("buffer" . ,(buffer-name)))))
+      (progn
+        (nf-write-whole "quit" (nf-kv `(("frame" . ,(frame-id (selected-frame)))
+                                        ("command" . ,this-command)
+                                        ("buffer" . ,(buffer-name)))))
+        ;; The next key comes before the quit is reported.  A wait would let
+        ;; another turn read it.
+        (let ((end (+ (float-time) 10)))
+          (while (not (or (input-pending-p) (> (float-time) end)))))
+        (unless (input-pending-p) (nf-record-error 'no-key-after-quit nil)))
     (nf-record-error 'command-error data))
   (when (functionp nf-orig-command-error)
     (funcall nf-orig-command-error data context caller)))

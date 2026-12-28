@@ -82,18 +82,51 @@ pub fn input_generation(event: &InputEvent) -> u64 {
 /// Shared `discard-input` generation across the render thread, input bridge
 /// and evaluator: read at ingress (one Acquire load, no RMW) and incremented
 /// only on `discard-input`. User input from an earlier generation drops
-/// wherever it sits in the pipeline, except for a parked reader's input.
-/// Only an earlier generation or a discard consults the exception.
+/// wherever it sits in the pipeline if the discards since cover it, except
+/// for a parked reader's input. Only an earlier generation or a discard
+/// consults them.
 #[derive(Debug)]
 pub struct InputCutoff {
     generation: std::sync::atomic::AtomicU64,
-    /// Each waiting native root and the oldest generation it retains.
-    readers: std::sync::Mutex<Vec<(u64, u64)>>,
+    discards: std::sync::Mutex<Discards>,
 }
 
 impl Default for InputCutoff {
     fn default() -> Self {
-        Self { generation: std::sync::atomic::AtomicU64::new(1), readers: std::sync::Mutex::default() }
+        let discards = Discards { cut: Cut { generation: 1, typed: None }, readers: Vec::new(), quit: None };
+        Self { generation: std::sync::atomic::AtomicU64::new(1), discards: std::sync::Mutex::new(discards) }
+    }
+}
+
+/// What discards have dropped: input from before GENERATION, and what was
+/// TYPED before a C-g whose quit was reported.
+#[derive(Clone, Copy, Debug)]
+struct Cut {
+    generation: u64,
+    typed: Option<EventTime>,
+}
+
+#[derive(Debug)]
+struct Discards {
+    cut: Cut,
+    /// Each waiting native root, and what was dropped before it waited.
+    readers: Vec<(u64, Cut)>,
+    /// When the last C-g was typed.
+    quit: Option<EventTime>,
+}
+
+impl Cut {
+    /// Input with no time of its own is not known to be older than a C-g.
+    fn drops(self, event: &InputEvent, generation: u64) -> bool {
+        generation < self.generation || self.typed.zip(typed_at(event)).is_some_and(|(cut, at)| at < cut)
+    }
+}
+
+/// When the platform delivered EVENT, None for one it did not date.
+fn typed_at(event: &InputEvent) -> Option<EventTime> {
+    match event {
+        InputEvent::Tracked { delivery, .. } => delivery.ingress(),
+        _ => None,
     }
 }
 
@@ -112,13 +145,38 @@ impl InputCutoff {
     /// Keep waiting readers' keys, including those still in the bridge.
     /// Successive discards preserve each reader's original generation.
     pub fn discard_except(&self, roots: &[u64]) -> u64 {
-        let mut readers = self.readers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let before = self.generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.discard(&mut self.discards(), roots, |cut, generation| cut.generation = generation)
+    }
+
+    /// A C-g was typed AT, whoever takes it.
+    pub fn quit_typed(&self, at: EventTime) {
+        self.discards().quit = Some(at);
+    }
+
+    /// Discard for a quit: only what was typed before the last C-g, however
+    /// late the quit is reported. Without a C-g that is nothing, and the
+    /// generation returned drops nothing either.
+    pub fn discard_before_quit(&self, roots: &[u64]) -> u64 {
+        let mut discards = self.discards();
+        let Some(quit) = discards.quit else { return 0 };
+        self.discard(&mut discards, roots, |cut, _| cut.typed = Some(quit))
+    }
+
+    /// Start a generation, whose discard CUTS. Value: that generation.
+    fn discard(&self, discards: &mut Discards, roots: &[u64], cuts: impl FnOnce(&mut Cut, u64)) -> u64 {
+        let Discards { cut, readers, .. } = discards;
         readers.retain(|(id, _)| roots.contains(id));
         for &root in roots {
-            if !readers.iter().any(|&(id, _)| id == root) { readers.push((root, before)); }
+            if !readers.iter().any(|&(id, _)| id == root) { readers.push((root, *cut)); }
         }
-        before + 1
+        let generation = self.generation.load(std::sync::atomic::Ordering::Acquire) + 1;
+        cuts(cut, generation);
+        self.generation.store(generation, std::sync::atomic::Ordering::Release);
+        generation
+    }
+
+    fn discards(&self) -> std::sync::MutexGuard<'_, Discards> {
+        self.discards.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Whether EVENT was stamped in an earlier generation than `current()`.
@@ -130,8 +188,11 @@ impl InputCutoff {
 
     fn drops(&self, event: &InputEvent, generation: u64) -> bool {
         let Some(id) = user_input_root(event) else { return false };
-        let readers = self.readers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        !readers.iter().any(|&(root, from)| root == id && (generation == 0 || generation >= from))
+        let discards = self.discards();
+        match discards.readers.iter().find(|&&(root, _)| root == id) {
+            Some((_, before)) => generation != 0 && before.drops(event, generation),
+            None => discards.cut.drops(event, generation),
+        }
     }
 
     /// Whether EVENT already queued at `discard-input` time drops at GENERATION:

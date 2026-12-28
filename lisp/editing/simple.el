@@ -3393,7 +3393,7 @@ at the end of the minibuffer using `minibuffer-message' to not obscure
 the minibuffer contents."
   (if (error-has-type-p data 'minibuffer-quit)
       (ding t)
-    (discard-input)
+    (discard-input (error-has-type-p data 'quit))
     (ding))
   (let ((string (error-message-string data)))
     ;; If we know from where the error was signaled, show it in

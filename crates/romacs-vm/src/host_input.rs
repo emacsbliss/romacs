@@ -192,8 +192,9 @@ pub trait HostInput {
         None
     }
     /// Keep window, focus, resize and renderer notifications, and the
-    /// suffixes of sequences parked on the frames in READERS.
-    fn discard_input(&mut self, _readers: &[u64]) {}
+    /// suffixes of sequences parked on the frames in READERS. For a QUIT
+    /// keep what was typed after its C-g too.
+    fn discard_input(&mut self, _readers: &[u64], _quit: bool) {}
 }
 
 /// What `romacs--native-window` asks of the host.
@@ -232,13 +233,13 @@ impl crate::ui::Ui {
     }
 
     /// Drop input, leaving window and renderer notifications queued.
-    pub(crate) fn discard_input(&mut self, readers: &[u64]) {
+    pub(crate) fn discard_input(&mut self, readers: &[u64], quit: bool) {
         if self.deferred_key.as_ref().is_some_and(|(_, root)| !readers.contains(root)) {
             self.deferred_key = None;
         }
         self.with(|ui| {
-            if let Some(host) = &mut ui.host_input { host.discard_input(readers); }
-            else if let Some(wait) = &mut ui.host_wait { wait.host.discard_input(readers); }
+            if let Some(host) = &mut ui.host_input { host.discard_input(readers, quit); }
+            else if let Some(wait) = &mut ui.host_wait { wait.host.discard_input(readers, quit); }
         });
     }
 }

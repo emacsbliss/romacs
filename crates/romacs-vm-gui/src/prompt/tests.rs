@@ -171,7 +171,7 @@ fn a_c_g_off_its_queue_ends_no_lisp_of_the_displays() {
         signal.set_busy(false);
         let delivery = InputDelivery::new().with_generation(cutoff.current());
         let hook = crate::quit::QuitHook::new(signal, cutoff.clone(), false);
-        assert!(!hook.interrupt(&crate::quit::quit_key(2), Some(&delivery.receipt())), "a key");
+        assert!(!hook.interrupt(&crate::quit::quit_key(2), Some(&delivery)), "a key");
         take(&mut shared, InputEvent::Tracked { event: Box::new(crate::quit::quit_key(2)), delivery }, &cutoff);
         let ran = vm.eval_source("(romacs--host-lisp (lambda () (let ((end (+ (float-time) 0.6))) (while (< (float-time) end)))))");
         (how, ran.is_err())
