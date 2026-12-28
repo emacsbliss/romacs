@@ -27,6 +27,7 @@
 (require 'romacs-agent-board-news)
 (require 'romacs-agent-board-order)
 (require 'romacs-list)
+(require 'romacs-list-whole)
 (require 'romacs-popup)
 (require 'romacs-quantity)
 
@@ -520,10 +521,25 @@ to the row ID, while point is still on the row AT, nil for none.")
       (`(,wanted . ,(pred (equal id))) wanted)
       (_ id))))
 
-(defun romacs-agent-board--return (id)
-  "Go to the row ID here and in the windows; nil when it does not show."
+(defun romacs-agent-board--reveal ()
+  "Open with a third of the window above point, aligned to whole entries.
+Below twelve lines there may be no room for a heading, the selected
+entry and the two entries motion looks ahead.  Check what fits then."
+  (let ((height (window-body-height)))
+    (save-excursion
+      (forward-line (- (/ height 3)))
+      (if (bobp) (set-window-start nil (point-min) t)
+        (romacs-list-start-whole (point))))
+    (when (< height 12) (romacs-list-show-whole))))
+
+(defun romacs-agent-board--return (id &optional restore)
+  "Go to row ID here and in the windows, or return nil if absent.
+On RESTORE bring the saved row into view even if it arrived later."
   (when-let* ((at (romacs-list-goto id)))
     (romacs-desktop-view-goto at)
+    (when restore
+      (dolist (window (romacs-list-windows (current-buffer)))
+        (with-selected-window window (romacs-agent-board--reveal))))
     (romacs-list-highlight)
     at))
 
@@ -531,7 +547,7 @@ to the row ID, while point is still on the row AT, nil for none.")
   "Return to the row ID now, or once more is read: from the row this draw
 left point on, unless the user moves off it.  With nil, give up."
   (setq romacs-agent-board--wanted
-        (and id (not (romacs-agent-board--return id)) (romacs-agent-board--more-to-read-p)
+        (and id (not (romacs-agent-board--return id t)) (romacs-agent-board--more-to-read-p)
              (cons id (plist-get (romacs-list-row) :id)))))
 
 (defvar-local romacs-agent-board--lost nil

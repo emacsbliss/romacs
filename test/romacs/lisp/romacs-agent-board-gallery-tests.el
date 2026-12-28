@@ -122,6 +122,26 @@ WIDTH columns wide."
         (romacs-agents)
         (should (eq (plist-get (romacs-list-row) :kind) 'thread))))))
 
+(ert-deftest romacs-agent-board-gallery-reopens-with-its-selection-in-view ()
+  "Starting at the top hid the remembered row and its outline until n."
+  (romacs-agent-board-gallery-tests--with
+    (save-window-excursion
+      (let ((romacs-agent-board--name (buffer-name))
+            (romacs-agent-board-display 'window))
+        (draw 55)
+        (should (romacs-list-goto "unstarted"))
+        ;; The short drawer reports 15 lines.  With the cards' spacing 13 fit.
+        (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) 15)))
+          (romacs-agents)
+          (should (equal (plist-get (romacs-list-row) :id) "unstarted"))
+          (let ((bounds (romacs-list-row-bounds)))
+            (should (equal (list bounds)
+                           (cl-loop for ov in (overlays-in (point-min) (point-max))
+                                    when (plist-get (cdr (overlay-get ov 'romacs-block)) :edge)
+                                    collect (cons (overlay-start ov) (overlay-end ov)))))
+            (should (<= (window-start) (car bounds)))
+            (should (<= (count-lines (window-start) (cdr bounds)) 13))))))))
+
 ;; Defect: moving stopped on headings, a box of another size between threads.
 (ert-deftest romacs-agent-board-gallery-moves-from-thread-to-thread ()
   (romacs-agent-board-gallery-tests--with

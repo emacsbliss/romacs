@@ -705,7 +705,7 @@ those recorded by others that want it."
     (when window
       (with-selected-window window
         (romacs-agent-board--skip-heading)
-        (set-window-start window (point-min) t))
+        (romacs-agent-board--reveal))
       (unless (frame-parameter (window-frame window) 'no-accept-focus)
         (unless (eq (window-frame window) (selected-frame)) (select-frame-set-input-focus (window-frame window)))
         (select-window window)))))

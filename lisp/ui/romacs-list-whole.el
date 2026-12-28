@@ -33,6 +33,11 @@ that motion does not stop on."
   (let ((start (save-excursion (goto-char row) (romacs-list--to-text) (point))))
     (unless (= start (window-start)) (set-window-start nil start t))))
 
+(defun romacs-list-start-whole (position)
+  "Start the selected window at POSITION's row, with its heading if any."
+  (when (romacs-list-row-bounds position)
+    (romacs-list-whole--start (romacs-list-whole--top position))))
+
 (defun romacs-list-show-whole (&optional ahead)
   "Scroll the selected window by whole rows until the row at point shows
 with AHEAD more after it, two by default, and one before it: what comes
