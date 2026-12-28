@@ -46,6 +46,7 @@
 (require 'vc-change-patch)
 (require 'vc-change-root)
 (require 'vc-change-rows)
+(require 'vc-fit)
 (require 'romacs-desktop-view)
 (require 'vc-commit)
 (require 'vc-icon)
@@ -110,7 +111,6 @@
 (defvar-local vc-change--generation 0 "This refresh's generation; others' results are dropped.")
 (defvar-local vc-change--pending 0 "Backend calls of this generation not answered yet.")
 (defvar-local vc-change--stops nil "Functions stopping the backend calls under way.")
-(defvar-local vc-change--reviewed nil "Files marked reviewed: `vc-change--review-key' keys to t.")
 (defvar-local vc-change-progress-name nil
   "Nil, or the name of the review list's row this view shows the change
 of: its files are recorded under it, for the row to count them.")
@@ -225,10 +225,6 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
   (cons (apply #'+ (mapcar (lambda (f) (or (plist-get f :added) 0)) files))
         (apply #'+ (mapcar (lambda (f) (or (plist-get f :deleted) 0)) files))))
 
-(defun vc-change--reviewed-p (entry)
-  "Whether ENTRY is marked reviewed."
-  (and vc-change--reviewed (gethash (vc-change--review-key entry) vc-change--reviewed)))
-
 (defun vc-change--header ()
   "This view's header: what is compared, then the totals, then a blank line."
   (let* ((change vc-change--change)
@@ -253,13 +249,6 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
                       (or (vc-icon 'check 'shadow) (propertize "reviewed" 'face 'shadow)) (propertize (format " %d/%d" reviewed (length files)) 'face 'shadow))))
      "\n\n")))
 
-(defun vc-change--file-heading (entry width largest)
-  "ENTRY's heading line (`vc-file-row'), dimmed when marked reviewed."
-  (let* ((reviewed (vc-change--reviewed-p entry))
-         (line (concat (if reviewed (or (vc-icon 'check) "+") " ") " " (vc-file-row entry width largest))))
-    (when reviewed (add-face-text-property 0 (length line) 'vc-change-reviewed t line))
-    line))
-
 (defun vc-change--replace-header ()
   "Draw the header again, above the file sections."
   (let ((inhibit-read-only t)
@@ -274,11 +263,10 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
 its endpoints resolved; each section's patch is fetched as it unfolds.
 With LARGEST, scale diffstat bars against it across sections.
 Return the sections."
-  (let ((width (vc-file-row-width files))
-        (largest (or largest (vc-file-row-largest files))))
+  (let ((layout (vc-change--file-layout files largest)))
     (mapcar (lambda (entry)
               (let ((entry (append entry (list :change change))))
-                (romacs-sections-insert (vc-change--file-heading entry width largest)
+                (romacs-sections-insert (apply #'vc-change--file-heading entry layout)
                                         :data entry :fill #'vc-change--fetch-patch)))
             files)))
 
@@ -689,7 +677,7 @@ reviewed; on a file marked reviewed, take the mark away."
          (entry (romacs-section-data section))
          (key (vc-change--review-key entry)))
     (vc-change--mark key (not (gethash key vc-change--reviewed)))
-    (romacs-sections-set-heading section (vc-change--file-heading entry (vc-file-row-width vc-change--files) (vc-file-row-largest vc-change--files)))
+    (romacs-sections-set-heading section (apply #'vc-change--file-heading entry (vc-change--file-layout vc-change--files)))
     (vc-change--replace-header)
     (when (gethash key vc-change--reviewed)
       (romacs-sections-collapse section)
@@ -896,6 +884,7 @@ and status buffers.
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               revert-buffer-function (lambda (&rest _) (vc-change-refresh)))
   (setq vc-change--reviewed (make-hash-table :test #'equal))
+  (vc-fit-watch (lambda () (vc-change-fit-files (romacs-sections-roots))))
   (setq header-line-format '(:eval (vc-change--hints))))
 
 ;; Across a restart: the change, then the files unfolded and the one at point.

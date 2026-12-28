@@ -17,9 +17,12 @@
 (defun vc-fit-columns ()
   "The columns the current buffer's rows have now: its narrowest window's,
 or, while none shows it, those they were last fitted to, if they were."
-  (setq vc-fit--drawn (if (or (null vc-fit--drawn) (romacs-list-windows (current-buffer)))
-                          (romacs-list-columns (current-buffer))
-                        vc-fit--drawn)))
+  ;; Measuring a window selects it, which moves the buffer's point to its:
+  ;; a draw under way goes on where it was.
+  (save-excursion
+    (setq vc-fit--drawn (if (or (null vc-fit--drawn) (romacs-list-windows (current-buffer)))
+                            (romacs-list-columns (current-buffer))
+                          vc-fit--drawn))))
 
 (defun vc-fit--again ()
   "Fit the buffer's text again if a window shows it in other columns."
