@@ -47,7 +47,10 @@
 ;; - a regexp that no string in the code spells, as `rx-to-string' makes;
 ;; - a marker lost as its file is renamed, moved or split;
 ;; - a parameter that holds a buffer, given to a function that takes a string too;
-;; - a value stored in what another function returns, where that is its argument;
+;; - a value that another function stores in its argument, as `ring-insert' does;
+;; - a key changed through the plist or the table that has it;
+;; - an array that `remove' gave back as it was, changed by a function that takes
+;;   lists too, as `nreverse' and `sort' do;
 ;; - an object given to JSON as `:null-object' or `:false-object', in its value;
 ;; - a string or a table in what `copy-tree' copies, which stays shared.
 
@@ -96,6 +99,7 @@
     (romacs--timer-delete 1) (romacs--timer-insert 1 2) (romacs--theme-setting-delete 1)
     (cl-delete 1) (cl-delete-if 1) (cl-delete-if-not 1) (cl-delete-duplicates 0) (cl-sort 0) (cl-stable-sort 0)
     (cl-merge 1 2) (cl-fill 0) (cl-replace 0) (cl-nsubst 2) (cl-nsubstitute 2) (cl-nunion 0 1)
+    (cl-nsubst-if 2) (cl-nsubst-if-not 2) (cl-nsublis 1) (\(setf\ seq-elt\) 1)
     (cl-nsubstitute-if 2) (cl-nsubstitute-if-not 2)
     (cl-nintersection 0 1) (cl-nset-difference 0 1) (bool-vector-not 1) (bool-vector-union 2)
     (bool-vector-intersection 2) (bool-vector-set-difference 2) (bool-vector-exclusive-or 2))
@@ -159,9 +163,10 @@ inhibit-changing-match-data\\)\\'"
 (cl-defstruct (romacs-lint-pure--function (:constructor romacs-lint-pure--make-function) (:copier nil))
   "A function by NAME, at LINE of the file judged, with its PARAMETERS and the
 SCOPE and BODY of its expansion.  The walk of that puts what it does by itself
-in CAUSES, and each call in CALLS as (NAME ARGUMENTS SCOPE).  QUIET says that it
-may signal, and MEMO is the variable whose table it may fill."
-  name line parameters scope body causes calls quiet memo)
+in CAUSES, each call in CALLS as (NAME ARGUMENTS SCOPE), and in STORES each
+\(TARGET SCOPE PLACE ITEM) as `romacs-lint-fresh-store' has them.  QUIET says
+that it may signal, and MEMO is the variable whose table it may fill."
+  name line parameters scope body causes calls stores quiet memo)
 
 (defun romacs-lint-pure--parameters (arglist)
   "The names ARGLIST binds, nil in place of one that takes several arguments."
@@ -170,9 +175,10 @@ may signal, and MEMO is the variable whose table it may fill."
            if (memq name '(&optional &rest)) do (setq rest (eq name '&rest))
            else collect (if rest (cons 'rest name) name)))
 
-(defun romacs-lint-pure--bound (names scope)
-  "SCOPE with each of NAMES, `romacs-lint-pure--parameters', a parameter."
-  (append (mapcar (lambda (name) (cons (or (cdr-safe name) name) (romacs-lint-fresh-cell-make :parameter t))) names)
+(defun romacs-lint-pure--bound (names scope &optional kind)
+  "SCOPE with each of NAMES, `romacs-lint-pure--parameters', a parameter.
+KIND is `lambda' for those that are not the function's own."
+  (append (mapcar (lambda (name) (cons (or (cdr-safe name) name) (romacs-lint-fresh-cell-make :parameter (or kind t)))) names)
           scope))
 
 (defun romacs-lint-pure--note (function name words)
@@ -187,7 +193,7 @@ may signal, and MEMO is the variable whose table it may fill."
   "Walk FORM, (function (lambda ...)), in SCOPE of FUNCTION for RUN.
 VALUES are forms for what its parameters are given, nil for an unknown one."
   (pcase-let* ((`(,_ (,_ ,arglist . ,body)) form)
-               (inner (romacs-lint-pure--bound (romacs-lint-pure--parameters arglist) scope)))
+               (inner (romacs-lint-pure--bound (romacs-lint-pure--parameters arglist) scope 'lambda)))
     (cl-loop for value in values for (_ . cell) in inner
              when value do (setf (romacs-lint-fresh-cell-parameter cell) nil
                                  (romacs-lint-fresh-cell-values cell) (list (cons value scope))))
@@ -224,12 +230,21 @@ VALUES are forms for what its parameters are given, nil for an unknown one."
              (romacs-lint-pure--note function name "is a variable it sets"))))
 
 (defun romacs-lint-pure--stored (form)
-  "When FORM stores a value in another, (TARGET PLACE . ITEM), ITEM at PLACE."
+  "Each (TARGET PLACE . ITEM) that FORM stores, ITEM at PLACE in TARGET's value."
   (pcase form
-    (`(setcdr ,target ,tail) `(,target 1 . ,tail))
-    (`(nconc ,target . ,tails) `((last ,target) 1 . (nconc ,@tails)))
-    (`(plist-put ,target ,_ ,item . ,_) `((last ,target) 2 . ,item))
-    ((or `(setcar ,target ,item) `(aset ,target ,_ ,item) `(puthash ,_ ,item ,target)) `(,target 2 . ,item))))
+    (`(,(or 'setcdr 'rplacd) ,target ,tail) `((,target 1 . ,tail)))
+    (`(nconc . ,lists) (cl-loop for (target . tails) on lists while tails collect `((last ,target) 1 . (nconc ,@tails))))
+    (`(plist-put ,target ,_ ,item . ,_) `(((last ,target) 2 . ,item)))
+    ;; Each cons may get what another held.
+    ((or `(nreverse ,target) `(,(or 'cl-sort 'cl-stable-sort) ,target . ,_) (and `(sort ,target . ,_) (guard (romacs-lint-fresh-sorts-in-place-p (cdr form)))))
+     `(((last ,target) 2 . (car ,target))))
+    (`(cl-replace ,target ,from . ,_) `(((last ,target) 2 . (car ,from))))
+    (`(cl-nsublis ,alist ,target . ,_) `(((last ,target) 2 . (cdr (car ,alist)))))
+    ((or `(,(or 'cl-nsubst 'cl-nsubst-if 'cl-nsubst-if-not 'cl-nsubstitute 'cl-nsubstitute-if 'cl-nsubstitute-if-not) ,item ,_ ,target . ,_) `(cl-fill ,target ,item . ,_))
+     `(((last ,target) 2 . ,item)))
+    ((or `(,(or 'setcar 'rplaca 'fillarray) ,target ,item) `(aset ,target ,_ ,item) `(puthash ,_ ,item ,target)
+         `(\(setf\ seq-elt\) ,item ,target ,_))
+     `((,target 2 . ,item)))))
 
 (defun romacs-lint-pure--walk (form scope function run)
   "Note in FUNCTION what FORM, expanded, does in SCOPE, for RUN."
@@ -248,7 +263,7 @@ VALUES are forms for what its parameters are given, nil for an unknown one."
       (`(cond . ,clauses) (mapc #'walk clauses))
       (`(condition-case ,name ,body . ,handlers)
        (walk (list body))
-       (let ((inner (if name (romacs-lint-pure--bound (list name) scope) scope)))
+       (let ((inner (if name (romacs-lint-pure--bound (list name) scope 'lambda) scope)))
          (dolist (handler handlers) (romacs-lint-pure--walk-body (cdr handler) inner function run))))
       (`((lambda . ,_) . ,arguments)
        (walk arguments)
@@ -264,9 +279,32 @@ VALUES are forms for what its parameters are given, nil for an unknown one."
           (romacs-lint-pure--walk-lambda lambda scope function run `(nil (gethash nil ,table)))
           (walk (list table)))
          (_ (walk arguments)))
-       (pcase (romacs-lint-pure--stored form)
-         (`(,target ,place . ,item)
-          (romacs-lint-fresh-origins target scope 0 (romacs-lint-pure--run-code run) (cons place (cons item scope)))))))))
+       (pcase-dolist (`(,target ,place . ,item) (romacs-lint-pure--stored form))
+         (push (list target scope place (cons item scope)) (romacs-lint-pure--function-stores function)))))))
+
+(defun romacs-lint-pure--settle-once (functions run)
+  "Tell the variables of FUNCTIONS what is stored in them, as far as RUN knows.
+Return whether one learnt more."
+  ;; What a function returns is known for good only when all is settled.
+  (let ((code (romacs-lint-fresh-code-make :scopes (romacs-lint-fresh-code-scopes (romacs-lint-pure--run-code run))
+                                           :definition (romacs-lint-fresh-code-definition (romacs-lint-pure--run-code run))))
+        learnt)
+    (dolist (function functions learnt)
+      (pcase-dolist (`(,target ,scope ,place ,item) (romacs-lint-pure--function-stores function))
+        (when (romacs-lint-fresh-store target scope place item code) (setq learnt t))))))
+
+(defun romacs-lint-pure--settle (functions run)
+  "Tell the variables of FUNCTIONS, walked, all that is stored in them, for RUN.
+What one learns may show another store where its value is.  A function first
+walked on the way may call these back, so it is settled along with them."
+  (let ((busy (romacs-lint-pure--run-settling run)) (more t))
+    (setf (romacs-lint-pure--run-settling run) (append functions busy))
+    (unless busy
+      (while more
+        (let ((known (romacs-lint-pure--run-settling run)))
+          (setq more (or (romacs-lint-pure--settle-once known run)
+                         (not (eq known (romacs-lint-pure--run-settling run)))))))
+      (setf (romacs-lint-pure--run-settling run) nil))))
 
 ;;;; The functions there are
 
@@ -277,8 +315,9 @@ dynamic in SPECIAL.  FILES has the source of each library asked for, FUNCTIONS
 each function walked and VERDICTS what is known of each by name, FACTS what
 each does and WAYS what calling each leads to.  PARTS has what a table decides
 in each constant that is a regexp, in a list.  CODE is for
-`romacs-lint-fresh-origins'.  PRELUDES are the files of this host's lisp/vm/."
-  root layout lines own variables special code
+`romacs-lint-fresh-origins', and SETTLING has the functions whose stores are
+being followed.  PRELUDES are the files of this host's lisp/vm/."
+  root layout lines own variables special code settling
   (preludes (file-expand-wildcards (expand-file-name "vm/*.el" lisp-directory)))
   (files (make-hash-table :test #'equal)) (functions (make-hash-table :test #'eq))
   (parts (make-hash-table :test #'eq)) (verdicts (make-hash-table :test #'eq)) (facts (make-hash-table :test #'eq)) (ways (make-hash-table :test #'eq)))
@@ -379,10 +418,14 @@ to signal or to fill a table."
 
 (defun romacs-lint-pure--function (name run)
   "The function NAME, walked, when RUN has its source."
-  (with-memoization (gethash name (romacs-lint-pure--run-functions run))
-    (pcase (romacs-lint-pure--defined name 'defun run)
-      (`(,_ ,_ ,_ . ,(and form (pred consp) (guard (not (memq (car form) '(cl-defgeneric defmacro))))))
-       (car (romacs-lint-pure--walked nil form run))))))
+  (let ((functions (romacs-lint-pure--run-functions run)))
+    (or (gethash name functions)
+        (pcase (romacs-lint-pure--defined name 'defun run)
+          (`(,_ ,_ ,_ . ,(and form (pred consp) (guard (not (memq (car form) '(cl-defgeneric defmacro))))))
+           (when-let* ((function (car (romacs-lint-pure--walked nil form run))))
+             (puthash name function functions)
+             (romacs-lint-pure--settle (list function) run)
+             function))))))
 
 (defun romacs-lint-pure--code-of (name run)
   "What `romacs-lint-fresh-code' has of the function NAME, for RUN."
@@ -442,7 +485,7 @@ its arguments say, or (KIND . WORDS)."
                (and (eq (romacs-lint-pure--verdict name run) 'follow)
                     (nth 2 (romacs-lint-pure--facts (romacs-lint-pure--function name run) run))))
       ('butlast (butlast arguments))
-      ('in-place (and (or (= (length arguments) 2) (plist-get (cdr arguments) :in-place)) (list (car arguments))))
+      ('in-place (and (romacs-lint-fresh-sorts-in-place-p arguments) (list (car arguments))))
       (positions (cl-loop for at in positions when (nth at arguments) collect it)))))
 
 (defun romacs-lint-pure--called (name arguments run)
@@ -484,7 +527,9 @@ A library that is not followed says so by the names of its parameters."
                  (`(,_ ,_ ,_ defconst ,_ ,value . ,_)
                   (let ((value (macroexpand-all value)))
                     ;; Its variables have to be known before they are followed.
-                    (romacs-lint-pure--walk value nil (romacs-lint-pure--make-function) run)
+                    (let ((function (romacs-lint-pure--make-function)))
+                      (romacs-lint-pure--walk value nil function run)
+                      (romacs-lint-pure--settle (list function) run))
                     (puthash name (list (romacs-lint-pure--table-part value nil run)) parts)))))))))
 
 (defun romacs-lint-pure--table-part (form scope run &optional seen)
@@ -532,7 +577,10 @@ SCOPE is that of the call, for RUN."
 (defun romacs-lint-pure--value-causes (name value place scope function run)
   "The causes in that NAME changes what is at PLACE in VALUE in SCOPE.
 FUNCTION, of RUN, is the one that calls it."
-  (cl-loop for origin in (romacs-lint-fresh-origins value scope place (romacs-lint-pure--run-code run) nil (eq name 'aset))
+  (cl-loop for origin in (romacs-lint-fresh-origins value scope place (romacs-lint-pure--run-code run)
+                                                     ;; These change arrays alone.
+                                                     (or (memq name '(aset fillarray subst-char-in-string store-substring clear-string))
+                                                         (consp (alist-get name romacs-lint-pure--objects))))
            for parameter = (car-safe origin)
            ;; Nobody changes a function's name.
            unless (or (consp (cdr-safe origin)) (and (eq name 'puthash) (eq origin (romacs-lint-pure--function-memo function))))
@@ -693,6 +741,7 @@ SPECIAL has the names the file declares dynamic, ROOT is its tree."
         (dolist (function (romacs-lint-pure--walked line form run))
           (puthash (romacs-lint-pure--function-name function) function (romacs-lint-pure--run-functions run))
           (push function functions))))
+    (romacs-lint-pure--settle functions run)
     (cl-loop for function in (nreverse functions)
              nconc (mapcar (lambda (causes) (romacs-lint-pure--finding function (cdr causes)))
                            (seq-group-by #'car (romacs-lint-pure--own-causes function run))))))

@@ -730,8 +730,8 @@ a file's line, the full review dashboard, or toggle a section."
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               truncate-lines t
               revert-buffer-function (lambda (&rest _) (vc-status-refresh)))
-  (setq header-line-format '(:eval (vc-status--header-line))
-        vc-ops-revision-function #'vc-status--commit-at-point
+  (romacs-set-page-default 160)         ; The log's, which it leads to.
+  (setq header-line-format '(:eval (vc-status--header-line)) vc-ops-revision-function #'vc-status--commit-at-point
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
   (push (current-buffer) vc-status--buffers)

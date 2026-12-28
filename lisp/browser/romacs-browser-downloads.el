@@ -104,9 +104,12 @@ from 1."
   "Read the file to save the download PLIST asks about, from DIR offering
 DEFAULT; an existing or already-reserved file only if the user says to
 replace it."
-  (let ((file nil))
+  (let ((prompt (format "Save %s as: " (plist-get plist :name)))
+        (suggestion (minibuffer-maybe-quote-filename default))
+        (initial (file-name-nondirectory default))
+        file)
     (while (not file)
-      (let ((chosen (expand-file-name (read-file-name (format "Save %s as: " (plist-get plist :name)) dir nil nil default))))
+      (let ((chosen (expand-file-name (read-file-name prompt dir suggestion nil initial))))
         (when (or (not (romacs-browser-downloads--taken-p chosen))
                   (if (plist-get plist :exclusive)
                       (user-error "Choose an unused download name")
@@ -139,7 +142,7 @@ existing or reserved prompt answers."
          (_ (unless prompt (make-directory dir t)))
          (fresh (romacs-browser-downloads--fresh-name dir (plist-get plist :name)))
          (file (if prompt
-                   (romacs-browser-downloads--read-file plist dir (file-name-nondirectory fresh))
+                   (romacs-browser-downloads--read-file plist dir fresh)
                  fresh)))
     (romacs-browser-downloads--note (plist-get plist :download) :file file)
     file))

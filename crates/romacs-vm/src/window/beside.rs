@@ -28,9 +28,10 @@ impl Vm {
         self.page_width(v, width, Some(page), column)
     }
 
-    /// Beside another window, even a page fills its window.
+    /// Beside another window, even a page fills its window, as in a child frame, which is sized to its text.
     fn page_width(&self, v: Value, width: u32, page: Option<u32>, column: u32) -> Result<Option<u32>> {
-        if width < self.window(self.frame(self.window(v)?.frame)?.root)?.width { return Ok(None); }
+        let frame = self.frame(self.window(v)?.frame)?;
+        if frame.parent != Value::NIL || width < self.window(frame.root)?.width { return Ok(None); }
         Ok(page.map(|n| n.saturating_mul(column)))
     }
 

@@ -1047,6 +1047,7 @@ Use `image-dired-minor-mode' to get a nice setup."
   :interactive nil
   :group 'image-dired
   (buffer-disable-undo)
+  (romacs-set-page-default nil)
   (add-hook 'file-name-at-point-functions 'image-dired-file-name-at-point nil t)
   (setq-local window-resize-pixelwise t)
   (setq-local bookmark-make-record-function #'image-dired-bookmark-make-record)

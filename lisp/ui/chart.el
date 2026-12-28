@@ -120,6 +120,7 @@ too much in text characters anyways.")
 
 (define-derived-mode chart-mode special-mode "Chart"
   "Major mode for displaying a chart."
+  (romacs-set-page-default nil)
   (buffer-disable-undo)
   (setq-local font-lock-global-modes nil)
   (font-lock-mode -1)                   ;Isn't it off already?  --Stef
