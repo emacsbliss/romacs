@@ -1343,7 +1343,8 @@ may have been stored before."
       (let ((beg (point)))
 	(save-restriction
 	  (when insert-here? (narrow-to-region beg beg))
-	  (org-paste-subtree level template 'for-yank))
+	  (let ((inhibit-message t) (message-log-max nil))
+	    (org-paste-subtree level template 'for-yank)))
 	(org-capture-position-for-last-stored beg)
 	(org-capture-empty-lines-after)
 	(org-capture-mark-kill-region origin (point))
