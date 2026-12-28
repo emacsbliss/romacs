@@ -78,7 +78,7 @@ there, Claude Code resumes from that one and writes to it."
     (let ((uuid (romacs-agent--value (gethash "uuid" line)))
           (time (romacs-agent-transcript-time (gethash "timestamp" line))))
       (mapcar (lambda (ev) (append ev (list :time time) (and uuid (list :uuid uuid))))
-              (romacs-agent--claude-arrivals text nil)))))
+              (or (romacs-agent--claude-peer line text) (romacs-agent--claude-arrivals text nil))))))
 
 (defun romacs-agent-claude-history--interrupted-p (line content text)
   "A lone marker block can carry a promptId, as can a literal scalar prompt."
@@ -132,7 +132,8 @@ at the end of the last page closes provisionally."
                (line (if tagged (cdr entry) entry)))
           (cond
            ((not (hash-table-p line)) (push line events))
-           ((or (eq (gethash "isSidechain" line) t) (eq (gethash "isMeta" line) t)))
+           ((or (eq (gethash "isSidechain" line) t)
+                (and (eq (gethash "isMeta" line) t) (not (equal (map-nested-elt line '("origin" "kind")) "peer")))))
            (t
             (pcase (gethash "type" line)
               ((and "user" (guard (eq (gethash "isCompactSummary" line) t)))
@@ -141,7 +142,7 @@ at the end of the last page closes provisionally."
                (let ((batch (romacs-agent-claude-history--user line turn)))
                  (pcase (plist-get (car batch) :type)
                    ('done (setq turn nil))
-                   ((or 'meta 'arrival) (close) (setq turn (gethash "timestamp" line))))
+                   ((or 'meta 'input 'arrival) (close) (setq turn (gethash "timestamp" line))))
                  (dolist (event batch) (emit event at))))
               ("assistant"
                (let* ((message (gethash "message" line))
