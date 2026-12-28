@@ -77,8 +77,9 @@ Each FORM is one of the values above, itself, or one of the atoms.")
            collect (cons (match-string 1 text) (match-string 2 text))))
 
 (defun romacs-lint-pure-random--function-p (name)
-  "Whether NAME says of itself that it is called for its value."
-  (and (functionp name) (not (string-match-p "\\`romacs-\\|--\\|[( ]" (symbol-name name)))
+  "Whether NAME says of itself that it is called for its value.
+None that starts a process, should the rule forget to report one."
+  (and (functionp name) (not (string-match-p "\\`romacs-\\|process\\|--\\|[^[:alnum:]*+/<=>-]" (symbol-name name)))
        (if (subrp (indirect-function name))
            (memq (romacs--subr-effect (indirect-function name)) '(pure reads calls mutates-args mutates-calls))
          (or (member (file-name-base (or (symbol-file name 'defun) "")) '("seq" "cl-seq" "cl-extra"))
