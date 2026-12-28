@@ -53,6 +53,7 @@
 (require 'cl-lib)
 (require 'org)
 (require 'org-refile)
+(require 'romacs-key-hint)
 
 (declare-function org-at-encrypted-entry-p "org-crypt" ())
 (declare-function org-at-table-p "org-table" (&optional table-type))
@@ -601,17 +602,30 @@ for a capture buffer.")
 (defvar org-capture-mode-hook nil
   "Hook for the `org-capture-mode' minor mode.")
 
+(defun org-capture--header ()
+  "The header line of a capture buffer, the keys that end the capture.
+Its first character names a line for a narrower window
+\(`romacs-header-narrower'), and so does that one's: finish and abort."
+  (let (line)
+    (dolist (text (list
+                   (romacs-key-hints '((org-capture-finalize . "✓") (org-capture-kill . "✗")) nil nil "  ")
+                   (romacs-key-hints '((org-capture-finalize . "finish") (org-capture-kill . "abort")) nil nil "  ")
+                   (substitute-command-keys
+                    "\\<org-capture-mode-map>Capture buffer.  Finish \
+`\\[org-capture-finalize]', refile `\\[org-capture-refile]', \
+abort `\\[org-capture-kill]'."))
+                  line)
+      (setq text (string-replace "%" "%%" text)
+            line (if (and line (not (equal text "")))
+                     (propertize text 'romacs-header-narrower line)
+                   text)))))
+
 (define-minor-mode org-capture-mode
   "Minor mode for special key bindings in a capture buffer.
 
 Turning on this mode runs the normal hook `org-capture-mode-hook'."
   :lighter " Cap"
-  (setq-local
-   header-line-format
-   (substitute-command-keys
-    "\\<org-capture-mode-map>Capture buffer.  Finish \
-`\\[org-capture-finalize]', refile `\\[org-capture-refile]', \
-abort `\\[org-capture-kill]'.")))
+  (setq-local header-line-format (and org-capture-mode (org-capture--header))))
 
 ;;; The main commands
 
