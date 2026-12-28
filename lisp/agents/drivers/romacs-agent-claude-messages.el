@@ -105,8 +105,9 @@ a subagent, else nil."
   "Strip Claude Code's `<tool_use_error>' wrapper tags from OUTPUT."
   (string-trim (replace-regexp-in-string "</?tool_use_error>" "" (or output ""))))
 
-(defun romacs-agent--claude-message-events (message parent streamed &optional api-error)
-  "Decode PARENT's MESSAGE, possibly STREAMED or flagged as an API-ERROR."
+(defun romacs-agent--claude-message-events (message parent streamed &optional api-error history)
+  "Decode PARENT's MESSAGE, possibly STREAMED or flagged as an API-ERROR.
+In HISTORY count blocks with no reader."
   (let* ((id (gethash "id" message)) (text nil)
          (usage (and (not parent) (gethash "usage" message)))
          (speed (and (hash-table-p usage) (gethash "speed" usage))))
@@ -119,7 +120,9 @@ a subagent, else nil."
      (if (eq api-error t)
          (list (list :type 'error :text (romacs-agent--text-of (gethash "content" message)) :parent parent))
        (cl-loop for block across (gethash "content" message)
-                for btype = (gethash "type" block)
+                for btype = (and (hash-table-p block) (gethash "type" block))
+                when (and history (not (member btype '("thinking" "text" "tool_use" "redacted_thinking"))))
+                do (romacs-agent--unread 'claude btype)
                 when (equal btype "text") do (setq text t)
                 when (and (equal btype "thinking") (not streamed))
                 collect (list :type 'thinking :text (gethash "thinking" block) :parent parent)

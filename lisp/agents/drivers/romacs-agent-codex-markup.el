@@ -11,9 +11,10 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-markdown)
+(require 'romacs-agent-drivers)
 
 (defconst romacs-agent-codex-markup--open
-  (rx (or ":codex-file-citation{" "::code-comment{" "::browser-complete{"
+  (rx (or (seq ":" (opt ":") (+ (in "a-zA-Z0-9_/-")) "{")
           (group bol "<oai-mem-citation>\n<citation_entries>\n" (* (not "<")) "</citation_entries>" (+ "\n")
                  "<rollout_ids>\n" (* (not "<")) "</rollout_ids>\n</oai-mem-citation>" (* space) eos)))
   "Desktop directive starts or a complete trailing memory citation.")
@@ -97,7 +98,8 @@
                  (or (romacs-agent-codex-markup--link file place (concat "#L" start))
                      (romacs-agent-codex-markup--literal (concat file place)))
                  "\n\n" (romacs-agent-codex-markup--comment-body beg body))))
-      ("::browser-complete{" (and title (not (string-empty-p title)) title)))))
+      ("::browser-complete{" (and title (not (string-empty-p title)) title))
+      (_ (romacs-agent--unread 'codex (substring open (if (string-prefix-p "::" open) 2 1) -1))))))
 
 (defun romacs-agent-codex-markup (text)
   "Replacements for desktop directives in finished Codex reply TEXT.
@@ -118,9 +120,10 @@ syntax colouring and the stream's earlier, possibly partial, faces."
                         (open (match-string 0)))
               (if (match-beginning 1)
                   (push (list (1- beg) (1- (point)) "") edits)
-                (when-let* ((fields (romacs-agent-codex-markup--attributes))
-                            (markdown (romacs-agent-codex-markup--directive open fields beg)))
-                  (push (list (1- beg) (point) markdown) edits)))))
+                (let ((fields (romacs-agent-codex-markup--attributes)))
+                  (when-let* (((or fields (eq (char-after) ?})))
+                              (markdown (romacs-agent-codex-markup--directive open fields beg)))
+                    (push (list (1- beg) (point) markdown) edits))))))
           edits)))))
 
 (provide 'romacs-agent-codex-markup)

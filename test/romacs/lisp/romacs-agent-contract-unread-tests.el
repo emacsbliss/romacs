@@ -95,5 +95,38 @@
         (should (member (list 'codex name 1) rows)))
       (should-not (string-match-p "SECRET" (prin1-to-string rows))))))
 
+(ert-deftest romacs-agent-contract-unread-missing-input ()
+  (romacs-agent-unread--fixture
+    (with-temp-file claude
+      (insert "{\"type\":\"user\",\"message\":{\"content\":\"<button>SECRET\"}}\n"))
+    (should-not (member '(claude "user" 1) (romacs-agent-history-audit)))
+    ;; Reproduce #28 at the adapter. The page knows the user record was there.
+    (cl-letf (((symbol-function 'romacs-agent-claude-history--user) #'ignore))
+      (should (member '(claude "user" 1) (romacs-agent-history-audit))))))
+
+(ert-deftest romacs-agent-contract-unread-block ()
+  (romacs-agent-unread--fixture
+    (with-temp-file claude
+      (insert "{\"type\":\"assistant\",\"message\":{\"content\":["
+              "{\"type\":\"FutureBlock\",\"text\":\"SECRET\"},{\"type\":\"text\",\"text\":\"hi\"}]}}\n"))
+    (should (member '(claude "FutureBlock" 1) (romacs-agent-history-audit)))))
+
+(ert-deftest romacs-agent-contract-unread-directive ()
+  (romacs-agent-unread--fixture
+    (with-temp-file codex
+      (insert "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"assistant\","
+              "\"content\":[{\"type\":\"output_text\",\"text\":\"::future-widget{title=SECRET} ::empty-widget{} `::future-widget{title=SECRET}`\"}]}}\n"))
+    (let ((rows (romacs-agent-history-audit)))
+      (should (member '(codex "future-widget" 1) rows))
+      (should (member '(codex "empty-widget" 1) rows)))
+    (should-not (string-match-p "SECRET" (prin1-to-string issues)))))
+
+(ert-deftest romacs-agent-contract-unread-null ()
+  (romacs-agent-unread--fixture
+    (with-temp-file codex
+      (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\","
+              "\"item\":{\"type\":\"UserMessage\",\"content\":null}}}\n"))
+    (should (member '(codex "UserMessage" 1) (romacs-agent-history-audit)))))
+
 (provide 'romacs-agent-contract-unread-tests)
 ;;; romacs-agent-contract-unread-tests.el ends here
