@@ -368,6 +368,11 @@ Only METHOD names may contain slashes."
           (puthash key t table)))))
   nil)
 
+(defun romacs-agent--unread-retry (key)
+  "Allow a new sighting of KEY after an unsuccessful write."
+  (unless (eq (gethash key romacs-agent--unread-seen) 'logged)
+    (remhash key romacs-agent--unread-seen) t))
+
 (defun romacs-agent--string-field (object key &optional harness)
   "Read KEY as a string. Count a missing or invalid field required by HARNESS."
   (let ((value (and (hash-table-p object) (gethash key object))))

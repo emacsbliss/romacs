@@ -50,15 +50,15 @@ with a result this regexp does not find is an issue (`result-shape')."
 DETAILS a plist of names and values.  It never signals: logging never
 stands in the way of what it logs."
   (with-demoted-errors "romacs-agent-issues: %S"
-    (romacs-agent-issues--write kind session details)))
+    (romacs-agent-issues--append (apply #'romacs-agent-issues--line kind session details))))
 
 (defvar romacs-agent-issues--rotating nil
   "Non-nil while a turn that may put the full log aside waits for its size.
 A second one would then put the new log in place of the full one.")
 
-(defun romacs-agent-issues--write (kind session details)
-  (let* ((file (romacs-agent-issues--file))
-         (id (if (stringp session) session (and session (romacs-agent-id session))))
+(defun romacs-agent-issues--line (kind session &rest details)
+  "Encode one issue of KIND about SESSION with DETAILS."
+  (let* ((id (if (stringp session) session (and session (romacs-agent-id session))))
          (object (romacs-mcp--object "t" (float-time) "kind" (symbol-name kind) "session" (or id :null)))
          (fields (romacs-mcp--object)))
     (when-let* ((session (if (stringp session) (romacs-agent-loaded session) session))
@@ -67,6 +67,11 @@ A second one would then put the new log in place of the full one.")
     (cl-loop for (name value) on details by #'cddr
              do (puthash (substring (symbol-name name) 1) (romacs-agent-issues--value value) fields))
     (puthash "details" fields object)
+    (concat (json-serialize object :null-object :null :false-object :false) "\n")))
+
+(defun romacs-agent-issues--append (lines &optional batch)
+  "Append LINES together. Separate a BATCH from a torn last issue."
+  (let ((file (romacs-agent-issues--file)))
     (make-directory (file-name-directory file) t)
     (unless romacs-agent-issues--rotating
       (setq romacs-agent-issues--rotating t)
@@ -74,9 +79,14 @@ A second one would then put the new log in place of the full one.")
           (when (> (or (file-attribute-size (file-attributes file)) 0) romacs-agent-issues--limit)
             (rename-file file (concat file ".1") t))
         (setq romacs-agent-issues--rotating nil)))
-    (let ((coding-system-for-write 'utf-8-unix))
-      (write-region (concat (json-serialize object :null-object :null :false-object :false) "\n")
-                    nil file t 'silent))))
+    (when-let* ((size (and batch (file-attribute-size (file-attributes file))))
+                ((> size 0)))
+      (with-temp-buffer
+        (insert-file-contents-literally file nil (1- size) size)
+        (unless (eq (char-after (point-min)) ?\n) (setq lines (concat "\n" lines)))))
+    (let ((coding-system-for-write 'utf-8-unix)
+          (inhibit-quit (or batch inhibit-quit)))
+      (write-region lines nil file t 'silent))))
 
 ;;; What sessions' events say
 
@@ -178,13 +188,28 @@ text is kept: only its size."
   (setq romacs-agent-issues--seeded t))
 
 (defun romacs-agent-issues--publish ()
-  ;; Leave the queue attached during the initial read: arrivals join it.
-  ;; Detach before writing so arrivals during a write get their own timer.
-  (let ((inhibit-quit t))
-    (unless romacs-agent-issues--seeded (romacs-agent-issues--seed))
-    (dolist (key (prog1 romacs-agent-issues--pending (setq romacs-agent-issues--pending nil)))
-      (unless (eq (gethash key romacs-agent--unread-seen) 'logged)
-        (romacs-agent-issues-record 'unread nil :harness (car key) :reason (cadr key))))))
+  "Publish pending names once. Keep the queue attached while seeding it."
+  (let (batch written)
+    (unwind-protect
+        (progn
+          (unless romacs-agent-issues--seeded (romacs-agent-issues--seed))
+          ;; Arrivals during the write get their own timer.
+          (let ((inhibit-quit t))
+            (setq batch romacs-agent-issues--pending romacs-agent-issues--pending nil))
+          (when-let* ((lines (cl-loop for (harness reason) in batch
+                                      unless (eq (gethash (list harness reason) romacs-agent--unread-seen) 'logged)
+                                      collect (romacs-agent-issues--line 'unread nil :harness harness :reason reason))))
+            (with-demoted-errors "romacs-agent-issues: %S"
+              (romacs-agent-issues--append (apply #'concat lines) t)
+              (setq written t))))
+      (cond
+       ;; A quit while seeding left the queue attached but consumed its timer.
+       ((not batch)
+        (when romacs-agent-issues--pending (run-at-time 0 nil #'romacs-agent-issues--publish)))
+       ;; A partial append may have saved some rows. Read them back on retry.
+       ((not written)
+        (dolist (key batch)
+          (when (romacs-agent--unread-retry key) (setq romacs-agent-issues--seeded nil))))))))
 
 (setq romacs-agent-unread-function
       (lambda (harness reason)
