@@ -35,10 +35,16 @@ the image's, not the message's text.")
   "The text of a message CONTENT: a string or a vector of blocks, images'
 captions left out."
   (if (stringp content) content
-    (mapconcat (lambda (block)
-                 (let ((text (and (hash-table-p block) (gethash "text" block))))
-                   (if (and text (not (string-match-p romacs-agent--image-caption-regexp text))) text "")))
-               content "")))
+    (let (parts previous)
+      (mapc (lambda (block)
+              (let ((text (and (hash-table-p block) (gethash "text" block))))
+                (when (and previous (hash-table-p block) (member (gethash "type" block) '("image" "localImage"))
+                           (string-match-p romacs-agent--image-caption-regexp previous))
+                  (pop parts))
+                (when (stringp text) (push text parts))
+                (setq previous (and (stringp text) text))))
+            content)
+      (apply #'concat (nreverse parts)))))
 
 (defun romacs-agent--message-sender-of (from sender-fields)
   "Decode a journal message's FROM object into a plist.
@@ -149,11 +155,13 @@ A Codex steer belongs to the turn that was already in progress."
 STEER is non-nil when the journal already records a turn under way.
 SENDER-FIELDS as for `romacs-agent--message-sender-of'."
   (let ((request (gethash "romacsRequest" input))
-        (messages (romacs-agent--messages-of (gethash "romacsMessages" input) sender-fields))
+        (messages (or (romacs-agent--messages-of (gethash "romacsMessages" input) sender-fields)
+                      (when-let* ((old (gethash "romacsMessage" input)) ((hash-table-p old)))
+                        (list (romacs-agent--message-of old sender-fields)))))
         (own (romacs-agent--value (gethash "romacsOwn" input)))
         (queued (romacs-agent--value (gethash "romacsQueued" input)))
         (uuid (romacs-agent--value (gethash "uuid" input))))
-    (when (or request messages (stringp uuid))
+    (when (or request messages own (stringp queued) (stringp uuid))
       (append (and request (list :request request))
               (when-let* ((brief (gethash "romacsHandoff" input)) ((stringp brief))) (list :handoff brief))
               (and (stringp queued) (list :queued queued))

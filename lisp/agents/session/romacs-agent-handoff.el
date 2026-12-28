@@ -98,11 +98,19 @@ format of FROM (default a handoff's)."
     (concat (or (plist-get event :name) "tool")
             (if what (concat " " (romacs-one-line what 200)) ""))))
 
-(declare-function romacs-agent-tools--wakes-parse "romacs-agent-incoming")
+(defun romacs-agent-handoff-reply (parts end)
+  "Return the message and text of streamed PARTS (newest first) closed by END.
+A separately delivered notice is already visible in the chat."
+  (when (and parts (not (plist-get end :delivery)))
+    (let ((text (apply #'concat (reverse parts))))
+      (unless (string-blank-p text) (list :message (plist-get end :message) :text text)))))
 
-(defun romacs-agent-handoff-wake-p (text)
-  "Whether TEXT is the wake of a delegated task: context, not a request."
-  (and (fboundp 'romacs-agent-tools--wakes-parse) (romacs-agent-tools--wakes-parse text)))
+(defun romacs-agent-handoff-same-reply-p (reply result)
+  "Whether RESULT repeats REPLY.  Compare ids before any layout text."
+  (let ((id (plist-get result :message)) (previous (plist-get reply :message)))
+    (if (and previous id (not (equal previous "")) (not (equal id "")))
+        (equal previous id)
+      (equal (string-trim-right (plist-get reply :text)) (string-trim-right (plist-get result :text))))))
 
 (defun romacs-agent-handoff-sender (message)
   "Who sent MESSAGE, another session's, as a brief names it."
@@ -123,42 +131,48 @@ every sender."
                                           (string-join (delete-dups (mapcar #'romacs-agent-handoff-sender messages)) ", ")
                                           text)))))
 
+(defun romacs-agent-handoff--input (event)
+  "Items for EVENT, keeping commands and arrivals as context."
+  (when-let* ((text (plist-get event :text)))
+    (if-let* ((messages (plist-get event :messages)))
+        (romacs-agent-handoff--message-items messages text)
+      (list (list :role (if (or (plist-get event :arrivals) (plist-get event :command)) 'tool 'user)
+                  :text text)))))
+
 (defun romacs-agent-handoff-items (events)
-  "A thread's EVENTS (`romacs-agent-events') as a brief's items: each
-request (a delegated task's wake as context), each tool call started at
-the top, and each turn's last complete message and any distinct result."
-  (let ((items nil) (streamed nil) (reply nil))
+  "A thread's EVENTS as requests, context, calls and complete replies."
+  (let (items streamed reply)
     (cl-flet ((close-turn ()
-                (when (and reply (not (string-empty-p (string-trim reply))))
-                  (push (list :role 'assistant :text reply) items))
+                (when reply (push (list :role 'assistant :text (plist-get reply :text)) items))
                 (setq reply nil streamed nil)))
       (dolist (event events)
         (pcase (plist-get event :type)
           ('gap (close-turn) (push (list :role 'note :text (plist-get event :text)) items))
           ('input (close-turn)
-                  (when-let* ((text (plist-get event :text)))
-                    (if-let* ((messages (plist-get event :messages)))
-                        (dolist (item (romacs-agent-handoff--message-items messages text))
-                          (push item items))
-                      (push (list :role (if (romacs-agent-handoff-wake-p text) 'tool 'user) :text text) items))))
+                  (dolist (item (romacs-agent-handoff--input event)) (push item items)))
           ('arrival (unless (plist-get event :parent)
                       (close-turn)
                       (push (list :role 'tool :text (or (plist-get event :full) (plist-get event :text))) items)))
           ('delta (unless (plist-get event :parent) (push (plist-get event :text) streamed)))
-          ('message-end (unless (plist-get event :parent)
-                          (when streamed (setq reply (apply #'concat (reverse streamed)) streamed nil))))
+          ('message-end
+           (unless (plist-get event :parent)
+             (when-let* ((message (romacs-agent-handoff-reply streamed event)))
+               (when (and reply (not (romacs-agent-handoff-same-reply-p reply message))) (close-turn))
+               (setq reply message))
+             (setq streamed nil)))
           ('tool (when (and (eq (plist-get event :state) 'started) (not (plist-get event :parent)))
                    (push (list :role 'tool :text (romacs-agent-handoff-tool-line event)) items)))
           ('done (let ((text (plist-get event :text)))
-                   (when (and (stringp text) (not (string-empty-p text)))
-                     (when (and reply (not (equal reply text))) (close-turn))
-                     (setq reply text)))
-                 (when streamed (setq reply (or reply (apply #'concat (reverse streamed)))))
+                   (when (and (stringp text) (not (string-blank-p text)))
+                     (when (and reply (not (romacs-agent-handoff-same-reply-p reply event))) (close-turn))
+                     (setq reply event)))
+                 (unless reply (setq reply (romacs-agent-handoff-reply streamed event)))
                  (close-turn))))
       (close-turn))
     (nreverse items)))
 
 (declare-function romacs-agent-history-events "romacs-agent-history-read")
+(declare-function romacs-agent-history-first-request "romacs-agent-history-read" (harness imported))
 
 (defun romacs-agent-handoff--transcript (harness transcript)
   "Read TRANSCRIPT through HARNESS, keeping the first and latest requests."

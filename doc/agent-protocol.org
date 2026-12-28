@@ -855,18 +855,18 @@ Served: =send=, =answer=, =interrupt=, =start=, =select=,
 
 | type | fields |
 |------+--------|
-| =input= | =text images steer own messages request= |
+| =input= | =text images steer own messages request command arrivals= (=command= marks a command. =arrivals= holds notices and messages decoded from older journals, each with =from state text= and optional =full=.) |
 | =incoming= | =text prompt messages= (messages from other sessions) |
 | =delta= | =message text parent= (text appended to message =message=) |
 | =thinking= | =text parent= |
-| =message-end= | =message parent commentary= (the message's deltas are all of it; =commentary=: its harness marks it as said between calls) |
+| =message-end= | =message parent commentary final delivery= (the message's deltas are all of it; =commentary=: its harness marks it as said between calls. =final= marks the final answer. =delivery= marks an already streamed notice, outside the answer.) |
 | =tool= | =id name state input output parent subagent= (=state=: =started=, =completed=, =failed=; =subagent=: ={title, type}= when the tool spawns a harness subagent) |
 | =tool-output= | =id text= (streamed command output, live only) |
 | =task= | =id task state background activity summary title subagent sent= (=subagent= is true for work delegated by the harness; =sent= is true for a message sent to it, which says nothing of what it does) |
 | =status= | =text full parent= (=full=: the whole of what =text= excerpts, else =null=) |
 | =steps= | =steps note parent= (the turn's step list as it is now, in place of the one before: =steps=, each ={text, status}=, =status= one of =done=, =doing=, =todo=; =note=: what the harness says of it) |
 | =error= | =text parent= |
-| =done= | =text error limit interrupted duration cost reason= |
+| =done= | =text error limit interrupted duration cost reason message= (=message= identifies the completed message repeated as the result, when known.) |
 | =exit= | =status= |
 | =compacted=, =plan= | =text= |
 | =usage= | =context_used= |

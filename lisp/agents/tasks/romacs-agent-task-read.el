@@ -285,16 +285,13 @@ onto FOLD's items; return it."
     (push item (romacs-agent-task-read--fold-items fold))
     item))
 
-(defun romacs-agent-task-read--flush (fold status)
-  "Push the assistant message FOLD streams, if it says anything, as an
-item with STATUS, the blank its reader ends it with left off; it streams
-nothing after."
-  (when-let* ((parts (romacs-agent-task-read--fold-stream fold))
-              (text (string-trim-right (apply #'concat (reverse parts))))
-              ((not (string-empty-p text))))
-    (romacs-agent-task-read--push fold "assistant" (romacs-agent-task-read--fold-start fold)
-                                  :status status :text text)
-    (setf (romacs-agent-task-read--fold-replied fold) text))
+(defun romacs-agent-task-read--flush (fold status &optional end)
+  "Push FOLD's streaming message with STATUS when closed by END."
+  (let ((start (romacs-agent-task-read--fold-start fold)))
+    (when-let* ((reply (romacs-agent-handoff-reply (romacs-agent-task-read--fold-stream fold) (or end start))))
+      (setf (romacs-agent-task-read--fold-replied fold)
+            (romacs-agent-task-read--push fold "assistant" start :status status :message (plist-get reply :message)
+                                          :text (string-trim-right (plist-get reply :text))))))
   (setf (romacs-agent-task-read--fold-stream fold) nil (romacs-agent-task-read--fold-start fold) nil))
 
 (defun romacs-agent-task-read--from (from)
@@ -302,6 +299,12 @@ nothing after."
   (cond ((stringp from) from)
         ((consp from) (or (plist-get from :name) (plist-get from :id) "another session"))
         (t "another session")))
+
+(defun romacs-agent-task-read--arrival (fold event arrival)
+  "Push ARRIVAL from EVENT onto FOLD."
+  (romacs-agent-task-read--push
+   fold "message" event :status "completed" :text (or (plist-get arrival :full) (plist-get arrival :text))
+   :title (concat "From " (romacs-agent-task-read--from (plist-get arrival :from)))))
 
 (defun romacs-agent-task-read--input (fold event)
   "Push input EVENT onto FOLD as an item: other sessions' messages, a
@@ -311,8 +314,12 @@ delegated task's wake, or the user's own prompt."
            (romacs-agent-task-read--push
             fold "message" event :status "completed" :text text
             :title (concat "From " (string-join (delete-dups (mapcar #'romacs-agent-handoff-sender messages)) ", "))))
-          ((romacs-agent-handoff-wake-p text)
-           (romacs-agent-task-read--push fold "wake" event :status "completed" :title "Delegated tasks ended" :text text))
+          ((plist-get event :arrivals)
+           (dolist (arrival (plist-get event :arrivals))
+             (romacs-agent-task-read--arrival fold event arrival)))
+          ((plist-get event :command)
+           (when (romacs-agent-task-read--fold-activity fold)
+             (romacs-agent-task-read--push fold "notice" event :status "completed" :title "Command" :text text)))
           (t (romacs-agent-task-read--push fold "user" event :status "completed" :text text)))))
 
 (defun romacs-agent-task-read--tool (fold event)
@@ -358,9 +365,10 @@ is its reply unless it is the turn's last message again; in the activity
 view, so is the end, failed or interrupted as it says."
   (romacs-agent-task-read--flush fold "completed")
   (let ((text (plist-get event :text)) (replied (romacs-agent-task-read--fold-replied fold)))
-    (when (and (stringp text) (not (string-blank-p text)) (not (plist-get event :error))
-               (not (and replied (equal (string-trim text) (string-trim replied)))))
-      (romacs-agent-task-read--push fold "assistant" event :status "completed" :text text)))
+    (when (and (stringp text) (not (string-blank-p text)) (not (plist-get event :error)))
+      (if (and replied (romacs-agent-handoff-same-reply-p replied event))
+          (plist-put replied :text text)
+        (romacs-agent-task-read--push fold "assistant" event :status "completed" :text text))))
   (when (romacs-agent-task-read--fold-activity fold)
     (romacs-agent-task-read--push
      fold "turn" event :status (cond ((plist-get event :error) "failed") ((plist-get event :interrupted) "interrupted")
@@ -376,14 +384,11 @@ view, so is the end, failed or interrupted as it says."
       ('input (romacs-agent-task-read--flush fold "completed")
               (setf (romacs-agent-task-read--fold-replied fold) nil)
               (when (plist-get event :text) (romacs-agent-task-read--input fold event)))
-      ('arrival (when top
-                  (romacs-agent-task-read--push
-                   fold "message" event :status "completed" :text (or (plist-get event :full) (plist-get event :text))
-                   :title (concat "From " (romacs-agent-task-read--from (plist-get event :from))))))
+      ('arrival (when top (romacs-agent-task-read--arrival fold event event)))
       ('delta (when (and top (stringp (plist-get event :text)))
                 (unless (romacs-agent-task-read--fold-stream fold) (setf (romacs-agent-task-read--fold-start fold) event))
                 (push (plist-get event :text) (romacs-agent-task-read--fold-stream fold))))
-      ('message-end (when top (romacs-agent-task-read--flush fold "completed")))
+      ('message-end (when top (romacs-agent-task-read--flush fold "completed" event)))
       ('done (romacs-agent-task-read--done fold event))
       ('tool (when (and activity top) (romacs-agent-task-read--flush fold "completed")
                    (romacs-agent-task-read--tool fold event)))
