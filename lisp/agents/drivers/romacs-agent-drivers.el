@@ -333,6 +333,10 @@ that `require' can locate on `load-path'."
   "Return HARNESS's function for finished replies, if any."
   (plist-get (cdr (gethash harness romacs-agent--driver-table)) :reply-text))
 
+(defun romacs-agent-reply-author (harness event)
+  "Keep HARNESS with a reply EVENT when collecting history across runs."
+  (if (memq (plist-get event :type) '(delta message-end done)) (cl-list* :harness harness event) event))
+
 (defun romacs-agent-reply-text (harness text)
   "Return finished reply TEXT from HARNESS as Markdown."
   (let* ((project (romacs-agent--reply-projector harness))

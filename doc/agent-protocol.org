@@ -411,8 +411,8 @@ JSON-RPC errors with numeric codes and =data.kind=:
     ring or a journal begun anew, whose reader holds none of the last
     run's, so a cursor or a page read in another run carries another
     epoch.  A notes-only host is no run: the epoch stays.
-  - =A= is the adapter version: a digest of the driver that made the
-    events.
+  - =A= is the adapter version: a digest of the wire schema and the
+    driver directory, covering all harnesses in a switched session.
 - *Epochs are read where history is.*  An open and each page carry the
   cursor with its epoch and adapter; a page of another than the open's
   makes the client discard its history and open again.  A live event
@@ -504,7 +504,7 @@ paging ever holds live delivery back.
   An item under way at H (a tool, a message) is drawn from history.
 - *Notifications follow at once*, in revision order from V+1, whatever
   the client does next:
-  - =agents/event {session, revision, seq, events, gap?}=: the events
+  - =agents/event {session, revision, seq, harness, events, gap?}=: the events
     of one record unit.  A load that folded records with no events (a
     worker's fold, a journal read with no supervisor) is sent at once as
     an event with no events and =gap {after, upto}=: the records with
@@ -560,7 +560,7 @@ paging ever holds live delivery back.
   the range begins in, so each unit's events are those live delivery
   sent (a message's text never twice), between the editor's other work.
   A reply's units can begin mid-turn, after units the client holds.
-- *Reply.*  ={"cursor": {seq, epoch, adapter}, "units": [{seq, events}],
+- *Reply.*  ={"cursor": {seq, epoch, adapter}, "units": [{seq, harness, events}],
   "from", "reset", "more"}=, paged by units; =from=, for a read without
   =after=, is the seq its records begin at, =null= at the session's start.  Past 8 MiB of units it stops, its
   cursor's seq where: the client asks on from there.  A page of a live
@@ -573,6 +573,9 @@ paging ever holds live delivery back.
   SQLite imports, plain =journal.jsonl= files, and live rings plus native
   harness transcripts (with negative virtual seq cursors for earlier
   transcript pages).
+- Each live or historical unit names the =harness= that wrote its record
+  as a string, even after a switch.  For older peers that omit this field
+  or an unknown harness, display reply text without driver formatting.
 
 ** Pending requests
 - *Request (normative):*

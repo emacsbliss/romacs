@@ -73,15 +73,7 @@ FROM is the seq records begin at, or nil when at the session's start."
                   "seq" upto "epoch" epoch
                   "adapter" (funcall (plist-get ops :adapter) (romacs-agent-harness session)))
          :reset reset
-         :units (and (not reset)
-                     (delq nil (mapcar (lambda (unit)
-                                         (unless (equal (cdr unit) [])
-                                           (let ((object (romacs-agent-rpc-object "seq" (car unit))))
-                                             (if (eq (cdr unit) 'oversize)
-                                                 (progn (puthash "events" [] object) (puthash "oversize" t object))
-                                               (puthash "events" (cdr unit) object))
-                                             object)))
-                                       units))))))
+         :units (unless reset (mapcar #'cdr units)))))
 
 (defun romacs-agent-service-history--units-page (rpc state)
   "Page STATE (:ops :from :cursor :reset :units) into one bounded reply."
@@ -148,10 +140,10 @@ until they are its :limit bytes in all."
           (let ((sent (funcall bounded-fn (nreverse unit) copy)))
             (setq unit nil)
             (unless (equal sent [])
-              (let ((bytes (+ (plist-get state :bytes)
-                              (if (vectorp sent) (string-bytes (json-serialize sent)) 0))))
+              (let* ((object (romacs-agent-service--unit seq (romacs-agent-harness copy) sent))
+                     (bytes (+ (plist-get state :bytes) (string-bytes (json-serialize object)))))
                 (plist-put state :bytes bytes)
-                (plist-put state :units (cons (cons seq sent) (plist-get state :units)))
+                (push (cons seq object) (plist-get state :units))
                 (when (>= bytes (plist-get state :limit))
                   (plist-put state :done t)
                   (plist-put state :stopped seq))))))))))
@@ -341,17 +333,17 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
       (setq idx (1+ idx)))
     (+ sum off)))
 
-(defun romacs-agent-service-history--pack-events (ops session events base-seq max-seq)
-  "Encode transcript EVENTS as bounded `(SEQ . SENT)' units from BASE-SEQ."
+(defun romacs-agent-service-history--pack-events (ops session harness events base-seq max-seq)
+  "Encode HARNESS transcript EVENTS of SESSION as bounded units from BASE-SEQ."
   (let ((bounded-fn (plist-get ops :bounded)) (units nil) (idx 0) (bytes 0) (stop nil))
     (dolist (event events)
       (unless stop
         (let ((sent (funcall bounded-fn (list event) session)))
           (unless (equal sent [])
             (let* ((seq (min max-seq (+ base-seq idx)))
-                   (add (if (vectorp sent) (string-bytes (json-serialize sent)) 0)))
-              (setq bytes (+ bytes add) idx (1+ idx))
-              (push (cons seq sent) units)
+                   (object (romacs-agent-service--unit seq harness sent)))
+              (setq bytes (+ bytes (string-bytes (json-serialize object))) idx (1+ idx))
+              (push (cons seq object) units)
               (when (>= bytes romacs-agent-service--history-bytes) (setq stop t)))))))
     (nreverse units)))
 
@@ -387,7 +379,7 @@ history of that run."
                                  ((> run-start 0) run-start)))
                  (from-seq (and next-end (- next-end romacs-agent-service--transcript-zero)))
                  (base-seq (or from-seq (- first-pos romacs-agent-service--transcript-zero)))
-                 (units (romacs-agent-service-history--pack-events ops session events base-seq max-seq)))
+                 (units (romacs-agent-service-history--pack-events ops session harness events base-seq max-seq)))
             (list :units units :from from-seq :next-end next-end))
         (romacs-agent-history-close handle)))))
 
@@ -460,8 +452,7 @@ holds, after the last page of the harness logs before it: (UNITS . FROM)."
   "The last of UNITS, as many as `romacs-agent-service--history-bytes' hold."
   (let ((bytes 0) (kept nil) (left (reverse units)))
     (while (and left (< bytes romacs-agent-service--history-bytes))
-      (let ((sent (cdar left)))
-        (when (vectorp sent) (cl-incf bytes (string-bytes (json-serialize sent)))))
+      (cl-incf bytes (string-bytes (json-serialize (cdar left))))
       (push (pop left) kept))
     kept))
 

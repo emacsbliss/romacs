@@ -35,16 +35,12 @@
     (and (not malformed) (eq (char-after) ?}) fields)))
 
 (defun romacs-agent-codex-markup--literal (text)
-  "Quote TEXT as inline code if Markdown could change how it reads.
-Backslash escapes themselves would remain visible in the chat."
+  "Use code spans where Markdown escapes would show in chat."
   (if (not (string-match-p "[][~*_`<>\\\\]" text)) text
-    (let ((at 0) (width 1))
+    (let ((at 0) (width 1) (pad (if (or (string-prefix-p "`" text) (string-suffix-p "`" text)) " " "")))
       (while (string-match "`+" text at)
         (setq at (match-end 0) width (max width (1+ (- at (match-beginning 0))))))
-      (let ((ticks (make-string width ?`)))
-        (if (or (string-prefix-p "`" text) (string-suffix-p "`" text))
-            (concat ticks " " text " " ticks)
-          (concat ticks text ticks))))))
+      (let ((ticks (make-string width ?`))) (concat ticks pad text pad ticks)))))
 
 (defun romacs-agent-codex-markup--link (path place fragment)
   "Link PATH with PLACE after its name and FRAGMENT after its target."
@@ -58,31 +54,27 @@ Backslash escapes themselves would remain visible in the chat."
 
 (defun romacs-agent-codex-markup--citation (fields)
   "A citation showing all locators in FIELDS, nil if any would be lost."
-  (let ((page (cdr (assoc "page_number" fields)))
-        (sheet (cdr (assoc "sheet" fields)))
-        (range (cdr (assoc "range" fields))))
+  (let ((page (cdr (assoc "page_number" fields))) (sheet (cdr (assoc "sheet" fields)))
+        (locators '("object_kind" "object_id" "label")))
     (when (and (or (not page) (string-match-p "\\`[1-9][0-9]*\\'" page))
-               (cl-loop for ((key . value) . rest) on fields
-                        always (and (member key '("path" "purpose" "artifact_kind" "mode"
-                                                  "page_number" "sheet" "range" "object_id" "object_kind" "label"))
-                                    (not (assoc key rest)) (not (string-empty-p value)))))
+               (cl-loop for ((key . value) . rest) on fields always
+                        (and (or (member key locators) (member key '("path" "purpose" "artifact_kind" "mode"
+                                                                     "page_number" "sheet" "range")))
+                             (not (assoc key rest)) (not (string-empty-p value)))))
       (romacs-agent-codex-markup--link
        (cdr (assoc "path" fields))
-       (concat (and page (concat ", p. " page))
-               (and sheet (concat ", " sheet))
-               (and range (concat (if sheet " " ", ") range))
-               (mapconcat (lambda (key)
-                            (when-let* ((value (cdr (assoc key fields)))) (concat ", " value)))
-                          '("object_kind" "object_id" "label") ""))
+       (concat (and page (concat ", p. " page)) (and sheet (concat ", " sheet))
+               (when-let* ((range (cdr (assoc "range" fields)))) (concat (if sheet " " ", ") range))
+               (mapconcat (lambda (k) (when-let* ((v (cdr (assoc k fields)))) (concat ", " v))) locators ""))
        (and page (concat "#page=" page))))))
 
 (defun romacs-agent-codex-markup--comment-body (beg body)
-  "Keep BODY inside the list item that starts with the directive at BEG."
-  (let ((prefix (save-excursion (goto-char beg) (buffer-substring-no-properties (pos-bol) beg))))
-    (if (not (string-match-p (rx string-start (* blank) (or (in "-*+") (seq (+ digit) (in ".)"))) (+ blank) string-end)
-                             prefix))
-        body
-      (let ((pad (make-string (length prefix) ?\s)))
+  "Keep BODY inside a list item at BEG."
+  (save-excursion
+    (goto-char beg)
+    (beginning-of-line)
+    (if (not (looking-at (rx (* blank) (or (in "-*+") (seq (+ digit) (in ".)"))) (+ blank)))) body
+      (let ((pad (make-string (- (match-end 0) (point)) ?\s)))
         (concat pad (string-replace "\n" (concat "\n" pad) body))))))
 
 (defun romacs-agent-codex-markup--directive (open fields beg)
@@ -95,7 +87,10 @@ Backslash escapes themselves would remain visible in the chat."
                    (file (cdr (assoc "file" fields))) ((not (string-empty-p file)))
                    (start (cdr (assoc "start" fields)))
                    ((string-match-p "\\`[1-9][0-9]*\\'" start))
-                   (place (concat ":" start)))
+                   (place (concat ":" start (when-let* ((end (cdr (assoc "end" fields)))
+                                                        ((string-match-p "\\`[1-9][0-9]*\\'" end))
+                                                        ((> (string-to-number end) (string-to-number start))))
+                                               (concat "-" end)))))
          (concat "**" title "** "
                  (or (romacs-agent-codex-markup--link file place (concat "#L" start))
                      (romacs-agent-codex-markup--literal (concat file place)))
@@ -109,12 +104,11 @@ syntax colouring and the stream's earlier, possibly partial, faces."
   (save-match-data
     (when-let* ((first (let ((case-fold-search nil)) (string-match-p romacs-agent-codex-markup--open text))))
       (with-temp-buffer
-        (setq-local case-fold-search nil)
         (insert text)
         (with-silent-modifications
           (romacs-markdown--fontify (point-min) (point-max) '((code . code) (code-block . code))))
         (goto-char (1+ first))
-        (let (edits)
+        (let ((case-fold-search nil) edits)
           (while (re-search-forward romacs-agent-codex-markup--open nil t)
             (when-let* ((beg (match-beginning 0))
                         ((not (get-text-property beg 'face)))

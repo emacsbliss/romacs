@@ -300,15 +300,13 @@ the width: what folds a thought cuts them to it."
 (defun romacs-agent-log-faces--replace (beg end markdown)
   "Replace BEG..END by MARKDOWN, keeping point and markers on surviving words.
 The entry and round mark one character, the coordinate the entire span."
-  (let ((marks (text-properties-at 0 (romacs-agent-log--sealed markdown)))
-        (first nil))
-    (dolist (key '(romacs-agent-log-entry romacs-agent-log-round))
-      (when-let* ((value (get-text-property beg key))) (setq first (plist-put first key value))))
-    (dolist (key '(romacs-agent-log-at romacs-agent-log-seq))
-      (when-let* ((value (get-text-property beg key))) (setq marks (plist-put marks key value))))
-    (replace-region-contents beg end markdown)
-    (set-text-properties beg (+ beg (length markdown)) marks)
-    (when first (add-text-properties beg (1+ beg) first))))
+  (cl-flet ((keep (keys) (cl-loop for key in keys for v = (get-text-property beg key) when v append (list key v))))
+    (let ((marks (append (keep '(romacs-agent-log-at romacs-agent-log-seq))
+                         (text-properties-at 0 (romacs-agent-log--sealed markdown))))
+          (first (keep '(romacs-agent-log-entry romacs-agent-log-round))))
+      (replace-region-contents beg end markdown)
+      (set-text-properties beg (+ beg (length markdown)) marks)
+      (when first (add-text-properties beg (1+ beg) first)))))
 
 (defvar romacs-agent-log--page-harness nil
   "Harness of the history page being drawn, which may predate a switch.")
@@ -316,7 +314,7 @@ The entry and round mark one character, the coordinate the entire span."
 (defun romacs-agent-log-faces--reply (start at)
   "Project a finished reply START..AT before its last Markdown pass."
   (when-let* ((session (or romacs-agent-log--replaying romacs-agent-log--session))
-              (harness (or romacs-agent-log--page-harness (romacs-agent-harness session)))
+              (harness (or (get-text-property start 'romacs-agent-log-writer) (romacs-agent-harness session)))
               (project (romacs-agent--reply-projector harness))
               (text (if romacs-agent-log-faces--grids (car (romacs-agent-log-links--mapped-source start at t))
                       (buffer-substring-no-properties start at)))

@@ -650,7 +650,8 @@ for a busy task, and watching or ending the unit again replaces it."
 (defun romacs-agent-watch--deliver (task schedule)
   "Try one prompt now.  Never leave it waiting behind another turn."
   (let ((item (romacs-agent-item
-               (concat "[Scheduled prompt]\n" (plist-get schedule :prompt)) :kind 'next
+               (propertize (concat "[Scheduled prompt]\n" (plist-get schedule :prompt)) 'romacs-agent-notice
+                           (list :from "Romacs" :state "scheduled" :text (plist-get schedule :prompt))) :kind 'next
                :valid (lambda () (and (romacs-agent-watch--current-p task schedule)
                                       (not (romacs-agent--turn-under-way-p task)))))))
     (when (and (eq (romacs-agent-state task) 'idle)

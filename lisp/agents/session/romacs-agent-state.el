@@ -784,7 +784,7 @@ FROM to place END (`romacs-agent--journal-end'), each when given.
 Records in SQLite are read a page of seqs at a time
 \(`romacs-agent--events-page')."
   (let* ((scratch (romacs-agent--scratch session)) (events nil)
-         (romacs-agent-event-functions (list (lambda (_ event) (push event events))))
+         (romacs-agent-event-functions (list (lambda (s e) (push (romacs-agent-reply-author (romacs-agent-harness s) e) events))))
          (fold (lambda (record) (romacs-agent--record-from-disk scratch record))))
     (if (not (romacs-agent-events-p session))
         (romacs-agent--read-journal session fold from end)
