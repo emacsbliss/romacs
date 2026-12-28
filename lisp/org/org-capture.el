@@ -608,8 +608,8 @@ Its first character names a line for a narrower window
 \(`romacs-header-narrower'), and so does that one's: finish and abort."
   (let (line)
     (dolist (text (list
-                   (romacs-key-hints '((org-capture-finalize . "✓") (org-capture-kill . "✗")) nil nil "  ")
-                   (romacs-key-hints '((org-capture-finalize . "finish") (org-capture-kill . "abort")) nil nil "  ")
+                   (romacs-key-hints '((org-capture-finalize . "✓") (org-capture-kill . "✗")) nil nil " · ")
+                   (romacs-key-hints '((org-capture-finalize . "finish") (org-capture-kill . "abort")) nil nil " · ")
                    (substitute-command-keys
                     "Capture buffer.  Finish \
 `\\[org-capture-finalize]', refile `\\[org-capture-refile]', \
