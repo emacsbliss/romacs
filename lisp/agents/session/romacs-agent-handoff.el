@@ -245,8 +245,10 @@ For a journal, SESSION supplies any imported history before the first turn."
   (let* ((harness (romacs-agent-harness session))
          (snap (and live (romacs-agent-handoff--ring session)))
          (meta (plist-get snap :meta))
-         (end (and meta (romacs-agent--value (gethash "logEnd" meta))))
-         (path (or (and meta (romacs-agent--value (gethash "logPath" meta)))
+         (announced (and meta (romacs-agent--value (gethash "logPath" meta))))
+         ;; Until the host names a log, its zero offset bounds no file.
+         (end (and announced (romacs-agent--value (gethash "logEnd" meta))))
+         (path (or announced
                    ;; History also finds archives the live ring cannot follow.
                    (when-let* ((dir (romacs-agent--home harness (romacs-agent-config-dir session))))
                      (romacs-agent-history--find-from harness dir (romacs-agent--native-id session)

@@ -4,7 +4,8 @@
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory load-file-name) load-path)))
-  (require 'romacs-agent-test-state))
+  (require 'romacs-agent-test-state)
+  (require 'romacs-agent-test-stored))
 (require 'romacs-agent)
 (require 'romacs-agent-codex)
 (require 'romacs-agent-history)
@@ -135,16 +136,20 @@
           (when (and worker (process-live-p worker)) (delete-process worker))
           (when (buffer-live-p reader) (kill-buffer reader)))))))
 
-(defun romacs-agent-compressed--switched-chat (session root id)
-  "Open SESSION on a Claude segment after the earlier Codex archive."
+(defun romacs-agent-compressed--claude (root id)
+  "Write a Claude segment under ROOT for ID."
   (let ((file (expand-file-name (concat "projects/sample/" id ".jsonl") root)))
     (make-directory (file-name-directory file) t)
     (with-temp-file file
-      (insert "{\"type\":\"user\",\"message\":{\"content\":\"Later prompt\"}}\n"))
-    (setf (romacs-agent-harness session) 'claude)
-    (romacs-agent--set-segments session (list (list :harness 'codex :id id :config-dir root)
-                                              (list :harness 'claude :id id :config-dir root)))
-    (romacs-agent-log-chat session)))
+      (insert "{\"type\":\"user\",\"message\":{\"content\":\"Later prompt\"}}\n"))))
+
+(defun romacs-agent-compressed--switched-chat (session root id)
+  "Open SESSION on a Claude segment after the earlier Codex archive."
+  (romacs-agent-compressed--claude root id)
+  (setf (romacs-agent-harness session) 'claude)
+  (romacs-agent--set-segments session (list (list :harness 'codex :id id :config-dir root)
+                                            (list :harness 'claude :id id :config-dir root)))
+  (romacs-agent-log-chat session))
 
 (defun romacs-agent-compressed--quit-opening (action)
   "Quit ACTION in the real worker wait, while another process holds the cache."
@@ -192,13 +197,14 @@ sys.stdin.read(1)" cache)))
       (romacs-agent-log-earlier)
       (should (string-search "First prompt" (buffer-string))))))
 
-(defun romacs-agent-compressed--overlap (action)
-  "Start ACTION again while the first read waits for its worker."
-  (let ((unpack (symbol-function 'romacs-agent-codex-history--unpack)) nested)
-    (cl-letf (((symbol-function 'romacs-agent-codex-history--unpack)
-               (lambda (source)
+(defun romacs-agent-compressed--overlap (action &optional during)
+  "Start ACTION again while the first read waits at DURING or for its worker."
+  (let* ((during (or during 'romacs-agent-codex-history--unpack))
+         (original (symbol-function during)) nested)
+    (cl-letf (((symbol-function during)
+               (lambda (&rest args)
                  (unless nested (setq nested t) (funcall action))
-                 (funcall unpack source))))
+                 (apply original args))))
       (funcall action))
     (should nested)
     (should (= 1 (how-many "First prompt" (point-min) (point-max))))))
@@ -207,6 +213,12 @@ sys.stdin.read(1)" cache)))
   (romacs-agent-compressed--with
     (setq chat (romacs-agent-compressed--switched-chat session root id))
     (with-current-buffer chat (romacs-agent-compressed--overlap #'romacs-agent-log-earlier))))
+
+(ert-deftest romacs-agent-compressed-earlier-enrichment-overlap ()
+  (romacs-agent-compressed--with
+    (setq chat (romacs-agent-compressed--switched-chat session root id))
+    (with-current-buffer chat
+      (romacs-agent-compressed--overlap #'romacs-agent-log-earlier #'romacs-agent-history-enrich-session-page))))
 
 (ert-deftest romacs-agent-compressed-refresh-overlap ()
   (romacs-agent-compressed--with
@@ -256,31 +268,57 @@ sys.stdin.read(1)" cache)))
       (should (equal plain (romacs-agent-history-path 'codex archive)))
       (should (equal plain (romacs-agent-codex-history--find root id))))))
 
-(defun romacs-agent-compressed--resume (session plain copy)
-  "Run the actual supervisor. Stand in only for Codex rewriting COPY to PLAIN."
+(defun romacs-agent-compressed--resume (session plain copy outcome)
+  "Run the actual supervisor. Stand in only for Codex's resume OUTCOME."
   (let* ((reply (json-serialize
                  (romacs-mcp--object "id" "thread/resume:1" "result"
                                      (romacs-mcp--object "thread" (romacs-mcp--object "path" plain "id" "thread")))))
-         (argv (list "sh" "-ec" "cp \"$1\" \"$2\"; echo \"$3\"; exec cat" "codex" copy plain reply))
+         (argv (pcase outcome
+                 ('silent '("cat"))
+                 ('refused '("sh" "-ec" "echo '{\"id\":\"thread/resume:1\",\"error\":{\"message\":\"Refused\"}}'; exec cat"))
+                 ('restored (list "sh" "-ec" "cp \"$1\" \"$2\"; echo \"$3\"; exec cat" "codex" copy plain reply))))
          (command (romacs-agent--host-command session argv nil nil))
          (host (make-process :name "archive-host" :command command :connection-type 'pipe
                              :noquery t :sentinel #'ignore))
+         ;; The run note is first. A resume reply, if any, follows.
+         (expected (if (eq outcome 'silent) 1 2))
          (deadline (+ 5 (float-time))) meta)
     (unwind-protect
         (progn
           (while (and (process-live-p host) (< (float-time) deadline)
-                      (not (and meta (equal (gethash "logPath" meta) plain))))
+                      (not (and meta (>= (gethash "seq" meta) expected))))
             (accept-process-output host 0.02)
             (when (file-exists-p (romacs-agent-host-socket session))
               (setq meta (plist-get (romacs-agent--fetch-ring session) :meta))))
-          (should (equal plain (gethash "logPath" meta)))
-          (let ((handoff (romacs-agent-handoff-native-items session t)))
-            (should (equal (gethash "logEnd" meta) (file-attribute-size (file-attributes plain))))
-            (should (string-search "Last reply" (prin1-to-string handoff))))
+          (should (>= (gethash "seq" meta) expected))
           (should (member "--ring" command))
           (should-not (member "--log" command))
-          (should (equal (cadr (member "--log" (romacs-agent--host-command session argv nil nil))) plain)))
+          (if (eq outcome 'restored)
+              (progn
+                (should (equal plain (gethash "logPath" meta)))
+                (should (equal (gethash "logEnd" meta) (file-attribute-size (file-attributes plain))))
+                (should (equal (cadr (member "--log" (romacs-agent--host-command session argv nil nil))) plain)))
+            (should-not (romacs-agent--value (gethash "logPath" meta)))
+            (should (eql (gethash "logEnd" meta) 0)))
+          (let ((handoff (romacs-agent-handoff-native-items session t)))
+            (should (equal (cl-loop for item in handoff
+                                    when (memq (plist-get item :role) '(user assistant))
+                                    collect (string-trim (plist-get item :text)))
+                           '("First prompt" "First reply" "Last prompt" "Last reply")))))
       (when (process-live-p host) (delete-process host)))))
+
+(defun romacs-agent-compressed--unannounced (outcome)
+  (romacs-agent-compressed--with
+    (setf (romacs-agent-dir session) root
+          (romacs-agent-host-socket session) (expand-file-name "host.sock" root)
+          (romacs-agent-provider session) "codex")
+    (romacs-agent-compressed--resume session plain nil outcome)))
+
+(ert-deftest romacs-agent-compressed-silent-resume ()
+  (romacs-agent-compressed--unannounced 'silent))
+
+(ert-deftest romacs-agent-compressed-refused-resume ()
+  (romacs-agent-compressed--unannounced 'refused))
 
 (ert-deftest romacs-agent-compressed-import-and-resume ()
   (romacs-agent-compressed--with
@@ -296,7 +334,19 @@ sys.stdin.read(1)" cache)))
           (insert-file-contents (expand-file-name "manifest.json" (romacs-agent-dir session)))
           (should (string-search archive (buffer-string)))
           (should-not (string-search copy (buffer-string))))
-        (romacs-agent-compressed--resume session plain copy)))))
+        (romacs-agent-compressed--resume session plain copy 'restored)))))
+
+(defun romacs-agent-compressed--journal (root start count)
+  "Write COUNT complete Agy turns starting with question START under ROOT."
+  (with-temp-file (expand-file-name "journal.jsonl" root)
+    (dotimes (n count)
+      (let* ((i (+ start n)) (seq (* i 3)))
+        (insert (format "{\"seq\":%d,\"t\":1.0,\"in\":{\"method\":\"session/prompt\",\"id\":\"session/prompt:%d\",\"romacsRequest\":%d,\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"Question %d\"}]}}}\n"
+                        (1+ seq) i (1+ i) i)
+                (format "{\"seq\":%d,\"t\":1.0,\"out\":{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Answer\"}}}}}\n"
+                        (+ seq 2))
+                (format "{\"seq\":%d,\"t\":1.0,\"out\":{\"id\":\"session/prompt:%d\",\"result\":{\"stopReason\":\"end_turn\"}}}\n"
+                        (+ seq 3) i))))))
 
 (ert-deftest romacs-agent-compressed-journal-prefix ()
   "Reaching an imported archive from a journal must not mask quit."
@@ -304,15 +354,7 @@ sys.stdin.read(1)" cache)))
     (require 'romacs-agent-agy)
     (setq session (romacs-agent--make :id id :harness 'agy :provider "agy" :dir root :cwd root :state 'ended
                                      :imported (list :harness 'codex :path archive)))
-    (with-temp-file (expand-file-name "journal.jsonl" root)
-      (dotimes (i 12)
-        (let ((seq (* i 3)))
-          (insert (format "{\"seq\":%d,\"t\":1.0,\"in\":{\"method\":\"session/prompt\",\"id\":\"session/prompt:%d\",\"romacsRequest\":%d,\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"Question %d\"}]}}}\n"
-                          (1+ seq) i (1+ i) i)
-                  (format "{\"seq\":%d,\"t\":1.0,\"out\":{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Answer\"}}}}}\n"
-                          (+ seq 2))
-                  (format "{\"seq\":%d,\"t\":1.0,\"out\":{\"id\":\"session/prompt:%d\",\"result\":{\"stopReason\":\"end_turn\"}}}\n"
-                          (+ seq 3) i)))))
+    (romacs-agent-compressed--journal root 0 12)
     (let ((unpack (symbol-function 'romacs-agent-codex-history--unpack))
           (inhibit-quit nil))
       (setq chat (romacs-agent-log-chat session))
@@ -323,6 +365,70 @@ sys.stdin.read(1)" cache)))
           (while romacs-agent-log--from (romacs-agent-log-earlier)))
         (should (string-search "First prompt" (buffer-string)))
         (should (string-search "Question 0" (buffer-string)))))))
+
+(ert-deftest romacs-agent-compressed-records-before-segments ()
+  "Read all journal and SQLite turns before the earlier Codex segment."
+  (romacs-agent-test-with-store
+    (romacs-agent-compressed--with
+      (require 'romacs-agent-agy)
+      (romacs-agent-compressed--claude root id)
+      (setq session (romacs-agent--make :id id :harness 'agy :provider "agy" :harness-session "next"
+                                        :dir root :cwd root :state 'ended
+                                        :imported (list :harness 'codex :path archive)))
+      (romacs-agent--set-segments session (list (list :harness 'codex :id id :config-dir root)
+                                                (list :harness 'claude :id id :config-dir root)
+                                                (list :harness 'agy :id "next")))
+      (romacs-agent-compressed--journal root 0 60)
+      (romacs-agent-test-import session)
+      (romacs-agent-compressed--journal root 60 12)
+      (let ((romacs-agent-log-turns 10)
+            (romacs-agent-history-page '(1 65536 65536)))
+        (setq chat (romacs-agent-log-chat session))
+        (with-current-buffer chat
+          (should (string-search "Question 71" (buffer-string)))
+          (cl-loop repeat 30 while romacs-agent-log--from do (romacs-agent-log-earlier))
+          (should-not romacs-agent-log--from)
+          (should (= 72 (how-many "Question [0-9]+" (point-min) (point-max))))
+          (goto-char (point-min))
+          (should (search-forward "First prompt" nil t))
+          (should (search-forward "Last reply" nil t))
+          (should (search-forward "Later prompt" nil t))
+          (dotimes (i 72)
+            (should (re-search-forward "Question \\([0-9]+\\)" nil t))
+            (should (= i (string-to-number (match-string 1))))))))))
+
+(ert-deftest romacs-agent-compressed-segment-enrichment-failure ()
+  (romacs-agent-compressed--with
+    (setq chat (romacs-agent-compressed--switched-chat session root id))
+    (with-current-buffer chat
+      (let ((romacs-agent-history-page '(1 65536 65536))
+            (open (symbol-function 'romacs-agent-history-open-run)) handle)
+        (cl-letf (((symbol-function 'romacs-agent-history-open-run)
+                   (lambda (run)
+                     (let ((page (funcall open run)))
+                       (setq handle (cdr page))
+                       page)))
+                  ((symbol-function 'romacs-agent-history-enrich-session-page)
+                   (lambda (&rest _) (error "Enrichment failed"))))
+          (should-error (romacs-agent-log-earlier)))
+        (should handle)
+        (should-error (romacs--harness-log-fill handle 'up 1 65536 65536))
+        (romacs-agent-log-earlier)
+        (should (string-search "Last reply" (buffer-string)))))))
+
+(ert-deftest romacs-agent-compressed-refresh-replacement-failure ()
+  (romacs-agent-compressed--with
+    (setq view (romacs-agent-history-open (romacs-agent-history-find 'codex root id)))
+    (with-current-buffer view
+      (let ((romacs-agent-history-page '(1 65536 65536)) handle)
+        (cl-letf (((symbol-function 'romacs-agent-history--replace)
+                   (lambda (_session read _stamp)
+                     (setq handle (cadr read))
+                     (error "Replacement failed"))))
+          (should-error (romacs-agent-history-refresh t)))
+        (should handle)
+        (should-error (romacs--harness-log-fill handle 'up 1 65536 65536))
+        (should (string-search "First prompt" (buffer-string)))))))
 
 (provide 'romacs-agent-compressed-tests)
 ;;; romacs-agent-compressed-tests.el ends here
