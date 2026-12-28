@@ -215,7 +215,7 @@ impl WgpuRenderer {
             (layers, Some(uploads))
         } else {
             let mut layers = self.whole_layers(&params, glyph_atlas);
-            layers.panes = PaneVertices::of(frame_glyphs, self.scale_factor);
+            layers.panes = PaneVertices::of(frame_glyphs, self.scale_factor, &layers.media);
             whole = layers;
             (&whole, None)
         };

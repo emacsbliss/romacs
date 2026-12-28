@@ -111,10 +111,10 @@ impl WgpuRenderer {
     ///   1. windows' backgrounds, text blocks, backgrounds of the text
     ///      rows, fringes, box fills, then light on boxes
     ///   2. filled-box cursor bodies, under the inverse-video text
-    ///   3. text rows' boxes, vectors, text and lines, then their media
+    ///   3. text rows' boxes, vectors, text and lines, then dim under media and draw it
     ///   4. chrome rows' backgrounds and pills, boxes, text, lines, images
     ///   5. front cursors (bar, hbar, hollow), their light, and borders
-    ///   6. the root's panes, over everything its windows drew (VM2-PANE-CHROME)
+    ///   6. remaining pane dim, corners and edges (VM2-PANE-CHROME)
     ///
     /// Its rectangles and text are drawn from KEPT, uploaded before, when given.
     pub(super) fn draw_glyph_layers(
@@ -131,7 +131,8 @@ impl WgpuRenderer {
             stats.glyph_vertex_buffer_creations = fresh.text_count();
             &fresh
         };
-        let chrome = self.chrome_layers(ctx.params, layers.borders.clone());
+        let mut chrome = self.chrome_layers(ctx.params, layers.borders.clone());
+        uploads.panes.dim_front(&mut chrome.cursors);
         let glows = BoxLayers::of(&std::mem::take(&mut self.afterglow), ctx.params).upload(&self.device, &self.queue, &mut self.arenas.boxes);
         super::blocks::draw_backgrounds(ctx, (uploads.backgrounds.as_ref(), layers.windows), (&uploads.boxes, &glows));
         if let Some(fringes) = &uploads.fringes {
