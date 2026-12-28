@@ -1968,8 +1968,9 @@ header line carries subject and hints without a redundant avatar letter."
 
 (defun romacs-mail-tests--draft-header-steps ()
   "Check what a narrower window drops from the header line of a reply to all.
-In turn: attach, the subject, the kind's name and the words, with an icon or
-without.  Of a draft not sent why comes in place of the subject and kind."
+In turn: attach, the subject, the kind's icon and name, and the words.  Of a
+draft not sent why comes in place of the subject and kind, and its icon stays
+beside the words.  No icon is read as part of a key."
   (pcase-dolist (`(,icon ,failed . ,parts)
                  '(("@" nil "attach" "ELPA submission" "Reply all" "discard")
                    ("" nil "attach" "ELPA submission" "Reply all" "discard")
@@ -1986,7 +1987,10 @@ without.  Of a draft not sent why comes in place of the subject and kind."
       (should (equal (delete-dups (cl-loop for form in forms
                                             collect (cl-loop for part in parts when (string-search part form) collect part)))
                      (append (cl-maplist #'identity parts) '(nil))))
-      (dolist (form forms) (should (string-match-p "C-c C-c.*C-c C-k" form)))
+      (dolist (form forms)
+        (should (string-match-p "C-c C-c.*C-c C-k" form))
+        (should-not (string-match-p (if failed "@ ?C-c" "@ *C-c") form)))
+      (should (eq (and failed t) (and (cl-some (lambda (form) (string-match-p "@  C-c C-c send" form)) forms) t)))
       ;; What a pane of 40 columns has beside the tab of a draft with changes.
       (should (<= (string-width (string-trim (car (last forms)))) 16)))))
 

@@ -65,17 +65,19 @@ SHORT says why, and FULL, unless nil, where the mouse is."
 (defun romacs-mail-message--draft-forms (icon label titles hints ends)
   "The forms of a draft's header line, (LEAD . KEYS), widest first.
 What goes, in this order: the last of HINTS, the others but ENDS, the title by
-the forms TITLES has, LABEL, the words for the glyphs of ENDS, ICON, the dot
-between the keys, and the glyphs."
+the forms TITLES has, LABEL and ICON, the words for the glyphs of ENDS, the
+dot between the keys, and the glyphs.  Alone an ICON says no kind, but one
+without a LABEL says something by itself: it goes after the words."
   (cl-flet ((keys (hints &optional separator) (romacs-key-hints hints 'romacs-mail-muted nil separator)))
     (let* ((commands (mapcar #'car ends))
            (lead (string-join (remove "" (list icon label)) " "))
+           (mark (if (string-empty-p label) icon ""))
            (titled (mapcar (lambda (title)
                              (concat lead (if (string-empty-p label) " " (propertize " · " 'face 'romacs-mail-muted)) title))
                            titles)))
       `((,(car titled) . ,(keys hints)) (,(car titled) . ,(keys (butlast hints)))
         ,@(mapcar (lambda (lead) (cons lead (keys commands))) titled)
-        (,lead . ,(keys commands)) (,icon . ,(keys commands)) (,icon . ,(keys ends))
+        (,lead . ,(keys commands)) (,mark . ,(keys commands)) (,mark . ,(keys ends))
         ("" . ,(keys ends)) ("" . ,(keys ends " "))
         ("" . ,(string-join (remove "" (mapcar (lambda (command) (string-trim-right (keys (list (cons command ""))))) commands))
                             (propertize "·" 'face 'romacs-mail-muted)))))))
@@ -93,7 +95,7 @@ there.  Its first character names the line for a narrower window
       ;; On one character: printed, each run of faces that had it would have all the narrower lines.
       (setq line (concat (propertize " " 'romacs-header-narrower line)
                          (romacs-key-hint-escape-percent
-                          (concat lead (cond ((string-empty-p lead) "") ((equal lead icon) " ") (t "  ")) keys)))))))
+                          (concat lead (if (string-empty-p lead) "" "  ") keys)))))))
 
 ;;; MIME and decoded bodies
 
