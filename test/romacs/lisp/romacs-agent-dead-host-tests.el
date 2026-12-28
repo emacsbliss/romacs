@@ -164,15 +164,14 @@ wakes and events kept."
 (defun romacs-agent-dead-host-tests--cut-exit (run harness cut)
   "Refuse a second attachment to RUN, then end HARNESS at CUT."
   (romacs-agent-dead-host-tests--prompt run harness)
-  (let* ((first (romacs-agent-dead-host-tests--session run))
-         (conn (romacs-agent-connection first))
+  (let* ((first (romacs-agent-dead-host-tests--session run)) (conn (romacs-agent-connection first))
          (file (expand-file-name "journal.jsonl" (romacs-agent-dir first))))
     (romacs-agent-mark (romacs-agent-id first) 'owed t)
     (set-process-filter conn #'ignore)
     (set-process-sentinel conn #'ignore)
     (romacs-agent--unpublish first)
     (unwind-protect
-        (let ((romacs-agent--reattach-delays '(0)) child retry)
+        (let ((romacs-agent--reattach-delays '(0)) child retry finished)
           ;; Let the retry fall due, then run it against the intended journal.
           (cl-letf (((symbol-function 'romacs-agent--reattach) (lambda (s) (setq retry s))))
             (setq child (romacs-agent-dead-host-tests--load run))
@@ -183,7 +182,8 @@ wakes and events kept."
                          ((symbol-function 'romacs-agent--read-journal)
                           (lambda (session &rest args)
                             (prog1 (apply read-all session args)
-                              (when (and (eq session child) (process-live-p conn))
+                              (when (and (eq session child) (not finished))
+                                (setq finished t) ; A second read can precede EOF.
                                 (romacs-agent-dead-host-tests--finish run harness conn file cut))))))
                 (romacs-agent--reattach child)
                 (romacs-agent-dead-host-tests--settle))
