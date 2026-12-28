@@ -51,8 +51,8 @@ the choice behind it, it is that item's prefix."
     (dlet ((state state))
       (let ((rows (romacs-click-menu--rows map)))
         (should (equal (split-string (substring-no-properties (car (romacs-click-menu--text rows 40))) "\n")
-                       (list " Title" " x On       " "   Off    Z "
-                             (substring-no-properties (concat " " (romacs-ui-rule :width 10)))
+                       (list " Title      " " x On       " "   Off    Z "
+                             (substring-no-properties (concat " " (romacs-ui-rule :width 10) " "))
                              "   More   > ")))
         ;; No row is wider than the room, and none loses its keys.
         (dolist (line (split-string (car (romacs-click-menu--text rows 9)) "\n"))
@@ -69,6 +69,21 @@ the choice behind it, it is that item's prefix."
       (should-not (romacs-click-menu--keys 'romacs-click-menu-tests--act nil))
       (keymap-local-set "C-c x" 'romacs-click-menu-tests--act)
       (should (equal (romacs-click-menu--keys 'romacs-click-menu-tests--act nil) "C-c x")))))
+
+(ert-deftest romacs-click-menu-marks-the-edges-that-cut-it ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let* ((romacs-click-menu-glyphs '((above . "A") (below . "B"))) (height (window-body-height)) (rows (+ height 5)))
+        (insert (mapconcat (lambda (n) (format " %d " n)) (number-sequence 1 rows) "\n"))
+        (cl-flet ((marks (from)
+                    (romacs-click-menu--edges (selected-window) (progn (goto-char (point-min)) (pos-bol from)))
+                    (sort (mapcar (lambda (mark) (list (line-number-at-pos (overlay-start mark)) (string-trim (overlay-get mark 'display))))
+                                  (overlays-in (point-min) (point-max)))
+                          :key #'car)))
+          (should (equal (marks 1) `((,height "B"))))
+          (should (equal (marks 3) `((3 "A") (,(+ height 2) "B"))))
+          (should (equal (marks 6) '((6 "A")))))))))
 
 (ert-deftest romacs-click-menu-stays-whole-in-the-frame ()
   (cl-letf (((symbol-function 'frame-pixel-width) (lambda (&rest _) 1000))
