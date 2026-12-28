@@ -45,6 +45,8 @@
 (require 'vc-change-hunk)
 (require 'vc-change-patch)
 (require 'vc-change-root)
+(require 'vc-change-rows)
+(require 'vc-fit)
 (require 'romacs-desktop-view)
 (require 'vc-commit)
 (require 'vc-icon)
@@ -109,7 +111,6 @@
 (defvar-local vc-change--generation 0 "This refresh's generation; others' results are dropped.")
 (defvar-local vc-change--pending 0 "Backend calls of this generation not answered yet.")
 (defvar-local vc-change--stops nil "Functions stopping the backend calls under way.")
-(defvar-local vc-change--reviewed nil "Files marked reviewed: `vc-change--review-key' keys to t.")
 (defvar-local vc-change-progress-name nil
   "Nil, or the name of the review list's row this view shows the change
 of: its files are recorded under it, for the row to count them.")
@@ -224,19 +225,6 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
   (cons (apply #'+ (mapcar (lambda (f) (or (plist-get f :added) 0)) files))
         (apply #'+ (mapcar (lambda (f) (or (plist-get f :deleted) 0)) files))))
 
-(defun vc-change--review-key (entry)
-  "The key ENTRY's reviewed mark is kept under: its file and its new content,
-by object name or, for a file on disk, by fingerprint; a deletion by the
-object name of the content it deletes."
-  (cons (plist-get entry :file)
-        (if (and (eq (plist-get entry :status) 'deleted) (plist-get entry :old-oid))
-            (list 'deleted (plist-get entry :old-oid))
-          (or (plist-get entry :new-oid) (plist-get entry :fingerprint)))))
-
-(defun vc-change--reviewed-p (entry)
-  "Whether ENTRY is marked reviewed."
-  (and vc-change--reviewed (gethash (vc-change--review-key entry) vc-change--reviewed)))
-
 (defun vc-change--header ()
   "This view's header: what is compared, then the totals, then a blank line."
   (let* ((change vc-change--change)
@@ -261,44 +249,34 @@ object name of the content it deletes."
                       (or (vc-icon 'check 'shadow) (propertize "reviewed" 'face 'shadow)) (propertize (format " %d/%d" reviewed (length files)) 'face 'shadow))))
      "\n\n")))
 
-(defun vc-change--file-heading (entry width largest)
-  "ENTRY's heading line (`vc-file-row'), dimmed when marked reviewed."
-  (let* ((reviewed (vc-change--reviewed-p entry))
-         (line (concat (if reviewed (or (vc-icon 'check) "+") " ") " " (vc-file-row entry width largest))))
-    (when reviewed (add-face-text-property 0 (length line) 'vc-change-reviewed t line))
-    line))
-
 (defun vc-change--replace-header ()
   "Draw the header again, above the file sections."
-  (let ((inhibit-read-only t)
-        (end (if-let* ((first (car (romacs-sections-roots)))) (marker-position (romacs-section-start first)) (point-max))))
-    (save-excursion
-      (goto-char (point-min))
-      (insert (vc-change--header))
-      (delete-region (point) (+ (point) (- end (point-min)))))))
+  (let ((end (if-let* ((first (car (romacs-sections-roots)))) (romacs-section-start first) (point-max))))
+    (romacs-sections-replace-text 1 (max 1 (1- end)) (substring (vc-change--header) 0 -1))))
 
 (defun vc-change-insert-files (change files &optional largest)
   "Insert at point a folded section per entry of FILES, CHANGE's files with
 its endpoints resolved; each section's patch is fetched as it unfolds.
 With LARGEST, scale diffstat bars against it across sections.
 Return the sections."
-  (let ((width (vc-file-row-width files))
-        (largest (or largest (vc-file-row-largest files))))
+  (let ((rows (vc-change-file-rows files largest)))
     (mapcar (lambda (entry)
-              (let ((entry (append entry (list :change change))))
-                (romacs-sections-insert (vc-change--file-heading entry width largest)
-                                        :data entry :fill #'vc-change--fetch-patch)))
+              (let ((entry (append entry (list :change change :rows rows))))
+                (vc-change-keep-row (romacs-sections-insert (vc-change--file-heading entry)
+                                                            :data entry :fill #'vc-change--fetch-patch))))
             files)))
 
 (defun vc-change--render ()
   "Lay the view out again: the header and a folded section per file."
-  (let ((inhibit-read-only t))
-    (erase-buffer)
-    (romacs-sections-reset)
-    (insert (vc-change--header))
-    (when vc-change--files
-      (vc-change-insert-files (vc-change--resolved-change) vc-change--files))
-    (goto-char (point-min))))
+  (vc-fit-draw
+   (lambda (_columns)
+     (let ((inhibit-read-only t))
+       (erase-buffer)
+       (romacs-sections-reset)
+       (insert (vc-change--header))
+       (when vc-change--files
+         (vc-change-insert-files (vc-change--resolved-change) vc-change--files))
+       (goto-char (point-min))))))
 
 ;;;; Patches
 
@@ -697,7 +675,7 @@ reviewed; on a file marked reviewed, take the mark away."
          (entry (romacs-section-data section))
          (key (vc-change--review-key entry)))
     (vc-change--mark key (not (gethash key vc-change--reviewed)))
-    (romacs-sections-set-heading section (vc-change--file-heading entry (vc-file-row-width vc-change--files) (vc-file-row-largest vc-change--files)))
+    (romacs-sections-set-heading section (vc-change--file-heading entry))
     (vc-change--replace-header)
     (when (gethash key vc-change--reviewed)
       (romacs-sections-collapse section)
@@ -757,12 +735,6 @@ Report a failed save without interrupting the view that requested it."
   (cons (vc-change--open-files)
         (and (romacs-sections-at) (plist-get (romacs-section-data (vc-change--entry-at-point)) :file))))
 
-(defun vc-change--review-print (entry attributes)
-  "What the reviewed mark of ENTRY, a file with ATTRIBUTES, is kept by: size,
-time and ENTRY's counts.  Marks are stored: another form drops them all."
-  (list (file-attribute-size attributes) (file-attribute-modification-time attributes)
-        (plist-get entry :added) (plist-get entry :deleted)))
-
 (defun vc-change--file-identity (attributes)
   "Which very file has ATTRIBUTES, to check before destroying it: another put
 in its place can keep its size and time.  How many names it has and its
@@ -796,6 +768,7 @@ mark (`vc-change--review-print'), its :identity (`vc-change--file-identity')."
       (romacs-sections-expand-all reopen))
     (when-let* ((back (seq-find (lambda (s) (equal (plist-get (romacs-section-data s) :file) at)) sections)))
       (romacs-desktop-view-goto (romacs-section-start back))))
+  (romacs-list-highlight)
   (unless error (romacs-desktop-view-settle)))
 
 (defun vc-change--list-files ()
@@ -859,10 +832,10 @@ the whole refresh sees one state of the repository, however its refs move."
     (vc-change--render)))
 
 (defun vc-change--filter-substring (beg end &optional delete)
-  "The text between BEG and END, as copying takes it: without the view's
-display-only indentation (`buffer-substring--filter' with DELETE)."
-  (let ((text (buffer-substring--filter beg end delete)))
-    (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix) text)
+  "The text between BEG and END, as copying takes it: its rows whole, without
+the view's own indentation and tiles (`buffer-substring--filter' with DELETE)."
+  (let ((text (vc-change-whole-rows (buffer-substring--filter beg end delete))))
+    (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-tiles) text)
     text))
 
 (defun vc-change--hints ()
@@ -889,6 +862,9 @@ and status buffers.
   (setq-local filter-buffer-substring-function #'vc-change--filter-substring)
   (setq vc-change--refined (make-hash-table :test #'eq :weakness 'key))
   (jit-lock-register #'vc-change--fontify)
+  (jit-lock-register #'vc-change--draw-rows)
+  (buffer-disable-undo)                 ; What a view shows is made, never typed.
+  (romacs-list-select-lines #'vc-change-row-name)
   (add-hook 'kill-buffer-hook #'vc-change-stop nil t)
   ;; The buffer made again for another change or mode.
   (add-hook 'change-major-mode-hook #'vc-change-stop nil t))
@@ -908,6 +884,7 @@ and status buffers.
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               revert-buffer-function (lambda (&rest _) (vc-change-refresh)))
   (setq vc-change--reviewed (make-hash-table :test #'equal))
+  (vc-fit-watch (lambda (columns) (vc-change-fit-files (romacs-sections-roots) columns)))
   (setq header-line-format '(:eval (vc-change--hints))))
 
 ;; Across a restart: the change, then the files unfolded and the one at point.
@@ -979,7 +956,7 @@ FILE is relative to ROOT.  A change without it is shown at its start."
 ;;;###autoload
 (defun vc-change-show-revision (revision &optional title)
   "Show what REVISION changed from its first parent, the view called TITLE
-\(by default REVISION and its short id).
+\(by default REVISION and its short id, once if that is all REVISION is).
 Interactively, the revision at point in a log, else one read."
   (interactive (list (or (and (derived-mode-p 'log-view-mode) (log-view-current-tag))
                          (vc-change-read-revision "Show revision: " (vc-change--root)))))
@@ -990,7 +967,7 @@ Interactively, the revision at point in a log, else one read."
                        (cond (error (message "%s" error))
                              ((null (car ids)) (message "No revision %s" revision))
                              (t (vc-change-show root (cadr ids) (car ids)
-                                                (or title (format "%s %s" revision (vc-change-short (car ids)))))))))))
+                                                (or title (substring-no-properties (vc-change--endpoint-label revision (car ids)))))))))))
 
 ;;;###autoload
 (defun vc-change-show-range (base target)

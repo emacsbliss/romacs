@@ -302,29 +302,73 @@ unless a newer refresh came.  A query that cannot start is a failed listing."
 
 ;;;; Section helpers and actions
 
+(defun vc-status-worktrees-insert (spec now width)
+  "Insert the Worktrees section using SPEC at NOW within WIDTH columns."
+  (when-let* ((wt (vc-status-worktrees-summary))
+              ((or (plist-get wt :shown) (plist-get wt :error))))
+    (let* ((shown (plist-get wt :shown))
+           (failure (plist-get wt :error))
+           (total (or (plist-get wt :total) 0))
+           (agents (or (plist-get wt :agents) 0))
+           (more (or (plist-get wt :more) 0))
+           (extra (string-join
+                   (delq nil
+                         (list (when (> more 0)
+                                 (propertize (format "of %d" total) 'face 'vc-status-label))
+                               (when (> agents 0)
+                                 (propertize (format "· %d %s" agents (if (= agents 1) "agent" "agents"))
+                                             'face 'vc-status-worktree-owner))))
+                   " "))
+           (cols (vc-status-render-worktree-widths shown width)))
+      (romacs-sections-insert
+       (vc-status-render-heading (nth 1 spec) (nth 2 spec) (and shown (length shown)) extra)
+       :data (list :kind 'worktrees :total total :agents agents :more more :error failure)
+       :body (lambda ()
+               (when failure (insert (vc-status-render-worktrees-error failure width) "\n"))
+               (dolist (row shown)
+                 (romacs-sections-insert
+                  (vc-status-render-worktree row now width cols)
+                  :data (list :worktree row)))
+               (when (> more 0)
+                 (romacs-sections-insert
+                  (propertize (format "  +%d more %s" more (if (= more 1) "worktree" "worktrees"))
+                              'face 'vc-status-label)
+                  :data (list :worktrees-more t)))
+               (insert "\n"))))))
+
 (defun vc-status-worktrees-redraw (section width)
-  "Update SECTION's rows in place at WIDTH if paths and counts are unchanged.
+  "Update SECTION's text in place at WIDTH if paths and counts are unchanged.
 Return non-nil if updated in place, nil when a full render is needed."
   (when-let* ((section)
               (sdata (romacs-section-data section))
               (wt (vc-status-worktrees-summary))
-              (shown (plist-get wt :shown))
-              ((equal (mapcar (lambda (key) (plist-get sdata key)) '(:total :agents :more :error))
-                      (mapcar (lambda (key) (plist-get wt key)) '(:total :agents :more :error))))
-              (children (seq-filter (lambda (c) (plist-get (romacs-section-data c) :worktree))
-                                    (romacs-section-children section)))
-              ((equal (mapcar (lambda (c) (plist-get (plist-get (romacs-section-data c) :worktree) :path)) children)
-                      (mapcar (lambda (r) (plist-get r :path)) shown))))
-    (let ((now (float-time))
-          (cols (vc-status-render-worktree-widths shown width)))
-      (cl-mapc (lambda (child row)
-                 (setf (romacs-section-data child) (list :worktree row))
-                 (romacs-sections-set-heading child (vc-status-render-worktree row now width cols)))
-               children shown)
-      (when (romacs-section-hidden section)
-        (romacs-sections-collapse section)))
-    (force-mode-line-update)
-    t))
+              ((cl-every (lambda (key) (equal (or (plist-get sdata key) 0) (or (plist-get wt key) 0)))
+                         '(:total :agents :more :error)))
+              ((or (plist-get wt :shown) (plist-get wt :error))))
+    (vc-status-worktrees--redraw-rows section wt width)))
+
+(defun vc-status-worktrees--redraw-rows (section wt width)
+  "Update SECTION's text to WT, a summary, in place at WIDTH.
+Return non-nil if its rows are WT's."
+  (let ((shown (plist-get wt :shown)) (failure (plist-get wt :error))
+        (children (seq-filter (lambda (c) (plist-get (romacs-section-data c) :worktree))
+                              (romacs-section-children section))))
+    (when (equal (mapcar (lambda (c) (plist-get (plist-get (romacs-section-data c) :worktree) :path)) children)
+                 (mapcar (lambda (r) (plist-get r :path)) shown))
+      (let ((now (float-time)) (body (romacs-section-body section))
+            (cols (vc-status-render-worktree-widths shown width)))
+        (when failure
+          (romacs-sections-replace-text body (save-excursion (goto-char body) (pos-eol))
+                                        (vc-status-render-worktrees-error failure width)))
+        (cl-mapc (lambda (child row)
+                   (setf (romacs-section-data child) (list :worktree row))
+                   (romacs-sections-set-heading child (vc-status-render-worktree row now width cols)))
+                 children shown)
+        (when (romacs-section-hidden section)
+          (romacs-sections-collapse section)))
+      (romacs-list-highlight)
+      (force-mode-line-update)
+      t)))
 
 (defun vc-status-worktrees-at-point ()
   "Return the worktree row plist at point, or nil."
