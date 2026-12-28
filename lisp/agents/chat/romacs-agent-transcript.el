@@ -30,6 +30,11 @@ as `:null' and `:false'; nil when TEXT is no JSON object."
                          (`(large ,seg ,off ,bytes) (list :type 'large :bytes bytes :at (cons seg off)))))
                      items)))
 
+(defun romacs-agent-transcript-attributed-p (send)
+  "Whether decoded SEND supplies an author, including the user.
+Older sidecars give only a request number or id for approval lookup."
+  (consp send))
+
 (defun romacs-agent-transcript-unknown (id text time)
   "An input at TIME with no reliable author for ID.  Preserve all of TEXT."
   (list :type 'input :uuid id :time time :text text
