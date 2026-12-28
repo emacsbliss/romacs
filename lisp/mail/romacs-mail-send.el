@@ -179,9 +179,8 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
     (save-restriction
       (widen)
       (goto-char (point-min))
-      (when (re-search-forward "^Subject:[ \t]*\\(.*\\)$" (romacs-mail-send--separator-position) t)
-        (let ((val (string-trim (match-string-no-properties 1))))
-          (and (not (string-empty-p val)) val))))))
+      (when (re-search-forward "^Subject:[ \t]*\\([^ \t\n].*\\)$" (romacs-mail-send--separator-position) t)
+        (string-trim-right (match-string-no-properties 1))))))
 
 (defvar-local romacs-mail-send--failure nil
   "Why this draft was not sent, (SHORT . FULL), or nil.")
@@ -202,9 +201,10 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
 
 (defun romacs-mail-send--show-header (&optional beg &rest _)
   "Show this draft's header line, unless it was text after BEG that changed."
-  (unless (and beg (> beg (or (romacs-mail-send--separator-position) (point-max))))
-    (setq romacs-mail-send--header-keys (romacs-key-hint-generation)
-          header-line-format (romacs-mail-send--header-line))))
+  (save-match-data ; The command that changed it, or is drawn, may go on with its own.
+    (unless (and beg (> beg (or (romacs-mail-send--separator-position) (point-max))))
+      (setq romacs-mail-send--header-keys (romacs-key-hint-generation)
+            header-line-format (romacs-mail-send--header-line)))))
 
 (defun romacs-mail-send--freshen-header (&rest _)
   "Before this draft is drawn, have its header line name the keys bound now."

@@ -374,6 +374,21 @@ Each time it is back as it was left: unmodified, under its name, sent."
         (set-buffer-modified-p nil)
         (kill-buffer)))))
 
+(ert-deftest romacs-mail-draft-header-line-leaves-a-command-its-match ()
+  "A command that edits a draft by what it matched goes on with that match."
+  (romacs-mail-restart-tests--with-drafts
+    (romacs-mail-restart-tests--compose "reader@example.org")
+    (message-replace-header "Subject" "=?ISO-8859-1?Q?Caf=E9?=")
+    (goto-char (point-max))
+    (insert "\n=?ISO-8859-1?Q?Th=E9?=")
+    (dolist (place '("^Subject: " "^body\n"))
+      (goto-char (point-min))
+      (re-search-forward place)
+      (mail-unquote-printable-region (point) (line-end-position) t))
+    (should (string-search "Subject: Café\n" (buffer-string)))
+    (should (string-suffix-p "\nThé" (buffer-string)))
+    (should (string-search "Café" header-line-format))))
+
 (ert-deftest romacs-mail-restart-sent-mail-is-no-unsaved-draft ()
   "A message sent from a draft never saved comes back sent, not unsaved."
   (romacs-mail-restart-tests--sent))
