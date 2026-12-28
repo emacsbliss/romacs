@@ -1936,7 +1936,8 @@ Don't affect the buffer ring order."
   "Say in a list with no bookmark how to make one, else say nothing.
 The words are no text of the buffer, so no command takes them for a row."
   (remove-overlays (point-min) (point-max) 'bookmark-bmenu-empty t)
-  (unless tabulated-list-entries
+  ;; A search binds `bookmark-alist' to what it found.
+  (unless (or tabulated-list-entries (default-toplevel-value 'bookmark-alist))
     (require 'romacs-key-hint)
     (let ((overlay (make-overlay (point-min) (point-min))))
       (overlay-put overlay 'bookmark-bmenu-empty t)
