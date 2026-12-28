@@ -556,6 +556,10 @@ be long, is said after the input, which stays where it was."
   "Escape literal `%' in header-line TEXT so `format-mode-line' keeps it literal."
   (replace-regexp-in-string "%" "%%" text t t))
 
+(defun romacs-mail-find-page-header (line)
+  "LINE as a header line that starts at the page's edge, as the rows under it."
+  (romacs-mail-find-escape-header (concat (propertize " " 'display '(space :align-to 0)) line)))
+
 (defun romacs-mail-find-filter-badge (filter &optional max-w face)
   "Format active FILTER for a mail header line, cut to MAX-W columns in FACE."
   (if (and (stringp filter) (not (string-empty-p filter)))

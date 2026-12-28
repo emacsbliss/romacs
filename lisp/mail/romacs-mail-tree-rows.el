@@ -294,7 +294,7 @@ Without a match, open on the first unread row or the first row."
   "Move to the shown row at INDEX, or say there is none."
   (if index
       (romacs-mail-tree--goto (gethash "id" (aref romacs-mail-tree--visible index)))
-    (message "No such message")))
+    (message "No more messages")))
 
 (defvar-local romacs-mail-tree--ancestor-overlays nil
   "Overlays lighting the graph of the selected row's path up its thread.")

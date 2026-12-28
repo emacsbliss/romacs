@@ -424,8 +424,7 @@ OPEN-CMD is the interactive command run on click and named in the key hint."
                     (romacs-key-hint (format "\\[%s] open in browser" open-cmd) 'romacs-mail-muted)
                   ""))
           (start (point)))
-      (insert "  "
-              (if (string-empty-p icon) "" (concat icon " "))
+      (insert (if (string-empty-p icon) "" (concat icon " "))
               (propertize "HTML view" 'face 'romacs-mail-attachment)
               (if (string-empty-p hint) "" (concat "  " hint))
               "\n")
