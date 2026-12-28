@@ -372,7 +372,7 @@ impl Leaf<'_> {
         let path = self.file_name_path(path)?;
         let size = u64::try_from(size.max(0)).unwrap_or(0);
         let start = if start == Value::NIL { 0 } else {
-            start.as_integer().ok().and_then(|n| u64::try_from(n).ok()).ok_or(Fault::Wrong("natnump", start))?
+            start.as_integer().ok().and_then(|n| u64::try_from(n).ok()).ok_or_else(|| Fault::Wrong("natnump", start))?
         };
         let head = transcripts::describe_file(&path, size, self.parse_transcript_harness(harness)?, start);
         let fields = self.transcript_head(&head)?;

@@ -171,7 +171,6 @@ pub fn describe_file(path: &Path, size: u64, harness: TranscriptHarness, start: 
     let unreadable = || HeadResult { reason: Some("unreadable"), ..HeadResult::default() };
     // HOST(File::open, acquisition): open transcript file for bounded head scan
     let Ok(mut file) = File::open(path) else { return unreadable() };
-    // HOST(File::seek, pure): continue at the end of the last candidate.
     if start > 0 && file.seek(SeekFrom::Start(start)).is_err() { return unreadable() }
     let limit = size.min(MAX_HEAD_BYTES).saturating_sub(start);
     let mut reader = BufReader::with_capacity(CHUNK_BYTES, file.take(limit));
