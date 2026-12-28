@@ -1605,7 +1605,12 @@ rows of the old width: the next resize fits them."
           ;; Nothing was ever listed: the section still says so.
           (setq vc-status-worktrees--rows nil)
           (should (string-search "Listing failed: fatal: no luck" (refreshed)))
-          (should-not (vc-status-tests--worktree-rows)))
+          (should-not (vc-status-tests--worktree-rows))
+          ;; Cut in a narrow window, whole again in a wide one.
+          (dolist (narrow '(t nil))
+            (cl-letf (((symbol-function 'vc-fit-columns) (lambda () (if narrow 29 100))))
+              (vc-fit--again)
+              (should (eq narrow (not (string-search "Listing failed: fatal: no luck" (buffer-string))))))))
         (should-not (string-search "Listing failed" (refreshed)))
         (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))))))
 
