@@ -368,11 +368,6 @@ Only METHOD names may contain slashes."
           (puthash key t table)))))
   nil)
 
-(defun romacs-agent--unread-retry (key)
-  "Allow a new sighting of KEY after an unsuccessful write."
-  (unless (eq (gethash key romacs-agent--unread-seen) 'logged)
-    (remhash key romacs-agent--unread-seen) t))
-
 (defun romacs-agent--string-field (object key)
   "Read an optional string KEY from OBJECT, or nil."
   (let ((value (and (hash-table-p object) (gethash key object))))
@@ -383,6 +378,9 @@ Only METHOD names may contain slashes."
 PREDICATE defaults to `stringp'."
   (let ((value (and (hash-table-p object) (gethash key object))))
     (if (funcall (or predicate #'stringp) value) value (romacs-agent--unread harness key))))
+
+(defvar romacs-agent--journal-replay nil
+  "Session reading missing records off disk, even after an earlier attach.")
 
 ;; Native pages and journal replays skip one broken record and count it.
 ;; Two readers must see the error: discovery retries the file instead of
@@ -433,8 +431,10 @@ DRIVER, when given, is the driver whose records a probe of SESSION reads."
         (funcall decode direction object
                  (when-let* ((context (plist-get driver :decode-context)))
                    (funcall context session direction object)))
-      (error (if (romacs-agent--live-p session) (signal (car err) (cdr err))
-               (romacs-agent--unread (romacs-agent-harness session) "unreadable"))))))
+      (error
+       (if (and (not romacs-agent--journal-replay) (romacs-agent--live-p session))
+           (signal (car err) (cdr err))
+         (romacs-agent--unread (romacs-agent-harness session) "unreadable"))))))
 
 (defun romacs-agent--decode-note (note)
   "Decode the journal's NOTE: its events, a harness it names as a symbol."

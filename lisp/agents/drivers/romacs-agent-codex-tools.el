@@ -184,7 +184,7 @@
              (cond ((and (stringp msg) (not (string-blank-p msg))) msg)
                    ((and (stringp info) (not (string-blank-p info))) info)
                    (t "error"))))
-          ((stringp err) (unless (string-blank-p err) err))
+          ((stringp err) (if (string-blank-p err) "error" err))
           (err (romacs-agent--unread 'codex "error") "error"))))
 
 (provide 'romacs-agent-codex-tools)
