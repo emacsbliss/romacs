@@ -60,6 +60,17 @@
         (should (equal (buffer-string) "xahunter2typed"))
         (should (equal (secret-writers-tests--marked) "ahunter2"))))))
 
+;; A compressed file's bytes pass through a file on their way to gzip, which
+;; refuses these.
+(ert-deftest secret-writers-a-decrypted-file-leaves-no-copy-behind ()
+  (let ((temporary-file-directory (file-name-as-directory (make-temp-file "secret-writers-" t))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'epg-decrypt-file) (lambda (&rest _) "hunter2")))
+          (with-temp-buffer
+            (should-error (epa-file-insert-file-contents "~/notes.txt.gz.gpg") :type 'compression-error))
+          (should-not (directory-files temporary-file-directory nil directory-files-no-dot-files-regexp)))
+      (delete-directory temporary-file-directory t))))
+
 ;; A copy that skips the buffer's filter, as a rectangle's, has the mark too.
 (ert-deftest secret-writers-text-typed-in-a-decrypted-file-is-secret ()
   (with-temp-buffer

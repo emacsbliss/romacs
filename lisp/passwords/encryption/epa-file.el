@@ -172,6 +172,18 @@ locals."
   "Append CONTEXT to ERROR data by side effect."
   (setf (cdr error) (append (cdr error) (list context))))
 
+(defun epa-file--reread (file)
+  "Replace the buffer's bytes, FILE decrypted, by what its inner name's handler reads.
+Return the new length.  The handler needs a file, which never outlives this."
+  (let ((tmpfile (make-temp-file nil nil (file-name-extension (file-name-base file) 'period))))
+    (unwind-protect
+        (progn
+          (let (file-name-handler-alist) (write-region nil nil tmpfile))
+          (erase-buffer)
+          (insert-file-contents tmpfile)
+          (- (point-max) (point-min)))
+      (delete-file tmpfile))))
+
 (defvar last-coding-system-used)
 (defun epa-file-insert-file-contents (file &optional visit beg end replace)
   (barf-if-buffer-read-only)
@@ -267,15 +279,7 @@ locals."
           (when (find-file-name-handler
                  (file-name-sans-extension file)
                  'insert-file-contents)
-            (let ((tmpfile
-                   (make-temp-file
-                    nil nil
-                    (file-name-extension (file-name-base file) 'period))))
-              (let (file-name-handler-alist) (write-region nil nil tmpfile))
-              (erase-buffer)
-              (insert-file-contents tmpfile)
-              (setq length (- (point-max) (point-min)))
-              (delete-file tmpfile))))
+            (setq length (epa-file--reread file))))
       (if (and local-copy
 	       (file-exists-p local-copy))
 	  (delete-file local-copy)))
