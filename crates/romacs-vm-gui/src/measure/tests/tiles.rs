@@ -435,13 +435,40 @@ fn render_frame_pixels(h: &mut Hosted, presentation: u64) -> (Vec<romacs_display
     (blocks, pixels)
 }
 
-/// Blocker A1: when `whitespace-mode` activates a display table and suspends
-/// tiling on a `romacs-page` buffer (`cursor-type nil`), `:extent tile` cards,
-/// progress bars and selection must still paint visibly and move pixels when
-/// advancing selection from a Continue card to a Subject link, and disabling
-/// `whitespace-mode` must restore multi-column tiled layout.
-#[test]
-fn whitespace_mode_preserves_tile_cards_and_selection_pixels() {
+fn pixel_span(start: f32, end: f32, limit: u32) -> std::ops::Range<u32> {
+    let clamp = |v: f32| u32::try_from(super::px::truncate(v.clamp(0.0, super::px::of(limit)))).unwrap_or(0).min(limit);
+    let from = clamp(start.floor());
+    let to = clamp(end.ceil()).max(from);
+    from..to
+}
+
+fn diff_pixels_in_rect(before: &[u8], after: &[u8], (width, height): (u32, u32), rect: romacs_display_protocol::Rect) -> usize {
+    let xs = pixel_span(rect.x, rect.right(), width);
+    let ys = pixel_span(rect.y, rect.bottom(), height);
+    let mut changed = 0;
+    for y in ys {
+        for x in xs.clone() {
+            let at = ((y * width + x) * 4) as usize;
+            if before[at..at + 4] != after[at..at + 4] { changed += 1; }
+        }
+    }
+    changed
+}
+
+fn non_bg_pixels_in_rect(pixels: &[u8], (width, height): (u32, u32), rect: romacs_display_protocol::Rect, bg: [u8; 4]) -> usize {
+    let xs = pixel_span(rect.x, rect.right(), width);
+    let ys = pixel_span(rect.y, rect.bottom(), height);
+    let mut painted = 0;
+    for y in ys {
+        for x in xs.clone() {
+            let at = ((y * width + x) * 4) as usize;
+            if pixels[at..at + 4] != bg { painted += 1; }
+        }
+    }
+    painted
+}
+
+fn library_page_host() -> Hosted {
     let mut h = hosted_with(Some((1212, 680)));
     h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
     assert!(h.vm.open_display());
@@ -464,6 +491,17 @@ fn whitespace_mode_preserves_tile_cards_and_selection_pixels() {
                (list (romacs-page-item "maps" "maps" :note "12")
                      (romacs-page-item "rivers" "rivers" :note "8")
                      (romacs-page-item "coasts" "coasts" :note "5"))))))"##);
+    h
+}
+
+/// Blocker A1: when `whitespace-mode` activates a display table and suspends
+/// tiling on a `romacs-page` buffer (`cursor-type nil`), `:extent tile` cards,
+/// progress bars and selection must still paint visibly and move pixels inside
+/// both old and new selection bounds, and disabling `whitespace-mode` must
+/// restore multi-column tiled layout.
+#[test]
+fn whitespace_mode_preserves_tile_cards_and_selection_pixels() {
+    let mut h = library_page_host();
     assert_eq!(h.eval("cursor-type"), "nil");
     let tiled_cols = columns(&mut h);
     assert!(tiled_cols > 1, "expected multi-column tiled layout before whitespace-mode, got {tiled_cols}");
@@ -471,10 +509,18 @@ fn whitespace_mode_preserves_tile_cards_and_selection_pixels() {
     h.eval("(progn (whitespace-mode 1) (romacs-list-highlight))");
     assert_eq!(columns(&mut h), 0, "whitespace-mode display table must suspend tiling");
     let (card_blocks, card_pixels) = render_frame_pixels(&mut h, 10);
+    let size = (h.width, h.height);
+    let bg: [u8; 4] = card_pixels[0..4].try_into().unwrap();
+    let card_boxes: Vec<_> = card_blocks.iter().filter(|b| b.depth == 1 && b.selected.is_none()).collect();
     let card_selected: Vec<_> = card_blocks.iter().filter(|b| b.selected.is_some()).collect();
     let card_rules: Vec<_> = card_blocks.iter().filter(|b| b.depth == romacs_display_protocol::TextBlock::RULE_DEPTH).collect();
+    assert_eq!(card_boxes.len(), 3, "all 3 Continue card boxes must paint under whitespace-mode: {card_blocks:?}");
     assert_eq!(card_selected.len(), 1, "Continue card selection must paint under whitespace-mode: {card_blocks:?}");
-    assert!(!card_rules.is_empty(), "Continue card progress bars must paint under whitespace-mode: {card_blocks:?}");
+    assert_eq!(card_rules.len(), 3, "progress bars for c1 (card + selection) and c2 must paint: {card_blocks:?}");
+    let c2_box = card_boxes[1];
+    let c2_rule = card_rules.iter().find(|r| r.bounds.y >= c2_box.bounds.y && r.bounds.bottom() <= c2_box.bounds.bottom() + 1.0).expect("c2 progress bar");
+    assert!(non_bg_pixels_in_rect(&card_pixels, size, c2_box.bounds, bg) > 0, "unselected card c2 must paint visible pixels");
+    assert!(non_bg_pixels_in_rect(&card_pixels, size, c2_rule.bounds, bg) > 0, "unselected card c2 rule must paint visible pixels");
 
     h.eval("(progn (romacs-page-next 3) (romacs-list-highlight))");
     assert_eq!(h.eval("(romacs-page-selected-name)"), "(subjects \"maps\")");
@@ -482,10 +528,56 @@ fn whitespace_mode_preserves_tile_cards_and_selection_pixels() {
     let link_selected: Vec<_> = link_blocks.iter().filter(|b| b.selected.is_some()).collect();
     assert_eq!(link_selected.len(), 1, "Subject link selection must paint under whitespace-mode: {link_blocks:?}");
     assert_ne!(card_selected[0].bounds, link_selected[0].bounds, "selection box must move from Continue card to Subject link");
-
-    let diff_pixels = card_pixels.chunks_exact(4).zip(link_pixels.chunks_exact(4)).filter(|(a, b)| a != b).count();
-    assert!(diff_pixels > 0, "moving selection under whitespace-mode must change rendered pixels");
+    assert!(diff_pixels_in_rect(&card_pixels, &link_pixels, size, card_selected[0].bounds) > 0, "deselected card bounds must change pixels");
+    assert!(diff_pixels_in_rect(&card_pixels, &link_pixels, size, link_selected[0].bounds) > 0, "newly selected link bounds must change pixels");
 
     h.eval("(progn (whitespace-mode -1) (romacs-list-highlight))");
     assert_eq!(columns(&mut h), tiled_cols, "disabling whitespace-mode must restore tiled columns");
+}
+
+/// F1 + F3: replacing a tile separator newline with `" "` via `display` joins
+/// two links onto one fallback row, where each link selection must occupy its
+/// own non-overlapping horizontal run and change rendered pixels inside both
+/// old and new bounds; and a square (`:radius 0`) selection overlay over a
+/// rounded depth-0 tile card must clip `within` the card's rounded corners.
+#[test]
+fn separator_replaced_links_paint_distinct_selection_and_clip_square_selection() {
+    let mut h = library_page_host();
+    h.paint();
+    let before_strips = h.vm.frame_snapshot(h.width, h.height).unwrap().windows[0].snapshot.strips.len();
+    assert!(before_strips >= 2, "expected strips for both Continue cards and Subjects links, got {before_strips}");
+    h.eval(r#"(progn
+      (romacs-page-goto 'subjects "maps")
+      (let ((inhibit-read-only t))
+        (put-text-property (line-end-position) (1+ (line-end-position)) 'display " "))
+      (romacs-list-highlight))"#);
+    h.paint();
+    let after_strips = h.vm.frame_snapshot(h.width, h.height).unwrap().windows[0].snapshot.strips.len();
+    assert!(after_strips < before_strips, "replaced separator must suspend tiling for Subjects ({after_strips} < {before_strips})");
+    assert_eq!(h.eval("(romacs-page-selected-name)"), "(subjects \"maps\")");
+    let size = (h.width, h.height);
+    let (maps_blocks, maps_pixels) = render_frame_pixels(&mut h, 20);
+    let maps_sel = maps_blocks.iter().find(|b| b.selected.is_some()).expect("maps selection");
+
+    h.eval("(progn (romacs-page-next 1) (romacs-list-highlight))");
+    assert_eq!(h.eval("(romacs-page-selected-name)"), "(subjects \"rivers\")");
+    let (rivers_blocks, rivers_pixels) = render_frame_pixels(&mut h, 21);
+    let rivers_sel = rivers_blocks.iter().find(|b| b.selected.is_some()).expect("rivers selection");
+    assert_ne!(maps_sel.bounds, rivers_sel.bounds, "shared-row links must have distinct selection bounds");
+    assert!(maps_sel.bounds.right() <= rivers_sel.bounds.x + 1.0, "maps {maps_sel:?} must not overlap rivers {rivers_sel:?}");
+    assert!(diff_pixels_in_rect(&maps_pixels, &rivers_pixels, size, maps_sel.bounds) > 0, "maps bounds must change pixels");
+    assert!(diff_pixels_in_rect(&maps_pixels, &rivers_pixels, size, rivers_sel.bounds) > 0, "rivers bounds must change pixels");
+
+    // F3 overlay publication path: equal-depth `:radius 0` selection overlay over a rounded tile card.
+    h.eval(r#"(progn
+      (romacs-page-mode -1)
+      (let ((inhibit-read-only t)) (erase-buffer))
+      (remove-overlays)
+      (insert (propertize "Card title\n" 'romacs-block '(romacs-block :id c :extent tile :face romacs-ui-surface :edge t :radius 10)))
+      (overlay-put (make-overlay 1 11) 'romacs-block '(romacs-block :id c :extent tile :face romacs-ui-surface-selected :radius 0 :motion selection))
+      (goto-char 1))"#);
+    let blocks = laid_blocks(&mut h);
+    let card = blocks.iter().find(|b| b.selected.is_none()).expect("rounded tile card");
+    let pick = blocks.iter().find(|b| b.selected.is_some()).expect("square selection overlay");
+    assert_eq!(pick.within, Some(romacs_display_protocol::RoundBox { bounds: card.bounds, radius: card.radius, edge: true }));
 }

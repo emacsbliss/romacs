@@ -1053,7 +1053,8 @@ specifications also suspend tiling, except for single images and spaces.
 If a tile's reserved height exceeds the pane, or the run contains an
 invisible span, its lines use ordinary text layout until they can be
 shown again; while tiling is suspended, =:extent tile= boxes, rules and
-selection fall back to full-width line boxes.
+selection fall back to full-width line boxes, or per-run boxes on a
+shared line when a separator was replaced.
 
 ** Blocks
 
