@@ -28,7 +28,7 @@
 its instructions before the first prompt.")
 
 (defvar romacs-agent-history--descriptions (make-hash-table :test #'equal)
-  "Map each path to (SIZE MTIME . DESCRIPTION) for the next scan.")
+  "Map each path to (SIZE MTIME HOME . DESCRIPTION) for the next scan.")
 
 (defvar romacs-agent-history--listing nil
   "The transcripts the last listing described, newest first per directory.")
@@ -92,24 +92,26 @@ first instance of that harness, run with the default directory)."
             (setq reason (or reason (plist-get head :reason)))))))
     (if (eq reason 'unreadable)
         (error "Unreadable transcript")
-      (let ((desc (unless (eq reason 'empty)
-                    (list :title (unless (eq reason 'child)
-                                   (or title (romacs-agent-transcript-title command)
-                                       (romacs-agent-transcript-title arrival) "Untitled conversation"))
-                          :id (and cwd id) :cwd cwd :harness harness :reason reason
-                          :path path :size size :mtime mtime))))
-        (puthash path (cons size (cons mtime desc)) romacs-agent-history--descriptions)
-        desc))))
+      (unless (eq reason 'empty)
+        (list :title (unless (eq reason 'child)
+                       (or title (romacs-agent-transcript-title command)
+                           (romacs-agent-transcript-title arrival) "Untitled conversation"))
+              :id (and cwd id) :cwd cwd :harness harness :reason reason
+              :path path :size size :mtime mtime)))))
 
-(defun romacs-agent-history--describe (path size mtime harness &optional head)
+(defun romacs-agent-history--describe (path size mtime harness &optional head config-dir)
   "Describe PATH once per SIZE and MTIME, using a native scan's HEAD if supplied.
 A file the harness cannot decode is listed without resume and retried next scan."
   (let ((cached (gethash path romacs-agent-history--descriptions)))
-    (if (and cached (eql (car cached) size) (equal (cadr cached) mtime)) (cddr cached)
+    (if (and cached (eql (car cached) size) (equal (cadr cached) mtime)) (cdddr cached)
       (condition-case nil
           (if (memq harness '(claude codex))
-              (romacs-agent-history--native-desc harness path size mtime
-                                                 (or head (romacs--agent-transcript-describe path size harness)))
+              (let* ((home (cons harness (or config-dir (plist-get head :config-dir))))
+                     (description (romacs-agent-history--native-desc
+                                   harness path size mtime
+                                   (or head (romacs--agent-transcript-describe path size harness)))))
+                (puthash path (cl-list* size mtime home description) romacs-agent-history--descriptions)
+                description)
             (let ((description nil) (heads romacs-agent-history--heads))
               (while heads
                 (setq description (funcall (romacs-agent-history--get harness :describe)
@@ -118,7 +120,7 @@ A file the harness cannot decode is listed without resume and retried next scan.
                                            path))
                 (setq heads (and (not (plist-get description :title)) (> size (car heads)) (cdr heads))))
               (setq description (append (list :path path :size size :mtime mtime) description))
-              (puthash path (cons size (cons mtime description)) romacs-agent-history--descriptions)
+              (puthash path (cl-list* size mtime nil description) romacs-agent-history--descriptions)
               description))
         (error
          (romacs-agent--unread harness "unreadable")
@@ -155,11 +157,13 @@ A file the harness cannot decode is listed without resume and retried next scan.
       (if title (cons :title (cons title item)) item))))
 
 (defun romacs-agent-history--cache-entries ()
-  "Return cached `(PATH SIZE MTIME)' tuples from the description cache."
-  (let ((entries nil))
-    (maphash (lambda (path value) (push (list path (car value) (cadr value)) entries))
+  "Group cached file generations by home so each crosses into Rust once."
+  (let ((homes (make-hash-table :test #'equal)))
+    (maphash (lambda (path value)
+               (when-let* ((home (nth 2 value)))
+                 (push (list path (car value) (cadr value)) (gethash home homes))))
              romacs-agent-history--descriptions)
-    entries))
+    homes))
 
 (defun romacs-agent-history--native-items (entries from-t3 stores)
   "Describe native ENTRIES, keeping unchanged heads and titles."
@@ -167,7 +171,7 @@ A file the harness cannot decode is listed without resume and retried next scan.
            for entry in entries
            for path = (plist-get entry :path)
            for description = (if (plist-get entry :cached)
-                                 (cddr (gethash path romacs-agent-history--descriptions))
+                                 (cdddr (gethash path romacs-agent-history--descriptions))
                                (when (zerop left)
                                  (romacs-yield)
                                  (setq left 16))
@@ -186,11 +190,11 @@ A file the harness cannot decode is listed without resume and retried next scan.
   (or (null reader)
       (and (eq reader romacs-agent-history--listing-reader) (buffer-live-p (car reader)))))
 
-(defun romacs-agent-history--walk (place cache consume &optional reader)
+(defun romacs-agent-history--walk (place cache consume &optional reader audit)
   "Rank PLACE once. Pass batches of heads absent from CACHE or cache
 references to CONSUME until it returns nil or READER is superseded.
-Include compressed rollouts without a plain sibling."
-  (let ((next (append place '(t))) (more t) batch)
+Include compressed rollouts without a plain sibling.  AUDIT includes archived sessions."
+  (let ((next (append place (list (if audit 'audit t)))) (more t) batch)
     (unwind-protect
         (while (and next more (romacs-agent-history--current-p reader))
           (setq batch (romacs--agent-transcripts-scan next 64 cache)
@@ -207,7 +211,7 @@ Include compressed rollouts without a plain sibling."
                for left = romacs-agent-history-limit
                for found = nil
                do (romacs-agent-history--walk
-                   place cache
+                   place (gethash (cons (cadr place) (nth 3 place)) cache)
                    (lambda (entries)
                      (let ((items (romacs-agent-history--native-items entries from-t3 stores)))
                        (dolist (item (seq-take (romacs-agent-history--external items) left))
@@ -274,7 +278,7 @@ resumable transcript matches."
              (mtime (float-time (file-attribute-modification-time attributes)))
              (romacs-agent-history--descriptions
               (if (equal path file) romacs-agent-history--descriptions (make-hash-table :test #'equal)))
-             (desc (romacs-agent-history--describe file size mtime harness)))
+             (desc (romacs-agent-history--describe file size mtime harness nil config-dir)))
         (unless (equal path file)
           (when (or (null desc) (eq (plist-get desc :reason) 'unreadable))
             (user-error "Compressed history unavailable, try opening it again"))

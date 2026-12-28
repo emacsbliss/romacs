@@ -992,6 +992,8 @@ exit 1""")
 
     def test_a_companion_a_suite_starts_is_beside_the_host_and_as_new(self):
         host, suite = self.host(), self.suite('romacs-agent-marks-reap-tests.el')
+        unread = self.suite('romacs-agent-contract-unread-tests.el')
+        self.assert_refused(self.invoke(host, unread), 'romacs-agent-host is neither beside')
         self.assert_refused(self.invoke(host, suite), 'romacs-agent-host is neither beside')
         self.companions(self.bin)
         # As the program of before --clear-sockets answered it.

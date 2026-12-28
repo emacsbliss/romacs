@@ -338,11 +338,19 @@ that `require' can locate on `load-path'."
   "How HARNESS's history is read: its driver's :history KEY."
   (plist-get (plist-get (romacs-agent--driver-of harness) :history) key))
 
+(define-error 'romacs-agent-history-unreadable "Cannot read history" 'user-error)
+
+(defun romacs-agent-history-log-key (harness path)
+  "The writable name of HARNESS's PATH, independent of compression."
+  (funcall (or (romacs-agent-history--get harness :plain-path) #'identity) path))
+
 (defun romacs-agent-history-path (harness source &optional read)
   "The current source for HARNESS's SOURCE, or with READ its readable copy.
 The latter is for an immediate read only. Never save it."
-  (let ((resolve (romacs-agent-history--get harness (if read :read-path :source-path))))
-    (if resolve (funcall resolve source) source)))
+  (let* ((resolve (romacs-agent-history--get harness :source-path))
+         (path (if resolve (funcall resolve source) source))
+         (prepare (and read (romacs-agent-history--get harness :read-path))))
+    (if prepare (funcall prepare path) path)))
 
 (defun romacs-agent-history-attributes (source file)
   "Attributes of readable FILE. Signal if SOURCE's temporary copy was evicted."

@@ -190,7 +190,8 @@ fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value; opt
 // (DIR HARNESS PROVIDER CONFIG-DIR [ARCHIVES]) once or consume a continuation handle.
 // CACHE lists (PATH SIZE MTIME) already described. Return (NEXT . ENTRIES)
 // with up to LIMIT heads. Give NEXT to the next scan or harness-log-close.
-// ARCHIVES includes compressed Codex sources. For these :end is nil and
+// Non-nil ARCHIVES includes compressed Codex sources, 'audit also visits
+// archived_sessions outside the history list. For compressed files :end is nil and
 // :following holds any more candidates from the same bounded pass.
 // The turn waits parked on a worker and C-g gives it up.
 defsubr! { name = "romacs--agent-transcripts-scan", gnu = "romacs:agent-log", effect = Global,

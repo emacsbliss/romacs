@@ -92,7 +92,7 @@ With COMPRESSED, look only for compressed files."
           (let ((name (with-current-buffer output (string-trim (buffer-string)))))
             (unless (and (eq (process-status worker) 'exit) (zerop (process-exit-status worker))
                          (string-prefix-p "v1-" name) (equal (file-name-nondirectory name) name))
-              (user-error "Cannot open compressed history: %s" name))
+              (signal 'romacs-agent-history-unreadable (list name)))
             (expand-file-name name dir)))
       (let ((inhibit-quit t))
         (funcall stop)
@@ -112,13 +112,16 @@ With COMPRESSED, look only for compressed files."
   "Codex's current file for PATH, including a sibling created on resume."
   (or (cl-find-if #'file-exists-p (romacs-agent-codex-history--import-paths path)) path))
 
-(defun romacs-agent-codex-history--read-path (path)
-  "Resolve PATH only for reading. Saved paths always name Codex's files."
-  (let* ((source (romacs-agent-codex-history--source path))
-         (plain (romacs-agent-codex-history--plain source)))
+(defun romacs-agent-codex-history--read-path (source)
+  "Prepare the selected SOURCE for an immediate read."
+  (let ((plain (romacs-agent-codex-history--plain source)))
     (if (equal plain source) plain
-      (let ((copy (romacs-agent-codex-history--unpack source)))
-        (if (file-exists-p plain) plain copy)))))
+      ;; Resume can remove the archive before the worker opens it, or
+      ;; create a newer plain file while the worker is unpacking.
+      (condition-case err
+          (let ((copy (romacs-agent-codex-history--unpack source)))
+            (if (file-exists-p plain) plain copy))
+        (error (if (file-exists-p plain) plain (signal (car err) (cdr err))))))))
 
 (defun romacs-agent-codex-history--day (id)
   "The folder of the day thread ID, a version 7 UUID, was made; else nil."

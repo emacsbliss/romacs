@@ -62,6 +62,9 @@ A number is a record position from `romacs-agent--journal-tail'.
 (defvar-local romacs-agent-log--ring nil
   "The earliest `romacs-agent-log-ring-window' drawn, of a ring with more
 before it; nil when none has, or its host is still to answer.")
+(defvar-local romacs-agent-log--preparing nil
+  "During a redraw, (EVENTS) received while the old chat is still visible.")
+
 (defvar-local romacs-agent-log--awaited nil
   "The `romacs-agent-log-fill-wait' of a chat that lacks records its live
 host has sent, until it has them: those that come meanwhile are not drawn.")
@@ -377,7 +380,10 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
 
 (defun romacs-agent-log--open-run (session run)
   "Open RUN with SESSION's recorded senders and model selections."
-  (romacs-agent-history-open-run run :session session :selections romacs-agent-log--selections))
+  (condition-case nil
+      (romacs-agent-history-open-run run :session session :selections romacs-agent-log--selections)
+    (romacs-agent-history-unreadable
+     (list (list (romacs-agent-history-gap (plist-get run :harness)))))))
 
 (defun romacs-agent-log--pop-earlier-segment (session)
   "Draw the newest remaining earlier segment of SESSION above the chat."
@@ -517,7 +523,7 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
             events))
       (unless ready (romacs-agent-log--close-transcript)))))
 
-(defun romacs-agent-log--draw-segment-plan (session plan)
+(defun romacs-agent-log--draw-segment-plan (session plan &optional page)
   "Draw SESSION's segment PLAN in order, returning non-nil when anything drew."
   (let ((split (romacs-agent-log--split-plan plan)))
     (if (null split)
@@ -526,7 +532,7 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
           (and plan t))
       (pcase-let* ((`(,before ,last-run ,after) split)
                    (harness (plist-get last-run :harness))
-                   (opened (romacs-agent-log--open-run session last-run)))
+                   (opened (or page (romacs-agent-log--open-run session last-run))))
         (when (and opened (or (car opened) (cdr opened)))
           (let ((inline-before (and before (null (cdr opened))
                                     (cl-every (lambda (r) (not (romacs-agent-log--renderable-run-p r))) before))))

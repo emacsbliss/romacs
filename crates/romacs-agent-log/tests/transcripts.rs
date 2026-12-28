@@ -1,4 +1,4 @@
-use romacs_agent_log::transcripts::{TranscriptHarness, TranscriptPlace, Walk, describe_file};
+use romacs_agent_log::transcripts::{Rollouts, TranscriptHarness, TranscriptPlace, Walk, describe_file};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -7,7 +7,7 @@ use tempfile::TempDir;
 fn place(dir: &Path, harness: TranscriptHarness) -> TranscriptPlace {
     TranscriptPlace {
         dir: dir.to_path_buf(),
-        archives: true,
+        rollouts: Rollouts::Sessions,
         harness,
         provider: harness.as_str().to_owned(),
         config_dir: Some(dir.to_string_lossy().into_owned()),

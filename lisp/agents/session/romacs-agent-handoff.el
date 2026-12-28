@@ -253,7 +253,10 @@ For a journal, SESSION supplies any imported history before the first turn."
                      (romacs-agent-history--find-from harness dir (romacs-agent--native-id session)
                                                       (romacs-agent-cwd session)))))
          (logged (and path (not (eql end 0))
-                      (romacs-agent-handoff--transcript harness (list :path path :size end :session session))))
+                      (condition-case nil
+                          (romacs-agent-handoff--transcript harness (list :path path :size end :session session))
+                        (romacs-agent-history-unreadable
+                         (list (romacs-agent-history-gap harness 'gap))))))
          (tail (and snap (romacs-agent-handoff--replay session snap))))
     (romacs-agent-handoff-conversation (append logged tail))))
 

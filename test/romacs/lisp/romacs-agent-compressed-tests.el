@@ -158,6 +158,190 @@
         (should (string-search "Resumed" (buffer-string))))
       (should (string-search "Resumed" (prin1-to-string (romacs-agent-task-read-events session)))))))
 
+(ert-deftest romacs-agent-compressed-damaged-neighbour ()
+  (romacs-agent-compressed--with
+    (let* ((other "22222222-2222-4222-8222-222222222222")
+           (new (string-replace id other plain))
+           (middle "33333333-3333-4333-8333-333333333333")
+           (romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      (with-temp-file new
+        (insert (format "{\"type\":\"session_meta\",\"payload\":{\"id\":\"%s\",\"cwd\":\"/\"}}\n" other)
+                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"New question\"}}\n"))
+      (with-temp-file (string-replace id middle archive) (insert "corrupt"))
+      (romacs-agent--record-segment session 'codex root middle)
+      (setf (romacs-agent-harness-session session) other)
+      (romacs-agent--record-segment session 'codex root other)
+      (should (string-search "New question" (prin1-to-string (romacs-agent-task-read-events session))))
+      (setq chat (romacs-agent-log-chat session))
+      (with-current-buffer chat
+        (should (string-search "New question" (buffer-string)))
+        (should-not (gethash '(codex "unreadable") romacs-agent--audit-counts))
+        (romacs-agent-log-earlier)
+        (should (string-search "Gap in history" (buffer-string)))
+        (romacs-agent-log-earlier)
+        (should (= (how-many "First prompt" (point-min) (point-max)) 1))
+        (should (= (how-many "New question" (point-min) (point-max)) 1))
+        (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 1)))
+      (let* ((runs (romacs-agent-service-history--indexed-runs (romacs-agent-history-segment-plan session)))
+             (ops (list :bounded (lambda (events _session) (vconcat (mapcar #'prin1-to-string events)))))
+             (page (romacs-agent-service-history--read-transcript ops session runs nil nil -1))
+             (end (plist-get page :next-end)))
+        (should (string-search "New question" (prin1-to-string (plist-get page :units))))
+        (should end)
+        (let ((gap (romacs-agent-service-history--read-transcript ops session runs end t -1)))
+          (should (string-search "Gap in history" (prin1-to-string (plist-get gap :units))))
+          (should (plist-get gap :next-end))
+          (let ((first (romacs-agent-service-history--read-transcript
+                        ops session runs (plist-get gap :next-end) t -1)))
+            (should (string-search "First prompt" (prin1-to-string (plist-get first :units))))
+            (should-not (plist-get first :next-end))
+            (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 2))))))))
+
+(ert-deftest romacs-agent-compressed-changed-after-plan ()
+  (romacs-agent-compressed--with
+    (copy-file (romacs-agent-history-path 'codex archive t) plain)
+    (let ((plan (symbol-function 'romacs-agent-history-segment-plan)))
+      (cl-letf (((symbol-function 'romacs-agent-history-segment-plan)
+                 (lambda (&rest args) (prog1 (apply plan args) (delete-file plain)))))
+        (should (string-search "Last reply" (prin1-to-string (romacs-agent-task-read-events session))))))))
+
+(ert-deftest romacs-agent-compressed-at-native-open ()
+  (romacs-agent-compressed--with
+    (copy-file (romacs-agent-history-path 'codex archive t) plain)
+    (let ((open (symbol-function 'romacs--harness-log-open)))
+      (cl-letf (((symbol-function 'romacs--harness-log-open)
+                 (lambda (logs harness)
+                   (when (file-exists-p plain) (delete-file plain))
+                   (funcall open logs harness))))
+        (should (string-search "Last reply" (prin1-to-string (romacs-agent-task-read-events session))))))))
+
+(ert-deftest romacs-agent-compressed-empty-rollout ()
+  (romacs-agent-compressed--with
+    (let ((coding-system-for-write 'no-conversion)
+          (romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      ;; A complete zstd frame holding zero bytes.
+      (write-region (unibyte-string 40 181 47 253 32 0 1 0 0) nil archive nil 'silent)
+      (should-error (romacs-agent-task-read-events session) :type 'romacs-agent-history-unreadable)
+      (setq chat (romacs-agent-log-chat session))
+      (with-current-buffer chat (should (string-search "Gap in history" (buffer-string))))
+      (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 1)))))
+
+(ert-deftest romacs-agent-compressed-resumed-before-unpack ()
+  (romacs-agent-compressed--with
+    (let ((unpack (symbol-function 'romacs-agent-codex-history--unpack))
+          (copy (romacs-agent-history-path 'codex archive t)))
+      (cl-letf (((symbol-function 'romacs-agent-codex-history--unpack)
+                 (lambda (path) (copy-file copy plain) (delete-file archive) (funcall unpack path))))
+        (should (string-search "Last reply" (prin1-to-string (romacs-agent-task-read-events session))))))))
+
+(ert-deftest romacs-agent-compressed-archived-sessions-stay-off-board ()
+  (romacs-agent-compressed--with
+    (let ((dir (expand-file-name "archived_sessions/" root))
+          (romacs-agent-history--descriptions (make-hash-table :test #'equal))
+          romacs-agent-history--listing)
+      (make-directory dir)
+      (rename-file archive dir)
+      (cl-letf (((symbol-function 'romacs-agent-history--places)
+                 (lambda () (list (list root 'codex "home" root)))))
+        (should (romacs-agent-history-find 'codex root id))
+        (should-not (romacs-agent-history-list))))))
+
+(ert-deftest romacs-agent-compressed-live-boundary ()
+  (romacs-agent-compressed--with
+    (copy-file (romacs-agent-history-path 'codex archive t) plain)
+    (let ((seq 0) records
+          (limit (with-temp-buffer
+                   (insert-file-contents plain)
+                   (goto-char (point-min))
+                   (forward-line 4)
+                   (1- (point)))))
+      (setf (romacs-agent-dir session) root (romacs-agent-provider session) "codex")
+      (cl-flet ((out (method &rest params)
+                  (push (romacs-mcp--object "seq" (cl-incf seq) "t" 1 "out"
+                                            (romacs-mcp--object "method" method "params"
+                                                                (apply #'romacs-mcp--object "threadId" id "turnId" "t1" params)))
+                        records)))
+        (out "turn/started" "turn" (romacs-mcp--object "id" "t1"))
+        (out "item/agentMessage/delta" "itemId" "m1" "delta" "Last reply")
+        (out "item/completed" "item" (romacs-mcp--object "type" "agentMessage" "id" "m1" "text" "Last reply")))
+      (setq records (nreverse records))
+      (cl-letf (((symbol-function 'romacs-agent--live-host-p) (lambda (_) t))
+                ((symbol-function 'romacs-agent--ring-host-p) (lambda (_) t))
+                ((symbol-function 'romacs-agent--fetch-ring)
+                 (lambda (_ &optional query _wait)
+                   (list :meta (romacs-mcp--object "ring" t "seq" seq "firstSeq" 1 "state" "running"
+                                                   "selections" [] "logPath" plain "logEnd" limit)
+                         :records (unless (plist-get query :meta-only) records)))))
+        (delete-file plain)
+        (should-not (romacs-agent-history-bound-plan (romacs-agent-history-segment-plan session) plain 0))
+        (setq chat (romacs-agent-log-chat session))
+        (with-current-buffer chat
+          (dolist (reply '("First reply" "Last reply"))
+            (should (= 1 (how-many reply (point-min) (point-max))))))))))
+
+(ert-deftest romacs-agent-compressed-unusable-cache ()
+  (romacs-agent-compressed--with
+    (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      (with-temp-file (expand-file-name "cache" root) (insert "not a directory"))
+      (setq chat (romacs-agent-log-chat session))
+      (with-current-buffer chat (should (string-search "Gap in history" (buffer-string))))
+      (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 1)))))
+
+(ert-deftest romacs-agent-compressed-short-prefix ()
+  "The announced prefix is longer than either readable source."
+  (romacs-agent-compressed--with
+    (dolist (form '(archive plain))
+      (when (eq form 'plain) (copy-file (romacs-agent-history-path 'codex archive t) plain))
+      (let ((plan (romacs-agent-history-bound-plan (romacs-agent-history-segment-plan session) plain 9000))
+            (romacs-agent--audit-counts (make-hash-table :test #'equal))
+            (meta (romacs-mcp--object "logPath" plain "logEnd" 9000)))
+        (should (string-search "Gap in history" (prin1-to-string (romacs-agent-log--open-run session (car plan)))))
+        (cl-letf (((symbol-function 'romacs-agent-handoff--ring) (lambda (_) (list :meta meta))))
+          (let ((items (romacs-agent-handoff-native-items session t)))
+            (should (string-search "Gap in history" (prin1-to-string items)))
+            (should-not (string-search "Last reply" (prin1-to-string items))))
+          (puthash "logEnd" 0 meta)
+          (should-not (romacs-agent-handoff-native-items session t)))
+        (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 2))))))
+
+(ert-deftest romacs-agent-compressed-redraw ()
+  "The ring has moved on. While rereading the log, a live event arrives."
+  (romacs-agent-compressed--with
+    (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+          (unpack (symbol-function 'romacs-agent-codex-history--unpack))
+          (snap (list :meta (romacs-mcp--object "ring" t "seq" 5 "firstSeq" 1 "state" "running" "selections" []))))
+      (puthash id session romacs-agent--sessions)
+      (setq chat (romacs-agent-log-chat session))
+      (setf (romacs-agent-seq session) 5)
+      (with-current-buffer chat
+        (cl-letf (((symbol-function 'romacs-agent--live-host-p) (lambda (_) t))
+                  ((symbol-function 'romacs-agent--ring-host-p) (lambda (_) t))
+                  ((symbol-function 'romacs-agent-log-ring-earlier) (lambda (&rest _) snap))
+                  ((symbol-function 'romacs-agent-log-ring-snapshot) (lambda (_) snap)))
+          (setq romacs-agent-log--ring (romacs-agent-log-ring-window 1 nil nil))
+          (cl-letf (((symbol-function 'romacs-agent-codex-history--unpack)
+                     (lambda (path)
+                       (setf (romacs-agent-seq session) 6)
+                       (with-temp-buffer
+                         (romacs-agent-log--on-event session '(:type error :text "Live error" :seq 6 :last t)))
+                       (funcall unpack path))))
+            (romacs-agent-log--ring-earlier session))
+          (should (= (how-many "Live error" (point-min) (point-max)) 1))
+          (should (< (string-search "Last reply" (buffer-string)) (string-search "Live error" (buffer-string))))
+          (should (= romacs-agent-log--seq 6)))))))
+
+(ert-deftest romacs-agent-compressed-redraw-quit ()
+  (romacs-agent-compressed--with
+    (setq chat (romacs-agent-log-chat session))
+    (with-current-buffer chat
+      (let ((before (buffer-string)) stopped)
+        (cl-letf (((symbol-function 'romacs-agent-codex-history--unpack)
+                   (lambda (_) (signal 'quit nil))))
+          (condition-case nil (romacs-agent-log--ring-earlier session) (quit (setq stopped t))))
+        (should stopped)
+        (should (equal before (buffer-string)))
+        (should (string-search "Last reply" before))))))
+
 (ert-deftest romacs-agent-compressed-corrupt ()
   (romacs-agent-compressed--with
     (dolist (bytes (list "not zstd" (substring romacs-agent-compressed--sample 0 -2)))
@@ -378,6 +562,11 @@ sys.stdin.read(1)" cache)))
                 (should (equal (cadr (member "--log" (romacs-agent--host-command session argv nil nil))) plain)))
             (should-not (romacs-agent--value (gethash "logPath" meta)))
             (should (eql (gethash "logEnd" meta) 0)))
+          (when (eq outcome 'restored)
+            ;; Codex compresses a quiet log while the supervisor is still live.
+            (delete-file plain)
+            (should (equal (gethash "logEnd" meta)
+                           (gethash "logEnd" (plist-get (romacs-agent--fetch-ring session) :meta)))))
           (let ((handoff (romacs-agent-handoff-native-items session t)))
             (should (equal (cl-loop for item in handoff
                                     when (memq (plist-get item :role) '(user assistant))

@@ -78,16 +78,7 @@ says what the chat's session says after each."
                    (equal (romacs-agent-title session) romacs-agent-log--title))
         (setq romacs-agent-log--title (romacs-agent-title session))
         (romacs-agent-log--set-session session))
-      (pcase (plist-get event :type)
-        ('ring-reattach (romacs-agent-log-fill-gap session (or (plist-get event :host-seq) 0)))
-        ((guard romacs-agent-log--awaited) (romacs-agent-log-fill-meanwhile session event))
-        ((guard (and seq (romacs-agent-log-fill-replay-p session))) (romacs-agent-log-fill-replayed session event))
-        (_ (romacs-agent-log-draw session event)
-           (cond ((and seq (plist-get event :last)) (setq romacs-agent-log--seq seq))
-                 ;; Its connection ended: all it heard is drawn, records
-                 ;; that say nothing at its end too.
-                 ((and (null seq) (eq (romacs-agent-state session) 'detached) (eq romacs-agent-log--source romacs-agent-log-local))
-                  (setq romacs-agent-log--seq (max romacs-agent-log--seq (romacs-agent-seq session)))))))
+      (romacs-agent-log-fill-live session event seq)
       (romacs-agent-composer-observe-event (current-buffer) session event))
     (unless (romacs-agent-log--only-text-p session event)
       (when new (romacs-agent-log--separator))

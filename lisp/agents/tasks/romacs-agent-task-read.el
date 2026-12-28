@@ -116,16 +116,16 @@ segment's is no log to read (missing, empty, its harness keeps none) or
 shows nothing yet: an older one is never taken for the current."
   (when-let* ((run (car (last plan)))
               ((eq (plist-get run :kind) 'paged))
-              ;; Adjacent logs of one harness are one run: its newest is
+              ;; If the reader grouped adjacent logs, the newest is
               ;; the newest segment's.
               (newest (car (last (plist-get run :paths))))
-              (file (if (consp newest) (car newest) newest))
+              (harness (plist-get run :harness))
+              (file (romacs-agent-history-path harness (if (consp newest) (car newest) newest)))
               (attrs (file-attributes file))
               ((< 0 (file-attribute-size attrs)))
               (read (romacs-agent-history-open-run run :budget (romacs-agent-task-read--budget) :session session)))
     (when (cdr read) (romacs-agent-history-close (cdr read)))
-    (when-let* ((harness (plist-get run :harness))
-                (page (car read))
+    (when-let* ((page (car read))
                 (events (mapcar (lambda (e) (romacs-agent-reply-author harness e)) page)))
       (let ((source (format "%s:%s:%s" file (file-attribute-device-number attrs) (file-attribute-inode-number attrs))))
         (cons (cons (append (list :source source) (car events)) (cdr events))
