@@ -49,7 +49,7 @@
 (defconst romacs-mail-search--columns
   '(("State" 1 5) ("Date" 2 6 :align right) ("Thread" 4 nil))
   "Display columns of `romacs-mail-search-mode': invariant state slots
-(unread in col 1, flag/attach/replied in col 3) matching `romacs-mail-tree'.")
+(unread in col 1 as in the thread tree, flag/attach/replied in col 3).")
 
 (defconst romacs-mail-search--header-hints
   '(romacs-mail-search-show-thread romacs-mail-search-filter romacs-mail-search-help
