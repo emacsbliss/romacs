@@ -924,6 +924,57 @@ of it then stays, whatever is heard, until it is asked for again."
           (should-not (seq-intersection '("tag" "send" "sync" "html" "part")
                                         (romacs-mail-desktop-tests--methods fake-requests))))))))
 
+;; Red when a thread's buffer is looked for by the name it had before its mail
+;; came: each T makes another, all of one name but for a number.
+(ert-deftest romacs-mail-desktop-a-flat-thread-has-one-buffer-named-for-it ()
+  (romacs-mail-desktop-tests--with
+    (cl-flet ((flat (thread)
+                (romacs-mail-show-flat thread t)
+                (should (romacs-mail-tests--wait
+                         (lambda () (buffer-local-value 'romacs-mail-show--messages (window-buffer)))))
+                (window-buffer)))
+      (let ((buffer (flat "m1@example.org")) (one (get-buffer-create "*romacs-mail-message: m2@example.org*")))
+        (should (equal (buffer-name buffer) "*Thread: Topic 1*"))
+        ;; Any of its mails names it, not a buffer that shows one of them alone.
+        (set-window-buffer (selected-window) one)
+        (romacs-mail-show-message-in one "m2@example.org" nil)
+        (should (romacs-mail-tests--wait (lambda () (string-prefix-p "*Message: " (buffer-name one)))))
+        (should (eq (flat "m2@example.org") buffer))
+        ;; Restored, or asked for and not answered yet, it knows them still.
+        (let ((restored (romacs-mail-desktop-tests--restart buffer)))
+          (should (eq (flat "m3@example.org") restored))
+          (let ((romacs-mail-desktop-tests--deaf t))
+            (romacs-mail-show-flat "m1@example.org" t)
+            (romacs-mail-show-flat "m2@example.org" t)
+            (should (eq (window-buffer) restored))))))))
+
+(ert-deftest romacs-mail-desktop-a-restored-tree-is-found-by-any-of-its-mails ()
+  (romacs-mail-desktop-tests--with
+    (let ((restored (romacs-mail-desktop-tests--restart (romacs-mail-desktop-tests--tree))))
+      (should (eq (romacs-mail-tree "m3@example.org") restored)))))
+
+(ert-deftest romacs-mail-desktop-no-view-is-lost-to-anothers-reply ()
+  "Two views of one thread, opened before either was read, each go on."
+  (romacs-mail-desktop-tests--with
+    (cl-flet ((read-p () (and romacs-mail-tree--rows (not (romacs-mail-view-asked-p "tree")))))
+      (let ((first (romacs-mail-tree "m1@example.org"))
+            (second (progn (select-window (split-window-right)) (romacs-mail-tree "m3@example.org"))))
+        (should-not (eq first second))
+        (dolist (tree (list first second))
+          (should (romacs-mail-tests--wait (lambda () (with-current-buffer tree (read-p))))))
+        (other-window 1)
+        (execute-kbd-macro (kbd "RET"))
+        (should (romacs-mail-tests--wait
+                 (lambda () (buffer-local-value 'romacs-mail-show--messages (window-buffer)))))
+        (should-not (get-buffer-window first))
+        (let ((opened (buffer-local-value 'romacs-mail-show--message-id (window-buffer))))
+          (with-current-buffer second
+            (romacs-mail-tree-refresh)
+            (should (romacs-mail-tests--wait #'read-p)))
+          (should (buffer-live-p first))
+          (execute-kbd-macro (kbd "n"))
+          (should-not (equal opened (buffer-local-value 'romacs-mail-show--message-id (window-buffer)))))))))
+
 (ert-deftest romacs-mail-desktop-one-message-is-verified-by-its-message-id ()
   (romacs-mail-desktop-tests--with
     (let ((buffer (get-buffer-create "*romacs-mail-message: m1@example.org*")))

@@ -388,6 +388,9 @@ deletes that mail or, with SAID, first says that it is another's turn."
       (should (romacs-mail-e2e--wait (lambda () (not (romacs-mail-view-asked-p "search")))))
       (should (romacs-mail-search-state-refuses romacs-mail-search--state))
       (should-not (romacs-list-shown-rows))
+      ;; Asked again it is refused again: the key named is the one that edits it.
+      (should (string-match "^\\(.\\) edits the search" (buffer-string)))
+      (should (eq (key-binding (match-string-no-properties 1 (buffer-string))) #'romacs-mail-search-edit))
       (should-error (romacs-mail-point) :type 'user-error))))
 
 ;; Red when a mark that waits for its row to be shown is taken for a window.

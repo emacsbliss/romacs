@@ -3,7 +3,8 @@
 
 ;;; Commentary:
 ;; Choose and decode MIME parts for a displayed message.  This is also
-;; where quoted passages get their display treatment.
+;; where quoted passages get their display treatment, and a mail's subject
+;; and a draft's keys their header line.
 
 ;;; Code:
 
@@ -11,6 +12,7 @@
 (require 'subr-x)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
+(require 'romacs-mail-find)
 
 (declare-function mm-dissect-buffer "mm-decode" (&optional no-strict-mime loose-mime from))
 (declare-function mm-destroy-parts "mm-decode" (handles))
@@ -34,6 +36,39 @@
         (concat (propertize (substring subject 0 (match-end 0)) 'face 'romacs-mail-muted)
                 (propertize (substring subject (match-end 0)) 'face 'romacs-mail-header-subject))
       (propertize subject 'face 'romacs-mail-header-subject))))
+
+(defun romacs-mail-message-draft-header (icon label subject hints ends)
+  "The header line of a draft of the kind ICON, \"\" without icons, and LABEL
+show: SUBJECT, or nil, then the keys of HINTS.
+Its first character names the line for a narrower window
+\(`romacs-header-narrower'), and so does that one's.  The keys of ENDS, which
+end the draft, ((COMMAND . GLYPH) ...), are in all.  The subject goes first,
+the label last."
+  (let* ((commands (mapcar #'car ends)) (bare (string-empty-p icon)) line
+         (short (concat " " (if bare label icon)))
+         (lead (concat " " icon (unless bare " ") label)))
+    (pcase-dolist (`(,lead ,columns ,hints ,gap ,separator)
+                   ;; One space: what two part goes piece by piece from a tab too narrow.
+                   `((,short nil ,ends " " " ") (,lead nil ,ends "  " "  ") (,lead nil ,commands "  ") (,lead nil ,hints "  ")
+                     (,lead 30 ,commands "  ") (,lead 56 ,commands "  ") (,lead 56 ,hints "  "))
+                   line)
+      (let ((text (romacs-mail-find-escape-header
+                   (concat lead (and columns (propertize " · " 'face 'romacs-mail-muted))
+                           (cond ((null columns) nil)
+                                 (subject (romacs-mail-message-subject-heading (romacs-mail-truncate-width subject columns)))
+                                 (t (propertize "(no subject)" 'face 'romacs-mail-muted)))
+                           gap (romacs-key-hints hints 'romacs-mail-muted nil separator)))))
+        (setq line (if line (propertize text 'romacs-header-narrower line) text))))))
+
+(defun romacs-mail-message-failed-header (short full)
+  "The header line of a draft that was not sent: SHORT says why, or FULL where
+the mouse is, then the keys that end the draft."
+  (let ((icon (romacs-mail-icon 'error 'error))
+        (hints (romacs-key-hints '(message-send-and-exit message-kill-buffer) 'romacs-mail-muted)))
+    (romacs-mail-find-escape-header
+     (concat " " (if (string-empty-p icon) "✗" icon) " "
+             (propertize short 'face 'error 'help-echo (or full short))
+             (if (string-empty-p hints) "" (concat "   " hints))))))
 
 ;;; MIME and decoded bodies
 

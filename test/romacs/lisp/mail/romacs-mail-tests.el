@@ -427,6 +427,7 @@ and `fake-toasts'."
            (when (or (string-prefix-p "*romacs-mail" (buffer-name b))
                      (string-prefix-p "*Mail: " (buffer-name b))
                      (string-prefix-p "*Message: " (buffer-name b))
+                     (string-prefix-p "*Thread: " (buffer-name b))
                      (string-prefix-p "*Mail HTML: " (buffer-name b))
                      (string-prefix-p "*unsent mail" (buffer-name b)))
              (let ((kill-buffer-query-functions nil)) (kill-buffer b))))
@@ -1952,6 +1953,14 @@ clean Cc, and point on a dedicated blank reply line."
                   (should-not (buffer-modified-p))
                   (should (string-match-p "Reply all" (substring-no-properties (romacs-mail-send--header-line))))
                   (should (string-match-p "C-c C-c" (substring-no-properties (romacs-mail-send--header-line))))
+                  ;; In a narrow window the subject gives way to the keys that end the draft.
+                  (let ((forms (cl-loop for line = header-line-format then (get-text-property 0 'romacs-header-narrower line)
+                                        while line collect (substring-no-properties line))))
+                    (should (string-search "ELPA submission" (car forms)))
+                    (should-not (string-search "ELPA" (car (last forms))))
+                    (dolist (form forms) (should (string-match-p "C-c C-c.*C-c C-k" form)))
+                    ;; What a pane of 54 columns has beside its tab.
+                    (should (<= (string-width (string-trim (car (last forms)))) 22)))
                   (should (string-match-p "C-c \\? help"
                                           (substring-no-properties
                                            (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted))))
@@ -4044,9 +4053,7 @@ search again, as for changed mail, keeps the row at point."
             (let ((html-before (cl-count "html" fake-requests :key #'car :test #'equal)))
               (romacs-mail-show "m31@example.org")
               (should (romacs-mail-tests--wait
-                       (lambda ()
-                         (when-let* ((b (get-buffer "*romacs-mail-thread: m31@example.org*")))
-                           (with-current-buffer b (= (length romacs-mail-show--messages) 1))))))
+                       (lambda () (with-current-buffer (window-buffer) (= (length romacs-mail-show--messages) 1)))))
               (accept-process-output nil 0.05)
               (should (= (cl-count "html" fake-requests :key #'car :test #'equal) html-before))
               (should (= opened 1)))
@@ -4056,9 +4063,7 @@ search again, as for changed mail, keeps the row at point."
                   (html-before (cl-count "html" fake-requests :key #'car :test #'equal)))
               (romacs-mail-show "m32@example.org")
               (should (romacs-mail-tests--wait
-                       (lambda ()
-                         (when-let* ((b (get-buffer "*romacs-mail-thread: m32@example.org*")))
-                           (with-current-buffer b (= (length romacs-mail-show--messages) 1))))))
+                       (lambda () (with-current-buffer (window-buffer) (= (length romacs-mail-show--messages) 1)))))
               (accept-process-output nil 0.05)
               (should (= (cl-count "html" fake-requests :key #'car :test #'equal) html-before))
               (should (= opened 1)))))))))

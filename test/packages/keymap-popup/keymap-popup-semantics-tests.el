@@ -233,6 +233,19 @@
                            (list (current-buffer) (selected-window) (point)
                                  (buffer-string) buffer-undo-list)))))))))
 
+;; Unbound in the popup, the key was read as ESC, the prefix of the Meta keys.
+(ert-deftest keymap-popup-semantics-escape-leaves-as-the-exit-key-does ()
+  (dolist (persistent '(nil t))
+    (keymap-popup-input--with-source
+      (let ((child (make-sparse-keymap)) (root (make-sparse-keymap)))
+        (keymap-popup-attach child '("a" ("Action" ignore)) :exit-key "C-g" :persistent persistent)
+        (keymap-popup-attach root (list "c" (list "Child" :keymap child)) :exit-key "q" :persistent persistent)
+        (keymap-popup root)
+        (execute-kbd-macro (kbd "c <escape>"))
+        (keymap-popup-semantics--control-hint "q" "Dismiss")
+        (execute-kbd-macro (kbd "<escape>"))
+        (keymap-popup-input--clean-p)))))
+
 (ert-deftest keymap-popup-semantics-exit-control-width ()
   (keymap-popup-input--with-source
     (keymap-popup (keymap-popup-input--suffix-map #'ignore nil :stay-open t))
