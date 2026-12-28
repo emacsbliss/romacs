@@ -3296,6 +3296,34 @@ and END."
 (defvar overriding-text-conversion-style)
 (declare-function romacs-layer-question "romacs-layer" (text))
 
+(defun replace--question (backward delimited regexp)
+  "The question of each match, a format of what is replaced and with what.
+BACKWARD, DELIMITED and REGEXP are how `perform-replace' looks for it.  The
+keys that answer have a line of their own."
+  (concat (apply #'propertize
+                 (concat "Replace "
+                         (if backward "backward " "")
+                         (if delimited
+                             (or (and (symbolp delimited) (get delimited 'isearch-message-prefix))
+                                 "word ")
+                           "")
+                         (if regexp "regexp " "")
+                         "%s with %s?")
+                 minibuffer-prompt-properties)
+          "\n"
+          (mapconcat (pcase-lambda (`(,answer . ,label))
+                       (concat (propertize (replace--answer-key answer) 'face 'help-key-binding)
+                               (propertize (concat " " label) 'face '(romacs-ui-muted shadow))))
+                     '((act . "replace") (skip . "skip") (help . "help"))
+                     (propertize " · " 'face '(romacs-ui-muted shadow)))))
+
+(defun replace--answer-key (answer)
+  "The key of `query-replace-map' that gives ANSWER, best one typed alone:
+no space, capital or control character."
+  (let ((case-fold-search nil) (keys (where-is-internal answer query-replace-map)))
+    (key-description (or (seq-find (lambda (key) (string-match-p "\\`[!-@[-~]\\'" (key-description key))) keys)
+                         (car keys)))))
+
 (defun replace--read-answer (prompt map)
   "Read the key that answers PROMPT, as a key of MAP.
 PROMPT shows until the key comes or \\`C-g' quits."
@@ -3376,21 +3404,7 @@ characters."
          ;; Data for the next match.  If a cons, it has the same format as
          ;; (match-data); otherwise it is t if a match is possible at point.
          (match-again t)
-         (message
-          (if query-flag
-              (apply #'propertize
-                     (concat "Query replacing "
-                             (if backward "backward " "")
-                             (if delimited-flag
-                                 (or (and (symbolp delimited-flag)
-                                          (get delimited-flag
-                                               'isearch-message-prefix))
-                                     "word ") "")
-                             (if regexp-flag "regexp " "")
-                             "%s with %s: "
-                             (substitute-command-keys
-                              "(\\<query-replace-map>\\[help] for help) "))
-                     minibuffer-prompt-properties))))
+         (message (if query-flag (replace--question backward delimited-flag regexp-flag))))
 
     ;; Unless a single contiguous chunk is selected, operate on multiple chunks.
     (when region-noncontiguous-p

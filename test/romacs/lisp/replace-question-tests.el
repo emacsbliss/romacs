@@ -22,4 +22,11 @@
         (should (equal "Replace? " asked))
         (should-not romacs-layer--question)))))
 
+;; The map also has SPC, Y and DEL for these answers.
+(ert-deftest replace-question-names-the-plain-keys-that-answer ()
+  "The keys are those of the map as it is, one typed alone before others."
+  (should (equal "Replace word %s with %s?\ny replace · n skip · ? help" (replace--question nil t nil)))
+  (let ((query-replace-map (define-keymap "SPC" 'act "j" 'skip "C-h" 'help)))
+    (should (string-suffix-p "\nSPC replace · j skip · C-h help" (replace--question nil nil nil)))))
+
 ;;; replace-question-tests.el ends here
