@@ -119,10 +119,9 @@
          (details (if (and parts (not narrow) (not clearable)) (concat "  " (caddr parts)) ""))
          (used (+ (string-width lead) (string-width filter)))
          (details (if (<= (+ used (string-width details) (max 24 (+ clear-w 6))) width) details ""))
-         (hints (romacs-mail-tree--header-hints-str clearable (- (+ avail clear-w) used (string-width details)))))
-    (romacs-mail-find-escape-header
-     (concat lead filter details (if (string-empty-p hints) "" (concat "   " hints))
-             (propertize " " 'display '(space :align-to right))))))
+         (hints (romacs-mail-tree--header-hints-str clearable (- (+ avail clear-w) used (string-width details))))
+         (line (concat lead filter details (unless (string-empty-p hints) (concat "   " hints)))))
+    (romacs-mail-find-escape-header (concat line (make-string (max 0 (- width (string-width line))) ?\s)))))
 
 ;;; Loading
 
@@ -727,7 +726,8 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (setq-local romacs-mail-point-row-function
               (lambda (name) (and romacs-mail-tree--index (gethash name romacs-mail-tree--index))))
   (face-remap-set-base 'romacs-mail-header-subject 'bold 'romacs-mail-subject)
-  (face-remap-set-base 'romacs-mail-hit-mark 'romacs-mail-muted)
+  (face-remap-set-base 'romacs-mail-hit-mark '(:height 0.75) 'romacs-mail-muted)
+  (face-remap-set-base 'romacs-mail-match 'bold 'romacs-ui-surface-selected-warning)
   (romacs-mail-point-guard #'romacs-mail-tree--at-point)
   (add-hook 'romacs-list-highlight-hook #'romacs-mail-point-drawn nil t)
   (add-hook 'window-size-change-functions #'romacs-mail-tree--resized nil t)
