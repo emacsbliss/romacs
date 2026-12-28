@@ -139,6 +139,10 @@ instances) is derived again when it changes.")
       Romacs records the reason either way.
   :request-event (ID REQUEST)   optional: recover the approval event
       shown for a pending REQUEST in a new view;
+  :reply-text (TEXT)   optional: pure projection of a finished reply,
+      never of a delta.  Return nonoverlapping (START END MARKDOWN)
+      replacements in descending order of zero-based character offsets,
+      END exclusive, nil for no changes.  See `romacs-agent-reply-text';
   :decode (DIRECTION OBJECT CONTEXT)   decode a journaled object in
       direction `in' (written to the harness) or `out' (written by it);
   :decode-context (SESSION DIRECTION OBJECT)   optional: read the values
@@ -325,6 +329,22 @@ that `require' can locate on `load-path'."
 
 (defun romacs-agent--harness-get (session key)
   (plist-get (romacs-agent--driver session) key))
+
+(defun romacs-agent--reply-projector (harness)
+  "Return HARNESS's function for finished replies, if any."
+  (plist-get (cdr (gethash harness romacs-agent--driver-table)) :reply-text))
+
+(defun romacs-agent-reply-text (harness text)
+  "Return finished reply TEXT from HARNESS as Markdown."
+  (let* ((project (romacs-agent--reply-projector harness))
+         (edits (and project (funcall project text))))
+    (if (not edits) text
+      (let ((end (length text)) parts)
+        (pcase-dolist (`(,from ,to ,markdown) edits)
+          (push (substring text to end) parts)
+          (push markdown parts)
+          (setq end from))
+        (apply #'concat (substring text 0 end) parts)))))
 
 (defun romacs-agent--decode-driver-record (session direction object &optional driver)
   "Decode OBJECT in DIRECTION with SESSION's context: its driver's events,
