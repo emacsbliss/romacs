@@ -201,7 +201,9 @@ fn layout_retained(last: &mut Option<Laid>, snapshot: &Rc<FrameSnapshot>, paddin
     frame.busy_logo_foreground = snapshot.chrome.focus.map(color);
     frame.busy_plate = snapshot.chrome.busy_plate.map(|(ink, radius)| (color(ink), radius));
     hide_cursors_off(&mut frame, &snapshot.windows);
-    Ok((frame, laid.ends.clone()))
+    let mut ends = laid.ends.clone();
+    snapshot.bind_ends(&mut ends);
+    Ok((frame, ends))
 }
 
 /// A fresh `FrameGlyphBuffer::layout_identity`: every new layout gets

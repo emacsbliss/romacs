@@ -293,11 +293,18 @@ impl Leaf<'_> {
     /// KEY's value in a `(space ...)` PLIST as a number, and whether it is
     /// there and non-nil.
     fn space_value(&mut self, mut plist: Value, key: &str) -> (Number, bool) {
+        let relative = key == ":relative-width";
         let key = self.intern(key);
         for _ in 0..self.list_limit() {
             let Some((k, rest)) = self.pair(plist) else { break };
             let Some((v, rest)) = self.pair(rest) else { break };
             if k == key {
+                // A table stop in font cells is a logical column even at
+                // non-default zoom. A pixel count (N) has no such meaning.
+                let v = match self.pair(v) {
+                    Some((count, unit)) if !relative && unit == self.intern("width") => count,
+                    _ => v,
+                };
                 let number = v.integer_value().map(Number::Fixnum)
                     .or_else(|| self.float_value(v).ok().map(Number::Float)).unwrap_or(Number::Other);
                 return (number, v != Value::NIL);

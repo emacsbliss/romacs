@@ -1,6 +1,7 @@
 //! Marked bands: the pane headers, each one row of text made of named
 //! segments (`BandMarks`), placed in zones by their painter and by the
 //! VM alike.
+pub mod line;
 use crate::{Face, FaceHandle, TextSlice};
 use romacs_display_protocol::{Px, px};
 use std::ops::Range;

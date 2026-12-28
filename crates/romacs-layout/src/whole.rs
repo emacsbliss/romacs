@@ -20,7 +20,7 @@ use romacs_layout_input::{Decor, Face, FaceHandle, MeasureInput, Measured, NoFon
 pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBuilder<'_>, resolver: &mut FontResolver, (ox, oy): (f32, f32),
                             padding: ink::Room, cursor: Option<(bool, Color)>, no_font: &NoFont) -> Result<WindowEnd, String> {
     if window::validate(snapshot)? {
-        return Ok(WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None });
+        return Ok(WindowEnd { publication: 0, id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None });
     }
     let face_base = frame.faces.keys().map(|id| id.get() + 1).max().unwrap_or(0);
     let (metrics, glyphless) = window_faces(snapshot, frame, resolver, face_base, no_font)?;
@@ -32,7 +32,7 @@ pub(super) fn append_window(snapshot: &WindowSnapshot, frame: &mut FrameGlyphBui
             .map(|index| metrics[index].1)
             .fold(0.0_f32, f32::max)
     });
-    let header = band_height(&snapshot.header_line, snapshot.header_line_face);
+    let header = band_height(&snapshot.header_line, snapshot.header_line_face) + crate::pane_headers::column_header_rule_height(snapshot);
     let mode = band_height(&snapshot.mode_line, snapshot.mode_line_face);
     let body = (px::of(snapshot.height) - header - mode).max(0.0);
     let area = Rect::new(ox, oy + header, px::of(snapshot.width), body);
