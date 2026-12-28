@@ -26,17 +26,19 @@
     (:file "a_scratch_file_of_a_name_long_enough_to_be_cut_in_a_narrow_window.txt" :status untracked))
   "A moved file of a long bar, others of one, and one without counts.")
 
-(defun vc-file-row-tests--rows (columns function)
-  "Call FUNCTION with each file, its row as drawn in COLUMNS, start and end."
+(defun vc-file-row-tests--rows (columns function &optional files)
+  "Call FUNCTION with each of FILES, its row as drawn in COLUMNS, start and end."
   (with-temp-buffer
     (vc-change-mode)
-    (cl-letf (((symbol-function 'vc-fit-columns) (lambda () columns)))
-      (let ((sections (vc-change-insert-files nil vc-file-row-tests--files)) (inhibit-read-only t))
+    (cl-letf (((symbol-function 'vc-fit-columns) (lambda () columns))
+              ((symbol-function 'romacs-icons-font-p) (lambda () t)))
+      (let* ((files (or files vc-file-row-tests--files)) (inhibit-read-only t)
+             (sections (vc-change-insert-files nil files)))
         (jit-lock-fontify-now)
         (cl-mapc (lambda (section file)
                    (let* ((start (romacs-section-start section)) (end (save-excursion (goto-char start) (pos-eol))))
                      (funcall function file (vc-file-row-tests--drawn start end) start end)))
-                 sections vc-file-row-tests--files)))))
+                 sections files)))))
 
 (ert-deftest vc-file-rows-keep-their-counts-in-any-window ()
   "Bars give way first, then the paths; a count that wraps is a count misread.
@@ -56,8 +58,7 @@ A row's own text, and what is copied from it, stay whole."
            (when cut
              (should (<= (cl-count ?■ row) 3))
              (should (equal (get-text-property (+ start 6) 'help-echo) path)))
-           ;; No icon here, so its two columns stay.
-           (if (null added) (should (or (not cut) (>= (string-width row) (- columns 3))))
+           (if (null added) (should (or (not cut) (>= (string-width row) (1- columns))))
              (let ((counts (substring-no-properties (vc-file-row-counts added (plist-get file :deleted)))))
                (should (string-search counts row))
                ;; By its column, not by blanks: a font may draw an arrow wider.
@@ -70,6 +71,16 @@ A row's own text, and what is copied from it, stay whole."
   (let (bars)
     (vc-file-row-tests--rows 90 (lambda (_file row &rest _) (push (cl-count ?■ row) bars)))
     (should (equal (nreverse bars) '(3 1 1 0)))))
+
+(ert-deftest vc-file-rows-of-a-moved-file-with-no-room-for-both-names ()
+  "Two ellipses and an arrow would push the counts out of the window."
+  (vc-file-row-tests--rows
+   26 (lambda (file row start _end)
+        (should (<= (string-width row) 26))
+        (should (string-search "+120000 −120000" row))
+        (should-not (string-search "→" row))
+        (should (equal (get-text-property (+ start 6) 'help-echo) (substring-no-properties (vc-file-row-path file)))))
+   '((:file "src/new_name.txt" :old "src/old_name.txt" :status renamed :added 120000 :deleted 120000))))
 
 (provide 'vc-file-row-tests)
 ;;; vc-file-row-tests.el ends here

@@ -115,6 +115,9 @@ BARS the glyphs of the longest bar.  CUT is how they are drawn now, as
 (defconst vc-file-row--bar-least 3
   "The glyphs the longest bar keeps while paths can still give way.")
 
+(defconst vc-file-row--name-least 4
+  "The columns each of a moved file's two names needs to be told at all.")
+
 (defconst vc-file-row--lead 4 "The columns before a row's path: its icon and status.")
 
 (defun vc-file-row--counts-width (entry)
@@ -163,13 +166,14 @@ then the bars, then the paths again: the counts stay whole."
 
 (defun vc-file-row--path-cuts (entry width)
   "The parts of ENTRY's path to draw as an ellipsis for it to fit in WIDTH
-columns, one in each of its two when it moved."
-  (let ((old (plist-get entry :old)) (file (plist-get entry :file)))
-    (cond ((<= (string-width (vc-file-row-path entry)) width) nil)
-          ((null old) (list (vc-file-row--elided file width)))
-          (t (let* ((room (- width 3))  ; The arrow's.
-                    (first (min (string-width old) (max (- room (string-width file)) (/ room 2))))
-                    (after (+ (length old) 3)))
+columns: one in each of its two when it moved, or one in all where that has
+no room for both."
+  (let* ((old (plist-get entry :old)) (file (plist-get entry :file)) (path (vc-file-row-path entry))
+         (room (- width 3)))            ; Without the arrow.
+    (cond ((<= (string-width path) width) nil)
+          ((or (null old) (< room (* 2 vc-file-row--name-least))) (list (vc-file-row--elided path width)))
+          (t (let ((first (min (string-width old) (max (- room (string-width file)) (/ room 2))))
+                   (after (+ (length old) 3)))
                (delq nil (list (vc-file-row--elided old first)
                                (when-let* ((cut (vc-file-row--elided file (- room first))))
                                  (cons (+ after (car cut)) (+ after (cdr cut)))))))))))
