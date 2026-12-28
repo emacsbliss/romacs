@@ -103,17 +103,20 @@ With FITS the `vc-file-part' of its text is `path', `pad' or `bar' where
 
 (cl-defstruct (vc-file-rows (:constructor vc-file-rows--make) (:copier nil))
   "How the rows of a group of files are laid out.
-LARGEST is their bars' scale and WIDTH the column their counts align to.
+LARGEST is their bars' scale and WIDTH the columns their text pads a path to.
 PATH and COUNTS are the columns of the longest path and the longest counts,
-BARS the glyphs of the longest bar.  CUT is how they are drawn now, as
-`vc-file-rows-cut-for' says."
-  largest width path counts bars cut)
+BARS the glyphs of the longest bar.  LAYOUT is how they are drawn now, as
+`vc-file-rows-layout-in' says."
+  largest width path counts bars layout)
 
 (defconst vc-file-row--bar-columns 2
   "The columns to leave a bar's glyph: many a font draws it wider than one.")
 
 (defconst vc-file-row--bar-least 3
   "The glyphs the longest bar keeps while paths can still give way.")
+
+(defconst vc-file-row--path-least 24
+  "The columns the paths keep, their gap too, while bars can still give way.")
 
 (defconst vc-file-row--name-least 4
   "The columns each of a moved file's two names needs to be told at all.")
@@ -143,18 +146,25 @@ default the most lines one of them changed."
             bars (max bars (vc-file-row--bar-of file largest))))
     (vc-file-rows--make :largest largest :width (min 72 (+ 2 path)) :path path :counts counts :bars bars)))
 
-(defun vc-file-rows-cut-for (rows columns)
-  "How ROWS are drawn in COLUMNS: nil, whole, or (COLUMN . BARS), their counts
-aligned to COLUMN and the longest bar scaled down to BARS glyphs.  The bars
-give way first, to `vc-file-row--bar-least', then the paths, to 24 columns,
-then the bars, then the paths again: the counts stay whole."
-  (let* ((counts (vc-file-rows-counts rows)) (longest (vc-file-rows-bars rows))
-         (room (- columns vc-file-row--lead counts))  ; For a path and its bar.
-         (whole (+ (vc-file-rows-path rows) (if (zerop counts) 0 2)))
-         (bars-in (lambda (path) (max 0 (/ (- room path) vc-file-row--bar-columns)))))
-    (unless (<= (+ whole (* vc-file-row--bar-columns longest)) room)
-      (let ((bars (min longest (max vc-file-row--bar-least (funcall bars-in whole)) (funcall bars-in 24))))
-        (cons (max 4 (min whole (- room (* vc-file-row--bar-columns bars)))) bars)))))
+(defun vc-file-row-layout (room path counts bars)
+  "How a group's rows are drawn in ROOM columns, from where their paths start:
+\(COLUMN . BARS), their counts at COLUMN, past the longest path where all fits,
+and the longest bar scaled to BARS glyphs.  PATH and COUNTS are the columns of
+the longest of each, BARS the longest bar's glyphs.
+The bars give way first, to `vc-file-row--bar-least', then the paths, to
+`vc-file-row--path-least', then the bars, then the paths: the counts never do."
+  (let* ((whole (+ path (if (zerop counts) 0 2)))
+         (space (- room counts))
+         (bars-beside (lambda (column) (max 0 (/ (- space column) vc-file-row--bar-columns))))
+         (bars (min bars
+                    (max vc-file-row--bar-least (funcall bars-beside whole))
+                    (funcall bars-beside (min whole vc-file-row--path-least)))))
+    (cons (min whole (max 4 (- space (* vc-file-row--bar-columns bars)))) bars)))
+
+(defun vc-file-rows-layout-in (rows columns)
+  "How ROWS are drawn in COLUMNS, as `vc-file-row-layout' says."
+  (vc-file-row-layout (- columns vc-file-row--lead) (vc-file-rows-path rows) (vc-file-rows-counts rows)
+                      (vc-file-rows-bars rows)))
 
 (defun vc-file-row--elided (name width)
   "The part of NAME to draw as an ellipsis for it to fit in WIDTH columns,
@@ -192,17 +202,15 @@ glyphs, (FROM . TO), or nil: its middle, as much added as was."
 (defun vc-file-row-cuts (entry rows before)
   "How ENTRY's row, BEFORE columns into its line, is drawn as ROWS are now:
 a list of (PART FROM TO . DISPLAY), the text of `vc-file-part' PART from
-FROM to TO, nil its end, having that `display'.  The counts are aligned in
-whole rows too: a font may draw a moved file's arrow wider than a column."
-  (pcase-let* ((cut (vc-file-rows-cut rows))
-               (`(,column . ,bars) (or cut (cons (vc-file-rows-width rows) (vc-file-rows-bars rows))))
+FROM to TO, nil its end, having that `display'.  The counts are aligned by
+their column, not by blanks: a font may draw a moved file's arrow wider."
+  (pcase-let* ((`(,column . ,bars) (vc-file-rows-layout rows))
                (counted (> (vc-file-row--counts-width entry) 0))
                ;; A row without counts has their room too.
                (path (if counted (- column 2) (+ column (vc-file-rows-counts rows) (* bars vc-file-row--bar-columns)))))
-    `(,@(when cut
-          (mapcar (lambda (range) `(path ,(car range) ,(cdr range) . ,(truncate-string-ellipsis)))
-                  (vc-file-row--path-cuts entry path)))
-      ,@(when (and counted (or cut (< (string-width (vc-file-row-path entry)) column)))
+    `(,@(mapcar (lambda (range) `(path ,(car range) ,(cdr range) . ,(truncate-string-ellipsis)))
+                (vc-file-row--path-cuts entry path))
+      ,@(when counted
           `((pad 0 nil . (space :align-to ,(+ before vc-file-row--lead column)))))
       ,@(when-let* ((range (vc-file-row--bar-cut entry rows bars)))
           `((bar ,(car range) ,(cdr range) . ""))))))

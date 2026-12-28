@@ -82,5 +82,47 @@ A row's own text, and what is copied from it, stay whole."
         (should (equal (get-text-property (+ start 6) 'help-echo) (substring-no-properties (vc-file-row-path file)))))
    '((:file "src/new_name.txt" :old "src/old_name.txt" :status renamed :added 120000 :deleted 120000))))
 
+(ert-deftest vc-file-rows-of-a-short-name-give-its-bar-the-rest ()
+  (should (equal (mapcar (lambda (columns)
+                           (let (bars)
+                             (vc-file-row-tests--rows
+                              columns (lambda (_file row &rest _)
+                                        (should (string-search "file.txt" row))
+                                        (setq bars (cl-count ?■ row)))
+                              '((:file "file.txt" :status modified :added 10 :deleted 0)))
+                             bars))
+                         '(26 33 42 43 45 46))
+                 '(1 5 9 10 10 10))))
+
+(ert-deftest vc-file-row-layout-gives-way-in-order ()
+  "In every room: bars before paths, bars never fewer in a wider one, and
+nothing out of the room while the counts leave a path four columns."
+  (dolist (path '(1 8 23 40 100))
+    (dolist (counts '(0 6 8 16))
+      (dolist (longest (if (zerop counts) '(0) '(0 1 2 5 10)))
+        (let ((whole (+ path (if (zerop counts) 0 2))) (last 0))
+          (dolist (room (number-sequence 20 140))
+            (pcase-let ((`(,column . ,bars) (vc-file-row-layout room path counts longest)))
+              (ert-info ((format "%S" (list room path counts longest column bars)))
+                (should (<= (+ column counts (* 2 bars)) room))
+                (should (<= last bars longest))
+                (when (< column whole) (should (<= bars 3)))
+                (when (< column (min whole 24)) (should (<= bars 0)))
+                ;; What is left out would not have fitted.
+                (when (< column whole) (should (> (+ column 2 counts (* 2 bars)) room)))
+                (when (and (= column whole) (< bars longest)) (should (> (+ whole counts (* 2 (1+ bars))) room))))
+              (setq last bars))))))))
+
+(ert-deftest vc-file-rows-that-fit-align-to-the-longest-path ()
+  (let (columns)
+    (vc-file-row-tests--rows
+     120 (lambda (_file row &rest _)
+           (should-not (string-search "…" row))
+           (push (string-width (substring row 0 (string-match "\\+1 \\|binary" row))) columns))
+     `((:file ,(make-string 80 ?m) :status modified :added 1 :deleted 0)
+       (:file "new-file-path.txt" :old "old-file-path.txt" :status renamed :added 1 :deleted 0)
+       (:file ,(make-string 74 ?y) :status modified :binary t)))
+    (should (equal columns '(88 88 88)))))
+
 (provide 'vc-file-row-tests)
 ;;; vc-file-row-tests.el ends here
