@@ -520,10 +520,33 @@ to the row ID, while point is still on the row AT, nil for none.")
       (`(,wanted . ,(pred (equal id))) wanted)
       (_ id))))
 
+(defun romacs-agent-board--fits-p (window)
+  "Whether WINDOW shows its entire entry from its current start."
+  (when-let* ((start (window-start window))
+              (at (window-point window))
+              ((<= start at))
+              (end (cdr (romacs-list-row-bounds at))))
+    ;; Before first paint the header height omits its tall space.  Give
+    ;; the footer back its nominal height and measure it at this zoom.
+    (let* ((frame (window-frame window))
+           (header (window-header-line-height window))
+           (font (and (> header 0) (face-font 'romacs-agent-board-header-air frame)))
+           (room (- (+ (window-body-height window t) (window-mode-line-height window) header)
+                    (if font (aref (font-info font frame) 3) header))))
+      (<= (cdr (window-text-pixel-size window start (1- end) nil (1+ room) 'mode-line)) room))))
+
+(defun romacs-agent-board--show-entry (window)
+  "Keep WINDOW's entry in view, preferring the top of the list if it must scroll."
+  (unless (romacs-agent-board--fits-p window)
+    (set-window-start window (point-min) t)
+    (unless (romacs-agent-board--fits-p window)
+      (set-window-start window (window-point window) t))))
+
 (defun romacs-agent-board--return (id)
   "Go to the row ID here and in the windows; nil when it does not show."
   (when-let* ((at (romacs-list-goto id)))
     (romacs-desktop-view-goto at)
+    (dolist (window (romacs-list-windows (current-buffer))) (romacs-agent-board--show-entry window))
     (romacs-list-highlight)
     at))
 
