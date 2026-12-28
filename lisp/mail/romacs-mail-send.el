@@ -183,26 +183,18 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
           (and (not (string-empty-p val)) val))))))
 
 (defun romacs-mail-send--header-line ()
-  "Build a Romacs Mail header line for the current compose buffer."
-  (pcase-let* ((`(,icon-role ,label ,_) (romacs-mail-send--kind-info romacs-mail-send--kind))
-               (win (get-buffer-window (current-buffer)))
-               (width (if win (window-body-width win) (frame-width)))
-               (icon (romacs-mail-icon icon-role 'romacs-mail-section))
-               (prefix (concat " " (if (string-empty-p icon) "" (concat icon " "))
-                               (propertize label 'face 'romacs-mail-muted)
-                               (propertize " · " 'face 'romacs-mail-muted)))
-               (subject (or (romacs-mail-send--live-subject) "(no subject)"))
-               (subj-room (max 10 (min 56 (- width (string-width prefix) 26))))
-               (subj-fit (romacs-mail-truncate-width subject subj-room))
-               (subj-str (if (equal subject "(no subject)")
-                             (propertize subj-fit 'face 'romacs-mail-muted)
-                           (romacs-mail-message-subject-heading subj-fit)))
-               (lead (concat prefix subj-str))
-               (room (- width (string-width lead) 4))
-               (hints (if (> room 6)
-                          (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted room)
-                        "")))
-    (romacs-mail-find-escape-header (if (string-empty-p hints) lead (concat lead "   " hints)))))
+  "The header line of this draft (`romacs-mail-message-draft-header')."
+  (pcase-let* ((`(,role ,label ,_) (romacs-mail-send--kind-info romacs-mail-send--kind))
+               (icon (romacs-mail-icon role 'romacs-mail-section)))
+    (romacs-mail-message-draft-header
+     (concat " " (if (string-empty-p icon) "" (concat icon " ")) (propertize label 'face 'romacs-mail-muted))
+     (romacs-mail-send--live-subject) romacs-mail-send--header-hints
+     '((message-send-and-exit . "✓") (message-kill-buffer . "✗")))))
+
+(defun romacs-mail-send--show-header (&optional beg &rest _)
+  "Show this draft's header line, unless it was text after BEG that changed."
+  (unless (and beg (> beg (or (romacs-mail-send--separator-position) (point-max))))
+    (setq header-line-format (romacs-mail-send--header-line))))
 
 (defun romacs-mail-send--separator-overlay ()
   "Return the compose divider overlay, creating it if needed."
@@ -318,12 +310,13 @@ in place of text a stretch is not drawn, but its characters, with gaps."
     (setq-local romacs-mail-send--kind kind
                 mode-name mname
                 word-wrap t
-                truncate-lines nil
-                header-line-format '(:eval (romacs-mail-send--header-line)))
+                truncate-lines nil)
     (pcase-dolist (`(,from . ,to) romacs-mail-send--face-remaps)
       (face-remap-set-base from to))
     (font-lock-add-keywords nil romacs-mail-send--body-keywords 'append)
     (romacs-mail-compose-minor-mode 1)
+    (romacs-mail-send--show-header)
+    (add-hook 'after-change-functions #'romacs-mail-send--show-header nil t)
     (when (bound-and-true-p font-lock-mode) (font-lock-flush) (font-lock-ensure))
     (when (bound-and-true-p flyspell-mode) (flyspell-mode 1))
     (romacs-mail-send--fold-threading-headers)))
@@ -634,6 +627,7 @@ Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
         (unless (stringp draft-text) (mml-quote-region (message-goto-body) (point-max)))
         (romacs-mail-send--setup-buffer)
         (when (and (stringp short-error) (not (string-empty-p short-error)))
+          (remove-hook 'after-change-functions #'romacs-mail-send--show-header t)
           (let* ((icon (romacs-mail-icon 'error 'error))
                  (hints (romacs-key-hints '(message-send-and-exit message-kill-buffer) 'romacs-mail-muted)))
             (setq-local header-line-format

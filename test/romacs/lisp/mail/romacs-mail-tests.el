@@ -1953,6 +1953,12 @@ clean Cc, and point on a dedicated blank reply line."
                   (should-not (buffer-modified-p))
                   (should (string-match-p "Reply all" (substring-no-properties (romacs-mail-send--header-line))))
                   (should (string-match-p "C-c C-c" (substring-no-properties (romacs-mail-send--header-line))))
+                  ;; In a narrow window the subject gives way to the keys that end the draft.
+                  (let ((forms (cl-loop for line = header-line-format then (get-text-property 0 'romacs-header-narrower line)
+                                        while line collect (substring-no-properties line))))
+                    (should (string-search "ELPA submission" (car forms)))
+                    (should-not (string-search "ELPA" (car (last forms))))
+                    (dolist (form forms) (should (string-match-p "Reply all.*C-c C-c.*C-c C-k" form))))
                   (should (string-match-p "C-c \\? help"
                                           (substring-no-properties
                                            (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted))))

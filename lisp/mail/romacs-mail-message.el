@@ -3,7 +3,8 @@
 
 ;;; Commentary:
 ;; Choose and decode MIME parts for a displayed message.  This is also
-;; where quoted passages get their display treatment.
+;; where quoted passages get their display treatment, and a mail's subject
+;; and a draft's keys their header line.
 
 ;;; Code:
 
@@ -11,6 +12,7 @@
 (require 'subr-x)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
+(require 'romacs-mail-find)
 
 (declare-function mm-dissect-buffer "mm-decode" (&optional no-strict-mime loose-mime from))
 (declare-function mm-destroy-parts "mm-decode" (handles))
@@ -34,6 +36,22 @@
         (concat (propertize (substring subject 0 (match-end 0)) 'face 'romacs-mail-muted)
                 (propertize (substring subject (match-end 0)) 'face 'romacs-mail-header-subject))
       (propertize subject 'face 'romacs-mail-header-subject))))
+
+(defun romacs-mail-message-draft-header (lead subject hints ends)
+  "The header line of a draft: LEAD, SUBJECT or nil, then the keys of HINTS.
+Its first character names the line for a narrower window
+\(`romacs-header-narrower'), and so does that one's.  The keys of ENDS, which
+end the draft, ((COMMAND . GLYPH) ...), are in all, and the subject goes first."
+  (let ((commands (mapcar #'car ends)) line)
+    (pcase-dolist (`(,columns ,hints ,separator)
+                   `((nil ,ends "  ") (nil ,commands) (nil ,hints) (30 ,commands) (56 ,commands) (56 ,hints)) line)
+      (let ((text (romacs-mail-find-escape-header
+                   (concat lead (and columns (propertize " · " 'face 'romacs-mail-muted))
+                           (cond ((null columns) nil)
+                                 (subject (romacs-mail-message-subject-heading (romacs-mail-truncate-width subject columns)))
+                                 (t (propertize "(no subject)" 'face 'romacs-mail-muted)))
+                           "  " (romacs-key-hints hints 'romacs-mail-muted nil separator)))))
+        (setq line (if line (propertize text 'romacs-header-narrower line) text))))))
 
 ;;; MIME and decoded bodies
 

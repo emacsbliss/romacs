@@ -330,6 +330,15 @@ Each time it is back as it was left: unmodified, under its name, sent."
         (should-error (romacs-mail-restart-tests--send)))
       (should (string-match-p "Already sent" asked)))))
 
+;; Its string is made as the draft is dressed, before the text a restart brings back.
+(ert-deftest romacs-mail-restart-a-draft-s-header-line-has-its-subject ()
+  (romacs-mail-restart-tests--with-drafts
+    (romacs-mail-restart-tests--compose "reader@example.org")
+    (message-replace-header "Subject" "Save 50% now")
+    (should (string-search "Save 50%% now" header-line-format))
+    (romacs-mail-restart-tests--restart dir)
+    (should (string-search "Save 50%% now" header-line-format))))
+
 (ert-deftest romacs-mail-restart-sent-mail-is-no-unsaved-draft ()
   "A message sent from a draft never saved comes back sent, not unsaved."
   (romacs-mail-restart-tests--sent))
