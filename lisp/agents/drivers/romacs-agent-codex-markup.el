@@ -47,17 +47,18 @@
       (let ((ticks (make-string width ?`))) (concat ticks pad text pad ticks)))))
 
 (defun romacs-agent-codex-markup--link (path place fragment)
-  "Link PATH with PLACE after its name and FRAGMENT after its target."
-  (when (and path (not (string-blank-p path)) (not (string-match-p "[<>[:cntrl:]\\\\]" path))
-             (or (let ((case-fold-search t))
-                   (string-match-p "\\`https://[^@/?#[:space:]]+\\(?:[/?#][^[:space:]]*\\)?\\'" path))
-                 (not (string-match-p "#\\|\\`[[:alpha:]][[:alnum:]+.-]*:" path))))
-    (let* ((target (string-replace "&" "&amp;" (concat path (unless (string-search "#" path) fragment))))
-           (file (if (string-prefix-p "https://" path t) (car (split-string path "[?#]")) path))
-           (name (file-name-nondirectory (directory-file-name file)))
-           (label (concat (if (string-empty-p name) path name) place)))
-      (format "[%s](%s)" (romacs-agent-codex-markup--literal label)
-              (if (string-match-p "[ ()]" target) (concat "<" target ">") target)))))
+  "Link PATH with its name, HTTPS host and PLACE.  Append FRAGMENT if absent."
+  (let* ((case-fold-search t)
+         (https "\\`https://\\([^@/?#[:space:]]+\\)\\(/[^?#[:space:]]*\\)?\\(?:[?#][^[:space:]]*\\)?\\'")
+         (host (and path (string-match https path) (match-string 1 path)))
+         (file (if host (or (match-string 2 path) "") path)))
+    (when (and path (not (string-blank-p path)) (not (string-match-p "[<>[:cntrl:]\\\\]" path))
+               (or host (not (string-match-p "#\\|\\`[[:alpha:]][[:alnum:]+.-]*:" path))))
+      (let* ((target (string-replace "&" "&amp;" (concat path (unless (string-search "#" path) fragment))))
+             (name (file-name-nondirectory (directory-file-name file)))
+             (label (if (string-empty-p name) (or host path) (concat name (and host (format " (%s)" host))))))
+        (format "[%s](%s)" (romacs-agent-codex-markup--literal (concat label place))
+                (if (string-match-p "[ ()]" target) (concat "<" target ">") target))))))
 
 (defun romacs-agent-codex-markup--citation (fields)
   "Render FIELDS as a citation, or return nil when there are no fields."

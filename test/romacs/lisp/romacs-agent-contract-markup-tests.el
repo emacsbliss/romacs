@@ -197,7 +197,7 @@
           ":codex-file-citation{path=\"https://example.org/deck?q=2#here\" mode=live page_id=abc}"))
 
 (defun romacs-agent-markup-tests--check-citations ()
-  (should (string-search "a.el line=3 line=6 and deck page_id=abc" (romacs-agent-log-work-tests--page)))
+  (should (string-search "a.el line=3 line=6 and deck (example.org) page_id=abc" (romacs-agent-log-work-tests--page)))
   (goto-char (point-min))
   (search-forward "deck")
   (let (opened)
@@ -223,7 +223,7 @@
           (if handoff
               (let ((text (plist-get (car (romacs-agent-handoff-items (romacs-agent-handoff-thread session nil))) :text)))
                 (should (string-search "[a.el](/a.el) line=3 line=6" text))
-                (should (string-search "[deck](https://example.org/deck?q=2#here)" text))
+                (should (string-search "[deck (example.org)](https://example.org/deck?q=2#here)" text))
                 (should-not (string-search "mode=live" text))
                 (should (string-search "page_id=abc" text)))
             (romacs-agent-log-draw-imported session (romacs-agent-imported session))
@@ -260,6 +260,13 @@
     (let ((text (romacs-agent-reply-text 'codex (concat ":codex-file-citation{path=" path "}"))))
       (should (equal (mapcar (lambda (link) (nth 3 link)) (romacs-markdown-links-in-string text)) (list path))))))
 
+(ert-deftest romacs-agent-markup-citation-shows-host ()
+  (let ((raw (concat ":codex-file-citation{path=HTTPS://evil.example:8443/accounts.google.com page_number=2}"
+                     " and :codex-file-citation{path=https://example.org/?q=deck}"
+                     " or :codex-file-citation{path=https://example.net:443}.")))
+    (should (string-search "accounts.google.com (evil.example:8443), p. 2 and example.org or example.net:443."
+                           (romacs-agent-markup-tests--visible raw)))))
+
 (ert-deftest romacs-agent-markup-citation-authority ()
   (dolist (authority '("example.org@evil.example" "user:secret@example.org" "@example.org"))
     (let* ((fields (concat "path=https://" authority "/deck mode=live purpose=source artifact_kind=presentation"))
@@ -270,7 +277,7 @@
 (ert-deftest romacs-agent-markup-citation-existing-fragment ()
   (let* ((path "https://example.org/@team/deck#slide")
          (raw (concat ":codex-file-citation{path=" path " page_number=3}")))
-    (should (string-search "deck, p. 3" (romacs-agent-markup-tests--visible raw)))
+    (should (string-search "deck (example.org), p. 3" (romacs-agent-markup-tests--visible raw)))
     (should (equal (nth 3 (car (romacs-markdown-links-in-string (romacs-agent-reply-text 'codex raw)))) path))))
 
 (defconst romacs-agent-markup-tests--multiline
