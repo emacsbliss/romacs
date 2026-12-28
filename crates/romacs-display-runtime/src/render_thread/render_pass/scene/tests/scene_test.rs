@@ -98,15 +98,8 @@ fn draw_root_with_children(
     view: &wgpu::TextureView,
     root: &FrameGlyphBuffer,
 ) {
-    let style = ChildFrameStyle {
-        corner_radius: 0.0,
-        shadow_enabled: false,
-        shadow_layers: 0,
-        shadow_offset: 0.0,
-        shadow_opacity: 0.0,
-    };
     draw_root(renderer, render, view, root);
-    render_frame_content_overlays(renderer, (W, H), render, view, root, false, &style).unwrap();
+    render_frame_content_overlays(renderer, (W, H), render, view, root, false).unwrap();
 }
 
 fn check_highlight_under_pressure(
@@ -407,7 +400,6 @@ fn missing_child_scratch_returns_retry_without_drawing_and_recovers() {
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     draw_root(&mut renderer, &mut render, &view, &root);
     let before = pixels(&renderer, &texture);
-    let style = crate::render_thread::state::CHILD_FRAME_STYLE;
     assert!(matches!(
         render_frame_content_overlays(
             &mut renderer,
@@ -416,7 +408,6 @@ fn missing_child_scratch_returns_retry_without_drawing_and_recovers() {
             &view,
             &root,
             false,
-            &style
         ),
         Err(super::super::surface::FrameRenderFailure::WindowNotReady)
     ));
@@ -435,7 +426,6 @@ fn missing_child_scratch_returns_retry_without_drawing_and_recovers() {
         &view,
         &root,
         false,
-        &style,
     )
     .unwrap();
     assert_ne!(pixels(&renderer, &texture), before);

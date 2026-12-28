@@ -38,24 +38,6 @@ pub(super) struct ImeCursorArea {
     pub(super) height: u32,
 }
 
-pub(super) struct ChildFrameStyle {
-    pub(super) corner_radius: f32,
-    pub(super) shadow_enabled: bool,
-    pub(super) shadow_layers: u32,
-    pub(super) shadow_offset: f32,
-    pub(super) shadow_opacity: f32,
-}
-
-/// How every child frame is drawn: square corners (a child's own layer
-/// radius still rounds it) and a soft drop shadow.
-pub(super) const CHILD_FRAME_STYLE: ChildFrameStyle = ChildFrameStyle {
-    corner_radius: 0.0,
-    shadow_enabled: true,
-    shadow_layers: 4,
-    shadow_offset: 2.0,
-    shadow_opacity: 0.3,
-};
-
 pub(super) struct RenderGpuContext {
     pub(super) instance: wgpu::Instance,
     pub(super) adapter: wgpu::Adapter,
