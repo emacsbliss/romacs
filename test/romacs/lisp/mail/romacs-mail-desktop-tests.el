@@ -953,21 +953,27 @@ of it then stays, whatever is heard, until it is asked for again."
     (let ((restored (romacs-mail-desktop-tests--restart (romacs-mail-desktop-tests--tree))))
       (should (eq (romacs-mail-tree "m3@example.org") restored)))))
 
-(ert-deftest romacs-mail-desktop-two-mails-of-a-thread-opened-at-once-leave-one-view ()
-  "Which thread the second is in is not known before a reply."
+(ert-deftest romacs-mail-desktop-no-view-is-lost-to-anothers-reply ()
+  "Two views of one thread, opened before either was read, each go on."
   (romacs-mail-desktop-tests--with
-    (pcase-dolist (`(,open ,mode ,shown) '((romacs-mail-show-flat romacs-mail-show-mode romacs-mail-show--messages)
-                                           (romacs-mail-tree romacs-mail-tree-mode romacs-mail-tree--rows)))
-      (funcall open "m1@example.org")
-      (let ((first (window-buffer)))
-        (funcall open "m2@example.org")
-        (let ((second (window-buffer)))
-          (should-not (eq first second))
-          (should (romacs-mail-tests--wait (lambda () (and (buffer-local-value shown second) (not (buffer-live-p first))))))
-          (should (eq (window-buffer) second))
-          (should (equal (list second)
-                         (seq-filter (lambda (b) (provided-mode-derived-p (buffer-local-value 'major-mode b) mode))
-                                     (buffer-list)))))))))
+    (cl-flet ((read-p () (and romacs-mail-tree--rows (not (romacs-mail-view-asked-p "tree")))))
+      (let ((first (romacs-mail-tree "m1@example.org"))
+            (second (progn (select-window (split-window-right)) (romacs-mail-tree "m3@example.org"))))
+        (should-not (eq first second))
+        (dolist (tree (list first second))
+          (should (romacs-mail-tests--wait (lambda () (with-current-buffer tree (read-p))))))
+        (other-window 1)
+        (execute-kbd-macro (kbd "RET"))
+        (should (romacs-mail-tests--wait
+                 (lambda () (buffer-local-value 'romacs-mail-show--messages (window-buffer)))))
+        (should-not (get-buffer-window first))
+        (let ((opened (buffer-local-value 'romacs-mail-show--message-id (window-buffer))))
+          (with-current-buffer second
+            (romacs-mail-tree-refresh)
+            (should (romacs-mail-tests--wait #'read-p)))
+          (should (buffer-live-p first))
+          (execute-kbd-macro (kbd "n"))
+          (should-not (equal opened (buffer-local-value 'romacs-mail-show--message-id (window-buffer)))))))))
 
 (ert-deftest romacs-mail-desktop-one-message-is-verified-by-its-message-id ()
   (romacs-mail-desktop-tests--with

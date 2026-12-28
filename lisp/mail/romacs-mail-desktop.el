@@ -60,28 +60,15 @@ so that any of them finds it (`romacs-mail-desktop-buffer').")
              (let ((id (match-string 1 of)))
                (seq-some (lambda (name) (and (string-prefix-p id name) (equal id (romacs-mail-message-id name)))) names))))))
 
-(defun romacs-mail-desktop--buffer-if (mode test)
-  "The first MODE buffer all of a thread whose known mails pass TEST, or nil."
+(defun romacs-mail-desktop-buffer (mode thread)
+  "The MODE buffer of all the thread that the mail THREAD is in, or nil.
+Of two mails opened before either is read none is known to be in the other's
+thread: each has a view, and keeps it."
   (seq-find (lambda (buffer)
               (with-current-buffer buffer
                 (and (derived-mode-p mode)
-                     (when-let* ((known (romacs-mail-desktop--known))) (funcall test known)))))
+                     (when-let* ((known (romacs-mail-desktop--known))) (romacs-mail-desktop--member-p thread known)))))
             (buffer-list)))
-
-(defun romacs-mail-desktop-buffer (mode thread)
-  "The MODE buffer of all the thread that the mail THREAD is in, or nil."
-  (romacs-mail-desktop--buffer-if mode (lambda (known) (romacs-mail-desktop--member-p thread known))))
-
-(defun romacs-mail-desktop-only ()
-  "Kill another view of this thread that no window shows.
-Nothing tells that two mails are of one thread until a reply has both."
-  (let ((view (current-buffer)) (names romacs-mail-desktop-members))
-    (when-let* ((names)
-                (other (romacs-mail-desktop--buffer-if
-                        major-mode (lambda (known)
-                                     (not (or (eq (current-buffer) view) (get-buffer-window nil t)
-                                              (not (romacs-mail-desktop--member-p (car known) names))))))))
-      (kill-buffer other))))
 
 (defun romacs-mail-desktop-failed (err shown)
   "Say that this view's mail could not be read, by ERR.

@@ -198,7 +198,6 @@ tree has not read it, or found it gone."
             romacs-mail-tree--by-id by-id
             romacs-mail-tree--descendant-counts (romacs-mail-tree--descendant-counts rows)
             romacs-mail-tree--summary-cache nil)
-      (romacs-mail-desktop-only)
       (when (> (length rows) 0)
         (romacs-mail-rename-for-subject "*romacs-mail-tree:" "Mail" (gethash "subject" (aref rows 0))))
       (setq-local romacs-mail-author-palette (romacs-mail-author-palette rows))

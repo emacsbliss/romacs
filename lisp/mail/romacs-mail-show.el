@@ -386,7 +386,6 @@ stay where they were in their own message while it is there."
      ((romacs-mail-show--render nil (romacs-mail-show--state msgs how))
       (when how (romacs-mail-desktop-goto how))
       (romacs-desktop-view-settle)
-      (romacs-mail-desktop-only)
       (apply #'romacs-mail-rename-for-subject
              `(,@(if romacs-mail-show--message-id '("*romacs-mail-message:" "Message") '("*romacs-mail-thread:" "Thread"))
                ,(gethash "subject" (car msgs))))
