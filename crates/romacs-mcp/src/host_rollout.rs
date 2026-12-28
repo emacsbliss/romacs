@@ -47,8 +47,8 @@ fn unchanged(source: &Path, meta: &Metadata) -> io::Result<()> {
 fn prepare(source: &Path, dir: &Path, limit: u64) -> io::Result<String> {
     let _guard = lock(dir)?;
     let meta = source.metadata()?;
-    if !meta.is_file() || meta.len() > limit {
-        return Err(io::Error::other("expected a regular archive within the cache limit"));
+    if !meta.is_file() || meta.len() == 0 || meta.len() > limit {
+        return Err(io::Error::other("expected a nonempty regular archive within the cache limit"));
     }
     // Keep the original stem: the title reader checks its UUID against session_meta.
     let stem = source
@@ -134,9 +134,6 @@ fn expand(input: impl Read, staging: &Path, dir: &Path, limit: u64) -> io::Resul
         }
         space.reserve(n as u64)?;
         output.write_all(&chunk[..n])?;
-    }
-    if written == 0 {
-        return Err(io::Error::other("empty rollout"));
     }
     output.sync_all()
 }

@@ -290,7 +290,8 @@ Returns `reset', `empty', or (FROM-SEQ START-BYTE REPORT-FROM)."
   "Pair ENTRY's source with its decoded length for HARNESS's remote cursor."
   (let* ((path (if (consp entry) (car entry) entry))
          (bound (and (consp entry) (cdr entry)))
-         (len (or bound (file-attribute-size (cdr (romacs-agent-history-inspect harness path))))))
+         (len (or bound (when-let* ((info (romacs-agent-history-inspect harness path)))
+                          (file-attribute-size (cdr info))))))
     (when (and len (> len 0)) (cons path len))))
 
 (defun romacs-agent-service-history--measure (harness paths)

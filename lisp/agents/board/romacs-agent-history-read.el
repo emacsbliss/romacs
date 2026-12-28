@@ -114,54 +114,28 @@ Read configured instances in batch, including compressed rollouts."
     (maphash (lambda (key count) (push (append key (list count)) rows)) romacs-agent--audit-counts)
     rows))
 
-(defun romacs-agent-history--source-logs (harness logs)
-  "Pair each current source of HARNESS's LOGS with its exact end, if any."
-  (mapcar (lambda (entry)
-            (let ((path (if (consp entry) (car entry) entry)))
-              (cons (romacs-agent-history-path harness path) (and (consp entry) (cdr entry)))))
-          logs))
-
-(defun romacs-agent-history--open-files (harness sources limit)
-  "Open SOURCES, checking their exact ends before applying search LIMIT."
-  (let ((read (romacs-agent-history--get harness :read-path)) files)
-    (pcase-dolist (`(,path . ,end) sources)
-      (let ((file (if read (funcall read path) path)))
-        (when (and read end (> end (file-attribute-size (romacs-agent-history-attributes path file))))
-          (signal 'romacs-agent-history-unreadable '("History is shorter than its recorded end")))
-        (push (cons file (if limit (min limit (or end limit)) end)) files)))
-    (setq files (nreverse files))
-    (condition-case err
-        (romacs--harness-log-open files harness)
-      (error
-       (cond ((cl-loop for (file) in files for (source) in sources
-                       thereis (and (not (equal file source)) (not (file-exists-p file))))
-              (signal 'romacs-agent-history-evicted (list (error-message-string err))))
-             (read (signal 'romacs-agent-history-unreadable (list (error-message-string err))))
-             ((cl-some (lambda (entry) (not (file-exists-p (car entry)))) sources) nil)
-             (t (signal (car err) (cdr err))))))))
+(defun romacs-agent-history--open (harness logs limit current)
+  "Open LOGS as (HANDLE . SOURCE), clipping the read at LIMIT bytes.
+With CURRENT the newest file must have bytes of its own. Identify
+that generation for task cursors even when files are read together."
+  (romacs-agent-history-access
+   harness logs
+   (lambda (files source attrs)
+     (when (or (not current) (> (file-attribute-size attrs) 0))
+       (let* ((generation (and current (if (equal source (caar (last files))) attrs (file-attributes source))))
+              (id (and generation (format "%s:%s:%s" source (file-attribute-device-number generation)
+                                          (file-attribute-inode-number generation)))))
+         (when limit
+           (dolist (file files) (setcdr file (min limit (or (cdr file) limit)))))
+         (cons (romacs--harness-log-open files harness) id))))))
 
 (defun romacs-agent-history-log-open (harness logs &optional limit)
-  "Open HARNESS's LOGS for paging, optionally searching only LIMIT bytes.
-The writable name identifies a rollout. At open its driver prefers the
-plain file, else reads a private decoded copy. A named end counts decoded
-bytes in either form, zero means no prefix, and a shorter file cannot
-prove that boundary. Retry once for a changed form or eviction."
-  (let ((sources (romacs-agent-history--source-logs harness logs)))
-    (condition-case err
-        (romacs-agent-history--open-files harness sources limit)
-      (error
-       (let ((now (romacs-agent-history--source-logs harness logs)))
-         (if (or (not (equal now sources)) (eq (car err) 'romacs-agent-history-evicted))
-             (romacs-agent-history--open-files harness now limit)
-           (signal (car err) (cdr err))))))))
+  "Open HARNESS's LOGS for paging, optionally searching only LIMIT bytes."
+  (car (romacs-agent-history--open harness logs limit nil)))
 
-(defun romacs-agent-history--logs (harness imported)
-  "Native logs of HARNESS for IMPORTED, with their recorded byte ends."
-  (when-let* ((source (plist-get imported :path))
-              (path (romacs-agent-history-path harness source))
-              ((or (file-readable-p path)
-                   (and (romacs-agent-history--get harness :read-path)
-                        (> (or (plist-get imported :size) 0) 0)))))
+(defun romacs-agent-history--logs (imported)
+  "Name IMPORTED's transcript and recorded end without opening it."
+  (when-let* ((path (plist-get imported :path)))
     (list (cons path (plist-get imported :size)))))
 
 (defun romacs-agent-history-opening (harness imported)
@@ -173,7 +147,7 @@ For a child, look for a human request only in the opening prefix."
       (let* ((session (plist-get imported :session))
              (limit (and session (plist-get (romacs-agent-options session) :parent)
                          romacs-agent-history--child-opening-bytes)))
-        (when-let* ((handle (romacs-agent-history-log-open harness (romacs-agent-history--logs harness imported) limit)))
+        (when-let* ((handle (romacs-agent-history-log-open harness (romacs-agent-history--logs imported) limit)))
           (unwind-protect
               (cl-loop with context and first
                        for above = nil then t
@@ -214,10 +188,9 @@ For a child, look for a human request only in the opening prefix."
          (id (plist-get seg :id))
          (config-dir (plist-get seg :config-dir)))
     (or (when (romacs-agent-history-paged-p harness)
-          (let* ((dir (romacs-agent--home harness config-dir))
-                 (path (and dir id (romacs-agent-history--find-from harness dir id (romacs-agent-cwd session))))
-                 (size (and path (file-readable-p path) (file-attribute-size (file-attributes path)))))
-            (when size (list :kind 'paged :harness harness :path path :size size))))
+          (when-let* ((dir (romacs-agent--home harness config-dir))
+                      (path (and id (romacs-agent-history--find-from harness dir id (romacs-agent-cwd session)))))
+            (list :kind 'paged :harness harness :path (romacs-agent-history-log-key harness path))))
         (list :kind 'missing :harness harness :id id))))
 
 (defun romacs-agent-history--coalesce-plan (items)
@@ -243,26 +216,20 @@ older segments can wait until requested and fail independently."
   "Ordered segment rendering plan for SESSION, oldest first, or nil.
 Each entry is `(:kind paged :harness H :paths PATHS)' or
 `(:kind missing :harness H :id ID)'.
-Returns non-nil when at least one paged log file has bytes (or, with
-INCLUDE-EMPTY, when any segment exists).  Persists derived legacy
-`segments' on first resolution when none are missing."
+Return a plan when at least one log is named, or any segment exists
+with INCLUDE-EMPTY. Persist derived segments only if all were found."
   (let ((explicit (romacs-agent-segments session)))
     (when-let* ((segments (or explicit (romacs-agent--derive-legacy-segments session))))
-      (let ((items nil) (missing nil) (bytes 0))
-        (dolist (seg segments)
-          (let ((resolved (romacs-agent-history--resolve-segment session seg)))
-            (pcase (plist-get resolved :kind)
-              ('paged (setq bytes (+ bytes (plist-get resolved :size))))
-              ('missing (setq missing t)))
-            (push resolved items)))
-        (when (or (> bytes 0) (and include-empty items))
+      (let* ((items (mapcar (lambda (seg) (romacs-agent-history--resolve-segment session seg)) segments))
+             (missing (seq-find (lambda (item) (eq (plist-get item :kind) 'missing)) items)))
+        (when (or include-empty (seq-find (lambda (item) (eq (plist-get item :kind) 'paged)) items))
           (unless (or explicit missing)
             (romacs-agent--set-segments session segments)
             (when (and (romacs-agent-dir session)
                        (file-exists-p (expand-file-name "manifest.json" (romacs-agent-dir session))))
               (ignore-errors
                 (romacs-agent--manifest-put session "segments" (romacs-agent--segments-object segments)))))
-          (romacs-agent-history--coalesce-plan (nreverse items)))))))
+          (romacs-agent-history--coalesce-plan items))))))
 
 (defun romacs-agent-history--bound-paths (harness paths log-path log-end)
   "Bound only the entry matching LOG-PATH in PATHS to byte offset LOG-END."
@@ -499,27 +466,32 @@ the byte offset of the page start in its segment if anything remains."
                                              :session session :selections selections)
           (and more (nth 2 (plist-get page :before))))))
 
-(cl-defun romacs-agent-history-open-logs (harness logs &key budget session selections)
+(cl-defun romacs-agent-history-open-logs (harness logs &key budget session selections current)
   "The last page of HARNESS's LOGS (each PATH or (PATH . END), oldest
 first), read within BUDGET: (EVENTS . HANDLE), HANDLE naming the unread
 rest for `romacs-agent-history-page' and `romacs-agent-history-close', nil
-when read whole."
-  (if-let* ((handle (romacs-agent-history-log-open harness logs)))
-      (let ((keep nil))
-        (unwind-protect
-            (let ((page (romacs-agent-history-page harness handle :budget budget :session session :selections selections)))
-              (setq keep (and (cdr page) handle))
-              (cons (car page) keep))
-          (unless keep (romacs-agent-history-close handle))))
-    (list nil)))
+when read whole. Return nil for a missing log. CURRENT requires a
+nonempty newest file and tags the first event with its generation."
+  (when-let* ((opened (romacs-agent-history--open harness logs nil current)))
+    (if-let* ((handle (car opened)))
+        (let (keep)
+          (unwind-protect
+              (let ((page (romacs-agent-history-page harness handle :budget budget :session session :selections selections)))
+                (when (and current (car page))
+                  (setf (caar page) (cl-list* :source (cdr opened) (caar page))))
+                (setq keep (and (cdr page) handle))
+                (cons (car page) keep))
+            (unless keep (romacs-agent-history-close handle))))
+      ;; The native reader returns no handle for a valid empty log.
+      (list nil))))
 
-(cl-defun romacs-agent-history-open-run (run &key budget session selections)
+(cl-defun romacs-agent-history-open-run (run &key budget session selections current)
   "Open a paged RUN, returning (EVENTS . HANDLE) or a segment failure."
   (when (eq (plist-get run :kind) 'paged)
     (let ((harness (plist-get run :harness)))
       (romacs-agent-history-read-segment
        harness #'romacs-agent-history-open-logs harness (plist-get run :paths)
-       :budget budget :session session :selections selections))))
+       :budget budget :session session :selections selections :current current))))
 
 (defun romacs-agent-history-open-page (harness imported &optional budget)
   "The last page of the transcript IMPORTED names (:path, and :size, how
@@ -528,7 +500,7 @@ HARNESS's history within BUDGET: (EVENTS . HANDLE), HANDLE naming the
 rest of it, for `romacs-agent-history-page' and then
 `romacs--harness-log-close', nil when it was read whole; nil when the file
 is gone."
-  (when-let* ((logs (romacs-agent-history--logs harness imported)))
+  (when-let* ((logs (romacs-agent-history--logs imported)))
     (romacs-agent-history-open-logs harness logs :budget budget :session (plist-get imported :session))))
 
 (defun romacs-agent-history--window (harness imported)
@@ -554,13 +526,15 @@ where HARNESS reads it whole, its page of that many bytes otherwise.
 Return (EVENTS . CUT), CUT the start offset of a partial page, t for a
 cut window, nil for a whole file.  Return nil when the file is gone."
   (if (romacs-agent-history-paged-p harness)
-      (when-let* ((handle (romacs-agent-history-log-open harness (romacs-agent-history--logs harness imported))))
-        (unwind-protect
-            (romacs-agent-history-page harness handle
-                                       :budget (list most-positive-fixnum romacs-agent-history-view-bytes
-                                                     romacs-agent-history-view-bytes)
-                                       :session (plist-get imported :session))
-          (romacs--harness-log-close handle)))
+      (when-let* ((opened (romacs-agent-history--open harness (romacs-agent-history--logs imported) nil nil)))
+        (if-let* ((handle (car opened)))
+            (unwind-protect
+                (romacs-agent-history-page harness handle
+                                           :budget (list most-positive-fixnum romacs-agent-history-view-bytes
+                                                         romacs-agent-history-view-bytes)
+                                           :session (plist-get imported :session))
+              (romacs--harness-log-close handle))
+          (list nil)))
     (romacs-agent-history--window harness imported)))
 
 (provide 'romacs-agent-history-read)

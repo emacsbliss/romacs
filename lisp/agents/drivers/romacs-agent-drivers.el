@@ -380,27 +380,6 @@ The latter is for an immediate read only. Never save it."
          (prepare (and read (romacs-agent-history--get harness :read-path))))
     (if prepare (funcall prepare path) path)))
 
-(defun romacs-agent-history-attributes (source file)
-  "Attributes of readable FILE. Signal if SOURCE's temporary copy was evicted."
-  (or (and (file-readable-p file) (file-attributes file))
-      (if (equal source file)
-          (signal 'romacs-agent-history-unreadable '("Transcript is unavailable"))
-        (signal 'romacs-agent-history-evicted nil))))
-
-(defun romacs-agent-history-inspect (harness path)
-  "Return (FILE . ATTRIBUTES) for HARNESS's PATH, retrying an evicted copy."
-  (let ((file (romacs-agent-history-path harness path t)))
-    (condition-case nil
-        (cons file (romacs-agent-history-attributes path file))
-      (romacs-agent-history-evicted
-       (setq file (romacs-agent-history-path harness path t))
-       (cons file (romacs-agent-history-attributes path file))))))
-
-(defun romacs-agent-history-required-file (harness path)
-  "Inspect HARNESS's PATH before importing it, counting and signalling failure."
-  (romacs-agent-history-require
-   (romacs-agent-history-read-segment harness #'romacs-agent-history-inspect harness path)))
-
 (defvar romacs-agent--unread-seen (make-hash-table :test #'equal))
 (defvar romacs-agent--audit-counts nil)
 (defvar romacs-agent-unread-function nil "Queue HARNESS and REASON on first sight, without waiting or doing I/O.")

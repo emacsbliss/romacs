@@ -264,7 +264,7 @@ its first line says so.  Return the position after that line."
 :size): a page of it where its harness reads it a page at a time
 \=(`romacs-agent-history-open-page'), its unread rest kept to draw above as
 asked; from a prompt on otherwise (`romacs-agent-history-events').
-With REQUIRED, signal a read failure instead of drawing a gap.
+With REQUIRED, return nil when gone and signal any read failure.
 Return (DRAW . REST) without changing the chat. DRAW returns the events
 it draws. REST is nil or (HANDLE . HARNESS). Close HANDLE if discarding it."
   (let* ((path (plist-get imported :path))
@@ -275,14 +275,15 @@ it draws. REST is nil or (HANDLE . HARNESS). Close HANDLE if discarding it."
                   harness imported))
          (read (if required (romacs-agent-history-require result) (romacs-agent-history-gap result)))
          (handle (and paged (cdr read))))
-    (cons (lambda ()
-            (if (null read)
-                (romacs-agent-log--line nil 'error (format "%s %s is gone" (romacs-agent-glyph 'denied) (abbreviate-file-name path)) 'romacs-agent-log-denied)
-              (when (and (cdr read) (not paged))
-                (romacs-agent-log--note nil (format "earlier turns are in %s" (abbreviate-file-name path))))
-              (romacs-agent-log--draw-page session harness (car read)))
-            (car read))
-          (and handle (cons handle harness)))))
+    (when (or read (not required))
+      (cons (lambda ()
+              (if (null read)
+                  (romacs-agent-log--line nil 'error (format "%s %s is gone" (romacs-agent-glyph 'denied) (abbreviate-file-name path)) 'romacs-agent-log-denied)
+                (when (and (cdr read) (not paged))
+                  (romacs-agent-log--note nil (format "earlier turns are in %s" (abbreviate-file-name path))))
+                (romacs-agent-log--draw-page session harness (car read)))
+              (car read))
+            (and handle (cons handle harness))))))
 
 (defun romacs-agent-log--take-page (page)
   "Keep PAGE's handle in the chat, even if its rows draw in a scratch buffer."

@@ -149,8 +149,10 @@ THREAD itself as their id."
 
 (defun romacs-agent--import-create (id harness thread transcript cwd title provider config-dir options)
   "Create and launch a newly imported session ID, cleaning up on early failure."
-  (make-directory (romacs-agent--state-root) t)
-  (let ((dir (expand-file-name id (romacs-agent--state-root))) (session nil))
+  (require 'romacs-agent-history-scan)
+  (let ((info (romacs-agent-history-required-file harness transcript))
+        (dir (expand-file-name id (romacs-agent--state-root))) session)
+    (make-directory (romacs-agent--state-root) t)
     ;; Made once: a second server importing it meanwhile is told so.
     (condition-case nil (make-directory dir)
       (file-already-exists (user-error "Another Romacs is resuming this conversation: try again")))
@@ -159,8 +161,7 @@ THREAD itself as their id."
           (setq session (romacs-agent--create
                          :id id :harness harness :provider provider :config-dir config-dir :cwd cwd :title title
                          :harness-session thread :options options
-                         :imported (let ((info (romacs-agent-history-required-file harness transcript)))
-                                     (list :path transcript :size (file-attribute-size (cdr info))))))
+                         :imported (list :path transcript :size (file-attribute-size (cdr info)))))
           (if (romacs-agent--per-turn-p session)
               (romacs-agent--manifest session nil)
             (let ((argv (romacs-agent--argv session t)))
@@ -194,8 +195,7 @@ Romacs is resuming THREAD.  Once started, the supervisor owns it."
   (unless (funcall (or (plist-get (romacs-agent--driver-of harness) :native-id-p) #'stringp) thread)
     (user-error "Not a conversation id: %s" thread))
   ;; Its transcript is what it goes on from: none, nothing is made.
-  (when (stringp transcript) (setq transcript (romacs-agent-history-path harness transcript)))
-  (unless (and (stringp transcript) (file-readable-p transcript))
+  (unless (stringp transcript)
     (user-error "No transcript of conversation %s to go on from: %s" thread (or transcript "none given")))
   (romacs-agent--check-config-dir provider config-dir)
   (romacs-agent--check-companions)
