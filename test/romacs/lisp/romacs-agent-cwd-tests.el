@@ -79,9 +79,13 @@ not follow."
 
 (ert-deftest romacs-agent-cwd-with-note ()
   "A note goes after a brief waiting, once."
-  (should (equal (romacs-agent--with-note nil "n\n") "n\n"))
-  (should (equal (romacs-agent--with-note "Renewed.\n\n" "n\n") "Renewed.\n\nn\n"))
-  (should (equal (romacs-agent--with-note "Renewed.\n\nn\n" "n\n") "Renewed.\n\nn\n")))
+  (let ((session (romacs-agent--make :id "v")))
+    (setf (romacs-agent-brief session) (romacs-agent--with-note nil "n\n"))
+    (should (equal (romacs-agent-brief-text session) "n\n"))
+    (setf (romacs-agent-brief session) (romacs-agent--with-note '(:brief "Renewed.\n\n") "n\n"))
+    (should (equal (romacs-agent-brief-text session) "Renewed.\n\nn\n"))
+    (setf (romacs-agent-brief session) (romacs-agent--with-note (romacs-agent-brief session) "n\n"))
+    (should (equal (romacs-agent-brief-text session) "Renewed.\n\nn\n"))))
 
 (ert-deftest romacs-agent-cwd-claude-project ()
   "Claude Code's project of a directory: every character but an ASCII
@@ -105,7 +109,7 @@ note, and the move is journaled, once."
       (set-file-times (romacs-agent-cwd-tests--project home gone (concat id ".jsonl")) (time-subtract nil 600))
       (romacs-agent--rehome session)
       (should (equal (romacs-agent-cwd session) parent))
-      (should (equal (romacs-agent-brief session) (romacs-agent--cwd-note gone parent nil)))
+      (should (equal (romacs-agent-brief-text session) (romacs-agent--cwd-note gone parent nil)))
       (should (equal (mapcar (lambda (n) (list (gethash "type" n) (gethash "from" n) (gethash "to" n) (gethash "lost" n)))
                              notes)
                      (list (list "cwd" gone parent :false))))
@@ -118,7 +122,7 @@ note, and the move is journaled, once."
       ;; Its directory there now: nothing more.
       (romacs-agent--rehome session)
       (should (= (length notes) 1))
-      (should (equal (romacs-agent-brief session) (romacs-agent--cwd-note gone parent nil))))))
+      (should (equal (romacs-agent-brief-text session) (romacs-agent--cwd-note gone parent nil))))))
 
 (ert-deftest romacs-agent-cwd-resume-refuses-a-missing-worktree ()
   (romacs-agent-cwd-tests--with
@@ -138,12 +142,12 @@ follows it.  Codex files no conversation by directory: nothing copied."
   (let* ((root (file-truename (make-temp-file "romacs-cwd-" t)))
          (gone (expand-file-name "gone" root))
          (session (romacs-agent--make :id "dddddddd-0000-4000-8000-000000000000" :harness 'codex
-                                      :cwd gone :brief "Renewed.\n\n" :dir (expand-file-name "session" root))))
+                                      :cwd gone :brief '(:brief "Renewed.\n\n") :dir (expand-file-name "session" root))))
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-agent--note) #'ignore))
           (romacs-agent--rehome session)
           (should (equal (romacs-agent-cwd session) root))
-          (should (equal (romacs-agent-brief session)
+          (should (equal (romacs-agent-brief-text session)
                          (concat "Renewed.\n\n" (romacs-agent--cwd-note gone root nil)))))
       (delete-directory root t))))
 
@@ -164,7 +168,7 @@ whole: kept, never written over or merged into."
                    (signal 'file-error (list "Writing" "No space left on device")))))
         (should-error (romacs-agent--rehome session) :type 'file-error))
       (should (equal (romacs-agent-cwd session) gone))
-      (should-not (romacs-agent-brief session))
+      (should-not (romacs-agent-brief-text session))
       (should-not notes)
       (should-not (file-exists-p transcript))
       (should (equal (directory-files (romacs-agent-cwd-tests--project home parent) nil "\\`[^.]") nil))
@@ -197,7 +201,7 @@ copy is made, and the note says the conversation could not follow."
       (should (eq (romacs-agent--claude-cwd-copies home session (list gone) long) 'lost))
       (romacs-agent--rehome session)
       (should (equal (romacs-agent-cwd session) long))
-      (should (equal (romacs-agent-brief session) (romacs-agent--cwd-note gone long t)))
+      (should (equal (romacs-agent-brief-text session) (romacs-agent--cwd-note gone long t)))
       (should (eq (gethash "lost" (car notes)) t))
       (should-not (file-exists-p (romacs-agent-cwd-tests--project home long)))
       (should-not (member "--resume" (romacs-agent-cwd-tests--claude-argv session))))))
@@ -284,7 +288,7 @@ it leaves.  Its journal note keeps that across a restart."
       (let ((kept (json-parse-string (romacs-agent-cwd-tests--read manifest))))
         (should (equal (gethash "harnessSession" kept) (romacs-agent--native-id session)))
         (should (equal (gethash "cwd" kept) parent)))
-      (should (equal (romacs-agent-brief session) (romacs-agent--cwd-note gone parent t)))
+      (should (equal (romacs-agent-brief-text session) (romacs-agent--cwd-note gone parent t)))
       (let ((native (romacs-agent--native-id session))
             (argv (romacs-agent-cwd-tests--claude-argv session)))
         (should-not (equal native id))
@@ -475,13 +479,13 @@ an input takes it; folded live, it leaves the brief to the move."
                            seq gone parent))))
           (expected (romacs-agent--cwd-note gone parent nil)))
       (romacs-agent--record session (funcall note 1))
-      (should (equal (romacs-agent-brief session) expected))
+      (should (equal (romacs-agent-brief-text session) expected))
       (romacs-agent--record session (funcall note 2))
-      (should (equal (romacs-agent-brief session) expected))
+      (should (equal (romacs-agent-brief-text session) expected))
       (romacs-agent--record-echo session (json-parse-string "{\"romacsBrief\":true}"))
-      (should-not (romacs-agent-brief session))
+      (should-not (romacs-agent-brief-text session))
       (setf (romacs-agent-caught-up session) t)
       (romacs-agent--record session (funcall note 3))
-      (should-not (romacs-agent-brief session)))))
+      (should-not (romacs-agent-brief-text session)))))
 
 ;;; romacs-agent-cwd-tests.el ends here

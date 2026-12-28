@@ -116,7 +116,7 @@ manifest written."
       (should (member "--fork-session" (cadar launched)))))
   (romacs-agent-fork-tests--with 'codex ()
     (should-error (romacs-agent-fork source) :type 'user-error)
-    (setf (romacs-agent-harness-session source) "thread" (romacs-agent-brief source) "pending")
+    (setf (romacs-agent-harness-session source) "thread" (romacs-agent-brief source) '(:brief "pending"))
     (should-error (romacs-agent-fork source) :type 'user-error)
     (setf (romacs-agent-brief source) nil)
     (let ((romacs-agent-hold-functions (list (lambda (_) t))))

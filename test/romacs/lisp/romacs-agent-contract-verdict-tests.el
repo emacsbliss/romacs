@@ -270,7 +270,7 @@
                                    (romacs-agent-renew--target-fields target))))))
       (romacs-agent-tools--switch (romacs-mcp--object "provider" "new" "taskId" "v" "next" "Read it."))
       (apply #'romacs-agent-switch-harness task (cdr (gethash task romacs-agent-renew--wanted))))
-    (let ((copy (romacs-agent--make :id "v" :harness 'codex :state 'idle :brief "Context\n")))
+    (let ((copy (romacs-agent--make :id "v" :harness 'codex :state 'idle :brief '(:brief "Context\n"))))
       (setf (romacs-agent-driver-state copy) (romacs-agent--record-cursor
                                             (romacs-mcp--object "note" (json-parse-string (json-serialize note)))))
       (setf (romacs-agent-driver-state copy) (romacs-agent--driver-anew copy))
@@ -387,11 +387,11 @@
          (text (romacs-agent-item-text item))
          (arrival (memq route '(notice renew default))))
     (when (memq route '(renew default edited))
-      (setf (romacs-agent-brief session)
-            (romacs-agent-handoff-brief '((:role assistant :text "Earlier thread.")) "first" "")))
+      (romacs-agent--apply-renewed-event
+       session (romacs-agent--record-renewal
+                (romacs-mcp--object "type" "renew" "brief" "Assistant: Earlier thread." "briefHeading" "Context handoff"))))
     (when (and (eq route 'renew) (eq harness 'agy))
-      (let* ((brief (romacs-agent-brief session))
-             (note (romacs-mcp--object "type" "renew" "brief" brief "historyRange" (get-text-property 0 'romacs-handoff brief))))
+      (let ((note (romacs-mcp--object "type" "renew" "brief" "Assistant: Earlier thread." "briefHeading" "Context handoff")))
         (romacs-agent-verdict--save file (romacs-mcp--object "seq" 1 "note" note))))
     (let ((live (romacs-agent-verdict--send session file item)))
       (romacs-agent-verdict--check row live arrival)

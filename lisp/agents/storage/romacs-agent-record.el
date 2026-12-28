@@ -223,24 +223,23 @@ NOTES-ONLY is non-nil when the connection was opened for a notes host."
                (t 'attached)))
         (t 'journal)))
 
-(defun romacs-agent--brief-history (brief)
-  "The recorded history within BRIEF, excluding its frame and any warnings."
-  (when-let* (((stringp brief)) ((not (string-empty-p brief)))
-              (span (get-text-property 0 'romacs-handoff brief))
-              ((vectorp span)) ((= (length span) 2))
-              (start (aref span 0)) (end (aref span 1))
-              ((and (natnump start) (natnump end) (<= start end (length brief)))))
-    (substring-no-properties brief start end)))
+(defun romacs-agent--frame-history (heading history)
+  "Put HEADING before HISTORY and separate it from the next prompt."
+  (concat heading "\n\n" history "\n\n---\n\n"))
 
 (defun romacs-agent--record-renewal (note)
-  "Decode a renewal NOTE, including the selection when changing harness."
-  (let ((harness (gethash "harness" note)) (brief (gethash "brief" note)))
+  "Decode a renewal NOTE.  A legacy brief is its own complete history."
+  (let* ((harness (gethash "harness" note))
+         (body (gethash "brief" note))
+         (history (and (stringp body) (not (string-empty-p body)) body))
+         (heading (gethash "briefHeading" note))
+         (brief (if (and history (stringp heading) (not (string-empty-p heading)))
+                    (romacs-agent--frame-history heading history)
+                  history)))
     (append (list :type 'renewed :why (romacs-agent--value (gethash "why" note))
                   :from (romacs-agent--value (gethash "from" note))
                   :to (romacs-agent--value (gethash "to" note))
-                  ;; Old renewal notes carry their whole brief as context.
-                  :brief (when (stringp brief)
-                           (propertize brief 'romacs-handoff (gethash "historyRange" note (vector 0 (length brief)))))
+                  :brief brief :handoff history
                   :provider (romacs-agent--value (gethash "provider" note))
                   :switch (stringp harness))
             (and (stringp harness) (list :harness harness :selection (romacs-agent--selection-of note))))))

@@ -592,7 +592,7 @@ for none, or with a /compact ahead, nothing is told."
         (cl-flet ((resumed (&optional message)
                     (romacs-agent-resume session message)
                     (romacs-agent--attempt-over session)
-                    (list (romacs-agent-brief session)
+                    (list (romacs-agent-brief-text session)
                           (gethash "forMessage" (json-parse-string (romacs-agent--run-note session))))))
           (should (equal (resumed t) (list romacs-agent--cut-note t)))
           (romacs-agent--raise session (list :type 'unstarted :seq 3 :text "never came up"))

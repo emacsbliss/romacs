@@ -263,8 +263,8 @@ instances) is derived again when it changes.")
       :events (OBJECTS) returns chat events in order.  :page-events
       (ITEMS ABOVE BELOW &optional LOOKUP), optional, reads a page from
       `romacs--harness-log-fill'.  Call LOOKUP once with the page's send
-      ids if needed to identify inputs.  ABOVE when the transcript goes on above it
-      (its first turn may have begun there), BELOW when below it (its
+      ids if needed to identify inputs.  ABOVE when the transcript goes on
+      above it (its first turn may have begun there), BELOW when below it (its
       last turn may go on); with it a view reads the transcript a page
       at a time.  :unavailable-note, optional string or function of
       SESSION shown when an offline session has recorded segments but no

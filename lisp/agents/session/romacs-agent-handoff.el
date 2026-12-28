@@ -68,12 +68,8 @@ assistant's, then the latest of the rest, unbroken, while it lasts."
         (cl-decf i)))
     (sort kept #'<)))
 
-(defun romacs-agent-handoff-brief (items from next &optional budget head)
-  "A brief carrying ITEMS, a thread's chronological plists of :role (user,
-assistant, tool, note or context: a brief it began with) and :text, from
-FROM (where it ran), to go on with NEXT, within BUDGET characters of
-history (`romacs-agent-handoff-budget').  HEAD is its first paragraph, a
-format of FROM (default a handoff's)."
+(defun romacs-agent-handoff-history (items &optional budget)
+  "Render chronological ITEMS within BUDGET, without the handoff heading."
   (let* ((chosen (romacs-agent-handoff--chosen items (or budget romacs-agent-handoff-budget)))
          (vec (vconcat items))
          (lines nil) (previous -1))
@@ -85,10 +81,14 @@ format of FROM (default a handoff's)."
     (when (< (1+ previous) (length items))
       (push (format "[%s left out]" (romacs-counted (- (length items) previous 1) "item"))
             lines))
-    (let ((heading (concat (format (or head romacs-agent-handoff--head) from) "\n\n"))
-          (body (mapconcat #'identity (nreverse lines) "\n\n")))
-      (propertize (concat heading body "\n\n---\n\n" next)
-                  'romacs-handoff (vector (length heading) (+ (length heading) (length body)))))))
+    (mapconcat #'identity (nreverse lines) "\n\n")))
+
+(defun romacs-agent-handoff-brief (items from next &optional budget head)
+  "A brief carrying ITEMS from FROM, to go on with NEXT, within BUDGET.
+HEAD is its first paragraph, a format of FROM (default a handoff's)."
+  (concat (romacs-agent--frame-history (format (or head romacs-agent-handoff--head) from)
+                                       (romacs-agent-handoff-history items budget))
+          next))
 
 (defun romacs-agent-handoff-tool-line (event)
   "A tool call EVENT in a line: its name and what it was given."
@@ -203,11 +203,11 @@ For a journal, SESSION supplies any imported history before the first turn."
                            when (or (eq (plist-get (car rest) :type) 'renewed) (plist-get (car rest) :handoff))
                            do (setq last rest)
                            finally return last)))
-      (let* ((handoff (plist-get (car tail) :handoff))
-             (brief (or handoff (plist-get (car tail) :brief))))
-        (append (when (and (stringp brief) (not (string-blank-p brief)))
-                  (list (list :role 'context :text (string-trim (or (romacs-agent--brief-history brief) brief)))))
-                (romacs-agent-handoff-items (if handoff tail (cdr tail)))))
+      (let ((history (plist-get (car tail) :handoff))
+            (renewed (eq (plist-get (car tail) :type) 'renewed)))
+        (append (when (and (stringp history) (not (string-blank-p history)))
+                  (list (list :role 'context :text (string-trim history))))
+                (romacs-agent-handoff-items (if renewed (cdr tail) tail))))
     (romacs-agent-handoff-items (if session (romacs-agent-handoff-thread session events) events))))
 
 (defun romacs-agent-handoff--ring (session)

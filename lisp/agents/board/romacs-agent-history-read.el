@@ -374,6 +374,14 @@ Read configured instances in batch. Count compressed rollouts unopened."
   (when-let* ((path (plist-get imported :path)) ((file-readable-p path)))
     (list (cons path (plist-get imported :size)))))
 
+(defun romacs-agent-history--opening-page (events opening)
+  "Extend OPENING from EVENTS up to the first human request."
+  (catch 'found
+    (dolist (event events opening)
+      (cond ((romacs-agent-transcript-request-p event)
+             (throw 'found (append opening (list event))))
+            ((plist-get event :handoff) (setq opening (list event)))))))
+
 (defun romacs-agent-history-opening (harness imported)
   "Read HARNESS's incoming handoff and first user request in IMPORTED.
 A default continuation can carry the handoff pages before the first
@@ -387,10 +395,8 @@ request.  An edited continuation supplies both in one event."
                      for more = (plist-get page :hole)
                      for events = (romacs-agent-history-decode-page
                                    harness (plist-get page :items) above more (plist-get imported :session))
-                     thereis (cl-loop for event in events
-                                      when (romacs-agent-transcript-request-p event) return (append context (list event))
-                                      when (plist-get event :handoff) do (setq context (list event)))
-                     while more
+                     do (setq context (romacs-agent-history--opening-page events context))
+                     while (and more (not (romacs-agent-history--request context)))
                      finally return context)
           (romacs-agent-history-close handle)))
     (when-let* ((path (plist-get imported :path)) ((file-readable-p path))

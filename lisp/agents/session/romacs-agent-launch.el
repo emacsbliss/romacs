@@ -164,8 +164,9 @@ The harness gets envelopes, SKILLS and any renewal brief under the same id."
          (id (romacs-agent--next-request-id session))
          (record (funcall encode session text id))
          (prompt (romacs-agent--prepare-prompt text messages (float-time) session))
-         (brief (and (romacs-agent--work-turn-p own) (romacs-agent-brief session)))
-         (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt) :brief brief :notice notice))
+         (brief (and (romacs-agent--work-turn-p own) (romacs-agent-brief-text session)))
+         (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt)
+                        :brief brief :notice notice :handoff (and brief (plist-get (romacs-agent-brief session) :handoff))))
          ;; Resolve the parent before handing the request to the transport.
          (answering (romacs-agent--turn-answers own (cdr prompt) (romacs-agent-answering session)))
          (turn-uuid nil))
@@ -521,8 +522,8 @@ with the conversation it leaves, and its next message tells it
         (romacs-agent--manifest-put session "options" (romacs-agent--options-object (romacs-agent-options session)))
         (romacs-agent--apply-driver-state session (list :rolled-back t :resume-at nil)))
       (setf (romacs-agent-cwd session) to
-            (romacs-agent-brief session) (romacs-agent--with-note (romacs-agent-brief session)
-                                                                  (romacs-agent--cwd-note from to lost)))
+            (romacs-agent-brief session)
+            (romacs-agent--with-note (romacs-agent-brief session) (romacs-agent--cwd-note from to lost)))
       (romacs-agent--put-harness-session session (romacs-agent-harness-session session) "cwd" to)
       (romacs-agent--note session (romacs-mcp--object "type" "cwd" "from" from "to" to "lost" (if lost t :false)
                                                       "conversation" conversation
@@ -727,8 +728,7 @@ its turn was cut, unless it was stopped here, which was meant to leave
 that turn, or a /compact waits, which goes with no word before it."
   (let ((brief (romacs-agent-brief session)))
     (cond ((not message)
-           (let ((rest (string-replace romacs-agent--cut-note "" (or brief ""))))
-             (unless (string-empty-p rest) rest)))
+           (romacs-agent--without brief '(:cut)))
           ((and (not (romacs-agent-stopped session))
                 ;; Known here, or by its last supervisor's word alone.
                 (or (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session))
@@ -737,7 +737,7 @@ that turn, or a /compact waits, which goes with no word before it."
                              (romacs-agent--compact-command-p (romacs-agent-item-text item) (romacs-agent-item-own item)
                                                               (romacs-agent-item-messages item)))
                            (romacs-agent-queue session)))
-           (romacs-agent--with-note brief romacs-agent--cut-note))
+           (plist-put (copy-sequence brief) :cut romacs-agent--cut-note))
           (t brief))))
 
 (defvar romacs-agent--resume-target-function nil

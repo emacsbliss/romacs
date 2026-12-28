@@ -237,6 +237,13 @@ what the turn it goes on from answered; any other its MESSAGES' own
 \=(`romacs-agent--answered')."
   (if (equal own romacs-agent--limit-continue) answering (romacs-agent--answered messages)))
 
+(defun romacs-agent-brief-text (session)
+  "Render SESSION's pending context and warnings for the wire only."
+  (when-let* ((pending (romacs-agent-brief session)))
+    (concat (plist-get pending :brief)
+            (mapconcat #'identity (plist-get pending :warnings) "")
+            (plist-get pending :cut))))
+
 (defun romacs-agent--decorate-input-record (record request keep-handoff)
   "Attach REQUEST's metadata to RECORD.  KEEP-HANDOFF saves the history
 when the renewal note may be gone.  A recovery warning carries none."
@@ -250,10 +257,10 @@ when the renewal note may be gone.  A recovery warning carries none."
     (puthash "images" (vconcat images) record))
   (when-let* ((messages (plist-get request :messages)))
     (puthash "romacsMessages" (vconcat (mapcar #'romacs-agent--message-json messages)) record))
-  (when-let* ((brief (plist-get request :brief)))
-    (puthash "romacsBrief" t record)
-    (when-let* (keep-handoff (history (romacs-agent--brief-history brief)))
-      (puthash "romacsHandoff" history record))))
+  (when (plist-get request :brief)
+    (puthash "romacsBrief" t record))
+  (when-let* (keep-handoff (history (plist-get request :handoff)))
+    (puthash "romacsHandoff" history record)))
 
 (defvar romacs-agent--message-uuid nil
   "Turn UUID shared by journal and wire messages during `romacs-agent--input'.")
