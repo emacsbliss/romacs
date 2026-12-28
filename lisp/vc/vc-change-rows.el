@@ -57,11 +57,11 @@ have their own colours."
     (when reviewed (add-face-text-property 0 (length line) 'vc-change-reviewed t line))
     line))
 
-(defun vc-change-file-rows (files)
-  "How FILES' rows are laid out in the buffer's windows as they are now, the
-:rows of each one's section."
+(defun vc-change-file-rows (files columns)
+  "How FILES' rows are laid out in a buffer of COLUMNS, the :rows of each
+one's section."
   (let ((rows (vc-file-rows files)))
-    (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows (- (vc-fit-columns) 2)))
+    (setf (vc-file-rows-layout rows) (vc-file-rows-layout-in rows (- columns 2)))
     rows))
 
 (defun vc-change-keep-row (section)
