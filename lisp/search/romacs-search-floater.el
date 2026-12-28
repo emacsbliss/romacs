@@ -346,35 +346,14 @@ index of lines, which the mode line reads, where a window shows it."
             (set-frame-parameter frame 'romacs-layer-selection (and selection (1+ selection)))
             (unless (memq #'romacs-search-floater--claim romacs-layer-echo-claim-functions)
               (add-hook 'romacs-layer-echo-claim-functions #'romacs-search-floater--claim)
-              (romacs-layer-toast-clear)
-              (add-hook 'window-selection-change-functions #'romacs-search-floater--tell-header)
-              (romacs-search-floater--tell-header))
+              (romacs-layer-toast-clear))
             (romacs-search-floater--clear window frame)))))))
 
 (defun romacs-search-floater-hide ()
   "Hide the floater."
   (remove-hook 'romacs-layer-echo-claim-functions #'romacs-search-floater--claim)
-  (remove-hook 'window-selection-change-functions #'romacs-search-floater--tell-header)
   (when (get-buffer romacs-search-floater--buffer)
-    (let ((shown (romacs-search-floater-window)))
-      (romacs-popup-hide romacs-search-floater--buffer)
-      (when shown (romacs-search-floater--tell-header)))))
-
-(defun romacs-search-floater-window ()
-  "The window the floater shows over, or nil."
-  (when-let* ((buffer (get-buffer romacs-search-floater--buffer))
-              (window (get-buffer-window buffer 'visible)))
-    (frame-parameter (window-frame window) 'romacs-layer-anchor)))
-
-(defvar lazy-count-update-hook)
-
-(defun romacs-search-floater--tell-header (&rest _)
-  "Have the searched buffer's header say the count, or leave it to the floater.
-The count is Isearch's one: another buffer's header keeps what it said."
-  (when-let* ((session romacs-search--session)
-              (buffer (romacs-search-session-buffer session))
-              ((buffer-live-p buffer)))
-    (with-current-buffer buffer (run-hooks 'lazy-count-update-hook))))
+    (romacs-popup-hide romacs-search-floater--buffer)))
 
 (defun romacs-search-floater--claim (text)
   "Claim TEXT, the echo area's message, when the floater says it already."

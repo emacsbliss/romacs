@@ -448,15 +448,10 @@ the headers stale when it changed: every buffer's when ALL or not LOCAL."
                         ('emacs 'romacs-pane-header-dim)
                         (_ 'romacs-pane-header-state)))))
 
-(declare-function romacs-search-floater-window "romacs-search-floater" ())
-
 (defun romacs-pane-header--search ()
-  "The active incremental search's match count, or nil.
-Nil while the search's floater shows over the selected window: it says it."
+  "The active incremental search's match count, or nil."
   (when (and (bound-and-true-p isearch-mode) (natnump isearch-lazy-count-current)
-             (natnump isearch-lazy-count-total) (> isearch-lazy-count-total 0)
-             (not (and (fboundp 'romacs-search-floater-window)
-                       (eq (romacs-search-floater-window) (selected-window)))))
+             (natnump isearch-lazy-count-total) (> isearch-lazy-count-total 0))
     (let ((g (romacs-pane-header--glyph 'search 'romacs-pane-header-dim)))
       (concat "  " (unless (string-empty-p g) (concat g " "))
               (format "%d/%d" isearch-lazy-count-current isearch-lazy-count-total)))))
