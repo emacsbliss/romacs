@@ -681,11 +681,11 @@ impl HostInput for GuiHost {
         key_waits(&self.shared.borrow())
     }
 
-    fn discard_input(&mut self, prefixes: &[u64]) {
+    fn discard_input(&mut self, prefixes: &[u64], quit: bool) {
         // A prefix keeps its suffix after the minibuffer has closed too.
         let mut readers = self.shared.borrow().reserved_roots().to_vec();
         readers.extend_from_slice(prefixes);
-        let cut = self.sender.discard_input(&readers);
+        let cut = self.sender.discard_input(&readers, quit);
         discard_pending(&mut self.shared.borrow_mut(), self.sender.input(), self.sender.input_cutoff(), cut);
     }
 

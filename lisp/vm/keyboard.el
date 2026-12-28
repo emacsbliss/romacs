@@ -381,12 +381,13 @@ and show it in the echo area; *Messages* logs it with SIGNAL, the function
 that signalled, as print_error_message logs its caller.
 Preserve pending input when a background command fails."
   (or (stringp context) (signal 'wrong-type-argument (list 'stringp context)))
-  (let ((text (concat context (error-message-string data)))
-        (minibuffer-quit (memq 'minibuffer-quit (get (car-safe data) 'error-conditions))))
+  (let* ((text (concat context (error-message-string data)))
+         (conditions (get (car-safe data) 'error-conditions))
+         (minibuffer-quit (memq 'minibuffer-quit conditions)))
     (unless noninteractive
       (if (or minibuffer-quit (romacs-turn-background-p))
           (ding t)
-        (discard-input)
+        (discard-input (memq 'quit conditions))
         (ding)))
     (cond ((and noninteractive (not minibuffer-quit))
            (message "%s" text) (kill-emacs -1))

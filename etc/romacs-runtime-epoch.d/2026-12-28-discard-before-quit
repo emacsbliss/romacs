@@ -1,0 +1,1 @@
+discard-input takes QUIT, for a discard that keeps what was typed since the last C-g.

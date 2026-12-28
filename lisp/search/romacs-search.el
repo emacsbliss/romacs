@@ -588,7 +588,7 @@ Where none has them there is nothing to end on."
   "Give the search up and go back to where it began: point, mark, what the
 window showed, and what was folded."
   (interactive)
-  (discard-input)
+  (discard-input t)
   (setq isearch-success nil)
   ;; It leaves by `exit-recursive-edit' in a recursive search.
   (unwind-protect (isearch-done t) (isearch-clean-overlays))

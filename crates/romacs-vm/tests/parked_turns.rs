@@ -231,7 +231,7 @@ impl Keys {
 impl romacs_vm::HostInput for Keys {
     fn top_level_frames(&mut self) -> bool { true }
 
-    fn discard_input(&mut self, _: &[u64]) { self.0.lock().unwrap().clear(); }
+    fn discard_input(&mut self, _: &[u64], _: bool) { self.0.lock().unwrap().clear(); }
 
     fn input_pending(&mut self) -> bool { !self.0.lock().unwrap().is_empty() }
 
