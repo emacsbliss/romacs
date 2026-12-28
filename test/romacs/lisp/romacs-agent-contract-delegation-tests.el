@@ -90,8 +90,9 @@
                      file (romacs-mcp--object "seq" seq "in" (romacs-agent-verdict--write session input)))
                   (romacs-agent-verdict--send session file input)))
     (unless (eq harness 'agy)
-      (let ((first (romacs-agent-history-first-request harness (list :path file :session session))))
-        (should (equal "Original" (plist-get first :text)))))
+      (let ((opening (romacs-agent-history-opening harness (list :path file :session session))))
+        (should (equal (mapcar (lambda (ev) (plist-get ev :text)) opening)
+                       (if before '("First human") '("Original" "First human"))))))
     (dolist (romacs-agent-history-view-bytes (if (eq harness 'agy) '(100000) '(1 100000)))
       (let* ((events (if (eq harness 'agy) (nth 2 (romacs-agent-verdict--disk harness dir file))
                        (romacs-agent-handoff--transcript harness (list :path file :session session))))
@@ -99,7 +100,10 @@
              (brief (romacs-agent-handoff-history items 1)))
         (when (= romacs-agent-history-view-bytes 1)
           (should (cl-find 'gap events :key (lambda (ev) (plist-get ev :type)))))
-        (dolist (label '("Message from Lead (parent): Original" "User: First human" "User: Latest"))
+        ;; A later parent message is not an opening order recovered across a cut.
+        (should (equal (if (and before (= romacs-agent-history-view-bytes 1)) 1 2)
+                       (length (split-string brief (regexp-quote "Message from Lead (parent): Original")))))
+        (dolist (label '("User: First human" "User: Latest"))
           (ert-info ((format "%s before %s want %s in %s" harness before label brief))
             (should (= 2 (length (split-string brief (regexp-quote label)))))))
         (should-not (string-search "User: Original" brief))
@@ -112,6 +116,40 @@
              (session (romacs-agent--make :id "v" :dir dir :harness harness :state 'idle :options '(:parent "p"))))
         (unwind-protect (romacs-agent-delegation-tests--order session dir before)
           (delete-directory dir t))))))
+
+(defun romacs-agent-delegation-tests--bounded (legacy)
+  (let* ((dir (make-temp-file "opening" t))
+         (file (expand-file-name "log" dir))
+         (session (romacs-agent--make :id "v" :dir dir :harness 'codex :state 'idle :options '(:parent "p")))
+         (item (if legacy (romacs-agent-item "Inspect this." :user t)
+                 (romacs-agent-delegation-tests--prompt session t t)))
+         (romacs-agent-history-page '(1 1 524288))
+         (fill (symbol-function 'romacs--harness-log-fill))
+         (pages 0))
+    (unwind-protect
+        (progn
+          (romacs-agent-verdict--send session file item)
+          ;; Many pages of harness context without another human request.
+          (let ((line (concat (json-serialize (list :type "turn_context" :payload
+                                                    (list :instructions (make-string 131072 ?x)))) "\n")))
+            (write-region (apply #'concat (make-list 96 line)) nil file t 'silent))
+          (cl-letf (((symbol-function 'romacs--harness-log-fill)
+                     (lambda (&rest args)
+                       (cl-incf pages)
+                       (apply fill args))))
+            (let ((opening (romacs-agent-history-opening 'codex (list :path file :session session))))
+              (should (equal (mapcar (lambda (ev) (plist-get ev :text)) opening) '("Inspect this.")))
+              (if legacy (should (= 1 pages))
+                (should (romacs-agent-transcript-parent-p (car opening)))
+                ;; One input page, then at most 32 pages of 128 KiB.
+                (should (<= pages 33))))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-agent-delegation-no-human ()
+  (romacs-agent-delegation-tests--bounded nil))
+
+(ert-deftest romacs-agent-delegation-legacy ()
+  (romacs-agent-delegation-tests--bounded t))
 
 (provide 'romacs-agent-contract-delegation-tests)
 ;;; romacs-agent-contract-delegation-tests.el ends here

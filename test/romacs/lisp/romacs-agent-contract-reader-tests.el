@@ -302,7 +302,8 @@
                                                (list :id id :content (vector (list :type "text" :text body)))))))
     (when route (romacs-agent-reader-tests--resume session route))
     (romacs-agent-verdict--send session file (romacs-agent-item "Last follow-up" :user t))
-    (should (equal "First follow-up" (plist-get (romacs-agent-history-first-request harness transcript) :text)))
+    (let ((opening (romacs-agent-history-opening harness transcript)))
+      (should (equal "First follow-up" (plist-get (romacs-agent-history--request opening) :text))))
     ;; Keep the real tail budget, reading the opening one record at a time.
     (let* ((romacs-agent-history-page '(1 1 4194304))
            (events (romacs-agent-handoff--transcript harness transcript)))

@@ -34,6 +34,10 @@ more than SCAN bytes of it read (`romacs--harness-log-fill')."
   :type '(list (natnum :tag "Lines") (natnum :tag "Bytes") (natnum :tag "Bytes read"))
   :group 'romacs-agent)
 
+(defconst romacs-agent-history--child-opening-bytes (* 4 1024 1024)
+  "Search one default scan budget for human input in a delegated task.
+Most tasks have none, however long the log grows.")
+
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
 (declare-function romacs--harness-log-close "crates/romacs-vm/src/prims/agent_log.rs" (handle))
@@ -370,63 +374,40 @@ Read configured instances in batch. Count compressed rollouts unopened."
     (maphash (lambda (key count) (push (append key (list count)) rows)) romacs-agent--audit-counts)
     rows))
 
-(defun romacs-agent-history--logs (imported)
+(defun romacs-agent-history--logs (imported &optional limit)
+  "Native logs for IMPORTED, optionally restricted to its first LIMIT bytes."
   (when-let* ((path (plist-get imported :path)) ((file-readable-p path)))
-    (list (cons path (plist-get imported :size)))))
-
-(defun romacs-agent-history--opening-page (events opening)
-  "Extend OPENING with the first parent and human inputs in EVENTS."
-  (let ((parent (cl-find-if #'romacs-agent-transcript-parent-p opening))
-        (human (cl-find-if #'romacs-agent-transcript-human-p opening))
-        (result (reverse opening)))
-    (dolist (event events (nreverse result))
-      (when (plist-get event :handoff)
-        (setq parent nil human nil result nil))
-      (cond ((and (not parent) (romacs-agent-transcript-parent-p event))
-             (setq parent event)
-             (push event result))
-            ((and (not human) (romacs-agent-transcript-human-p event))
-             (setq human event)
-             (push event result))
-            ((plist-get event :handoff) (push event result))))))
-
-(defun romacs-agent-history--delegated-p (imported)
-  "Whether IMPORTED belongs to a delegated task."
-  (when-let* ((session (plist-get imported :session)))
-    (plist-get (romacs-agent-options session) :parent)))
+    (let ((size (plist-get imported :size)))
+      (list (cons path (if limit (min limit (or size limit)) size))))))
 
 (defun romacs-agent-history-opening (harness imported)
   "Read HARNESS's handoff, parent order and first user request in IMPORTED.
 A default continuation can carry the handoff pages before the first
-request.  An edited continuation supplies both in one event."
+request.  An edited continuation supplies both in one event.
+For a child, look for a human request only in the opening prefix."
   (if (romacs-agent-history-paged-p harness)
-      (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported) harness)))
-        (unwind-protect
-            (cl-loop with context
-                     with delegated = (romacs-agent-history--delegated-p imported)
-                     for above = nil then t
-                     for page = (romacs-agent-history--fill harness handle 'down romacs-agent-history-page)
-                     for more = (plist-get page :hole)
-                     for events = (romacs-agent-history-decode-page
-                                   harness (plist-get page :items) :above above :below more
-                                   :session (plist-get imported :session))
-                     do (setq context (romacs-agent-history--opening-page events context))
-                     while (and more (or (not (cl-find-if #'romacs-agent-transcript-human-p context))
-                                         (and delegated (not (cl-find-if #'romacs-agent-transcript-parent-p context)))))
-                     finally return context)
-          (romacs-agent-history-close handle)))
+      (let* ((session (plist-get imported :session))
+             (limit (and session (plist-get (romacs-agent-options session) :parent)
+                         romacs-agent-history--child-opening-bytes)))
+        (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported limit) harness)))
+          (unwind-protect
+              (cl-loop with context and first
+                       for above = nil then t
+                       for page = (romacs-agent-history--fill harness handle 'down romacs-agent-history-page)
+                       for more = (plist-get page :hole)
+                       for events = (romacs-agent-history-decode-page
+                                     harness (plist-get page :items) :above above :below more
+                                     :session session)
+                       unless first do (setq first (cl-find 'input events :key (lambda (ev) (plist-get ev :type))))
+                       do (setq context (romacs-agent-transcript-opening-page events context first))
+                       while (and more (not (cl-find-if #'romacs-agent-transcript-human-p context)))
+                       finally return context)
+            (romacs-agent-history-close handle))))
     (when-let* ((path (plist-get imported :path)) ((file-readable-p path))
                 (end (min (or (plist-get imported :size) (file-attribute-size (file-attributes path)) 0) (* 512 1024)))
                 (raw (romacs-agent-transcript-read path 0 end (romacs-agent-history--get harness :keep)))
                 (first (romacs-agent-history--request (funcall (romacs-agent-history--get harness :events) raw))))
       (list first))))
-
-(defun romacs-agent-history-first-request (harness imported)
-  "Read HARNESS's first request in IMPORTED, including a task's order."
-  (let ((opening (romacs-agent-history-opening harness imported)))
-    (or (and (romacs-agent-history--delegated-p imported)
-             (cl-find-if #'romacs-agent-transcript-parent-p opening))
-        (romacs-agent-history--request opening))))
 
 (defun romacs-agent-history--called (events)
   "EVENTS but a result whose call is not among them: it shows nothing."

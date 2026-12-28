@@ -90,6 +90,19 @@ newline when END is the file's end."
        (or (not (plist-get event :own)) (plist-member event :arrivals))
        (not (or (plist-get event :command) (plist-get event :messages) (plist-get event :arrivals)))))
 
+(defun romacs-agent-transcript-opening-page (events opening first)
+  "Extend OPENING up to the first human request in EVENTS.
+Only FIRST, the log's first input, can be the parent's opening order."
+  (catch 'found
+    (dolist (event events opening)
+      (when (plist-get event :handoff)
+        (setq opening nil))
+      (cond ((romacs-agent-transcript-human-p event)
+             (throw 'found (append opening (list event))))
+            ((or (plist-get event :handoff)
+                 (and (eq event first) (romacs-agent-transcript-parent-p event)))
+             (setq opening (list event)))))))
+
 (defun romacs-agent-transcript-request-p (event)
   "Whether EVENT supplies a request suitable for a title."
   (or (romacs-agent-transcript-human-p event) (romacs-agent-transcript-delegator event)))

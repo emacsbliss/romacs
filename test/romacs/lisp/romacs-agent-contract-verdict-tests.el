@@ -372,8 +372,8 @@
          (task (cl-letf (((symbol-function 'romacs-agent-history-segment-plan) (lambda (_) (and run (list run)))))
                  (car (romacs-agent-task-read-events session))))
          (handoff (if run (romacs-agent-handoff--transcript harness transcript) chat)))
-    (list chat task handoff (if run (romacs-agent-history-first-request harness transcript)
-                              (romacs-agent-history--request chat)))))
+    (list chat task handoff (romacs-agent-history--request
+                             (if run (romacs-agent-history-opening harness transcript) chat)))))
 
 (defun romacs-agent-verdict--roundtrip (row route dir)
   (let* ((harness (car row)) (file (expand-file-name "journal.jsonl" dir))
