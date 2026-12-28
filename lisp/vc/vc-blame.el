@@ -130,21 +130,21 @@ author, age and summary, on the heading's background, cut to WIDTH columns
                         (equal (plist-get (car (overlay-get overlay 'vc-blame)) :id) id)))
                  (overlays-at position))))
 
-(defun vc-blame--heading-of (chunk now)
-  "CHUNK's heading read at NOW, one a commit, as wide as the buffer has room for."
+(defun vc-blame--heading-of (chunk now width)
+  "CHUNK's heading read at NOW, one a commit, cut to WIDTH columns."
   (with-memoization (gethash (plist-get chunk :id) vc-blame--headings)
-    (vc-blame-heading chunk now (vc-fit-columns))))
+    (vc-blame-heading chunk now width)))
 
-(defun vc-blame--fit (_columns)
-  "Cut the headings anew to the columns the buffer's windows give now."
+(defun vc-blame--fit (width)
+  "Cut the headings anew to WIDTH columns."
   (clrhash vc-blame--headings)
   (dolist (overlay vc-blame--overlays)
     (when-let* ((chunk (car (overlay-get overlay 'vc-blame))))
-      (overlay-put overlay 'before-string (vc-blame--heading-of chunk (float-time))))))
+      (overlay-put overlay 'before-string (vc-blame--heading-of chunk (float-time) width)))))
 
-(defun vc-blame--place (chunk start end now)
-  "Show CHUNK over START..END, read at NOW: one heading over it and the
-stretches of the same commit just before and after it."
+(defun vc-blame--place (chunk start end now width)
+  "Show CHUNK over START..END, read at NOW: one heading, of WIDTH columns,
+over it and the stretches of the same commit just before and after it."
   (let* ((id (plist-get chunk :id))
          (before (vc-blame--neighbour (1- start) id #'overlay-end start))
          (after (vc-blame--neighbour end id #'overlay-start end)))
@@ -159,17 +159,19 @@ stretches of the same commit just before and after it."
            (move-overlay after start (overlay-end after)))
           (t (let ((overlay (make-overlay start end nil t nil)))
                (overlay-put overlay 'vc-blame (list chunk))
-               (overlay-put overlay 'before-string (vc-blame--heading-of chunk now))
+               (overlay-put overlay 'before-string (vc-blame--heading-of chunk now width))
                (push overlay vc-blame--overlays))))))
 
 (defun vc-blame--came (chunks)
   "CHUNKS of the blame came: show each over its lines."
-  (let ((starts vc-blame--starts) (now (float-time)) (last (1- (length vc-blame--starts))))
+  (let ((starts vc-blame--starts) (now (float-time)) (width (vc-fit-columns))
+        (last (1- (length vc-blame--starts))))
     (unless (cadr vc-blame--times) (setcar (cdr vc-blame--times) (float-time)))
     (dolist (chunk chunks)
       (let ((from (1- (plist-get chunk :line))))
         (when (< from last)
-          (vc-blame--place chunk (aref starts from) (aref starts (min last (+ from (plist-get chunk :count)))) now))))))
+          (vc-blame--place chunk (aref starts from) (aref starts (min last (+ from (plist-get chunk :count))))
+                           now width))))))
 
 (defun vc-blame--stripe ()
   "Lay every other stretch, in the buffer's order, on its background."
@@ -266,7 +268,8 @@ writable."
   (vc-blame--stop-blame)
   (mapc #'delete-overlay vc-blame--overlays)
   (setq vc-blame--overlays nil vc-blame--starts nil)
-  (when vc-blame--kept
+  (when vc-blame--kept                  ; Else it never began: the fitting is another's.
+    (vc-fit-watch nil)
     (pcase-let ((`(,read-only ,header) vc-blame--kept))
       (setq buffer-read-only read-only header-line-format header vc-blame--kept nil)))
   (remove-hook 'kill-buffer-hook #'vc-blame--stop-blame t)
@@ -274,7 +277,6 @@ writable."
   (remove-hook 'before-revert-hook #'vc-blame--off t)
   (remove-hook 'before-change-functions #'vc-blame--changed t)
   (remove-hook 'read-only-mode-hook #'vc-blame--writable t)
-  (vc-fit-watch nil)
   (unless vc-blame--own (setq vc-blame--file nil vc-blame--root nil vc-blame--backend nil))
   (setq vc-blame-mode nil))
 

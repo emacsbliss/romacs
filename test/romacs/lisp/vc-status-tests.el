@@ -6,6 +6,7 @@
 (require 'cl-lib)
 (require 'vc-status)
 (require 'vc-git)
+(require 'vc-blame)
 
 (defmacro vc-status-tests--with-repo (&rest body)
   "BODY with `root', a repository of one commit (a.txt of ten lines,
@@ -740,6 +741,19 @@ draw takes the width that the draw began with."
           (should (= (point-max) (romacs-section-end section))))
         (widen)
         (should (equal (list (funcall columns) (vc-status-tests--widest)) narrow))))))
+
+(ert-deftest vc-status-fits-its-window-after-a-blame-it-refused ()
+  "Blame has nothing of its own to undo there, asked for or turned off."
+  (vc-status-tests--with-wide-status
+    (should-error (vc-blame-mode 1) :type 'user-error)
+    (should-not vc-blame-mode)
+    (split-window-right)
+    (vc-status-tests--resized)
+    (should (<= (vc-status-tests--widest) (window-body-width)))
+    (vc-blame-mode -1)
+    (delete-other-windows)
+    (vc-status-tests--resized)
+    (should (> (vc-status-tests--widest) (/ (window-body-width) 2)))))
 
 (ert-deftest vc-status-resized-keeps-what-a-command-acts-on ()
   "Point, the mark and another window's point, in the header or in a row, are
