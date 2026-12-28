@@ -245,7 +245,8 @@ its rows have come, else what shows."
   (when (and vc-status--goal (equal (vc-change-row-key file) (car vc-status--goal)))
     (when-let* ((hunks (romacs-section-children file)))
       (goto-char (romacs-section-start (nth (min (cdr vc-status--goal) (1- (length hunks))) hunks)))
-      (when-let* ((window (get-buffer-window (current-buffer)))) (set-window-point window (point))))
+      (when-let* ((window (get-buffer-window (current-buffer)))) (set-window-point window (point)))
+      (romacs-list-highlight))
     (setq vc-status--goal nil)))
 
 ;;;; Refreshing

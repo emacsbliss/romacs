@@ -27,8 +27,8 @@
   "What names SECTION over a refresh: (KIND . ID)."
   (let ((data (romacs-section-data section)))
     (cons (vc-change-row-kind section)
-          (or (plist-get data :file)
-              (plist-get (plist-get data :commit) :id)
+          (or (plist-get (plist-get data :commit) :id)
+              (plist-get data :file)
               (plist-get (plist-get data :worktree) :path)
               (and (plist-get data :worktrees-more) 'more)))))
 
