@@ -271,6 +271,8 @@ If ADVANCE is non-nil, move forward by one line afterwards."
                                 special-mode-map)
   "n"             #'next-line
   "p"             #'previous-line
+  "<remap> <next-line>" #'romacs-list-next-line
+  "<remap> <previous-line>" #'romacs-list-previous-line
   "M-<left>"      #'tabulated-list-previous-column
   "M-<right>"     #'tabulated-list-next-column
   "S"             #'tabulated-list-sort

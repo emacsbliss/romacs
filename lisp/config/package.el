@@ -3803,6 +3803,10 @@ package(s); this is always nil in interactive invocations."
         (describe-package pkg-desc)
       (user-error "No package here"))))
 
+(defun package-menu--ensure-row ()
+  "Go back to the last row from the empty line after it."
+  (when (eobp) (forward-line -1)))
+
 ;; fixme numeric argument
 (defun package-menu-mark-delete (&optional _num)
   "Mark the current package for deletion and move to the next line.
@@ -3812,7 +3816,8 @@ The current package is the package at point."
   (if (member (package-menu-get-status)
               '("installed" "source" "dependency" "obsolete" "unsigned"))
       (package-menu--put-mark "D")
-    (forward-line)))
+    (forward-line))
+  (package-menu--ensure-row))
 
 (defun package-menu-mark-install (&optional _num)
   "Mark the current package for installation and move to the next line.
@@ -3821,14 +3826,16 @@ The current package is the package at point."
   (package--ensure-package-menu-mode)
   (if (member (package-menu-get-status) '("available" "avail-obso" "new" "dependency"))
       (package-menu--put-mark "I")
-    (forward-line)))
+    (forward-line))
+  (package-menu--ensure-row))
 
 (defun package-menu-mark-unmark (&optional _num)
   "Clear any marks on the current package and move to the next line.
 The current package is the package at point."
   (interactive "p" package-menu-mode)
   (package--ensure-package-menu-mode)
-  (package-menu--put-mark " "))
+  (package-menu--put-mark " ")
+  (package-menu--ensure-row))
 
 (defun package-menu-backup-unmark ()
   "Back up one line and clear any marks on that line's package."
@@ -3933,16 +3940,15 @@ Implementation of `package-menu-mark-upgrades'."
         (while (not (eobp))
           (let* ((pkg-desc (tabulated-list-get-id))
                  (upgrade (cdr (assq (package-desc-name pkg-desc) upgrades))))
-            (cond ((null upgrade)
-                   (forward-line 1))
-                  ((equal pkg-desc upgrade)
-                   (package-menu-mark-install))
-                  (t
-                   (if (package-matches-selector-p
-                        package-retention-policy
-                        pkg-desc)
-                       (forward-line)
-                     (package-menu-mark-delete)))))))
+            (save-excursion             ; Marking stays on the last row.
+              (cond ((null upgrade))
+                    ((equal pkg-desc upgrade)
+                     (package-menu-mark-install))
+                    ((not (package-matches-selector-p
+                           package-retention-policy
+                           pkg-desc))
+                     (package-menu-mark-delete)))))
+          (forward-line)))
       (message "Packages marked for upgrading: %d"
                (length upgrades)))))
 
