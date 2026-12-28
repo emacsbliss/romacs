@@ -190,14 +190,15 @@ with a position, put it there, each as (FUNCTION LINE . COLUMN) from START."
     places))
 
 (defun romacs-sections-replace-text (start end text)
-  "Make TEXT what the buffer has between START and END, in the same section.
+  "Make TEXT what the buffer has between START and END, in the same section
+and, where it is one, the same tile.
 Point, the mark and what each window shows there keep their line and column,
 as far as TEXT reaches: a line's end is not in it, or a place at its start
 could end on the line after.  A TEXT already there is left alone."
   (save-restriction
     (widen)
     (let* ((inhibit-read-only t)
-           (kept (cl-loop for name in '(romacs-section invisible)
+           (kept (cl-loop for name in '(romacs-section invisible romacs-tiles)
                           for value = (get-text-property start name)
                           when value nconc (list name value)))
            (text (if kept (apply #'propertize text kept) text))

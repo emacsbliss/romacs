@@ -64,6 +64,16 @@ have their own colours."
     (setf (vc-file-rows-cut rows) (vc-file-rows-cut-for rows (- (vc-fit-columns) 2)))
     rows))
 
+(defun vc-change-keep-row (section)
+  "Have the row of SECTION, a file's not unfolded yet, never wrap; return SECTION.
+Scrolling measures rows that never showed, so not drawn shorter yet.  Each is
+a tile, by a list of its own: a run of one list is read whole at each motion."
+  (unless truncate-lines
+    (let ((inhibit-read-only t))
+      (put-text-property (romacs-section-start section) (romacs-section-end section)
+                         'romacs-tiles (list :min 1 :max 1))))
+  section)
+
 (defun vc-change-fit-files (sections columns)
   "Have the rows of SECTIONS, a group of files', drawn anew to fit COLUMNS,
 each as it shows."

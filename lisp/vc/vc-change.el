@@ -262,8 +262,8 @@ Return the sections."
   (let ((rows (vc-change-file-rows files largest)))
     (mapcar (lambda (entry)
               (let ((entry (append entry (list :change change :rows rows))))
-                (romacs-sections-insert (vc-change--file-heading entry)
-                                        :data entry :fill #'vc-change--fetch-patch)))
+                (vc-change-keep-row (romacs-sections-insert (vc-change--file-heading entry)
+                                                            :data entry :fill #'vc-change--fetch-patch))))
             files)))
 
 (defun vc-change--render ()
@@ -833,9 +833,9 @@ the whole refresh sees one state of the repository, however its refs move."
 
 (defun vc-change--filter-substring (beg end &optional delete)
   "The text between BEG and END, as copying takes it: its rows whole, without
-the view's own indentation (`buffer-substring--filter' with DELETE)."
+the view's own indentation and tiles (`buffer-substring--filter' with DELETE)."
   (let ((text (vc-change-whole-rows (buffer-substring--filter beg end delete))))
-    (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix) text)
+    (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-tiles) text)
     text))
 
 (defun vc-change--hints ()

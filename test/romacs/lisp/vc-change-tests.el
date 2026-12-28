@@ -47,7 +47,7 @@ A row's own text, and what is copied from it, stay whole."
                          (should (<= (+ (string-width row) (cl-count ?■ row)) columns))
                          (should (string-search (substring-no-properties (vc-file-row-counts (plist-get file :added) (plist-get file :deleted))) row))
                          (should (string-search (vc-file-row-path file) (filter-buffer-substring start end)))
-                         (should-not (text-property-not-all 0 (- end start) 'display nil (filter-buffer-substring start end)))
+                         (dolist (name '(display romacs-tiles)) (should-not (text-property-not-all 0 (- (1+ end) start) name nil (filter-buffer-substring start (1+ end)))))
                          (when (and (< columns 84) (plist-get file :old))
                            (should (string-search "…" row))
                            (should (equal (get-text-property (+ start 6) 'help-echo) (substring-no-properties (vc-file-row-path file)))))))
