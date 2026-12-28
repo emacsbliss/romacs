@@ -30,6 +30,7 @@ pub(crate) enum Kind {
 #[derive(Debug, Default)]
 pub(crate) struct Record {
     pub kind: Kind,
+    pub unread: Option<String>,
     pub uuid: Option<String>,
     /// The line before it in its conversation, by `parentUuid`.
     pub parent: Option<String>,
@@ -42,6 +43,28 @@ pub(crate) struct Record {
     /// A structural page candidate. The adapter decides what it says.
     pub prompt: bool,
     pub reply: Option<(String, bool)>, // Codex id and whether this is the typed copy
+}
+
+fn name(value: &Value) -> String {
+    value.as_str().filter(|s| (1..=64).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        && (s.len() != 36 || !crate::transcripts::is_uuid(&s.to_ascii_lowercase()))).unwrap_or("invalid").to_owned()
+}
+
+/// A steer consumed during a turn. Claude also queues task notifications,
+/// which have their own mode and must never be treated as prompts.
+fn queued_prompt(attachment: &Value) -> bool {
+    attachment["type"] == "queued_command"
+        && attachment["commandMode"] == "prompt"
+        && attachment["origin"]["kind"] != "task-notification"
+        && attachment["source_uuid"].as_str().is_some_and(|id| !id.is_empty())
+        && match &attachment["prompt"] {
+            Value::String(_) => true,
+            Value::Array(blocks) => blocks.iter().any(|block| {
+                block["type"] == "image" || (block["type"] == "text" && block["text"].is_string())
+            }),
+            _ => false,
+        }
 }
 
 impl Record {
@@ -111,6 +134,10 @@ impl Record {
                 Kind::Assistant
             }
             ("response_item", "reasoning") if has_text(&p["summary"], true) => Kind::Assistant,
+            ("response_item", "reasoning") if p.get("summary").is_some_and(|s| !s.is_array()) => {
+                rec.unread = Some("summary".into());
+                Kind::Other
+            }
             ("response_item", "function_call" | "custom_tool_call") => {
                 rec.calls = call();
                 Kind::Assistant
@@ -127,11 +154,16 @@ impl Record {
                     Kind::Assistant
                 }
                 Some("CommandExecution" | "McpToolCall" | "FileChange" | "ContextCompaction") => Kind::Assistant,
-                _ => Kind::Other,
+                Some("AgentMessage" | "Reasoning" | "SubAgentActivity") => Kind::Other,
+                _ => { rec.unread = Some(name(&item["type"])); Kind::Other }
             },
             ("turn_context", _) | ("response_item", "local_shell_call" | "web_search_call")
             | ("event_msg", "task_complete" | "turn_aborted" | "token_count") => Kind::Assistant,
-            _ => Kind::Other,
+            ("session_meta" | "compacted" | "inter_agent_communication_metadata" | "world_state" | "token_usage_record", _)
+            | ("event_msg", "task_started" | "item_started" | "thread_settings_applied")
+            | ("response_item", "message" | "reasoning" | "additional_tools" | "configuration_update") => Kind::Other,
+            ("event_msg" | "response_item", _) => { rec.unread = Some(name(&p["type"])); Kind::Other }
+            _ => { rec.unread = Some(name(&obj["type"])); Kind::Other }
         };
         rec.prompt = rec.kind == Kind::User && obj["type"] == "event_msg";
         Some(rec)
@@ -147,6 +179,7 @@ impl Record {
         obj.as_object()?;
         let kind = match (obj["type"].as_str(), obj["subtype"].as_str()) {
             (Some("user"), _) => Kind::User,
+            (Some("attachment"), _) if queued_prompt(&obj["attachment"]) => Kind::User,
             (Some("assistant"), _) => Kind::Assistant,
             (Some("progress"), _) => Kind::Progress,
             (Some("system"), Some("compact_boundary")) => Kind::Boundary,
@@ -156,10 +189,26 @@ impl Record {
         let (calls, results) = tool_ids(kind, content);
         let sidechain = obj["isSidechain"] == true;
         let meta = obj["isMeta"] == true && !(kind == Kind::User && obj["origin"]["kind"] == "peer");
-        let prompt = kind == Kind::User && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(has_result);
+        let prompt = obj["type"] == "user" && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(has_result);
         let uuid = obj["uuid"].as_str().map(str::to_owned);
         let parent = obj["parentUuid"].as_str().map(str::to_owned);
-        Some(Record { kind, uuid, parent, sidechain, meta, calls, results, prompt, reply: None })
+        let unread = match obj["type"].as_str() {
+            Some("attachment") if kind == Kind::User && !sidechain && !meta => None,
+            Some("attachment") => match obj["attachment"]["type"].as_str() {
+                Some("date" | "session_context" | "skill_listing" | "agent_listing_delta" | "deferred_tools_delta"
+                    | "deferred_tools_record" | "auto_mode" | "total_tokens_reminder" | "environment"
+                    | "prompt_snapshot" | "model" | "credential_org" | "mcp_instructions_delta" | "instructions"
+                    | "advisor_tool" | "silent_turn_reminder" | "critical_system_reminder" | "thinking_drop") => None,
+                _ => Some(name(&obj["attachment"]["type"])),
+            },
+            Some("file-history-snapshot" | "queue-operation" | "last-prompt" | "system" | "summary" | "custom-title"
+                | "ai-title" | "api-request" | "api-request-blob" | "api-request-route" | "api-request-shape" | "atis-latch"
+                | "call-started" | "cost-state" | "data-flow-incomplete" | "data-flow-records" | "derived-from" | "mode"
+                | "permission-mode" | "pr-link" | "session-owner" | "tools-used") => None,
+            _ if kind == Kind::Other => Some(name(&obj["type"])),
+            _ => None,
+        };
+        Some(Record { kind, unread, uuid, parent, sidechain, meta, calls, results, prompt, reply: None })
     }
 
     /// Whether the line is one the chat shows: a message of the session's
@@ -462,6 +511,8 @@ mod tests {
 
     #[test]
     fn codex_rollout_parse_and_sniff() {
+        let bad = Record::parse_codex(br#"{"type":"response_item","payload":{"type":"reasoning","summary":42}}"#).unwrap();
+        assert_eq!(bad.unread.as_deref(), Some("summary"));
         let meta = Record::parse_codex(br#"{"type":"session_meta","payload":{"id":"t1"}}"#).unwrap();
         assert!(!meta.shown());
         let prompt = Record::parse_codex(br#"{"type":"event_msg","payload":{"type":"user_message","message":"hello"}}"#).unwrap();

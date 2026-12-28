@@ -186,6 +186,8 @@ summarized in detail."
          (options (romacs-agent-options session))
          (model (plist-get options :model))
          (effort (plist-get options :effort)))
+    (when (bound-and-true-p romacs-agent--message-uuid)
+      (puthash "clientUserMessageId" romacs-agent--message-uuid params))
     (when model (puthash "model" model params))
     (when effort (puthash "effort" effort params))
     (when-let* ((mode (plist-get options :mode)))
@@ -215,7 +217,8 @@ summarized in detail."
     (if turn
         (let* ((params (romacs-mcp--object "threadId" (romacs-agent-harness-session session)
                                           "expectedTurnId" turn "input" items))
-               (line (romacs-agent-driver-rpc-request "turn/steer" id params)))
+               (key (or (bound-and-true-p romacs-agent--message-uuid) id))
+               (line (romacs-agent-driver-rpc-request "turn/steer" key params)))
           (puthash "clientUserMessageId" (gethash "id" line) params)
           line)
       (romacs-agent--codex-turn session id items))))
@@ -532,7 +535,7 @@ thread: its rollout, wherever its day put it, compressed or not."
   :history '(:find romacs-agent-codex-history--find
              :keep romacs-agent-codex-history--keep
              :events romacs-agent-codex-history--events
-             :page-events romacs-agent-codex-history--page-events
+             :page-records romacs-agent-codex-history--page-records
              :unavailable-note "Codex history unavailable"))
 
 (provide 'romacs-agent-codex)

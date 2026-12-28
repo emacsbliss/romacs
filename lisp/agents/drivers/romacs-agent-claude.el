@@ -242,9 +242,8 @@ as LEADING when there is text before that invocation."
   (if (eq direction 'in)
       (list :owed (plist-get (romacs-agent-driver-state session) :owed)
             :sent (plist-get (romacs-agent-driver-state session) :sent)
-            ;; Romacs's own turns name no session (`romacs-agent--apply-input-event').
-            :unnamed (and (eq (romacs-agent-title-auto session) t)
-                          (not (romacs-agent--value (gethash "romacsOwn" line)))))
+            ;; Only a prompt accepted by `romacs-agent--apply-input-event' will name the session.
+            :unnamed (eq (romacs-agent-title-auto session) t))
     (append
      (list :compacting (romacs-agent-compacting session))
      (pcase (gethash "type" line)
@@ -614,7 +613,7 @@ name is longer than Claude Code keeps."
   :history '(:find romacs-agent-claude-history--find :find-from romacs-agent-claude-history--find
              :keep romacs-agent-claude-history--keep
              :events romacs-agent-claude-history--events
-             :page-events romacs-agent-claude-history--page-events))
+             :page-records romacs-agent-claude-history--page-records))
 
 (provide 'romacs-agent-claude)
 ;;; romacs-agent-claude.el ends here

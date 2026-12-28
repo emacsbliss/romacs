@@ -10,15 +10,16 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-drivers)
 (require 'romacs-agent-record)
 (require 'romacs-mcp)
 
 ;;; JSON-RPC wire helpers
 
-(defun romacs-agent-driver-rpc-request (method number params &optional version)
-  "Build a JSON-RPC request for METHOD with PARAMS, keyed by NUMBER.
+(defun romacs-agent-driver-rpc-request (method key params &optional version)
+  "Build a JSON-RPC request for METHOD with PARAMS, keyed by KEY.
 When VERSION is non-nil (e.g. \"2.0\"), include a \"jsonrpc\" field."
-  (let ((obj (romacs-mcp--object "id" (format "%s:%d" method number)
+  (let ((obj (romacs-mcp--object "id" (format "%s:%s" method key)
                                  "method" method "params" params)))
     (when version (puthash "jsonrpc" version obj))
     obj))
@@ -31,8 +32,10 @@ When VERSION is non-nil (e.g. \"2.0\"), include a \"jsonrpc\" field."
     obj))
 
 (defun romacs-agent-driver-rpc-method (id)
-  "Return the method name carried by request ID (\"METHOD:NUMBER\"), or nil."
-  (and (stringp id) (string-match "\\`\\([^:]+\\):[0-9]+\\'" id) (match-string 1 id)))
+  "Return the method carried by request ID, a numbered call or a steer."
+  (when (stringp id)
+    (cond ((string-match "\\`\\([^:]+\\):[0-9]+\\'" id) (match-string 1 id))
+          ((and (string-prefix-p "turn/steer:" id) (romacs-agent--uuid-p (substring id 11))) "turn/steer"))))
 
 (defun romacs-agent-driver-rpc-error (object)
   "Return the error message of JSON-RPC OBJECT, or nil."
@@ -57,14 +60,13 @@ When VERSION is non-nil, include a \"jsonrpc\" field."
 
 ;;; Step lists
 
-(defun romacs-agent-driver-steps (items key &optional note)
-  "The `steps' event of ITEMS, a harness's list of the turn's steps, in a
-list, or nil when it names none.  ITEMS is a vector of JSON objects, each
-step's words under KEY.  NOTE is what the harness says of the list."
-  (when-let* (((vectorp items))
+(defun romacs-agent-driver-steps (harness object field key &optional note)
+  "Read HARNESS's turn steps from FIELD of OBJECT, or nil when it names none.
+Each step has text under KEY. NOTE describes the list."
+  (when-let* ((items (romacs-agent--required-field object field harness #'vectorp))
               (steps (cl-loop for item across items
-                              for text = (and (hash-table-p item) (gethash key item))
-                              when (stringp text)
+                              for text = (romacs-agent--required-field item key harness)
+                              when text
                               collect (list :text text
                                             :status (pcase (gethash "status" item)
                                                       ((or "completed" "done") "done")

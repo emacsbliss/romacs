@@ -291,7 +291,7 @@
       (romacs-agent--raise s '(:type run :harness codex :seq 1))
       (romacs-agent--dispatch s)
       (should (equal sent '("Brief: first")))
-      (should-not (romacs-agent-brief s))
+      (should-not (romacs-agent-brief-text s))
       (setf (romacs-agent-state s) 'idle)
       (romacs-agent--dispatch s)
       (should (equal errors '("A message was not sent: This harness takes no arguments to /compact")))

@@ -15,12 +15,12 @@
 
 (defun romacs-agent-c1-tests--pages (harness file budget)
   "Read all of FILE as HARNESS in pages of BUDGET, keeping the event order."
-  (pcase-let ((`(,events . ,handle) (romacs-agent-history-open-logs harness (list file) budget)))
+  (pcase-let ((`(,events . ,handle) (romacs-agent-history-open-logs harness (list file) :budget budget)))
     (when handle
       (unwind-protect
           (let ((more t))
             (while more
-              (let ((page (romacs-agent-history-page harness handle budget t)))
+              (let ((page (romacs-agent-history-page harness handle :budget budget :below t)))
                 (setq events (append (car page) events) more (cdr page)))))
         (romacs-agent-history-close handle)))
     events))

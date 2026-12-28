@@ -1,0 +1,1 @@
+romacs--harness-log-fill passes validated queued Claude text and block prompts to the history decoder as mid-turn inputs.

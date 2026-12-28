@@ -225,14 +225,15 @@ RENEWED means the turns counted may all precede the last renewal."
            (switch (plist-get target :harness))
            (from (progn (unless switch (romacs-agent-renew--check-obstacle session))
                         (romacs-agent--native-id session)))
-           (brief (if (plist-get target :clear) ""
-                    (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0)
-                               (not (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'clear)))
-                      (user-error "No transcript or summary for renewal. The conversation is unchanged"))
-                    (romacs-agent-handoff-brief
-                     (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
-                       items)
-                     from "" nil romacs-agent-renew--head)))
+           (history (if (plist-get target :clear) ""
+                      (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0)
+                                 (not (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'clear)))
+                        (user-error "No transcript or summary for renewal. The conversation is unchanged"))
+                      (romacs-agent-handoff-history
+                       (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
+                         items))))
+           (brief (if (string-empty-p history) ""
+                    (romacs-agent--frame-history (format romacs-agent-renew--head from) history)))
            (native (funcall (if switch (plist-get (romacs-agent--driver-of switch) :renew)
                               (romacs-agent--harness-get session :renew))
                             session)))
@@ -246,7 +247,8 @@ RENEWED means the turns counted may all precede the last renewal."
            (romacs-agent-renew--release session token)
            (funcall (romacs-agent-renewal-then token) result))))
       (romacs-agent--note session (apply #'romacs-mcp--object "type" "renew" "from" from "to" (or native :null)
-                                         "why" (or (romacs-agent-renewal-why token) :null) "brief" brief "summary" source
+                                         "why" (or (romacs-agent-renewal-why token) :null) "summary" source
+                                         "brief" brief "handoff" history
                                          "continue" (or (romacs-agent-renewal-continuation token) :null)
                                          "context" (or (romacs-agent-context-used session) :null)
                                          (and switch (romacs-agent-renew--target-fields target)))))))
@@ -255,7 +257,9 @@ RENEWED means the turns counted may all precede the last renewal."
 
 (defun romacs-agent-renew--target-fields (target)
   "TARGET (`romacs-agent-renew''s) as a renew note's fields."
-  (list "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
+  (list "userContinue" (or (plist-get target :user) :false)
+        "continueFrom" (if-let* ((sender (plist-get target :sender))) (romacs-agent--message-json sender) :null)
+        "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
         "model" (or (plist-get target :model) :null) "effort" (or (plist-get target :effort) :null)))
 
 (defun romacs-agent-renew--pending-target (session)
@@ -329,19 +333,22 @@ run's note says so to every replay (`romacs-agent--run-note')."
 
 (setq romacs-agent--resume-target-function #'romacs-agent-renew--resume-target)
 
+(defconst romacs-agent-switch-default "Go on from where this thread left off."
+  "The prompt sent when a switch has no next request.")
+
 (defun romacs-agent-switch-harness (session provider &optional model effort next then)
-  "Go on with SESSION under instance PROVIDER of another harness (a
-harness's symbol: the account its pool draws on,
-`romacs-agent-pool-pick'), on MODEL at EFFORT (nil: the harness's own):
-the same session, its id, chat,
-task, parent and records, in a new conversation of that harness briefed
-on this one (`romacs-agent-renew').  NEXT is its next prompt if no
-message waits; THEN is told the outcome as `romacs-agent-renew' says."
+  "Continue SESSION in a new conversation under PROVIDER on MODEL at EFFORT.
+A harness symbol selects its pool (`romacs-agent-pool-pick').  Nil model
+or effort uses its default.  Keep the id, chat, task, parent and records.
+Brief the new conversation on this one (`romacs-agent-renew').  NEXT is
+an item with its sender or a Romacs prompt if no message waits.
+THEN receives the outcome."
   (let* ((instance (or (if (symbolp provider) (romacs-agent-pool-pick provider) (romacs-agent--configured provider))
                        (user-error "No agent provider %s" provider)))
-         (provider (plist-get instance :name)))
-    (romacs-agent-renew session "switch" then (or next "Go on from where this thread left off.")
-                        (list :harness (plist-get instance :harness) :provider provider
+         (item (if (consp next) next (romacs-agent-item (or next romacs-agent-switch-default)))))
+    (romacs-agent-renew session "switch" then (romacs-agent-item-text item)
+                        (list :harness (plist-get instance :harness) :provider (plist-get instance :name)
+                              :user (romacs-agent-item-user item) :sender (car (romacs-agent-item-messages item))
                               :model model :effort effort))))
 
 (defun romacs-agent-renew--read (session then fail)

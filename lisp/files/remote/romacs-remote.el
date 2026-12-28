@@ -100,6 +100,15 @@ The local name is FILE's tail and keeps its text properties."
         ('localname (substring file (- (length file) (length (nth 4 parts)))))
         (_ (nth 5 parts))))))
 
+(defun romacs-remote--delegate (operation &rest args)
+  "Run OPERATION on ARGS without entering this handler again."
+  (let ((inhibit-file-name-handlers
+         (cons #'romacs-remote-file-name-handler
+               (and (eq operation inhibit-file-name-operation)
+                    inhibit-file-name-handlers)))
+        (inhibit-file-name-operation operation))
+    (apply operation args)))
+
 (defun romacs-remote--expand-file-name (name &optional default-dir)
   "Handle `expand-file-name' for remote NAME and DEFAULT-DIR.
 An absolute NAME without a host is a local one, whatever DEFAULT-DIR is,
@@ -109,42 +118,20 @@ unless `absolute-file-names-on-host' is non-nil."
             (and (romacs-remote-file-p dir)
                  (or absolute-file-names-on-host (not (file-name-absolute-p name)))))
         (romacs--remote-expand-file-name name dir)
-      (let ((inhibit-file-name-handlers (cons #'romacs-remote-file-name-handler inhibit-file-name-handlers))
-            (inhibit-file-name-operation 'expand-file-name))
-        (expand-file-name name dir)))))
+      (romacs-remote--delegate 'expand-file-name name dir))))
 
-(defun romacs-remote--file-name-directory (filename)
-  "Handle `file-name-directory' for remote FILENAME."
-  (if-let* ((parts (romacs-remote-parse filename)))
-      (let* ((prefix (nth 5 parts))
-             (local (nth 4 parts))
-             (dir (file-name-directory local)))
-        (concat prefix (or dir "")))
-    (file-name-directory filename)))
-
-(defun romacs-remote--file-name-nondirectory (filename)
-  "Handle `file-name-nondirectory' for remote FILENAME."
-  (file-name-nondirectory (romacs-remote--localname filename)))
-
-(defun romacs-remote--file-name-as-directory (filename)
-  "Handle `file-name-as-directory' for remote FILENAME."
-  (if-let* ((parts (romacs-remote-parse filename)))
-      (let ((prefix (nth 5 parts))
-            (local (nth 4 parts)))
-        (if (string-empty-p local)
-            (concat prefix "/")
-          (concat prefix (file-name-as-directory local))))
-    (file-name-as-directory filename)))
-
-(defun romacs-remote--directory-file-name (filename)
-  "Handle `directory-file-name' for remote FILENAME."
-  (if-let* ((parts (romacs-remote-parse filename)))
-      (let ((prefix (nth 5 parts))
-            (local (nth 4 parts)))
-        (if (member local '("" "/"))
-            (concat prefix local)
-          (concat prefix (directory-file-name local))))
-    (directory-file-name filename)))
+(defun romacs-remote--name-component (operation filename)
+  "Apply OPERATION to FILENAME after stripping at most one remote prefix.
+The handler regexp can also match a local name the parser rejects."
+  (let* ((parts (romacs-remote-parse filename))
+         (prefix (nth 5 parts))
+         (local (nth 4 parts)))
+    (cond
+     ((not parts) (romacs-remote--delegate operation filename))
+     ((eq operation 'file-name-nondirectory) (romacs-remote--delegate operation local))
+     ((and (eq operation 'file-name-as-directory) (string-empty-p local))
+      (concat prefix "/"))
+     (t (concat prefix (romacs-remote--delegate operation local))))))
 
 (defun romacs-remote--abbreviate-file-name (filename)
   "Handle `abbreviate-file-name' for remote FILENAME."
@@ -363,7 +350,7 @@ the answers to them all come with the list.")
     (copy-file . romacs-remote--copy-file)
     (delete-directory . ,(lambda (dir &optional rec _trash) (romacs--remote-delete (expand-file-name dir) rec t)))
     (delete-file . ,(lambda (file &optional _trash) (romacs--remote-delete (expand-file-name file) nil nil)))
-    (directory-file-name . romacs-remote--directory-file-name)
+    (directory-file-name . ,(lambda (file) (romacs-remote--name-component 'directory-file-name file)))
     (directory-files . romacs-remote--directory-files)
     (directory-files-and-attributes . romacs-remote--directory-files-and-attributes)
     (dired-uncache . ,(lambda (dir) (romacs--remote-invalidate (expand-file-name dir))))
@@ -381,11 +368,11 @@ the answers to them all come with the list.")
     (file-locked-p . ,(lambda (_f) nil))
     (file-modes . romacs-remote--file-modes)
     (file-name-all-completions . romacs-remote--file-name-all-completions)
-    (file-name-as-directory . romacs-remote--file-name-as-directory)
+    (file-name-as-directory . ,(lambda (file) (romacs-remote--name-component 'file-name-as-directory file)))
     (file-name-case-insensitive-p . ,(lambda (_f) nil))
     (file-name-completion . romacs-remote--file-name-completion)
-    (file-name-directory . romacs-remote--file-name-directory)
-    (file-name-nondirectory . romacs-remote--file-name-nondirectory)
+    (file-name-directory . ,(lambda (file) (romacs-remote--name-component 'file-name-directory file)))
+    (file-name-nondirectory . ,(lambda (file) (romacs-remote--name-component 'file-name-nondirectory file)))
     (file-newer-than-file-p . romacs-remote--file-newer-than-file-p)
     (file-notify-add-watch . romacs-remote--watch-add)
     (file-notify-rm-watch . romacs-remote--watch-rm)
@@ -428,16 +415,9 @@ the answers to them all come with the list.")
 ;;;###autoload
 (defun romacs-remote-file-name-handler (operation &rest args)
   "Dispatch file-name OPERATION on ARGS to the native remote client."
-  (if (not romacs-remote-mode)
-      (let ((inhibit-file-name-handlers (cons #'romacs-remote-file-name-handler inhibit-file-name-handlers))
-            (inhibit-file-name-operation operation))
-        (apply operation args))
-    (let ((fn (cdr (assq operation romacs-remote--handler-alist))))
-      (if fn
-          (apply fn args)
-        (let ((inhibit-file-name-handlers (cons #'romacs-remote-file-name-handler inhibit-file-name-handlers))
-              (inhibit-file-name-operation operation))
-          (apply operation args))))))
+  (if-let* ((fn (and romacs-remote-mode (cdr (assq operation romacs-remote--handler-alist)))))
+      (apply fn args)
+    (apply #'romacs-remote--delegate operation args)))
 
 ;;;###autoload
 (defun romacs-remote-register-handler ()

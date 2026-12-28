@@ -627,10 +627,10 @@ WRITES has the connections written to."
         (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("new")))))))
 
 (ert-deftest romacs-agent-attach-race-fast-turn ()
-  (dolist (timing '(log send echo later))
+  (dolist (timing '(hook send echo later))
     (romacs-agent-attach-race-tests--replay
       (setf (romacs-agent-caught-up session) t)
-      (let ((write (symbol-function 'write-region)) writes finished)
+      (let (romacs-agent-input-functions writes finished)
         (cl-flet ((finish ()
                     (setq finished t)
                     (unless (eq timing 'echo) (romacs-agent-attach-race-tests--echo session (car writes)))
@@ -643,12 +643,10 @@ WRITES has the connections written to."
                        (unless finished
                          (pcase timing
                            ('send (finish))
-                           ('echo (romacs-agent-attach-race-tests--echo session line))))))
-                    ((symbol-function 'write-region)
-                     (lambda (&rest args)
-                       (when (and (eq timing 'log) (not finished) (string-suffix-p "romacs.jsonl" (nth 2 args)))
-                         (finish))
-                       (apply write args))))
+                           ('echo (romacs-agent-attach-race-tests--echo session line)))))))
+            (push (lambda (&rest _)
+                    (when (and (eq timing 'hook) (not finished)) (finish)))
+                  romacs-agent-input-functions)
             (romacs-agent-send session "first" nil nil nil nil t)
             (when (memq timing '(echo later))
               (should (eq (romacs-agent-state session) 'running))

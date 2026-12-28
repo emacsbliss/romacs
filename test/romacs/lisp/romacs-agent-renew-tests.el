@@ -131,13 +131,13 @@ state root that has said two things, its writes to its harness in
       (romacs-agent-send session "and this")
       (should (equal (mapcar #'car (romacs-agent-queue session)) '("meanwhile" "and this")))
       (romacs-agent--raise session (list :type 'run :seq 90))
-      (let ((brief (romacs-agent-brief session)))
+      (let ((brief (romacs-agent-brief-text session)))
         (romacs-agent--input session "meanwhile")
         (let* ((line (car (car written))) (record (cdr (car written))))
           (should (equal (romacs-agent--text-of (gethash "content" (gethash "message" line))) (concat brief "meanwhile")))
           (should (equal (romacs-agent--text-of (gethash "content" (gethash "message" record))) "meanwhile"))
           (should (eq (gethash "romacsBrief" record) t)))
-        (should-not (romacs-agent-brief session))
+        (should-not (romacs-agent-brief-text session))
         (setq written nil)
         (romacs-agent--input session "then")
         (should (equal (romacs-agent--text-of (gethash "content" (gethash "message" (car (car written))))) "then"))))))
@@ -158,8 +158,8 @@ state root that has said two things, its writes to its harness in
                     nil (expand-file-name "journal.jsonl" (romacs-agent-dir session)) nil 'silent)
       (setf (romacs-agent-seq session) seq))
     (romacs-agent-renew-tests--run session)
-    (should (string-match-p "the parser is built" (romacs-agent-brief session)))
-    (should (string-match-p "its docs are written" (romacs-agent-brief session)))))
+    (should (string-match-p "the parser is built" (romacs-agent-brief-text session)))
+    (should (string-match-p "its docs are written" (romacs-agent-brief-text session)))))
 
 (ert-deftest romacs-agent-renew-folds-from-the-journal ()
   ;; A restart reads it back: the new native id, and the brief until a
@@ -167,11 +167,11 @@ state root that has said two things, its writes to its harness in
   (romacs-agent-renew-tests--with 'claude
     (romacs-agent-renew-tests--run session)
     (let ((native (romacs-agent-harness-session session))
-          (brief (romacs-agent-brief session))
+          (brief (romacs-agent-brief-text session))
           (copy (romacs-agent--make :id (romacs-agent-id session) :harness 'claude :dir (romacs-agent-dir session))))
       (romacs-agent--read-journal copy (lambda (record) (romacs-agent--record copy record)))
       (should (equal (romacs-agent-harness-session copy) native))
-      (should (equal (romacs-agent-brief copy) brief))
+      (should (equal (romacs-agent-brief-text copy) brief))
       ;; No run since: still renewing, until one starts.
       (should (romacs-agent-renewing copy))
       (romacs-agent--record copy (romacs-mcp--object "seq" 98 "t" 98.0 "note" (romacs-mcp--object "type" "run")))
@@ -179,7 +179,7 @@ state root that has said two things, its writes to its harness in
       (romacs-agent--record copy (romacs-mcp--object "seq" 99 "t" 99.0 "in"
                                                      (romacs-mcp--object "type" "user" "romacsRequest" 12 "romacsBrief" t
                                                                          "message" (romacs-mcp--object "role" "user" "content" "go"))))
-      (should-not (romacs-agent-brief copy)))))
+      (should-not (romacs-agent-brief-text copy)))))
 
 (ert-deftest romacs-agent-renew-begins-the-live-records ()
   ;; Its conversation begins at the note: a rollback reaches no further
@@ -200,12 +200,12 @@ state root that has said two things, its writes to its harness in
                                                                      :type 'user-error))))))
 
 (ert-deftest romacs-agent-renew-again-carries-the-last-brief ()
-  ;; Renewed twice: the second brief carries the first as it was, then
-  ;; what was said since; nothing from before the first renewal besides.
+  ;; Renewed twice: carry the first history intact under a single heading,
+  ;; then what was said since.  Nothing else precedes the first renewal.
   (romacs-agent-renew-tests--with 'claude
     (romacs-agent-renew-tests--run session)
     (romacs-agent-renew-tests--ran session)
-    (let ((first (romacs-agent-brief session)))
+    (let ((first (romacs-agent-brief-text session)))
       (romacs-agent--input session "write the docs")
       (let ((seq (romacs-agent-seq session)))
         (romacs-agent-renew-tests--append
@@ -217,12 +217,12 @@ state root that has said two things, its writes to its harness in
         ;; Read back, as its journal now says.
         (remhash session romacs-agent-renew--written))
       (romacs-agent-renew-tests--run session)
-      (let ((second (romacs-agent-brief session)))
-        (should (string-search (string-trim first) second))
+      (let ((second (romacs-agent-brief-text session)))
+        (should (string-search (string-remove-suffix "\n\n---\n\n" (substring first (string-search "\n\n" first))) second))
+        (should (= (length (split-string second "Renewed conversation (")) 2))
         (should (string-search "User: write the docs" second))
         (should (string-search "Assistant: docs written" second))
-        (should (= 1 (cl-loop with start = 0 while (string-search "User: build the parser" second start)
-                              count t do (setq start (1+ (string-search "User: build the parser" second start))))))))))
+        (should (= 2 (length (split-string second "User: build the parser"))))))))
 
 (ert-deftest romacs-agent-renew-codex-starts-a-new-thread ()
   (romacs-agent-renew-tests--with 'codex
@@ -370,7 +370,7 @@ are, unless `romacs-agent-renew-tests--in-journal'."
       (should (eq (romacs-agent-harness session) 'codex))
       (should (equal (romacs-agent-provider session) "codex"))
       (should (equal (plist-get (romacs-agent-options session) :model) "m2"))
-      (should (string-match-p "the parser is built" (romacs-agent-brief session)))
+      (should (string-match-p "the parser is built" (romacs-agent-brief-text session)))
       (let ((note (car (romacs-agent-renew-tests--notes session)))
             (manifest (romacs-agent-renew-tests--manifest session)))
         (should (equal (gethash "harness" note) "codex"))
@@ -630,7 +630,7 @@ are, unless `romacs-agent-renew-tests--in-journal'."
         (should (equal (gethash "why" note) "clear"))
         (should (equal (gethash "brief" note) "")))
       (should-not (equal (romacs-agent-harness-session session) old))
-      (should-not (romacs-agent-brief session)))))
+      (should-not (romacs-agent-brief-text session)))))
 
 (ert-deftest romacs-agent-renew-slash-clear-waits-for-the-turn ()
   (romacs-agent-renew-tests--with 'claude
@@ -704,10 +704,10 @@ are, unless `romacs-agent-renew-tests--in-journal'."
 (ert-deftest romacs-agent-renew-a-failed-write-keeps-the-brief ()
   (romacs-agent-renew-tests--with 'claude
     (romacs-agent-renew-tests--run session)
-    (let ((brief (romacs-agent-brief session)))
+    (let ((brief (romacs-agent-brief-text session)))
       (cl-letf (((symbol-function 'romacs-agent--line) (lambda (&rest _) (user-error "Session t has ended"))))
         (should-error (romacs-agent--input session "request") :type 'user-error))
-      (should (equal (romacs-agent-brief session) brief))
+      (should (equal (romacs-agent-brief-text session) brief))
       (romacs-agent--input session "request")
       (should (string-prefix-p brief (romacs-agent--text-of (gethash "content" (gethash "message" (car (car written))))))))))
 
@@ -828,7 +828,7 @@ there (`live') and ready; `outcome' the renewal's outcome cell."
     (let ((note (car (romacs-agent-renew-tests--notes session))))
       (should (equal (gethash "summary" note) "note"))
       (should (string-search "Handoff note, written by this session" (gethash "brief" note)))
-      (should (string-search "Goal: the parser. Next: its tests." (gethash "brief" note))))))
+      (should (string-search "Goal: the parser. Next: its tests." (gethash "handoff" note))))))
 
 (ert-deftest romacs-agent-renew-without-a-note-when-it-fails ()
   (romacs-agent-renew-tests--asking
@@ -924,7 +924,7 @@ there (`live') and ready; `outcome' the renewal's outcome cell."
             (romacs-agent--dispatch session)
             (should-not written)
             (setf (romacs-agent-caught-up session) t)
-            (let ((brief (romacs-agent-brief session))
+            (let ((brief (romacs-agent-brief-text session))
                   (romacs-agent-event-functions
                    (list (lambda (_ event)
                            (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors))))))
@@ -932,7 +932,7 @@ there (`live') and ready; `outcome' the renewal's outcome cell."
               (romacs-agent--dispatch session)
               (should (= (length written) 1))
               (should-not (romacs-agent-queue session))
-              (should-not (romacs-agent-brief session))
+              (should-not (romacs-agent-brief-text session))
               (romacs-agent--dispatch session)
               (should (= (length written) 1))
               (should (equal errors (when compact '("A message was not sent: Send the pending handoff before compacting"))))
@@ -957,13 +957,13 @@ there (`live') and ready; `outcome' the renewal's outcome cell."
      session (romacs-mcp--object "seq" 1 "note"
                                  (romacs-mcp--object "type" "renew" "brief" "Brief" "continue" "Continue")))
     (romacs-agent--record session (romacs-mcp--object "seq" 2 "note" (romacs-mcp--object "type" "run")))
-    (should (equal (romacs-agent-brief session) "Brief"))
+    (should (equal (romacs-agent-brief-text session) "Brief"))
     (romacs-agent--record
      session (romacs-mcp--object "seq" 3 "in"
                                  (romacs-mcp--object "type" "user" "romacsRequest" 1 "romacsBrief" t
                                                      "romacsOwn" "renew-continue"
                                                      "message" (romacs-mcp--object "content" "Continue"))))
-    (should-not (romacs-agent-brief session))
+    (should-not (romacs-agent-brief-text session))
     (romacs-agent--record
      session (romacs-mcp--object "seq" 4 "out" (romacs-mcp--object "type" "result" "result" "Finished")))
     (should (equal (cadar (romacs-agent-ends session)) "Finished"))))

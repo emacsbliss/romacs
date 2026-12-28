@@ -546,7 +546,7 @@ attach."
                             (expand-file-name "journal.jsonl" dir) nil 'silent)
             (process-put old 'ring-host t))
           (process-put old 'host-run "same")
-          (setf (romacs-agent-brief s) "Carry this over")
+          (setf (romacs-agent-brief s) '(:brief "Carry this over"))
           (cl-letf (((symbol-function 'romacs-agent--read-status) (lambda (_) (romacs-mcp--object "hostRun" "same")))
                     ((symbol-function 'romacs-agent--kept) #'ignore)
                     ((symbol-function 'romacs-agent--fold-now) #'ignore)

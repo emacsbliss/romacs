@@ -11,8 +11,9 @@
 ;; that never came up, a watch that could not tell how its unit ended.
 ;;
 ;; One JSON line an issue, appended to issues.jsonl in the agents' state
-;; root: its time, kind, session and details.  Only live events are
-;; logged, never a replay.  romacs_orchestration_issues counts them by
+;; root: its time, kind, session and details. Log live events and the first
+;; sight of each unread type or reason, including in history. The latter
+;; never name a session. romacs_orchestration_issues counts issues by
 ;; kind, with the latest of each.
 
 ;;; Code:
@@ -49,23 +50,29 @@ with a result this regexp does not find is an issue (`result-shape')."
 DETAILS a plist of names and values.  It never signals: logging never
 stands in the way of what it logs."
   (with-demoted-errors "romacs-agent-issues: %S"
-    (romacs-agent-issues--write kind session details)))
+    (romacs-agent-issues--append (apply #'romacs-agent-issues--line kind session details))))
 
 (defvar romacs-agent-issues--rotating nil
   "Non-nil while a turn that may put the full log aside waits for its size.
 A second one would then put the new log in place of the full one.")
 
-(defun romacs-agent-issues--write (kind session details)
-  (let* ((file (romacs-agent-issues--file))
-         (id (if (stringp session) session (and session (romacs-agent-id session))))
+(defun romacs-agent-issues--line (kind session &rest details)
+  "Encode one issue of KIND about SESSION with DETAILS."
+  (let* ((id (if (stringp session) session (and session (romacs-agent-id session))))
          (object (romacs-mcp--object "t" (float-time) "kind" (symbol-name kind) "session" (or id :null)))
          (fields (romacs-mcp--object)))
+    ;; A label is optional. Logging must not load a session.
     (when-let* ((session (if (stringp session) (romacs-agent-loaded session) session))
                 (title (romacs-agent-title session)))
       (puthash "title" (romacs-agent-issues--value title) object))
     (cl-loop for (name value) on details by #'cddr
              do (puthash (substring (symbol-name name) 1) (romacs-agent-issues--value value) fields))
     (puthash "details" fields object)
+    (concat (json-serialize object :null-object :null :false-object :false) "\n")))
+
+(defun romacs-agent-issues--append (lines &optional batch)
+  "Append LINES together. Separate a BATCH from a torn last issue."
+  (let ((file (romacs-agent-issues--file)))
     (make-directory (file-name-directory file) t)
     (unless romacs-agent-issues--rotating
       (setq romacs-agent-issues--rotating t)
@@ -73,9 +80,14 @@ A second one would then put the new log in place of the full one.")
           (when (> (or (file-attribute-size (file-attributes file)) 0) romacs-agent-issues--limit)
             (rename-file file (concat file ".1") t))
         (setq romacs-agent-issues--rotating nil)))
-    (let ((coding-system-for-write 'utf-8-unix))
-      (write-region (concat (json-serialize object :null-object :null :false-object :false) "\n")
-                    nil file t 'silent))))
+    (when-let* ((size (and batch (file-attribute-size (file-attributes file))))
+                ((> size 0)))
+      (with-temp-buffer
+        (insert-file-contents-literally file nil (1- size) size)
+        (unless (eq (char-after (point-min)) ?\n) (setq lines (concat "\n" lines)))))
+    (let ((coding-system-for-write 'utf-8-unix)
+          (inhibit-quit (or batch inhibit-quit)))
+      (write-region lines nil file t 'silent))))
 
 ;;; What sessions' events say
 
@@ -126,6 +138,7 @@ text is kept: only its size."
 
 (defun romacs-agent-issues--on-event (session event)
   "Log what EVENT, a live one of SESSION's, says went wrong."
+  (romacs-agent--unknown (romacs-agent-harness session) event)
   (when (memq (plist-get event :type) '(done exit unstarted selection))
     (let ((delegated (plist-get (romacs-agent-options session) :parent))
           (type (plist-get event :type)))
@@ -159,6 +172,49 @@ text is kept: only its size."
               (to (plist-get (plist-get event :to) :provider)))
           (unless (equal from to) (romacs-agent-issues-record 'moved session :from from :to to))))))))
 
+(defvar romacs-agent-issues--pending nil)
+(defvar romacs-agent-issues--seeded nil)
+
+(defun romacs-agent-issues--seed ()
+  "Remember names still in the issues log, including its rotated part."
+  (let ((seen romacs-agent--unread-seen))
+    (dolist (issue (ignore-errors (romacs-agent-issues-read nil "unread")))
+      (when-let* ((fields (gethash "details" issue))
+                  (harness (romacs-agent--unread-harness fields "harness"))
+                  (reason (romacs-agent--string-field fields "reason"))
+                  (key (romacs-agent--unread-key seen harness reason t))
+                  ;; Never let a malformed or excess name stand for a bucket.
+                  ((equal reason (cadr key))))
+        (puthash key 'logged seen))))
+  (setq romacs-agent-issues--seeded t))
+
+(defun romacs-agent-issues--publish ()
+  "Publish pending names together. Retry a failed batch once a minute."
+  ;; Keep the queue attached across waits. New names are pushed in front
+  ;; of BATCH and a nonempty queue already owns the one timer.
+  (let (batch written)
+    (unwind-protect
+        (with-demoted-errors "romacs-agent-issues: %S"
+          (unless romacs-agent-issues--seeded (romacs-agent-issues--seed))
+          (setq batch romacs-agent-issues--pending)
+          (when-let* ((lines (cl-loop for (harness reason) in batch
+                                      unless (eq (gethash (list harness reason) romacs-agent--unread-seen) 'logged)
+                                      collect (romacs-agent-issues--line 'unread nil :harness harness :reason reason))))
+            (romacs-agent-issues--append (apply #'concat lines) t))
+          (setq written t))
+      (if written
+          (setq romacs-agent-issues--pending
+                (cl-loop for tail on romacs-agent-issues--pending
+                         until (eq tail batch) collect (car tail)))
+        ;; An interrupted append may have saved some rows. Read them back on retry.
+        (setq romacs-agent-issues--seeded nil))
+      (when romacs-agent-issues--pending
+        (run-at-time (if written 0 60) nil #'romacs-agent-issues--publish)))))
+
+(setq romacs-agent-unread-function
+      (lambda (harness reason)
+        (unless romacs-agent-issues--pending (run-at-time 0 nil #'romacs-agent-issues--publish))
+        (push (list harness reason) romacs-agent-issues--pending)))
 (add-hook 'romacs-agent-event-functions #'romacs-agent-issues--on-event)
 
 ;;; Tool calls
@@ -206,14 +262,18 @@ when given, oldest first, each a table."
            (romacs-agent-issues--read-file file since kind))))
 
 (defun romacs-agent-issues--read-file (file since kind)
-  (let (issues)
+  ;; First sight needs just the unread rows. Skip unrelated lines before
+  ;; parsing, then verify the field since the name may also occur in details.
+  (let ((needle (and (stringp kind) (json-serialize kind)))
+        (case-fold-search nil)
+        issues)
     (when (file-readable-p file)
       (with-temp-buffer
         (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
         (goto-char (point-min))
-        (while (not (eobp))
-          (let ((issue (ignore-errors (json-parse-string (buffer-substring (point) (line-end-position))
-                                                         :null-object :null :false-object :false))))
+        (while (and (not (eobp)) (or (not needle) (search-forward needle nil t)))
+          (let* ((line (buffer-substring (line-beginning-position) (line-end-position)))
+                 (issue (ignore-errors (json-parse-string line :null-object :null :false-object :false))))
             (when (and (hash-table-p issue)
                        (or (not since) (>= (or (gethash "t" issue) 0) since))
                        (or (not kind) (equal (gethash "kind" issue) kind)))
@@ -257,7 +317,8 @@ latest (default 3), latest first."
 examples of each: tool-refused and tool-error (a romacs_task_* or delegate call refused or failing), crossed (a \
 task's result made before messages its parent sent meanwhile), no-result, failed, result-shape (a result its \
 role's shape does not fit, as a review with no verdict), limit, moved (to another instance), resume-failed, \
-historical watch-unknown. hours: only the last N hours; kind: one kind; examples: how many of each (default 3)."
+unread (first sight of a harness record or construct without a reader), historical watch-unknown. \
+hours: only the last N hours; kind: one kind; examples: how many of each (default 3)."
  (romacs-mcp--schema '(("instance" . "string") ("hours" . "number") ("kind" . "string") ("examples" . "integer")) nil)
  #'romacs-agent-issues--tool
  (romacs-mcp--object "readOnlyHint" t))

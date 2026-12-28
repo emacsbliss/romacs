@@ -176,9 +176,16 @@ Lisp caller's string can hold) goes to no harness and no store."
 
 (defun romacs-agent-item-notice (item)
   "The report marked on all of ITEM, never a user's draft."
-  (when-let* (((not (romacs-agent-item-user item))) (text (romacs-agent-item-text item))
-              (notice (get-text-property 0 'romacs-agent-notice text)))
-    (unless (next-single-property-change 0 'romacs-agent-notice text) notice)))
+  (unless (or (romacs-agent-item-user item) (romacs-agent-item-messages item))
+    (let ((text (romacs-agent-item-text item)))
+      (if-let* ((own (romacs-agent-item-own item)))
+          (list :from "Romacs" :text text
+                :state (pcase own
+                         ("renew-note" "handoff note")
+                         ("limit-continue" "continues after the usage limit")
+                         (_ "continues after renewal")))
+        (unless (next-single-property-change 0 'romacs-agent-notice text)
+          (get-text-property 0 'romacs-agent-notice text))))))
 
 (defun romacs-agent-store--item-object (item)
   "Encode queued ITEM as a JSON-serializable hash table."

@@ -86,7 +86,7 @@ fn is_claude_name(name: &str) -> bool {
     })
 }
 
-fn is_uuid(s: &str) -> bool {
+pub(crate) fn is_uuid(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 36
         && b[8] == b'-' && b[13] == b'-' && b[18] == b'-' && b[23] == b'-'

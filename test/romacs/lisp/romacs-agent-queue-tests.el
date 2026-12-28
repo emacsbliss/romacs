@@ -542,7 +542,7 @@ error event raised on a session, newest first, and `sent' each line written."
   (romacs-agent-queue-tests--failing
     (let ((romacs-agent--sessions (make-hash-table :test #'equal)))
       (puthash (romacs-agent-id session) session romacs-agent--sessions)
-      (setf (romacs-agent-brief session) "brief"
+      (setf (romacs-agent-brief session) '(:brief "brief")
             (romacs-agent-driver-state session)
             (list :ready t :renew-continuation (string-to-multibyte (unibyte-string ?g ?o #o351))))
       (let ((romacs-agent-event-functions

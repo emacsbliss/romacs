@@ -11,9 +11,10 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-markdown)
+(require 'romacs-agent-drivers)
 
 (defconst romacs-agent-codex-markup--open
-  (rx (or ":codex-file-citation{" "::code-comment{" "::browser-complete{"
+  (rx (or ":codex-file-citation{" (seq "::" (+ (in "a-zA-Z0-9_-")) "{")
           (group bol "<oai-mem-citation>\n<citation_entries>\n" (* (not "<")) "</citation_entries>" (+ "\n")
                  "<rollout_ids>\n" (* (not "<")) "</rollout_ids>\n</oai-mem-citation>" (* space) eos)))
   "Desktop directive starts or a complete trailing memory citation.")
@@ -38,37 +39,66 @@
 
 (defun romacs-agent-codex-markup--literal (text)
   "Use code spans where Markdown escapes would show in chat."
-  (if (not (string-match-p "[][~*_`<>\\\\]" text)) text
+  (when (string-match-p "[\r\n]" text) (setq text (decode-coding-string (json-serialize text) 'utf-8)))
+  (if (not (string-match-p "[][{}&|~*_`<>\\\\]" text)) text
     (let ((at 0) (width 1) (pad (if (or (string-prefix-p "`" text) (string-suffix-p "`" text)) " " "")))
       (while (string-match "`+" text at)
         (setq at (match-end 0) width (max width (1+ (- at (match-beginning 0))))))
       (let ((ticks (make-string width ?`))) (concat ticks pad text pad ticks)))))
 
+(defun romacs-agent-codex-markup--file-destination (path)
+  "Read PATH without expanding it, or return nil if expansion could expose a host."
+  (if-let* ((host (file-remote-p path 'host 'never)))
+      (cons host (or (file-remote-p path 'localname 'never) ""))
+    ;; Only the opener knows the base directory.  Expanding here could
+    ;; contact a host if removing components exposes a remote prefix.
+    (unless (string-match-p (rx (or "//" "/./" (seq (or bos "/") "../"))
+                                (* (not (in "/:"))) ":")
+                            path)
+      (cons nil path))))
+
+(defun romacs-agent-codex-markup--destination (path)
+  "Return (HOST . PATHNAME) for a linkable PATH, with nil HOST for local files."
+  (when (and path (not (string-blank-p path)) (not (string-match-p "[<>[:cntrl:]\\\\]" path)))
+    (let ((case-fold-search t)
+          (https "\\`https://\\([^@/?#[:space:]]+\\)\\(/[^?#[:space:]]*\\)?\\(?:[?#][^[:space:]]*\\)?\\'"))
+      (cond
+       ((string-match https path)
+        (cons (match-string 1 path) (or (match-string 2 path) "")))
+       ((string-match-p "#\\|\\`[[:alpha:]][[:alnum:]+.-]*:" path) nil)
+       (t (romacs-agent-codex-markup--file-destination path))))))
+
 (defun romacs-agent-codex-markup--link (path place fragment)
-  "Link PATH with PLACE after its name and FRAGMENT after its target."
-  (when (and path (not (string-empty-p path))
-             (not (string-match-p "[<>#\n\r\\\\]\\|\\`[[:alpha:]][[:alnum:]+.-]*:" path)))
-    (let* ((target (concat path fragment))
-           (name (file-name-nondirectory (directory-file-name path)))
-           (label (concat (if (string-empty-p name) path name) place)))
-      (format "[%s](%s)" (romacs-agent-codex-markup--literal label)
+  "Link PATH with its name, host and PLACE.  Append FRAGMENT if absent."
+  (when-let* ((destination (romacs-agent-codex-markup--destination path)))
+    (let* ((host (car destination))
+           ;; A segment like /ssh:h: inside the pathname is just text.
+           (name (car (last (split-string (cdr destination) "/" t))))
+           (label (cond ((not name) (or host path))
+                        (host (format "%s (%s)" name host))
+                        (t name)))
+           (target (string-replace "&" "&amp;" (concat path (unless (string-search "#" path) fragment)))))
+      (format "[%s](%s)" (romacs-agent-codex-markup--literal (concat label place))
               (if (string-match-p "[ ()]" target) (concat "<" target ">") target)))))
 
 (defun romacs-agent-codex-markup--citation (fields)
-  "A citation showing all locators in FIELDS, nil if any would be lost."
-  (let ((page (cdr (assoc "page_number" fields))) (sheet (cdr (assoc "sheet" fields)))
-        (locators '("object_kind" "object_id" "label")))
-    (when (and (or (not page) (string-match-p "\\`[1-9][0-9]*\\'" page))
-               (cl-loop for ((key . value) . rest) on fields always
-                        (and (or (member key locators) (member key '("path" "purpose" "artifact_kind" "mode"
-                                                                     "page_number" "sheet" "range")))
-                             (not (assoc key rest)) (not (string-empty-p value)))))
-      (romacs-agent-codex-markup--link
-       (cdr (assoc "path" fields))
-       (concat (and page (concat ", p. " page)) (and sheet (concat ", " sheet))
-               (when-let* ((range (cdr (assoc "range" fields)))) (concat (if sheet " " ", ") range))
-               (mapconcat (lambda (k) (when-let* ((v (cdr (assoc k fields)))) (concat ", " v))) locators ""))
-       (and page (concat "#page=" page))))))
+  "Render FIELDS as a citation, or return nil when there are no fields."
+  (when-let* ((rest (reverse fields)))
+    (cl-flet ((take (key &optional pattern)
+                (when-let* ((pair (assoc key rest)) ((string-match-p (or pattern ".") (cdr pair))))
+                  (setq rest (delq pair rest))
+                  (cdr pair))))
+      (let* ((path (take "path")) (page (take "page_number" "\\`[1-9][0-9]*\\'"))
+             (sheet (take "sheet")) (range (take "range"))
+             (place (concat (and page (concat ", p. " page)) (and sheet (concat ", " sheet))
+                            (and range (concat (if sheet " " ", ") range))
+                            (mapconcat (lambda (k) (when-let* ((v (take k))) (concat ", " v)))
+                                       '("object_kind" "object_id" "label") "")))
+             (link (romacs-agent-codex-markup--link path place (and page (concat "#page=" page))))
+             (extra (cl-loop for (k . v) in (if link rest (reverse fields))
+                             unless (and link (member k '("purpose" "artifact_kind" "mode")))
+                             collect (romacs-agent-codex-markup--literal (concat k "=" v)))))
+        (string-join (if link (cons link extra) extra) " ")))))
 
 (defun romacs-agent-codex-markup--comment-body (beg body)
   "Keep BODY inside a list item at BEG."
@@ -97,7 +127,9 @@
                  (or (romacs-agent-codex-markup--link file place (concat "#L" start))
                      (romacs-agent-codex-markup--literal (concat file place)))
                  "\n\n" (romacs-agent-codex-markup--comment-body beg body))))
-      ("::browser-complete{" (and title (not (string-empty-p title)) title)))))
+      ("::browser-complete{" (and title (not (string-empty-p title)) title))
+      (_ (when (memq (char-before beg) '(nil ?\s ?\t ?\n))
+           (romacs-agent--unread 'codex (substring open 2 -1)))))))
 
 (defun romacs-agent-codex-markup (text)
   "Replacements for desktop directives in finished Codex reply TEXT.
@@ -118,9 +150,10 @@ syntax colouring and the stream's earlier, possibly partial, faces."
                         (open (match-string 0)))
               (if (match-beginning 1)
                   (push (list (1- beg) (1- (point)) "") edits)
-                (when-let* ((fields (romacs-agent-codex-markup--attributes))
-                            (markdown (romacs-agent-codex-markup--directive open fields beg)))
-                  (push (list (1- beg) (point) markdown) edits)))))
+                (let ((fields (romacs-agent-codex-markup--attributes)))
+                  (when-let* (((or fields (eq (char-after) ?})))
+                              (markdown (romacs-agent-codex-markup--directive open fields beg)))
+                    (push (list (1- beg) (point) markdown) edits))))))
           edits)))))
 
 (provide 'romacs-agent-codex-markup)
