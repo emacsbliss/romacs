@@ -321,5 +321,63 @@
       (should (equal "Answer" (string-trim (plist-get (car items) :text)))))
     (should (equal (plist-get delta :text) (concat raw "\n")))))
 
+(ert-deftest romacs-agent-reader-live-failed-done ()
+  (let* ((o #'romacs-mcp--object)
+         (err (funcall o "message" "Refused"))
+         (rpc (funcall o "id" "turn/start:4" "error" err))
+         (exec (funcall o "type" "turn.failed" "error" err))
+         (result (funcall o "type" "result" "is_error" t "result" "partial" "errors" ["Refused"])))
+    (dolist (events (list (romacs-agent--codex-decode 'out rpc nil)
+                          (romacs-agent--codex-decode 'out exec nil)
+                          (romacs-agent--claude-decode-output result nil)
+                          (romacs-agent--agy-answer nil "session/prompt:1" (funcall o "error" err))
+                          '((:type done :error t :text "Refused"))))
+      (should (equal (romacs-agent-handoff-items events) '((:role tool :text "Error: Refused")))))))
+
+(ert-deftest romacs-agent-reader-history-failed-done ()
+  (let* ((o #'romacs-mcp--object)
+         (event (lambda (payload) (funcall o "type" "event_msg" "timestamp" "2026-12-24T09:00:00Z" "payload" payload)))
+         (events (romacs-agent-codex-history--events
+                  (list (funcall event (funcall o "type" "user_message" "message" "Read"))
+                        (funcall event (funcall o "type" "task_complete" "error" (funcall o "message" "Closed")))))))
+    (should (equal (romacs-agent-handoff-items events)
+                   '((:role user :text "Read") (:role tool :text "Error: Closed"))))))
+
+(ert-deftest romacs-agent-reader-failure-after-delta ()
+  (let* ((o #'romacs-mcp--object)
+         (delta (romacs-agent--codex-notified nil "item/agentMessage/delta" (funcall o "itemId" "m" "delta" "First")))
+         (done (romacs-agent--codex-done (funcall o "status" "failed" "error" (funcall o "message" "Closed"))
+                                         "First" nil)))
+    (should (equal (romacs-agent-handoff-items (append delta (list done)))
+                   '((:role assistant :text "First") (:role tool :text "Error: Closed"))))))
+
+(ert-deftest romacs-agent-reader-failure-echo-is-turn-local ()
+  (let* ((o #'romacs-mcp--object)
+         (error-line (funcall o "type" "assistant" "isApiErrorMessage" t "message"
+                              (funcall o "content" (vector (funcall o "type" "text" "text" "Retry")))))
+         (error-events (romacs-agent--claude-decode-output error-line nil))
+         (done (romacs-agent--claude-decode-output (funcall o "type" "result" "is_error" t "result" "Retry") nil))
+         (failure '(:role tool :text "Error: Retry")))
+    (should (equal (romacs-agent-handoff-items (append error-events done)) (list failure)))
+    (should (equal (romacs-agent-handoff-items (append error-events done done)) (list failure failure)))
+    (should (equal (romacs-agent-handoff-items (append error-events '((:type error :text "Other")) done))
+                   (list failure '(:role tool :text "Error: Other"))))))
+
+(defun romacs-agent-reader-tests--citation-only ()
+  (let ((raw (concat "\n<oai-mem-citation>\n<citation_entries>\nMEMORY.md:1-3|note=[why]\n</citation_entries>\n"
+                     "<rollout_ids>\n123\n</rollout_ids>\n</oai-mem-citation>")))
+    (mapcar (lambda (ev) (romacs-agent-reply-author 'codex ev))
+            (romacs-agent-codex-history--events
+             (list (romacs-agent-transcript-parse (romacs-agent-replies--raw "citation" raw)))))))
+
+(ert-deftest romacs-agent-reader-handoff-blank ()
+  (should-not (romacs-agent-handoff-items (romacs-agent-reader-tests--citation-only))))
+
+(ert-deftest romacs-agent-reader-task-blank ()
+  (let ((events (romacs-agent-reader-tests--citation-only)))
+    (should (equal "streaming" (plist-get (car (romacs-agent-task-read-items (list (car events)) "messages")) :status)))
+    (dolist (view '("messages" "activity"))
+      (should-not (romacs-agent-task-read-items events view)))))
+
 (provide 'romacs-agent-contract-reader-tests)
 ;;; romacs-agent-contract-reader-tests.el ends here

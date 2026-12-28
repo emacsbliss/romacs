@@ -140,12 +140,12 @@ every sender."
 
 (defun romacs-agent-handoff-items (events)
   "A thread's EVENTS as requests, context, calls and complete replies."
-  (let (items streamed reply)
+  (let (items streamed reply errors)
     (dolist (event events)
       (unless (plist-get event :parent)
-        (let ((type (plist-get event :type)) (text (plist-get event :text)))
+        (let* ((type (plist-get event :type)) (text (plist-get event :text))
+               (failed (and (eq type 'done) (plist-get event :error))))
           (pcase type
-            ('error (push (list :role 'tool :text (concat "Error: " text)) items))
             ('gap (push (list :role 'note :text text) items))
             ('input (dolist (item (romacs-agent-handoff--input event)) (push item items)))
             ('arrival (push (list :role 'tool :text (or (plist-get event :full) text)) items))
@@ -153,7 +153,7 @@ every sender."
             ('tool (when (eq (plist-get event :state) 'started)
                      (push (list :role 'tool :text (romacs-agent-handoff-tool-line event)) items)))
             ((or 'message-end 'done)
-             (if (and (eq type 'done) (not (plist-get event :error)) (stringp text) (not (string-blank-p text)))
+             (if (and (eq type 'done) (not failed) (stringp text) (not (string-blank-p text)))
                  (if (and reply (romacs-agent-handoff-same-reply-p reply event))
                      (plist-put reply :text text)
                    (push event items))
@@ -161,12 +161,17 @@ every sender."
                  (setq reply (plist-put message :harness (plist-get event :harness)))
                  (push reply items)))
              (setq streamed nil)))
+          (when-let* ((why (if (eq type 'error) text (and failed (or (plist-get event :reason) text))))
+                      ((and (stringp why) (not (string-blank-p why)) (not (and failed (member why errors))))))
+            (push why errors)
+            (push (list :role 'tool :text (concat "Error: " why)) items))
+          (when (memq type '(gap input done)) (setq errors nil))
           (when (memq type '(gap input arrival done)) (setq reply nil streamed nil)))))
-    ;; Only replies are still raw here, after the last result replaced its echo.
-    (mapcar (lambda (item)
-              (if (plist-get item :role) item
-                (list :role 'assistant :text (romacs-agent-reply-text (plist-get item :harness) (plist-get item :text)))))
-            (nreverse items))))
+    ;; Compare raw replies before projecting the surviving text.
+    (cl-loop for item in (nreverse items)
+             for text = (unless (plist-get item :role)
+                          (romacs-agent-reply-text (plist-get item :harness) (plist-get item :text)))
+             unless (and text (string-blank-p text)) collect (if text (list :role 'assistant :text text) item))))
 
 (declare-function romacs-agent-history-events "romacs-agent-history-read")
 (declare-function romacs-agent-history-first-request "romacs-agent-history-read" (harness imported))
