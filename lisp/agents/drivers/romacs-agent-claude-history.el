@@ -87,11 +87,15 @@ there, Claude Code resumes from that one and writes to it."
            (and (= (length content) 1) (equal (gethash "type" (aref content 0)) "text"))
          (or (eq (gethash "interruptedByCancel" line) t) (not (stringp (gethash "promptId" line)))))))
 
+(defun romacs-agent-claude-history--origin-kind (record)
+  "Claude's explicit origin for a user RECORD or queued attachment."
+  (let ((origin (gethash "origin" record)))
+    (and (hash-table-p origin) (romacs-agent--value (gethash "kind" origin)))))
+
 (defun romacs-agent-claude-history--user (line turn &optional requests)
   "Project a Claude user LINE in TURN, checking REQUESTS before text heuristics."
   (let* ((content (map-nested-elt line '("message" "content")))
-         (origin (gethash "origin" line))
-         (kind (and (hash-table-p origin) (romacs-agent--value (gethash "kind" origin))))
+         (kind (romacs-agent-claude-history--origin-kind line))
          (source (gethash "promptSource" line))
          (stamp (gethash "timestamp" line))
          (case-fold-search nil)
@@ -140,7 +144,7 @@ at the end of the last page closes provisionally."
           (cond
            ((not (hash-table-p line)) (push line events))
            ((or (eq (gethash "isSidechain" line) t)
-                (and (eq (gethash "isMeta" line) t) (not (equal (map-nested-elt line '("origin" "kind")) "peer")))))
+                (and (eq (gethash "isMeta" line) t) (not (equal (romacs-agent-claude-history--origin-kind line) "peer")))))
            (t
             (pcase (gethash "type" line)
               ((and "user" (guard (eq (gethash "isCompactSummary" line) t)))
@@ -178,11 +182,10 @@ at the end of the last page closes provisionally."
 (defun romacs-agent-claude-history--queued-peer (origin id stamp text)
   "Use the peer projector only for a complete structured ORIGIN.
 Keep ID and STAMP from the queued send, and TEXT for a recorded send."
-  (when (and (hash-table-p origin) (equal (gethash "kind" origin) "peer")
-             (cl-every (lambda (key)
-                         (let ((field (gethash key origin)))
-                           (and (stringp field) (not (string-blank-p field)))))
-                       '("name" "from" "body")))
+  (when (cl-every (lambda (key)
+                    (let ((field (gethash key origin)))
+                      (and (stringp field) (not (string-blank-p field)))))
+                  '("name" "from" "body"))
     (let ((line (make-hash-table :test #'equal)))
       (puthash "origin" origin line)
       (puthash "uuid" id line)
@@ -203,7 +206,9 @@ both forms of one send.  We do not scan other pages for duplicates."
         (unless (gethash id seen)
           (puthash id t seen)
           (append (list :steer t :at (car entry))
-                  (or (romacs-agent-claude-history--queued-peer (gethash "origin" attachment) id stamp text)
+                  (or (pcase (romacs-agent-claude-history--origin-kind attachment)
+                        ("human" (list :type 'input :text text :uuid id :time (romacs-agent-transcript-time stamp)))
+                        ("peer" (romacs-agent-claude-history--queued-peer (gethash "origin" attachment) id stamp text)))
                       (romacs-agent-transcript-unknown id text (romacs-agent-transcript-time stamp)))))))))
 
 (defun romacs-agent-claude-history--page-records (items)
