@@ -130,26 +130,28 @@ steers the current turn instead of starting another."
     (or (romacs-agent-claude-history--prompt line text (romacs-agent-transcript-attributed-p send) t)
         (list (romacs-agent-transcript-unknown id text (romacs-agent-transcript-time stamp))))))
 
-(defun romacs-agent-claude-history--output-p (line text)
-  "Whether LINE can be Claude's local command output with body TEXT.
-The output is a child of the command, without a turn of its own.
-Older logs lack rowSource.  Check sends and explicit authors first."
-  (and (string-match-p "\\`[ \t\n]*<local-command-" text)
-       (not (gethash "promptSource" line))
-       (not (gethash "turnAttributionKey" line))
-       (or (not (gethash "rowSource" line))
-           (and (equal (gethash "rowSource" line) "local")
-                (stringp (gethash "parentUuid" line))))))
-
-(defun romacs-agent-claude-history--output (text)
-  "Read the body of one stdout or stderr record from TEXT.
-Return nil for an unknown wrapper so the page counts it as unread."
-  (when (string-match (concat "\\`[ \t\n]*<local-command-\\(stdout\\|stderr\\)>"
-                              "\\(\\(?:.\\|\n\\)*\\)</local-command-\\1>[ \t\n]*\\'") text)
-    (list (list :type 'status :text (string-trim (match-string 2 text))))))
+(defun romacs-agent-claude-history--output (line text)
+  "Read command output in LINE after checking senders.  Return nil for input.
+Without rowSource, only a complete wrapper identifies output.  A local
+child with an unfamiliar wrapper still has text worth showing."
+  (let ((source (gethash "rowSource" line))
+        (case-fold-search nil))
+    (when (and (not (gethash "promptSource" line))
+               (not (gethash "turnAttributionKey" line))
+               (or (not source) (and (equal source "local") (stringp (gethash "parentUuid" line))))
+               (string-match-p "\\`[ \t\n]*<local-command-" text))
+      (let ((body (when (string-match (concat "\\`[ \t\n]*<local-command-\\(stdout\\|stderr\\)>"
+                                              "\\(\\(?:.\\|\n\\)*\\)</local-command-\\1>[ \t\n]*\\'") text)
+                    (match-string 2 text))))
+        (cond
+         ((and body (not (string-match-p "</?local-command-" body))) (string-trim body))
+         (source
+          (romacs-agent--unread 'claude "user")
+          (string-join (split-string text "</?local-command-[^>\n]+>" t "[ \t\n]+") "\n")))))))
 
 (defun romacs-agent-claude-history--user (line turn &optional requests)
-  "Project a Claude user LINE in TURN, checking REQUESTS before text heuristics."
+  "Project a Claude user LINE in TURN, checking REQUESTS before text heuristics.
+Return `empty' for a command with no output, nil for a missed record."
   (let* ((content (map-nested-elt line '("message" "content")))
          (stamp (gethash "timestamp" line))
          (case-fold-search nil)
@@ -172,8 +174,8 @@ Return nil for an unknown wrapper so the page counts it as unread."
      ((romacs-agent-claude-history--interrupted-p line content text)
       (list (list :type 'done :error t :interrupted t :reason text
                   :duration (romacs-agent-transcript-duration turn stamp))))
-     ((romacs-agent-claude-history--output-p line text)
-      (romacs-agent-claude-history--output text))
+     ((when-let* ((output (romacs-agent-claude-history--output line text)))
+        (if (string-empty-p output) 'empty (list (list :type 'status :text output)))))
      (t (romacs-agent-claude-history--input line text)))))
 
 (defun romacs-agent-claude-history--close-turn (events turn last provisional)
@@ -184,6 +186,12 @@ A turn begun above this page ends here only when it showed something."
       (cons (append (list :type 'done :duration duration)
                     (and provisional (list :provisional t)))
             events))))
+
+(defun romacs-agent-claude-history--hidden-p (line)
+  "Skip sidechains and metadata in LINE, except messages from peers."
+  (or (eq (gethash "isSidechain" line) t)
+      (and (eq (gethash "isMeta" line) t)
+           (not (equal (romacs-agent-claude-history--origin-kind line) "peer")))))
 
 (defun romacs-agent-claude-history--events (objects &optional above below requests)
   "Read transcript OBJECTS, optionally tagged by coordinate, as events.
@@ -203,8 +211,7 @@ at the end of the last page closes provisionally."
            ((and tagged (equal (gethash "type" line) "attachment"))
             (dolist (event (romacs-agent-claude-history--queued line requests))
               (emit (cl-list* :steer t event) at)))
-           ((or (eq (gethash "isSidechain" line) t)
-                (and (eq (gethash "isMeta" line) t) (not (equal (romacs-agent-claude-history--origin-kind line) "peer")))))
+           ((romacs-agent-claude-history--hidden-p line))
            (t
             (pcase (gethash "type" line)
               ((and "user" (guard (eq (gethash "isCompactSummary" line) t)))
@@ -212,10 +219,11 @@ at the end of the last page closes provisionally."
               ("user"
                (let ((batch (romacs-agent-claude-history--user line turn requests)))
                  (unless batch (romacs-agent--unread 'claude "user"))
-                 (pcase (plist-get (car batch) :type)
-                   ('done (setq turn nil))
-                   ((or 'meta 'input 'arrival) (close) (setq turn (gethash "timestamp" line))))
-                 (dolist (event batch) (emit event at))))
+                 (unless (eq batch 'empty)
+                   (pcase (plist-get (car batch) :type)
+                     ('done (setq turn nil))
+                     ((or 'meta 'input 'arrival) (close) (setq turn (gethash "timestamp" line))))
+                   (dolist (event batch) (emit event at)))))
               ("assistant"
                (let* ((message (gethash "message" line))
                       (name (and (hash-table-p message) (gethash "model" message)))

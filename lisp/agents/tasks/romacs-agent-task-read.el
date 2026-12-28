@@ -422,10 +422,10 @@ reader ends a turn where the log ends, :provisional, though it may go on
       events)))
 
 (defun romacs-agent-task-read-items (events view)
-  "EVENTS, a history's in order, as items in VIEW, \"messages\" (the
-user's prompts, messages from other sessions, wakes and the assistant's
-messages) or \"activity\" (those with tool calls, turn ends and
-notices): chronological plists of :id :type :status :title :text :time.
+  "Read EVENTS in order as items in VIEW.
+\"messages\" includes prompts, command notices, messages from other sessions,
+wakes and assistant messages.  \"activity\" adds tool calls, turn ends and
+other notices.  Each item is a plist with :id :type :status :title :text :time.
 A message still streaming at the end is an item, its status streaming;
 a turn end only its harness's next event confirms is none yet."
   (let ((fold (romacs-agent-task-read--fold-make :activity (equal view "activity"))))

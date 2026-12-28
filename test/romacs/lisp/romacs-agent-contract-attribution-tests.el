@@ -1,10 +1,31 @@
-;;; romacs-agent-contract-attribution-tests.el --- Failed sender writes -*- lexical-binding: t; -*-
+;;; romacs-agent-contract-attribution-tests.el --- Missing sender records -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
 (let ((load-path (cons (file-name-directory load-file-name) load-path)))
   (require 'romacs-agent-test-state)
   (require 'romacs-agent-contract-verdict-tests))
+
+(ert-deftest romacs-agent-contract-prompts-output-as-input ()
+  "Keep explicit SDK turns and incomplete wrappers in old logs without a sender record."
+  (pcase-dolist (`(,text . ,fields)
+                 '(("<local-command-stdout>Compacted </local-command-stdout>"
+                    :rowSource "local" :parentUuid "cmd" :turnAttributionKey "mine" :promptSource "sdk")
+                   ("<local-command-stdout> what does this tag mean?")
+                   ("<local-command-other>Unknown</local-command-other>")))
+    (let* ((dir (make-temp-file "literal" t)) (file (expand-file-name "log" dir))
+           (romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      (unwind-protect
+          (progn
+            (romacs-agent-verdict--save file (append (list :type "user" :uuid "mine"
+                                                          :message (list :role "user" :content text)) fields))
+            (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk 'claude dir file)))
+              (should (string-search text (romacs-agent-verdict--chat 'claude chat)))
+              (should (equal text (plist-get first :text)))
+              (should (equal text (plist-get (car (romacs-agent-task-read-items task "messages")) :text)))
+              (should (equal (list (list :role 'user :text text)) (romacs-agent-handoff-items handoff)))
+              (should (zerop (hash-table-count romacs-agent--audit-counts)))))
+        (delete-directory dir t)))))
 
 (defun romacs-agent-attribution-tests--write (session)
   "Count send attempts in SESSION with the actual sender write."
