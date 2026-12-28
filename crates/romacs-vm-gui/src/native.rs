@@ -24,13 +24,18 @@ const CHAR_BITS: [(u32, i64); 4] = [(ALT, 1 << 22), (SUPER, 1 << 23), (HYPER, 1 
 /// terminal sent the control character TAB, RET or ESC.
 const GUI_CONTROL_KEYS: [char; 3] = ['i', 'm', '['];
 
-/// EVENT without its `Tracked` wrapper.
-#[must_use]
-pub fn unwrap_ref(mut event: &InputEvent) -> &InputEvent {
+fn unwrap_ref(mut event: &InputEvent) -> &InputEvent {
     while let InputEvent::Tracked { event: inner, .. } = event {
         event = inner;
     }
     event
+}
+
+/// Whether EVENT is a key the user typed. The platform's request to quit
+/// comes as a key too, but `AppKit` waits for its reply.
+#[must_use]
+pub fn is_typed(event: &InputEvent) -> bool {
+    matches!(unwrap_ref(event), InputEvent::Key { .. }) && romacs_display_runtime::thread_comm::is_discardable_user_input(event)
 }
 
 /// The id of the top-level frame EVENT came from, None for sentinel 0 or an

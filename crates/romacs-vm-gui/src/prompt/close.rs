@@ -3,13 +3,17 @@
 use super::{InputEvent, ServerState, Shared, discard::typed_at};
 use romacs_display_protocol::frame_time::{EventTime, observe_platform_now};
 
-/// The quit question a close asked. A key typed before it was on screen was
-/// meant for something else and answers nothing.
+/// The quit question a close asked. A key pressed before it was on screen,
+/// still held or not, was meant for something else and answers nothing.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Question {
     /// On screen once a paint after this one is drawn.
     Asked(u64),
     Shown(EventTime),
+}
+
+fn is_repeat(event: &InputEvent) -> bool {
+    matches!(event, InputEvent::Tracked { delivery, .. } if delivery.is_repeat())
 }
 
 impl Shared {
@@ -42,15 +46,18 @@ impl Shared {
         }
     }
 
-    /// Whether EVENT is a key typed before the close's question was on
-    /// screen. C-g ends the question whenever it was typed.
-    pub(crate) fn precedes_question(&self, event: &InputEvent) -> bool {
+    /// Whether the close's question, if it still WAITS for an answer, drops
+    /// EVENT: a key pressed before it was on screen. A repeat is one, as a
+    /// press since then has answered or cancelled the question. C-g ends the
+    /// question whenever it was typed.
+    pub(crate) fn question_refuses(&mut self, event: &InputEvent, waits: impl FnOnce() -> bool) -> bool {
+        if self.question.is_some() && !waits() { self.question = None; }
         let early = match self.question {
             None => false,
             Some(Question::Asked(_)) => true,
-            Some(Question::Shown(at)) => typed_at(event) < at,
+            Some(Question::Shown(at)) => typed_at(event) < at || is_repeat(event),
         };
-        early && matches!(crate::native::unwrap_ref(event), InputEvent::Key { .. }) && !crate::quit::is_quit_char(event)
+        early && crate::native::is_typed(event) && !crate::quit::is_quit_char(event)
     }
 
     // Defer a server's launch close to the ordinary frame dispatch after
@@ -85,21 +92,40 @@ mod tests {
 
     #[test]
     fn only_a_key_typed_once_the_question_is_drawn_answers_it() {
-        let early = typed('y', observe_platform_now());
+        let refuses = |shared: &mut Shared, event: &InputEvent| shared.question_refuses(event, || true);
+        let now = || typed('y', observe_platform_now());
+        let early = now();
         let mut shared = Shared { presentation: 7, ..Shared::default() };
-        assert!(!shared.precedes_question(&early));
+        assert!(!refuses(&mut shared, &early));
         shared.outlive_close(true).unwrap();
         shared.question_drawn((true, true));
-        assert!(shared.precedes_question(&typed('y', observe_platform_now())), "paint 7 is older than the question");
+        assert!(refuses(&mut shared, &now()), "paint 7 is older than the question");
+        let quit = InputEvent::Key { key: FrontendKey::Event("ns-power-off"), modifiers: 0, pressed: true, emacs_frame_id: 0 };
+        assert!(!refuses(&mut shared, &quit), "AppKit waits for the reply");
         shared.presentation = 8;
         shared.question_drawn((false, false));
-        assert!(shared.precedes_question(&typed('y', observe_platform_now())), "paint 8 is not drawn yet");
+        assert!(refuses(&mut shared, &now()), "paint 8 is not drawn yet");
         shared.question_drawn((true, true));
-        assert!(shared.precedes_question(&early), "typed before, read after");
-        assert!(!shared.precedes_question(&typed('y', observe_platform_now())));
+        assert!(refuses(&mut shared, &early), "typed before, read after");
+        assert!(!refuses(&mut shared, &now()));
         forget_window(&mut shared);
-        assert!(shared.precedes_question(&typed('y', observe_platform_now())), "the next window has yet to draw it");
-        assert!(!shared.precedes_question(&crate::quit::quit_key(1)));
+        assert!(refuses(&mut shared, &now()), "the next window has yet to draw it");
+        assert!(!refuses(&mut shared, &crate::quit::quit_key(1)));
+    }
+
+    #[test]
+    fn a_held_key_repeats_again_once_the_question_is_over() {
+        let held = |c, modifiers| InputEvent::Tracked {
+            event: Box::new(InputEvent::Key { key: FrontendKey::Character(c), modifiers, pressed: true, emacs_frame_id: 1 }),
+            delivery: InputDelivery::with_ingress(Some(observe_platform_now())).with_repeat(true),
+        };
+        let mut shared = Shared::default();
+        shared.outlive_close(true).unwrap();
+        shared.question_drawn((true, false));
+        assert!(shared.question_refuses(&held('y', 0), || true), "pressed before the paint, repeated after");
+        assert!(!shared.question_refuses(&held('g', romacs_display_protocol::TransportModifierBit::Ctrl.mask()), || true));
+        assert!(!shared.question_refuses(&held('y', 0), || false), "answered or cancelled");
+        assert!(!shared.question_refuses(&held('y', 0), || true), "another command's question");
     }
 
     /// Whoever saw the close, not only the loop's start: a command queued

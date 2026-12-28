@@ -189,7 +189,7 @@ impl CommandLoop<'_> {
         if prompt::closes(&event) {
             return self.handle_close(vm, root);
         }
-        if live && host.borrow().precedes_question(&event) && vm.variable_non_nil("romacs-gui-pending") == Some(true) { return Ok(None); }
+        if live && host.borrow_mut().question_refuses(&event, || vm.variable_non_nil("romacs-gui-pending") == Some(true)) { return Ok(None); }
         let (event, key, delivery, ingress) = native_admission(event);
         // read_char's timer_stop_idle: Emacs is idle until a key arrives.
         if live && (key.is_some() || timers::ends_idle(&event, Some(&self.previous.frame.snapshot))) { vm.timer_stop_idle(); }

@@ -688,22 +688,21 @@ impl RenderComms {
         event: InputEvent,
         ingress: Option<romacs_display_protocol::frame_time::EventTime>,
     ) -> Option<romacs_display_protocol::input_progress::InputReceipt> {
-        let (event, receipt) = self.prepared_key_input(event, ingress, self.discard_generation())?;
+        let (event, receipt) = self.prepared_key_input(event, romacs_display_protocol::input_progress::InputDelivery::with_ingress(ingress), self.discard_generation())?;
         self.send_prepared(event);
         receipt
     }
 
-    /// Key EVENT, which the platform delivered at INGRESS in GENERATION,
+    /// Key EVENT, which the platform delivered in GENERATION with DELIVERY,
     /// ready to queue, with the receipt of a press: none when the quit hook
     /// took it. A key discarded since quits nothing.
     pub(super) fn prepared_key_input(
         &self,
         event: InputEvent,
-        ingress: Option<romacs_display_protocol::frame_time::EventTime>,
+        delivery: romacs_display_protocol::input_progress::InputDelivery,
         generation: u64,
     ) -> Option<(InputEvent, Option<romacs_display_protocol::input_progress::InputReceipt>)> {
-        let delivery = matches!(&event, InputEvent::Key { pressed: true, .. })
-            .then(|| romacs_display_protocol::input_progress::InputDelivery::with_ingress(ingress));
+        let delivery = matches!(&event, InputEvent::Key { pressed: true, .. }).then_some(delivery);
         let receipt = delivery.as_ref().map(romacs_display_protocol::input_progress::InputDelivery::receipt);
         if generation == self.discard_generation() && self.input_interrupt.as_ref().is_some_and(|hook| hook.interrupt(&event, receipt.as_ref())) {
             return None;

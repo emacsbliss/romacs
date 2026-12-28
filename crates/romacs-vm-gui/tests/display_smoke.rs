@@ -4,7 +4,7 @@
 
 #![cfg(target_os = "linux")]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use romacs_infra::display::DisplaySession;
@@ -219,37 +219,66 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
     assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), "closed\nresumed\n");
 }
 
+/// A server with unsaved text whose last window C-F12 closes, so that it
+/// asks. It writes `focused` once its window has the keyboard, then runs FORM.
+fn asking_server(root: &Path, form: &str) -> Option<(DisplaySession, PathBuf, display_test::Keyboard, std::process::Child)> {
+    let config = concat!("<labwc_config><core><xwayland>no</xwayland></core>",
+        r#"<keyboard><keybind key="C-F12"><action name="Close"/></keybind></keyboard></labwc_config>"#);
+    let (display, wtype) = display_test::start_labwc_or_skip(root, config)?;
+    let keyboard = display_test::Keyboard::hold(root, &display, &wtype);
+    let mut child = launch(root, &display, true).args(["--eval", &format!(r#"(progn
+      (setq romacs-server-exit-with-last-frame t)
+      (with-current-buffer (find-file-noselect "unsaved.txt") (insert "unsaved"))
+      (while (not (eq (frame-focus-state) t)) (read-event nil nil 0.05))
+      (write-region "" nil "focused" nil 'silent)
+      {form})"#)]).spawn().unwrap();
+    assert!(until_ready(&mut child, || root.join("focused").exists()), "{}", editor_log(root));
+    Some((display, wtype, keyboard, child))
+}
+
+fn editor_log(root: &Path) -> String { std::fs::read_to_string(root.join("editor.log")).unwrap_or_default() }
+
+fn typed(root: &Path, display: &DisplaySession, wtype: &Path, keys: &[&str]) {
+    assert!(display.isolated_command(root, "timeout").unwrap().arg("30").arg(wtype).args(keys).status().unwrap().success());
+}
+
+/// Type `y` until CHILD ends, which it does for the quit it asked about.
+fn answer_ends(root: &Path, display: &DisplaySession, wtype: &Path, child: &mut std::process::Child) {
+    // Refused until the question is drawn, however slow that is here.
+    until_ready(child, || { typed(root, display, wtype, &["y"]); false });
+    let _ = child.kill();
+    let status = child.wait().unwrap();
+    assert!(status.success() && editor_log(root).contains("\"reason\":\"gui-quit\""), "{}", editor_log(root));
+}
+
 /// A `y` typed while Lisp was busy, before the close's question could show,
 /// must not discard unsaved text. One typed at the question does.
 #[test]
 fn a_key_typed_before_the_close_question_shows_does_not_answer_it() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let root = dir.path();
-    let config = concat!("<labwc_config><core><xwayland>no</xwayland></core>",
-        r#"<keyboard><keybind key="C-F12"><action name="Close"/></keybind></keyboard></labwc_config>"#);
-    let Some((display, wtype)) = display_test::start_labwc_or_skip(root, config) else { return };
-    let _keyboard = display_test::Keyboard::hold(root, &display, &wtype);
-    let mut child = launch(root, &display, true).args(["--eval", r#"(progn
-      (setq romacs-server-exit-with-last-frame t)
-      (with-current-buffer (find-file-noselect "unsaved.txt") (insert "unsaved"))
-      (while (not (eq (frame-focus-state) t)) (read-event nil nil 0.05))
-      (write-region "" nil "focused" nil 'silent)
+    let Some((display, wtype, _keyboard, mut child)) = asking_server(root, r#"
       (while (not (file-exists-p "typed")) (sleep-for 0.05))
       (run-at-time 0.5 nil (lambda ()
-        (write-region (format "%s" (and romacs-gui-pending t)) nil "asked" nil 'silent))))"#]).spawn().unwrap();
-    let typed = |keys: &[&str]| {
-        assert!(display.isolated_command(root, "timeout").unwrap().arg("5").arg(&wtype).args(keys).status().unwrap().success());
-    };
-    let log = || std::fs::read_to_string(root.join("editor.log")).unwrap_or_default();
-    let focused = until_ready(&mut child, || root.join("focused").exists());
-    if focused { typed(&["-M", "ctrl", "-k", "F12", "-m", "ctrl"]); typed(&["y"]); }
+        (write-region (format "%s" (and romacs-gui-pending t)) nil "asked" nil 'silent)))"#) else { return };
+    typed(root, &display, &wtype, &["-M", "ctrl", "-k", "F12", "-m", "ctrl"]);
+    typed(root, &display, &wtype, &["y"]);
     std::fs::write(root.join("typed"), "").unwrap();
     let asked = until_ready(&mut child, || std::fs::read_to_string(root.join("asked")).is_ok_and(|asked| asked == "t"));
-    // Refused until the question is drawn, however slow that is here.
-    if asked { until_ready(&mut child, || { typed(&["y"]); false }); }
-    let _ = child.kill();
-    let status = child.wait().unwrap();
-    assert!(focused && asked && status.success() && log().contains("\"reason\":\"gui-quit\""), "{}", log());
+    assert!(asked, "{}", editor_log(root));
+    answer_ends(root, &display, &wtype, &mut child);
+}
+
+/// A `y` held down since before the close repeats at its question, and that
+/// is no answer. Released and pressed again it is one.
+#[test]
+fn a_key_held_since_before_the_close_question_does_not_answer_it() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let Some((display, wtype, _keyboard, mut child)) = asking_server(root, "nil") else { return };
+    typed(root, &display, &wtype, &["-P", "y", "-M", "ctrl", "-k", "F12", "-m", "ctrl", "-s", "2500", "-p", "y"]);
+    assert!(child.try_wait().unwrap().is_none(), "{}", editor_log(root));
+    answer_ends(root, &display, &wtype, &mut child);
 }
 
 /// The window's close runs no `kill-emacs`, but ends the workers as it

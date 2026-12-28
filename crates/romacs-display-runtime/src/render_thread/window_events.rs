@@ -11,6 +11,7 @@ use crate::host_types::FrontendKey;
 use romacs_display_protocol::TransportModifierBit;
 use winit::event::{ElementState, Ime, KeyEvent, WindowEvent};
 use romacs_display_protocol::frame_time::EventTime;
+use romacs_display_protocol::input_progress::InputDelivery;
 use romacs_display_protocol::modifier_policy::EventKind;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
@@ -30,11 +31,11 @@ impl RenderApp {
         window: WindowId,
         key: PhysicalKey,
         event: InputEvent,
-        ingress: Option<EventTime>,
+        delivery: InputDelivery,
         generation: u64,
     ) {
         let pressed = matches!(&event, InputEvent::Key { pressed: true, .. });
-        let read = self.comms.prepared_key_input(event, ingress, generation).and_then(|(event, receipt)| {
+        let read = self.comms.prepared_key_input(event, delivery, generation).and_then(|(event, receipt)| {
             self.send_after_pointer(event);
             receipt
         });
@@ -432,7 +433,8 @@ impl RenderApp {
             if ingress.is_some() && let Some(ws) = app.frame_windows.get_by_winit_mut(window) {
                 ws.set_mouse_hidden_for_typing(true);
             }
-            app.send_native_key(window, physical, InputEvent::Key { key, modifiers, pressed, emacs_frame_id }, ingress.take(), arrival.generation);
+            let delivery = InputDelivery::with_ingress(ingress.take()).with_repeat(event.repeat);
+            app.send_native_key(window, physical, InputEvent::Key { key, modifiers, pressed, emacs_frame_id }, delivery, arrival.generation);
         };
         match action {
             KeyAction::Composing | KeyAction::Unknown => {}
@@ -463,7 +465,7 @@ impl RenderApp {
                 let emacs_frame_id = self.emacs_frame_for_window_event(window);
                 for ch in text.chars().filter(|ch| *ch != '\0') {
                     let event = InputEvent::Key { key: FrontendKey::Character(ch), modifiers: 0, pressed: true, emacs_frame_id };
-                    if let Some((event, _)) = self.comms.prepared_key_input(event, Some(arrival.at), arrival.generation) {
+                    if let Some((event, _)) = self.comms.prepared_key_input(event, InputDelivery::with_ingress(Some(arrival.at)), arrival.generation) {
                         self.send_after_pointer(event);
                     }
                 }
