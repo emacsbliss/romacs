@@ -35,38 +35,50 @@ an imported session's own turns know better."
         (:context-window (setf (romacs-agent-context-window session) (plist-get facts key))))))
   (romacs-agent--changed session))
 
-(defun romacs-agent-history-draw (session imported)
-  "Draw the transcript IMPORTED names (:path, and :size, how much of it
-was the harness's before Romacs went on with it) into the current view,
-for SESSION: its end, from a prompt on."
-  (let ((facts nil))
-    (dolist (event (romacs-agent-log-draw-imported session imported))
-      (pcase-dolist (`(,key . ,_) romacs-agent-history--facts)
-        (when (plist-get event key) (setq facts (plist-put facts key (plist-get event key))))))
-    (romacs-agent-history--keep-facts session facts)))
-
 (defvar-local romacs-agent-history--item nil "The transcript this view shows.")
 
 (defvar-local romacs-agent-history--stamp nil "Size and modification time at the last draw.")
 
+(defun romacs-agent-history--replace (session read stamp)
+  "Install SESSION's prepared page READ and its source STAMP."
+  (when romacs-agent-history--stamp
+    (romacs-agent-log--clear)
+    (setf (romacs-agent-model session) nil
+          (romacs-agent-permission-mode session) nil
+          (romacs-agent-context-used session) nil
+          (romacs-agent-context-window session) nil))
+  (let (facts)
+    (dolist (event (romacs-agent-log-draw-prepared read))
+      (pcase-dolist (`(,key . ,_) romacs-agent-history--facts)
+        (when (plist-get event key) (setq facts (plist-put facts key (plist-get event key))))))
+    (setq romacs-agent-history--stamp stamp)
+    (romacs-agent-history--keep-facts session facts))
+  (romacs-agent-log--header-show))
+
 (defun romacs-agent-history-refresh (&optional force)
   "Read the transcript again if changed, always with FORCE or interactively."
   (interactive (list t) romacs-agent-history-mode)
-  (let* ((path (plist-get romacs-agent-history--item :path))
+  (let* ((buffer (current-buffer))
+         (session romacs-agent-log--session)
+         (previous romacs-agent-history--stamp)
+         (item romacs-agent-history--item)
+         (path (romacs-agent-history-path (plist-get item :harness) (plist-get item :path)))
          (attrs (file-attributes path))
-         (stamp (list (file-attribute-size attrs) (file-attribute-modification-time attrs))))
-    (cond ((and romacs-agent-history--stamp (not (and attrs (file-readable-p path))))
+         (stamp (list path (file-attribute-size attrs) (file-attribute-modification-time attrs))))
+    (cond ((and previous (not (and attrs (file-readable-p path))))
            (message "Cannot read %s. Keeping the last transcript" path))
-          ((or force (not (equal stamp romacs-agent-history--stamp)))
-           (when romacs-agent-history--stamp
-             (romacs-agent-log--clear)
-             (setf (romacs-agent-model romacs-agent-log--session) nil
-                   (romacs-agent-permission-mode romacs-agent-log--session) nil
-                   (romacs-agent-context-used romacs-agent-log--session) nil
-                   (romacs-agent-context-window romacs-agent-log--session) nil))
-           (romacs-agent-history-draw romacs-agent-log--session (list :path path))
-           (romacs-agent-log--header-show)
-           (setq romacs-agent-history--stamp stamp)))))
+          ((or force (not (equal stamp previous)))
+           (let (read)
+             (unwind-protect
+                 (progn
+                   (setq read (romacs-agent-log-prepare-imported session (list :path path)))
+                   ;; Even a forced refresh installs a fresh stamp. Discard
+                   ;; a read superseded while the worker was running.
+                   (when (and (eq buffer (current-buffer)) (eq session romacs-agent-log--session)
+                              (eq item romacs-agent-history--item) (eq previous romacs-agent-history--stamp))
+                     (let ((inhibit-quit t))
+                       (romacs-agent-history--replace session read stamp))))
+               (romacs-agent-log-release-unclaimed buffer (cadr read))))))))
 
 (defvar-keymap romacs-agent-history-text-map
   :doc "Keys of a harness transcript's text: a chat's, but read-only."

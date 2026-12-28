@@ -28,7 +28,6 @@
 (declare-function romacs-agent-service--last-seq "romacs-agent-service-subscriptions" (session))
 (declare-function romacs-agent--live-host-p "romacs-agent-relay" (session))
 (declare-function romacs-agent--ring-host-p "romacs-agent-journal" (session))
-(declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
 
 (defconst romacs-agent-service--catch-up 4000
   "The most records a history read after a place spans: further behind,
@@ -296,8 +295,9 @@ Returns `reset', `empty', or (FROM-SEQ START-BYTE REPORT-FROM)."
           (dolist (entry (plist-get seg :paths))
             (let* ((path (if (consp entry) (car entry) entry))
                    (bound (and (consp entry) (cdr entry)))
-                   (len (and (stringp path) (file-readable-p path)
-                             (or bound (file-attribute-size (file-attributes path))))))
+                   (file (and (stringp path) (romacs-agent-history-path (plist-get seg :harness) path t)))
+                   (attrs (and file (romacs-agent-history-attributes path file)))
+                   (len (and attrs (or bound (file-attribute-size attrs)))))
               (when (and (integerp len) (> len 0))
                 (push (cons path len) files)
                 (setq offset (+ offset len)))))
@@ -358,7 +358,7 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
   (let* ((harness (plist-get slice :harness))
          (files (plist-get slice :files))
          (run-start (plist-get slice :start))
-         (handle (condition-case nil (romacs--harness-log-open files harness) (error nil))))
+         (handle (romacs-agent-history-log-open harness files)))
     (if (not handle)
         (list :units nil :from nil :next-end nil)
       (unwind-protect

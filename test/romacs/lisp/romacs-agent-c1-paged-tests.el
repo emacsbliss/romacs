@@ -141,7 +141,7 @@
               (dotimes (_ 2)
                 (setq passes 0)
                 (romacs-agent-history-list)
-                ;; One scan for both homes and one refill for the two continuations.
+                ;; One batch per home covers both continuations.
                 (should (= passes 2))
                 (should (equal (mapcar (lambda (item) (plist-get item :path)) (romacs-agent-history-items))
                                (list (car distinct) (car first))))))))
@@ -164,8 +164,8 @@
                                   '(4 3 2 1))))
                  (deep (funcall paths root 0))
                  (free (funcall paths other 200)))
-            ;; Claimed: the newest 20 of ROOT, past its first two scans.
-            (dotimes (n 20)
+            ;; Claimed: the newest 70 of ROOT, more than one batch.
+            (dotimes (n 70)
               (let ((id (format "s%d" n)))
                 (puthash id (romacs-agent--make
                              :id id :harness h :config-dir root
@@ -175,13 +175,41 @@
                        (lambda () (list (list root h "home" root) (list other h "away" other))))
                       ((symbol-function 'romacs--agent-transcripts-scan)
                        (lambda (places limit cache)
-                         (push (cons limit (mapcar #'car places)) scans)
+                         (unless (integerp places) (push (car places) scans))
                          (funcall scan places limit cache))))
               (romacs-agent-history-list)
               (should (equal (mapcar (lambda (item) (plist-get item :path)) (romacs-agent-history-items))
                              (append (seq-take free 2) (seq-take deep 2))))
-              ;; Both homes at once, then only the one left short.
-              (should (equal (nreverse scans) (list (list 2 root other) (list 16 root) (list 128 root)))))))
+              ;; Even the home needing two batches was ranked only once.
+              (should (equal (nreverse scans) (list root other))))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-c1-abandoned-history ()
+  "A closed board or a newer request stops a walk before the next batch."
+  (let* ((root (make-temp-file "abandoned" t))
+         (process-environment (cons (concat "XDG_STATE_HOME=" root "/state") process-environment))
+         (scan (symbol-function 'romacs--agent-transcripts-scan))
+         (romacs-agent-history-limit 100)
+         (romacs-agent-history--descriptions (make-hash-table :test #'equal)))
+    (unwind-protect
+        (progn
+          (dotimes (n 70) (romacs-agent-c1-tests--external root 'codex n 1 n))
+          (dolist (action '(close replace))
+            (let ((romacs-agent-history--listing '(old)) (calls 0) owner newer)
+              (with-temp-buffer
+                (setq owner (current-buffer))
+                (cl-letf (((symbol-function 'romacs-agent-history--places)
+                           (lambda () (unless newer (list (list root 'codex "home" root)))))
+                          ((symbol-function 'romacs--agent-transcripts-scan)
+                           (lambda (&rest args)
+                             (prog1 (apply scan args)
+                               (when (= (cl-incf calls) 1)
+                                 (if (eq action 'close) (kill-buffer owner)
+                                   (setq newer t)
+                                   (romacs-agent-history-list)))))))
+                  (romacs-agent-history-list)))
+              (should (= calls 1))
+              (should (equal romacs-agent-history--listing (and (eq action 'close) '(old)))))))
       (delete-directory root t))))
 
 (ert-deftest romacs-agent-c1-codex-history-orders-by-update ()
@@ -191,9 +219,12 @@
         (progn
           (dotimes (n 64) (romacs-agent-c1-tests--external root 'codex (+ n 2) 2 n))
           (dolist (limit '(1 8 50))
-            (let ((entries (romacs--agent-transcripts-scan (list (list root 'codex "home" root)) limit nil)))
-              (should (= (length entries) limit))
-              (should (equal (plist-get (car entries) :path) (car latest))))))
+            (let ((batch (romacs--agent-transcripts-scan (list root 'codex "home" root) limit nil)))
+              (unwind-protect
+                  (progn
+                    (should (= (length (cdr batch)) limit))
+                    (should (equal (plist-get (cadr batch) :path) (car latest))))
+                (romacs--harness-log-close (car batch))))))
       (delete-directory root t))))
 
 (defun romacs-agent-c1-tests--host ()

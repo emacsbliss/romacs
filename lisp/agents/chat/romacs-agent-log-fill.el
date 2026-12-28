@@ -368,6 +368,7 @@ from the harness transcript above them."
   (let ((end romacs-agent-log--from))
     (cond ((null end) (user-error "This chat shows the session from its start"))
           ((eq end 'ring) (romacs-agent-log--ring-earlier session))
+          ((eq end 'import) (romacs-agent-log--earlier-import session))
           ((eq end 'transcript) (romacs-agent-log--transcript-earlier session))
           (t (romacs-agent-log--records-earlier session end)))))
 

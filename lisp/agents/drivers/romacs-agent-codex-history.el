@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'xdg)
 (require 'romacs-agent-transcript)
 (require 'romacs-agent-record)
 (require 'romacs-agent-drivers)
@@ -49,17 +50,75 @@
           (or (member type '("UserMessage" "AgentMessage" "ContextCompaction"))
               (assoc type romacs-agent-codex-history--tools))))))))
 
-(defun romacs-agent-codex-history--rollouts (dir id &optional day)
-  "Return all rollout files for thread ID under DIR, or those of DAY,
-its folder under `sessions'."
-  (file-expand-wildcards (expand-file-name (format "sessions/%s/rollout-*-%s.jsonl" (or day "*/*/*") id) dir)))
+(defconst romacs-agent-codex-history--compressed ".zst")
 
-(defun romacs-agent-codex-history--files (dir id)
-  "The files under DIR that hold thread ID's rollout, as Codex reads it:
-the .jsonl.zst it made of one it had not written for a while only when
-no plain one is there."
-  (or (romacs-agent-codex-history--rollouts dir id)
-      (file-expand-wildcards (expand-file-name (format "sessions/*/*/*/rollout-*-%s.jsonl.zst" id) dir))))
+(defun romacs-agent-codex-history--plain (path)
+  "The path Codex writes when continuing PATH."
+  (string-remove-suffix romacs-agent-codex-history--compressed path))
+
+(defun romacs-agent-codex-history--rollouts (dir id &optional day compressed)
+  "Return rollout files of ID in DIR, optionally just those of DAY.
+With COMPRESSED, look only for compressed files."
+  (let ((pattern (concat "rollout-*-" id ".jsonl"
+                         (when compressed romacs-agent-codex-history--compressed))))
+    (cl-loop for folder in (if day (list (concat "sessions/" day)) '("sessions/*/*/*" "archived_sessions"))
+             append (file-expand-wildcards (expand-file-name (concat folder "/" pattern) dir)))))
+
+(defun romacs-agent-codex-history--files (dir id &optional day)
+  "The rollouts of ID under DIR, optionally just for DAY. Prefer plain files."
+  (or (romacs-agent-codex-history--rollouts dir id day)
+      (romacs-agent-codex-history--rollouts dir id day t)))
+
+(defun romacs-agent-codex-history--unpack (source)
+  "Wait for a private copy of SOURCE. Quit or closing the reader stops the worker."
+  (let* ((dir (expand-file-name "romacs/rollouts/" (xdg-cache-home)))
+         (default-directory (file-name-directory source))
+         (host (romacs-agent--program "romacs-agent-host"))
+         (command (list host "--unpack-rollout" source dir))
+         (reader (current-buffer))
+         (output (generate-new-buffer " *rollout*"))
+         worker
+         (stop (lambda () (when (and worker (process-live-p worker)) (delete-process worker)))))
+    (unwind-protect
+        (progn
+          (message "Opening compressed history…")
+          (add-hook 'kill-buffer-hook stop nil t)
+          (let ((inhibit-quit t))
+            (setq worker (make-process :name "rollout" :buffer output :command command
+                                       :connection-type 'pipe :coding 'utf-8-unix :noquery t :sentinel #'ignore)))
+          (unless (buffer-live-p reader) (signal 'quit nil))
+          (while (process-live-p worker) (accept-process-output worker 0.1))
+          (unless (buffer-live-p reader) (signal 'quit nil))
+          (let ((name (with-current-buffer output (string-trim (buffer-string)))))
+            (unless (and (eq (process-status worker) 'exit) (zerop (process-exit-status worker))
+                         (string-prefix-p "v1-" name) (equal (file-name-nondirectory name) name))
+              (user-error "Cannot open compressed history: %s" name))
+            (expand-file-name name dir)))
+      (let ((inhibit-quit t))
+        (funcall stop)
+        (when (buffer-live-p reader)
+          (with-current-buffer reader (remove-hook 'kill-buffer-hook stop t)))
+        (kill-buffer output)
+        (when (equal (current-message) "Opening compressed history…") (message nil))))))
+
+(put 'romacs-agent-codex-history--unpack 'romacs-lint-cost '(wait . "waits for the rollout worker"))
+
+(defun romacs-agent-codex-history--import-paths (path)
+  "Both names a saved import of PATH may have, plain first."
+  (let ((plain (romacs-agent-codex-history--plain path)))
+    (list plain (concat plain romacs-agent-codex-history--compressed))))
+
+(defun romacs-agent-codex-history--source (path)
+  "Codex's current file for PATH, including a sibling created on resume."
+  (or (cl-find-if #'file-exists-p (romacs-agent-codex-history--import-paths path)) path))
+
+(defun romacs-agent-codex-history--read-path (path)
+  "Resolve PATH only for reading. Saved paths always name Codex's files."
+  (let* ((source (romacs-agent-codex-history--source path))
+         (plain (romacs-agent-codex-history--plain source)))
+    (if (equal plain source) plain
+      (let ((copy (romacs-agent-codex-history--unpack source)))
+        (if (file-exists-p plain) plain copy)))))
 
 (defun romacs-agent-codex-history--day (id)
   "The folder of the day thread ID, a version 7 UUID, was made; else nil."
@@ -72,8 +131,8 @@ no plain one is there."
 Its id tells its day: the others' folders are read only when it is not
 there."
   (let ((day (romacs-agent-codex-history--day id)))
-    (car (or (and day (romacs-agent-codex-history--rollouts dir id day))
-             (romacs-agent-codex-history--rollouts dir id)))))
+    (car (or (and day (romacs-agent-codex-history--files dir id day))
+             (romacs-agent-codex-history--files dir id)))))
 
 (defun romacs-agent-codex-history--prompt (payload)
   "The user's typed text in a Codex event PAYLOAD, or nil."

@@ -183,6 +183,7 @@ every sender."
                           (romacs-agent-reply-text (plist-get item :harness) (plist-get item :text)))
              unless (and text (string-blank-p text)) collect (if text (list :role 'assistant :text text) item))))
 
+(declare-function romacs-agent-history--find-from "romacs-agent-history-scan" (harness dir id cwd))
 (declare-function romacs-agent-history-events "romacs-agent-history-read")
 (declare-function romacs-agent-history-opening "romacs-agent-history-read" (harness imported))
 
@@ -239,13 +240,20 @@ For a journal, SESSION supplies any imported history before the first turn."
 
 (defun romacs-agent-handoff-native-items (session &optional live)
   "Read SESSION's current transcript and any LIVE turns beyond its end."
-  (let* ((snap (and live (romacs-agent-handoff--ring session)))
+  (require 'romacs-agent-history-read)
+  (let* ((harness (romacs-agent-harness session))
+         (snap (and live (romacs-agent-handoff--ring session)))
          (meta (plist-get snap :meta))
-         (end (and meta (romacs-agent--value (gethash "logEnd" meta))))
-         (path (or (and meta (romacs-agent--value (gethash "logPath" meta)))
-                   (when-let* ((find (romacs-agent--harness-get session :log-path))) (funcall find session))))
+         (announced (and meta (romacs-agent--value (gethash "logPath" meta))))
+         ;; Until the host names a log, its zero offset bounds no file.
+         (end (and announced (romacs-agent--value (gethash "logEnd" meta))))
+         (path (or announced
+                   ;; History also finds archives the live ring cannot follow.
+                   (when-let* ((dir (romacs-agent--home harness (romacs-agent-config-dir session))))
+                     (romacs-agent-history--find-from harness dir (romacs-agent--native-id session)
+                                                      (romacs-agent-cwd session)))))
          (logged (and path (not (eql end 0))
-                      (romacs-agent-handoff--transcript (romacs-agent-harness session) (list :path path :size end :session session))))
+                      (romacs-agent-handoff--transcript harness (list :path path :size end :session session))))
          (tail (and snap (romacs-agent-handoff--replay session snap))))
     (romacs-agent-handoff-conversation (append logged tail))))
 

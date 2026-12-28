@@ -14,6 +14,7 @@ romacs-json = { path = "../romacs-json" }
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+zstd = { version = "0.13.6", default-features = false }
 
 [dev-dependencies]
 romacs-keeper = { path = "../romacs-keeper" }

@@ -475,8 +475,10 @@ a stop before that copies it again."
               (copy-file source target t t)
               ;; The copy an earlier move left there is older, and a harness
               ;; that finds both reads the plain one.
-              (when (string-suffix-p ".zst" target)
-                (delete-file (file-name-sans-extension target))))))))
+              (when-let* ((plain (plist-get (romacs-agent--harness-get session :history) :plain-path))
+                          (sibling (funcall plain target))
+                          ((not (equal target sibling))))
+                (delete-file sibling)))))))
     (setf (romacs-agent-provider session) provider (romacs-agent-config-dir session) config-dir)
     (romacs-agent--changed session)))
 
