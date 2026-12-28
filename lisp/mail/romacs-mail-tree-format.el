@@ -194,16 +194,18 @@ When STEP is nil, omit the graph so preview text keeps its room."
 (defun romacs-mail-tree--graph-width (graph char-px)
   "The columns GRAPH takes: its drawn pixels in columns CHAR-PX wide on a
 window system, else its text's."
-  (if char-px
-      (ceiling (plist-get (cdr (get-text-property 0 'display graph)) :width) char-px)
-    (string-width graph)))
+  (cond ((length= graph 0) 0)
+        (char-px (ceiling (plist-get (cdr (get-text-property 0 'display graph)) :width) char-px))
+        (t (string-width graph))))
 
-(defun romacs-mail-tree--state-cell (unread match tags)
-  "Keep UNREAD, search MATCH and other TAGS in separate slots at every width."
-  (romacs-ui-state-slots
-   (list (and unread (romacs-mail-glyph 'unread 'romacs-mail-unread-mark))
-         (and match (romacs-mail-glyph 'hit 'romacs-mail-tree-match-node))
-         (romacs-mail-find-secondary-mark tags))))
+(defun romacs-mail-tree--state-cell (unread hidden match tags)
+  "Show UNREAD, HIDDEN unread replies, search MATCH and other TAGS.
+An open ring means only the folded replies have unread mail."
+  (let ((dot (cond (unread (romacs-mail-glyph 'unread 'romacs-mail-unread-mark))
+                   ((and hidden (> (cdr hidden) 0))
+                    (propertize "○" 'face 'romacs-mail-unread-mark 'help-echo "Unread replies inside"))))
+        (hit (and match (romacs-mail-glyph 'hit 'romacs-mail-hit-mark))))
+    (concat (romacs-ui-state-slots (list dot hit)) " " (or (romacs-mail-find-secondary-mark tags) " "))))
 
 (defun romacs-mail-tree--thread-cell (lead hit snippet chips room &optional lead-w char-px)
   "Format Thread cell with LEAD, HIT or SNIPPET, and right-aligned CHIPS.
@@ -232,14 +234,20 @@ each CHAR-PX wide."
   "Pair the unread dot with LABEL."
   (concat (romacs-mail-glyph 'unread 'romacs-mail-unread-mark) " " label))
 
-(defun romacs-mail-tree--fold-mark (hidden)
-  "The fold mark for HIDDEN replies, (TOTAL . UNREAD), or an empty string."
-  (if hidden
-      (concat (romacs-mail-glyph 'closed 'romacs-mail-count)
-              (propertize (format " %d " (car hidden)) 'face 'romacs-mail-count
-                          'help-echo (concat (romacs-counted (car hidden) "reply" "replies") " folded"))
-              (when-let* ((label (romacs-mail-tree--unread-label (cdr hidden)))) (concat (romacs-mail-tree--unread-badge label) " ")))
-    ""))
+(defun romacs-mail-tree--fold-mark (hidden room)
+  "Mark HIDDEN replies (TOTAL . UNREAD), shortening the label in little ROOM."
+  (let* ((total (car hidden))
+         (unread (cdr hidden))
+         (label (romacs-mail-tree--unread-label unread))
+         (fold (concat (romacs-mail-glyph 'closed 'romacs-mail-count)
+                       (propertize (format " %d " total) 'face 'romacs-mail-count
+                                   'help-echo (concat (romacs-counted total "reply" "replies") " folded")))))
+    (cond ((null label) fold)
+          ((< room (+ (string-width fold) (string-width label) 8))
+           (concat (romacs-mail-glyph 'closed 'romacs-mail-count) " "
+                   (romacs-mail-tree--unread-badge (propertize (number-to-string unread)
+                                                               'face 'romacs-mail-unread-mark)) " "))
+          (t (concat fold " " (romacs-mail-tree--unread-badge label) "  ")))))
 
 (defun romacs-mail-tree--snippet-face (searching context unread)
   "Emphasize UNREAD previews even on CONTEXT rows while SEARCHING."
@@ -299,7 +307,10 @@ non-GUI runs."
 (defun romacs-mail-tree--format-lead (row ctx graph hidden unread)
   "Lead ROW with GRAPH, HIDDEN reply count and any changed subject.
 Use UNREAD for the subject face and CTX for search terms and the root."
-  (concat graph (romacs-mail-tree--fold-mark hidden)
+  (concat graph (when hidden
+                  (romacs-mail-tree--fold-mark
+                   hidden (- (or (plist-get ctx :room) 80)
+                             (romacs-mail-tree--graph-width graph (plist-get ctx :char-px)))))
           (when (and (eq (gethash "subject_changed" row) t)
                      (not (equal (gethash "id" row) (plist-get ctx :root))))
             (let* ((subject (or (gethash "subject" row) ""))
@@ -337,7 +348,7 @@ CONTEXT marks rows shown only for their matching replies."
          (step (plist-get ctx :step))
          (graph (and place (romacs-mail-tree--graph-cell place step (romacs-mail-tree--node unread match))))
          (lead (romacs-mail-tree--format-lead row ctx graph hidden unread))
-         (state (romacs-mail-tree--state-cell unread match tags))
+         (state (romacs-mail-tree--state-cell unread hidden match tags))
          (date (propertize (romacs-mail-compact-date (gethash "date" row) (plist-get ctx :now))
                            'face (if context 'romacs-mail-rail 'romacs-mail-date)))
          (author (romacs-mail-tree--format-author
@@ -345,6 +356,13 @@ CONTEXT marks rows shown only for their matching replies."
          (thread (romacs-mail-tree--format-thread row ctx lead graph tags context)))
     (vector (gethash "id" row) state date author thread
             (concat author (romacs-mail-tree--author-anchor author (plist-get ctx :narrow) (plist-get ctx :char-px)) thread))))
+
+(defun romacs-mail-tree--unread-keys (narrow)
+  "Show the bound unread keys, using arrows on a NARROW header."
+  (romacs-key-hints (if narrow
+                        '((romacs-mail-tree-previous-unread . "↑") (romacs-mail-tree-next-unread . "↓"))
+                      '((romacs-mail-tree-previous-unread . "prev") (romacs-mail-tree-next-unread . "next")))
+                    'romacs-mail-muted nil "  "))
 
 (defun romacs-mail-tree--header-lead (subject narrow unread keys room)
   "Fit UNREAD, navigation KEYS and SUBJECT into ROOM for a NARROW or wide tree."
@@ -358,11 +376,13 @@ CONTEXT marks rows shown only for their matching replies."
                       (t "")))
          (lead (if (and keys (<= (+ (string-width badge) 2 (string-width keys)) room))
                    (concat badge "  " keys) badge))
-         (margin (if (and (not (string-empty-p lead)) (< (string-width lead) room)) " " ""))
-         (left (- room (string-width margin) (string-width lead) (string-width prefix))))
+         (spare (- room (string-width lead)))
+         (margin (if (string-empty-p lead) "" (make-string (min 2 (max 0 spare)) ?\s)))
+         (gap (if (string-empty-p lead) "" " "))
+         (left (- spare (length margin) (length gap) (string-width prefix))))
     (concat margin lead
-            (when (> left 0)
-              (concat prefix (propertize (romacs-mail-truncate-width subject left)
+            (when (> left 1)
+              (concat gap prefix (propertize (romacs-mail-truncate-width subject left)
                                          'face 'romacs-mail-header-subject))))))
 
 (defun romacs-mail-tree--summary-parts (summary &optional now)
