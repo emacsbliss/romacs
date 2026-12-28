@@ -63,27 +63,28 @@
   (let ((total (+ added deleted)))
     (if (zerop total) 0 (max 1 (round (* 10 (/ total (float (max 10 largest)))))))))
 
-(defun vc-file-row--stats (entry largest)
-  "ENTRY's counts and a bar scaled against at least 10 lines or LARGEST."
+(defun vc-file-row--stats (entry largest part)
+  "ENTRY's counts and a bar scaled against at least 10 lines or LARGEST.
+PART is as in `vc-file-row'."
   (let ((added (plist-get entry :added)) (deleted (plist-get entry :deleted)))
     (cond ((plist-get entry :binary) (propertize "binary" 'face 'shadow))
           (added (concat (vc-file-row-counts added deleted) " "
-                         (propertize (vc-file-row-bar added deleted (vc-file-row--bar-length added deleted largest))
-                                     'vc-file-part 'bar))))))
+                         (funcall part 'bar (vc-file-row-bar added deleted (vc-file-row--bar-length added deleted largest))))))))
 
-(defun vc-file-row (entry width largest)
+(defun vc-file-row (entry width largest &optional fits)
   "ENTRY's row: its icon, status, and path padded to WIDTH, then its counts
-and bar, scaled against LARGEST.  The `vc-file-part' of its text is `path',
-`pad' or `bar' where `vc-file-row-cuts' can shorten it."
+and bar, scaled against LARGEST.  With FITS the `vc-file-part' of its text is
+`path', `pad' or `bar' where `vc-file-row-cuts' can shorten it."
   (let* ((status (assq (plist-get entry :status) vc-change-status-glyphs))
+         (part (if fits (lambda (name text) (propertize text 'vc-file-part name)) (lambda (_name text) text)))
          (file (plist-get entry :file)) (path (vc-file-row-path entry))
          (icon (and (romacs-icons-p 'vc)
                     (if (string-suffix-p "/" file) (romacs-icons-for-directory file) (romacs-icons-for-file file)))))
     (concat (and icon (concat icon " "))
             (propertize (or (nth 1 status) " ") 'face (nth 2 status)) " "
-            (propertize path 'vc-file-part 'path)
-            (propertize (make-string (max 1 (- width (string-width path))) ?\s) 'vc-file-part 'pad)
-            (vc-file-row--stats entry largest))))
+            (funcall part 'path path)
+            (funcall part 'pad (make-string (max 1 (- width (string-width path))) ?\s))
+            (vc-file-row--stats entry largest part))))
 
 (defun vc-file-row-width (files)
   "The column FILES' counts align to: past the longest path, within reason."
