@@ -77,7 +77,7 @@ pub fn window(width: u32, height: u32, text: TextSlice, faces: Vec<Face>) -> Win
 #[must_use]
 pub fn placed(x: u32, y: u32, snapshot: WindowSnapshot) -> PlacedWindowSnapshot {
     PlacedWindowSnapshot {
-        buffer_id: None,
+        publication: 0, buffer_id: None,
         x,
         y,
         snapshot: snapshot.into(),

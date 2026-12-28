@@ -20,13 +20,7 @@ pub(crate) struct Branch<'a, T: Summarized>(pub(super) &'a Arc<Node<T>>);
 pub(crate) struct WeakBranch<T: Summarized>(Weak<Node<T>>);
 
 impl<T: Summarized> WeakBranch<T> {
-    pub(crate) fn priority_and_count(&self) -> Option<(u32, usize)> {
-        self.0.upgrade().map(|n| (n.prio, n.count))
-    }
-
-    pub(crate) fn matches(&self, branch: &Branch<'_, T>) -> bool {
-        std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(branch.0))
-    }
+    pub(crate) fn is_live(&self) -> bool { self.0.strong_count() != 0 }
 
     pub(crate) fn visit(&self, visit: impl FnOnce(Branch<'_, T>) -> Option<()>) -> Option<()> {
         visit(Branch(&self.0.upgrade()?))
@@ -36,7 +30,7 @@ impl<T: Summarized> WeakBranch<T> {
 impl<'a, T: Summarized> Branch<'a, T> {
     pub(crate) fn weak(&self) -> WeakBranch<T> { WeakBranch(Arc::downgrade(self.0)) }
 
-    pub(crate) fn id(&self) -> u32 { self.0.prio }
+    pub(crate) fn address(&self) -> usize { Arc::as_ptr(self.0).addr() }
 
     pub(crate) fn count(&self) -> usize { self.0.count }
 

@@ -11,7 +11,7 @@ pub(super) enum Target { Display, Bar, String, NoProp }
 impl Target { fn is_display(self) -> bool { matches!(self, Target::Display | Target::Bar) } }
 
 const PROJECTED: [&str; 3] = ["local-map", "keymap", "help-echo"];
-const BAND: [&str; 1] = ["display"];
+const BAND: [&str; 4] = ["display", PROJECTED[0], PROJECTED[1], PROJECTED[2]];
 const MAX_FIELD: i64 = 1 << 20;
 
 pub(super) type Projected = Arc<Vec<(&'static str, Arc<Form>)>>;
@@ -150,7 +150,9 @@ impl Band {
                 let (ctl, w) = match c { '\u{0}'..='\u{1f}' | '\u{7f}' => (true, 2), _ => (false, self.rule.width(c as u32)) };
                 if self.cols + w > self.max_cols { self.cols = self.max_cols; break; }
                 self.cols += w;
-                if ctl { self.text.push('^'); self.text.push(char::from((c as u8) ^ 0x40)); } else { self.text.push(c); }
+                // A window band escapes controls in shown_band, where the
+                // source index survives. A pane header has no such pass.
+                if ctl && self.target == Target::Bar { self.text.push('^'); self.text.push(char::from((c as u8) ^ 0x40)); } else { self.text.push(c); }
             }
         } else { self.text.push_str(s); }
         if self.text.len() == begin || self.target == Target::NoProp { return; }
@@ -265,7 +267,7 @@ impl Vm {
             let mut proj = Vec::new();
             for &(name, key) in &keys {
                 let v = self.annotation_resolve(&vals, key)?;
-                if literal { self.note_read(v); }
+                if literal && name == "display" { self.note_read(v); }
                 if v != Value::NIL { proj.push((name, Arc::new(Form::Object(crate::handle::FormObject::new(self, v))))); }
             }
             if face.is_some() || !proj.is_empty() { out.push((r, face, (!proj.is_empty()).then(|| Arc::new(proj)))); }

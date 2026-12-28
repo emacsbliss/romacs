@@ -121,8 +121,7 @@
          (details (if (<= (+ used (string-width details) (max 24 (+ clear-w 6))) width) details ""))
          (hints (romacs-mail-tree--header-hints-str clearable (- (+ avail clear-w) used (string-width details))))
          (line (concat lead filter details (unless (string-empty-p hints) (concat "   " hints)))))
-    ;; At the page's edge, as the rows.
-    (romacs-mail-find-escape-header (concat (propertize " " 'display '(space :align-to 0)) line))))
+    (romacs-mail-view-header line)))
 
 ;;; Loading
 

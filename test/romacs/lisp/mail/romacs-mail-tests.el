@@ -1327,7 +1327,7 @@ the one that took its number has its own.")
                (romacs-mail-show-mode)
                (substring-no-properties
                 (romacs-mail-show--header-line
-                 "[PATCH] Emacs hermes chat: open the command menu with /" 78)))))
+                 "[PATCH] Emacs hermes chat: open the command menu with /" 70)))))
     (should-not (string-match-p "· r\\'" hdr))
     ;; U4: a long subject gives up its end, with `…', so hints still show.
     (should (string-match-p "…   RET open or fold" hdr)))

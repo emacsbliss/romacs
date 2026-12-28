@@ -8,8 +8,6 @@
 //! `format-mode-line`).
 use super::mode_line;
 use crate::{coordinates::CharOffset, data::Object, Known, Result, Value, Vm};
-use romacs_display_protocol::px;
-use romacs_layout_input::Face;
 
 mod spec;
 mod indicators;
@@ -207,25 +205,6 @@ impl Vm {
         let buffer = self.buffer_cell();
         let columns = (self.window(window)?.width / self.window_state.column.max(1)).max(1) as usize;
         Ok(self.render_native_bar_text(window, buffer, columns)?.replace('%', "%%"))
-    }
-
-    /// The advance of each character of TEXT, in FACES on FACE's
-    /// background, as the host paints a band of it (`host_band_advances`:
-    /// each character on its own, as the painter's `band_chars`); with no
-    /// host, as many columns as each character's width. What a click on a
-    /// band places by: no box's side adds to an advance, as the band's
-    /// painter adds none.
-    pub(super) fn band_advances(&mut self, faces: &[Face], face: romacs_layout_input::FaceHandle, text: &romacs_layout_input::TextSlice) -> Result<Vec<f32>> {
-        if !(self.display_state.hosted && self.ui.has_layout()) {
-            let (rule, column) = (self.width_rule()?, px::of(self.window_state.column.max(1)));
-            return Ok(text.utf8.chars().map(|c| px::count(rule.width(u32::from(c))) * column).collect());
-        }
-        let background = faces.get(face.0 as usize).ok_or("invalid band face")?.background;
-        let faces = faces.iter().map(|f| Face {
-            background, decor: romacs_layout_input::Decor { boxed: None, ..f.decor }, ..f.clone()
-        }).collect::<Vec<_>>().into();
-        let input = self.text_measure_input(faces, text.clone())?;
-        self.host_band_advances(&input)
     }
 
     fn set_buffer_point_clamped(&mut self, buffer: Value, pos: i64) -> Result<()> {

@@ -153,15 +153,14 @@ and tag chips when collapsed."
 (defun romacs-mail-show--insert-field (label value)
   "Insert a message detail header line for LABEL and VALUE when non-empty."
   (when (and (stringp value) (not (string-empty-p value)))
-    (insert "  "
-            (propertize (concat label ": ") 'face 'romacs-mail-header-label)
+    (insert (propertize (concat label ": ") 'face 'romacs-mail-header-label)
             (propertize value 'face 'romacs-mail-header-value)
             "\n")))
 
 (defun romacs-mail-show--insert-tags (msg)
   "Insert a line of MSG's tags, when it has any."
   (when-let* ((tags (romacs-mail-message-tags msg)))
-    (insert "  " (propertize "Tags: " 'face 'romacs-mail-header-label)
+    (insert (propertize "Tags: " 'face 'romacs-mail-header-label)
             (romacs-mail-format-tags tags) "\n")))
 
 (defun romacs-mail-show--insert-attachments (msg)
@@ -176,8 +175,7 @@ and tag chips when collapsed."
                (size-str (if (integerp size) (file-size-human-readable size) ""))
                (icon (romacs-mail-icon 'mail-attach 'romacs-mail-attachment))
                (start (point)))
-          (insert "  "
-                  (if (string-empty-p icon) "" (concat icon " "))
+          (insert (if (string-empty-p icon) "" (concat icon " "))
                   (propertize name 'face 'romacs-mail-attachment)
                   "  "
                   (propertize (format "%s (%s)" ctype size-str) 'face 'romacs-mail-muted)
@@ -230,20 +228,17 @@ and tag chips when collapsed."
   "Commands the thread header line names as space permits, in order.")
 
 (defun romacs-mail-show--header-line (subject max-w)
-  "Build thread header line for SUBJECT with whole key hints fitting MAX-W."
+  "The header line for SUBJECT and the key hints there is room for in MAX-W.
+SUBJECT is cut for the first of them alone."
   (let* ((icon (romacs-mail-icon 'mail 'romacs-mail-section))
          (prefix (if (string-empty-p icon) " " (concat " " icon " ")))
          (avail (- max-w (string-width prefix)))
-         (whole (ceiling (* 1.1 (string-width subject))))
-         (subject (if (<= (+ whole 3 24) avail)
-                      subject
-                    (romacs-mail-truncate-width subject (max 8 (floor (* 0.6 avail) 1.1)))))
-         (subj-str (concat prefix (romacs-mail-message-subject-heading subject)))
-         (room (- avail (ceiling (* 1.1 (string-width subject))) 3))
-         (hints (if (> room 6)
-                    (romacs-key-hints romacs-mail-show--header-hints 'romacs-mail-muted room)
-                  "")))
-    (romacs-mail-find-escape-header (if (string-empty-p hints) subj-str (concat subj-str "   " hints)))))
+         (first (romacs-key-hints (list (car romacs-mail-show--header-hints)) 'romacs-mail-muted))
+         (subject (romacs-mail-truncate-width subject (max 8 (- avail 3 (string-width first)))))
+         (room (- avail (string-width subject) 3))
+         (hints (if (> room 6) (romacs-key-hints romacs-mail-show--header-hints 'romacs-mail-muted room) "")))
+    (romacs-mail-view-header
+     (concat prefix (romacs-mail-message-subject-heading subject) (unless (string-empty-p hints) "   ") hints))))
 
 (defun romacs-mail-show--text (state width)
   "The text this view has as STATE (`romacs-mail-show--render'), WIDTH wide.
@@ -727,6 +722,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
 \\{romacs-mail-show-mode-map}"
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              romacs-pane-header 'below ; As its thread's: the tab has no room for a subject.
               word-wrap t
               truncate-lines nil
               romacs-mail-target-function #'romacs-mail-show--target
@@ -734,6 +730,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
               romacs-mail-show--body-cache (make-hash-table :test #'equal)
               revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh)))
   (romacs-set-page-default romacs-mail-find-measure)
+  (face-remap-set-base 'romacs-mail-header-subject 'bold 'romacs-mail-subject)
   (add-hook 'window-size-change-functions #'romacs-mail-show--resized nil t)
   (add-hook 'romacs-window-left-hook #'romacs-mail-show--resized nil t)
   (add-hook 'text-scale-mode-hook #'romacs-mail-show--resized nil t)
