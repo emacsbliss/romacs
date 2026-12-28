@@ -1054,6 +1054,8 @@ point."
 (define-derived-mode xref--xref-buffer-mode special-mode "Xref"
   "Mode for displaying cross-references."
   (romacs-set-page-default 160)         ; Code after its line's number.
+  (setq truncate-lines t)
+  (add-to-invisibility-spec 'xref-indent)
   (setq buffer-read-only t)
   (setq next-error-function #'xref--next-error-function)
   (setq next-error-last-buffer (current-buffer))
@@ -1187,6 +1189,23 @@ The window showing the xref buffer will be selected."
         (remove-text-properties pos (+ pos xref-truncation-width) '(invisible))
         (put-text-property (+ pos xref-truncation-width) eol 'invisible 'ellipsis))))))
 
+(defun xref--hide-indent (start)
+  "Hide the blanks from START, a line's text, up to its match.
+A narrow window then shows more of the line.  They stay in the buffer,
+and `xref-change-to-xref-edit-mode' shows them."
+  (save-excursion
+    (goto-char start)
+    ;; The match has a face, and may begin with blanks of its own.
+    (skip-chars-forward " \t" (text-property-not-all start (pos-eol) 'face nil))
+    (put-text-property start (point) 'invisible 'xref-indent)))
+
+(defun xref--insert-item (prefix summary props)
+  "Insert PREFIX and SUMMARY, a match and its line, with PROPS.
+PREFIX is empty for a line's later matches, which have no indent."
+  (let ((start (+ (point) (length prefix))))
+    (xref--insert-propertized props prefix summary)
+    (unless (equal prefix "") (xref--hide-indent start))))
+
 (defun xref--insert-xrefs (xref-alist)
   "Insert XREF-ALIST in the current buffer.
 XREF-ALIST is of the form ((GROUP . (XREF ...)) ...), where
@@ -1228,9 +1247,8 @@ GROUP is a string for decoration purposes and XREF is an
                             (or (null line)
                                 (not (equal prev-line line))))
                    (insert "\n"))
-                 (xref--insert-propertized (nconc (list 'xref-item xref)
-                                                  item-text-props)
-                                           prefix summary)
+                 (xref--insert-item prefix summary
+                                    (nconc (list 'xref-item xref) item-text-props))
                  (setq prev-line line
                        prev-group group))))
            (insert "\n"))
@@ -1558,6 +1576,7 @@ The only editable texts in an Xref-Edit buffer are the match results."
   (unless (derived-mode-p 'xref--xref-buffer-mode)
     (error "Not an Xref buffer"))
   (use-local-map xref-edit-mode-map)
+  (remove-from-invisibility-spec 'xref-indent)
   (xref-edit--prepare-buffer)
   (setq buffer-read-only nil)
   (setq major-mode 'xref-edit-mode)
@@ -1579,6 +1598,7 @@ The only editable texts in an Xref-Edit buffer are the match results."
   (remove-hook 'before-change-functions #'xref-edit--before-change-function t)
   (remove-hook 'after-change-functions #'occur-after-change-function t)
   (use-local-map xref--xref-buffer-mode-map)
+  (add-to-invisibility-spec 'xref-indent)
   (setq buffer-read-only t)
   (setq major-mode 'xref--xref-buffer-mode)
   (setq mode-name "Xref")
