@@ -123,24 +123,31 @@ WIDTH columns wide."
         (should (eq (plist-get (romacs-list-row) :kind) 'thread))))))
 
 (ert-deftest romacs-agent-board-gallery-reopens-with-its-selection-in-view ()
-  "Starting at the top hid the remembered row and its outline until n."
+  "Reopen at the top, retaining only a whole entry.  Restore follows its row."
   (romacs-agent-board-gallery-tests--with
     (save-window-excursion
       (let ((romacs-agent-board--name (buffer-name))
             (romacs-agent-board-display 'window))
         (draw 55)
-        (should (romacs-list-goto "unstarted"))
-        ;; The short drawer reports 15 lines.  With the cards' spacing 13 fit.
-        (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) 15)))
-          (romacs-agents)
-          (should (equal (plist-get (romacs-list-row) :id) "unstarted"))
-          (let ((bounds (romacs-list-row-bounds)))
-            (should (equal (list bounds)
-                           (cl-loop for ov in (overlays-in (point-min) (point-max))
-                                    when (plist-get (cdr (overlay-get ov 'romacs-block)) :edge)
-                                    collect (cons (overlay-start ov) (overlay-end ov)))))
-            (should (<= (window-start) (car bounds)))
-            (should (<= (count-lines (window-start) (cdr bounds)) 13))))))))
+        ;; Fourteen lines between header and footer.  Only half of "unstarted" fits.
+        (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) 14)))
+          (cl-flet ((check (id)
+                      (should (= (point) (window-point)))
+                      (should (equal (plist-get (romacs-list-row) :id) id))
+                      (should (equal (list (romacs-list-row-bounds))
+                                     (cl-loop for ov in (overlays-in (point-min) (point-max))
+                                              when (plist-get (cdr (overlay-get ov 'romacs-block)) :edge)
+                                              collect (cons (overlay-start ov) (overlay-end ov)))))
+                      (should (<= (window-start) (point)))
+                      (should (<= (count-lines (window-start) (cdr (romacs-list-row-bounds))) 14))))
+            (dolist (id '("failed" "unstarted" "plan"))
+              (should (romacs-list-goto id))
+              (when (equal id "plan") (remhash id romacs-agent--sessions))
+              (romacs-agents)
+              (should (= (window-start) (point-min)))
+              (check (if (equal id "failed") id "asker")))
+            (let ((romacs-desktop-view--recipe '(board :row "detached"))) (romacs-agents))
+            (check "detached")))))))
 
 ;; Defect: moving stopped on headings, a box of another size between threads.
 (ert-deftest romacs-agent-board-gallery-moves-from-thread-to-thread ()
