@@ -118,7 +118,9 @@
          (filter (romacs-mail-tree--header-filter (- avail (string-width lead))))
          (details (if (and parts (not narrow) (not clearable)) (concat "  " (caddr parts)) ""))
          (used (+ (string-width lead) (string-width filter)))
-         (details (if (<= (+ used (string-width details) (max 24 (+ clear-w 6))) width) details ""))
+         ;; The keys a split names have their room before who wrote and when.
+         (keep (string-width (romacs-key-hints (take 4 romacs-mail-tree--header-hints) 'romacs-mail-muted)))
+         (details (if (<= (+ used (string-width details) keep) avail) details ""))
          (hints (romacs-mail-tree--header-hints-str clearable (- (+ avail clear-w) used (string-width details))))
          (line (concat lead filter details (unless (string-empty-p hints) (concat "   " hints)))))
     (romacs-mail-find-page-header line)))
