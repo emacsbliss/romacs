@@ -58,15 +58,11 @@
 
 (defun romacs-agent-codex-history--rollouts (dir id &optional day compressed)
   "Return rollout files of ID in DIR, optionally just those of DAY.
-With COMPRESSED, look only for compressed files. Nil ID means all."
-  (let ((pattern (concat "rollout-*" (and id (concat "-" id)) ".jsonl"
+With COMPRESSED, look only for compressed files."
+  (let ((pattern (concat "rollout-*-" id ".jsonl"
                          (when compressed romacs-agent-codex-history--compressed))))
     (cl-loop for folder in (if day (list (concat "sessions/" day)) '("sessions/*/*/*" "archived_sessions"))
              append (file-expand-wildcards (expand-file-name (concat folder "/" pattern) dir)))))
-
-(defun romacs-agent-codex-history--archives (dir)
-  "Count compressed rollouts without opening them."
-  (length (romacs-agent-codex-history--rollouts dir nil nil t)))
 
 (defun romacs-agent-codex-history--files (dir id &optional day)
   "The rollouts of ID under DIR, optionally just for DAY. Prefer plain files."

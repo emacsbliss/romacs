@@ -541,7 +541,6 @@ prefix. Giving it the future path now would start its cursor at zero."
              :plain-path romacs-agent-codex-history--plain
              :import-paths romacs-agent-codex-history--import-paths
              :read-path romacs-agent-codex-history--read-path
-             :archives romacs-agent-codex-history--archives
              :keep romacs-agent-codex-history--keep
              :events romacs-agent-codex-history--events
              :page-records romacs-agent-codex-history--page-records

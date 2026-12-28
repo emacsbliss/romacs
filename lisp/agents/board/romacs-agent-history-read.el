@@ -211,8 +211,8 @@ A file the harness cannot decode is listed without resume and retried next scan.
 (defun romacs-agent-history--walk (place cache consume &optional reader)
   "Rank PLACE once. Pass batches of heads absent from CACHE or cache
 references to CONSUME until it returns nil or READER is superseded.
-The optional fifth field of PLACE includes compressed rollouts."
-  (let ((next place) (more t) batch)
+Include compressed rollouts without a plain sibling."
+  (let ((next (append place '(t))) (more t) batch)
     (unwind-protect
         (while (and next more (romacs-agent-history--current-p reader))
           (setq batch (romacs--agent-transcripts-scan next 64 cache)
@@ -229,7 +229,7 @@ The optional fifth field of PLACE includes compressed rollouts."
                for left = romacs-agent-history-limit
                for found = nil
                do (romacs-agent-history--walk
-                   (append place '(t)) cache
+                   place cache
                    (lambda (entries)
                      (let ((items (romacs-agent-history--native-items entries from-t3 stores)))
                        (dolist (item (seq-take (romacs-agent-history--external items) left))
@@ -380,7 +380,8 @@ in their order."
 (defun romacs-agent-history--audit-file (harness path &optional journal)
   "Audit PATH page by page. HARNESS is the initial one for a JOURNAL."
   (condition-case nil
-      (when-let* ((handle (romacs--harness-log-open (list path) (if journal 'journal harness))))
+      (when-let* ((handle (if journal (romacs--harness-log-open (list path) 'journal)
+                           (romacs-agent-history-log-open harness (list path)))))
         (unwind-protect
             (cl-loop for above = nil then t
                      for page = (apply #'romacs--harness-log-fill handle 'down romacs-agent-history-page)
@@ -403,7 +404,7 @@ in their order."
 (defun romacs-agent-history-audit ()
   "Return (HARNESS REASON COUNT) rows for native histories,
 Agy journals and journals of sessions that switched harnesses.
-Read configured instances in batch. Count compressed rollouts unopened."
+Read configured instances in batch, including compressed rollouts."
   (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
         (places (cl-remove-if-not (lambda (p) (memq (cadr p) '(claude codex))) (romacs-agent-history--places)))
         romacs-agent-unread-function rows)
@@ -417,11 +418,6 @@ Read configured instances in batch. Count compressed rollouts unopened."
              (unless (memq reason '(child unreadable))
                (romacs-agent-history--audit-file harness (plist-get entry :path)))))
          t)))
-    (pcase-dolist (`(,dir ,harness . ,_) places)
-      (when-let* ((count (romacs-agent-history--get harness :archives))
-                  (total (funcall count dir))
-                  ((> total 0)))
-        (romacs-agent--unread harness "compressed" total)))
     (dolist (file (file-expand-wildcards (expand-file-name "*/journal.jsonl" (romacs-agent--state-root))))
       (when-let* ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" (file-name-directory file))))
                   ((hash-table-p manifest)))
@@ -446,7 +442,7 @@ Read configured instances in batch. Count compressed rollouts unopened."
          (user-error "Compressed history unavailable, try opening it again"))))))
 
 (defun romacs-agent-history--logs (harness imported &optional limit)
-  "Native logs of HARNESS for IMPORTED, optionally restricted to its first LIMIT bytes."
+  "Native logs of HARNESS for IMPORTED, up to LIMIT bytes when given."
   (when-let* ((source (plist-get imported :path))
               (path (romacs-agent-history-path harness source))
               ((file-readable-p path)))

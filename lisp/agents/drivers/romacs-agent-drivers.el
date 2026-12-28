@@ -259,8 +259,7 @@ instances) is derived again when it changes.")
       saved file across compression and resume. :read-path (SOURCE) returns a
       temporary path for reading only; :plain-path (SOURCE) the path
       written on resume; :import-paths (SOURCE) lists the names under which
-      it may have been imported; :archives (DIR) counts compressed logs without
-      opening them. :find (DIRECTORY ID) returns a source path
+      it may have been imported. :find (DIRECTORY ID) returns a source path
       or nil.  :find-from (DIRECTORY ID CWD), optional, returns the same
       for a session run in CWD, a hint of where to look first, or nil
       when it has none.  :keep (OBJECT) selects parsed JSON lines.  :describe
