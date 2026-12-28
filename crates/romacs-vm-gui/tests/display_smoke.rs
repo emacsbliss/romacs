@@ -219,6 +219,39 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
     assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), "closed\nresumed\n");
 }
 
+/// A `y` typed while Lisp was busy, before the close's question could show,
+/// must not discard unsaved text. One typed at the question does.
+#[test]
+fn a_key_typed_before_the_close_question_shows_does_not_answer_it() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let config = concat!("<labwc_config><core><xwayland>no</xwayland></core>",
+        r#"<keyboard><keybind key="C-F12"><action name="Close"/></keybind></keyboard></labwc_config>"#);
+    let Some((display, wtype)) = display_test::start_labwc_or_skip(root, config) else { return };
+    let _keyboard = display_test::Keyboard::hold(root, &display, &wtype);
+    let mut child = launch(root, &display, true).args(["--eval", r#"(progn
+      (setq romacs-server-exit-with-last-frame t)
+      (with-current-buffer (find-file-noselect "unsaved.txt") (insert "unsaved"))
+      (while (not (eq (frame-focus-state) t)) (read-event nil nil 0.05))
+      (write-region "" nil "focused" nil 'silent)
+      (while (not (file-exists-p "typed")) (sleep-for 0.05))
+      (run-at-time 0.5 nil (lambda ()
+        (write-region (format "%s" (and romacs-gui-pending t)) nil "asked" nil 'silent))))"#]).spawn().unwrap();
+    let typed = |keys: &[&str]| {
+        assert!(display.isolated_command(root, "timeout").unwrap().arg("5").arg(&wtype).args(keys).status().unwrap().success());
+    };
+    let log = || std::fs::read_to_string(root.join("editor.log")).unwrap_or_default();
+    let focused = until_ready(&mut child, || root.join("focused").exists());
+    if focused { typed(&["-M", "ctrl", "-k", "F12", "-m", "ctrl"]); typed(&["y"]); }
+    std::fs::write(root.join("typed"), "").unwrap();
+    let asked = until_ready(&mut child, || std::fs::read_to_string(root.join("asked")).is_ok_and(|asked| asked == "t"));
+    // Refused until the question is drawn, however slow that is here.
+    if asked { until_ready(&mut child, || { typed(&["y"]); false }); }
+    let _ = child.kill();
+    let status = child.wait().unwrap();
+    assert!(focused && asked && status.success() && log().contains("\"reason\":\"gui-quit\""), "{}", log());
+}
+
 /// The window's close runs no `kill-emacs`, but ends the workers as it
 /// does. CLOSE closes the window, its width given: with `by_key` by a typed
 /// key, so only once the window has the keyboard.

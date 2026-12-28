@@ -37,13 +37,8 @@ impl CommandLoop<'_> {
     /// With `launch_closed` the launch window is gone and Lisp has still to
     /// answer its close.
     pub(super) fn run(mut self, vm: &mut Vm, launch_closed: bool) -> Result<exit::Exit, String> {
-        if launch_closed {
-            if close_window(vm, self.session.host, self.view.lend())? {
-                return shutdown_editor(vm, self.session.sender, window_closed());
-            }
-            // A command that init queued can wait for input before the
-            // first pass ends.
-            self.session.host.borrow_mut().finish_launch(self.session.sender.input())?;
+        if launch_closed && close_window(vm, self.session.host, self.view.lend())? {
+            return shutdown_editor(vm, self.session.sender, window_closed());
         }
         let live = self.session.options.live;
         let requests = (!live).then(super::transport::requests);
@@ -194,6 +189,7 @@ impl CommandLoop<'_> {
         if prompt::closes(&event) {
             return self.handle_close(vm, root);
         }
+        if live && host.borrow().precedes_question(&event) && vm.variable_non_nil("romacs-gui-pending") == Some(true) { return Ok(None); }
         let (event, key, delivery, ingress) = native_admission(event);
         // read_char's timer_stop_idle: Emacs is idle until a key arrives.
         if live && (key.is_some() || timers::ends_idle(&event, Some(&self.previous.frame.snapshot))) { vm.timer_stop_idle(); }

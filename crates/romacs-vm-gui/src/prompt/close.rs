@@ -1,14 +1,56 @@
-use super::{InputEvent, ServerState, Shared};
+//! What a window's close leaves in a session that goes on: a server with no
+//! window, or a question whether to quit.
+use super::{InputEvent, ServerState, Shared, discard::typed_at};
+use romacs_display_protocol::frame_time::{EventTime, observe_platform_now};
+
+/// The quit question a close asked. A key typed before it was on screen was
+/// meant for something else and answers nothing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Question {
+    /// On screen once a paint after this one is drawn.
+    Asked(u64),
+    Shown(EventTime),
+}
 
 impl Shared {
     /// Finish a launch between commands. A server that closed its launch
     /// window runs on as a windowless one, even if a later Show fails. A
     /// prompt only reports focus, as its close hook may still Show.
     pub fn finish_launch(&mut self, input: &crossbeam_channel::Receiver<InputEvent>) -> Result<(), String> {
-        if !self.server.as_ref().is_some_and(|s| matches!(s.state, ServerState::Hidden)) { return self.report_ready(input); }
+        if self.finish_hidden_launch()? { Ok(()) } else { self.report_ready(input) }
+    }
+
+    fn finish_hidden_launch(&mut self) -> Result<bool, String> {
+        if !self.server.as_ref().is_some_and(|s| matches!(s.state, ServerState::Hidden)) { return Ok(false); }
         self.first_paint();
         if let Some(launch) = self.launch.take() { (launch.reply)(self.presentation)?; }
-        Ok(())
+        Ok(true)
+    }
+
+    /// The session goes on after a close, its quit question ASKED or not. A
+    /// launch ends here if the window did: the next command may wait for
+    /// input before the pass ends.
+    pub(crate) fn outlive_close(&mut self, asked: bool) -> Result<(), String> {
+        self.question = asked.then_some(Question::Asked(self.presentation));
+        self.finish_hidden_launch().map(drop)
+    }
+
+    /// Go on with the last paint DRAWN and a next one OWED or not.
+    pub(crate) fn question_drawn(&mut self, (drawn, owed): (bool, bool)) {
+        if let Some(Question::Asked(before)) = self.question && drawn && (!owed || self.presentation > before) {
+            self.question = Some(Question::Shown(observe_platform_now()));
+        }
+    }
+
+    /// Whether EVENT is a key typed before the close's question was on
+    /// screen. C-g ends the question whenever it was typed.
+    pub(crate) fn precedes_question(&self, event: &InputEvent) -> bool {
+        let early = match self.question {
+            None => false,
+            Some(Question::Asked(_)) => true,
+            Some(Question::Shown(at)) => typed_at(event) < at,
+        };
+        early && matches!(crate::native::unwrap_ref(event), InputEvent::Key { .. }) && !crate::quit::is_quit_char(event)
     }
 
     // Defer a server's launch close to the ordinary frame dispatch after
@@ -29,10 +71,56 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prompt::{ServerWindow, next_event};
+    use crate::{presentation::Presentation, prompt::{Launch, ServerWindow, forget_window, next_event}};
     use crossbeam_channel::never;
+    use romacs_display_protocol::input_progress::InputDelivery;
+    use romacs_display_runtime::host_types::FrontendKey;
     use romacs_vm::{HostEvent, HostFrame, HostInput, Vm, WindowEnd};
     use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    fn typed(c: char, at: EventTime) -> InputEvent {
+        let event = InputEvent::Key { key: FrontendKey::Character(c), modifiers: 0, pressed: true, emacs_frame_id: 1 };
+        InputEvent::Tracked { event: Box::new(event), delivery: InputDelivery::with_ingress(Some(at)) }
+    }
+
+    #[test]
+    fn only_a_key_typed_once_the_question_is_drawn_answers_it() {
+        let early = typed('y', observe_platform_now());
+        let mut shared = Shared { presentation: 7, ..Shared::default() };
+        assert!(!shared.precedes_question(&early));
+        shared.outlive_close(true).unwrap();
+        shared.question_drawn((true, true));
+        assert!(shared.precedes_question(&typed('y', observe_platform_now())), "paint 7 is older than the question");
+        shared.presentation = 8;
+        shared.question_drawn((false, false));
+        assert!(shared.precedes_question(&typed('y', observe_platform_now())), "paint 8 is not drawn yet");
+        shared.question_drawn((true, true));
+        assert!(shared.precedes_question(&early), "typed before, read after");
+        assert!(!shared.precedes_question(&typed('y', observe_platform_now())));
+        forget_window(&mut shared);
+        assert!(shared.precedes_question(&typed('y', observe_platform_now())), "the next window has yet to draw it");
+        assert!(!shared.precedes_question(&crate::quit::quit_key(1)));
+    }
+
+    /// Whoever saw the close, not only the loop's start: a command queued
+    /// behind it may wait for input before the pass ends.
+    #[test]
+    fn a_close_that_leaves_no_window_finishes_the_launch_before_another_command() {
+        let (settled, ready) = (Rc::new(RefCell::new(0)), Rc::new(RefCell::new(0)));
+        let (settle, reply) = (settled.clone(), ready.clone());
+        let host = Rc::new(RefCell::new(Shared {
+            server: Some(ServerWindow { state: ServerState::Hidden, size: (640, 480), title: String::new() }),
+            launch: Some(Launch { focus: Box::new(|| None), reply: Box::new(move |_| { *reply.borrow_mut() += 1; Ok(()) }) }),
+            after_paint: Some(Box::new(move || *settle.borrow_mut() += 1)),
+            ..Shared::default()
+        }));
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.eval_source("(defun romacs-server-window-closed () nil)").unwrap();
+        let (mut live, mut width, mut height) = (Presentation::default(), 640, 480);
+        assert!(!crate::close_window(&mut vm, &host, crate::Lent { live: &mut live, width: &mut width, height: &mut height }).unwrap());
+        assert_eq!((*settled.borrow(), *ready.borrow()), (1, 1));
+    }
 
     struct Reader(Rc<RefCell<Shared>>);
 

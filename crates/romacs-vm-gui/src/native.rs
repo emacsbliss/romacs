@@ -24,7 +24,9 @@ const CHAR_BITS: [(u32, i64); 4] = [(ALT, 1 << 22), (SUPER, 1 << 23), (HYPER, 1 
 /// terminal sent the control character TAB, RET or ESC.
 const GUI_CONTROL_KEYS: [char; 3] = ['i', 'm', '['];
 
-fn unwrap_ref(mut event: &InputEvent) -> &InputEvent {
+/// EVENT without its `Tracked` wrapper.
+#[must_use]
+pub fn unwrap_ref(mut event: &InputEvent) -> &InputEvent {
     while let InputEvent::Tracked { event: inner, .. } = event {
         event = inner;
     }

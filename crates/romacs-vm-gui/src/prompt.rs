@@ -57,6 +57,8 @@ pub struct Shared {
     pub settled: Option<u64>,
     /// During a planned restart, which input acts (discard.rs).
     pub(super) discard: Option<Discard>,
+    /// The quit question a close left, and whether it is on screen (close.rs).
+    pub(super) question: Option<close::Question>,
     /// Latest frame geometry seen by the prompt.
     pub size: Option<(u32, u32)>,
     pub closed: bool,
@@ -465,6 +467,8 @@ fn next_queued(shared: &mut Shared) -> Next {
 /// and nothing it had in flight will be drawn.
 fn forget_window(shared: &mut Shared) {
     shared.window_changed = true;
+    // `Lent` numbers one presentation for the change itself.
+    if let Some(question) = &mut shared.question { *question = close::Question::Asked(shared.presentation + 1); }
     shared.in_flight = None;
     shared.painted = None;
     shared.held = crate::native::Held::default();

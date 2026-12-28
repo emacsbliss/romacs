@@ -18,6 +18,7 @@ impl CommandLoop<'_> {
         roots::synchronize(vm, paints, &mut self.view.presentation, (&mut self.view.width, &mut self.view.height))?;
         let retired = roots::retire_selected(paints, &mut self.view.presentation, &self.previous);
         if retired { host.borrow_mut().first_paint(); }
+        host.borrow_mut().question_drawn((self.view.presentation.in_flight().is_none(), self.view.presentation.pending()));
         self.settle_layout(vm)?;
         host.borrow_mut().finish_launch(sender.input())?;
         // Pixels landed, a parse a window waits on did, a spell check
