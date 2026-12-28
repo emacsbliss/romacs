@@ -288,7 +288,7 @@ Keep the old view on quit, failure or a newer redraw."
             (romacs-agent-log--redraw
              (lambda ()
                (funcall (car page))
-               (dolist (event (reverse (car pending))) (romacs-agent-log--draw-live session event))))
+               (dolist (event (reverse (car pending))) (romacs-agent-log--draw-live session event snap))))
             (when snap
               (romacs-agent-log--go-on session 0)
               ;; Only unsequenced events have no record to bring them back
@@ -313,25 +313,31 @@ show comes with an event of its own, or by the clock."
   (and (memq (plist-get event :type) romacs-agent--increments)
        (equal (romacs-agent-log--doing session) romacs-agent-log--state)))
 
-(defun romacs-agent-log--draw-live (session event)
-  "Draw SESSION's live EVENT in the current chat, once: a record drawn
-already is not.  Each source's live events come here, and the header
-says what the chat's session says after each."
-  (let* ((seq (plist-get event :seq)) (new (or (null seq) (> seq romacs-agent-log--seq))))
+(defun romacs-agent-log--draw-live (session event &optional snap)
+  "Draw SESSION's live EVENT once and update the chat header.
+During redraw from ring snapshot SNAP, leave jumps to
+`romacs-agent-log--go-on'. A record may have arrived after the host
+took the snapshot but before the redraw began."
+  (let* ((seq (plist-get event :seq))
+         (new (cond ((null seq) t)
+                    (snap (= seq (1+ romacs-agent-log--seq)))
+                    (t (> seq romacs-agent-log--seq)))))
     (when new
       (unless (and (eq session romacs-agent-log--session)
                    (equal (romacs-agent-title session) romacs-agent-log--title))
         (setq romacs-agent-log--title (romacs-agent-title session))
         (romacs-agent-log--set-session session))
-      (romacs-agent-log-fill-live session event seq)
+      (romacs-agent-log-fill-live session event seq snap)
       (romacs-agent-composer-observe-event (current-buffer) session event))
     (unless (romacs-agent-log--only-text-p session event)
       (when new (romacs-agent-log--separator))
       (romacs-agent-log--header-show))
     (when (and new (eq (car romacs-agent-log--state) 'working)) (romacs-agent-log--tick-start))))
 
-(defun romacs-agent-log-fill-live (session event seq)
-  "Draw or queue SESSION's new EVENT with record number SEQ, if any."
+(defun romacs-agent-log-fill-live (session event seq &optional snap)
+  "Draw or queue SESSION's new EVENT with record number SEQ, if any.
+With SNAP, the ring still has to supply any missing records, even
+when a detach notice has arrived in the meantime."
   ;; Keep the old view live if the read is quit. On success these
   ;; events follow the snapshot, subject to the same sequence check.
   (when romacs-agent-log--preparing (push event (car romacs-agent-log--preparing)))
@@ -343,7 +349,8 @@ says what the chat's session says after each."
        (cond ((and seq (plist-get event :last)) (romacs-agent-log--advance seq))
              ;; Its connection ended: all it heard is drawn, records
              ;; that say nothing at its end too.
-             ((and (null seq) (eq (romacs-agent-state session) 'detached) (eq romacs-agent-log--source romacs-agent-log-local))
+             ((and (not snap) (null seq) (eq (romacs-agent-state session) 'detached)
+                   (eq romacs-agent-log--source romacs-agent-log-local))
               (romacs-agent-log--advance (romacs-agent-seq session)))))))
 
 (defun romacs-agent-log-fill-meanwhile (session event)
