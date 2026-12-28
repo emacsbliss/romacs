@@ -464,12 +464,15 @@
   (let* ((dir (make-temp-file "whole" t)) (file (expand-file-name "log" dir))
          (session (romacs-agent--make :id "v" :dir dir :harness 'claude :state 'running))
          (own (romacs-agent-item "Go" :own "renew-note"))
+         (go-on (romacs-agent-item "Go on" :own "renew-note"))
          (user (romacs-agent-item "Go" :user t))
          (line (romacs-agent-item "Go\n" :user t)))
     (unwind-protect
         (pcase-dolist (`(,kind ,body . ,items)
                        ;; Claude inserts no joining newline after an image.
                        `((same "GoGo" ,own ,own) (mixed "GoGo" ,user ,own) (missing "Go\nGo" ,own ,own)
+                         (mixed "ab\nGo on\nmore" ,(romacs-agent-item "ab" :user t) ,go-on)
+                         (mixed "Go on\nbye" ,go-on ,(romacs-agent-item "bye\n" :user t))
                          (same "GoXGo" ,own ,own) (mixed "Go\nGo\n" ,line ,own) (mixed "Go\n\nGoXGo" ,line ,own ,own)))
           (let ((wires (mapcar (lambda (item) (romacs-agent-verdict--capture session item)) items)))
             (when (eq kind 'missing) (puthash "uuid" "unknown" (car wires)))
