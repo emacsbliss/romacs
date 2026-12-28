@@ -259,7 +259,7 @@ its items ask about the buffer, they ask of that one.")
   (let ((mark (make-overlay (1- (pos-eol)) (pos-eol))))
     (overlay-put mark 'romacs-click-menu-edge t)
     (overlay-put mark 'evaporate t)
-    (overlay-put mark 'display (concat " " (propertize (alist-get role romacs-click-menu-glyphs "") 'face 'romacs-ui-muted)))))
+    (overlay-put mark 'display (propertize (alist-get role romacs-click-menu-glyphs "") 'face 'romacs-ui-muted))))
 
 (defun romacs-click-menu--edges (window start)
   "Mark the edges of WINDOW, showing the menu from START, that cut it.

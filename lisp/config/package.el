@@ -3640,8 +3640,9 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   :version "31.1")
 
 (defface package-mark-install-line
-  '((t :inherit (romacs-ui-row-marked highlight) :extend t))
-  "Face used for highlighting in package-menu packages marked to be installed."
+  '((t :inherit romacs-ui-row-marked :extend t))
+  "Face used for highlighting in package-menu packages marked to be installed.
+A background alone, so each column keeps its face."
   :version "31.1")
 
 (defface package-mark-delete-line
