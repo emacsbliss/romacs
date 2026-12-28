@@ -149,10 +149,21 @@
 
 (ert-deftest romacs-browser-video-jobs-public-title ()
   "Keep recognizable episodes without copying private or path-like metadata."
+  (let ((title "The $100K Game Challenge & Behind the Scenes at Alex's Studio - Episode 12"))
+    (should (equal (romacs-browser-video-jobs--name title) (concat title ".mkv"))))
+  (should (equal (romacs-browser-video-jobs--name "(1) Music & Games: Part 2?")
+                 "(1) Music & Games Part 2.mkv"))
+  (should (equal (romacs-browser-video-jobs--name "Rock&Roll | 100% Live")
+                 "Rock&Roll 100 Live.mkv"))
   (should (equal (romacs-browser-video-jobs--name "Episode 4 | Part 2") "Episode 4 Part 2.mkv"))
   (dolist (title '("../escape" "url.test/movie" "token=value" "a\nb" "https://example.test/"
+                   "Preview https://example.test/a?token=private" "Watch?secret" "Video#private"
+                   "Part 1 & token=private" "Preview 0123456789abcdef0123456789abcdef"
                    "-bad" "user@example.test" "https%3A%2F%2Fexample.test"))
     (should (equal (romacs-browser-video-jobs--name title) "Video.mkv")))
+  (let ((name (romacs-browser-video-jobs--name (apply #'concat (make-list 50 "日本語 ")))))
+    (should (string-prefix-p "日本語 " name))
+    (should (< (string-bytes name) 240)))
   (should (< (string-bytes (romacs-browser-video-jobs--name (make-string 300 ?λ))) 240)))
 
 (provide 'romacs-browser-video-jobs-tests)
