@@ -156,20 +156,24 @@ or nil where the line is none, such as a heading."
 
 ;;;; Moving by lines
 
+(defun romacs-list-stop (arg)
+  "End a move by ARG rows that has no more rows to go to, up if negative.
+Stop silently, but fail in a keyboard macro: one repeated until it fails
+would never end."
+  (when (and executing-kbd-macro (/= arg 0))
+    (signal (if (< arg 0) 'beginning-of-buffer 'end-of-buffer) nil)))
+
 (defun romacs-list-next-line (&optional arg try-vscroll)
   "Move down ARG lines as `next-line' does, but stop on the last row.
 The empty line after a list's text is none, and shows no row at point.
-With the region active go there all the same, to take the last row in.
-Stop silently, but fail in a keyboard macro: one repeated until it fails
-would never end."
+With the region active go there all the same, to take the last row in."
   (interactive "^p\np" tabulated-list-mode proced-mode)
   (setq arg (or arg 1) this-command 'next-line) ; A run of these keeps its column.
   (let ((moved (line-move arg t nil try-vscroll)))
     (when (and (> arg 0) (eobp) (bolp) (not (region-active-p)))
       (let ((last-command 'next-line)) (line-move -1 t))
       (setq moved nil))
-    (when (and executing-kbd-macro (not moved))
-      (signal (if (< arg 0) 'beginning-of-buffer 'end-of-buffer) nil))))
+    (unless moved (romacs-list-stop arg))))
 
 (defun romacs-list-previous-line (&optional arg try-vscroll)
   "Move up ARG lines as `previous-line' does, but stop on the last row."
@@ -178,8 +182,9 @@ would never end."
 
 ;; A loop over the rows ends on that line, so only a command calls this.
 (defun romacs-list-ensure-row ()
-  "Go back to the last row from the empty line after it, as after a mark."
-  (when (and (eobp) (bolp)) (forward-line -1)))
+  "Go back to the last row from the empty line after it, as after a mark.
+A keyboard macro stays there, for its next mark to find no row and fail."
+  (when (and (eobp) (bolp) (not executing-kbd-macro)) (forward-line -1)))
 
 ;;;; A list's
 

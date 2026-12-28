@@ -3067,7 +3067,9 @@ is controlled by `dired-movement-style'."
            ;; An active region takes the last file in from the line after it.
            (not (and (eq dired-movement-style 'bounded) (region-active-p) (> arg 0))))
       (dired--move-to-next-line arg #'dired--trivial-next-line)
-    (dired--trivial-next-line arg)))
+    (let ((start (point)))
+      (dired--trivial-next-line arg)
+      (when (= start (point)) (romacs-list-stop arg)))))
 
 (defun dired--move-to-next-line (arg jumpfun)
   (let ((wrapped nil)
@@ -3113,7 +3115,8 @@ is controlled by `dired-movement-style'."
           (setq arg (if (and (dired-between-files)
                              (or (eq dired-movement-style 'bounded-files)
                                  (not (dired-get-subdir))))
-                        0 moving-down)))))
+                        0 moving-down))
+          (romacs-list-stop moving-down))))
       (unless (and (dired-between-files)
                    (or (memq dired-movement-style '(cycle-files bounded-files))
                        (not (dired-get-subdir))))
@@ -4873,7 +4876,7 @@ this subdir."
     (save-excursion (dired-mark-subdir-files)))
    ;; Mark the current (or next ARG) files.
    (t
-    (let ((inhibit-read-only t))
+    (let ((inhibit-read-only t) (start (point)))
       (dired-repeat-over-lines
        (prefix-numeric-value arg)
        (lambda ()
@@ -4886,10 +4889,12 @@ this subdir."
                      (eq (char-after (match-beginning 1)) ?l))
                    (not (equal dired-marker-char dired-del-marker)))
            (delete-char 1)
-           (insert dired-marker-char)))))
-    ;; Past the last file, back to it, as the movement commands do.
-    (when (and interactive dired-movement-style (eobp))
-      (dired-previous-line 1)))))
+           (insert dired-marker-char))))
+      ;; Past the last file, back to it, as the movement commands do.  A
+      ;; keyboard macro stays there, and fails at its next mark.
+      (when (and interactive (eobp))
+        (cond ((= start (point)) (romacs-list-stop (prefix-numeric-value arg)))
+              ((and dired-movement-style (not executing-kbd-macro)) (dired-previous-line 1))))))))
 
 (defun dired-unmark (arg &optional interactive)
   "Unmark the file at point in the Dired buffer.
