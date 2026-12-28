@@ -206,7 +206,7 @@
      (should (eq message-fcc-handler-function #'ignore))
      (should-not gnus-message-archive-group)
      (run-hooks 'message-send-hook)
-     (should (equal message-romacs-mail-pending-draft (buffer-string))))))
+     (should (equal message-romacs-mail-pending-draft (cons (current-buffer) (buffer-string)))))))
 
 (ert-deftest romacs-mail-restart-transport-without-compose-keys ()
   (romacs-mail-restart-tests--roundtrip
@@ -229,7 +229,7 @@
               ((symbol-function 'romacs-mail-send--spool-path) #'ignore)
               ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
               ((symbol-function 'romacs-mail-send--dispatch-spool)
-               (lambda (_path _from text target)
+               (lambda (_path _from text target &rest _)
                  (setq dispatched (list text target)))))
       (run-hooks 'message-send-hook)
       (message-send-mail))

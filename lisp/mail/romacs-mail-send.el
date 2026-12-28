@@ -36,8 +36,9 @@
 (defvar gnus-message-archive-group)
 
 (defvar-local message-romacs-mail-pending-draft nil
-  "Pre-encoding text of this message, captured before `message-send-hook' runs.
-Named as `message-romacs-mail-replied-id', to reach the send buffer too.")
+  "This message before `message-send-hook' runs, (DRAFT . TEXT), or nil.
+DRAFT is its buffer and TEXT what that had, not encoded yet.  Named as
+`message-romacs-mail-replied-id', to reach the send buffer too.")
 
 (defun romacs-mail-sending-p ()
   "Return non-nil while a send is queued or awaiting the daemon's answer."
@@ -437,9 +438,9 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
        (list (mail-fetch-field "from"))))))
 
 (defun romacs-mail-send--capture-draft ()
-  "Record the editable pre-encoding draft text before `message-send-hook' runs."
+  "Record this draft and its editable text before `message-send-hook' runs."
   (setq message-romacs-mail-pending-draft
-        (buffer-substring-no-properties (point-min) (point-max))))
+        (cons (current-buffer) (buffer-substring-no-properties (point-min) (point-max)))))
 
 (defvar warm-restart-text-elsewhere)
 
@@ -657,13 +658,15 @@ still runs without, also fails a send whose Sent copy alone failed."
 
 (defun romacs-mail-send-forget-failed (&optional buffer)
   "Forget the failed send whose reopened draft is BUFFER, or the current one.
-The draft is sent anew, so its first message is not to be resent, and why
-that one failed is no longer so: until the answer, its header line says
-neither that it failed nor that it went."
-  (with-current-buffer (or buffer (current-buffer))
-    (when (eq (current-buffer) (plist-get romacs-mail-send--last-failed :buffer))
-      (setq romacs-mail-send--last-failed nil))
-    (when romacs-mail-send--failure
+The draft is sent anew, so its first message is not to be resent."
+  (when (eq (or buffer (current-buffer)) (plist-get romacs-mail-send--last-failed :buffer))
+    (setq romacs-mail-send--last-failed nil)))
+
+(defun romacs-mail-send-draft-went (draft)
+  "Have the buffer DRAFT, if it lives, no longer say why it was not sent.
+Only for when the daemon answered that it went: until then that still holds."
+  (when (and (buffer-live-p draft) (buffer-local-value 'romacs-mail-send--failure draft))
+    (with-current-buffer draft
       (setq romacs-mail-send--failure nil)
       (romacs-mail-send--show-header))))
 
@@ -691,9 +694,10 @@ neither that it failed nor that it went."
           (message-add-action #'romacs-mail-send-forget-failed 'send)
           (setq-local message-romacs-mail-replied-id replied-id))))))
 
-(defun romacs-mail-send--dispatch-spool (spool from draft-text &optional replied-id)
+(defun romacs-mail-send--dispatch-spool (spool from draft-text &optional replied-id draft)
   "Send spooled file SPOOL from FROM via daemon, reopening DRAFT-TEXT on failure.
-When REPLIED-ID is a nonempty name of a mail, tag it `replied' once sent."
+When REPLIED-ID is a nonempty name of a mail, tag it `replied' once sent.
+DRAFT is the buffer it is sent from, or nil (`romacs-mail-send-draft-went')."
   (romacs-mail--notify "Sending...")
   (when (equal (plist-get romacs-mail-send--last-failed :spool) spool)
     (setq romacs-mail-send--last-failed nil))
@@ -705,6 +709,7 @@ When REPLIED-ID is a nonempty name of a mail, tag it `replied' once sent."
           (list :spool spool :from from :draft draft-text :replied-id replied-id) err)
        ;; First, as it may keep the only copy.
        (romacs-mail-send--notify-sent spool (gethash "sent_copy_error" result))
+       (romacs-mail-send-draft-went draft)
        (when (and (stringp replied-id) (not (string-empty-p replied-id)))
          (romacs-mail-tag-message replied-id '("replied") nil))))))
 
@@ -743,7 +748,7 @@ Intended as `message-send-mail-function'; returns immediately without blocking."
          (draft message-romacs-mail-pending-draft)
          (spool (romacs-mail-send--spool-path)))
     (romacs-mail-send--write-spool mailbuf spool)
-    (romacs-mail-send--dispatch-spool spool from draft replied-id)
+    (romacs-mail-send--dispatch-spool spool from (cdr draft) replied-id (car draft))
     t))
 
 ;;;###autoload
@@ -769,10 +774,8 @@ Ask first when it may have gone.  Its reopened draft counts as sent."
     (unless (eq failed romacs-mail-send--last-failed)
       (user-error "Not sent again: it went, or another failed, meanwhile"))
     (when (buffer-live-p buffer)
-      (with-current-buffer buffer
-        (push 'mail message-sent-message-via)
-        (romacs-mail-send-forget-failed)))
-    (romacs-mail-send--dispatch-spool spool from draft replied-id)))
+      (with-current-buffer buffer (push 'mail message-sent-message-via)))
+    (romacs-mail-send--dispatch-spool spool from draft replied-id buffer)))
 
 (defun romacs-mail-send-spool-buffer (buf)
   "Write RFC 5322 encoded BUF to a fresh outbox spool file and return its path."
