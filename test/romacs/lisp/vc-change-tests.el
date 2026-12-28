@@ -17,15 +17,15 @@
 
 (defun vc-change-tests--drawn (start end)
   "The text between START and END as it is drawn, its `display' applied."
-  (let ((out ""))
+  (let ((column 0) (pieces nil))
     (while (< start end)
-      (let ((next (next-single-property-change start 'display nil end)))
-        (setq out (concat out (pcase (get-text-property start 'display)
-                                ((and (pred stringp) shown) shown)
-                                (`(space :align-to ,column) (make-string (max 0 (- column (string-width out))) ?\s))
-                                (_ (buffer-substring-no-properties start next))))
-              start next)))
-    out))
+      (let* ((next (next-single-property-change start 'display nil end))
+             (piece (pcase (get-text-property start 'display)
+                      ((and (pred stringp) shown) shown)
+                      (`(space :align-to ,to) (make-string (max 0 (- to column)) ?\s))
+                      (_ (buffer-substring-no-properties start next)))))
+        (setq pieces (cons piece pieces) column (+ column (string-width piece)) start next)))
+    (string-join (nreverse pieces))))
 
 (ert-deftest vc-change-rows-keep-their-counts-in-any-window ()
   "Paths give way first, then the bars; a count that wraps is a count misread.

@@ -832,8 +832,8 @@ the whole refresh sees one state of the repository, however its refs move."
     (vc-change--render)))
 
 (defun vc-change--filter-substring (beg end &optional delete)
-  "The text between BEG and END, as copying takes it: without the view's
-display-only indentation, its rows whole (`buffer-substring--filter' with DELETE)."
+  "The text between BEG and END, as copying takes it: its rows whole, without
+the view's own indentation (`buffer-substring--filter' with DELETE)."
   (let ((text (vc-change-whole-rows (buffer-substring--filter beg end delete))))
     (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix) text)
     text))
