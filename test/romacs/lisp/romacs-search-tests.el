@@ -469,14 +469,17 @@
     (should (= 6 (mark t)))))
 
 (ert-deftest romacs-search-a-short-window-shows-the-current-row ()
+  "The rows and the line above them take at most half of it, one row at least."
   (romacs-search-tests--with romacs-search-tests--text
-    (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) 8)))
-      (romacs-search-tests--session "foo"
-        (dotimes (_ 12) (isearch-repeat-forward))
-        (romacs-search-floater--scroll session)
-        (let ((rows (romacs-search-floater-rows session 40)))
-          (should (= 4 (length rows)))
-          (should (cl-some #'romacs-search-floater-row-current rows)))))))
+    (pcase-dolist (`(,height . ,most) '((2 . 1) (8 . 3) (9 . 3) (10 . 4) (11 . 4) (12 . 5)))
+      (goto-char (point-min))
+      (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) height)))
+        (romacs-search-tests--session "foo"
+          (dotimes (_ 12) (isearch-repeat-forward))
+          (romacs-search-floater--scroll session)
+          (let ((rows (romacs-search-floater-rows session 40)))
+            (should (equal (cons height most) (cons height (length rows))))
+            (should (cl-some #'romacs-search-floater-row-current rows))))))))
 
 (ert-deftest romacs-search-a-hidden-row-keeps-its-match ()
   (romacs-search-tests--with "abcdefghijklmnopqrstuvwxyz z1\n"
@@ -1248,21 +1251,22 @@ command after them sets out from there."
 
 (ert-deftest romacs-search-rows-show-the-current-match-among-its-neighbours ()
   (romacs-search-tests--with romacs-search-tests--text
-    (romacs-search-tests--session "foo"
-      (romacs-search-floater--scroll session)
-      (let ((rows (romacs-search-floater-rows session 40)))
-        (should (= romacs-search-rows (length rows)))
-        (should (equal '(1) (cl-loop for r in rows when (romacs-search-floater-row-current r)
-                                     collect (romacs-search-floater-row-number r))))
-        (should (equal "line 1 foo" (romacs-search-floater-row-text (car rows))))
-        (should (equal "1/30" (romacs-search-floater--count session))))
-      (dotimes (_ 14) (isearch-repeat-forward))
-      (romacs-search-floater--scroll session)
-      (let* ((rows (romacs-search-floater-rows session 40))
-             (at (cl-position-if #'romacs-search-floater-row-current rows)))
-        (should (<= 2 at (- romacs-search-rows 3)))
-        (should (= 15 (romacs-search-floater-row-number (nth at rows))))
-        (should (equal "15/30" (romacs-search-floater--count session)))))))
+    (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) 40)))
+      (romacs-search-tests--session "foo"
+        (romacs-search-floater--scroll session)
+        (let ((rows (romacs-search-floater-rows session 40)))
+          (should (= romacs-search-rows (length rows)))
+          (should (equal '(1) (cl-loop for r in rows when (romacs-search-floater-row-current r)
+                                       collect (romacs-search-floater-row-number r))))
+          (should (equal "line 1 foo" (romacs-search-floater-row-text (car rows))))
+          (should (equal "1/30" (romacs-search-floater--count session))))
+        (dotimes (_ 14) (isearch-repeat-forward))
+        (romacs-search-floater--scroll session)
+        (let* ((rows (romacs-search-floater-rows session 40))
+               (at (cl-position-if #'romacs-search-floater-row-current rows)))
+          (should (<= 2 at (- romacs-search-rows 3)))
+          (should (= 15 (romacs-search-floater-row-number (nth at rows))))
+          (should (equal "15/30" (romacs-search-floater--count session))))))))
 
 (ert-deftest romacs-search-rows-keep-only-faces-and-mark-repeated-lines ()
   (romacs-search-tests--with "猫\t猫\n猫\n"
