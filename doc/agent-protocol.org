@@ -573,9 +573,10 @@ paging ever holds live delivery back.
   SQLite imports, plain =journal.jsonl= files, and live rings plus native
   harness transcripts (with negative virtual seq cursors for earlier
   transcript pages).
-- A connection supports one backward history view per session. A new
-  request for the newest page replaces that session's transcript index.
-  Discard the previous view's negative cursors. Use separate connections
+- A connection supports one backward history view per session. A request
+  without =after= whose =upto= is absent or not negative replaces that
+  session's transcript index. Discard the previous view's negative
+  cursors. Use separate connections
   for independent views of the same session.
 - Each live or historical unit names the =harness= that wrote its record
   as a string, even after a switch.  For older peers that omit this field
