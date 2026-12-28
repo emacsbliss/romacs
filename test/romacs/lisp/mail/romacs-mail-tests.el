@@ -773,6 +773,12 @@ the one that took its number has its own.")
       (should (equal (with-temp-buffer (insert-file-contents victim) (buffer-string)) "mine"))
       (should (equal (with-temp-buffer (insert-file-contents (concat dir "victim")) (buffer-string)) "sent")))))
 
+(defun romacs-mail-tests--should-show-no-outcome (draft)
+  "Check that DRAFT, sent again, names its keys, and neither a failure nor success."
+  (let ((header (buffer-local-value 'header-line-format draft)))
+    (should (string-match-p "C-c C-c" header))
+    (should-not (string-match-p "failed\\|Rejected\\|Full\\|[Ss]ent" header))))
+
 (ert-deftest romacs-mail-send-captures-pre-encode-draft-and-resends ()
   (let ((send-replies nil))
     (romacs-mail-tests--with-daemon
@@ -803,7 +809,8 @@ the one that took its number has its own.")
         (should (romacs-mail-tests--wait (lambda () send-replies)))
         (let* ((req (pop send-replies))
                (req-id (car req))
-               (spool (gethash "path" (cadr req))))
+               (spool (gethash "path" (cadr req)))
+               (draft nil))
           (should (file-readable-p spool))
           (let ((wire (with-temp-buffer (insert-file-contents spool) (buffer-string))))
             (should (string-match-p "SIMULATED-SIGNED-MARKER" wire))
@@ -820,17 +827,41 @@ the one that took its number has its own.")
                           (cl-some (lambda (b)
                                      (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
                                    (buffer-list))))))
-          (let ((draft (cl-find-if (lambda (b)
-                                     (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
-                                   (buffer-list))))
-            (should draft)
-            (with-current-buffer draft
-              (should (derived-mode-p 'message-mode))
-              (should (string-match-p "Send failed: 550 Rejected" (or header-line-format "")))
-              (should (string-match-p "Original editable body\\." (buffer-string)))
-              (should-not (string-match-p "SIMULATED-SIGNED-MARKER" (buffer-string)))))
-          ;; 2. Plain `romacs-mail-resend' retries the exact spooled wire file and toasts Sent.
+          (setq draft (cl-find-if (lambda (b)
+                                    (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
+                                  (buffer-list)))
+          (should draft)
+          (with-current-buffer draft
+            (should (derived-mode-p 'message-mode))
+            (should (string-match-p "Send failed: 550 Rejected" (or header-line-format "")))
+            (should (string-match-p "Original editable body\\." (buffer-string)))
+            (should-not (string-match-p "SIMULATED-SIGNED-MARKER" (buffer-string))))
+          ;; 2. That draft goes again, and fails for a reason of its own: only the newer draft
+          ;; names it, whole, and the older one nothing that is no longer so.
+          (let ((first draft)
+                (message-confirm-send nil)
+                (message-kill-buffer-on-exit nil))
+            (with-current-buffer first (message-send-and-exit))
+            (romacs-mail-tests--should-show-no-outcome first)
+            (should (romacs-mail-tests--wait (lambda () send-replies)))
+            (let ((again (pop send-replies)))
+              (setq spool (gethash "path" (cadr again)))
+              (romacs-agent-rpc-send
+               fake-peer (romacs-agent-rpc-error (car again) -32000 "smtp" "451 Full 90% %b")))
+            (should (romacs-mail-tests--wait
+                     (lambda () (plist-get romacs-mail-send--last-failed :buffer))))
+            (romacs-mail-tests--should-show-no-outcome first)
+            (setq draft (plist-get romacs-mail-send--last-failed :buffer)))
+          (let* ((shown "Send failed: 451 Full 90%% %%b")
+                 (header (buffer-local-value 'header-line-format draft))
+                 (at (string-search shown header)))
+            (should at)
+            (dotimes (i (length shown))
+              (should (eq (get-text-property (+ at i) 'face header) 'error))
+              (should (equal (get-text-property (+ at i) 'help-echo header) "451 Full 90% %b"))))
+          ;; 3. Plain `romacs-mail-resend' retries the exact spooled wire file and toasts Sent.
           (romacs-mail-resend)
+          (romacs-mail-tests--should-show-no-outcome draft)
           (should-error (romacs-mail-resend) :type 'user-error)
           (should (romacs-mail-tests--wait (lambda () send-replies)))
           (let* ((retry (pop send-replies))
@@ -841,7 +872,8 @@ the one that took its number has its own.")
              fake-peer
              (romacs-agent-rpc-result retry-id (romacs-agent-rpc-object "message_id" "<sent-1@example.org>")))
             (should (romacs-mail-tests--wait
-                     (lambda () (cl-some (lambda (x) (string-match-p "Sent" (car x))) fake-toasts))))))))))
+                     (lambda () (cl-some (lambda (x) (string-match-p "Sent" (car x))) fake-toasts))))
+            (romacs-mail-tests--should-show-no-outcome draft)))))))
 
 ;; One send can run inside another, as while a signature is awaited.
 (ert-deftest romacs-mail-send-keeps-each-draft-its-own ()
@@ -1451,10 +1483,10 @@ the one that took its number has its own.")
                   (should (equal deferred-called (list asked asked))))))))
       (delete-directory tmp t)))
   ;; X1: send failure toast leads with outcome cleanly.
-  (should (equal (romacs-mail-send--format-error
+  (should (equal (romacs-mail-message-send-error
                   "recipients refused by ROMACS_MAIL_ALLOW_RCPT: blocked@example.invalid")
                  "Send failed: blocked@example.invalid refused (allowlist)"))
-  (should (equal (romacs-mail-send--format-error "550 Relay denied")
+  (should (equal (romacs-mail-message-send-error "550 Relay denied")
                  "Send failed: 550 Relay denied")))
 
 ;;; Thread tree

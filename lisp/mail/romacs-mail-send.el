@@ -613,17 +613,6 @@ When ALL is non-nil, compose a wide reply."
       (let ((coding-system-for-write (or coding 'utf-8-unix)))
         (write-region (point-min) (point-max) spool-path nil 'silent)))))
 
-(defun romacs-mail-send--format-error (reason)
-  "Format a concise send-failure toast string from daemon error REASON."
-  (let ((clean (string-trim (replace-regexp-in-string "[\r\n]+" " " (or reason "unknown error")))))
-    (if (string-match "recipients? refused by ROMACS_MAIL_ALLOW_RCPT:?\\s-*\\(.*\\)" clean)
-        (let ((rcpts (string-trim (match-string 1 clean))))
-          (if (string-empty-p rcpts)
-              "Send failed: recipient refused (allowlist)"
-            (format "Send failed: %s refused (allowlist)"
-                    (romacs-mail-truncate-width rcpts 48))))
-      (format "Send failed: %s" (romacs-mail-truncate-width clean 72)))))
-
 (defun romacs-mail-send--reopen-draft (draft-text spool-path &optional short-error full-error)
   "Reopen failed DRAFT-TEXT (or SPOOL-PATH fallback) in a `message-mode' buffer.
 Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
@@ -668,9 +657,15 @@ still runs without, also fails a send whose Sent copy alone failed."
 
 (defun romacs-mail-send-forget-failed (&optional buffer)
   "Forget the failed send whose reopened draft is BUFFER, or the current one.
-The draft is sent anew, so its first message is not to be resent."
-  (when (eq (or buffer (current-buffer)) (plist-get romacs-mail-send--last-failed :buffer))
-    (setq romacs-mail-send--last-failed nil)))
+The draft is sent anew, so its first message is not to be resent, and why
+that one failed is no longer so: until the answer, its header line says
+neither that it failed nor that it went."
+  (with-current-buffer (or buffer (current-buffer))
+    (when (eq (current-buffer) (plist-get romacs-mail-send--last-failed :buffer))
+      (setq romacs-mail-send--last-failed nil))
+    (when romacs-mail-send--failure
+      (setq romacs-mail-send--failure nil)
+      (romacs-mail-send--show-header))))
 
 (defun romacs-mail-send--failed (failed err)
   "Reopen the draft of FAILED, a `romacs-mail-send--last-failed', saying ERR."
@@ -686,7 +681,7 @@ The draft is sent anew, so its first message is not to be resent."
     (let ((buf (romacs-mail-send--reopen-draft
                 (plist-get failed :draft) (plist-get failed :spool)
                 (if unconfirmed "May have been sent · check before sending again"
-                  (romacs-mail-send--format-error reason))
+                  (romacs-mail-message-send-error reason))
                 (or unconfirmed reason))))
       (when buf
         (plist-put failed :buffer buf)
@@ -774,7 +769,9 @@ Ask first when it may have gone.  Its reopened draft counts as sent."
     (unless (eq failed romacs-mail-send--last-failed)
       (user-error "Not sent again: it went, or another failed, meanwhile"))
     (when (buffer-live-p buffer)
-      (with-current-buffer buffer (push 'mail message-sent-message-via)))
+      (with-current-buffer buffer
+        (push 'mail message-sent-message-via)
+        (romacs-mail-send-forget-failed)))
     (romacs-mail-send--dispatch-spool spool from draft replied-id)))
 
 (defun romacs-mail-send-spool-buffer (buf)

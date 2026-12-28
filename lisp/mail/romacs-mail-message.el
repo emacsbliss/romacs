@@ -37,6 +37,17 @@
                 (propertize (substring subject (match-end 0)) 'face 'romacs-mail-header-subject))
       (propertize subject 'face 'romacs-mail-header-subject))))
 
+(defun romacs-mail-message-send-error (reason)
+  "Format a concise send-failure toast string from daemon error REASON."
+  (let ((clean (string-trim (replace-regexp-in-string "[\r\n]+" " " (or reason "unknown error")))))
+    (if (string-match "recipients? refused by ROMACS_MAIL_ALLOW_RCPT:?\\s-*\\(.*\\)" clean)
+        (let ((rcpts (string-trim (match-string 1 clean))))
+          (if (string-empty-p rcpts)
+              "Send failed: recipient refused (allowlist)"
+            (format "Send failed: %s refused (allowlist)"
+                    (romacs-mail-truncate-width rcpts 48))))
+      (format "Send failed: %s" (romacs-mail-truncate-width clean 72)))))
+
 (defun romacs-mail-message-draft-titles (subject failure)
   "What a draft's header line says between its kind and its keys, widest first.
 That is SUBJECT, or nil; or, for one that was not sent, FAILURE, (SHORT . FULL):
