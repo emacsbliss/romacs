@@ -703,6 +703,24 @@ unfolded patch and the sections stay, nothing read, nothing to undo."
       (vc-status-tests--resized)
       (should (equal (car (funcall columns)) (car shown))))))
 
+(ert-deftest vc-status-refreshed-while-hidden-fits-the-window-it-left ()
+  "Nothing fits it again when it is shown at the same width: every part of a
+draw takes the width that the draw began with."
+  (vc-status-tests--with-wide-status
+    (with-selected-window (split-window-right) (switch-to-buffer "*scratch*"))
+    (vc-status-tests--resized)
+    (let* ((view (current-buffer)) (text (buffer-substring-no-properties (point-min) (point-max)))
+           (columns (lambda () (vc-status-tests--counts-columns '(unstaged "a.txt") (list 'staged long))))
+           (shown (funcall columns)))
+      (switch-to-buffer "*scratch*")
+      (with-current-buffer view
+        (vc-status-refresh)
+        (vc-status-tests--settle))
+      (switch-to-buffer view)
+      (vc-status-tests--resized)
+      (should (equal (funcall columns) shown))
+      (should (equal (buffer-substring-no-properties (point-min) (point-max)) text)))))
+
 (ert-deftest vc-status-resized-keeps-what-a-command-acts-on ()
   "Point, the mark and another window's point, in the header or in a row, are
 on the same thing and column after a resize: `s' stages what is there."

@@ -254,28 +254,27 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
   (let ((end (if-let* ((first (car (romacs-sections-roots)))) (romacs-section-start first) (point-max))))
     (romacs-sections-replace-text 1 (max 1 (1- end)) (substring (vc-change--header) 0 -1))))
 
-(defun vc-change-insert-files (change files &optional rows)
+(defun vc-change-insert-files (change files rows)
   "Insert at point a folded section per entry of FILES, CHANGE's files with
 its endpoints resolved; each section's patch is fetched as it unfolds.
-ROWS, by default FILES' own `vc-change-file-rows', is how they are laid out.
-Return the sections."
-  (let ((rows (or rows (vc-change-file-rows files))))
-    (mapcar (lambda (entry)
-              (let ((entry (append entry (list :change change :rows rows))))
-                (vc-change-keep-row (romacs-sections-insert (vc-change--file-heading entry)
-                                                            :data entry :fill #'vc-change--fetch-patch))))
-            files)))
+ROWS, a `vc-change-file-rows', is how they are laid out.  Return the sections."
+  (mapcar (lambda (entry)
+            (let ((entry (append entry (list :change change :rows rows))))
+              (vc-change-keep-row (romacs-sections-insert (vc-change--file-heading entry)
+                                                          :data entry :fill #'vc-change--fetch-patch))))
+          files))
 
 (defun vc-change--render ()
   "Lay the view out again: the header and a folded section per file."
   (vc-fit-draw
-   (lambda (_columns)
+   (lambda (columns)
      (let ((inhibit-read-only t))
        (erase-buffer)
        (romacs-sections-reset)
        (insert (vc-change--header))
        (when vc-change--files
-         (vc-change-insert-files (vc-change--resolved-change) vc-change--files))
+         (vc-change-insert-files (vc-change--resolved-change) vc-change--files
+                                 (vc-change-file-rows vc-change--files columns)))
        (goto-char (point-min))))))
 
 ;;;; Patches

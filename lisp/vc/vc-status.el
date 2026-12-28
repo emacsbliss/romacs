@@ -127,11 +127,11 @@ the pane's header chooses among its forms only then."
   (setq header-line-format (vc-status--header-line))
   (force-mode-line-update))
 
-(defun vc-status--header ()
-  "Render the header block above the sections."
+(defun vc-status--header (width)
+  "Render the header block above the sections, within WIDTH columns."
   (vc-status-render-header vc-status--data vc-status--error
                            vc-status--slow vc-status--waiting (vc-status--owner)
-                           (float-time) (vc-fit-columns)))
+                           (float-time) width))
 
 (defun vc-status--insert-commits (spec kind commits now width)
   "Insert a commit or stash section of KIND using SPEC for COMMITS."
@@ -167,7 +167,7 @@ ROWS is how the files are laid out, in all their sections."
   "Draw the rows again WIDTH columns wide, each in place: folds, patches and
 what stands in them stay, and nothing is read."
   (let ((now (float-time)) files)
-    (vc-status--show-header)
+    (vc-status--show-header width)
     (dolist (top (romacs-sections-roots))
       (pcase (vc-change-row-kind top)
         ('worktrees (vc-status-worktrees-redraw top width))
@@ -188,10 +188,10 @@ what stands in them stay, and nothing is read."
         (now (float-time)))
     (erase-buffer)
     (romacs-sections-reset)
-    (insert (vc-status--header))
+    (insert (vc-status--header width))
     (setq vc-status--header-end (copy-marker (point)))
     (when vc-status--data
-      (let ((rows (vc-change-file-rows (plist-get vc-status--data :files))))
+      (let ((rows (vc-change-file-rows (plist-get vc-status--data :files) width)))
         (dolist (spec vc-status--sections)
           (vc-status--insert-section (car spec) now width rows))))
     (vc-status--show-header-line)))
@@ -346,10 +346,12 @@ whether one is read then: a read that cannot start has stopped the last."
   (when vc-status--slow-timer (cancel-timer vc-status--slow-timer))
   (setq vc-status--slow-timer nil vc-status--slow nil vc-status--waiting nil))
 
-(defun vc-status--show-header ()
-  "Make the text above the sections say the buffer's state again, in place."
+(defun vc-status--show-header (&optional width)
+  "Make the text above the sections say the buffer's state again, in place,
+within WIDTH columns, by default those the buffer has."
   (if (not (markerp vc-status--header-end)) (vc-status--render)
-    (romacs-sections-replace-text 1 (1- vc-status--header-end) (substring (vc-status--header) 0 -1))
+    (romacs-sections-replace-text 1 (1- vc-status--header-end)
+                                  (substring (vc-status--header (or width (vc-fit-columns))) 0 -1))
     (vc-status--show-header-line)))
 
 (defun vc-status-stop ()

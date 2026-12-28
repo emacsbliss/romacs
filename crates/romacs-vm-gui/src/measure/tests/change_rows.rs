@@ -7,9 +7,10 @@ fn view(width: u32) -> Hosted {
     let mut h = hosted_with(Some((width, 850)));
     h.eval(r#"(progn (require 'vc-change) (delete-other-windows) (vc-change-mode)
         (setq header-line-format nil next-screen-context-lines 2)
-        (vc-change-insert-files nil (mapcar (lambda (n)
+        (let ((files (mapcar (lambda (n)
           (list :file (format "%s/file_%03d.py" (mapconcat #'identity (make-list 5 "a_directory_of_a_long_name") "/") n)
-                :status 'modified :added 1 :deleted 0)) (number-sequence 0 499)))
+                :status 'modified :added 1 :deleted 0)) (number-sequence 0 499))))
+          (vc-change-insert-files nil files (vc-change-file-rows files (vc-fit-columns))))
         (goto-char (point-min)))"#);
     h.paint();
     h

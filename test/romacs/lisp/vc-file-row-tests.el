@@ -30,10 +30,9 @@
   "Call FUNCTION with each of FILES, its row as drawn in COLUMNS, start and end."
   (with-temp-buffer
     (vc-change-mode)
-    (cl-letf (((symbol-function 'vc-fit-columns) (lambda () columns))
-              ((symbol-function 'romacs-icons-font-p) (lambda () t)))
+    (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () t)))
       (let* ((files (or files vc-file-row-tests--files)) (inhibit-read-only t)
-             (sections (vc-change-insert-files nil files)))
+             (sections (vc-change-insert-files nil files (vc-change-file-rows files columns))))
         (jit-lock-fontify-now)
         (cl-mapc (lambda (section file)
                    (let* ((start (romacs-section-start section)) (end (save-excursion (goto-char start) (pos-eol))))

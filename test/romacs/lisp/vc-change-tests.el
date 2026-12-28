@@ -148,6 +148,29 @@ configured only there; views made are killed after."
         (should-not (vc-change-busy-p))
         (should (= (length (romacs-section-children a)) 1))))))
 
+(ert-deftest vc-change-refreshed-while-hidden-fits-the-window-it-left ()
+  "Nothing fits its rows again when it is shown at the same width."
+  (vc-change-tests--with-repo
+    (vc-change-tests--edit root)
+    (vc-change-tests--write root (concat (make-string 60 ?d) ".txt") "new\n")
+    (let* ((view (vc-change-show root "HEAD" :worktree))
+           (sized (lambda () (run-hook-with-args 'window-size-change-functions (selected-window))))
+           (counts (lambda ()
+                     (jit-lock-fontify-now)
+                     (get-text-property (text-property-any (point-min) (point-max) 'vc-file-part 'pad) 'display)))
+           shown)
+      (switch-to-buffer view)
+      (delete-other-windows)
+      (with-selected-window (split-window-right) (switch-to-buffer "*scratch*"))
+      (vc-change-tests--settle)
+      (funcall sized)
+      (should (setq shown (funcall counts)))
+      (switch-to-buffer "*scratch*")
+      (with-current-buffer view (vc-change-refresh) (vc-change-tests--settle))
+      (switch-to-buffer view)
+      (funcall sized)
+      (should (equal (funcall counts) shown)))))
+
 (ert-deftest vc-change-expand-all-in-one-call ()
   (vc-change-tests--with-repo
     (vc-change-tests--edit root)
