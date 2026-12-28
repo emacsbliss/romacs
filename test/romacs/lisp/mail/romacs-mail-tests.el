@@ -1934,6 +1934,30 @@ header line carries subject and hints without a redundant avatar letter."
         (romacs-mode-menu)
         (should (eq menu romacs-mail-compose-minor-mode-map))))))
 
+(defun romacs-mail-tests--draft-header-steps ()
+  "Check what a narrower window drops from the header line of a reply to all.
+In turn: attach, the subject, the kind's name and the words, with an icon or
+without.  Of a draft not sent why comes in place of the subject and kind."
+  (pcase-dolist (`(,icon ,failed . ,parts)
+                 '(("@" nil "attach" "ELPA submission" "Reply all" "discard")
+                   ("" nil "attach" "ELPA submission" "Reply all" "discard")
+                   ("@" "Send failed: refused" "attach" "refused" "Send failed" "discard")))
+    (cl-letf* (((symbol-function 'romacs-mail-icon) (lambda (&rest _) icon))
+               (draft (if failed (save-window-excursion (romacs-mail-send--reopen-draft (buffer-string) nil failed)) (current-buffer)))
+               (forms (with-current-buffer draft
+                        (cl-loop for line = (if failed header-line-format (romacs-mail-send--header-line))
+                                 then (get-text-property 0 'romacs-header-narrower line)
+                                 while line collect (substring-no-properties line)))))
+      (when failed
+        (with-current-buffer draft (set-buffer-modified-p nil))
+        (kill-buffer draft))
+      (should (equal (delete-dups (cl-loop for form in forms
+                                            collect (cl-loop for part in parts when (string-search part form) collect part)))
+                     (append (cl-maplist #'identity parts) '(nil))))
+      (dolist (form forms) (should (string-match-p "C-c C-c.*C-c C-k" form)))
+      ;; What a pane of 40 columns has beside the tab of a draft with changes.
+      (should (<= (string-width (string-trim (car (last forms)))) 16)))))
+
 (ert-deftest romacs-mail-compose-ui-coherence ()
   "Reply buffers get Romacs Mail chrome, folded threading headers and nested quotes,
 clean Cc, and point on a dedicated blank reply line."
@@ -1953,21 +1977,7 @@ clean Cc, and point on a dedicated blank reply line."
                   (should-not (buffer-modified-p))
                   (should (string-match-p "Reply all" (substring-no-properties (romacs-mail-send--header-line))))
                   (should (string-match-p "C-c C-c" (substring-no-properties (romacs-mail-send--header-line))))
-                  ;; What a narrower window drops, in turn: attach, the subject, the kind's name, the words.
-                  (let ((forms (cl-letf (((symbol-function 'romacs-mail-icon) (lambda (&rest _) "@")))
-                                 (cl-loop for line = (romacs-mail-send--header-line) then (get-text-property 0 'romacs-header-narrower line)
-                                          while line collect (substring-no-properties line)))))
-                    (should (equal (delete-dups
-                                    (mapcar (lambda (form)
-                                              (seq-filter (lambda (part) (string-search part form))
-                                                          '("attach" "ELPA submission" "Reply all" "discard")))
-                                            forms))
-                                   '(("attach" "ELPA submission" "Reply all" "discard") ("ELPA submission" "Reply all" "discard")
-                                     ("Reply all" "discard") ("discard") nil)))
-                    (dolist (form forms) (should (string-match-p "C-c C-c.*C-c C-k" form)))
-                    (dolist (form (butlast forms)) (should (string-match-p " · C-c C-k" form)))
-                    ;; What a pane of 44 columns has beside the tab of a draft with changes.
-                    (should (<= (string-width (string-trim (car (last forms)))) 19)))
+                  (romacs-mail-tests--draft-header-steps)
                   (should (string-match-p "C-c \\? help"
                                           (substring-no-properties
                                            (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted))))

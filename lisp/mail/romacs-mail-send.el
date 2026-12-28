@@ -182,16 +182,20 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
         (let ((val (string-trim (match-string-no-properties 1))))
           (and (not (string-empty-p val)) val))))))
 
+(defvar-local romacs-mail-send--failure nil
+  "Why this draft was not sent, (SHORT . FULL), or nil.")
+
 (defun romacs-mail-send--header-line ()
   "The header line of this draft (`romacs-mail-message-draft-header')."
-  (pcase-let ((`(,role ,label ,_) (romacs-mail-send--kind-info romacs-mail-send--kind)))
+  (pcase-let ((`(,role ,label ,_) (romacs-mail-send--kind-info romacs-mail-send--kind))
+              (failed (and romacs-mail-send--failure (romacs-mail-icon 'error 'error))))
     (romacs-mail-message-draft-header
-     (romacs-mail-icon role 'romacs-mail-section) (propertize label 'face 'romacs-mail-muted)
-     (romacs-mail-send--live-subject) romacs-mail-send--header-hints
+     (pcase failed ('nil (romacs-mail-icon role 'romacs-mail-section)) ("" (propertize "✗" 'face 'error)) (_ failed))
+     (if failed "" (propertize label 'face 'romacs-mail-muted))
+     (romacs-mail-message-draft-titles (romacs-mail-send--live-subject) romacs-mail-send--failure)
+     romacs-mail-send--header-hints
      '((message-send-and-exit . "✔") (message-kill-buffer . "✖")))))
 
-(defvar-local romacs-mail-send--header #'romacs-mail-send--header-line
-  "Function returning this draft's header line.")
 (defvar-local romacs-mail-send--header-keys nil
   "The `romacs-key-hint-generation' whose keys this draft's header line names.")
 
@@ -199,7 +203,7 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
   "Show this draft's header line, unless it was text after BEG that changed."
   (unless (and beg (> beg (or (romacs-mail-send--separator-position) (point-max))))
     (setq romacs-mail-send--header-keys (romacs-key-hint-generation)
-          header-line-format (funcall romacs-mail-send--header))))
+          header-line-format (romacs-mail-send--header-line))))
 
 (defun romacs-mail-send--freshen-header (&rest _)
   "Before this draft is drawn, have its header line name the keys bound now."
@@ -638,7 +642,7 @@ Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
         (unless (stringp draft-text) (mml-quote-region (message-goto-body) (point-max)))
         (romacs-mail-send--setup-buffer)
         (when (and (stringp short-error) (not (string-empty-p short-error)))
-          (setq romacs-mail-send--header (lambda () (romacs-mail-message-failed-header short-error full-error)))
+          (setq romacs-mail-send--failure (cons short-error full-error))
           (romacs-mail-send--show-header))
         (set-buffer-modified-p t))
       (pop-to-buffer buf)
