@@ -348,6 +348,10 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
     (when idx
       (list (seq-take plan idx) (nth idx plan) (nthcdr (1+ idx) plan)))))
 
+(defun romacs-agent-log--keep-earlier-segments (segments)
+  "Keep SEGMENTS, a plan's, to draw above the current chat as asked."
+  (setq romacs-agent-log--earlier-segments segments))
+
 (defun romacs-agent-log--pop-earlier-segment (session)
   "Draw the newest remaining earlier segment of SESSION above the chat."
   (let* ((rev (reverse romacs-agent-log--earlier-segments))
@@ -378,11 +382,12 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
          (more (plist-get page :more))
          (items (plist-get page :items)))
     (unless more (romacs-agent-log--close-handle))
-    (let* ((imported (and (not more) (not sqlite-end) (romacs-agent-imported session)))
+    (let* ((imported (and (not more) (not sqlite-end) (not romacs-agent-log--earlier-segments)
+                          (romacs-agent-imported session)))
            (read (and imported (romacs-agent-log--read-imported session imported)))
            (next-from (cond (more 'transcript)
                             (sqlite-end sqlite-end)
-                            ((cdr read) 'transcript))))
+                            ((or (cdr read) romacs-agent-log--earlier-segments) 'transcript))))
       (romacs-agent-log--draw-above
        session next-from
        (lambda ()
