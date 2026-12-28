@@ -283,14 +283,11 @@ popup opened, KEY of `vc-ops--target'."
     (vc-ops-read (format-prompt prompt default) 'change-revisions #'identity default)))
 
 (defun vc-ops-read (prompt fn extract &optional default)
-  "Read a name with PROMPT, completing those that backend FN's value read
-by EXTRACT gives as the prompt shows; DEFAULT on empty input."
-  (let* ((names nil)
-         (stop (vc-ops-call (vc-ops-root) fn (lambda (value _error) (setq names (funcall extract value))))))
-    (unwind-protect
-        (completing-read prompt (lambda (string predicate action) (complete-with-action action names string predicate))
-                         nil nil nil nil default)
-      (vc-change-cancel stop))))
+  "Read a name with PROMPT, completing those that EXTRACT gives of backend
+FN's value as they come (`vc-change-read-name'); DEFAULT on empty input."
+  (let ((root (vc-ops-root)))
+    (vc-ops-backend root)
+    (vc-change-read-name prompt root fn extract default)))
 
 (defun vc-ops-branch-names (value &optional remote)
   "The names of VALUE's (`ops-branches') local branches, or REMOTE ones."

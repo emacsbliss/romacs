@@ -27,6 +27,7 @@
 (declare-function romacs-mail-send-keep-unsaved "romacs-mail-send" (spool why))
 (declare-function romacs-mail-send-unconfirmed-text "romacs-mail-send" (reason))
 (declare-function romacs-mail-send-unconfirmed "romacs-mail-send" (err))
+(declare-function romacs-mail-send-draft-went "romacs-mail-send" (draft))
 (declare-function romacs-mail-account-maildir "romacs-mail-bridge" (name maildir &optional root))
 (declare-function romacs-mail-account-get "romacs-mail-bridge" (plist key &optional fallback))
 (declare-function romacs-mail-known-folders "romacs-mail-bridge" ())
@@ -493,9 +494,9 @@ With TICK, its `buffer-chars-modified-tick' once, only if unedited since."
 
 (defun romacs-agent-mail--sent (result encoded buf resolve)
   "Answer RESOLVE that the server took ENCODED, as the daemon's RESULT says.
-Then tag the message replied to and kill the compose buffer BUF, unless it
-was edited since: neither can make the mail unsent, so what fails there is
-only told."
+Then tag the message replied to and kill the compose buffer BUF, or have it
+show no failure if it was edited since: none of it can make the mail unsent,
+so what fails there is only told."
   (let* ((summary (plist-get encoded :summary))
          (replied-id (plist-get encoded :replied-id))
          (copy-error (gethash "sent_copy_error" result)))
@@ -511,6 +512,7 @@ only told."
     (dolist (step (list (lambda ()
                           (when (and (stringp replied-id) (not (string-empty-p replied-id)))
                             (romacs-mail-tag-message replied-id '("replied") nil)))
+                        (lambda () (romacs-mail-send-draft-went buf))
                         (lambda () (romacs-agent-mail--kill-draft buf (plist-get encoded :tick)))))
       (condition-case failure
           (funcall step)

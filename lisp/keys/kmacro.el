@@ -1661,7 +1661,8 @@ line after applying FUNCTION."
       (kmacro-menu--assert-row id)
       (goto-char (pos-bol))
       (funcall function id)
-      (forward-line 1))))
+      (forward-line 1)
+      (romacs-list-ensure-row))))
 
 (defun kmacro-menu--marks-exist-p ()
   "Return non-nil if markers exist for any table entries."
@@ -1736,10 +1737,10 @@ no active region, move point to the next line when done."
   (declare (modes kmacro-menu-mode))
   (interactive nil kmacro-menu-mode)
   (kmacro-menu--query-revert)
-  (let ((go-back (not (use-region-p))))
-    (kmacro-menu-unmark)
-    (when go-back
-      (forward-line -2))))
+  (if (use-region-p)
+      (kmacro-menu-unmark)
+    (save-excursion (kmacro-menu-unmark))
+    (forward-line -1)))
 
 (defun kmacro-menu-unmark-all ()
   "Unmark and unflag all listed keyboard macros."

@@ -18,6 +18,7 @@
 (require 'vc-change)
 (require 'vc-ops)
 (require 'romacs-desktop-view)
+(require 'vc-fit)
 (require 'vc-status-commit)
 (require 'vc-status-render)
 (require 'vc-status-worktrees)
@@ -64,11 +65,6 @@
   "This status buffer's repository root; nil when it was restored and not
 read yet."
   (and vc-change--change (vc-change-root vc-change--change)))
-
-(defun vc-status--window-width ()
-  "Target column width for rendering rows in this status buffer."
-  (let ((win (get-buffer-window (current-buffer) t)))
-    (max 60 (if win (- (window-body-width win) 2) 100))))
 
 (defun vc-status--change (kind)
   "The change KIND's files are of, its endpoints resolved."
@@ -122,48 +118,20 @@ Recent commits exclude commits already listed in Unpushed."
   "Compute the persistent status header line without key hints."
   (vc-status-render-header-line (vc-status--root) vc-status--data
                                 (vc-status-worktrees-summary)
-                                (or (vc-change-busy-p) (vc-status-worktrees-busy-p))
+                                (or vc-status--reading (vc-status-worktrees-busy-p))
                                 (vc-status--tree-summary)))
 
-(defun vc-status--header ()
-  "Render the header block above the sections."
+(defun vc-status--show-header-line ()
+  "Make the header line say the buffer's state: a string of its own, for
+the pane's header chooses among its forms only then."
+  (setq header-line-format (vc-status--header-line))
+  (force-mode-line-update))
+
+(defun vc-status--header (width)
+  "Render the header block above the sections, within WIDTH columns."
   (vc-status-render-header vc-status--data vc-status--error
                            vc-status--slow vc-status--waiting (vc-status--owner)
-                           (float-time) (vc-status--window-width)))
-
-(defun vc-status--insert-worktrees (spec now width)
-  "Insert the Worktrees section using SPEC at NOW within WIDTH columns."
-  (when-let* ((wt (vc-status-worktrees-summary))
-              ((or (plist-get wt :shown) (plist-get wt :error))))
-    (let* ((shown (plist-get wt :shown))
-           (failure (plist-get wt :error))
-           (total (or (plist-get wt :total) 0))
-           (agents (or (plist-get wt :agents) 0))
-           (more (or (plist-get wt :more) 0))
-           (extra (string-join
-                   (delq nil
-                         (list (when (> more 0)
-                                 (propertize (format "of %d" total) 'face 'vc-status-label))
-                               (when (> agents 0)
-                                 (propertize (format "· %d %s" agents (if (= agents 1) "agent" "agents"))
-                                             'face 'vc-status-worktree-owner))))
-                   " "))
-           (cols (vc-status-render-worktree-widths shown width)))
-      (romacs-sections-insert
-       (vc-status-render-heading (nth 1 spec) (nth 2 spec) (and shown (length shown)) extra)
-       :data (list :kind 'worktrees :total total :agents agents :more more :error failure)
-       :body (lambda ()
-               (when failure (insert (vc-status-render-worktrees-error failure width) "\n"))
-               (dolist (row shown)
-                 (romacs-sections-insert
-                  (vc-status-render-worktree row now width cols)
-                  :data (list :worktree row)))
-               (when (> more 0)
-                 (romacs-sections-insert
-                  (propertize (format "  +%d more %s" more (if (= more 1) "worktree" "worktrees"))
-                              'face 'vc-status-label)
-                  :data (list :worktrees-more t)))
-               (insert "\n"))))))
+                           (float-time) width))
 
 (defun vc-status--insert-commits (spec kind commits now width)
   "Insert a commit or stash section of KIND using SPEC for COMMITS."
@@ -172,61 +140,63 @@ Recent commits exclude commits already listed in Unpushed."
    :data (list :kind kind)
    :body (lambda ()
            (dolist (commit commits)
-             (romacs-sections-insert
-              (if (eq kind 'stashes)
-                  (vc-status-render-stash commit now width)
-                (vc-status-render-commit commit now width))
-              :data (list :commit commit)))
+             (romacs-sections-insert (vc-status-render-entry kind commit now width) :data (list :commit commit)))
            (insert "\n"))))
 
-(defun vc-status--insert-section (kind now width)
-  "Insert section KIND at NOW within WIDTH columns, unless empty."
+(defun vc-status--insert-section (kind now width rows)
+  "Insert section KIND at NOW within WIDTH columns, unless empty.
+ROWS is how the files are laid out, in all their sections."
   (let ((spec (assq kind vc-status--sections)))
     (cond
      ((eq kind 'worktrees)
-      (vc-status--insert-worktrees spec now width))
+      (vc-status-worktrees-insert spec now width))
      ((memq kind '(conflict untracked unstaged staged))
       (when-let* ((files (vc-status--files kind)))
-        (let ((largest (vc-file-row-largest (plist-get vc-status--data :files))))
-          (romacs-sections-insert
-           (vc-status-render-heading (nth 1 spec) (nth 2 spec) (length files)
-                                     (vc-status-render-file-totals files))
-           :data (list :kind kind)
-           :body (lambda ()
-                   (vc-change-insert-files (vc-status--change kind) files largest)
-                   (insert "\n"))))))
+        (romacs-sections-insert
+         (vc-status-render-heading (nth 1 spec) (nth 2 spec) (length files)
+                                   (vc-status-render-file-totals files))
+         :data (list :kind kind)
+         :body (lambda ()
+                 (vc-change-insert-files (vc-status--change kind) files rows)
+                 (insert "\n")))))
      (t
       (when-let* ((commits (vc-status--commits kind)))
         (vc-status--insert-commits spec kind commits now width))))))
 
+(defun vc-status--fit (width)
+  "Draw the rows again WIDTH columns wide, each in place: folds, patches and
+what stands in them stay, and nothing is read."
+  (let ((now (float-time)) files)
+    (vc-status--show-header width)
+    (dolist (top (romacs-sections-roots))
+      (pcase (vc-change-row-kind top)
+        ('worktrees (vc-status-worktrees-redraw top width))
+        ((or 'conflict 'untracked 'unstaged 'staged) (push (romacs-section-children top) files))
+        (kind (dolist (row (romacs-section-children top))
+                (romacs-sections-set-heading
+                 row (vc-status-render-entry kind (plist-get (romacs-section-data row) :commit) now width))))))
+    (vc-change-fit-files (apply #'append files) width)
+    (romacs-list-highlight)))
+
 (defun vc-status--render ()
   "Lay the buffer out again from its status."
+  (vc-fit-draw #'vc-status--draw))
+
+(defun vc-status--draw (width)
+  "Lay the buffer out from its status, WIDTH columns wide."
   (let ((inhibit-read-only t)
-        (now (float-time))
-        (width (vc-status--window-width)))
+        (now (float-time)))
     (erase-buffer)
     (romacs-sections-reset)
-    (insert (vc-status--header))
+    (insert (vc-status--header width))
     (setq vc-status--header-end (copy-marker (point)))
     (when vc-status--data
-      (dolist (spec vc-status--sections)
-        (vc-status--insert-section (car spec) now width)))
-    (force-mode-line-update)))
+      (let ((rows (vc-change-file-rows (plist-get vc-status--data :files) width)))
+        (dolist (spec vc-status--sections)
+          (vc-status--insert-section (car spec) now width rows))))
+    (vc-status--show-header-line)))
 
 ;;;; Keeping state over a refresh
-
-(defun vc-status--kind (section)
-  "The kind of the top section SECTION is in."
-  (plist-get (romacs-section-data (romacs-sections-top section)) :kind))
-
-(defun vc-status--key (section)
-  "What names SECTION over a refresh."
-  (let ((data (romacs-section-data section)))
-    (cons (vc-status--kind section)
-          (or (plist-get data :file)
-              (plist-get (plist-get data :commit) :id)
-              (plist-get (plist-get data :worktree) :path)
-              (and (plist-get data :worktrees-more) 'more)))))
 
 (defun vc-status--state ()
   "What a refresh keeps: (FOLDED OPEN AT SLOT HUNK)."
@@ -234,11 +204,11 @@ Recent commits exclude commits already listed in Unpushed."
          (at (romacs-sections-at))
          (item (and at (or (vc-change-file-section at) at)))
          (hunk (and at (let ((s at)) (while (and s (not (vc-change-hunk-p s))) (setq s (romacs-section-parent s))) s))))
-    (list (mapcar #'vc-status--kind (seq-filter #'romacs-section-hidden roots))
-          (mapcar #'vc-status--key
+    (list (mapcar #'vc-change-row-kind (seq-filter #'romacs-section-hidden roots))
+          (mapcar #'vc-change-row-key
                   (seq-remove #'romacs-section-hidden
                               (mapcan (lambda (r) (copy-sequence (romacs-section-children r))) roots)))
-          (and item (vc-status--key item))
+          (and item (vc-change-row-key item))
           (and item (romacs-section-parent item)
                (seq-position (romacs-section-children (romacs-section-parent item)) item))
           (and hunk (seq-position (romacs-section-children item) hunk)))))
@@ -257,16 +227,17 @@ Recent commits exclude commits already listed in Unpushed."
         (dolist (k open) (puthash k t want))
         (dolist (r (romacs-sections-roots))
           (dolist (s (romacs-section-children r))
-            (when (gethash (vc-status--key s) want) (push s reopen))))
+            (when (gethash (vc-change-row-key s) want) (push s reopen))))
         (when reopen (romacs-sections-expand-all (nreverse reopen)))))
     (let* ((top (and at (vc-status--find (car at))))
            (children (and top (romacs-section-children top)))
-           (target (or (and (cdr at) (seq-find (lambda (s) (equal (vc-status--key s) at)) children))
+           (target (or (and (cdr at) (seq-find (lambda (s) (equal (vc-change-row-key s) at)) children))
                        (and slot children (nth (min slot (1- (length children))) children))
                        top
                        (car (romacs-sections-roots)))))
-      (setq vc-status--goal (and hunk target (equal (vc-status--key target) at) (cons at hunk)))
-      (romacs-desktop-view-goto (if target (romacs-section-start target) (point-min))))))
+      (setq vc-status--goal (and hunk target (equal (vc-change-row-key target) at) (cons at hunk)))
+      (romacs-desktop-view-goto (if target (romacs-section-start target) (point-min))))
+    (romacs-list-highlight)))
 
 (defun vc-status--kept ()
   "The state the next layout keeps: a restored buffer's saved one until
@@ -282,22 +253,24 @@ its rows have come, else what shows."
 
 (defun vc-status--patch-came (file)
   "FILE's patch came: put point on the hunk `vc-status--goal' names in it."
-  (when (and vc-status--goal (equal (vc-status--key file) (car vc-status--goal)))
+  (when (and vc-status--goal (equal (vc-change-row-key file) (car vc-status--goal)))
     (when-let* ((hunks (romacs-section-children file)))
       (goto-char (romacs-section-start (nth (min (cdr vc-status--goal) (1- (length hunks))) hunks)))
-      (when-let* ((window (get-buffer-window (current-buffer)))) (set-window-point window (point))))
+      (when-let* ((window (get-buffer-window (current-buffer)))) (set-window-point window (point)))
+      (romacs-list-highlight))
     (setq vc-status--goal nil)))
 
 ;;;; Refreshing
 
 (defun vc-status--worktrees-changed ()
   "Reflect updated worktree data without discarding expanded file patches."
+  (vc-status--show-header-line)
   (when (and vc-status--data (not vc-change--writing))
     (let ((section (vc-status--find 'worktrees))
           (wt (vc-status-worktrees-summary)))
       (cond
-       ((not (or section (plist-get wt :shown) (plist-get wt :error))) (force-mode-line-update))
-       ((vc-status-worktrees-redraw section (vc-status--window-width)))
+       ((not (or section (plist-get wt :shown) (plist-get wt :error))))
+       ((vc-status-worktrees-redraw section (vc-fit-columns)))
        ((not vc-status--reading)
         (let ((state (vc-status--kept)) (goal vc-status--goal))
           (vc-status--render)
@@ -335,13 +308,20 @@ new one comes, folds and point kept."
   (unless (romacs-desktop-view-refill) (vc-status--read (vc-status--kept))))
 
 (defun vc-status--read (state)
-  "Read the status for `vc-status-refresh', STATE kept."
+  "Read the status for `vc-status-refresh', STATE kept.  The header line says
+whether one is read then: a read that cannot start has stopped the last."
+  (unwind-protect (vc-status--start-read state)
+    (vc-status--show-header-line)))
+
+(defun vc-status--start-read (state)
+  "Stop the read under way and start one, STATE kept."
   (let ((slow vc-status--slow))
+    (setq vc-status--reading nil)
     (vc-change-stop)
     (vc-status--settled)
     (when slow (vc-status--show-header))
-    (setq vc-status--reading nil vc-ops-stale nil vc-change--refine-queue nil
-          vc-change--refined (make-hash-table :test #'eq :weakness 'key))
+    (setq vc-ops-stale nil)
+    (vc-change-forget-refined)
     (let ((buffer (current-buffer)) (generation vc-change--generation))
       (cl-flet ((current (fn) (when (buffer-live-p buffer)
                                 (with-current-buffer buffer
@@ -366,15 +346,13 @@ new one comes, folds and point kept."
   (when vc-status--slow-timer (cancel-timer vc-status--slow-timer))
   (setq vc-status--slow-timer nil vc-status--slow nil vc-status--waiting nil))
 
-(defun vc-status--show-header ()
-  "Make the text above the sections say the buffer's state again, in place."
+(defun vc-status--show-header (&optional width)
+  "Make the text above the sections say the buffer's state again, in place,
+within WIDTH columns, by default those the buffer has."
   (if (not (markerp vc-status--header-end)) (vc-status--render)
-    (let ((inhibit-read-only t) (end (marker-position vc-status--header-end)))
-      (save-excursion
-        (goto-char (point-min))
-        (insert (vc-status--header))
-        (delete-region (point) (+ (point) (- end (point-min)))))
-      (force-mode-line-update))))
+    (romacs-sections-replace-text 1 (1- vc-status--header-end)
+                                  (substring (vc-status--header (or width (vc-fit-columns))) 0 -1))
+    (vc-status--show-header-line)))
 
 (defun vc-status-stop ()
   "Stop reading the status; the buffer keeps showing the last one read.
@@ -437,7 +415,7 @@ status buffers."
   "What point is on: (KIND FILE-SECTION HUNK)."
   (let* ((section (or (vc-change-section-at-point) (user-error "Nothing here")))
          (file (vc-change-file-section section)))
-    (list (vc-status--kind section) file (and (vc-change-hunk-p section) section))))
+    (list (vc-change-row-kind section) file (and (vc-change-hunk-p section) section))))
 
 (defun vc-status--entry (file)
   "The entry of FILE, a file section."
@@ -600,7 +578,7 @@ a file's line, the full review dashboard, or toggle a section."
          (data (romacs-section-data section)))
     (cond ((plist-get data :worktree) (vc-status-worktrees-review))
           ((plist-get data :worktrees-more) (vc-status-worktrees-all))
-          ((plist-get data :commit) (vc-change-show-revision (plist-get (plist-get data :commit) :id)))
+          ((plist-get data :commit) (vc-status--show-commit (plist-get data :commit)))
           ((vc-change-file-section section) (vc-change-visit))
           (t (romacs-sections-toggle)))))
 
@@ -625,8 +603,8 @@ a file's line, the full review dashboard, or toggle a section."
   (let* ((section (romacs-sections-at))
          (data (and section (romacs-section-data section))))
     (cond ((plist-get data :worktree) (vc-status-worktrees-uncommitted))
-          ((plist-get data :commit) (vc-change-show-revision (plist-get (plist-get data :commit) :id)))
-          ((and section (eq (vc-status--kind section) 'staged)) (vc-status-diff-staged))
+          ((plist-get data :commit) (vc-status--show-commit (plist-get data :commit)))
+          ((and section (eq (vc-change-row-kind section) 'staged)) (vc-status-diff-staged))
           (t (vc-status-diff-unstaged)))))
 
 (defun vc-status-open-other ()
@@ -731,9 +709,10 @@ a file's line, the full review dashboard, or toggle a section."
               truncate-lines t
               revert-buffer-function (lambda (&rest _) (vc-status-refresh)))
   (romacs-set-page-default 160)         ; The log's, which it leads to.
-  (setq header-line-format '(:eval (vc-status--header-line)) vc-ops-revision-function #'vc-status--commit-at-point
+  (setq header-line-format nil vc-ops-revision-function #'vc-status--commit-at-point
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
+  (vc-fit-watch #'vc-status--fit)
   (push (current-buffer) vc-status--buffers)
   (add-hook 'after-save-hook #'vc-status--saved)
   (vc-ops-refresh-when-shown #'vc-change-read-changed)

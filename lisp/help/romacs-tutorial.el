@@ -51,10 +51,17 @@ Each is (TITLE . BODY), its TITLE without the tag."
                 "\n\n\n")
         (fill-region start (point))))))
 
+;; No text mode: neither the speller nor the user's hooks for writing belong
+;; here.  `warm-restart-text-modes' names it, so a restart keeps your place.
+(define-derived-mode romacs-tutorial-mode nil "Tutorial"
+  "Major mode of the text `romacs-tutorial' shows to practise in."
+  :interactive nil
+  (romacs-set-page-default 100))
+
 (defun romacs-tutorial--fill ()
   "Fill the current buffer with a fresh tutorial."
   (erase-buffer)
-  (fundamental-mode)
+  (romacs-tutorial-mode)
   (romacs-tutorial--insert
    (romacs-tutorial--sections (romacs-manual--text "tutorial.org")
                               (if (bound-and-true-p evil-mode) "vim" "emacs")))

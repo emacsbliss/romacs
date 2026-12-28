@@ -16,6 +16,7 @@
 (require 'vc-ops-core)
 
 (declare-function vc-status--root "vc-status" ())
+(declare-function vc-ops-stash-show "vc-ops-stash" (stash))
 (declare-function vc-status--files "vc-status" (kind))
 (defvar vc-status--data)
 
@@ -99,6 +100,13 @@ return its view, in which `vc-change-show' alone leaves what it listed."
   (let ((view (vc-change-show root base target title)))
     (with-current-buffer view (unless (or vc-change--writing (vc-change-busy-p)) (vc-change-refresh)))
     view))
+
+(defun vc-status--show-commit (commit)
+  "Show what COMMIT, a commit's or stash's entry, holds, called as a log calls it."
+  (if (plist-get commit :name)
+      (vc-ops-stash-show commit)
+    (let ((id (plist-get commit :id)))
+      (vc-change-show-revision id (format "%s %s" (vc-change-short id) (plist-get commit :subject))))))
 
 (defun vc-status--show-staged (root base)
   "Show the staged change of ROOT from BASE below the selected window."

@@ -112,13 +112,18 @@
          (avail (max 0 (- width clear-w (if (< width 50) 4 6))))
          (min-f (romacs-mail-find-min-badge-width (or (romacs-mail-tree--filter) (romacs-list-rows-filter-text))
                                                   (romacs-mail-tree--only) romacs-mail-tree--query-matches avail))
-         (filter (romacs-mail-tree--header-filter (max min-f (min 32 (- avail 38)))))
+         ;; The first four keys come before the end of a filter or subject and who wrote and when.
+         (first (seq-difference (take 4 romacs-mail-tree--header-hints) (and clearable '(romacs-mail-tree-filter))))
+         (keep (+ (if clearable 3 0) (string-width (romacs-key-hints first 'romacs-mail-muted))))
+         (beside (- avail keep 36)) ; Less than 20 would cut what narrows for keys that still do not fit.
+         (filter (romacs-mail-tree--header-filter (max min-f (min 32 (- avail 38) (if (< beside 20) 32 beside)))))
+         (room (- avail (string-width filter)))
          (lead (romacs-mail-tree--header-title subject narrow parts keys (and romacs-mail-tree--truncated (length rows))
-                                               (- avail (string-width filter))))
-         (filter (romacs-mail-tree--header-filter (- avail (string-width lead))))
+                                               (max (min 36 room) (- room keep))))
+         (filter (romacs-mail-tree--header-filter (max (string-width filter) (- avail (string-width lead) keep))))
          (details (if (and parts (not narrow) (not clearable)) (concat "  " (caddr parts)) ""))
          (used (+ (string-width lead) (string-width filter)))
-         (details (if (<= (+ used (string-width details) (max 24 (+ clear-w 6))) width) details ""))
+         (details (if (<= (+ used (string-width details) keep) avail) details ""))
          (hints (romacs-mail-tree--header-hints-str clearable (- (+ avail clear-w) used (string-width details))))
          (line (concat lead filter details (unless (string-empty-p hints) (concat "   " hints)))))
     (romacs-mail-view-header line)))
@@ -190,6 +195,7 @@ tree has not read it, or found it gone."
       (unless (gethash romacs-mail-tree--thread-id by-id)
         (setq romacs-mail-tree--thread-id (and (> (length rows) 0) (gethash "id" (aref rows 0)))))
       (setq romacs-mail-tree--rows rows
+            romacs-mail-desktop-members (mapcar #'romacs-mail-name rows)
             romacs-mail-tree--by-id by-id
             romacs-mail-tree--descendant-counts (romacs-mail-tree--descendant-counts rows)
             romacs-mail-tree--summary-cache nil)
@@ -740,7 +746,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (when romacs-mail-tree--thread-id
     (list (list romacs-mail-tree--thread-id)
           :query romacs-mail-tree--query :filter (romacs-mail-tree--filter) :only (romacs-mail-tree--only)
-          :row (romacs-mail-point-saved))))
+          :row (romacs-mail-point-saved) :members romacs-mail-desktop-members)))
 
 (defun romacs-mail-tree--fill (thread how)
   "Fetch this restored tree of THREAD, HOW's search marked."
@@ -761,12 +767,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 
 (defun romacs-mail-tree--find-buffer (thread)
   "Return the tree buffer whose thread the mail THREAD is in, or nil."
-  (cl-find-if (lambda (b)
-                (with-current-buffer b
-                  (and (derived-mode-p 'romacs-mail-tree-mode)
-                       (or (equal thread (or romacs-mail-tree--thread-id (romacs-mail-desktop-thread)))
-                           (and romacs-mail-tree--by-id (gethash thread romacs-mail-tree--by-id))))))
-              (buffer-list)))
+  (romacs-mail-desktop-buffer 'romacs-mail-tree-mode thread))
 
 ;;;###autoload
 (defun romacs-mail-tree (thread &optional query)
@@ -778,6 +779,7 @@ QUERY, the search it was found by, marks the messages it matches."
     (with-current-buffer buf
       (romacs-mail-desktop-enter 'romacs-mail-tree-mode)
       (setq romacs-mail-tree--thread-id thread
+            romacs-mail-desktop-members (cl-adjoin thread romacs-mail-desktop-members :test #'equal)
             romacs-mail-tree--query (and query (not (member (string-trim query) '("" "*"))) query)
             romacs-mail-tree--query-matches nil romacs-mail-tree--query-terms nil)
       ;; Opened anew, a buried tree forgets how it was narrowed.

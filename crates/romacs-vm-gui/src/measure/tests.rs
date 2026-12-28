@@ -10,6 +10,7 @@ use romacs_vm::Vm;
 
 mod affinity;
 mod band_hits;
+mod change_rows;
 mod chat_end;
 mod drag;
 mod elements;
