@@ -48,15 +48,6 @@ pub fn application_quit(event: &InputEvent) -> bool {
     }
 }
 
-/// Whether EVENT is a discardable keyboard event, unwrapping `Tracked`.
-fn is_key_event(event: &InputEvent) -> bool {
-    match event {
-        InputEvent::Tracked { event, .. } => is_key_event(event),
-        InputEvent::Key { .. } => romacs_display_runtime::thread_comm::is_discardable_user_input(event),
-        _ => false,
-    }
-}
-
 /// Whether EVENT is a native window close, unwrapping `Tracked`.
 #[must_use]
 pub fn is_window_close(event: &InputEvent) -> bool {
@@ -88,7 +79,7 @@ fn take_preempting(
     let event = queue.remove(pos)?;
     let mut index = 0;
     queue.retain(|queued| {
-        let keep = index >= pos || !is_key_event(queued);
+        let keep = index >= pos || !crate::native::is_typed(queued);
         index += 1;
         keep
     });
@@ -448,7 +439,8 @@ mod tests {
     /// The close question and its answer are the echo area's message, which
     /// the idle pass's sync (`romacs--echo-sync`, timers.rs) keeps: the
     /// message current before the question (C-g's "Quit") must not have
-    /// the answer erased once the next key's read cleared it.
+    /// the answer erased once the next key's read cleared it. The question
+    /// shows with messages inhibited too, as `y` discards the text then.
     #[test]
     fn a_close_question_and_its_answer_keep_the_echo_area() {
         let mut vm = workspace();
@@ -457,7 +449,9 @@ mod tests {
         let mut presentation = Presentation::default();
         vm.eval_source("(setq buffer-file-name \"/nonexistent/close-question\") (insert \"unsaved\") (message \"Quit\")").unwrap();
         crate::echo::show_current_message(&mut vm).unwrap();
+        vm.eval_source("(setq inhibit-message t)").unwrap();
         assert!(!presentation.window_close(&mut vm).unwrap(), "a modified file asks first");
+        vm.eval_source("(setq inhibit-message nil)").unwrap();
         crate::echo::sync_current_message(&mut vm).unwrap();
         assert!(crate::echo::text(&mut vm).unwrap().starts_with("Modified file buffers exist;"), "THE_QUESTION_SHOWS");
         presentation.host_command(&mut vm, Some(&key('n'))).unwrap();

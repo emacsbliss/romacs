@@ -1,0 +1,1 @@
+Pointer events read the painted mode and header line via romacs--window-line-string-at.
