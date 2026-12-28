@@ -331,27 +331,72 @@ that `require' can locate on `load-path'."
 
 (defvar romacs-agent--unread-seen (make-hash-table :test #'equal))
 (defvar romacs-agent--audit-counts nil)
-(defvar romacs-agent-unread-function nil "Called with HARNESS and REASON on first sight of an unread construct.")
+(defvar romacs-agent-unread-function nil "Queue HARNESS and REASON on first sight, without waiting or doing I/O.")
+
+(defun romacs-agent--unread-harness (object field)
+  "Read a supported harness from FIELD of a saved manifest, run or issue."
+  (let* ((name (romacs-agent--string-field object field))
+         (harness (and name (intern-soft name))))
+    (and (memq harness '(claude codex agy)) harness)))
+
+(defun romacs-agent--unread-key (table harness reason method)
+  "Bound HARNESS and REASON to a key in TABLE.
+Only METHOD names may contain slashes."
+  (let* ((case-fold-search nil)
+         (name (if (and (stringp reason) (<= 1 (length reason) 64)
+                        (cl-every (lambda (part)
+                                    (and (string-match-p "\\`[A-Za-z0-9_-]+\\'" part)
+                                         (not (romacs-agent--uuid-p (downcase part)))))
+                                  (if method (split-string reason "/" nil) (list reason))))
+                   (substring-no-properties reason)
+                 "invalid"))
+         (key (list harness name)))
+    ;; Reserve invalid and overflow for each of the three harnesses.
+    (if (or (< (hash-table-count table) 194) (gethash key table) (equal name "invalid"))
+        key
+      (list harness "overflow"))))
 
 (defun romacs-agent--unread (harness reason &optional count method)
   "Count HARNESS's structural REASON in an audit or report its first sight."
-  (let* ((case-fold-search nil)
-         (name (if (and (stringp reason) (<= 1 (length reason) 64)
-                        (cl-every (lambda (part) (and (string-match-p "\\`[A-Za-z0-9_-]+\\'" part)
-                                                      (not (romacs-agent--uuid-p (downcase part)))))
-                                  (if method (split-string reason "/" nil) (list reason))))
-                   (substring-no-properties reason) "invalid"))
-         (table (or romacs-agent--audit-counts romacs-agent--unread-seen))
-         (key (list harness name)))
-    ;; Reserve invalid and overflow for each of the three harnesses.
-    (unless (or (< (hash-table-count table) 194) (gethash key table) (equal name "invalid"))
-      (setq name "overflow" key (list harness name)))
+  (let* ((table (or romacs-agent--audit-counts romacs-agent--unread-seen))
+         (key (romacs-agent--unread-key table harness reason method)))
     (if romacs-agent--audit-counts
-        (cl-incf (gethash key romacs-agent--audit-counts 0) (or count 1))
-      (when (and romacs-agent-unread-function (not (gethash key romacs-agent--unread-seen)))
-        (puthash key t romacs-agent--unread-seen)
-        (funcall romacs-agent-unread-function harness name))))
+        (cl-incf (gethash key table 0) (or count 1))
+      (when (and romacs-agent-unread-function (not (gethash key table)) (isolate-main-p))
+        (let ((inhibit-quit t))
+          (funcall romacs-agent-unread-function harness (cadr key))
+          (puthash key t table)))))
   nil)
+
+(defun romacs-agent--unread-retry (key)
+  "Allow a new sighting of KEY after an unsuccessful write."
+  (unless (eq (gethash key romacs-agent--unread-seen) 'logged)
+    (remhash key romacs-agent--unread-seen) t))
+
+(defun romacs-agent--string-field (object key)
+  "Read an optional string KEY from OBJECT, or nil."
+  (let ((value (and (hash-table-p object) (gethash key object))))
+    (and (stringp value) value)))
+
+(defun romacs-agent--required-field (object key harness &optional predicate)
+  "Read KEY of OBJECT or count it as unread by HARNESS.
+PREDICATE defaults to `stringp'."
+  (let ((value (and (hash-table-p object) (gethash key object))))
+    (if (funcall (or predicate #'stringp) value) value (romacs-agent--unread harness key))))
+
+;; Native pages and journal replays skip one broken record and count it.
+;; Two readers must see the error: discovery retries the file instead of
+;; caching a bad title, and the live driver reports the failure in the chat.
+(defvar romacs-agent--reading-head nil
+  "Non-nil during discovery, so a failed decode leaves the file retryable.")
+
+(defmacro romacs-agent--each-record (harness binding &rest body)
+  "Like `pcase-dolist' with BINDING and BODY, counting a bad record of HARNESS."
+  (declare (indent 2))
+  `(pcase-dolist ,binding
+     (condition-case err (progn ,@body)
+       (error (if romacs-agent--reading-head (signal (car err) (cdr err))
+                (romacs-agent--unread ,harness "unreadable"))))))
 
 (defun romacs-agent--unknown (harness event)
   (when (and (eq (plist-get event :type) 'unknown) (memq harness '(claude codex agy)))
@@ -384,9 +429,12 @@ nil for a driver without :decode.
 DRIVER, when given, is the driver whose records a probe of SESSION reads."
   (when-let* ((driver (or driver (romacs-agent--driver session)))
               (decode (plist-get driver :decode)))
-    (funcall decode direction object
-             (when-let* ((context (plist-get driver :decode-context)))
-               (funcall context session direction object)))))
+    (condition-case err
+        (funcall decode direction object
+                 (when-let* ((context (plist-get driver :decode-context)))
+                   (funcall context session direction object)))
+      (error (if (romacs-agent--live-p session) (signal (car err) (cdr err))
+               (romacs-agent--unread (romacs-agent-harness session) "unreadable"))))))
 
 (defun romacs-agent--decode-note (note)
   "Decode the journal's NOTE: its events, a harness it names as a symbol."

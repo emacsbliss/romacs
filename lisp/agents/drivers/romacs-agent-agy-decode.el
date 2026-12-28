@@ -386,20 +386,20 @@ any non-plan mode under bypass is reported as `bypass'."
   "The `steps' event of a call of tool RAW-NAME that ended well with INPUT,
 in a list, or nil when it gave no step list."
   (and (equal raw-name "update_steps") (hash-table-p input)
-       (romacs-agent-driver-steps (gethash "steps" input) "title")))
+       (romacs-agent-driver-steps 'agy input "steps" "title")))
 
 (defun romacs-agent--agy-tool-events (context update)
   "Decode ACP `tool_call' or `tool_call_update' UPDATE with CONTEXT."
-  (let* ((id (gethash "toolCallId" update))
+  (let* ((id (romacs-agent--required-field update "toolCallId" 'agy))
          (state (plist-get context :state))
-         (saved (and (stringp id) (assoc id (plist-get state :pending-tools))))
+         (saved (and id (assoc id (plist-get state :pending-tools))))
          (raw-name (or (romacs-agent--agy-update-tool-name update) (cadr saved) "tool"))
          (status (romacs-agent--value (gethash "status" update)))
          (shown (plist-get context :shown))
          (ended (member status '("completed" "failed" "cancelled" "error")))
          (failed (romacs-agent--agy-tool-failed-p status update))
          (has-input (romacs-agent--agy-tool-has-input-p update)))
-    (when (stringp id)
+    (when id
       (pcase-let* ((`(,name ,parsed-input)
                     (romacs-agent--agy-tool update (plist-get state :subagents)
                                             (plist-get state :retired-subagents) raw-name))
@@ -503,7 +503,7 @@ message with words, as Codex's: `:reply-msg', else an open message (live load)."
                (list (list :type 'mode :permission-mode (romacs-agent--agy-effective-mode mode (plist-get state :bypass))))))
             ("config_option_update" (romacs-agent--agy-config-update state update))
             ("plan"
-             (romacs-agent-driver-steps (gethash "entries" update) "content"))
+             (romacs-agent-driver-steps 'agy update "entries" "content"))
             ("session_info_update"
              (when-let* ((title (romacs-agent--agy-non-blank (gethash "title" update))))
                (list (list :type 'title :title title))))
