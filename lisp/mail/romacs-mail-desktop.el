@@ -62,10 +62,13 @@ gone, or it has none SHOWN."
 
 (defun romacs-mail-desktop-refused (err)
   "Explain why this list has no rows: by ERR, or without one that there is no
-index to read."
-  (romacs-desktop-view-explain
-   (if err (format "Mail could not be searched: %s" (romacs-mail-error-text err))
-     "The mail index cannot be opened: it is missing or unreadable.")))
+index to read.  A query the daemon cannot read is one to edit, not to ask again."
+  (let ((icon (romacs-mail-icon 'error 'error)))
+    (romacs-desktop-view-explain
+     (concat (if (string-empty-p icon) (propertize "✗" 'face 'error) icon) " "
+             (if err (format "Mail could not be searched: %s" (romacs-mail-error-text err))
+               "The mail index cannot be opened: it is missing or unreadable."))
+     (and (equal (romacs-mail-error-kind err) "query") "\\[romacs-mail-search-edit] edits the search."))))
 
 (defun romacs-mail-desktop-spot (spot now)
   "SPOT (`romacs-list-rows-spot') of a thread that has the number NOW, or that
