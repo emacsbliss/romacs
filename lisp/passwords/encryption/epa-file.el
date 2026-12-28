@@ -182,7 +182,7 @@ Return the new length.  The handler needs a file, which never outlives this."
           (erase-buffer)
           (insert-file-contents tmpfile)
           (- (point-max) (point-min)))
-      (delete-file tmpfile))))
+      (let ((inhibit-quit t)) (delete-file tmpfile)))))
 
 (defvar last-coding-system-used)
 (defun epa-file-insert-file-contents (file &optional visit beg end replace)
