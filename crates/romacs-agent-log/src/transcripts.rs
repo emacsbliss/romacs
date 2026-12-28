@@ -3,7 +3,7 @@
 //! `SQLite` or a batch subprocess.
 
 use serde_json::Value as Json;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::hash::BuildHasher;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
@@ -51,7 +51,7 @@ pub struct HeadResult {
     pub scanned: u64,
 }
 
-/// One transcript entry returned by `scan_transcripts`.
+/// One transcript entry returned by `Walk::batch`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScannedTranscript {
     pub cached: bool,
@@ -62,17 +62,6 @@ pub struct ScannedTranscript {
     pub harness: TranscriptHarness,
     pub provider: String,
     pub config_dir: Option<String>,
-}
-
-struct UncachedFile {
-    slot: usize,
-    path: PathBuf,
-    path_str: String,
-    size: u64,
-    mtime: f64,
-    harness: TranscriptHarness,
-    provider: String,
-    config_dir: Option<String>,
 }
 
 fn statx_size_mtime(path: &Path) -> Option<(u64, f64)> {
@@ -99,19 +88,17 @@ fn read_dir_entries(dir: &Path) -> impl Iterator<Item = (String, PathBuf)> + use
         .filter_map(|e| e.file_name().to_str().map(|n| (n.to_owned(), e.path())))
 }
 
-fn discover_claude(dir: &Path, limit: usize) -> Vec<(PathBuf, u64, f64)> {
+fn discover_claude(dir: &Path, stop: super::Stop<'_>) -> Vec<(PathBuf, u64, f64)> {
     let mut found = Vec::new();
-    for (proj_name, proj_path) in read_dir_entries(&dir.join("projects")) {
+    for (proj_name, proj_path) in read_dir_entries(&dir.join("projects")).take_while(|_| !stop()) {
         // HOST(Path::is_dir, pure): check whether project entry under Claude projects is a directory
         if proj_name.starts_with('.') || !proj_path.is_dir() { continue; }
-        for (name, path) in read_dir_entries(&proj_path) {
+        for (name, path) in read_dir_entries(&proj_path).take_while(|_| !stop()) {
             if is_claude_name(&name) && let Some((size, mtime)) = statx_size_mtime(&path) {
                 found.push((path, size, mtime));
             }
         }
     }
-    found.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
-    found.truncate(limit);
     found
 }
 
@@ -121,9 +108,8 @@ fn numeric_subdirs(parent: &Path) -> impl Iterator<Item = PathBuf> + use<> {
         .map(|(_, p)| p)
 }
 
-fn discover_codex(dir: &Path, limit: usize, stop: super::Stop<'_>) -> Vec<(PathBuf, u64, f64)> {
+fn discover_codex(dir: &Path, stop: super::Stop<'_>) -> Vec<(PathBuf, u64, f64)> {
     let mut found = Vec::new();
-    let newest = |a: &(PathBuf, u64, f64), b: &(PathBuf, u64, f64)| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0));
     // The folder dates the first turn. A resumed conversation can be anywhere.
     for year in numeric_subdirs(&dir.join("sessions")).take_while(|_| !stop()) {
         for month in numeric_subdirs(&year).take_while(|_| !stop()) {
@@ -133,17 +119,11 @@ fn discover_codex(dir: &Path, limit: usize, stop: super::Stop<'_>) -> Vec<(PathB
                         && let Some((size, mtime)) = statx_size_mtime(&path)
                     {
                         found.push((path, size, mtime));
-                        if found.len() == limit.saturating_mul(2) {
-                            found.select_nth_unstable_by(limit, newest);
-                            found.truncate(limit);
-                        }
                     }
                 }
             }
         }
     }
-    found.sort_by(newest);
-    found.truncate(limit);
     found
 }
 
@@ -222,48 +202,47 @@ pub fn describe_file(path: &Path, size: u64, harness: TranscriptHarness, start: 
     head
 }
 
-/// Scan `places` for up to `limit` newest Claude/Codex transcripts per place.
-#[must_use]
-pub fn scan_transcripts<S: BuildHasher>(
-    places: &[TranscriptPlace],
-    limit: usize,
-    cache: &HashMap<String, (u64, f64), S>,
-    stop: super::Stop<'_>,
-) -> Vec<ScannedTranscript> {
-    if limit == 0 { return Vec::new(); }
-    let (mut slots, mut uncached) = (Vec::new(), Vec::new());
-    for place in places.iter().take_while(|_| !stop()) {
-        let files = match place.harness {
-            TranscriptHarness::Claude => discover_claude(&place.dir, limit),
-            TranscriptHarness::Codex => discover_codex(&place.dir, limit, stop),
+/// A single generation of directory metadata, newest first. Keep only
+/// names and attributes between batches, never file handles or heads.
+pub struct Walk {
+    place: TranscriptPlace,
+    files: VecDeque<(PathBuf, u64, f64, bool)>,
+}
+
+impl Walk {
+    #[must_use]
+    pub fn rank<S: BuildHasher>(
+        place: TranscriptPlace, cache: &HashMap<String, (u64, f64), S>, stop: super::Stop<'_>,
+    ) -> Self {
+        let mut found = match place.harness {
+            TranscriptHarness::Claude => discover_claude(&place.dir, stop),
+            TranscriptHarness::Codex => discover_codex(&place.dir, stop),
         };
-        for (path, size, mtime) in files {
-            let path_str = path.to_string_lossy().into_owned();
-            let slot = slots.len();
-            if cache.get(&path_str).is_some_and(|&(cs, cm)| cs == size && cm.to_bits() == mtime.to_bits()) {
-                slots.push(Some(ScannedTranscript {
-                    cached: true, head: HeadResult::default(), path: path_str, size, mtime, harness: place.harness,
-                    provider: place.provider.clone(), config_dir: place.config_dir.clone(),
-                }));
-            } else {
-                slots.push(None);
-                uncached.push(UncachedFile {
-                    slot, path, path_str, size, mtime, harness: place.harness,
-                    provider: place.provider.clone(), config_dir: place.config_dir.clone(),
-                });
-            }
-        }
+        found.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        let files = found.into_iter().map(|(path, size, mtime)| {
+            let cached = cache.get(path.to_string_lossy().as_ref())
+                .is_some_and(|&(cs, cm)| cs == size && cm.to_bits() == mtime.to_bits());
+            (path, size, mtime, cached)
+        }).collect();
+        Self { place, files }
     }
-    for part in super::par_map_chunks(&uncached, 16, |chunk| {
-        chunk.iter().take_while(|_| !stop()).map(|c| {
-            let h = describe_file(&c.path, c.size, c.harness, 0);
-            (c.slot, ScannedTranscript {
-                cached: false, head: h, path: c.path_str.clone(), size: c.size, mtime: c.mtime,
-                harness: c.harness, provider: c.provider.clone(), config_dir: c.config_dir.clone(),
-            })
-        }).collect::<Vec<_>>()
-    }) {
-        for (slot, item) in part { slots[slot] = Some(item); }
+
+    #[must_use]
+    pub fn more(&self) -> bool { !self.files.is_empty() }
+
+    pub fn batch(&mut self, limit: usize, stop: super::Stop<'_>) -> Vec<ScannedTranscript> {
+        let files: Vec<_> = self.files.drain(..limit.min(self.files.len())).collect();
+        let threshold = if files.iter().filter(|f| !f.3).count() < 16 { usize::MAX } else { 16 };
+        let place = &self.place;
+        super::par_map_chunks(&files, threshold, |part| {
+            part.iter().take_while(|_| !stop()).map(|(path, size, mtime, cached)| {
+                let head = if *cached { HeadResult::default() } else { describe_file(path, *size, place.harness, 0) };
+                ScannedTranscript {
+                    cached: *cached, head, path: path.to_string_lossy().into_owned(), size: *size,
+                    mtime: *mtime, harness: place.harness, provider: place.provider.clone(),
+                    config_dir: place.config_dir.clone(),
+                }
+            }).collect::<Vec<_>>()
+        }).into_iter().flatten().collect()
     }
-    slots.into_iter().flatten().collect()
 }

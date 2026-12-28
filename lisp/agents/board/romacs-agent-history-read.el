@@ -38,7 +38,7 @@ more than SCAN bytes of it read (`romacs--harness-log-fill')."
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
 (declare-function romacs--harness-log-close "crates/romacs-vm/src/prims/agent_log.rs" (handle))
 (declare-function romacs--agent-transcript-describe "crates/romacs-vm/src/prims/agent_log.rs" (path size harness &optional start))
-(declare-function romacs--agent-transcripts-scan "crates/romacs-vm/src/prims/agent_log.rs" (places limit cache))
+(declare-function romacs--agent-transcripts-scan "crates/romacs-vm/src/prims/agent_log.rs" (source limit cache))
 (declare-function romacs--agent-romacs-lookup "crates/romacs-vm/src/prims/agent_log.rs" (path uuids limit))
 
 (defconst romacs-agent-history--heads '(131072 524288 1048576)
@@ -193,34 +193,43 @@ A file the harness cannot decode is listed without resume and retried next scan.
                        from-t3 stores (plist-get entry :provider) (plist-get entry :config-dir) description)
            when item collect item))
 
-(defun romacs-agent-history--by-place (rows)
-  "A table from the (HARNESS PROVIDER CONFIG-DIR) of ROWS to its rows, in order."
-  (let ((table (make-hash-table :test #'equal)))
-    (dolist (row (reverse rows) table)
-      (push row (gethash (list (plist-get row :harness) (plist-get row :provider) (plist-get row :config-dir))
-                         table)))))
+(defvar romacs-agent-history--listing-reader nil
+  "The latest reader (BUFFER), shared across waits. Only that reader may publish.")
 
-(defun romacs-agent-history--scan-native (places from-t3 stores)
-  "Fill each native directory's quota with external transcripts.
-A scan reads the whole cache, so one covers every directory.  Those a full
-scan left too few after filtering are scanned again together, each time
-eightfold wider: a scan revisits every file."
-  (let ((limit romacs-agent-history-limit)
-        (short places)
-        (found (make-hash-table :test #'equal)))
-    (while (and short (> limit 0))
-      (let* ((entries (romacs--agent-transcripts-scan short limit (romacs-agent-history--cache-entries)))
-             (items (romacs-agent-history--external (romacs-agent-history--native-items entries from-t3 stores)))
-             (scanned (romacs-agent-history--by-place entries))
-             (kept (romacs-agent-history--by-place items)))
-        (dolist (place short) (puthash (cdr place) (gethash (cdr place) kept) found))
-        (setq short (cl-remove-if-not (lambda (place)
-                                        (and (length= (gethash (cdr place) scanned) limit)
-                                             (length< (gethash (cdr place) kept) romacs-agent-history-limit)))
-                                      short)
-              limit (* 8 limit))))
-    (cl-loop for place in places
-             append (seq-take (gethash (cdr place) found) romacs-agent-history-limit))))
+(defun romacs-agent-history--current-p (reader)
+  "Whether READER is still wanted, or nil for an independent scan."
+  (or (null reader)
+      (and (eq reader romacs-agent-history--listing-reader) (buffer-live-p (car reader)))))
+
+(defun romacs-agent-history--walk (place cache consume &optional reader)
+  "Rank PLACE once. Pass batches of heads absent from CACHE or cache
+references to CONSUME until it returns nil or READER is superseded."
+  (let ((next place) (more t) batch)
+    (unwind-protect
+        (while (and next more (romacs-agent-history--current-p reader))
+          (setq batch (romacs--agent-transcripts-scan next 64 cache)
+                next (car batch) cache nil)
+          (setq more (and (romacs-agent-history--current-p reader)
+                          (funcall consume (cdr batch)))))
+      (when (integerp next) (romacs--harness-log-close next)))))
+
+(defun romacs-agent-history--scan-native (places from-t3 stores &optional reader)
+  "Keep each PLACE's newest external conversations up to its quota."
+  (when (> romacs-agent-history-limit 0)
+    (let ((cache (romacs-agent-history--cache-entries)))
+      (cl-loop for place in places
+               for left = romacs-agent-history-limit
+               for found = nil
+               do (romacs-agent-history--walk
+                   place cache
+                   (lambda (entries)
+                     (let ((items (romacs-agent-history--native-items entries from-t3 stores)))
+                       (dolist (item (seq-take (romacs-agent-history--external items) left))
+                         (push item found)
+                         (cl-decf left))
+                       (> left 0)))
+                   reader)
+               append (nreverse found)))))
 
 (defun romacs-agent-history--scan-custom (places from-t3 stores)
   "Scan non-native harness PLACES via their Lisp `:files' and `:describe' hooks."
@@ -234,7 +243,7 @@ eightfold wider: a scan revisits every file."
                                   from-t3 stores provider config-dir desc)
                       when item collect item))))
 
-(defun romacs-agent-history--scan ()
+(defun romacs-agent-history--scan (&optional reader)
   "The harnesses' transcripts: the newest of each directory, described
 \(from their heads, once per size and time).  A transcript of an
 instance T3 Code configures takes the title T3 gave its thread, when T3
@@ -245,12 +254,19 @@ ran it: its first prompt is then T3's preamble."
         (custom nil))
     (dolist (place (romacs-agent-history--places))
       (if (memq (cadr place) '(claude codex)) (push place native) (push place custom)))
-    (nconc (romacs-agent-history--scan-native (nreverse native) from-t3 stores)
+    (nconc (romacs-agent-history--scan-native (nreverse native) from-t3 stores reader)
            (romacs-agent-history--scan-custom (nreverse custom) from-t3 stores))))
 
 (defun romacs-agent-history-list ()
   "List the harnesses' transcripts by scanning their directories directly."
-  (setq romacs-agent-history--listing (romacs-agent-history--scan)))
+  (let ((reader (list (current-buffer))))
+    (setq romacs-agent-history--listing-reader reader)
+    (unwind-protect
+        (let ((items (romacs-agent-history--scan reader)))
+          (when (romacs-agent-history--current-p reader)
+            (setq romacs-agent-history--listing items)))
+      (when (eq reader romacs-agent-history--listing-reader)
+        (setq romacs-agent-history--listing-reader nil)))))
 
 (defun romacs-agent-history-find (harness config-dir id)
   "HARNESS's conversation ID kept in CONFIG-DIR (nil: its default), as
@@ -379,11 +395,16 @@ Read configured instances in batch. Count compressed rollouts unopened."
   (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
         (places (cl-remove-if-not (lambda (p) (memq (cadr p) '(claude codex))) (romacs-agent-history--places)))
         romacs-agent-unread-function rows)
-    (dolist (entry (romacs--agent-transcripts-scan places most-positive-fixnum nil))
-      (let ((harness (plist-get entry :harness)) (reason (plist-get entry :reason)))
-        (when reason (romacs-agent--unread harness (symbol-name reason)))
-        (unless (memq reason '(child unreadable))
-          (romacs-agent-history--audit-file harness (plist-get entry :path)))))
+    (dolist (place places)
+      (romacs-agent-history--walk
+       place nil
+       (lambda (entries)
+         (dolist (entry entries)
+           (let ((harness (plist-get entry :harness)) (reason (plist-get entry :reason)))
+             (when reason (romacs-agent--unread harness (symbol-name reason)))
+             (unless (memq reason '(child unreadable))
+               (romacs-agent-history--audit-file harness (plist-get entry :path)))))
+         t)))
     (pcase-dolist (`(,dir ,harness . ,_) places)
       (when-let* ((count (romacs-agent-history--get harness :archives))
                   (total (funcall count dir))

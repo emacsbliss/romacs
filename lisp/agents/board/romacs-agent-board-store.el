@@ -109,6 +109,8 @@ wait: another mode would have forgotten its timer."
 
 (defun romacs-agent-board--know-stop ()
   "Cancel the board's pending timer: its buffer goes or changes mode."
+  (when (eq (car romacs-agent-history--listing-reader) (current-buffer))
+    (setq romacs-agent-history--listing-reader nil))
   (when (timerp romacs-agent-board--know-timer) (cancel-timer romacs-agent-board--know-timer))
   (setq romacs-agent-board--know-timer nil romacs-agent-board--unread nil))
 

@@ -1,4 +1,4 @@
-use romacs_agent_log::transcripts::{TranscriptHarness, TranscriptPlace, describe_file, scan_transcripts};
+use romacs_agent_log::transcripts::{TranscriptHarness, TranscriptPlace, Walk, describe_file};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -43,17 +43,20 @@ fn scans_claude_codex_cache_late_head_and_unreadable() {
     )
     .unwrap();
 
-    let places = vec![
+    let places = [
         place(&tmp.path().join("claude"), TranscriptHarness::Claude),
         place(&tmp.path().join("codex"), TranscriptHarness::Codex),
     ];
-    let res = scan_transcripts(&places, 50, &HashMap::new(), &|| false);
+    let scan = |cache: &HashMap<_, _>| places.iter().flat_map(|place| {
+        Walk::rank(place.clone(), cache, &|| false).batch(50, &|| false)
+    }).collect::<Vec<_>>();
+    let res = scan(&HashMap::new());
     assert_eq!(res.len(), 2);
     assert!(res[0].head.record.as_deref().unwrap().contains("real claude"));
     assert_eq!(res[1].head.id, None);
     assert_eq!(res[1].head.reason, Some("no-identity"));
     assert!(res[1].head.record.as_deref().unwrap().contains("late codex"));
     let cache: HashMap<_, _> = res.iter().map(|r| (r.path.clone(), (r.size, r.mtime))).collect();
-    assert!(scan_transcripts(&places, 50, &cache, &|| false).iter().all(|r| r.cached));
+    assert!(scan(&cache).iter().all(|r| r.cached));
     assert_eq!(describe_file(&tmp.path().join("missing.jsonl"), 10, TranscriptHarness::Claude, 0).reason, Some("unreadable"));
 }
