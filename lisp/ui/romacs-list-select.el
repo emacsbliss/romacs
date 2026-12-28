@@ -175,6 +175,11 @@ would never end."
   (interactive "^p\np" tabulated-list-mode proced-mode)
   (romacs-list-next-line (- (or arg 1)) try-vscroll))
 
+;; A loop over the rows ends on that line, so only a command calls this.
+(defun romacs-list-ensure-row ()
+  "Go back to the last row from the empty line after it, as after a mark."
+  (when (and (eobp) (bolp)) (forward-line -1)))
+
 ;;;; A list's
 
 (defface romacs-list-row '((t :inherit (romacs-ui-row-active hl-line) :extend t))

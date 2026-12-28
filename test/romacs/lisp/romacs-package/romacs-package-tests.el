@@ -224,6 +224,24 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
         (should (= (count-lines (point-min) (point-max)) 1))
         (should (equal (funcall shown) '(?I package-mark-install-line)))))))
 
+;; The commands that mark stay on the last row, and the loop that calls them
+;; ends past it.
+(ert-deftest romacs-package-menu-marks-an-upgrade-on-the-last-row ()
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (package-menu-mode)
+      (package-menu--generate nil '(simple-depend simple-single))
+      (goto-char (point-max))
+      (forward-line -1)
+      (let ((last (tabulated-list-get-id)) (status (symbol-function 'package-menu-get-status)) (asked 0))
+        (cl-letf (((symbol-function 'package-menu--find-upgrades) (lambda () `((,(package-desc-name last) . ,last))))
+                  ((symbol-function 'package-menu-get-status)
+                   (lambda ()
+                     (when (> (cl-incf asked) 9) (error "The last row is marked for ever"))
+                     (funcall status))))
+          (package-menu-mark-upgrades)))
+      (should (= (char-after) ?I)))))
+
 (ert-deftest romacs-package-menu-updates-on-worker-completion ()
   (romacs-package-tests--with-archive
     (with-temp-buffer
