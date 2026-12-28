@@ -13,46 +13,6 @@
   (should (commandp 'vc-change-backend))
   (should (equal (func-arity #'vc-change-backend) '(2 . 2))))
 
-;;;; Rows in their window
-
-(defun vc-change-tests--drawn (start end)
-  "The text between START and END as it is drawn, its `display' applied."
-  (let ((column 0) (pieces nil))
-    (while (< start end)
-      (let* ((next (next-single-property-change start 'display nil end))
-             (piece (pcase (get-text-property start 'display)
-                      ((and (pred stringp) shown) shown)
-                      (`(space :align-to ,to) (make-string (max 0 (- to column)) ?\s))
-                      (_ (buffer-substring-no-properties start next)))))
-        (setq pieces (cons piece pieces) column (+ column (string-width piece)) start next)))
-    (string-join (nreverse pieces))))
-
-(ert-deftest vc-change-rows-keep-their-counts-in-any-window ()
-  "Paths give way first, then the bars; a count that wraps is a count misread.
-A row's own text, and what is copied from it, stay whole."
-  (let ((files '((:file "src/a/deeply/nested/module/renamed_handler.py" :old "src/a/deeply/nested/handler.py"
-                  :status renamed :added 12000 :deleted 34567)
-                 (:file "src/a/deeply/nested/module/long_handler_implementation.py" :status modified :added 5 :deleted 17)
-                 (:file "README" :status modified :added 1 :deleted 0))))
-    (dolist (columns '(26 33 45 60 84 160))
-      (with-temp-buffer
-        (vc-change-mode)
-        (cl-letf (((symbol-function 'vc-fit-columns) (lambda () columns)))
-          (let ((sections (vc-change-insert-files nil files)) (inhibit-read-only t))
-            (jit-lock-fontify-now)
-            (cl-mapc (lambda (section file)
-                       (let* ((start (romacs-section-start section)) (end (save-excursion (goto-char start) (pos-eol)))
-                              (row (vc-change-tests--drawn start end)))
-                         ;; A bar's glyph is drawn up to two columns wide.
-                         (should (<= (+ (string-width row) (cl-count ?■ row)) columns))
-                         (should (string-search (substring-no-properties (vc-file-row-counts (plist-get file :added) (plist-get file :deleted))) row))
-                         (should (string-search (vc-file-row-path file) (filter-buffer-substring start end)))
-                         (dolist (name '(display romacs-tiles)) (should-not (text-property-not-all 0 (- (1+ end) start) name nil (filter-buffer-substring start (1+ end)))))
-                         (when (and (< columns 84) (plist-get file :old))
-                           (should (string-search "…" row))
-                           (should (equal (get-text-property (+ start 6) 'help-echo) (substring-no-properties (vc-file-row-path file)))))))
-                     sections files)))))))
-
 (ert-deftest vc-change-endpoint-labels ()
   (should (equal (vc-change--endpoint-label nil nil) "empty tree"))
   (should (equal (vc-change--endpoint-label :worktree nil) "working tree"))

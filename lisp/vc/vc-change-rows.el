@@ -53,7 +53,7 @@ have their own colours."
   "ENTRY's heading line, dimmed when marked reviewed."
   (let* ((reviewed (vc-change--reviewed-p entry)) (rows (plist-get entry :rows))
          (line (concat (if reviewed (or (vc-icon 'check) "+") " ") " "
-                       (vc-file-row entry (vc-file-rows-width rows) (vc-file-rows-largest rows)))))
+                       (vc-file-row entry (vc-file-rows-width rows) (vc-file-rows-largest rows) t))))
     (when reviewed (add-face-text-property 0 (length line) 'vc-change-reviewed t line))
     line))
 

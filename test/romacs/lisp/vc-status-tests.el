@@ -1331,6 +1331,21 @@ rows of the old width: the next resize fits them."
       (should (= (seq-count (lambda (word) (equal word "main")) (split-string head)) 2))
       (should (string-search "elsewhere" head)))))
 
+(ert-deftest vc-status-header-line-names-its-repository-in-any-window ()
+  "A narrower one has the folder's name, which outlives every count and the branch."
+  (cl-letf (((symbol-function 'vc-icon) #'ignore) ((symbol-function 'vc-icon-space) (lambda (&rest _) "")))
+    (let ((line (vc-status-render-header-line
+                 "/srv/harbor/" '(:branch "main" :files ((:file "a" :section conflict :added 6 :deleted 19)))
+                 '(:total 1) t)))
+      (should (equal (cl-loop while line collect (string-trim (substring-no-properties line))
+                              do (setq line (get-text-property 0 'romacs-header-narrower line)))
+                     '("* main  +6 −19  1 file  1 conflict  1 worktree  /srv/harbor  ..."
+                       "* main  +6 −19  1 file  1 conflict  1 worktree  harbor  ..."
+                       "* main  +6 −19  1 file  1 conflict  harbor  ..."
+                       "* main  +6 −19  1 conflict  harbor  ..."
+                       "* main  1 conflict  harbor  ..."
+                       "1 conflict  harbor  ..."))))))
+
 (ert-deftest vc-status-header-line-keeps-the-look-of-a-percent-sign ()
   (let* ((line (vc-status-render-header-line "/tmp/a%b/" '(:branch "c%d") nil nil))
          (path (string-search "a%%b" line)) (branch (string-search "c%%d" line)))
@@ -1348,7 +1363,10 @@ rows of the old width: the next resize fits them."
     (vc-status-tests--git root "commit" "-q" "-am" "second")
     (vc-status-tests--open root)
     (let ((text (buffer-substring-no-properties (point-min) (point-max)))
-          (hl (substring-no-properties (vc-status--header-line))))
+          (hl (substring-no-properties header-line-format)))
+      ;; What stands there is what is so now: nothing is being read.
+      (should (equal header-line-format (vc-status--header-line)))
+      (should-not (string-suffix-p "..." hl))
       (should (string-match-p "Working tree clean" text))
       (should (string-match-p "Tag.*v0\\.1\\.0  \\+1$" text))
       (should (string-match-p "main" hl))

@@ -141,26 +141,18 @@ Return nil when DATA is nil."
             :added added
             :deleted deleted))))
 
-(defun vc-status-render--format-tree-summary (summary)
-  "Format precomputed working-tree SUMMARY counts for the header line."
-  (if (null summary)
-      ""
-    (let ((count (plist-get summary :count))
-          (conflicts (plist-get summary :conflicts))
-          (added (plist-get summary :added))
-          (deleted (plist-get summary :deleted)))
+(defun vc-status-render--tree-parts (summary)
+  "The header line's parts of a working tree's SUMMARY counts, each (NAME . TEXT)."
+  (when summary
+    (let ((count (plist-get summary :count)) (conflicts (plist-get summary :conflicts))
+          (added (plist-get summary :added)) (deleted (plist-get summary :deleted)))
       (if (zerop count)
-          (concat "  " (vc-icon-space 'check 'vc-status-clean)
-                  (propertize "clean" 'face 'vc-status-clean))
-        (string-join
-         (delq nil
-               (list (when (or (> added 0) (> deleted 0))
-                       (vc-file-row-counts added deleted))
-                     (propertize (format "%d %s" count (if (= count 1) "file" "files")) 'face 'vc-status-label)
-                     (when (> conflicts 0)
-                       (propertize (format "%d %s" conflicts (if (= conflicts 1) "conflict" "conflicts"))
-                                   'face 'error))))
-         "  ")))))
+          `((lines . ,(concat (vc-icon-space 'check 'vc-status-clean) (propertize "clean" 'face 'vc-status-clean))))
+        `((lines . ,(when (or (> added 0) (> deleted 0)) (vc-file-row-counts added deleted)))
+          (files . ,(propertize (format "%d %s" count (if (= count 1) "file" "files")) 'face 'vc-status-label))
+          (conflicts . ,(when (> conflicts 0)
+                          (propertize (format "%d %s" conflicts (if (= conflicts 1) "conflict" "conflicts"))
+                                      'face 'error))))))))
 
 (defun vc-status-render--worktrees-summary (worktrees)
   "Return the compact worktree badge of WORKTREES for the header line."
@@ -177,30 +169,46 @@ Return nil when DATA is nil."
                                'face 'vc-status-label)))
        " · "))))
 
+(defconst vc-status-render--header-yields
+  '((short files worktrees lines branch) (short files worktrees lines) (short files worktrees)
+    (short worktrees) (short) ())
+  "What the header line leaves out, the narrowest first; `short' is its
+root's path, but for the folder's name.")
+
+(defun vc-status-render--header-forms (parts)
+  "PARTS, each (NAME . TEXT), as a header line.  Its first character names the
+line for a narrower window (`romacs-header-narrower'), and so does that one's."
+  (let (line)
+    (dolist (yields vc-status-render--header-yields line)
+      (let* ((left (if (memq 'short yields) 'root 'name))
+             (text (concat " " (string-join (cl-loop for (name . text) in parts
+                                                     when (and text (not (eq name left)) (not (memq name yields)))
+                                                     collect text)
+                                            "  "))))
+        (setq line (if line (concat (propertize " " 'romacs-header-narrower line) (substring text 1)) text))))))
+
 (defun vc-status-render-header-line (root data worktrees busy-p &optional tree-summary)
-  "Render the status buffer's persistent header line without key hints:
-a narrow pane drops its last parts first, so the root comes after the
-branch and the counts.
+  "Render the status buffer's persistent header line without key hints.
+A narrow pane shows the root's folder alone, which outlives the counts of
+files and worktrees, then the lines changed, then the branch.
 ROOT is the repository root, DATA the status plist, WORKTREES the
 worktree summary plist, and BUSY-P non-nil while reading.
 When TREE-SUMMARY is non-nil, reuse that precomputed summary instead of
 scanning DATA's files."
   (let* ((branch (plist-get data :branch))
          (ab (vc-status-render--ab (plist-get data :ahead) (plist-get data :behind)))
-         (tree (vc-status-render--format-tree-summary
-                (or tree-summary (vc-status-render-tree-summary-data data))))
-         (wt (vc-status-render--worktrees-summary worktrees))
-         (parts (delq nil
-                      (list (when data
-                              (concat (if branch (vc-ref-tag-words 'current (vc-status-render--escape-ml branch)) (vc-ref-tag-words 'head "detached"))
-                                      (unless (string-empty-p ab) (concat " " ab))))
-                            (unless (string-empty-p tree) (string-trim-left tree))
-                            wt
-                            (concat (vc-icon-space 'worktree 'vc-status-worktree-path)
-                                    (propertize (vc-status-render--escape-ml (abbreviate-file-name (directory-file-name (or root ""))))
-                                                'face 'vc-status-worktree-path))
-                            (when busy-p (propertize "..." 'face 'vc-status-label))))))
-    (concat " " (string-join parts "   "))))
+         (path (abbreviate-file-name (directory-file-name (or root "")))) (folder (file-name-nondirectory path))
+         (root (lambda (text) (concat (vc-icon-space 'worktree 'vc-status-worktree-path)
+                                      (propertize (vc-status-render--escape-ml text) 'face 'vc-status-worktree-path)))))
+    (vc-status-render--header-forms
+     `((branch . ,(when data
+                    (concat (if branch (vc-ref-tag-words 'current (vc-status-render--escape-ml branch)) (vc-ref-tag-words 'head "detached"))
+                            (unless (string-empty-p ab) (concat " " ab)))))
+       ,@(vc-status-render--tree-parts (or tree-summary (vc-status-render-tree-summary-data data)))
+       (worktrees . ,(vc-status-render--worktrees-summary worktrees))
+       (root . ,(funcall root path))
+       (name . ,(funcall root (if (string-empty-p folder) path folder)))
+       (busy . ,(when busy-p (propertize "..." 'face 'vc-status-label)))))))
 
 ;;;; Header block (Magit-style, zero key hints)
 

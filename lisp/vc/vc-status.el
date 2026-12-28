@@ -118,8 +118,14 @@ Recent commits exclude commits already listed in Unpushed."
   "Compute the persistent status header line without key hints."
   (vc-status-render-header-line (vc-status--root) vc-status--data
                                 (vc-status-worktrees-summary)
-                                (or (vc-change-busy-p) (vc-status-worktrees-busy-p))
+                                (or vc-status--reading (vc-status-worktrees-busy-p))
                                 (vc-status--tree-summary)))
+
+(defun vc-status--show-header-line ()
+  "Make the header line say the buffer's state: a string of its own, for
+the pane's header chooses among its forms only then."
+  (setq header-line-format (vc-status--header-line))
+  (force-mode-line-update))
 
 (defun vc-status--header ()
   "Render the header block above the sections."
@@ -186,7 +192,7 @@ what stands in them stay, and nothing is read."
     (when vc-status--data
       (dolist (spec vc-status--sections)
         (vc-status--insert-section (car spec) now width)))
-    (force-mode-line-update)))
+    (vc-status--show-header-line)))
 
 ;;;; Keeping state over a refresh
 
@@ -256,11 +262,12 @@ its rows have come, else what shows."
 
 (defun vc-status--worktrees-changed ()
   "Reflect updated worktree data without discarding expanded file patches."
+  (vc-status--show-header-line)
   (when (and vc-status--data (not vc-change--writing))
     (let ((section (vc-status--find 'worktrees))
           (wt (vc-status-worktrees-summary)))
       (cond
-       ((not (or section (plist-get wt :shown) (plist-get wt :error))) (force-mode-line-update))
+       ((not (or section (plist-get wt :shown) (plist-get wt :error))))
        ((vc-status-worktrees-redraw section (vc-fit-columns)))
        ((not vc-status--reading)
         (let ((state (vc-status--kept)) (goal vc-status--goal))
@@ -323,7 +330,8 @@ new one comes, folds and point kept."
                              (lambda () (current (lambda () (when (vc-change-busy-p)
                                                               (setq vc-status--slow t)
                                                               (vc-status--show-header))))))))
-        (vc-status-worktrees-refresh #'vc-status--worktrees-changed)))))
+        (vc-status-worktrees-refresh #'vc-status--worktrees-changed)
+        (vc-status--show-header-line)))))
 
 (defun vc-status--settled ()
   "No read is under way to call slow."
@@ -334,7 +342,7 @@ new one comes, folds and point kept."
   "Make the text above the sections say the buffer's state again, in place."
   (if (not (markerp vc-status--header-end)) (vc-status--render)
     (romacs-sections-replace-text 1 (1- vc-status--header-end) (substring (vc-status--header) 0 -1))
-    (force-mode-line-update)))
+    (vc-status--show-header-line)))
 
 (defun vc-status-stop ()
   "Stop reading the status; the buffer keeps showing the last one read.
@@ -691,7 +699,7 @@ a file's line, the full review dashboard, or toggle a section."
               truncate-lines t
               revert-buffer-function (lambda (&rest _) (vc-status-refresh)))
   (romacs-set-page-default 160)         ; The log's, which it leads to.
-  (setq header-line-format '(:eval (vc-status--header-line)) vc-ops-revision-function #'vc-status--commit-at-point
+  (setq header-line-format nil vc-ops-revision-function #'vc-status--commit-at-point
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
   (vc-fit-watch #'vc-status--fit)
