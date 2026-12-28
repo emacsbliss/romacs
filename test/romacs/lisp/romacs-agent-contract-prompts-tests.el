@@ -337,3 +337,39 @@
             (should (eq (plist-get (car events) :type) 'input))
             (should (equal (plist-get (car events) :text) ""))))
       (delete-file file))))
+
+(defun romacs-agent-prompts--late (harness)
+  (let* ((file (make-temp-file "late"))
+         (data (make-string (* 1024 1024) ?x))
+         (context (if (eq harness 'claude)
+                      (romacs-mcp--object "type" "attachment" "attachment" (romacs-mcp--object "content" data))
+                    (romacs-mcp--object "type" "turn_context" "payload" (romacs-mcp--object "instructions" data))))
+         (ask (if (eq harness 'claude) (romacs-agent-prompts--user "Ask" "promptSource" "typed")
+                (romacs-mcp--object "type" "event_msg" "payload"
+                                    (romacs-mcp--object "type" "user_message" "message" "Ask"))))
+         (transcript (list :path file)))
+    (unwind-protect
+        (cl-flet ((items () (romacs-agent-handoff-items (romacs-agent-handoff--transcript harness transcript))))
+          (romacs-agent-prompts--write file context context context ask)
+          (should (equal (items) '((:role user :text "Ask"))))
+          ;; Equal text at two coordinates is two requests, with a genuine cut between.
+          (romacs-agent-prompts--write file ask context context context ask)
+          (should (equal (mapcar (lambda (item) (plist-get item :role)) (items)) '(user note user))))
+      (delete-file file))))
+
+(ert-deftest romacs-agent-contract-prompts-claude-late ()
+  (romacs-agent-prompts--late 'claude))
+
+(ert-deftest romacs-agent-contract-prompts-codex-late ()
+  (romacs-agent-prompts--late 'codex))
+
+(ert-deftest romacs-agent-contract-prompts-forward-bound ()
+  (let ((fill (symbol-function 'romacs--harness-log-fill)) cut)
+    (cl-letf (((symbol-function 'romacs--harness-log-fill)
+               (lambda (handle direction &rest budget)
+                 (let ((page (apply fill handle direction budget)))
+                   (if (eq direction 'up) (setq cut (nth 2 (plist-get page :before)))
+                     (dolist (item (plist-get page :items)) (should (< (nth 2 item) cut))))
+                   page))))
+      (romacs-agent-prompts--late 'codex)
+      (should (> cut 0)))))
