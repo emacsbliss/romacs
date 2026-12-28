@@ -304,10 +304,11 @@ This variable takes precedence over filtering, and even
 in completion lists of the `ibuffer-jump-to-buffer' command."
   :type 'boolean)
 
-(defcustom ibuffer-use-header-line t
+(defcustom ibuffer-use-header-line 'title
   "If non-nil, display a header line.
 If the variable's value is t, the header line displays the current
-filters.  For the value `title', display the column titles."
+filters.  For the value `title', display the column titles, and the
+filters beside them or, without room, beside the sorting mode."
   :type '(choice boolean (const :tag "Column titles" :value title)))
 
 (defcustom ibuffer-default-directory nil
@@ -2126,17 +2127,26 @@ BUF defaults to the current buffer."
                                    align)
           summary)))))
 
+(defvar-local ibuffer--titles-width nil
+  "The columns the titles take in the header line, nil where the text has them.")
+
+(defun ibuffer--put-titles-in-header (titles)
+  "Show TITLES, strings, in the header line, the active filters after them."
+  (setq ibuffer--titles-width (apply #'+ (mapcar #'string-width titles))
+        header-line-format
+        `("" header-line-indent
+          ,(propertize " " 'display '(space :align-to header-line-indent-width))
+          ,@titles
+          (:eval (when (ibuffer--header-lists-filters-p) (ibuffer--filter-text))))))
+
 (defun ibuffer-update-title-and-summary (format)
   (ibuffer-assert-ibuffer-mode)
   ;; Don't do funky font-lock stuff here
   (let ((inhibit-modification-hooks t))
     ;; Insert the title names.
     (if (eq ibuffer-use-header-line 'title)
-        (setq header-line-format
-              `("" header-line-indent
-                ,(propertize " " 'display
-                             '(space :align-to header-line-indent-width))
-                ,@(mapcar (lambda (e) (ibuffer--format-title e t)) format)))
+        (ibuffer--put-titles-in-header (mapcar (lambda (e) (ibuffer--format-title e t)) format))
+      (setq ibuffer--titles-width nil)
       (if (get-text-property (point-min) 'ibuffer-title)
 	  (delete-region (point-min)
 		         (next-single-property-change
@@ -2443,6 +2453,24 @@ If optional arg OTHER-WINDOW is non-nil, then use another window."
     (ibuffer other-window)
     (ignore-errors (ibuffer-jump-to-buffer name))))
 
+(defun ibuffer--filter-text ()
+  "The active filters, as a header shows them."
+  (if (functionp 'ibuffer-format-qualifier)
+      (mapconcat #'ibuffer-format-qualifier ibuffer-filtering-qualifiers "")
+    ""))
+
+(defun ibuffer--header-lists-filters-p ()
+  "Whether the header line of the selected window shows the filters.
+Beside the column titles they do where they fit whole."
+  (if ibuffer--titles-width
+      (<= (+ ibuffer--titles-width (string-width (ibuffer--filter-text))) (window-width))
+    header-line-format))
+
+(defun ibuffer--refit-filters (window)
+  "Place the filters anew in WINDOW, whose size changed.
+The pane header keeps a text until its buffer asks for another."
+  (with-current-buffer (window-buffer window) (force-mode-line-update)))
+
 (put 'ibuffer-mode 'mode-class 'special)
 (define-derived-mode ibuffer-mode special-mode "IBuffer"
   "A major mode for viewing a list of buffers.
@@ -2642,27 +2670,20 @@ filter groups are displayed in this order of precedence.
 You may rearrange filter groups by using the usual pair
 \\[ibuffer-kill-line] and \\[ibuffer-yank].  Yanked groups
 will be inserted before the group at point."
-  ;; Include state info next to the mode name.
-  (setq-local mode-line-process
-        '(" by "
-          (ibuffer-sorting-mode (:eval (symbol-name ibuffer-sorting-mode))
-                                "view time")
-          (ibuffer-sorting-reversep " [rev]")
-          (ibuffer-auto-mode " (Auto)")
-          ;; Only list the filters if they're not already in the header-line.
-          (header-line-format
-           ""
-           (:eval (if (functionp 'ibuffer-format-qualifier)
-                      (mapconcat 'ibuffer-format-qualifier
-                                 ibuffer-filtering-qualifiers ""))))))
-  ;; `ibuffer-update' puts this on header-line-format when needed.
-  (setq ibuffer-header-line-format
-        ;; Display the part that won't be in the mode-line.
-        `("" ,mode-name
-          ,@(mapcar (lambda (elem)
-                      (if (eq (car-safe elem) 'header-line-format)
-                          (nth 2 elem) elem))
-                    mode-line-process)))
+  (let ((state '(" by "
+                 (ibuffer-sorting-mode (:eval (symbol-name ibuffer-sorting-mode))
+                                       "view time")
+                 (ibuffer-sorting-reversep " [rev]")
+                 (ibuffer-auto-mode " (Auto)"))))
+    ;; Include state info next to the mode name, after the filters unless
+    ;; the header line lists them: the pane header cuts what is long.
+    (setq-local mode-line-process
+                `("" (:eval (unless (ibuffer--header-lists-filters-p) (ibuffer--filter-text)))
+                  ,@state))
+    ;; `ibuffer-update' puts this on header-line-format when needed.
+    (setq ibuffer-header-line-format
+          `("" ,mode-name ,@state (:eval (ibuffer--filter-text)))))
+  (add-hook 'window-size-change-functions #'ibuffer--refit-filters nil t)
 
   (setq buffer-read-only t)
   (buffer-disable-undo)
