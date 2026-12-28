@@ -140,7 +140,7 @@ every sender."
 
 (defun romacs-agent-handoff-items (events)
   "A thread's EVENTS as requests, context, calls and complete replies."
-  (let (items streamed reply last)
+  (let (items streamed reply)
     (dolist (event events)
       (unless (plist-get event :parent)
         (let ((type (plist-get event :type)) (text (plist-get event :text)))
@@ -154,14 +154,18 @@ every sender."
             ((or 'message-end 'done)
              (if (and (eq type 'done) (stringp text) (not (string-blank-p text)))
                  (if (and reply (romacs-agent-handoff-same-reply-p reply event))
-                     (plist-put last :text text)
-                   (push (list :role 'assistant :text text) items))
+                     (plist-put reply :text text)
+                   (push event items))
                (when-let* ((message (romacs-agent-handoff-reply streamed event)))
-                 (setq reply message last (list :role 'assistant :text (plist-get message :text)))
-                 (push last items)))
+                 (setq reply (plist-put message :harness (plist-get event :harness)))
+                 (push reply items)))
              (setq streamed nil)))
           (when (memq type '(gap input arrival done)) (setq reply nil streamed nil)))))
-    (nreverse items)))
+    ;; Only replies are still raw here, after the last result replaced its echo.
+    (mapcar (lambda (item)
+              (if (plist-get item :role) item
+                (list :role 'assistant :text (romacs-agent-reply-text (plist-get item :harness) (plist-get item :text)))))
+            (nreverse items))))
 
 (declare-function romacs-agent-history-events "romacs-agent-history-read")
 (declare-function romacs-agent-history-first-request "romacs-agent-history-read" (harness imported))
@@ -173,7 +177,7 @@ every sender."
     (append (and (cdr read)
                  (when-let* ((first (romacs-agent-history-first-request harness transcript)))
                    (list first (list :type 'gap :text "earlier turns of this thread left out"))))
-            (car read))))
+            (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read)))))
 
 (defun romacs-agent-handoff-thread (session journal-events)
   "SESSION's thread as events: the transcript it was imported from, then
@@ -208,7 +212,7 @@ For a journal, SESSION supplies any imported history before the first turn."
   "Decode the records of SNAP still waiting for SESSION's transcript."
   (let* ((copy (romacs-agent-replay-copy session nil (romacs-agent-harness session)))
          (events nil)
-         (romacs-agent-event-functions (list (lambda (_ event) (push event events)))))
+         (romacs-agent-event-functions (list (lambda (s e) (push (romacs-agent-reply-author (romacs-agent-harness s) e) events)))))
     (when (plist-get snap :after)
       (push '(:type gap :text "earlier live activity left out") events))
     (dolist (record (plist-get snap :records))

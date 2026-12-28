@@ -126,7 +126,8 @@ shows nothing yet: an older one is never taken for the current."
                         (romacs-agent-history-open-run run (romacs-agent-task-read--budget))
                       (error nil))))
     (when (cdr read) (romacs-agent-history-close (cdr read)))
-    (when-let* ((events (car read)))
+    (when-let* ((harness (plist-get run :harness))
+                (events (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read))))
       (let ((source (format "%s:%s:%s" file (file-attribute-device-number attrs) (file-attribute-inode-number attrs))))
         (cons (cons (append (list :source source) (car events)) (cdr events))
               (or (and (cdr read) t) (not (eq run (car plan)))))))))
@@ -173,7 +174,7 @@ them were left unread: those of an unknown harness are left out
   (pcase-let* ((`(,harness . ,records) (romacs-agent-task-read--placed session records gap))
                (copy (romacs-agent-replay-copy session nil harness))
                (events nil)
-               (romacs-agent-event-functions (list (lambda (_ event) (push event events)))))
+               (romacs-agent-event-functions (list (lambda (s e) (push (romacs-agent-reply-author (romacs-agent-harness s) e) events)))))
     (setf (romacs-agent-message copy) nil)
     (dolist (record records)
       (if (hash-table-p record) (romacs-agent-replay-record copy record) (push record events)))
@@ -281,6 +282,7 @@ notices are items (the activity view)."
 onto FOLD's items; return it."
   (let ((item (append (list :type type :anchor (romacs-agent-task-read--anchor event)
                             :time (plist-get event :time))
+                      (and (equal type "assistant") (list :harness (plist-get event :harness)))
                       fields)))
     (push item (romacs-agent-task-read--fold-items fold))
     item))
@@ -390,8 +392,8 @@ view, so is the end, failed or interrupted as it says."
                    (romacs-agent-task-read--tool fold event)))
       (_ (when activity (romacs-agent-task-read--notice fold event))))))
 
-(defun romacs-agent-task-read--ids (items &optional source)
-  "Give each of ITEMS, in order, its :id: its tool call's id, else its
+(defun romacs-agent-task-read--finish (items &optional source)
+  "Format completed replies and give ITEMS ids.  Use the tool call id, else
 type and its anchor, else its type and the anchor before it (a turn end
 a log's reader made), a count after it when an earlier item has the
 same.  Bind log items to SOURCE and their own record so a replacement log
@@ -404,6 +406,8 @@ cannot reuse their byte offsets."
                          (anchor (concat (plist-get item :type) ":" anchor))
                          (t (concat (plist-get item :type) ":" previous "+"))))
              (count (puthash base (1+ (gethash base seen -1)) seen)))
+        (when (and (equal (plist-get item :type) "assistant") (equal (plist-get item :status) "completed"))
+          (plist-put item :text (romacs-agent-reply-text (plist-get item :harness) (plist-get item :text))))
         (when log-id (setq base (concat base ":" log-id)))
         (plist-put item :id (if (> count 0) (format "%s#%d" base count) base))
         (when anchor (setq previous anchor))))
@@ -428,7 +432,7 @@ a turn end only its harness's next event confirms is none yet."
   (let ((fold (romacs-agent-task-read--fold-make :activity (equal view "activity"))))
     (dolist (event (romacs-agent-task-read--confirmed events)) (romacs-agent-task-read--step fold event))
     (romacs-agent-task-read--flush fold "streaming")
-    (romacs-agent-task-read--ids (nreverse (romacs-agent-task-read--fold-items fold)) (plist-get (car events) :source))))
+    (romacs-agent-task-read--finish (nreverse (romacs-agent-task-read--fold-items fold)) (plist-get (car events) :source))))
 
 ;;; A page of items
 

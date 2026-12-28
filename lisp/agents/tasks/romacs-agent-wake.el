@@ -483,11 +483,16 @@ its parent's end held while it worked may go now
 
 (add-hook 'romacs-agent-worker-rows-functions #'romacs-agent-tools--workers-refreshed)
 
+(defun romacs-agent-tools--notice (child state text)
+  "Mark TEXT reporting CHILD's STATE to its parent."
+  (propertize text 'romacs-agent-notice (list :from (romacs-agent-id child) :state state :text text)))
+
 (defun romacs-agent-tools--say-unsure (session event)
   "Tell SESSION's parent of EVENT's uncertain delivery."
   (when-let* (((eq (plist-get event :type) 'error)) ((plist-get event :unsure))
               (parent (romacs-agent-load-session (plist-get (romacs-agent-options session) :parent))))
-    (romacs-agent-tools--deliver parent (plist-get event :text) #'ignore nil nil 'next)))
+    (romacs-agent-tools--deliver parent (romacs-agent-tools--notice session "uncertain" (plist-get event :text))
+                                 #'ignore nil nil 'next)))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--say-unsure)
 
@@ -511,7 +516,8 @@ Reserve the notice across load and admission.  Only delivery pays it."
                                     (romacs-agent--goes-on-p parent))
                                (setcdr notice nil)))))
               (when (funcall valid)
-                (romacs-agent-tools--deliver parent (car notice) (lambda () (setcdr notice 'told)) valid nil 'next)
+                (romacs-agent-tools--deliver parent (romacs-agent-tools--notice child "missing result" (car notice))
+                                             (lambda () (setcdr notice 'told)) valid nil 'next)
                 (when (eq (cdr notice) 'sending) (setcdr notice 'queued)))))
         (when (eq (cdr notice) 'sending) (setcdr notice nil))))))
 
@@ -672,7 +678,8 @@ user, once, unless SESSION's rule wakes no one or the parent is settled
               (parent (romacs-agent-load-session parent-id))
               ((romacs-agent--goes-on-p parent)))
     (let ((notice (puthash key (list parent-id) romacs-agent-tools--asked-parents)))
-      (romacs-agent-tools--deliver parent (romacs-agent-tools--question-text session event) #'ignore
+      (romacs-agent-tools--deliver parent (romacs-agent-tools--notice session "asks" (romacs-agent-tools--question-text session event))
+                                   #'ignore
                                    (lambda () (and (gethash id (romacs-agent-approvals session))
                                                    (eq notice (gethash key romacs-agent-tools--asked-parents))
                                                    (equal parent-id (plist-get (romacs-agent-options session) :parent))))
