@@ -55,6 +55,7 @@ Each is (TITLE . BODY), its TITLE without the tag."
   "Fill the current buffer with a fresh tutorial."
   (erase-buffer)
   (fundamental-mode)
+  (romacs-set-page-default 100)
   (romacs-tutorial--insert
    (romacs-tutorial--sections (romacs-manual--text "tutorial.org")
                               (if (bound-and-true-p evil-mode) "vim" "emacs")))
