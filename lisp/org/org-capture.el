@@ -616,9 +616,9 @@ Its first character names a line for a narrower window
 abort `\\[org-capture-kill]'."))
                   line)
       (setq text (replace-regexp-in-string "%" (lambda (match) (concat match match)) text t t)
-            line (if (and line (not (equal text "")))
-                     (propertize text 'romacs-header-narrower line)
-                   text)))))
+            line (cond ((equal text "") line)
+                       (line (propertize text 'romacs-header-narrower line))
+                       (t text))))))
 
 (defvar-local org-capture--shown-header nil
   "The header line `org-capture-mode' gave this buffer.")
