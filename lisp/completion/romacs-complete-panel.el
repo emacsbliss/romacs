@@ -257,15 +257,21 @@ WIDTH columns."
            (cl-position 0 romacs-complete--lines
                         :key (lambda (line) (get-text-property 0 'romacs-complete-index line))))))
 
+(defun romacs-complete--name-room (prefix suffix width)
+  "The columns a name has between PREFIX and SUFFIX in a row of WIDTH.
+Half of what PREFIX leaves is the name's: a wide SUFFIX is what the row's
+end cuts."
+  (let ((room (- width (if (romacs-complete--given) romacs-complete-indent 0)
+                 (string-width (romacs-complete--display-string prefix)))))
+    (max 1 (/ room 2) (- room (string-width (romacs-complete--display-string suffix))))))
+
 (defun romacs-complete--format-candidate (cand prefix suffix index width)
   "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
 In a field it is `romacs-complete-indent' in."
   (when (string-search "\n" cand)
     (setq cand (romacs-complete--truncate-multiline cand width)))
   (when (memq (romacs-complete--metadata-get 'category) '(file project-file))
-    (setq cand (romacs-complete--file-text
-                cand (- width (if (romacs-complete--given) romacs-complete-indent 0)
-                        (string-width (romacs-complete--display-string (concat prefix suffix)))))))
+    (setq cand (romacs-complete--file-text cand (romacs-complete--name-room prefix suffix width))))
   (setq cand (romacs-complete--display-string (concat prefix cand suffix)))
   (when (romacs-complete--given) (setq cand (concat (make-string romacs-complete-indent ?\s) cand)))
   ;; In a field, where RET keeps what is typed, the row has the key that takes it.
