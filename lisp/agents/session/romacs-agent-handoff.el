@@ -182,10 +182,11 @@ every sender."
   (require 'romacs-agent-history-read)
   (let ((read (romacs-agent-history-events harness transcript)))
     (append (when-let* ((cut (cdr read))
-                        (prefix (if (integerp cut) (list :path (plist-get transcript :path) :size cut) transcript))
+                        (prefix (if (integerp cut) (cons :size (cons cut transcript)) transcript))
                         (first (romacs-agent-history-first-request harness prefix)))
               (list first (list :type 'gap :text "earlier turns of this thread left out")))
-            (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read)))))
+            (mapcar (lambda (e) (romacs-agent-reply-author harness e))
+                    (romacs-agent-history-enrich-session-page (plist-get transcript :session) (car read))))))
 
 (defun romacs-agent-handoff-thread (session journal-events)
   "SESSION's thread as events: the transcript it was imported from, then
@@ -193,6 +194,16 @@ JOURNAL-EVENTS, what its journal holds (`romacs-agent-events')."
   (append (when-let* ((imported (romacs-agent-imported session)))
             (romacs-agent-handoff--transcript (or (plist-get imported :harness) (romacs-agent-harness session)) imported))
           journal-events))
+
+(defun romacs-agent-handoff--context (brief)
+  "Carry the history inside a recorded BRIEF without nesting its framing."
+  (when (and (stringp brief) (not (string-blank-p brief)))
+    (let* ((end "\n\n---\n\n")
+           (body (if (and (string-suffix-p end brief) (string-match "\n\n" brief)
+                          (<= (match-end 0) (- (length brief) (length end))))
+                     (substring brief (match-end 0) (- (length end)))
+                   brief)))
+      (list (list :role 'context :text (string-trim body))))))
 
 (defun romacs-agent-handoff-conversation (events &optional session)
   "Take EVENTS from their last renewal or incoming handoff, its brief first.
@@ -204,7 +215,7 @@ For a journal, SESSION supplies any imported history before the first turn."
                            finally return last)))
       (let* ((handoff (plist-get (car tail) :handoff))
              (brief (or handoff (plist-get (car tail) :brief))))
-        (append (and (stringp brief) (not (string-blank-p brief)) (list (list :role 'context :text (string-trim brief))))
+        (append (romacs-agent-handoff--context brief)
                 (romacs-agent-handoff-items (if handoff tail (cdr tail)))))
     (romacs-agent-handoff-items (if session (romacs-agent-handoff-thread session events) events))))
 
@@ -235,7 +246,7 @@ For a journal, SESSION supplies any imported history before the first turn."
          (path (or (and meta (romacs-agent--value (gethash "logPath" meta)))
                    (when-let* ((find (romacs-agent--harness-get session :log-path))) (funcall find session))))
          (logged (and path (not (eql end 0))
-                      (romacs-agent-handoff--transcript (romacs-agent-harness session) (list :path path :size end))))
+                      (romacs-agent-handoff--transcript (romacs-agent-harness session) (list :path path :size end :session session))))
          (tail (and snap (romacs-agent-handoff--replay session snap))))
     (romacs-agent-handoff-conversation (append logged tail))))
 

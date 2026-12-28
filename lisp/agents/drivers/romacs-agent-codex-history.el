@@ -150,10 +150,11 @@ there."
 
 (defun romacs-agent-codex-history--turn-start (payload stamp)
   "Events beginning a turn from PAYLOAD at STAMP, or nil."
-  (when-let* ((prompt (romacs-agent-codex-history--prompt payload)))
-    (if-let* ((incoming (romacs-agent-incoming-of prompt)))
-        (mapcar (lambda (note) (append (list :type 'arrival :time (romacs-agent-transcript-time stamp)) note)) incoming)
-      (list (list :type 'input :text prompt :time (romacs-agent-transcript-time stamp))))))
+  (when-let* ((prompt (romacs-agent-codex-history--prompt payload)) ((stringp prompt)))
+    (let ((uuid (romacs-agent-codex-history--field payload "item" "client_id"))
+          (time (romacs-agent-transcript-time stamp)))
+      (or (romacs-agent-transcript-arrivals (romacs-agent-incoming-of prompt) prompt uuid time)
+          (list (list :type 'input :text prompt :time time :uuid uuid))))))
 
 (defun romacs-agent-codex-history--tag (event at)
   "Attach transcript coordinate AT to EVENT when AT is non-nil."
@@ -265,14 +266,7 @@ at the end of the last page closes provisionally."
   "Convert a Rust page's ITEMS from a Codex rollout into chat events.
 ABOVE and BELOW indicate unread content before or after this page."
   (romacs-agent-codex-history--events
-   (delq nil (mapcar (lambda (item)
-                       (pcase item
-                         (`(line ,seg ,off ,text)
-                          (when-let* ((table (romacs-agent-transcript-parse text)))
-                            (cons (cons seg off) table)))
-                         (`(large ,seg ,off ,bytes)
-                          (list :type 'large :bytes bytes :at (cons seg off)))))
-                     items))
+   (romacs-agent-transcript-page items)
    above below))
 
 (provide 'romacs-agent-codex-history)

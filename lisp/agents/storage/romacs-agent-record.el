@@ -169,6 +169,12 @@ SENDER-FIELDS as for `romacs-agent--message-sender-of'."
               (and own (list :own own))
               (and steer (list :steer t))))))
 
+(defun romacs-agent--record-notice (event)
+  "Keep the complete prompt behind EVENT's shorter notice."
+  (if-let* ((notice (car (plist-get event :arrivals))))
+      (plist-put (copy-sequence event) :arrivals (list (cl-list* :full (plist-get event :text) notice)))
+    event))
+
 (defun romacs-agent--unconfirmed-steers (events)
   "Keep EVENTS visible when a turn ends without confirming their intake."
   (mapcar (lambda (event) (append '(:unconfirmed t) event)) events))

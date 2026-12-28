@@ -17,6 +17,24 @@ as `:null' and `:false'; nil when TEXT is no JSON object."
                   (json-parse-string text :object-type 'hash-table :null-object :null :false-object :false))))
     (and (hash-table-p object) object)))
 
+(defun romacs-agent-transcript-page (items)
+  "Parse paged ITEMS, retaining each record's coordinate."
+  (delq nil (mapcar (lambda (item)
+                       (pcase item
+                         (`(line ,seg ,off ,text)
+                          (when-let* ((table (romacs-agent-transcript-parse text)))
+                            (cons (cons seg off) table)))
+                         (`(seam ,seg ,off earlier) (list :type 'seam :at (cons seg off)))
+                         (`(large ,seg ,off ,bytes) (list :type 'large :bytes bytes :at (cons seg off)))))
+                     items)))
+
+(defun romacs-agent-transcript-arrivals (incoming text uuid time)
+  "Keep TEXT once for a later join by UUID across INCOMING rows at TIME."
+  (mapcar (lambda (note)
+            (prog1 (append (list :type 'arrival :time time :uuid uuid :body text) note)
+              (setq text nil)))
+          incoming))
+
 (defun romacs-agent-transcript-read (file beg end keep)
   "The JSON objects of FILE's complete lines between bytes BEG and END, in
 order, that KEEP (a function of a parsed object) accepts.  Each line is
@@ -42,6 +60,12 @@ newline when END is the file's end."
               (when (and object (funcall keep object)) (push object objects))))
           (goto-char (if newline newline (point-max)))))
       (nreverse objects))))
+
+(defun romacs-agent-transcript-request-p (event)
+  "Whether EVENT is a user request suitable for a title."
+  (and (eq (plist-get event :type) 'input)
+       (or (not (plist-get event :own)) (plist-member event :arrivals))
+       (not (or (plist-get event :command) (plist-get event :messages) (plist-get event :arrivals)))))
 
 (defun romacs-agent-transcript-title (event)
   "Format the title of EVENT without changing its text."

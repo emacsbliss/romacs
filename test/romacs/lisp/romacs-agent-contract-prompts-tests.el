@@ -494,6 +494,47 @@
             (should (equal (plist-get item :title) "describe"))))
       (delete-directory root t))))
 
+(ert-deftest romacs-agent-contract-prompts-recorded-command ()
+  (let* ((dir (make-temp-file "command" t))
+         (file (expand-file-name "log" dir))
+         (session (romacs-agent--make :id "v" :dir dir :harness 'claude))
+         (item (list :path file :session session)))
+    (unwind-protect
+        (progn
+          (romacs-agent-prompts--write file
+                                       (romacs-agent-prompts--user "<command-name>/compact</command-name>" "uuid" "c")
+                                       (romacs-agent-prompts--user "Fix the build"))
+          (romacs-agent-prompts--write (expand-file-name "romacs.jsonl" dir)
+                                       '(:type "sent" :uuid "c" :request (:romacsRequest 1 :length 8)))
+          (should (equal "Fix the build" (plist-get (romacs-agent-history-first-request 'claude item) :text)))
+          (let ((events (romacs-agent-handoff--transcript 'claude item)))
+            (should (equal '(tool user) (mapcar (lambda (i) (plist-get i :role)) (romacs-agent-handoff-items events))))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-agent-contract-prompts-bad-message-fields ()
+  (let* ((dir (make-temp-file "fields" t))
+         (file (expand-file-name "log" dir))
+         (session (romacs-agent--make :id "v" :dir dir :harness 'claude))
+         (item (list :path file :session session)) records prompts)
+    (unwind-protect
+        (progn
+          (dolist (field '("text" "kind" "name" "state" "healthy"))
+            (let* ((from (romacs-mcp--object "name" "Peer"))
+                   (wake (romacs-mcp--object "state" "done" "chars" 2))
+                   (msg (romacs-mcp--object "kind" "peer" "from" from "text" "Hi" "wake" wake)))
+              (unless (equal field "healthy")
+                (puthash field 42 (pcase field ("name" from) ("state" wake) (_ msg))))
+              (push (romacs-agent-prompts--user field "uuid" field) prompts)
+              (push (list :type "sent" :uuid field :request
+                          (list :romacsRequest 1 :length (length field) :romacsMessages (vector msg))) records)))
+          (apply #'romacs-agent-prompts--write file (nreverse prompts))
+          (apply #'romacs-agent-prompts--write (expand-file-name "romacs.jsonl" dir) (nreverse records))
+          (let* ((events (romacs-agent-handoff--transcript 'claude item))
+                 (items (romacs-agent-task-read-items events "messages")))
+            (should (equal (mapcar (lambda (i) (plist-get i :type)) items) '("user" "user" "user" "user" "message")))
+            (should (equal (mapcar (lambda (i) (plist-get i :text)) (butlast items)) '("text" "kind" "name" "state")))))
+      (delete-directory dir t))))
+
 (ert-deftest romacs-agent-contract-prompts-handoff-first-request ()
   (let ((file (make-temp-file "first")) (romacs-agent-history-view-bytes 1)
         (notice "<romacs-message id=\"m-1\" kind=\"parent\" from=\"lead\">\nGo\n</romacs-message>\nYour turn's reply answers this message from your parent."))

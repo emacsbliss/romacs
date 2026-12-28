@@ -67,6 +67,10 @@
     (pcase method
       ((or "turn/start" "turn/steer")
        (append (romacs-agent--codex-message state object (plist-get context :sender-fields))
+               (when (and (eq (plist-get state :naming) 'new)
+                          (or (gethash "romacsBrief" object) (gethash "romacsMessages" object)
+                              (romacs-agent--value (gethash "romacsNotice" object))))
+                 (romacs-agent--codex-title-state nil))
                ;; An override may change the sandbox before settings are reported.
                (and (plist-get state :sandbox) (not (gethash "romacsCompact" object))
                     (gethash "sandboxPolicy" (gethash "params" object))

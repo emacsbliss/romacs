@@ -1397,7 +1397,7 @@ harness, else nil."
           (romacs-agent-respond session "perm-9" nil "user denied reason" 'user))
         (let ((index (romacs-agent-history-romacs-index session)))
           (should index)
-          (should (equal (gethash wire-uuid (car index)) 1))
+          (should (equal (plist-get (gethash wire-uuid (car index)) :request) 1))
           (let ((ans (gethash wire-uuid (cdr index))))
             (should (= (car ans) 1))
             (should (equal (plist-get (cadr ans) :reason) "user denied reason"))))))))

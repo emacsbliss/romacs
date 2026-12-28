@@ -66,6 +66,8 @@ there, Claude Code resumes from that one and writes to it."
     (list (list :type 'meta :permission-mode (gethash "permissionMode" line))
           (append (list :type 'input :text text :time (romacs-agent-transcript-time (gethash "timestamp" line)))
                   (and uuid (list :uuid uuid))
+                  (when-let* ((ids (gethash "mergedSendUuids" line)))
+                    (list :merged (if (vectorp ids) (append ids nil) '(nil))))
                   (and command '(:command t))
                   (when (string-match "\\`[ \t\n]*<pasted_content\\(?: [^>]*\\)?>" text)
                     (let ((body (substring text (match-end 0))))
@@ -75,10 +77,8 @@ there, Claude Code resumes from that one and writes to it."
   "Attach LINE's coordinates to complete notifications and incoming messages."
   (unless (and (string-match-p "\\`[ \t\n]*<task-notification>" text)
                (not (string-match-p "</task-notification>[ \t\n]*\\'" text)))
-    (let ((uuid (romacs-agent--value (gethash "uuid" line)))
-          (time (romacs-agent-transcript-time (gethash "timestamp" line))))
-      (mapcar (lambda (ev) (append ev (list :time time) (and uuid (list :uuid uuid))))
-              (romacs-agent--claude-arrivals text nil)))))
+    (romacs-agent-transcript-arrivals (romacs-agent--claude-incoming text) text (gethash "uuid" line)
+                                      (romacs-agent-transcript-time (gethash "timestamp" line)))))
 
 (defun romacs-agent-claude-history--interrupted-p (line content text)
   "A lone marker block can carry a promptId, as can a literal scalar prompt."
@@ -100,6 +100,7 @@ there, Claude Code resumes from that one and writes to it."
     (cond
      ((and (vectorp content) (romacs-agent--claude-tool-result-p content))
       (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))
+     ((and text (gethash "mergedSendUuids" line)) (romacs-agent-claude-history--input line text))
      ((when-let* ((command (and text (romacs-agent-claude-history--command text))))
         (romacs-agent-claude-history--input line command t)))
      ((and text (or (equal kind "human") (equal source "typed"))) (romacs-agent-claude-history--input line text))
@@ -165,14 +166,7 @@ BELOW as it takes them, with a seam before a line that goes on from an
 earlier point, and a record too long to show, as rows between them.  A
 compaction's seam draws nothing: its summary's line says it."
   (romacs-agent-claude-history--events
-   (delq nil (mapcar (lambda (item)
-                       (pcase item
-                         (`(line ,seg ,off ,text)
-                          (when-let* ((table (romacs-agent-transcript-parse text)))
-                            (cons (cons seg off) table)))
-                         (`(seam ,seg ,off earlier) (list :type 'seam :at (cons seg off)))
-                         (`(large ,seg ,off ,bytes) (list :type 'large :bytes bytes :at (cons seg off)))))
-                     items))
+   (romacs-agent-transcript-page items)
    above below))
 
 (provide 'romacs-agent-claude-history)

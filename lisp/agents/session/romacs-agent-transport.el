@@ -212,9 +212,9 @@ is said as WHAT's, never taken for a failed write that sends it again."
 
 (defun romacs-agent--answered (messages)
   "The id of the message among MESSAGES, one input's, its turn answers:
-its parent's last, as its end goes to its parent; else the first."
-  (plist-get (or (car (last (cl-remove-if-not (lambda (m) (equal (plist-get m :kind) "parent")) messages)))
-                 (car messages))
+its parent's last, else the first from someone other than itself."
+  (plist-get (or (cl-find-if (lambda (m) (equal (plist-get m :kind) "parent")) messages :from-end t)
+                 (cl-find-if-not (lambda (m) (equal (plist-get m :kind) "self")) messages))
              :id))
 
 (defconst romacs-agent--renew-continuation "renew-continue"
@@ -265,8 +265,22 @@ received its brief from a supervisor whose records are gone."
   (when-let* ((dir (romacs-agent-dir session))
               ((file-directory-p dir)))
     (ignore-errors
-      (write-region (concat (json-serialize object) "\n") nil
+      ;; Isolate the next record even after a torn append.
+      (write-region (concat "\n" (json-serialize object) "\n") nil
                     (expand-file-name "romacs.jsonl" dir) t 'silent))))
+
+(defun romacs-agent--log-input (session wire request text)
+  "Keep REQUEST under WIRE's id before sending it to SESSION.
+Lengths count Lisp characters, like substring.  Keep TEXT only if changed."
+  (when-let* ((id (or (gethash "uuid" wire) (map-nested-elt wire '("params" "clientUserMessageId"))))
+              ((stringp id))
+              (body (romacs-agent--text-of (or (map-nested-elt wire '("message" "content"))
+                                                (map-nested-elt wire '("params" "input")))))
+              (data (romacs-mcp--object "length" (length body))))
+    (romacs-agent--decorate-input-record data request t)
+    (unless (equal text body) (puthash "text" text data))
+    (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" data "uuid" id))
+    id))
 
 (defun romacs-agent--actor (by)
   "BY, who answers (`romacs-agent-respond'), as an actor: this editor's

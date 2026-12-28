@@ -10,15 +10,16 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-core)
 (require 'romacs-agent-record)
 (require 'romacs-mcp)
 
 ;;; JSON-RPC wire helpers
 
-(defun romacs-agent-driver-rpc-request (method number params &optional version)
-  "Build a JSON-RPC request for METHOD with PARAMS, keyed by NUMBER.
+(defun romacs-agent-driver-rpc-request (method key params &optional version)
+  "Build a JSON-RPC request for METHOD with PARAMS, keyed by KEY.
 When VERSION is non-nil (e.g. \"2.0\"), include a \"jsonrpc\" field."
-  (let ((obj (romacs-mcp--object "id" (format "%s:%d" method number)
+  (let ((obj (romacs-mcp--object "id" (format "%s:%s" method key)
                                  "method" method "params" params)))
     (when version (puthash "jsonrpc" version obj))
     obj))
@@ -31,8 +32,10 @@ When VERSION is non-nil (e.g. \"2.0\"), include a \"jsonrpc\" field."
     obj))
 
 (defun romacs-agent-driver-rpc-method (id)
-  "Return the method name carried by request ID (\"METHOD:NUMBER\"), or nil."
-  (and (stringp id) (string-match "\\`\\([^:]+\\):[0-9]+\\'" id) (match-string 1 id)))
+  "Return the method carried by request ID, a numbered call or a steer."
+  (when (stringp id)
+    (cond ((string-match "\\`\\([^:]+\\):[0-9]+\\'" id) (match-string 1 id))
+          ((and (string-prefix-p "turn/steer:" id) (romacs-agent--uuid-p (substring id 11))) "turn/steer"))))
 
 (defun romacs-agent-driver-rpc-error (object)
   "Return the error message of JSON-RPC OBJECT, or nil."

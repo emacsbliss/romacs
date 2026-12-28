@@ -121,7 +121,7 @@ prompt as SESSION's harness reads it."
   "Commit a written REQUEST to SESSION, with its ANSWERING message id."
   (when (plist-get request :brief)
     (setf (romacs-agent-brief session) nil))
-  ;; Commit before observers or the log can let a result arrive.
+  ;; Commit before observers can let a result arrive.
   (unless (and (romacs-agent--echoed-p) (not (romacs-agent--turn-under-way-p session)))
     ;; A harness event replaces this tentative opening with its own.
     (unless (plist-get (romacs-agent-driver-state session) :turn-open)
@@ -177,7 +177,7 @@ The harness gets envelopes, SKILLS and any renewal brief under the same id."
                           (when (and skills (not (or own messages)))
                             (romacs-agent--skill-spans body (length brief) skills))))
                     (funcall encode session body id)))))
-      (setq turn-uuid (romacs-agent--value (gethash "uuid" wire)))
+      (setq turn-uuid (romacs-agent--log-input session wire request text))
       (romacs-agent--owe-input session own)
       (let ((fence (romacs-agent-checkpoint-before-input session)))
         (unwind-protect
@@ -188,9 +188,7 @@ The harness gets envelopes, SKILLS and any renewal brief under the same id."
     (when (eq connection (romacs-agent-connection session))
       (when (stringp turn-uuid) (puthash session turn-uuid romacs-agent--turn-uuids))
       (romacs-agent--after-write "romacs-agent--input-sent"
-                                 (lambda () (romacs-agent--input-sent session request answering)))
-      (when (stringp turn-uuid)
-        (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" id "uuid" turn-uuid))))))
+                                 (lambda () (romacs-agent--input-sent session request answering))))))
 
 (defun romacs-agent--turn (session text &optional images messages)
   "Run one turn of SESSION's per-turn harness on prompt TEXT with the

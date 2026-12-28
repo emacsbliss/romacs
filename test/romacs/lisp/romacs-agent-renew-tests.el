@@ -200,8 +200,8 @@ state root that has said two things, its writes to its harness in
                                                                      :type 'user-error))))))
 
 (ert-deftest romacs-agent-renew-again-carries-the-last-brief ()
-  ;; Renewed twice: the second brief carries the first as it was, then
-  ;; what was said since; nothing from before the first renewal besides.
+  ;; Renewed twice: carry the first history intact under a single heading,
+  ;; then what was said since.  Nothing else precedes the first renewal.
   (romacs-agent-renew-tests--with 'claude
     (romacs-agent-renew-tests--run session)
     (romacs-agent-renew-tests--ran session)
@@ -218,11 +218,11 @@ state root that has said two things, its writes to its harness in
         (remhash session romacs-agent-renew--written))
       (romacs-agent-renew-tests--run session)
       (let ((second (romacs-agent-brief session)))
-        (should (string-search (string-trim first) second))
+        (should (string-search (string-remove-suffix "\n\n---\n\n" (substring first (string-search "\n\n" first))) second))
+        (should (= (length (split-string second "Renewed conversation (")) 2))
         (should (string-search "User: write the docs" second))
         (should (string-search "Assistant: docs written" second))
-        (should (= 1 (cl-loop with start = 0 while (string-search "User: build the parser" second start)
-                              count t do (setq start (1+ (string-search "User: build the parser" second start))))))))))
+        (should (= 2 (length (split-string second "User: build the parser"))))))))
 
 (ert-deftest romacs-agent-renew-codex-starts-a-new-thread ()
   (romacs-agent-renew-tests--with 'codex

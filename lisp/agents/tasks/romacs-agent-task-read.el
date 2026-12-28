@@ -107,7 +107,7 @@ before its journal's page.")
 `romacs--harness-log-fill' takes it, `romacs-agent-history-view-bytes' of it."
   (list most-positive-fixnum romacs-agent-history-view-bytes romacs-agent-history-view-bytes))
 
-(defun romacs-agent-task-read--plan-events (plan)
+(defun romacs-agent-task-read--plan-events (plan &optional session)
   "The events of segment PLAN's newest run when it is a harness log, its
 end read within `romacs-agent-task-read--budget', to where its harness
 has written it: (EVENTS . CUT), CUT whether history before them was left
@@ -127,7 +127,8 @@ shows nothing yet: an older one is never taken for the current."
                       (error nil))))
     (when (cdr read) (romacs-agent-history-close (cdr read)))
     (when-let* ((harness (plist-get run :harness))
-                (events (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read))))
+                (page (romacs-agent-history-enrich-session-page session (car read)))
+                (events (mapcar (lambda (e) (romacs-agent-reply-author harness e)) page)))
       (let ((source (format "%s:%s:%s" file (file-attribute-device-number attrs) (file-attribute-inode-number attrs))))
         (cons (cons (append (list :source source) (car events)) (cdr events))
               (or (and (cdr read) t) (not (eq run (car plan)))))))))
@@ -249,7 +250,7 @@ grows.  Else, live, its ring host's snapshot; else its journal's end,
 with an old chat's SQLite records before it; else none.  Read from
 those, history in older segments is left out, and said to be."
   (let ((plan (romacs-agent-history-segment-plan session)))
-    (or (and plan (romacs-agent-task-read--plan-events plan))
+    (or (and plan (romacs-agent-task-read--plan-events plan session))
         (let ((read (or (and (romacs-agent--live-host-p session) (romacs-agent-task-read--ring-events session))
                         (romacs-agent-task-read--kept-events session)
                         (list nil))))
