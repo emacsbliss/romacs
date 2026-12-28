@@ -78,7 +78,7 @@ there, Claude Code resumes from that one and writes to it."
     (let ((uuid (romacs-agent--value (gethash "uuid" line)))
           (time (romacs-agent-transcript-time (gethash "timestamp" line))))
       (mapcar (lambda (ev) (append ev (list :time time) (and uuid (list :uuid uuid))))
-              (or (romacs-agent--claude-peer line text) (romacs-agent--claude-arrivals text nil))))))
+              (romacs-agent--claude-arrivals text nil)))))
 
 (defun romacs-agent-claude-history--interrupted-p (line content text)
   "A lone marker block can carry a promptId, as can a literal scalar prompt."
@@ -103,6 +103,7 @@ there, Claude Code resumes from that one and writes to it."
      ((when-let* ((command (and text (romacs-agent-claude-history--command text))))
         (romacs-agent-claude-history--input line command t)))
      ((and text (or (equal kind "human") (equal source "typed"))) (romacs-agent-claude-history--input line text))
+     ((equal kind "peer") (romacs-agent--claude-peer line (or text "") t))
      ((or (not text) (string-empty-p text)) (list (list :type 'status :text "[No text]")))
      ((romacs-agent-claude-history--arrivals line text))
      ((or kind (equal source "system")) (list (list :type 'status :text text)))

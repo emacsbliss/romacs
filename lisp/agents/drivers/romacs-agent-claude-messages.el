@@ -22,35 +22,36 @@
   (romacs-mcp--object "type" "control_request" "request_id" id
                       "request" (apply #'romacs-mcp--object "subtype" subtype fields)))
 
-(defconst romacs-agent--claude-peer-open
-  "\\`[ \t\n]*<cross-session-message\\(\\(?: [^>\n]*\\)?\\)>\n?"
-  "The head of a message another Claude Code session sent this one, its
-attributes in group 1.")
-
-(defun romacs-agent--claude-attribute (attributes name)
-  "The value of attribute NAME in ATTRIBUTES, an envelope's, or nil."
-  (and (string-match (format "\\(?:\\`\\| \\)%s=\"\\([^\"]*\\)\"" (regexp-quote name)) attributes)
-       (match-string 1 attributes)))
-
-(defun romacs-agent--claude-peer (line text)
-  "An external input from LINE's peer origin or TEXT's live envelope.
-SendMessage answers its address.  LINE's id stays the same on replay."
+(defun romacs-agent--claude-peer (line text &optional history)
+  "Read LINE's peer origin, filling missing parts from TEXT's envelope.
+HISTORY has already checked the origin and needs the record's coordinates.
+A live message without that origin needs the envelope at the start."
   (let* ((origin (gethash "origin" line))
-         (peer (and (hash-table-p origin) (equal (gethash "kind" origin) "peer")
-                    (stringp (gethash "body" origin)) origin)))
-    (when (or peer (string-match romacs-agent--claude-peer-open text))
-      (let* ((attributes (if peer "" (match-string 1 text)))
-             (body (if peer (gethash "body" peer)
-                     (string-trim-right (substring text (match-end 0)) "\n?</cross-session-message>[ \t\n]*")))
-             (address (if peer (gethash "from" peer) (romacs-agent--claude-attribute attributes "from")))
-             (from (list :name (or (if peer (gethash "name" peer) (romacs-agent--claude-attribute attributes "from-name")) address)
-                         :address address
-                         :claude-session (romacs-agent--claude-attribute attributes "from-session")))
-             (uuid (romacs-agent--value (gethash "uuid" line)))
-             (id (concat "m-" (or uuid (secure-hash 'md5 text))))
-             (message (romacs-agent-make-message id "external" from nil body))
-             (time (romacs-agent-transcript-time (gethash "timestamp" line))))
-        (list (list :type 'input :text body :messages (list (append message (list :time time)))))))))
+         (peer (and (hash-table-p origin) (equal (gethash "kind" origin) "peer") origin))
+         (known (and peer (or history (stringp (gethash "body" peer)))))
+         (open (concat (unless known "\\`[ \t\n]*") "<cross-session-message\\(\\(?: [^>\n]*\\)?\\)>\n?"))
+         (attrs (and (string-match open text) (match-string 1 text)))
+         (start (and attrs (match-end 0))))
+    (when (or known attrs)
+      (cl-labels ((part (v) (and (stringp v) (not (string-blank-p v)) v))
+                  (field (key) (and peer (part (gethash key peer))))
+                  (attr (name)
+                    (and attrs (string-match (concat " " name "=\"\\([^\"]+\\)\"") attrs)
+                         (part (match-string 1 attrs)))))
+        (let* ((body (or (field "body")
+                         (and start (part (string-trim-right (substring text start)
+                                                             "\n?</cross-session-message>[ \t\n]*")))))
+               (address (or (field "from") (attr "from"))))
+          (if (not (and address body))
+              (list (list :type 'status :text (or body (part text) "[No text]")))
+            (let* ((from (list :name (or (field "name") (attr "from-name") address)
+                               :address address :claude-session (attr "from-session")))
+                   (uuid (part (gethash "uuid" line)))
+                   (id (concat "m-" (or uuid (secure-hash 'md5 text))))
+                   (message (romacs-agent-make-message id "external" from nil body))
+                   (time (romacs-agent-transcript-time (gethash "timestamp" line))))
+              (list (append (list :type 'input :text body :messages (list (append message (list :time time))))
+                            (and history (list :time time :uuid uuid)))))))))))
 
 (defun romacs-agent--claude-reply-line (address)
   "Claude Code's reply instruction for an external peer at ADDRESS."
