@@ -50,8 +50,8 @@
                                `((:file ,name :status untracked)))
       (should (equal (substring row 6) shown)))))
 
-(ert-deftest vc-file-rows-escape-control-characters ()
-  "A name's line break is drawn escaped, or its row and all after it break."
+(ert-deftest vc-file-rows-picture-control-characters ()
+  "A name's line break is drawn as its picture, or its row and all after it break."
   (dolist (columns '(30 90))
     (let ((names '("\nfirst.txt" "mid\ndle\tand\e.txt" "last.txt")) rows shown)
       (vc-file-row-tests--rows
@@ -62,15 +62,27 @@
          (:file ,(nth 2 names) :status modified :added 2 :deleted 3)))
       (setq rows (nreverse rows))
       (should (equal (nreverse shown) names))
-      (should (string-search "\\nfirst.txt" (car (nth 0 rows))))
+      (should (string-search "␊first.txt" (car (nth 0 rows))))
       (should (string-search "+1 −0" (car (nth 1 rows))))
       (should (string-search "last.txt" (car (nth 2 rows))))
       (should (string-search "+2 −3" (car (nth 2 rows))))
       (when (= columns 90)
-        (should (string-search "o\\nld.txt → mid\\ndle\\tand\\033.txt" (car (nth 1 rows)))))
+        (should (string-search "o␊ld.txt → mid␊dle␉and␛.txt" (car (nth 1 rows)))))
       ;; One line a file.
       (should (= (1+ (nth 2 (nth 0 rows))) (nth 1 (nth 1 rows))))
       (should (= (1+ (nth 2 (nth 1 rows))) (nth 1 (nth 2 rows)))))))
+
+(ert-deftest vc-file-rows-tell-a-line-break-from-a-backslash ()
+  "Drawn or copied, no control character looks like what a name really says."
+  (let ((names '("\nnews" "\\nnews" "dev\\x2ddisk" "\C-?x" "\\177x")) drawn copied)
+    (vc-file-row-tests--rows
+     90
+     (lambda (_file row start end)
+       (push (substring row 6) drawn)
+       (push (substring (filter-buffer-substring start end) 6) copied))
+     (mapcar (lambda (name) (list :file name :status 'untracked)) names))
+    (dolist (shown (list drawn copied))
+      (should (equal (nreverse shown) '("␊news" "\\nnews" "dev\\x2ddisk" "␡x" "\\177x"))))))
 
 (ert-deftest vc-file-rows-keep-their-counts-in-any-window ()
   "Bars give way first, then the paths; a count that wraps is a count misread.
