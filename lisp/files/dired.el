@@ -2950,6 +2950,7 @@ Keybindings:
   (when (eq buffer-invisibility-spec t)
     (setq buffer-invisibility-spec (list t)))
   (romacs-set-page-default 120)
+  (romacs-list-select-lines (lambda () (and (dired-move-to-filename) (dired-get-filename nil t))))
   (setq-local revert-buffer-function #'dired-revert)
   (setq-local buffer-stale-function #'dired-buffer-stale-p)
   (setq-local buffer-auto-revert-by-notification t)

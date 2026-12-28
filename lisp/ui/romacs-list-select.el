@@ -140,6 +140,19 @@ which runs in WINDOW's buffer."
     (with-current-buffer (window-buffer window)
       (romacs-list--unfocus (romacs-list--other-windows)))))
 
+;;;###autoload
+(defun romacs-list-select-lines (name)
+  "Show the line at point of this buffer as a list shows its row.
+NAME is called at the start of a line.  It returns what names the row there,
+or nil where the line is none, such as a heading."
+  (romacs-list-select-setup
+   (lambda (focused _window)
+     (save-excursion
+       (goto-char (pos-bol))
+       (when-let* ((id (save-excursion (funcall name))))
+         (let ((face (if focused 'romacs-list-row 'romacs-list-row-inactive)))
+           (list (point) (min (point-max) (1+ (pos-eol))) (romacs-ui-band id face) face)))))))
+
 ;;;; A list's
 
 (defface romacs-list-row '((t :inherit (romacs-ui-row-active hl-line) :extend t))

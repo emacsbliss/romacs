@@ -2690,6 +2690,7 @@ will be inserted before the group at point."
   (setq buffer-read-only t)
   (buffer-disable-undo)
   (setq truncate-lines ibuffer-truncate-lines)
+  (romacs-list-select-lines (lambda () (when-let* ((buffer (ibuffer-current-buffer))) (buffer-name buffer))))
   ;; This makes things less ugly for users with a non-nil
   ;; `show-trailing-whitespace'.
   (setq show-trailing-whitespace nil)
