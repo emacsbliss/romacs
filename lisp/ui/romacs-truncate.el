@@ -108,8 +108,9 @@ Those after the first start with the `wrap-prefix' LINE has, if a string."
 (defun romacs-truncate-middle (name width)
   "NAME in at most WIDTH columns, its middle elided and its extension kept."
   (if (eq (romacs-truncate-head name width) name) name
-    (let* ((extension (file-name-extension name t))
-           (stem (file-name-sans-extension name))
+    ;; By place: the file name functions drop the text's faces.
+    (let* ((end (- (length name) (length (file-name-extension name t))))
+           (stem (substring name 0 end)) (extension (substring name end))
            (dots (truncate-string-ellipsis))
            (room (- width (string-width extension) (string-width dots))))
       (if (< room 2) (romacs-truncate name width)
