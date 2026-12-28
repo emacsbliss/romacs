@@ -320,8 +320,8 @@ whether one is read then: a read that cannot start has stopped the last."
     (vc-change-stop)
     (vc-status--settled)
     (when slow (vc-status--show-header))
-    (setq vc-ops-stale nil vc-change--refine-queue nil
-          vc-change--refined (make-hash-table :test #'eq :weakness 'key))
+    (setq vc-ops-stale nil)
+    (vc-change-forget-refined)
     (let ((buffer (current-buffer)) (generation vc-change--generation))
       (cl-flet ((current (fn) (when (buffer-live-p buffer)
                                 (with-current-buffer buffer
