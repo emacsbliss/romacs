@@ -137,6 +137,14 @@
     (draw :type 'done)
     (romacs-agent-log-work-tests--page)))
 
+(ert-deftest romacs-agent-markup-empty-citation ()
+  (dolist (text '(":codex-file-citation{}" ":codex-file-citation{  }"))
+    (should (equal (romacs-agent-reply-text 'codex text) text))))
+
+(ert-deftest romacs-agent-markup-empty-citation-in-chat ()
+  (let ((text ":codex-file-citation{} and :codex-file-citation{path=/a.pdf}"))
+    (should (string-search ":codex-file-citation{} and a.pdf" (romacs-agent-markup-tests--visible text)))))
+
 (ert-deftest romacs-agent-markup-optional-page ()
   (let ((text (concat ":codex-file-citation{path=\"/a.pdf\" purpose=\"output\"} and "
                       ":codex-file-citation{path=\"/a/b/\"}.")))
@@ -208,7 +216,7 @@
 (defun romacs-agent-markup-tests--read-citations (handoff)
   (let ((file (make-temp-file "citations" nil ".jsonl")))
     (unwind-protect
-        (romacs-agent-log-tests--with
+        (romacs-agent-log-tests--chat
           (setf (romacs-agent-harness session) 'codex)
           (romacs-agent-markup-tests--write-log file 'codex romacs-agent-markup-tests--citations)
           (setf (romacs-agent-imported session) (list :harness 'codex :path file :size (file-attribute-size (file-attributes file))))

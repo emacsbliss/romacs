@@ -60,8 +60,8 @@
               (if (string-match-p "[ ()]" target) (concat "<" target ">") target)))))
 
 (defun romacs-agent-codex-markup--citation (fields)
-  "Show FIELDS in source order after the link, omitting used fields and link metadata."
-  (let ((rest (reverse fields)))
+  "Render FIELDS as a citation, or return nil when there are no fields."
+  (when-let* ((rest (reverse fields)))
     (cl-flet ((take (key &optional pattern)
                 (when-let* ((pair (assoc key rest)) ((string-match-p (or pattern ".") (cdr pair))))
                   (setq rest (delq pair rest))
