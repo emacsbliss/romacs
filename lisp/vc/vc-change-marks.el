@@ -166,5 +166,20 @@ nil when none was, or it ended elsewhere."
       (cons (seq-count (lambda (key) (gethash key reviewed)) (cddr change))
             (length (cddr change))))))
 
+(defun vc-change--review-key (entry)
+  "The key ENTRY's reviewed mark is kept under: its file and its new content,
+by object name or, for a file on disk, by fingerprint; a deletion by the
+object name of the content it deletes."
+  (cons (plist-get entry :file)
+        (if (and (eq (plist-get entry :status) 'deleted) (plist-get entry :old-oid))
+            (list 'deleted (plist-get entry :old-oid))
+          (or (plist-get entry :new-oid) (plist-get entry :fingerprint)))))
+
+(defun vc-change--review-print (entry attributes)
+  "What the reviewed mark of ENTRY, a file with ATTRIBUTES, is kept by: size,
+time and ENTRY's counts.  Marks are stored: another form drops them all."
+  (list (file-attribute-size attributes) (file-attribute-modification-time attributes)
+        (plist-get entry :added) (plist-get entry :deleted)))
+
 (provide 'vc-change-marks)
 ;;; vc-change-marks.el ends here

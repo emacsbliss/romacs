@@ -3,7 +3,8 @@
 
 ;;; Commentary:
 ;; Choose and decode MIME parts for a displayed message.  This is also
-;; where quoted passages get their display treatment.
+;; where quoted passages get their display treatment, and a mail's subject
+;; and a draft's keys their header line.
 
 ;;; Code:
 
@@ -11,6 +12,7 @@
 (require 'subr-x)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
+(require 'romacs-mail-find)
 
 (declare-function mm-dissect-buffer "mm-decode" (&optional no-strict-mime loose-mime from))
 (declare-function mm-destroy-parts "mm-decode" (handles))
@@ -34,6 +36,66 @@
         (concat (propertize (substring subject 0 (match-end 0)) 'face 'romacs-mail-muted)
                 (propertize (substring subject (match-end 0)) 'face 'romacs-mail-header-subject))
       (propertize subject 'face 'romacs-mail-header-subject))))
+
+(defun romacs-mail-message-send-error (reason)
+  "Format a concise send-failure toast string from daemon error REASON."
+  (let ((clean (string-trim (replace-regexp-in-string "[\r\n]+" " " (or reason "unknown error")))))
+    (if (string-match "recipients? refused by ROMACS_MAIL_ALLOW_RCPT:?\\s-*\\(.*\\)" clean)
+        (let ((rcpts (string-trim (match-string 1 clean))))
+          (if (string-empty-p rcpts)
+              "Send failed: recipient refused (allowlist)"
+            (format "Send failed: %s refused (allowlist)"
+                    (romacs-mail-truncate-width rcpts 48))))
+      (format "Send failed: %s" (romacs-mail-truncate-width clean 72)))))
+
+(defun romacs-mail-message-draft-titles (subject failure)
+  "What a draft's header line says between its kind and its keys, widest first.
+That is SUBJECT, or nil; or, for one that was not sent, FAILURE, (SHORT . FULL):
+SHORT says why, and FULL, unless nil, where the mouse is."
+  (delete-dups
+   (pcase failure
+     (`(,short . ,full)
+      (mapcar (lambda (columns)
+                (propertize (romacs-mail-truncate-width short columns) 'face 'error 'help-echo (or full short)))
+              (list (string-width short) 56 30 12)))
+     ((guard subject)
+      (mapcar (lambda (columns) (romacs-mail-message-subject-heading (romacs-mail-truncate-width subject columns))) '(56 30)))
+     (_ (list (propertize "(no subject)" 'face 'romacs-mail-muted))))))
+
+(defun romacs-mail-message--draft-forms (icon label titles hints ends)
+  "The forms of a draft's header line, (LEAD . KEYS), widest first.
+What goes, in this order: the last of HINTS, the others but ENDS, the title by
+the forms TITLES has, LABEL and ICON, the words for the glyphs of ENDS, the
+dot between the keys, and the glyphs.  Alone an ICON says no kind, but one
+without a LABEL says something by itself: it goes after the words."
+  (cl-flet ((keys (hints &optional separator) (romacs-key-hints hints 'romacs-mail-muted nil separator)))
+    (let* ((commands (mapcar #'car ends))
+           (lead (string-join (remove "" (list icon label)) " "))
+           (mark (if (string-empty-p label) icon ""))
+           (titled (mapcar (lambda (title)
+                             (concat lead (if (string-empty-p label) " " (propertize " · " 'face 'romacs-mail-muted)) title))
+                           titles)))
+      `((,(car titled) . ,(keys hints)) (,(car titled) . ,(keys (butlast hints)))
+        ,@(mapcar (lambda (lead) (cons lead (keys commands))) titled)
+        (,lead . ,(keys commands)) (,mark . ,(keys commands)) (,mark . ,(keys ends))
+        ("" . ,(keys ends)) ("" . ,(keys ends " "))
+        ("" . ,(string-join (remove "" (mapcar (lambda (command) (string-trim-right (keys (list (cons command ""))))) commands))
+                            (propertize "·" 'face 'romacs-mail-muted)))))))
+
+(defun romacs-mail-message-draft-header (icon label titles hints ends)
+  "The header line of a draft: ICON and LABEL, \"\" for none, name its kind.
+Then come one of TITLES (`romacs-mail-message-draft-titles') and the keys of
+HINTS.  Those of ENDS, which end the draft, ((COMMAND . GLYPH) ...), are always
+there.  Its first character names the line for a narrower window
+\(`romacs-header-narrower'), and so does that one's."
+  (let (line)
+    (pcase-dolist (`(,lead . ,keys)
+                   ;; Without a label or a title two are one.
+                   (nreverse (delete-dups (romacs-mail-message--draft-forms icon label titles hints ends))) line)
+      ;; On one character: printed, each run of faces that had it would have all the narrower lines.
+      (setq line (concat (propertize " " 'romacs-header-narrower line)
+                         (romacs-key-hint-escape-percent
+                          (concat lead (if (string-empty-p lead) "" "  ") keys)))))))
 
 ;;; MIME and decoded bodies
 

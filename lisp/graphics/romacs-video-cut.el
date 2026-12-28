@@ -209,7 +209,9 @@ SCALE of the full size.  Call DONE with OUTPUT once it is there."
 (defvar-keymap romacs-video-cut-mode-map
   :doc "Keys that render the cut in this buffer."
   "C-c C-c" #'romacs-video-cut-preview
-  "C-c C-e" #'romacs-video-cut-export)
+  "C-c C-e" #'romacs-video-cut-export
+  ;; A cut is data.  Evaluating it can only mean showing it.
+  "<remap> <eval-last-sexp>" #'romacs-video-cut-preview)
 
 (defun romacs-video-cut--saved ()
   "Preview the saved cut.  The file is written, so only tell what is wrong."
@@ -222,6 +224,9 @@ SCALE of the full size.  Call DONE with OUTPUT once it is there."
 `romacs-video-cut-render' says what a shot and a sound can have.
 
 \\{romacs-video-cut-mode-map}"
+  (setq header-line-format
+        '(:eval (romacs-key-hints '((romacs-video-cut-preview . "Preview from this shot")
+                                    (romacs-video-cut-export . "Export full size")))))
   (add-hook 'after-save-hook #'romacs-video-cut--saved nil t))
 
 ;;;###autoload

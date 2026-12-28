@@ -217,5 +217,10 @@ rest of TEXT is in FACE.  For a hint line of commands use `romacs-key-hints'."
        (when face (add-face-text-property 0 (length hint) face t hint))
        hint))))
 
+(defun romacs-key-hint-escape-percent (text)
+  "TEXT for a header or mode line, which draws each `%' only when doubled.
+Both have the properties of the one, so its face and `help-echo' stay."
+  (replace-regexp-in-string "%" (lambda (match) (concat match match)) text t t))
+
 (provide 'romacs-key-hint)
 ;;; romacs-key-hint.el ends here

@@ -552,10 +552,6 @@ be long, is said after the input, which stays where it was."
         ((romacs-mail-find--torn-p query) (concat ") " query))
         ((concat "(" query ")"))))
 
-(defun romacs-mail-find-escape-header (text)
-  "Escape literal `%' in header-line TEXT so `format-mode-line' keeps it literal."
-  (replace-regexp-in-string "%" "%%" text t t))
-
 (defun romacs-mail-find-filter-badge (filter &optional max-w face)
   "Format active FILTER for a mail header line, cut to MAX-W columns in FACE."
   (if (and (stringp filter) (not (string-empty-p filter)))

@@ -172,9 +172,13 @@
 
 (ert-deftest romacs-sections-set-heading ()
   (romacs-sections-tests--with
-    (pcase-let ((`(,a ,b) (romacs-sections-tests--tree)))
+    (pcase-let ((`(,a ,b) (romacs-sections-tests--tree)) (tile (list :min 1 :max 1)))
+      (with-silent-modifications (put-text-property (point-min) (+ (point-min) 2) 'romacs-tiles tile))
       (romacs-sections-set-heading a "A!")
       (should (equal (buffer-string) "A!\na1\nx\na2\ny\nb\nz\n"))
+      ;; A line that never wraps stays one, its newline in the same tile.
+      (should (= (next-single-property-change (point-min) 'romacs-tiles) (+ (point-min) 3)))
+      (should (eq (get-text-property (point-min) 'romacs-tiles) tile))
       (should (eq (romacs-sections-at (point-min)) a))
       (should (eq (romacs-sections-at (1+ (point-min))) a))
       (should (equal (buffer-substring (romacs-section-start b) (romacs-section-end b)) "b\nz\n")))))

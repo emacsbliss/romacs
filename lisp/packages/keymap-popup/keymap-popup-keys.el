@@ -1,0 +1,87 @@
+;;; keymap-popup-keys.el --- The keys a popup takes for itself  -*- lexical-binding: t; -*-
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;; Copyright (C) 2026  Free Software Foundation, Inc.
+
+;; Author: Thanos Apollo <public@thanosapollo.org>
+
+;; This program is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; When two key strings are one key, and the keys that control an open popup
+;; whatever its keymap binds them to: those that leave it, those that turn its
+;; pages and the prefix argument's.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'seq)
+
+(declare-function keymap-popup-next-page "keymap-popup" ())
+(declare-function keymap-popup-previous-page "keymap-popup" ())
+(declare-function keymap-popup--prefix-argument "keymap-popup" ())
+
+(defun keymap-popup--key-events (key)
+  "Return native keymap events for key string KEY, or nil for nil.
+Expand Meta characters using `meta-prefix-char', as `define-key' does."
+  (when key
+    (cl-loop for event across (key-parse key)
+             if (and (integerp event) (/= 0 (logand event #x8000000)))
+             append (list meta-prefix-char (logand event (lognot #x8000000)))
+             else collect event)))
+
+(defun keymap-popup--same-key-p (a b)
+  "Return non-nil when key strings A and B name the same native events."
+  (and (stringp a) (stringp b)
+       (equal (keymap-popup--key-events a) (keymap-popup--key-events b))))
+
+;; Romacs: Escape leaves every floating surface (doc/ui.org).  Unbound here it
+;; would be read as ESC, the prefix of the Meta keys.
+(defun keymap-popup--exits-p (key-str active)
+  "Whether KEY-STR leaves the popup in state ACTIVE: its exit key or Escape."
+  (or (keymap-popup--same-key-p key-str (plist-get active :exit-key))
+      (equal key-str "<escape>")))
+
+(defun keymap-popup--paging-keys (exit-key &optional all)
+  "The keys that turn a popup's pages, those of C-v and M-v (with ALL,
+C-M-v and C-M-S-v too) that neither begin EXIT-KEY nor begin with it
+\(M-v is ESC v): the exit key wins."
+  (let ((exit (and exit-key (keymap-popup--key-events exit-key)))
+        (prefix-p (lambda (a b) (equal a (seq-take b (length a))))))
+    (seq-remove (lambda (key)
+                  (let ((events (keymap-popup--key-events key)))
+                    (and exit (or (funcall prefix-p events exit) (funcall prefix-p exit events)))))
+                (if all '("C-v" "M-v" "C-M-v" "C-M-S-v") '("C-v" "M-v")))))
+
+(defun keymap-popup--paging-hint (exit-key)
+  "The paging keys a footer names: the first left for each direction."
+  (let ((keys (keymap-popup--paging-keys exit-key t)))
+    (delq nil (list (seq-find (lambda (k) (member k '("C-v" "C-M-v"))) keys)
+                    (seq-find (lambda (k) (member k '("M-v" "C-M-S-v"))) keys)))))
+
+(defun keymap-popup--core-overrides (exit-key)
+  "Return alist of core overrides for EXIT-KEY and prefix toggle.
+The exit key and Escape are bound to `ignore'; the keep-pred exits on the
+key itself, so the binding only needs to exist and do nothing."
+  (cl-list* (cons exit-key #'ignore)
+            (cons "<escape>" #'ignore)
+            (cons "C-u" #'keymap-popup--prefix-argument)
+            (mapcar (lambda (key)
+                      (cons key (if (member key '("C-v" "C-M-v")) #'keymap-popup-next-page
+                                  #'keymap-popup-previous-page)))
+                    (keymap-popup--paging-keys exit-key t))))
+
+(provide 'keymap-popup-keys)
+;;; keymap-popup-keys.el ends here

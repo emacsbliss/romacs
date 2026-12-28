@@ -1,10 +1,12 @@
 ;;; romacs-list-select-tests.el --- The row at point of a view of lines  -*- lexical-binding: t; -*-
 
+(require 'bookmark)
 (require 'cl-lib)
 (require 'dired)
 (require 'ert)
 (require 'ert-x)
 (require 'ibuffer)
+(require 'package)
 (require 'proced)
 (require 'wdired)
 
@@ -83,5 +85,66 @@
             (while (accept-process-output process))
             (romacs-list-select-tests--rows '("found" . romacs-list-row)))
         (kill-buffer)))))
+
+(defun romacs-list-select-tests--press (key &optional count)
+  "Run KEY's command with the argument COUNT, in a run of line motion."
+  (let ((current-prefix-arg count) (last-command 'next-line) (this-command (key-binding (kbd key))))
+    (call-interactively this-command)))
+
+(ert-deftest romacs-list-select-line-motion-stays-on-the-rows ()
+  "No key that moves or marks leaves the last row for the empty line after it."
+  (ert-with-temp-directory dir
+    :suffix ""
+    (write-region "" nil (expand-file-name "last" dir) nil 'silent)
+    (save-window-excursion
+      (delete-other-windows)
+      (dolist (view `((,(lambda () (dired dir)) ,#'dired-move-to-filename "m" "d" "u")
+                      (,#'proced ,#'proced-pid-at-point "m" "u")
+                      (,(lambda ()
+                          (let ((bookmark-alist '(("one") ("two"))))
+                            (switch-to-buffer (generate-new-buffer "*bookmarks*"))
+                            (bookmark-bmenu-mode)
+                            (bookmark-bmenu--revert)))
+                       ,#'tabulated-list-get-id "m" "d" "u")
+                      (,(lambda ()
+                          (switch-to-buffer (generate-new-buffer "*packages*"))
+                          (package-menu-mode)
+                          (package-menu--generate nil '(ert seq)))
+                       ,#'tabulated-list-get-id "i" "d" "u")
+                      (,(lambda ()
+                          (switch-to-buffer (generate-new-buffer "*tabulated*"))
+                          (tabulated-list-mode)
+                          (setq tabulated-list-format [("Name" 9 t)]
+                                tabulated-list-groups '(("* One" (a ["a"]) (b ["bbb"])) ("* Two" (c ["ccc"]))))
+                          (tabulated-list-print))
+                       ,#'tabulated-list-get-id)))
+        (funcall (car view))
+        (unwind-protect
+            (pcase-dolist (`(,key ,count) `(("n" nil) ("C-n" nil) ("<down>" nil) ("n" 9999) ("p" -9999)
+                                            ,@(mapcar #'list (cddr view))))
+              (goto-char (point-max))
+              (romacs-list-select-tests--press "p")
+              (let ((last (pos-bol)))
+                (ert-info ((format "%s %s in %s" key count major-mode))
+                  (should (funcall (cadr view)))
+                  (when count (goto-char (point-min)))
+                  (romacs-list-select-tests--press key count)
+                  (should (= last (pos-bol)))))
+              ;; One repeated until it fails has to end.
+              (pcase-dolist (`(,key . ,end) `(("n" . end-of-buffer) ("p" . beginning-of-buffer)
+                                              ,@(when (derived-mode-p 'dired-mode)
+                                                  '((">" . end-of-buffer) ("<" . beginning-of-buffer) ("m" . end-of-buffer)))))
+                (goto-char (point-max))
+                (forward-line -1)
+                (ert-info ((format "%s in a macro in %s" key major-mode))
+                  (should-error (execute-kbd-macro key 999) :type end)))
+              (goto-char (point-min))
+              ;; A region takes the last row in from the line after it.
+              (let ((transient-mark-mode t))
+                (push-mark (point) t t)
+                (romacs-list-select-tests--press "n" 9999)
+                (should (eobp))
+                (deactivate-mark)))
+          (kill-buffer))))))
 
 ;;; romacs-list-select-tests.el ends here

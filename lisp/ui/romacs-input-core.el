@@ -293,21 +293,17 @@ COMMANDS is a list of commands or (COMMAND . LABEL) pairs.  Keys render in
   "Format a single `romacs-key-hint' TEMPLATE with keys in `romacs-input-key'."
   (romacs-input--accent-keys (romacs-key-hint template 'romacs-input-hint)))
 
-(defun romacs-input--escape-percent (text)
-  "Escape literal `%' in TEXT for a mode or header line, preserving faces."
-  (replace-regexp-in-string "%" (lambda (match) (concat match match)) text t t))
-
 (defun romacs-input-format-header (left right width)
   "Format a 1-line header band of WIDTH columns with LEFT and right-aligned RIGHT."
   (let* ((inner (max 1 (- width 2)))
          (left (or left ""))
          (right (or right "")))
     (if (or (string-empty-p right) (< inner (+ (string-width right) 4)))
-        (concat " " (romacs-input--escape-percent (romacs-truncate left inner)) " ")
+        (concat " " (romacs-key-hint-escape-percent (romacs-truncate left inner)) " ")
       (let ((room (max 1 (- inner (string-width right) 2))))
-        (concat " " (romacs-input--escape-percent (romacs-truncate left room))
+        (concat " " (romacs-key-hint-escape-percent (romacs-truncate left room))
                 (propertize " " 'display `(space :align-to (- right ,(string-width right))))
-                (romacs-input--escape-percent right))))))
+                (romacs-key-hint-escape-percent right))))))
 
 (defun romacs-input-should-return-focus-p (return-focus selected-frame input-frame)
   "Return non-nil when hiding should return focus to the owning window.
