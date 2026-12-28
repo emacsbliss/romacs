@@ -630,10 +630,11 @@ caught up with counts as seen, not news."
     event))
 
 (defun romacs-agent--apply-record-event (session event &optional next)
-  "Apply EVENT's bookkeeping and return its public event, if any.
-SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
+  "Apply EVENT to SESSION.  NEXT gives a delta its parent."
   (pcase (plist-get event :type)
-    ('input (if (plist-member event :arrivals) event (romacs-agent--journal-input event)))
+    ('input (if-let* ((notice (car (plist-get event :arrivals))))
+                (plist-put event :arrivals (list (cl-list* :full (plist-get event :text) notice)))
+              (if (plist-member event :arrivals) event (romacs-agent--journal-input event))))
     ('record-state (romacs-agent--apply-record-state session (plist-get event :state) (plist-get next :parent)) nil)
     ('stopped (romacs-agent--stop-note session (plist-get event :turn)))
     ('record-status (list :type 'status :text (romacs-agent--format-record-status event)))

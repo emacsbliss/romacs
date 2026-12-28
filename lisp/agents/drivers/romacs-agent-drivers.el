@@ -224,9 +224,8 @@ instances) is derived again when it changes.")
       :rollback's), or nil for its start: kept in the rollback's note, so
       a resume reads it from the fold (`:resume-at' of
       `romacs-agent-driver-state'), never from the records;
-  :owed-turns (SESSION)   optional: the messages SESSION's harness is owed
-      as turns of their own, each (TEXT IMAGES), that its next run would
-      lose (a missed steer's): a renewal sends them to the new one;
+  :owed-turns (SESSION)   optional: missed steers for a renewal to requeue,
+      each (TEXT IMAGES MESSAGES ARRIVALS);
   :renew (SESSION)   present when SESSION can go on in a new conversation
       (romacs-agent-renew.el): the id its next run begins it under, or
       nil when the harness names it as it starts.  A driver may fold

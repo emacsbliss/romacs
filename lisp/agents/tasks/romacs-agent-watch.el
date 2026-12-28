@@ -155,10 +155,11 @@ A byte that is not UTF-8 (a character cut by the tail too) reads U+FFFD."
 
 (defun romacs-agent-watch--message (watch status &optional tail)
   "What a task is told when WATCH's unit ended with STATUS."
-  (concat (format "Unit %s ended: %s (romacs_task_watch)." (plist-get watch :unit) status)
-          (when (plist-get watch :output)
-            (format "\nLast lines of %s:\n%s" (plist-get watch :output)
-                    (or tail (romacs-agent-watch--tail (plist-get watch :output)))))))
+  (let* ((unit (plist-get watch :unit)) (file (plist-get watch :output)) (lines (and file (or tail (romacs-agent-watch--tail file)))))
+    (propertize (concat (format "Unit %s ended: %s (romacs_task_watch)." unit status)
+                        (when file (format "\nLast lines of %s:\n%s" file lines)))
+                'romacs-agent-notice (list :from (string-remove-suffix ".service" unit) :state "ended"
+                                           :text (if lines (concat status "\n" lines) status)))))
 
 (defun romacs-agent-watch--replace (task watch next)
   "Put NEXT in place of TASK's WATCH, kept on disk, if it is still registered.
@@ -185,11 +186,11 @@ Return the watches TASK had then."
           (when-let* ((task (romacs-agent-get id))
                       ((memq watch (gethash id romacs-agent-watch--watches))))
             ;; Told first: what could not be told is not yet seen.
-            (when-let* ((new (romacs-agent-watch--new-entries entries seen)))
+            (when-let* ((new (romacs-agent-watch--new-entries entries seen))
+                        (file (plist-get watch :file)) (body (romacs-agent-watch--notice new)))
               (romacs-agent-tools--tell
-               task (format "New under %s in %s (romacs_task_watch):\n%s"
-                            (if section (format "\"%s\"" section) "its lines")
-                            (plist-get watch :file) (romacs-agent-watch--notice new))))
+               task (propertize (format "New under %s in %s (romacs_task_watch):\n%s" (if section (format "\"%s\"" section) "its lines") file body)
+                                'romacs-agent-notice (list :from (file-name-nondirectory file) :state "changed" :text body))))
             (romacs-agent-watch--record-file task watch keys version)))))))
 
 ;;; Interval watches

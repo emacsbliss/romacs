@@ -490,7 +490,7 @@ one's starts a turn."
                                                       (romacs-agent-item-messages item))))
     (romacs-agent--input session (romacs-agent-item-text item) (romacs-agent-item-images item)
                          (romacs-agent-item-messages item) (romacs-agent-item-own item) (romacs-agent-item-id item) joined
-                         (romacs-agent--matching-skills session (romacs-agent-item-skills item)) (romacs-agent-item-user item))))
+                         (romacs-agent--matching-skills session (romacs-agent-item-skills item)) (romacs-agent-item-notice item))))
 
 (defun romacs-agent--open (session)
   "Attach or resume SESSION for a newly submitted user message.

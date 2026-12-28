@@ -119,7 +119,8 @@ A retry carries the original steer's id, text and sender."
            (romacs-agent--codex-steer state (gethash "id" object) client input
                                       (romacs-agent--record-input-context object t sender-fields)
                                       (gethash "expectedTurnId" params)))
-          (owed (cons (append input (list :messages (nth 4 owed))) (romacs-agent-driver-paid (plist-get state :owed) retry)))
+          (owed (cons (append input (list :messages (nth 4 owed) :arrivals (nth 5 owed)))
+                      (romacs-agent-driver-paid (plist-get state :owed) retry)))
           ((eq (gethash "romacsCompact" object) t)
            (list input (list :type 'handshake :state (list :compact-turn (gethash "id" object)))))
           (t (list input)))))
@@ -127,7 +128,7 @@ A retry carries the original steer's id, text and sender."
 (defun romacs-agent--codex-steer (state id client input context turn)
   "Track ID for retry and CLIENT for placement of INPUT in TURN.
 Old journals lack CLIENT.  They keep their input at write time."
-  (let* ((entry (list id (plist-get input :text) (plist-get input :images) (plist-get context :messages)))
+  (let* ((entry (list id (plist-get input :text) (plist-get input :images) (plist-get context :messages) (plist-get context :arrivals)))
          (patch (list :steers (cons entry (plist-get state :steers)))))
     (if client
         (let ((event (append input context (list :client-id client :native-turn turn))))

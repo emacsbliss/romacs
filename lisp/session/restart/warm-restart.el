@@ -340,12 +340,14 @@ to the agent session that asked for it.  One that went well is only in
 this in the session that serves once it has judged it."
   (let* ((record (warm-restart-locally (with-temp-buffer (insert-file-contents file) (json-parse-buffer))))
          (text (romacs-restart--summary record))
+         (verified (equal (gethash "verdict" record) "verified"))
          (requester (gethash "requester" (gethash "plan" record))))
-    (let ((inhibit-message (or inhibit-message (equal (gethash "verdict" record) "verified"))))
+    (let ((inhibit-message (or inhibit-message verified)))
       (message "%s" text))
     (when (and (stringp requester) (require 'romacs-agent nil t) (fboundp 'romacs-agent-tools--deliver))
       (when-let* ((session (romacs-agent-load-session requester)))
-        (romacs-agent-tools--deliver session (format "%s\nRecord: %s" text file)
+        (romacs-agent-tools--deliver session (propertize (format "%s\nRecord: %s" text file) 'romacs-agent-notice
+                                                         (list :from "Romacs" :state (if verified "restarted" "failed") :text text))
                                      (lambda ()
                                        (warm-restart-locally
                                          (ignore-errors (delete-file (romacs-agent-tools--restart-wake-file session))))
