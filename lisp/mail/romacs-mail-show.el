@@ -384,7 +384,9 @@ stay where they were in their own message while it is there."
      ((romacs-mail-show--render nil (romacs-mail-show--state msgs how))
       (when how (romacs-mail-desktop-goto how))
       (romacs-desktop-view-settle)
-      (romacs-mail-rename-for-subject "*romacs-mail-message:" "Message" (gethash "subject" (car msgs)))
+      (apply #'romacs-mail-rename-for-subject
+             `(,@(if romacs-mail-show--message-id '("*romacs-mail-message:" "Message") '("*romacs-mail-thread:" "Thread"))
+               ,(gethash "subject" (car msgs))))
       (when (and (car visit) (eq visit romacs-mail-tag-visit))
         (setcar visit nil)
         (romacs-mail-show--mark-read msgs)
@@ -766,7 +768,11 @@ tree view; SINGLE (one message) opens flat with TERMS."
   "Display the thread of the mail THREAD whole in `romacs-mail-show-mode'.
 With KEEP-UNREAD leave unread messages unread; mark TERMS when non-nil."
   (interactive "sMessage-ID: ")
-  (let ((buf (get-buffer-create (format "*romacs-mail-thread: %s*" thread))))
+  (let* ((of (romacs-mail-reference thread))
+         (names (lambda (msg) (list (romacs-mail-name msg) (format "<%s>" (gethash "message_id" msg)))))
+         (shows (lambda () (member of (mapcan names romacs-mail-show--messages))))
+         (buf (or (romacs-mail-desktop-buffer 'romacs-mail-show-mode thread shows)
+                  (get-buffer-create (format "*romacs-mail-thread: %s*" thread)))))
     (with-current-buffer buf
       (romacs-mail-desktop-enter 'romacs-mail-show-mode)
       (setq romacs-mail-show-terms terms

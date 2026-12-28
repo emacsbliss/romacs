@@ -761,12 +761,8 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 
 (defun romacs-mail-tree--find-buffer (thread)
   "Return the tree buffer whose thread the mail THREAD is in, or nil."
-  (cl-find-if (lambda (b)
-                (with-current-buffer b
-                  (and (derived-mode-p 'romacs-mail-tree-mode)
-                       (or (equal thread (or romacs-mail-tree--thread-id (romacs-mail-desktop-thread)))
-                           (and romacs-mail-tree--by-id (gethash thread romacs-mail-tree--by-id))))))
-              (buffer-list)))
+  (romacs-mail-desktop-buffer 'romacs-mail-tree-mode thread
+                              (lambda () (and romacs-mail-tree--by-id (gethash thread romacs-mail-tree--by-id)))))
 
 ;;;###autoload
 (defun romacs-mail-tree (thread &optional query)

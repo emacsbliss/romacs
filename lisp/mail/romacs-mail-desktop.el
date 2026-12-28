@@ -37,9 +37,15 @@ One saved before 2026-12-22 has their Message-IDs."
                            (seq-find (lambda (name) (equal (romacs-mail-message-id name) id)) names))))
     `(:open ,(mapcar #'name (plist-get how :open)) :row ,(or (name (plist-get how :row)) (plist-get how :row)) ,@how)))
 
-(defun romacs-mail-desktop-thread ()
-  "The thread this restored buffer is of, or nil once it was read."
-  (car (romacs-mail-desktop-names (car (romacs-desktop-view-recipe)))))
+(defun romacs-mail-desktop-buffer (mode thread shows)
+  "The MODE buffer of all the thread that the mail THREAD is in, or nil.
+It goes by THREAD, or SHOWS, called in it, is non-nil: that mail is there."
+  (cl-find-if (lambda (buffer)
+                (with-current-buffer buffer
+                  (and (derived-mode-p mode)
+                       (pcase-let ((`(,of . ,one) (romacs-mail-desktop-names (car (romacs-desktop-view-current)))))
+                         (and (not one) (or (equal thread of) (funcall shows)))))))
+              (buffer-list)))
 
 (defun romacs-mail-desktop-failed (err shown)
   "Say that this view's mail could not be read, by ERR.

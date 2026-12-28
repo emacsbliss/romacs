@@ -924,6 +924,24 @@ of it then stays, whatever is heard, until it is asked for again."
           (should-not (seq-intersection '("tag" "send" "sync" "html" "part")
                                         (romacs-mail-desktop-tests--methods fake-requests))))))))
 
+;; Red when a thread's buffer is looked for by the name it had before its mail
+;; came: each T makes another, all of one name but for a number.
+(ert-deftest romacs-mail-desktop-a-flat-thread-has-one-buffer-named-for-it ()
+  (romacs-mail-desktop-tests--with
+    (cl-flet ((flat (thread)
+                (romacs-mail-show-flat thread t)
+                (should (romacs-mail-tests--wait
+                         (lambda () (buffer-local-value 'romacs-mail-show--messages (window-buffer)))))
+                (window-buffer)))
+      (let ((buffer (flat "m1@example.org")) (one (get-buffer-create "*romacs-mail-message: m2@example.org*")))
+        (should (equal (buffer-name buffer) "*Thread: Topic 1*"))
+        ;; Any of its mails names it, not a buffer that shows one of them alone.
+        (set-window-buffer (selected-window) one)
+        (romacs-mail-show-message-in one "m2@example.org" nil)
+        (should (romacs-mail-tests--wait (lambda () (string-prefix-p "*Message: " (buffer-name one)))))
+        (should (eq (flat "m2@example.org") buffer))
+        (should (eq (romacs-mail-desktop-tests--restart buffer) (flat "m2@example.org")))))))
+
 (ert-deftest romacs-mail-desktop-one-message-is-verified-by-its-message-id ()
   (romacs-mail-desktop-tests--with
     (let ((buffer (get-buffer-create "*romacs-mail-message: m1@example.org*")))
