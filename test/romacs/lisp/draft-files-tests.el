@@ -32,15 +32,18 @@
     (should-error (make-directory-internal (concat parent "/child")) :type 'file-missing)
     (should-not (file-attributes parent))))
 
-(ert-deftest draft-files-native-trash-is-explicitly-unsupported ()
-  ;; GNU supports trash: this is deliberately a Romacs-only refusal contract.
-  (unless (featurep 'emacs)
-    (let ((file (draft-files-test-path "draft-files-trash.draft")))
-      (with-temp-buffer (insert "retained") (write-region (point-min) (point-max) file nil 'silent))
-      (let ((condition (condition-case e (delete-file file t) (error e))))
-        (should (string-match "delete-file trash.*unsupported" (car (cdr condition)))))
-      (should (file-attributes file))
-      (delete-file file nil))))
+;; Dired's tests only see that the file is gone from its directory.
+(ert-deftest draft-files-trash-keeps-the-contents ()
+  (let ((file (draft-files-test-path "draft-files-trash.draft"))
+        (delete-by-moving-to-trash t) (trash-directory nil))
+    (with-environment-variables (("XDG_DATA_HOME" (draft-files-test-path "draft-files-data")))
+      (dolist (text '("first" "second"))
+        (write-region text nil file nil 'silent)
+        (delete-file file t)
+        (should-not (file-exists-p file))))
+    (should (equal (sort (mapcar (lambda (trashed) (with-temp-buffer (insert-file-contents trashed) (buffer-string)))
+                                 (directory-files (draft-files-test-path "draft-files-data/Trash/files/") t "draft-files-trash")))
+                   '("first" "second")))))
 
 (defun draft-files-handler-test--handler (&rest args) args)
 (put 'draft-files-handler-test--handler 'operations '(delete-file))
