@@ -893,7 +893,7 @@ captured item after finalizing."
 	(let ((beg (org-capture-get :begin-marker 'local))
 	      (end (org-capture-get :end-marker 'local)))
 	  (if (not (and beg end)) (setq abort-note 'dirty)
-	    (setq abort-note t)
+	    (setq abort-note 'clean)
             (when (< beg end)
               (org-capture--kill-region beg end))))
 
@@ -991,7 +991,7 @@ captured item after finalizing."
      (abort-note
       (cl-case abort-note
 	(clean
-	 (message "Capture process aborted and target buffer cleaned up"))
+	 (message "Capture cancelled"))
 	(dirty
 	 (error "Capture process aborted, but target buffer could not be \
 cleaned up correctly"))))
