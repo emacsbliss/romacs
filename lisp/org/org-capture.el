@@ -617,7 +617,7 @@ abort `\\[org-capture-kill]'."))
                   line)
       (setq text (replace-regexp-in-string "%" (lambda (match) (concat match match)) text t t)
             line (cond ((equal text "") line)
-                       (line (propertize text 'romacs-header-narrower line))
+                       (line (concat (propertize (substring text 0 1) 'romacs-header-narrower line) (substring text 1)))
                        (t text))))))
 
 (defvar-local org-capture--shown-header nil
