@@ -56,7 +56,8 @@
 
 (ert-deftest romacs-list-select-stays-through-a-redraw-without-a-command ()
   (save-window-excursion
-    (dolist (view `((,#'ibuffer ,(lambda () (ibuffer-update nil t))) (,#'proced ,(lambda () (proced-update t t)))))
+    (dolist (view `((,#'ibuffer ,(lambda () (ibuffer-update nil t))) (,#'ibuffer ,#'ibuffer-redisplay)
+                    (,#'proced ,(lambda () (proced-update t t)))))
       (delete-other-windows)
       (funcall (car view))
       (unwind-protect

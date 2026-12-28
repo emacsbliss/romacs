@@ -2200,7 +2200,8 @@ If optional arg SILENT is non-nil, do not display progress messages."
     (ibuffer-redisplay-engine blist t)
     (unless silent
       (message "Redisplaying current buffer list...done"))
-    (ibuffer-forward-line 0)))
+    (ibuffer-forward-line 0)
+    (romacs-list-highlight)))
 
 (defun ibuffer-update (arg &optional silent)
   "Regenerate the list of all buffers.
@@ -2691,7 +2692,7 @@ will be inserted before the group at point."
   (setq buffer-read-only t)
   (buffer-disable-undo)
   (setq truncate-lines ibuffer-truncate-lines)
-  (romacs-list-select-lines (lambda () (when-let* ((buffer (ibuffer-current-buffer))) (buffer-name buffer))))
+  (romacs-list-select-lines (lambda () (when-let* ((buffer (ibuffer-current-buffer))) (or (buffer-name buffer) buffer))))
   ;; This makes things less ugly for users with a non-nil
   ;; `show-trailing-whitespace'.
   (setq show-trailing-whitespace nil)
