@@ -2117,6 +2117,23 @@ process from additional information inserted by Romacs."
     (apply #'insert args)
     (put-text-property start (point) 'compilation-annotation t)))
 
+(defun compilation--insert-header (mode command)
+  "Insert what this buffer is, for saving and later reloading it: a setter
+of MODE, if it is empty, and when COMMAND started.  The setter shows as the
+directory alone, here and in no text copied from it, and the time not at
+all.  Then insert COMMAND."
+  (when (zerop (buffer-size))
+    (let ((directory (abbreviate-file-name default-directory)) (start (point)))
+      (compilation-insert-annotation "-*- mode: " mode "; default-directory: " (prin1-to-string directory) " -*-")
+      (let ((shown (make-overlay start (point))))
+        (overlay-put shown 'evaporate t)
+        (overlay-put shown 'display (propertize directory 'face '(romacs-ui-muted shadow))))
+      (compilation-insert-annotation "\n")))
+  (let ((start (point)))
+    (compilation-insert-annotation (format "%s started at %s\n\n" mode-name (substring (current-time-string) 0 19)))
+    (put-text-property start (point) 'invisible t))
+  (compilation-insert-annotation command "\n"))
+
 (defvar-local compilation--start-time nil
   "The time when the compilation started as returned by `float-time'.")
 
@@ -2248,18 +2265,7 @@ Returns the compilation buffer created."
         (if (or compilation-auto-jump-to-first-error
 		(eq compilation-scroll-output 'first-error))
             (setq-local compilation-auto-jump-to-next t))
-        (when (zerop (buffer-size))
-	  ;; Output a mode setter, for saving and later reloading this buffer.
-	  (compilation-insert-annotation
-           "-*- mode: " name-of-mode
-           "; default-directory: "
-           (prin1-to-string (abbreviate-file-name default-directory))
-	   " -*-\n"))
-        (compilation-insert-annotation
-         (format "%s started at %s\n\n"
-                 mode-name
-		 (substring (current-time-string) 0 19))
-	 command "\n")
+        (compilation--insert-header name-of-mode command)
         (setq compilation--start-time (float-time))
 	(setq thisdir default-directory))
       (set-buffer-modified-p nil))

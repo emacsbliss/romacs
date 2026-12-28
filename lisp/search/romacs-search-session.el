@@ -74,10 +74,11 @@ outside the window.  `always': with every search of two matches or more.
     (romacs-search-set-index set start)))
 
 (defun romacs-search--rows (session)
-  "How many matches SESSION's floater shows at once."
+  "How many matches SESSION's floater shows at once.
+With its first line it covers at most half the window's text."
   (let ((window (romacs-search-session-window session)))
     (max 1 (min romacs-search-rows
-                (if (window-live-p window) (- (window-body-height window) 4) romacs-search-rows)))))
+                (if (window-live-p window) (1- (/ (window-body-height window) 2)) romacs-search-rows)))))
 
 (defun romacs-search--pending-p (session)
   "Whether SESSION has a match yet to land on."

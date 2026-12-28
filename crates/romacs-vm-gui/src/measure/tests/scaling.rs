@@ -69,6 +69,9 @@ impl romacs_layout_input::TextView for CountingView<'_> {
     fn stretches(&self, range: std::ops::Range<usize>, out: &mut Vec<romacs_layout_input::Stretch>) { self.inner.stretches(range, out); }
     fn images(&self, range: std::ops::Range<usize>, out: &mut Vec<romacs_layout_input::InlineImage>) { self.inner.images(range, out); }
     fn wrap_flips(&self, range: std::ops::Range<usize>, out: &mut Vec<usize>) { self.inner.wrap_flips(range, out); }
+    fn prefixes(&self) -> &[romacs_layout_input::PrefixRun] { self.inner.prefixes() }
+    fn strips(&self) -> &[romacs_layout_input::Strip] { self.inner.strips() }
+    fn rooms(&self) -> &romacs_layout_input::Rooms { self.inner.rooms() }
 }
 
 /// The engine that paints, counting the characters it measures and
@@ -449,4 +452,33 @@ fn remote_and_empty_prefixes_leave_vertical_motion_on_the_index() {
     }
     assert!(positions[0].parse::<i64>().unwrap() > 1);
     assert!(positions.iter().all(|p| p == &positions[0]));
+}
+
+#[test]
+fn counted_destination_wrap_prefix_matches_paint() {
+    let mut h = hosted();
+    let _ = count_layout(&mut h.vm, h.engine.clone());
+    h.eval(r#"(progn (erase-buffer) (setq noninteractive nil truncate-lines nil
+        truncate-partial-width-windows nil word-wrap t line-move-visual t)
+        (insert "α\n")
+        (let ((start (point)))
+          (dotimes (_ 40) (insert "λόγος "))
+          (put-text-property start (point-max) 'wrap-prefix "        "))
+        (goto-char 1) (set-window-start nil 1))"#);
+    let paint = h.paint();
+    assert!(paint.rows.len() >= 4, "expected wrapped continuation rows, got {}", paint.rows.len());
+    assert_eq!(h.eval("(progn (goto-char 1) (vertical-motion 3) (position-bytes (point)))"),
+               (paint.rows[3].start + 1).to_string());
+}
+
+#[test]
+fn counted_inline_block_room_matches_paint() {
+    let mut h = windowed();
+    let _ = count_layout(&mut h.vm, h.engine.clone());
+    h.eval(r##"(progn (erase-buffer)
+        (insert "on " (propertize "chip" 'romacs-block '(romacs-block :id c :face (:background "#304050") :extent inline :pad 5 :gap 7)) " and\n")
+        (goto-char 4) (set-window-start nil 1))"##);
+    let paint = h.paint();
+    let (x, y, ..) = paint.cursor.expect("cursor on chip");
+    assert_eq!(h.eval("(nth 2 (posn-at-point))"), cons(x, y));
 }

@@ -42,6 +42,7 @@ data, edited by ops.
 
 - One sequencer per buffer and a rope, not a CRDT: Zed's model cost 16x an
   insert. No replicas, ever.
-- Treap priorities come from one process-wide stream, and a split merges its
-  cut half in at the top: per-tree seeds, and a half hung at the cut, made spines.
+- Text and property runs choose roots by subtree count at each join. Draws
+  are local to the editing thread. Reusing an item must not reuse a priority.
+  Anchor and overlay trees still derive priorities from their arena slots.
 - `insert-and-inherit` is the VM's: GNU reads a category's plist at insert time.

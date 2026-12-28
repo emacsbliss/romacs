@@ -394,7 +394,8 @@ specifies what to use in place of \"-ls\" as the final argument."
 		    (progn
 		      (dired-insert-set-properties (process-mark proc)
 						   (1+ (point)))
-		      (move-marker (process-mark proc) (1+ (point)))))))))
+		      (move-marker (process-mark proc) (1+ (point))))))))
+	  (romacs-list-highlight))
       ;; The buffer has been killed.
       (delete-process proc))))
 
@@ -425,7 +426,8 @@ specifies what to use in place of \"-ls\" as the final argument."
 	      ;; process is dead, we can delete it now.  Otherwise it
 	      ;; will stay around until M-x `list-processes'.
 	      (delete-process proc)
-	      (force-mode-line-update))))
+	      (force-mode-line-update)))
+	  (romacs-list-highlight))
 	  (message "find-dired %s finished." buf))))
 
 (defun find-dired-sort-by-filename ()

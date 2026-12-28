@@ -80,3 +80,25 @@ fn tab_retreat_uses_display_width_since_previous_stop() {
     assert_eq!(body.column_range(0..end - 1, &rule, None).unwrap(), Some(1604));
     assert!(column_scanned_bytes() - before <= 512);
 }
+
+#[test]
+fn bounded_retreat_keeps_width_work_within_limits() {
+    let chunk = romacs_store::CHUNK_BYTES;
+    let rule = WidthRule::plain(8);
+    let cases = [
+        ("medium Greek retreat", "λ".repeat(chunk / 2), chunk - 1024, 2048),
+        ("large ASCII retreat after lambda", format!("λ{}", "a".repeat(chunk * 4)), 2 + chunk * 4 - (chunk + 16_384), chunk + 1024),
+        ("multi-chunk trailing tab", format!("{}λ\t", "λ".repeat(chunk / 2)), chunk - 8192 + 2, chunk - 8192 + 2 + 1024),
+    ];
+    for (label, source, end, max_width_bytes) in cases {
+        let text = Text::new(source.as_bytes()).unwrap();
+        let body = text.body();
+        let full = source.len();
+        assert_eq!(body.column_range(0..full, &rule, None).unwrap(), Some(naive_columns(&text, 0..full, &rule)), "{label}: warm");
+        let before = column_scanned_bytes();
+        let got = body.column_range(0..end, &rule, None).unwrap();
+        let processed = column_scanned_bytes() - before;
+        assert_eq!(got, Some(naive_columns(&text, 0..end, &rule)), "{label}: retreat value");
+        assert!(processed <= max_width_bytes, "{label}: processed {processed} width bytes, limit {max_width_bytes}");
+    }
+}

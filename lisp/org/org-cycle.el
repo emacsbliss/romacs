@@ -35,6 +35,7 @@
 (require 'org-macs)
 (require 'org-fold)
 
+(declare-function org-inlinetask-in-task-p "org-inlinetask" ())
 (declare-function org-element-type-p "org-element-ast" (node types))
 (declare-function org-element-property "org-element-ast" (property node))
 (declare-function org-element-post-affiliated "org-element" (node))
@@ -284,6 +285,14 @@ STATE should be one of the symbols listed in the docstring of
              (when (< beg end)
                (org-fold--hide-drawers beg end)))))))
 
+(defun org-cycle--to-heading ()
+  "Go to this entry's heading, or to the first one from the text above it.
+Stay when there is no heading."
+  (cond ((or (not (org-before-first-heading-p))
+             (and (featurep 'org-inlinetask) (org-inlinetask-in-task-p)))
+         (org-back-to-heading))
+        ((re-search-forward (org-get-limited-outline-regexp t) nil t) (goto-char (match-beginning 0)))))
+
 ;;;###autoload
 (defun org-cycle (&optional arg)
   "TAB-action and visibility cycling for Org mode.
@@ -423,7 +432,7 @@ Use `\\[org-edit-special]' to edit table.el tables"))
 		 (or (bolp) (not (eq org-cycle-emulate-tab 'exc-hl-bol))))
 	    (org-cycle-internal-local))
 	   ;; From there: TAB emulation and template completion.
-	   (buffer-read-only (org-back-to-heading))
+	   (buffer-read-only (org-cycle--to-heading))
 	   ((run-hook-with-args-until-success
 	     'org-tab-after-check-for-cycling-hook))
 	   ((run-hook-with-args-until-success

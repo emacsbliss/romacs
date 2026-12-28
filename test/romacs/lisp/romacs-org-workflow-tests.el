@@ -55,6 +55,37 @@
                    (romacs-org-test--capture "Original\n" 'plain nil 0 nil
                                              '(a b save-a abort-b))))))
 
+(ert-deftest romacs-org-read-only-tab-before-first-heading ()
+  "TAB above the first heading of a read-only text goes to it."
+  (cl-flet ((tab (text)
+              (with-temp-buffer
+                (org-mode)
+                (insert text)
+                (goto-char 2)
+                (setq buffer-read-only t)
+                (org-cycle)
+                (point))))
+    (should (= (tab "Intro\n* One\n") 7))
+    (should (= (tab "Intro\n") 2))))
+
+(ert-deftest romacs-org-capture-header-has-the-keys-bound-now ()
+  "A key changed as the capture opens is the one its header names."
+  (with-temp-buffer
+    (org-mode)
+    (let* ((map (define-keymap "C-c C-k" #'ignore "<f9>" #'org-capture-kill))
+           (org-capture-mode-hook
+            (list (lambda () (setq-local minor-mode-overriding-map-alist (list (cons 'org-capture-mode map)))))))
+      (org-capture-mode 1)
+      ;; The header, and the two shorter ones a narrower window shows.
+      (let ((header header-line-format))
+        (dotimes (_ 3)
+          (should (string-search "<f9>" header))
+          (should-not (string-search "C-c C-k" header))
+          (setq header (get-text-property 0 'romacs-header-narrower header)))
+        (should-not header))
+      (org-capture-mode -1)
+      (should-not (local-variable-p 'header-line-format)))))
+
 (ert-deftest romacs-org-entry-capture-edit-at-end ()
   (save-window-excursion
     (let ((original "* H\n* T\n"))

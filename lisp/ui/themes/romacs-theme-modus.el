@@ -232,6 +232,9 @@ buffer has none."
   (dolist (face '("flymake-error" "flymake-error-echo" "flymake-warning" "flymake-warning-echo"
                   "flymake-note" "flymake-note-echo"))
     (romacs-theme-modus--replace (concat "^ *`(" face " .*\n") "" face t))
+  ;; package.el says what a status means by the kit's own tones: code's
+  ;; colours, as here, are some themes' error red.
+  (romacs-theme-modus--replace "^ *`(package-\\(?:name\\|\\(?:mark\\|status\\)-[a-z-]+\\) .*\n" "" "package-name")
   ;; An Org block stands on a rounded surface of its own
   ;; (`org-presentation-blocks-surface'), not on bands.
   (romacs-theme-modus--replace "`(org-block ((,c .*" "`(org-block ((,c :inherit modus-themes-fixed-pitch)))"
