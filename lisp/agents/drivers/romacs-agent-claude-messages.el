@@ -33,23 +33,24 @@ attributes in group 1.")
        (match-string 1 attributes)))
 
 (defun romacs-agent--claude-peer (line text)
-  "The `input' event of TEXT, LINE's, when another Claude Code session sent
-it (its own channel's <cross-session-message> envelope), else nil.  Its
-record is an external sender's, addressed by the envelope's from: what
-the model's SendMessage answers it by.  Its id is LINE's own, the same on
-every replay."
-  (when (string-match romacs-agent--claude-peer-open text)
-    (let* ((attributes (match-string 1 text))
-           (body (string-trim-right (substring text (match-end 0)) "\n?</cross-session-message>[ \t\n]*"))
-           (address (romacs-agent--claude-attribute attributes "from"))
-           (from (list :name (or (romacs-agent--claude-attribute attributes "from-name") address)
-                       :address address
-                       :claude-session (romacs-agent--claude-attribute attributes "from-session")))
-           (uuid (romacs-agent--value (gethash "uuid" line)))
-           (id (concat "m-" (or uuid (secure-hash 'md5 text))))
-           (message (romacs-agent-make-message id "external" from nil body))
-           (time (romacs-agent-transcript-time (gethash "timestamp" line))))
-      (list (list :type 'input :text body :messages (list (append message (list :time time))))))))
+  "An external input from LINE's peer origin or TEXT's live envelope.
+SendMessage answers its address.  LINE's id stays the same on replay."
+  (let* ((origin (gethash "origin" line))
+         (peer (and (hash-table-p origin) (equal (gethash "kind" origin) "peer")
+                    (stringp (gethash "body" origin)) origin)))
+    (when (or peer (string-match romacs-agent--claude-peer-open text))
+      (let* ((attributes (if peer "" (match-string 1 text)))
+             (body (if peer (gethash "body" peer)
+                     (string-trim-right (substring text (match-end 0)) "\n?</cross-session-message>[ \t\n]*")))
+             (address (if peer (gethash "from" peer) (romacs-agent--claude-attribute attributes "from")))
+             (from (list :name (or (if peer (gethash "name" peer) (romacs-agent--claude-attribute attributes "from-name")) address)
+                         :address address
+                         :claude-session (romacs-agent--claude-attribute attributes "from-session")))
+             (uuid (romacs-agent--value (gethash "uuid" line)))
+             (id (concat "m-" (or uuid (secure-hash 'md5 text))))
+             (message (romacs-agent-make-message id "external" from nil body))
+             (time (romacs-agent-transcript-time (gethash "timestamp" line))))
+        (list (list :type 'input :text body :messages (list (append message (list :time time)))))))))
 
 (defun romacs-agent--claude-reply-line (address)
   "Claude Code's reply instruction for an external peer at ADDRESS."

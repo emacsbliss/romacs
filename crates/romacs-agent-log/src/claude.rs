@@ -155,7 +155,7 @@ impl Record {
         let content = obj.pointer("/message/content");
         let (calls, results) = tool_ids(kind, content);
         let sidechain = obj["isSidechain"] == true;
-        let meta = obj["isMeta"] == true;
+        let meta = obj["isMeta"] == true && !(kind == Kind::User && obj["origin"]["kind"] == "peer");
         let prompt = kind == Kind::User && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(has_result);
         let uuid = obj["uuid"].as_str().map(str::to_owned);
         let parent = obj["parentUuid"].as_str().map(str::to_owned);

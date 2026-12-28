@@ -87,7 +87,8 @@ first instance of that harness, run with the default directory)."
 
 (defun romacs-agent-history--request (events)
   "First user request in EVENTS, excluding commands and arrivals."
-  (cl-find-if (lambda (ev) (and (eq (plist-get ev :type) 'input) (not (plist-get ev :command)))) events))
+  (cl-find-if (lambda (ev) (and (eq (plist-get ev :type) 'input)
+                                (not (or (plist-get ev :command) (plist-get ev :messages))))) events))
 
 (defun romacs-agent-history--native-desc (harness path size mtime head)
   "Decode HEAD and ask for another candidate only while the title needs it."
