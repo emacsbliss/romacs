@@ -33,6 +33,26 @@
                   (should (member (buffer-string) '("lib/file" "libraries/file"))))))))
       (delete-directory dir t))))
 
+(ert-deftest romacs-complete-long-names-keep-their-ends ()
+  "Two names that differ at the end do so in the rows too, before their directory."
+  (let* ((name (lambda (end) (concat "docs/" (propertize "the" 'face 'bold) (make-string 60 ?-) end ".csv")))
+         (rows (mapcar (lambda (end) (romacs-complete--file-text (funcall name end) 30)) '("first" "second"))))
+    (dolist (row rows)
+      (should (string-suffix-p ".csv  docs/" row))
+      (should (= (string-width row) (+ 30 (length "  docs/"))))
+      (should (eq (get-text-property 0 'face row) 'bold))
+      (should (eq (get-text-property (1- (length row)) 'face row) 'romacs-complete-directory)))
+    (should-not (string= (car rows) (cadr rows)))
+    (should (equal (romacs-complete--file-text "lib/" 30) "lib/"))))
+
+(ert-deftest romacs-complete-a-wide-annotation-leaves-the-name ()
+  (let ((romacs-complete--metadata '(metadata (category . file))) (romacs-complete--index 1)
+        (note "  -rw-r--r-- 1 someone someone 12345 Dec 28 15:30"))
+    (should (string-prefix-p "X importa…rt-2026.pdf  docs/  -rw"
+                             (romacs-complete--format-candidate "docs/important-report-2026.pdf" "X " note 0 40)))
+    ;; A name that fits is whole, whatever follows it.
+    (should (string-prefix-p "X report.pdf  -rw" (romacs-complete--format-candidate "report.pdf" "X " note 0 40)))))
+
 (ert-deftest romacs-complete-ret-inside-a-file-name ()
   (let* ((dir (file-name-as-directory (make-temp-file "complete-ret" t)))
          (default-directory dir)
