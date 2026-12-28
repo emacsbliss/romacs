@@ -524,6 +524,27 @@ fn a_shared_row_untiled_tile_uses_text_runs_instead_of_overlapping_full_width() 
     assert_eq!((cards[0].within, cards[1].within), (outer_round, outer_round));
     assert_eq!(Px(bars[0].bounds.width), Px(cards[0].bounds.width * 0.5));
     assert_eq!(Px(bars[1].bounds.width), Px(cards[1].bounds.width * 0.25));
+    // F6: shared-row positive vertical bleed must not extend over neighboring text lines.
+    let line = cell().0;
+    let bleed_shared = Block { bleed: (0.0, [4.0, 4.0]), ..block(3..5, Extent::Tile) };
+    let bleed_made = boxes(&window("aa\nab cd\nef\n", 4, vec![bleed_shared]));
+    assert_eq!(bleed_made.len(), 1);
+    assert_eq!((Px(bleed_made[0].bounds.y), Px(bleed_made[0].bounds.bottom())), (Px(line), Px(2.0 * line)));
+}
+
+#[test]
+fn a_bidi_shared_row_tile_selection_clips_each_run_to_its_own_parent() {
+    let bidi = "ab \u{5d0}\u{5d1} \u{5d2}\u{5d3} cd\n";
+    let bidi_end = bidi.find('\u{5d0}').unwrap() + 4;
+    let bidi_card = Block { depth: 0, edge: true, radius: 8.0, ..block(0..bidi_end, Extent::Tile) };
+    let bidi_pick = Block { depth: 0, radius: 0.0, moves: Some(romacs_layout_input::Moves::Selected(4)), ..block(0..bidi_end, Extent::Tile) };
+    let bidi_made = boxes(&window(bidi, 4, vec![bidi_card, bidi_pick]));
+    let bidi_cards: Vec<_> = bidi_made.iter().filter(|b| b.selected.is_none()).collect();
+    let bidi_picks: Vec<_> = bidi_made.iter().filter(|b| b.selected.is_some()).collect();
+    assert_eq!((bidi_cards.len(), bidi_picks.len()), (2, 2), "bidi_made: {bidi_made:?}");
+    for (card, pick) in bidi_cards.iter().zip(&bidi_picks) {
+        assert_eq!(pick.within, Some(RoundBox { bounds: card.bounds, radius: card.radius, edge: true }));
+    }
 }
 
 #[test]
@@ -558,6 +579,12 @@ fn an_equal_depth_square_tile_selection_clips_to_its_rounded_card() {
     let made = boxes(&window("hello\n", 4, vec![card, pick]));
     assert_eq!(made.len(), 2);
     assert_eq!(made[1].within, Some(RoundBox { bounds: made[0].bounds, radius: 8.0, edge: true }));
+    // F3 trailing newline: selection covering the newline (`0..6`) over a card without it (`0..5`).
+    let card_no_nl = Block { depth: 0, edge: true, radius: 8.0, ..block(0..5, Extent::Tile) };
+    let pick_with_nl = Block { depth: 0, radius: 0.0, moves: Some(romacs_layout_input::Moves::Selected(4)), ..block(0..6, Extent::Tile) };
+    let made_nl = boxes(&window("hello\n", 4, vec![card_no_nl, pick_with_nl]));
+    assert_eq!(made_nl.len(), 2);
+    assert_eq!(made_nl[1].within, Some(RoundBox { bounds: made_nl[0].bounds, radius: 8.0, edge: true }));
 }
 
 #[test]

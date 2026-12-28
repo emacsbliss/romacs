@@ -204,7 +204,7 @@ fn tile_fallback<'a>(
     let width = (area.x + f32::from(outside.left) + block.left, area.right() - f32::from(outside.right) - block.inset_right);
     if width.0 >= width.1 { return Ok(()); }
     let mut whole = text_block(snapshot, block, window, grown((block.bleed.0, reach(block, lines, run.clone())), width, rows), area);
-    if whole.radius <= 0.0 { whole.within = tile_within(found, block, &run); }
+    if whole.radius <= 0.0 { whole.within = tile_within(snapshot, found, block, &run, whole.bounds); }
     found.push(Made { block, shape: whole, rows: run });
     if whole.shown().is_some() && (paints(&whole) || whole.selected.is_some()) { out.push(whole); }
     if !below && let Some(rule) = rule_block(snapshot, block, &whole) { out.push(rule); }
@@ -226,9 +226,10 @@ fn tile_runs<'a>(
     for at in run.clone() {
         let line = &lines[at];
         let down = (line.top + line.room.over, line.bottom - line.room.under);
+        let bleed = (block.bleed.0, reach(block, lines, at..at + 1));
         for across in runs(line, at, &block.bytes, edge)? {
-            let mut made = text_block(snapshot, block, window, grown(block.bleed, across, down), area);
-            if made.radius <= 0.0 { made.within = tile_within(found, block, &(at..at + 1)); }
+            let mut made = text_block(snapshot, block, window, grown(bleed, across, down), area);
+            if made.radius <= 0.0 { made.within = tile_within(snapshot, found, block, &(at..at + 1), made.bounds); }
             found.push(Made { block, shape: made, rows: at..at + 1 });
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
             if at + 1 == run.end && !cut_below && let Some(rule) = rule_block(snapshot, block, &made) { out.push(rule); }
@@ -238,15 +239,19 @@ fn tile_runs<'a>(
 }
 
 /// Enclosing rounded ancestor (or equal-depth card for a selection overlay)
-/// covering ROWS and holding BLOCK's bytes.
-fn tile_within(found: &[Made<'_>], block: &Block, rows: &Range<usize>) -> Option<RoundBox> {
+/// covering ROWS, horizontally overlapping BOUNDS, and holding BLOCK's bytes.
+fn tile_within(snapshot: &WindowSnapshot, found: &[Made<'_>], block: &Block, rows: &Range<usize>, bounds: Rect) -> Option<RoundBox> {
+    let text = snapshot.text.utf8.as_bytes();
     found.iter().rev()
         .filter(|made| made.shape.radius > 0.0 && made.block.extent != Extent::Inline)
         .find(|made| {
-            let covers = made.rows.start <= rows.start && rows.end <= made.rows.end;
-            let encloses = made.block.depth < block.depth
-                || (block.selected().is_some() && made.block.depth == block.depth && made.block.selected().is_none());
-            covers && encloses && holds(&made.block.bytes, &block.bytes)
+            let covers = made.rows.start <= rows.start && rows.end <= made.rows.end
+                && made.shape.bounds.x < bounds.right() && bounds.x < made.shape.bounds.right();
+            let same_card = block.selected().is_some() && made.block.depth == block.depth && made.block.selected().is_none();
+            let holds_bytes = holds(&made.block.bytes, &block.bytes)
+                || (same_card && made.block.bytes.start <= block.bytes.start
+                    && block.bytes.end == made.block.bytes.end + 1 && text.get(made.block.bytes.end) == Some(&b'\n'));
+            covers && (made.block.depth < block.depth || same_card) && holds_bytes
         })
         .and_then(Made::round)
 }
