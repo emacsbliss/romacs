@@ -3306,6 +3306,19 @@ PROMPT shows until the key comes or \\`C-g' quits."
                            (lambda (key) (lookup-key map (vector key) t)))
     (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))))
 
+(defun replace--adjacent-match (regexp backward)
+  "The match data of REGEXP's match at point, before it if BACKWARD.
+Nil if there is none or it is empty.  T if the caller's own search
+\(`replace-re-search-function') has a filter that refuses it: that search
+says what comes next."
+  (when (if backward (looking-back regexp nil) (looking-at regexp))
+    (let* ((match (match-data)) (beg (nth 0 match)) (end (nth 1 match)))
+      (cond ((= beg end) nil)
+            ((or (null replace-re-search-function)
+                 (funcall isearch-filter-predicate beg end))
+             match)
+            (t t)))))
+
 (defun perform-replace (from-string replacements
 		        query-flag regexp-flag delimited-flag
 			&optional repeat-count map start end backward region-noncontiguous-p)
@@ -3495,12 +3508,7 @@ characters."
 	  (setq match-again
 		(and nonempty-match
 		     (or (not regexp-flag)
-			 (and (if backward
-				  (looking-back search-string nil)
-				(looking-at search-string))
-			      (let ((match (match-data)))
-				(and (/= (nth 0 match) (nth 1 match))
-				     match))))))
+			 (replace--adjacent-match search-string backward))))
 
 	  (cond
 	   ;; Optionally ignore matches that have a read-only property.
@@ -3784,8 +3792,8 @@ characters."
 			 ;; decide whether the search string
 			 ;; can match again just after this match.
 			 (if (and regexp-flag nonempty-match)
-			     (setq match-again (and (looking-at search-string)
-						    (match-data)))))
+			     (setq match-again (replace--adjacent-match
+						search-string backward))))
 			;; Edit replacement.
 			((or (eq def 'edit-replacement)
                              (eq def 'edit-replacement-exact-case))
