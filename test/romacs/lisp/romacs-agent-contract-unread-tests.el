@@ -11,6 +11,7 @@
 (require 'romacs-agent-agy)
 (require 'romacs-agent-history)
 (require 'romacs-agent-issues)
+(require 'romacs-agent-handoff)
 
 (defmacro romacs-agent-unread--fixture (&rest body)
   (declare (indent 0))
@@ -190,10 +191,28 @@
     (let ((rows (romacs-agent-history-audit)))
       (should (= 1 (cl-loop for (_ name count) in rows when (member name '("message" "AgentMessage")) sum count))))))
 
+(defconst romacs-agent-unread--values '("null" "false" "true" "42" "1.5" "\"scalar\"" "{}" "[]"))
+
+(defun romacs-agent-unread--records (formats)
+  (cl-loop for format in formats append
+           (mapcar (lambda (value) (format format value)) romacs-agent-unread--values)))
+
+(defun romacs-agent-unread--open (harness path)
+  (let* ((item (list :path path :harness harness))
+         (events (car (romacs-agent-history-events harness item)))
+         (handoff (romacs-agent-handoff-items events))
+         (buffer (save-window-excursion (romacs-agent-history-open item))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (dolist (text '("Before" "After"))
+            (should (string-search text (buffer-string)))
+            (should (cl-find-if (lambda (ev) (string-search text (plist-get ev :text))) handoff))))
+      (kill-buffer buffer))))
+
 (ert-deftest romacs-agent-contract-unread-neighbours ()
   (romacs-agent-unread--fixture
     (let ((romacs-agent-history-page '(1000 65536 65536)) lines)
-      (dolist (value '("null" "false" "true" "42" "1.5" "\"scalar\"" "{}" "[]"))
+      (dolist (value romacs-agent-unread--values)
         (dolist (format '("{\"type\":\"assistant\",\"message\":%s}"
                           "{\"type\":\"user\",\"message\":%s}"
                           "{\"type\":\"user\",\"isCompactSummary\":true,\"message\":%s}"
@@ -209,17 +228,144 @@
         (dolist (line lines) (insert line "\n"))
         (insert "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"AfterBlock\"}]}}\n"
                 "{\"type\":\"user\",\"message\":{\"content\":\"After\"}}\n"))
-      (should (member '(claude "AfterBlock" 1) (romacs-agent-history-audit)))
-      (let ((buffer (save-window-excursion (romacs-agent-history-open (list :path claude :harness 'claude)))))
-        (unwind-protect
-            (with-current-buffer buffer
-              (should (string-search "Before" (buffer-string)))
-              (should (string-search "After" (buffer-string))))
-          (kill-buffer buffer)))
+      (let ((rows (romacs-agent-history-audit)))
+        (should (member '(claude "AfterBlock" 1) rows))
+        (should (member '(claude "assistant" 15) rows)))
+      (romacs-agent-unread--open 'claude claude)
       (setq issues nil romacs-agent--unread-seen (make-hash-table :test #'equal))
       (dolist (line (cons "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"LiveBlock\"}]}}" lines))
         (funcall (plist-get (romacs-agent--driver-of 'claude) :decode) 'out (romacs-agent-transcript-parse line) nil))
       (should (gethash '(claude "LiveBlock") romacs-agent--unread-seen)))))
+
+(ert-deftest romacs-agent-contract-unread-nested-claude ()
+  (romacs-agent-unread--fixture
+    (let ((romacs-agent-history-page '(1000 65536 65536)))
+      (with-temp-file claude
+        (insert "{\"type\":\"user\",\"message\":{\"content\":\"Before\"}}\n")
+        (dolist (block (romacs-agent-unread--records
+                        '("{\"type\":\"text\",\"text\":%s}"
+                          "{\"type\":\"thinking\",\"thinking\":%s}"
+                          "{\"type\":\"tool_use\",\"name\":%s,\"id\":\"c\",\"input\":{}}"
+                          "{\"type\":\"tool_use\",\"name\":\"Read\",\"id\":%s,\"input\":{}}"
+                          "{\"type\":\"tool_use\",\"name\":\"Read\",\"id\":\"c\",\"input\":%s}")))
+          (insert "{\"type\":\"assistant\",\"message\":{\"content\":[" block "]}}\n"))
+        (dolist (block (romacs-agent-unread--records
+                        '("{\"type\":\"text\",\"text\":%s},{\"type\":\"tool_result\",\"tool_use_id\":\"c\"}"
+                          "{\"type\":\"tool_result\",\"tool_use_id\":%s,\"content\":\"result\"}"
+                          "{\"type\":\"tool_result\",\"tool_use_id\":\"c\",\"content\":%s}")))
+          (insert "{\"type\":\"user\",\"message\":{\"content\":[" block "]}}\n"))
+        (insert "{\"type\":\"user\",\"message\":{\"content\":\"After\"}}\n"))
+      (romacs-agent-unread--open 'claude claude)
+      (cl-letf (((symbol-function 'romacs-agent--claude-message-events) (lambda (&rest _) (error "bad record"))))
+        (romacs-agent-unread--open 'claude claude)
+        (should (member '(claude "unreadable" 40) (romacs-agent-history-audit))))
+      (let ((rows (romacs-agent-history-audit)))
+        (should (member '(claude "text" 14) rows))
+        (should (member '(claude "thinking" 7) rows))
+        (should (member '(claude "tool_use" 21) rows))))))
+
+(ert-deftest romacs-agent-contract-unread-nested-codex ()
+  (romacs-agent-unread--fixture
+    (let ((romacs-agent-history-page '(1000 65536 65536)))
+      (with-temp-file codex
+        (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Before\"}}\n")
+        (dolist (item (romacs-agent-unread--records
+                       '("{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":%s}]}"
+                         "{\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":%s}]}"
+                         "{\"type\":\"function_call\",\"name\":%s,\"call_id\":\"c\"}"
+                         "{\"type\":\"function_call_output\",\"output\":{\"output\":%s},\"call_id\":\"c\"}")))
+          (insert "{\"type\":\"response_item\",\"payload\":" item "}\n"))
+        (dolist (item (romacs-agent-unread--records
+                       '("{\"type\":\"UserMessage\",\"content\":[{\"type\":\"input_text\",\"text\":%s}]}"
+                         "{\"type\":\"AgentMessage\",\"content\":[{\"type\":\"output_text\",\"text\":%s}]}"
+                         "{\"type\":\"CommandExecution\",\"id\":\"d\",\"command\":%s}"
+                         "{\"type\":\"McpToolCall\",\"id\":\"e\",\"result\":{\"message\":%s}}"
+                         "{\"type\":\"FileChange\",\"id\":\"f\",\"changes\":%s}")))
+          (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":" item "}}\n"))
+        (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"After\"}}\n"))
+      (romacs-agent-unread--open 'codex codex)
+      (should (member '(codex "function_call" 7) (romacs-agent-history-audit)))
+      (cl-letf (((symbol-function 'romacs-agent-codex-history--response) (lambda (&rest _) (error "bad record"))))
+        (romacs-agent-unread--open 'codex codex)
+        (should (assoc "unreadable" (mapcar #'cdr (romacs-agent-history-audit))))))))
+
+(ert-deftest romacs-agent-contract-unread-codex-stream-end ()
+  (romacs-agent-unread--fixture
+    (let* ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+           (decode (plist-get (romacs-agent--driver-of 'codex) :decode))
+           (start (romacs-agent-transcript-parse
+                   "{\"method\":\"item/agentMessage/delta\",\"params\":{\"itemId\":\"r\",\"delta\":\"Reply\"}}")))
+      (dolist (wire (romacs-agent-unread--records
+                     '("{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"id\":\"r\",\"text\":%s}}}")))
+        (let* ((begin (funcall decode 'out start nil))
+               (end (funcall decode 'out (romacs-agent-transcript-parse wire) '(:shown t))))
+          (should (= (cl-count 'message-end end :key (lambda (ev) (plist-get ev :type))) 1))
+          (should (equal (plist-get (car (last end)) :message) "r"))
+          (should (equal (romacs-agent-handoff-items (append begin end))
+                         (if (string-search "scalar" wire) '((:role assistant :text "Reply\n"))
+                           '((:role assistant :text "Reply")))))))
+      (should (= (gethash '(codex "text") romacs-agent--audit-counts 0) 7)))))
+
+(ert-deftest romacs-agent-contract-unread-codex-deltas ()
+  (romacs-agent-unread--fixture
+    (dolist (method '("item/agentMessage/delta" "item/commandExecution/outputDelta"))
+      (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+        (dolist (value romacs-agent-unread--values)
+          (funcall (plist-get (romacs-agent--driver-of 'codex) :decode) 'out
+                   (romacs-agent-transcript-parse
+                    (format "{\"method\":\"%s\",\"params\":{\"itemId\":\"m\",\"delta\":%s}}" method value)) nil))
+        (should (= (gethash '(codex "delta") romacs-agent--audit-counts 0) 7))))))
+
+(ert-deftest romacs-agent-contract-unread-nested-streams ()
+  (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+    (pcase-dolist
+        (`(,harness . ,formats)
+         '((claude "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":%s}}}"
+                   "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":%s}}}")
+           (codex "{\"method\":\"item/agentMessage/delta\",\"params\":{\"itemId\":\"r\",\"delta\":%s}}"
+                  "{\"method\":\"item/commandExecution/outputDelta\",\"params\":{\"itemId\":\"c\",\"delta\":%s}}"
+                  "{\"method\":\"item/mcpToolCall/progress\",\"params\":{\"itemId\":\"c\",\"message\":%s}}"
+                  "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"id\":\"r\",\"text\":%s}}}"
+                  "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"reasoning\",\"id\":\"s\",\"summary\":%s}}}"
+                  "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"plan\",\"id\":\"p\",\"text\":%s}}}")
+           (agy "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"text\":%s}}}}"
+                "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"text\":%s}}}}")))
+      (dolist (line (romacs-agent-unread--records formats))
+        (let ((events (funcall (plist-get (romacs-agent--driver-of harness) :decode)
+                               'out (romacs-agent-transcript-parse line) nil)))
+          (dolist (event events)
+            (when (plist-member event :text) (should (stringp (plist-get event :text)))))
+          (when (and (string-search "scalar" line) (not (string-search "summary" line)))
+            (should (cl-some (lambda (ev) (string-search "scalar" (or (plist-get ev :text) ""))) events))))))
+    (let* ((item (romacs-mcp--object "type" "reasoning" "id" "r" "summary" ["kept" 42]))
+           (message (romacs-mcp--object "method" "item/completed" "params" (romacs-mcp--object "item" item)))
+           (events (funcall (plist-get (romacs-agent--driver-of 'codex) :decode) 'out message nil)))
+      (should (equal (plist-get (car events) :text) "kept")))
+    (should (= (gethash '(codex "summary") romacs-agent--audit-counts 0) 8))))
+
+(ert-deftest romacs-agent-contract-unread-nested-agy ()
+  (romacs-agent-unread--fixture
+    (make-directory (expand-file-name id dir))
+    (with-temp-file (expand-file-name (concat id "/manifest.json") dir)
+      (insert "{\"harness\":\"agy\"}"))
+    (with-temp-file (expand-file-name (concat id "/journal.jsonl") dir)
+      (dolist (item (append '("{\"sessionUpdate\":\"Before\"}")
+                            (romacs-agent-unread--records
+                             '("{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":%s}}"
+                               "{\"sessionUpdate\":\"agent_thought_chunk\",\"content\":{\"type\":\"text\",\"text\":%s}}"
+                               "{\"sessionUpdate\":\"plan\",\"entries\":[{\"content\":%s}]}"
+                               "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"c\",\"status\":\"completed\",\"content\":[{\"text\":%s}]}"))
+                            '("{\"sessionUpdate\":\"After\"}")))
+        (insert "{\"out\":{\"method\":\"session/update\",\"params\":{\"update\":" item "}}}\n")))
+    (let ((rows (romacs-agent-history-audit)))
+      (should (member '(agy "Before" 1) rows))
+      (should (member '(agy "After" 1) rows))
+      (should (member '(agy "text" 21) rows))
+      (should-not (assoc "unreadable" (mapcar #'cdr rows))))
+    (cl-letf (((symbol-function 'romacs-agent--agy-message-chunk) (lambda (&rest _) (error "bad record"))))
+      (let ((rows (romacs-agent-history-audit)))
+        (should (member '(agy "unreadable" 8) rows))
+        (should (member '(agy "After" 1) rows))))))
 
 (ert-deftest romacs-agent-contract-unread-defer ()
   (let ((writer (symbol-function 'romacs-agent-issues-record)))

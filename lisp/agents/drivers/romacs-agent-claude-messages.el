@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'romacs-agent-drivers)
 (require 'romacs-agent-incoming)
 (require 'romacs-agent-record)
 (require 'romacs-agent-transcript)
@@ -98,17 +99,29 @@ Code's notification, another session's message or a task's wakes
   "Return (:title TITLE :type TYPE) when Claude tool NAME with INPUT spawns
 a subagent, else nil."
   (when (member name romacs-agent--claude-subagent-tools)
-    (list :title (and (hash-table-p input) (or (gethash "description" input) "task"))
-          :type (and (hash-table-p input) (gethash "subagent_type" input)))))
+    (list :title (or (romacs-agent--string-field input "description") "task")
+          :type (romacs-agent--string-field input "subagent_type"))))
 
 (defun romacs-agent--claude-tool-error (output)
   "Strip Claude Code's `<tool_use_error>' wrapper tags from OUTPUT."
   (string-trim (replace-regexp-in-string "</?tool_use_error>" "" (or output ""))))
 
+(defun romacs-agent--claude-block-type (block &optional user)
+  "Recognize BLOCK by the fields its assistant or USER event needs."
+  (let ((type (romacs-agent--string-field block "type")))
+    (or (pcase type
+          ("text" (and (stringp (gethash "text" block)) type))
+          ((guard user) (if (equal type "tool_result") (and (stringp (gethash "tool_use_id" block)) type) 'ignored))
+          ("thinking" (and (stringp (gethash "thinking" block)) type))
+          ("tool_use" (and (stringp (gethash "id" block)) (stringp (gethash "name" block))
+                           (hash-table-p (gethash "input" block)) type))
+          ("redacted_thinking" 'ignored))
+        (romacs-agent--unread 'claude type))))
+
 (defun romacs-agent--claude-message-events (message parent streamed &optional api-error)
   "Decode PARENT's MESSAGE, possibly STREAMED or flagged as an API-ERROR."
   (let* ((content (and (hash-table-p message) (gethash "content" message)))
-         (id (and content (gethash "id" message))) (text nil)
+         (id (romacs-agent--string-field message "id")) (text nil)
          (usage (and (hash-table-p message) (not parent) (gethash "usage" message)))
          (speed (and (hash-table-p usage) (gethash "speed" usage))))
     (append
@@ -121,9 +134,7 @@ a subagent, else nil."
       ((eq api-error t) (list (list :type 'error :text (romacs-agent--text-of content) :parent parent)))
       ((not (vectorp content)) (romacs-agent--unread 'claude "assistant"))
       (t (cl-loop for block across content
-                  for btype = (and (hash-table-p block) (gethash "type" block))
-                  unless (member btype '("thinking" "text" "tool_use" "redacted_thinking"))
-                  do (romacs-agent--unread 'claude btype)
+                  for btype = (romacs-agent--claude-block-type block)
                   when (equal btype "text") do (setq text t)
                   when (and (equal btype "thinking") (not streamed))
                   collect (list :type 'thinking :text (gethash "thinking" block) :parent parent)
@@ -197,7 +208,7 @@ its first paragraph, the whole of it in :full."
            (romacs-agent--claude-arrivals (romacs-agent--text-of content) parent)))
      (t
       (cl-loop for block across content
-               for btype = (and (hash-table-p block) (gethash "type" block))
+               for btype = (romacs-agent--claude-block-type block t)
                when (equal btype "tool_result")
                collect (let* ((failed (eq (gethash "is_error" block) t))
                               (raw (romacs-agent--text-of (gethash "content" block))))

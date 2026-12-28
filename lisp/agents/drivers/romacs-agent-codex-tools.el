@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-core)
+(require 'romacs-agent-drivers)
 (require 'romacs-agent-record)
 (require 'romacs-agent-shell)
 (require 'romacs-mcp)
@@ -83,7 +84,7 @@
     (cond ((stringp output) output)
           ((vectorp output) (romacs-agent--text-of output))
           ((and (hash-table-p output) (gethash "content" output)) (romacs-agent--text-of (gethash "content" output)))
-          ((and (hash-table-p output) (gethash "message" output)) (gethash "message" output))
+          ((romacs-agent--string-field output "message"))
           (t (romacs-agent--json output)))))
 
 (defun romacs-agent--codex-tool-events (id item completed shown)

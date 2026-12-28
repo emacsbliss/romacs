@@ -248,18 +248,20 @@ cache, it reports none) or does not say."
 (defun romacs-agent--claude-stream-events (line parent id)
   "Decode streamed Claude Code LINE from PARENT with prior message ID."
   (let ((event (gethash "event" line)))
-    (pcase (and event (gethash "type" event))
+    (pcase (romacs-agent--string-field event "type")
       ("message_start"
-       (let ((message (gethash "message" event)))
-         (cons (list :type 'record-state :state (list :message (gethash "id" message)))
+       (when-let* ((message (gethash "message" event)) ((hash-table-p message)))
+         (cons (list :type 'record-state :state (list :message (romacs-agent--string-field message "id")))
                (unless parent
                  (list (list :type 'cache :ttl (romacs-agent--claude-cache-ttl (gethash "usage" message))))))))
       ("content_block_delta"
        (let ((delta (gethash "delta" event)))
          (cons (list :type 'record-state :state (list :streamed id))
-               (pcase (gethash "type" delta)
-                 ("text_delta" (list (list :type 'delta :text (gethash "text" delta) :parent parent :message id)))
-                 ("thinking_delta" (list (list :type 'thinking :text (gethash "thinking" delta) :parent parent))))))))))
+               (pcase (romacs-agent--string-field delta "type")
+                 ("text_delta" (when-let* ((text (romacs-agent--string-field delta "text" 'claude)))
+                                 (list (list :type 'delta :text text :parent parent :message id))))
+                 ("thinking_delta" (when-let* ((text (romacs-agent--string-field delta "thinking" 'claude)))
+                                     (list (list :type 'thinking :text text :parent parent)))))))))))
 
 (defun romacs-agent--claude-assistant-events (line parent streamed)
   "Decode PARENT's LINE given STREAMED, keeping error codes until turn end."

@@ -354,6 +354,22 @@ that `require' can locate on `load-path'."
           (puthash key t table)))))
   nil)
 
+(defun romacs-agent--string-field (object key &optional harness)
+  "Read KEY as a string. Count a missing or invalid field required by HARNESS."
+  (let ((value (and (hash-table-p object) (gethash key object))))
+    (if (stringp value) value (when harness (romacs-agent--unread harness key)))))
+
+(defvar romacs-agent--reading-head nil
+  "Non-nil during discovery, so a failed decode leaves the file retryable.")
+
+(defmacro romacs-agent--each-record (harness binding &rest body)
+  "Like `pcase-dolist' with BINDING and BODY, counting a bad record of HARNESS."
+  (declare (indent 2))
+  `(pcase-dolist ,binding
+     (condition-case err (progn ,@body)
+       (error (if romacs-agent--reading-head (signal (car err) (cdr err))
+                (romacs-agent--unread ,harness "unreadable"))))))
+
 (defun romacs-agent--unknown (harness event)
   (when (and (eq (plist-get event :type) 'unknown) (memq harness '(claude codex agy)))
     (let ((raw (plist-get event :raw)) (method (plist-get event :method)))

@@ -129,7 +129,7 @@ at the end of the last page closes provisionally."
                         events))
                 (setq turn nil))
               (emit (event at) (push (if at (append event (list :at at)) event) events)))
-      (dolist (entry objects)
+      (romacs-agent--each-record 'claude (entry objects)
         (let* ((tagged (and (consp entry) (hash-table-p (cdr entry))))
                (at (and tagged (car entry)))
                (line (if tagged (cdr entry) entry)))

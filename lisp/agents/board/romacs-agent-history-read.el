@@ -94,7 +94,8 @@ first instance of that harness, run with the default directory)."
   (let ((reason (plist-get head :reason)) (id (plist-get head :id)) (cwd (plist-get head :cwd))
         (decode (romacs-agent-history--get harness :events)) title command arrival)
     (while (and (not title) (plist-get head :record))
-      (let* ((object (romacs-agent-transcript-parse (plist-get head :record)))
+      (let* ((romacs-agent--reading-head t)
+             (object (romacs-agent-transcript-parse (plist-get head :record)))
              (events (and object (funcall decode (list object))))
              (end (plist-get head :end)))
         (setq title (romacs-agent-transcript-title (romacs-agent-history--request events)))
@@ -333,18 +334,20 @@ in their order."
                        for items = (plist-get page :items)
                        for more = (plist-get page :hole)
                        do (if journal
-                              (pcase-dolist (`(,kind ,_ ,_ ,text) items)
+                              (romacs-agent--each-record harness (`(,kind ,_ ,_ ,text) items)
                                 (when-let* (((eq kind 'line)) (row (romacs-agent-transcript-parse text))
                                             (out (gethash "out" row)) ((hash-table-p out)) ((gethash "method" out)))
                                   (dolist (ev (funcall (plist-get (romacs-agent--driver-of harness) :decode) 'out out nil))
                                     (romacs-agent--unknown harness ev))))
-                            (dolist (ev (funcall (romacs-agent-history--get harness :page-events) items above more))
+                            (romacs-agent--each-record harness
+                                (ev (funcall (romacs-agent-history--get harness :page-events) items above more))
                               (when (eq (plist-get ev :type) 'delta)
                                 (romacs-agent-reply-text harness (plist-get ev :text)))))
                        while more)
             (romacs--harness-log-close handle))))
     (error (romacs-agent--unread harness "unreadable"))))
 
+;; Mixed journals use the current manifest, ignoring earlier harnesses.
 ;; Misses unknown records >4 MiB, system subtypes, Claude progress, unknown stream events and blocks
 ;; beside user text or in tool results, Codex content parts and roles, Agy chunk types and non-object updates.
 (defun romacs-agent-history-audit ()
