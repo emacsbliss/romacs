@@ -679,6 +679,30 @@ unfolded patch and the sections stay, nothing read, nothing to undo."
           (should (equal wide (buffer-substring-no-properties (point-min) (point-max))))
           (should (eq buffer-undo-list undo)))))))
 
+(defun vc-status-tests--counts-columns (&rest files)
+  "Where the counts of each of FILES, (KIND NAME), are drawn."
+  (jit-lock-fontify-now)
+  (mapcar (lambda (file)
+            (let ((start (romacs-section-start (apply #'vc-status-tests--file file))))
+              (get-text-property (text-property-any start (point-max) 'vc-file-part 'pad) 'display)))
+          files))
+
+(ert-deftest vc-status-counts-stand-in-one-column-over-its-sections ()
+  "Whatever the window's width, and whatever is folded."
+  (vc-status-tests--with-wide-status
+    (let ((columns (lambda () (vc-status-tests--counts-columns '(unstaged "a.txt") (list 'staged long)))) shown)
+      (dolist (change (list #'ignore #'split-window-right #'split-window-right #'delete-other-windows))
+        (funcall change)
+        (vc-status-tests--resized)
+        (pcase-let ((`(,unstaged ,staged) (funcall columns)))
+          (should (eq (car-safe unstaged) 'space))
+          (should (equal unstaged staged))
+          (push unstaged shown)))
+      (should (= (length (delete-dups (copy-sequence shown))) 3))
+      (romacs-sections-collapse (vc-status-tests--section 'staged))
+      (vc-status-tests--resized)
+      (should (equal (car (funcall columns)) (car shown))))))
+
 (ert-deftest vc-status-resized-keeps-what-a-command-acts-on ()
   "Point, the mark and another window's point, in the header or in a row, are
 on the same thing and column after a resize: `s' stages what is there."

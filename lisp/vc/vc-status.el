@@ -143,22 +143,22 @@ the pane's header chooses among its forms only then."
              (romacs-sections-insert (vc-status-render-entry kind commit now width) :data (list :commit commit)))
            (insert "\n"))))
 
-(defun vc-status--insert-section (kind now width)
-  "Insert section KIND at NOW within WIDTH columns, unless empty."
+(defun vc-status--insert-section (kind now width rows)
+  "Insert section KIND at NOW within WIDTH columns, unless empty.
+ROWS is how the files are laid out, in all their sections."
   (let ((spec (assq kind vc-status--sections)))
     (cond
      ((eq kind 'worktrees)
       (vc-status-worktrees-insert spec now width))
      ((memq kind '(conflict untracked unstaged staged))
       (when-let* ((files (vc-status--files kind)))
-        (let ((largest (vc-file-row-largest (plist-get vc-status--data :files))))
-          (romacs-sections-insert
-           (vc-status-render-heading (nth 1 spec) (nth 2 spec) (length files)
-                                     (vc-status-render-file-totals files))
-           :data (list :kind kind)
-           :body (lambda ()
-                   (vc-change-insert-files (vc-status--change kind) files largest)
-                   (insert "\n"))))))
+        (romacs-sections-insert
+         (vc-status-render-heading (nth 1 spec) (nth 2 spec) (length files)
+                                   (vc-status-render-file-totals files))
+         :data (list :kind kind)
+         :body (lambda ()
+                 (vc-change-insert-files (vc-status--change kind) files rows)
+                 (insert "\n")))))
      (t
       (when-let* ((commits (vc-status--commits kind)))
         (vc-status--insert-commits spec kind commits now width))))))
@@ -166,15 +166,16 @@ the pane's header chooses among its forms only then."
 (defun vc-status--fit (width)
   "Draw the rows again WIDTH columns wide, each in place: folds, patches and
 what stands in them stay, and nothing is read."
-  (let ((now (float-time)))
+  (let ((now (float-time)) files)
     (vc-status--show-header)
     (dolist (top (romacs-sections-roots))
       (pcase (vc-change-row-kind top)
         ('worktrees (vc-status-worktrees-redraw top width))
-        ((or 'conflict 'untracked 'unstaged 'staged) (vc-change-fit-files (romacs-section-children top) width))
+        ((or 'conflict 'untracked 'unstaged 'staged) (push (romacs-section-children top) files))
         (kind (dolist (row (romacs-section-children top))
                 (romacs-sections-set-heading
                  row (vc-status-render-entry kind (plist-get (romacs-section-data row) :commit) now width))))))
+    (vc-change-fit-files (apply #'append files) width)
     (romacs-list-highlight)))
 
 (defun vc-status--render ()
@@ -190,8 +191,9 @@ what stands in them stay, and nothing is read."
     (insert (vc-status--header))
     (setq vc-status--header-end (copy-marker (point)))
     (when vc-status--data
-      (dolist (spec vc-status--sections)
-        (vc-status--insert-section (car spec) now width)))
+      (let ((rows (vc-change-file-rows (plist-get vc-status--data :files))))
+        (dolist (spec vc-status--sections)
+          (vc-status--insert-section (car spec) now width rows))))
     (vc-status--show-header-line)))
 
 ;;;; Keeping state over a refresh
