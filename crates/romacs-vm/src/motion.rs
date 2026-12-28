@@ -100,7 +100,7 @@ impl Vm {
     }
 
     fn vertical_motion_in(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, origin: Origin) -> Result<Option<(usize, i64, Option<usize>)>> {
-        if self.plain_measurement(window, buffer, pt..pt)?
+        if self.plain_motion(window, buffer, pt)?
             && let Some(reply) = self.plain_vertical_motion(window, buffer, pt, lines, goal_x, origin == Origin::Row)?
         {
             return Ok(Some(reply));
@@ -629,7 +629,7 @@ impl Vm {
             let Ok(pt) = vm.shown_text(buffer).map(|b| b.point.0) else { return Ok(None) };
             let pt = vm.caret_byte(window, buffer, pt)?;
             let start = vm.motion_bounds(window, buffer)?.1;
-            if vm.is_plain_for_query(window, buffer)? && let Some(reply) = vm.query_plain(window, buffer, ZERO_VSCROLL, query(pt, start))? {
+            if let Some(reply) = vm.query_redisplay(window, buffer, ZERO_VSCROLL, query(pt, start))? {
                 return Ok(Some(reply));
             }
             let line = vm.visible_line_start(window, buffer, pt)?;
