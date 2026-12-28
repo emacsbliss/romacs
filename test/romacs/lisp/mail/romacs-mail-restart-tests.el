@@ -331,8 +331,23 @@ Each time it is back as it was left: unmodified, under its name, sent."
       (should (string-match-p "Already sent" asked)))))
 
 ;; Its string is made as the draft is dressed, before the text a restart brings back.
-(ert-deftest romacs-mail-restart-a-draft-s-header-line-has-its-subject ()
+(ert-deftest romacs-mail-restart-a-draft-s-header-line-has-its-subject-or-failure ()
+  "One that may have gone says so after each restart, until the answer that it went."
   (romacs-mail-restart-tests--with-drafts
+    (cl-letf (((symbol-function 'romacs-mail--notify) #'ignore)
+              (romacs-mail-send--last-failed nil) (inhibit-message t))
+      (romacs-mail-send--failed (list :draft (concat "Subject: Hi\n" mail-header-separator "\nbody"))
+                                (romacs-mail--error "unconfirmed" "No answer 50%"))
+      (set-buffer (plist-get romacs-mail-send--last-failed :buffer)))
+    (dotimes (_ 2)
+      (should-not (romacs-mail-restart-tests--restart dir))
+      (let ((at (string-search "May have been sent" header-line-format)))
+        (should at)
+        (should (string-search "No answer 50%" (get-text-property at 'help-echo header-line-format)))))
+    (romacs-mail-send-draft-went (current-buffer))
+    (should (string-search "Compose" header-line-format))
+    (set-buffer-modified-p nil)
+    (kill-buffer)
     (romacs-mail-restart-tests--compose "reader@example.org")
     (message-replace-header "Subject" "Save 50% now")
     (should (string-search "Save 50%% now" header-line-format))
@@ -358,6 +373,21 @@ Each time it is back as it was left: unmodified, under its name, sent."
         (should (string-search (or failed "Other") header-line-format))
         (set-buffer-modified-p nil)
         (kill-buffer)))))
+
+(ert-deftest romacs-mail-draft-header-line-leaves-a-command-its-match ()
+  "A command that edits a draft by what it matched goes on with that match."
+  (romacs-mail-restart-tests--with-drafts
+    (romacs-mail-restart-tests--compose "reader@example.org")
+    (message-replace-header "Subject" "=?ISO-8859-1?Q?Caf=E9?=")
+    (goto-char (point-max))
+    (insert "\n=?ISO-8859-1?Q?Th=E9?=")
+    (dolist (place '("^Subject: " "^body\n"))
+      (goto-char (point-min))
+      (re-search-forward place)
+      (mail-unquote-printable-region (point) (line-end-position) t))
+    (should (string-search "Subject: Café\n" (buffer-string)))
+    (should (string-suffix-p "\nThé" (buffer-string)))
+    (should (string-search "Café" header-line-format))))
 
 (ert-deftest romacs-mail-restart-sent-mail-is-no-unsaved-draft ()
   "A message sent from a draft never saved comes back sent, not unsaved."

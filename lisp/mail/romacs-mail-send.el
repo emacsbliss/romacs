@@ -179,9 +179,8 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
     (save-restriction
       (widen)
       (goto-char (point-min))
-      (when (re-search-forward "^Subject:[ \t]*\\(.*\\)$" (romacs-mail-send--separator-position) t)
-        (let ((val (string-trim (match-string-no-properties 1))))
-          (and (not (string-empty-p val)) val))))))
+      (when (re-search-forward "^Subject:[ \t]*\\([^ \t\n].*\\)$" (romacs-mail-send--separator-position) t)
+        (string-trim-right (match-string-no-properties 1))))))
 
 (defvar-local romacs-mail-send--failure nil
   "Why this draft was not sent, (SHORT . FULL), or nil.")
@@ -202,9 +201,10 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
 
 (defun romacs-mail-send--show-header (&optional beg &rest _)
   "Show this draft's header line, unless it was text after BEG that changed."
-  (unless (and beg (> beg (or (romacs-mail-send--separator-position) (point-max))))
-    (setq romacs-mail-send--header-keys (romacs-key-hint-generation)
-          header-line-format (romacs-mail-send--header-line))))
+  (save-match-data ; The command that changed it, or is drawn, may go on with its own.
+    (unless (and beg (> beg (or (romacs-mail-send--separator-position) (point-max))))
+      (setq romacs-mail-send--header-keys (romacs-key-hint-generation)
+            header-line-format (romacs-mail-send--header-line)))))
 
 (defun romacs-mail-send--freshen-header (&rest _)
   "Before this draft is drawn, have its header line name the keys bound now."
@@ -475,7 +475,8 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
     (romacs-mail-send--transport-mode 1)))
 
 (defun romacs-mail-send--restore-compose (locals)
-  "Restore compose keys and the draft style recorded in LOCALS."
+  "Restore compose keys, and the failure and draft style recorded in LOCALS."
+  (setq romacs-mail-send--failure (alist-get 'romacs-mail-send--failure locals)) ; The style's header says it.
   (if-let* ((kind (alist-get 'romacs-mail-send--kind locals)))
       (romacs-mail-send--style-buffer kind)
     (romacs-mail-compose-minor-mode 1)))
@@ -493,11 +494,10 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   "Configure the current `message-mode' buffer to send through `romacs-mail'.
 KIND is `compose', `reply', `reply-all', or `forward'."
   (romacs-mail-send--transport-mode 1)
-  (make-local-variable 'desktop-locals-to-save)
-  (dolist (var '(message-send-mail-function romacs-mail-send--kind
-                 message-romacs-mail-replied-id message-sent-message-via
-                 warm-restart-text-elsewhere))
-    (cl-pushnew var desktop-locals-to-save))
+  (setq-local desktop-locals-to-save
+              (seq-union desktop-locals-to-save
+                         '(message-send-mail-function romacs-mail-send--kind romacs-mail-send--failure
+                           message-romacs-mail-replied-id message-sent-message-via warm-restart-text-elsewhere)))
   (save-excursion
     (save-restriction
       (message-narrow-to-headers)
