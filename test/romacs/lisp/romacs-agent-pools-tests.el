@@ -658,7 +658,7 @@ a time, `allow' marks it allowed."
     (cl-letf (((symbol-function 'romacs-agent-tools--deliver)
                (lambda (session text _delivered _valid _messages kind) (push (list session text kind) delivered))))
       (romacs-agent-tools--say-unsure (romacs-agent--make :id "c" :title "Build" :options '(:parent "p")) event)
-      (should (equal delivered (list (list parent "Delegated task Build (c) [uncertain]:\nmay not have reached it" 'next))))
+      (should (equal delivered (list (list parent "Delegated task Build (c) [uncertain]:\nmay not have reached it\n\n[End of Romacs notice]" 'next))))
       (romacs-agent-tools--say-unsure (romacs-agent--make :id "o") event)
       (romacs-agent-tools--say-unsure (romacs-agent--make :id "c" :options '(:parent "p")) '(:type error :text "other"))
       (should (= (length delivered) 1)))))

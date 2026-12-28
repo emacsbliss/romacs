@@ -34,7 +34,7 @@
     (error text parent)
     (done text error (limit symbol) interrupted duration cost reason message)
     (exit status)
-    (compacted text)
+    (compacted text preview-start)
     (usage context-used)
     (plan text)
     (attachments id (attachments attachments) (compare list))

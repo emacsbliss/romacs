@@ -443,13 +443,14 @@ anything, and FULL on RET from anywhere in the entry."
           (t (romacs-agent-log--note event text)))))
 
 (defun romacs-agent-log--compacted (event)
-  "Draw EVENT, the context compacted: its summary's first lines, all of it
-on RET from anywhere in the entry."
-  (let* ((summary (or (plist-get event :text) ""))
-         (lines (romacs-agent-log--lines summary romacs-agent-log-output-lines)))
-    (romacs-agent-log--excerpt event (concat "context compacted\n" (car lines))
-                               (romacs-agent-log--more (cdr lines) romacs-agent-log-output-lines summary)
-                               summary)))
+  "Preview EVENT's summary, keeping the whole text on RET."
+  (if-let* ((summary (plist-get event :text)))
+      (let* ((start (plist-get event :preview-start))
+             (preview (if (and (natnump start) (<= start (length summary))) (substring summary start) summary))
+             (lines (romacs-agent-log--lines preview romacs-agent-log-output-lines)))
+        (romacs-agent-log--excerpt event (concat "context compacted\n" (car lines))
+                                   (romacs-agent-log--more (cdr lines) romacs-agent-log-output-lines summary) summary))
+    (romacs-agent-log--note event "context compacted")))
 
 (defun romacs-agent-log--exit (session event)
   "Draw EVENT, SESSION's harness exited: a turn it cut is a round ended,

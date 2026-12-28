@@ -323,7 +323,8 @@ The entry and round mark one character, the coordinate the entire span."
     (romacs-agent-log-faces-drop)
     (romacs-agent-log--writing
       (pcase-dolist (`(,from ,to ,markdown) edits)
-        (romacs-agent-log-faces--replace (+ start from) (+ start to) markdown)))))
+        (if (string-empty-p markdown) (delete-region (+ start from) (+ start to))
+          (romacs-agent-log-faces--replace (+ start from) (+ start to) markdown))))))
 
 (defun romacs-agent-log--close-stream (&optional discard)
   "Close the current stream and release its markers.

@@ -126,7 +126,7 @@ impl Record {
                     if item["delivery"].is_null() { rec.reply = reply(item, true); }
                     Kind::Assistant
                 }
-                Some("CommandExecution" | "McpToolCall" | "FileChange") => Kind::Assistant,
+                Some("CommandExecution" | "McpToolCall" | "FileChange" | "ContextCompaction") => Kind::Assistant,
                 _ => Kind::Other,
             },
             ("turn_context", _) | ("response_item", "local_shell_call" | "web_search_call")

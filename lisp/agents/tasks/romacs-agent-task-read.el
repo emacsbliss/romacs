@@ -393,25 +393,24 @@ view, so is the end, failed or interrupted as it says."
       (_ (when activity (romacs-agent-task-read--notice fold event))))))
 
 (defun romacs-agent-task-read--finish (items &optional source)
-  "Format completed replies and give ITEMS ids.  Use the tool call id, else
-type and its anchor, else its type and the anchor before it (a turn end
-a log's reader made), a count after it when an earlier item has the
-same.  Bind log items to SOURCE and their own record so a replacement log
-cannot reuse their byte offsets."
+  "Project finished replies and identify ITEMS by tool id or type and anchor.
+Use the previous anchor for inferred turn ends, count duplicates and bind
+log ids to SOURCE so a replacement log cannot reuse their byte offsets."
   (let ((seen (make-hash-table :test #'equal)) (previous "start") (log-id (and source (secure-hash 'sha256 source))))
-    (dolist (item items)
-      (let* ((tool (plist-get item :tool-id))
-             (anchor (plist-get item :anchor))
-             (base (cond (tool (concat "tool:" tool))
-                         (anchor (concat (plist-get item :type) ":" anchor))
-                         (t (concat (plist-get item :type) ":" previous "+"))))
-             (count (puthash base (1+ (gethash base seen -1)) seen)))
-        (when (and (equal (plist-get item :type) "assistant") (equal (plist-get item :status) "completed"))
-          (plist-put item :text (romacs-agent-reply-text (plist-get item :harness) (plist-get item :text))))
-        (when log-id (setq base (concat base ":" log-id)))
-        (plist-put item :id (if (> count 0) (format "%s#%d" base count) base))
-        (when anchor (setq previous anchor))))
-    items))
+    (cl-loop for item in items
+             for type = (plist-get item :type)
+             for tool = (plist-get item :tool-id)
+             for anchor = (plist-get item :anchor)
+             for base = (cond (tool (concat "tool:" tool)) (anchor (concat type ":" anchor))
+                              (t (concat type ":" previous "+")))
+             for count = (puthash base (1+ (gethash base seen -1)) seen)
+             for text = (when (and (equal type "assistant") (equal (plist-get item :status) "completed"))
+                          (romacs-agent-reply-text (plist-get item :harness) (plist-get item :text)))
+             do (when log-id (setq base (concat base ":" log-id)))
+                (plist-put item :id (if (> count 0) (format "%s#%d" base count) base))
+                (when anchor (setq previous anchor))
+                (when text (plist-put item :text text))
+             unless (and text (string-blank-p text)) collect item)))
 
 (defun romacs-agent-task-read--confirmed (events)
   "EVENTS without a last turn end no record confirms: a harness log's

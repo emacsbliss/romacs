@@ -366,10 +366,10 @@ DRIVER, when given, is the driver whose records a probe of SESSION reads."
       (when-let* ((harness (plist-get event :harness)))
         (plist-put event :harness (intern harness))))))
 
-(defun romacs-agent--compaction-events (active &optional notice)
-  "Report whether compaction is ACTIVE, followed by any transcript NOTICE."
+(defun romacs-agent--compaction-events (active &optional completed)
+  "Report whether compaction is ACTIVE and mark its COMPLETED item once."
   (cons (list :type 'handshake :state (list :compaction active))
-        (when notice (list (list :type 'status :text notice)))))
+        (when completed (list (list :type 'compacted)))))
 
 (defun romacs-agent--compact-command-p (text own messages)
   "Whether TEXT asks for compaction, excluding OWN prompts and delivered MESSAGES."
