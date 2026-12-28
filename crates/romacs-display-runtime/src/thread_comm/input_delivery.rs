@@ -26,10 +26,20 @@ impl RenderComms {
     }
 }
 
-/// DELIVERY of EVENT, tagged with its GENERATION if a discard can drop it.
-pub(super) fn stamp_delivery(event: &InputEvent, delivery: Option<InputDelivery>, generation: u64) -> Option<InputDelivery> {
-    let delivery = delivery?;
-    Some(if generation != 0 && is_discardable_user_input(event) { delivery.with_generation(generation) } else { delivery })
+/// EVENT with its DELIVERY, tagged with its GENERATION if a discard can drop it.
+pub(super) fn tracked(event: InputEvent, delivery: Option<InputDelivery>, generation: u64) -> InputEvent {
+    let Some(delivery) = delivery else { return event };
+    let delivery = if generation != 0 && is_discardable_user_input(&event) { delivery.with_generation(generation) } else { delivery };
+    InputEvent::Tracked { delivery, event: Box::new(event) }
+}
+
+/// The delivery EVENT carries.
+#[must_use]
+pub fn delivery(event: &InputEvent) -> Option<&InputDelivery> {
+    match event {
+        InputEvent::Tracked { delivery, .. } => Some(delivery),
+        _ => None,
+    }
 }
 
 /// Whether EVENT may be dropped when its queue is full: pointer motion,
@@ -73,10 +83,7 @@ pub fn is_discardable_user_input(event: &InputEvent) -> bool {
 /// The discard generation carried by EVENT, or 0 when untagged.
 #[must_use]
 pub fn input_generation(event: &InputEvent) -> u64 {
-    match event {
-        InputEvent::Tracked { delivery, .. } => delivery.generation(),
-        _ => 0,
-    }
+    delivery(event).map_or(0, InputDelivery::generation)
 }
 
 /// Shared `discard-input` generation across the render thread, input bridge
@@ -109,7 +116,8 @@ struct Cut {
 #[derive(Debug)]
 struct Discards {
     cut: Cut,
-    /// Each waiting native root, and what was dropped before it waited.
+    /// Each native root that waited since the last full discard, and what
+    /// is dropped of its input.
     readers: Vec<(u64, Cut)>,
     /// When the last C-g was typed.
     quit: Option<EventTime>,
@@ -118,15 +126,16 @@ struct Discards {
 impl Cut {
     /// Input with no time of its own is not known to be older than a C-g.
     fn drops(self, event: &InputEvent, generation: u64) -> bool {
-        generation < self.generation || self.typed.zip(typed_at(event)).is_some_and(|(cut, at)| at < cut)
+        generation < self.generation || self.typed.zip(delivery(event).and_then(InputDelivery::typed)).is_some_and(|(cut, at)| at < cut)
     }
 }
 
-/// When the platform delivered EVENT, None for one it did not date.
-fn typed_at(event: &InputEvent) -> Option<EventTime> {
-    match event {
-        InputEvent::Tracked { delivery, .. } => delivery.ingress(),
-        _ => None,
+impl Discards {
+    /// Those of ROOTS that begin to wait lose no more than was dropped so far.
+    fn spare(&mut self, roots: &[u64]) {
+        for &root in roots {
+            if !self.readers.iter().any(|&(id, _)| id == root) { self.readers.push((root, self.cut)); }
+        }
     }
 }
 
@@ -145,7 +154,12 @@ impl InputCutoff {
     /// Keep waiting readers' keys, including those still in the bridge.
     /// Successive discards preserve each reader's original generation.
     pub fn discard_except(&self, roots: &[u64]) -> u64 {
-        self.discard(&mut self.discards(), roots, |cut, generation| cut.generation = generation)
+        let mut discards = self.discards();
+        discards.readers.retain(|(id, _)| roots.contains(id));
+        discards.spare(roots);
+        let generation = self.advance();
+        discards.cut.generation = generation;
+        generation
     }
 
     /// A C-g was typed AT, whoever takes it.
@@ -159,20 +173,17 @@ impl InputCutoff {
     pub fn discard_before_quit(&self, roots: &[u64]) -> u64 {
         let mut discards = self.discards();
         let Some(quit) = discards.quit else { return 0 };
-        self.discard(&mut discards, roots, |cut, _| cut.typed = Some(quit))
+        discards.spare(roots);
+        let Discards { cut, readers, .. } = &mut *discards;
+        // One that waits no more may still have keys a peer's discard spared.
+        let ended = readers.iter_mut().filter(|(id, _)| !roots.contains(id)).map(|(_, cut)| cut);
+        for cut in ended.chain([cut]) { cut.typed = Some(quit); }
+        self.advance()
     }
 
-    /// Start a generation, whose discard CUTS. Value: that generation.
-    fn discard(&self, discards: &mut Discards, roots: &[u64], cuts: impl FnOnce(&mut Cut, u64)) -> u64 {
-        let Discards { cut, readers, .. } = discards;
-        readers.retain(|(id, _)| roots.contains(id));
-        for &root in roots {
-            if !readers.iter().any(|&(id, _)| id == root) { readers.push((root, *cut)); }
-        }
-        let generation = self.generation.load(std::sync::atomic::Ordering::Acquire) + 1;
-        cuts(cut, generation);
-        self.generation.store(generation, std::sync::atomic::Ordering::Release);
-        generation
+    /// Start a generation, with the discards held.
+    fn advance(&self) -> u64 {
+        self.generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1
     }
 
     fn discards(&self) -> std::sync::MutexGuard<'_, Discards> {

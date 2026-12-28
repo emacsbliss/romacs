@@ -5,7 +5,7 @@
 use romacs_display_protocol::input_progress::InputDelivery;
 use romacs_display_runtime::backend::wgpu::ROMACS_CTRL_MASK;
 use romacs_display_runtime::host_types::FrontendKey;
-use romacs_display_runtime::thread_comm::{InputCutoff, InputEvent, InputInterrupt};
+use romacs_display_runtime::thread_comm::{InputCutoff, InputEvent, InputInterrupt, delivery};
 use romacs_vm::{CommandEvent, QUIT_CHAR, QuitSignal};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,10 +31,11 @@ impl QuitHook {
 }
 
 impl InputInterrupt for QuitHook {
-    fn interrupt(&self, event: &InputEvent, delivery: Option<&InputDelivery>) -> bool {
-        if !is_quit_char(event) { return false; }
+    fn interrupt(&self, event: &InputEvent) -> bool {
+        if !is_quit_char(event) || self.cutoff.is_discarded(event) { return false; }
+        let delivery = delivery(event);
         // Before the evaluator can see the press, and report its quit.
-        if let Some(at) = delivery.and_then(InputDelivery::ingress) { self.cutoff.quit_typed(at); }
+        if let Some(at) = delivery.and_then(InputDelivery::typed) { self.cutoff.quit_typed(at); }
         self.signal.interrupt_from(crate::native::event_root(event), delivery.map(InputDelivery::receipt).as_ref())
     }
     fn input_generation(&self) -> u64 { self.cutoff.current() }
@@ -100,14 +101,14 @@ mod tests {
         let hook = QuitHook::new(signal.clone(), Arc::new(InputCutoff::default()), false);
         signal.set_busy(false);
         let stop = vm.redisplay_probe();
-        assert!(!hook.interrupt(&key('x', 0), None));
+        assert!(!hook.interrupt(&key('x', 0)));
         assert!(!stop());
-        assert!(!hook.interrupt(&quit_key(1), None), "queued for read_char");
+        assert!(!hook.interrupt(&quit_key(1)), "queued for read_char");
         assert!(stop());
         let retry = vm.redisplay_probe();
         assert!(!retry());
         assert_eq!(signal.set_busy(true), 0);
-        assert!(hook.interrupt(&quit_key(1), None));
+        assert!(hook.interrupt(&quit_key(1)));
         assert!(retry());
         assert_eq!(signal.set_busy(false), 1, "the evaluator still owns its quit");
     }
@@ -132,10 +133,10 @@ mod tests {
         let signal = Arc::new(QuitSignal::new());
         let hook = QuitHook::new(signal.clone(), Arc::new(InputCutoff::default()), false);
         signal.set_busy(false);
-        assert!(!hook.interrupt(&quit_key(1), None), "waiting: queued as a key");
+        assert!(!hook.interrupt(&quit_key(1)), "waiting: queued as a key");
         signal.set_busy(true);
-        assert!(!hook.interrupt(&key('x', 0), None));
-        assert!(hook.interrupt(&quit_key(2), None), "from any frame's window");
+        assert!(!hook.interrupt(&key('x', 0)));
+        assert!(hook.interrupt(&quit_key(2)), "from any frame's window");
         assert_eq!(signal.set_busy(false), 1);
     }
 
@@ -154,7 +155,7 @@ mod tests {
         let signal = Arc::new(QuitSignal::new());
         let hook = QuitHook::new(signal.clone(), Arc::new(InputCutoff::default()), false);
         signal.set_busy(true);
-        assert!(hook.interrupt(&wrap(quit_key(1)), None));
+        assert!(hook.interrupt(&wrap(quit_key(1))));
         assert_eq!(signal.set_busy(false), 1);
     }
 
@@ -171,18 +172,14 @@ mod tests {
             let hook = QuitHook::new(signal, cutoff.clone(), false);
             let typed = |event, ms| {
                 let delivery = InputDelivery::with_ingress(Some(start.plus(Duration::from_millis(ms))));
-                (event, delivery.with_generation(cutoff.current()))
+                InputEvent::Tracked { event: Box::new(event), delivery: delivery.with_generation(cutoff.current()) }
             };
-            let sent = |c, ms| {
-                let (event, delivery) = typed(key(c, 0), ms);
-                assert!(!hook.interrupt(&event, Some(&delivery)));
-                InputEvent::Tracked { event: Box::new(event), delivery }
+            let handled = |event: InputEvent, taken| {
+                assert_eq!(hook.interrupt(&event), taken);
+                event
             };
-            let press = |ms| {
-                let (event, delivery) = typed(quit_key(1), ms);
-                assert_eq!(hook.interrupt(&event, Some(&delivery)), busy);
-                InputEvent::Tracked { event: Box::new(event), delivery }
-            };
+            let sent = |c, ms| handled(typed(key(c, 0), ms), false);
+            let press = |ms| handled(typed(quit_key(1), ms), busy);
             // As the queue a discard empties takes it, and what still comes from the display.
             let kept = |event: &InputEvent, cut| {
                 let kept = !cutoff.is_discarded(event);
@@ -193,15 +190,25 @@ mod tests {
             assert!(kept(&before, cutoff.discard_before_quit(&[])), "a quit that no C-g made");
             let first = press(2);
             let after = sent('a', 3);
+            let second = typed(quit_key(1), 4);
             let cut = cutoff.discard_before_quit(&[]);
             assert_eq!([&before, &first, &after].map(|event| kept(event, cut)), [false, true, true]);
-            let (second, later) = (press(4), sent('a', 5));
+            // It had arrived when the first quit was reported, and is handled only now.
+            let (second, later) = (handled(second, busy), sent('a', 5));
             let cut = cutoff.discard_before_quit(&[]);
             assert_eq!([&after, &second, &later].map(|event| kept(event, cut)), [false, true, true]);
             let prompt = cutoff.discard_except(&[1]);
             assert_eq!([&after, &later].map(|event| kept(event, prompt)), [false, true], "a parked reader's");
+            // A peer's error came while it was parked, and now its own quit ends it.
+            let (_, since) = (press(6), sent('a', 7));
+            let peer = cutoff.discard_except(&[1]);
+            assert!(kept(&since, peer));
+            let cut = cutoff.discard_before_quit(&[]);
+            assert_eq!([&later, &since].map(|event| kept(event, cut)), [false, true], "once parked");
+            let last = typed(quit_key(1), 8);
             let cut = cutoff.discard_now();
-            assert!(!kept(&later, cut), "an error discards all");
+            assert_eq!([&since, &last].map(|event| kept(event, cut)), [false, false], "an error discards all");
+            handled(last, false);
         }
     }
 

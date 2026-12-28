@@ -2,12 +2,11 @@ use super::StartupInput;
 use crate::host_types::FrontendKey::{self, Character, Keysym};
 use crate::render_thread::RenderApp;
 use crate::thread_comm::{
-    ConfigCommand, EmacsComms, FrameRef, InputCutoff, InputEvent, InputInterrupt, RenderCommand, ThreadComms, WindowCommand,
+    Arrival, ConfigCommand, EmacsComms, FrameRef, InputCutoff, InputEvent, InputInterrupt, RenderCommand, ThreadComms, WindowCommand,
 };
 use romacs_display_protocol::TransportModifierBit::Ctrl;
 use romacs_display_protocol::busy_logo::BusyMark;
 use romacs_display_protocol::frame_time::EventTime;
-use romacs_display_protocol::input_progress::InputDelivery;
 use romacs_display_protocol::key_edge::KeyEdge;
 use std::sync::Arc;
 use winit::event::{ElementState, Ime, KeyEvent, WindowEvent};
@@ -174,8 +173,9 @@ fn a_focus_lost_while_starting_lets_go_of_what_was_held() {
 struct Hook(Arc<InputCutoff>);
 
 impl InputInterrupt for Hook {
-    fn interrupt(&self, event: &InputEvent, _: Option<&InputDelivery>) -> bool {
-        matches!(event, InputEvent::Key { key: Character('x'), .. })
+    fn interrupt(&self, event: &InputEvent) -> bool {
+        !self.0.is_discarded(event)
+            && matches!(event, InputEvent::Tracked { event, .. } if matches!(**event, InputEvent::Key { key: Character('x'), .. }))
     }
     fn input_generation(&self) -> u64 { self.0.current() }
     fn busy_marks(&self, _: EventTime) -> Vec<BusyMark> { Vec::new() }
@@ -200,6 +200,46 @@ fn a_discard_while_starting_drops_only_what_came_before_it() {
     let InputEvent::Tracked { delivery, event } = &queued[2] else { panic!("undated: {:?}", queued[2]) };
     assert!(matches!(**event, InputEvent::Key { key: F7, pressed: true, .. }));
     assert_eq!(delivery.ingress(), Some(typed.at));
+}
+
+/// Three presses as they came: one that types two characters, and an `x`,
+/// which the hook takes, after an earlier quit's C-g. That quit is reported
+/// once all have arrived and before any is handled.
+fn handled_after_a_quits_report() -> (Arc<InputCutoff>, EventTime, Vec<InputEvent>) {
+    let (mut app, emacs) = app();
+    let cutoff = Arc::new(InputCutoff::default());
+    app.comms.input_interrupt = Some(Arc::new(Hook(cutoff.clone())));
+    let first = app.comms.arrival();
+    let after = |ms| Arrival { at: first.at.plus(std::time::Duration::from_millis(ms)), ..first };
+    cutoff.quit_typed(first.at);
+    let mut input = StartupInput::default();
+    let mut two = key(KeyCode::KeyJ, Key::Character("j".into()), ElementState::Pressed, false);
+    if let WindowEvent::KeyboardInput { event, .. } = &mut two { event.text = Some("´j".into()); }
+    input.hold(two, after(1));
+    let last = after(2);
+    input.hold(x(ElementState::Pressed), last);
+    cutoff.discard_before_quit(&[]);
+    assert!(!app.finish_startup(WINDOW, false, input, None));
+    (cutoff, last.at, emacs.input_rx.try_iter().collect())
+}
+
+#[test]
+fn a_press_that_a_quits_report_kept_still_interrupts() {
+    let (_, _, queued) = handled_after_a_quits_report();
+    let keys: Vec<_> = queued.iter().map(|event| match event {
+        InputEvent::Tracked { event, .. } => match **event { InputEvent::Key { key, .. } => key, _ => panic!("{event:?}") },
+        _ => panic!("{event:?}"),
+    }).collect();
+    assert_eq!(keys, [Character('´'), Character('j')], "the hook takes the x");
+}
+
+#[test]
+fn a_c_g_discards_every_character_of_a_press_before_it() {
+    let (cutoff, last, queued) = handled_after_a_quits_report();
+    assert!(queued.iter().all(|event| !cutoff.is_discarded(event)), "typed since the first C-g");
+    cutoff.quit_typed(last);
+    cutoff.discard_before_quit(&[]);
+    assert_eq!(queued.iter().map(|event| cutoff.is_discarded(event)).filter(|dropped| *dropped).count(), 2);
 }
 
 #[test]
