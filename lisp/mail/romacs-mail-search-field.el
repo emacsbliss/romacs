@@ -98,7 +98,7 @@ BUSY that the daemon works."
                                                more mark (max 0 (- width (if filter (+ clear 4) 4))))))
          (room (- width (string-width lead) 4))
          (hints (if (> room 6) (romacs-key-hints commands 'romacs-mail-muted room) "")))
-    (romacs-mail-find-escape-header
+    (romacs-key-hint-escape-percent
      (cond ((string-empty-p hints) lead) ((string-blank-p lead) (concat " " hints))
            (t (concat lead (propertize " · " 'face 'romacs-mail-muted) hints))))))
 

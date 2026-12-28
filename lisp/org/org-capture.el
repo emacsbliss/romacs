@@ -615,7 +615,7 @@ Its first character names a line for a narrower window
 `\\[org-capture-finalize]', refile `\\[org-capture-refile]', \
 abort `\\[org-capture-kill]'."))
                   line)
-      (setq text (replace-regexp-in-string "%" (lambda (match) (concat match match)) text t t)
+      (setq text (romacs-key-hint-escape-percent text)
             line (cond ((equal text "") line)
                        (line (concat (propertize (substring text 0 1) 'romacs-header-narrower line) (substring text 1)))
                        (t text))))))
