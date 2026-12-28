@@ -413,6 +413,10 @@ it, ruled to the edge: a function of whether the section is open, for
             (vc-status-render--pad (or (plist-get stash :subject) "") subj-w)
             age)))
 
+(defun vc-status-render-entry (kind entry now width)
+  "Render ENTRY of section KIND, a stash or a commit, at NOW within WIDTH columns."
+  (if (eq kind 'stashes) (vc-status-render-stash entry now width) (vc-status-render-commit entry now width)))
+
 ;;;; Worktree rows
 
 (defun vc-status-render--wt-dirty (row)

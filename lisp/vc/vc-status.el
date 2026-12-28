@@ -18,6 +18,7 @@
 (require 'vc-change)
 (require 'vc-ops)
 (require 'romacs-desktop-view)
+(require 'vc-fit)
 (require 'vc-status-commit)
 (require 'vc-status-render)
 (require 'vc-status-worktrees)
@@ -64,11 +65,6 @@
   "This status buffer's repository root; nil when it was restored and not
 read yet."
   (and vc-change--change (vc-change-root vc-change--change)))
-
-(defun vc-status--window-width ()
-  "Target column width for rendering rows in this status buffer."
-  (let ((win (get-buffer-window (current-buffer) t)))
-    (max 60 (if win (- (window-body-width win) 2) 100))))
 
 (defun vc-status--change (kind)
   "The change KIND's files are of, its endpoints resolved."
@@ -129,41 +125,7 @@ Recent commits exclude commits already listed in Unpushed."
   "Render the header block above the sections."
   (vc-status-render-header vc-status--data vc-status--error
                            vc-status--slow vc-status--waiting (vc-status--owner)
-                           (float-time) (vc-status--window-width)))
-
-(defun vc-status--insert-worktrees (spec now width)
-  "Insert the Worktrees section using SPEC at NOW within WIDTH columns."
-  (when-let* ((wt (vc-status-worktrees-summary))
-              ((or (plist-get wt :shown) (plist-get wt :error))))
-    (let* ((shown (plist-get wt :shown))
-           (failure (plist-get wt :error))
-           (total (or (plist-get wt :total) 0))
-           (agents (or (plist-get wt :agents) 0))
-           (more (or (plist-get wt :more) 0))
-           (extra (string-join
-                   (delq nil
-                         (list (when (> more 0)
-                                 (propertize (format "of %d" total) 'face 'vc-status-label))
-                               (when (> agents 0)
-                                 (propertize (format "· %d %s" agents (if (= agents 1) "agent" "agents"))
-                                             'face 'vc-status-worktree-owner))))
-                   " "))
-           (cols (vc-status-render-worktree-widths shown width)))
-      (romacs-sections-insert
-       (vc-status-render-heading (nth 1 spec) (nth 2 spec) (and shown (length shown)) extra)
-       :data (list :kind 'worktrees :total total :agents agents :more more :error failure)
-       :body (lambda ()
-               (when failure (insert (vc-status-render-worktrees-error failure width) "\n"))
-               (dolist (row shown)
-                 (romacs-sections-insert
-                  (vc-status-render-worktree row now width cols)
-                  :data (list :worktree row)))
-               (when (> more 0)
-                 (romacs-sections-insert
-                  (propertize (format "  +%d more %s" more (if (= more 1) "worktree" "worktrees"))
-                              'face 'vc-status-label)
-                  :data (list :worktrees-more t)))
-               (insert "\n"))))))
+                           (float-time) (vc-fit-columns)))
 
 (defun vc-status--insert-commits (spec kind commits now width)
   "Insert a commit or stash section of KIND using SPEC for COMMITS."
@@ -172,11 +134,7 @@ Recent commits exclude commits already listed in Unpushed."
    :data (list :kind kind)
    :body (lambda ()
            (dolist (commit commits)
-             (romacs-sections-insert
-              (if (eq kind 'stashes)
-                  (vc-status-render-stash commit now width)
-                (vc-status-render-commit commit now width))
-              :data (list :commit commit)))
+             (romacs-sections-insert (vc-status-render-entry kind commit now width) :data (list :commit commit)))
            (insert "\n"))))
 
 (defun vc-status--insert-section (kind now width)
@@ -184,7 +142,7 @@ Recent commits exclude commits already listed in Unpushed."
   (let ((spec (assq kind vc-status--sections)))
     (cond
      ((eq kind 'worktrees)
-      (vc-status--insert-worktrees spec now width))
+      (vc-status-worktrees-insert spec now width))
      ((memq kind '(conflict untracked unstaged staged))
       (when-let* ((files (vc-status--files kind)))
         (let ((largest (vc-file-row-largest (plist-get vc-status--data :files))))
@@ -199,11 +157,25 @@ Recent commits exclude commits already listed in Unpushed."
       (when-let* ((commits (vc-status--commits kind)))
         (vc-status--insert-commits spec kind commits now width))))))
 
+(defun vc-status--fit ()
+  "Draw the rows again for the buffer's windows as they are now, each in
+place: folds, patches and points stay, and nothing is read."
+  (let ((width (vc-fit-columns)) (now (float-time)) (largest (vc-file-row-largest (plist-get vc-status--data :files))))
+    (vc-status--show-header)
+    (dolist (top (romacs-sections-roots))
+      (pcase (vc-change-row-kind top)
+        ('worktrees (vc-status-worktrees-redraw top width))
+        ((or 'conflict 'untracked 'unstaged 'staged) (vc-change-fit-files (romacs-section-children top) largest))
+        (kind (dolist (row (romacs-section-children top))
+                (romacs-sections-set-heading
+                 row (vc-status-render-entry kind (plist-get (romacs-section-data row) :commit) now width))))))
+    (romacs-list-highlight)))
+
 (defun vc-status--render ()
   "Lay the buffer out again from its status."
   (let ((inhibit-read-only t)
         (now (float-time))
-        (width (vc-status--window-width)))
+        (width (vc-fit-columns)))
     (erase-buffer)
     (romacs-sections-reset)
     (insert (vc-status--header))
@@ -285,7 +257,7 @@ its rows have come, else what shows."
           (wt (vc-status-worktrees-summary)))
       (cond
        ((not (or section (plist-get wt :shown) (plist-get wt :error))) (force-mode-line-update))
-       ((vc-status-worktrees-redraw section (vc-status--window-width)))
+       ((vc-status-worktrees-redraw section (vc-fit-columns)))
        ((not vc-status--reading)
         (let ((state (vc-status--kept)) (goal vc-status--goal))
           (vc-status--render)
@@ -722,6 +694,7 @@ a file's line, the full review dashboard, or toggle a section."
   (setq header-line-format '(:eval (vc-status--header-line)) vc-ops-revision-function #'vc-status--commit-at-point
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
+  (vc-fit-watch #'vc-status--fit)
   (push (current-buffer) vc-status--buffers)
   (add-hook 'after-save-hook #'vc-status--saved)
   (vc-ops-refresh-when-shown #'vc-change-read-changed)

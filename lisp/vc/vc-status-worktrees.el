@@ -302,6 +302,40 @@ unless a newer refresh came.  A query that cannot start is a failed listing."
 
 ;;;; Section helpers and actions
 
+(defun vc-status-worktrees-insert (spec now width)
+  "Insert the Worktrees section using SPEC at NOW within WIDTH columns."
+  (when-let* ((wt (vc-status-worktrees-summary))
+              ((or (plist-get wt :shown) (plist-get wt :error))))
+    (let* ((shown (plist-get wt :shown))
+           (failure (plist-get wt :error))
+           (total (or (plist-get wt :total) 0))
+           (agents (or (plist-get wt :agents) 0))
+           (more (or (plist-get wt :more) 0))
+           (extra (string-join
+                   (delq nil
+                         (list (when (> more 0)
+                                 (propertize (format "of %d" total) 'face 'vc-status-label))
+                               (when (> agents 0)
+                                 (propertize (format "· %d %s" agents (if (= agents 1) "agent" "agents"))
+                                             'face 'vc-status-worktree-owner))))
+                   " "))
+           (cols (vc-status-render-worktree-widths shown width)))
+      (romacs-sections-insert
+       (vc-status-render-heading (nth 1 spec) (nth 2 spec) (and shown (length shown)) extra)
+       :data (list :kind 'worktrees :total total :agents agents :more more :error failure)
+       :body (lambda ()
+               (when failure (insert (vc-status-render-worktrees-error failure width) "\n"))
+               (dolist (row shown)
+                 (romacs-sections-insert
+                  (vc-status-render-worktree row now width cols)
+                  :data (list :worktree row)))
+               (when (> more 0)
+                 (romacs-sections-insert
+                  (propertize (format "  +%d more %s" more (if (= more 1) "worktree" "worktrees"))
+                              'face 'vc-status-label)
+                  :data (list :worktrees-more t)))
+               (insert "\n"))))))
+
 (defun vc-status-worktrees-redraw (section width)
   "Update SECTION's rows in place at WIDTH if paths and counts are unchanged.
 Return non-nil if updated in place, nil when a full render is needed."

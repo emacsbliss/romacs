@@ -593,6 +593,43 @@ that holds the git whose command line has the word `hold' names, until
       ;; Nothing staged: no commit.
       (should-error (vc-status-commit) :type 'user-error))))
 
+(ert-deftest vc-status-fits-its-windows-in-place ()
+  "Split and whole again: its rows are cut to the narrower window, and folds,
+an unfolded patch, each window's point and the sections stay, nothing read."
+  (vc-status-tests--with-repo
+    (let ((long (concat (make-string 60 ?d) ".txt")))
+      (vc-status-tests--write root "a.txt" "changed\n")
+      (vc-status-tests--write root long "new\n")
+      (vc-status-tests--git root "add" long)
+      (save-window-excursion
+        (vc-status-tests--open root)
+        (delete-other-windows)
+        (let* ((patch (vc-status-tests--expand 'unstaged "a.txt"))
+               (wide (buffer-string)) (sections (romacs-sections-roots)))
+          (cl-flet ((resized () (run-hook-with-args 'window-size-change-functions (selected-window)))
+                    (widest () (apply #'max (mapcar #'string-width
+                                                    (seq-filter (lambda (line) (string-match-p "ddd\\|initial" line))
+                                                                (split-string (buffer-string) "\n"))))))
+            (romacs-sections-collapse (vc-status-tests--section 'recent))
+            (let ((fold (buffer-string)) (other (split-window-right)))
+              (set-window-point other (romacs-section-start (vc-status-tests--file 'staged long)))
+              (vc-status-tests--goto-line patch "+changed")
+              (set-window-point nil (point))
+              (cl-letf (((symbol-function 'vc-git-status) (lambda (&rest _) (ert-fail "Read again"))))
+                (resized)
+                (should (<= (widest) (window-body-width)))
+                (should (looking-at-p "\\+changed$"))
+                (should (= (window-point other) (romacs-section-start (vc-status-tests--file 'staged long))))
+                (should (eq (vc-status-tests--file 'unstaged "a.txt") patch))
+                (should (cl-every #'eq (romacs-sections-roots) sections))
+                (should (romacs-section-hidden (vc-status-tests--section 'recent)))
+                (delete-window other)
+                (resized)
+                (should (equal (substring-no-properties fold) (buffer-substring-no-properties (point-min) (point-max))))
+                (should (invisible-p (1- (romacs-section-end (vc-status-tests--section 'recent)))))
+                (romacs-sections-expand (vc-status-tests--section 'recent))
+                (should (equal (substring-no-properties wide) (buffer-substring-no-properties (point-min) (point-max))))))))))))
+
 (ert-deftest vc-status-shows-its-row-at-point-once-drawn-again ()
   "No command follows a refresh, which draws every row anew."
   (vc-status-tests--with-repo
