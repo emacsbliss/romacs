@@ -11,6 +11,8 @@
 (require 'vc)
 (require 'romacs-desktop-view)
 
+(declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
+
 (defun vc-change-cancel (handle)
   "Stop HANDLE, a backend call's stopper; a call already over is left alone."
   (when (functionp handle) (funcall handle)))
@@ -35,17 +37,28 @@ backend names it: one starting with a tilde is no home directory."
 (defvar vc-change-revision-history nil
   "Revisions read for change views.")
 
-(defun vc-change-read-revision (prompt root)
-  "Read a revision of ROOT with PROMPT, completing its names.
-The names come from the backend as the prompt shows, without waiting."
-  (let* ((names nil)
-         (stop (vc-call-backend (vc-responsible-backend root) 'change-revisions root
-                                (lambda (list _error) (setq names list)))))
+(defun vc-change-read-name (prompt root fn extract &optional default history)
+  "Read a name with PROMPT, completing those that EXTRACT gives of the value
+backend FN calls back with for ROOT.  The prompt shows without waiting for
+them, and offers them once they come.  DEFAULT is for empty input, HISTORY
+the variable names read are kept in."
+  (let* ((names nil) (minibuffer nil)
+         (stop (vc-call-backend (vc-responsible-backend root) fn root
+                                (lambda (value _error)
+                                  (setq names (funcall extract value))
+                                  (when (and minibuffer (fboundp 'romacs-complete-refresh))
+                                    (romacs-complete-refresh minibuffer))))))
     (unwind-protect
-        (completing-read prompt (lambda (string predicate action)
-                                  (complete-with-action action names string predicate))
-                         nil nil nil 'vc-change-revision-history)
+        (minibuffer-with-setup-hook (lambda () (setq minibuffer (current-buffer)))
+          (completing-read prompt (lambda (string predicate action) (complete-with-action action names string predicate))
+                           nil nil nil history default))
+      ;; Another prompt may have its buffer next, and stopping the call can answer it.
+      (setq minibuffer nil)
       (vc-change-cancel stop))))
+
+(defun vc-change-read-revision (prompt root)
+  "Read a revision of ROOT with PROMPT, completing its names."
+  (vc-change-read-name prompt root 'change-revisions #'identity nil 'vc-change-revision-history))
 
 (defun vc-change-check-root (root backend)
   "Signal why ROOT is no more the root of the BACKEND repository it was when
