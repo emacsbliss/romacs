@@ -248,6 +248,8 @@
                    ("path=/a.docx paragraph=12" "a.docx paragraph=12")
                    ("sheet=Q2 page_number=1" "sheet=Q2 page_number=1")
                    ("path=http://example.org/a sheet=Q2" "path=http://example.org/a sheet=Q2")
+                   ("path=ssh:box:notes.txt line=3" "path=ssh:box:notes.txt line=3")
+                   ("path=/ssh:box#2222:/deck line=3" "path=/ssh:box#2222:/deck line=3")
                    ("path=https:// page_number=4" "path=https:// page_number=4")
                    ("path=\"\" line=3" "path= line=3")))
     (let ((page (romacs-agent-markup-tests--visible (concat ":codex-file-citation{" attrs "}"))))
@@ -282,6 +284,24 @@
                      " or :codex-file-citation{path=https://example.net:443}.")))
     (should (string-search "accounts.google.com (evil.example:8443), p. 2 and example.org or example.net:443."
                            (romacs-agent-markup-tests--visible raw)))))
+
+(ert-deftest romacs-agent-markup-citation-remote-host ()
+  "Show the destination host and keep the full route in the link."
+  (pcase-dolist (`(,path ,label)
+                 '(("/ssh:host.example:/docs/deck" "deck (host.example)")
+                   ("/ssh:alice@box:/docs/deck" "deck (box)")
+                   ("/alice@box:/docs/deck" "deck (box)")
+                   ("/ssh:jump|ssh:alice@target:/docs/deck" "deck (target)")
+                   ("/ssh:outer:/ssh:inner:" "ssh:inner: (outer)")
+                   ("/ssh:box:notes.txt" "notes.txt (box)")
+                   ("/ssh:box:/" "box")
+                   ("/ssh:box:" "box")
+                   ("./ssh:box:notes.txt" "ssh:box:notes.txt")
+                   ("/ssh:box:/urn:nbn:de" "urn:nbn:de (box)")))
+    (let* ((raw (format ":codex-file-citation{path=%s line=3}" path))
+           (text (romacs-agent-reply-text 'codex raw)))
+      (should (string-search (concat label " line=3") (romacs-agent-markup-tests--visible raw)))
+      (should (equal (nth 3 (car (romacs-markdown-links-in-string text))) path)))))
 
 (ert-deftest romacs-agent-markup-citation-authority ()
   (dolist (authority '("example.org@evil.example" "user:secret@example.org" "@example.org"))
