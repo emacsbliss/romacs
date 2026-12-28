@@ -367,7 +367,6 @@ Return non-nil if its rows are WT's."
         (when (romacs-section-hidden section)
           (romacs-sections-collapse section)))
       (romacs-list-highlight)
-      (force-mode-line-update)
       t)))
 
 (defun vc-status-worktrees-at-point ()
