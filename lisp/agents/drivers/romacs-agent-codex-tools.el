@@ -175,7 +175,7 @@
                          (when tool (list :name (car tool) :input (cadr tool)))))))))))
 
 (defun romacs-agent--codex-error (object)
-  "Return why Codex OBJECT failed, preferring its message over codexErrorInfo."
+  "Return the error reason in Codex OBJECT, ignoring a blank string."
   (let ((err (romacs-agent--value (gethash "error" object))))
     (cond ((hash-table-p err)
            (let ((msg (and (gethash "message" err) (romacs-agent--required-field err "message" 'codex)))
@@ -184,8 +184,14 @@
              (cond ((and (stringp msg) (not (string-blank-p msg))) msg)
                    ((and (stringp info) (not (string-blank-p info))) info)
                    (t "error"))))
-          ((stringp err) (if (string-blank-p err) "error" err))
+          ((stringp err) (unless (string-blank-p err) err))
           (err (romacs-agent--unread 'codex "error") "error"))))
+
+(defun romacs-agent--codex-rpc-error (reply)
+  "Return the failure of RPC REPLY, even when its error string is blank.
+Unlike a turn with its own status, an RPC fails by the error field alone."
+  (when (romacs-agent--value (gethash "error" reply))
+    (or (romacs-agent--codex-error reply) "error")))
 
 (provide 'romacs-agent-codex-tools)
 ;;; romacs-agent-codex-tools.el ends here

@@ -29,7 +29,7 @@
                (result (romacs-agent--value (gethash "result" line)))
                (event (list :type 'maintenance :purpose purpose :id id :method method :direction direction)))
     (cons (if request (append event (list :params (gethash "params" line)))
-            (append event (list :result result :error (romacs-agent--codex-error line))))
+            (append event (list :result result :error (romacs-agent--codex-rpc-error line))))
           (when (and (eq purpose 'stage) (equal method "thread/start")
                      (or request (equal id (plist-get state :codex-starting))))
             (let* ((thread (and (hash-table-p result) (gethash "thread" result)))
@@ -277,7 +277,7 @@ gives none."
 MODEL is the configured fallback.  INTERRUPTED says a prior turn was cut.
 MODE overrides the thread mode.  CONTEXT supplies liveness and options."
   (let ((result (romacs-agent--value (gethash "result" object)))
-        (error (romacs-agent--codex-error object))
+        (error (romacs-agent--codex-rpc-error object))
         (method (romacs-agent-driver-rpc-method id)))
     (pcase method
       ((or "initialize" "thread/start" "thread/resume" "thread/fork")
@@ -550,7 +550,7 @@ A refusal can arrive after completion.  Its new turn owns the prompt."
          (known (plist-get state :usage-account)))
     (when (equal (plist-get state :usage-read)
                  (list id (plist-get context :provider) (plist-get context :thread)))
-      (let* ((error (or (romacs-agent--codex-error line)
+      (let* ((error (or (romacs-agent--codex-rpc-error line)
                         (and known (not (equal account known)) "Codex usage account changed")))
              (allowed (and (hash-table-p result) (gethash "ordinaryUsageAllowed" result)))
              (report (and (not error) (hash-table-p result) (car (romacs-agent--codex-rate-limits-events result)))))

@@ -564,8 +564,11 @@
   (let* ((session (romacs-agent--make :id "live" :harness 'claude :caught-up t))
          (romacs-agent--sessions (make-hash-table :test #'equal)))
     (puthash "live" session romacs-agent--sessions)
-    (should-error (romacs-agent--decode-driver-record session 'out
-                                                     (romacs-agent-transcript-parse "{\"type\":\"assistant\",\"message\":null}")))))
+    ;; An event hook in another session's catch-up can admit live output.
+    (dolist (replaying (list nil (romacs-agent--make :id "other" :harness 'claude)))
+      (let ((romacs-agent--journal-replay replaying)
+            (record (romacs-agent-transcript-parse "{\"type\":\"assistant\",\"message\":null}")))
+        (should-error (romacs-agent--decode-driver-record session 'out record))))))
 
 (ert-deftest romacs-agent-contract-unread-caught-up-journal ()
   (romacs-agent-unread--fixture
@@ -590,6 +593,23 @@
       (should (eq (plist-get event :type) 'done))
       (should (plist-get event :error))
       (should (equal (plist-get event :reason) "error")))))
+
+(ert-deftest romacs-agent-contract-unread-blank-error-in-completed-turn ()
+  (let* ((wire "{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"id\":\"a\",\"status\":\"completed\",\"error\":\"  \"}}}")
+         (events (romacs-agent-unread--replay 'codex (list wire)))
+         (done (seq-find (lambda (ev) (eq (plist-get ev :type) 'done)) events)))
+    (should done)
+    (should-not (plist-get done :error))
+    (should-not (plist-get done :reason))))
+
+(ert-deftest romacs-agent-contract-unread-blank-error-in-history ()
+  (let* ((records (mapcar #'romacs-agent-transcript-parse
+                          '("{\"timestamp\":\"2026-01-02T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Hello\"}}"
+                            "{\"timestamp\":\"2026-01-02T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"error\":\"\"}}")))
+         (done (car (last (romacs-agent-codex-history--events records)))))
+    (should (eq (plist-get done :type) 'done))
+    (should-not (plist-get done :error))
+    (should-not (plist-get done :reason))))
 
 (ert-deftest romacs-agent-contract-unread-tool-names ()
   (dolist (item '("{\"id\":\"a\",\"type\":42}" "{\"id\":\"a\",\"type\":\"dynamicToolCall\",\"tool\":42}"))

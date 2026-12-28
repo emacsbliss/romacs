@@ -432,7 +432,7 @@ DRIVER, when given, is the driver whose records a probe of SESSION reads."
                  (when-let* ((context (plist-get driver :decode-context)))
                    (funcall context session direction object)))
       (error
-       (if (and (not romacs-agent--journal-replay) (romacs-agent--live-p session))
+       (if (and (not (eq session romacs-agent--journal-replay)) (romacs-agent--live-p session))
            (signal (car err) (cdr err))
          (romacs-agent--unread (romacs-agent-harness session) "unreadable"))))))
 
