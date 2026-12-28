@@ -153,31 +153,6 @@
             (should (and gap (>= requests 3)))))
       (delete-file file))))
 
-(ert-deftest romacs-agent-contract-replies-handoff-first-request ()
-  (let ((file (make-temp-file "first")) (romacs-agent-history-view-bytes 1)
-        (notice "<romacs-message id=\"m-1\" kind=\"parent\" from=\"lead\">\nGo\n</romacs-message>\nYour turn's reply answers this message from your parent."))
-    (unwind-protect
-        (dolist (harness '(claude codex))
-          (with-temp-file file
-            (dolist (text (list "/clear" "/model" notice (vector (romacs-mcp--object "type" "image")) "later"))
-              (let ((command (and (stringp text) (string-prefix-p "/" text))))
-                (insert
-                 (cond
-                  ((eq harness 'claude)
-                   (concat (json-serialize
-                            (romacs-mcp--object "type" "user" "promptId" "u"
-                                                "promptSource" (if (vectorp text) "typed" :null) "message"
-                                                (romacs-mcp--object "content" (if command (format "<command-name>%s</command-name>" text) text)))) "\n"))
-                  (command (romacs-agent-replies--line "response_item" "type" "message" "role" "user" "content" text))
-                  ((vectorp text) (romacs-agent-replies--line "event_msg" "type" "item_completed" "item"
-                                                             (romacs-mcp--object "type" "UserMessage" "content" text)))
-                  (t (romacs-agent-replies--line "event_msg" "type" "user_message" "message" text)))))))
-          (let ((events (romacs-agent-handoff--transcript harness (list :path file))))
-            (should (eq (plist-get (cadr events) :type) 'gap))
-            (should (eq (plist-get (car events) :type) 'input))
-            (should (equal (plist-get (car events) :text) ""))))
-      (delete-file file))))
-
 (ert-deftest romacs-agent-contract-replies-gap-preserves-short-record ()
   "The last fill can scan into an ordinary record after many hidden ones."
   (let* ((file (make-temp-file "hidden"))

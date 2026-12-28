@@ -9,6 +9,7 @@
 (require 'romacs-agent-codex)
 (require 'romacs-agent-agy)
 (require 'romacs-agent-history)
+(require 'romacs-agent-handoff)
 
 (defconst romacs-agent-prompts--cases
   '(("\n\n<pasted_content id=\"2f\">\n# Move CI\nSteps\n</pasted_content id=\"2f\">"
@@ -309,3 +310,30 @@
             (should (equal (plist-get first :text) ""))
             (should (equal (plist-get item :title) "describe"))))
       (delete-directory root t))))
+
+(ert-deftest romacs-agent-contract-prompts-handoff-first-request ()
+  (let ((file (make-temp-file "first")) (romacs-agent-history-view-bytes 1)
+        (notice "<romacs-message id=\"m-1\" kind=\"parent\" from=\"lead\">\nGo\n</romacs-message>\nYour turn's reply answers this message from your parent."))
+    (unwind-protect
+        (dolist (harness '(claude codex))
+          (cl-flet ((event (&rest fields)
+                      (romacs-mcp--object "type" "event_msg" "payload" (apply #'romacs-mcp--object fields))))
+            (let ((image (vector (romacs-mcp--object "type" "image"))))
+              (apply #'romacs-agent-prompts--write file
+                     (if (eq harness 'claude)
+                         (mapcar (lambda (text) (romacs-agent-prompts--user
+                                                 text "promptId" "u" "promptSource" (if (vectorp text) "typed" :null)))
+                                 (list "<command-name>/clear</command-name>" "<command-name>/model</command-name>"
+                                       notice image "later"))
+                       (append (mapcar (lambda (command)
+                                         (romacs-mcp--object "type" "response_item" "payload"
+                                                             (romacs-mcp--object "type" "message" "role" "user" "content" command)))
+                                       '("/clear" "/model"))
+                               (list (event "type" "user_message" "message" notice)
+                                     (event "type" "item_completed" "item" (romacs-mcp--object "type" "UserMessage" "content" image))
+                                     (event "type" "user_message" "message" "later")))))))
+          (let ((events (romacs-agent-handoff--transcript harness (list :path file))))
+            (should (eq (plist-get (cadr events) :type) 'gap))
+            (should (eq (plist-get (car events) :type) 'input))
+            (should (equal (plist-get (car events) :text) ""))))
+      (delete-file file))))
