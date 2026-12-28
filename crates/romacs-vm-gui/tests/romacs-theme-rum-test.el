@@ -25,9 +25,13 @@
 ;; and heights are relative to the default face's; an unspecified weight,
 ;; slant or width is normal.
 (defconst romacs-theme-test-rum-divergences
-  '(bookmark-menu-bookmark flymake-error flymake-note flymake-note-echo flymake-warning flymake-warning-echo
-    flyspell-incorrect font-lock-comment-delimiter-face mode-line-active vertical-border
-    xref-file-header)
+  '(bookmark-menu-bookmark flymake-error flymake-note flymake-note-echo flymake-warning
+    flymake-warning-echo flyspell-incorrect font-lock-comment-delimiter-face mode-line-active
+    package-mark-delete-line package-mark-install-line package-mode-line-installed
+    package-mode-line-new package-name package-status-avail-obso package-status-available
+    package-status-built-in package-status-dependency package-status-disabled
+    package-status-from-source package-status-held package-status-incompat package-status-installed
+    package-status-new package-status-unsigned vertical-border xref-file-header)
   "Faces `rum' shows otherwise, on purpose: dividers in the window
 background under pane chrome (ledger/divergences VM2-PANE-CHROME); comment
 delimiters inheriting the comment face, as GNU's defface has them, so
@@ -37,7 +41,8 @@ attribute for attribute, so a buffer's remapping of `mode-line' reaches
 it (same look); misspellings waved in the warning colour, not the error
 one, as jinx's (ledger/divergences LISP-SPELL); Flymake's waves and echo
 glyphs derived from the interface's error, warning and info colours by
-`romacs-ui-faces' (ledger/divergences LISP-ELISP-FLYMAKE); names in
+`romacs-ui-faces' (ledger/divergences LISP-ELISP-FLYMAKE); a package's
+name, status and mark in the interface's own tones, and names in
 bookmarks and xref in bold alone, as code's colours are some themes'
 error red.")
 
