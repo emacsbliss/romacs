@@ -186,8 +186,7 @@ every sender."
                         (prefix (if (integerp cut) (cons :size (cons cut transcript)) transcript))
                         (opening (romacs-agent-history-opening harness prefix)))
               (append opening '((:type gap :text "earlier turns of this thread left out"))))
-            (mapcar (lambda (e) (romacs-agent-reply-author harness e))
-                    (romacs-agent-history-enrich-session-page (plist-get transcript :session) (car read))))))
+            (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read)))))
 
 (defun romacs-agent-handoff-thread (session journal-events)
   "SESSION's thread as events: the transcript it was imported from, then

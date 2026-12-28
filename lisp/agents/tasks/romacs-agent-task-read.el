@@ -123,11 +123,11 @@ shows nothing yet: an older one is never taken for the current."
               (attrs (file-attributes file))
               ((< 0 (file-attribute-size attrs)))
               (read (condition-case nil
-                        (romacs-agent-history-open-run run (romacs-agent-task-read--budget))
+                        (romacs-agent-history-open-run run (romacs-agent-task-read--budget) session)
                       (error nil))))
     (when (cdr read) (romacs-agent-history-close (cdr read)))
     (when-let* ((harness (plist-get run :harness))
-                (page (romacs-agent-history-enrich-session-page session (car read)))
+                (page (car read))
                 (events (mapcar (lambda (e) (romacs-agent-reply-author harness e)) page)))
       (let ((source (format "%s:%s:%s" file (file-attribute-device-number attrs) (file-attribute-inode-number attrs))))
         (cons (cons (append (list :source source) (car events)) (cdr events))

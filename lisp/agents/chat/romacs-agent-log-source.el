@@ -358,6 +358,12 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
   "Keep SEGMENTS, a plan's, to draw above the current chat as asked."
   (setq romacs-agent-log--earlier-segments segments))
 
+(defun romacs-agent-log--open-run (session run)
+  "Open RUN with SESSION's recorded senders and model selections."
+  (condition-case nil
+      (romacs-agent-history-open-run run nil session romacs-agent-log--selections)
+    (error nil)))
+
 (defun romacs-agent-log--pop-earlier-segment (session)
   "Draw the newest remaining earlier segment of SESSION above the chat."
   (let* ((rev (reverse romacs-agent-log--earlier-segments))
@@ -368,9 +374,8 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
         (romacs-agent-log--draw-above session (and rest 'transcript)
                                       (lambda () (romacs-agent-log--draw-missing-segment run)))
       (let* ((harness (plist-get run :harness))
-             (opened (condition-case nil (romacs-agent-history-open-run run) (error nil)))
-             (raw (car opened)) (handle (cdr opened))
-             (events (romacs-agent-history-enrich-session-page session raw romacs-agent-log--selections)))
+             (opened (romacs-agent-log--open-run session run))
+             (events (car opened)) (handle (cdr opened)))
         (when handle (romacs-agent-log--keep-transcript handle harness))
         (romacs-agent-log--draw-above
          session (and (or handle rest) 'transcript)
@@ -413,8 +418,7 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
       (romacs-agent-log--journal-earlier session (car romacs-agent-log--transcript)))
      (t
       (pcase-let* ((`(,handle . ,harness) romacs-agent-log--transcript)
-                   (`(,raw-events . ,more) (romacs-agent-history-page harness handle nil t))
-                   (events (romacs-agent-history-enrich-session-page session raw-events romacs-agent-log--selections))
+                   (`(,events . ,more) (romacs-agent-history-page harness handle nil t session romacs-agent-log--selections))
                    (first-at (romacs-agent-log--first-at))
                    (late nil) (above nil)
                    (inline-missing (and (not more) romacs-agent-log--earlier-segments
@@ -441,16 +445,15 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
 
 (defun romacs-agent-log--draw-opened-logs (session harness opened &optional more-before)
   "Draw tail page OPENED `(EVENTS . HANDLE)' of HARNESS logs for SESSION,
-enriching turns from `romacs.jsonl'.  MORE-BEFORE keeps an earlier button
+with turns already enriched.  MORE-BEFORE keeps an earlier button
 above even when HANDLE is nil.  Releases HANDLE on non-local exit."
-  (pcase-let ((`(,raw-events . ,handle) opened)
+  (pcase-let ((`(,events . ,handle) opened)
               (ready nil))
     (unwind-protect
         (progn
           (when handle
             (let ((inhibit-quit t)) (romacs-agent-log--keep-transcript handle harness)))
-          (let* ((events (romacs-agent-history-enrich-session-page session raw-events romacs-agent-log--selections))
-                 (has-more (or handle more-before)))
+          (let ((has-more (or handle more-before)))
             (setq romacs-agent-log--from (and has-more 'transcript))
             (when has-more
               (romacs-agent-log--writing
@@ -471,7 +474,7 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
           (and plan t))
       (pcase-let* ((`(,before ,last-run ,after) split)
                    (harness (plist-get last-run :harness))
-                   (opened (condition-case nil (romacs-agent-history-open-run last-run) (error nil))))
+                   (opened (romacs-agent-log--open-run session last-run)))
         (when (and opened (or (car opened) (cdr opened)))
           (let ((inline-before (and before (null (cdr opened))
                                     (cl-every (lambda (r) (not (romacs-agent-log--renderable-run-p r))) before))))

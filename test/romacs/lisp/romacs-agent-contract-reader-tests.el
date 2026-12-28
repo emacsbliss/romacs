@@ -43,6 +43,35 @@
                  (romacs-agent-log-test-page))))))
       (delete-file file))))
 
+(defun romacs-agent-reader-tests--literal (text)
+  (let* ((dir (make-temp-file "literal" t)) (file (expand-file-name "log" dir))
+         (session (romacs-agent--make :id "v" :dir dir :harness 'claude :state 'idle))
+         (images (unless text (list (make-temp-file (expand-file-name "photo" dir) nil ".png" "image"))))
+         (item (romacs-agent-item (or text "") :user t :images images))
+         (expected (or text "[1 image]"))
+         (romacs-agent--audit-counts (make-hash-table :test #'equal)))
+    (unwind-protect
+        (let ((live (romacs-agent-verdict--send session file item)))
+          (should (string-search expected (romacs-agent-verdict--chat 'claude (list live))))
+          (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk 'claude dir file)))
+            (should (equal expected (plist-get first :text)))
+            (should (equal expected (romacs-agent-transcript-title first)))
+            (should (string-search "❯ " (romacs-agent-verdict--chat 'claude chat)))
+            (should (string-search expected (romacs-agent-verdict--chat 'claude chat)))
+            (should (equal expected (plist-get (car (romacs-agent-task-read-items task "messages")) :text)))
+            (should (equal (list (list :role 'user :text expected)) (romacs-agent-handoff-items handoff)))
+            (should-not (gethash '(claude "user") romacs-agent--audit-counts))))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-agent-reader-literal-output ()
+  (romacs-agent-reader-tests--literal "<local-command-stdout>ok</local-command-stdout>"))
+
+(ert-deftest romacs-agent-reader-literal-interruption ()
+  (romacs-agent-reader-tests--literal "[Request interrupted by user]"))
+
+(ert-deftest romacs-agent-reader-image-only ()
+  (romacs-agent-reader-tests--literal nil))
+
 (ert-deftest romacs-agent-reader-remote-notice-copy ()
   (dolist (harness '(claude codex))
     (let* ((dir (make-temp-file "remote" t)) (file (expand-file-name "log" dir))

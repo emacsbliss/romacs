@@ -366,7 +366,7 @@
          (run (unless (eq harness 'agy) (list :kind 'paged :harness harness :paths (list file))))
          (romacs-agent-history-page '(1 1000 100000))
          (transcript (list :path file :session session))
-         (chat (if run (romacs-agent-history-enrich-session-page session (car (romacs-agent-history-open-run run)))
+         (chat (if run (car (romacs-agent-history-open-run run nil session))
                  (romacs-agent-handoff--replay session (list :records (romacs-agent-transcript-read
                                                                       file 0 (file-attribute-size (file-attributes file)) #'always)))))
          (task (cl-letf (((symbol-function 'romacs-agent-history-segment-plan) (lambda (_) (and run (list run)))))

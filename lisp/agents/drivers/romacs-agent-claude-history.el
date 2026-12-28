@@ -87,22 +87,33 @@ there, Claude Code resumes from that one and writes to it."
            (and (= (length content) 1) (equal (gethash "type" (aref content 0)) "text"))
          (or (eq (gethash "interruptedByCancel" line) t) (not (stringp (gethash "promptId" line)))))))
 
-(defun romacs-agent-claude-history--user (line turn)
-  "Project a Claude user LINE in TURN. Recognize whole commands before origin."
+(defun romacs-agent-claude-history--body (content)
+  "Read CONTENT, retaining a visible message for image-only sends."
+  (when (or (stringp content) (vectorp content))
+    (let ((text (romacs-agent--text-of content)))
+      (if (or (not (string-empty-p text)) (stringp content)) text
+        (let ((n (cl-count-if (lambda (block) (and (hash-table-p block) (equal (gethash "type" block) "image")))
+                              content)))
+          (if (zerop n) text (format "[%d image%s]" n (if (= n 1) "" "s"))))))))
+
+(defun romacs-agent-claude-history--user (line turn &optional requests)
+  "Project a Claude user LINE in TURN, checking REQUESTS before text heuristics."
   (let* ((content (map-nested-elt line '("message" "content")))
          (origin (gethash "origin" line))
          (kind (and (hash-table-p origin) (romacs-agent--value (gethash "kind" origin))))
          (source (gethash "promptSource" line))
          (stamp (gethash "timestamp" line))
          (case-fold-search nil)
-         (text (and (or (stringp content) (vectorp content)) (romacs-agent--text-of content))))
+         (text (romacs-agent-claude-history--body content)))
     (cond
      ((and (vectorp content) (romacs-agent--claude-tool-result-p content))
       (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))
      ((and text (gethash "mergedSendUuids" line)) (romacs-agent-claude-history--input line text))
      ((when-let* ((command (and text (romacs-agent-claude-history--command text))))
         (romacs-agent-claude-history--input line command t)))
-     ((and text (or (equal kind "human") (equal source "typed"))) (romacs-agent-claude-history--input line text))
+     ((and text (or (and requests (gethash (gethash "uuid" line) requests))
+                    (equal kind "human") (equal source "typed")))
+      (romacs-agent-claude-history--input line text))
      ((equal kind "peer") (romacs-agent--claude-peer line (or text "") t))
      ((or (not text) (string-empty-p text))
       (romacs-agent--unread 'claude "user")
@@ -116,7 +127,7 @@ there, Claude Code resumes from that one and writes to it."
       (or (romacs-agent--claude-injected text nil) (list (list :type 'status :text text))))
      (t (romacs-agent-claude-history--input line text)))))
 
-(defun romacs-agent-claude-history--events (objects &optional above below)
+(defun romacs-agent-claude-history--events (objects &optional above below requests)
   "Read transcript OBJECTS, optionally tagged by coordinate, as events.
 ABOVE and BELOW indicate earlier and later pages.  A turn still open
 at the end of the last page closes provisionally."
@@ -142,7 +153,7 @@ at the end of the last page closes provisionally."
               ((and "user" (guard (eq (gethash "isCompactSummary" line) t)))
                (emit (romacs-agent--claude-summary (map-nested-elt line '("message" "content"))) at))
               ("user"
-               (let ((batch (romacs-agent-claude-history--user line turn)))
+               (let ((batch (romacs-agent-claude-history--user line turn requests)))
                  (unless batch (romacs-agent--unread 'claude "user"))
                  (pcase (plist-get (car batch) :type)
                    ('done (setq turn nil))
@@ -161,15 +172,25 @@ at the end of the last page closes provisionally."
       (unless below (close t)))
     (nreverse events)))
 
-(defun romacs-agent-claude-history--page-events (items above below)
+(defun romacs-agent-claude-history--send-ids (objects)
+  "Collect the user send ids on a page of tagged OBJECTS."
+  (let (ids)
+    (dolist (entry objects ids)
+      (let ((line (cdr entry)))
+        (when (and (hash-table-p line) (equal (gethash "type" line) "user"))
+          (push (gethash "uuid" line) ids)
+          (when-let* ((merged (gethash "mergedSendUuids" line)) ((vectorp merged)))
+            (setq ids (append merged ids))))))))
+
+(defun romacs-agent-claude-history--page-events (items above below &optional lookup)
   "A page's ITEMS (`romacs--harness-log-fill') as chat events: its lines read
 as `romacs-agent-claude-history--events' reads a transcript's, ABOVE and
 BELOW as it takes them, with a seam before a line that goes on from an
 earlier point, and a record too long to show, as rows between them.  A
 compaction's seam draws nothing: its summary's line says it."
-  (romacs-agent-claude-history--events
-   (romacs-agent-transcript-page items)
-   above below))
+  (let* ((objects (romacs-agent-transcript-page items))
+         (requests (and lookup (funcall lookup (romacs-agent-claude-history--send-ids objects)))))
+    (romacs-agent-claude-history--events objects above below requests)))
 
 (provide 'romacs-agent-claude-history)
 ;;; romacs-agent-claude-history.el ends here

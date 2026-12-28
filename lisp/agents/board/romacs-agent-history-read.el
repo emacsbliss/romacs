@@ -378,15 +378,15 @@ Read configured instances in batch. Count compressed rollouts unopened."
   "Read HARNESS's incoming handoff and first user request in IMPORTED.
 A default continuation can carry the handoff pages before the first
 request.  An edited continuation supplies both in one event."
-  (if-let* ((decode (romacs-agent-history--get harness :page-events)))
+  (if (romacs-agent-history-paged-p harness)
       (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported) harness)))
         (unwind-protect
             (cl-loop with context
                      for above = nil then t
                      for page = (romacs-agent-history--fill harness handle 'down romacs-agent-history-page)
                      for more = (plist-get page :hole)
-                     for raw = (funcall decode (plist-get page :items) above more)
-                     for events = (romacs-agent-history-enrich-session-page (plist-get imported :session) raw)
+                     for events = (romacs-agent-history-decode-page
+                                   harness (plist-get page :items) above more (plist-get imported :session))
                      thereis (cl-loop for event in events
                                       when (romacs-agent-transcript-request-p event) return (append context (list event))
                                       when (plist-get event :handoff) do (setq context (list event)))
@@ -526,21 +526,30 @@ when SESSION has recorded segments but no readable transcript."
   (when (memq (plist-get event :type) '(input arrival))
     (append (plist-get event :merged) (list (plist-get event :uuid)))))
 
+(defun romacs-agent-history--message-p (message)
+  "Whether MESSAGE has the sender and text fields the readers use."
+  (let ((wake (plist-get message :wake)))
+    (and (stringp (plist-get message :text))
+         (stringp (plist-get message :kind))
+         (stringp (plist-get (plist-get message :from) :name))
+         (or (not wake) (stringp (plist-get wake :state))))))
+
 (defun romacs-agent-history--decode-request (value)
   "Decode one lookup VALUE.  A malformed record supplies no attribution."
-  (if (not (consp value)) value
-    (when-let* ((data (romacs-agent-transcript-parse (cdr value)))
+  (if (or (integerp value) (stringp value)) value
+    (when-let* (((consp value))
+                (data (romacs-agent-transcript-parse (cdr value)))
                 ((integerp (gethash "romacsRequest" data)))
                 ((natnump (gethash "length" data)))
                 ((stringp (gethash "text" data "")))
-                (context (ignore-errors (romacs-agent--record-input-context data nil (romacs-agent--driver-sender-fields)))))
+                (context (ignore-errors
+                           (romacs-agent--record-input-context data nil (romacs-agent--driver-sender-fields)))))
       (let ((notice (car (plist-get context :arrivals))))
-        (when (and (or (not notice) (and (stringp (plist-get notice :from)) (stringp (plist-get notice :state))
-                                         (stringp (plist-get notice :text))))
-                   (cl-every (lambda (m) (and (stringp (plist-get m :text)) (stringp (plist-get m :kind))
-                                             (stringp (plist-get (plist-get m :from) :name))
-                                             (or (not (plist-get m :wake)) (stringp (plist-get (plist-get m :wake) :state)))))
-                             (plist-get context :messages)))
+        (when (and (or (not notice)
+                       (and (stringp (plist-get notice :from))
+                            (stringp (plist-get notice :state))
+                            (stringp (plist-get notice :text))))
+                   (cl-every #'romacs-agent-history--message-p (plist-get context :messages)))
           (append (list :length (gethash "length" data) :original (gethash "text" data)) context))))))
 
 (defun romacs-agent-history--sender (send)
@@ -602,17 +611,31 @@ events, up to `romacs-agent-history-page-answers-limit'."
                                           when note collect (romacs-agent--record-answer note))) answers))
       (cons requests answers))))
 
+(defun romacs-agent-history--lookup (session ids)
+  "Read attribution and approval notes for SESSION's page of IDS."
+  (when-let* (session (uuids (delete-dups (seq-filter #'stringp ids))))
+    (condition-case err (romacs-agent-history-romacs-index session uuids)
+      (error (message "Shown without its approval notes: %s" (error-message-string err))
+             nil))))
+
 (defun romacs-agent-history-enrich-session-page (session events &optional selections)
-  "Enrich harness-log page EVENTS for SESSION from `romacs.jsonl'.
-Look up only UUIDs on this page and consume their SELECTIONS, if any.  A
-file that cannot be read is said, and the page is shown without it: its
-events are read already."
-  (let* ((uuids (delete-dups (seq-filter #'stringp (mapcan #'romacs-agent-history--ids events))))
-         (index (and session uuids
-                     (condition-case err (romacs-agent-history-romacs-index session uuids)
-                       (error (message "Shown without its approval notes: %s" (error-message-string err))
-                              nil)))))
-    (romacs-agent-history-enrich-page events index selections)))
+  "Join SESSION's recorded sends, approvals and SELECTIONS to decoded EVENTS."
+  (romacs-agent-history-enrich-page
+   events (romacs-agent-history--lookup session (mapcan #'romacs-agent-history--ids events)) selections))
+
+(defun romacs-agent-history-decode-page (harness items above below session &optional selections)
+  "Read HARNESS's ITEMS for SESSION with ABOVE and BELOW page flags.
+A driver that needs the send records to recognize inputs can ask for
+them before decoding.  Reuse that page lookup for approvals and SELECTIONS."
+  (let ((decode (romacs-agent-history--get harness :page-events))
+        (index 'pending))
+    (cl-flet ((lookup (ids)
+                (setq index (romacs-agent-history--lookup session ids))
+                (car index)))
+      (let ((events (funcall decode items above below (and session #'lookup))))
+        (if (eq index 'pending)
+            (romacs-agent-history-enrich-session-page session events selections)
+          (romacs-agent-history-enrich-page events index selections))))))
 
 (defun romacs-agent-history--flush-answers (pending omitted result)
   "Push PENDING answer events and an optional OMITTED notice onto RESULT."
@@ -661,17 +684,17 @@ the first matching input or arrival, even when one prompt has many arrivals."
   "Close a paged history HANDLE."
   (when (integerp handle) (romacs--harness-log-close handle)))
 
-(defun romacs-agent-history-page (harness handle &optional budget below)
+(defun romacs-agent-history-page (harness handle &optional budget below session selections)
   "The page above what is drawn of HANDLE's transcript, read by HARNESS's
 history within BUDGET (`romacs-agent-history-page' by default), BELOW
 when the transcript's lines below it are drawn: (EVENTS . MORE), MORE
 the byte offset of the page start in its segment if anything remains."
   (let* ((page (romacs-agent-history--fill harness handle 'up (or budget romacs-agent-history-page)))
          (more (plist-get page :hole)))
-    (cons (funcall (romacs-agent-history--get harness :page-events) (plist-get page :items) more below)
+    (cons (romacs-agent-history-decode-page harness (plist-get page :items) more below session selections)
           (and more (nth 2 (plist-get page :before))))))
 
-(defun romacs-agent-history-open-logs (harness logs &optional budget)
+(defun romacs-agent-history-open-logs (harness logs &optional budget session selections)
   "The last page of HARNESS's LOGS (each PATH or (PATH . END), oldest
 first), read within BUDGET: (EVENTS . HANDLE), HANDLE naming the unread
 rest for `romacs-agent-history-page' and `romacs-agent-history-close', nil
@@ -679,16 +702,16 @@ when read whole."
   (if-let* ((handle (romacs--harness-log-open logs harness)))
       (let ((keep nil))
         (unwind-protect
-            (let ((page (romacs-agent-history-page harness handle budget)))
+            (let ((page (romacs-agent-history-page harness handle budget nil session selections)))
               (setq keep (and (cdr page) handle))
               (cons (car page) keep))
           (unless keep (romacs-agent-history-close handle))))
     (list nil)))
 
-(defun romacs-agent-history-open-run (run &optional budget)
+(defun romacs-agent-history-open-run (run &optional budget session selections)
   "Open a `paged' segment RUN and return `(EVENTS . HANDLE)'."
   (when (eq (plist-get run :kind) 'paged)
-    (romacs-agent-history-open-logs (plist-get run :harness) (plist-get run :paths) budget)))
+    (romacs-agent-history-open-logs (plist-get run :harness) (plist-get run :paths) budget session selections)))
 
 (defun romacs-agent-history-open-page (harness imported &optional budget)
   "The last page of the transcript IMPORTED names (:path, and :size, how
@@ -698,7 +721,7 @@ rest of it, for `romacs-agent-history-page' and then
 `romacs--harness-log-close', nil when it was read whole; nil when the file
 is gone."
   (when-let* ((logs (romacs-agent-history--logs imported)))
-    (romacs-agent-history-open-logs harness logs budget)))
+    (romacs-agent-history-open-logs harness logs budget (plist-get imported :session))))
 
 (defun romacs-agent-history--window (harness imported)
   "The transcript IMPORTED names read whole by HARNESS's history: its last
@@ -726,7 +749,8 @@ cut window, nil for a whole file.  Return nil when the file is gone."
       (when-let* ((handle (romacs--harness-log-open (romacs-agent-history--logs imported) harness)))
         (unwind-protect
             (romacs-agent-history-page harness handle
-                                       (list most-positive-fixnum romacs-agent-history-view-bytes romacs-agent-history-view-bytes))
+                                       (list most-positive-fixnum romacs-agent-history-view-bytes romacs-agent-history-view-bytes)
+                                       nil (plist-get imported :session))
           (romacs--harness-log-close handle)))
     (romacs-agent-history--window harness imported)))
 

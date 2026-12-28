@@ -266,7 +266,7 @@ at the end of the last page closes provisionally."
       (unless below (close '(:provisional t))))
     (nreverse events)))
 
-(defun romacs-agent-codex-history--page-events (items above below)
+(defun romacs-agent-codex-history--page-events (items above below &optional _lookup)
   "Convert a Rust page's ITEMS from a Codex rollout into chat events.
 ABOVE and BELOW indicate unread content before or after this page."
   (romacs-agent-codex-history--events

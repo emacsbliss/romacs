@@ -261,8 +261,9 @@ instances) is derived again when it changes.")
       when it has none.  :keep (OBJECT) selects parsed JSON lines.  :describe
       (OBJECTS PATH) returns the description of a bounded head, or nil;
       :events (OBJECTS) returns chat events in order.  :page-events
-      (ITEMS ABOVE BELOW), optional, reads a page `romacs--harness-log-fill'
-      gives as chat events, ABOVE when the transcript goes on above it
+      (ITEMS ABOVE BELOW &optional LOOKUP), optional, reads a page from
+      `romacs--harness-log-fill'.  Call LOOKUP once with the page's send
+      ids if needed to identify inputs.  ABOVE when the transcript goes on above it
       (its first turn may have begun there), BELOW when below it (its
       last turn may go on); with it a view reads the transcript a page
       at a time.  :unavailable-note, optional string or function of
