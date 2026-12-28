@@ -499,7 +499,7 @@ to nil: a pipe using `zcat' or `gunzip -c' will be used."
                  (string :tag "Switches"))
   :version "29.1")
 
-(defcustom dired-movement-style nil
+(defcustom dired-movement-style 'bounded
   "Non-nil means point skips empty lines when moving in Dired buffers.
 This affects only `dired-next-line', `dired-previous-line',
 `dired-next-dirline', `dired-prev-dirline'.
