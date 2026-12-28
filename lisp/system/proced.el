@@ -626,6 +626,8 @@ Important: the match ends just after the marker.")
   "S-SPC"     #'previous-line
   "<down>"    #'next-line
   "<up>"      #'previous-line
+  "<remap> <next-line>" #'romacs-list-next-line
+  "<remap> <previous-line>" #'romacs-list-previous-line
   ;; marking
   "d"         #'proced-mark ; Dired compatibility ("delete")
   "m"         #'proced-mark

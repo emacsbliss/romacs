@@ -154,6 +154,24 @@ or nil where the line is none, such as a heading."
          (let ((face (if focused 'romacs-list-row 'romacs-list-row-inactive)))
            (list (point) (min (point-max) (1+ (pos-eol))) (romacs-ui-band id face) face)))))))
 
+;;;; Moving by lines
+
+(defun romacs-list-next-line (&optional arg try-vscroll)
+  "Move down ARG lines as `next-line' does, but stop on the last row.
+The empty line after a list's text is none, and shows no row at point."
+  (interactive "^p\np" tabulated-list-mode proced-mode)
+  (setq arg (or arg 1) this-command 'next-line) ; A run of these keeps its column.
+  (let ((moved (line-move arg t nil try-vscroll)))
+    (when (and (> arg 0) (eobp) (bolp))
+      (let ((last-command 'next-line)) (line-move -1 t))
+      (setq moved nil))
+    (unless moved (signal (if (< arg 0) 'beginning-of-buffer 'end-of-buffer) nil))))
+
+(defun romacs-list-previous-line (&optional arg try-vscroll)
+  "Move up ARG lines as `previous-line' does, but stop on the last row."
+  (interactive "^p\np" tabulated-list-mode proced-mode)
+  (romacs-list-next-line (- (or arg 1)) try-vscroll))
+
 ;;;; A list's
 
 (defface romacs-list-row '((t :inherit (romacs-ui-row-active hl-line) :extend t))

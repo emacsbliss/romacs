@@ -84,4 +84,37 @@
             (romacs-list-select-tests--rows '("found" . romacs-list-row)))
         (kill-buffer)))))
 
+(defun romacs-list-select-tests--press (key &optional count)
+  "Run KEY's command with the argument COUNT, in a run of line motion."
+  (let ((current-prefix-arg count) (last-command 'next-line) (this-command (key-binding (kbd key))))
+    (condition-case nil (call-interactively this-command) ((beginning-of-buffer end-of-buffer) nil))))
+
+(ert-deftest romacs-list-select-line-motion-stays-on-the-rows ()
+  "No key of line motion leaves the last row for the empty line after it."
+  (ert-with-temp-directory dir
+    :suffix ""
+    (write-region "" nil (expand-file-name "last" dir) nil 'silent)
+    (save-window-excursion
+      (delete-other-windows)
+      (dolist (view `((,(lambda () (dired dir)) ,#'dired-move-to-filename) (,#'proced ,#'proced-pid-at-point)
+                      (,(lambda ()
+                          (switch-to-buffer (generate-new-buffer "*tabulated*"))
+                          (tabulated-list-mode)
+                          (setq tabulated-list-format [("Name" 9 t)]
+                                tabulated-list-groups '(("* One" (a ["a"]) (b ["bbb"])) ("* Two" (c ["ccc"]))))
+                          (tabulated-list-print))
+                       ,#'tabulated-list-get-id)))
+        (funcall (car view))
+        (unwind-protect
+            (pcase-dolist (`(,key ,count) '(("n" nil) ("C-n" nil) ("<down>" nil) ("n" 9999) ("p" -9999)))
+              (goto-char (point-max))
+              (romacs-list-select-tests--press "p")
+              (let ((last (pos-bol)))
+                (ert-info ((format "%s %s in %s" key count major-mode))
+                  (should (funcall (cadr view)))
+                  (when count (goto-char (point-min)))
+                  (romacs-list-select-tests--press key count)
+                  (should (= last (pos-bol))))))
+          (kill-buffer))))))
+
 ;;; romacs-list-select-tests.el ends here
