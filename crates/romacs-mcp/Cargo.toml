@@ -19,6 +19,10 @@ serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
 
 romacs-keeper = { path = "../romacs-keeper" }
 rustix = { workspace = true, features = ["process"] }
+zstd = { version = "0.13.6", default-features = false }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
