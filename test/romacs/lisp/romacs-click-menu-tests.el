@@ -67,8 +67,13 @@ the choice behind it, it is that item's prefix."
     (with-temp-buffer
       (use-local-map (define-keymap "<left-fringe> <mouse-1>" 'romacs-click-menu-tests--act))
       (should-not (romacs-click-menu--keys 'romacs-click-menu-tests--act nil))
-      (keymap-local-set "C-c x" 'romacs-click-menu-tests--act)
-      (should (equal (romacs-click-menu--keys 'romacs-click-menu-tests--act nil) "C-c x")))))
+      (keymap-local-set "C-c C-x" 'romacs-click-menu-tests--act)
+      (should (equal (romacs-click-menu--keys 'romacs-click-menu-tests--act nil) "C-c C-x")))))
+
+(ert-deftest romacs-click-menu-shows-the-keys-of-a-remapped-command ()
+  (with-temp-buffer
+    (org-mode)
+    (should (equal (romacs-click-menu--keys 'org-kill-line nil) "C-k"))))
 
 (ert-deftest romacs-click-menu-marks-the-edges-that-cut-it ()
   (save-window-excursion

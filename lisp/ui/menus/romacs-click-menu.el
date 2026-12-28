@@ -53,14 +53,20 @@ ANSWER is the character that chooses it, or nil."
   "The value of FORM, a menu item's property; nil when it signals."
   (condition-case nil (eval form t) (error nil)))
 
+(defun romacs-click-menu--typed (command)
+  "The best keys for COMMAND that a keyboard types, or nil."
+  (let ((keys (where-is-internal command nil t)))
+    (if (or (null keys) (romacs-key-hint-typed-p keys)) keys
+      (seq-find #'romacs-key-hint-typed-p (where-is-internal command)))))
+
 (defun romacs-click-menu--keys (definition properties)
   "The keys to show for DEFINITION, an item's with PROPERTIES, or nil."
   (if-let* ((keys (romacs-click-menu--ask (plist-get properties :keys)))
             ((stringp keys)))
       (substitute-command-keys keys)
     (when-let* (((symbolp definition)) ((commandp definition)) ((not (eq definition #'ignore)))
-                (keys (romacs-key-hint-key definition)))
-      (substring-no-properties (key-description keys)))))
+                (keys (romacs-click-menu--typed definition)))
+      (substring-no-properties (romacs-key-hint-description keys)))))
 
 (defun romacs-click-menu--item (label definition path properties)
   "The row of LABEL for DEFINITION, reached by PATH, with PROPERTIES."
