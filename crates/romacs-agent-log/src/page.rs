@@ -119,7 +119,8 @@ pub struct Page {
     pub torn: usize,
     pub unread: BTreeMap<String, usize>,
     /// The snapshot reaches the last log's EOF inside an unfinished line.
-    /// Every fill reports it so the chat can say a line is coming.
+    /// Every fill reports it. On the final fill, Lisp counts it as an
+    /// unread line in the audit or reports it in the issues log.
     pub writing: bool,
 }
 
@@ -165,8 +166,8 @@ struct Check {
 struct Hole {
     lo: Place,
     hi: Place,
-    /// Whether `hi` is just past a newline; else the bytes back to the
-    /// last newline before it are a line still being written.
+    /// Whether `hi` is just past a newline. A read limit can cut
+    /// through a line that is complete on disk.
     ended: bool,
     /// The window a line at `lo` may name and go on from the line before
     /// it: the last link before `lo` that begins one, and the results and
