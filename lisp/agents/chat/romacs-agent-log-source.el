@@ -431,7 +431,9 @@ separate and may repeat the turns in the records."
                      (eq imported (romacs-agent-imported session)) (eq romacs-agent-log--from 'import))
             (let ((inhibit-quit t))
               (romacs-agent-log--take-page page)
-              (romacs-agent-log--draw-above session (and (cdr page) 'transcript) (car page)))))
+              (romacs-agent-log--draw-above
+               session (and (cdr page) 'transcript)
+               (lambda () (funcall (car page)) (romacs-agent-log--apart))))))
       (romacs-agent-log-release-unclaimed buffer (cadr page)))))
 
 (defun romacs-agent-log--journal-earlier (session handle)

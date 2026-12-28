@@ -357,18 +357,55 @@ sys.stdin.read(1)" cache)))
       (should (= 1 (how-many "Last reply" (point-min) (point-max))))
       (should-not romacs-agent-log--from))))
 
+(defun romacs-agent-compressed--at-import (id root archive)
+  "Open the journal of ID in ROOT and page back as far as its imported ARCHIVE."
+  (require 'romacs-agent-agy)
+  (romacs-agent-compressed--journal root 0)
+  (let ((session (romacs-agent--make :id id :harness 'agy :provider "agy" :dir root :cwd root :state 'ended
+                                     :imported (list :harness 'codex :path archive))))
+    (with-current-buffer (romacs-agent-log-chat session)
+      (while romacs-agent-log--transcript (romacs-agent-log-earlier))
+      (current-buffer))))
+
+(ert-deftest romacs-agent-compressed-missing-prefix ()
+  (romacs-agent-compressed--with
+    (delete-file archive)
+    (setq chat (romacs-agent-compressed--at-import id root archive))
+    (with-current-buffer chat
+      (romacs-agent-log-earlier)
+      (should (string-match-p "is gone\n\n[^\n]*Question 1\n" (buffer-string))))))
+
 (ert-deftest romacs-agent-compressed-journal-prefix ()
   "Reaching an imported archive from a journal must not mask quit."
   (romacs-agent-compressed--with
-    (require 'romacs-agent-agy)
-    (setq session (romacs-agent--make :id id :harness 'agy :provider "agy" :dir root :cwd root :state 'ended
-                                     :imported (list :harness 'codex :path archive)))
-    (romacs-agent-compressed--journal root 0)
-    (setq chat (romacs-agent-log-chat session))
+    (setq chat (romacs-agent-compressed--at-import id root archive))
     (with-current-buffer chat
-      (while romacs-agent-log--transcript (romacs-agent-log-earlier))
       (romacs-agent-compressed--cancel-prefix chat)
-      (should (string-search "Question 1\n" (buffer-string))))))
+      (should (string-match-p "Last reply\n\n[^\n]*Question 1\n" (buffer-string))))))
+
+(ert-deftest romacs-agent-compressed-import-overlap ()
+  "The second reader wins. The first discards its page and closes its handle."
+  (romacs-agent-compressed--with
+    (setq chat (romacs-agent-compressed--at-import id root archive))
+    (with-current-buffer chat
+      (let ((romacs-agent-history-page '(1 65536 65536))
+            (prepare (symbol-function 'romacs-agent-log-prepare-imported))
+            (unpack (symbol-function 'romacs-agent-codex-history--unpack))
+            nested handles)
+        (cl-letf (((symbol-function 'romacs-agent-log-prepare-imported)
+                   (lambda (&rest args)
+                     (let ((page (apply prepare args)))
+                       (push (cadr page) handles)
+                       page)))
+                  ((symbol-function 'romacs-agent-codex-history--unpack)
+                   (lambda (path)
+                     (unless nested (setq nested t) (romacs-agent-log-earlier))
+                     (funcall unpack path))))
+          (romacs-agent-log-earlier))
+        (should (and (length= handles 2) (car handles) (cadr handles)))
+        (should (= (cadr handles) (car romacs-agent-log--transcript)))
+        (should-error (romacs--harness-log-fill (car handles) 'up 1 65536 65536))
+        (should (= 1 (how-many "Last reply" (point-min) (point-max))))))))
 
 (defun romacs-agent-compressed--switch (session root id same)
   "Switch SESSION to Agy with the SAME turns or other turns in its Claude log."
