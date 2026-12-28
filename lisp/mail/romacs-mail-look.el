@@ -342,68 +342,68 @@ grey of an unselected window's header line."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag
-  '((t :inherit romacs-layer-glass :box (:line-width (-1 . -1) :style flat-button)))
-  "Base face for mail tag chips."
+  '((t :inherit romacs-mail-muted))
+  "Face of a tag's name, which has a dot in the tag's own colour before it."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-inbox '((t :inherit (romacs-icons-blue romacs-mail-tag)))
-  "Tag chip face for `inbox'."
+  "Face of the dot of the tag `inbox'."
   :group 'romacs-mail)
 
-(defface romacs-mail-tag-unread '((t :inherit (romacs-icons-blue romacs-mail-tag) :weight bold))
-  "Tag chip face for `unread'."
+(defface romacs-mail-tag-unread '((t :inherit (romacs-icons-blue romacs-mail-tag)))
+  "Face of the dot of the tag `unread'."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-flagged '((t :inherit (warning romacs-mail-tag)))
-  "Tag chip face for `flagged'."
+  "Face of the dot of the tag `flagged'."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-spam '((t :inherit (error romacs-mail-tag)))
-  "Tag chip face for `spam'."
+  "Face of the dot of the tag `spam'."
   :group 'romacs-mail)
 
-(defface romacs-mail-tag-deleted '((t :inherit (error romacs-mail-tag) :strike-through t))
-  "Tag chip face for `deleted'."
+(defface romacs-mail-tag-deleted '((t :inherit (error romacs-mail-tag)))
+  "Face of the dot of the tag `deleted'."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-sent '((t :inherit (success romacs-mail-tag)))
-  "Tag chip face for `sent'."
+  "Face of the dot of the tag `sent'."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-draft '((t :inherit (romacs-working-waiting romacs-mail-tag)))
-  "Tag chip face for `draft'."
+  "Face of the dot of the tag `draft'."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-replied '((t :inherit (romacs-mail-muted romacs-mail-tag)))
-  "Tag chip face for `replied'."
+  "Face of the dot of the tag `replied'."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-attachment '((t :inherit (font-lock-constant-face romacs-mail-tag)))
-  "Tag chip face for `attachment'."
+  "Face of the dot of the tag `attachment'."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-0 '((t :inherit (romacs-icons-blue romacs-mail-tag)))
-  "Theme-derived palette chip face 0."
+  "Theme-derived face of a tag's dot, 0."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-1 '((t :inherit (romacs-icons-cyan romacs-mail-tag)))
-  "Theme-derived palette chip face 1."
+  "Theme-derived face of a tag's dot, 1."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-2 '((t :inherit (romacs-icons-green romacs-mail-tag)))
-  "Theme-derived palette chip face 2."
+  "Theme-derived face of a tag's dot, 2."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-3 '((t :inherit (font-lock-constant-face romacs-mail-tag)))
-  "Theme-derived palette chip face 3."
+  "Theme-derived face of a tag's dot, 3."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-4 '((t :inherit (font-lock-type-face romacs-mail-tag)))
-  "Theme-derived palette chip face 4."
+  "Theme-derived face of a tag's dot, 4."
   :group 'romacs-mail)
 
 (defface romacs-mail-tag-5 '((t :inherit (romacs-working-waiting romacs-mail-tag)))
-  "Theme-derived palette chip face 5."
+  "Theme-derived face of a tag's dot, 5."
   :group 'romacs-mail)
 
 (defconst romacs-mail--tag-faces
@@ -415,7 +415,10 @@ grey of an unselected window's header line."
     ("sent" . romacs-mail-tag-sent)
     ("draft" . romacs-mail-tag-draft)
     ("replied" . romacs-mail-tag-replied)
-    ("attachment" . romacs-mail-tag-attachment))
+    ("attachment" . romacs-mail-tag-attachment)
+    ;; What became of a mail, not what it is about: no colour of their own.
+    ("archived" . romacs-mail-tag)
+    ("muted" . romacs-mail-tag))
   "Built-in tag names mapped to semantic faces.")
 
 (defconst romacs-mail--palette-faces
@@ -633,9 +636,8 @@ kept readable at CONTRAST."
                                        '(:inherit romacs-mail-tag)))
     (let ((unread (romacs-ui-hue-colour romacs-mail--unread-hue)))
       (romacs-mail--set-spec 'romacs-mail-unread-mark (list :foreground unread) '(:inherit romacs-icons-blue))
-      (romacs-mail--set-spec 'romacs-mail-tag-unread
-                             (list :foreground unread :weight 'bold :inherit 'romacs-mail-tag)
-                             '(:inherit (romacs-icons-blue romacs-mail-tag) :weight bold)))
+      (romacs-mail--set-spec 'romacs-mail-tag-unread (list :foreground unread :inherit 'romacs-mail-tag)
+                             '(:inherit (romacs-icons-blue romacs-mail-tag))))
     (let ((amber (romacs-ui-hue-colour romacs-mail--amber-hue))
           (chain (romacs-ui-hue-colour 38)))
       (romacs-mail--set-spec 'romacs-mail-flag-mark (list :foreground amber) '(:inherit warning))
@@ -661,20 +663,26 @@ kept readable at CONTRAST."
       (aref romacs-mail--palette-faces
             (mod (sxhash-equal tag) (length romacs-mail--palette-faces)))))
 
-(defconst romacs-mail-tag-chip-cols 18
-  "Widest a tag chip is: a longer tag's name ends in `…'.")
+(defun romacs-mail-tag-dot (tag)
+  "A dot in the colour of TAG: small, a column wide in any font, and not the
+one of an unread mail."
+  (propertize "•" 'face (romacs-mail-tag-face tag)))
+
+(defconst romacs-mail-tag-chip-cols 18 "Widest a tag is with its dot: a longer one's name ends in `…'.")
+(defconst romacs-mail--chip-least 5 "Fewest columns a cut tag takes: its dot, a space, two letters, `…'.")
+(defconst romacs-mail--tag-gap "  " "What parts two tags.")
 
 (defun romacs-mail-format-tag (tag &optional cols)
-  "Format TAG as a coloured chip string, at most COLS wide (by default
+  "Format TAG as a dot in its colour and its name, at most COLS wide (by default
 `romacs-mail-tag-chip-cols'; t for its whole name)."
   (let* ((cols (or cols romacs-mail-tag-chip-cols))
          (name (if (eq cols t) tag (romacs-mail-truncate-width tag (- cols 2)))))
-    (propertize (concat " " name " ") 'face (romacs-mail-tag-face tag)
+    (propertize (concat (romacs-mail-tag-dot tag) (propertize (concat " " name) 'face 'romacs-mail-tag))
                 'help-echo (and (not (equal name tag)) tag))))
 
 (defun romacs-mail-format-tags (tags)
-  "Format TAGS (a list or vector of strings) as space-separated chips."
-  (mapconcat #'romacs-mail-format-tag tags " "))
+  "Format TAGS (a list or vector of strings) one after the other."
+  (mapconcat #'romacs-mail-format-tag tags romacs-mail--tag-gap))
 
 (defun romacs-mail-visible-tags (tags hidden)
   "Return deduplicated sorted TAGS excluding any string in HIDDEN."
@@ -685,9 +693,6 @@ kept readable at CONTRAST."
         (push tag kept)))
     (sort kept #'string<)))
 
-(defconst romacs-mail--chip-least 5
-  "Fewest columns a cut chip takes: a space, two letters, `…', a space.")
-
 (defun romacs-mail-format-tags-bounded (tags hidden max-cols)
   "Format visible TAGS (excluding HIDDEN), sorted, within MAX-COLS columns.
 Chips keep their order at every width: whole ones while they fit, then
@@ -697,7 +702,7 @@ more.  A whole chip gives way when what follows it could not show."
          (chips (mapcar #'romacs-mail-format-tag tags))
          (whole 0) (used 0) (line nil))
     (cl-loop for chip in chips
-             for width = (+ used (if (zerop whole) 0 1) (string-width chip))
+             for width = (+ used (if (zerop whole) 0 (length romacs-mail--tag-gap)) (string-width chip))
              while (<= width max-cols)
              do (setq used width whole (1+ whole)))
     (while (not (setq line (romacs-mail--chips-ending chips tags whole max-cols)))
@@ -708,21 +713,21 @@ more.  A whole chip gives way when what follows it could not show."
   "The first WHOLE of CHIPS, then the next of TAGS cut to the room left and
 a `+N' for the rest, in MAX-COLS; nil when what follows the whole chips
 cannot show, unless there are none."
-  (let* ((more (lambda (n) (propertize (format " +%d " n) 'face 'romacs-mail-tag)))
-         (line (mapconcat #'identity (take whole chips) " "))
+  (let* ((more (lambda (n) (propertize (format "+%d" n) 'face 'romacs-mail-tag)))
+         (line (mapconcat #'identity (take whole chips) romacs-mail--tag-gap))
          (rest (nthcdr whole tags))
-         (sep (if (> whole 0) 1 0))
-         (reserve (if (cdr rest) (1+ (string-width (funcall more (length (cdr rest))))) 0))
-         (room (- max-cols (string-width line) sep reserve)))
+         (sep (if (> whole 0) romacs-mail--tag-gap ""))
+         (reserve (if (cdr rest) (+ (length romacs-mail--tag-gap) (string-width (funcall more (length (cdr rest))))) 0))
+         (room (- max-cols (string-width line) (length sep) reserve)))
     (when (and rest (>= room romacs-mail--chip-least))
-      (setq line (concat line (make-string sep ?\s)
+      (setq line (concat line sep
                          (romacs-mail-format-tag (car rest) (min room romacs-mail-tag-chip-cols)))
             rest (cdr rest)))
     (if (null rest)
         line
-      (let ((tail (funcall more (length rest))))
-        (cond ((<= (+ (string-width line) (if (string-empty-p line) 0 1) (string-width tail)) max-cols)
-               (concat line (if (string-empty-p line) "" " ") tail))
+      (let ((tail (concat (if (string-empty-p line) "" romacs-mail--tag-gap) (funcall more (length rest)))))
+        (cond ((<= (+ (string-width line) (string-width tail)) max-cols)
+               (concat line tail))
               ((= whole 0) (if (string-empty-p line) "" line)))))))
 
 ;;; Quoted text

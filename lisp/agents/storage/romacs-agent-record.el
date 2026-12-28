@@ -33,12 +33,13 @@ the image's, not the message's text.")
 
 (defun romacs-agent--text-of (content)
   "The text of a message CONTENT: a string or a vector of blocks, images'
-captions left out."
-  (if (stringp content) content
-    (mapconcat (lambda (block)
-                 (let ((text (and (hash-table-p block) (gethash "text" block))))
-                   (if (and text (not (string-match-p romacs-agent--image-caption-regexp text))) text "")))
-               content "")))
+captions left out. Other shapes give the empty string."
+  (if (not (vectorp content)) (if (stringp content) content "")
+    (let ((attached (seq-some (lambda (block) (and (hash-table-p block) (not (gethash "text" block)))) content)))
+      (mapconcat (lambda (block)
+                   (let ((text (and (hash-table-p block) (gethash "text" block))))
+                     (if (and (stringp text) (not (and attached (string-match-p romacs-agent--image-caption-regexp text))))
+                         text ""))) content ""))))
 
 (defun romacs-agent--message-sender-of (from sender-fields)
   "Decode a journal message's FROM object into a plist.
@@ -150,14 +151,17 @@ STEER is non-nil when the journal already records a turn under way.
 SENDER-FIELDS as for `romacs-agent--message-sender-of'."
   (let ((request (gethash "romacsRequest" input))
         (messages (romacs-agent--messages-of (gethash "romacsMessages" input) sender-fields))
+        (notice (gethash "romacsNotice" input))
         (own (romacs-agent--value (gethash "romacsOwn" input)))
-        (queued (romacs-agent--value (gethash "romacsQueued" input)))
-        (uuid (romacs-agent--value (gethash "uuid" input))))
-    (when (or request messages (stringp uuid))
+        (queued (gethash "romacsQueued" input)) (uuid (gethash "uuid" input)))
+    (when (or request messages notice own (stringp queued) (stringp uuid))
       (append (and request (list :request request))
               (when-let* ((brief (gethash "romacsHandoff" input)) ((stringp brief))) (list :handoff brief))
               (and (stringp queued) (list :queued queued))
               (and (stringp uuid) (list :uuid uuid))
+              (and notice (list :arrivals (when (hash-table-p notice)
+                                            (list (list :from (gethash "from" notice) :state (gethash "state" notice)
+                                                        :text (gethash "text" notice))))))
               (and messages (list :messages messages))
               (and own (list :own own))
               (and steer (list :steer t))))))

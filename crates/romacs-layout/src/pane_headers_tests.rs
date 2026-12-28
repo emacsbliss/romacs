@@ -80,6 +80,25 @@ fn each_window_paints_its_header_as_its_tab_line() {
 }
 
 #[test]
+fn state_glyphs_use_their_own_pill_background_even_with_the_same_ink() {
+    let mut pane = header(1, 0, 0, "[]");
+    let fills = [[230, 160, 40], [80, 190, 210]];
+    for (segment, background) in [0, 2].into_iter().zip(fills) {
+        pane.marks.segments[segment].pill = Some(Pill { background, radius: 4, foreground: Some(ACTIVE), border: None });
+    }
+    let painted = paint(&frame(vec![pane]));
+    let colours: Vec<_> = painted.glyph_list().iter().filter_map(|glyph| match glyph {
+        FrameGlyph::Char { row_role: GlyphRowRole::TabLine, face_id, .. } => {
+            let face = &painted.faces[face_id];
+            Some((face.foreground, face.background))
+        }
+        _ => None,
+    }).collect();
+    let [state, vc] = fills.map(|fill| (crate::color(ACTIVE), crate::color(fill)));
+    assert_eq!(colours, [state, state, vc, vc]);
+}
+
+#[test]
 fn headers_on_one_background_publish_its_palette_once() {
     let one = frame(vec![header(1, 0, 1, "main.rs")]);
     let both = frame(vec![header(1, 0, 1, "main.rs"), header(2, 300, 1, "lib.rs")]);

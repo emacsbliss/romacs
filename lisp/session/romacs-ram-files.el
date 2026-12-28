@@ -6,10 +6,10 @@
 ;; A file under /dev/shm or $XDG_RUNTIME_DIR lives in memory only: pass
 ;; decrypts an entry there for editing so that it never reaches a disk.
 ;; Warm restart never writes a buffer visiting one, its text or its undo,
-;; into a session image or a checkpoint (warm-restart-kept-out.el): the
-;; restart goes ahead without it, and the restored session names it when
-;; its text was unsaved.  `romacs-defaults-mode' also keeps such a
-;; buffer from making a backup or an auto-save.
+;; into a session image or a checkpoint (warm-restart-kept-out.el).
+;; A planned restart needs consent to leave unsaved text behind.
+;; `romacs-defaults-mode' also keeps such a buffer from making a backup
+;; or an auto-save.
 
 ;;; Code:
 

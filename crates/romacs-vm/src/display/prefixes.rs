@@ -94,10 +94,11 @@ impl Vm {
             if let Some(width) = widths.into_iter().next().flatten() { return Ok(Some(Prefix::Space(width))); }
         }
         let string = if self.str_view(spec).is_some() { spec } else { value };
-        self.prefix_string(string, width, shown)
+        Ok(self.decoration_text(string, width, &shown.table, &mut shown.merged)?.map(Prefix::Text))
     }
 
-    fn prefix_string(&mut self, value: Value, width: usize, shown: &mut ShownText) -> Result<Option<Prefix>> {
+    pub(super) fn decoration_text(&mut self, value: Value, width: usize, table: &super::TableRef,
+                                  merged: &mut std::collections::HashMap<u64, super::FaceHandle>) -> Result<Option<Vec<(char, super::FaceHandle)>>> {
         let Some(string) = self.str_view(value) else { return Ok(None) };
         let count = string.len();
         self.note_string(value);
@@ -116,17 +117,17 @@ impl Vm {
             self.note_read(invisible);
             if invisible == Value::NIL || crate::prim::Leaf::new(self).invisible_kind(invisible).map_err(crate::forwarded::fault_text)? == 0 {
                 self.note_read(face);
-                let handle = self.face_handle(self.face_table(&shown.table), &mut shown.merged, face);
+                let handle = self.face_handle(self.face_table(table), merged, face);
                 let chars = self.str_view_from(value, index).ok_or("missing prefix run")?;
                 for c in chars.chars().take((through - index).min(width - glyphs.len())) {
                     let ch = char::from_u32(c).unwrap_or(char::REPLACEMENT_CHARACTER);
-                    if ch == '\n' { return Ok((!glyphs.is_empty()).then_some(Prefix::Text(glyphs))); }
+                    if ch == '\n' { return Ok((!glyphs.is_empty()).then_some(glyphs)); }
                     glyphs.push((ch, handle));
                 }
             }
             index = through;
         }
-        Ok((!glyphs.is_empty()).then_some(Prefix::Text(glyphs)))
+        Ok((!glyphs.is_empty()).then_some(glyphs))
     }
 }
 

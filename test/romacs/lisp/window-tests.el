@@ -1,7 +1,71 @@
 ;;; window-tests.el --- Window placement and resizing tests -*- lexical-binding: t -*-
 
 (require 'ert)
+(require 'ert-x)
+(require 'edebug)
+(require 're-builder)
 (require 'romacs-display)
+(require 'image-dired-tags)
+(require 'log-edit)
+(require 'romacs-list)
+(require 'romacs-markdown-mode)
+
+(ert-deftest window-page-defaults-on-file-visits ()
+  (let ((romacs-page-defaults t))
+    (ert-with-temp-directory dir :suffix "-pages"
+      (pcase-dolist (`(,name ,mode ,width . ,local)
+                     '(("notes.md" romacs-markdown-mode 100)
+                       ("notes.org" org-mode 100)
+                       ("notes.txt" text-mode 100)
+                       ("code.el" emacs-lisp-mode 120)
+                       ("changes.diff" diff-mode nil)
+                       ("custom.txt" text-mode 88 88)
+                       ("full.txt" text-mode nil nil)))
+        (let ((file (expand-file-name name dir)))
+          (with-temp-file file
+            (when local (insert (format "-*- romacs-measure: %S -*-\n" (car local)))))
+          (with-current-buffer (find-file-noselect file)
+            (unwind-protect
+                (progn
+                  (should (eq major-mode mode))
+                  (should (equal romacs-measure width))
+                  (let ((romacs-page-defaults nil))
+                    (normal-mode)
+                    (should (equal romacs-measure (car local)))))
+              (kill-buffer)))))
+      (with-current-buffer (dired-noselect dir)
+        (unwind-protect (should-not romacs-measure) (kill-buffer))))
+    (cl-letf (((default-value 'romacs-measure) 80))
+      (with-temp-buffer
+        (text-mode)
+        (should (equal romacs-measure 80))))
+    (with-temp-buffer
+      (pcase-dolist (`(,mode . ,width) '((text-mode . 100) (emacs-lisp-mode . 120) (diff-mode)))
+        (funcall mode)
+        (should (equal romacs-measure width))))
+    (dolist (mode '(romacs-list-mode log-edit-mode image-dired-edit-mode edebug-eval-mode))
+      (with-temp-buffer
+        (funcall mode)
+        (should-not romacs-measure)))
+    (let ((romacs-page-defaults nil))
+      (with-temp-buffer
+        (romacs-markdown-view-mode)
+        (should (equal romacs-measure 100))))))
+
+(ert-deftest window-re-builder-keeps-full-width-across-syntax-changes ()
+  (save-window-excursion
+    (let ((romacs-page-defaults t)
+          (reb-buffer (generate-new-buffer-name "*RE-Builder*"))
+          (reb-re-syntax 'read)
+          reb-target-buffer reb-target-window reb-window-config)
+      (unwind-protect
+          (progn
+            (re-builder)
+            (should-not romacs-measure)
+            (reb-change-syntax 'rx)
+            (should (eq major-mode 'reb-lisp-mode))
+            (should-not romacs-measure))
+        (when (get-buffer reb-buffer) (kill-buffer reb-buffer))))))
 
 (ert-deftest romacs-display-buffer-beside-preserves-work ()
   (save-window-excursion
@@ -33,6 +97,23 @@
           (should-not (romacs-display-buffer-beside buffer))
           (should (eq (selected-window) focus))
           (should (eq (window-buffer beside) buffer)))))))
+
+(ert-deftest romacs-unsupported-layout-commands-preserve-windows ()
+  (save-window-excursion
+    (delete-other-windows)
+    (split-window-right)
+    (split-window-below)
+    (let ((windows (window-list))
+          (edges (mapcar #'window-pixel-edges (window-list))))
+      (dolist (command '(window-layout-transpose rotate-windows rotate-windows-back
+                         window-layout-rotate-clockwise window-layout-rotate-anticlockwise
+                         window-layout-flip-leftright window-layout-flip-topdown))
+        (let ((failure (should-error (call-interactively command))))
+          (should (equal windows (window-list)))
+          (should (equal edges (mapcar #'window-pixel-edges windows)))
+          (should (eq (car failure) 'user-error)))))
+    (dolist (key '("t" "o" "r" "f"))
+      (should-not (keymap-lookup window-prefix-map key)))))
 
 (ert-deftest romacs-delete-other-windows-preserves-subtree-height ()
   (save-window-excursion

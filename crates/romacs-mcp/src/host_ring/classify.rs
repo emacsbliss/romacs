@@ -219,6 +219,12 @@ pub(super) fn rpc_error_message(val: &Json) -> Option<String> {
 }
 
 pub(super) fn result_error(payload: &Json) -> Option<String> {
+    if payload.get("type").and_then(Json::as_str) == Some("result")
+        && payload.get("subtype").and_then(Json::as_str) == Some("error_during_execution")
+        && payload.get("terminal_reason").and_then(Json::as_str).is_some_and(|s| s.starts_with("aborted_"))
+    {
+        return Some("Interrupted".to_owned());
+    }
     if payload.get("is_error").and_then(Json::as_bool) == Some(true) {
         if let Some(arr) = payload.get("errors").and_then(Json::as_array) {
             let joined: Vec<String> = arr

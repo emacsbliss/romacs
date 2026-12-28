@@ -204,15 +204,16 @@ WORDS are of `romacs-agent-board--search-words'."
               (setq parent (gethash parent parents)))))))
     asks))
 
-(defun romacs-agent-board--sorted (summaries keys)
-  "SUMMARIES by the rank of their KEYS' group (a table), then the newest first."
+(defun romacs-agent-board--sorted (summaries ranks)
+  "SUMMARIES by group, then state within the group, newest first in each.
+RANKS holds each pair of ranks.  The index pages in this order before
+any rows are drawn (see `urgency' in rows/index/view.rs)."
   (sort (copy-sequence summaries)
         (lambda (a b)
-          (let ((x (romacs-agent-board--rank (gethash a keys)))
-                (y (romacs-agent-board--rank (gethash b keys))))
-            (if (= x y)
-                (> (or (romacs-agent-summary-last-time a) 0) (or (romacs-agent-summary-last-time b) 0))
-              (< x y))))))
+          (let ((x (gethash a ranks)) (y (gethash b ranks)))
+            (cond ((/= (car x) (car y)) (< (car x) (car y)))
+                  ((/= (cdr x) (cdr y)) (< (cdr x) (cdr y)))
+                  (t (> (or (romacs-agent-summary-last-time a) 0) (or (romacs-agent-summary-last-time b) 0))))))))
 
 (defun romacs-agent-board--parent-filter-p (words)
   "Whether WORDS of `romacs-agent-board--search-words' select a parent."
@@ -289,12 +290,18 @@ WORDS are VIEW's, by `romacs-agent-board--search-words'."
   "Index SESSIONS and HISTORY, sorting only visible candidates for REMOTE.
 Keep all descendants for worker requests, including across state groups."
   (let ((children (romacs-agent-board--children-of sessions))
-        (priorities (make-hash-table :test #'eq))
+        (ranks (make-hash-table :test #'eq))
         (keys (make-hash-table :test #'eq))
         (children-p (and remote (romacs-agent-board--include-children-p)))
         candidates cwds)
     (dolist (session sessions)
-      (puthash session (romacs-agent-summary-state-key session) keys)
+      (let ((key (romacs-agent-summary-state-key session)))
+        ;; Losing the supervisor hides an unread result behind `detached'.
+        (when (and (eq key 'detached)
+                   (romacs-agent--unseen-p (romacs-agent-summary-seen-seq session)
+                                           (or (romacs-agent-summary-done-seq session) 0)))
+          (setq key (or (romacs-agent-board--result session) key)))
+        (puthash session key keys))
       (when (or (not remote)
                 (and (eq (eq (gethash session keys) 'settled) (and romacs-agent-board--settled t))
                      (or children-p (null (romacs-agent-summary-parent session)))))
@@ -304,10 +311,9 @@ Keep all descendants for worker requests, including across state groups."
       (push (plist-get item :cwd) cwds))
     (let ((asks (romacs-agent-board--worker-asks sessions keys)))
       (dolist (session candidates)
-        (puthash session (romacs-agent-board--priority (gethash session keys)
-                                                      (gethash (romacs-agent-summary-id session) asks))
-                 priorities))
-      (let* ((sorted (romacs-agent-board--sorted (nreverse candidates) priorities))
+        (let ((key (romacs-agent-board--priority (gethash session keys) (gethash (romacs-agent-summary-id session) asks))))
+          (puthash session (cons (romacs-agent-board--group-rank key session) (romacs-agent-board--rank key)) ranks)))
+      (let* ((sorted (romacs-agent-board--sorted (nreverse candidates) ranks))
              (roots (seq-filter (lambda (session) (null (romacs-agent-summary-parent session))) sorted)))
         (list sorted children asks roots history (romacs-agent-board--projects cwds) keys)))))
 
@@ -365,34 +371,22 @@ Each row is a plist of :kind (`thread', `history' or `more'),
 
 ;;; Header
 
-(defun romacs-agent-board--at-work (rows)
-  "How many threads of ROWS need the user and how many others work, or nil."
-  (let* ((others (cl-remove 'needs rows :key #'romacs-agent-board--own-section))
-         (needs (- (length rows) (length others)))
-         (working (car (romacs-agent-board--counts others)))
-         (said (delq nil (list (and (> needs 0) (propertize (format "%d need%s you" needs (if (= needs 1) "s" ""))
-                                                            'face 'romacs-agent-approval))
-                               (and (> working 0) (propertize (format "%d working" working) 'face 'romacs-popup-also))))))
-    (and said (string-join said (propertize " · " 'face 'romacs-popup-also)))))
-
-(defun romacs-agent-board--calm-p (rows)
-  "Whether ROWS, the whole board's and all read, hold nothing for the user."
-  (and rows
-       (not (or romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project
-                (romacs-agent-board--reading-p)))
-       (cl-notany #'romacs-agent-board--needs-you-p rows)))
-
 (defun romacs-agent-board--summary (width rows)
-  "What the header of ROWS says at its right, WIDTH columns wide."
-  (let* (;; Those the store holds past the ones drawn count too.
-         (count (+ (cl-count-if (lambda (r) (memq (plist-get r :kind) '(thread history))) rows)
-                   romacs-agent-board--more-sessions))
-         (said (or (romacs-agent-board--at-work rows)
-                   (propertize (romacs-counted count "session") 'face 'romacs-popup-also))))
-    ;; A narrow board has no room for it beside its name.
-    (if (and (>= width 48) (romacs-agent-board--calm-p rows))
-        (concat (propertize "nothing needs you · " 'face 'romacs-popup-also) said)
-      said)))
+  "Count ROWS in Needs you, then other work, for WIDTH columns.
+Use the sections on screen even while a move is held."
+  (let ((needs 0) (working 0) (count romacs-agent-board--more-sessions))
+    (dolist (row rows)
+      (cond ((eq (plist-get row :section) 'needs) (cl-incf needs))
+            ((memq (plist-get row :key) romacs-agent-ui--live-keys) (cl-incf working)))
+      (when (memq (plist-get row :kind) '(thread history)) (cl-incf count)))
+    (let ((attention (when (or (> needs 0)
+                               (and rows (>= width 48)
+                                    (not (or romacs-agent-board--settled romacs-agent-board--words
+                                             romacs-agent-board--project (romacs-agent-board--reading-p)))))
+                       (romacs-agent-board--attention-text needs)))
+          (activity (cond ((> working 0) (propertize (format "%d working" working) 'face 'romacs-ui-card-note))
+                          ((zerop needs) (propertize (romacs-counted count "session") 'face 'romacs-popup-also)))))
+      (string-join (delq nil (list attention activity)) (propertize " · " 'face 'romacs-popup-also)))))
 
 (defun romacs-agent-board--header (width rows)
   "Name the view and count its ROWS on one line WIDTH columns wide."

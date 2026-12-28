@@ -51,7 +51,7 @@
 (defun romacs-agent-complete--facts (start)
   "Describe the slash token from START to point."
   (let ((plan (romacs-attach-plan 'agent-chat nil romacs-attach-items)))
-    (list :pickers (mapcar #'car romacs-agent-complete--commands)
+    (list :local t :pickers (mapcar #'car romacs-agent-complete--commands)
           :has-native-images (seq-some (lambda (item) (eq (plist-get (cdr item) :kind) 'image)) plan)
           :appends-text (seq-some
                          (lambda (item)

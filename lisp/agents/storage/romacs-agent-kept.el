@@ -301,6 +301,8 @@ Keep SESSION's own results for any sequence it already has."
                                       collect end))
                 :key #'car :lessp #'>))))
 
+(declare-function romacs-agent--codex-delivery-p "romacs-agent-codex-decode" (item))
+
 (defun romacs-agent--tail-answer (session records)
   "Find a Codex reply outside RECORDS for the first main turn they close.
 Stop at that turn's start.  Another turn's reply must never stand in."
@@ -319,7 +321,8 @@ Stop at that turn's start.  Another turn's reply must never stand in."
                                ("turn/started" (equal (map-nested-elt out '("params" "turn" "id")) id))
                                ("item/completed"
                                 (and (equal (map-nested-elt out '("params" "turnId")) id)
-                                     (equal (map-nested-elt out '("params" "item" "type")) "agentMessage")))))))))
+                                     (equal (map-nested-elt out '("params" "item" "type")) "agentMessage")
+                                     (not (romacs-agent--codex-delivery-p (map-nested-elt out '("params" "item"))))))))))))
               ((< (gethash "seq" record) (gethash "seq" (car records))))
               ((equal (map-nested-elt record '("out" "method")) "item/completed")))
     record))

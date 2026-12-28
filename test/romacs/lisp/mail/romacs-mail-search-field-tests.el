@@ -597,7 +597,7 @@ It keeps those of a preview for a moment: only a number that stays is its last."
 ;; key and what a word is then not seen, here `or' in quotes.
 (ert-deftest romacs-mail-search-field-tells-keys-from-words ()
   (romacs-mail-search-field-tests--with 60
-    (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda (_) 160)) ((symbol-function 'romacs-list-columns) (lambda (_) 200)))
+    (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda () 160)) ((symbol-function 'romacs-list-columns) (lambda (_) 200)))
       (let* ((typed nil) (mark (string-trim (romacs-ui-field-mark)))
              (look (lambda () (setq typed (romacs-mail-search-field-tests--accented (point-min) (point-max))))))
         (pcase-dolist (`(,keys . ,accented)
@@ -628,7 +628,7 @@ nothing having been searched for that."
 ;; there as `E' or `/' opens on what is not changed.
 (ert-deftest romacs-mail-search-field-says-how-many-there-are ()
   (romacs-mail-search-field-tests--with 60
-    (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda (_) 60))) ; A batch frame has 16.
+    (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda () 60))) ; A batch frame has 16.
       (romacs-mail-search--fit)
       (cl-flet ((says (count query)
                   (set-buffer (window-buffer))
@@ -644,7 +644,7 @@ nothing having been searched for that."
         (says "1 thread" "boats / 100")
         (should (equal (romacs-mail-search-field-tests--noted "/ <f6> C-g") "1 thread"))
         ;; Its number alone where the rest has no room.
-        (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda (_) (+ (string-width (romacs-ui-field-mark)) (length "boats / 100") 5))))
+        (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda () (+ (string-width (romacs-ui-field-mark)) (length "boats / 100") 5))))
           (romacs-mail-search--fit)
           (says "1" "boats / 100"))))))
 
@@ -663,7 +663,7 @@ nothing having been searched for that."
 ;; it and not counted.
 (ert-deftest romacs-mail-search-field-says-how-many-there-are-now ()
   (romacs-mail-search-field-tests--with 30
-    (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda (_) 60)))
+    (cl-letf (((symbol-function 'romacs-page-field-columns) (lambda () 60)))
       (let ((list (current-buffer)) (count 30))
         (pcase-dolist (`(,keys . ,over) '(("E <f6> C-g" . field) ("/ <f6> C-g" . field) ("E <f6> C-g" . prompt) ("/ <f6> C-g" . prompt)))
           (cl-letf (((symbol-function 'romacs-ui-field--room-p) (lambda (_) (eq over 'field))))
@@ -742,29 +742,26 @@ nothing having been searched for that."
         (should (equal (romacs-mail-search-field-tests--field) "*"))
         (should (equal (cdr (romacs-mail-search-field-tests--view)) (cdr before)))))))
 
-;; Red when a list that no window showed as it was made has its field as wide as
-;; the window.
-(ert-deftest romacs-mail-search-field-is-as-wide-however-its-list-is-opened ()
-  (romacs-mail-search-field-tests--with 20
-    (cl-letf (((symbol-function 'window-measure-room) (lambda (&rest _) 30)))
-      (dolist (keys '(nil "s lamps RET" "s boats <f5> RET"))
-        (switch-to-buffer (get-buffer-create "*scratch*"))
-        (use-local-map (define-keymap "s" #'romacs-mail-search))
-        (if keys (romacs-mail-search-field-tests--type keys) (romacs-mail-search "subject:lamps"))
-        (set-buffer (window-buffer))
-        (cl-flet ((field () (buffer-substring (point-min) (romacs-list-rows--from))))
-          (let ((shown (field)))
-            (romacs-mail-search--draw-field)
-            (should (equal-including-properties shown (field))))))
-      ;; What is said without rows starts where the field does, as that moves.
-      (romacs-mail-search-field-tests--list "nothinghere")
-      (dolist (room '(30 50))
-        (cl-letf (((symbol-function 'window-measure-room) (lambda (&rest _) room)))
-          (romacs-mail-search--resized (selected-window))
-          (cl-flet ((left (at) (car (plist-get (cdr (get-text-property at 'romacs-block)) :pad))))
-            (goto-char (point-min))
-            (search-forward "No matching threads")
-            (should (equal (+ (romacs-ui-space 'l) (/ room 2)) (left (match-beginning 0))))))))))
+;; Red when rows stay cut for a narrower window that shows the list no more, whose
+;; leaving changes no size, or, zoomed, are where the smaller text had them: a
+;; page's columns are then as many.
+(ert-deftest romacs-mail-search-field-rows-are-cut-to-what-shows-them ()
+  (romacs-mail-identity-tests--with (list (list "100" "m100" (make-string 200 ?x)))
+    (romacs-mail-search-field-tests--list "*")
+    (let ((list (current-buffer)))
+      (cl-flet ((subject () (romacs--run-window-change-functions)
+                         (with-current-buffer list (aref (plist-get (car (romacs-list-shown-rows)) :cells) 4))))
+        (split-window-right 30)
+        (let ((both (cl-count ?x (subject))))
+          (switch-to-buffer (get-buffer-create "*scratch*"))
+          (should (< both (cl-count ?x (subject)))))
+        (switch-to-buffer list)
+        (delete-other-windows)
+        (let* ((before (subject)) (at (text-property-not-all 0 (length before) 'display nil before))
+               (columns (car (romacs-mail-find-buffer-metrics list))))
+          (cl-letf (((symbol-function 'romacs-mail-find-buffer-metrics) (lambda (_) (cons columns 2))))
+            (run-hooks 'text-scale-mode-hook)
+            (should-not (equal (get-text-property at 'display before) (get-text-property at 'display (subject))))))))))
 
 ;; Defect: the field, asked for after a jump to the end, is over threads from the
 ;; middle, and goes out of sight as those before them come.

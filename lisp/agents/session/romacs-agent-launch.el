@@ -149,15 +149,11 @@ prompt as SESSION's harness reads it."
     (unless (= id (romacs-agent--next-request-id session)) (throw 'defer-input t)))
   (setf (romacs-agent-requests session) id))
 
-(defun romacs-agent--input (session text &optional images messages own queued joined skills)
-  "Write TEXT to SESSION's persistent harness, with the attached IMAGES.
-MESSAGES, when given, are deliveries from other sessions.  OWN names a
-prompt Romacs supplies.  QUEUED names the persisted queue entry, JOINED
-those joined with it (`romacs-agent--write-queue-group').
-The harness reads the delivery envelopes and any renewal brief.  The
-journal keeps the original text, file paths, and metadata for replay.
-SKILLS lists names to invoke only on the wire.
-Both encodings use the same request id and turn uuid."
+(defun romacs-agent--input (session text &optional images messages own queued joined skills notice)
+  "Write TEXT and IMAGES to SESSION.  MESSAGES are other sessions' deliveries,
+OWN a Romacs prompt and NOTICE a watch or restart report.  QUEUED and JOINED
+name the persisted items.  The journal keeps the original text and metadata.
+The harness gets envelopes, SKILLS and any renewal brief under the same id."
   (let* ((connection (romacs-agent-connection session))
          (romacs-agent--message-uuid (romacs-agent--uuid))
          (compact (romacs-agent--compact-input session text images own messages))
@@ -167,9 +163,8 @@ Both encodings use the same request id and turn uuid."
          (id (romacs-agent--next-request-id session))
          (record (funcall encode session text id))
          (prompt (romacs-agent--prepare-prompt text messages (float-time) session))
-         (brief (and (romacs-agent--work-turn-p own)
-                     (romacs-agent-brief session)))
-         (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt) :brief brief))
+         (brief (and (romacs-agent--work-turn-p own) (romacs-agent-brief session)))
+         (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt) :brief brief :notice notice))
          ;; Resolve the parent before handing the request to the transport.
          (answering (romacs-agent--turn-answers own (cdr prompt) (romacs-agent-answering session)))
          (turn-uuid nil))

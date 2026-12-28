@@ -4,6 +4,19 @@
 (require 'cl-lib)
 (require 'romacs-markdown-mode)
 
+(ert-deftest romacs-markdown-replace-space-between-links ()
+  (with-temp-buffer
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (romacs-markdown-mode)
+      (insert "[a](x) ")
+      (save-excursion (insert "[b](y)"))
+      (font-lock-ensure)
+      (execute-kbd-macro "\177")
+      (font-lock-ensure)
+      (execute-kbd-macro "Z")
+      (should (equal (buffer-string) "[a](x)Z[b](y)")))))
+
 (ert-deftest romacs-markdown-link-edit-detects-changes-during-prompt ()
   (with-temp-buffer
     (insert "See [a](x)")

@@ -480,6 +480,13 @@ Anything less might crash Romacs.")
   (* window-safe-min-width
      (frame-char-size (window-normalize-window window) t)))
 
+(defcustom romacs-page-defaults t
+  "Whether text and programming modes start with a centred page.
+Set this to nil for the whole window.  For a single mode or buffer,
+set `romacs-measure' locally instead."
+  :type 'boolean
+  :group 'windows)
+
 (defcustom romacs-measure nil
   "The most columns a window as wide as its frame gives this buffer's lines.
 The buffer’s font sets the column width.  A wider window centres the
@@ -493,6 +500,12 @@ its buffer, `(setq-local romacs-measure 72)'."
   :safe (lambda (value) (or (null value) (natnump value)))
   :local t
   :group 'windows)
+
+(defun romacs-set-page-default (columns)
+  "Request COLUMNS at mode entry unless a default width was chosen.
+A derived mode, mode hook or file can still set `romacs-measure' to nil."
+  (when (and romacs-page-defaults (null romacs-measure))
+    (setq-local romacs-measure columns)))
 
 (defun window-measure-room (&optional window measure)
   "Return the pixels WINDOW keeps beside its text, past fringes and margins.
@@ -5333,19 +5346,20 @@ the window has never shown before."
   :version "31.1"
   :group 'windows)
 
+(defun romacs-frame-shown-p (frame)
+  "Non-nil when FRAME is live and it and each of its ancestors is visible."
+  (when (frame-live-p frame)
+    (while (and frame (eq (frame-visible-p frame) t)) (setq frame (frame-parent frame)))
+    (null frame)))
+
 (defun window--quit-restore-select-window (window &optional frame)
-  "Select WINDOW after having quit another one.
-Do not select an inactive minibuffer window."
-  (when (and (window-live-p window)
-             (or (not (window-minibuffer-p window))
-                 (minibuffer-window-active-p window)))
-    ;; If WINDOW is not on the selected frame, don't switch to
-    ;; another frame.
-    (unless (and (eq frame (selected-frame))
-		 (not (eq frame (window-frame window))))
-      (setq frame (window-frame window))
-      (set-frame-selected-window frame window)
-      (select-frame frame))))
+  "Restore a visible WINDOW without leaving FRAME if still selected."
+  (when-let* ((target (and (window-live-p window) (window-frame window)))
+              ((romacs-frame-shown-p target))
+              ((or (eq frame target) (not (eq frame (selected-frame)))))
+              ((or (not (window-minibuffer-p window)) (minibuffer-window-active-p window))))
+    (set-frame-selected-window target window)
+    (select-frame target)))
 
 (defun quit-restore-window (&optional window bury-or-kill)
   "Quit WINDOW and deal with its buffer.
@@ -5493,10 +5507,7 @@ elsewhere.  This value is used by `quit-windows-on'."
 	;; If quit-restore-prev was not used, reset the quit-restore
 	;; parameter
 	(set-window-parameter window 'quit-restore nil))
-      ;; If WINDOW is the selected window and the previously selected
-      ;; window is still alive, try to select that window.  But do that
-      ;; only if WINDOW is either the selected window or we are neither
-      ;; "burying" nor "killing".
+      ;; Leave selection alone when burying or killing in another window.
       (unless (and (not (eq window (selected-window)))
                    (memq bury-or-kill '(killing burying)))
         (window--quit-restore-select-window quit-restore-2)))
@@ -11518,29 +11529,6 @@ Used in `repeat-mode'."
   ;; Additional keys:
   "v" #'shrink-window)
 
-(defvar-keymap rotate-windows-repeat-map
-  :doc "Keymap to repeat window-rotating commands.
-Used in `repeat-mode'."
-  :repeat t
-  "<left>" #'rotate-windows-back
-  "<right>" #'rotate-windows)
-
-(defvar-keymap window-layout-rotate-repeat-map
-  :doc "Keymap to repeat window layout-rotating commands.
-Used in `repeat-mode'."
-  :repeat t
-  "<left>" #'window-layout-rotate-anticlockwise
-  "<right>" #'window-layout-rotate-clockwise)
-
-(defvar-keymap window-layout-flip-repeat-map
-  :doc "Keymap to repeat window-flipping commands.
-Used in `repeat-mode'."
-  :repeat t
-  "<left>" #'window-layout-flip-leftright
-  "<right>" #'window-layout-flip-leftright
-  "<up>" #'window-layout-flip-topdown
-  "<down>" #'window-layout-flip-topdown)
-
 (defvar-keymap window-prefix-map
   :doc "Keymap for subcommands of \\`C-x w'."
   "2" #'split-root-window-below
@@ -11551,17 +11539,7 @@ Used in `repeat-mode'."
   "^ t" #'tab-window-detach
   "-" #'fit-window-to-buffer
   "0" #'delete-windows-on
-  "q" #'quit-window
-
-  "o <left>" #'rotate-windows-back
-  "o <right>" #'rotate-windows
-  "t" #'window-layout-transpose
-  "r <left>" #'window-layout-rotate-anticlockwise
-  "r <right>" #'window-layout-rotate-clockwise
-  "f <left>" #'window-layout-flip-leftright
-  "f <right>" #'window-layout-flip-leftright
-  "f <up>" #'window-layout-flip-topdown
-  "f <down>" #'window-layout-flip-topdown)
+  "q" #'quit-window)
 (define-key ctl-x-map "W" window-prefix-map)
 
 (provide 'window)

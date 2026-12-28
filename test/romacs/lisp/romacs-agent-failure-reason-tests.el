@@ -102,7 +102,7 @@
       ;; Place 3: board row replaces the stale chat text with the reason and keeps full text in help-echo.
       (should note-pos)
       (should-not (string-search "I’ll read the brief" board-plain))
-      (should (equal (get-text-property note-pos 'help-echo board) reason)))
+      (should (equal (get-text-property note-pos 'help-echo board) (concat reason " · romacs"))))
     ;; A later turn that succeeds clears the failure reason.
     (romacs-agent--record
      session (romacs-mcp--object
@@ -385,11 +385,11 @@
            (wide (romacs-agent-failure-reason-tests--board-row summary 80))
            (wide-pos (string-search "Short error" (substring-no-properties wide)))
            (narrow (romacs-agent-failure-reason-tests--board-row summary 18))
-           (narrow-pos (string-search "Short" (substring-no-properties narrow))))
+           (narrow-pos (string-search "Shor…" (substring-no-properties narrow))))
       (should wide-pos)
       (should-not (get-text-property wide-pos 'help-echo wide))
       (should narrow-pos)
-      (should (equal (get-text-property narrow-pos 'help-echo narrow) "Short error")))))
+      (should (equal (get-text-property narrow-pos 'help-echo narrow) "Short error · romacs")))))
 
 (provide 'romacs-agent-failure-reason-tests)
 ;;; romacs-agent-failure-reason-tests.el ends here

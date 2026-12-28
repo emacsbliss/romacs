@@ -157,7 +157,7 @@ and tag chips when collapsed."
             "\n")))
 
 (defun romacs-mail-show--insert-tags (msg)
-  "Insert a line of MSG's tags as chips, when it has any."
+  "Insert a line of MSG's tags, when it has any."
   (when-let* ((tags (romacs-mail-message-tags msg)))
     (insert "  " (propertize "Tags: " 'face 'romacs-mail-header-label)
             (romacs-mail-format-tags tags) "\n")))
@@ -241,7 +241,7 @@ and tag chips when collapsed."
          (hints (if (> room 6)
                     (romacs-key-hints romacs-mail-show--header-hints 'romacs-mail-muted room)
                   "")))
-    (if (string-empty-p hints) subj-str (concat subj-str "   " hints))))
+    (romacs-mail-find-escape-header (if (string-empty-p hints) subj-str (concat subj-str "   " hints)))))
 
 (defun romacs-mail-show--text (state width)
   "The text this view has as STATE (`romacs-mail-show--render'), WIDTH wide.

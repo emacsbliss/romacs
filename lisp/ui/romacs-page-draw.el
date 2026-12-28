@@ -277,33 +277,19 @@ lines under it."
              (list 'field key) (list l l l (if (cdr items) 0 l)))
             (mapcar #'quiet (cdr items))))))
 
-(defun romacs-page--field-room (measure)
-  "The pixels a page of MEASURE columns would leave beside it in the narrowest
-window that shows the current buffer, a list: none if nil, as in a list that has
-the page's measure itself."
-  (let ((windows (and measure (romacs-list-windows (current-buffer)))))
-    (if windows (apply #'min (mapcar (lambda (window) (window-measure-room window measure)) windows)) 0)))
-
-(defun romacs-page-field-edge (measure)
-  "The pixels the field `romacs-page-field-over' draws for MEASURE stands in from
-the left."
-  (+ (romacs-ui-space 'l) (/ (romacs-page--field-room measure) 2)))
-
-(defun romacs-page-field-columns (measure)
-  "The columns of a line in the field `romacs-page-field-over' draws for MEASURE."
+(defun romacs-page-field-columns ()
+  "The columns of a line in the field `romacs-page-field-over' draws."
   (let ((windows (romacs-list-windows (current-buffer))))
     (max 0 (/ (- (apply #'min (or (mapcar (lambda (window) (window-body-width window t)) windows) (list (frame-pixel-width))))
-                 (romacs-page--field-room measure) (* 4 (romacs-ui-space 'l)))
+                 (* 4 (romacs-ui-space 'l)))
               (default-font-width)))))
 
-(defun romacs-page-field-over (line measure)
+(defun romacs-page-field-over (line)
   "LINE, a whole one, as a field for the first line of the current buffer, a
-list, where a page of MEASURE columns (`romacs-measure') has the one at its
-top: what is typed in either stays where it is as the other shows.
-A list is the same text in all its windows.  With some as wide as their frame
-and others not, the field is from side to side in each."
-  (let ((l (romacs-ui-space 'l)) (room (romacs-page--field-room measure)))
-    (romacs-ui-field line 'field (list (+ l (/ room 2)) l (+ l (- room (/ room 2))) l))))
+list, where a page has the one at its top.  With the `romacs-measure' of that
+page in the list too, what is typed in either stays where it is as the other
+shows."
+  (romacs-ui-field line 'field (make-list 4 (romacs-ui-space 'l))))
 
 (defun romacs-page--one-line (text)
   "TEXT, or nil, without what would end its line or is no text to show."

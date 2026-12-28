@@ -35,7 +35,7 @@
 (defun romacs-agent-log--activity-anchor (pos)
   "Keep a stable row identity at POS.  Local markers cannot survive a refill."
   (let ((anchor (romacs-agent-log-activity--anchor pos)))
-    (unless (markerp (car anchor)) anchor)))
+    (if (markerp (car anchor)) (progn (set-marker (car anchor) nil) nil) anchor)))
 
 (defun romacs-agent-log--pos-anchor (pos)
   "Encode buffer position POS as an anchor surviving a transcript refill."
@@ -83,14 +83,20 @@
          (or (and active-id (equal id active-id))
              (and (stringp log-path) id (string-suffix-p id (file-name-base log-path)))))))
 
+(defun romacs-agent-log--plan-before-active (session plan &optional log-path)
+  "SESSION's segment PLAN without its active segment, of LOG-PATH, when
+that has no log."
+  ;; Only the original tail can stand for the active segment.
+  (if (romacs-agent-log--active-missing-p (car (last plan)) log-path (romacs-agent-harness-session session))
+      (butlast plan)
+    plan))
+
 (defun romacs-agent-log--ring-plan (session meta)
   "SESSION's segment plan up to where the ring META describes begins."
-  (let ((plan (romacs-agent-history-segment-plan session t))
-        (path (romacs-agent--value (gethash "logPath" meta))))
-    ;; Only the original tail can stand for the live segment.
-    (when (romacs-agent-log--active-missing-p (car (last plan)) path (romacs-agent-harness-session session))
-      (setq plan (butlast plan)))
-    (romacs-agent-history-bound-plan plan path (romacs-agent--value (gethash "logEnd" meta)))))
+  (let ((path (romacs-agent--value (gethash "logPath" meta))))
+    (romacs-agent-history-bound-plan
+     (romacs-agent-log--plan-before-active session (romacs-agent-history-segment-plan session t) path)
+     path (romacs-agent--value (gethash "logEnd" meta)))))
 
 (defun romacs-agent-log--draw-ring-tail (session snap running)
   "Draw SNAP, the last of SESSION's ring, whose turn is RUNNING; what is
@@ -142,8 +148,10 @@ each window's scroll position and point, and the active mark on a surviving row.
     (romacs-agent-log--separator t)
     (romacs-agent-log--activity-refresh)
     (romacs-agent-log--restore-windows saved)
-    (when-let* ((pos (romacs-agent-log-activity--resolve selection)))
-      (set-marker (mark-marker) pos))
+    (when selection
+      (if-let* ((pos (romacs-agent-log-activity--resolve selection)))
+          (set-marker (mark-marker) pos)
+        (deactivate-mark)))
     (romacs-agent-log-activity--show-cursor)
     (romacs-list-highlight)
     (romacs-agent-log--header-show)))
@@ -397,11 +405,19 @@ entry begins in it, a longer one."
 
 ;;; Logs, journals and old records
 
+(defun romacs-agent-log--journal-before (session)
+  "The segments whose logs come before SESSION's journal: those of the
+harnesses it switched from, when its own keeps no log."
+  (unless (or (romacs-agent-history-paged-p (romacs-agent-harness session))
+              (romacs-agent-events-journal-whole-p session))
+    (romacs-agent-log--plan-before-active session (romacs-agent-history-segment-plan session))))
+
 (defun romacs-agent-log--fill-journal (session)
   "Fill the current chat tail-first from SESSION's `journal.jsonl' via Rust.
 Returns non-nil when `journal.jsonl' existed and was paged: not when an
 imported session's holds no turn past SQLite's records
-\(`romacs-agent-events-journal-page')."
+\(`romacs-agent-events-journal-page'), nor a stopped one's past the logs
+before it (`romacs-agent-log--journal-before')."
   (when-let* ((dir (romacs-agent-dir session))
               (journal (expand-file-name "journal.jsonl" dir))
               ((and (file-exists-p journal) (not (file-directory-p journal))))
@@ -411,17 +427,22 @@ imported session's holds no turn past SQLite's records
           (let* ((page (romacs-agent-events-journal-read-page session handle romacs-agent-log--journal-budget))
                  (sqlite-end (plist-get page :sqlite-end))
                  (more (plist-get page :more))
-                 (items (plist-get page :items)))
+                 (items (plist-get page :items))
+                 (before (romacs-agent-log--journal-before session)))
             ;; An imported session's journal with no turn past SQLite's:
             ;; SQLite's last turns are read, then its journal past them.
-            (unless (and sqlite-end (not (romacs-agent-events-journal-turn-p items)))
+            (unless (and (or sqlite-end (and before (not more) (not (romacs-agent--live-host-p session))))
+                         (not (romacs-agent-events-journal-turn-p items)))
+              (romacs-agent-log--keep-earlier-segments before)
               (cond
                (more
                 (setq keep t)
                 (let ((inhibit-quit t)) (romacs-agent-log--keep-transcript handle 'journal))
                 (romacs-agent-log--begin-at 'transcript))
-               (sqlite-end (romacs-agent-log--begin-at sqlite-end)))
-              (when (and (not more) (not sqlite-end) (romacs-agent-imported session))
+               (sqlite-end (romacs-agent-log--begin-at sqlite-end))
+               (before (romacs-agent-log--begin-at 'transcript)))
+              ;; The logs before it hold the transcript it was imported from.
+              (when (and (not more) (not sqlite-end) (not before) (romacs-agent-imported session))
                 (romacs-agent-log-draw-imported session (romacs-agent-imported session)))
               (when items
                 (romacs-agent-log--replay-ring
@@ -449,6 +470,9 @@ via the Rust tail pager, else from legacy records."
          (plan (unless live (romacs-agent-history-segment-plan session))))
     (cond
      ((and live (romacs-agent--ring-host-p session) (romacs-agent-log--fill-live session)))
+     ;; Logs, if any, are of the harnesses it switched from.
+     ((and (not (romacs-agent-history-paged-p (romacs-agent-harness session)))
+           (romacs-agent-log--fill-journal session)))
      ((and plan (romacs-agent-log--draw-segment-plan session plan))
       (romacs-agent-log--sync-asks session))
      ((romacs-agent-log--fill-journal session))

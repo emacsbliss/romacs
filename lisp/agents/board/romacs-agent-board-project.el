@@ -16,6 +16,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-agent-status)
+(require 'romacs-agent-ui-marks)
 (require 'romacs-agent-board-order)
 (require 'romacs-agent-index)
 (require 'romacs-agent-project)
@@ -62,16 +63,17 @@ recorded, which the abbreviation may not expand back to.")
 
 ;;; Sections
 
-(defun romacs-agent-board--counts (rows)
-  "How many of ROWS work, are at their limit and ended, as (WORKING LIMITED DONE)."
-  (mapcar (lambda (keys) (cl-count-if (lambda (row) (memq (plist-get row :key) keys)) rows))
-          (list romacs-agent-ui--live-keys '(limited) romacs-agent-board--over-keys)))
-
-(defun romacs-agent-board--asks (rows)
-  "How many of ROWS wait for the user, failed and ended, as (WAITING FAILED DONE)."
-  (let ((keys (mapcar #'romacs-agent-board--handoff rows)))
-    (mapcar (lambda (group) (cl-count-if (lambda (key) (memq key group)) keys))
-            '((approval question) (failed unstarted) (completed)))))
+(defun romacs-agent-board--counts (section rows)
+  "Count each of SECTION's folded ROWS once, whether read or unread.
+A result is ready in Needs you, done in its project."
+  (let (counts)
+    (dolist (row rows counts)
+      (let* ((key (or (romacs-agent-board--handoff row) (plist-get row :key)))
+             (kind (romacs-agent-ui--chip-kind key)))
+        (when (and (eq kind 'idle) (romacs-agent-board--turn-finished-p (plist-get row :summary)))
+          (setq kind 'done))
+        (when (and (eq section 'needs) (eq kind 'done)) (setq kind 'ready))
+        (cl-incf (alist-get kind counts 0))))))
 
 (defun romacs-agent-board--folded (section rows fold keep)
   "ROWS of SECTION, those that ended past the limit in one row at the end.
@@ -97,8 +99,7 @@ FOLD `open' shows them all; the row KEEP, by its id, never goes."
     (cons (list :kind 'section :id (cons 'section section) :section section :closed (eq fold 'closed)
                 :recorded (and project (romacs-agent-board--recorded project))
                 :cwd (plist-get project :cwd) :project (plist-get project :project)
-                :counts (and project (romacs-agent-board--counts rows))
-                :asks (unless project (romacs-agent-board--asks rows)))
+                :counts (and (eq fold 'closed) (romacs-agent-board--counts section rows)))
           (unless (eq fold 'closed)
             (if project (romacs-agent-board--folded section rows fold keep) rows)))))
 

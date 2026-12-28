@@ -65,6 +65,34 @@ fn a_character_inks_past_the_text_area_where_its_box_does_not() {
     assert_eq!(overhang_seen(&read_back(&h)), (false, true, true, false), "child frame content");
 }
 
+/// The state pill's ink matches the header. Its glyphs blend against the
+/// pill, but their rectangular cells must leave the rounded corners clear.
+#[test]
+fn state_pill_shows_both_brackets_and_keeps_rounded_corners() {
+    let mut h = try_harness().expect("ink needs a GPU adapter");
+    let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
+    let face = FaceId::new(31);
+    frame.set_face_with_font(face, Color::BLACK, Some(Color::WHITE), "monospace", 400, false, 16.0, 0, None, 0, None, 0, None);
+    frame.rounded_fills.push(romacs_display_protocol::RoundedFill {
+        bounds: Rect::new(16.0, 8.0, 20.0, 20.0), radius: 6.0, color: Color::WHITE, border: None, opaque: false,
+    });
+    let mut builder = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    builder.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::TabLine, None);
+    builder.add_background(0.0, 0.0, SIZE.0, 36.0, Color::BLACK);
+    for (x, ch) in [(16.0, '['), (26.0, ']')] {
+        builder.add_char(ch, (x, 9.0, builder.slot_row(9.0)), (10.0, 18.0, 14.0), face, BoxVerticalEdges::Unboxed);
+    }
+    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
+    let pixels = read_back(&h);
+    for x in [16, 35] {
+        assert_eq!(px(&pixels, x, 9), px(&pixels, 8, 9), "square cell at {x}");
+    }
+    assert!(lit(px(&pixels, 26, 10)), "missing pill fill");
+    for left in [16, 26] {
+        assert!((left..left + 10).any(|x| (14..22).any(|y| !lit(px(&pixels, x, y)))), "no ink at {left}");
+    }
+}
+
 /// xterm.c: characters of two sizes on one baseline are one underlined
 /// run, which keeps the line of its first.
 #[test]
