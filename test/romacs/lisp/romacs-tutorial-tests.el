@@ -5,6 +5,7 @@
 
 (require 'ert)
 (require 'romacs-tutorial)
+(require 'warm-restart)
 
 (defmacro romacs-tutorial-tests--in (&rest body)
   "Run BODY in a fresh tutorial, then kill it."
@@ -52,6 +53,31 @@
    (should (string-prefix-p "mine" (buffer-string)))
    (romacs-tutorial t)
    (should (string-prefix-p "Start here" (buffer-string)))))
+
+(ert-deftest romacs-tutorial-comes-back-after-a-restart ()
+  "Its text and its page do, touched or not, and seen at once or later."
+  (dolist (typed '("" "mine"))
+    (dolist (unseen '(nil t))
+      (let* ((dir (make-temp-file "romacs-tutorial-" t))
+             (warm-restart-directory (expand-file-name "images/" dir))
+             (process-environment (cons (concat "XDG_STATE_HOME=" dir) process-environment))
+             page text image)
+        (unwind-protect
+            (progn
+              (romacs-tutorial-tests--in
+               (insert typed)
+               (setq page romacs-measure text (buffer-string) image (warm-restart-write))
+               (set-buffer-modified-p nil))
+              (let ((warm-restart--defer unseen)) (warm-restart-restore-image image))
+              (with-current-buffer "*Romacs tutorial*"
+                (warm-restart--wake (current-buffer))
+                (should (integerp page))
+                (should (equal romacs-measure page))
+                (should (equal (buffer-string) text))))
+          (when-let* ((buffer (get-buffer "*Romacs tutorial*")))
+            (with-current-buffer buffer (set-buffer-modified-p nil))
+            (kill-buffer buffer))
+          (delete-directory dir t))))))
 
 (ert-deftest romacs-tutorial-teaches-vim-keys-to-vim ()
   (require 'evil)

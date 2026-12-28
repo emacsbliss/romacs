@@ -64,6 +64,7 @@ buffer.")
 (autoload 'library-info-dispatch "library-ui" "Open the Library, Manuals, or GNU Info." t)
 (autoload 'romacs-tutorial "romacs-tutorial" "Learn the keys of Romacs by using them." t)
 (defalias 'help-with-tutorial #'romacs-tutorial)
+(autoload 'romacs-tutorial-mode "romacs-tutorial" "The mode a restart brings the tutorial back in.")
 
 (defvar-keymap help-map
   :doc "Keymap for characters following the Help key."
