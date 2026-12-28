@@ -112,7 +112,12 @@
                         (should (string-search "help" text))
                         text))))
           (should (string-search "Ann, Bo" (header "Topic")))
-          (should-not (string-search "Ann, Bo" (header "Your order of forty things has shipped"))))))))
+          (should-not (string-search "Ann, Bo" (header "Your order of forty things has shipped")))
+          ;; Unread, its count and the keys to it come before the subject's end.
+          (setf (aref rows 2) (romacs-mail-tests--tree-row 4 2 2 "Ann <ann@example.org>" '("inbox" "unread") "Deeper." "Re: Topic" nil))
+          (should (string-search "1 unread" (header (make-string 90 ?x))))
+          (let ((romacs-mail-tree--truncated t))
+            (should (string-search "xxx" (header (make-string 90 ?x))))))))))
 
 (ert-deftest romacs-mail-tree-unread-fold-without-room-for-a-graph ()
   "A tiny split must keep the unread count and leave room for the snippet."
