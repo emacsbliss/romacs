@@ -103,8 +103,8 @@ a subagent, else nil."
   "Strip Claude Code's `<tool_use_error>' wrapper tags from OUTPUT."
   (string-trim (replace-regexp-in-string "</?tool_use_error>" "" (or output ""))))
 
-(defun romacs-agent--claude-message-events (message parent streamed)
-  "Decode a Claude assistant MESSAGE from PARENT, already STREAMED when non-nil."
+(defun romacs-agent--claude-message-events (message parent streamed &optional api-error)
+  "Decode PARENT's MESSAGE, possibly STREAMED or flagged as an API-ERROR."
   (let* ((id (gethash "id" message)) (text nil)
          (usage (and (not parent) (gethash "usage" message)))
          (speed (and (hash-table-p usage) (gethash "speed" usage))))
@@ -114,20 +114,21 @@ a subagent, else nil."
              (list :type 'usage :context-used (+ (or (gethash "input_tokens" usage) 0)
                                                  (or (gethash "cache_read_input_tokens" usage) 0)
                                                  (or (gethash "cache_creation_input_tokens" usage) 0)))))
-     (cl-loop for block across (gethash "content" message)
-              for btype = (gethash "type" block)
-              when (equal btype "text") do (setq text t)
-              when (and (equal btype "thinking") (not streamed))
-              collect (list :type 'thinking :text (gethash "thinking" block) :parent parent)
-              when (and (equal btype "text") (not streamed))
-              collect (list :type 'delta :text (gethash "text" block) :parent parent :message id)
-              when (equal btype "tool_use")
-              collect (let* ((tname (gethash "name" block))
-                             (tinput (gethash "input" block))
-                             (sub (romacs-agent--claude-subagent-tool tname tinput)))
-                        (append (list :type 'tool :state 'started :id (gethash "id" block)
-                                      :name tname :input tinput :parent parent)
-                                (when sub (list :subagent sub)))))
+     (if (eq api-error t)
+         (list (list :type 'error :text (romacs-agent--text-of (gethash "content" message)) :parent parent))
+       (cl-loop for block across (gethash "content" message)
+                for btype = (gethash "type" block)
+                when (equal btype "text") do (setq text t)
+                when (and (equal btype "thinking") (not streamed))
+                collect (list :type 'thinking :text (gethash "thinking" block) :parent parent)
+                when (and (equal btype "text") (not streamed))
+                collect (list :type 'delta :text (gethash "text" block) :parent parent :message id)
+                when (equal btype "tool_use")
+                collect (let ((name (gethash "name" block)) (input (gethash "input" block)))
+                          (append (list :type 'tool :state 'started :id (gethash "id" block)
+                                        :name name :input input :parent parent)
+                                  (when-let* ((sub (romacs-agent--claude-subagent-tool name input)))
+                                    (list :subagent sub))))))
      ;; The message's text is whole: its view may render it once.
      (when text (list (list :type 'message-end :message id :parent parent))))))
 
@@ -162,14 +163,20 @@ its first paragraph, the whole of it in :full."
       (list :type 'status :text (romacs-agent--claude-injected-paragraph text) :full text :parent parent)
     (list :type 'status :text text :parent parent)))
 
+(defun romacs-agent--claude-summary (content)
+  "Keep CONTENT intact, starting the preview after Claude's leading reminder."
+  (let ((text (romacs-agent--text-of content)) (case-fold-search nil))
+    (append (list :type 'compacted :text text)
+            (when (and (string-match "\\`\\(?:[^\n]*\n\n\\)?<system-reminder>" text)
+                       (string-match "</system-reminder>[ \t\n]*" text (match-end 0)))
+              (list :preview-start (match-end 0))))))
+
 (defun romacs-agent--claude-user-events (line parent compacting)
   "Decode a Claude Code user LINE from PARENT, with its prior COMPACTING state."
   (let ((content (gethash "content" (gethash "message" line))))
     (cond
-     ;; The synthetic line right after a boundary is its summary: a
-     ;; string from /compact, text blocks from an automatic compaction.
      ((and compacting (eq (gethash "isSynthetic" line) t))
-      (list (list :type 'compacted :text (romacs-agent--text-of content))))
+      (list (romacs-agent--claude-summary content)))
      ;; Another Claude Code session's message, to this session's own
      ;; conversation: an input, said to be theirs.
      ((and (not parent)

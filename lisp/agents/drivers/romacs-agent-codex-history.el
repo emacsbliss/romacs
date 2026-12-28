@@ -45,7 +45,8 @@
        ((or "user_message" "task_complete" "turn_aborted" "token_count") t)
        ("item_completed"
         (let ((type (romacs-agent-codex-history--field object "payload" "item" "type")))
-          (or (member type '("UserMessage" "AgentMessage")) (assoc type romacs-agent-codex-history--tools))))))))
+          (or (member type '("UserMessage" "AgentMessage" "ContextCompaction"))
+              (assoc type romacs-agent-codex-history--tools))))))))
 
 (defun romacs-agent-codex-history--rollouts (dir id &optional day)
   "Return all rollout files for thread ID under DIR, or those of DAY,
@@ -110,6 +111,7 @@ there."
 (defun romacs-agent-codex-history--response (type payload message)
   "Events of TYPE and PAYLOAD at MESSAGE, a rollout coordinate or ordinal."
   (pcase type
+    ("ContextCompaction" (list (list :type 'compacted)))
     ("reasoning"
      (when-let* ((parts (romacs-agent-codex-history--summary payload)))
        (list (list :type 'thinking :text (mapconcat #'identity parts "\n\n"))
@@ -200,9 +202,10 @@ on another.  Draw both in that case to avoid losing a distinct result."
       (let ((id (or (romacs-agent--value (gethash "call_id" payload))
                     (and (equal type "local_shell_call") (gethash "id" payload)))))
         (when (stringp id) (puthash id t direct))))
-    (if (and (equal kind "event_msg") (equal type "item_completed")
-             (equal (romacs-agent-codex-history--field payload "item" "type") "AgentMessage"))
-        (list at line (gethash "item" payload) "response_item" "AgentMessage" time)
+    (if-let* (((and (equal kind "event_msg") (equal type "item_completed")))
+              (item (romacs-agent-codex-history--field payload "item" "type"))
+              ((member item '("AgentMessage" "ContextCompaction"))))
+        (list at line (gethash "item" payload) "response_item" item time)
       (list at line payload kind type time))))
 
 (defun romacs-agent-codex-history--complete (payload at)

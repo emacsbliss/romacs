@@ -115,15 +115,13 @@ messages before it that are not taken yet (`romacs-agent--claude-sent')."
             (pcase type
               ("system" (romacs-agent--claude-system-events line))
               ("stream_event" (romacs-agent--claude-stream-events line parent (plist-get context :message)))
-              ("assistant"
-               (romacs-agent--claude-assistant-events line parent (plist-get context :streamed)))
+              ("assistant" (romacs-agent--claude-assistant-events line parent (plist-get context :streamed)))
               ("user" (romacs-agent--claude-user-events line parent compacting))
-              ("result" (let ((api-error (plist-get context :api-error))
-                              (refused (plist-get context :refused)))
-                          ;; A replay may lack the user line.  A result proves work,
-                          ;; but even a refused launch can send one before it is ready.
-                          (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil))
-                                (romacs-agent--claude-result-events line api-error refused (plist-get context :model)))))
+              ("result"
+               ;; A replay may lack the user line. A result proves work even before launch is ready.
+               (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil))
+                     (romacs-agent--claude-result-events line (plist-get context :api-error)
+                                                         (plist-get context :refused) (plist-get context :model))))
               ("control_cancel_request"
                (romacs-agent--claude-cancel (gethash "request_id" line) context))
               ("control_request"
@@ -264,8 +262,7 @@ cache, it reports none) or does not say."
                  ("thinking_delta" (list (list :type 'thinking :text (gethash "thinking" delta) :parent parent))))))))))
 
 (defun romacs-agent--claude-assistant-events (line parent streamed)
-  "Decode Claude LINE from PARENT given STREAMED.
-Keep API errors until turn end."
+  "Decode PARENT's LINE given STREAMED, keeping error codes until turn end."
   (let ((uuid (gethash "uuid" line))
         (message (gethash "message" line))
         (code (romacs-agent--value (gethash "error" line))))
@@ -273,23 +270,19 @@ Keep API errors until turn end."
               (list (list :type 'record-state :state (list :resume-at uuid))))
             (when (and (not parent) (stringp code))
               (list (list :type 'handshake :state (list :api-error code))))
-            (romacs-agent--claude-message-events message parent streamed))))
+            (romacs-agent--claude-message-events message parent streamed
+                                                  (gethash "is_api_error_message" line (gethash "isApiErrorMessage" line))))))
 
 (defun romacs-agent--claude-reason (result &optional api-error)
-  "Why RESULT, a turn's end, failed, in the harness's words, or nil.
-Fall back to API-ERROR or RESULT's subtype when `errors' and `result'
-are blank."
+  "Prefer RESULT's explanation, then API-ERROR, then its failure subtype."
   (when (eq (gethash "is_error" result) t)
-    (let* ((errors (append (romacs-agent--value (gethash "errors" result)) nil))
-           (text (if errors
-                     (mapconcat (lambda (e) (if (stringp e) e (romacs-agent--json e))) errors "; ")
-                   (romacs-agent--value (gethash "result" result))))
-           (subtype (romacs-agent--value (gethash "subtype" result))))
-      (cond ((and (stringp text) (not (string-blank-p text))) text)
-            ((let ((code (or (romacs-agent--value (gethash "api_error" result)) api-error)))
-               (and (stringp code) (not (string-blank-p code)) code)))
-            ((and (stringp subtype) (not (string-blank-p subtype)) (not (equal subtype "success")))
-             subtype)))))
+    (let ((errors (romacs-agent--value (gethash "errors" result))) (subtype (gethash "subtype" result)))
+      (seq-find (lambda (s) (and (stringp s) (not (string-blank-p s))))
+                (list (if (and errors (> (length errors) 0))
+                          (mapconcat (lambda (e) (if (stringp e) e (romacs-agent--json e))) errors "; ")
+                        (gethash "result" result))
+                      (or (romacs-agent--value (gethash "api_error" result)) api-error)
+                      (unless (equal subtype "success") subtype))))))
 
 (defun romacs-agent--claude-context-window (usage model)
   "Prefer MODEL in cumulative USAGE, preserving context variants like [1m]."
@@ -307,20 +300,14 @@ are blank."
       (or exact (and (length= matches 1) (car matches)) largest))))
 
 (defun romacs-agent--claude-result-events (line api-error refused model)
-  "Decode a Claude Code result LINE, API-ERROR the code its turn's API
-error said (`romacs-agent--claude-assistant-events'), or nil; REFUSED,
-its account refused a request of the turn on MODEL
-\(`romacs-agent--claude-rate-limit-event')."
+  "Decode result LINE for MODEL with the turn's API-ERROR code and REFUSED flag."
   (list (list :type 'done :cost (gethash "total_cost_usd" line)
               :error (eq (gethash "is_error" line) t) :text (gethash "result" line)
               ;; Its account's sign-in refused.
               :failure (and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed")
                             'authentication)
-              ;; Refused at a usage limit: its instance's, or its model's
-              ;; alone (one that needs usage credits the account has spent;
-              ;; its other models still run).
-              ;; A turn that says no API error at all, a compaction's, ends
-              ;; at the limit its account's report said it was refused at.
+              ;; A model can exhaust its credits alone. Compaction may
+              ;; report only the account's refusal, without an API error.
               :limit (pcase (romacs-agent--value (gethash "api_error" line))
                        ("usage_limit_reached" t) ("model_requires_usage_credits" 'model)
                        ('nil (and refused (not api-error) t)))
