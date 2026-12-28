@@ -146,6 +146,19 @@ emptied name is flagged."
                          '(nil ("a2" "b2" "c") ("a2" "b2" "c")))))
       (delete-directory dir t))))
 
+(ert-deftest wdired-leaves-as-a-change-of-mode ()
+  "What follows the major mode, as a header's icon does, hears of Dired's return."
+  (let ((dir (file-name-as-directory (make-temp-file "wdired-renames-" t))) modes)
+    (unwind-protect
+        (with-current-buffer (dired-noselect dir)
+          (let ((inhibit-message t))
+            (wdired-change-to-wdired-mode)
+            (add-hook 'after-change-major-mode-hook (lambda () (push major-mode modes)) nil t)
+            (wdired-abort-changes))
+          (kill-buffer))
+      (delete-directory dir t))
+    (should (equal modes '(dired-mode)))))
+
 (defun wdired-renames-tests--type (dir from to)
   "In a WDired of DIR replace the text FROM by TO and finish."
   (with-current-buffer (dired-noselect dir)

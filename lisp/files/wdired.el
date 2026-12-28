@@ -449,7 +449,6 @@ non-nil means return old filename."
     ;; Restore dired hook
     (add-hook 'isearch-mode-hook #'dired-isearch-filenames-setup nil t))
   (use-local-map dired-mode-map)
-  (force-mode-line-update)
   (setq buffer-read-only t)
   (setq major-mode 'dired-mode)
   (dired-sort-set-mode-line)
@@ -461,7 +460,8 @@ non-nil means return old filename."
   (remove-hook 'kill-buffer-hook #'wdired-check-kill-buffer t)
   (remove-hook 'before-change-functions #'wdired--before-change-fn t)
   (remove-hook 'after-change-functions #'wdired--restore-properties t)
-  (remove-function (local 'revert-buffer-function) #'wdired-revert))
+  (remove-function (local 'revert-buffer-function) #'wdired-revert)
+  (run-hooks 'after-change-major-mode-hook))
 
 (defun wdired-abort-changes ()
   "Abort changes and return to `dired-mode'."
