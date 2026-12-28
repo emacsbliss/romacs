@@ -61,6 +61,15 @@ the choice behind it, it is that item's prefix."
                                (romacs-click-menu--keymap-rows (romacs-click-menu-row-content (car (last rows))) '(sub)))
                        '((sub deep))))))))
 
+(ert-deftest romacs-click-menu-shows-no-click-as-a-key ()
+  "The fringe's name comes before its click."
+  (cl-letf (((symbol-function 'romacs-click-menu-tests--act) (lambda () (interactive))))
+    (with-temp-buffer
+      (use-local-map (define-keymap "<left-fringe> <mouse-1>" 'romacs-click-menu-tests--act))
+      (should-not (romacs-click-menu--keys 'romacs-click-menu-tests--act nil))
+      (keymap-local-set "C-c x" 'romacs-click-menu-tests--act)
+      (should (equal (romacs-click-menu--keys 'romacs-click-menu-tests--act nil) "C-c x")))))
+
 (ert-deftest romacs-click-menu-stays-whole-in-the-frame ()
   (cl-letf (((symbol-function 'frame-pixel-width) (lambda (&rest _) 1000))
             ((symbol-function 'romacs-chrome-top) (lambda (&rest _) 20))

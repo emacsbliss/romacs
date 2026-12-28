@@ -18,6 +18,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-key-hint)
 (require 'romacs-popup)
 (require 'romacs-menu)
 (require 'romacs-ui)
@@ -57,8 +58,7 @@ ANSWER is the character that chooses it, or nil."
             ((stringp keys)))
       (substitute-command-keys keys)
     (when-let* (((symbolp definition)) ((commandp definition)) ((not (eq definition #'ignore)))
-                (keys (where-is-internal definition nil t))
-                ((not (or (mouse-event-p (aref keys 0)) (memq (aref keys 0) '(menu-bar tool-bar tab-bar))))))
+                (keys (romacs-key-hint-key definition)))
       (substring-no-properties (key-description keys)))))
 
 (defun romacs-click-menu--item (label definition path properties)
