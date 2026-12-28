@@ -1,7 +1,7 @@
 //! One short-lived worker per compressed history read. Killing the worker
 //! releases the directory lock. No reader opens the staging name.
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -23,7 +23,8 @@ fn generation(meta: &Metadata) -> String {
 
 fn lock(dir: &Path) -> io::Result<File> {
     DirBuilder::new().mode(0o700).recursive(true).create(dir)?;
-    let meta = dir.symlink_metadata()?;
+    // A trailing separator makes lstat follow the final symlink.
+    let meta = dir.components().as_path().symlink_metadata()?;
     if !meta.is_dir() || meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o777 != 0o700 {
         return Err(io::Error::other("expected a private 0700 cache directory"));
     }
@@ -60,6 +61,7 @@ fn prepare(source: &Path, dir: &Path, limit: u64) -> io::Result<String> {
     if let Ok(saved) = target.symlink_metadata() {
         if saved.is_file() && saved.mode() & 0o777 == 0o600 && saved.len() > 0 && saved.len() <= limit {
             unchanged(source, &meta)?;
+            File::open(&target)?.set_modified(std::time::SystemTime::now())?;
             return Ok(key);
         }
         fs::remove_file(&target)?;
@@ -67,14 +69,17 @@ fn prepare(source: &Path, dir: &Path, limit: u64) -> io::Result<String> {
     let input = File::open(source)?;
     unchanged(source, &input.metadata()?)?;
     let staging = dir.join(STAGING);
-    let result = expand(input.take(meta.len()), &staging, dir, limit).and_then(|()| {
-        unchanged(source, &meta)?;
-        fs::rename(&staging, target)
-    });
+    let result = expand(input.take(meta.len()), &staging, dir, limit)
+        .and_then(|()| publish(source, &meta, &staging, &target));
     if result.is_err() {
         let _ = fs::remove_file(staging);
     }
     result.map(|()| key)
+}
+
+fn publish(source: &Path, original: &Metadata, staging: &Path, target: &Path) -> io::Result<()> {
+    unchanged(source, original)?;
+    fs::rename(staging, target)
 }
 
 struct Space {
@@ -114,7 +119,15 @@ impl Space {
 // Reserve each chunk before writing. Even the temporary copy counts against the limit.
 fn expand(input: impl Read, staging: &Path, dir: &Path, limit: u64) -> io::Result<()> {
     let mut space = Space::scan(dir, limit)?;
-    let mut decoder = zstd::Decoder::new(input)?;
+    let mut input = io::BufReader::new(input);
+    // Reject a known oversize frame before making room for the first chunk.
+    // Unknown sizes and concatenated frames still need the streaming limit.
+    if let Ok(Some(size)) = zstd::zstd_safe::get_frame_content_size(input.fill_buf()?)
+        && size > limit
+    {
+        return Err(io::Error::other("rollout exceeds cache limit"));
+    }
+    let mut decoder = zstd::Decoder::with_buffer(input)?;
     decoder.window_log_max(27)?; // Reject frames requiring more than 128 MiB of history.
     let mut output = OpenOptions::new().create_new(true).write(true).mode(0o600).open(staging)?;
     let mut chunk = vec![0; 128 << 10];
@@ -210,6 +223,70 @@ mod tests {
         let mut kept = Vec::new();
         reader.read_to_end(&mut kept)?;
         assert_eq!(kept, [1; 90]);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_symlink_even_with_directory_separator() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let cache = home.path().join("cache");
+        let alias = home.path().join("alias");
+        lock(&cache)?;
+        std::os::unix::fs::symlink(&cache, &alias)?;
+        assert!(lock(&alias.join("")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn reject_oversize_before_evicting() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let dir = home.path().join("cache");
+        let source = home.path().join("one.zst");
+        fs::write(&source, zstd::encode_all(&vec![2; 150_000][..], 1)?)?;
+        let saved = dir.join(prepare(&source, &dir, 200_000)?);
+        let mut compressor = zstd::bulk::Compressor::new(1)?;
+        fs::write(&source, compressor.compress(&vec![1; 300_000])?)?;
+        assert!(prepare(&source, &dir, 200_000).is_err());
+        assert!(saved.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn cache_hits_refresh_eviction_order() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let dir = home.path().join("cache");
+        let source = home.path().join("one.zst");
+        fs::write(&source, zstd::encode_all("small".as_bytes(), 1)?)?;
+        let saved = dir.join(prepare(&source, &dir, 100)?);
+        File::open(&saved)?.set_modified(std::time::UNIX_EPOCH)?;
+        prepare(&source, &dir, 100)?;
+        assert!(saved.metadata()?.modified()? > std::time::UNIX_EPOCH);
+        Ok(())
+    }
+
+    #[test]
+    fn replacement_after_expansion_never_publishes_stale_bytes() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let source = home.path().join("one.zst");
+        let staging = home.path().join(STAGING);
+        let target = home.path().join("ready");
+        fs::write(&source, zstd::encode_all("first".as_bytes(), 1)?)?;
+        let meta = source.metadata()?;
+        expand(File::open(&source)?, &staging, home.path(), 100)?;
+        fs::write(&source, zstd::encode_all("second".as_bytes(), 1)?)?;
+        assert!(publish(&source, &meta, &staging, &target).is_err());
+        assert!(!target.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn reject_frame_with_excess_window() -> io::Result<()> {
+        let home = tempfile::tempdir()?;
+        let source = home.path().join("wide.zst");
+        // Valid one-byte frame declaring a 256 MiB window.
+        let frame = [0x28, 0xb5, 0x2f, 0xfd, 0, 0x90, 9, 0, 0, b'x'];
+        fs::write(&source, frame)?;
+        assert!(prepare(&source, &home.path().join("cache"), 100).is_err());
         Ok(())
     }
 }
