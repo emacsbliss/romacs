@@ -6,26 +6,40 @@
   (require 'romacs-agent-test-state)
   (require 'romacs-agent-contract-verdict-tests))
 
+(defun romacs-agent-attribution-tests--literal (text &rest fields)
+  "Read TEXT with FIELDS as a user message even without a sender record."
+  (let* ((dir (make-temp-file "literal" t)) (file (expand-file-name "log" dir))
+         (romacs-agent--audit-counts (make-hash-table :test #'equal)))
+    (unwind-protect
+        (progn
+          (when (plist-get fields :parentUuid)
+            (romacs-agent-verdict--save
+             file '(:type "assistant" :uuid "answer" :message (:role "assistant" :content [(:type "text" :text "Reply")]))))
+          (romacs-agent-verdict--save file (append (list :type "user" :uuid "mine"
+                                                        :message (list :role "user" :content text)) fields))
+          (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk 'claude dir file '(8 8192 100000))))
+            (should (string-search text (romacs-agent-verdict--chat 'claude chat)))
+            (should (equal text (plist-get first :text)))
+            (should (equal text (plist-get (car (last (romacs-agent-task-read-items task "messages"))) :text)))
+            (should (equal (list :role 'user :text text) (car (last (romacs-agent-handoff-items handoff)))))
+            (should (zerop (hash-table-count romacs-agent--audit-counts)))))
+      (delete-directory dir t))))
+
 (ert-deftest romacs-agent-contract-prompts-output-as-input ()
-  "Keep explicit SDK turns and incomplete wrappers in old logs without a sender record."
-  (pcase-dolist (`(,text . ,fields)
-                 '(("<local-command-stdout>Compacted </local-command-stdout>"
-                    :rowSource "local" :parentUuid "cmd" :turnAttributionKey "mine" :promptSource "sdk")
-                   ("<local-command-stdout> what does this tag mean?")
-                   ("<local-command-other>Unknown</local-command-other>")))
-    (let* ((dir (make-temp-file "literal" t)) (file (expand-file-name "log" dir))
-           (romacs-agent--audit-counts (make-hash-table :test #'equal)))
-      (unwind-protect
-          (progn
-            (romacs-agent-verdict--save file (append (list :type "user" :uuid "mine"
-                                                          :message (list :role "user" :content text)) fields))
-            (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk 'claude dir file)))
-              (should (string-search text (romacs-agent-verdict--chat 'claude chat)))
-              (should (equal text (plist-get first :text)))
-              (should (equal text (plist-get (car (romacs-agent-task-read-items task "messages")) :text)))
-              (should (equal (list (list :role 'user :text text)) (romacs-agent-handoff-items handoff)))
-              (should (zerop (hash-table-count romacs-agent--audit-counts)))))
-        (delete-directory dir t)))))
+  (dolist (text '("<local-command-stdout> what does this tag mean?"
+                  "<local-command-other>Unknown</local-command-other>"
+                  "<local-command-stdout>Broken</local-command-stderr>"
+                  "<local-command-stdout>One</local-command-stdout><local-command-stderr>Two</local-command-stderr>"))
+    (romacs-agent-attribution-tests--literal text)
+    (romacs-agent-attribution-tests--literal text :rowSource "local" :parentUuid "answer")))
+
+(ert-deftest romacs-agent-contract-prompts-output-prompt-source ()
+  (romacs-agent-attribution-tests--literal "<local-command-stdout>Compacted </local-command-stdout>"
+                                           :rowSource "local" :parentUuid "answer" :promptSource "sdk"))
+
+(ert-deftest romacs-agent-contract-prompts-output-turn-key ()
+  (romacs-agent-attribution-tests--literal "<local-command-stdout>Compacted </local-command-stdout>"
+                                           :rowSource "local" :parentUuid "answer" :turnAttributionKey "mine"))
 
 (defun romacs-agent-attribution-tests--write (session)
   "Count send attempts in SESSION with the actual sender write."
