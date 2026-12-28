@@ -119,7 +119,7 @@ prompt as SESSION's harness reads it."
 
 (defun romacs-agent--input-sent (session request answering)
   "Commit a written REQUEST to SESSION, with its ANSWERING message id."
-  (when (plist-get request :brief)
+  (when (plist-get request :prefix)
     (setf (romacs-agent-brief session) nil))
   ;; Commit before observers can let a result arrive.
   (unless (and (romacs-agent--echoed-p) (not (romacs-agent--turn-under-way-p session)))
@@ -164,19 +164,19 @@ The harness gets envelopes, SKILLS and any renewal brief under the same id."
          (id (romacs-agent--next-request-id session))
          (record (funcall encode session text id))
          (prompt (romacs-agent--prepare-prompt text messages (float-time) session))
-         (brief (and (romacs-agent--work-turn-p own) (romacs-agent-brief-text session)))
+         (prefix (and (romacs-agent--work-turn-p own) (romacs-agent-brief-text session)))
          (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt)
-                        :brief brief :notice notice :handoff (and brief (plist-get (romacs-agent-brief session) :handoff))))
+                        :prefix prefix :notice notice :handoff (and prefix (plist-get (romacs-agent-brief session) :handoff))))
          ;; Resolve the parent before handing the request to the transport.
          (answering (romacs-agent--turn-answers own (cdr prompt) (romacs-agent-answering session)))
          (logged nil))
     (romacs-agent--decorate-input-record record request (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'switch))
     (let ((wire (if (functionp compact) (funcall compact record)
-                  (let* ((body (if brief (concat brief (car prompt)) (car prompt)))
+                  (let* ((body (if prefix (concat prefix (car prompt)) (car prompt)))
                          (romacs-agent--message-images images)
                          (romacs-agent--message-skill-spans
                           (when (and skills (not (or own messages)))
-                            (romacs-agent--skill-spans body (length brief) skills))))
+                            (romacs-agent--skill-spans body (length prefix) skills))))
                     (funcall encode session body id)))))
       (setq logged (romacs-agent--log-input session wire request text))
       (romacs-agent--owe-input session own)

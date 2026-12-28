@@ -828,7 +828,7 @@ there (`live') and ready; `outcome' the renewal's outcome cell."
     (let ((note (car (romacs-agent-renew-tests--notes session))))
       (should (equal (gethash "summary" note) "note"))
       (should (string-search "Handoff note, written by this session" (gethash "brief" note)))
-      (should (string-search "Goal: the parser. Next: its tests." (gethash "brief" note))))))
+      (should (string-search "Goal: the parser. Next: its tests." (gethash "handoff" note))))))
 
 (ert-deftest romacs-agent-renew-without-a-note-when-it-fails ()
   (romacs-agent-renew-tests--asking

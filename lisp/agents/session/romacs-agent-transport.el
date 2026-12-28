@@ -257,7 +257,7 @@ when the renewal note may be gone.  A recovery warning carries none."
     (puthash "images" (vconcat images) record))
   (when-let* ((messages (plist-get request :messages)))
     (puthash "romacsMessages" (vconcat (mapcar #'romacs-agent--message-json messages)) record))
-  (when (plist-get request :brief)
+  (when (plist-get request :prefix)
     (puthash "romacsBrief" t record))
   (when-let* (keep-handoff (history (plist-get request :handoff)))
     (puthash "romacsHandoff" history record)))

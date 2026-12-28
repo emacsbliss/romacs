@@ -201,8 +201,8 @@
       (delete-directory dir t))))
 
 (defun romacs-agent-reader-tests--renewal (items from)
-  (romacs-mcp--object "type" "renew" "brief" (romacs-agent-handoff-history items)
-                      "briefHeading" (format romacs-agent-handoff--head from)))
+  (romacs-mcp--object "type" "renew" "brief" (romacs-agent-handoff-brief items from "")
+                      "handoff" (romacs-agent-handoff-history items)))
 
 (ert-deftest romacs-agent-reader-quoted-warning ()
   (dolist (harness '(claude codex))
@@ -230,14 +230,14 @@
          (session (romacs-agent--make :id "v" :dir dir :harness 'claude :state 'idle))
          (note (romacs-mcp--object "type" "renew" "brief" "Old history")))
     (unwind-protect
-        (dolist (value '(missing :null 5 [1] [5 1] [0 100000] ["a" 3]))
+        (dolist (value '(missing :null "" 5 [1] [5 1] [0 100000] ["a" 3]))
           (unless (eq value 'missing)
-            (let* ((bad (romacs-mcp--object "type" "renew" "brief" value "briefHeading" "Head"))
+            (let* ((bad (romacs-mcp--object "type" "renew" "brief" value "handoff" "No frame"))
                    (event (romacs-agent--record-renewal bad)))
               (should-not (plist-get event :handoff))
               (should-not (plist-get event :brief)))
             (puthash "historyRange" value note)
-            (puthash "briefHeading" value note))
+            (puthash "handoff" value note))
           (romacs-agent--apply-renewed-event session (romacs-agent--record-renewal note))
           (should (equal (romacs-agent-brief-text session) "Old history"))
           (when (file-exists-p file) (delete-file file))

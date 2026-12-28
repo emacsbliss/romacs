@@ -387,12 +387,12 @@
          (text (romacs-agent-item-text item))
          (arrival (memq route '(notice renew default))))
     (when (memq route '(renew default edited))
-      (romacs-agent--apply-renewed-event
-       session (romacs-agent--record-renewal
-                (romacs-mcp--object "type" "renew" "brief" "Assistant: Earlier thread." "briefHeading" "Context handoff"))))
-    (when (and (eq route 'renew) (eq harness 'agy))
-      (let ((note (romacs-mcp--object "type" "renew" "brief" "Assistant: Earlier thread." "briefHeading" "Context handoff")))
-        (romacs-agent-verdict--save file (romacs-mcp--object "seq" 1 "note" note))))
+      (let* ((body "Assistant: Earlier thread.")
+             (note (romacs-mcp--object "type" "renew" "brief" (romacs-agent--frame-history "Context handoff" body)
+                                       "handoff" body)))
+        (romacs-agent--apply-renewed-event session (romacs-agent--record-renewal note))
+        (when (and (eq route 'renew) (eq harness 'agy))
+          (romacs-agent-verdict--save file (romacs-mcp--object "seq" 1 "note" note)))))
     (let ((live (romacs-agent-verdict--send session file item)))
       (romacs-agent-verdict--check row live arrival)
       (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk harness dir file)))
