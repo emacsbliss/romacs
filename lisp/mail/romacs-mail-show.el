@@ -101,8 +101,9 @@ a bad-signature warning gets priority."
 
 (defun romacs-mail-show--window-width ()
   "Return target column width for fitting message header strips: that of the
-narrowest window, as all show the same text."
-  (let ((windows (get-buffer-window-list nil nil 'visible)))
+narrowest window, as all show the same text.  A hidden frame's count too:
+showing it again changes no size."
+  (let ((windows (get-buffer-window-list nil nil t)))
     (max 20 (- (if windows (apply #'min (mapcar #'window-max-chars-per-line windows)) (frame-width)) 4))))
 
 (defun romacs-mail-show--build-header-line (msg expanded sig-status sig-info max-w)
@@ -419,7 +420,7 @@ just asked.  The index there is now has numbers of its own."
     (when (and romacs-mail-show--messages
                (not romacs-mail-show--rendering)
                romacs-mail-show--last-width
-               (get-buffer-window nil 'visible)
+               (get-buffer-window nil t)
                (/= (romacs-mail-show--window-width) romacs-mail-show--last-width))
       (romacs-mail-show--render))))
 

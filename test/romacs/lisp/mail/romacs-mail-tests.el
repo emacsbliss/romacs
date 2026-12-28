@@ -1225,6 +1225,20 @@ the one that took its number has its own.")
           (with-selected-window window
             (should (= (romacs-mail-show--window-width) (max 20 (- (window-max-chars-per-line narrow) 4))))))))))
 
+;; Defect: a hidden frame's window was left out, and showing it again refits nothing.
+(ert-deftest romacs-mail-show-is-cut-to-a-hidden-frames-window-too ()
+  (save-window-excursion
+    (with-temp-buffer
+      (let* ((buffer (current-buffer)) (frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 40) (height . 10)))))
+        (unwind-protect
+            (progn
+              (set-window-buffer nil buffer)
+              (set-window-buffer (frame-selected-window frame) buffer)
+              (make-frame-invisible frame t)
+              (should (= (romacs-mail-show--window-width)
+                         (- (window-max-chars-per-line (frame-selected-window frame)) 4))))
+          (delete-frame frame))))))
+
 (ert-deftest romacs-mail-test-materialized-search-refreshes-on-changed ()
   "Materialized search buffers re-run `search' with `replace' on `changed'."
   (let ((search-calls nil))

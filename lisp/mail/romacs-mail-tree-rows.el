@@ -367,7 +367,7 @@ its graph drawn at its one of PLACES."
     changed))
 
 (defvar-local romacs-mail-tree--fitted nil
-  "What the tree was last laid out for, as `romacs-mail-find-buffer-metrics' has it.")
+  "The `romacs-mail-find-buffer-metrics' the tree was last laid out for.")
 
 (defun romacs-mail-tree--redisplay (&optional keep)
   "Rebuild visible rows, from the first; with KEEP, each window on its own."

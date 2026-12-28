@@ -185,7 +185,8 @@ or went; non-nil when `window-state-change-hook' is due."
 (defun romacs-window-old-buffers (frame)
   "The buffers FRAME's windows showed as the last change was recorded, its
 windows deleted since among them."
-  (mapcar #'cadr (nth 2 (assq frame romacs--window-change-record))))
+  ;; A frame can go before subr.el gives `cadr'.
+  (mapcar (lambda (state) (nth 1 state)) (nth 2 (assq frame romacs--window-change-record))))
 
 (defun romacs--window-left (frame)
   "Run `romacs-window-left-hook' in each buffer FRAME's windows showed."
