@@ -465,11 +465,11 @@ text was given here.  With KILL, a prefix, this page goes."
 \\{library-ui-parts-mode-map}"
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
-              romacs-measure 96
               romacs-page-open-function #'library-ui-parts--open
               romacs-page-draw-function #'library-ui-parts--draw
               revert-buffer-function (lambda (&rest _) (library-ui-parts-refresh))
               header-line-format '((:eval (library-ui-parts--header))))
+  (romacs-set-page-default 96)
   (romacs-page-mode)
   (add-hook 'window-buffer-change-functions #'library-ui-parts--seen nil t)
   (add-hook 'window-selection-change-functions #'library-ui-parts--entered nil t)

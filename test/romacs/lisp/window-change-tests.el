@@ -19,5 +19,28 @@
             (setq-default window-configuration-change-hook default)))
         (should (equal (list visits after) '(1 1)))))))
 
+;; Defect: what is cut to its narrowest window stays cut once that went on
+;; another frame, with its frame or alone, which no local hook is told.
+(ert-deftest window-change-tells-a-buffer-what-window-left-it-on-any-frame ()
+  (save-window-excursion
+    (with-temp-buffer
+      (set-window-buffer nil (current-buffer))
+      (let ((left 0) (buffer (current-buffer)))
+        (add-hook 'romacs-window-left-hook (lambda () (setq left (1+ left))) nil t)
+        (dolist (alone '(t nil))
+          (let* ((frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 80) (height . 30))))
+                 (window (if alone (split-window (frame-selected-window frame)) (frame-selected-window frame))))
+            (unwind-protect
+                (progn
+                  (set-window-buffer (frame-selected-window frame) (get-buffer-create "*scratch*"))
+                  (set-window-buffer window buffer)
+                  (romacs--run-window-change-functions)
+                  (setq left 0)
+                  (if (not alone) (delete-frame frame)
+                    (delete-window window)
+                    (romacs--run-window-change-functions))
+                  (should (> left 0)))
+              (when (frame-live-p frame) (delete-frame frame)))))))))
+
 (provide 'window-change-tests)
 ;;; window-change-tests.el ends here

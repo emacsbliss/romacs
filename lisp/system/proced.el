@@ -898,6 +898,7 @@ normal hook `proced-post-display-hook'.
   :interactive nil
   (abbrev-mode -1)
   (auto-fill-mode -1)
+  (romacs-set-page-default nil)         ; The end of its arguments tells a process.
   (setq buffer-read-only t
         truncate-lines t
         header-line-format '(:eval (proced-header-line)))

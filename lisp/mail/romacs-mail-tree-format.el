@@ -14,26 +14,21 @@
 (require 'romacs-mail-message)
 (require 'romacs-quantity)
 
-(defconst romacs-mail-tree--state-width 5
-  "Columns reserved for state marks in a wide tree (flag/attach/replied + match).")
-(defconst romacs-mail-tree--narrow-state-width 3
-  "Columns reserved for state marks in a narrow tree.")
+(defconst romacs-mail-tree--state-width 7
+  "Columns reserved for unread, search and secondary marks.")
 (defconst romacs-mail-tree--author-width 20
   "Columns reserved for the sender name in a wide tree.")
-(defconst romacs-mail-tree--narrow-author-width 11
+(defconst romacs-mail-tree--narrow-author-width 9
   "Columns reserved for the sender name in a narrow tree.")
-(defconst romacs-mail-tree--graph-col 34
-  "Column where the reply graph starts in a wide tree (5+1+6+1+20+1).")
-(defconst romacs-mail-tree--narrow-graph-col 23
-  "Column where the reply graph starts in a narrow tree (3+1+6+1+11+1).")
+(defconst romacs-mail-tree--graph-col 36
+  "Column where the reply graph starts in a wide tree (7+1+6+1+20+1).")
+(defconst romacs-mail-tree--narrow-graph-col 25
+  "Column where the reply graph starts in a narrow tree (7+1+6+1+9+1).")
 (defconst romacs-mail-tree--columns
-  '(("State" 1 5) ("Date" 2 6 :align right) ("Thread" 5 nil))
+  '(("State" 1 7) ("Date" 2 6 :align right) ("Thread" 5 nil))
   "Display columns of `romacs-mail-tree-mode'.
 The Thread cell carries the sender, a `:align-to' anchor fixing the
 graph's pixel origin, the drawn graph, snippet, and right-aligned tags.")
-(defconst romacs-mail-tree--narrow-columns
-  '(("State" 1 3) ("Date" 2 6 :align right) ("Thread" 5 nil))
-  "Display columns of a tree narrower than `romacs-mail-tree--narrow-width'.")
 (defconst romacs-mail-tree--narrow-width 90
   "Columns under which a tree is narrow: first names and fewer tags.")
 (defconst romacs-mail-tree--max-lane 60
@@ -64,7 +59,7 @@ graph's pixel origin, the drawn graph, snippet, and right-aligned tags.")
   "A read message's node in a tree graph: a clear dim ring in its foreground."
   :group 'romacs-mail)
 
-(defface romacs-mail-tree-match-node '((t :inherit romacs-icons-orange))
+(defface romacs-mail-tree-match-node '((t :inherit romacs-mail-flag-mark))
   "A search match's node in a tree graph: a dot with a halo."
   :group 'romacs-mail)
 
@@ -162,8 +157,8 @@ or nil when the graph cannot fit within its budget without clipping."
     (and (>= fit 3) (min 16 fit))))
 
 (defun romacs-mail-tree--node (unread match)
-  "The node of a row: a MATCH of a search, else UNREAD or read."
-  (cond (match 'match) (unread 'filled) (t 'ring)))
+  "Use a filled node for UNREAD even on a search MATCH."
+  (cond (unread 'filled) (match 'match) (t 'ring)))
 
 (defun romacs-mail-tree--spec (place step node)
   "The `(tree ...)' display spec drawing PLACE in lanes STEP apart, with NODE."
@@ -199,23 +194,18 @@ When STEP is nil, omit the graph so preview text keeps its room."
 (defun romacs-mail-tree--graph-width (graph char-px)
   "The columns GRAPH takes: its drawn pixels in columns CHAR-PX wide on a
 window system, else its text's."
-  (if char-px
-      (ceiling (plist-get (cdr (get-text-property 0 'display graph)) :width) char-px)
-    (string-width graph)))
+  (cond ((length= graph 0) 0)
+        (char-px (ceiling (plist-get (cdr (get-text-property 0 'display graph)) :width) char-px))
+        (t (string-width graph))))
 
-(defun romacs-mail-tree--state-cell (tags narrow match show-unread)
-  "Fit state marks for TAGS and MATCH into one slot when NARROW, else two.
-SHOW-UNREAD puts the unread dot here when there is no room for the graph."
-  (let ((unread (and show-unread (member "unread" tags)
-                     (romacs-mail-glyph 'unread 'romacs-mail-unread-mark)))
-        (mark (romacs-mail-find-secondary-mark tags))
+(defun romacs-mail-tree--state-cell (unread hidden match tags)
+  "Show UNREAD, HIDDEN unread replies, search MATCH and other TAGS.
+An open ring means only the folded replies have unread mail."
+  (let ((dot (cond (unread (romacs-mail-glyph 'unread 'romacs-mail-unread-mark))
+                   ((and hidden (> (cdr hidden) 0))
+                    (propertize "○" 'face 'romacs-mail-unread-mark 'help-echo "Unread replies inside"))))
         (hit (and match (romacs-mail-glyph 'hit 'romacs-mail-hit-mark))))
-    (romacs-ui-state-slots
-     (if narrow (list (or hit unread mark)) (list (or unread mark) hit)))))
-
-(defun romacs-mail-tree--columns-for (narrow)
-  "Return the tree's display columns for NARROW or wide layout."
-  (if narrow romacs-mail-tree--narrow-columns romacs-mail-tree--columns))
+    (romacs-ui-state-slots (list dot hit (romacs-mail-find-secondary-mark tags)))))
 
 (defun romacs-mail-tree--thread-cell (lead hit snippet chips room &optional lead-w char-px)
   "Format Thread cell with LEAD, HIT or SNIPPET, and right-aligned CHIPS.
@@ -235,17 +225,34 @@ each CHAR-PX wide."
                 chips)
       (concat lead body))))
 
-(defun romacs-mail-tree--fold-mark (hidden)
-  "The mark of a row with HIDDEN replies folded under it, or \"\"."
-  (if hidden
-      (concat (romacs-mail-glyph 'closed 'romacs-mail-count)
-              (propertize (format " %d " hidden) 'face 'romacs-mail-count
-                          'help-echo (concat (romacs-counted hidden "reply" "replies") " folded")))
-    ""))
+(defun romacs-mail-tree--unread-label (count)
+  "The unread COUNT for a thread or fold, nil when all have been read."
+  (when (> count 0)
+    (propertize (format "%d unread" count) 'face '(bold default))))
 
-(defun romacs-mail-tree--snippet-face (searching context)
-  "Return the snippet face for SEARCHING and CONTEXT states."
-  (cond (context 'romacs-mail-context) (searching 'default) (t 'romacs-mail-snippet)))
+(defun romacs-mail-tree--unread-badge (label)
+  "Pair the unread dot with LABEL."
+  (concat (romacs-mail-glyph 'unread 'romacs-mail-unread-mark) " " label))
+
+(defun romacs-mail-tree--fold-mark (hidden room)
+  "Mark HIDDEN replies (TOTAL . UNREAD), shortening the label in little ROOM."
+  (let* ((total (car hidden))
+         (unread (cdr hidden))
+         (label (romacs-mail-tree--unread-label unread))
+         (fold (concat (romacs-mail-glyph 'closed 'romacs-mail-count)
+                       (propertize (format " %d " total) 'face 'romacs-mail-count
+                                   'help-echo (concat (romacs-counted total "reply" "replies") " folded")))))
+    (cond ((null label) fold)
+          ((< room (+ (string-width fold) (string-width label) 8))
+           (concat fold (romacs-mail-tree--unread-badge (propertize (number-to-string unread) 'face '(bold default))) " "))
+          (t (concat fold " " (romacs-mail-tree--unread-badge label) "  ")))))
+
+(defun romacs-mail-tree--snippet-face (searching context unread)
+  "Emphasize UNREAD previews even on CONTEXT rows while SEARCHING."
+  (cond (unread '(bold default))
+        (context 'romacs-mail-context)
+        (searching 'default)
+        (t 'romacs-mail-snippet)))
 
 (defun romacs-mail-tree--fit-author-px (text limit-px)
   "Trim propertized TEXT with `…' until its pixel width in the current
@@ -262,15 +269,15 @@ buffer fits in LIMIT-PX, preserving face and highlight properties."
 
 (defun romacs-mail-tree--format-author (row ctx unread &optional prefix context)
   "Format the Author column for ROW using CTX, UNREAD, rendered PREFIX,
-and CONTEXT (dimmed when shown only as an ancestor of a match)."
+and CONTEXT (dimmed for read ancestors of a match)."
   (let* ((from (or (gethash "from" row) ""))
          (narrow (plist-get ctx :narrow))
          (author-w (if narrow romacs-mail-tree--narrow-author-width romacs-mail-tree--author-width))
          (char-px (plist-get ctx :char-px))
-         (author (if context 'romacs-mail-context (romacs-mail-author-face from)))
+         (author (if (and context (not unread)) 'romacs-mail-context (romacs-mail-author-face from)))
          (name (romacs-mail-tree--name row))
          (display (romacs-mail-truncate-width (if narrow (car (split-string name)) name) author-w))
-         (face (if (and unread (not context)) (list 'bold author) author))
+         (face (if unread (list 'bold author) author))
          (styled (romacs-mail-highlight (propertize display 'face face) (plist-get ctx :terms))))
     (if (not char-px)
         styled
@@ -280,10 +287,10 @@ and CONTEXT (dimmed when shown only as an ancestor of a match)."
              (limit-px (max char-px (- target-px prefix-px char-px))))
         (romacs-mail-tree--fit-author-px styled limit-px)))))
 
-(defun romacs-mail-tree--padded-prefix (state-cell date-cell narrow)
+(defun romacs-mail-tree--padded-prefix (state-cell date-cell)
   "Return STATE-CELL and right-aligned DATE-CELL padded to their exact
 rendered column widths, matching `romacs-insert-rows'."
-  (let ((state-w (if narrow romacs-mail-tree--narrow-state-width romacs-mail-tree--state-width)))
+  (let ((state-w romacs-mail-tree--state-width))
     (concat state-cell (make-string (max 0 (- state-w (string-width state-cell))) ?\s) " "
             (make-string (max 0 (- 6 (string-width date-cell))) ?\s) date-cell " ")))
 
@@ -298,7 +305,10 @@ non-GUI runs."
 (defun romacs-mail-tree--format-lead (row ctx graph hidden unread)
   "Lead ROW with GRAPH, HIDDEN reply count and any changed subject.
 Use UNREAD for the subject face and CTX for search terms and the root."
-  (concat graph (romacs-mail-tree--fold-mark hidden)
+  (concat graph (when hidden
+                  (romacs-mail-tree--fold-mark
+                   hidden (- (or (plist-get ctx :room) 80)
+                             (romacs-mail-tree--graph-width graph (plist-get ctx :char-px)))))
           (when (and (eq (gethash "subject_changed" row) t)
                      (not (equal (gethash "id" row) (plist-get ctx :root))))
             (let* ((subject (or (gethash "subject" row) ""))
@@ -309,7 +319,7 @@ Use UNREAD for the subject face and CTX for search terms and the root."
 (defun romacs-mail-tree--format-thread (row ctx lead graph tags context)
   "Fit ROW's LEAD, hit or snippet, and TAGS to the space in CTX.
 Count GRAPH by its drawn width and omit tag chips on CONTEXT rows."
-  (let* ((face (romacs-mail-tree--snippet-face (plist-get ctx :searching) context))
+  (let* ((face (romacs-mail-tree--snippet-face (plist-get ctx :searching) context (member "unread" tags)))
          (found (plist-get ctx :found))
          (hit (and found (romacs-mail-find-hit-text (gethash (gethash "id" row) found) face)))
          (snippet (unless hit
@@ -328,27 +338,56 @@ Count GRAPH by its drawn width and omit tag chips on CONTEXT rows."
   "Return tree ROW as a list row vector, its graph drawn at PLACE.
 CTX is a plist: :now, :narrow, :room, :searching, :terms, :found, :common,
 :root, :step (pixels between lanes) and :char-px (a column's pixels on a
-window system).  HIDDEN counts folded replies; CONTEXT marks rows that
-show only for their matching replies."
+window system).  HIDDEN counts folded replies (total . unread).
+CONTEXT marks rows shown only for their matching replies."
   (let* ((tags (romacs-mail-message-tags row))
          (unread (member "unread" tags))
-         (narrow (plist-get ctx :narrow))
          (match (and (plist-get ctx :searching) (not context)))
          (step (plist-get ctx :step))
          (graph (and place (romacs-mail-tree--graph-cell place step (romacs-mail-tree--node unread match))))
          (lead (romacs-mail-tree--format-lead row ctx graph hidden unread))
-         (state (romacs-mail-tree--state-cell tags narrow match (and place (null step))))
+         (state (romacs-mail-tree--state-cell unread hidden match tags))
          (date (propertize (romacs-mail-compact-date (gethash "date" row) (plist-get ctx :now))
                            'face (if context 'romacs-mail-rail 'romacs-mail-date)))
          (author (romacs-mail-tree--format-author
-                  row ctx unread (romacs-mail-tree--padded-prefix state date narrow) context))
+                  row ctx unread (romacs-mail-tree--padded-prefix state date) context))
          (thread (romacs-mail-tree--format-thread row ctx lead graph tags context)))
     (vector (gethash "id" row) state date author thread
-            (concat author (romacs-mail-tree--author-anchor author narrow (plist-get ctx :char-px)) thread))))
+            (concat author (romacs-mail-tree--author-anchor author (plist-get ctx :narrow) (plist-get ctx :char-px)) thread))))
+
+(defun romacs-mail-tree--header-title (subject narrow parts keys truncated room)
+  "Fit SUBJECT and summary PARTS in ROOM, with KEYS for a NARROW or wide tree.
+TRUNCATED is the number of messages shown in an incomplete thread."
+  (let* ((unread (car parts))
+         (notice (and truncated (propertize (format "  first %d shown" truncated) 'face 'romacs-mail-count)))
+         (warning (and notice (<= (+ (string-width notice) (string-width (or unread ""))) room) notice))
+         (lead (romacs-mail-tree--header-lead subject narrow unread keys (- room (length warning))))
+         (count (and parts (not truncated) (concat "  " (cadr parts)))))
+    (concat lead (or warning (and count (<= (+ (string-width lead) (string-width count)) room) count)))))
+
+(defun romacs-mail-tree--header-lead (subject narrow unread keys room)
+  "Fit UNREAD, navigation KEYS and SUBJECT into ROOM for a NARROW or wide tree."
+  (let* ((icon (unless narrow (romacs-mail-icon 'mail 'romacs-mail-section)))
+         (prefix (if (length> icon 0) (concat " " icon " ") " "))
+         (full (and unread (romacs-mail-tree--unread-badge unread)))
+         (badge (cond ((null unread) "")
+                      ((<= (string-width full) room) full)
+                      ((<= (string-width unread) room) unread)
+                      (t "")))
+         (lead (if (and (length> badge 0) (length> keys 0) (<= (+ (string-width badge) 8 (string-width keys)) room))
+                   (concat badge "  " keys) badge))
+         (spare (- room (string-width lead)))
+         (margin (if (string-empty-p lead) "" (make-string (min 2 (max 0 spare)) ?\s)))
+         (gap (if (string-empty-p lead) "" " "))
+         (left (min (if narrow (if unread 32 24) 54) (- spare (length margin) (length gap) (string-width prefix)))))
+    (concat margin lead
+            (when (> left 1)
+              (concat gap prefix (propertize (romacs-mail-truncate-width subject left)
+                                         'face 'romacs-mail-header-subject))))))
 
 (defun romacs-mail-tree--summary-parts (summary &optional now)
-  "Return SUMMARY as (COUNTS . DETAILS), two strings, years relative to NOW.
-COUNTS is the message count and, when some are, the unread count;
+  "Return SUMMARY as (UNREAD COUNT DETAILS), years relative to NOW.
+UNREAD is nil when all messages are read.  COUNT is the message count.
 DETAILS the top authors and the date span.  SUMMARY is what
 `romacs-mail-tree--summary' returns."
   (let* ((count (plist-get summary :count))
@@ -365,14 +404,18 @@ DETAILS the top authors and the date span.  SUMMARY is what
                                     secs)))
          (span (and first (let ((a (funcall day first)) (b (funcall day last)))
                             (if (equal a b) b (concat a " – " b))))))
-    (cons
-     (concat (propertize (romacs-counted count "message") 'face 'romacs-mail-count)
-             (if (> unread 0)
-                 (concat sep (propertize (format "%d unread" unread) 'face '(bold romacs-mail-unread-mark)))
-               ""))
+    (list
+     (romacs-mail-tree--unread-label unread)
+     (propertize (romacs-counted count "message") 'face 'romacs-mail-count)
      (concat (propertize (string-join (plist-get summary :authors) ", ") 'face 'romacs-mail-author)
              (if (> others 0) (propertize (format " +%d" others) 'face 'romacs-mail-muted) "")
              (if span (concat sep (propertize span 'face 'romacs-mail-date)) "")))))
+
+(defun romacs-mail-tree--remap-faces ()
+  "Give the current tree its own looks for a subject, a hit's mark and a match."
+  (face-remap-set-base 'romacs-mail-header-subject 'bold 'romacs-mail-subject)
+  (face-remap-set-base 'romacs-mail-hit-mark '(:height 0.75) 'romacs-mail-muted)
+  (face-remap-set-base 'romacs-mail-match '(:underline t) 'bold))
 
 (provide 'romacs-mail-tree-format)
 ;;; romacs-mail-tree-format.el ends here

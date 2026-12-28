@@ -134,6 +134,13 @@ fn edge(frame: &mut FrameGlyphBuilder<'_>, band: &Marked, colour: [u8; 3]) {
     frame.add_background(bounds.x, bounds.y + bounds.height - 1.0, bounds.width, 1.0, color(colour));
 }
 
+/// The part of BOUNDS a band's text paints in: above its rule
+/// (`column_header_rule`), which the text's own ground would cover.
+pub(crate) fn above_rule(snapshot: &romacs_layout_input::WindowSnapshot, role: GlyphRowRole, bounds: Rect) -> Rect {
+    let ruled = snapshot.header_line_rule.is_some() && role == GlyphRowRole::HeaderLine;
+    Rect { height: bounds.height - if ruled { 1.0 } else { 0.0 }, ..bounds }
+}
+
 /// A 1 px line along BOUNDS' bottom edge, across its width, in SNAPSHOT's
 /// header line rule colour when ROLE is its header line: a column header
 /// under a pane header ruled off the body.

@@ -50,6 +50,7 @@ it; `romacs-surface-view-toggle-fullscreen' gives the surface the whole
 frame, and killing the buffer or changing its mode puts the frame back.
 
 \\{romacs-surface-view-mode-map}"
+  (romacs-set-page-default nil)
   (setq-local cursor-type nil
               cursor-in-non-selected-windows nil
               truncate-lines t
