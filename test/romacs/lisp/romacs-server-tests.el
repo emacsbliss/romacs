@@ -43,6 +43,29 @@
         (funcall end)
         (should (equal exits '(nil t)))))))
 
+;; Keys answer the question, so without a window it would wait unseen and
+;; take a later `y' as consent.
+(defvar romacs-gui-pending)
+(defvar romacs-gui-quit-requested)
+(ert-deftest romacs-server-asks-about-unsaved-text-only-in-a-window ()
+  (unless (fboundp 'romacs-gui-quit) (load "romacs-startup" nil t))
+  (dolist (window '(shown opening nil))
+    (with-temp-buffer
+      (setq buffer-file-name (expand-file-name "unsaved" temporary-file-directory))
+      (insert "text")
+      (let ((romacs-server-exit-with-last-frame t) (romacs-gui-pending nil) (romacs-gui-quit-requested nil))
+        (cl-letf (((symbol-function 'romacs--native-window)
+                   (lambda (action)
+                     (pcase action
+                       ('query (and window t))
+                       ('opening (and (eq window 'opening) 1))
+                       (_ (ert-fail (list "changed the window" action)))))))
+          (should-not (romacs-server-window-closed)))
+        (should (eq (consp romacs-gui-pending) (eq window 'shown)))
+        (when romacs-gui-pending (romacs-gui-answer-no))
+        (should (buffer-modified-p))
+        (set-buffer-modified-p nil)))))
+
 (ert-deftest romacs-server-stop-asks-only-after-its-window-opens ()
   (let ((id 7) (params (romacs-agent-rpc-object "save" "ask")) held replies questions)
     (cl-letf (((symbol-function 'romacs--native-window)

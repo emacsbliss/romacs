@@ -212,6 +212,16 @@ rows LISP names take Lisp."
         (apply #'tabulated-list-print-entry entry))
       (should (equal (romacs-list-tabulated-tests--runs) whole)))))
 
+(ert-deftest romacs-list-tabulated-sort-fills-the-window ()
+  (save-window-excursion
+    (romacs-list-tabulated-tests--with (romacs-list-tabulated-tests--fruit)
+      (switch-to-buffer (current-buffer))
+      (setq tabulated-list-sort-key (list "Name"))
+      (tabulated-list-sort 0)
+      (should (eq (tabulated-list-get-id) 'apple))
+      (should (eq (tabulated-list-get-id (window-start)) 'lime))
+      (should (= (count-lines (window-start) (point-max)) 3)))))
+
 ;;; The header
 
 (ert-deftest romacs-list-tabulated-header-faces ()
@@ -243,13 +253,13 @@ rows LISP names take Lisp."
       (should-not (get-text-property (1+ at) 'display header))
       (should (eq (get-text-property (1+ at) 'face header) 'tabulated-list-sort-indicator))
       (should (equal (get-text-property (+ 2 at) 'display header)
-                     '(space :align-to (+ header-line-indent-width 6)))))
+                     '(space :align-to (+ header-line-indent-width (6 . width))))))
     ;; Room for the indicator but not a space: the aligned one alone.
     (setq tabulated-list-format [("PID" 5 t :right-align t) ("Buffer" 22 t)])
     (tabulated-list-init-header)
     (let* ((header (nth 2 header-line-format)) (at (string-search "▼" header)))
       (should (equal (get-text-property (1+ at) 'display header)
-                     '(space :align-to (+ header-line-indent-width 4)))))
+                     '(space :align-to (+ header-line-indent-width (4 . width))))))
     ;; No room for it: the label alone, sorted by its face.
     (setq tabulated-list-format [("Count" 5 t :right-align t) ("Buffer" 22 t)]
           tabulated-list-sort-key '("Count"))

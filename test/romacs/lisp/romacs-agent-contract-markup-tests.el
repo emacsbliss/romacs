@@ -137,6 +137,14 @@
     (draw :type 'done)
     (romacs-agent-log-work-tests--page)))
 
+(ert-deftest romacs-agent-markup-empty-citation ()
+  (dolist (text '(":codex-file-citation{}" ":codex-file-citation{  }"))
+    (should (equal (romacs-agent-reply-text 'codex text) text))))
+
+(ert-deftest romacs-agent-markup-empty-citation-in-chat ()
+  (let ((text ":codex-file-citation{} and :codex-file-citation{path=/a.pdf}"))
+    (should (string-search ":codex-file-citation{} and a.pdf" (romacs-agent-markup-tests--visible text)))))
+
 (ert-deftest romacs-agent-markup-optional-page ()
   (let ((text (concat ":codex-file-citation{path=\"/a.pdf\" purpose=\"output\"} and "
                       ":codex-file-citation{path=\"/a/b/\"}.")))
@@ -185,11 +193,14 @@
                    (romacs-mcp--object "type" "assistant" "uuid" id "message" message))) "\n")))))
 
 (defconst romacs-agent-markup-tests--citations
-  (concat ":codex-file-citation{line=3 path=/a.el line=6} and "
+  (concat ":codex-file-citation{path=https://nbn-resolving.org/urn:nbn:de:101:1-201} beside "
+          ":codex-file-citation{line=3 path=/a.el line=6} and "
           ":codex-file-citation{path=\"https://example.org/deck?q=2#here\" mode=live page_id=abc}"))
 
 (defun romacs-agent-markup-tests--check-citations ()
-  (should (string-search "a.el line=3 line=6 and deck page_id=abc" (romacs-agent-log-work-tests--page)))
+  (should (string-search (concat "urn:nbn:de:101:1-201 (nbn-resolving.org) beside "
+                                 "a.el line=3 line=6 and deck (example.org) page_id=abc")
+                         (romacs-agent-log-work-tests--page)))
   (goto-char (point-min))
   (search-forward "deck")
   (let (opened)
@@ -208,14 +219,17 @@
 (defun romacs-agent-markup-tests--read-citations (handoff)
   (let ((file (make-temp-file "citations" nil ".jsonl")))
     (unwind-protect
-        (romacs-agent-log-tests--with
+        (romacs-agent-log-tests--chat
           (setf (romacs-agent-harness session) 'codex)
           (romacs-agent-markup-tests--write-log file 'codex romacs-agent-markup-tests--citations)
           (setf (romacs-agent-imported session) (list :harness 'codex :path file :size (file-attribute-size (file-attributes file))))
           (if handoff
               (let ((text (plist-get (car (romacs-agent-handoff-items (romacs-agent-handoff-thread session nil))) :text)))
+                (should (string-search (concat "[urn:nbn:de:101:1-201 (nbn-resolving.org)]"
+                                               "(https://nbn-resolving.org/urn:nbn:de:101:1-201)")
+                                       text))
                 (should (string-search "[a.el](/a.el) line=3 line=6" text))
-                (should (string-search "[deck](https://example.org/deck?q=2#here)" text))
+                (should (string-search "[deck (example.org)](https://example.org/deck?q=2#here)" text))
                 (should-not (string-search "mode=live" text))
                 (should (string-search "page_id=abc" text)))
             (romacs-agent-log-draw-imported session (romacs-agent-imported session))
@@ -252,6 +266,23 @@
     (let ((text (romacs-agent-reply-text 'codex (concat ":codex-file-citation{path=" path "}"))))
       (should (equal (mapcar (lambda (link) (nth 3 link)) (romacs-markdown-links-in-string text)) (list path))))))
 
+(ert-deftest romacs-agent-markup-citation-path-is-text ()
+  (pcase-dolist (`(,path ,label)
+                 '(("/urn:nbn:de" "urn:nbn:de")
+                   ("/foo:h:/x/" "x")
+                   ("https://e.org/ssh:h:" "ssh:h: (e.org)")
+                   ("https://e.org/File:Report:v2.pdf" "File:Report:v2.pdf (e.org)")
+                   ("https://e.org/sudo::/x" "x (e.org)")))
+    (should (equal (romacs-agent-reply-text 'codex (format ":codex-file-citation{path=%s}" path))
+                   (format "[%s](%s)" label path)))))
+
+(ert-deftest romacs-agent-markup-citation-shows-host ()
+  (let ((raw (concat ":codex-file-citation{path=HTTPS://evil.example:8443/accounts.google.com page_number=2}"
+                     " and :codex-file-citation{path=https://example.org/?q=deck}"
+                     " or :codex-file-citation{path=https://example.net:443}.")))
+    (should (string-search "accounts.google.com (evil.example:8443), p. 2 and example.org or example.net:443."
+                           (romacs-agent-markup-tests--visible raw)))))
+
 (ert-deftest romacs-agent-markup-citation-authority ()
   (dolist (authority '("example.org@evil.example" "user:secret@example.org" "@example.org"))
     (let* ((fields (concat "path=https://" authority "/deck mode=live purpose=source artifact_kind=presentation"))
@@ -262,7 +293,7 @@
 (ert-deftest romacs-agent-markup-citation-existing-fragment ()
   (let* ((path "https://example.org/@team/deck#slide")
          (raw (concat ":codex-file-citation{path=" path " page_number=3}")))
-    (should (string-search "deck, p. 3" (romacs-agent-markup-tests--visible raw)))
+    (should (string-search "deck (example.org), p. 3" (romacs-agent-markup-tests--visible raw)))
     (should (equal (nth 3 (car (romacs-markdown-links-in-string (romacs-agent-reply-text 'codex raw)))) path))))
 
 (defconst romacs-agent-markup-tests--multiline

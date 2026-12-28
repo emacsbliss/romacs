@@ -101,10 +101,9 @@ there."
           (t nil))))
 
 (defun romacs-agent-codex-history--output (output)
-  (cond ((stringp output) output)
-        ((vectorp output) (romacs-agent--text-of output))
-        ((hash-table-p output) (or (gethash "output" output) (romacs-agent--text-of (or (gethash "content" output) ""))))
-        (t "")))
+  (if (hash-table-p output)
+      (or (romacs-agent--string-field output "output") (romacs-agent--text-of (gethash "content" output)))
+    (romacs-agent--text-of output)))
 
 (defun romacs-agent--codex-message-end (id item)
   "End assistant message ID with the phase of a live or saved Codex ITEM."
@@ -132,7 +131,7 @@ there."
              (list (list :type 'delta :text (concat text "\n") :message id)
                    (romacs-agent--codex-message-end id payload)))))))
     ((or "function_call" "custom_tool_call")
-     (let ((name (gethash "name" payload)))
+     (when-let* ((name (romacs-agent--string-field payload "name")))
        (list (list :type 'tool :state 'started :id (gethash "call_id" payload)
                    :name (if (member name '("exec_command" "shell")) "Bash" name)
                    :input (romacs-agent-codex-history--input payload)))))
@@ -238,7 +237,7 @@ at the end of the last page closes provisionally."
                 (setq turn nil))
               (emit (batch at)
                 (dolist (ev batch) (push (romacs-agent-codex-history--tag ev at) events))))
-      (pcase-dolist (`(,at ,line ,payload ,kind ,type ,time) lines)
+      (romacs-agent--each-record 'codex (`(,at ,line ,payload ,kind ,type ,time) lines)
         (setq last (or time last))
         (pcase kind
           ("turn_context"

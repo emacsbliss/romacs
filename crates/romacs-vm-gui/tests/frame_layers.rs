@@ -367,13 +367,13 @@ const SIDES: &str = "(progn
       (and frame (frame-visible-p frame)
            (with-current-buffer buffer (split-string (buffer-substring-no-properties 1 (point-max)) \"[^[:alpha:]]+\" t)))))
   (defun fl-sides (&optional fading)
-    (unless fading (setq romacs-sides--hold 0))
     (dotimes (_ 3)
       (dolist (timer (copy-sequence timer-list))
-        (when (or (eq (timer--function timer) #'romacs-sides--flush) (time-less-p (timer--time timer) (time-add nil 0.2)))
+        (when (or (time-less-p (timer--time timer) (time-add nil 0.2)) (unless fading (eq (timer--function timer) #'romacs-sides--faded)))
           (timer-event-handler timer))))
     (let ((view (cdr (assq W romacs-sides--views))))
       (list (fl-side (romacs-sides--view-left view)) (fl-side (romacs-sides--view-right view)))))
+  (defun fl-ends () (seq-filter (lambda (timer) (eq (timer--function timer) #'romacs-sides--faded)) timer-list))
   (defun fl-state ()
     (list (window-edges W t nil t) (window-point W) (window-start W) (window-vscroll W t) (selected-window)
           (let ((view (cdr (assq W romacs-sides--views))))
@@ -404,16 +404,31 @@ fn a_drawer_hides_only_the_side_it_is_over() {
         assert_eq!(printed(vm, "(progn (romacs-popup-dismiss \"fl-menu\")
             (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides t))"), "(nil (\"Context\"))");
         assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
+        // The side that is clear of it goes on with the page meanwhile.
+        assert_eq!(printed(vm, "(progn (fl-drawer 'right) (setq fl-all fl-places fl-places (seq-take fl-places 2)) (romacs-popup-dismiss \"fl-menu\")
+            (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides t))"), "((\"One\" \"Two\") nil)");
+        assert_eq!(printed(vm, "(progn (setq fl-places fl-all) (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
+        // A fade is timed from the end of the turn that hid the drawer, however long that took. The end of an earlier one ends no later one.
+        assert_eq!(printed(vm, "(progn (fl-drawer 'left) (romacs-popup-dismiss \"fl-menu\")
+            (list (fl-ends) (fl-sides t) (length (fl-ends))))"), "(nil (nil (\"Context\")) 1)");
+        assert_eq!(printed(vm, "(let ((first (car (fl-ends)))) (fl-drawer 'left) (romacs-popup-dismiss \"fl-menu\") (fl-sides t)
+            (timer-event-handler first) (list (fl-sides t) (length (fl-ends))))"), "((nil (\"Context\")) 1)");
+        assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
         // Another drawer, over sides now older than it, then the same again.
         for _ in 0..2 {
             assert_eq!(printed(vm, "(fl-drawer 'right)"), "((\"One\" \"Two\" \"Three\") nil)");
             assert_eq!(printed(vm, "(progn (romacs-popup-dismiss \"fl-menu\") (fl-sides))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
         }
-        // One opened as another goes, whether it was closed first or not, makes its own room at once.
-        for (between, name) in [("(romacs-popup-dismiss \"fl-menu\")", "fl-menu"), ("nil", "fl-other")] {
-            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'left) {between} (fl-drawer 'right nil \"{name}\"))")), "((\"One\" \"Two\" \"Three\") nil)");
+        // One opened as another goes makes its own room at once. The same one opened again elsewhere fades nowhere.
+        for (between, name, left) in [("(romacs-popup-dismiss \"fl-menu\")", "fl-menu", "(\"One\" \"Two\" \"Three\")"), ("nil", "fl-other", "nil")] {
+            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'left) {between} (fl-drawer 'right nil \"{name}\"))")), format!("({left} nil)"));
+            assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") nil)");
             vm.eval_source(&format!("(romacs-popup-dismiss \"{name}\")")).unwrap();
         }
+        // Closed again before the next picture, it does fade where it was last seen.
+        assert_eq!(printed(vm, "(progn (fl-sides) (fl-drawer 'left) (romacs-popup-dismiss \"fl-menu\")
+            (romacs-popup-drawer-display-buffer (get-buffer \"fl-menu\") '((side . right))) (romacs-popup-dismiss \"fl-menu\") (fl-sides t))"), "(nil nil)");
+        assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
         assert_eq!(printed(vm, "(progn (fl-sides) (equal fl-was (fl-state)))"), "t");
         // A page shown under an open drawer, whose buffer then dies.
         vm.eval_source("(fl-drawer 'left)").unwrap();
@@ -424,10 +439,51 @@ fn a_drawer_hides_only_the_side_it_is_over() {
         assert_eq!(children[0].windows[0].snapshot.id, context);
         assert_eq!(printed(vm, "(progn (fl-sides) (kill-buffer \"fl-menu\") (fl-sides t))"), "(nil (\"Context\"))");
         assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
-        // One hidden long before leaves nothing to wait for as it dies, which would hold up a click on a side.
+        // One hidden long before leaves nothing to fade as it dies.
         assert_eq!(printed(vm, "(progn (fl-drawer 'left) (romacs-popup-dismiss \"fl-menu\") (fl-sides)
-            (kill-buffer \"fl-menu\") romacs-sides--pending)"), "nil");
+            (kill-buffer \"fl-menu\") (with-current-buffer \"other\" (romacs-sides-refresh)) (fl-sides t))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
         assert_eq!(printed(vm, "(equal fl-was (fl-state))"), "t");
+    });
+}
+
+/// A click on a side that is clear of a drawer counts at once as the drawer
+/// goes, while it still fades. A release on a page that has changed since its
+/// press does not, even on the same row, and whether the change is drawn yet
+/// or only waits to be.
+#[test]
+fn a_click_beside_a_closing_drawer_counts_unless_the_page_changed() {
+    on_loadup(|vm| {
+        vm.eval_source(COMPOSE).unwrap();
+        vm.eval_source(SIDES).unwrap();
+        vm.eval_source("(defun fl-click (between)
+            (set-window-point W 5) (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides t)
+            (let* ((side (romacs-sides--view-left (cdr (assq W romacs-sides--views)))) (window (get-buffer-window side t))
+                   (at (with-current-buffer side (goto-char 1) (1- (search-forward \"Two\")))))
+              (romacs-sides-click `(down-mouse-1 (,window ,at (0 . 0) 0)))
+              (funcall between)
+              (romacs-sides-click `(mouse-1 (,window ,at (0 . 0) 0)))
+              (window-point W)))").unwrap();
+        for gone in ["(romacs-popup-dismiss \"fl-menu\")", "(kill-buffer \"fl-menu\")"] {
+            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'right) {gone} (fl-click #'ignore))")), "11", "{gone}");
+            // The fade ends between the press and the release, and no other timer runs.
+            assert_eq!(printed(vm, "(list (length romacs-sides--fading) (fl-click (lambda () (mapc #'timer-event-handler (fl-ends)))) romacs-sides--fading)"), "(1 11 nil)", "{gone}");
+            assert_eq!(printed(vm, "(fl-click (lambda () (with-current-buffer \"page\" (romacs-sides-refresh))))"), "5", "{gone}");
+            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'right) {gone} (fl-click (lambda () (setq fl-places (vconcat fl-places [(\"Three\" . 13)]))
+                (with-current-buffer \"page\" (romacs-sides-refresh)) (mapc #'timer-event-handler (fl-ends)))))")), "5", "{gone}");
+        }
+    });
+}
+
+/// A page that fails to say what its sides hold leaves the others theirs.
+#[test]
+fn one_page_failing_leaves_the_sides_of_the_others() {
+    on_loadup(|vm| {
+        vm.eval_source(COMPOSE).unwrap();
+        vm.eval_source(SIDES).unwrap();
+        assert_eq!(printed(vm, "(let ((bad (split-window W nil 'below)))
+            (with-current-buffer \"page\" (romacs-sides-setup (lambda (window _) (if (eq window bad) (error \"No\") (list fl-places \"Context\")))))
+            (fl-sides) (setq fl-places (vconcat fl-places [(\"Three\" . 13)]))
+            (mapc #'romacs-sides--queue (list W bad)) (fl-sides))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
     });
 }
 

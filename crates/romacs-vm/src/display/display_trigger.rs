@@ -92,6 +92,12 @@ impl Vm {
             crate::PeerScene::Shown(frame, accepted, _) => (frame, accepted.clone()),
         };
         if self.root_size(shown.id) != Some((shown.width, shown.height)) { return Ok(true); }
+        // A cancelled layout leaves the VM's publication ahead of the
+        // host. Comparing the live window against that publication alone
+        // would mistake the unpainted frame for the one on screen.
+        if shown.placements().any(|w| self.display_state.publication(w.snapshot.id) != Some(w.publication)) {
+            return Ok(true);
+        }
         let mut now = self.frame_stamps()?;
         now.frame = shown.id;
         then.stamps.frame = shown.id;

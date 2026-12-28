@@ -98,7 +98,8 @@ first instance of that harness, run with the default directory)."
   (let ((reason (plist-get head :reason)) (id (plist-get head :id)) (cwd (plist-get head :cwd))
         (decode (romacs-agent-history--get harness :events)) title command arrival)
     (while (and (not title) (plist-get head :record))
-      (let* ((object (romacs-agent-transcript-parse (plist-get head :record)))
+      (let* ((romacs-agent--reading-head t)
+             (object (romacs-agent-transcript-parse (plist-get head :record)))
              (events (and object (funcall decode (list object))))
              (end (plist-get head :end)))
         (setq title (romacs-agent-transcript-title (romacs-agent-history--request events)))
@@ -316,43 +317,61 @@ in their order."
 
 ;;; Reading transcripts
 
-(defun romacs-agent-history--fill (harness handle direction budget)
-  (let ((page (apply #'romacs--harness-log-fill handle direction budget)))
-    (pcase-dolist (`(,name . ,count) (plist-get page :unread))
-      (romacs-agent--unread harness name count))
-    (dolist (key '(:unpaired :torn))
-      (when (> (plist-get page key) 0)
-        (romacs-agent--unread harness (substring (symbol-name key) 1) (plist-get page key))))
-    (when (and (plist-get page :writing) (not (plist-get page :hole))) (romacs-agent--unread harness "writing"))
-    page))
+(defun romacs-agent-history--count-page (harness page)
+  "Count the pager's structural findings for HARNESS and return PAGE."
+  (pcase-dolist (`(,name . ,count) (plist-get page :unread))
+    (romacs-agent--unread harness name count))
+  (dolist (key '(:unpaired :torn))
+    (let ((count (plist-get page key)))
+      (when (> count 0)
+        (romacs-agent--unread harness (substring (symbol-name key) 1) count))))
+  (when (and (plist-get page :writing) (not (plist-get page :hole)))
+    (romacs-agent--unread harness "writing"))
+  page)
 
-(defun romacs-agent-history--audit-file (harness path)
+(defun romacs-agent-history--fill (harness handle direction budget)
+  (romacs-agent-history--count-page harness (apply #'romacs--harness-log-fill handle direction budget)))
+
+(defun romacs-agent-history--audit-journal-page (harness items)
+  "Audit journal ITEMS starting in HARNESS. Return the last run's harness."
+  (romacs-agent--each-record harness (row (romacs-agent--page-records items))
+    (if (romacs-agent--note-p row "run")
+        (when-let* ((next (romacs-agent--unread-harness (gethash "note" row) "harness")))
+          (setq harness next))
+      (when-let* ((out (gethash "out" row))
+                  ((hash-table-p out))
+                  ((or (gethash "method" out) (gethash "type" out)))
+                  (decode (plist-get (romacs-agent--driver-of harness) :decode)))
+        (dolist (event (funcall decode 'out out nil))
+          (romacs-agent--unknown harness event)))))
+  harness)
+
+(defun romacs-agent-history--audit-file (harness path &optional journal)
+  "Audit PATH page by page. HARNESS is the initial one for a JOURNAL."
   (condition-case nil
-      (let* ((journal (eq harness 'agy))
-             (handle (romacs--harness-log-open (list path) (if journal 'journal harness))))
-        (when handle
-          (unwind-protect
-              (cl-loop for above = nil then t
-                       for page = (romacs-agent-history--fill harness handle 'down romacs-agent-history-page)
-                       for items = (plist-get page :items)
-                       for more = (plist-get page :hole)
-                       do (if journal
-                              (pcase-dolist (`(,kind ,_ ,_ ,text) items)
-                                (when-let* (((eq kind 'line)) (row (romacs-agent-transcript-parse text))
-                                            (out (gethash "out" row)) ((hash-table-p out)) ((gethash "method" out)))
-                                  (dolist (ev (funcall (plist-get (romacs-agent--driver-of harness) :decode) 'out out nil))
-                                    (romacs-agent--unknown harness ev))))
-                            (dolist (ev (romacs-agent-history-decode-page harness items :above above :below more))
-                              (when (eq (plist-get ev :type) 'delta)
-                                (romacs-agent-reply-text harness (plist-get ev :text)))))
-                       while more)
-            (romacs--harness-log-close handle))))
+      (when-let* ((handle (romacs--harness-log-open (list path) (if journal 'journal harness))))
+        (unwind-protect
+            (cl-loop for above = nil then t
+                     for page = (apply #'romacs--harness-log-fill handle 'down romacs-agent-history-page)
+                     for items = (plist-get page :items)
+                     for more = (plist-get page :hole)
+                     do (if journal
+                            (setq harness (romacs-agent-history--audit-journal-page harness items))
+                          (romacs-agent--each-record harness
+                              (event (romacs-agent-history-decode-page harness items :above above :below more))
+                            (when (eq (plist-get event :type) 'delta)
+                              (romacs-agent-reply-text harness (plist-get event :text)))))
+                        ;; The unfinished tail belongs to the last run on the page.
+                        (romacs-agent-history--count-page harness page)
+                     while more)
+          (romacs--harness-log-close handle)))
     (error (romacs-agent--unread harness "unreadable"))))
 
 ;; Misses unknown records and queued prompts >4 MiB, system subtypes, Claude progress, unknown stream events and blocks
 ;; beside user text or in tool results, Codex content parts and roles, Agy chunk types and non-object updates.
 (defun romacs-agent-history-audit ()
-  "Return (HARNESS REASON COUNT) rows for native histories and Agy journals.
+  "Return (HARNESS REASON COUNT) rows for native histories,
+Agy journals and journals of sessions that switched harnesses.
 Read configured instances in batch. Count compressed rollouts unopened."
   (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
         (places (cl-remove-if-not (lambda (p) (memq (cadr p) '(claude codex))) (romacs-agent-history--places)))
@@ -369,8 +388,11 @@ Read configured instances in batch. Count compressed rollouts unopened."
             (romacs-agent--unread harness "compressed" (length files))))))
     (dolist (file (file-expand-wildcards (expand-file-name "*/journal.jsonl" (romacs-agent--state-root))))
       (when-let* ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" (file-name-directory file))))
-                  ((and (hash-table-p manifest) (equal (gethash "harness" manifest) "agy"))))
-        (romacs-agent-history--audit-file 'agy file)))
+                  ((hash-table-p manifest)))
+        (let ((start (romacs-agent--unread-harness manifest "startHarness"))
+              (current (romacs-agent--unread-harness manifest "harness")))
+          (when (or start (eq current 'agy))
+            (romacs-agent-history--audit-file (or start current) file t)))))
     (maphash (lambda (key count) (push (append key (list count)) rows)) romacs-agent--audit-counts)
     rows))
 

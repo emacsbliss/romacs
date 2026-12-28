@@ -381,7 +381,7 @@ fn geometry(pass: &mut Pass, published: Option<&[Metrics]>, kept: &mut Kept) -> 
         }
         Ok(height)
     };
-    let header = band_height(&snapshot.header_line, snapshot.header_line_face)?;
+    let header = band_height(&snapshot.header_line, snapshot.header_line_face)? + crate::pane_headers::column_header_rule_height(snapshot);
     let mode = band_height(&snapshot.mode_line, snapshot.mode_line_face)?;
     let body_height = (px::of(snapshot.height) - header - mode).max(0.0);
     let geom = WrapGeom::new(
@@ -397,7 +397,7 @@ fn geometry(pass: &mut Pass, published: Option<&[Metrics]>, kept: &mut Kept) -> 
 pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kept: &mut Kept, (ox, top): (f32, f32), padding: ink::Room,
                             cursor: Option<(bool, Color)>) -> Result<WindowEnd, String> {
     let Some(mut pass) = Pass::begin(snapshot, &paint, kept)? else {
-        return Ok(WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None });
+        return Ok(WindowEnd { publication: 0, id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None });
     };
     let published = match &mut paint {
         Paint::Whole(frame, next) => Some(pass.publish(frame, **next, kept)?),
@@ -771,7 +771,7 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
         }
         count(kept, wrapped);
     };
-    Ok(View { end: WindowEnd { id: snapshot.id, end: end_byte, visible_end, body_height: body, rows, visual_spans, origin_y: 0.0, point: place }, marks, placed, cursor, reached_end })
+    Ok(View { end: WindowEnd { publication: 0, id: snapshot.id, end: end_byte, visible_end, body_height: body, rows, visual_spans, origin_y: 0.0, point: place }, marks, placed, cursor, reached_end })
 }
 
 impl Shown {

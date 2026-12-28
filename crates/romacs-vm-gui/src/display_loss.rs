@@ -61,6 +61,8 @@ pub fn install(quit: Arc<romacs_vm::QuitSignal>, wake: Arc<dyn Fn() + Send + Syn
     let _ = EVALUATOR.set(Evaluator { thread: std::thread::current().id(), quit, wake });
 }
 
+pub fn shutting_down() -> bool { SHUTDOWN.get().is_some() }
+
 pub fn pending() -> bool { matches!(SHUTDOWN.get(), Some(Shutdown::Display)) }
 
 pub fn lost_during_termination() -> bool {

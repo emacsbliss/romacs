@@ -222,7 +222,7 @@ impl Vm {
             let (buffer, mini) = (window.buffer, window.mini);
             let buffer_id = if mini { None } else { self.assign_busy_buffer_id(buffer) };
             match self.snapshot_window(v, width, height) {
-                Ok(snapshot) => snapshots.push(romacs_layout_input::PlacedWindowSnapshot { x, y, snapshot, buffer_id }),
+                Ok(snapshot) => snapshots.push(romacs_layout_input::PlacedWindowSnapshot { x, y, snapshot, buffer_id, publication: self.display_state.place_window(id) }),
                 Err(_) if self.live_window(id).is_none() => {}
                 Err(error) => return Err(error),
             }
@@ -715,17 +715,40 @@ impl Vm {
     /// Rejects the whole journal if a window is no longer live or a
     /// position cannot be mapped back to its buffer.
     pub fn display_apply_layout(&mut self, ends: &[crate::WindowEnd]) -> Result<()> {
-        // Validate the complete journal before publishing any per-window end.
-        let (mut changes, mut bytes) = (vec![], vec![]);
-        for &crate::WindowEnd { id, end, .. } in ends {
-            let index = self.live_window_index(id).ok_or("layout journal names an unknown live window")?;
-            let Object::Window(w) = &self.objects[index] else { unreachable!("live window") };
+        self.apply_layout(ends, ends.iter().map(|end| (end.id, end.publication)))
+    }
+
+    /// Accept FRAME after the host verified it paints just like the last
+    /// frame. Reuse its geometry without copying the rows or its bindings.
+    ///
+    /// # Errors
+    /// As for `display_apply_layout`, or if the windows differ.
+    pub fn display_apply_kept_layout(&mut self, frame: &romacs_layout_input::FrameSnapshot, ends: &[crate::WindowEnd]) -> Result<()> {
+        self.apply_layout(ends, frame.placements().map(|w| (w.snapshot.id, w.publication)))
+    }
+
+    fn apply_layout(&mut self, ends: &[crate::WindowEnd], mut placements: impl Iterator<Item = (u64, u64)>) -> Result<()> {
+        // A delayed journal no longer names the mappings, rows or click
+        // sources it was built from. Discard it as a whole.
+        let mut changes = Vec::with_capacity(ends.len());
+        let mut current = true;
+        for end in ends {
+            let index = self.live_window_index(end.id).ok_or("layout journal names an unknown live window")?;
+            let Some((id, publication)) = placements.next().filter(|(id, _)| *id == end.id)
+                else { return Err("layout journal windows differ".into()) };
+            current &= self.display_state.publication(id) == Some(publication);
+            changes.push((index, 0));
+        }
+        if !current { return Ok(()); }
+        let mut bytes = Vec::with_capacity(ends.len());
+        for (&crate::WindowEnd { id, end, .. }, (index, distance)) in ends.iter().zip(&mut changes) {
+            let Object::Window(w) = &self.objects[*index] else { unreachable!("live window") };
             let b = self.shown_text(w.buffer)?;
             let end = end + self.display_state.base(id);
             let end = self.display_state.segments(id)
                 .map_or(end, |segments| crate::display::shown_end(segments, end, b.len_bytes(), |at| b.newline_at(at)));
             let end_char = b.char_of_byte(coordinates::ByteOffset(end))?.0;
-            changes.push((index, b.len_chars() - end_char));
+            *distance = b.len_chars() - end_char;
             bytes.push(end);
         }
         self.check_painted_rows(ends);

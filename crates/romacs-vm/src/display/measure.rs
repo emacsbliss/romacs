@@ -3,7 +3,8 @@ use super::region::{Faced, laid_out_as};
 use super::{FaceTable, Graph, OverlayCursor, WindowFaces, face_of_attrs};
 use crate::{Result, Value, Vm, coordinates::{ByteOffset, CharOffset, text_count}, data::Object, prim::FaceKey, properties::Key};
 use romacs_face::{Attribute, BoundedDatum, Slot as FaceSlot, Value as FaceValue};
-use romacs_layout_input::{FaceHandle, FaceRun, Faces, MeasureInput, TextSlice};
+use romacs_display_protocol::px;
+use romacs_layout_input::{Face, FaceHandle, FaceRun, Faces, MeasureInput, TextSlice};
 use std::collections::HashMap;
 
 /// The faces over a stretch of text, the first taking precedence, and how
@@ -279,6 +280,21 @@ impl Vm {
         let measured = self.host_layout(&input)?;
         Ok((measured.glyphs[0].0, measured.face_heights[0]))
     }
+    /// The advance of each character of TEXT, in FACES on FACE's
+    /// background, as the host paints a band of it (`host_band_advances`:
+    /// each character on its own, as the painter's `band_chars`); with no
+    /// host, as many columns as each character's width. What a click on a
+    /// band places by. The placement step accounts for boxes.
+    pub(super) fn band_advances(&mut self, faces: &[Face], face: FaceHandle, text: &TextSlice) -> Result<Vec<f32>> {
+        if !(self.display_state.hosted && self.ui.has_layout()) {
+            let (rule, column) = (self.width_rule()?, px::of(self.window_state.column.max(1)));
+            return Ok(text.utf8.chars().map(|c| px::count(rule.width(u32::from(c))) * column).collect());
+        }
+        let (palette, runs) = band_palette(faces, face, text)?;
+        let input = self.measure_input(palette, text.utf8.clone(), runs)?;
+        self.host_band_advances(&input)
+    }
+
     /// The height the host gives WINDOW's mode line, or with HEADER its
     /// header line: GNU's `CURRENT_MODE_LINE_HEIGHT` and
     /// `CURRENT_HEADER_LINE_HEIGHT` (dispextern.h), the last displayed band's,
@@ -289,17 +305,18 @@ impl Vm {
             let (band, face) = if header { (&snapshot.header_line, snapshot.header_line_face) } else { (&snapshot.mode_line, snapshot.mode_line_face) };
             band.as_ref().map(|band| (snapshot, band, face))
         });
-        let (faces, runs) = if let Some((snapshot, band, face)) = shown {
+        let (faces, runs, rule) = if let Some((snapshot, band, face)) = shown {
             let runs = std::iter::once(face).chain(band.face_runs.iter().map(|run| run.face)).collect();
-            (snapshot.faces.clone(), runs)
+            (snapshot.faces.clone(), runs, header && snapshot.header_line_rule.is_some())
         } else {
             let table = self.window_faces(window)?;
             let band = if header { self.header_line_face_name(window)? } else { self.mode_line_face_name(window)? };
+            let rule = header && self.header_line_has_rule(window, true)?;
             let ft = self.face_table(&table);
             let face = self.named(ft, &band).ok_or("band face required")?;
-            (WindowFaces::new(ft).published(ft), vec![face])
+            (WindowFaces::new(ft).published(ft), vec![face], rule)
         };
-        self.face_row_height(faces, runs)
+        Ok(self.face_row_height(faces, runs)? + u32::from(rule))
     }
     /// The height of a row in FACES whose characters are in the faces RUNS
     /// index: a space in each face asks the host for that face's row height.
@@ -311,4 +328,34 @@ impl Vm {
         let heights = self.host_layout(&input)?.face_heights;
         Ok(runs.into_iter().map(|face| heights[face.0 as usize]).max().unwrap_or(0))
     }
+}
+
+/// Measure just the band's faces. Face zero supplies font defaults and
+/// covers gaps in a pane header. In a window band the gaps use BASE.
+/// The placement step adds box edges separately.
+fn band_palette(faces: &[Face], base: FaceHandle, text: &TextSlice) -> Result<(Faces, Vec<FaceRun>)> {
+    let background = faces.get(base.0 as usize).ok_or("invalid band face")?.background;
+    let mut palette = vec![];
+    let mut handles = HashMap::new();
+    let mut resolve = |handle: FaceHandle| -> Result<FaceHandle> {
+        if let Some(&known) = handles.get(&handle.0) { return Ok(known); }
+        let mut face = faces.get(handle.0 as usize).ok_or("invalid band face")?.clone();
+        face.background = background;
+        face.decor.boxed = None;
+        let local = FaceHandle(u32::try_from(palette.len()).map_err(|_| "too many band faces")?);
+        handles.insert(handle.0, local);
+        palette.push(face);
+        Ok(local)
+    };
+    resolve(FaceHandle(0))?;
+    let face = resolve(base)?;
+    let mut runs = Vec::with_capacity(text.face_runs.len() + 1);
+    let mut start = 0;
+    for run in &text.face_runs {
+        if face.0 != 0 && start < run.bytes.start { runs.push(FaceRun { bytes: start..run.bytes.start, face }); }
+        runs.push(FaceRun { bytes: run.bytes.clone(), face: resolve(run.face)? });
+        start = run.bytes.end;
+    }
+    if face.0 != 0 && start < text.utf8.len() { runs.push(FaceRun { bytes: start..text.utf8.len(), face }); }
+    Ok((palette.into(), runs))
 }

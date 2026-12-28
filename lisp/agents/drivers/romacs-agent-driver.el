@@ -10,7 +10,7 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'romacs-agent-core)
+(require 'romacs-agent-drivers)
 (require 'romacs-agent-record)
 (require 'romacs-mcp)
 
@@ -60,14 +60,13 @@ When VERSION is non-nil, include a \"jsonrpc\" field."
 
 ;;; Step lists
 
-(defun romacs-agent-driver-steps (items key &optional note)
-  "The `steps' event of ITEMS, a harness's list of the turn's steps, in a
-list, or nil when it names none.  ITEMS is a vector of JSON objects, each
-step's words under KEY.  NOTE is what the harness says of the list."
-  (when-let* (((vectorp items))
+(defun romacs-agent-driver-steps (harness object field key &optional note)
+  "Read HARNESS's turn steps from FIELD of OBJECT, or nil when it names none.
+Each step has text under KEY. NOTE describes the list."
+  (when-let* ((items (romacs-agent--required-field object field harness #'vectorp))
               (steps (cl-loop for item across items
-                              for text = (and (hash-table-p item) (gethash key item))
-                              when (stringp text)
+                              for text = (romacs-agent--required-field item key harness)
+                              when text
                               collect (list :text text
                                             :status (pcase (gethash "status" item)
                                                       ((or "completed" "done") "done")

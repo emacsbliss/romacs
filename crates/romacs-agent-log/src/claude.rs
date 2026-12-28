@@ -134,6 +134,10 @@ impl Record {
                 Kind::Assistant
             }
             ("response_item", "reasoning") if has_text(&p["summary"], true) => Kind::Assistant,
+            ("response_item", "reasoning") if p.get("summary").is_some_and(|s| !s.is_array()) => {
+                rec.unread = Some("summary".into());
+                Kind::Other
+            }
             ("response_item", "function_call" | "custom_tool_call") => {
                 rec.calls = call();
                 Kind::Assistant
@@ -507,6 +511,8 @@ mod tests {
 
     #[test]
     fn codex_rollout_parse_and_sniff() {
+        let bad = Record::parse_codex(br#"{"type":"response_item","payload":{"type":"reasoning","summary":42}}"#).unwrap();
+        assert_eq!(bad.unread.as_deref(), Some("summary"));
         let meta = Record::parse_codex(br#"{"type":"session_meta","payload":{"id":"t1"}}"#).unwrap();
         assert!(!meta.shown());
         let prompt = Record::parse_codex(br#"{"type":"event_msg","payload":{"type":"user_message","message":"hello"}}"#).unwrap();

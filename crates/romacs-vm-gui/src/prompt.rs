@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod blocked;
+mod close;
 mod discard;
 pub(crate) use discard::Discard;
 
@@ -56,6 +57,8 @@ pub struct Shared {
     pub settled: Option<u64>,
     /// During a planned restart, which input acts (discard.rs).
     pub(super) discard: Option<Discard>,
+    /// The quit question a close left, and whether it is on screen (close.rs).
+    pub(super) question: Option<close::Question>,
     /// Latest frame geometry seen by the prompt.
     pub size: Option<(u32, u32)>,
     pub closed: bool,
@@ -142,9 +145,13 @@ impl Shared {
     }
 
     pub fn open_server(&mut self, root: u64, ready: crate::Opening) {
+        self.begin_window(ServerState::Opening { root, ready, watched: false });
+    }
+
+    pub fn begin_window(&mut self, state: ServerState) {
         if let Some(server) = self.server.as_mut() {
             self.opening_id = self.opening_id.wrapping_add(1);
-            server.state = ServerState::Opening { root, ready, watched: false };
+            server.state = state;
             self.in_flight = None;
             self.painted = None;
             self.settled = None;
@@ -223,7 +230,11 @@ impl Shared {
     pub fn unchanged(&self, frame: &romacs_layout_input::FrameSnapshot, selected: u64) -> Option<Vec<romacs_vm::WindowEnd>> {
         let (painted, shown, presentation, ends) = self.painted.as_ref()?;
         (*presentation == self.presentation && self.in_flight.is_none_or(|(p, _)| p == *presentation)
-            && *shown == Some(selected) && crate::render::frames_alike(painted, frame)).then(|| ends.to_vec())
+            && *shown == Some(selected) && crate::render::frames_alike(painted, frame)).then(|| {
+                let mut kept = ends.to_vec();
+                frame.bind_ends(&mut kept);
+                kept
+            })
     }
 
     /// The frame either loop last painted, if it is still on screen.
@@ -460,6 +471,8 @@ fn next_queued(shared: &mut Shared) -> Next {
 /// and nothing it had in flight will be drawn.
 fn forget_window(shared: &mut Shared) {
     shared.window_changed = true;
+    // `Lent` numbers one presentation for the change itself.
+    if let Some(question) = &mut shared.question { *question = close::Question::Asked(shared.presentation + 1); }
     shared.in_flight = None;
     shared.painted = None;
     shared.held = crate::native::Held::default();
@@ -594,6 +607,10 @@ impl HostInput for GuiHost {
 
     fn event_frame(&mut self) -> Option<u64> {
         self.shared.borrow().event_frame
+    }
+
+    fn close_stops_turn(&mut self) -> bool {
+        self.shared.borrow_mut().close_stops_turn()
     }
 
     fn keep_reading(&mut self) {
