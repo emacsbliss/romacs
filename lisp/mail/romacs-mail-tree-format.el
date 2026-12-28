@@ -228,7 +228,7 @@ each CHAR-PX wide."
 (defun romacs-mail-tree--unread-label (count)
   "The unread COUNT for a thread or fold, nil when all have been read."
   (when (> count 0)
-    (propertize (format "%d unread" count) 'face '(bold romacs-mail-unread-mark))))
+    (propertize (format "%d unread" count) 'face '(bold default))))
 
 (defun romacs-mail-tree--unread-badge (label)
   "Pair the unread dot with LABEL."
@@ -244,8 +244,7 @@ each CHAR-PX wide."
                                    'help-echo (concat (romacs-counted total "reply" "replies") " folded")))))
     (cond ((null label) fold)
           ((< room (+ (string-width fold) (string-width label) 8))
-           (concat fold (romacs-mail-tree--unread-badge (propertize (number-to-string unread)
-                                                  'face 'romacs-mail-unread-mark)) " "))
+           (concat fold (romacs-mail-tree--unread-badge (propertize (number-to-string unread) 'face '(bold default))) " "))
           (t (concat fold " " (romacs-mail-tree--unread-badge label) "  ")))))
 
 (defun romacs-mail-tree--snippet-face (searching context unread)

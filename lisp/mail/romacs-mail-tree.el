@@ -727,7 +727,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
               (lambda (name) (and romacs-mail-tree--index (gethash name romacs-mail-tree--index))))
   (face-remap-set-base 'romacs-mail-header-subject 'bold 'romacs-mail-subject)
   (face-remap-set-base 'romacs-mail-hit-mark '(:height 0.75) 'romacs-mail-muted)
-  (face-remap-set-base 'romacs-mail-match 'bold 'romacs-ui-surface-selected-warning)
+  (face-remap-set-base 'romacs-mail-match '(:underline t) 'bold)
   (romacs-mail-point-guard #'romacs-mail-tree--at-point)
   (add-hook 'romacs-list-highlight-hook #'romacs-mail-point-drawn nil t)
   (add-hook 'window-size-change-functions #'romacs-mail-tree--resized nil t)
