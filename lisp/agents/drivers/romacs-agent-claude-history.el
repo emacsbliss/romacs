@@ -49,35 +49,71 @@ there, Claude Code resumes from that one and writes to it."
                    for file = (expand-file-name name project)
                    when (file-exists-p file) return file))))))
 
-(defun romacs-agent-claude-history--turn-start (content mode &optional uuid stamp)
-  "Events beginning a turn from CONTENT in MODE at STAMP, tagged with UUID,
-or nil."
-  (unless (and (vectorp content) (romacs-agent--claude-tool-result-p content))
-    (let ((text (romacs-agent--text-of content))
-          (extra (and (stringp uuid) (list :uuid uuid))))
-      (if-let* ((incoming (romacs-agent--claude-incoming text)))
-          (mapcar (lambda (note) (append (list :type 'arrival :time (romacs-agent-transcript-time stamp)) note extra)) incoming)
-        (when (and (or (stringp content) (vectorp content)) (romacs-agent-transcript-title text))
-          (list (list :type 'meta :permission-mode mode)
-                (append (list :type 'input :text text :time (romacs-agent-transcript-time stamp)) extra)))))))
+(defun romacs-agent-claude-history--command (text)
+  "Read a complete slash command record from TEXT."
+  (let ((case-fold-search nil))
+    (when (string-match
+           (concat "\\`[ \t\n]*\\(?:<command-message>[^<]*</command-message>[ \t\n]*\\)?"
+                   "<command-name>\\(/[^<\n]+\\)</command-name>[ \t\n]*"
+                   "\\(?:<command-message>[^<]*</command-message>[ \t\n]*\\)?"
+                   "\\(?:<command-args>\\(\\(?:.\\|\n\\)*\\)</command-args>\\)?[ \t\n]*\\'") text)
+      (string-trim-right (concat (match-string 1 text) " " (match-string 2 text))))))
+
+(defun romacs-agent-claude-history--input (line text &optional command)
+  "Begin a request or COMMAND from LINE, retaining its original TEXT."
+  (let ((uuid (romacs-agent--value (gethash "uuid" line)))
+        (case-fold-search nil))
+    (list (list :type 'meta :permission-mode (gethash "permissionMode" line))
+          (append (list :type 'input :text text :time (romacs-agent-transcript-time (gethash "timestamp" line)))
+                  (and uuid (list :uuid uuid))
+                  (and command '(:command t))
+                  (when (string-match "\\`[ \t\n]*<pasted_content\\(?: [^>]*\\)?>" text)
+                    (let ((body (substring text (match-end 0))))
+                      (list :title (string-trim-right body "</pasted_content\\(?: [^>]*\\)?>[ \t\n]*"))))))))
+
+(defun romacs-agent-claude-history--arrivals (line text)
+  "Read complete incoming records from LINE, preserving its UUID."
+  (when-let* ((incoming (if (string-match-p "</task-notification>[ \t\n]*\\'" text)
+                            (romacs-agent--claude-incoming text)
+                          (romacs-agent-incoming-of text))))
+    (let ((time (romacs-agent-transcript-time (gethash "timestamp" line)))
+          (uuid (gethash "uuid" line)))
+      (mapcar (lambda (note)
+                (append (list :type 'arrival :time time) note (and (stringp uuid) (list :uuid uuid))))
+              incoming))))
+
+(defun romacs-agent-claude-history--interrupted-p (line content text)
+  "A lone marker block can carry a promptId, as can a literal scalar prompt."
+  (and (member text '("[Request interrupted by user]" "[Request interrupted by user for tool use]"))
+       (if (vectorp content)
+           (and (= (length content) 1) (equal (gethash "type" (aref content 0)) "text"))
+         (or (eq (gethash "interruptedByCancel" line) t) (not (stringp (gethash "promptId" line)))))))
 
 (defun romacs-agent-claude-history--user (line turn)
-  "Events of a user LINE in TURN, including standalone Claude cancellation records."
-  (let* ((content (gethash "content" (gethash "message" line)))
-         (text (cond ((stringp content) content)
-                     ((and (vectorp content) (= (length content) 1) (hash-table-p (aref content 0))
-                           (equal (gethash "type" (aref content 0)) "text"))
-                      (gethash "text" (aref content 0))))))
+  "Project a Claude user LINE in TURN. Explicit human origin wins."
+  (let* ((message (gethash "message" line))
+         (content (and (hash-table-p message) (gethash "content" message)))
+         (origin (gethash "origin" line))
+         (kind (and (hash-table-p origin) (romacs-agent--value (gethash "kind" origin))))
+         (source (gethash "promptSource" line))
+         (stamp (gethash "timestamp" line))
+         (case-fold-search nil)
+         (text (and (or (stringp content) (vectorp content)) (romacs-agent--text-of content))))
     (cond
-     ((and (not (stringp (gethash "promptId" line)))
-           (member text '("[Request interrupted by user]" "[Request interrupted by user for tool use]")))
+     ((and (vectorp content) (romacs-agent--claude-tool-result-p content))
+      (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))
+     ((or (not text) (string-empty-p text)) (list (list :type 'status :text "[No text]")))
+     ((or (equal kind "human") (equal source "typed")) (romacs-agent-claude-history--input line text))
+     ((romacs-agent-claude-history--arrivals line text))
+     ((or kind (equal source "system")) (list (list :type 'status :text text)))
+     ((romacs-agent-claude-history--interrupted-p line content text)
       (list (list :type 'done :error t :interrupted t :reason text
-                  :duration (romacs-agent-transcript-duration turn (gethash "timestamp" line)))))
-     ((romacs-agent-claude-history--turn-start content (gethash "permissionMode" line)
-                                              (romacs-agent--value (gethash "uuid" line)) (gethash "timestamp" line)))
-     ((vectorp content)
-      (cl-remove-if-not (lambda (ev) (eq (plist-get ev :type) 'tool))
-                        (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))))))
+                  :duration (romacs-agent-transcript-duration turn stamp))))
+     ((when-let* ((command (romacs-agent-claude-history--command text)))
+        (romacs-agent-claude-history--input line command t)))
+     ((string-match-p "\\`[ \t\n]*<local-command-\\(stdout\\|stderr\\)>\\(?:.\\|\n\\)*</local-command-\\1>[ \t\n]*\\'" text)
+      (or (romacs-agent--claude-injected text nil) (list (list :type 'status :text text))))
+     (t (romacs-agent-claude-history--input line text)))))
 
 (defun romacs-agent-claude-history--events (objects &optional above below)
   "Read transcript OBJECTS, optionally tagged by coordinate, as events.

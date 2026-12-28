@@ -177,8 +177,8 @@ fn agent_owner_lock(cx, root: Value, action: Value) {
 }}
 
 // (romacs--agent-transcript-describe PATH SIZE HARNESS): incrementally read up
-// to 1 MiB of Claude/Codex transcript PATH and return (:unreadable BOOL :id ID
-// :cwd CWD :prompt PROMPT).
+// to 1 MiB of Claude/Codex transcript PATH and return (:id ID :cwd CWD
+// :records LINES :reason SYMBOL). LINES are opening user records as JSON.
 defsubr! { name = "romacs--agent-transcript-describe", gnu = "romacs:agent-log", effect = Global,
 fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value) {
     cx.agent_transcript_describe(path, size.0, harness)
@@ -187,7 +187,8 @@ fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value) {
 // (romacs--agent-transcripts-scan PLACES LIMIT CACHE): scan PLACES (list of
 // (DIR HARNESS PROVIDER CONFIG-DIR) for `claude' and `codex'), up to LIMIT
 // newest transcripts per place. CACHE is a list of (PATH SIZE MTIME) entries
-// already described so unchanged files are not opened. The scan runs on a
+// already described so unchanged files are not opened. Changed entries include
+// the fields of romacs--agent-transcript-describe. The scan runs on a
 // worker while the caller's turn waits parked; C-g gives it up.
 defsubr! { name = "romacs--agent-transcripts-scan", gnu = "romacs:agent-log", effect = Global,
 fn agent_transcripts_scan(cx, places: Value, limit: Integer, cache: Value) -> Next {

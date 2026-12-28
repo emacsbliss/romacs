@@ -148,8 +148,7 @@ there."
   (when-let* ((prompt (romacs-agent-codex-history--prompt payload)))
     (if-let* ((incoming (romacs-agent-incoming-of prompt)))
         (mapcar (lambda (note) (append (list :type 'arrival :time (romacs-agent-transcript-time stamp)) note)) incoming)
-      (when (romacs-agent-transcript-title prompt)
-        (list (list :type 'input :text prompt :time (romacs-agent-transcript-time stamp)))))))
+      (list (list :type 'input :text prompt :time (romacs-agent-transcript-time stamp))))))
 
 (defun romacs-agent-codex-history--tag (event at)
   "Attach transcript coordinate AT to EVENT when AT is non-nil."

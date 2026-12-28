@@ -110,8 +110,7 @@ pub struct Page {
     pub items: Vec<Item>,
     /// Bytes read from the logs.
     pub scanned: u64,
-    /// Calls or results shown whose other half is past the page's edge:
-    /// the hard limit cut between them.
+    /// IDs still open in the read direction at a segment edge or hard cap.
     pub unpaired: usize,
     /// Lines passed over that are no JSON object, or a log's last line cut
     /// short before a later log began.
@@ -299,8 +298,6 @@ impl Transcript {
                 Direction::Up => page.items.insert(0, Item::Hole(token)),
                 Direction::Down => page.items.push(Item::Hole(token)),
             }
-        } else {
-            page.unpaired = 0;
         }
         page
     }
@@ -325,6 +322,7 @@ impl Transcript {
             (at, ended, frame) = (self.segments[segment].end, self.segments[segment].ended, None);
             // No seam is told across logs.
             up.checks.clear();
+            up.page.unpaired += up.edge.retire();
         }
         if (segment, at) == lo {
             up.settle(above.as_ref());
@@ -374,6 +372,7 @@ impl Transcript {
             }
             (segment, at, frame) = (segment + 1, 0, None);
             down.links = None;
+            down.page.unpaired += down.edge.retire();
         }
         if (segment, at) == hi {
             for check in below.drain(..) {
@@ -384,7 +383,7 @@ impl Transcript {
         }
         let Down { edge, mut page, links, .. } = down;
         page.scanned = edge.read;
-        page.unpaired = edge.open.len();
+        page.unpaired += edge.open.len();
         Ok((page, Hole { lo: (segment, at), hi, ended, above: links, below, down: frame, up }, Direction::Down))
     }
 
@@ -446,6 +445,13 @@ struct Edge {
 impl Edge {
     fn new(budget: Budget) -> Edge {
         Edge { budget, hard: budget.cap(), read: 0, scanned: 0, taken: 0, shown: 0, shown_bytes: 0, open: HashSet::new() }
+    }
+
+    /// Calls cannot be paired across logs, even if an id is reused.
+    fn retire(&mut self) -> usize {
+        let count = self.open.len();
+        self.open.clear();
+        count
     }
 
     /// The bytes the page may still read.
@@ -600,10 +606,6 @@ impl Up {
         if let Some(parent) = rec.checked_parent() {
             self.hold(Check { target: place, parent: Some(parent.to_owned()) });
         }
-        if rec.prompt {
-            // Its turn's calls are all below it: a result still open lost its call.
-            self.edge.open.clear();
-        }
         self.turn = rec.prompt;
     }
 
@@ -623,7 +625,7 @@ impl Up {
     fn finish(self) -> Page {
         let Up { edge, mut page, rev, .. } = self;
         page.scanned = edge.read;
-        page.unpaired = edge.open.len();
+        page.unpaired += edge.open.len();
         page.items = rev.into_iter().rev().flatten().collect();
         page
     }
@@ -645,9 +647,10 @@ impl Down {
     }
 
     /// Whether the page ends before REC, the next line: a turn's start
-    /// once it shows its lines.  A call open then never gets its result.
+    /// once it shows its lines and all calls have been answered.
     fn ends_before(&self, rec: Option<&Record>) -> bool {
-        self.edge.taken > 0 && self.edge.shown >= self.edge.budget.lines && rec.is_some_and(|rec| rec.prompt)
+        self.edge.taken > 0 && self.edge.open.is_empty()
+            && self.edge.shown >= self.edge.budget.lines && rec.is_some_and(|rec| rec.prompt)
     }
 
     /// Whether a line naming PARENT goes on from the lines before it:
@@ -687,9 +690,6 @@ impl Down {
         self.follow(&rec);
         if rec.kind == Kind::Boundary {
             self.page.items.push(seam(place, SeamKind::Summarized));
-        }
-        if rec.prompt {
-            self.edge.open.clear();
         }
         if rec.shown() {
             self.edge.show(line.bytes.len() as u64, rec.is_delta(), &rec.calls, &rec.results);
