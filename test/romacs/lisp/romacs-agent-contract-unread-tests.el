@@ -22,7 +22,7 @@
           (romacs-agent--unread-seen (make-hash-table :test #'equal))
           (romacs-agent-history-page '(1 1 65536))
           (schedule (symbol-function 'run-at-time))
-          romacs-agent-issues--pending timers issues)
+          romacs-agent-issues--pending romacs-agent-issues--seeded timers issues)
      (unwind-protect
          (cl-letf (((symbol-function 'run-at-time)
                     (lambda (time repeat fn &rest args)
@@ -76,6 +76,59 @@
               "{\"sessionUpdate\":\"future_update\",\"body\":\"SECRET\"}}}}\n"))
     (should (equal (romacs-agent-history-audit) '((agy "future_update" 1))))
     (should-not (or timers issues))))
+
+(ert-deftest romacs-agent-contract-unread-mixed-journal ()
+  (romacs-agent-unread--fixture
+    (make-directory (expand-file-name id dir))
+    (with-temp-file (expand-file-name (concat id "/journal.jsonl") dir)
+      ;; Older sessions can predate the first run note.
+      (insert "{\"out\":{\"type\":\"FutureRecord\"}}\n"
+              "{\"note\":{\"type\":\"run\",\"harness\":\"agy\"}}\n"
+              "{\"in\":{\"method\":\"session/prompt\"}}\n"
+              "{\"out\":{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"FutureUpdate\"}}}}\n"
+              "{\"note\":{\"type\":\"run\",\"harness\":\"codex\"}}\n"
+              "{\"in\":{\"method\":\"turn/start\"}}\n"
+              "{\"out\":{\"method\":\"future/event\",\"params\":{}}}\n"
+              "unfinished"))
+    (dolist (last '("codex" "agy"))
+      (with-temp-file (expand-file-name (concat id "/manifest.json") dir)
+        (insert "{\"startHarness\":\"claude\",\"harness\":\"" last "\"}"))
+      (dolist (romacs-agent-history-page '((1 1 65536) (40 65536 65536)))
+        (let ((rows (romacs-agent-history-audit)))
+          (should (member '(claude "FutureRecord" 1) rows))
+          (should (member '(agy "FutureUpdate" 1) rows))
+          (should (member '(codex "future/event" 1) rows))
+          (should (member '(codex "writing" 1) rows))
+          (should (= (length rows) 4)))))
+    (should-not (or timers issues))))
+
+(ert-deftest romacs-agent-contract-unread-restart ()
+  (let ((writer (symbol-function 'romacs-agent-issues-record)))
+    (romacs-agent-unread--fixture
+      (cl-letf (((symbol-function 'romacs-agent-issues-record) writer))
+        (romacs-agent-issues-record 'unread nil :harness 'claude :reason "Future")
+        (let ((file (romacs-agent-issues--file)))
+          (rename-file file (concat file ".1")))
+        (romacs-agent-issues-record 'unread nil :harness 'codex :reason "future/event")
+        (let ((reads 0) (read-issues (symbol-function 'romacs-agent-issues-read)))
+          (cl-letf (((symbol-function 'romacs-agent-issues-read)
+                     (lambda (&rest args)
+                       (cl-incf reads)
+                       ;; Another turn enters during the read.
+                       (romacs-agent--unread 'agy "Future")
+                       (apply read-issues args))))
+            (romacs-agent--unread 'claude "Future")
+            (should (zerop reads))
+            (while timers (funcall (pop timers)))
+            (romacs-agent--unread 'codex "future/event" nil t)
+            (romacs-agent--unread 'claude "Next")
+            (while timers (funcall (pop timers)))
+            (should (= reads 1))))
+        (let ((keys (cl-loop for row in (romacs-agent-issues-read nil "unread")
+                             for fields = (gethash "details" row)
+                             collect (list (gethash "harness" fields) (gethash "reason" fields)))))
+          (should (equal keys '(("claude" "Future") ("codex" "future/event")
+                                ("agy" "Future") ("claude" "Next")))))))))
 
 (ert-deftest romacs-agent-contract-unread-invalid ()
   (romacs-agent-unread--fixture

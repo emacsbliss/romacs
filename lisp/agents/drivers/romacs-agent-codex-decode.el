@@ -423,13 +423,8 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
                      (when (and completed (eq (plist-get state :naming) 'new))
                        (romacs-agent--codex-title-state (list 'sample (gethash "turnId" params)))))
            (romacs-agent--codex-item-events context item completed))))
-      ((or "item/agentMessage/delta" "item/commandExecution/outputDelta")
-       (let ((id (gethash "itemId" params)) (text (romacs-agent--string-field params "delta" 'codex)))
-         (when text
-           (if (equal method "item/commandExecution/outputDelta")
-               (list (list :type 'tool-output :id id :text text))
-             (list (list :type 'record-state :state (list :streamed id))
-                   (list :type 'delta :text text :message id))))))
+      ("item/agentMessage/delta" (romacs-agent--codex-delta params 'message))
+      ("item/commandExecution/outputDelta" (romacs-agent--codex-delta params 'tool))
       ("item/reasoning/summaryTextDelta" (romacs-agent--codex-summary-delta params (plist-get context :shown)))
       ("item/mcpToolCall/progress"
        (when-let* ((message (romacs-agent--string-field params "message" 'codex)))
@@ -632,6 +627,16 @@ plans, MONTHLY the plans whose first is a month."
   "Whether ITEM reports a separate delivery to the user."
   (romacs-agent--value (gethash "delivery" item)))
 
+(defun romacs-agent--codex-delta (params kind)
+  "Read a message or tool delta of KIND from PARAMS."
+  (when-let* ((text (romacs-agent--string-field params "delta" 'codex)))
+    (let ((id (gethash "itemId" params)))
+      (pcase kind
+        ('tool (list (list :type 'tool-output :id id :text text)))
+        ('message
+         (list (list :type 'record-state :state (list :streamed id))
+               (list :type 'delta :text text :message id)))))))
+
 (defun romacs-agent--codex-completed-message (id item shown)
   "Finish ITEM under ID, leaving the text already SHOWN in place."
   (let ((text (romacs-agent--string-field item "text" 'codex))
@@ -646,7 +651,8 @@ plans, MONTHLY the plans whose first is a month."
 (defun romacs-agent--codex-summary-delta (params stream)
   "Emit the public summary delta in PARAMS.  STREAM is (ID PART . CHUNKS),
 with the chunks newest first until completion."
-  (when-let* ((delta (romacs-agent--string-field params "delta" 'codex)) ((not (string-empty-p delta))))
+  (when-let* ((delta (romacs-agent--string-field params "delta" 'codex))
+              ((not (string-empty-p delta))))
     (let* ((part (gethash "summaryIndex" params 0))
            (text (if (and stream (not (equal part (cadr stream)))) (concat "\n\n" delta) delta))
            (next (cl-list* (gethash "itemId" params) part text (cddr stream))))
@@ -659,7 +665,8 @@ with the chunks newest first until completion."
          (parts (and (vectorp summary) (seq-filter #'stringp summary)))
          (full (string-join (seq-remove #'string-empty-p parts) "\n\n"))
          (seen (apply #'concat (reverse (cddr stream)))))
-    (unless (and (vectorp summary) (= (length summary) (length parts))) (romacs-agent--unread 'codex "summary"))
+    (unless (and (vectorp summary) (= (length summary) (length parts)))
+      (romacs-agent--unread 'codex "summary"))
     (append (when stream '((:type record-state :state (:message nil))))
             (when (and (> (length full) (length seen)) (string-prefix-p seen full))
               (list (list :type 'thinking :text (substring full (length seen)))))

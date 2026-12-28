@@ -162,17 +162,34 @@ text is kept: only its size."
           (unless (equal from to) (romacs-agent-issues-record 'moved session :from from :to to))))))))
 
 (defvar romacs-agent-issues--pending nil)
+(defvar romacs-agent-issues--seeded nil)
+
+(defun romacs-agent-issues--seed ()
+  "Remember names still in the issues log, including its rotated part."
+  (let ((seen romacs-agent--unread-seen))
+    (dolist (issue (ignore-errors (romacs-agent-issues-read nil "unread")))
+      (when-let* ((fields (gethash "details" issue))
+                  (harness (romacs-agent--unread-harness fields "harness"))
+                  (reason (romacs-agent--string-field fields "reason"))
+                  (key (romacs-agent--unread-key seen harness reason t))
+                  ;; Never let a malformed or excess name stand for a bucket.
+                  ((equal reason (cadr key))))
+        (puthash key 'logged seen))))
+  (setq romacs-agent-issues--seeded t))
 
 (defun romacs-agent-issues--publish ()
-  ;; Detach before the first write can wait. New arrivals get their own timer.
+  ;; Leave the queue attached during the initial read: arrivals join it.
+  ;; Detach before writing so arrivals during a write get their own timer.
   (let ((inhibit-quit t))
-    (pcase-dolist (`(,harness . ,reason) (prog1 romacs-agent-issues--pending (setq romacs-agent-issues--pending nil)))
-      (romacs-agent-issues-record 'unread nil :harness harness :reason reason))))
+    (unless romacs-agent-issues--seeded (romacs-agent-issues--seed))
+    (dolist (key (prog1 romacs-agent-issues--pending (setq romacs-agent-issues--pending nil)))
+      (unless (eq (gethash key romacs-agent--unread-seen) 'logged)
+        (romacs-agent-issues-record 'unread nil :harness (car key) :reason (cadr key))))))
 
 (setq romacs-agent-unread-function
       (lambda (harness reason)
         (unless romacs-agent-issues--pending (run-at-time 0 nil #'romacs-agent-issues--publish))
-        (push (cons harness reason) romacs-agent-issues--pending)))
+        (push (list harness reason) romacs-agent-issues--pending)))
 (add-hook 'romacs-agent-event-functions #'romacs-agent-issues--on-event)
 
 ;;; Tool calls
@@ -220,14 +237,18 @@ when given, oldest first, each a table."
            (romacs-agent-issues--read-file file since kind))))
 
 (defun romacs-agent-issues--read-file (file since kind)
-  (let (issues)
+  ;; First sight needs just the unread rows. Skip unrelated lines before
+  ;; parsing, then verify the field since the name may also occur in details.
+  (let ((needle (and (stringp kind) (json-serialize kind)))
+        (case-fold-search nil)
+        issues)
     (when (file-readable-p file)
       (with-temp-buffer
         (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
         (goto-char (point-min))
-        (while (not (eobp))
-          (let ((issue (ignore-errors (json-parse-string (buffer-substring (point) (line-end-position))
-                                                         :null-object :null :false-object :false))))
+        (while (and (not (eobp)) (or (not needle) (search-forward needle nil t)))
+          (let* ((line (buffer-substring (line-beginning-position) (line-end-position)))
+                 (issue (ignore-errors (json-parse-string line :null-object :null :false-object :false))))
             (when (and (hash-table-p issue)
                        (or (not since) (>= (or (gethash "t" issue) 0) since))
                        (or (not kind) (equal (gethash "kind" issue) kind)))

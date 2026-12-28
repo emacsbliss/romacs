@@ -333,24 +333,38 @@ that `require' can locate on `load-path'."
 (defvar romacs-agent--audit-counts nil)
 (defvar romacs-agent-unread-function nil "Queue HARNESS and REASON on first sight, without waiting or doing I/O.")
 
-(defun romacs-agent--unread (harness reason &optional count method)
-  "Count HARNESS's structural REASON in an audit or report its first sight."
+(defun romacs-agent--unread-harness (object field)
+  "Read a supported harness from FIELD of a saved manifest, run or issue."
+  (let* ((name (romacs-agent--string-field object field))
+         (harness (and name (intern-soft name))))
+    (and (memq harness '(claude codex agy)) harness)))
+
+(defun romacs-agent--unread-key (table harness reason method)
+  "Bound HARNESS and REASON to a key in TABLE.
+Only METHOD names may contain slashes."
   (let* ((case-fold-search nil)
          (name (if (and (stringp reason) (<= 1 (length reason) 64)
-                        (cl-every (lambda (part) (and (string-match-p "\\`[A-Za-z0-9_-]+\\'" part)
-                                                      (not (romacs-agent--uuid-p (downcase part)))))
+                        (cl-every (lambda (part)
+                                    (and (string-match-p "\\`[A-Za-z0-9_-]+\\'" part)
+                                         (not (romacs-agent--uuid-p (downcase part)))))
                                   (if method (split-string reason "/" nil) (list reason))))
-                   (substring-no-properties reason) "invalid"))
-         (table (or romacs-agent--audit-counts romacs-agent--unread-seen))
+                   (substring-no-properties reason)
+                 "invalid"))
          (key (list harness name)))
     ;; Reserve invalid and overflow for each of the three harnesses.
-    (unless (or (< (hash-table-count table) 194) (gethash key table) (equal name "invalid"))
-      (setq name "overflow" key (list harness name)))
+    (if (or (< (hash-table-count table) 194) (gethash key table) (equal name "invalid"))
+        key
+      (list harness "overflow"))))
+
+(defun romacs-agent--unread (harness reason &optional count method)
+  "Count HARNESS's structural REASON in an audit or report its first sight."
+  (let* ((table (or romacs-agent--audit-counts romacs-agent--unread-seen))
+         (key (romacs-agent--unread-key table harness reason method)))
     (if romacs-agent--audit-counts
-        (cl-incf (gethash key romacs-agent--audit-counts 0) (or count 1))
+        (cl-incf (gethash key table 0) (or count 1))
       (when (and romacs-agent-unread-function (not (gethash key table)) (isolate-main-p))
         (let ((inhibit-quit t))
-          (funcall romacs-agent-unread-function harness name)
+          (funcall romacs-agent-unread-function harness (cadr key))
           (puthash key t table)))))
   nil)
 

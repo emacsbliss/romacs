@@ -109,14 +109,17 @@ a subagent, else nil."
 (defun romacs-agent--claude-block-type (block &optional user)
   "Recognize BLOCK by the fields its assistant or USER event needs."
   (let ((type (romacs-agent--string-field block "type")))
-    (or (pcase type
-          ("text" (and (stringp (gethash "text" block)) type))
-          ((guard user) (if (equal type "tool_result") (and (stringp (gethash "tool_use_id" block)) type) 'ignored))
-          ("thinking" (and (stringp (gethash "thinking" block)) type))
-          ("tool_use" (and (stringp (gethash "id" block)) (stringp (gethash "name" block))
-                           (hash-table-p (gethash "input" block)) type))
-          ("redacted_thinking" 'ignored))
-        (romacs-agent--unread 'claude type))))
+    (unless (or (equal type "redacted_thinking")
+                (and user (not (member type '("text" "tool_result")))))
+      (if (pcase type
+            ("text" (stringp (gethash "text" block)))
+            ("tool_result" (and user (stringp (gethash "tool_use_id" block))))
+            ("thinking" (stringp (gethash "thinking" block)))
+            ("tool_use" (and (stringp (gethash "id" block))
+                             (stringp (gethash "name" block))
+                             (hash-table-p (gethash "input" block)))))
+          type
+        (romacs-agent--unread 'claude type)))))
 
 (defun romacs-agent--claude-message-events (message parent streamed &optional api-error)
   "Decode PARENT's MESSAGE, possibly STREAMED or flagged as an API-ERROR."
