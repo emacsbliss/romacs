@@ -89,7 +89,7 @@
 (defun romacs-list-select-tests--press (key &optional count)
   "Run KEY's command with the argument COUNT, in a run of line motion."
   (let ((current-prefix-arg count) (last-command 'next-line) (this-command (key-binding (kbd key))))
-    (condition-case nil (call-interactively this-command) ((beginning-of-buffer end-of-buffer) nil))))
+    (call-interactively this-command)))
 
 (ert-deftest romacs-list-select-line-motion-stays-on-the-rows ()
   "No key that moves or marks leaves the last row for the empty line after it."
@@ -129,7 +129,11 @@
                   (should (funcall (cadr view)))
                   (when count (goto-char (point-min)))
                   (romacs-list-select-tests--press key count)
-                  (should (= last (pos-bol))))))
+                  (should (= last (pos-bol)))))
+              ;; One repeated until it fails has to end.
+              (unless (derived-mode-p 'dired-mode)
+                (goto-char (point-min))
+                (should-error (execute-kbd-macro "n" 9999) :type 'end-of-buffer)))
           (kill-buffer))))))
 
 ;;; romacs-list-select-tests.el ends here
