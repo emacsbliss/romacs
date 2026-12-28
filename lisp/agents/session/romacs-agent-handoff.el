@@ -183,7 +183,7 @@ every sender."
                           (romacs-agent-reply-text (plist-get item :harness) (plist-get item :text)))
              unless (and text (string-blank-p text)) collect (if text (list :role 'assistant :text text) item))))
 
-(declare-function romacs-agent-history--find-from "romacs-agent-history-read" (harness dir id cwd))
+(declare-function romacs-agent-history--find-from "romacs-agent-history-scan" (harness dir id cwd))
 (declare-function romacs-agent-history-events "romacs-agent-history-read")
 (declare-function romacs-agent-history-opening "romacs-agent-history-read" (harness imported))
 
