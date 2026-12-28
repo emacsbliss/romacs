@@ -159,12 +159,13 @@ or nil where the line is none, such as a heading."
 (defun romacs-list-next-line (&optional arg try-vscroll)
   "Move down ARG lines as `next-line' does, but stop on the last row.
 The empty line after a list's text is none, and shows no row at point.
+With the region active go there all the same, to take the last row in.
 Stop silently, but fail in a keyboard macro: one repeated until it fails
 would never end."
   (interactive "^p\np" tabulated-list-mode proced-mode)
   (setq arg (or arg 1) this-command 'next-line) ; A run of these keeps its column.
   (let ((moved (line-move arg t nil try-vscroll)))
-    (when (and (> arg 0) (eobp) (bolp))
+    (when (and (> arg 0) (eobp) (bolp) (not (region-active-p)))
       (let ((last-command 'next-line)) (line-move -1 t))
       (setq moved nil))
     (when (and executing-kbd-macro (not moved))

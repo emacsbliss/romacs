@@ -133,7 +133,12 @@
               ;; One repeated until it fails has to end.
               (unless (derived-mode-p 'dired-mode)
                 (goto-char (point-min))
-                (should-error (execute-kbd-macro "n" 9999) :type 'end-of-buffer)))
+                (should-error (execute-kbd-macro "n" 9999) :type 'end-of-buffer))
+              ;; A region takes the last row in from the line after it.
+              (let ((transient-mark-mode t))
+                (push-mark (point) t t)
+                (romacs-list-select-tests--press "n" 9999)
+                (should (eobp))))
           (kill-buffer))))))
 
 ;;; romacs-list-select-tests.el ends here
