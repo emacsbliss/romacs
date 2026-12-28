@@ -600,7 +600,7 @@ a file's line, the full review dashboard, or toggle a section."
          (data (romacs-section-data section)))
     (cond ((plist-get data :worktree) (vc-status-worktrees-review))
           ((plist-get data :worktrees-more) (vc-status-worktrees-all))
-          ((plist-get data :commit) (vc-change-show-revision (plist-get (plist-get data :commit) :id)))
+          ((plist-get data :commit) (vc-status--show-commit (plist-get data :commit)))
           ((vc-change-file-section section) (vc-change-visit))
           (t (romacs-sections-toggle)))))
 
@@ -625,7 +625,7 @@ a file's line, the full review dashboard, or toggle a section."
   (let* ((section (romacs-sections-at))
          (data (and section (romacs-section-data section))))
     (cond ((plist-get data :worktree) (vc-status-worktrees-uncommitted))
-          ((plist-get data :commit) (vc-change-show-revision (plist-get (plist-get data :commit) :id)))
+          ((plist-get data :commit) (vc-status--show-commit (plist-get data :commit)))
           ((and section (eq (vc-status--kind section) 'staged)) (vc-status-diff-staged))
           (t (vc-status-diff-unstaged)))))
 

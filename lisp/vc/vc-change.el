@@ -979,7 +979,7 @@ FILE is relative to ROOT.  A change without it is shown at its start."
 ;;;###autoload
 (defun vc-change-show-revision (revision &optional title)
   "Show what REVISION changed from its first parent, the view called TITLE
-\(by default REVISION and its short id).
+\(by default REVISION and its short id, once if that is all REVISION is).
 Interactively, the revision at point in a log, else one read."
   (interactive (list (or (and (derived-mode-p 'log-view-mode) (log-view-current-tag))
                          (vc-change-read-revision "Show revision: " (vc-change--root)))))
@@ -990,7 +990,7 @@ Interactively, the revision at point in a log, else one read."
                        (cond (error (message "%s" error))
                              ((null (car ids)) (message "No revision %s" revision))
                              (t (vc-change-show root (cadr ids) (car ids)
-                                                (or title (format "%s %s" revision (vc-change-short (car ids)))))))))))
+                                                (or title (concat (unless (equal revision (car ids)) (concat revision " ")) (vc-change-short (car ids)))))))))))
 
 ;;;###autoload
 (defun vc-change-show-range (base target)
