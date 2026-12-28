@@ -53,6 +53,7 @@
 (require 'cl-lib)
 (require 'org)
 (require 'org-refile)
+(require 'romacs-key-hint)
 
 (declare-function org-at-encrypted-entry-p "org-crypt" ())
 (declare-function org-at-table-p "org-table" (&optional table-type))
@@ -601,17 +602,41 @@ for a capture buffer.")
 (defvar org-capture-mode-hook nil
   "Hook for the `org-capture-mode' minor mode.")
 
+(defun org-capture--header ()
+  "The header line of a capture buffer, the keys that end the capture.
+Its first character names a line for a narrower window
+\(`romacs-header-narrower'), and so does that one's: finish and abort."
+  (let (line)
+    (dolist (text (list
+                   (romacs-key-hints '((org-capture-finalize . "✓") (org-capture-kill . "✗")) nil nil "  ")
+                   (romacs-key-hints '((org-capture-finalize . "finish") (org-capture-kill . "abort")) nil nil "  ")
+                   (substitute-command-keys
+                    "Capture buffer.  Finish \
+`\\[org-capture-finalize]', refile `\\[org-capture-refile]', \
+abort `\\[org-capture-kill]'."))
+                  line)
+      (setq text (replace-regexp-in-string "%" (lambda (match) (concat match match)) text t t)
+            line (if (and line (not (equal text "")))
+                     (propertize text 'romacs-header-narrower line)
+                   text)))))
+
+(defvar-local org-capture--shown-header nil
+  "The header line `org-capture-mode' gave this buffer.")
+
+(defun org-capture--show-header ()
+  "Give a capture the header line that names its keys as they are now."
+  (setq-local header-line-format (setq org-capture--shown-header (org-capture--header))))
+
 (define-minor-mode org-capture-mode
   "Minor mode for special key bindings in a capture buffer.
 
 Turning on this mode runs the normal hook `org-capture-mode-hook'."
   :lighter " Cap"
-  (setq-local
-   header-line-format
-   (substitute-command-keys
-    "\\<org-capture-mode-map>Capture buffer.  Finish \
-`\\[org-capture-finalize]', refile `\\[org-capture-refile]', \
-abort `\\[org-capture-kill]'.")))
+  ;; The hook can bind other keys, or show a header of its own.
+  :after-hook (when (and org-capture-mode (eq header-line-format org-capture--shown-header))
+                (org-capture--show-header))
+  (cond (org-capture-mode (org-capture--show-header))
+        ((eq header-line-format org-capture--shown-header) (kill-local-variable 'header-line-format))))
 
 ;;; The main commands
 
@@ -879,7 +904,7 @@ captured item after finalizing."
 	(let ((beg (org-capture-get :begin-marker 'local))
 	      (end (org-capture-get :end-marker 'local)))
 	  (if (not (and beg end)) (setq abort-note 'dirty)
-	    (setq abort-note t)
+	    (setq abort-note 'clean)
             (when (< beg end)
               (org-capture--kill-region beg end))))
 
@@ -977,7 +1002,7 @@ captured item after finalizing."
      (abort-note
       (cl-case abort-note
 	(clean
-	 (message "Capture process aborted and target buffer cleaned up"))
+	 (message "Capture cancelled"))
 	(dirty
 	 (error "Capture process aborted, but target buffer could not be \
 cleaned up correctly"))))
@@ -1343,7 +1368,7 @@ may have been stored before."
       (let ((beg (point)))
 	(save-restriction
 	  (when insert-here? (narrow-to-region beg beg))
-	  (org-paste-subtree level template 'for-yank))
+	  (org-paste-subtree level template 'silently))
 	(org-capture-position-for-last-stored beg)
 	(org-capture-empty-lines-after)
 	(org-capture-mark-kill-region origin (point))
