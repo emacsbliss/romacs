@@ -87,16 +87,6 @@ there, Claude Code resumes from that one and writes to it."
            (and (= (length content) 1) (equal (gethash "type" (aref content 0)) "text"))
          (or (eq (gethash "interruptedByCancel" line) t) (not (stringp (gethash "promptId" line)))))))
 
-(defun romacs-agent-claude-history--body (content recorded)
-  "Read CONTENT, giving RECORDED image-only sends a visible caption.
-Keep imported prompts' empty text so a later description can title them."
-  (when (or (stringp content) (vectorp content))
-    (let ((text (romacs-agent--text-of content)))
-      (if (or (not recorded) (not (string-empty-p text)) (stringp content)) text
-        (let ((n (cl-count-if (lambda (block) (and (hash-table-p block) (equal (gethash "type" block) "image")))
-                              content)))
-          (if (zerop n) text (format "[%d image%s]" n (if (= n 1) "" "s"))))))))
-
 (defun romacs-agent-claude-history--user (line turn &optional requests)
   "Project a Claude user LINE in TURN, checking REQUESTS before text heuristics."
   (let* ((content (map-nested-elt line '("message" "content")))
@@ -106,7 +96,7 @@ Keep imported prompts' empty text so a later description can title them."
          (stamp (gethash "timestamp" line))
          (case-fold-search nil)
          (recorded (and requests (gethash (gethash "uuid" line) requests)))
-         (text (romacs-agent-claude-history--body content recorded)))
+         (text (romacs-agent-transcript-body content)))
     (cond
      ((and (vectorp content) (romacs-agent--claude-tool-result-p content))
       (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))

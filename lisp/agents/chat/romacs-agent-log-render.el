@@ -373,7 +373,7 @@ sent (`romacs-agent-log--drawn-ahead') is not drawn again."
                                                 (car shown)
                                                 (when (plist-get event :unconfirmed)
                                                   (romacs-agent-log--unconfirmed))
-                                                (if images (propertize (format "  [%d image%s]" (length images) (if (cdr images) "s" ""))
+                                                (if images (propertize (concat "  " (romacs-agent-transcript-with-images "" (length images)))
                                                                        'face 'romacs-agent-log-note)
                                                   "")
                                                 (if (cdr shown) (concat "\n" (cdr shown)) ""))))

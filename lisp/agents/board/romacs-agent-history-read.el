@@ -578,7 +578,12 @@ when SESSION has recorded segments but no readable transcript."
                             (stringp (plist-get notice :state))
                             (stringp (plist-get notice :text))))
                    (cl-every #'romacs-agent-history--message-p (plist-get context :messages)))
-          (append (list :length (gethash "length" data) :original (gethash "text" data)) context))))))
+          (let ((text (gethash "text" data)) (images (gethash "images" data)))
+            (append (list :length (gethash "length" data)
+                          :original (if (and text (vectorp images))
+                                        (romacs-agent-transcript-with-images text (length images))
+                                      text))
+                    context)))))))
 
 (defun romacs-agent-history--sender (send)
   "The single non-user author of SEND, if known."

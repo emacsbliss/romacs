@@ -309,7 +309,7 @@ onto FOLD's items; return it."
                      (mapcar #'romacs-agent-handoff-sender messages)
                    (mapcar (lambda (item) (romacs-agent-task-read--from (plist-get item :from)))
                            (or (plist-get event :arrivals) (list event))))))
-    (romacs-agent-task-read--push fold "message" event :status "completed" :text (or (plist-get event :full) (plist-get event :text))
+    (romacs-agent-task-read--push fold "message" event :status "completed" :text (or (plist-get event :full) (romacs-agent-transcript-input-text event))
                                   :title (concat "From " (string-join (delete-dups senders) ", ")))))
 
 (defun romacs-agent-task-read--input (fold event)
@@ -319,7 +319,7 @@ onto FOLD's items; return it."
     (let ((command (plist-get event :command)))
       (when (or (not command) (romacs-agent-task-read--fold-activity fold))
         (romacs-agent-task-read--push fold (if command "notice" "user") event :status "completed"
-                                      :title (and command "Command") :text (plist-get event :text))))))
+                                      :title (and command "Command") :text (romacs-agent-transcript-input-text event))))))
 
 (defun romacs-agent-task-read--tool (fold event)
   "Fold tool EVENT into FOLD: a call started is an item, running; its end

@@ -77,6 +77,39 @@
    file (list :type "attachment" :attachment
               (list :type "queued_command" :commandMode (or mode "prompt") :source_uuid id :prompt text))))
 
+(defun romacs-agent-reader-tests--images (harness dir text)
+  "Check image labels through the send, journal and native transcript."
+  (let* ((file (expand-file-name "journal.jsonl" dir))
+         (session (romacs-agent--make :id "v" :dir dir :harness harness :state 'idle :title-auto t))
+         (images (cl-loop repeat (if text 2 1)
+                          collect (make-temp-file (expand-file-name "photo" dir) nil ".png" "image")))
+         (item (romacs-agent-item (or text "") :user t :images images))
+         (expected (if text "Look here  [2 images]" "[1 image]")))
+    (unless text (setf (romacs-agent-brief session) '(:brief "Old thread\n" :handoff "Old thread")))
+    (let ((live (romacs-agent-verdict--send session file item)))
+      (should (string-search expected (romacs-agent-verdict--chat harness (list live))))
+      (should (equal expected (romacs-agent-transcript-title live))))
+    (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk harness dir file '(20 8192 100000))))
+      (should (equal expected (romacs-agent-transcript-title first)))
+      (should (string-search expected (romacs-agent-verdict--chat harness chat)))
+      (should (equal expected (plist-get (car (romacs-agent-task-read-items task "messages")) :text)))
+      (should (equal expected (plist-get (car (romacs-agent-handoff-items handoff)) :text))))))
+
+(defun romacs-agent-reader-tests--attachments (harness)
+  (dolist (text '(nil "Look here"))
+    (let ((dir (make-temp-file "images" t)))
+      (unwind-protect (romacs-agent-reader-tests--images harness dir text)
+        (delete-directory dir t)))))
+
+(ert-deftest romacs-agent-reader-claude-images ()
+  (romacs-agent-reader-tests--attachments 'claude))
+
+(ert-deftest romacs-agent-reader-codex-images ()
+  (romacs-agent-reader-tests--attachments 'codex))
+
+(ert-deftest romacs-agent-reader-agy-images ()
+  (romacs-agent-reader-tests--attachments 'agy))
+
 (ert-deftest romacs-agent-reader-queued-steers ()
   (let* ((dir (make-temp-file "steer" t)) (file (expand-file-name "log" dir))
          (session (romacs-agent--make :id "v" :dir dir :harness 'claude :state 'running))

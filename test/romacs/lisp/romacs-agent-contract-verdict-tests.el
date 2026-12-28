@@ -669,7 +669,7 @@
          (payload (romacs-mcp--object "type" "item_completed" "item" item))
          (record (romacs-mcp--object "type" "event_msg" "payload" payload))
          (events (romacs-agent-codex-history--events (list (cons '(0 . 0) record)))))
-    (should (equal (plist-get (car events) :text) "Look"))))
+    (should (equal (plist-get (car events) :text) "Look  [1 image]"))))
 
 (ert-deftest romacs-agent-verdict-tool-order ()
   (let ((events '((:type delta :text "Looking") (:type message-end :message "a")

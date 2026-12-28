@@ -490,8 +490,8 @@
                                                                (make-hash-table) (make-hash-table))))
                  (first (romacs-agent-history-first-request 'claude item)))
             (should (eq (plist-get first :type) 'input))
-            (should (equal (plist-get first :text) ""))
-            (should (equal (plist-get item :title) "describe"))))
+            (should (equal (plist-get first :text) "[1 image]"))
+            (should (equal (plist-get item :title) "[1 image]"))))
       (delete-directory root t))))
 
 (ert-deftest romacs-agent-contract-prompts-recorded-command ()
@@ -559,7 +559,7 @@
           (let ((events (romacs-agent-handoff--transcript harness (list :path file))))
             (should (eq (plist-get (cadr events) :type) 'gap))
             (should (eq (plist-get (car events) :type) 'input))
-            (should (equal (plist-get (car events) :text) ""))))
+            (should (equal (plist-get (car events) :text) "[1 image]"))))
       (delete-file file))))
 
 (defun romacs-agent-prompts--late (harness)

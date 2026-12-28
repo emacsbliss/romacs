@@ -139,7 +139,7 @@ every sender."
 
 (defun romacs-agent-handoff--input (event)
   "Items for EVENT, keeping commands and arrivals as context."
-  (when-let* ((text (plist-get event :text)))
+  (when-let* ((text (romacs-agent-transcript-input-text event)))
     (if-let* ((messages (or (plist-get event :messages)
                             (when-let* ((parent (romacs-agent-transcript-delegator event)))
                               (list (list :kind "parent" :from parent))))))

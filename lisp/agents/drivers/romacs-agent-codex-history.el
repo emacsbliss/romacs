@@ -78,11 +78,14 @@ there."
 (defun romacs-agent-codex-history--prompt (payload)
   "The user's typed text in a Codex event PAYLOAD, or nil."
   (pcase (gethash "type" payload)
-    ("user_message" (romacs-agent--value (gethash "message" payload)))
+    ("user_message"
+     (when-let* ((text (gethash "message" payload)) ((stringp text)))
+       (let ((images (gethash "images" payload)) (local (gethash "local_images" payload)))
+         (romacs-agent-transcript-with-images
+          text (+ (if (vectorp images) (length images) 0) (if (vectorp local) (length local) 0))))))
     ("item_completed"
      (when (equal (romacs-agent-codex-history--field payload "item" "type") "UserMessage")
-       (let ((content (gethash "content" (gethash "item" payload))))
-         (and (or (stringp content) (vectorp content)) (romacs-agent--text-of content)))))))
+       (romacs-agent-transcript-body (gethash "content" (gethash "item" payload)))))))
 
 (defun romacs-agent-codex-history--input (payload)
   (let ((arguments (gethash "arguments" payload)) (input (gethash "input" payload)))

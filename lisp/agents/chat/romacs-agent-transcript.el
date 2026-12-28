@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-record)
 (require 'subr-x)
 (declare-function romacs-agent--task-line "romacs-agent-core" (text))
 
@@ -93,9 +94,32 @@ newline when END is the file's end."
   "Whether EVENT supplies a request suitable for a title."
   (or (romacs-agent-transcript-human-p event) (romacs-agent-transcript-delegator event)))
 
+(defun romacs-agent-transcript-with-images (text count)
+  "Name COUNT images beside TEXT without modifying a draft or its wire text."
+  (if (zerop count) text
+    (concat (unless (string-empty-p text) (concat text "  "))
+            (format "[%d image%s]" count (if (= count 1) "" "s")))))
+
+(defun romacs-agent-transcript-input-text (event)
+  "The text of input EVENT including attachments in a journal or live echo."
+  (when-let* ((text (plist-get event :text)))
+    (romacs-agent-transcript-with-images text (length (plist-get event :images)))))
+
+(defun romacs-agent-transcript-body (content)
+  "Read native CONTENT blocks, naming images whose files are not retained."
+  (when (or (stringp content) (vectorp content))
+    (romacs-agent-transcript-with-images
+     (romacs-agent--text-of content)
+     (if (vectorp content)
+         (cl-count-if (lambda (block)
+                        (and (hash-table-p block)
+                             (member (gethash "type" block) '("image" "localImage" "local_image" "input_image"))))
+                      content)
+       0))))
+
 (defun romacs-agent-transcript-title (event)
   "Format the title of EVENT without changing its text."
-  (let ((text (or (plist-get event :title) (plist-get event :text))))
+  (let ((text (or (plist-get event :title) (romacs-agent-transcript-input-text event))))
     (when (and (stringp text) (not (string-blank-p text)))
       (truncate-string-to-width (romacs-agent--task-line text) 60 nil nil t))))
 
