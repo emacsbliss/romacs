@@ -899,6 +899,7 @@ normal hook `proced-post-display-hook'.
   (abbrev-mode -1)
   (auto-fill-mode -1)
   (romacs-set-page-default nil)         ; The end of its arguments tells a process.
+  (romacs-list-select-lines #'proced-pid-at-point)
   (setq buffer-read-only t
         truncate-lines t
         header-line-format '(:eval (proced-header-line)))
@@ -2048,6 +2049,7 @@ After updating a displayed Proced buffer run the normal hook
                                 (nth 1 grammar)))
                     "")))
     (force-mode-line-update)
+    (romacs-list-highlight)
     ;; run `proced-post-display-hook' only for a displayed buffer.
     (if (get-buffer-window) (run-hooks 'proced-post-display-hook))
     ;; done

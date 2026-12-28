@@ -204,6 +204,27 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
       (package-autoremove t)
       (should-not (package-installed-p 'simple-single)))))
 
+;; A second mark once lay its band on the first one's, and the filter of
+;; marked packages kept the letters without a band.
+(ert-deftest romacs-package-menu-shows-one-band-for-each-mark ()
+  (romacs-package-tests--with-archive
+    (package-install 'simple-depend)
+    (with-temp-buffer
+      (package-menu-mode)
+      (package-menu--generate nil '(simple-depend simple-single))
+      (goto-char (point-min))
+      (search-forward "simple-single")
+      (package-menu-mark-delete)
+      (forward-line -1)
+      (package-menu-mark-install)
+      (forward-line -1)
+      (let ((shown (lambda () (cons (char-after) (mapcar (lambda (overlay) (overlay-get overlay 'face)) (overlays-at (point)))))))
+        (should (equal (funcall shown) '(?I package-mark-install-line)))
+        (package-menu-filter-marked)
+        (goto-char (point-min))
+        (should (= (count-lines (point-min) (point-max)) 1))
+        (should (equal (funcall shown) '(?I package-mark-install-line)))))))
+
 (ert-deftest romacs-package-menu-updates-on-worker-completion ()
   (romacs-package-tests--with-archive
     (with-temp-buffer

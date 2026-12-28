@@ -139,4 +139,25 @@
       (should (equal (compile-filter-and-rust-tests--first-message)
                      '(rust 2 "src/lib.rs" 24 3))))))
 
+(ert-deftest compile-header-shows-the-directory-and-saves-the-mode ()
+  "A saved run opens in its mode again, though only its directory shows.
+Text copied out of it is what it says there."
+  (let* ((default-directory "/tmp/") (setter "-*- mode: compilation; default-directory: \"/tmp/\" -*-")
+         (buffer (compilation-start "true")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (should (equal (get-char-property (point-min) 'display) "/tmp/"))
+          (goto-char (point-min))
+          (should (eq (alist-get 'mode (hack-local-variables-prop-line)) 'compilation))
+          (should (invisible-p (search-forward "started at")))
+          (should-not (invisible-p (search-forward "\ntrue")))
+          (let ((copied (buffer-substring (point-min) (point-max))))
+            (with-temp-buffer
+              (insert-for-yank copied)
+              (goto-char (point-min))
+              (should (looking-at-p (regexp-quote setter)))
+              (should-not (get-char-property (point) 'display)))))
+      (when-let* ((process (get-buffer-process buffer))) (delete-process process))
+      (kill-buffer buffer))))
+
 ;;; compile-filter-and-rust-tests.el ends here

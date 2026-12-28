@@ -3563,7 +3563,7 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
 ;;; Package menu faces
 
 (defface package-name
-  '((t :inherit link))
+  '((t :inherit bold))
   "Face used on package names in the package menu."
   :version "25.1")
 
@@ -3572,9 +3572,10 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   "Face used on package description summaries in the package menu."
   :version "25.1")
 
-;; Shame this hyphenates "built-in", when "font-lock-builtin-face" doesn't.
+;; A status has a colour only where it asks for something or is yours: a
+;; theme may draw code's faces in its error red.
 (defface package-status-built-in
-  '((t :inherit font-lock-builtin-face))
+  '((t :inherit (romacs-ui-muted shadow)))
   "Face used on the status and version of built-in packages."
   :version "25.1")
 
@@ -3594,37 +3595,37 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   :version "25.1")
 
 (defface package-status-held
-  '((t :inherit font-lock-constant-face))
+  '((t :inherit bold))
   "Face used on the status and version of held packages."
   :version "25.1")
 
 (defface package-status-disabled
-  '((t :inherit font-lock-warning-face))
+  '((t :inherit (romacs-ui-warning warning)))
   "Face used on the status and version of disabled packages."
   :version "25.1")
 
 (defface package-status-installed
-  '((t :inherit font-lock-comment-face))
+  '((t :inherit (romacs-ui-success success)))
   "Face used on the status and version of installed packages."
   :version "25.1")
 
 (defface package-status-from-source
-  '((t :inherit font-lock-negation-char-face))
+  '((t :inherit (romacs-ui-success success)))
   "Face used on the status and version of installed packages."
   :version "29.1")
 
 (defface package-status-dependency
-  '((t :inherit package-status-installed))
+  '((t :inherit (romacs-ui-muted shadow)))
   "Face used on the status and version of dependency packages."
   :version "25.1")
 
 (defface package-status-unsigned
-  '((t :inherit font-lock-warning-face))
+  '((t :inherit (romacs-ui-warning warning)))
   "Face used on the status and version of unsigned packages."
   :version "25.1")
 
 (defface package-status-incompat
-  '((t :inherit error))
+  '((t :inherit (romacs-ui-error error)))
   "Face used on the status and version of incompat packages."
   :version "25.1")
 
@@ -3634,25 +3635,18 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   :version "25.1")
 
 (defface package-status-obsolete
-  '((t :inherit font-lock-warning-face))
+  '((t :inherit (romacs-ui-warning warning)))
   "Face used on the status and version of obsolete packages."
   :version "31.1")
 
 (defface package-mark-install-line
-  '((((class color) (background light))
-     :background "darkolivegreen1" :extend t)
-    (((class color) (background dark))
-     :background "seagreen" :extend t)
-    (t :inherit (highlight) :extend t))
-  "Face used for highlighting in package-menu packages marked to be installed."
+  '((t :inherit romacs-ui-row-marked :extend t))
+  "Face used for highlighting in package-menu packages marked to be installed.
+A background alone, so each column keeps its face."
   :version "31.1")
 
 (defface package-mark-delete-line
-  '((((class color) (background light))
-     :background "rosybrown1" :extend t)
-    (((class color) (background dark))
-     :background "indianred4" :extend t)
-    (t :inherit (highlight) :extend t))
+  '((t :inherit package-mark-install-line :extend t))
   "Face used for highlighting in package-menu packages marked to be deleted."
   :version "31.1")
 
@@ -3737,11 +3731,13 @@ function.  The args ARG and NOCONFIRM, passed from
   (package-refresh-contents package-menu-async))
 
 (defun package-menu--overlay-line (face)
-  "Highlight whole line with face FACE."
+  "Highlight whole line with face FACE, under the row at point's highlight."
   (let ((ov (make-overlay (line-beginning-position)
                           (1+ (line-end-position)))))
     (overlay-put ov 'pkg-menu-ov t)
     (overlay-put ov 'evaporate t)
+    (overlay-put ov 'priority -60)
+    (overlay-put ov 'romacs-list-marked t)
     (overlay-put ov 'face face)))
 
 (defun package-menu--remove-overlay ()
@@ -3749,6 +3745,16 @@ function.  The args ARG and NOCONFIRM, passed from
   (remove-overlays (line-beginning-position)
                    (1+ (line-end-position))
                    'pkg-menu-ov t))
+
+(defun package-menu--put-mark (mark)
+  "Put MARK, a string, on this line for the one it has, and go to the next."
+  (package-menu--remove-overlay)
+  (pcase mark
+    ("D" (package-menu--overlay-line 'package-mark-delete-line)
+     ;; The letter alone is red: red text on the row's band is hard to read.
+     (setq mark (propertize mark 'font-lock-face '(romacs-ui-error error))))
+    ("I" (package-menu--overlay-line 'package-mark-install-line)))
+  (tabulated-list-put-tag mark t))
 
 (defun package-menu-hide-package ()
   "Hide in Package Menu packages that match a regexp.
@@ -3805,8 +3811,7 @@ The current package is the package at point."
   (package--ensure-package-menu-mode)
   (if (member (package-menu-get-status)
               '("installed" "source" "dependency" "obsolete" "unsigned"))
-      (progn (package-menu--overlay-line 'package-mark-delete-line)
-             (tabulated-list-put-tag "D" t))
+      (package-menu--put-mark "D")
     (forward-line)))
 
 (defun package-menu-mark-install (&optional _num)
@@ -3815,8 +3820,7 @@ The current package is the package at point."
   (interactive "p" package-menu-mode)
   (package--ensure-package-menu-mode)
   (if (member (package-menu-get-status) '("available" "avail-obso" "new" "dependency"))
-      (progn (package-menu--overlay-line 'package-mark-install-line)
-             (tabulated-list-put-tag "I" t))
+      (package-menu--put-mark "I")
     (forward-line)))
 
 (defun package-menu-mark-unmark (&optional _num)
@@ -3824,16 +3828,14 @@ The current package is the package at point."
 The current package is the package at point."
   (interactive "p" package-menu-mode)
   (package--ensure-package-menu-mode)
-  (package-menu--remove-overlay)
-  (tabulated-list-put-tag " " t))
+  (package-menu--put-mark " "))
 
 (defun package-menu-backup-unmark ()
   "Back up one line and clear any marks on that line's package."
   (interactive nil package-menu-mode)
   (package--ensure-package-menu-mode)
   (forward-line -1)
-  (package-menu--remove-overlay)
-  (tabulated-list-put-tag " "))
+  (save-excursion (package-menu--put-mark " ")))
 
 (defun package-menu-mark-obsolete-for-deletion ()
   "Mark all obsolete packages for deletion."
@@ -3843,8 +3845,7 @@ The current package is the package at point."
     (goto-char (point-min))
     (while (not (eobp))
       (if (equal (package-menu-get-status) "obsolete")
-          (progn (package-menu--overlay-line 'package-mark-delete-line)
-                 (tabulated-list-put-tag "D" t))
+          (package-menu--put-mark "D")
         (forward-line 1)))))
 
 (defvar package--quick-help-keys
@@ -4546,7 +4547,7 @@ Unlike other filters, this leaves the marks intact."
             (goto-char (point-min))
             (while (not (eobp))
               (setq mark (cdr (assq (tabulated-list-get-id) marks)))
-              (tabulated-list-put-tag (char-to-string mark) t)))
+              (package-menu--put-mark (char-to-string mark))))
         (user-error "No packages found")))))
 
 (defun package-menu-filter-upgradable ()
