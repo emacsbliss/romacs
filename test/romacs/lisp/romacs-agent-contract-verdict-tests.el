@@ -360,11 +360,11 @@
       (romacs-agent--write session item))
     input))
 
-(defun romacs-agent-verdict--disk (harness dir file)
+(defun romacs-agent-verdict--disk (harness dir file &optional budget)
   "Read FILE in a fresh session without a host or its ring."
   (let* ((session (romacs-agent--make :id "v" :dir dir :harness harness))
          (run (unless (eq harness 'agy) (list :kind 'paged :harness harness :paths (list file))))
-         (romacs-agent-history-page '(1 1000 100000))
+         (romacs-agent-history-page (or budget '(1 1000 100000)))
          (transcript (list :path file :session session))
          (chat (if run (car (romacs-agent-history-open-run run nil session))
                  (romacs-agent-handoff--replay session (list :records (romacs-agent-transcript-read

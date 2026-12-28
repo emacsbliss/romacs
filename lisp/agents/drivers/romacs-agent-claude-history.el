@@ -172,25 +172,38 @@ at the end of the last page closes provisionally."
       (unless below (close t)))
     (nreverse events)))
 
-(defun romacs-agent-claude-history--send-ids (objects)
-  "Collect the user send ids on a page of tagged OBJECTS."
-  (let (ids)
-    (dolist (entry objects ids)
+(defun romacs-agent-claude-history--user-ids (objects)
+  "Index user send ids on a page of tagged OBJECTS, including merged sends."
+  (let ((seen (make-hash-table :test #'equal)))
+    (dolist (entry objects seen)
       (let ((line (cdr entry)))
         (when (and (hash-table-p line) (equal (gethash "type" line) "user"))
-          (push (gethash "uuid" line) ids)
+          (puthash (gethash "uuid" line) t seen)
           (when-let* ((merged (gethash "mergedSendUuids" line)) ((vectorp merged)))
-            (setq ids (append merged ids))))))))
+            (mapc (lambda (id) (puthash id t seen)) merged)))))))
+
+(defun romacs-agent-claude-history--page-entry (entry seen)
+  "Project a queued prompt in ENTRY unless its send is already in SEEN.
+The pager only passes attachments with a prompt body and a source id.
+Prefer user records anywhere on this page.  No transcript sampled had
+both forms of one send.  We do not scan other pages for duplicates."
+  (let ((line (cdr entry)))
+    (if (not (and (hash-table-p line) (equal (gethash "type" line) "attachment"))) entry
+      (let* ((attachment (gethash "attachment" line))
+             (id (gethash "source_uuid" attachment))
+             (text (gethash "prompt" attachment))
+             (time (romacs-agent-transcript-time (gethash "timestamp" line))))
+        (unless (gethash id seen)
+          (puthash id t seen)
+          (append (list :steer t :at (car entry)) (romacs-agent-transcript-unknown id text time)))))))
 
 (defun romacs-agent-claude-history--page-events (items above below &optional lookup)
-  "A page's ITEMS (`romacs--harness-log-fill') as chat events: its lines read
-as `romacs-agent-claude-history--events' reads a transcript's, ABOVE and
-BELOW as it takes them, with a seam before a line that goes on from an
-earlier point, and a record too long to show, as rows between them.  A
-compaction's seam draws nothing: its summary's line says it."
+  "Read ITEMS between ABOVE and BELOW, using LOOKUP for recorded sends."
   (let* ((objects (romacs-agent-transcript-page items))
-         (requests (and lookup (funcall lookup (romacs-agent-claude-history--send-ids objects)))))
-    (romacs-agent-claude-history--events objects above below requests)))
+         (seen (romacs-agent-claude-history--user-ids objects))
+         (entries (delq nil (mapcar (lambda (entry) (romacs-agent-claude-history--page-entry entry seen)) objects)))
+         (requests (and lookup (funcall lookup (hash-table-keys seen)))))
+    (romacs-agent-claude-history--events entries above below requests)))
 
 (provide 'romacs-agent-claude-history)
 ;;; romacs-agent-claude-history.el ends here

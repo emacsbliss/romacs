@@ -542,6 +542,10 @@ when SESSION has recorded segments but no readable transcript."
                 ((integerp (gethash "romacsRequest" data)))
                 ((natnump (gethash "length" data)))
                 ((stringp (gethash "text" data "")))
+                ((vectorp (gethash "romacsMessages" data [])))
+                ((stringp (gethash "romacsOwn" data "")))
+                ((or (eq (gethash "romacsNotice" data :null) :null)
+                     (hash-table-p (gethash "romacsNotice" data))))
                 (context (ignore-errors
                            (romacs-agent--record-input-context data nil (romacs-agent--driver-sender-fields)))))
       (let ((notice (car (plist-get context :arrivals))))
@@ -573,7 +577,7 @@ when SESSION has recorded segments but no readable transcript."
          (send (car sends))
          (body (if (plist-member event :body) (plist-get event :body) (plist-get event :text)))
          (where (list :time (plist-get event :time) :at (plist-get event :at)
-                      :command (plist-get event :command))))
+                      :command (plist-get event :command) :steer (plist-get event :steer))))
     (cond
      ((and (not (cdr ids)) (not (consp send)))
       (list (if send (append event (list :request send)) event)))
