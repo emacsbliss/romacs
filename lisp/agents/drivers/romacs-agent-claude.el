@@ -613,7 +613,7 @@ name is longer than Claude Code keeps."
   :history '(:find romacs-agent-claude-history--find :find-from romacs-agent-claude-history--find
              :keep romacs-agent-claude-history--keep
              :events romacs-agent-claude-history--events
-             :page-events romacs-agent-claude-history--page-events))
+             :page-records romacs-agent-claude-history--page-records))
 
 (provide 'romacs-agent-claude)
 ;;; romacs-agent-claude.el ends here

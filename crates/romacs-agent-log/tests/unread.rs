@@ -81,3 +81,38 @@ fn metadata_is_silent_and_queued_messages_are_not() {
         assert!(page.unread.is_empty(), "{:?}", page.unread);
     }
 }
+
+#[test]
+fn queued_steers_are_visible_and_only_rejected_shapes_stay_unread() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("steers");
+    let prompt = json!({"type":"queued_command", "commandMode":"prompt", "source_uuid":"id", "prompt":"go"});
+    let mut records = vec![prompt.clone()];
+    for body in [json!([{"type":"image"}]), json!([{"type":"text", "text":"go"}])] {
+        let mut blocks = prompt.clone();
+        blocks["prompt"] = body;
+        records.push(blocks);
+    }
+    for (field, value) in [
+        ("source_uuid", json!(false)),
+        ("source_uuid", json!("")),
+        ("prompt", json!([])),
+        ("prompt", json!([42])),
+        ("prompt", json!([{"type":"text", "text":42}])),
+        ("commandMode", json!("task-notification")),
+        ("origin", json!({"kind":"task-notification"})),
+    ] {
+        let mut rejected = prompt.clone();
+        rejected[field] = value;
+        records.push(rejected);
+    }
+    let text: String = records.iter().map(|a| json!({"type":"attachment","attachment":a}).to_string() + "\n").collect();
+    std::fs::write(&path, text).unwrap();
+    for direction in [Direction::Up, Direction::Down] {
+        let log = Log { path: path.clone(), end: None };
+        let (mut transcript, _) = Transcript::open_with(&[log], 1, Format::Claude).unwrap();
+        let page = transcript.fill(1, direction, Budget { lines: 20, bytes: 8192, scan: 65536 }).unwrap();
+        assert_eq!(page.items.len(), 3);
+        assert_eq!(page.unread.get("queued_command"), Some(&7));
+    }
+}

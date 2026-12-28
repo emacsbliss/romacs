@@ -51,6 +51,22 @@ fn name(value: &Value) -> String {
         && (s.len() != 36 || !crate::transcripts::is_uuid(&s.to_ascii_lowercase()))).unwrap_or("invalid").to_owned()
 }
 
+/// A steer consumed during a turn. Claude also queues task notifications,
+/// which have their own mode and must never be treated as prompts.
+fn queued_prompt(attachment: &Value) -> bool {
+    attachment["type"] == "queued_command"
+        && attachment["commandMode"] == "prompt"
+        && attachment["origin"]["kind"] != "task-notification"
+        && attachment["source_uuid"].as_str().is_some_and(|id| !id.is_empty())
+        && match &attachment["prompt"] {
+            Value::String(_) => true,
+            Value::Array(blocks) => blocks.iter().any(|block| {
+                block["type"] == "image" || (block["type"] == "text" && block["text"].is_string())
+            }),
+            _ => false,
+        }
+}
+
 impl Record {
     /// The record of a transcript line's BYTES for FORMAT, or None for what is
     /// not a JSON object.
@@ -163,6 +179,7 @@ impl Record {
         obj.as_object()?;
         let kind = match (obj["type"].as_str(), obj["subtype"].as_str()) {
             (Some("user"), _) => Kind::User,
+            (Some("attachment"), _) if queued_prompt(&obj["attachment"]) => Kind::User,
             (Some("assistant"), _) => Kind::Assistant,
             (Some("progress"), _) => Kind::Progress,
             (Some("system"), Some("compact_boundary")) => Kind::Boundary,
@@ -172,10 +189,11 @@ impl Record {
         let (calls, results) = tool_ids(kind, content);
         let sidechain = obj["isSidechain"] == true;
         let meta = obj["isMeta"] == true && !(kind == Kind::User && obj["origin"]["kind"] == "peer");
-        let prompt = kind == Kind::User && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(has_result);
+        let prompt = obj["type"] == "user" && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(has_result);
         let uuid = obj["uuid"].as_str().map(str::to_owned);
         let parent = obj["parentUuid"].as_str().map(str::to_owned);
         let unread = match obj["type"].as_str() {
+            Some("attachment") if kind == Kind::User && !sidechain && !meta => None,
             Some("attachment") => match obj["attachment"]["type"].as_str() {
                 Some("date" | "session_context" | "skill_listing" | "agent_listing_delta" | "deferred_tools_delta"
                     | "deferred_tools_record" | "auto_mode" | "total_tokens_reminder" | "environment"

@@ -123,11 +123,11 @@ shows nothing yet: an older one is never taken for the current."
               (attrs (file-attributes file))
               ((< 0 (file-attribute-size attrs)))
               (read (condition-case nil
-                        (romacs-agent-history-open-run run (romacs-agent-task-read--budget))
+                        (romacs-agent-history-open-run run :budget (romacs-agent-task-read--budget) :session session)
                       (error nil))))
     (when (cdr read) (romacs-agent-history-close (cdr read)))
     (when-let* ((harness (plist-get run :harness))
-                (page (romacs-agent-history-enrich-session-page session (car read)))
+                (page (car read))
                 (events (mapcar (lambda (e) (romacs-agent-reply-author harness e)) page)))
       (let ((source (format "%s:%s:%s" file (file-attribute-device-number attrs) (file-attribute-inode-number attrs))))
         (cons (cons (append (list :source source) (car events)) (cdr events))
@@ -309,7 +309,7 @@ onto FOLD's items; return it."
                      (mapcar #'romacs-agent-handoff-sender messages)
                    (mapcar (lambda (item) (romacs-agent-task-read--from (plist-get item :from)))
                            (or (plist-get event :arrivals) (list event))))))
-    (romacs-agent-task-read--push fold "message" event :status "completed" :text (or (plist-get event :full) (plist-get event :text))
+    (romacs-agent-task-read--push fold "message" event :status "completed" :text (or (plist-get event :full) (romacs-agent-transcript-input-text event))
                                   :title (concat "From " (string-join (delete-dups senders) ", ")))))
 
 (defun romacs-agent-task-read--input (fold event)
@@ -319,7 +319,7 @@ onto FOLD's items; return it."
     (let ((command (plist-get event :command)))
       (when (or (not command) (romacs-agent-task-read--fold-activity fold))
         (romacs-agent-task-read--push fold (if command "notice" "user") event :status "completed"
-                                      :title (and command "Command") :text (plist-get event :text))))))
+                                      :title (and command "Command") :text (romacs-agent-transcript-input-text event))))))
 
 (defun romacs-agent-task-read--tool (fold event)
   "Fold tool EVENT into FOLD: a call started is an item, running; its end

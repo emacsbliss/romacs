@@ -17,6 +17,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-state)
+(require 'romacs-agent-transcript)
 (require 'romacs-agent-ring)
 (require 'seq)
 (require 'romacs-quantity)
@@ -43,7 +44,7 @@ not replayed: read files again before relying on them."
 
 (defun romacs-agent-handoff--chosen (items budget)
   "The indexes of ITEMS, chronological plists of :role and :text, a brief
-keeps within BUDGET characters: the first and last user's, the last
+keeps within BUDGET: the first parent order, first and last user's, last
 assistant's, then the latest of the rest, unbroken, while it lasts."
   (let* ((n (length items))
          (vec (vconcat items))
@@ -51,10 +52,12 @@ assistant's, then the latest of the rest, unbroken, while it lasts."
          (last-of (lambda (role) (cl-loop for i downfrom (1- n) to 0
                                           when (eq (plist-get (aref vec i) :role) role) return i)))
          (first-user (cl-loop for i below n when (eq (plist-get (aref vec i) :role) 'user) return i))
+         (parent (cl-loop for i below n when (plist-get (aref vec i) :parent-order) return i))
          ;; A note (what an import left out) always says so, and a brief
          ;; the thread began with is always carried on.
          (notes (cl-loop for i below n when (memq (plist-get (aref vec i) :role) '(note context)) collect i))
-         (kept (delete-dups (append notes (delq nil (list first-user (funcall last-of 'user) (funcall last-of 'assistant))))))
+         (requests (list parent first-user (funcall last-of 'user) (funcall last-of 'assistant)))
+         (kept (delete-dups (append notes (delq nil requests))))
          (used (apply #'+ (mapcar size kept))))
     ;; The latest stretch, unbroken: an older item that would fit after
     ;; one that did not is no part of it.
@@ -68,12 +71,8 @@ assistant's, then the latest of the rest, unbroken, while it lasts."
         (cl-decf i)))
     (sort kept #'<)))
 
-(defun romacs-agent-handoff-brief (items from next &optional budget head)
-  "A brief carrying ITEMS, a thread's chronological plists of :role (user,
-assistant, tool, note or context: a brief it began with) and :text, from
-FROM (where it ran), to go on with NEXT, within BUDGET characters of
-history (`romacs-agent-handoff-budget').  HEAD is its first paragraph, a
-format of FROM (default a handoff's)."
+(defun romacs-agent-handoff-history (items &optional budget)
+  "Render chronological ITEMS within BUDGET, without the handoff heading."
   (let* ((chosen (romacs-agent-handoff--chosen items (or budget romacs-agent-handoff-budget)))
          (vec (vconcat items))
          (lines nil) (previous -1))
@@ -85,9 +84,14 @@ format of FROM (default a handoff's)."
     (when (< (1+ previous) (length items))
       (push (format "[%s left out]" (romacs-counted (- (length items) previous 1) "item"))
             lines))
-    (concat (format (or head romacs-agent-handoff--head) from) "\n\n"
-            (mapconcat #'identity (nreverse lines) "\n\n")
-            "\n\n---\n\n" next)))
+    (mapconcat #'identity (nreverse lines) "\n\n")))
+
+(defun romacs-agent-handoff-brief (items from next &optional budget head)
+  "A brief carrying ITEMS from FROM, to go on with NEXT, within BUDGET.
+HEAD is its first paragraph, a format of FROM (default a handoff's)."
+  (concat (romacs-agent--frame-history (format (or head romacs-agent-handoff--head) from)
+                                       (romacs-agent-handoff-history items budget))
+          next))
 
 (defun romacs-agent-handoff-tool-line (event)
   "A tool call EVENT in a line: its name and what it was given."
@@ -115,6 +119,13 @@ A separately delivered notice is already visible in the chat."
   "Who sent MESSAGE, another session's, as a brief names it."
   (format "%s (%s)" (plist-get (plist-get message :from) :name) (plist-get message :kind)))
 
+(defun romacs-agent-handoff--message-item (messages text)
+  "Label TEXT by its MESSAGES' senders before applying the budget."
+  (let ((names (delete-dups (mapcar #'romacs-agent-handoff-sender messages))))
+    (append (list :role 'tool :text (format "Message from %s: %s" (string-join names ", ") text))
+            (when (romacs-agent-transcript-parent-message messages)
+              '(:parent-order t)))))
+
 (defun romacs-agent-handoff--message-items (messages text)
   "A brief's items for an input of TEXT, MESSAGES' (other sessions', not
 the user's request).  One turn may take several (romacs#405): each with
@@ -123,17 +134,15 @@ texts kept bounded, or one delivery's results) one item of TEXT naming
 every sender."
   (if (and (cdr messages)
            (equal (mapconcat (lambda (m) (or (plist-get m :text) "")) messages "\n\n") text))
-      (mapcar (lambda (m) (list :role 'tool :text (format "Message from %s: %s" (romacs-agent-handoff-sender m)
-                                                          (plist-get m :text))))
-              messages)
-    (list (list :role 'tool :text (format "Message from %s: %s"
-                                          (string-join (delete-dups (mapcar #'romacs-agent-handoff-sender messages)) ", ")
-                                          text)))))
+      (mapcar (lambda (m) (romacs-agent-handoff--message-item (list m) (plist-get m :text))) messages)
+    (list (romacs-agent-handoff--message-item messages text))))
 
 (defun romacs-agent-handoff--input (event)
   "Items for EVENT, keeping commands and arrivals as context."
-  (when-let* ((text (plist-get event :text)))
-    (if-let* ((messages (plist-get event :messages)))
+  (when-let* ((text (romacs-agent-transcript-input-text event)))
+    (if-let* ((messages (or (plist-get event :messages)
+                            (when-let* ((parent (romacs-agent-transcript-delegator event)))
+                              (list (list :kind "parent" :from parent))))))
         (romacs-agent-handoff--message-items messages text)
       (list (list :role (if (or (plist-get event :arrivals) (plist-get event :command)) 'tool 'user)
                   :text text)))))
@@ -175,18 +184,17 @@ every sender."
              unless (and text (string-blank-p text)) collect (if text (list :role 'assistant :text text) item))))
 
 (declare-function romacs-agent-history-events "romacs-agent-history-read")
-(declare-function romacs-agent-history-first-request "romacs-agent-history-read" (harness imported))
+(declare-function romacs-agent-history-opening "romacs-agent-history-read" (harness imported))
 
 (defun romacs-agent-handoff--transcript (harness transcript)
-  "Read TRANSCRIPT through HARNESS, keeping the first and latest requests."
+  "Read TRANSCRIPT through HARNESS, preserving context and the first request."
   (require 'romacs-agent-history-read)
   (let ((read (romacs-agent-history-events harness transcript)))
     (append (when-let* ((cut (cdr read))
                         (prefix (if (integerp cut) (cons :size (cons cut transcript)) transcript))
-                        (first (romacs-agent-history-first-request harness prefix)))
-              (list first (list :type 'gap :text "earlier turns of this thread left out")))
-            (mapcar (lambda (e) (romacs-agent-reply-author harness e))
-                    (romacs-agent-history-enrich-session-page (plist-get transcript :session) (car read))))))
+                        (opening (romacs-agent-history-opening harness prefix)))
+              (append opening '((:type gap :text "earlier turns of this thread left out"))))
+            (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read)))))
 
 (defun romacs-agent-handoff-thread (session journal-events)
   "SESSION's thread as events: the transcript it was imported from, then
@@ -194,16 +202,6 @@ JOURNAL-EVENTS, what its journal holds (`romacs-agent-events')."
   (append (when-let* ((imported (romacs-agent-imported session)))
             (romacs-agent-handoff--transcript (or (plist-get imported :harness) (romacs-agent-harness session)) imported))
           journal-events))
-
-(defun romacs-agent-handoff--context (brief)
-  "Carry the history inside a recorded BRIEF without nesting its framing."
-  (when (and (stringp brief) (not (string-blank-p brief)))
-    (let* ((end "\n\n---\n\n")
-           (body (if (and (string-suffix-p end brief) (string-match "\n\n" brief)
-                          (<= (match-end 0) (- (length brief) (length end))))
-                     (substring brief (match-end 0) (- (length end)))
-                   brief)))
-      (list (list :role 'context :text (string-trim body))))))
 
 (defun romacs-agent-handoff-conversation (events &optional session)
   "Take EVENTS from their last renewal or incoming handoff, its brief first.
@@ -213,10 +211,11 @@ For a journal, SESSION supplies any imported history before the first turn."
                            when (or (eq (plist-get (car rest) :type) 'renewed) (plist-get (car rest) :handoff))
                            do (setq last rest)
                            finally return last)))
-      (let* ((handoff (plist-get (car tail) :handoff))
-             (brief (or handoff (plist-get (car tail) :brief))))
-        (append (romacs-agent-handoff--context brief)
-                (romacs-agent-handoff-items (if handoff tail (cdr tail)))))
+      (let ((history (plist-get (car tail) :handoff))
+            (renewed (eq (plist-get (car tail) :type) 'renewed)))
+        (append (when (and (stringp history) (not (string-blank-p history)))
+                  (list (list :role 'context :text (string-trim history))))
+                (romacs-agent-handoff-items (if renewed (cdr tail) tail))))
     (romacs-agent-handoff-items (if session (romacs-agent-handoff-thread session events) events))))
 
 (defun romacs-agent-handoff--ring (session)

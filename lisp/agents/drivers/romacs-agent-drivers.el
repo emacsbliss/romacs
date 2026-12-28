@@ -260,11 +260,12 @@ instances) is derived again when it changes.")
       for a session run in CWD, a hint of where to look first, or nil
       when it has none.  :keep (OBJECT) selects parsed JSON lines.  :describe
       (OBJECTS PATH) returns the description of a bounded head, or nil;
-      :events (OBJECTS) returns chat events in order.  :page-events
-      (ITEMS ABOVE BELOW), optional, reads a page `romacs--harness-log-fill'
-      gives as chat events, ABOVE when the transcript goes on above it
-      (its first turn may have begun there), BELOW when below it (its
-      last turn may go on); with it a view reads the transcript a page
+      :page-records (ITEMS), optional, returns (SEND-IDS . RECORDS)
+      for a page from `romacs--harness-log-fill'.  :events (RECORDS
+      &optional ABOVE BELOW REQUESTS) reads chat events in order.
+      REQUESTS holds this page's recorded sends.  ABOVE and BELOW indicate
+      the transcript goes on before or after a page, so a turn can span
+      pages.  A driver with :page-records reads the transcript a page
       at a time.  :unavailable-note, optional string or function of
       SESSION shown when an offline session has recorded segments but no
       readable transcript.  The

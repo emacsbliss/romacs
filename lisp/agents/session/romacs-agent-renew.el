@@ -225,14 +225,15 @@ RENEWED means the turns counted may all precede the last renewal."
            (switch (plist-get target :harness))
            (from (progn (unless switch (romacs-agent-renew--check-obstacle session))
                         (romacs-agent--native-id session)))
-           (brief (if (plist-get target :clear) ""
-                    (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0)
-                               (not (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'clear)))
-                      (user-error "No transcript or summary for renewal. The conversation is unchanged"))
-                    (romacs-agent-handoff-brief
-                     (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
-                       items)
-                     from "" nil romacs-agent-renew--head)))
+           (history (if (plist-get target :clear) ""
+                      (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0)
+                                 (not (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'clear)))
+                        (user-error "No transcript or summary for renewal. The conversation is unchanged"))
+                      (romacs-agent-handoff-history
+                       (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
+                         items))))
+           (brief (if (string-empty-p history) ""
+                    (romacs-agent--frame-history (format romacs-agent-renew--head from) history)))
            (native (funcall (if switch (plist-get (romacs-agent--driver-of switch) :renew)
                               (romacs-agent--harness-get session :renew))
                             session)))
@@ -246,7 +247,8 @@ RENEWED means the turns counted may all precede the last renewal."
            (romacs-agent-renew--release session token)
            (funcall (romacs-agent-renewal-then token) result))))
       (romacs-agent--note session (apply #'romacs-mcp--object "type" "renew" "from" from "to" (or native :null)
-                                         "why" (or (romacs-agent-renewal-why token) :null) "brief" brief "summary" source
+                                         "why" (or (romacs-agent-renewal-why token) :null) "summary" source
+                                         "brief" brief "handoff" history
                                          "continue" (or (romacs-agent-renewal-continuation token) :null)
                                          "context" (or (romacs-agent-context-used session) :null)
                                          (and switch (romacs-agent-renew--target-fields target)))))))

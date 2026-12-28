@@ -87,22 +87,24 @@ there, Claude Code resumes from that one and writes to it."
            (and (= (length content) 1) (equal (gethash "type" (aref content 0)) "text"))
          (or (eq (gethash "interruptedByCancel" line) t) (not (stringp (gethash "promptId" line)))))))
 
-(defun romacs-agent-claude-history--user (line turn)
-  "Project a Claude user LINE in TURN. Recognize whole commands before origin."
+(defun romacs-agent-claude-history--user (line turn &optional requests)
+  "Project a Claude user LINE in TURN, checking REQUESTS before text heuristics."
   (let* ((content (map-nested-elt line '("message" "content")))
          (origin (gethash "origin" line))
          (kind (and (hash-table-p origin) (romacs-agent--value (gethash "kind" origin))))
          (source (gethash "promptSource" line))
          (stamp (gethash "timestamp" line))
          (case-fold-search nil)
-         (text (and (or (stringp content) (vectorp content)) (romacs-agent--text-of content))))
+         (recorded (and requests (gethash (gethash "uuid" line) requests)))
+         (text (romacs-agent-transcript-body content)))
     (cond
      ((and (vectorp content) (romacs-agent--claude-tool-result-p content))
       (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))
      ((and text (gethash "mergedSendUuids" line)) (romacs-agent-claude-history--input line text))
      ((when-let* ((command (and text (romacs-agent-claude-history--command text))))
         (romacs-agent-claude-history--input line command t)))
-     ((and text (or (equal kind "human") (equal source "typed"))) (romacs-agent-claude-history--input line text))
+     ((and text (or recorded (equal kind "human") (equal source "typed")))
+      (romacs-agent-claude-history--input line text))
      ((equal kind "peer") (romacs-agent--claude-peer line (or text "") t))
      ((or (not text) (string-empty-p text))
       (romacs-agent--unread 'claude "user")
@@ -116,7 +118,7 @@ there, Claude Code resumes from that one and writes to it."
       (or (romacs-agent--claude-injected text nil) (list (list :type 'status :text text))))
      (t (romacs-agent-claude-history--input line text)))))
 
-(defun romacs-agent-claude-history--events (objects &optional above below)
+(defun romacs-agent-claude-history--events (objects &optional above below requests)
   "Read transcript OBJECTS, optionally tagged by coordinate, as events.
 ABOVE and BELOW indicate earlier and later pages.  A turn still open
 at the end of the last page closes provisionally."
@@ -142,7 +144,7 @@ at the end of the last page closes provisionally."
               ((and "user" (guard (eq (gethash "isCompactSummary" line) t)))
                (emit (romacs-agent--claude-summary (map-nested-elt line '("message" "content"))) at))
               ("user"
-               (let ((batch (romacs-agent-claude-history--user line turn)))
+               (let ((batch (romacs-agent-claude-history--user line turn requests)))
                  (unless batch (romacs-agent--unread 'claude "user"))
                  (pcase (plist-get (car batch) :type)
                    ('done (setq turn nil))
@@ -161,15 +163,53 @@ at the end of the last page closes provisionally."
       (unless below (close t)))
     (nreverse events)))
 
-(defun romacs-agent-claude-history--page-events (items above below)
-  "A page's ITEMS (`romacs--harness-log-fill') as chat events: its lines read
-as `romacs-agent-claude-history--events' reads a transcript's, ABOVE and
-BELOW as it takes them, with a seam before a line that goes on from an
-earlier point, and a record too long to show, as rows between them.  A
-compaction's seam draws nothing: its summary's line says it."
-  (romacs-agent-claude-history--events
-   (romacs-agent-transcript-page items)
-   above below))
+(defun romacs-agent-claude-history--user-ids (objects)
+  "Index user send ids on a page of tagged OBJECTS, including merged sends."
+  (let ((seen (make-hash-table :test #'equal)))
+    (dolist (entry objects seen)
+      (let ((line (cdr entry)))
+        (when (and (hash-table-p line) (equal (gethash "type" line) "user"))
+          (puthash (gethash "uuid" line) t seen)
+          (when-let* ((merged (gethash "mergedSendUuids" line)) ((vectorp merged)))
+            (mapc (lambda (id) (puthash id t seen)) merged)))))))
+
+(defun romacs-agent-claude-history--queued-peer (origin id stamp text)
+  "Use the peer projector only for a complete structured ORIGIN.
+Keep ID and STAMP from the queued send, and TEXT for a recorded send."
+  (when (and (hash-table-p origin) (equal (gethash "kind" origin) "peer")
+             (cl-every (lambda (key)
+                         (let ((field (gethash key origin)))
+                           (and (stringp field) (not (string-blank-p field)))))
+                       '("name" "from" "body")))
+    (let ((line (make-hash-table :test #'equal)))
+      (puthash "origin" origin line)
+      (puthash "uuid" id line)
+      (puthash "timestamp" stamp line)
+      (cl-list* :body text (car (romacs-agent--claude-peer line "" t))))))
+
+(defun romacs-agent-claude-history--page-entry (entry seen)
+  "Project a queued prompt in ENTRY unless its send is already in SEEN.
+The pager only passes attachments with a prompt body and a source id.
+Prefer user records anywhere on this page.  No transcript sampled had
+both forms of one send.  We do not scan other pages for duplicates."
+  (let ((line (cdr entry)))
+    (if (not (and (hash-table-p line) (equal (gethash "type" line) "attachment"))) entry
+      (let* ((attachment (gethash "attachment" line))
+             (id (gethash "source_uuid" attachment))
+             (stamp (gethash "timestamp" line))
+             (text (romacs-agent-transcript-body (gethash "prompt" attachment))))
+        (unless (gethash id seen)
+          (puthash id t seen)
+          (append (list :steer t :at (car entry))
+                  (or (romacs-agent-claude-history--queued-peer (gethash "origin" attachment) id stamp text)
+                      (romacs-agent-transcript-unknown id text (romacs-agent-transcript-time stamp)))))))))
+
+(defun romacs-agent-claude-history--page-records (items)
+  "The send ids and deduplicated records of Claude page ITEMS."
+  (let* ((objects (romacs-agent-transcript-page items))
+         (seen (romacs-agent-claude-history--user-ids objects))
+         (records (delq nil (mapcar (lambda (entry) (romacs-agent-claude-history--page-entry entry seen)) objects))))
+    (cons (hash-table-keys seen) records)))
 
 (provide 'romacs-agent-claude-history)
 ;;; romacs-agent-claude-history.el ends here
