@@ -159,7 +159,9 @@ prove that boundary. Retry once for a changed form or eviction."
   "Native logs of HARNESS for IMPORTED, with their recorded byte ends."
   (when-let* ((source (plist-get imported :path))
               (path (romacs-agent-history-path harness source))
-              ((or (file-readable-p path) (> (or (plist-get imported :size) 0) 0))))
+              ((or (file-readable-p path)
+                   (and (romacs-agent-history--get harness :read-path)
+                        (> (or (plist-get imported :size) 0) 0)))))
     (list (cons path (plist-get imported :size)))))
 
 (defun romacs-agent-history-opening (harness imported)

@@ -307,13 +307,15 @@ already unreadable at open. Only a fresh opening replaces a gap."
         (let* ((harness (plist-get seg :harness))
                (paths (plist-get seg :paths))
                (keys (mapcar (lambda (p) (romacs-agent-history-log-key harness (if (consp p) (car p) p))) paths))
-               (previous (pop prior))
+               (previous (car prior))
                (old (and (eq harness (plist-get previous :harness))
                          (equal keys (plist-get previous :keys)) previous))
                (start offset)
                (files (or (plist-get old :gap)
                           (romacs-agent-history-read-segment
                            harness #'romacs-agent-service-history--measure harness paths))))
+          ;; Empty logs have no index entry. Consume only a matching run.
+          (when old (pop prior))
           (when files
             (let* ((gap (romacs-agent-history-failure-p files))
                    (length (if gap (if old (- (plist-get old :end) (plist-get old :start)) 1)
