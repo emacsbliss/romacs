@@ -515,9 +515,6 @@ A missed steer retried by the driver has no new queue request."
           ((or 'exit 'unstarted 'renewed 'reparented 'rolled-back) t))
     (remhash session romacs-agent--contacts)))
 
-(defvar romacs-agent--journal-replay nil
-  "Session reading missing records off disk, even after an earlier attach.")
-
 (defvar romacs-agent--deferred-state nil
   "While delivering a held event, its (EVENT KEY LIVE) at the time raised.")
 

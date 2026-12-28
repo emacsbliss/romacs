@@ -23,11 +23,12 @@
           (romacs-agent-history-page '(1 1 65536))
           (schedule (symbol-function 'run-at-time))
           (encode-issue (symbol-function 'romacs-agent-issues--line))
-          romacs-agent-issues--pending romacs-agent-issues--seeded timers issues)
+          romacs-agent-issues--pending romacs-agent-issues--seeded timers delays issues)
      (unwind-protect
          (cl-letf (((symbol-function 'run-at-time)
                     (lambda (time repeat fn &rest args)
-                      (if (eq fn #'romacs-agent-issues--publish) (push fn timers)
+                      (if (eq fn #'romacs-agent-issues--publish)
+                          (progn (push time delays) (push fn timers))
                         (apply schedule time repeat fn args))))
                    ((symbol-function 'romacs-agent-history--places)
                     (lambda () (list (list dir 'claude "c" nil) (list dir 'codex "x" nil))))
@@ -483,6 +484,33 @@
     (while timers (funcall (pop timers)))
     (should (= 1 (length (romacs-agent-issues-read nil "unread"))))))
 
+(ert-deftest romacs-agent-contract-unread-full-disk ()
+  (romacs-agent-unread--fixture
+    (let ((reads 0) (writes 0))
+      (cl-letf (((symbol-function 'romacs-agent-issues-read)
+                 (lambda (&rest _) (cl-incf reads) nil))
+                ((symbol-function 'write-region)
+                 (lambda (&rest _)
+                   (cl-incf writes)
+                   ;; Another turn sees a different name during the failed append.
+                   (romacs-agent--unread 'agy "Next")
+                   (error "Full disk"))))
+        (romacs-agent--unread 'claude "New")
+        (funcall (pop timers))
+        (dotimes (_ 50)
+          (romacs-agent--unread 'claude "New")
+          (when (and timers (zerop (car delays))) (funcall (pop timers))))
+        (should (= reads writes 1))
+        (should (= (length timers) 1))
+        (should (> (car delays) 0))
+        (funcall (pop timers))
+        (should (= (length timers) 1))
+        (should (> (car delays) 0)))
+      ;; A retry after recovery needs no further sighting.
+      (funcall (pop timers))
+      (should-not timers)
+      (should (= 2 (length (romacs-agent-issues-read nil "unread")))))))
+
 (ert-deftest romacs-agent-contract-unread-quit-reading ()
   (romacs-agent-unread--fixture
     (romacs-agent--unread 'codex "Next")
@@ -536,8 +564,52 @@
   (let* ((session (romacs-agent--make :id "live" :harness 'claude :caught-up t))
          (romacs-agent--sessions (make-hash-table :test #'equal)))
     (puthash "live" session romacs-agent--sessions)
-    (should-error (romacs-agent--decode-driver-record session 'out
-                                                     (romacs-agent-transcript-parse "{\"type\":\"assistant\",\"message\":null}")))))
+    ;; An event hook in another session's catch-up can admit live output.
+    (dolist (replaying (list nil (romacs-agent--make :id "other" :harness 'claude)))
+      (let ((romacs-agent--journal-replay replaying)
+            (record (romacs-agent-transcript-parse "{\"type\":\"assistant\",\"message\":null}")))
+        (should-error (romacs-agent--decode-driver-record session 'out record))))))
+
+(ert-deftest romacs-agent-contract-unread-caught-up-journal ()
+  (romacs-agent-unread--fixture
+    (let* ((session (romacs-agent--make :id id :dir dir :harness 'claude :caught-up t))
+           (romacs-agent--sessions (make-hash-table :test #'equal))
+           (romacs-agent--audit-counts (make-hash-table :test #'equal))
+           events
+           (romacs-agent-event-functions (list (lambda (_ event) (push event events)))))
+      (puthash id session romacs-agent--sessions)
+      (with-temp-file (expand-file-name "journal.jsonl" dir)
+        (insert "{\"seq\":1,\"out\":{\"type\":\"assistant\",\"message\":{\"id\":\"a\",\"content\":[{\"type\":\"text\",\"text\":\"Before\"}]}}}\n"
+                "{\"seq\":2,\"out\":{\"type\":\"assistant\",\"message\":null}}\n"
+                "{\"seq\":3,\"out\":{\"type\":\"assistant\",\"message\":{\"id\":\"b\",\"content\":[{\"type\":\"text\",\"text\":\"After\"}]}}}\n"))
+      (romacs-agent--fold-unseen session)
+      (should (equal (mapcar (lambda (ev) (plist-get ev :text)) (romacs-agent-handoff-items (nreverse events)))
+                     '("Before" "After")))
+      (should (= 1 (gethash '(claude "unreadable") romacs-agent--audit-counts 0))))))
+
+(ert-deftest romacs-agent-contract-unread-blank-error ()
+  (dolist (wire '("{\"id\":\"turn/start:1\",\"error\":\"\"}" "{\"id\":\"turn/start:1\",\"error\":\"  \"}"))
+    (let ((event (car (romacs-agent-unread--replay 'codex (list wire)))))
+      (should (eq (plist-get event :type) 'done))
+      (should (plist-get event :error))
+      (should (equal (plist-get event :reason) "error")))))
+
+(ert-deftest romacs-agent-contract-unread-blank-error-in-completed-turn ()
+  (let* ((wire "{\"method\":\"turn/completed\",\"params\":{\"turn\":{\"id\":\"a\",\"status\":\"completed\",\"error\":\"  \"}}}")
+         (events (romacs-agent-unread--replay 'codex (list wire)))
+         (done (seq-find (lambda (ev) (eq (plist-get ev :type) 'done)) events)))
+    (should done)
+    (should-not (plist-get done :error))
+    (should-not (plist-get done :reason))))
+
+(ert-deftest romacs-agent-contract-unread-blank-error-in-history ()
+  (let* ((records (mapcar #'romacs-agent-transcript-parse
+                          '("{\"timestamp\":\"2026-01-02T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Hello\"}}"
+                            "{\"timestamp\":\"2026-01-02T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"error\":\"\"}}")))
+         (done (car (last (romacs-agent-codex-history--events records)))))
+    (should (eq (plist-get done :type) 'done))
+    (should-not (plist-get done :error))
+    (should-not (plist-get done :reason))))
 
 (ert-deftest romacs-agent-contract-unread-tool-names ()
   (dolist (item '("{\"id\":\"a\",\"type\":42}" "{\"id\":\"a\",\"type\":\"dynamicToolCall\",\"tool\":42}"))
