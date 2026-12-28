@@ -24,7 +24,6 @@ use crate::render_thread::frame_windows::GuiFrameRenderState;
 #[path = "scene/tests/scene_test.rs"]
 mod tests;
 use crate::render_thread::child_frames::{ChildDraw, ChildFrameEntry};
-use crate::render_thread::state::ChildFrameStyle;
 use romacs_renderer_wgpu::WgpuRenderer;
 
 #[allow(clippy::too_many_arguments)]
@@ -56,7 +55,6 @@ pub(super) fn render_frame_root_glyphs(
     frame_stats::add(&frame_stats::CHROME_DIVIDER_QUADS, renderer.take_pane_quads() as u64);
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn render_frame_content_overlays(
     renderer: &mut WgpuRenderer,
     content_size: (u32, u32),
@@ -64,7 +62,6 @@ pub(super) fn render_frame_content_overlays(
     surface_view: &wgpu::TextureView,
     frame: &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer,
     cursor_visible: bool,
-    child_frame_style: &ChildFrameStyle,
 ) -> Result<(), super::surface::FrameRenderFailure> {
     let sample = renderer.frame_sample();
     let target = romacs_renderer_wgpu::SnapshotSize::new(content_size.0, content_size.1)
@@ -92,7 +89,7 @@ pub(super) fn render_frame_content_overlays(
                 (child_entry, (render.emacs_frame_id, child_id)),
                 (dy, clip_in_root, alpha),
                 (render.compositor.glyph_atlas.as_mut().unwrap(), render.compositor.child_pictures.entry(child_id).or_default()),
-                (cursor_visible && !ghost, child_frame_style),
+                cursor_visible && !ghost,
             );
             drawn.push(item);
         }
@@ -172,7 +169,6 @@ fn shown_child(
 
 /// Draw PREPARED, ENTRY's frame (ID of PARENT): risen DY, cut to CLIP, at
 /// ALPHA, its glyphs from PICTURE when they repeat it.
-#[allow(clippy::too_many_arguments)]
 fn draw_child(
     renderer: &mut WgpuRenderer,
     surface_view: &wgpu::TextureView,
@@ -180,7 +176,7 @@ fn draw_child(
     (entry, (parent, id)): (&ChildFrameEntry, (u64, u64)),
     (dy, clip, alpha): (f32, romacs_display_protocol::RootSurfaceRect, f32),
     (atlas, picture): (&mut romacs_renderer_wgpu::WgpuGlyphAtlas, &mut romacs_renderer_wgpu::GlyphPicture),
-    (cursor_visible, style): (bool, &ChildFrameStyle),
+    cursor_visible: bool,
 ) {
     tracing::debug!(
         parent_frame_id = parent,
@@ -201,7 +197,7 @@ fn draw_child(
         clip,
         (atlas, Some(picture)),
         cursor_visible,
-        style.corner_radius,
+        0.0, // The child's own layer rounds it.
     );
     tracing::debug!(parent_frame_id = parent, frame_id = id, "child_frame_lifecycle: render_child_frame_done");
 }
