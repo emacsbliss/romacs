@@ -136,7 +136,7 @@ at the end of the last page closes provisionally."
            (t
             (pcase (gethash "type" line)
               ((and "user" (guard (eq (gethash "isCompactSummary" line) t)))
-               (emit (list :type 'compacted :text (romacs-agent--text-of (gethash "content" (gethash "message" line)))) at))
+               (emit (romacs-agent--claude-summary (gethash "content" (gethash "message" line))) at))
               ("user"
                (let ((batch (romacs-agent-claude-history--user line turn)))
                  (pcase (plist-get (car batch) :type)
@@ -150,7 +150,8 @@ at the end of the last page closes provisionally."
                  (when (and (stringp name) (not (equal name model)) (not (string-prefix-p "<" name)))
                    (setq model name)
                    (push (list :type 'meta :model name) events))
-                 (dolist (event (romacs-agent--claude-message-events message parent nil)) (emit event at)))))
+                 (dolist (event (romacs-agent--claude-message-events message parent nil (gethash "isApiErrorMessage" line)))
+                   (emit event at)))))
             (setq last (or (gethash "timestamp" line) last))))))
       (unless below (close t)))
     (nreverse events)))

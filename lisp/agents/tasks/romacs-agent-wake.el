@@ -485,10 +485,11 @@ its parent's end held while it worked may go now
 
 (defun romacs-agent-tools--notice (child state text)
   "Mark TEXT reporting CHILD's STATE to its parent."
-  (let* ((title (or (romacs-agent-title child) "task"))
+  (let* ((title (pcase (romacs-one-line (romacs-agent-title child) 120) ("" "task") (name name)))
          (body (format "Delegated task %s (%s) %s" title (romacs-agent-id child)
                        (if (equal state "asks") text (format "[%s]:\n%s" state text)))))
-    (propertize body 'romacs-agent-notice (list :from title :state state :text body))))
+    (propertize (if (equal state "asks") body (concat body romacs-agent--notice-end))
+                'romacs-agent-notice (list :from title :state state :text body))))
 
 (defun romacs-agent-tools--say-unsure (session event)
   "Tell SESSION's parent of EVENT's uncertain delivery."

@@ -13,8 +13,10 @@
 (require 'romacs-markdown)
 
 (defconst romacs-agent-codex-markup--open
-  ":codex-file-citation{\\|::code-comment{\\|::browser-complete{"
-  "Starts of the desktop directives Romacs can show.")
+  (rx (or ":codex-file-citation{" "::code-comment{" "::browser-complete{"
+          (group bol "<oai-mem-citation>\n<citation_entries>\n" (* (not "<")) "</citation_entries>" (+ "\n")
+                 "<rollout_ids>\n" (* (not "<")) "</rollout_ids>\n</oai-mem-citation>" (* space) eos)))
+  "Desktop directive starts or a complete trailing memory citation.")
 
 (defconst romacs-agent-codex-markup--attribute
   (rx (group (+ (in "a-zA-Z0-9_-"))) "="
@@ -113,10 +115,12 @@ syntax colouring and the stream's earlier, possibly partial, faces."
             (when-let* ((beg (match-beginning 0))
                         ((not (get-text-property beg 'face)))
                         ((not (memq (char-before beg) '(?: ?\\))))
-                        (open (match-string 0))
-                        (fields (romacs-agent-codex-markup--attributes))
-                        (markdown (romacs-agent-codex-markup--directive open fields beg)))
-              (push (list (1- beg) (point) markdown) edits)))
+                        (open (match-string 0)))
+              (if (match-beginning 1)
+                  (push (list (1- beg) (1- (point)) "") edits)
+                (when-let* ((fields (romacs-agent-codex-markup--attributes))
+                            (markdown (romacs-agent-codex-markup--directive open fields beg)))
+                  (push (list (1- beg) (point) markdown) edits)))))
           edits)))))
 
 (provide 'romacs-agent-codex-markup)

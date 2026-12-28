@@ -145,6 +145,7 @@ every sender."
       (unless (plist-get event :parent)
         (let ((type (plist-get event :type)) (text (plist-get event :text)))
           (pcase type
+            ('error (push (list :role 'tool :text (concat "Error: " text)) items))
             ('gap (push (list :role 'note :text text) items))
             ('input (dolist (item (romacs-agent-handoff--input event)) (push item items)))
             ('arrival (push (list :role 'tool :text (or (plist-get event :full) text)) items))
@@ -152,7 +153,7 @@ every sender."
             ('tool (when (eq (plist-get event :state) 'started)
                      (push (list :role 'tool :text (romacs-agent-handoff-tool-line event)) items)))
             ((or 'message-end 'done)
-             (if (and (eq type 'done) (stringp text) (not (string-blank-p text)))
+             (if (and (eq type 'done) (not (plist-get event :error)) (stringp text) (not (string-blank-p text)))
                  (if (and reply (romacs-agent-handoff-same-reply-p reply event))
                      (plist-put reply :text text)
                    (push event items))

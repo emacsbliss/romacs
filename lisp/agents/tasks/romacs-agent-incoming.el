@@ -97,16 +97,18 @@ order; nil otherwise."
         (setq ok (string-match-p "\\`[ \t\n]*\\'" (substring text at)) at (length text))))
     (and ok found (nreverse found))))
 
+(defconst romacs-agent--notice-end "\n\n[End of Romacs notice]")
 (defconst romacs-agent--answer-line "\nAnswer it with romacs_task_answer, or leave it to the user in its chat.")
 
 (defun romacs-agent--notice-of (text)
   "Recover a Romacs notice from TEXT in logs without origin."
-  (let ((case-fold-search nil))
+  (let ((case-fold-search nil) (closed (string-suffix-p romacs-agent--notice-end text)))
     (cl-flet ((note (from state body) (list :from from :state state :text body :full text)))
       (cond
-       ((string-match "\\`\\[Scheduled prompt\\]\n" text) (note "Romacs" "scheduled" (substring text (match-end 0))))
-       ((string-match "\\`Delegated task \\(.+\\) ([0-9a-f-]\\{36\\}) \\[\\(uncertain\\|missing result\\)\\]:\n" text)
-        (note (match-string 1 text) (match-string 2 text) text))
+       ((and closed (string-match "\\`\\[Scheduled prompt\\]\n" text))
+        (note "Romacs" "scheduled" (string-remove-suffix romacs-agent--notice-end (substring text (match-end 0)))))
+       ((and closed (string-match "\\`Delegated task \\(.+\\) ([0-9a-f-]\\{36\\}) \\[\\(uncertain\\|missing result\\)\\]:\n" text))
+        (note (match-string 1 text) (match-string 2 text) (string-remove-suffix romacs-agent--notice-end text)))
        ((and (string-suffix-p romacs-agent--answer-line text)
              (string-match "\\`Delegated task \\(.+\\) ([0-9a-f-]\\{36\\}) waits on an answer, request [^\n]+:\n" text))
         (note (match-string 1 text) "asks" text))

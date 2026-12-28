@@ -871,7 +871,8 @@ Served: =send=, =answer=, =interrupt=, =start=, =select=,
 | =error= | =text parent= |
 | =done= | =text error limit interrupted duration cost reason message= (=message= identifies the completed message repeated as the result, when known.) |
 | =exit= | =status= |
-| =compacted=, =plan= | =text= |
+| =compacted= | =text preview_start= (The preview starts at this zero-based character offset in the full summary, or at the beginning when null.) |
+| =plan= | =text= |
 | =usage= | =context_used= |
 | =selection= | =from to= (each ={model, effort, provider}=) |
 | =renewed= | =why from to brief= |

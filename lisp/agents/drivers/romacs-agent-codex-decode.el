@@ -606,7 +606,7 @@ plans, MONTHLY the plans whose first is a month."
   (pcase type
     ("agentMessage" (when completed (romacs-agent--codex-completed-message id item shown)))
     ("reasoning" (when completed (romacs-agent--codex-summary-end id item shown)))
-    ("contextCompaction" (romacs-agent--compaction-events (not completed) (and completed "Context compacted")))
+    ("contextCompaction" (romacs-agent--compaction-events (not completed) completed))
     ;; A plan proposed (plan mode): the completed item is the plan, no
     ;; request; proceeding with it is leaving plan mode (:proceed).
     ("plan" (when (and completed (stringp (gethash "text" item)))

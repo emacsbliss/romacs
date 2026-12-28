@@ -34,7 +34,7 @@
           (let* ((page (romacs--harness-log-fill handle direction 40 bytes 4194304))
                  (events (romacs-agent-codex-history--page-events (plist-get page :items) nil nil))
                  (batch (cl-loop for ev in events for type = (plist-get ev :type)
-                                 when (memq type '(delta status))
+                                 when (memq type '(delta status compacted))
                                  collect (list type (plist-get ev :text) (plist-get ev :at)))))
             (cl-incf unpaired (plist-get page :unpaired))
             (setq more (plist-get page :hole)
@@ -144,7 +144,7 @@
                 (when next (should (< 0 next end))
                       (should (= (plist-get page :from) (- next romacs-agent-service--transcript-zero))))
                 (dolist (unit (plist-get page :units))
-                  (cl-loop for event across (cdr unit) do
+                  (cl-loop for event across (gethash "events" (cdr unit)) do
                            (pcase (gethash "type" event)
                              ("delta" (push (gethash "text" event) replies))
                              ("status" (setq gap next)))))
@@ -197,7 +197,7 @@
             (should (equal next (+ 30000 (length reply))))
             (let* ((older (romacs-agent-service-history--read-transcript ops nil runs next t -1))
                    (unit (car (plist-get older :units))))
-              (should (equal (gethash "text" (aref (cdr unit) 0)) "intact\n")))))
+              (should (equal (gethash "text" (aref (gethash "events" (cdr unit)) 0)) "intact\n")))))
       (delete-file file))))
 
 (ert-deftest romacs-agent-contract-replies-reopened-pair ()
@@ -216,7 +216,7 @@
             (while end
               (let ((page (romacs-agent-service-history--read-transcript ops nil runs end nil -1)))
                 (dolist (unit (plist-get page :units))
-                  (cl-loop for ev across (cdr unit) when (equal (gethash "type" ev) "delta")
+                  (cl-loop for ev across (gethash "events" (cdr unit)) when (equal (gethash "type" ev) "delta")
                            do (push (gethash "text" ev) texts)))
                 (should (or (not (plist-get page :next-end)) (< (plist-get page :next-end) end)))
                 (setq end (plist-get page :next-end))))
@@ -239,3 +239,5 @@
                       (should (eq (plist-get page :hole) (< i 7)))))
                 (romacs--harness-log-close handle)))))
       (delete-file file))))
+
+(provide 'romacs-agent-contract-replies-tests)
