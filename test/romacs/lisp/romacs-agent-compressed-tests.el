@@ -93,6 +93,39 @@
           (should (equal (plist-get (car items) :path) plain))
           (should (equal (plist-get (car items) :title) "Resumed")))))))
 
+(defun romacs-agent-compressed--check-import (resumed)
+  "An imported thread switched to Claude stays off the external list."
+  (romacs-agent-compressed--with
+    (setenv "XDG_STATE_HOME" root)
+    (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+           (romacs-agent-history--listing nil)
+           (romacs-agent-history--descriptions (make-hash-table :test #'equal))
+           (saved (if resumed archive plain))
+           (other "22222222-2222-4222-8222-222222222222")
+           (dir (expand-file-name other (romacs-agent--state-root))))
+      (when resumed
+        (with-temp-file plain
+          (insert (format "{\"type\":\"session_meta\",\"payload\":{\"id\":\"%s\",\"cwd\":\"/\"}}\n" id)
+                  "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Resumed\"}}\n")))
+      (cl-letf (((symbol-function 'romacs-agent-history--places)
+                 (lambda () (list (list root 'codex "home" root)))))
+        (should (equal (plist-get (car (romacs-agent-history-list)) :path) (if resumed plain archive)))
+        (puthash other (romacs-agent--make :id other :harness 'claude :imported (list :harness 'codex :path saved))
+                 romacs-agent--sessions)
+        (should-not (romacs-agent-history-items))
+        (clrhash romacs-agent--sessions)
+        (make-directory dir t)
+        (romacs-agent--write-json (expand-file-name "manifest.json" dir)
+                                  (romacs-mcp--object "id" other "harness" "claude"
+                                                      "imported" (romacs-mcp--object "path" saved)))
+        (should-not (romacs-agent-history-list))))))
+
+(ert-deftest romacs-agent-compressed-import-before-compression ()
+  (romacs-agent-compressed--check-import nil))
+
+(ert-deftest romacs-agent-compressed-import-before-resume ()
+  (romacs-agent-compressed--check-import t))
+
 (ert-deftest romacs-agent-compressed-readers ()
   (romacs-agent-compressed--with
     (let ((item (romacs-agent-history-find 'codex root id)))

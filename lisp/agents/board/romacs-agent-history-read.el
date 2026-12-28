@@ -53,10 +53,6 @@ its instructions before the first prompt.")
 
 ;;; Listing
 
-(defun romacs-agent-history--get (harness key)
-  "How HARNESS's history is read: its driver's :history KEY."
-  (plist-get (plist-get (romacs-agent--driver-of harness) :history) key))
-
 (defun romacs-agent-history--find-from (harness dir id cwd)
   "HARNESS's transcript of conversation ID under DIR, or nil, for a
 session run in CWD: its `:find-from', or its `:find' without one."
@@ -265,14 +261,21 @@ ran it: its first prompt is then T3's preamble."
     (nconc (romacs-agent-history--scan-native (nreverse native) from-t3 stores reader)
            (romacs-agent-history--scan-custom (nreverse custom) from-t3 stores))))
 
+(defun romacs-agent-history-stop-listing ()
+  "Cancel the listing requested by the current buffer, if still running."
+  (when (eq (car romacs-agent-history--listing-reader) (current-buffer))
+    (setq romacs-agent-history--listing-reader nil)))
+
 (defun romacs-agent-history-list ()
-  "List the harnesses' transcripts by scanning their directories directly."
+  "Return the transcripts listed, or `superseded' if the request was cancelled."
   (let ((reader (list (current-buffer))))
     (setq romacs-agent-history--listing-reader reader)
     (unwind-protect
-        (let ((items (romacs-agent-history--scan reader)))
-          (when (romacs-agent-history--current-p reader)
-            (setq romacs-agent-history--listing items)))
+        ;; A waiting turn's current buffer cannot be killed by another turn.
+        (let ((items (with-temp-buffer (romacs-agent-history--scan reader))))
+          (if (romacs-agent-history--current-p reader)
+              (setq romacs-agent-history--listing items)
+            'superseded))
       (when (eq reader romacs-agent-history--listing-reader)
         (setq romacs-agent-history--listing-reader nil)))))
 
@@ -310,31 +313,28 @@ resumable transcript matches."
              romacs-agent--sessions)
     known))
 
-(defun romacs-agent-history--recorded-p (item key)
-  "Whether a recorded session was imported from transcript ITEM or
-continues its conversation, KEY its identity (`romacs-agent--native-key')."
-  (or (romacs-agent-index-named 'import (plist-get item :path))
+(defun romacs-agent-history--recorded-p (item keys)
+  "Whether a recorded session continues ITEM by any of its KEYS."
+  (or (cl-some (lambda (path) (romacs-agent-index-named 'import path)) (cdr keys))
       (and (stringp (plist-get item :id))
            (cl-some (lambda (id)
                       (when-let* ((session (romacs-agent-index-session id)))
-                        (equal key (romacs-agent--native-key (romacs-agent-harness session) (romacs-agent-config-dir session)
-                                                             (romacs-agent-harness-session session)))))
+                        (equal (car keys) (romacs-agent--native-key (romacs-agent-harness session)
+                                                                    (romacs-agent-config-dir session)
+                                                                    (romacs-agent-harness-session session)))))
                     (romacs-agent-index-named 'conversation (plist-get item :id))))))
 
 (defun romacs-agent-history--external (items)
   "The transcripts of ITEMS no Romacs session continues, loaded or recorded,
 in their order."
   (when items
-    (let* ((keyed (mapcar (lambda (item)
-                            (cons (when-let* ((id (plist-get item :id)))
-                                    (romacs-agent--native-key (plist-get item :harness) (plist-get item :config-dir) id))
-                                  item))
-                          items))
-           (left (cl-remove-if (lambda (entry) (romacs-agent-history--recorded-p (cdr entry) (car entry))) keyed))
+    (let* ((left (cl-loop for item in items
+                          for keys = (romacs-agent-history-keys item)
+                          unless (romacs-agent-history--recorded-p item keys) collect (cons item keys)))
            ;; Read after the recorded, which may wait.
            (loaded (romacs-agent-history--loaded)))
-      (cl-loop for (key . item) in left
-               unless (or (gethash key loaded) (gethash (plist-get item :path) loaded)) collect item))))
+      (cl-loop for (item . keys) in left
+               unless (cl-some (lambda (key) (gethash key loaded)) keys) collect item))))
 
 (defun romacs-agent-history-items ()
   "The listed transcripts no Romacs session continues, newest first."

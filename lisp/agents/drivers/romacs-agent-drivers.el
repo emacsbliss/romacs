@@ -258,7 +258,8 @@ instances) is derived again when it changes.")
       returns (PATH SIZE MTIME) rows. :source-path (PATH) follows a
       saved file across compression and resume. :read-path (SOURCE) returns a
       temporary path for reading only; :plain-path (SOURCE) the path
-      written on resume; :archives (DIR) counts compressed logs without
+      written on resume; :import-paths (SOURCE) lists the names under which
+      it may have been imported; :archives (DIR) counts compressed logs without
       opening them. :find (DIRECTORY ID) returns a source path
       or nil.  :find-from (DIRECTORY ID CWD), optional, returns the same
       for a session run in CWD, a hint of where to look first, or nil
@@ -333,11 +334,14 @@ that `require' can locate on `load-path'."
 (defun romacs-agent--harness-get (session key)
   (plist-get (romacs-agent--driver session) key))
 
+(defun romacs-agent-history--get (harness key)
+  "How HARNESS's history is read: its driver's :history KEY."
+  (plist-get (plist-get (romacs-agent--driver-of harness) :history) key))
+
 (defun romacs-agent-history-path (harness source &optional read)
   "The current source for HARNESS's SOURCE, or with READ its readable copy.
 The latter is for an immediate read only. Never save it."
-  (let* ((history (plist-get (romacs-agent--driver-of harness) :history))
-         (resolve (plist-get history (if read :read-path :source-path))))
+  (let ((resolve (romacs-agent-history--get harness (if read :read-path :source-path))))
     (if resolve (funcall resolve source) source)))
 
 (defun romacs-agent-history-attributes (source file)
@@ -577,6 +581,15 @@ epoch, a decimal integer, exact either side of it (a JSON number rounds)."
   "The identity of HARNESS's conversation NATIVE in CONFIG-DIR: two
 configuration directories can hold the same id."
   (format "%s\n%s\n%s" harness (romacs-agent--home harness config-dir) native))
+
+(defun romacs-agent-history-keys (item)
+  "Return (NATIVE-KEY . IMPORT-PATHS) for a transcript listing ITEM."
+  (let* ((harness (plist-get item :harness))
+         (id (plist-get item :id))
+         (path (plist-get item :path))
+         (names (romacs-agent-history--get harness :import-paths)))
+    (cons (and id (romacs-agent--native-key harness (plist-get item :config-dir) id))
+          (if names (funcall names path) (list path)))))
 
 (defun romacs-agent--import-id (harness config-dir native)
   "The session id of HARNESS's conversation NATIVE in CONFIG-DIR, imported:

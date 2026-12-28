@@ -107,12 +107,14 @@ With COMPRESSED, look only for compressed files. Nil ID means all."
 
 (put 'romacs-agent-codex-history--unpack 'romacs-lint-cost '(wait . "waits for the rollout worker"))
 
+(defun romacs-agent-codex-history--import-paths (path)
+  "Both names a saved import of PATH may have, plain first."
+  (let ((plain (romacs-agent-codex-history--plain path)))
+    (list plain (concat plain romacs-agent-codex-history--compressed))))
+
 (defun romacs-agent-codex-history--source (path)
   "Codex's current file for PATH, including a sibling created on resume."
-  (let ((plain (romacs-agent-codex-history--plain path)))
-    (if (file-exists-p plain) plain
-      (let ((archive (concat plain romacs-agent-codex-history--compressed)))
-        (if (file-exists-p archive) archive path)))))
+  (or (cl-find-if #'file-exists-p (romacs-agent-codex-history--import-paths path)) path))
 
 (defun romacs-agent-codex-history--read-path (path)
   "Resolve PATH only for reading. Saved paths always name Codex's files."

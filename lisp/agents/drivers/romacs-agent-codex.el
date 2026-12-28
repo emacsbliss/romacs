@@ -539,6 +539,7 @@ prefix. Giving it the future path now would start its cursor at zero."
   :history '(:find romacs-agent-codex-history--find
              :source-path romacs-agent-codex-history--source
              :plain-path romacs-agent-codex-history--plain
+             :import-paths romacs-agent-codex-history--import-paths
              :read-path romacs-agent-codex-history--read-path
              :archives romacs-agent-codex-history--archives
              :keep romacs-agent-codex-history--keep

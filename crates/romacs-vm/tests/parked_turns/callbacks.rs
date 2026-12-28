@@ -2,7 +2,7 @@
 //! not: the send it quit, the keyboard macro it plays, and the timers its
 //! wait runs.
 use super::{events_turn, handed, host_in_a, polled_until, step_of, text, typed, wait_in_a, waiting_in_a};
-use romacs_core::{TurnId, Wait, Woke};
+use romacs_core::{Step, TurnId, Wait, Woke};
 use romacs_vm::{CommandEvent, CommandStep};
 use std::time::{Duration, Instant};
 
@@ -141,4 +141,49 @@ fn a_timer_s_failed_write_leaves_the_buffer_it_waited_for() {
     text(&mut vm, "(with-current-buffer \"t-C\" (setq buffer-read-only nil))");
     assert!(events_turn(&mut vm, &keys, 3, typed("z")), "the key in t-C does not wait");
     assert_eq!(text(&mut vm, "(with-current-buffer \"t-C\" (and (string-search \"z\" (buffer-string)) (buffer-size)))"), "2");
+}
+
+/// The board waits in its first batch, while another turn closes or refreshes it.
+fn listing_board() -> romacs_vm::Vm {
+    let mut vm = super::bootstrap(true, false, 0);
+    text(&mut vm, r#"(progn
+        (require 'romacs-agent-board)
+        (setq t-board (get-buffer-create "board") t-kills 0 romacs-agent-history--listing '(old))
+        (with-current-buffer t-board
+          (romacs-agent-board-mode)
+          (setq romacs-agent-board--settled t)
+          (add-hook 'kill-buffer-hook (lambda () (setq t-kills (1+ t-kills))) nil t))
+        (fset 'romacs-agent-history--scan (lambda (_) (sleep-for 0.001) '(new))))"#);
+    vm
+}
+
+fn start_listing(vm: &mut romacs_vm::Vm, turn: u64) -> Step {
+    let step = vm.run_turn(TurnId(turn), "(with-current-buffer t-board
+        (setq romacs-agent-board--history-stale t)
+        (setq t-redraw (romacs-agent-board--list-history)))").unwrap();
+    assert!(matches!(step, Step::Waiting(Wait::Poll { .. })), "{step:?}");
+    step
+}
+
+#[test]
+fn board_close_during_a_listing() {
+    let mut vm = listing_board();
+    let first = start_listing(&mut vm, 1);
+    vm.run_turn(TurnId(2), "(setq t-killed (kill-buffer t-board))").unwrap();
+    assert_eq!(text(&mut vm, "(list t-killed t-kills (buffer-live-p t-board))"), "(t 1 nil)");
+    super::finish(&mut vm, TurnId(1), first);
+    assert_eq!(text(&mut vm, "(list t-redraw romacs-agent-history--listing)"), "(nil (old))");
+}
+
+#[test]
+fn board_refresh_supersedes_a_listing() {
+    let mut vm = listing_board();
+    let first = start_listing(&mut vm, 1);
+    let second = start_listing(&mut vm, 2);
+    let status = "(with-current-buffer t-board (list t-redraw (romacs-agent-board--reading-p)
+        romacs-agent-board--history-listed romacs-agent-board--history-stale romacs-agent-history--listing))";
+    super::finish(&mut vm, TurnId(1), first);
+    assert_eq!(text(&mut vm, status), "(nil t nil nil (old))");
+    super::finish(&mut vm, TurnId(2), second);
+    assert_eq!(text(&mut vm, status), "(t nil t nil (new))");
 }

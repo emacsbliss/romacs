@@ -195,15 +195,16 @@
         (progn
           (dotimes (n 70) (romacs-agent-c1-tests--external root 'codex n 1 n))
           (dolist (action '(close replace))
-            (let ((romacs-agent-history--listing '(old)) (calls 0) newer)
+            (let ((romacs-agent-history--listing '(old)) (calls 0) owner newer)
               (with-temp-buffer
+                (setq owner (current-buffer))
                 (cl-letf (((symbol-function 'romacs-agent-history--places)
                            (lambda () (unless newer (list (list root 'codex "home" root)))))
                           ((symbol-function 'romacs--agent-transcripts-scan)
                            (lambda (&rest args)
                              (prog1 (apply scan args)
                                (when (= (cl-incf calls) 1)
-                                 (if (eq action 'close) (kill-buffer (current-buffer))
+                                 (if (eq action 'close) (kill-buffer owner)
                                    (setq newer t)
                                    (romacs-agent-history-list)))))))
                   (romacs-agent-history-list)))
