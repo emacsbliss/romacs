@@ -234,7 +234,14 @@ impl Leaf<'_> {
             Some((seg, off)) => self.vm.list_value(&[Value::NIL, number(seg as u64)?, number(off)?]),
             None => Value::NIL,
         };
+        let mut unread = Value::NIL;
+        for (name, count) in page.unread {
+            let name = self.string(&name);
+            let pair = self.cons(name, number(count as u64)?);
+            unread = self.cons(pair, unread);
+        }
         let fields = [
+            (":unread", unread),
             (":before", before),
             (":items", items),
             (":hole", Value::from_bool(more)),

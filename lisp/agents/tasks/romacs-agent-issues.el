@@ -11,8 +11,9 @@
 ;; that never came up, a watch that could not tell how its unit ended.
 ;;
 ;; One JSON line an issue, appended to issues.jsonl in the agents' state
-;; root: its time, kind, session and details.  Only live events are
-;; logged, never a replay.  romacs_orchestration_issues counts them by
+;; root: its time, kind, session and details. Log live events and the first
+;; sight of each unread type or reason, including in history. The latter
+;; never name a session. romacs_orchestration_issues counts issues by
 ;; kind, with the latest of each.
 
 ;;; Code:
@@ -126,6 +127,7 @@ text is kept: only its size."
 
 (defun romacs-agent-issues--on-event (session event)
   "Log what EVENT, a live one of SESSION's, says went wrong."
+  (romacs-agent--unknown (romacs-agent-harness session) event)
   (when (memq (plist-get event :type) '(done exit unstarted selection))
     (let ((delegated (plist-get (romacs-agent-options session) :parent))
           (type (plist-get event :type)))
@@ -159,6 +161,8 @@ text is kept: only its size."
               (to (plist-get (plist-get event :to) :provider)))
           (unless (equal from to) (romacs-agent-issues-record 'moved session :from from :to to))))))))
 
+(setq romacs-agent-unread-function
+      (lambda (harness reason) (romacs-agent-issues-record 'unread nil :harness harness :reason reason)))
 (add-hook 'romacs-agent-event-functions #'romacs-agent-issues--on-event)
 
 ;;; Tool calls
@@ -257,7 +261,8 @@ latest (default 3), latest first."
 examples of each: tool-refused and tool-error (a romacs_task_* or delegate call refused or failing), crossed (a \
 task's result made before messages its parent sent meanwhile), no-result, failed, result-shape (a result its \
 role's shape does not fit, as a review with no verdict), limit, moved (to another instance), resume-failed, \
-historical watch-unknown. hours: only the last N hours; kind: one kind; examples: how many of each (default 3)."
+unread (first sight of a harness record or construct without a reader), historical watch-unknown. \
+hours: only the last N hours; kind: one kind; examples: how many of each (default 3)."
  (romacs-mcp--schema '(("instance" . "string") ("hours" . "number") ("kind" . "string") ("examples" . "integer")) nil)
  #'romacs-agent-issues--tool
  (romacs-mcp--object "readOnlyHint" t))

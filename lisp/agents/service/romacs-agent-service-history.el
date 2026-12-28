@@ -29,7 +29,6 @@
 (declare-function romacs-agent--live-host-p "romacs-agent-relay" (session))
 (declare-function romacs-agent--ring-host-p "romacs-agent-journal" (session))
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
-(declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
 
 (defconst romacs-agent-service--catch-up 4000
   "The most records a history read after a place spans: further behind,
@@ -347,10 +346,10 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
               (when (>= bytes romacs-agent-service--history-bytes) (setq stop t)))))))
     (nreverse units)))
 
-(defun romacs-agent-service-history--fill-up (handle)
+(defun romacs-agent-service-history--fill-up (harness handle)
   "Read up from HANDLE until a row, the start, or the per-request bound."
   (cl-loop repeat romacs-agent-service--transcript-fills
-           for page = (apply #'romacs--harness-log-fill handle 'up romacs-agent-history-page)
+           for page = (romacs-agent-history--fill harness handle 'up romacs-agent-history-page)
            while (and (plist-get page :hole) (null (plist-get page :items)))
            finally return page))
 
@@ -363,7 +362,7 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
     (if (not handle)
         (list :units nil :from nil :next-end nil)
       (unwind-protect
-          (let* ((page (romacs-agent-service-history--fill-up handle))
+          (let* ((page (romacs-agent-service-history--fill-up harness handle))
                  (items (plist-get page :items))
                  (hole (plist-get page :hole))
                  (first-pos (+ run-start (romacs-agent-service-history--item-offset files (plist-get page :before))))

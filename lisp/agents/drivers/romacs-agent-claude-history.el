@@ -89,8 +89,7 @@ there, Claude Code resumes from that one and writes to it."
 
 (defun romacs-agent-claude-history--user (line turn)
   "Project a Claude user LINE in TURN. Recognize whole commands before origin."
-  (let* ((message (gethash "message" line))
-         (content (and (hash-table-p message) (gethash "content" message)))
+  (let* ((content (map-nested-elt line '("message" "content")))
          (origin (gethash "origin" line))
          (kind (and (hash-table-p origin) (romacs-agent--value (gethash "kind" origin))))
          (source (gethash "promptSource" line))
@@ -105,7 +104,9 @@ there, Claude Code resumes from that one and writes to it."
         (romacs-agent-claude-history--input line command t)))
      ((and text (or (equal kind "human") (equal source "typed"))) (romacs-agent-claude-history--input line text))
      ((equal kind "peer") (romacs-agent--claude-peer line (or text "") t))
-     ((or (not text) (string-empty-p text)) (list (list :type 'status :text "[No text]")))
+     ((or (not text) (string-empty-p text))
+      (romacs-agent--unread 'claude "user")
+      (list (list :type 'status :text "[No text]")))
      ((romacs-agent-claude-history--arrivals line text))
      ((or kind (equal source "system")) (list (list :type 'status :text text)))
      ((romacs-agent-claude-history--interrupted-p line content text)
@@ -139,16 +140,17 @@ at the end of the last page closes provisionally."
            (t
             (pcase (gethash "type" line)
               ((and "user" (guard (eq (gethash "isCompactSummary" line) t)))
-               (emit (romacs-agent--claude-summary (gethash "content" (gethash "message" line))) at))
+               (emit (romacs-agent--claude-summary (map-nested-elt line '("message" "content"))) at))
               ("user"
                (let ((batch (romacs-agent-claude-history--user line turn)))
+                 (unless batch (romacs-agent--unread 'claude "user"))
                  (pcase (plist-get (car batch) :type)
                    ('done (setq turn nil))
                    ((or 'meta 'input 'arrival) (close) (setq turn (gethash "timestamp" line))))
                  (dolist (event batch) (emit event at))))
               ("assistant"
                (let* ((message (gethash "message" line))
-                      (name (gethash "model" message))
+                      (name (and (hash-table-p message) (gethash "model" message)))
                       (parent (romacs-agent--value (gethash "parent_tool_use_id" line))))
                  (when (and (stringp name) (not (equal name model)) (not (string-prefix-p "<" name)))
                    (setq model name)

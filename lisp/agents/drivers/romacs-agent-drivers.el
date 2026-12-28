@@ -329,6 +329,35 @@ that `require' can locate on `load-path'."
 (defun romacs-agent--harness-get (session key)
   (plist-get (romacs-agent--driver session) key))
 
+(defvar romacs-agent--unread-seen (make-hash-table :test #'equal))
+(defvar romacs-agent--audit-counts nil)
+(defvar romacs-agent-unread-function nil "Called with HARNESS and REASON on first sight of an unread construct.")
+
+(defun romacs-agent--unread (harness reason &optional count method)
+  "Count HARNESS's structural REASON in an audit or report its first sight."
+  (let* ((case-fold-search nil)
+         (name (if (and (stringp reason) (<= 1 (length reason) 64)
+                        (cl-every (lambda (part) (and (string-match-p "\\`[A-Za-z0-9_-]+\\'" part)
+                                                      (not (romacs-agent--uuid-p (downcase part)))))
+                                  (if method (split-string reason "/" nil) (list reason))))
+                   (substring-no-properties reason) "invalid"))
+         (table (or romacs-agent--audit-counts romacs-agent--unread-seen))
+         (key (list harness name)))
+    ;; Reserve invalid and overflow for each of the three harnesses.
+    (unless (or (< (hash-table-count table) 194) (gethash key table) (equal name "invalid"))
+      (setq name "overflow" key (list harness name)))
+    (if romacs-agent--audit-counts
+        (cl-incf (gethash key romacs-agent--audit-counts 0) (or count 1))
+      (when (and romacs-agent-unread-function (not (gethash key romacs-agent--unread-seen)))
+        (puthash key t romacs-agent--unread-seen)
+        (funcall romacs-agent-unread-function harness name))))
+  nil)
+
+(defun romacs-agent--unknown (harness event)
+  (when (and (eq (plist-get event :type) 'unknown) (memq harness '(claude codex agy)))
+    (let ((raw (plist-get event :raw)) (method (plist-get event :method)))
+      (romacs-agent--unread harness (or method (and (hash-table-p raw) (gethash "type" raw))) nil method))))
+
 (defun romacs-agent--reply-projector (harness)
   "Return HARNESS's function for finished replies, if any."
   (plist-get (cdr (gethash harness romacs-agent--driver-table)) :reply-text))
