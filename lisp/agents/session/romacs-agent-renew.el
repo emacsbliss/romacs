@@ -255,7 +255,8 @@ RENEWED means the turns counted may all precede the last renewal."
 
 (defun romacs-agent-renew--target-fields (target)
   "TARGET (`romacs-agent-renew''s) as a renew note's fields."
-  (list "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
+  (list "userContinue" (or (plist-get target :user) :false)
+        "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
         "model" (or (plist-get target :model) :null) "effort" (or (plist-get target :effort) :null)))
 
 (defun romacs-agent-renew--pending-target (session)
@@ -329,6 +330,9 @@ run's note says so to every replay (`romacs-agent--run-note')."
 
 (setq romacs-agent--resume-target-function #'romacs-agent-renew--resume-target)
 
+(defconst romacs-agent-switch-default "Go on from where this thread left off."
+  "The prompt sent when a switch has no next request.")
+
 (defun romacs-agent-switch-harness (session provider &optional model effort next then)
   "Go on with SESSION under instance PROVIDER of another harness (a
 harness's symbol: the account its pool draws on,
@@ -340,8 +344,8 @@ message waits; THEN is told the outcome as `romacs-agent-renew' says."
   (let* ((instance (or (if (symbolp provider) (romacs-agent-pool-pick provider) (romacs-agent--configured provider))
                        (user-error "No agent provider %s" provider)))
          (provider (plist-get instance :name)))
-    (romacs-agent-renew session "switch" then (or next "Go on from where this thread left off.")
-                        (list :harness (plist-get instance :harness) :provider provider
+    (romacs-agent-renew session "switch" then (or next romacs-agent-switch-default)
+                        (list :harness (plist-get instance :harness) :provider provider :user (and next t)
                               :model model :effort effort))))
 
 (defun romacs-agent-renew--read (session then fail)

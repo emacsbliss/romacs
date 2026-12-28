@@ -359,7 +359,9 @@ it runs on, and what it switches to meanwhile."
          (effort (when efforts
                    (romacs-agent--read-effort efforts (if (member current efforts) current default) default))))
     (list provider model
-          (unless same (read-string "Go on with: " nil nil "Go on from where this thread left off."))
+          (unless same
+            (let ((next (read-string (format "Go on with (default %s): " romacs-agent-switch-default))))
+              (unless (string-empty-p next) next)))
           effort)))
 
 (cl-defun romacs-agent-chat-handoff (provider model next &optional (effort nil effort-chosen))

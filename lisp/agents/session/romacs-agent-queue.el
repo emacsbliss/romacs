@@ -25,17 +25,6 @@
 (defvar romacs-agent--queue-quiet nil
   "Non-nil while a queue is rebuilt whole: its views are told once, after.")
 
-(defun romacs-agent--renewal-item (session)
-  "The fallback message of SESSION's automatic renewal, when it may go."
-  (when-let* ((prompt (romacs-agent--pending-renewal-input session))
-              (item (romacs-agent-item
-                     prompt :kind 'next :own romacs-agent--renew-continuation
-                     :valid (lambda ()
-                              (and (not (romacs-agent-queue session))
-                                   (equal prompt (romacs-agent--pending-renewal-input session))))))
-              ((romacs-agent--may-write-p session item)))
-    item))
-
 (defun romacs-agent--next-item (session)
   "The first message SESSION may send now, or nil.
 One that goes now (`romacs-agent--goes-p') may pass one that waits: a

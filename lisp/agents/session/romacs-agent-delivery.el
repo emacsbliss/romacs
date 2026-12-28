@@ -109,6 +109,18 @@ the turn it was sent into.  The driver decides when it can steer."
                         (not (plist-get state :renew-block)))))
       (plist-get state :renew-continuation))))
 
+(defun romacs-agent--renewal-item (session)
+  "The fallback message of SESSION's automatic renewal, when it may go."
+  (when-let* ((prompt (romacs-agent--pending-renewal-input session))
+              (item (romacs-agent-item
+                     prompt :kind 'next :own romacs-agent--renew-continuation
+                     :user (plist-get (romacs-agent-driver-state session) :renew-user)
+                     :valid (lambda ()
+                              (and (not (romacs-agent-queue session))
+                                   (equal prompt (romacs-agent--pending-renewal-input session))))))
+              ((romacs-agent--may-write-p session item)))
+    item))
+
 (defun romacs-agent--ended-text (session)
   "What a refusal of SESSION, its harness ended, says."
   (format "Session %s has ended. Resume it to continue." (romacs-agent-title session)))
