@@ -635,8 +635,8 @@
         (romacs-agent-remote--draw-unit session (cdr pair) 'snapshot)))
     (romacs-agent-log-test-page)))
 
-(defun romacs-agent-prompts--output (dir output)
-  "Write Claude's /compact and the local user record it parents with OUTPUT."
+(defun romacs-agent-prompts--output (dir output source)
+  "Write Claude's /compact and the local user record with OUTPUT from SOURCE."
   (let* ((file (expand-file-name "log" dir))
          (session (romacs-agent--make :id "v" :dir dir :state 'idle :harness 'claude))
          (wire (romacs-agent-verdict--capture session (romacs-agent-item "/compact" :user t)))
@@ -645,31 +645,30 @@
                           "<command-message>compact</command-message>\n            <command-args></command-args>")))
     (romacs-agent-prompts--write
      file (romacs-agent-prompts--user command "uuid" id "rowSource" "local" "turnAttributionKey" id "promptId" "p")
-     (romacs-agent-prompts--user output "uuid" "out" "rowSource" "local" "parentUuid" id "promptId" "p")
+     (romacs-agent-prompts--user output "uuid" "out" "rowSource" source "parentUuid" id "promptId" "p")
      (romacs-agent-prompts--user "Next request" "promptSource" "typed"))))
 
 (ert-deftest romacs-agent-contract-prompts-command-output ()
-  (pcase-dolist (`(,body ,expected ,unread)
-                 '(("<local-command-stdout>Compacted </local-command-stdout>" "Compacted")
-                   ("<local-command-stderr>Failed</local-command-stderr>" "Failed")
-                   ("<local-command-stdout>One</local-command-stdout><local-command-stderr>Two</local-command-stderr>"
-                    "One\nTwo" t)
-                   ("<local-command-stdout>A</local-command-stdout><local-command-stdout>B</local-command-stdout>"
-                    "A\nB" t)
-                   ("<local-command-other>Unknown</local-command-other>" "Unknown" t)
-                   ("<local-command-stdout>Broken</local-command-stderr>" "Broken" t)
-                   ("<local-command-stdout>  </local-command-stdout>" nil)))
+  (pcase-dolist (`(,source ,body ,expected)
+                 '(("recorded" "<local-command-stdout>ok</local-command-stdout>" "ok")
+                   ("harness" "<local-command-stderr>Failed</local-command-stderr>" "Failed")
+                   ("local" "<local-command-stdout>Compacted </local-command-stdout>" "Compacted ")
+                   ("local" "<local-command-stdout>A</local-command-stdout><local-command-stdout>B</local-command-stdout>"
+                    "A</local-command-stdout><local-command-stdout>B")
+                   ("local" "<local-command-stdout><local-command-stderr></local-command-stderr></local-command-stdout>"
+                    "<local-command-stderr></local-command-stderr>")
+                   ("local" "<local-command-stdout></local-command-stdout>" nil)
+                   ("local" "<local-command-stdout>  </local-command-stdout>" nil)))
     (let* ((dir (make-temp-file "output" t))
-           (file (romacs-agent-prompts--output dir body))
+           (file (romacs-agent-prompts--output dir body source))
            (romacs-agent--audit-counts (make-hash-table :test #'equal)))
       (unwind-protect
           (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk 'claude dir file '(8 8192 100000))))
             (dolist (page (list (romacs-agent-verdict--chat 'claude chat)
                                 (romacs-agent-prompts--released-chat 'claude dir file)))
               (should (string-search "/compact" page))
-              (should-not (string-search "local-command-" page))
-              (dolist (part (and expected (split-string expected "\n")))
-                (should (string-search part page))))
+              (should-not (string-search body page))
+              (when expected (should (string-search (string-trim expected) page))))
             (should (equal "Next request" (romacs-agent-transcript-title first)))
             (should (equal '((:role tool :text "/compact") (:role user :text "Next request"))
                            (romacs-agent-handoff-items handoff)))
@@ -677,7 +676,7 @@
               (should (equal (and expected (list expected))
                              (cl-loop for item in items when (equal (plist-get item :title) "status")
                                       collect (plist-get item :text)))))
-            (should (eq unread (> (hash-table-count romacs-agent--audit-counts) 0))))
+            (should (zerop (hash-table-count romacs-agent--audit-counts))))
         (delete-directory dir t)))))
 
 (defun romacs-agent-prompts--released-read (harness dir text author title)

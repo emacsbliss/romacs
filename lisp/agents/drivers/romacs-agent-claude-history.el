@@ -130,25 +130,6 @@ steers the current turn instead of starting another."
     (or (romacs-agent-claude-history--prompt line text (romacs-agent-transcript-attributed-p send) t)
         (list (romacs-agent-transcript-unknown id text (romacs-agent-transcript-time stamp))))))
 
-(defun romacs-agent-claude-history--output (line text)
-  "Read command output in LINE after checking senders.  Return nil for input.
-Without rowSource, only a complete wrapper identifies output.  A local
-child with an unfamiliar wrapper still has text worth showing."
-  (let ((source (gethash "rowSource" line))
-        (case-fold-search nil))
-    (when (and (not (gethash "promptSource" line))
-               (not (gethash "turnAttributionKey" line))
-               (or (not source) (and (equal source "local") (stringp (gethash "parentUuid" line))))
-               (string-match-p "\\`[ \t\n]*<local-command-" text))
-      (let ((body (when (string-match (concat "\\`[ \t\n]*<local-command-\\(stdout\\|stderr\\)>"
-                                              "\\(\\(?:.\\|\n\\)*\\)</local-command-\\1>[ \t\n]*\\'") text)
-                    (match-string 2 text))))
-        (cond
-         ((and body (not (string-match-p "</?local-command-" body))) (string-trim body))
-         (source
-          (romacs-agent--unread 'claude "user")
-          (string-join (split-string text "</?local-command-[^>\n]+>" t "[ \t\n]+") "\n")))))))
-
 (defun romacs-agent-claude-history--user (line turn &optional requests)
   "Project a Claude user LINE in TURN, checking REQUESTS before text heuristics.
 Return `empty' for a command with no output, nil for a missed record."
@@ -174,8 +155,13 @@ Return `empty' for a command with no output, nil for a missed record."
      ((romacs-agent-claude-history--interrupted-p line content text)
       (list (list :type 'done :error t :interrupted t :reason text
                   :duration (romacs-agent-transcript-duration turn stamp))))
-     ((when-let* ((output (romacs-agent-claude-history--output line text)))
-        (if (string-empty-p output) 'empty (list (list :type 'status :text output)))))
+     ;; Only the outer pair belongs to Claude.  The command may print tags itself.
+     ((and (not (gethash "promptSource" line))
+           (not (gethash "turnAttributionKey" line))
+           (string-match (concat "\\`<local-command-\\(stdout\\|stderr\\)>"
+                                 "\\(\\(?:.\\|\n\\)*\\)</local-command-\\1>\\'") text))
+      (let ((body (match-string 2 text)))
+        (if (string-blank-p body) 'empty (list (list :type 'status :text body)))))
      (t (romacs-agent-claude-history--input line text)))))
 
 (defun romacs-agent-claude-history--close-turn (events turn last provisional)
