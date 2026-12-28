@@ -339,7 +339,7 @@ group began one, or nil: (BEFORE . BEGAN).")
   "Show one notice in SESSION after a send without its attribution."
   (unless (gethash session romacs-agent--attribution-warnings)
     (puthash session t romacs-agent--attribution-warnings)
-    (romacs-agent--raise session '(:type status :text "Romacs could not record who sent this message. \
+    (romacs-agent--raise session '(:type status :text "Romacs could not record who sent your last message. \
 It may show under another sender when you reopen the chat."))))
 
 (defun romacs-agent--write-line (session connection line journal)
