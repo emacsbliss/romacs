@@ -2144,7 +2144,7 @@ BUF defaults to the current buffer."
         `("" header-line-indent
           ,(propertize " " 'display '(space :align-to header-line-indent-width))
           ,@titles
-          (:eval (when (ibuffer--header-lists-filters-p) (ibuffer--filter-text))))))
+          (:eval (when (ibuffer--header-lists-filters-p) (ibuffer--filter-construct))))))
 
 (defun ibuffer-update-title-and-summary (format)
   (ibuffer-assert-ibuffer-mode)
@@ -2466,6 +2466,10 @@ If optional arg OTHER-WINDOW is non-nil, then use another window."
       (mapconcat #'ibuffer-format-qualifier ibuffer-filtering-qualifiers "")
     ""))
 
+(defun ibuffer--filter-construct ()
+  "A mode-line construct that shows `ibuffer--filter-text' as it is."
+  (string-replace "%" "%%" (ibuffer--filter-text)))
+
 (defun ibuffer--header-lists-filters-p ()
   "Whether the header line of the selected window shows the filters.
 Beside the column titles they do where they fit whole."
@@ -2685,11 +2689,11 @@ will be inserted before the group at point."
     ;; Include state info next to the mode name, after the filters unless
     ;; the header line lists them: the pane header cuts what is long.
     (setq-local mode-line-process
-                `("" (:eval (unless (ibuffer--header-lists-filters-p) (ibuffer--filter-text)))
+                `("" (:eval (unless (ibuffer--header-lists-filters-p) (ibuffer--filter-construct)))
                   ,@state))
     ;; `ibuffer-update' puts this on header-line-format when needed.
     (setq ibuffer-header-line-format
-          `("" ,mode-name ,@state (:eval (ibuffer--filter-text)))))
+          `("" ,mode-name ,@state (:eval (ibuffer--filter-construct)))))
   (add-hook 'window-size-change-functions #'ibuffer--refit-filters nil t)
 
   (setq buffer-read-only t)
