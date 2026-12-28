@@ -437,7 +437,7 @@ non-nil means return old filename."
   "Change the mode back to Dired."
   (or (eq major-mode 'wdired-mode)
       (error "Not a Wdired buffer"))
-  (let ((inhibit-read-only t))
+  (with-silent-modifications
     (remove-text-properties
      (point-min) (point-max)
      '(front-sticky nil rear-nonsticky nil read-only nil keymap nil)))
@@ -471,11 +471,11 @@ non-nil means return old filename."
     (erase-buffer)
     (insert wdired--old-content)
     (goto-char wdired--old-point))
-  (wdired-change-to-dired-mode)
-  ;; Update markers in `dired-subdir-alist'
+  ;; Update markers in `dired-subdir-alist', before the mode's hook asks.
   (dired-build-subdir-alist)
   (set-buffer-modified-p nil)
   (setq buffer-undo-list nil)
+  (wdired-change-to-dired-mode)
   (message "Changes aborted"))
 
 (defun wdired-finish-edit ()

@@ -147,17 +147,23 @@ emptied name is flagged."
       (delete-directory dir t))))
 
 (ert-deftest wdired-leaves-as-a-change-of-mode ()
-  "What follows the major mode, as a header's icon does, hears of Dired's return."
-  (let ((dir (file-name-as-directory (make-temp-file "wdired-renames-" t))) modes)
+  "What follows the major mode, as a header's icon does, hears of Dired's
+return, once the buffer is as it was."
+  (let ((dir (file-name-as-directory (make-temp-file "wdired-renames-" t))) heard)
     (unwind-protect
-        (with-current-buffer (dired-noselect dir)
-          (let ((inhibit-message t))
-            (wdired-change-to-wdired-mode)
-            (add-hook 'after-change-major-mode-hook (lambda () (push major-mode modes)) nil t)
-            (wdired-abort-changes))
-          (kill-buffer))
+        (progn
+          (make-directory (expand-file-name "sub" dir))
+          (with-current-buffer (dired-noselect dir)
+            (let ((inhibit-message t))
+              (dired-insert-subdir (expand-file-name "sub" dir))
+              (goto-char (point-min))
+              (wdired-change-to-wdired-mode)
+              (add-hook 'after-change-major-mode-hook
+                        (lambda () (push (list major-mode (dired-current-directory) (buffer-modified-p)) heard)) nil t)
+              (wdired-abort-changes))
+            (kill-buffer)))
       (delete-directory dir t))
-    (should (equal modes '(dired-mode)))))
+    (should (equal heard `((dired-mode ,dir nil))))))
 
 (defun wdired-renames-tests--type (dir from to)
   "In a WDired of DIR replace the text FROM by TO and finish."
