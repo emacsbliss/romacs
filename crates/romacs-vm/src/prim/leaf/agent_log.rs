@@ -67,6 +67,7 @@ pub(crate) enum Scanned {
     /// The store was read: its question is asked again.
     Store(store::Ask),
     Transcripts(transcripts::Walk, Vec<ScannedTranscript>),
+    Head(transcripts::HeadResult),
     /// The turns a journal saw end.
     Turns(std::io::Result<u64>),
     Failed,
@@ -82,6 +83,10 @@ impl super::job_wait::Parked for Scanned {
     fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         match self {
             Scanned::Ids(ids) => Ok(Step::Done(cx.agent_ids_list(&ids.map_err(|error| store::failed(&error))?))),
+            Scanned::Head(head) => {
+                let fields = cx.transcript_head(&head)?;
+                Ok(Step::Done(cx.plist(&fields)))
+            }
             Scanned::Transcripts(walk, found) => cx.agent_transcripts_list(walk, &found).map(Step::Done),
             Scanned::Store(ask) => cx.agent_answer(ask, args[0], store::Wait::Park),
             Scanned::Turns(turns) => number(turns.map_err(|error| journal_failed(&error))?).map(Step::Done),
@@ -384,23 +389,32 @@ impl Leaf<'_> {
     }
 
     /// Incrementally describe one Claude/Codex transcript file up to 1 MiB.
-    pub(crate) fn agent_transcript_describe(&mut self, path: Value, size: i64, harness: Value, start: Value) -> Out {
+    pub(crate) fn agent_transcript_describe(&mut self, path: Value, size: i64, harness: Value, start: Value) -> Next {
         gated()?;
         let path = self.file_name_path(path)?;
         let size = u64::try_from(size.max(0)).unwrap_or(0);
         let start = if start == Value::NIL { 0 } else {
             start.as_integer().ok().and_then(|n| u64::try_from(n).ok()).ok_or_else(|| Fault::Wrong("natnump", start))?
         };
-        let head = transcripts::describe_file(&path, size, self.parse_transcript_harness(harness)?, start);
-        let fields = self.transcript_head(&head)?;
-        Ok(self.plist(&fields))
+        let harness = self.parse_transcript_harness(harness)?;
+        let ticket = transcript_scans()?.start(
+            move |_| Scanned::Head(transcripts::describe_file(&path, size, harness, start)), || Scanned::Failed);
+        self.job_park(ticket.map_err(|error| Fault::Error(format!("Agent transcripts: {error}")))?, &[])
     }
 
-    fn transcript_head(&mut self, head: &transcripts::HeadResult) -> Result<[(&'static str, Value); 6]> {
+    fn transcript_head(&mut self, head: &transcripts::HeadResult) -> Result<[(&'static str, Value); 7]> {
+        let mut following = Value::NIL;
+        let end = if let Some(records) = &head.following {
+            for record in records.iter().rev() {
+                let text = self.string(record);
+                following = self.cons(text, following);
+            }
+            Value::NIL
+        } else { number(head.end)? };
         Ok([
             (":id", self.opt_str(head.id.as_deref())),
             (":cwd", self.opt_str(head.cwd.as_deref())),
-            (":record", self.opt_str(head.record.as_deref())), (":end", number(head.end)?),
+            (":record", self.opt_str(head.record.as_deref())), (":end", end), (":following", following),
             (":scanned", number(head.scanned)?),
             (":reason", head.reason.map_or(Value::NIL, |name| self.intern(name))),
         ])
@@ -408,14 +422,15 @@ impl Leaf<'_> {
 
     fn transcript_place(&self, entry: Value) -> Result<TranscriptPlace> {
         let parts = self.vm.list_values(entry).map_err(|_| Fault::Wrong("listp", entry))?;
-        let [dir, harness, provider, config] = &parts[..] else {
-            return Err(Fault::Error("Transcript place must be (DIR HARNESS PROVIDER CONFIG-DIR)".into()));
+        let [dir, harness, provider, config, options @ ..] = &parts[..] else {
+            return Err(Fault::Error("Transcript place must be (DIR HARNESS PROVIDER CONFIG-DIR [ARCHIVES])".into()));
         };
         Ok(TranscriptPlace {
             dir: self.file_name_path(*dir)?,
             harness: self.parse_transcript_harness(*harness)?,
             provider: self.string_text(*provider)?,
             config_dir: self.agent_rows_opt_str(*config)?,
+            archives: options.first().is_some_and(|v| *v != Value::NIL),
         })
     }
 

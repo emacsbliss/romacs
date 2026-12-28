@@ -92,6 +92,7 @@ first instance of that harness, run with the default directory)."
 (defun romacs-agent-history--native-desc (harness path size mtime head)
   "Decode HEAD and ask for another candidate only while the title needs it."
   (let ((reason (plist-get head :reason)) (id (plist-get head :id)) (cwd (plist-get head :cwd))
+        (following (plist-get head :following))
         (decode (romacs-agent-history--get harness :events)) title command arrival)
     (while (and (not title) (plist-get head :record))
       (let* ((romacs-agent--reading-head t)
@@ -102,13 +103,17 @@ first instance of that harness, run with the default directory)."
         (unless title
           (setq command (or command (cl-find-if (lambda (ev) (plist-get ev :command)) events))
                 arrival (or arrival (cl-find 'arrival events :key (lambda (ev) (plist-get ev :type))))
-                head (when (< end size)
-                       (romacs-yield)
-                       (romacs--agent-transcript-describe path size harness end))
+                head (cond (following
+                            (romacs-yield)
+                            (list :record (pop following)))
+                           ((and end (< end size))
+                            (romacs-yield)
+                            (romacs--agent-transcript-describe path size harness end)))
                 cwd (or cwd (plist-get head :cwd)))
           (when (memq (plist-get head :reason) '(truncated unreadable))
             (setq reason (or reason (plist-get head :reason)))))))
-    (unless (eq (plist-get head :reason) 'unreadable)
+    (if (eq reason 'unreadable)
+        (error "Unreadable transcript")
       (let ((desc (unless (eq reason 'empty)
                     (list :title (unless (eq reason 'child)
                                    (or title (romacs-agent-transcript-title command)
@@ -137,8 +142,10 @@ A file the harness cannot decode is listed without resume and retried next scan.
               (setq description (append (list :path path :size size :mtime mtime) description))
               (puthash path (cons size (cons mtime description)) romacs-agent-history--descriptions)
               description))
-        (error (list :title "Unreadable transcript" :reason 'unreadable :harness harness
-                     :path path :size size :mtime mtime))))))
+        (error
+         (romacs-agent--unread harness "unreadable")
+         (list :title "Unreadable transcript" :reason 'unreadable :harness harness
+               :path path :size size :mtime mtime))))))
 
 (declare-function romacs-agent-t3-thread-titles "romacs-agent-t3" (store))
 (declare-function romacs-agent-t3-title-key "romacs-agent-t3" (instance native))
@@ -203,7 +210,8 @@ A file the harness cannot decode is listed without resume and retried next scan.
 
 (defun romacs-agent-history--walk (place cache consume &optional reader)
   "Rank PLACE once. Pass batches of heads absent from CACHE or cache
-references to CONSUME until it returns nil or READER is superseded."
+references to CONSUME until it returns nil or READER is superseded.
+The optional fifth field of PLACE includes compressed rollouts."
   (let ((next place) (more t) batch)
     (unwind-protect
         (while (and next more (romacs-agent-history--current-p reader))
@@ -221,7 +229,7 @@ references to CONSUME until it returns nil or READER is superseded."
                for left = romacs-agent-history-limit
                for found = nil
                do (romacs-agent-history--walk
-                   place cache
+                   (append place '(t)) cache
                    (lambda (entries)
                      (let ((items (romacs-agent-history--native-items entries from-t3 stores)))
                        (dolist (item (seq-take (romacs-agent-history--external items) left))

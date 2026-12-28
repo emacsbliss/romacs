@@ -7,6 +7,7 @@ use tempfile::TempDir;
 fn place(dir: &Path, harness: TranscriptHarness) -> TranscriptPlace {
     TranscriptPlace {
         dir: dir.to_path_buf(),
+        archives: true,
         harness,
         provider: harness.as_str().to_owned(),
         config_dir: Some(dir.to_string_lossy().into_owned()),
@@ -59,4 +60,37 @@ fn scans_claude_codex_cache_late_head_and_unreadable() {
     let cache: HashMap<_, _> = res.iter().map(|r| (r.path.clone(), (r.size, r.mtime))).collect();
     assert!(scan(&cache).iter().all(|r| r.cached));
     assert_eq!(describe_file(&tmp.path().join("missing.jsonl"), 10, TranscriptHarness::Claude, 0).reason, Some("unreadable"));
+}
+
+#[test]
+fn archived_candidates_share_one_bounded_head() {
+    let tmp = TempDir::new().unwrap();
+    let id = "11111111-2222-4333-8444-555555555555";
+    let path = tmp.path().join(format!("rollout-x-{id}.jsonl.zst"));
+    let header = format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/\"}}}}\n");
+    let opening = |message| format!("{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"user_message\",\"message\":\"{message}\"}}}}\n");
+    let mut plain = format!("{header}{}{}", opening("first"), opening("next")).into_bytes();
+    plain.resize(1 << 20, b' ');
+    plain.extend(opening("outside").as_bytes());
+    let frame = zstd::encode_all(plain.as_slice(), 1).unwrap();
+    let read = |bytes: &[u8]| {
+        fs::write(&path, bytes).unwrap();
+        describe_file(&path, bytes.len() as u64, TranscriptHarness::Codex, 0)
+    };
+    let head = read(&frame);
+    assert_eq!(head.id.as_deref(), Some(id));
+    assert_eq!(head.scanned, 1 << 20);
+    assert!(head.record.unwrap().contains("first"));
+    let following = head.following.unwrap();
+    assert_eq!(following.len(), 1);
+    assert!(following[0].contains("next"));
+
+    // A skippable frame consumes input but no decoded bytes.
+    let mut padded = 0x184D_2A50_u32.to_le_bytes().to_vec();
+    padded.extend((2_u32 << 20).to_le_bytes());
+    padded.resize((2 << 20) + 8, 0);
+    padded.extend(frame);
+    let limited = read(&padded);
+    assert!(limited.record.is_none());
+    assert_eq!(limited.reason, Some("truncated"));
 }

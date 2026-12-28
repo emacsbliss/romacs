@@ -46,6 +46,53 @@
        (when (buffer-live-p chat) (kill-buffer chat))
        (delete-directory root t))))
 
+(ert-deftest romacs-agent-compressed-board ()
+  "Find and open an external archive, then prefer its resumed plain sibling."
+  (require 'romacs-agent-board)
+  (romacs-agent-compressed--with
+    (setenv "XDG_STATE_HOME" root)
+    (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+          (romacs-agent-history--descriptions (make-hash-table :test #'equal))
+          (romacs-agent-history--listing nil)
+          (romacs-agent--sessions (make-hash-table :test #'equal))
+          (bad (concat (file-name-directory plain) "rollout-bad.jsonl.zst"))
+          (child (string-replace id "22222222-2222-4222-8222-222222222222" archive)))
+      (with-temp-file bad (insert "corrupt"))
+      ;; A compressed session_meta with thread_source subagent and the same prompt.
+      (let ((coding-system-for-write 'no-conversion))
+        (write-region
+         (base64-decode-string
+          (concat "KLUv/QRYBQQAMsgZGoCpOtYaISuodh+7UdIWNwEBj+jwRyMmBEAIRYzvxxx8gGa4"
+                  "CD8vX6XMyxBcPhQz1G0RW8T4bqu0cBjwcIySLjT0ywM/Twnj5QOTmQKTmWny52k9"
+                  "OU/qDoi+l2svQ80t5uWf70P6SQgALVIWy1YdUuKhszE0BG/JfDQu0AOZqU4l"))
+         nil child nil 'silent))
+      (cl-letf (((symbol-function 'romacs-agent-history--places)
+                 (lambda () (list (list root 'codex "home" root)))))
+        (romacs-agent-history-list)
+        (let* ((items (romacs-agent-history-items))
+               (listing (romacs-agent-board--prepare nil items))
+               (rows (romacs-agent-board--listing-rows listing '(:settled t :words ("first" "prompt"))))
+               (item (plist-get (cl-find 'history rows :key (lambda (r) (plist-get r :kind))) :item)))
+          (should (equal (plist-get item :path) archive))
+          (should (equal (plist-get item :id) id))
+          (should (equal (plist-get item :cwd) "/"))
+          (should (length= items 2))
+          (should (equal (plist-get (cl-find 'unreadable items :key (lambda (r) (plist-get r :reason))) :path) bad))
+          (should (equal 1 (gethash '(codex "unreadable") romacs-agent--audit-counts)))
+          (should-not (file-exists-p (expand-file-name "cache/romacs/rollouts" root)))
+          (setq view (romacs-agent-history-open item))
+          (with-current-buffer view (should (string-search "Last reply" (buffer-string)))))
+        (delete-file bad)
+        (with-temp-file plain
+          (insert (format "{\"type\":\"session_meta\",\"payload\":{\"id\":\"%s\",\"cwd\":\"/\"}}\n" id)
+                  "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Resumed\"}}\n"))
+        (set-file-times plain (seconds-to-time 100))
+        (romacs-agent-history-list)
+        (let ((items (romacs-agent-history-items)))
+          (should (length= items 1))
+          (should (equal (plist-get (car items) :path) plain))
+          (should (equal (plist-get (car items) :title) "Resumed")))))))
+
 (ert-deftest romacs-agent-compressed-readers ()
   (romacs-agent-compressed--with
     (let ((item (romacs-agent-history-find 'codex root id)))

@@ -182,14 +182,16 @@ fn agent_owner_lock(cx, root: Value, action: Value) {
 // read one candidate from the first MiB. Return (:id ID :cwd CWD :record
 // JSON :end NEXT-BYTE :scanned BYTES :reason SYMBOL). Identity comes from the first read.
 defsubr! { name = "romacs--agent-transcript-describe", gnu = "romacs:agent-log", effect = Global,
-fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value; optional start: Value) {
+fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value; optional start: Value) -> Next {
     cx.agent_transcript_describe(path, size.0, harness, start)
 }}
 
 // (romacs--agent-transcripts-scan SOURCE LIMIT CACHE): rank a directory
-// (DIR HARNESS PROVIDER CONFIG-DIR) once or consume a continuation handle.
+// (DIR HARNESS PROVIDER CONFIG-DIR [ARCHIVES]) once or consume a continuation handle.
 // CACHE lists (PATH SIZE MTIME) already described. Return (NEXT . ENTRIES)
 // with up to LIMIT heads. Give NEXT to the next scan or harness-log-close.
+// ARCHIVES includes compressed Codex sources. For these :end is nil and
+// :following holds any more candidates from the same bounded pass.
 // The turn waits parked on a worker and C-g gives it up.
 defsubr! { name = "romacs--agent-transcripts-scan", gnu = "romacs:agent-log", effect = Global,
 fn agent_transcripts_scan(cx, source: Value, limit: Integer, cache: Value) -> Next {

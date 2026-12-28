@@ -3189,6 +3189,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zstd",
 ]
 
 [[package]]
@@ -3541,6 +3542,7 @@ dependencies = [
 name = "romacs-mcp"
 version = "0.4.0"
 dependencies = [
+ "romacs-agent-log",
  "romacs-json",
  "romacs-keeper",
  "rustix",

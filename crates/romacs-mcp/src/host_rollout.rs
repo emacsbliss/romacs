@@ -1,7 +1,7 @@
 //! One short-lived worker per compressed history read. Killing the worker
 //! releases the directory lock. No reader opens the staging name.
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -119,16 +119,7 @@ impl Space {
 // Reserve each chunk before writing. Even the temporary copy counts against the limit.
 fn expand(input: impl Read, staging: &Path, dir: &Path, limit: u64) -> io::Result<()> {
     let mut space = Space::scan(dir, limit)?;
-    let mut input = io::BufReader::new(input);
-    // Reject a known oversize frame before making room for the first chunk.
-    // Unknown sizes and concatenated frames still need the streaming limit.
-    if let Ok(Some(size)) = zstd::zstd_safe::get_frame_content_size(input.fill_buf()?)
-        && size > limit
-    {
-        return Err(io::Error::other("rollout exceeds cache limit"));
-    }
-    let mut decoder = zstd::Decoder::with_buffer(input)?;
-    decoder.window_log_max(27)?; // Reject frames requiring more than 128 MiB of history.
+    let mut decoder = romacs_agent_log::transcripts::rollout_decoder(io::BufReader::new(input), Some(limit))?;
     let mut output = OpenOptions::new().create_new(true).write(true).mode(0o600).open(staging)?;
     let mut chunk = vec![0; 128 << 10];
     let mut written = 0;
