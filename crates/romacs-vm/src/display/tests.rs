@@ -175,11 +175,12 @@ fn busy_badge_can_target_a_command_before_its_first_park() {
 
 #[test]
 fn scaled_band_column_is_cached_per_face_revision() {
-    struct Counting { calls: std::rc::Rc<std::cell::Cell<usize>>, fail_next: std::rc::Rc<std::cell::Cell<bool>> }
+    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
+    struct Counting { calls: Arc<AtomicUsize>, fail_next: Arc<AtomicBool> }
     impl crate::LayoutHost for Counting {
         fn measure(&mut self, input: &romacs_layout_input::MeasureInput, _: &dyn romacs_layout_input::Columns) -> std::result::Result<romacs_layout_input::Measured, String> {
-            self.calls.set(self.calls.get() + 1);
-            if self.fail_next.replace(false) { return Err("stopped".into()); }
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            if self.fail_next.swap(false, Ordering::Relaxed) { return Err("stopped".into()); }
             let width = romacs_display_protocol::px::extent(input.faces[0].pixel_size).max(1);
             Ok(romacs_layout_input::Measured {
                 glyphs: vec![(width, 20)],
@@ -194,8 +195,8 @@ fn scaled_band_column_is_cached_per_face_revision() {
     }
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
-    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
-    let fail_next = std::rc::Rc::new(std::cell::Cell::new(false));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let fail_next = Arc::new(AtomicBool::new(false));
     vm.set_layout_host(Some(Box::new(Counting { calls: calls.clone(), fail_next: fail_next.clone() })));
     vm.eval_source("(internal-set-lisp-face-attribute 'header-line :height 200 (selected-frame))").unwrap();
     let window = vm.selected_window_peek();
@@ -203,20 +204,20 @@ fn scaled_band_column_is_cached_per_face_revision() {
     let table = vm.display_faces_for(window, buffer).unwrap();
     // Populate default_cell first, then fail the first scaled band measurement.
     let default_width = vm.default_cell(&table)[1];
-    fail_next.set(true);
+    fail_next.store(true, Ordering::Relaxed);
     assert_eq!(vm.band_column(&table, "header-line").unwrap(), vm.window_state.column.max(1));
-    let after_fail = calls.get();
+    let after_fail = calls.load(Ordering::Relaxed);
     // Next call must re-measure (not stick on fallback) and then stay cached.
     let first = vm.band_column(&table, "header-line").unwrap();
     assert!(first > default_width);
-    assert_eq!(calls.get(), after_fail + 1);
+    assert_eq!(calls.load(Ordering::Relaxed), after_fail + 1);
     for _ in 0..3 { assert_eq!(vm.band_column(&table, "header-line").unwrap(), first); }
-    assert_eq!(calls.get(), after_fail + 1, "cached scaled band column must not re-measure");
+    assert_eq!(calls.load(Ordering::Relaxed), after_fail + 1, "cached scaled band column must not re-measure");
     vm.eval_source("(internal-set-lisp-face-attribute 'header-line :height 300 (selected-frame))").unwrap();
     let table = vm.display_faces_for(window, buffer).unwrap();
     let grown = vm.band_column(&table, "header-line").unwrap();
     assert!(grown > first);
-    let after_grown = calls.get();
+    let after_grown = calls.load(Ordering::Relaxed);
     assert_eq!(vm.band_column(&table, "header-line").unwrap(), grown);
-    assert_eq!(calls.get(), after_grown, "updated scaled band column stays cached");
+    assert_eq!(calls.load(Ordering::Relaxed), after_grown, "updated scaled band column stays cached");
 }
