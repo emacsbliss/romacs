@@ -59,6 +59,9 @@ impl<T: Default> Documents<T> {
     pub fn capture(&mut self, id: String, main: bool, initiator: &str) -> Option<Weak<Mutex<T>>> {
         if id.is_empty() { return None }
         if main && let Bootstrap::Active(by_origin) = &mut self.bootstrap {
+            // An opaque-origin page (sandboxed, data:) sends "null" as its
+            // initiator; its early source is dropped because nothing ties it
+            // to the page, even if CEF already names the new main frame.
             let key = origin(initiator)?;
             if by_origin.len() >= MAX_FRAMES && !by_origin.contains_key(&key) {
                 return None;

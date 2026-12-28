@@ -94,15 +94,18 @@ fn video_snapshot_tracks_embed_playback_only_in_the_current_document() {
     let (url, stop) = http_serve(respond);
     session.send(&Request::Open { page: 1, url: url.clone(), viewport: viewport(), hidden: false, load: 1 });
     session.until("generated video", |push| matches!(push, Push::State { state, .. } if state.title == "ready"));
-    let preload = snapshot(&mut session, 1).expect("video snapshot supported");
+    // Variants stay visible until CEF reports the master playlist complete.
+    let list = format!("{url}list");
+    let preload = wait_for(&mut session, |v| {
+        v["sources"].as_array().is_some_and(|s| s.len() == 2 && s.iter().any(|s| s["url"] == list))
+    });
     assert!(preload["url"] == url);
     assert_eq!(preload["playing"], json!([]));
     assert!(preload["players"] == json!([]));
     let sources = preload["sources"].as_array().expect("sources");
-    assert_eq!(sources.len(), 2);
     let sources: Vec<_> = sources.iter().filter(|s| s["kind"] == "hls").collect();
     assert_eq!(sources.len(), 1);
-    assert!(sources[0]["url"] == format!("{url}list") && sources[0]["kind"] == "hls");
+    assert!(sources[0]["url"] == list && sources[0]["kind"] == "hls");
     session.evaluate(2, "frames[0].v.play(); true");
     let playing = wait_for(&mut session, |v| v["playing"][0]["url"].as_str().is_some_and(|s| s.starts_with("blob:")));
     assert!(playing["playing"][0]["frame"] == sources[0]["frame"] && sources[0]["frame"].is_string());
