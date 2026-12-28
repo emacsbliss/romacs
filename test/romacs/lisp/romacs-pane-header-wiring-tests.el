@@ -74,6 +74,26 @@
         (run-hooks 'isearch-mode-end-hook)
         (should-not romacs-pane-header--seg-search)))))
 
+(ert-deftest romacs-pane-header-leaves-the-count-to-the-floater-over-its-pane-only ()
+  "The searched pane's header says no count; another pane's of the same buffer does."
+  (romacs-pane-header-test--with-mode
+    (save-window-excursion
+      (with-temp-buffer
+        (delete-other-windows)
+        (set-window-buffer nil (current-buffer))
+        (let* ((searched (selected-window)) (other (split-window))
+               (isearch-lazy-count-current 3) (isearch-lazy-count-total 12))
+          (setq isearch-mode t)
+          (cl-letf (((symbol-function 'romacs-search-floater-window) (lambda () searched)))
+            (run-hooks 'lazy-count-update-hook)
+            (should-not romacs-pane-header--seg-search)
+            (select-window other)
+            (run-hooks 'lazy-count-update-hook)
+            (should (string-suffix-p " 3/12" (substring-no-properties romacs-pane-header--seg-search)))
+            (select-window searched)
+            (run-hooks 'lazy-count-update-hook)
+            (should-not romacs-pane-header--seg-search)))))))
+
 (defvar romacs-pane-header-test--computed 0)
 (defvar romacs-pane-header-test-hook nil)
 (defvar romacs-pane-header-test-var "a")
