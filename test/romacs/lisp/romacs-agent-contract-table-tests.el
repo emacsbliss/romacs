@@ -85,10 +85,10 @@ Saved lines are native records or the symbol journal for replay."
                    (agy (ask ,(obj "id" "session/prompt:1" "error" err)) journal))
         (interruption (done work tool "turn" "Interrupted")
                       (claude (,(obj "type" "result" "subtype" "error_during_execution" "is_error" t
-                                     "terminal_reason" "aborted_tools" "errors" ["Stopped by operator"]))
+                                     "terminal_reason" "aborted_tools" "duration_ms" 2000
+                                     "errors" ["[ede_diagnostic] result_type=sample"]))
                               (,(funcall user (vector (obj "type" "text" "text" "[Request interrupted by user]"))
-                                         "promptId" "u"))
-                              (done turn tool "turn" "Stopped by operator")
+                                         "promptId" "u")) nil
                               (done turn tool "turn" "[Request interrupted by user]"))
                       (codex (,(turn "interrupted")) (,(funcall event "turn_aborted")))
                       (agy (ask ,(obj "id" "session/prompt:1" "result" (obj "stopReason" "cancelled"))) journal))
@@ -130,7 +130,10 @@ Saved lines are native records or the symbol journal for replay."
       (should (eq (plist-get (car brief) :role) 'tool))
       (should (equal (plist-get (car activity) :type) "tool")))
     (when (eq fact 'interruption)
-      (should (cl-some (lambda (e) (plist-get e :interrupted)) events)))
+      (should (cl-some (lambda (e) (plist-get e :interrupted)) events))
+      (should-not (string-search "[ede_diagnostic]" chat))
+      (dolist (item (append brief activity))
+        (should-not (string-search "[ede_diagnostic]" (or (plist-get item :text) "")))))
     (if role
         (should (equal (mapcar (lambda (i) (plist-get i :role)) (cl-remove-if-not match brief)) (list role)))
       (should-not brief))
@@ -170,7 +173,8 @@ Saved lines are native records or the symbol journal for replay."
   (pcase-dolist (`(,subtype ,reason ,status)
                  '(("error_during_execution" nil "failed")
                    ("error_max_turns" "aborted_tools" "failed")
-                   ("error_during_execution" "aborted_streaming" "interrupted")))
+                   ("error_during_execution" "aborted_streaming" "interrupted")
+                   ("error_during_execution" "aborted_sample" "interrupted")))
     (let* ((result (apply #'romacs-mcp--object "type" "result" "subtype" subtype "is_error" t "errors" ["Interrupted"]
                           (when reason (list "terminal_reason" reason))))
            (events (romacs-agent-table--history 'claude 'journal (list (romacs-mcp--object "seq" 1 "out" result))))

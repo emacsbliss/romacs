@@ -301,22 +301,23 @@ cache, it reports none) or does not say."
 
 (defun romacs-agent--claude-result-events (line api-error refused model)
   "Decode result LINE for MODEL with the turn's API-ERROR code and REFUSED flag."
-  (list (list :type 'done :cost (gethash "total_cost_usd" line)
-              :error (eq (gethash "is_error" line) t) :text (gethash "result" line)
-              :interrupted (and (equal (gethash "subtype" line) "error_during_execution")
-                                (let ((reason (gethash "terminal_reason" line)))
-                                  (and (stringp reason) (string-prefix-p "aborted_" reason))))
-              ;; Its account's sign-in refused.
-              :failure (and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed")
-                            'authentication)
-              ;; A model can exhaust its credits alone. Compaction may
-              ;; report only the account's refusal, without an API error.
-              :limit (pcase (romacs-agent--value (gethash "api_error" line))
-                       ("usage_limit_reached" t) ("model_requires_usage_credits" 'model)
-                       ('nil (and refused (not api-error) t)))
-              :reason (romacs-agent--claude-reason line api-error)
-              :duration (let ((ms (gethash "duration_ms" line))) (and (numberp ms) (/ ms 1000.0)))
-              :context-window (romacs-agent--claude-context-window (gethash "modelUsage" line) model))))
+  (let* ((reason (gethash "terminal_reason" line))
+         (interrupted (and (equal (gethash "subtype" line) "error_during_execution")
+                           (stringp reason) (string-prefix-p "aborted_" reason))))
+    (list (list :type 'done :cost (gethash "total_cost_usd" line)
+                :error (eq (gethash "is_error" line) t) :text (gethash "result" line)
+                :interrupted interrupted
+                ;; Its account's sign-in refused.
+                :failure (and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed")
+                              'authentication)
+                ;; A model can exhaust its credits alone. Compaction may
+                ;; report only the account's refusal, without an API error.
+                :limit (pcase (romacs-agent--value (gethash "api_error" line))
+                         ("usage_limit_reached" t) ("model_requires_usage_credits" 'model)
+                         ('nil (and refused (not api-error) t)))
+                :reason (if interrupted "Interrupted" (romacs-agent--claude-reason line api-error))
+                :duration (let ((ms (gethash "duration_ms" line))) (and (numberp ms) (/ ms 1000.0)))
+                :context-window (romacs-agent--claude-context-window (gethash "modelUsage" line) model)))))
 
 ;;; Control requests and replies
 
