@@ -7,6 +7,8 @@
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowEnd {
     pub id: u64,
+    /// The placement this geometry answers, independent of glyph reuse.
+    pub publication: u64,
     /// The byte after the last displayed character.
     pub end: usize,
     /// Every position before this byte is on a fully visible row or one
@@ -24,6 +26,22 @@ pub struct WindowEnd {
     pub visual_spans: Vec<std::ops::Range<usize>>,
     /// Where point shows, when a laid-out row holds it.
     pub point: Option<PointPlace>,
+}
+
+impl crate::FrameSnapshot {
+    /// The windows in journal order, including child frames.
+    pub fn placements(&self) -> impl Iterator<Item = &crate::PlacedWindowSnapshot> {
+        self.windows.iter().chain(self.children.iter().flat_map(|child| &child.windows))
+    }
+
+    /// Attribute new or retained geometry to the publication it now paints.
+    /// A root layout alone returns just the first part of the journal.
+    pub fn bind_ends(&self, ends: &mut [WindowEnd]) {
+        for (window, end) in self.placements().zip(ends) {
+            debug_assert_eq!(window.snapshot.id, end.id);
+            end.publication = window.publication;
+        }
+    }
 }
 
 /// Where a query's goal x counts from: the text area's left edge
