@@ -393,3 +393,99 @@ fn malformed_rule_keeps_no_enclosing_room() {
         assert_eq!(columns(&mut h), bare, "malformed :rule {bad} must keep no enclosing room");
     }
 }
+
+fn render_frame_pixels(h: &mut Hosted, presentation: u64) -> (Vec<romacs_display_protocol::frame_glyphs::TextBlock>, Vec<u8>) {
+    h.paint();
+    let snapshot = h.vm.frame_snapshot(h.width, h.height).unwrap();
+    let (frame, _) = h.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot), presentation, None).unwrap();
+    let blocks = frame.blocks.as_ref().clone();
+    let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(h.width, h.height).expect("GPU renderer required");
+    let mut atlas = romacs_renderer_wgpu::WgpuGlyphAtlas::new(renderer.device());
+    atlas.set_current_frame_fonts(frame.font_bindings());
+    let target = renderer.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("tile fallback test"),
+        size: wgpu::Extent3d { width: h.width, height: h.height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Bgra8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let romacs_display_protocol::SurfaceState::Drawable(surface) =
+        romacs_display_protocol::SurfaceState::from_device_size(h.width, h.height, romacs_display_protocol::DeviceScale::new(1.0).unwrap()).unwrap()
+    else {
+        panic!("drawable surface");
+    };
+    let mapping = romacs_display_protocol::PresentMapping::top_left_clip(
+        surface,
+        romacs_display_protocol::PresentationExtent::new(
+            frame.presentation_id,
+            romacs_display_protocol::GeometrySize::<romacs_display_protocol::LogicalPixels>::from_px(super::px::of(h.width), super::px::of(h.height)).unwrap(),
+        ),
+    );
+    renderer.render_frame_glyphs(&view, &frame, &mut atlas, mapping, false);
+    let pixels = romacs_renderer_wgpu::gpu_policy::test_gpu::read_texture(
+        renderer.device(),
+        renderer.queue(),
+        &target,
+        std::time::Duration::from_secs(5),
+    );
+    (blocks, pixels)
+}
+
+/// Blocker A1: when `whitespace-mode` activates a display table and suspends
+/// tiling on a `romacs-page` buffer (`cursor-type nil`), `:extent tile` cards,
+/// progress bars and selection must still paint visibly and move pixels when
+/// advancing selection from a Continue card to a Subject link, and disabling
+/// `whitespace-mode` must restore multi-column tiled layout.
+#[test]
+fn whitespace_mode_preserves_tile_cards_and_selection_pixels() {
+    let mut h = hosted_with(Some((1212, 680)));
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    h.eval(r##"(progn
+      (require 'romacs-page)
+      (require 'whitespace)
+      (delete-other-windows)
+      (setq mode-line-format nil)
+      (set-face-attribute 'default nil :background "#1a1d24" :foreground "#e0e4ec")
+      (set-face-attribute 'romacs-ui-surface nil :background "#262b36" :foreground "#4a5368")
+      (set-face-attribute 'romacs-ui-surface-selected nil :background "#354460" :foreground "#7aa2f7")
+      (set-face-attribute 'romacs-ui-accent nil :foreground "#7aa2f7")
+      (romacs-page-mode)
+      (romacs-page-show
+       (list (romacs-page-section 'continue "Continue" 'cards
+               (list (romacs-page-item "c1" "Handbook of Maps" :note "Chapter 4" :progress 0.6)
+                     (romacs-page-item "c2" "Atlas of Rivers" :note "Chapter 2" :progress 0.25)
+                     (romacs-page-item "c3" "Coastal Charts" :note "Chapter 1")))
+             (romacs-page-section 'subjects "Subjects" 'links
+               (list (romacs-page-item "maps" "maps" :note "12")
+                     (romacs-page-item "rivers" "rivers" :note "8")
+                     (romacs-page-item "coasts" "coasts" :note "5"))))))"##);
+    assert_eq!(h.eval("cursor-type"), "nil");
+    let tiled_cols = columns(&mut h);
+    assert!(tiled_cols > 1, "expected multi-column tiled layout before whitespace-mode, got {tiled_cols}");
+
+    h.eval("(progn (whitespace-mode 1) (romacs-list-highlight))");
+    assert_eq!(columns(&mut h), 0, "whitespace-mode display table must suspend tiling");
+    let (card_blocks, card_pixels) = render_frame_pixels(&mut h, 10);
+    let card_selected: Vec<_> = card_blocks.iter().filter(|b| b.selected.is_some()).collect();
+    let card_rules: Vec<_> = card_blocks.iter().filter(|b| b.depth == romacs_display_protocol::TextBlock::RULE_DEPTH).collect();
+    assert_eq!(card_selected.len(), 1, "Continue card selection must paint under whitespace-mode: {card_blocks:?}");
+    assert!(!card_rules.is_empty(), "Continue card progress bars must paint under whitespace-mode: {card_blocks:?}");
+
+    h.eval("(progn (romacs-page-next 3) (romacs-list-highlight))");
+    assert_eq!(h.eval("(romacs-page-selected-name)"), "(subjects \"maps\")");
+    let (link_blocks, link_pixels) = render_frame_pixels(&mut h, 11);
+    let link_selected: Vec<_> = link_blocks.iter().filter(|b| b.selected.is_some()).collect();
+    assert_eq!(link_selected.len(), 1, "Subject link selection must paint under whitespace-mode: {link_blocks:?}");
+    assert_ne!(card_selected[0].bounds, link_selected[0].bounds, "selection box must move from Continue card to Subject link");
+
+    let diff_pixels = card_pixels.chunks_exact(4).zip(link_pixels.chunks_exact(4)).filter(|(a, b)| a != b).count();
+    assert!(diff_pixels > 0, "moving selection under whitespace-mode must change rendered pixels");
+
+    h.eval("(progn (whitespace-mode -1) (romacs-list-highlight))");
+    assert_eq!(columns(&mut h), tiled_cols, "disabling whitespace-mode must restore tiled columns");
+}

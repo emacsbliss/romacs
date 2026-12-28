@@ -54,6 +54,8 @@ impl Parts {
 struct Part { across: (f32, f32), down: (f32, f32), open: [bool; 2] }
 
 impl Line {
+    fn is_tiled(&self) -> bool { self.tiles.as_ref().is_some_and(|lie| !lie.tiles.is_empty()) }
+
     fn slots(&self, bytes: &Range<usize>) -> impl Iterator<Item = Part> {
         self.tiles.iter().flat_map(|lie| &lie.tiles).filter_map(move |tile| {
             let from = self.bytes.start + tile.bytes.start;
@@ -113,15 +115,18 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
     let mut found: Vec<Made<'_>> = vec![];
     for (number, (block, &outside)) in snapshot.blocks.iter().zip(outside).enumerate().filter(|(_, (block, _))| block.lit().is_none()) {
         let Some(Range { start: first, end }) = covered(lines, &block.bytes) else { continue };
+        if block.extent == Extent::Tile {
+            tile_boxes(snapshot, block, (window, area), lines, first..end, (&mut found, &mut out));
+            continue;
+        }
         let mut add = |bounds: Rect, open: [bool; 2], railed: bool| {
             let (bounds, clip) = cut(bounds, open, block.radius, area);
             let mut made = text_block(snapshot, block, window, bounds, clip);
             if !railed { made.rail = None; }
             found.push(Made { block, shape: made, rows: first..end });
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
-            if block.extent == Extent::Tile && let Some(rule) = rule_block(snapshot, block, &made) { out.push(rule); }
         };
-        if matches!(block.extent, Extent::Tile | Extent::Inline) {
+        if block.extent == Extent::Inline {
             for (at, line) in lines.iter().enumerate().take(end).skip(first) {
                 pieces((block, number), (line, at), edge, &mut add)?;
             }
@@ -151,12 +156,93 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
     Ok((out, lights))
 }
 
-/// A tile's bounds come from the slot even when its text is empty.
-/// Inline boxes without room instead follow the painted runs.
+/// Emit boxes for an `Extent::Tile` block: slot boxes on tiled rows, and an
+/// ordinary full-width box over each contiguous untiled run when tiling is
+/// suspended.
+fn tile_boxes<'a>(
+    snapshot: &WindowSnapshot,
+    block: &'a Block,
+    (window, area): (DisplayWindowId, Rect),
+    lines: &[Line],
+    covered: Range<usize>,
+    (found, out): (&mut Vec<Made<'a>>, &mut Vec<TextBlock>),
+) {
+    let mut at = covered.start;
+    while at < covered.end {
+        if lines[at].is_tiled() {
+            for part in lines[at].slots(&block.bytes) {
+                let made = text_block(snapshot, block, window, grown(block.bleed, part.across, part.down), area);
+                found.push(Made { block, shape: made, rows: covered.clone() });
+                if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
+                if let Some(rule) = rule_block(snapshot, block, &made) { out.push(rule); }
+            }
+            at += 1;
+        } else {
+            let start = at;
+            while at < covered.end && !lines[at].is_tiled() { at += 1; }
+            tile_fallback(snapshot, block, (window, area), lines, (&covered, start..at), (found, out));
+        }
+    }
+}
+
+/// Ordinary-text fallback box for an `Extent::Tile` block over a contiguous
+/// untiled RUN inside COVERED.
+fn tile_fallback<'a>(
+    snapshot: &WindowSnapshot,
+    block: &'a Block,
+    (window, area): (DisplayWindowId, Rect),
+    lines: &[Line],
+    (covered, run): (&Range<usize>, Range<usize>),
+    (found, out): (&mut Vec<Made<'a>>, &mut Vec<TextBlock>),
+) {
+    let outside = tile_outside(lines, &run);
+    let (rows, below) = tile_tall((block, outside), lines, covered, &run);
+    let width = (area.x + f32::from(outside.left) + block.left, area.right() - f32::from(outside.right) - block.inset_right);
+    if width.0 >= width.1 { return; }
+    let mut whole = text_block(snapshot, block, window, grown((block.bleed.0, reach(block, lines, run.clone())), width, rows), area);
+    if whole.radius <= 0.0 {
+        whole.within = found.iter().rev().filter(|made| made.shape.radius > 0.0 && made.block.extent != Extent::Inline)
+            .find(|made| made.block.depth < block.depth && holds(&made.block.bytes, &block.bytes)).and_then(Made::round);
+    }
+    found.push(Made { block, shape: whole, rows: run });
+    if whole.shown().is_some() && (paints(&whole) || whole.selected.is_some()) { out.push(whole); }
+    if !below && let Some(rule) = rule_block(snapshot, block, &whole) { out.push(rule); }
+}
+
+/// Enclosing room outside a fallback `Extent::Tile` box over RUN: `Rooms::of`
+/// excludes tiles, so every side kept on the rows belongs to enclosing boxes.
+fn tile_outside(lines: &[Line], run: &Range<usize>) -> Sides {
+    let (first, last) = (&lines[run.start], &lines[run.end - 1]);
+    let same_above = run.start > 0
+        && lines[run.start - 1].bytes.end == first.bytes.start
+        && lines[run.start - 1].text_end == lines[run.start - 1].bytes.end;
+    let same_below = last.bytes.end == last.text_end
+        && lines.get(run.end).is_some_and(|next| next.bytes.start == last.bytes.end);
+    Sides {
+        left: first.room.sides.left,
+        right: first.room.sides.right,
+        top: if same_above { 0 } else { first.room.sides.top },
+        bottom: if same_below { 0 } else { last.room.sides.bottom },
+    }
+}
+
+/// Vertical bounds of an untiled fallback RUN within COVERED, plus whether the
+/// block continues past the bottom of RUN.
+fn tile_tall((block, outside): (&Block, Sides), lines: &[Line], covered: &Range<usize>, run: &Range<usize>) -> ((f32, f32), bool) {
+    if run == covered { return tall((block, outside), lines, run.clone()); }
+    let (first, last) = (&lines[run.start], &lines[run.end - 1]);
+    let [above_by, below_by] = block.bleed.1.map(|reach| block.radius + 2.0 + (-reach).max(0.0));
+    let above = run.start == covered.start && (block.bytes.start < first.bytes.start || (block.open[0] && run.start == 0));
+    let cut_below = run.end == covered.end && (block.bytes.end > last.bytes.end || (block.open[1] && run.end == lines.len()));
+    let top = first.top + if above { -above_by } else { outside.top.into() };
+    let bottom = last.bottom + if cut_below { below_by } else { -f32::from(outside.bottom) };
+    ((top, bottom), run.end < covered.end || cut_below)
+}
+
+/// Inline boxes with room follow their row parts; without room they follow the
+/// painted runs.
 fn pieces((block, number): (&Block, usize), (line, at): (&Line, usize), edge: &mut Edge<'_>, add: &mut impl FnMut(Rect, [bool; 2], bool)) -> Result<(), String> {
-    if block.extent == Extent::Tile {
-        for part in line.slots(&block.bytes) { add(grown(block.bleed, part.across, part.down), part.open, true); }
-    } else if let Some(parts) = line.part(number) {
+    if let Some(parts) = line.part(number) {
         let has_room = block.room != BoxRoom::default();
         for Part { across, down, open } in parts {
             add(grown(block.bleed, across, down), open.map(|open| open && has_room), !has_room || !open[0] && line.bytes.start <= block.bytes.start);
