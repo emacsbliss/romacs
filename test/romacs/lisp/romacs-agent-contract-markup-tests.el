@@ -9,6 +9,7 @@
   (require 'romacs-agent-log-work-tests))
 (require 'romacs-markdown-links)
 (require 'romacs-agent-handoff)
+(require 'romacs-agent-task-read)
 
 (defconst romacs-agent-markup-tests--raw ":codex-file-citation{path=\"/a/b.pdf\" page_number=\"4\"}")
 (defconst romacs-agent-markup-tests--link "[b.pdf, p. 4](/a/b.pdf#page=4)")
@@ -139,12 +140,12 @@
 (ert-deftest romacs-agent-markup-optional-page ()
   (let ((text (concat ":codex-file-citation{path=\"/a.pdf\" purpose=\"output\"} and "
                       ":codex-file-citation{path=\"/a/b/\"}.")))
-    (should (string-search "a.pdf purpose=output and b." (romacs-agent-markup-tests--visible text)))))
+    (should (string-search "a.pdf and b." (romacs-agent-markup-tests--visible text)))))
 
 (ert-deftest romacs-agent-markup-workbook-locators ()
   (let ((text (concat ":codex-file-citation{path=\"/a.xlsx\" artifact_kind=\"workbook\" sheet=\"Revenue Model\" range=\"C27\"}"
                       " and :codex-file-citation{path=\"/b.xlsx\" sheet=\"Costs\" object_id=\"Chart 2\"}.")))
-    (should (string-search "a.xlsx, Revenue Model C27 artifact_kind=workbook and b.xlsx, Costs, Chart 2."
+    (should (string-search "a.xlsx, Revenue Model C27 and b.xlsx, Costs, Chart 2."
                            (romacs-agent-markup-tests--visible text)))))
 
 (ert-deftest romacs-agent-markup-bracketed-file ()
@@ -188,7 +189,7 @@
           ":codex-file-citation{path=\"https://example.org/deck?q=2#here\" mode=live page_id=abc}"))
 
 (defun romacs-agent-markup-tests--check-citations ()
-  (should (string-search "a.el line=3 line=6 and deck mode=live page_id=abc" (romacs-agent-log-work-tests--page)))
+  (should (string-search "a.el line=3 line=6 and deck page_id=abc" (romacs-agent-log-work-tests--page)))
   (goto-char (point-min))
   (search-forward "deck")
   (let (opened)
@@ -214,7 +215,8 @@
           (if handoff
               (let ((text (plist-get (car (romacs-agent-handoff-items (romacs-agent-handoff-thread session nil))) :text)))
                 (should (string-search "[a.el](/a.el) line=3 line=6" text))
-                (should (string-search "[deck](https://example.org/deck?q=2#here) mode=live" text))
+                (should (string-search "[deck](https://example.org/deck?q=2#here)" text))
+                (should-not (string-search "mode=live" text))
                 (should (string-search "page_id=abc" text)))
             (romacs-agent-log-draw-imported session (romacs-agent-imported session))
             (romacs-agent-markup-tests--check-citations)))
@@ -246,14 +248,43 @@
     (should (equal (mapcar (lambda (link) (nth 3 link)) (romacs-markdown-links-in-string text)) '("/a.pdf")))))
 
 (ert-deftest romacs-agent-markup-exact-target ()
-  (dolist (path '("https://example.org/a?x=5&amp;y=6" "HTTPS://example.org/deck" "/a&copy;.pdf"))
+  (dolist (path '("https://example.org?q=@team" "https://example.org/a?x=5&amp;y=6" "HTTPS://example.org/deck" "/a&copy;.pdf"))
     (let ((text (romacs-agent-reply-text 'codex (concat ":codex-file-citation{path=" path "}"))))
       (should (equal (mapcar (lambda (link) (nth 3 link)) (romacs-markdown-links-in-string text)) (list path))))))
+
+(ert-deftest romacs-agent-markup-citation-authority ()
+  (dolist (authority '("example.org@evil.example" "user:secret@example.org" "@example.org"))
+    (let* ((fields (concat "path=https://" authority "/deck mode=live purpose=source artifact_kind=presentation"))
+           (raw (concat ":codex-file-citation{" fields "}")))
+      (should-not (romacs-markdown-links-in-string (romacs-agent-reply-text 'codex raw)))
+      (should (string-search fields (romacs-agent-markup-tests--visible raw))))))
+
+(ert-deftest romacs-agent-markup-citation-existing-fragment ()
+  (let* ((path "https://example.org/@team/deck#slide")
+         (raw (concat ":codex-file-citation{path=" path " page_number=3}")))
+    (should (string-search "deck, p. 3" (romacs-agent-markup-tests--visible raw)))
+    (should (equal (nth 3 (car (romacs-markdown-links-in-string (romacs-agent-reply-text 'codex raw)))) path))))
+
+(defconst romacs-agent-markup-tests--multiline
+  ":codex-file-citation{path=/a.pdf label=\"Πρώτη\nσελίδα 📄\" note=\"Καλή\nμέρα 🌞\"}")
+
+(ert-deftest romacs-agent-markup-multiline-citation ()
+  (let ((shown (romacs-agent-markup-tests--visible romacs-agent-markup-tests--multiline)))
+    (should (string-search "Πρώτη\\nσελίδα 📄" shown))
+    (should (string-search "note=Καλή\\nμέρα 🌞" shown))))
+
+(ert-deftest romacs-agent-markup-multiline-citation-json ()
+  (let ((events (list (list :type 'done :harness 'codex :text romacs-agent-markup-tests--multiline))))
+    (dolist (items (list (romacs-agent-handoff-items events) (romacs-agent-task-read-items events "messages")))
+      (let ((text (plist-get (car items) :text)))
+        (should (equal (json-parse-string (json-serialize text)) text))
+        (should (string-search "note=Καλή\\nμέρα 🌞" text))))))
 
 (ert-deftest romacs-agent-markup-quoted-citation-values ()
   (let* ((raw ":codex-file-citation{path=/a.pdf note=\"::browser-complete{title=note}\" other=\"one\n\n[go](https://other.example/)\"}")
          (text (romacs-agent-reply-text 'codex raw)))
     (should (equal (mapcar (lambda (link) (nth 3 link)) (romacs-markdown-links-in-string text)) '("/a.pdf")))
+    (should (string-search "other=one\\n\\n[go]" (romacs-agent-markup-tests--visible raw)))
     (should (equal (romacs-agent-reply-text 'codex text) text))))
 
 (defun romacs-agent-markup-tests--switched (from now expected)

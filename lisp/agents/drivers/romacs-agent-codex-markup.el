@@ -38,7 +38,7 @@
 
 (defun romacs-agent-codex-markup--literal (text)
   "Use code spans where Markdown escapes would show in chat."
-  (when (string-match-p "[\r\n]" text) (setq text (json-serialize text)))
+  (when (string-match-p "[\r\n]" text) (setq text (decode-coding-string (json-serialize text) 'utf-8)))
   (if (not (string-match-p "[][{}&|~*_`<>\\\\]" text)) text
     (let ((at 0) (width 1) (pad (if (or (string-prefix-p "`" text) (string-suffix-p "`" text)) " " "")))
       (while (string-match "`+" text at)
@@ -48,7 +48,8 @@
 (defun romacs-agent-codex-markup--link (path place fragment)
   "Link PATH with PLACE after its name and FRAGMENT after its target."
   (when (and path (not (string-blank-p path)) (not (string-match-p "[<>[:cntrl:]\\\\]" path))
-             (or (let ((case-fold-search t)) (string-match-p "\\`https://[^/?#[:space:]][^[:space:]]*\\'" path))
+             (or (let ((case-fold-search t))
+                   (string-match-p "\\`https://[^@/?#[:space:]]+\\(?:[/?#][^[:space:]]*\\)?\\'" path))
                  (not (string-match-p "#\\|\\`[[:alpha:]][[:alnum:]+.-]*:" path))))
     (let* ((target (string-replace "&" "&amp;" (concat path (unless (string-search "#" path) fragment))))
            (file (if (string-prefix-p "https://" path t) (car (split-string path "[?#]")) path))
@@ -58,7 +59,7 @@
               (if (string-match-p "[ ()]" target) (concat "<" target ">") target)))))
 
 (defun romacs-agent-codex-markup--citation (fields)
-  "Use each locator once and keep unused FIELDS in source order."
+  "Show FIELDS in source order after the link, omitting used fields and link metadata."
   (let ((rest (reverse fields)))
     (cl-flet ((take (key &optional pattern)
                 (when-let* ((pair (assoc key rest)) ((string-match-p (or pattern ".") (cdr pair))))
@@ -72,6 +73,7 @@
                                        '("object_kind" "object_id" "label") "")))
              (link (romacs-agent-codex-markup--link path place (and page (concat "#page=" page))))
              (extra (cl-loop for (k . v) in (if link rest (reverse fields))
+                             unless (and link (member k '("purpose" "artifact_kind" "mode")))
                              collect (romacs-agent-codex-markup--literal (concat k "=" v)))))
         (string-join (if link (cons link extra) extra) " ")))))
 
