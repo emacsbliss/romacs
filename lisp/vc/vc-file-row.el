@@ -52,11 +52,18 @@
   (concat (propertize (format "+%d" added) 'face 'vc-change-added) " "
           (propertize (format "−%d" deleted) 'face 'vc-change-removed)))
 
+(defun vc-file-row--shown-name (name)
+  "The file NAME with its control characters escaped: a line break in it
+would end its row."
+  (replace-regexp-in-string (rx (any (0 . 31) 127))
+                            (lambda (c) (pcase (aref c 0) (?\n "\\n") (?\t "\\t") (char (format "\\%03o" char))))
+                            name t t))
+
 (defun vc-file-row-path (entry)
   "ENTRY's path as its line shows it, its old one first when it moved."
-  (if-let* ((old (plist-get entry :old)))
-      (concat (propertize old 'face 'shadow) (propertize " → " 'face 'shadow) (plist-get entry :file))
-    (plist-get entry :file)))
+  (let ((old (plist-get entry :old)) (file (vc-file-row--shown-name (plist-get entry :file))))
+    (if old (concat (propertize (concat (vc-file-row--shown-name old) " → ") 'face 'shadow) file)
+      file)))
 
 (defun vc-file-row--bar-length (added deleted largest)
   "The glyphs of the bar of ADDED and DELETED lines, ten for LARGEST."
@@ -180,7 +187,8 @@ space: the counts never do."
   "The parts of ENTRY's path to draw as an ellipsis for it to fit in WIDTH
 columns: one in each of its two when it moved, or one in all where that has
 no room for both."
-  (let* ((old (plist-get entry :old)) (file (plist-get entry :file)) (path (vc-file-row-path entry))
+  (let* ((old (and (plist-get entry :old) (vc-file-row--shown-name (plist-get entry :old))))
+         (file (vc-file-row--shown-name (plist-get entry :file))) (path (vc-file-row-path entry))
          (room (- width 3)))            ; Without the arrow.
     (cond ((<= (string-width path) width) nil)
           ((or (null old) (< room (* 2 vc-file-row--name-least))) (list (vc-file-row--elided path width)))

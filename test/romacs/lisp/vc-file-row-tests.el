@@ -39,6 +39,28 @@
                      (funcall function file (vc-file-row-tests--drawn start end) start end)))
                  sections files)))))
 
+(ert-deftest vc-file-rows-escape-control-characters ()
+  "A name's line break is drawn escaped, or its row and all after it break."
+  (dolist (columns '(30 90))
+    (let ((names '("\nfirst.txt" "mid\ndle\tand\e.txt" "last.txt")) rows shown)
+      (vc-file-row-tests--rows
+       columns
+       (lambda (file row start end) (push (plist-get file :file) shown) (push (list row (marker-position start) end) rows))
+       `((:file ,(nth 0 names) :status untracked)
+         (:file ,(nth 1 names) :old "o\nld.txt" :status renamed :added 1 :deleted 0)
+         (:file ,(nth 2 names) :status modified :added 2 :deleted 3)))
+      (setq rows (nreverse rows))
+      (should (equal (nreverse shown) names))
+      (should (string-search "\\nfirst.txt" (car (nth 0 rows))))
+      (should (string-search "+1 −0" (car (nth 1 rows))))
+      (should (string-search "last.txt" (car (nth 2 rows))))
+      (should (string-search "+2 −3" (car (nth 2 rows))))
+      (when (= columns 90)
+        (should (string-search "o\\nld.txt → mid\\ndle\\tand\\033.txt" (car (nth 1 rows)))))
+      ;; One line a file.
+      (should (= (1+ (nth 2 (nth 0 rows))) (nth 1 (nth 1 rows))))
+      (should (= (1+ (nth 2 (nth 1 rows))) (nth 1 (nth 2 rows)))))))
+
 (ert-deftest vc-file-rows-keep-their-counts-in-any-window ()
   "Bars give way first, then the paths; a count that wraps is a count misread.
 A row's own text, and what is copied from it, stay whole."
