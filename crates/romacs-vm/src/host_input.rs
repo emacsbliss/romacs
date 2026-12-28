@@ -182,6 +182,10 @@ pub trait HostInput {
     fn focus_frame(&mut self, _frame: u64) {}
     /// The last close was a frame event. Further reads still have a window.
     fn keep_reading(&mut self) {}
+    /// The last window closed during a read. The read always signals
+    /// quit. A host that defers the close decision can let Lisp catch it
+    /// without forcing the entire turn to unwind.
+    fn close_stops_turn(&mut self) -> bool { true }
     /// What the host's display saw of native key repeat since the last
     /// take (`romacs--take-key-repeats`), None with no display.
     fn take_key_repeats(&mut self) -> Option<romacs_display_protocol::key_repeat_log::KeyRepeatCounts> {
@@ -748,25 +752,29 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
             let (head, inner) = (vm.intern("delete-frame"), vm.list_value(&[closing]));
             vm.list_value(&[head, inner])
         }
-        HostEvent::Closed | HostEvent::DisplayLost => {
-            // Like with-timeout, unwind past the recursive edit's signal
-            // handler directly to the question. Never abort ordinary reads.
-            if event == HostEvent::DisplayLost {
-                let slot = vm.slot("romacs--hook-query-tag");
-                if let Ok(tag) = vm.variable_value(slot) && tag != Value::UNBOUND && tag != Value::NIL {
-                    vm.leave_escape(threaded::Escape::Throw(tag, Value::TRUE));
-                    return Err("display lost during hook confirmation".into());
-                }
-            }
-            vm.note_owner_terminal_closed();
-            // Its data tells it from a C-g's (`command_loop::idle`'s `event`).
-            let (quit, closed) = (vm.intern("quit"), vm.intern("frame-closed"));
-            vm.leave_escape(threaded::Escape::Signal(quit, closed));
-            return Err("quit: frame closed while reading input".into());
-        }
+        HostEvent::Closed | HostEvent::DisplayLost => return close_read(vm, event == HostEvent::DisplayLost),
     };
     vm.set_rooted(out.0, out.1, value);
     Ok(())
+}
+
+fn close_read(vm: &mut Vm, display_lost: bool) -> Result<()> {
+    // Like with-timeout, unwind past the recursive edit's signal
+    // handler directly to the question. Never abort ordinary reads.
+    if display_lost {
+        let slot = vm.slot("romacs--hook-query-tag");
+        if let Ok(tag) = vm.variable_value(slot) && tag != Value::UNBOUND && tag != Value::NIL {
+            vm.leave_escape(threaded::Escape::Throw(tag, Value::TRUE));
+            return Err("display lost during hook confirmation".into());
+        }
+    }
+    if display_lost || vm.ui.with_input(HostInput::close_stops_turn).unwrap_or(true) {
+        vm.note_owner_terminal_closed();
+    }
+    // Its data tells it from a C-g's (`command_loop::idle`'s `event`).
+    let (quit, closed) = (vm.intern("quit"), vm.intern("frame-closed"));
+    vm.leave_escape(threaded::Escape::Signal(quit, closed));
+    Err("quit: frame closed while reading input".into())
 }
 
 #[cfg(test)]

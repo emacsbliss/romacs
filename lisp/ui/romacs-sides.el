@@ -40,15 +40,16 @@ Call `romacs-sides-refresh' when either side changes.")
 (defconst romacs-sides--gap 3 "Empty columns next to the page.")
 
 (defconst romacs-sides--fade 0.1
-  "Seconds after which nothing more is seen of a layer that was hidden.")
+  "Seconds after which nothing more is seen of a layer that was hidden.
+It must outlast the renderer's `EXIT' (child_frames/exit.rs), 90 ms.")
 
 (cl-defstruct (romacs-sides--view (:copier nil))
   window page left right cover low high)
 
 (defvar romacs-sides--views nil "Windows with sides, paired with their view.")
 (defvar romacs-sides--pending nil "Windows awaiting layout after redisplay.")
-(defvar romacs-sides--hold 0
-  "Time until which they wait for a drawer to fade out, or t before it begins.")
+(defvar romacs-sides--fading nil
+  "The room of each drawer that still fades out, as (DRAWER ROOT . EDGES).")
 (defvar-local romacs-sides--owner nil "The view owning this layer.")
 (defvar-local romacs-sides--geometry nil "Last placement of this layer.")
 
@@ -134,7 +135,7 @@ Call `romacs-sides-refresh' when either side changes.")
 (defun romacs-sides--spot (window columns rows left ticks)
   "Where a side of COLUMNS by ROWS goes, on the LEFT or right of WINDOW's page.
 Centre TICKS vertically.  Return (LEFT TOP RIGHT BOTTOM) in pixels of the
-frame, or nil while a drawer is over any of it."
+frame, or nil while a drawer, or one fading out, is over any of it."
   (pcase-let* ((root (window-frame window))
                (width (frame-char-width root))
                (height (max (frame-char-height root) (default-line-height)))
@@ -145,8 +146,10 @@ frame, or nil while a drawer is over any of it."
                (x (if left (- x gap across) (+ right gap)))
                (y (+ top (if ticks (/ (- bottom top down) 2) (/ height 2))))
                (spot (list x y (+ x across) (+ y down))))
-    (unless (seq-some (lambda (drawer) (romacs-popup--rect-meets spot (frame-edges drawer)))
-                      (romacs-popup-drawers root))
+    (unless (or (seq-some (lambda (drawer) (romacs-popup--rect-meets spot (frame-edges drawer)))
+                          (romacs-popup-drawers root))
+                (seq-some (lambda (room) (and (eq (cadr room) root) (romacs-popup--rect-meets spot (cddr room))))
+                          romacs-sides--fading))
       spot)))
 
 (defun romacs-sides--place (view buffer text rows spot)
@@ -288,37 +291,46 @@ Under a drawer it replaces nothing: the page shows those rows itself."
         (romacs-sides--uncover view)))))
 
 (defun romacs-sides--flush ()
-  "Apply one batch of changes outside redisplay, once no drawer fades out."
-  (when (eq romacs-sides--hold t) (setq romacs-sides--hold (time-add nil romacs-sides--fade)))
-  (if (time-less-p nil romacs-sides--hold)
-      (run-at-time romacs-sides--hold nil #'romacs-sides--flush)
-    (let ((windows romacs-sides--pending))
-      (setq romacs-sides--pending nil)
-      (dolist (window windows)
-        (when (window-live-p window)
-          (with-demoted-errors "Page sides: %S"
-            (with-selected-window window (romacs-sides--show window))))))))
+  "Apply one batch of changes outside redisplay.
+A drawer in view again by then no longer fades where it was."
+  (let ((windows romacs-sides--pending))
+    (setq romacs-sides--pending nil
+          romacs-sides--fading (seq-remove (lambda (room) (and (frame-live-p (car room)) (frame-visible-p (car room))))
+                                           romacs-sides--fading))
+    (dolist (window windows)
+      (when (window-live-p window)
+        (with-demoted-errors "Page sides: %S"
+          (with-selected-window window (romacs-sides--show window)))))))
 
 (defun romacs-sides--queue (window)
   "Update WINDOW after redisplay."
   (unless romacs-sides--pending (run-at-time 0 nil #'romacs-sides--flush))
   (cl-pushnew window romacs-sides--pending))
 
-(defun romacs-sides--make-way (hold)
-  "Place every side again, but not before HOLD, as `romacs-sides--hold'."
-  (setq romacs-sides--hold hold)
-  (setq romacs-sides--pending (seq-union romacs-sides--pending (mapcar #'car romacs-sides--views)))
-  (run-at-time 0 nil #'romacs-sides--flush))
+(defun romacs-sides--queue-all ()
+  "Place every side again."
+  (mapc #'romacs-sides--queue (mapcar #'car romacs-sides--views)))
 
 (defun romacs-sides--drawer-shown (_frame kind)
-  "Make room at once for a layer of KIND `drawer', new or moved."
-  (when (eq kind 'drawer) (romacs-sides--make-way 0)))
+  "Make room for a layer of KIND `drawer', new or moved."
+  (when (eq kind 'drawer) (romacs-sides--queue-all)))
 
 (defun romacs-sides--drawer-gone (frame &rest _)
-  "Leave the room of FRAME, a drawer, empty until it has faded from there.
-A drawer that took its place needs room at once."
+  "Leave the room of FRAME, a drawer, empty until it has faded from there."
   (when (eq (frame-parameter frame 'romacs-popup-kind) 'drawer)
-    (romacs-sides--make-way (if (remq frame (romacs-popup-drawers)) 0 t))))
+    (let ((room (cl-list* frame (frame-parent frame) (frame-edges frame))))
+      ;; It fades from the next picture on, which slow work may put off.
+      ;; The timer comes first: a quit must not leave a room that nothing ends.
+      (run-at-time 0 nil #'run-at-time romacs-sides--fade nil #'romacs-sides--faded room)
+      (push room romacs-sides--fading))))
+
+(defun romacs-sides--faded (room)
+  "Let the sides have ROOM back, if it is still in `romacs-sides--fading'."
+  (when (memq room romacs-sides--fading)
+    (setq romacs-sides--fading (delq room romacs-sides--fading)
+          romacs-sides--pending (seq-union romacs-sides--pending (mapcar #'car romacs-sides--views)))
+    ;; A timer is outside redisplay already.  A page left waiting would refuse a click.
+    (romacs-sides--flush)))
 
 (defun romacs-sides--drawer-deleted (frame)
   "FRAME dies.  One hidden before left its room when it hid."
