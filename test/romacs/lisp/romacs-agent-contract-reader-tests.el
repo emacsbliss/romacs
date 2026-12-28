@@ -61,7 +61,7 @@
             (should (equal expected (plist-get (car (romacs-agent-task-read-items task "messages")) :text)))
             (should (equal (list (list :role 'user :text expected)) (romacs-agent-handoff-items handoff)))
             (should-not (gethash '(claude "user") romacs-agent--audit-counts))
-            (should (eq (string-prefix-p "/" expected) (plist-get first :slash)))))
+            (should (eq (string-prefix-p "/" (string-trim-left expected)) (plist-get first :slash)))))
       (delete-directory dir t))))
 
 (ert-deftest romacs-agent-reader-literal-command ()

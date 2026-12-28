@@ -534,7 +534,8 @@
     (let ((page (romacs-agent-verdict--chat 'claude (list live))))
       (should (string-search (if parent "← Lead" "❯ ") page))
       (should (string-search command page)))
-    (should (equal command (map-nested-elt wire '("message" "content"))))
+    (should (equal (if (equal command "/compact") command draft)
+                   (map-nested-elt wire '("message" "content"))))
     (let ((requests (car (romacs-agent-history-romacs-index session))))
       (should (plist-get (gethash (gethash "uuid" wire) requests) :slash)))
     (puthash "content" (format "<command-name>%s</command-name>" command) (gethash "message" wire))
@@ -542,7 +543,8 @@
     (romacs-agent-verdict--disk 'claude dir file '(2 1000 100000))))
 
 (ert-deftest romacs-agent-contract-prompts-recorded-command ()
-  (pcase-dolist (`(,draft ,command) '(("/clear" "/clear") ("/compact" "/compact") ("  /compact " "/compact")))
+  (pcase-dolist (`(,draft ,command) '(("/clear" "/clear") ("  /clear" "/clear")
+                                     ("/compact" "/compact") ("  /compact " "/compact")))
     (let* ((dir (make-temp-file "command" t)) (file (expand-file-name "log" dir)))
       (unwind-protect
           (pcase-let ((`(,chat ,task ,handoff ,first)
@@ -591,6 +593,34 @@
               " replayed: read files again before relying on them.\n\nUser: Original\n\n---\n\nGo on from where"
               " this thread left off.")
      nil "Context handoff (Claude): the conversation below happened i…")))
+
+(ert-deftest romacs-agent-contract-prompts-queued-envelope ()
+  "The same envelope from an older parent, a terminal and a recorded user."
+  (let* ((dir (make-temp-file "queued" t)) (file (expand-file-name "log" dir))
+         (session (romacs-agent--make :id "v" :dir dir :harness 'claude :state 'running))
+         (text (car (nth 2 romacs-agent-prompts--released)))
+         (uuid "30000000-1111-4111-8111-111111111111"))
+    (unwind-protect
+        (progn
+          (romacs-agent-prompts--write (expand-file-name "romacs.jsonl" dir)
+                                       (list :type "sent" :request 1 :uuid uuid))
+          (let ((wire (romacs-agent-verdict--capture session (romacs-agent-item text :user t))))
+            (dolist (id (list uuid "terminal" (gethash "uuid" wire)))
+              (romacs-agent-verdict--save
+               file (list :type "attachment" :attachment
+                          (append (list :type "queued_command" :commandMode "prompt" :source_uuid id :prompt text)
+                                  (when (equal id "terminal") '(:origin (:kind "human"))))))))
+          (pcase-let ((`(,chat ,task ,handoff ,first) (romacs-agent-verdict--disk 'claude dir file '(20 8192 100000))))
+            (should (equal "terminal" (plist-get first :uuid)))
+            (let ((page (romacs-agent-verdict--chat 'claude chat)))
+              (should (string-search "← Lead" page))
+              (should-not (string-search "Sender unknown" page)))
+            (let ((items (romacs-agent-task-read-items task "messages")))
+              (should (equal '("message" "user" "user") (mapcar (lambda (item) (plist-get item :type)) items)))
+              (should (equal "From Lead" (plist-get (car items) :title))))
+            (should (equal (list "Review it" text text)
+                           (mapcar (lambda (item) (plist-get item :text)) (romacs-agent-handoff-items handoff))))))
+      (delete-directory dir t))))
 
 (defun romacs-agent-prompts--released-chat (harness dir file)
   (romacs-agent-log-tests--chat
