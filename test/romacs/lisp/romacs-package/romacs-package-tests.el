@@ -217,11 +217,13 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
       (package-menu-mark-delete)
       (forward-line -1)
       (package-menu-mark-install)
-      (package-menu-filter-marked)
-      (should (= (count-lines (point-min) (point-max)) 1))
-      (should (eq (char-after (point-min)) ?I))
-      (should (equal (mapcar (lambda (overlay) (overlay-get overlay 'face)) (overlays-at (point-min)))
-                     '(package-mark-install-line))))))
+      (forward-line -1)
+      (let ((shown (lambda () (cons (char-after) (mapcar (lambda (overlay) (overlay-get overlay 'face)) (overlays-at (point)))))))
+        (should (equal (funcall shown) '(?I package-mark-install-line)))
+        (package-menu-filter-marked)
+        (goto-char (point-min))
+        (should (= (count-lines (point-min) (point-max)) 1))
+        (should (equal (funcall shown) '(?I package-mark-install-line)))))))
 
 (ert-deftest romacs-package-menu-updates-on-worker-completion ()
   (romacs-package-tests--with-archive
