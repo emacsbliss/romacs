@@ -3974,7 +3974,11 @@ instead of `dired-actual-switches'."
                                   (file-name-nondirectory
                                    (or (dired-get-filename nil t) ""))))
 	(forward-line 1)
-	(dired-move-to-filename))))
+	(dired-move-to-filename)))
+  ;; None in an empty directory: its last entry, the parent's.
+  (unless (dired-move-to-filename)
+    (forward-line -1)
+    (dired-move-to-filename)))
 
 (defun dired-goto-next-file ()
   (let ((max (1- (dired-subdir-max))))

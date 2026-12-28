@@ -244,4 +244,15 @@
       (revert-buffer)
       (should-not (dired-buffer-stale-p)))))
 
+;; `dired-goto-next-nontrivial-file' skipped `.' and `..' and stopped on the
+;; blank line after them, where RET is an error.
+(ert-deftest dired-empty-directory-starts-on-the-parent ()
+  "Point in an empty directory's listing is on its last entry."
+  (let ((dir (make-temp-file "dired-empty" t)))
+    (unwind-protect
+        (with-current-buffer (dired-noselect dir)
+          (should (equal (dired-get-filename 'no-dir t) ".."))
+          (kill-buffer))
+      (delete-directory dir t))))
+
 ;;; dired-listing-tests.el ends here
