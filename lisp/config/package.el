@@ -3563,7 +3563,7 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
 ;;; Package menu faces
 
 (defface package-name
-  '((t :inherit link))
+  '((t :inherit bold))
   "Face used on package names in the package menu."
   :version "25.1")
 
@@ -3572,9 +3572,10 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   "Face used on package description summaries in the package menu."
   :version "25.1")
 
-;; Shame this hyphenates "built-in", when "font-lock-builtin-face" doesn't.
+;; A status has a colour only where it asks for something or is yours: a
+;; theme may draw code's faces in its error red.
 (defface package-status-built-in
-  '((t :inherit font-lock-builtin-face))
+  '((t :inherit (romacs-ui-muted shadow)))
   "Face used on the status and version of built-in packages."
   :version "25.1")
 
@@ -3594,37 +3595,37 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   :version "25.1")
 
 (defface package-status-held
-  '((t :inherit font-lock-constant-face))
+  '((t :inherit bold))
   "Face used on the status and version of held packages."
   :version "25.1")
 
 (defface package-status-disabled
-  '((t :inherit font-lock-warning-face))
+  '((t :inherit (romacs-ui-warning warning)))
   "Face used on the status and version of disabled packages."
   :version "25.1")
 
 (defface package-status-installed
-  '((t :inherit font-lock-comment-face))
+  '((t :inherit (romacs-ui-success success)))
   "Face used on the status and version of installed packages."
   :version "25.1")
 
 (defface package-status-from-source
-  '((t :inherit font-lock-negation-char-face))
+  '((t :inherit (romacs-ui-success success)))
   "Face used on the status and version of installed packages."
   :version "29.1")
 
 (defface package-status-dependency
-  '((t :inherit package-status-installed))
+  '((t :inherit (romacs-ui-muted shadow)))
   "Face used on the status and version of dependency packages."
   :version "25.1")
 
 (defface package-status-unsigned
-  '((t :inherit font-lock-warning-face))
+  '((t :inherit (romacs-ui-warning warning)))
   "Face used on the status and version of unsigned packages."
   :version "25.1")
 
 (defface package-status-incompat
-  '((t :inherit error))
+  '((t :inherit (romacs-ui-error error)))
   "Face used on the status and version of incompat packages."
   :version "25.1")
 
@@ -3634,25 +3635,17 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   :version "25.1")
 
 (defface package-status-obsolete
-  '((t :inherit font-lock-warning-face))
+  '((t :inherit (romacs-ui-warning warning)))
   "Face used on the status and version of obsolete packages."
   :version "31.1")
 
 (defface package-mark-install-line
-  '((((class color) (background light))
-     :background "darkolivegreen1" :extend t)
-    (((class color) (background dark))
-     :background "seagreen" :extend t)
-    (t :inherit (highlight) :extend t))
+  '((t :inherit (romacs-ui-row-marked highlight) :extend t))
   "Face used for highlighting in package-menu packages marked to be installed."
   :version "31.1")
 
 (defface package-mark-delete-line
-  '((((class color) (background light))
-     :background "rosybrown1" :extend t)
-    (((class color) (background dark))
-     :background "indianred4" :extend t)
-    (t :inherit (highlight) :extend t))
+  '((t :inherit (romacs-ui-error package-mark-install-line) :extend t))
   "Face used for highlighting in package-menu packages marked to be deleted."
   :version "31.1")
 
@@ -3737,11 +3730,13 @@ function.  The args ARG and NOCONFIRM, passed from
   (package-refresh-contents package-menu-async))
 
 (defun package-menu--overlay-line (face)
-  "Highlight whole line with face FACE."
+  "Highlight whole line with face FACE, under the row at point's highlight."
   (let ((ov (make-overlay (line-beginning-position)
                           (1+ (line-end-position)))))
     (overlay-put ov 'pkg-menu-ov t)
     (overlay-put ov 'evaporate t)
+    (overlay-put ov 'priority -60)
+    (overlay-put ov 'romacs-list-marked t)
     (overlay-put ov 'face face)))
 
 (defun package-menu--remove-overlay ()
