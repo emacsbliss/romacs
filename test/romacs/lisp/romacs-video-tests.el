@@ -47,9 +47,13 @@
     (should (= (plist-get last :seconds) 2))
     ;; The first runs under the second.  Its length counts source seconds.
     (should (> (plist-get (plist-get first :duration) :seconds) 3))
-    (should (= (plist-get (plist-get last :duration) :seconds) 1))
+    (should (> (plist-get (plist-get last :duration) :seconds) 1))
     ;; Sounds on one track would cut each other off.
-    (should (equal (mapcar (lambda (p) (plist-get p :track)) (nthcdr 2 placed)) '("A1" "A2" "A3" "new")))
+    (should (equal (mapcar (lambda (p) (or (plist-get p :track) (plist-get p :audioTrack)))
+                           (nthcdr 2 placed))
+                   '("A1" "A2" "A3" "new")))
+    ;; FilmCraft reads "new" under :track as a picture track.
+    (should-not (plist-get (nth 5 placed) :track))
     ;; Speed and gain apply to the selection, the clip placed just before.
     (should (equal (mapcar (lambda (step) (plist-get step :id)) steps)
                    '("file.newSequence" "timeline.place" "clip.fitToFrame" "clip.speedDuration"
@@ -66,12 +70,14 @@
                   (goto-char (point-min))
                   (search-forward text)
                   (list (romacs-video-cut--start cut (romacs-video-cut--entry-at-point))
+                        (progn (end-of-line)
+                               (romacs-video-cut--start cut (romacs-video-cut--entry-at-point)))
                         (progn (beginning-of-line)
                                (romacs-video-cut--start cut (romacs-video-cut--entry-at-point))))))
-        (should (equal (start "\"a") '(0 0)))
-        (should (equal (start "\"c") '(3 3)))
-        (should (equal (start "\"e") '(2.5 2.5)))
-        (should (equal (start ":sounds") '(0 0)))))))
+        (should (equal (start "\"a") '(0 0 0)))
+        (should (equal (start "\"c") '(3 3 3)))
+        (should (equal (start "\"e") '(2.5 2.5 2.5)))
+        (should (equal (start ":sounds") '(0 0 0)))))))
 
 (provide 'romacs-video-tests)
 ;;; romacs-video-tests.el ends here

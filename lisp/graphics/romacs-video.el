@@ -56,6 +56,14 @@
     (kill-buffer err)))
 
 (defun romacs-video--run (job args success &optional input)
+  "Run FilmCraft with ARGS and INPUT, then call SUCCESS with its output.
+A JOB cancelled between two steps ends here."
+  (if (eq (plist-get job :status) 'cancelled)
+      (romacs-video--finish job nil)
+    (romacs-video--start job args success input))
+  job)
+
+(defun romacs-video--start (job args success input)
   (let ((out (generate-new-buffer " *FilmCraft output*" t))
         (err (generate-new-buffer " *FilmCraft errors*" t))
         proc)
@@ -77,8 +85,7 @@
        (when proc (set-process-sentinel proc #'ignore) (delete-process proc))
        (kill-buffer out)
        (kill-buffer err)
-       (romacs-video--finish job nil (error-message-string failure))))
-    job))
+       (romacs-video--finish job nil (error-message-string failure))))))
 
 (put 'romacs-video--run 'romacs-lint-cost '(process . "starts FilmCraft asynchronously"))
 

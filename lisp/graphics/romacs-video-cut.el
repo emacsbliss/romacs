@@ -19,7 +19,8 @@
 (require 'romacs-media)
 
 (defconst romacs-video-cut--overlap 0.05
-  "Seconds a shot runs under the next, so rounding to frames leaves no gap.")
+  "Seconds a shot runs under the next or past the end, so rounding to frames
+leaves no gap.")
 
 (defun romacs-video-cut--check (entry keys)
   "Return ENTRY, a plist with a :file and numbers under KEYS."
@@ -57,16 +58,18 @@
     (+ (plist-get shot :at) (plist-get shot :for))))
 
 (defun romacs-video-cut--place (entry item track seconds)
-  "The step that puts ENTRY's ITEM on TRACK, using SECONDS of it, or all if nil."
+  "The step that puts ENTRY's ITEM on TRACK, using SECONDS of it, or all if nil.
+TRACK is a plist that names it for FilmCraft."
   (list :id "timeline.place"
-        :params (append (list :item item :track track :seconds (or (plist-get entry :at) 0)
+        :params (append track
+                        (list :item item :seconds (or (plist-get entry :at) 0)
                               :sourceIn (list :seconds (or (plist-get entry :from) 0)))
                         (when seconds (list :duration (list :seconds seconds))))))
 
-(defun romacs-video-cut--shot-steps (shot item last)
+(defun romacs-video-cut--shot-steps (shot item)
   (let* ((speed (or (plist-get shot :speed) 1))
-         (length (+ (plist-get shot :for) (if last 0 romacs-video-cut--overlap)))
-         (place (romacs-video-cut--place shot item "V1" (* speed length))))
+         (length (+ (plist-get shot :for) romacs-video-cut--overlap))
+         (place (romacs-video-cut--place shot item '(:track "V1") (* speed length))))
     (nconc (plist-get place :params) (list :audio :false :matchSequence t))
     ;; FilmCraft selects what it places, and these steps change the selection.
     (cl-list* place '(:id "clip.fitToFrame")
@@ -87,11 +90,13 @@ Each sound has a track of its own, so sounds can overlap."
     (cl-flet ((item (entry) (cdr (assoc (plist-get entry :file) items))))
       (append
        '((:id "file.newSequence" :params (:name "Cut")))
-       (cl-loop for (shot . more) on shots
-                append (romacs-video-cut--shot-steps shot (item shot) (null more)))
+       (cl-loop for shot in shots
+                append (romacs-video-cut--shot-steps shot (item shot)))
        (cl-loop for sound in sounds for n from 1
                 append (romacs-video-cut--sound-steps
-                        sound (item sound) (if (<= n 3) (format "A%d" n) "new")))))))
+                        sound (item sound)
+                        ;; A new sequence has three sound tracks.
+                        (if (<= n 3) (list :track (format "A%d" n)) (list :audioTrack "new"))))))))
 
 (defun romacs-video-cut--export (job project from to scale done)
   (let ((file (romacs-video--temporary job)))
@@ -144,7 +149,11 @@ SCALE of the full size.  Call DONE with OUTPUT once it is there."
 (defun romacs-video-cut--entry-at-point ()
   "The key and index of the shot or sound at point, as (:shots . 2), or nil."
   (save-excursion
-    (goto-char (max (point) (min (point-max) (1+ (save-excursion (back-to-indentation) (point))))))
+    ;; Beside a shot rather than in it, as after typing one, means the shot
+    ;; on this line.
+    (when (< (car (syntax-ppss)) 3)
+      (forward-line 0)
+      (search-forward "(:file" (line-end-position) t))
     (pcase (nth 9 (syntax-ppss))
       (`(,_ ,group ,entry . ,_)
        (goto-char group)
@@ -202,13 +211,18 @@ SCALE of the full size.  Call DONE with OUTPUT once it is there."
   "C-c C-c" #'romacs-video-cut-preview
   "C-c C-e" #'romacs-video-cut-export)
 
+(defun romacs-video-cut--saved ()
+  "Preview the saved cut.  The file is written, so only tell what is wrong."
+  (condition-case err (romacs-video-cut-preview)
+    (error (message "No preview: %s" (error-message-string err)))))
+
 ;;;###autoload
 (define-derived-mode romacs-video-cut-mode lisp-data-mode "Cut"
   "Cut a video.  Saving plays a small preview from the shot at point.
 `romacs-video-cut-render' says what a shot and a sound can have.
 
 \\{romacs-video-cut-mode-map}"
-  (add-hook 'after-save-hook #'romacs-video-cut-preview nil t))
+  (add-hook 'after-save-hook #'romacs-video-cut--saved nil t))
 
 ;;;###autoload
 (add-to-list 'auto-mode-alist '("\\.cut\\'" . romacs-video-cut-mode))
