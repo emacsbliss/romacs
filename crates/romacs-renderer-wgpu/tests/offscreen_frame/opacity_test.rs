@@ -172,22 +172,14 @@ fn child_background_alpha_and_frame_opacity_apply_once() {
     }
 }
 
+/// CHILD drawn at ALPHA with corners of RADIUS, or why its picture is refused.
+fn try_draw_popup(h: &mut Harness, child: &FrameGlyphBuffer, radius: f32, alpha: f32) -> Result<(), romacs_renderer_wgpu::BudgetExceeded> {
+    let whole = romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, px::of(W), px::of(H)).unwrap();
+    h.renderer.render_child_frame(&h.view, child, 0.0, 0.0, whole, &mut h.atlas, W, H, false, radius, alpha)
+}
+
 fn draw_popup(h: &mut Harness, child: &FrameGlyphBuffer, radius: f32, alpha: f32) {
-    h.renderer
-        .render_child_frame(
-            &h.view,
-            child,
-            0.0,
-            0.0,
-            romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, px::of(W), px::of(H)).unwrap(),
-            &mut h.atlas,
-            W,
-            H,
-            false,
-            radius,
-            alpha,
-        )
-        .expect("child picture admitted");
+    try_draw_popup(h, child, radius, alpha).expect("child picture admitted");
 }
 
 #[test]
@@ -242,6 +234,20 @@ fn in_gpu_budget_child(exact: &str) -> bool {
     false
 }
 
+/// A replacement fill at zero alpha must not punch a hole in PARENT. The
+/// contrasting frame background forces a face fill.
+fn clear_ink_leaves_no_hole(h: &mut Harness, parent: &FrameGlyphBuffer) {
+    let mut ink = picture();
+    ink.background = Color::RED;
+    ink.background_alpha = 0.0;
+    let view = h.view.clone();
+    render(h, parent, &view);
+    try_draw_popup(h, &ink, 0.0, 1.0).unwrap();
+    let data = read_back(h);
+    assert!(opaque_text(&data) > 0);
+    assert!(data.chunks_exact(4).all(|p| p[3] == 255));
+}
+
 /// Run in the bounded GPU lane with `ROMACS_GPU_BUDGET_MB=1`. Real held
 /// leases deny the required picture; no opaque substitute is rendered.
 #[test]
@@ -260,24 +266,9 @@ fn mandatory_child_picture_refusal_is_typed_and_recovers_after_lease_release() {
     let mut child = blank_frame();
     child.background = Color::GREEN;
     child.background_alpha = 0.5;
-    let draw = |h: &mut Harness, child: &FrameGlyphBuffer, alpha| {
-        h.renderer.render_child_frame(
-            &h.view,
-            child,
-            0.0,
-            0.0,
-            romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, px::of(W), px::of(H)).unwrap(),
-            &mut h.atlas,
-            W,
-            H,
-            false,
-            0.0,
-            alpha,
-        )
-    };
     let view = h.view.clone();
     render(&mut h, &parent, &view);
-    draw(&mut h, &child, 0.5).unwrap();
+    try_draw_popup(&mut h, &child, 0.0, 0.5).unwrap();
     let normal = read_back(&h);
     let held = h
         .renderer
@@ -287,32 +278,22 @@ fn mandatory_child_picture_refusal_is_typed_and_recovers_after_lease_release() {
     render(&mut h, &parent, &view);
     let before = read_back(&h);
     assert!(
-        draw(&mut h, &child, 0.5).is_err(),
+        try_draw_popup(&mut h, &child, 0.0, 0.5).is_err(),
         "mandatory refusal must reach caller"
     );
     assert_eq!(read_back(&h), before);
-    draw(&mut h, &child, 1.0).unwrap(); // Just its fill, even at half alpha.
+    try_draw_popup(&mut h, &child, 0.0, 1.0).unwrap(); // Just its fill, even at half alpha.
     let mixed = px(&read_back(&h), 48, 32);
     assert!(mixed[1] > 0 && mixed[2] > 0 && mixed[3] == 255);
     child.background_alpha = 1.0;
-    draw(&mut h, &child, 1.0).unwrap();
+    try_draw_popup(&mut h, &child, 0.0, 1.0).unwrap();
     assert_eq!(px(&read_back(&h), 48, 32), [0, 255, 0, 255]);
-    // A replacement fill at zero alpha must not punch a hole in the
-    // parent. The contrasting frame background forces a face fill.
-    let mut ink = picture();
-    ink.background = Color::RED;
-    ink.background_alpha = 0.0;
-    let view = h.view.clone();
-    render(&mut h, &parent, &view);
-    draw(&mut h, &ink, 1.0).unwrap();
-    let data = read_back(&h);
-    assert!(opaque_text(&data) > 0);
-    assert!(data.chunks_exact(4).all(|p| p[3] == 255));
+    clear_ink_leaves_no_hole(&mut h, &parent);
     drop(held);
     child.background_alpha = 0.5;
     let view = h.view.clone();
     render(&mut h, &parent, &view);
-    draw(&mut h, &child, 0.5).unwrap();
+    try_draw_popup(&mut h, &child, 0.0, 0.5).unwrap();
     assert_eq!(read_back(&h), normal);
 }
 
