@@ -26,7 +26,7 @@
     ("{\"note\":{\"type\":\"run\"},\"seq\":1,\"t\":1795099335.0}"
      . "[]")
     ("{\"in\":{\"message\":{\"content\":\"Run the Bash command: echo remote-ok\",\"role\":\"user\"},\"romacsRequest\":4,\"type\":\"user\"},\"seq\":2,\"t\":1795099335.1}"
-     . "[{\"type\":\"input\",\"seq\":2,\"time\":1795099335.1,\"text\":\"Run the Bash command: echo remote-ok\",\"images\":null,\"steer\":null,\"own\":null,\"messages\":null,\"request\":4}]")
+     . "[{\"type\":\"input\",\"seq\":2,\"time\":1795099335.1,\"text\":\"Run the Bash command: echo remote-ok\",\"images\":null,\"steer\":null,\"own\":null,\"messages\":null,\"request\":4,\"command\":null,\"arrivals\":null}]")
     ("{\"out\":{\"type\":\"stream_event\",\"parent_tool_use_id\":null,\"api_message_id\":\"msg_A\",\"event\":{\"type\":\"message_start\",\"message\":{\"id\":\"msg_A\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":69,\"cache_read_input_tokens\":31065,\"cache_creation\":{\"ephemeral_1h_input_tokens\":69,\"ephemeral_5m_input_tokens\":0}}}}},\"seq\":3,\"t\":1795099336.35}"
      . "[]")
     ("{\"out\":{\"type\":\"stream_event\",\"parent_tool_use_id\":null,\"api_message_id\":\"msg_A\",\"event\":{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"Bash\",\"input\":{}}}},\"seq\":4,\"t\":1795099336.36}"
@@ -44,9 +44,9 @@
     ("{\"out\":{\"type\":\"stream_event\",\"parent_tool_use_id\":null,\"api_message_id\":\"msg_B\",\"event\":{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" command printed `remote-ok`.\"}}},\"seq\":10,\"t\":1795099338.0}"
      . "[{\"type\":\"delta\",\"seq\":10,\"time\":1795099338.0,\"message\":\"msg_B\",\"text\":\" command printed `remote-ok`.\",\"parent\":null}]")
     ("{\"out\":{\"type\":\"assistant\",\"parent_tool_use_id\":null,\"message\":{\"id\":\"msg_B\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"The command printed `remote-ok`.\"}],\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":115,\"cache_read_input_tokens\":31134}}},\"seq\":11,\"t\":1795099338.04}"
-     . "[{\"type\":\"usage\",\"seq\":11,\"time\":1795099338.04,\"context_used\":31251},{\"type\":\"message-end\",\"seq\":11,\"time\":1795099338.04,\"message\":\"msg_B\",\"commentary\":null,\"parent\":null}]")
+     . "[{\"type\":\"usage\",\"seq\":11,\"time\":1795099338.04,\"context_used\":31251},{\"type\":\"message-end\",\"seq\":11,\"time\":1795099338.04,\"message\":\"msg_B\",\"commentary\":null,\"parent\":null,\"final\":null,\"delivery\":null}]")
     ("{\"out\":{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"The command printed `remote-ok`.\",\"duration_ms\":2908,\"total_cost_usd\":0.00715835,\"modelUsage\":{\"claude-haiku-5-5\":{\"contextWindow\":1000000}}},\"seq\":12,\"t\":1795099338.1}"
-     . "[{\"type\":\"done\",\"seq\":12,\"time\":1795099338.1,\"text\":\"The command printed `remote-ok`.\",\"error\":null,\"limit\":null,\"interrupted\":null,\"duration\":2.908,\"cost\":0.00715835,\"reason\":null}]")
+     . "[{\"type\":\"done\",\"seq\":12,\"time\":1795099338.1,\"text\":\"The command printed `remote-ok`.\",\"error\":null,\"limit\":null,\"interrupted\":null,\"duration\":2.908,\"cost\":0.00715835,\"reason\":null,\"message\":null}]")
     ("{\"exit\":0,\"seq\":13,\"t\":1795099340.0}"
      . "[{\"type\":\"exit\",\"seq\":13,\"time\":1795099340.0,\"status\":0}]"))
   "A Claude Code turn with a tool call, then a streamed reply, and its
@@ -57,7 +57,7 @@ run's exit: each record with what is sent for it.")
     ("{\"note\":{\"type\":\"run\"},\"seq\":1,\"t\":1795100000.0}"
      . "[]")
     ("{\"in\":{\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"th\",\"input\":[{\"type\":\"text\",\"text\":\"List the files\"}]},\"romacsRequest\":1},\"seq\":2,\"t\":1795100000.1}"
-     . "[{\"type\":\"input\",\"seq\":2,\"time\":1795100000.1,\"text\":\"List the files\",\"images\":null,\"steer\":null,\"own\":null,\"messages\":null,\"request\":1}]")
+     . "[{\"type\":\"input\",\"seq\":2,\"time\":1795100000.1,\"text\":\"List the files\",\"images\":null,\"steer\":null,\"own\":null,\"messages\":null,\"request\":1,\"command\":null,\"arrivals\":null}]")
     ("{\"out\":{\"method\":\"turn/started\",\"params\":{\"threadId\":\"th\",\"turn\":{\"id\":\"t1\"}}},\"seq\":3,\"t\":1795100000.2}"
      . "[]")
     ("{\"out\":{\"method\":\"item/started\",\"params\":{\"threadId\":\"th\",\"turnId\":\"t1\",\"item\":{\"type\":\"commandExecution\",\"id\":\"x\",\"command\":\"ls\",\"status\":\"inProgress\",\"aggregatedOutput\":null,\"exitCode\":null}}},\"seq\":4,\"t\":1795100000.3}"
@@ -69,11 +69,11 @@ run's exit: each record with what is sent for it.")
     ("{\"out\":{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"th\",\"turnId\":\"t1\",\"itemId\":\"m1\",\"delta\":\" file.\"}},\"seq\":7,\"t\":1795100000.6}"
      . "[{\"type\":\"delta\",\"seq\":7,\"time\":1795100000.6,\"message\":\"m1\",\"text\":\" file.\",\"parent\":null}]")
     ("{\"out\":{\"method\":\"item/completed\",\"params\":{\"threadId\":\"th\",\"turnId\":\"t1\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m1\",\"text\":\"One file.\"}}},\"seq\":8,\"t\":1795100000.7}"
-     . "[{\"type\":\"delta\",\"seq\":8,\"time\":1795100000.7,\"message\":\"m1\",\"text\":\"\\n\",\"parent\":null},{\"type\":\"message-end\",\"seq\":8,\"time\":1795100000.7,\"message\":\"m1\",\"commentary\":null,\"parent\":null}]")
+     . "[{\"type\":\"delta\",\"seq\":8,\"time\":1795100000.7,\"message\":\"m1\",\"text\":\"\\n\",\"parent\":null},{\"type\":\"message-end\",\"seq\":8,\"time\":1795100000.7,\"message\":\"m1\",\"commentary\":null,\"parent\":null,\"final\":null,\"delivery\":null}]")
     ("{\"out\":{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"th\",\"tokenUsage\":{\"last\":{\"totalTokens\":1200},\"total\":{\"totalTokens\":5000},\"modelContextWindow\":258000}}},\"seq\":9,\"t\":1795100000.8}"
      . "[{\"type\":\"usage\",\"seq\":9,\"time\":1795100000.8,\"context_used\":1200}]")
     ("{\"out\":{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"th\",\"turn\":{\"id\":\"t1\",\"status\":\"completed\",\"durationMs\":1500}}},\"seq\":10,\"t\":1795100000.9}"
-     . "[{\"type\":\"done\",\"seq\":10,\"time\":1795100000.9,\"text\":\"One file.\",\"error\":null,\"limit\":null,\"interrupted\":null,\"duration\":1.5,\"cost\":null,\"reason\":null}]"))
+     . "[{\"type\":\"done\",\"seq\":10,\"time\":1795100000.9,\"text\":\"One file.\",\"error\":null,\"limit\":null,\"interrupted\":null,\"duration\":1.5,\"cost\":null,\"reason\":null,\"message\":\"m1\"}]"))
   "A Codex turn with a command, then a streamed reply: each record with
 what is sent for it.")
 

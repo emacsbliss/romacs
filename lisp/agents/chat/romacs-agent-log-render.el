@@ -31,7 +31,6 @@
 (require 'romacs-agent-log-rounds)
 (require 'romacs-agent-log-steps)
 (require 'romacs-agent-log-work)
-(require 'romacs-agent-incoming)
 (require 'romacs-ui-card)
 
 ;;; Approvals and events
@@ -325,7 +324,7 @@ unless a note said who gave it, that it was answered."
 (defun romacs-agent-log--incomings (event)
   "What input EVENT brought from elsewhere, as plists of :from :state
 :text (`romacs-agent-log-rounds-incoming'), or nil for the user's own
-words: the messages Romacs delivered, else what its text says it is."
+words.  Older journal inputs carry their decoded arrivals."
   (if-let* ((messages (plist-get event :messages)))
       ;; Each as Romacs delivered it: whom from, a wake's state or the
       ;; message's kind, its own body.
@@ -333,7 +332,7 @@ words: the messages Romacs delivered, else what its text says it is."
                                 :state (or (plist-get (plist-get m :wake) :state) (plist-get m :kind))
                                 :text (or (plist-get m :text) (plist-get event :text))))
               messages)
-    (romacs-agent-incoming-of (plist-get event :text))))
+    (plist-get event :arrivals)))
 
 (defun romacs-agent-log--prompt (event)
   "Draw input EVENT: the user's message, opening a round, or what came

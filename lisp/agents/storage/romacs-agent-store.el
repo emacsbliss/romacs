@@ -173,6 +173,12 @@ Lisp caller's string can hold) goes to no harness and no store."
   "Path to session ID's kept queued messages file (`DIR/queued.json')."
   (expand-file-name "queued.json" (expand-file-name id (romacs-agent--state-root))))
 
+(defun romacs-agent-item-notice (item)
+  "The report marked on all of ITEM, never a user's draft."
+  (when-let* (((not (romacs-agent-item-user item))) (text (romacs-agent-item-text item))
+              (notice (get-text-property 0 'romacs-agent-notice text)))
+    (unless (next-single-property-change 0 'romacs-agent-notice text) notice)))
+
 (defun romacs-agent-store--item-object (item)
   "Encode queued ITEM as a JSON-serializable hash table."
   (romacs-mcp--object "id" (romacs-agent-item-id item)
@@ -183,6 +189,7 @@ Lisp caller's string can hold) goes to no harness and no store."
                       "messages" (vconcat (mapcar #'romacs-agent-store--message-object (romacs-agent-item-messages item)))
                       "own" (or (romacs-agent-item-own item) :null)
                       "user" (if (romacs-agent-item-user item) t :false)
+                      "notice" (or (romacs-agent-item-notice item) :null)
                       "sending" (if (memq (romacs-agent-item-held item) '(sending written)) t :false)
                       ;; An interrupt's: still first, and alone, after a restart.
                       "front" (if (romacs-agent-item-front item) t :false)))
@@ -241,6 +248,8 @@ Lisp caller's string can hold) goes to no harness and no store."
       (error "queued.json entry has invalid sending field"))
     (unless (memq front '(nil t :false))
       (error "queued.json entry has invalid front field"))
+    (when-let* ((notice (gethash "notice" object)) ((hash-table-p notice)))
+      (put-text-property 0 (length text) 'romacs-agent-notice notice text))
     (romacs-agent-item text
                        :images (append images nil) :skills (romacs-agent-store--queued-skills object)
                        :messages (mapcar #'romacs-agent-store--queued-message messages)
