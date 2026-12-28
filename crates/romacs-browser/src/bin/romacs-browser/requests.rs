@@ -174,7 +174,7 @@ pub fn launch_bootstrap(page: u64) {
     })
     .flatten();
     let Some((browser, url, frames)) = target else { return };
-    if let Some(frame) = browser.main_frame() { frames.bootstrap(&frame); }
+    frames.bootstrap();
     if adblock_cef::is_web_url(&url)
         && let Ok(url_json) = serde_json::to_string(&url)
         && let Some(host) = browser.host()

@@ -118,23 +118,21 @@ impl Frames {
         if let Ok(mut frames) = self.0.lock() { *frames = Registry::default(); }
     }
 
-    pub fn bootstrap(&self, frame: &Frame) {
-        let id = identifier(frame);
-        if let Ok(mut frames) = self.0.lock() { frames.documents.bootstrap(id); }
+    pub fn bootstrap(&self) {
+        if let Ok(mut frames) = self.0.lock() { frames.documents.bootstrap(); }
     }
 
-    pub fn start(&self, frame: &Frame) {
-        let main = frame.is_main() != 0;
+    pub fn start(&self, frame: &Frame, main: bool, url: &str) {
         let id = identifier(frame);
         let Ok(mut frames) = self.0.lock() else { return };
-        frames.documents.start(id, main);
+        frames.documents.start(id, main, url);
     }
 
-    pub fn capture(&self, frame: &Frame) -> Option<Capture> {
+    pub fn capture(&self, frame: &Frame, initiator: &str) -> Option<Capture> {
         let id = identifier(frame);
         let main = frame.is_main() != 0;
         let mut frames = self.0.lock().ok()?;
-        Some(Capture { evidence: frames.documents.capture(id, main)?, pending: OnceLock::new() })
+        Some(Capture { evidence: frames.documents.capture(id, main, initiator)?, pending: OnceLock::new() })
     }
 
     pub fn playback(&self, frame: &Frame, args: &ListValue) {
@@ -251,13 +249,6 @@ wrap_frame_handler! {
             let Ok(mut frames) = self.frames.0.lock() else { return };
             if main && reattached != 0 { frames.restore(&id); }
             if blank { frames.documents.commit(id); }
-        }
-        fn on_main_frame_changed(
-            &self, _browser: Option<&mut Browser>, old_frame: Option<&mut Frame>, new_frame: Option<&mut Frame>,
-        ) {
-            let (Some(old), Some(new)) = (old_frame, new_frame) else { return };
-            let (old, new) = (identifier(old), identifier(new));
-            if let Ok(mut frames) = self.frames.0.lock() { frames.documents.replace(&old, new); }
         }
         fn on_frame_detached(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>) {
             if let Some(frame) = frame {

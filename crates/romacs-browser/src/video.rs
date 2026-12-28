@@ -6,16 +6,30 @@ use std::sync::{Arc, Mutex, Weak};
 
 const MAX_FRAMES: usize = 64;
 
+/// Tuple origin as serialized by CEF (`scheme://host[:port]`).
+/// Opaque origins (`"null"`, `data:`, `file:`) cannot match a document.
+fn origin(url: &str) -> Option<String> {
+    let origin = url::Url::parse(url).ok()?.origin();
+    origin.is_tuple().then(|| origin.ascii_serialization())
+}
+
 #[derive(Default)]
 pub struct Documents<T> {
     main: String,
-    bootstrap: Option<Bootstrap>,
+    bootstrap: Bootstrap<T>,
     entries: BTreeMap<String, Frame<T>>,
 }
 
-struct Bootstrap {
-    blank: String,
-    incoming: Option<String>,
+// While the helper's temporary blank stands, IO can run the first parser's
+// main-frame requests before UI sees OnLoadStart (under either the blank's or
+// the new main frame's ID). Keep them hidden by initiator origin until the
+// first real main document starts, then hand over only its own origin.
+#[derive(Default)]
+enum Bootstrap<T> {
+    #[default]
+    Initial,
+    Active(BTreeMap<String, Arc<Mutex<T>>>),
+    Finished,
 }
 
 // The parser can request a resource before UI sees OnLoadStart.
@@ -35,37 +49,21 @@ impl<T: Default> Documents<T> {
     }
 
     /// Only the helper's temporary blank, never a document the user opened.
-    pub fn bootstrap(&mut self, id: String) {
-        if self.main.is_empty() && !id.is_empty() {
-            self.entries.remove(&id);
-            self.bootstrap = Some(Bootstrap { blank: id, incoming: None });
+    pub fn bootstrap(&mut self) {
+        if matches!(self.bootstrap, Bootstrap::Initial) {
+            self.entries.clear();
+            self.bootstrap = Bootstrap::Active(BTreeMap::new());
         }
     }
 
-    /// The new parser can start on IO while CEF still supplies the blank's
-    /// frame ID. On UI, CEF detaches that frame before naming its successor.
-    pub fn replace(&mut self, old: &str, new: String) {
-        let Some(bootstrap) = self.bootstrap.take() else { return };
-        if bootstrap.blank != old || bootstrap.incoming.is_some_and(|id| id != new) {
-            self.entries.remove(&bootstrap.blank);
-            return;
-        }
-        // Keep both IDs until start drops the blank. An IO callback may
-        // still be carrying its ID when this UI callback returns.
-        if let Some(pending) = self.entry(bootstrap.blank).map(|frame| Arc::clone(&frame.data))
-            && let Some(target) = self.entry(new)
-        {
-            target.data = pending;
-        }
-    }
-
-    pub fn capture(&mut self, mut id: String, main: bool) -> Option<Weak<Mutex<T>>> {
-        // IO can see both IDs before OnMainFrameChanged. Keep those requests
-        // together but invisible until CEF confirms the exact pair above.
-        if main && !id.is_empty() && let Some(boot) = &mut self.bootstrap
-            && id != boot.blank && *boot.incoming.get_or_insert_with(|| id.clone()) == id
-        {
-            id.clone_from(&boot.blank);
+    pub fn capture(&mut self, id: String, main: bool, initiator: &str) -> Option<Weak<Mutex<T>>> {
+        if id.is_empty() { return None }
+        if main && let Bootstrap::Active(by_origin) = &mut self.bootstrap {
+            let key = origin(initiator)?;
+            if by_origin.len() >= MAX_FRAMES && !by_origin.contains_key(&key) {
+                return None;
+            }
+            return Some(Arc::downgrade(by_origin.entry(key).or_default()));
         }
         Some(Arc::downgrade(&self.entry(id)?.data))
     }
@@ -80,13 +78,12 @@ impl<T: Default> Documents<T> {
         Some(&entry.data)
     }
 
-    pub fn start(&mut self, id: String, main: bool) {
-        // Without a swap, a distinct provisional ID was never confirmed.
-        if main && let Some(boot) = self.bootstrap.take() && boot.incoming.is_some() {
-            self.entries.remove(&boot.blank);
-        }
-        let pending = self.entries.remove(&id).filter(|frame| !frame.committed).unwrap_or_default();
+    pub fn start(&mut self, id: String, main: bool, url: &str) {
+        let mut pending = self.entries.remove(&id).filter(|frame| !frame.committed).unwrap_or_default();
         if main {
+            if let Bootstrap::Active(mut by_origin) = std::mem::replace(&mut self.bootstrap, Bootstrap::Finished) {
+                pending.data = origin(url).and_then(|key| by_origin.remove(&key)).unwrap_or_default();
+            }
             self.entries.clear();
             self.main.clone_from(&id);
         }
@@ -97,7 +94,7 @@ impl<T: Default> Documents<T> {
 
     pub fn detach(&mut self, id: &str) -> Option<impl Iterator<Item = (String, Arc<Mutex<T>>)>> {
         if id != self.main {
-            if self.bootstrap.as_ref().is_none_or(|boot| boot.blank != id) { self.entries.remove(id); }
+            self.entries.remove(id);
             return None;
         }
         self.main.clear();
@@ -116,18 +113,28 @@ impl<T: Default> Documents<T> {
 mod tests {
     use super::*;
 
+    const ORIGIN: &str = "https://player.test";
+
     #[test]
     fn early_request_through_the_temporary_main_frame() {
         let mut pages = Documents::<Vec<&str>>::default();
-        pages.bootstrap("blank".into());
-        let early = pages.capture("blank".into(), true).unwrap();
-        let incoming = pages.capture("first".into(), true).unwrap();
+        let prior = pages.capture("blank".into(), true, ORIGIN).unwrap();
+        pages.bootstrap();
+        assert!(prior.upgrade().is_none());
+        assert!(pages.capture("blank".into(), true, "null").is_none());
+        assert!(pages.capture(String::new(), true, ORIGIN).is_none());
+        let early = pages.capture("blank".into(), true, ORIGIN).unwrap();
+        let child = pages.capture("child".into(), false, ORIGIN).unwrap();
+        assert!(!early.ptr_eq(&child));
+        let foreign = pages.capture("blank".into(), true, "https://player.test:8443").unwrap();
+        let incoming = pages.capture("first".into(), true, ORIGIN).unwrap();
         drop(pages.detach("blank"));
-        pages.replace("blank", "first".into());
-        // IO can also arrive carrying the outgoing ID after the UI swap.
-        let racing = pages.capture("blank".into(), true).unwrap();
+        // IO can also arrive carrying the outgoing ID after detach.
+        let racing = pages.capture("blank".into(), true, ORIGIN).unwrap();
         assert_eq!(pages.visible().count(), 0);
-        pages.start("first".into(), true);
+        pages.start("first".into(), true, "https://player.test:443/watch");
+        assert!(foreign.upgrade().is_none());
+        assert!(child.upgrade().is_none());
         early.upgrade().expect("response after commit").lock().unwrap().push("dash");
         assert!(early.ptr_eq(&racing));
         assert!(early.ptr_eq(&incoming));
@@ -135,32 +142,44 @@ mod tests {
         assert_eq!(id, "first");
         assert_eq!(*data.lock().unwrap(), ["dash"]);
 
-        let late = pages.capture("first".into(), true).unwrap();
+        let stale = pages.capture("blank".into(), true, ORIGIN).unwrap();
+        assert!(!early.ptr_eq(&stale));
+        stale.upgrade().unwrap().lock().unwrap().push("stale");
+        pages.bootstrap();
+        assert_eq!(pages.visible().count(), 1);
+        let late = pages.capture("first".into(), true, ORIGIN).unwrap();
+        assert!(late.ptr_eq(&early));
         drop(pages.detach("first"));
-        pages.replace("first", "second".into());
-        pages.start("second".into(), true);
+        pages.bootstrap();
+        let between = pages.capture("first".into(), true, ORIGIN).unwrap();
+        between.upgrade().unwrap().lock().unwrap().push("between");
+        pages.start("second".into(), true, ORIGIN);
         assert!(late.upgrade().is_none());
+        assert!(stale.upgrade().is_none());
+        assert!(between.upgrade().is_none());
         assert!(pages.visible().all(|(_, data)| data.lock().unwrap().is_empty()));
     }
 
     #[test]
-    fn only_a_confirmed_pair_can_share_captures() {
-        let mut pages = Documents::<()>::default();
-        let prior = pages.capture("blank".into(), true).unwrap();
-        pages.bootstrap("blank".into());
-        let early = pages.capture("blank".into(), true).unwrap();
-        assert!(prior.upgrade().is_none());
-        let other = pages.capture("other".into(), true).unwrap();
-        let child = pages.capture("child".into(), false).unwrap();
-        drop(pages.detach("blank"));
-        pages.replace("blank", "first".into());
-        pages.start("first".into(), true);
-        assert!(early.upgrade().is_none() && other.upgrade().is_none() && child.upgrade().is_none());
+    fn opaque_and_bounded_bootstrap_captures() {
+        let mut opaque = Documents::<()>::default();
+        opaque.bootstrap();
+        assert!(opaque.capture("blank".into(), true, "null").is_none());
+        assert!(opaque.capture("blank".into(), true, "data:text/html,").is_none());
+        let early = opaque.capture("blank".into(), true, ORIGIN).unwrap();
+        opaque.start("first".into(), true, "data:text/html,");
+        assert!(early.upgrade().is_none());
 
-        let mut same = Documents::<()>::default();
-        same.bootstrap("blank".into());
-        let stray = same.capture("unrelated".into(), true).unwrap();
-        same.start("blank".into(), true);
-        assert!(stray.upgrade().is_none());
+        let mut bounded = Documents::<Vec<&str>>::default();
+        bounded.bootstrap();
+        let kept: Vec<_> = (0..MAX_FRAMES)
+            .map(|i| bounded.capture("blank".into(), true, &format!("https://host-{i}.test")).unwrap())
+            .collect();
+        let same = bounded.capture("blank".into(), true, "https://host-0.test:443").unwrap();
+        assert!(kept[0].ptr_eq(&same));
+        assert!(bounded.capture("blank".into(), true, "https://overflow.test").is_none());
+        bounded.start("first".into(), true, "https://host-0.test/watch");
+        assert!(kept[0].upgrade().is_some());
+        assert!(kept[1..].iter().all(|w| w.upgrade().is_none()));
     }
 }
