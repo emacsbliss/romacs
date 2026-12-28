@@ -498,6 +498,7 @@ impl ThreadComms {
             monitors_wanted: true,
             external_bindings: Arc::default(),
             keep_alive_without_frames: false,
+            launching_server: false,
             pixel_policy: crate::render_thread::PixelPolicy::Physical,
             maximize_primary: false,
             cmd_rx: self.cmd_rx,
@@ -558,6 +559,7 @@ pub(crate) struct RenderComms {
     pub(crate) external_bindings: Arc<crate::external_frames::Shared>,
     /// Daemon root, rather than the primary native frame, owns display lifetime.
     pub keep_alive_without_frames: bool,
+    pub launching_server: bool,
     pub cmd_rx: CommandReceiver,
     pub input_tx: Sender<InputEvent>,
     pub facts_tx: Sender<Fact>,
@@ -686,22 +688,21 @@ impl RenderComms {
         event: InputEvent,
         ingress: Option<romacs_display_protocol::frame_time::EventTime>,
     ) -> Option<romacs_display_protocol::input_progress::InputReceipt> {
-        let (event, receipt) = self.prepared_key_input(event, ingress, self.discard_generation())?;
+        let (event, receipt) = self.prepared_key_input(event, romacs_display_protocol::input_progress::InputDelivery::with_ingress(ingress), self.discard_generation())?;
         self.send_prepared(event);
         receipt
     }
 
-    /// Key EVENT, which the platform delivered at INGRESS in GENERATION,
+    /// Key EVENT, which the platform delivered in GENERATION with DELIVERY,
     /// ready to queue, with the receipt of a press: none when the quit hook
     /// took it. A key discarded since quits nothing.
     pub(super) fn prepared_key_input(
         &self,
         event: InputEvent,
-        ingress: Option<romacs_display_protocol::frame_time::EventTime>,
+        delivery: romacs_display_protocol::input_progress::InputDelivery,
         generation: u64,
     ) -> Option<(InputEvent, Option<romacs_display_protocol::input_progress::InputReceipt>)> {
-        let delivery = matches!(&event, InputEvent::Key { pressed: true, .. })
-            .then(|| romacs_display_protocol::input_progress::InputDelivery::with_ingress(ingress));
+        let delivery = matches!(&event, InputEvent::Key { pressed: true, .. }).then_some(delivery);
         let receipt = delivery.as_ref().map(romacs_display_protocol::input_progress::InputDelivery::receipt);
         if generation == self.discard_generation() && self.input_interrupt.as_ref().is_some_and(|hook| hook.interrupt(&event, receipt.as_ref())) {
             return None;

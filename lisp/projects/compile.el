@@ -2566,6 +2566,7 @@ Runs `compilation-mode-hook' with `run-mode-hooks' (which see).
   (setq-local window-point-insertion-type t)
   (setq-local switch-to-buffer-preserve-window-point nil)
   (setq-local tool-bar-map compilation-mode-tool-bar-map)
+  (romacs-set-page-default 160)         ; Code and messages after a file's name.
   (setq major-mode 'compilation-mode ; FIXME: Use define-derived-mode.
 	mode-name (or name-of-mode "Compilation"))
   (setq-local page-delimiter compilation-page-delimiter)

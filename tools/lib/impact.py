@@ -293,6 +293,8 @@ SOURCE_ERT = {source: tuple(f'test/romacs/lisp/{name}' for name in names) for so
     VM + 'prims/fileio.rs': ('draft-files-tests.el',),
     VM + 'prims/filesave.rs': ('draft-files-tests.el',),
     'doc/themes.org': ('romacs-theme-author-tests.el',),
+    'etc/manual.org': ('romacs-manual-tests.el',),
+    'etc/tutorial.org': ('romacs-tutorial-tests.el',),
 }.items()}
 
 

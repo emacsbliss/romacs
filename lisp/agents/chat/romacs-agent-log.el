@@ -764,7 +764,7 @@ under C-c as well."
 On the transcript's text:
 \\{romacs-agent-log-transcript-map}"
   :interactive nil
-  (setq-local truncate-lines nil word-wrap t nobreak-char-display nil romacs-measure romacs-agent-log-width line-spacing 0.12
+  (setq-local truncate-lines nil word-wrap t nobreak-char-display nil line-spacing 0.12
               romacs-agent-log--floating (romacs-agent-composer-active-p))
   ;; Floating mode keeps the chat buffer a pure read-only transcript so
   ;; stray keys (C-j, S-RET, quoted-insert) never insert past `--input'.

@@ -9,8 +9,14 @@ impl RenderApp {
     /// behind the monitors report a window made asks for: the frame's
     /// maker reads it next.
     pub(super) fn send_answers(&mut self, event_loop: &dyn winit::event_loop::ActiveEventLoop) {
+        // Dropping a cancelled surface leaves driver discovery running.
+        // Only the launch reply releases user init. Later Show stays async.
+        if self.comms.launching_server && !self.gpu_workers.idle() { return; }
         let answers = self.frame_windows.take_answers();
-        if !answers.is_empty() { self.want_monitors(); }
+        if !answers.is_empty() {
+            self.comms.launching_server = false;
+            self.want_monitors();
+        }
         self.publish_monitors(event_loop);
         for (request, made) in answers {
             self.comms.tell(crate::thread_comm::Fact::Reply { request, reply: crate::thread_comm::Reply::Done(made) });

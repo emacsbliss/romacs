@@ -37,6 +37,11 @@ is a size change even when the text stays the same width.")
 display's device scale (`romacs-device-scale') changed, once for each
 frame, after `window-size-change-functions' ran for the change.")
 
+(defvar romacs-window-left-hook nil
+  "Hook run in a buffer after a window that showed it, on any frame, may have
+gone or shows another now.  No other window's size need have changed, and
+the hooks local to a buffer say nothing of a window that went.")
+
 (defvar romacs--old-device-scale nil
   "The device scale as the last window change was recorded.")
 
@@ -160,7 +165,8 @@ then its `window-configuration-change-hook' when a window changed size
 or went; non-nil when `window-state-change-hook' is due."
   (let ((state (or selection-change buffer-change deleted size-change)))
     (when (or buffer-change deleted)
-      (romacs--window-change-globally 'window-buffer-change-functions frame))
+      (romacs--window-change-globally 'window-buffer-change-functions frame)
+      (romacs--window-left frame))
     (when size-change
       (romacs--window-change-globally 'window-size-change-functions frame))
     (when selection-change
@@ -179,7 +185,22 @@ or went; non-nil when `window-state-change-hook' is due."
 (defun romacs-window-old-buffers (frame)
   "The buffers FRAME's windows showed as the last change was recorded, its
 windows deleted since among them."
-  (mapcar #'cadr (nth 2 (assq frame romacs--window-change-record))))
+  ;; A frame can go before subr.el gives `cadr'.
+  (mapcar (lambda (state) (nth 1 state)) (nth 2 (assq frame romacs--window-change-record))))
+
+(defun romacs--window-left (frame)
+  "Run `romacs-window-left-hook' in each buffer FRAME's windows showed."
+  (let ((seen nil))
+    (dolist (buffer (romacs-window-old-buffers frame))
+      (when (and (buffer-live-p buffer) (not (memq buffer seen))
+                 (local-variable-p 'romacs-window-left-hook buffer))
+        (setq seen (cons buffer seen))
+        (with-current-buffer buffer
+          (romacs--window-change-call #'run-hooks 'romacs-window-left-hook))))))
+
+;; No plan has a frame that went.  This file runs before `add-hook' is there.
+(unless (memq #'romacs--window-left after-delete-frame-functions)
+  (setq after-delete-frame-functions (cons #'romacs--window-left after-delete-frame-functions)))
 
 (defun window-old-buffer (&optional window)
   "Return the old buffer displayed by WINDOW.

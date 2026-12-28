@@ -95,7 +95,8 @@
 (define-derived-mode romacs-model-view-mode special-mode "Model"
   "Major mode of a standalone native model buffer.
 \\{romacs-model-view-mode-map}"
-  :interactive nil)
+  :interactive nil
+  (romacs-set-page-default nil))
 
 ;;;; Insertion
 

@@ -356,6 +356,9 @@ fn run(
                 if !accept_input(&mut held, out, cutoff, event) { return kept.abandon(); }
             } else {
                 input_open = false;
+                // The input disconnect can win the select over a final
+                // readiness reply, with the close still held for delivery.
+                for fact in facts.try_iter() { kept.take(fact); }
                 kept.abandon();
             }
         } else if index == room {

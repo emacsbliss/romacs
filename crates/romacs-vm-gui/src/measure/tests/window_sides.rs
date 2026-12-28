@@ -96,6 +96,12 @@ fn a_page_is_centred_only_in_a_window_as_wide_as_its_frame() {
         let shown_in = if layout.contains("side-window") { 1 } else { windows };
         assert_eq!(h.eval(pages), format!("({})", vec![page; shown_in].join(" ")), "{layout}");
     }
+    // A child frame is sized to its text: a page would cut a wider menu off.
+    let child = "(let ((w (frame-root-window (romacs--create-frame `((parent-frame . ,(selected-frame)) (minibuffer . ,(minibuffer-window))
+        (width . (text-pixels . 600)) (height . (text-pixels . 160)) (left . 0) (top . 0))))))
+      (set-window-buffer w (current-buffer))
+      (list (> (window-body-width w t) (* 40 (frame-char-width))) (window-measure-room w)))";
+    assert_eq!(h.eval(child), "(t 0)");
 }
 
 /// A larger default face makes the frame's character larger at the next

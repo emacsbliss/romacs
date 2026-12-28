@@ -343,8 +343,8 @@ Optionally use old comment from FILE as initial value."
   "Edit the comments and tags of images.  A comma separates tags.
 \\{image-dired-edit-mode-map}"
   :interactive nil
-  (setq-local romacs-measure nil
-              header-line-format
+  (romacs-set-page-default nil)
+  (setq-local header-line-format
               '((:eval (romacs-key-hints-after
                         " " '((image-dired-edit-save . "save") (image-dired-edit-cancel . "cancel")
                               (image-dired-edit-next . "next field"))
