@@ -136,16 +136,12 @@
           (when (and worker (process-live-p worker)) (delete-process worker))
           (when (buffer-live-p reader) (kill-buffer reader)))))))
 
-(defun romacs-agent-compressed--claude (root id)
-  "Write a Claude segment under ROOT for ID."
+(defun romacs-agent-compressed--switched-chat (session root id)
+  "Open SESSION on a Claude segment after the earlier Codex archive."
   (let ((file (expand-file-name (concat "projects/sample/" id ".jsonl") root)))
     (make-directory (file-name-directory file) t)
     (with-temp-file file
-      (insert "{\"type\":\"user\",\"message\":{\"content\":\"Later prompt\"}}\n"))))
-
-(defun romacs-agent-compressed--switched-chat (session root id)
-  "Open SESSION on a Claude segment after the earlier Codex archive."
-  (romacs-agent-compressed--claude root id)
+      (insert "{\"type\":\"user\",\"message\":{\"content\":\"Later prompt\"}}\n")))
   (setf (romacs-agent-harness session) 'claude)
   (romacs-agent--set-segments session (list (list :harness 'codex :id id :config-dir root)
                                             (list :harness 'claude :id id :config-dir root)))
@@ -336,11 +332,12 @@ sys.stdin.read(1)" cache)))
           (should-not (string-search copy (buffer-string))))
         (romacs-agent-compressed--resume session plain copy 'restored)))))
 
-(defun romacs-agent-compressed--journal (root start count)
-  "Write COUNT complete Agy turns starting with question START under ROOT."
+(defun romacs-agent-compressed--journal (root previous)
+  "Write Agy's run note and twelve turns after PREVIOUS stored requests."
   (with-temp-file (expand-file-name "journal.jsonl" root)
-    (dotimes (n count)
-      (let* ((i (+ start n)) (seq (* i 3)))
+    (insert (format "{\"seq\":%d,\"t\":1.0,\"note\":{\"type\":\"run\",\"harness\":\"agy\"}}\n" (1+ previous)))
+    (dotimes (n 12)
+      (let ((i (+ previous n 1)) (seq (+ previous 1 (* n 3))))
         (insert (format "{\"seq\":%d,\"t\":1.0,\"in\":{\"method\":\"session/prompt\",\"id\":\"session/prompt:%d\",\"romacsRequest\":%d,\"params\":{\"prompt\":[{\"type\":\"text\",\"text\":\"Question %d\"}]}}}\n"
                         (1+ seq) i (1+ i) i)
                 (format "{\"seq\":%d,\"t\":1.0,\"out\":{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Answer\"}}}}}\n"
@@ -348,54 +345,88 @@ sys.stdin.read(1)" cache)))
                 (format "{\"seq\":%d,\"t\":1.0,\"out\":{\"id\":\"session/prompt:%d\",\"result\":{\"stopReason\":\"end_turn\"}}}\n"
                         (+ seq 3) i))))))
 
+(defun romacs-agent-compressed--cancel-prefix (chat)
+  "Cancel the import at the start of CHAT's records, then retry it."
+  (let ((inhibit-quit nil))
+    (romacs-agent-compressed--quit-opening
+     (lambda () (with-current-buffer chat (romacs-agent-log-earlier))))
+    (with-current-buffer chat
+      (should-not (string-search "First prompt" (buffer-string)))
+      (romacs-agent-log-earlier)
+      (should (= 1 (how-many "First prompt" (point-min) (point-max))))
+      (should (= 1 (how-many "Last reply" (point-min) (point-max))))
+      (should-not romacs-agent-log--from))))
+
 (ert-deftest romacs-agent-compressed-journal-prefix ()
   "Reaching an imported archive from a journal must not mask quit."
   (romacs-agent-compressed--with
     (require 'romacs-agent-agy)
     (setq session (romacs-agent--make :id id :harness 'agy :provider "agy" :dir root :cwd root :state 'ended
                                      :imported (list :harness 'codex :path archive)))
-    (romacs-agent-compressed--journal root 0 12)
-    (let ((unpack (symbol-function 'romacs-agent-codex-history--unpack))
-          (inhibit-quit nil))
-      (setq chat (romacs-agent-log-chat session))
-      (with-current-buffer chat
-        (should romacs-agent-log--from)
-        (cl-letf (((symbol-function 'romacs-agent-codex-history--unpack)
-                   (lambda (path) (should-not inhibit-quit) (funcall unpack path))))
-          (while romacs-agent-log--from (romacs-agent-log-earlier)))
-        (should (string-search "First prompt" (buffer-string)))
-        (should (string-search "Question 0" (buffer-string)))))))
+    (romacs-agent-compressed--journal root 0)
+    (setq chat (romacs-agent-log-chat session))
+    (with-current-buffer chat
+      (while romacs-agent-log--transcript (romacs-agent-log-earlier))
+      (romacs-agent-compressed--cancel-prefix chat)
+      (should (string-search "Question 1\n" (buffer-string))))))
 
-(ert-deftest romacs-agent-compressed-records-before-segments ()
-  "Read all journal and SQLite turns before the earlier Codex segment."
+(defun romacs-agent-compressed--switch (session root id same)
+  "Switch SESSION to Agy with the SAME turns or other turns in its Claude log."
+  (require 'romacs-agent-renew)
+  (require 'romacs-agent-agy)
+  (require 'romacs-agent-claude)
+  (let ((file (expand-file-name (concat "projects/sample/" id ".jsonl") root))
+        (journal (expand-file-name "journal.jsonl" root))
+        (romacs-agent-providers '(("agy") ("claude")))
+        (target '(:provider "agy" :harness agy)))
+    (with-temp-file (expand-file-name "manifest.json" root) (insert "{}"))
+    (make-directory (file-name-directory file) t)
+    (with-temp-file file
+      (dotimes (i 60)
+        (insert (format "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"%s %d\"}}\n"
+                        (if same "Question" "Other") (1+ i)))))
+    (with-temp-file journal
+      (dotimes (i 60)
+        (insert (format "{\"seq\":%d,\"t\":1.0,\"in\":{\"type\":\"user\",\"romacsRequest\":%d,\"message\":{\"role\":\"user\",\"content\":\"Question %d\"}}}\n"
+                        (1+ i) (1+ i) (1+ i)))))
+    (romacs-agent-test-import session)
+    (romacs-agent-renew--commit-switch session target "next")
+    (romacs-agent-renew--switch-to session target)
+    (setf (romacs-agent-harness-session session) "next")
+    (should (equal (mapcar (lambda (seg) (plist-get seg :harness)) (romacs-agent-segments session))
+                   '(claude agy)))
+    (romacs-agent-compressed--journal root 60)))
+
+(defun romacs-agent-compressed--stored-turns (same)
+  "All stored prompts precede the journal once, regardless of the switch."
   (romacs-agent-test-with-store
     (romacs-agent-compressed--with
-      (require 'romacs-agent-agy)
-      (romacs-agent-compressed--claude root id)
-      (setq session (romacs-agent--make :id id :harness 'agy :provider "agy" :harness-session "next"
-                                        :dir root :cwd root :state 'ended
-                                        :imported (list :harness 'codex :path archive)))
-      (romacs-agent--set-segments session (list (list :harness 'codex :id id :config-dir root)
-                                                (list :harness 'claude :id id :config-dir root)
-                                                (list :harness 'agy :id "next")))
-      (romacs-agent-compressed--journal root 0 60)
-      (romacs-agent-test-import session)
-      (romacs-agent-compressed--journal root 60 12)
-      (let ((romacs-agent-log-turns 10)
-            (romacs-agent-history-page '(1 65536 65536)))
+      (setq session (romacs-agent--make :id id :harness 'claude :provider "claude" :harness-session id
+                                        :dir root :cwd root :config-dir root :state 'ended
+                                        :imported (unless same (list :harness 'codex :path archive))))
+      (romacs-agent-compressed--switch session root id same)
+      (let ((romacs-agent-log-records 10))
         (setq chat (romacs-agent-log-chat session))
         (with-current-buffer chat
-          (should (string-search "Question 71" (buffer-string)))
-          (cl-loop repeat 30 while romacs-agent-log--from do (romacs-agent-log-earlier))
-          (should-not romacs-agent-log--from)
+          (should (string-search "Question 72" (buffer-string)))
+          (cl-loop repeat 30
+                   while (and romacs-agent-log--from
+                              (or same romacs-agent-log--transcript (numberp romacs-agent-log--from)))
+                   do (romacs-agent-log-earlier))
           (should (= 72 (how-many "Question [0-9]+" (point-min) (point-max))))
+          (unless same (romacs-agent-compressed--cancel-prefix chat))
+          (should-not romacs-agent-log--from)
+          (should-error (romacs-agent-log-earlier) :type 'user-error)
           (goto-char (point-min))
-          (should (search-forward "First prompt" nil t))
-          (should (search-forward "Last reply" nil t))
-          (should (search-forward "Later prompt" nil t))
           (dotimes (i 72)
             (should (re-search-forward "Question \\([0-9]+\\)" nil t))
-            (should (= i (string-to-number (match-string 1))))))))))
+            (should (= (1+ i) (string-to-number (match-string 1))))))))))
+
+(ert-deftest romacs-agent-compressed-stored-switch ()
+  (romacs-agent-compressed--stored-turns t))
+
+(ert-deftest romacs-agent-compressed-stored-import ()
+  (romacs-agent-compressed--stored-turns nil))
 
 (ert-deftest romacs-agent-compressed-segment-enrichment-failure ()
   (romacs-agent-compressed--with
