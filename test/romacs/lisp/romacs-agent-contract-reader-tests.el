@@ -294,6 +294,9 @@
          (session (romacs-agent-reader-tests--switch-log harness dir file brief))
          (transcript (list :path file :session session))
          (body (make-string 760000 ?x)))
+    ;; A parent arriving after the handoff cannot replace it as the opening order.
+    (let ((order (romacs-agent-make-message "m-1" "parent" '(:session "p" :name "Lead") nil "Check this")))
+      (romacs-agent-verdict--send session file (romacs-agent-item "Check this" :messages (list order))))
     (romacs-agent-verdict--send session file (romacs-agent-item "First follow-up" :user t))
     (dolist (id '("a" "b" "c"))
       (if (eq harness 'codex)

@@ -125,6 +125,7 @@
                  (romacs-agent-delegation-tests--prompt session t t)))
          (romacs-agent-history-page '(1 1 524288))
          (fill (symbol-function 'romacs--harness-log-fill))
+         (romacs-agent--audit-counts (make-hash-table :test #'equal))
          (pages 0))
     (unwind-protect
         (progn
@@ -139,6 +140,7 @@
                        (apply fill args))))
             (let ((opening (romacs-agent-history-opening 'codex (list :path file :session session))))
               (should (equal (mapcar (lambda (ev) (plist-get ev :text)) opening) '("Inspect this.")))
+              (should-not (gethash '(codex "writing") romacs-agent--audit-counts))
               (if legacy (should (= 1 pages))
                 (should (romacs-agent-transcript-parent-p (car opening)))
                 ;; One input page, then at most 32 pages of 128 KiB.
@@ -150,6 +152,26 @@
 
 (ert-deftest romacs-agent-delegation-legacy ()
   (romacs-agent-delegation-tests--bounded t))
+
+(ert-deftest romacs-agent-delegation-writing ()
+  (let* ((dir (make-temp-file "writing" t))
+         (file (expand-file-name "log" dir))
+         (session (romacs-agent--make :id "v" :dir dir :harness 'codex :state 'idle :options '(:parent "p")))
+         (log (list :path file :session session))
+         (romacs-agent--unread-seen (make-hash-table :test #'equal))
+         (rows nil)
+         (romacs-agent-unread-function (lambda (harness reason) (push (list harness reason) rows))))
+    (unwind-protect
+        (progn
+          (romacs-agent-verdict--send session file (romacs-agent-delegation-tests--prompt session t t))
+          (write-region "{\"type\":\"turn_context\"}\n" nil file t 'silent)
+          (let ((size (file-attribute-size (file-attributes file))))
+            (romacs-agent-history-opening 'codex (plist-put (copy-sequence log) :size (- size 2)))
+            (should-not rows))
+          (write-region "{\"type\":" nil file t 'silent)
+          (romacs-agent-history-opening 'codex log)
+          (should (equal rows '((codex "writing")))))
+      (delete-directory dir t))))
 
 (provide 'romacs-agent-contract-delegation-tests)
 ;;; romacs-agent-contract-delegation-tests.el ends here

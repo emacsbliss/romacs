@@ -118,9 +118,8 @@ pub struct Page {
     /// short before a later log began.
     pub torn: usize,
     pub unread: BTreeMap<String, usize>,
-    /// The snapshot ends in a line still being written (the session's last
-    /// log's, never read): the chat says one is coming.  Every fill says
-    /// it, whichever way and wherever it reads.
+    /// The snapshot reaches the last log's EOF inside an unfinished line.
+    /// Every fill reports it so the chat can say a line is coming.
     pub writing: bool,
 }
 
@@ -223,6 +222,7 @@ impl Transcript {
     /// A log that cannot be opened or read.
     pub fn open_with(logs: &[Log], token: u64, format: Format) -> Result<(Transcript, Option<u64>), Error> {
         let mut segments = Vec::new();
+        let mut writing = false;
         for log in logs {
             // HOST(File::open, block): a harness log its caller names; an open by path, which a FIFO there would block
             let file = File::open(&log.path)?;
@@ -235,11 +235,13 @@ impl Transcript {
             let size = meta.len();
             let end = log.end.map_or(size, |end| end.min(size));
             let ended = ends_line(&file, end, &mut 0)?;
+            // A shorter snapshot can cut a complete line. Only the last log's EOF signals a writer.
+            writing = end == size && !ended;
             segments.push(Segment { file, end, ended });
         }
         let hi = (segments.len().saturating_sub(1), segments.last().map_or(0, |s| s.end));
         let ended = segments.last().is_none_or(|s| s.ended);
-        let mut transcript = Transcript { format, segments, hole: None, writing: !ended };
+        let mut transcript = Transcript { format, segments, hole: None, writing };
         let hole = Hole { lo: (0, 0), hi, ended, above: None, below: Vec::new(), down: None, up: None };
         let token = transcript.normalize(hole).map(|hole| {
             transcript.hole = Some((token, hole));
