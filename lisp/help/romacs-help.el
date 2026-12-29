@@ -121,11 +121,189 @@ taking the default, and no run crossing into the raw 8-bit characters
             (push run split)))
         (nreverse split)))))
 
+(defun romacs-help--dynamic-binding-p (value)
+  "Non-nil if keymap binding VALUE uses a menu-item `:filter' or exceeds depth."
+  (let ((steps 0) (dynamic nil))
+    (while (and (not dynamic) (consp value) (< steps 64))
+      (setq steps (1+ steps))
+      (cond
+       ((eq (car value) 'menu-item)
+        (let ((tail (cdr value)))
+          (if (not (consp tail))
+              (setq value nil)
+            (let* ((defn (cdr tail))
+                   (props (cdr-safe defn))
+                   (psteps 0))
+              (while (and (consp props) (consp (cdr props)) (< psteps 1024))
+                (when (eq (car props) :filter)
+                  (setq dynamic t))
+                (setq props (cdr props) psteps (1+ psteps)))
+              (when (or (>= psteps 1024) (and props (not (consp props))))
+                (setq dynamic t))
+              (setq value (if (consp defn) (car defn) defn))))))
+       ((stringp (car value))
+        (setq value (cdr value)))
+       (t (setq value nil))))
+    (or dynamic (>= steps 64))))
+
+(defun romacs-help--resolve-static-keymap (object)
+  "Resolve OBJECT to a keymap cons without autoloading, or nil."
+  (let ((steps 0) (cur object))
+    (while (and (symbolp cur) cur (< steps 64))
+      (setq cur (and (fboundp cur) (symbol-function cur))
+            steps (1+ steps)))
+    (and (consp cur) (eq (car cur) 'keymap) cur)))
+
+(defun romacs-help--collect-char-table-boundaries (table add-fn)
+  "Collect static character boundaries from char-table TABLE via ADD-FN."
+  (let ((cur table) (steps 0))
+    (while (and cur (< steps 64))
+      (when (romacs-help--dynamic-binding-p (char-table-range cur nil))
+        (throw 'dynamic nil))
+      (setq cur (char-table-parent cur) steps (1+ steps)))
+    (when cur (throw 'dynamic nil)))
+  (map-char-table
+   (lambda (key value)
+     (when (romacs-help--dynamic-binding-p value)
+       (throw 'dynamic nil))
+     (if (consp key)
+         (let ((from (car key)) (to (cdr key)))
+           (funcall add-fn from)
+           (funcall add-fn (1+ to)))
+       (funcall add-fn key)
+       (funcall add-fn (1+ key))))
+   table))
+
+(defun romacs-help--collect-vector-boundaries (vec add-fn)
+  "Collect static character boundaries from keymap vector VEC via ADD-FN."
+  (let ((len (length vec)))
+    (when (> len 0)
+      (funcall add-fn 0)
+      (funcall add-fn len)
+      (dotimes (idx len)
+        (let ((val (aref vec idx)))
+          (when (romacs-help--dynamic-binding-p val)
+            (throw 'dynamic nil))
+          (when (and (> idx 0) (not (eq val (aref vec (1- idx)))))
+            (funcall add-fn idx)))))))
+
+(defun romacs-help--collect-keymap-entry (entry add-fn visited depth)
+  "Collect static character boundaries from one keymap ENTRY."
+  (cond
+   ((consp entry)
+    (let ((key (car entry)) (val (cdr entry)))
+      (cond
+       ((eq key 'keymap)
+        (romacs-help--collect-keymap-boundaries entry add-fn visited (1+ depth)))
+       ((eq key t)
+        (when (romacs-help--dynamic-binding-p val) (throw 'dynamic nil)))
+       ((fixnump key)
+        (when (romacs-help--dynamic-binding-p val) (throw 'dynamic nil))
+        (when (<= 0 key (max-char))
+          (funcall add-fn key)
+          (funcall add-fn (1+ key))))
+       ((and (consp key) (fixnump (car key)) (fixnump (cdr key)))
+        (when (romacs-help--dynamic-binding-p val) (throw 'dynamic nil))
+        (let ((from (car key)) (to (cdr key)))
+          (when (and (<= from (max-char)) (>= to 0))
+            (funcall add-fn (max 0 from))
+            (funcall add-fn (1+ to))))))))
+   ((char-table-p entry)
+    (romacs-help--collect-char-table-boundaries entry add-fn))
+   ((vectorp entry)
+    (romacs-help--collect-vector-boundaries entry add-fn))
+   ((stringp entry) nil)
+   ((symbolp entry)
+    (let ((resolved (romacs-help--resolve-static-keymap entry)))
+      (cond
+       (resolved
+        (romacs-help--collect-keymap-boundaries resolved add-fn visited (1+ depth)))
+       ((and (fboundp entry) (eq (car-safe (symbol-function entry)) 'autoload))
+        (throw 'dynamic nil)))))
+   (t (throw 'dynamic nil))))
+
+(defun romacs-help--collect-keymap-boundaries (map add-fn visited depth)
+  "Collect static character boundaries from keymap MAP via ADD-FN."
+  (when (> depth 64) (throw 'dynamic nil))
+  (unless (memq map (car visited))
+    (push map (car visited))
+    (let ((tail (cdr map)) (steps 0))
+      (while tail
+        (setq steps (1+ steps))
+        (when (> steps 100000) (throw 'dynamic nil))
+        (cond
+         ((not (consp tail))
+          (let ((parent (romacs-help--resolve-static-keymap tail)))
+            (unless parent (throw 'dynamic nil))
+            (romacs-help--collect-keymap-boundaries parent add-fn visited (1+ depth))
+            (setq tail nil)))
+         ((eq (car tail) 'keymap)
+          (romacs-help--collect-keymap-boundaries tail add-fn visited (1+ depth))
+          (setq tail nil))
+         (t
+          (romacs-help--collect-keymap-entry (car tail) add-fn visited depth)
+          (setq tail (cdr tail))))))))
+
+(defun romacs-help--sorted-unique-vector (points)
+  "Return sorted deduplicated vector of fixnums from POINTS."
+  (let ((sorted (sort points #'<))
+        (unique nil)
+        (prev nil))
+    (dolist (pos sorted)
+      (unless (eq pos prev)
+        (push pos unique)
+        (setq prev pos)))
+    (vconcat (nreverse unique))))
+
+(defun romacs-help--shadow-boundaries (shadow)
+  "Return sorted boundary vector for static SHADOW maps, or nil if dynamic.
+An empty SHADOW returns `[]'."
+  (if (null shadow)
+      []
+    (let ((root (or (romacs-help--resolve-static-keymap shadow)
+                    (and (consp shadow) (cons 'keymap shadow)))))
+      (when root
+        (let ((points (list nil))
+              (visited (list nil)))
+          (when (catch 'dynamic
+                  (romacs-help--collect-keymap-boundaries
+                   root (lambda (pos) (push pos (car points))) visited 0)
+                  t)
+            (romacs-help--sorted-unique-vector (car points))))))))
+
+(defun romacs-help--range-shadow-end (shadow from to shadowed-by boundaries)
+  "Return the last index in [FROM, TO] sharing SHADOWED-BY in SHADOW.
+Uses static BOUNDARIES vector when non-nil, else walks each code."
+  (cond
+   ((null boundaries)
+    (let ((j (1+ from)))
+      (while (<= j to)
+        (unless (equal (romacs-help--shadow-lookup shadow (vector j)) shadowed-by)
+          (setq to (1- j)))
+        (setq j (1+ j)))
+      to))
+   ((zerop (length boundaries)) to)
+   (t
+    (let ((lo 0) (hi (length boundaries)))
+      (while (< lo hi)
+        (let ((mid (/ (+ lo hi) 2)))
+          (if (<= (aref boundaries mid) from)
+              (setq lo (1+ mid))
+            (setq hi mid))))
+      (let ((len (length boundaries)))
+        (while (and (< lo len) (<= (aref boundaries lo) to))
+          (let ((j (aref boundaries lo)))
+            (unless (equal (romacs-help--shadow-lookup shadow (vector j)) shadowed-by)
+              (setq to (1- j))))
+          (setq lo (1+ lo))))
+      to))))
+
 (defun romacs-help--describe-entry (state from definition last)
   "Describe DEFINITION, bound from FROM in the vector STATE describes, as
 one entry; return the last index it covers, LAST at most
 \(describe_vector's loop body)."
-  (pcase-let* ((`(,vector ,prefix ,describer ,element ,partial ,shadow ,entire-map ,keymap-p ,mention-shadow ,elt-prefix ,first) state)
+  (pcase-let* ((`(,vector ,prefix ,describer ,element ,partial ,shadow ,entire-map ,keymap-p ,mention-shadow ,elt-prefix ,first . ,rest) state)
+              (shadow-boundaries (car rest))
               ;; A char-table's run is one entry up to its end; a vector's
               ;; slots join below.
               (i (if (char-table-p vector) (1- last) from)) (shadowed-by nil) (this-shadowed nil))
@@ -151,11 +329,7 @@ one entry; return the last index it covers, LAST at most
                    (or (not (eq describe-bindings-check-shadowing-in-ranges 'ignore-self-insert))
                        (not (eq definition 'self-insert-command))))
           ;; The range ends before its first key shadowed otherwise.
-          (let ((j (1+ from)))
-            (while (<= j i)
-              (unless (equal (romacs-help--shadow-lookup shadow (vector j)) shadowed-by)
-                (setq i (1- j)))
-              (setq j (1+ j)))))
+          (setq i (romacs-help--range-shadow-end shadow from i shadowed-by shadow-boundaries)))
         (when (/= i from)
           (insert " .. ")
           (when elt-prefix (insert elt-prefix))
@@ -175,8 +349,11 @@ definition and DESCRIBER (keymap.c describe_vector)."
   (let* ((elt-prefix (and (not keymap-p) prefix (> (length prefix) 0)
                           (concat (key-description prefix) " ")))
          (prefix (and keymap-p prefix))
+         (shadow-boundaries (and (char-table-p vector)
+                                 describe-bindings-check-shadowing-in-ranges
+                                 (romacs-help--shadow-boundaries shadow)))
          (state (list vector prefix describer element partial shadow entire-map keymap-p mention-shadow
-                      elt-prefix (list t))))
+                      elt-prefix (list t) shadow-boundaries)))
     (if (char-table-p vector)
         (dolist (run (romacs-help--char-table-ranges vector))
           (let ((from (car run)) (to (nth 1 run)) (definition (keymap--get-keyelt (nth 2 run) nil)))

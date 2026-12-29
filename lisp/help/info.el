@@ -4674,6 +4674,37 @@ cross-references even in `Info-hide-note-references' is non-nil.
 This is because some rare nodes describe how cross-references work,
 and so should be rendered as makeinfo produced them.")
 
+(defun Info--visited-node-sets ()
+  "Return (INTERNAL . EXTERNAL) hash sets of visited Info nodes, or nil.
+INTERNAL holds `(FILE . NODE)' keys for exact file matches.
+EXTERNAL holds `(NONDIR . NODE)' keys for basename file matches."
+  (when (and Info-fontify-visited-nodes Info-history-list)
+    (let* ((size (length Info-history-list))
+           (internal (make-hash-table :test #'equal :size size))
+           (external (make-hash-table :test #'equal :size size)))
+      (dolist (entry Info-history-list (cons internal external))
+        (let ((hfile (car entry))
+              (hnode (nth 1 entry)))
+          (when (or (stringp hnode) (symbolp hnode))
+            (let ((name (if (symbolp hnode) (symbol-name hnode) hnode)))
+              (puthash (cons hfile name) t internal)
+              (puthash (cons (if (stringp hfile)
+                                 (file-name-nondirectory hfile)
+                               hfile)
+                             name)
+                       t external))))))))
+
+(defun Info--node-visited-p (node visited-sets)
+  "Return non-nil if Info reference NODE is recorded in VISITED-SETS."
+  (when visited-sets
+    (save-match-data
+      (if (string-match "(\\([^)]+\\))\\([^)]*\\)" node)
+          (let ((file (file-name-nondirectory (match-string-no-properties 1 node)))
+                (target (match-string-no-properties 2 node)))
+            (gethash (cons file (if (equal target "") "Top" target))
+                     (cdr visited-sets)))
+        (gethash (cons Info-current-file node) (car visited-sets))))))
+
 (defun Info-fontify-node ()
   "Fontify the node."
   (save-excursion
@@ -4691,6 +4722,9 @@ and so should be rendered as makeinfo produced them.")
                  (or (eq Info-fontify-maximum-menu-size t)
 		     (< (- (point-max) (point-min))
 			Info-fontify-maximum-menu-size))))
+           (visited-sets
+            (and (or not-fontified-p fontify-visited-p)
+                 (Info--visited-node-sets)))
            ;; Disable Info-hide-note-references in nodes that are
            ;; incompatible with that feature.
            (Info-hide-note-references
@@ -4875,39 +4909,19 @@ and so should be rendered as makeinfo produced them.")
                rbeg rend
                'font-lock-face
                ;; Display visited nodes in a different face
-               (if (and Info-fontify-visited-nodes
+               (if (and visited-sets
                         (save-match-data
-                          (let* ((node (replace-regexp-in-string
-                                        "^[ \t]+" ""
-                                        (replace-regexp-in-string
-                                         "[ \t\n]+" " "
-                                         (or (match-string-no-properties 5)
-                                             (and (not (equal (match-string 4) ""))
-                                                  (match-string-no-properties 4))
-                                             (match-string-no-properties 2)))))
-				 (external-link-p
-				  (string-match "(\\([^)]+\\))\\([^)]*\\)" node))
-                                 (file (if external-link-p
-					   (file-name-nondirectory
-					    (match-string-no-properties 1 node))
-					 Info-current-file))
-                                 (hl Info-history-list)
-                                 res)
-                            (if external-link-p
-				(setq node (if (equal (match-string 2 node) "")
-                                               "Top"
-                                             (match-string-no-properties 2 node))))
-			    (while hl
-			      (if (and (string-equal node (nth 1 (car hl)))
-				       (equal file
-					      (if (and external-link-p
-						       (stringp (caar hl)))
-						  (file-name-nondirectory
-						   (caar hl))
-						(caar hl))))
-				  (setq res (car hl) hl nil)
-				(setq hl (cdr hl))))
-                            res))) 'info-xref-visited 'info-xref))
+                          (Info--node-visited-p
+                           (replace-regexp-in-string
+                            "^[ \t]+" ""
+                            (replace-regexp-in-string
+                             "[ \t\n]+" " "
+                             (or (match-string-no-properties 5)
+                                 (and (not (equal (match-string 4) ""))
+                                      (match-string-no-properties 4))
+                                 (match-string-no-properties 2))))
+                           visited-sets)))
+                   'info-xref-visited 'info-xref))
               ;; For multiline ref, unfontify newline and surrounding whitespace
               (save-excursion
                 (goto-char rbeg)
@@ -4996,34 +5010,13 @@ and so should be rendered as makeinfo produced them.")
 		 (match-beginning 1) (match-end 1)
                  'font-lock-face
                  ;; Display visited menu items in a different face
-                 (if (and Info-fontify-visited-nodes
-                          (save-match-data
-                            (let* ((node (if (equal (match-string 3) "")
-					     (match-string-no-properties 1)
-					   (match-string-no-properties 3)))
-				   (external-link-p
-				    (string-match "(\\([^)]+\\))\\([^)]*\\)" node))
-				   (file (if external-link-p
-					     (file-name-nondirectory
-					      (match-string-no-properties 1 node))
-					   Info-current-file))
-				   (hl Info-history-list)
-				   res)
-                              (if external-link-p
-                                  (setq node (if (equal (match-string 2 node) "")
-                                                 "Top"
-                                               (match-string-no-properties 2 node))))
-			      (while hl
-				(if (and (string-equal node (nth 1 (car hl)))
-					 (equal file
-						(if (and external-link-p
-							 (stringp (caar hl)))
-						    (file-name-nondirectory
-						     (caar hl))
-						  (caar hl))))
-				    (setq res (car hl) hl nil)
-				  (setq hl (cdr hl))))
-                              res))) 'info-xref-visited 'info-xref)))
+                 (if (and visited-sets
+                          (Info--node-visited-p
+                           (if (equal (match-string 3) "")
+                               (match-string-no-properties 1)
+                             (match-string-no-properties 3))
+                           visited-sets))
+                     'info-xref-visited 'info-xref)))
 	      (when (and not-fontified-p
 			 (memq Info-hide-note-references '(t hide))
 			 (not (Info-index-node)))

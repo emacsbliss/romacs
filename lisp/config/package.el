@@ -2167,6 +2167,120 @@ from ELPA by either using `\\[package-upgrade]' or
              (concat "; Rejected: " (mapconcat #'symbol-name rejected ", "))
            ""))))))
 
+(defvar package--descriptor-index nil
+  "Optional per-operation lookup cache `[INSTALLED BUILTIN ARCHIVE]'.")
+
+(defun package--index-alist (alist)
+  "Index package ALIST by package name in an `eq' hash table."
+  (let ((table (make-hash-table :test #'eq :size (length alist)))
+        (missing (make-symbol "missing")))
+    (dolist (entry alist table)
+      (when (eq (gethash (car entry) table missing) missing)
+        (puthash (car entry) (cdr entry) table)))))
+
+(defun package--source-alist (source load)
+  "Return the alist for SOURCE, loading it lazily when LOAD is non-nil."
+  (pcase-exhaustive source
+    ('installed (if load (package--alist) package-alist))
+    ('builtin (if load (package--builtin-alist) package--builtin-alist))
+    ('archive (if load (package--archive-contents) package-archive-contents))))
+
+(defun package--source-lookup (index source pkg)
+  "Look up PKG in SOURCE using lazy per-operation INDEX."
+  (let* ((slot (pcase-exhaustive source
+                 ('installed 0)
+                 ('builtin 1)
+                 ('archive 2)))
+         (entry (aref index slot))
+         (alist (package--source-alist source nil)))
+    (unless (and entry (eq alist (car entry)))
+      (setq alist (package--source-alist source t))
+      (setq entry (cons alist 0))
+      (aset index slot entry))
+    (when alist
+      (let ((state (cdr entry)))
+        (cond
+         ((hash-table-p state)
+          (gethash pkg state))
+         ((>= state 63)
+          (let ((table (package--index-alist alist)))
+            (setcdr entry table)
+            (gethash pkg table)))
+         (t
+          (setcdr entry (1+ state))
+          (alist-get pkg alist)))))))
+
+(defun package--collect-dependencies (pkg-desc min-version seen expanded-cell acc)
+  "Collect transitive dependencies of PKG-DESC into ACC cell.
+Returns non-nil if traversal encountered a cycle back to SEEN."
+  (push (list (package-desc-name pkg-desc) min-version) (car acc))
+  (let ((cycle-hit nil)
+        (expanded (car expanded-cell)))
+    (unless (and expanded (gethash pkg-desc expanded))
+      (pcase-dolist (`(,name ,vlist) (reverse (package-desc-reqs pkg-desc)))
+        (let ((pred (lambda (d) (version-list-<= vlist (package-desc-version d)))))
+          (cond
+           ((memq name seen)
+            (setq cycle-hit t))
+           ((eq name 'emacs)
+            (push (list name vlist) (car acc)))
+           ((when-let* ((desc (package-get-descriptor name t pred)))
+              (unless (car expanded-cell)
+                (setcar expanded-cell (make-hash-table :test #'eq)))
+              (when (package--collect-dependencies
+                     desc vlist (cons name seen) expanded-cell acc)
+                (setq cycle-hit t))
+              t))
+           (t
+            (push (list name vlist) (car acc))))))
+      (when (and (not cycle-hit) (car expanded-cell))
+        (puthash pkg-desc t (car expanded-cell))))
+    cycle-hit))
+
+(defun package--merge-dependencies-hash (entries)
+  "Merge dependency ENTRIES in O(N), matching `delete-dups' + `seq-group-by'."
+  (let ((seen-pairs (make-hash-table :test #'equal :size (length entries)))
+        (versions (make-hash-table :test #'eq))
+        (missing (make-symbol "missing"))
+        (unique nil))
+    (dolist (entry entries)
+      (unless (gethash entry seen-pairs)
+        (puthash entry t seen-pairs)
+        (push entry unique)
+        (let* ((name (car entry))
+               (vlist (cadr entry))
+               (cur (gethash name versions missing)))
+          (if (eq cur missing)
+              (puthash name (if (version-list-< '() vlist) vlist '()) versions)
+            (when (version-list-< cur vlist)
+              (puthash name vlist versions))))))
+    (let ((emitted (make-hash-table :test #'eq :size (hash-table-count versions)))
+          (result nil))
+      (dolist (entry unique result)
+        (let ((name (car entry)))
+          (unless (gethash name emitted)
+            (puthash name t emitted)
+            (push (list name (gethash name versions)) result)))))))
+
+(defun package--merge-dependencies (entries)
+  "Merge dependency ENTRIES matching `delete-dups' + `seq-group-by' order."
+  (cond
+   ((null entries) nil)
+   ((null (cdr entries))
+    (let* ((e (car entries))
+           (v (cadr e)))
+      (list (list (car e) (if (version-list-< '() v) v '())))))
+   ((nthcdr 16 entries)
+    (package--merge-dependencies-hash entries))
+   (t
+    (mapcar
+     (lambda (ent)
+       (list (car ent)
+             (seq-reduce (lambda (acc vlist)
+                           (if (version-list-< acc vlist) vlist acc))
+                         (mapcar #'cadr (cdr ent)) '())))
+     (seq-group-by #'car (delete-dups entries))))))
+
 (defun package--dependencies (pkg)
   "Return a list of all transitive dependencies of PKG.
 Each element of the resulting list is a cons-cell (NAME VERSION-LIST),
@@ -2176,28 +2290,16 @@ This format is intentionally meant to mirror that of
 `package-desc-reqs', which see.  PKG is either a symbol designating a
 package name known in the archives or a `package-desc' object, or a list
 of package names."
-  (cl-loop for desc in (mapcar (lambda (d) (package-get-descriptor d t))
-                               (ensure-list pkg))
-           when desc
-           append (named-let rec ((pkg-desc desc) (min-version nil) (seen '()))
-                    (let ((deps '()))
-                      (pcase-dolist (`(,name ,vlist) (package-desc-reqs pkg-desc))
-                        (cond*
-                         ((bind* (pred (lambda (d) (version-list-<= vlist (package-desc-version d))))))
-                         ((memq name seen))
-                         ((eq name 'emacs) (push (list name vlist) deps))
-                         ((bind-and* (desc (package-get-descriptor name t pred)))
-                          (setq deps (nconc (rec desc vlist (cons name seen)) deps)))
-                         (t (push (list name vlist) deps))))
-                      (cons (list (package-desc-name pkg-desc) min-version) deps)))
-           into all
-           finally return
-           (mapcar
-            (lambda (ent)
-              (list (car ent) (seq-reduce (lambda (acc vlist)
-                                            (if (version-list-< acc vlist) vlist acc))
-                                          (mapcar #'cadr (cdr ent)) '())))
-            (seq-group-by #'car (delete-dups (cdr all))))))
+  (if (and (package-desc-p pkg) (null (package-desc-reqs pkg)))
+      nil
+    (let ((package--descriptor-index
+           (or package--descriptor-index (vector nil nil nil)))
+          (expanded-cell (list nil))
+          (acc (list nil)))
+      (dolist (item (ensure-list pkg))
+        (when-let* ((desc (package-get-descriptor item t)))
+          (package--collect-dependencies desc nil '() expanded-cell acc)))
+      (package--merge-dependencies (cdr (nreverse (car acc)))))))
 
 (defun package-strip-rcs-id (str)
   "Strip RCS version ID from the version string STR.
@@ -3448,6 +3550,7 @@ KEYWORDS should be nil or a list of keywords."
   ;; Construct list of (PKG-DESC . STATUS).
   (unless packages (setq packages t))
   (let ((hidden-names (mapconcat #'identity package-hidden-regexps "\\|"))
+        (package--descriptor-index (vector nil nil nil))
         info-list)
     ;; Installed packages:
     (dolist (elt package-alist)
@@ -4966,10 +5069,9 @@ and prevents the object from being returned if the predicate returns nil."
                        ((eq sources nil) '(installed archive))
                        ((eq sources t) '(installed builtin archive))
                        ((delete-dups (ensure-list sources)))))
-        (dolist (desc (alist-get pkg (pcase-exhaustive source
-                                       ('installed (package--alist))
-                                       ('builtin (package--builtin-alist))
-                                       ('archive (package--archive-contents)))))
+        (dolist (desc (if package--descriptor-index
+                          (package--source-lookup package--descriptor-index source pkg)
+                        (alist-get pkg (package--source-alist source t))))
           (when (or (null pred) (funcall pred desc))
             (throw 'found desc))))))
    ((error "Failed to recognize package %S" pkg))))
