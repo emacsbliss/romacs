@@ -3,7 +3,7 @@
 use super::presentation::PresentationSpan;
 use super::{Config, FontifyOptions, fontify_runs};
 
-const DOC: &str = ":PROPERTIES:\n:ID: x\n:END:\n#+TITLE: Notes\n#+author:\n\
+const DOC: &str = ":PROPERTIES:\n:ID: x\n:END:\n#+TITLE: Notes\n#+author:\n#+FileTags: :a:b:\n#+startup: showall\n\
 #+begin_src rust :tangle no\nfn main() {}\n#+end_src\n\
 #+BEGIN_NOTE\nRead\n#+begin_example\nx\n#+end_example\n#+END_NOTE\n\
 #+begin: clocktable\n#+end:\n#+begin_quote\nopen\n\
@@ -61,6 +61,7 @@ fn presentation_spans_cover_blocks_info_and_every_property_drawer() {
         PresentationSpan::Properties { open: 0..":PROPERTIES:".len(), line_end: ":PROPERTIES:".len() },
         info("#+TITLE", 5, at("Notes")),
         info("#+author", 6, after("#+author:")),
+        info("#+FileTags", 8, at(":a:b:")),
         block("begin_src", "#+begin_src", Some("rust"), "#+end_src", after("#+end_src\n")),
         block("BEGIN_NOTE", "#+BEGIN_NOTE", None, "#+END_NOTE", after("#+END_NOTE\n")),
         PresentationSpan::Properties { open: heading..heading + ":PROPERTIES:".len(), line_end: heading + ":PROPERTIES:".len() },

@@ -5667,6 +5667,8 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
 				  '(display t invisible t intangible t))
 	  (add-text-properties beg (match-end 0)
 			       '(font-lock-fontified t face org-meta-line))
+          (when (and org-display--active (equal dc1 "+filetags:"))
+            (org-presentation-blocks--info "filetags" (1- (match-beginning 2)) (match-beginning 6)))
 	  t))))))
 
 (defun org-fontify-drawers (limit)

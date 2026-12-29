@@ -21,8 +21,8 @@ pub(crate) enum PresentationSpan {
         close: usize,
         end: usize,
     },
-    /// `#+title:`, `#+subtitle:`, `#+author:`, `#+email:` or `#+date:`:
-    /// `hash` is its `#` and `value` the first byte of its value.
+    /// `#+title:`, `#+subtitle:`, `#+author:`, `#+email:`, `#+date:` or
+    /// `#+filetags:`: `hash` is its `#` and `value` the first byte of its value.
     Info { key: Range<usize>, hash: usize, value: usize },
     /// A `:PROPERTIES:` drawer: `open` is the opening token and `line_end`
     /// the end of its line.

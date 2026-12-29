@@ -7,6 +7,8 @@
 (require 'org)
 (require 'org-display)
 (require 'org-display-headings)
+(require 'org-display-items)
+(require 'org-presentation-blocks)
 (require 'romacs-fontify-worker)
 
 (defmacro org-presentation-edit-tests--with (text &rest body)
@@ -370,6 +372,33 @@ what the worker sends stays the same when the drawer opens or folds."
     (should (equal (get-text-property 3 'display) ""))
     (should-not (get-text-property 2 'display))
     (should-not buffer-undo-list)))
+
+(ert-deftest org-presentation-edit-tags-at-the-head ()
+  "A note's tags are a row like its author's, and the line at point its text."
+  (org-presentation-edit-tests--with "#+title: Beds\n#+FILETAGS: :garden:raised_beds: \n#+startup: showall\n"
+    (cl-flet ((shown ()
+                (save-excursion
+                  (goto-char (point-min))
+                  (forward-line 1)
+                  (cl-loop while (not (eolp))
+                           for next = (next-single-char-property-change (point) 'display nil (pos-eol))
+                           concat (or (get-text-property (point) 'display) (buffer-substring-no-properties (point) next))
+                           do (goto-char next))))
+              (point-to (line) (goto-char (point-min)) (forward-line line) (org-presentation-blocks--reveal)))
+      (should (equal (shown) "Tags   garden raised_beds "))
+      (should (eq (get-text-property (+ (string-search "garden" (buffer-string)) 1) 'face) 'org-document-info))
+      (point-to 1)
+      (should (equal (shown) "#+FILETAGS: :garden:raised_beds: "))
+      ;; What is typed there is shown as it is, and as tags once left.
+      (end-of-line)
+      (delete-char -1)
+      (insert "new:")
+      (font-lock-ensure)
+      (should (equal (shown) "#+FILETAGS: :garden:raised_beds:new:"))
+      (point-to 2)
+      (should (equal (shown) "Tags   garden raised_beds new"))
+      (search-forward "showall")
+      (should (org-display-items--has-face-p (1- (point)) 'org-presentation-items-secondary)))))
 
 (ert-deftest org-presentation-edit-release-while-narrowed ()
   (org-presentation-edit-tests--with

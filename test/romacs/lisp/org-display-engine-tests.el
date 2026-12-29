@@ -14,7 +14,7 @@
         (calls 0)
         (fontify (symbol-function 'romacs-org--fontify-region)))
     (with-temp-buffer
-      (insert "#+title: Λ\n#+author: A\n* Heading\n#+begin_quote\nWords\n#+end_quote\n\n"
+      (insert "#+title: Λ\n#+author: A\n#+filetags: :a:\n* Heading\n#+begin_quote\nWords\n#+end_quote\n\n"
               "#+begin_src emacs-lisp :results raw\n(+ 1 2)\n#+end_src\n\n"
               "#+begin_note\nText\n#+end_note\n\n- [X] Done\n"
               "* Entry\n:PROPERTIES:\n:ID: a\n:END:\nText\n:properties:\n:ID: b\n:END:\n")
@@ -29,7 +29,7 @@
               (mapcar (lambda (needle)
                         (search-forward needle)
                         (get-text-property (match-beginning 0) 'display))
-                      '("#+title:" "#+author:" "#+begin_quote" "#+end_quote"
+                      '("#+title:" "#+author:" "#+filetags:" ":\n" "#+begin_quote" "#+end_quote"
                         "#+begin_src" "#+end_src" "#+begin_note" "#+end_note" "[X]"
                         ;; One where Org reads no properties keeps its name.
                         ":PROPERTIES:" ":properties:")))))))
@@ -39,7 +39,7 @@
         (fallback (org-display-engine-tests--sample nil)))
     (should (> (car native) 0))
     (should (zerop (car fallback)))
-    (should (equal (cdr native) '("" "Author " "" " " "emacs-lisp" " " "Note" " " "☑" "…" nil)))
+    (should (equal (cdr native) '("" "Author " "Tags   " "" "" " " "emacs-lisp" " " "Note" " " "☑" "…" nil)))
     (should (equal (cdr native) (cdr fallback)))))
 
 (ert-deftest org-display-engine-keeps-custom-keywords ()

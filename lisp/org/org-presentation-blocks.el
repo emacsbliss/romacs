@@ -48,14 +48,30 @@ theme or the user gives `org-block' a background of its own."
     (put-text-property beg end 'org-presentation-blocks label)
     (unless (and org-presentation-blocks--editing
                  (eq (marker-buffer org-presentation-blocks--editing) (current-buffer))
-                 (<= beg org-presentation-blocks--editing end))
+                 (<= (save-excursion (goto-char beg) (pos-bol)) org-presentation-blocks--editing end))
       (put-text-property beg end 'display label))))
 
 (defun org-presentation-blocks--info (key hash value)
   "Present KEY from HASH up to VALUE unless Org already hides it."
   (unless (get-text-property hash 'invisible)
-    (org-presentation-blocks--delimiter
-     hash value (if (member key '("title" "subtitle")) "" (format "%-7s" (capitalize key))))))
+    (pcase key
+      ((or "title" "subtitle") (org-presentation-blocks--delimiter hash value ""))
+      ("filetags" (org-presentation-blocks--filetags hash value))
+      (_ (org-presentation-blocks--delimiter hash value (org-presentation-blocks--row key))))))
+
+(defun org-presentation-blocks--row (name)
+  "NAME, before the text of its row at the head of a note."
+  (format "%-7s" (capitalize name)))
+
+(defun org-presentation-blocks--filetags (hash value)
+  "Present a note's tags, from VALUE of the line at HASH, as words apart."
+  (save-excursion
+    (goto-char value)
+    (put-text-property value (pos-eol) 'face 'org-document-info)
+    (skip-chars-forward ":")
+    (org-presentation-blocks--delimiter hash (point) (org-presentation-blocks--row "tags"))
+    (while (search-forward ":" (pos-eol) t)
+      (org-presentation-blocks--delimiter (1- (point)) (point) (if (looking-at-p "[ \t]*$") "" " ")))))
 
 (defconst org-presentation-blocks--folded-drawer
   (propertize "…" 'face 'romacs-ui-muted)
@@ -179,6 +195,13 @@ when SHOWN, else out of it."
         (setq pos next)))))
 
 (defun org-presentation-blocks--toggle (start hide)
+  "Show the text under each label from START to its line's end, or HIDE it."
+  (let ((end (save-excursion (goto-char start) (pos-eol))))
+    (while (< start end)
+      (org-presentation-blocks--toggle-label start hide)
+      (setq start (next-single-property-change start 'org-presentation-blocks nil end)))))
+
+(defun org-presentation-blocks--toggle-label (start hide)
   (let* ((label (get-text-property start 'org-presentation-blocks))
          (display (get-text-property start 'display)))
     (when (and (stringp label) (if hide (null display) (eq display label)))

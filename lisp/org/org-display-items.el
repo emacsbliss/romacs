@@ -299,6 +299,7 @@ gets a warning surface.  Other custom faces keep a neutral surface."
       (when (and (< kbeg kend) (org-display-items--has-face-p kbeg 'org-meta-line))
         (let* ((keyword (buffer-substring-no-properties kbeg kend))
                (attr-p (string-prefix-p "#+attr_" keyword t))
+               (quiet-p (or attr-p (string-equal-ignore-case keyword "#+startup:")))
                (ks (max kbeg wbeg))
                (ke (min kend wend))
                (vs (max vbeg wbeg))
@@ -315,7 +316,7 @@ gets a warning surface.  Other custom faces keep a neutral surface."
                kbeg kend (upcase (substring keyword 7 -1)))))
           (when (and (< vs ve) (eq (org-display-items--face vs) 'org-meta-line))
             (org-display-items--add-face
-             vs ve (if attr-p 'org-presentation-items-secondary 'default))))))))
+             vs ve (if quiet-p 'org-presentation-items-secondary 'default))))))))
 
 (defun org-display-items--fontify-lines (lbeg lend wbeg wend)
   "Apply line-anchored item styling in LBEG..LEND clipped to WBEG..WEND."

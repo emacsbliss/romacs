@@ -420,6 +420,9 @@ impl EmitCtx<'_, '_, '_> {
         } else {
             let line_end = self.line_end_abs(post_aff);
             self.push(post_aff..line_end, depth, FaceKind::MetaLine, RunFlags::NONE);
+            if key_bytes.eq_ignore_ascii_case(b"filetags") {
+                self.note_info(key, value.start, post_aff..val_end);
+            }
         }
     }
 
