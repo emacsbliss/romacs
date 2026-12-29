@@ -231,6 +231,16 @@ WIDTH columns wide."
           (draw-ask)
           (should (equal (romacs-agent-board-approve) (plist-get event :request-id))))))))
 
+(ert-deftest romacs-agent-board-reviews-codex-requests-with-extra-permissions-or-environments ()
+  (romacs-agent-board-gallery-tests--requests
+    (pcase-dolist (`(,field ,value)
+                   `(("kind" "network") ("environmentId" "other")
+                     ("additionalPermissions" ,(romacs-mcp--object "network" t))
+                     ("networkApprovalContext" ,(romacs-mcp--object "host" "example.org"))))
+      (let ((params (romacs-mcp--object "command" "make" "cwd" :null field value)))
+        (ert-info (field)
+          (should (eq (approve 'codex (list 1 "item/commandExecution/requestApproval" params)) 'review)))))))
+
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with
