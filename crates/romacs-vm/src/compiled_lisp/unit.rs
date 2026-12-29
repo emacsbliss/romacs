@@ -446,7 +446,7 @@ fn hash_constant_value(vm: &Vm, v: Value, depth: usize, budget: &mut usize) -> u
             h = mix_hash(h, hash_constant_value(vm, car, depth - 1, budget));
             tail = cdr;
         }
-        return if tail == Value::NIL { h } else { mix_hash(h, hash_constant_value(vm, tail, depth - 1, budget)) };
+        return if vm.sympos_bare(tail) == Value::NIL { h } else { mix_hash(h, hash_constant_value(vm, tail, depth - 1, budget)) };
     }
     if v.tag() != 0 { return v.tag(); }
     match vm.object_if(v) {

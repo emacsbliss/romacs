@@ -810,3 +810,31 @@ fn constant_hash_coalesces_positioned_and_bare_symbols_across_budget_boundary() 
     let bytes = vm.compile_unit(&form, NameSet::default(), &mut names).unwrap();
     assert!(!bytes.is_empty());
 }
+
+#[test]
+fn constant_hash_coalesces_positioned_nil_cons_tail() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    vm.eval_source_raw("(setq symbols-with-pos-enabled t)").unwrap();
+    let tag = vm.intern("rec");
+    let pos_nil = vm.allocate_object(crate::data::Object::SymbolWithPos(Value::NIL, Value::expect_fixnum(10)));
+    let bare_pair = vm.alloc_cons(Value::expect_fixnum(7), Value::NIL);
+    let pos_pair = vm.alloc_cons(Value::expect_fixnum(7), pos_nil);
+    let plain_rec = vm.allocate_record(vec![tag, bare_pair]).unwrap();
+    let marked_rec = vm.allocate_record(vec![tag, pos_pair]).unwrap();
+    assert!(vm.equal_including_properties(plain_rec, marked_rec).unwrap_or(false));
+    assert_eq!(unit::constant_hash_counted(&vm, plain_rec), unit::constant_hash_counted(&vm, marked_rec));
+    let quote = vm.intern("quote");
+    let mut args = vec![vm.intern("list")];
+    for i in 0..9i64 {
+        let pad = vm.allocate_record(vec![tag, Value::expect_fixnum(i)]).unwrap();
+        args.push(vm.list_value(&[quote, pad]));
+    }
+    args.push(vm.list_value(&[quote, plain_rec]));
+    args.push(vm.list_value(&[quote, marked_rec]));
+    let datum = vm.list_value(&args);
+    let form = vm.expansion_form(datum, 0).unwrap();
+    let mut names = unit::Names::default();
+    let bytes = vm.compile_unit(&form, NameSet::default(), &mut names).unwrap();
+    assert!(!bytes.is_empty());
+}
