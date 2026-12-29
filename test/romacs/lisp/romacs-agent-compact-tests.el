@@ -119,12 +119,13 @@
       (romacs-agent--apply-event session '(:type selection :from (:model "old") :to (:model "new")))
       (should-not (romacs-agent-context-percent session)))))
 
-(ert-deftest romacs-agent-compaction-is-one-event ()
+(ert-deftest romacs-agent-compaction-includes-command-output ()
   (let ((session (romacs-agent--make :harness 'claude)))
     (should (equal (romacs-agent-compact-tests--events session (romacs-agent-compact-tests--lines))
                    `((:type handshake :state (:compaction t))
                      (:type handshake :state (:compaction nil))
-                     (:type compacted :text ,romacs-agent-compact-tests--summary))))
+                     (:type compacted :text ,romacs-agent-compact-tests--summary)
+                     (:type status :text "Compacted " :parent nil))))
     (should-not (romacs-agent-compacting session))))
 
 (ert-deftest romacs-agent-failed-compaction-is-an-error ()
@@ -132,10 +133,33 @@
                   (json-parse-string "{\"status\":null,\"compact_result\":\"failed\",\"compact_error\":\"too short\"}"))
                  '((:type error :text "Compaction failed: too short")))))
 
-(ert-deftest romacs-agent-local-command-output-loses-its-tags ()
-  (let ((session (romacs-agent--make :harness 'claude)))
-    (should (equal (romacs-agent--claude-injected "<local-command-stdout>Total cost: $1</local-command-stdout>" nil)
-                   '((:type status :text "Total cost: $1" :parent nil))))))
+(ert-deftest romacs-agent-claude-wrappers-live-and-reopened ()
+  (let ((notice "<task-notification><summary>Build done</summary></task-notification>"))
+    (pcase-dolist (`(,text . ,expected)
+                   `(("<local-command-stdout>Total cost: $1</local-command-stdout>" (:type status :text "Total cost: $1"))
+                     ("<local-command-stdout>Compacted </local-command-stdout>" (:type status :text "Compacted "))
+                     ("<local-command-stdout>  </local-command-stdout>")
+                     ("<local-command-stderr> <local-command-stdout>x</local-command-stdout> </local-command-stderr>"
+                      (:type status :text " <local-command-stdout>x</local-command-stdout> "))
+                     ("<command-name>/review</command-name><command-args>changes</command-args>"
+                      (:type input :text "/review changes" :command t))
+                     (,notice (:type arrival :from "background task" :state nil :text "Build done" :full ,notice))))
+      (dolist (body (list text (vector (romacs-mcp--object "type" "text" "text" text))))
+        (let ((line (romacs-mcp--object "type" "user" "message" (romacs-mcp--object "content" body))))
+          (dolist (events (list (romacs-agent--claude-decode 'out line nil)
+                                (romacs-agent-claude-history--events (list line))))
+            ;; Only source coordinates and the history join's copy of the body differ.
+            (should (equal (cl-loop for event in events
+                                    unless (eq (plist-get event :type) 'meta)
+                                    collect (romacs-agent--without event '(:parent :time :uuid :body)))
+                           expected))))))))
+
+(ert-deftest romacs-agent-claude-incomplete-notice-stays-visible ()
+  (let* ((text "<task-notification><summary>Build done</summary>")
+         (line (romacs-mcp--object "type" "user" "message" (romacs-mcp--object "content" text)))
+         (events (romacs-agent--claude-decode 'out line nil)))
+    (should (equal (mapcar (lambda (e) (plist-get e :type)) events) '(status)))
+    (should (equal (plist-get (car events) :text) text))))
 
 (ert-deftest romacs-agent-loaded-skill-shows-one-paragraph ()
   (require 'romacs-agent-log)
