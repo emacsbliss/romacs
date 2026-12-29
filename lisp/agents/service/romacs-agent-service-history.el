@@ -563,7 +563,10 @@ Returns either a JSON-RPC reply hash-table or an async responder function."
                     (let ((runs (romacs-agent-service-history--indexed-runs
                                  (romacs-agent-history-segment-plan session))))
                       (setq ops (cl-list* :runs runs ops))
-                      (null runs)))))
+                      ;; A partial journal can overlap any readable run.
+                      (or (null runs)
+                          (and (cl-every (lambda (run) (plist-get run :gap)) runs)
+                               (<= (or (romacs-agent-events--first-seq journal) most-positive-fixnum) upto)))))))
       (romacs-agent-service-history--journal rpc ops session journal upto after turns records epoch))
      (t
       (romacs-agent-service-history--transcript rpc ops session upto after records epoch)))))

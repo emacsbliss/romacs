@@ -53,6 +53,8 @@ line above them brings earlier ones."
 
 (defvar-local romacs-agent-log--selections nil
   "Undrawn selection events by prompt UUID for this ring snapshot.")
+(defvar-local romacs-agent-log--failed-import nil
+  "Path of the import already drawn as a gap before Earlier reaches it.")
 (defvar-local romacs-agent-log--from nil
   "Where to read earlier turns, or nil at the start of the session.
 A number is a record position from `romacs-agent--journal-tail'.
@@ -127,6 +129,7 @@ drew forgotten, its markers let go, its composer kept."
         romacs-agent-log--attributed nil romacs-agent-log--ended-asks nil
         romacs-agent-log--prompts nil romacs-agent-log--seq 0
         romacs-agent-log--selections nil
+        romacs-agent-log--failed-import nil
         romacs-agent-log--from nil romacs-agent-log--ring nil romacs-agent-log--awaited nil
         romacs-agent-log--root-kind nil romacs-agent-log--offered nil
         romacs-agent-log--thinking-overrides nil romacs-agent-log--earlier-segments nil))
@@ -357,10 +360,12 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
         (insert (romacs-agent-log--sealed (if (bolp) text (concat "\n" text))))))))
 
 (defun romacs-agent-log--draw-missing-segment (seg)
-  "Draw one clickable placeholder row for missing segment SEG."
-  (let ((label (capitalize (symbol-name (plist-get seg :harness)))))
-    (romacs-agent-log--note '(:journal t)
-                            (format "earlier %s log missing: open the journal view" label))))
+  "Draw one placeholder for a missing or failed segment SEG."
+  (if (romacs-agent-history-failure-p seg)
+      (romacs-agent-log--note '(:journal t) (plist-get (caar (romacs-agent-history-gap seg)) :text))
+    (let ((label (capitalize (symbol-name (plist-get seg :harness)))))
+      (romacs-agent-log--note '(:journal t)
+                              (format "earlier %s log missing: open the journal view" label)))))
 
 (defun romacs-agent-log--renderable-run-p (run)
   "Whether segment plan RUN is directly renderable (`paged')."
@@ -417,7 +422,9 @@ A driver preparing a readable copy may wait.  Defer its read to an
 Earlier step outside the atomic journal page.  The segment plan is
 separate and may repeat the turns in the records."
   (when-let* ((imported (romacs-agent-imported session))
-              (harness (or (plist-get imported :harness) (romacs-agent-harness session))))
+              (harness (or (plist-get imported :harness) (romacs-agent-harness session)))
+              ((not (and romacs-agent-log--failed-import
+                         (romacs-agent-history-import-for session harness romacs-agent-log--failed-import)))))
     (if (romacs-agent-history--get harness :read-path)
         (cons #'ignore 'import)
       (let ((page (romacs-agent-log--take-page (romacs-agent-log-prepare-imported session imported))))
@@ -520,8 +527,10 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
             events))
       (unless ready (romacs-agent-log--close-transcript)))))
 
-(defun romacs-agent-log--draw-segment-plan (session before harness opened missing)
-  "Draw OPENED for SESSION, with earlier runs BEFORE and MISSING logs after."
+(defun romacs-agent-log--draw-segment-plan (session before harness opened missing failed-import)
+  "Draw OPENED for SESSION, with earlier runs BEFORE and MISSING logs after.
+Remember FAILED-IMPORT so Earlier does not report it twice."
+  (setq romacs-agent-log--failed-import (plist-get failed-import :path))
   (when opened
     (unless (or (cdr opened) (seq-some #'romacs-agent-log--renderable-run-p before))
       (dolist (seg before) (romacs-agent-log--draw-missing-segment seg))

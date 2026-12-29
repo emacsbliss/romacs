@@ -191,7 +191,7 @@ every sender."
   "Read TRANSCRIPT through HARNESS, preserving context and the first request."
   (require 'romacs-agent-history-read)
   (let ((read (romacs-agent-history-events harness transcript)))
-    (unless read (signal 'romacs-agent-history-unreadable '("Transcript not found")))
+    (unless read (signal 'romacs-agent-history-unreadable '("Transcript not found. Start a new session or use /clear to discard the history")))
     (append (when-let* ((cut (cdr read))
                         (prefix (if (integerp cut) (cons :size (cons cut transcript)) transcript))
                         (opening (romacs-agent-history-opening harness prefix)))
@@ -264,8 +264,13 @@ For a journal, SESSION supplies any imported history before the first turn."
                    (when-let* ((dir (romacs-agent--home harness (romacs-agent-config-dir session))))
                      (romacs-agent-history--find-from harness dir (romacs-agent--native-id session)
                                                       (romacs-agent-cwd session)))))
-         (logged (and path (not (eql end 0))
-                      (romacs-agent-handoff--transcript harness (list :path path :size end :session session))))
+         ;; Without a ring boundary the import is a floor, not a cut.
+         (import (and (not announced) (romacs-agent-history-import-for session harness path)))
+         (source (or path (plist-get import :path)))
+         (logged (and source (not (eql end 0))
+                      (romacs-agent-handoff--transcript
+                       harness (list :path source :size end :minimum (plist-get import :size)
+                                     :session session))))
          (tail (and snap (romacs-agent-handoff--replay session snap))))
     (romacs-agent-handoff-conversation (append logged tail))))
 

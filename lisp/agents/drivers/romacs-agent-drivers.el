@@ -362,6 +362,10 @@ A quit cancels the caller and is not a failure."
       (let ((err (romacs-agent-history-failure-error read))) (signal (car err) (cdr err)))
     read))
 
+(defun romacs-agent-history-gap-p (read)
+  "Whether READ marks a missing or failed log, leaving other sources to try."
+  (or (eq read 'gone) (romacs-agent-history-failure-p read)))
+
 (defun romacs-agent-history-gap (read &optional kind)
   "Present a failed or gone READ as one visible gap of KIND, else return READ."
   (let ((text (cond ((eq read 'gone) "History log missing")
