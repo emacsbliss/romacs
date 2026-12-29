@@ -189,6 +189,13 @@ An ID given as (ID LINK) also links to the node LINK."
                  (lambda (&rest args) (apply insert args) (error "Disk full"))))
         (gnosis-nodes-refresh)))
     (should-not (gnosis-get 'file 'nodes '(= id "z")))
+    ;; Nor one that a caller rolled back.
+    (ignore-errors
+      (gnosis-sqlite-with-transaction (gnosis--ensure-db)
+        (gnosis-nodes-refresh)
+        (should (gnosis-get 'file 'nodes '(= id "z")))
+        (error "Stop")))
+    (should-not (gnosis-get 'file 'nodes '(= id "z")))
     (gnosis-test-node-sync--settled)
     (should (gnosis-get 'file 'nodes '(= id "z")))))
 
@@ -225,6 +232,23 @@ An ID given as (ID LINK) also links to the node LINK."
                      (apply read args))))
           (gnosis-nodes-db-sync t)))
       (should (equal '("d" "new") (entries)))
+      ;; Another turn turns to another journal, with a file of the same name.
+      (let ((read (symbol-function 'gnosis-nodes--read-notes))
+            (gnosis-journal-dir gnosis-journal-dir)
+            (second (expand-file-name "second/" gnosis-dir)))
+        (let ((gnosis-journal-dir second)) (day "day.org" "other"))
+        (cl-letf (((symbol-function 'gnosis-nodes--read-notes)
+                   (lambda (&rest args)
+                     (setq gnosis-journal-dir second)
+                     (apply read args))))
+          (gnosis-nodes-db-sync t))
+        (should (equal '("other") (entries))))
+      (gnosis-nodes-db-sync t)
+      (should (equal '("d" "new") (entries)))
+      ;; A rebuild does not look into subdirectories, so a title makes none.
+      (let ((gnosis-nodes-timestring nil))
+        (ignore-errors (gnosis-nodes--create-file "2026/12/29" gnosis-journal-dir)))
+      (should-not (file-exists-p (expand-file-name "2026" gnosis-journal-dir)))
       ;; Two entries with one ID: the notes stay as they were too.
       (day "day2.org" "d")
       (gnosis-test-node-sync--remove "b.org")
@@ -300,10 +324,14 @@ An ID given as (ID LINK) also links to the node LINK."
         (gnosis--delete 'nodes '(= file "a.org"))
         (gnosis--delete 'nodes '(= file "b.org"))
         (rename-file gnosis-nodes-dir (expand-file-name "away" gnosis-dir))
-        (should-error (gnosis-nodes-db-sync t) :type 'user-error)
+        (gnosis-nodes-db-sync t)
         (gnosis-nodes-path "d")
-        (should (equal '("d") (gnosis-select 'id 'journal nil t)))
-        (should-not (file-exists-p gnosis-nodes-dir))))))
+        (should-not (file-exists-p gnosis-nodes-dir))
+        ;; An unmounted volume can leave its empty directory.
+        (make-directory gnosis-journal-dir t)
+        (gnosis-test-node-sync--write "a.org" "a")
+        (gnosis-nodes-db-sync t)
+        (should (equal '("d") (gnosis-select 'id 'journal nil t)))))))
 
 (ert-deftest gnosis-test-node-sync-commands-see-outside-edits ()
   "Node commands find what an agent just wrote or moved."

@@ -296,7 +296,7 @@ EXTRAS: The template to be inserted at the start."
 	  (progn (pop-to-buffer (find-file-noselect file))
 		 (cl-return-from gnosis-nodes--create-file file))
 	(user-error "Aborted: duplicate filename")))
-    (make-directory (file-name-directory file) t)
+    (make-directory (or directory gnosis-nodes-dir) t)
     (let ((buffer (find-file-noselect file)))
       (with-current-buffer buffer
 	(unless (or (file-exists-p file)

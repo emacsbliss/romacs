@@ -639,8 +639,9 @@ A file without IDs is in both: its old rows go."
     (cons (nreverse parsed) (nreverse problems))))
 
 (defun gnosis-nodes--snapshot ()
-  "Return a value that differs once the index or the vault is another."
-  (list gnosis-nodes--generation (gnosis--ensure-db) gnosis-nodes-dir))
+  "Return a value that differs once the index, vault or journal is another."
+  (list gnosis-nodes--generation (gnosis--ensure-db) gnosis-nodes-dir
+        (gnosis-nodes--journal-dir) (gnosis-journal--configured-file)))
 
 (defun gnosis-nodes--read-journal ()
   "Parse all journal entries and return their (KEY MTIME INFO)."
@@ -651,9 +652,11 @@ A file without IDs is in both: its old rows go."
 
 (defun gnosis-nodes--wait (parsed problems)
   "Set aside those of PARSED, ((FILE . INFO) ...), with some of PROBLEMS.
-Only once PROBLEMS, those of the index as it is now, are committed."
+PROBLEMS are those of the index as it is now.  Do nothing in a transaction,
+which can still be rolled back."
   (pcase-dolist (`(,file . ,info) parsed)
-    (when-let* ((key (gnosis-nodes--file-key file nil))
+    (when-let* (((not (memq (gnosis--ensure-db) gnosis-sqlite--transaction-dbs)))
+                (key (gnosis-nodes--file-key file nil))
                 (reasons (cl-loop for (other . reason) in problems
                                   when (equal other key) collect reason)))
       (puthash file `(,(car (last info)) ,gnosis-nodes--generation . ,reasons)
@@ -661,7 +664,7 @@ Only once PROBLEMS, those of the index as it is now, are committed."
 
 (defun gnosis-nodes--index (parsed gone snapshot &optional journal)
   "Index PARSED, ((FILE . INFO) ...), and drop the index filenames GONE.
-JOURNAL, if any, is (ENTRIES), all there are, to replace the journal's rows.
+JOURNAL, if any, is all its files, to replace the journal's rows.
 Links to a dropped node stay, as they do in the notes that make them.
 Return ((KEY . REASON) ...) for the IDs left out, or `stale', with nothing
 written, if `gnosis-nodes--snapshot' is no longer SNAPSHOT."
@@ -677,24 +680,19 @@ written, if `gnosis-nodes--snapshot' is no longer SNAPSHOT."
           (gnosis-nodes--delete 'nodes `(= file ,(gnosis-nodes--file-key file nil))))
         (when journal
           (gnosis--delete 'journal)
-          (pcase-dolist (`(,key ,mtime ,info) (car journal))
+          (pcase-dolist (`(,key ,mtime ,info) journal)
             (gnosis-nodes--insert-file-data 'journal key mtime info)))
         (gnosis-nodes--insert-settled parsed owners)))))
 
 (defun gnosis-nodes--scan (plain)
   "Return (FILES . INDEXED), the notes there are and the index of them.
 INDEXED is a table from `gnosis-nodes--node-hashes'.  If PLAIN, leave out
-encrypted notes and the journal.  Refuse a vault without notes, or a missing
-journal directory, if the index has some: it is more likely unmounted."
+encrypted notes.  Refuse a vault without notes if the index has some: it is
+more likely unmounted than emptied."
   (let* ((indexed (gnosis-nodes--node-hashes))
          (files (and (file-directory-p gnosis-nodes-dir) (gnosis-nodes--files indexed))))
     (when (and (null files) (> (hash-table-count indexed) 0))
       (user-error "No notes in %s; the index is unchanged" gnosis-nodes-dir))
-    (unless (or plain
-                (file-directory-p (gnosis-nodes--journal-dir))
-                (gnosis-journal--source-files)
-                (null (gnosis-nodes-select 'id 'journal)))
-      (user-error "No journal in %s; the index is unchanged" (gnosis-nodes--journal-dir)))
     (when plain
       (setq files (seq-remove (lambda (file) (string-suffix-p ".gpg" file)) files))
       (maphash (lambda (key _) (when (string-suffix-p ".gpg" key) (remhash key indexed)))
@@ -710,7 +708,8 @@ One bad note never keeps the others out."
   (when force (clrhash (gnosis-nodes--set-aside)))
   ;; Reading files can let another turn run, so nothing is locked meanwhile.
   (pcase-let* ((snapshot (gnosis-nodes--snapshot))
-               (journal (when force (list (gnosis-nodes--read-journal))))
+               ;; Without any, the journal keeps its rows: it may be unmounted.
+               (journal (when force (gnosis-nodes--read-journal)))
                (`(,files . ,indexed) (gnosis-nodes--scan plain))
                (`(,changed ,gone ,known) (gnosis-nodes--changes files indexed force))
                (`(,parsed . ,unread) (gnosis-nodes--read-notes changed force))
@@ -741,7 +740,6 @@ keeps its rows, and an ID two notes have stays with the one that had it.
 Return the report of `gnosis-nodes--sync'."
   (interactive "P")
   (gnosis-nodes--scan nil)
-  (gnosis-nodes-ensure-directories)
   (let* ((gc-cons-threshold most-positive-fixnum)
          (report (if force (gnosis-nodes--sync t)
                    ;; Reconcile legacy journal snapshots before notes of the
