@@ -280,15 +280,17 @@ frame's value, meant for text one reads, would push their last rows out."
         (setq-local line-spacing 0)))
     (romacs--line-height window 'spacing)))
 
-(defun romacs-layer--placement (position columns lines border &optional root spacing)
+(defun romacs-layer--placement (position columns lines border &optional root spacing part)
   "Where POSITION puts a layer of COLUMNS by LINES with BORDER pixels on ROOT:
 \(LEFT TOP WIDTH HEIGHT), outer position and text size in pixels.  Each of
-LINES, whole or not, is SPACING pixels taller than the frame's."
+LINES, whole or not, is SPACING pixels taller than the frame's.  PART, a
+part of a window's page, is as wide as COLUMNS, others at most as ROOT."
   (let* ((root (romacs-layer--position-root position root))
          (cw (frame-char-width root)) (ch (frame-char-height root))
          (inset (frame-internal-border-width root))
          (frame-width (- (frame-text-width root) (* 2 border)))
-         (width (and columns (min (round (* columns cw)) frame-width)))
+         (asked (and columns (round (* columns cw))))
+         (width (if (and asked (not part)) (min asked frame-width) asked))
          (height (and lines (round (* lines (+ ch (or spacing 0))))))
          (outer-height (and height (+ height (* 2 border)))))
     (pcase position
@@ -351,22 +353,23 @@ it from their window automatically.  PARAMETERS are applied before border
 measurement, placement, sizing, and visibility; unless they set it, the
 window of a window-bearing POSITION is the frame's `romacs-layer-anchor'.
 A layer is kept inside the native window, but one at pixels whose PARAMETERS
-set that anchor is a part of the window's page and is cut off with it."
+set that anchor is a part of the window's page: it keeps its place and width
+and is cut off with the window."
   (let* ((buffer (window-normalize-buffer buffer))
          (pos (or position romacs-layer-position))
          (root (romacs-layer--position-root pos root))
-         (frame (romacs-layer--frame buffer root)))
+         (frame (romacs-layer--frame buffer root)) (part (romacs-layer--page-part-p pos parameters)))
     (modify-frame-parameters frame `(,@parameters (romacs-layer-anchor . ,(romacs-layer--position-window pos))))
     (let* ((border (or (frame-parameter frame 'child-frame-border-width) 0)) (most (or max-lines romacs-layer-max-lines))
            (rows (and lines (min lines most))) (spacing (romacs-layer--own-spacing frame))
            (room (when (pcase pos ('bottom (null lines)) (`(drawer ,_) (null columns)) (_ (not (and columns lines))))
-                   (romacs-layer--placement pos (or columns (frame-width root)) (or rows most) border root spacing)))
+                   (romacs-layer--placement pos (or columns (frame-width root)) (or rows most) border root spacing part)))
            (text (pcase room
                    (`(,_ ,_ ,w ,h) (romacs-layer-text-size buffer (/ w (frame-char-width root)) (/ h (+ (frame-char-height root) spacing)) root)))))
-      (pcase (romacs-layer--placement pos (or columns (car text)) (or rows (cdr text)) border root spacing)
+      (pcase (romacs-layer--placement pos (or columns (car text)) (or rows (cdr text)) border root spacing part)
         ((and `(,_ ,_ ,_ ,_) placed)
          (pcase-let ((`(,left ,top ,width ,height)
-                      (if (romacs-layer--page-part-p pos parameters) placed
+                      (if part placed
                         (apply #'romacs-layer--clamp (append placed (list border root))))))
            (set-frame-size frame width height t)
            (set-frame-position frame left top))

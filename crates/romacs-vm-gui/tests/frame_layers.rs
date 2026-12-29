@@ -275,6 +275,11 @@ fn what_floats_over_clipped_windows_stays_in_the_native_window() {
     });
 }
 
+/// A selected window of a fixed 520 pixels on the right, which a narrow native
+/// window clips off.
+const BESIDE: &str = "(progn (delete-other-windows) (setq window-size-fixed nil) (select-window (split-window nil -520 'right t))
+    (switch-to-buffer (generate-new-buffer \"wide\")) (setq window-size-fixed t))";
+
 /// What shows over a window as the native window comes to clip that, by its
 /// height or width, is moved into it and laid out for what shows of the window,
 /// and is back where it was as that grows again. A prefix's card goes and,
@@ -291,8 +296,6 @@ fn what_was_shown_follows_the_native_window(vm: &mut Vm, resized: &dyn Fn(&mut V
         (defun over (width height)
           (mapcar (lambda (f) (append (car (floats)) (list (null (outside width height (floats))) (whole f))))
                   (seq-filter #'frame-parent (visible-frame-list)))))"#).unwrap();
-    let beside = "(progn (delete-other-windows) (setq window-size-fixed nil) (select-window (split-window nil -520 'right t))
-        (switch-to-buffer (generate-new-buffer \"wide\")) (setq window-size-fixed t))";
     let low = "(progn (delete-other-windows) (setq window-size-fixed nil) (split-window nil 100 'below t)
         (set-window-buffer (next-window) (generate-new-buffer \"tall\")) (with-current-buffer (window-buffer (next-window)) (setq window-size-fixed 'height)))";
     let hints = ("hints", "(progn (setq EXIT (set-transient-map KEYS t)) (romacs-popup--hints-show KEYS))", "nil", "(progn (funcall EXIT) (romacs-popup--hints-reconcile))");
@@ -301,7 +304,7 @@ fn what_was_shown_follows_the_native_window(vm: &mut Vm, resized: &dyn Fn(&mut V
                  "nil", "(romacs-input-destroy S)");
     let mut wrong = vec![];
     let (high, wide) = ([(1200, 400), (1200, 200)], [(280, 650), (240, 650)]);
-    for (windows, sizes, (what, show, again, hide)) in [(below, high, hints), (beside, wide, hints), (below, high, card), (beside, wide, card), (low, high, card), (below, high, input), (beside, wide, input)] {
+    for (windows, sizes, (what, show, again, hide)) in [(below, high, hints), (BESIDE, wide, hints), (below, high, card), (BESIDE, wide, card), (low, high, card), (below, high, input), (BESIDE, wide, input)] {
         resized(vm, 1200, 900);
         vm.eval_source(windows).unwrap();
         resized(vm, 1200, 900);
@@ -358,29 +361,37 @@ fn an_input_stays_in_sight(vm: &mut Vm, resized: &dyn Fn(&mut Vm, u32, u32), bel
     vm.eval_source("(romacs-input-destroy S)").unwrap();
 }
 
-/// A layer put at pixels that names its window stays at its place in that, out
-/// of the one above, also shown anew while the native window clips it off. One
-/// that names none is kept in the native window.
+/// A layer put at pixels that names its window keeps its place in that, out of
+/// the pane before it, and the width it asks for, also shown anew while the
+/// native window clips it off and is narrower than that. One that names none is
+/// kept in the native window, as wide as asked for or as its text.
 fn a_part_of_a_page_is_cut_off_with_its_window(vm: &mut Vm, resized: &dyn Fn(&mut Vm, u32, u32), below: &str) {
-    resized(vm, 1200, 900);
-    vm.eval_source(below).unwrap();
-    vm.eval_source(r#"(progn (get-buffer-create "part") (setq TOP (+ 100 (nth 1 (window-edges nil t nil t))))
-        (defun put (&rest parameters)
+    vm.eval_source(r#"(progn (with-current-buffer (get-buffer-create "part") (insert (make-string 60 ?x)))
+        (defun corner () (seq-take (window-edges nil t nil t) 2))
+        (defun part ()
+          (let ((layer (car (floats))))
+            (append (cl-mapcar #'- layer (corner)) (list (nth 2 layer) (outside (frame-native-width) (frame-native-height) (floats))))))
+        (defun put (columns &rest parameters)
           (romacs-layer-hide "part")
-          (romacs-layer-show "part" :position (list 'pixel 100 TOP) :columns 10 :lines 2 :parameters parameters)
-          (list (- (cadr (car (floats))) TOP) (outside 1200 (frame-native-height) (floats)))))"#).unwrap();
-    let anchored = "(put (cons 'romacs-layer-anchor (selected-window)))";
-    let before = printed(vm, anchored);
-    assert!(before.starts_with("(0 nil"), "{before}");
-    resized(vm, 1200, 380);
-    let clipped = printed(vm, anchored);
-    assert!(clipped.starts_with("(0 (("), "moved from its window: {clipped}");
-    resized(vm, 1200, 900);
-    assert_eq!(printed(vm, "(list (- (cadr (car (floats))) TOP) (outside 1200 900 (floats)))"), before);
-    resized(vm, 1200, 380);
-    let alone = printed(vm, "(put)");
-    assert!(alone.starts_with("(-") && alone.ends_with(" nil)"), "not in the native window: {alone}");
-    vm.eval_source("(romacs-layer-hide \"part\")").unwrap();
+          (romacs-layer-show "part" :position (cons 'pixel (cl-mapcar #'+ (corner) '(20 100))) :columns columns :lines 2 :parameters parameters)
+          (part)))"#).unwrap();
+    let anchored = "(put 40 (cons 'romacs-layer-anchor (selected-window)))";
+    for (windows, (width, height)) in [(below, (1200, 380)), (BESIDE, (300, 900))] {
+        resized(vm, 1200, 900);
+        vm.eval_source(windows).unwrap();
+        let before = printed(vm, anchored);
+        assert!(before.starts_with("(20 100 ") && before.ends_with(" nil)"), "{before}");
+        resized(vm, width, height);
+        let clipped = printed(vm, anchored);
+        assert!(clipped.starts_with(&before.replace("nil)", "((")), "not {before} in its window: {clipped}");
+        resized(vm, 1200, 900);
+        assert_eq!(printed(vm, "(part)"), before);
+        resized(vm, width, height);
+        for alone in ["(put 40)", "(put nil)"].map(|put| printed(vm, put)) {
+            assert!(alone.ends_with(" nil)"), "not in the native window: {alone}");
+        }
+        vm.eval_source("(romacs-layer-hide \"part\")").unwrap();
+    }
 }
 
 /// A display of top-level frames whose keyboard types KEYS, one command's
