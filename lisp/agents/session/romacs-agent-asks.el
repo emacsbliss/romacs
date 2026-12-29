@@ -13,16 +13,21 @@
 (require 'romacs-agent-journal)
 
 (defun romacs-agent--ask-says (event)
-  "What EVENT, a request, asks, as (TOOL . TEXT): the call it
-wants to make, by what it acts on; TOOL nil for a question or a plan."
+  "What EVENT asks, as (TOOL . TEXT).  With TEXT, keep TOOL only
+when TEXT is the entire command and no other argument is left out.
+A path or description alone cannot say what the tool will do."
   (let ((input (plist-get event :input)) (questions (plist-get event :questions)))
     (cond (questions (cons nil (car (split-string (or (car-safe (car questions)) "") "\n" t))))
           ((plist-get event :plan) (cons nil nil))
-          (t (cons (plist-get event :tool)
-                   (when (hash-table-p input)
-                     (cl-loop for key in '("command" "file_path" "path" "url" "query" "description")
-                              for value = (gethash key input)
-                              when (and (stringp value) (not (string-blank-p value))) return value)))))))
+          (t (let ((text (when (hash-table-p input)
+                           (cl-loop for key in '("command" "file_path" "path" "url" "query" "description")
+                                    for value = (gethash key input)
+                                    when (and (stringp value) (not (string-blank-p value))) return value))))
+               (cons (when (or (not text)
+                               (and (equal text (gethash "command" input))
+                                    (= 1 (length (delq nil (hash-table-values input))))))
+                       (plist-get event :tool))
+                     text))))))
 
 (defun romacs-agent--add-ask (session id event)
   "Let SESSION wait for the user's answer to request ID, which EVENT makes."

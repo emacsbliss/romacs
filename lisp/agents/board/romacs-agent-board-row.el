@@ -304,7 +304,7 @@ TONE marks a request or failure.  A result keeps its review label."
          (line (romacs-agent-board--align-right (concat romacs-agent-board--indent left suffix) right width t)))
     (when (eq (plist-get row :key) 'approval)
       (let ((ask (romacs-agent-summary-ask (plist-get row :summary))))
-        (when (equal left (cddr ask))
+        (when (and (cadr ask) (equal left (cddr ask)))
           (put-text-property 0 (length line) 'romacs-agent-board-approval (car ask) line))))
     (if (or (not (eq left main)) (not (equal right project)))
         (propertize line 'help-echo (substring-no-properties (concat main suffix " · " project)))

@@ -76,6 +76,34 @@ WIDTH columns wide."
               (when (string-search "\n" command)
                 (should (string-search "+2 lines" (cadr lines)))))))))))
 
+(ert-deftest romacs-agent-board-does-not-approve-a-path-or-command-with-hidden-input ()
+  (romacs-agent-board-gallery-tests--with
+    (let ((session (gethash "approval" romacs-agent--sessions))
+          (romacs-agent-approval-policy 'ask)
+          (edit (romacs-mcp--object "Path" "/a" "Target" "before" "Replacement" "after"))
+          (write (romacs-mcp--object "file_path" "/b" "content" "new text"))
+          shown answered)
+      (cl-letf (((symbol-function 'romacs-agent-show)
+                 (lambda (chat &rest _) (push (romacs-agent-harness chat) shown)))
+                ((symbol-function 'romacs-agent-respond)
+                 (lambda (_ id &rest _) (push id answered))))
+        (pcase-dolist
+            (`(,harness ,preview ,wire)
+             `((agy "/a" (1 "session/request_permission"
+                            ,(romacs-mcp--object "toolCall" (romacs-mcp--object "name" "edit_file" "rawInput" edit))))
+               (claude "/b" ,(romacs-mcp--object "tool_name" "Write" "input" write))
+               (codex "make" (2 "item/commandExecution/requestApproval" ,(romacs-mcp--object "command" "make" "cwd" "/c")))))
+          (setf (romacs-agent-harness session) harness (romacs-agent-driver session) nil)
+          (romacs-agent--apply-approval-event session (romacs-agent-request-event session (symbol-name harness) wire))
+          (romacs-agent--summary-stale "approval")
+          (setq romacs-agent-board--listing nil)
+          (draw 120)
+          (romacs-list-goto "approval")
+          (should (string-search preview (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row)))))
+          (romacs-agent-board-approve))
+        (should-not answered)
+        (should (equal shown '(codex claude agy)))))))
+
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with
