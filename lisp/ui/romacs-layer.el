@@ -183,13 +183,15 @@ one layer: the one it had over another top-level frame goes."
 
 (defun romacs-layer-text-size (buffer columns lines &optional root)
   "The (COLUMNS . LINES), at most, BUFFER's text is painted in over ROOT.
-One column is the wrap mark's.  No more is read than LINES rows show."
-  (let* ((columns (max 1 columns)) (lines (max 1 lines))
-         (frame (romacs-layer--frame buffer root)) (window (frame-root-window frame)) (cw (frame-char-width frame))
+One column is the wrap mark's, so text wraps one short of COLUMNS.  No more
+is read than LINES rows show.  A layer BUFFER has over another root stays,
+and is measured in."
+  (let* ((columns (max 2 columns)) (lines (max 1 lines)) (old (gethash buffer romacs-layer--frames))
+         (frame (if (frame-live-p old) old (romacs-layer--frame buffer root))) (cw (frame-char-width frame))
          (row (+ (frame-char-height frame) (romacs-layer--own-spacing frame)))
-         (size (lambda (columns) (buffer-text-pixel-size buffer window (* columns cw) (ceiling (* lines row)))))
-         (columns (min columns (1+ (ceiling (car (funcall size columns)) cw)))))
-    (cons columns (max 1 (min lines (ceiling (cdr (funcall size columns)) row))))))
+         ;; Text wrapped there wraps the same in its widest row's width.
+         (size (buffer-text-pixel-size buffer (frame-root-window frame) (* (1- columns) cw) (ceiling (* lines row)))))
+    (cons (min columns (1+ (ceiling (car size) cw))) (max 1 (min lines (ceiling (cdr size) row))))))
 
 (defalias 'romacs-layer--bottom #'romacs-chrome-bottom
   "Where a `bottom' layer of ROOT ends: above the minibuffer line, or the
