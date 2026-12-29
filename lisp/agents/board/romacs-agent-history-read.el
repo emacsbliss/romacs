@@ -124,8 +124,26 @@ can still claim the import. Never restore it after renewal or a switch."
     (when (if path
               (romacs-agent--same-path-p (romacs-agent-history-log-key harness source)
                                          (romacs-agent-history-log-key harness path))
-            (not (or (cdr (romacs-agent-segments session)) (romacs-agent--switched-from session))))
+            (and (romacs-agent-harness-session session)
+                 (not (or (cdr (romacs-agent-segments session)) (romacs-agent--switched-from session)))))
       import)))
+
+(defun romacs-agent-history-keep-older-p (sqlite whole turns)
+  "Keep older logs unless SQLITE or a WHOLE journal with TURNS covers the start."
+  (not (or sqlite (and whole turns))))
+
+(defun romacs-agent-history-gap-first-p (import last end)
+  "Place an unread IMPORT before stored turns, or any gap if LAST reaches END."
+  (or import (>= last end)))
+
+(defun romacs-agent-history-gap-position (session run)
+  "Where RUN's gap goes among SESSION's stored turns: import, before or after."
+  (let ((import (romacs-agent-history-import-for
+                 session (plist-get run :harness) (car (plist-get run :paths)))))
+    (if (romacs-agent-history-gap-first-p import (romacs-agent-events-stored-seq session)
+                                          (romacs-agent--last-seq session))
+        (if import 'import 'before)
+      'after)))
 
 (defun romacs-agent-history--open (harness logs limit current &optional minimum)
   "Open LOGS as (HANDLE . SOURCE), clipping the read at LIMIT bytes.

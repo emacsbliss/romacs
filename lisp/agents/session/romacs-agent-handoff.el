@@ -202,11 +202,16 @@ every sender."
   "Read TRANSCRIPT, tolerating a gap only if LATER has a readable turn."
   (let ((read (romacs-agent-history-read-segment
                harness #'romacs-agent-handoff--read-transcript harness transcript)))
-    (if (and (romacs-agent-history-failure-p read)
-             (cl-some (lambda (item) (memq (plist-get item :role) '(user assistant)))
-                      (romacs-agent-handoff-items later)))
-        (car (romacs-agent-history-gap read 'gap))
-      (romacs-agent-history-require read))))
+    (cond
+     ((not (romacs-agent-history-failure-p read)) read)
+     ((cl-some (lambda (item) (memq (plist-get item :role) '(user assistant)))
+               (romacs-agent-handoff-items later))
+      (car (romacs-agent-history-gap read 'gap)))
+     ((or (plist-get transcript :minimum) (not (plist-get transcript :session)))
+      (signal 'romacs-agent-history-unreadable
+              (list (concat "The earlier conversation can’t be read. Switching would lose it. "
+                            "Start a new session, or use /clear to discard the history and then switch"))))
+     (t (romacs-agent-history-require read)))))
 
 (defun romacs-agent-handoff-thread (session journal-events)
   "SESSION's thread as events: the transcript it was imported from, then

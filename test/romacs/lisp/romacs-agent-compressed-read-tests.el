@@ -35,7 +35,8 @@
           (romacs-agent-renew session nil then)))
       (while (and (not launched) (not result) (< (float-time) deadline)) (accept-process-output nil 0.02))
       (should-not launched)
-      (should (string-search "The conversation is unchanged" (plist-get result :error))))))
+      (should (string-search "The conversation is unchanged" (plist-get result :error)))
+      (plist-get result :error))))
 
 (ert-deftest romacs-agent-compressed-read-refuses-loss ()
   (dolist (broken '(cache archive))
@@ -71,8 +72,90 @@
           (with-temp-file plain
             (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Only a fragment\"}}\n")))
         (should (zerop (romacs-agent-turns session)))
-        (romacs-agent-compressed--renew session t)
+        (let ((reason (romacs-agent-compressed--renew session t)))
+          (should (string-search "Switching would lose it" reason))
+          (should (string-search "/clear" reason)))
         (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts 0) 1))))))
+
+(ert-deftest romacs-agent-compressed-read-coverage ()
+  (pcase-dolist (`(,sqlite ,whole ,turns ,keep)
+                 '((nil nil nil t) (nil nil t t) (nil t nil t) (nil t t nil)
+                   (t nil nil nil) (t nil t nil) (t t nil nil) (t t t nil)))
+    (should (eq (romacs-agent-history-keep-older-p sqlite whole turns) keep)))
+  (pcase-dolist (`(,import ,last ,first)
+                 '((nil 2 nil) (nil 3 t) (nil 4 t) (t 2 t) (t 3 t)))
+    (should (eq (romacs-agent-history-gap-first-p import last 3) first))))
+
+(ert-deftest romacs-agent-compressed-read-unsized-import ()
+  "A manifest written without a size can still supply a switch."
+  (romacs-agent-compressed--with
+    (let ((romacs-agent--sessions (make-hash-table :test #'equal)))
+      (setenv "XDG_STATE_HOME" root)
+      (setq session (romacs-agent--create :id "saved" :provider "codex" :harness 'codex :harness-session id
+                                         :config-dir root :cwd root :title "Saved" :state 'ended
+                                         :imported (list :path plain)))
+      (romacs-agent--manifest session nil)
+      (with-temp-file (expand-file-name "host.json" (romacs-agent-dir session)) (insert "{\"ring\":true}"))
+      (let ((answer (romacs-agent-renew--thread (romacs-agent-dir session) 0)))
+        (should (null (car answer)))
+        (should (cadr answer))))))
+
+(defun romacs-agent-compressed-read--turn (seq)
+  "One journal prompt numbered SEQ."
+  (format (concat "{\"seq\":%d,\"in\":{\"method\":\"turn/start\",\"romacsRequest\":%d,"
+                  "\"params\":{\"input\":[{\"type\":\"text\",\"text\":\"Turn %d\"}]}}}\n") seq seq seq))
+
+(defun romacs-agent-compressed-read--order (text)
+  "Read turn and gap order from TEXT."
+  (let ((at 0) out)
+    (while (string-match "Turn [0-9]+\\|Gap in history" text at)
+      (push (match-string 0 text) out)
+      (setq at (match-end 0)))
+    (nreverse out)))
+
+(ert-deftest romacs-agent-compressed-read-stored-turns ()
+  "The newest log has no page. Stored turns decide what Earlier can add."
+  (let (wrong)
+    (pcase-dolist (`(,source ,turns ,expected)
+                   '((broken (2 3) ("Gap in history" "Turn 2" "Turn 3"))
+                     (empty (2 3) ("Turn 2" "Turn 3"))
+                     (empty nil ("Turn 2"))
+                     (broken (3) ("Turn 2" "Gap in history" "Turn 3"))
+                     (broken (2) ("Turn 2" "Gap in history"))
+                     (import (2 3) ("Gap in history" "Turn 2" "Turn 3"))))
+      (romacs-agent-compressed--with
+        (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+              (romacs-agent-log--journal-budget '(1 64 64))
+              (romacs-agent-events--journal-fill-pages 1)
+              (older "22222222-2222-4222-8222-222222222222"))
+          (setf (romacs-agent-dir session) root (romacs-agent-seq session) 3 (romacs-agent-state session) 'ended)
+          (if (eq source 'import)
+              (setf (romacs-agent-imported session) (list :path plain :size 1))
+            (romacs-agent--set-segments session (list (list :harness 'codex :id older :config-dir root)))
+            (romacs-agent--record-segment session 'codex root id)
+            (with-temp-file (string-replace id older plain)
+              (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Turn 2\"}}\n")))
+          (with-temp-file (expand-file-name "journal.jsonl" root)
+            (unless (equal turns '(3)) (insert "{\"seq\":1,\"note\":{\"type\":\"run\",\"harness\":\"codex\"}}\n"))
+            (dolist (n turns) (insert (romacs-agent-compressed-read--turn n)))
+            ;; The first bounded read can end among notes before reaching a turn.
+            (when (and turns (eq source 'empty))
+              (dotimes (i 3)
+                (insert (format "{\"seq\":%d,\"note\":{\"type\":\"run\",\"harness\":\"codex\"}}\n" (+ i 4))))
+              (setf (romacs-agent-seq session) 6)))
+          (if (eq source 'empty) (with-temp-file plain) (with-temp-file archive (insert "bad")))
+          (setq chat (romacs-agent-log-chat session))
+          (with-current-buffer chat
+            (cl-loop repeat 8 while romacs-agent-log--from do (romacs-agent-log-earlier))
+            (let ((actual (romacs-agent-compressed-read--order (buffer-string)))
+                  (count (gethash '(codex "unreadable") romacs-agent--audit-counts 0)))
+              (unless (and (equal expected actual) (= count (if (eq source 'empty) 0 1)))
+                (push (list source turns actual count) wrong))))
+          (let* ((result (romacs-agent-task-read session (romacs-mcp--object)))
+                 (actual (romacs-agent-compressed-read--order (json-serialize (gethash "items" result))))
+                 (want (if (memq 2 turns) expected (remove "Turn 2" expected))))
+            (unless (equal want actual) (push (list 'task source turns actual) wrong))))))
+    (should-not wrong)))
 
 (ert-deftest romacs-agent-compressed-read-import-prefix ()
   "A restored plain log can have more turns than its imported prefix."
@@ -84,6 +167,12 @@
       (let ((brief (prin1-to-string (romacs-agent-handoff-native-items session))))
         (should (string-search "Imported words" brief))
         (should (string-search "Later words" brief)))
+      (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+        (with-temp-file plain)
+        (should-error (romacs-agent-handoff-native-items session) :type 'romacs-agent-history-unreadable)
+        (delete-file plain))
+      (setf (romacs-agent-id session) "saved" (romacs-agent-harness-session session) nil)
+      (should-not (romacs-agent-handoff-native-items session))
       (setf (romacs-agent-harness-session session) "new-thread")
       (romacs-agent--record-segment session 'codex root "new-thread")
       (should-not (romacs-agent-handoff-native-items session)))))
