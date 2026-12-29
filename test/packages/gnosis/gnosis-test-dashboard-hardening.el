@@ -92,7 +92,19 @@
           (setq width 34)
           (funcall romacs-list-fit-function)
           (should (= 5 (caddar romacs-list-rows-columns)))
-          (gnosis-test-dashboard--count-arrow "Backlinks" ?▼))))))
+          (gnosis-test-dashboard--count-arrow "Backlinks" ?▼)
+          (setq width 39)
+          (funcall romacs-list-fit-function)
+          (move-to-column 3)
+          (call-interactively (key-binding (kbd "{")))
+          (move-to-column 8)
+          (call-interactively (key-binding (kbd "}")))
+          (should (equal '(4 8 12 10) (mapcar #'caddr romacs-list-rows-columns)))
+          ;; Links now fits at its manual width.  That edit must outlive the sort.
+          (romacs-list-rows-sort 1)
+          (should (equal '(4 8 11 10) (mapcar #'caddr romacs-list-rows-columns)))
+          (romacs-list-rows-sort 2)
+          (should (equal '(4 8 12 10) (mapcar #'caddr romacs-list-rows-columns))))))))
 
 (ert-deftest gnosis-dashboard-count-sort-arrows ()
   "Show count sort arrows after opening, sorting and narrowing a table."
