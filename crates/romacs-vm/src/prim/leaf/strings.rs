@@ -279,7 +279,6 @@ impl Leaf<'_> {
 
     pub fn fill_string(&mut self, value: Value, code: u32) -> std::result::Result<Value, Fault> {
         if Vm::image_value(value) { return Err(self.read_only(value)); }
-        self.vm.display_state.string_written(value);
         let view = self.string_ref(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
         let mut encoded = [0; 5];
         let width = if view.multibyte {
@@ -292,17 +291,30 @@ impl Leaf<'_> {
             return Err(Fault::Error("Attempt to change byte length of a string".into()));
         }
         let count = view.chars;
-        let old = self.object_mut(value)?;
-        match old {
-            data::Object::Bytes(bytes) => bytes.fill(encoded[0]),
-            data::Object::String(s) | data::Object::RawString(s) => {
-                let bytes = encoded[..width].repeat(count);
-                let mut string = data::LispString::from_bytes(bytes, s.is_multibyte());
-                string.properties = filled_properties(s, width);
-                *old = data::string_object(string);
+        if matches!(self.vm.object_if(value), Some(data::Object::Bytes(_))) {
+            self.vm.display_state.string_written(value);
+            if let data::Object::Bytes(bytes) = self.object_mut(value)? { bytes.fill(encoded[0]); }
+            return Ok(value);
+        }
+        let (multibyte, rebuild_props) = match self.vm.object_if(value) {
+            Some(data::Object::String(s) | data::Object::RawString(s)) => {
+                (s.is_multibyte(), s.is_multibyte() && !s.properties.is_empty() && !(s.is_ascii() && width == 1))
             }
             _ => return Err(Fault::Wrong("stringp", value)),
-        }
+        };
+        let (bytes, new_props) = self.quittable(|cx| {
+            let new_props = if rebuild_props { Some(cx.rebuild_filled_properties_polled(value, width)?) } else { None };
+            let bytes = cx.unless_stopped(|stop| repeat_fill_bytes(&encoded[..width], count, stop))??;
+            Ok((bytes, new_props))
+        })?;
+        self.vm.display_state.string_written(value);
+        let old = self.object_mut(value)?;
+        let (data::Object::String(s) | data::Object::RawString(s)) = old else {
+            return Err(Fault::Wrong("stringp", value));
+        };
+        let mut string = data::LispString::from_bytes(bytes, multibyte);
+        string.properties = new_props.unwrap_or_else(|| std::mem::take(&mut s.properties));
+        *old = data::string_object(string);
         Ok(value)
     }
 
@@ -332,6 +344,19 @@ impl Leaf<'_> {
         Ok(self.vm.allocate_object(object))
     }
 
+    fn rebuild_filled_properties_polled(&mut self, value: Value, width: usize) -> std::result::Result<data::StringProperties, Fault> {
+        let mut stop = self.native_stop();
+        loop {
+            let built = match self.vm.object_if(value) {
+                Some(data::Object::String(s) | data::Object::RawString(s)) => rebuild_filled_properties(s, width, &stop),
+                _ => return Err(Fault::Wrong("stringp", value)),
+            };
+            if let Some(props) = built { return Ok(props); }
+            self.native_poll()?;
+            stop = crate::quit::NativeStop::never();
+        }
+    }
+
     /// A copy of STRING's characters before TO, already validated.
     pub(crate) fn string_prefix(&mut self, string: Value, to: usize) -> Out {
         let Some(source @ (data::ArraySource::String(_) | data::ArraySource::Plain(_))) = self.vm.array_source(string) else {
@@ -343,44 +368,81 @@ impl Leaf<'_> {
     }
 }
 
-/// Rebuild property runs in one linear pass over characters and runs,
-/// preserving character-start properties, stamp order and interval flags.
-fn filled_properties(old: &mut data::LispString, width: usize) -> data::StringProperties {
-    let properties = std::mem::take(&mut old.properties);
-    if !old.is_multibyte() || properties.is_empty() || (old.is_ascii() && width == 1) {
-        return properties;
-    }
-    let uninterned = properties.has_uninterned_key();
+/// Rebuild property runs from immutable OLD with periodic quit checks so a
+/// quit leaves the original string and its properties untouched.
+fn rebuild_filled_properties(
+    old: &data::LispString,
+    width: usize,
+    stop: &crate::quit::NativeStop,
+) -> Option<data::StringProperties> {
     let bytes = old.bytes();
-    let mut runs = properties.runs().runs();
+    let uninterned = old.properties.has_uninterned_key();
+    let mut runs = old.properties.runs().runs();
     let empty = romacs_store::PropSet::default();
     let mut current = (0usize, &empty);
-    let mut rebuilt = Vec::with_capacity(properties.runs().count());
-    let mut at = 0usize;
+    let mut rebuilt = Vec::with_capacity(old.properties.runs().count());
+    let (mut at, mut next_poll) = (0usize, crate::quit::KERNEL_CHUNK);
     while at < bytes.len() {
         while current.0 <= at {
             current = runs.next().map_or((usize::MAX, &empty), |(len, set)| (current.0 + len, set));
         }
         let mut span = 0usize;
         while at < bytes.len() && at < current.0 {
+            if at >= next_poll {
+                next_poll = at + crate::quit::KERNEL_CHUNK;
+                if stop.due() { return None; }
+            }
             at += crate::lstring::string_char(&bytes[at..]).1;
             span += width;
         }
         rebuilt.push((span, current.1.clone()));
     }
-    drop(runs);
     let rebuilt = romacs_store::Runs::from_runs(rebuilt);
     if rebuilt.props_is_empty() {
-        let mut cleared = properties;
+        let mut cleared = old.properties.clone();
         cleared.set_props(bytes.len(), 0..bytes.len(), empty, uninterned);
-        return cleared;
+        return Some(cleared);
     }
-    data::StringProperties::from_runs(rebuilt, uninterned)
+    Some(data::StringProperties::from_runs(rebuilt, uninterned))
+}
+
+fn repeat_fill_bytes(
+    unit: &[u8],
+    count: usize,
+    stop: &crate::quit::NativeStop,
+) -> Option<std::result::Result<Vec<u8>, Fault>> {
+    let Some(total) = count.checked_mul(unit.len()) else {
+        return Some(Err(Fault::Error("Memory exhausted".into())));
+    };
+    let mut out = Vec::new();
+    if out.try_reserve_exact(total).is_err() {
+        return Some(Err(Fault::Error("Memory exhausted".into())));
+    }
+    if unit.len() == 1 {
+        let mut rem = total;
+        while rem > 0 {
+            let n = rem.min(crate::quit::KERNEL_CHUNK);
+            out.resize(out.len() + n, unit[0]);
+            rem -= n;
+            if rem > 0 && stop.due() { return None; }
+        }
+    } else {
+        let chunk_chars = (crate::quit::KERNEL_CHUNK / unit.len()).max(1);
+        let mut rem = count;
+        while rem > 0 {
+            let n = rem.min(chunk_chars);
+            for _ in 0..n { out.extend_from_slice(unit); }
+            rem -= n;
+            if rem > 0 && stop.due() { return None; }
+        }
+    }
+    Some(Ok(out))
 }
 
 #[cfg(test)]
 mod fill_tests {
-    use crate::{Value, Vm, data};
+    use super::{Fault, Leaf};
+    use crate::{QuitSignal, Value, Vm, data};
 
     #[test]
     fn fillarray_preserves_properties_uninterned_flags_identity_and_invalidation() {
@@ -424,5 +486,24 @@ mod fill_tests {
         ).unwrap();
         assert_eq!(vm.display(err).unwrap(), "error");
         let _ = Value::NIL;
+    }
+
+    #[test]
+    fn fill_string_quit_leaves_string_and_properties_untouched() {
+        let mut vm = Vm::new();
+        let signal = std::sync::Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let s = vm.eval_source_raw(
+            r"(let ((s (make-string 50000 ?λ))) (put-text-property 0 1 'face 'a s) (setq r4-q s) s)",
+        ).unwrap();
+        let quit = vm.eval_source_raw("'quit").unwrap();
+        assert!(signal.interrupt());
+        let outcome = Leaf::new(&mut vm).fill_string(s, u32::from('é'));
+        assert!(matches!(outcome, Err(Fault::Signal(cond, _)) if cond == quit));
+        let check = vm.eval_source_raw(
+            "(list (= (aref r4-q 0) ?λ) (= (aref r4-q 49999) ?λ) (get-text-property 0 'face r4-q))",
+        ).unwrap();
+        assert_eq!(vm.display(check).unwrap(), "(t t a)");
     }
 }

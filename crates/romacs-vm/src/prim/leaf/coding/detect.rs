@@ -575,5 +575,18 @@ mod tests {
         let mut info_c1_ok = DetectInfo::default();
         assert!(matches!(leaf.detect_charset(latin, &[0x85, 0x85], 0, &mut info_c1_ok, pass), Ok(true)));
         assert_ne!(info_c1_ok.found & (1 << CATEGORY_CHARSET), 0);
+        // Dimension-3 idx-carry test (R4-F4): first dim-3 charset accepts lead 160 + 'a' (idx -> 2),
+        // rejects ' ' at idx=2; second dim-3 charset accepts 'A' at final idx=2 (fails if idx resets to 1).
+        vm.eval_source("(progn
+            (define-charset-internal 'r4-d3a 3 [48 57 97 97 160 160 0 0] nil nil nil nil nil nil nil nil 3000 nil nil nil nil nil)
+            (define-charset-internal 'r4-d3b 3 [65 65 48 57 160 160 0 0] nil nil nil nil nil nil nil nil 4000 nil nil nil nil nil)
+            (define-coding-system-internal 'r4-d3carry ?D 'charset '(ascii r4-d3a r4-d3b) t nil nil nil nil ?? nil nil 'unix))").unwrap();
+        let mut leaf = Leaf::new(&mut vm);
+        let carry = leaf.intern("r4-d3carry");
+        let mut carry_ok = DetectInfo::default();
+        assert!(matches!(leaf.detect_charset(carry, &[160, b'a', b' ', b'A'], 0, &mut carry_ok, pass), Ok(true)));
+        assert_ne!(carry_ok.found & (1 << CATEGORY_CHARSET), 0);
+        let mut carry_bad = DetectInfo::default();
+        assert!(matches!(leaf.detect_charset(carry, &[160, b'a', b' ', b'B'], 0, &mut carry_bad, pass), Ok(false)));
     }
 }

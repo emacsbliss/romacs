@@ -84,11 +84,17 @@ fn iso_class(cx: &mut Leaf<'_>, chars: &[u32], unclosed: &mut bool) -> Result<Op
     Ok(None)
 }
 
-fn normalize_ranges(ranges: &mut Vec<(u32, u32)>) {
-    if ranges.len() <= 1 { return; }
-    ranges.sort_unstable_by_key(|&(start, _)| start);
+fn normalize_ranges(cx: &mut Leaf<'_>, ranges: &mut Vec<(u32, u32)>) -> Result<(), Fault> {
+    if ranges.len() <= 1 { return Ok(()); }
+    if ranges.len() <= POLL {
+        ranges.sort_unstable_by_key(|&(start, _)| start);
+    } else {
+        crate::prim::prims::leaf_sequences::sort_polled(cx, ranges, POLL, |_, a, b| a.0.cmp(&b.0))?;
+    }
     let mut write = 0usize;
+    let mut steps = crate::quit::Steps::default();
     for read in 1..ranges.len() {
+        if steps.tick() { cx.native_poll()?; }
         let (start, end) = ranges[read];
         if start <= ranges[write].1.saturating_add(1) {
             ranges[write].1 = ranges[write].1.max(end);
@@ -98,6 +104,7 @@ fn normalize_ranges(ranges: &mut Vec<(u32, u32)>) {
         }
     }
     ranges.truncate(write + 1);
+    Ok(())
 }
 
 impl CharacterSet {
@@ -150,7 +157,7 @@ impl CharacterSet {
                 if end >= 128 { ranges.push((start.max(128), end)); }
             }
         }
-        normalize_ranges(&mut ranges);
+        normalize_ranges(cx, &mut ranges)?;
         let combined = ascii_ranges | class_ascii;
         let ascii = (case.is_none() && !ascii_syntax).then_some(if negate { !combined } else { combined });
         Ok(Self { negate, ranges, classes, case, multibyte, ascii_ranges, ascii })
@@ -468,6 +475,12 @@ mod tests {
         assert!(signal.interrupt());
         let outcome = super::Leaf::new(&mut vm).quittable(|cx| cx.skip_characters(spec, Value::NIL, true));
         assert!(matches!(outcome, Err(super::Fault::Signal(cond, _)) if cond == quit));
+        assert_eq!(vm.eval_source_raw("(point)").unwrap(), Value::expect_fixnum(1));
+        // Quit during normalize_ranges on large unsorted non-ASCII range vector leaves point unchanged (R4-F2).
+        let mut big_ranges: Vec<(u32, u32)> = (0..10_000u32).rev().map(|i| (0x4e00 + i * 2, 0x4e00 + i * 2)).collect();
+        assert!(signal.interrupt());
+        let norm = super::Leaf::new(&mut vm).quittable(|cx| super::normalize_ranges(cx, &mut big_ranges));
+        assert!(matches!(norm, Err(super::Fault::Signal(cond, _)) if cond == quit));
         assert_eq!(vm.eval_source_raw("(point)").unwrap(), Value::expect_fixnum(1));
     }
 }
