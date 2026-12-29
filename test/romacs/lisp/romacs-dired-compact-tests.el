@@ -11,6 +11,7 @@
   '(;; `ls' itself, of today, of this half year and older.
     ("-rw-r--r-- 1 me us     3229 Dec 29 11:06 " "3.2k   11:06")
     ("-rw-r--r-- 1 me us     3000 Dec 28 17:26 " "3.0k  Dec 28")
+    ("-rw-r--r-- 1 me us   999999 Dec 28 17:26 " "1.0M  Dec 28")
     ("-rw-r--r-- 1 me us        2 Nov  2 10:00 " "2B  Nov  2")
     ("-rw-rw-rw- 1 me us 48000000 Mar  4  2024 " "rw-rw-rw-    48M    2024")
     ("drwxr-xr-x 1 me us     4096 Dec 28 17:26 " "Dec 28")
