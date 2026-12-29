@@ -726,3 +726,34 @@ fn compiled_unit_round_trips_cyclic_shared_dag() {
     vm.release_request_entry(entry);
     assert_eq!(vm.display(result).unwrap(), "t");
 }
+
+#[test]
+fn compiled_unit_bounds_hashing_for_shared_record_constants() {
+    let mut vm = Vm::new();
+    let payload = vm.string_value(&"x".repeat(8192));
+    let inner = vm.allocate_object(crate::data::Object::Vector(vec![payload; 7]));
+    let outer = vm.allocate_object(crate::data::Object::Vector(vec![inner; 7]));
+    let quote = vm.intern("quote");
+    let list_sym = vm.intern("list");
+    let tag = vm.intern("rec");
+    let mut args = vec![list_sym];
+    for i in 0..48i64 {
+        let mut fields = vec![tag, Value::expect_fixnum(i)];
+        fields.extend(std::iter::repeat_n(outer, 5));
+        let rec = vm.allocate_record(fields).unwrap();
+        args.push(vm.list_value(&[quote, rec]));
+    }
+    let datum = vm.list_value(&args);
+    let form = vm.expansion_form(datum, 0).unwrap();
+    let mut names = unit::Names::default();
+    let bytes = Arc::new(vm.compile_unit(&form, NameSet::default(), &mut names).unwrap());
+    let slots = Arc::new(names.names.iter().map(|n| vm.slot(n)).collect::<Vec<usize>>());
+    let mut reader = codec::Reader::new(&bytes);
+    let install = unit::Install { bytes: &bytes, slots: &slots, specials: &RefCell::default() };
+    let entry = install.unit(&mut vm, &mut reader).unwrap();
+    assert!(reader.done());
+    vm.install_lisp_prelude_raw().unwrap();
+    let out = vm.execute_raw(entry).unwrap();
+    vm.release_request_entry(entry);
+    assert_eq!(vm.list_items(out).unwrap().len(), 48);
+}

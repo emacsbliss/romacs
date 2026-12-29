@@ -5,7 +5,7 @@ use super::casing::CaseReader;
 /// Characters between two looks at the quit probe.
 const POLL: usize = super::quit_poll::POLL_STEPS as usize;
 /// Characters checked directly before materializing a syntax/unibyte bitmask.
-const MASK_THRESHOLD: usize = 8;
+const MASK_THRESHOLD: usize = 160;
 use crate::coordinates::{CharOffset, text_count};
 use crate::regexp::VmSyntax;
 use romacs_regex::Facts;
@@ -292,7 +292,11 @@ fn skip_unibyte(
             if run < chunk.len() { return Ok(true); }
             continue;
         }
-        let step = chunk.len().min(MASK_THRESHOLD.saturating_sub(checked).max(1));
+        let step = if set.case.is_none() {
+            chunk.len().min(MASK_THRESHOLD.saturating_sub(checked).max(1))
+        } else {
+            chunk.len()
+        };
         let slice = if forward { &chunk[..step] } else { &chunk[chunk.len() - step..] };
         let mut iter = slice.iter();
         while let Some(&byte) = if forward { iter.next() } else { iter.next_back() } {
@@ -441,23 +445,23 @@ mod tests {
               (modify-syntax-entry ?_ "w" st)
               (modify-syntax-entry ?~ " " st)
               (set-syntax-table st)
-              (insert "~~~~~~~~~~~~abc_def_ghi_jkl!")
+              (insert (make-string 200 ?~) (make-string 200 ?_) "!")
               (goto-char 1)
               (list (skip-chars-forward "[:space:]")
                     (skip-chars-forward "[:word:]")
                     (skip-chars-backward "[:word:]")
                     (skip-chars-backward "[:space:]"))))"#).unwrap();
-        assert_eq!(vm.display(res).unwrap(), "(12 15 -15 -12)");
-        // Unibyte buffer with classes, negation, raw high bytes, and both directions.
+        assert_eq!(vm.display(res).unwrap(), "(200 200 -200 -200)");
+        // Unibyte buffer with classes (static & case-dependent), negation, raw high bytes, and both directions.
         let uni = vm.eval_source_raw(r#"(with-temp-buffer
             (set-buffer-multibyte nil)
-            (insert "aaaaaaaaaaaa" (unibyte-string 130 131 132) "!")
+            (insert (make-string 200 ?a) (unibyte-string 130 131 132) "!")
             (goto-char 1)
             (list (skip-chars-forward "[:alnum:]")
                   (skip-chars-forward (unibyte-string 130 131 132))
                   (skip-chars-backward "^a")
-                  (skip-chars-backward "a-z")))"#).unwrap();
-        assert_eq!(vm.display(uni).unwrap(), "(12 3 -3 -12)");
+                  (skip-chars-backward "[:lower:]")))"#).unwrap();
+        assert_eq!(vm.display(uni).unwrap(), "(200 3 -3 -200)");
         // Malformed case-table entry at unreached char ?Z (90) must NOT error when scanning "abc" (multi & uni).
         let safe_case = vm.eval_source_raw(r#"(let ((ct (copy-sequence (standard-case-table))))
             (aset ct ?Z #x400000)

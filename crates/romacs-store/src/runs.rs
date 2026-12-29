@@ -264,6 +264,18 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
         Some(((&r0.value, s0..s0 + r0.len), next))
     }
 
+    /// The value at byte AT, its run, and the previous run if any — in one descent.
+    #[must_use]
+    #[inline]
+    pub(crate) fn at_with_prev(&self, at: usize) -> Option<(RunView<'_, V>, Option<RunView<'_, V>>)> {
+        let ((r0, s0), prev) = self.tree.seek_prev_pair(at)?;
+        if at >= s0 + r0.len {
+            return None;
+        }
+        let prev = prev.map(|(r1, s1)| (&r1.value, s1..s1 + r1.len));
+        Some(((&r0.value, s0..s0 + r0.len), prev))
+    }
+
     /// The value at byte AT and its run, or None past the end.
     #[must_use]
     pub fn at(&self, at: usize) -> Option<(&V, Range<usize>)> {
@@ -568,15 +580,24 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
         if at <= limit || at > self.len() || self.summary_changed_mask() == 0 {
             return (limit, 0);
         }
-        let Some((value, run)) = self.at(at - 1) else {
+        let Some(((value, run), prev)) = self.at_with_prev(at - 1) else {
             return (limit, 0);
         };
         if run.start <= limit {
             return (limit, 0);
         }
+        let Some((prev_val, prev_run)) = prev else {
+            return (limit, 0);
+        };
+        if prev_val != value {
+            return (run.start, 0);
+        }
+        if prev_run.start <= limit {
+            return (limit, 0);
+        }
         let (hit, visits) = self.find_byte_counted(
             Dir::Backward,
-            limit..run.start,
+            limit..prev_run.start,
             |s| classify_value_unlike(s, value),
             |v| v != value,
         );

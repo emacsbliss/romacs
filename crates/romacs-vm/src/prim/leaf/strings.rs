@@ -292,8 +292,11 @@ impl Leaf<'_> {
         }
         let count = view.chars;
         if matches!(self.vm.object_if(value), Some(data::Object::Bytes(_))) {
+            let bytes = self.quittable(|cx| {
+                cx.unless_stopped(|stop| repeat_fill_bytes(&encoded[..1], count, stop))?
+            })?;
             self.vm.display_state.string_written(value);
-            if let data::Object::Bytes(bytes) = self.object_mut(value)? { bytes.fill(encoded[0]); }
+            if let data::Object::Bytes(old) = self.object_mut(value)? { *old = bytes; }
             return Ok(value);
         }
         let (multibyte, rebuild_props) = match self.vm.object_if(value) {
@@ -530,6 +533,13 @@ mod fill_tests {
         let outcome = Leaf::new(&mut vm).fill_string(raw_s, 0x3f_ffff);
         assert!(matches!(outcome, Err(Fault::Signal(cond, _)) if cond == quit));
         assert_eq!(vm.eval_source_raw("(= (aref r4-rq 0) ?λ)").unwrap(), Value::TRUE);
+        // Quit during large Object::Bytes unibyte fill leaves original bytes untouched.
+        let byte_s = vm.allocate_object(data::Object::Bytes(vec![0x80; 50_000]));
+        assert!(signal.interrupt());
+        let outcome = Leaf::new(&mut vm).fill_string(byte_s, 0x41);
+        assert!(matches!(outcome, Err(Fault::Signal(cond, _)) if cond == quit));
+        let data::Object::Bytes(b) = vm.object(byte_s).unwrap() else { panic!("expected Bytes") };
+        assert_eq!((b[0], b[49_999]), (0x80, 0x80));
     }
 
     #[test]
