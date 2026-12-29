@@ -122,6 +122,36 @@ enum ClaudeInit {
     Seen,
 }
 
+/// The next handover follows the last input, even across turns the
+/// harness starts on its own. See romacs-agent--handover-next.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Handover {
+    Continue,
+    Refused,
+    Cut,
+}
+
+#[derive(Clone, Copy)]
+enum HandoverEvent<'a> {
+    Input(Option<&'a str>),
+    Refusal,
+    End(bool),
+    LostRun,
+}
+
+impl Handover {
+    fn after(self, event: HandoverEvent<'_>) -> Self {
+        use HandoverEvent::{End, Input, LostRun, Refusal};
+        match event {
+            Input(Some("switch-report")) | LostRun => Self::Cut,
+            Input(_) => Self::Continue,
+            Refusal if self == Self::Continue => Self::Refused,
+            End(true) if self == Self::Continue => Self::Cut,
+            _ => self,
+        }
+    }
+}
+
 /// Lifecycle state and unanswered requests shared by status and replay.
 /// Both journal and memory-only hosts publish it through the ring.
 pub struct StatusTracker {
@@ -135,6 +165,7 @@ pub struct StatusTracker {
     done_seq: u64,
     turns: u64,
     in_turn: bool,
+    handover: Handover,
     init: ClaudeInit,
     active_prompt: Option<String>,
     superseded_prompts: VecDeque<String>,
@@ -152,6 +183,9 @@ impl StatusTracker {
     /// a `status.json` there kept, so a new run's never reuses one.
     pub fn new_unwritten(dir: &Path, base_seq: u64, request_floor: u64, harness: String, host_run: String) -> Self {
         let previous = read_json(dir, "status.json");
+        let done_seq = previous["doneSeq"].as_u64().unwrap_or(0);
+        // A killed supervisor leaves no exit record for its open turn.
+        let unfinished = previous["turnSeq"].as_u64().is_some_and(|seq| seq > done_seq);
         Self {
             dir: dir.to_path_buf(),
             harness,
@@ -160,9 +194,10 @@ impl StatusTracker {
             seq: base_seq,
             seq_reserved: base_seq.saturating_add(SEQ_RESERVE),
             last_turn_seq: None,
-            done_seq: previous["doneSeq"].as_u64().unwrap_or(0),
+            done_seq,
             turns: previous["turns"].as_u64().unwrap_or(0),
             in_turn: false,
+            handover: if unfinished || previous["lastTurnCut"] == true { Handover::Cut } else { Handover::Continue },
             init: ClaudeInit::Startup,
             active_prompt: None,
             superseded_prompts: VecDeque::new(),
@@ -192,7 +227,8 @@ impl StatusTracker {
         self.last_request = self.last_request.max(request);
         let resolved_ask = answer_id(payload).and_then(|id| self.resolve_ask(&id));
         dirty |= resolved_ask.is_some();
-        if payload.get("method").and_then(Json::as_str) == Some("session/prompt") {
+        let prompt = payload["method"] == "session/prompt";
+        if prompt {
             let id = payload.get("id").and_then(Json::as_str).map(ToOwned::to_owned);
             if let Some(old) = self.active_prompt.take()
                 && id.as_deref() != Some(old.as_str())
@@ -202,11 +238,14 @@ impl StatusTracker {
                 self.superseded_prompts.truncate(16);
             }
             self.active_prompt = id;
-            self.begin_turn(seq);
+        }
+        let input = is_input_turn_start(payload);
+        if input || payload["method"] == "turn/steer" {
+            self.handover = self.handover.after(HandoverEvent::Input(payload["romacsOwn"].as_str()));
             dirty = true;
-        } else if !self.in_turn && is_input_turn_start(payload) {
+        }
+        if prompt || (input && !self.in_turn) {
             self.begin_turn(seq);
-            dirty = true;
         }
         (dirty, resolved_ask)
     }
@@ -263,6 +302,9 @@ impl StatusTracker {
             self.begin_turn(seq);
             dirty = true;
         }
+        if self.harness == "claude" && classify::claude_refusal(payload) {
+            self.handover = self.handover.after(HandoverEvent::Refusal);
+        }
         let resolved_ask = resolved_ask_id(method, payload).and_then(|id| self.resolve_ask(&id));
         dirty |= resolved_ask.is_some();
         if let Some(id) = ask_id(kind, payload) {
@@ -314,7 +356,11 @@ impl StatusTracker {
             .and_then(|c| i32::try_from(c).ok());
         self.exit_code = code;
         self.state = HostState::Exited;
-        self.in_turn = false;
+        // Even after a refusal, losing the run before its final result cuts the turn short.
+        if self.in_turn {
+            self.handover = self.handover.after(HandoverEvent::LostRun);
+            self.in_turn = false;
+        }
         self.active_prompt = None;
         self.superseded_prompts.clear();
         self.asks.clear();
@@ -338,11 +384,12 @@ impl StatusTracker {
 
     fn finish_turn(&mut self, seq: u64, payload: &Json) {
         self.done_seq = seq;
+        self.in_turn = false;
+        self.handover = self.handover.after(HandoverEvent::End(classify::turn_cut(payload)));
         self.turns = self.turns.saturating_add(1);
         if let Some(reason) = result_error(payload) {
             self.failed = Some(reason);
         }
-        self.in_turn = false;
         self.init = ClaudeInit::Seen;
         self.state = if self.attention.is_empty() { HostState::Idle } else { HostState::Ask };
     }
@@ -377,6 +424,7 @@ impl StatusTracker {
             "seq": self.seq,
             "seqReserved": self.seq_reserved,
             "turnSeq": self.last_turn_seq,
+            "lastTurnCut": self.handover == Handover::Cut,
             "doneSeq": self.done_seq,
             "turns": self.turns,
             "attention": self.attention.len(),
@@ -512,6 +560,7 @@ impl RingStore {
             "asksBytes": status["asksBytes"],
             "doneSeq": self.status.done_seq,
             "turns": self.status.turns,
+            "lastTurnCut": status["lastTurnCut"],
             "lastRequest": self.status.last_request,
         });
         if !harness {

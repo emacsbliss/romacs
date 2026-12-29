@@ -350,7 +350,7 @@ any non-plan mode under bypass is reported as `bypass'."
                      ;; Withdrawing the prompt's requests revokes their claims before observers see this end.
                      :submitted-answers (cl-intersection (plist-get context :prompt-requests)
                                                          (plist-get state :answered) :test #'equal)
-                     :keep-asks t :interrupted cancelled :reason (plist-get outcome :reason) :limit (and limit t)
+                     :keep-asks t :interrupted (and cancelled (not err)) :reason (plist-get outcome :reason) :limit (and limit t)
                      :failure (and (romacs-agent--agy-auth-error-p object) 'authentication)
                      :context-window (plist-get state :window)))))))))
 
