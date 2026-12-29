@@ -322,8 +322,9 @@ of its own that quitting kills."
 (ert-deftest vc-blame-annotates-where-nothing-blames ()
   "A file of a backend without blame is annotated instead."
   (vc-blame-tests--with-file
-    (let ((annotated nil))
-      (cl-letf (((symbol-function 'vc-find-backend-function) (lambda (_backend _fn) nil))
+    (let ((annotated nil) (find (symbol-function 'vc-find-backend-function)))
+      (cl-letf (((symbol-function 'vc-find-backend-function)
+                 (lambda (backend fn) (unless (string-search "blame" (symbol-name fn)) (funcall find backend fn))))
                 ((symbol-function 'vc-annotate)
                  (lambda (_file _rev &optional _display-mode _buf _move-point-to _backend)
                    (interactive (list nil nil))
