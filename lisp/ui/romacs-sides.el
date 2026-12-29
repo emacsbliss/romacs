@@ -300,16 +300,17 @@ A drawer in view again by then no longer fades where it was."
     (dolist (window windows)
       (when (window-live-p window)
         (condition-case-unless-debug err
-            (with-selected-window window (romacs-sides--show window))
+            (with-selected-window window
+              (romacs-sides--show window)
+              (set-window-parameter window 'romacs-sides-failed nil))
           (error (romacs-sides--failed window err)))))))
 
 (defun romacs-sides--failed (window err)
-  "Have every command ask WINDOW's page again until it answers; tell ERR once."
-  (let ((view (cdr (assq window romacs-sides--views))))
-    (unless (and view (eql (romacs-sides--view-low view) most-positive-fixnum))
-      (message "Page sides: %S" err))
-    ;; Point is always before this place, so `romacs-sides--follow' asks.
-    (when view (setf (romacs-sides--view-low view) most-positive-fixnum))))
+  "Have every command lay WINDOW's page out again until it works; tell ERR once."
+  (let ((page (window-buffer window)))
+    (unless (eq (window-parameter window 'romacs-sides-failed) page)
+      (set-window-parameter window 'romacs-sides-failed page)
+      (message "Page sides: %S" err))))
 
 (defun romacs-sides--queue (window)
   "Update WINDOW after redisplay."
@@ -362,13 +363,13 @@ A drawer in view again by then no longer fades where it was."
     (mapc #'romacs-sides--queue (get-buffer-window-list nil nil 'visible))))
 
 (defun romacs-sides--follow (&optional window _start)
-  "Follow point in WINDOW only when it leaves the lit place."
-  (let* ((window (or window (selected-window))) (view (cdr (assq window romacs-sides--views))))
-    (when view
-      (let ((low (romacs-sides--view-low view)) (high (romacs-sides--view-high view))
-            (pos (window-point window)))
-        (when (or (and low (< pos low)) (and high (>= pos high)))
-          (romacs-sides--queue window))))))
+  "Follow point in WINDOW only when it leaves the lit place, or the page failed."
+  (let* ((window (or window (selected-window))) (view (cdr (assq window romacs-sides--views)))
+         (low (and view (romacs-sides--view-low view))) (high (and view (romacs-sides--view-high view)))
+         (pos (window-point window)))
+    (when (or (and low (< pos low)) (and high (>= pos high))
+              (eq (window-parameter window 'romacs-sides-failed) (window-buffer window)))
+      (romacs-sides--queue window))))
 
 (defun romacs-sides-set-option (option value)
   "Set OPTION to VALUE and refresh the pages currently in view."
