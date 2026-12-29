@@ -396,8 +396,8 @@ impl Vm {
         } else {
             None
         };
-        if state.reopened_log.len() > reopened_mark {
-            state.reopened_safe.clear();
+        if state.reopened_log.len() > reopened_mark && !state.reopened_safe.is_empty() {
+            state.reopened_safe = crate::HashSet::default();
         }
         let parts = ConsSpine { spine, cars, tail, tail_vec };
         let height = self.finish_spell_cons(value, depth, state, &parts)?;
