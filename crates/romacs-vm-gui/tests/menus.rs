@@ -103,7 +103,7 @@ fn toast_positions(window: &mut Window) {
             (let ((f (romacs-layer--frame-of (car (car romacs-layer--toasts)))))
               (prog1 (= (+ (car (frame-position f)) (frame-pixel-width f) 12 (frame-internal-border-width)) (frame-native-width))
                 (romacs-layer-toast-clear))))");
-    window.record("(list (memq #'romacs-layer--toast-follow window-state-change-functions) romacs-layer--toasts)");
+    window.record("(list (memq #'romacs-layer--toast-follow window-selection-change-functions) romacs-layer--toasts)");
 }
 
 fn error_chips(window: &mut Window) {
@@ -307,11 +307,11 @@ fn hint_ranges_and_selection(window: &mut Window) {
               (select-window other) (romacs-popup--hints-reconcile)
               (push (list (eq (car romacs-popup--hints-place) other)
                           (>= (car (frame-position f)) (nth 0 (window-edges other t nil t)))
-                          (and (memq #'romacs-popup--hints-follow window-state-change-functions) t))
+                          (and (memq #'romacs-popup--hints-follow window-selection-change-functions) t))
                     r)
               (delete-window other))
             (funcall exit) (romacs-popup--hints-reconcile)
-            (push (list romacs-popup--hints-shown (memq #'romacs-popup--hints-follow window-state-change-functions)) r)
+            (push (list romacs-popup--hints-shown (memq #'romacs-popup--hints-follow window-selection-change-functions)) r)
             (nreverse r))");
 }
 
