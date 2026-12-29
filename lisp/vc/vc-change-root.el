@@ -41,9 +41,9 @@ backend names it: one starting with a tilde is no home directory."
 (defun vc-change-read-name (prompt root fn extract &optional default history)
   "Read a name with PROMPT, completing those that EXTRACT gives of the value
 backend FN calls back with for ROOT.  The prompt shows without waiting for
-them, and offers them once they come, a revision with the sign of its kind
-\(`vc-ref-tag-affixate').  DEFAULT is for empty input, HISTORY
-the variable names read are kept in."
+them, and offers them once they come, with the sign of their kind if they
+have one (`vc-ref-tag-affixate').  DEFAULT is for empty input, HISTORY the
+variable names read are kept in."
   (let* ((names nil) (minibuffer nil)
          (stop (vc-call-backend (vc-responsible-backend root) fn root
                                 (lambda (value _error)
@@ -52,11 +52,14 @@ the variable names read are kept in."
                                     (romacs-complete-refresh minibuffer))))))
     (unwind-protect
         (minibuffer-with-setup-hook (lambda () (setq minibuffer (current-buffer)))
-          (completing-read prompt
-                           (lambda (string predicate action)
-                             (if (eq action 'metadata) '(metadata (affixation-function . vc-ref-tag-affixate))
-                               (complete-with-action action names string predicate)))
-                           nil nil nil history default))
+          (substring-no-properties
+           (completing-read prompt
+                            (lambda (string predicate action)
+                              (if (eq action 'metadata)
+                                  (and names (get-text-property 0 'vc-ref-kind (car names))
+                                       '(metadata (affixation-function . vc-ref-tag-affixate)))
+                                (complete-with-action action names string predicate)))
+                            nil nil nil history default)))
       ;; Another prompt may have its buffer next, and stopping the call can answer it.
       (setq minibuffer nil)
       (vc-change-cancel stop))))

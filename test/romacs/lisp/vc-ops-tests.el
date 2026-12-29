@@ -587,6 +587,20 @@ come from the backend as the prompt shows, hold it."
       (should (equal (nreverse seen) '(nil ("main" "v1.0.0") nil)))
       (should (equal signs (list (vc-ref-tag-words 'branch "") (vc-ref-tag-words 'tag "")))))))
 
+(ert-deftest vc-ops-a-prompt-signs-only-names-that-have-a-kind ()
+  "Other names keep the annotations of the user, and the name read is plain."
+  (dolist (kind '(nil tag))
+    (cl-letf* ((name (if kind (propertize "one" 'vc-ref-kind kind) (propertize "one" 'face 'bold))) (signed nil)
+               ((symbol-function 'vc-responsible-backend) (lambda (_root) 'Git))
+               ((symbol-function 'vc-call-backend)
+                (lambda (_backend _fn _root callback) (funcall callback (list name) nil) #'ignore))
+               ((symbol-function 'completing-read)
+                (lambda (_prompt table &rest _)
+                  (setq signed (completion-metadata-get (completion-metadata "" table nil) 'affixation-function))
+                  (car (all-completions "" table)))))
+      (should (equal-including-properties (vc-change-read-name "Name: " "/" 'change-names #'identity) "one"))
+      (should (eq signed (and kind #'vc-ref-tag-affixate))))))
+
 (ert-deftest vc-ops-merge-and-rebase-ask-offering-the-branch-at-point ()
   (vc-ops-tests--with-repo
     (with-temp-buffer
