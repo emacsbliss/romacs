@@ -51,6 +51,19 @@ fn visual_motion_steps_screen_rows() {
     assert_eq!(line_move(&mut h, 2, "nil", false), format!("(t {rows})"));
 }
 #[test]
+fn previous_line_returns_to_the_first_visible_row_after_widening() {
+    let mut h = with_text(r#"(insert (propertize "link" 'display "L") (make-string 200 ?x))"#, 15);
+    h.eval("(narrow-to-region (point) (point-max))");
+    h.paint();
+    h.eval("(widen)");
+    h.paint();
+    assert_eq!(h.eval("(window-start)"), "15");
+    assert_eq!(h.eval("(progn (next-line 1 t) (> (point) (window-start)))"), "t");
+    h.paint();
+    assert_eq!(h.eval("(progn (setq last-command 'next-line this-command 'previous-line) (previous-line 1 t) (point))"), "15");
+}
+
+#[test]
 fn batch_motion_steps_buffer_lines() {
     let mut h = with_text(CONTINUED, 3);
     h.eval("(setq noninteractive t)");
