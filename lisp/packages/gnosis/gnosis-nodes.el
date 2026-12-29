@@ -296,6 +296,7 @@ EXTRAS: The template to be inserted at the start."
 	  (progn (pop-to-buffer (find-file-noselect file))
 		 (cl-return-from gnosis-nodes--create-file file))
 	(user-error "Aborted: duplicate filename")))
+    (make-directory (file-name-directory file) t)
     (let ((buffer (find-file-noselect file)))
       (with-current-buffer buffer
 	(unless (or (file-exists-p file)
@@ -400,14 +401,16 @@ over TITLE and never creates a new node."
          (title (or (cadr node) title))
          (file (or file (nth 2 node)))
          (id (or id (car node)))
-         (directory (or directory gnosis-nodes-dir)))
-    (cond ((and id (not file)) (user-error "No indexed file for node %s" id))
+         (directory (or directory gnosis-nodes-dir))
+         ;; The note can have moved since the caller or the prompt read FILE.
+         (now (and id file (gnosis-nodes-path id))))
+    (cond (now (gnosis-nodes--visit id now))
+          ((and id (not file)) (user-error "No indexed file for node %s" id))
           ((null file)
            (gnosis-nodes--create-file
             title directory (gnosis-nodes-select-template
                              (or templates gnosis-nodes-templates))))
-          ;; The note can have moved since the caller or the prompt read FILE.
-          ((or (gnosis-nodes-path id) (file-exists-p (expand-file-name file directory)))
+          ((file-exists-p (expand-file-name file directory))
            (gnosis-nodes-goto-id id))
           (t (error "File %s does not exist.  \
 Try `gnosis-nodes-db-force-sync' to resolve this" file)))))

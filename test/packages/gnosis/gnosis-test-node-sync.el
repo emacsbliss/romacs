@@ -112,6 +112,18 @@ An ID given as (ID LINK) also links to the node LINK."
     (gnosis-test-node-sync--write "b.org" "b0")
     (gnosis-test-node-sync--settled)
     (should (equal "0copy.org" (gnosis-get 'file 'nodes '(= id "b"))))
+    ;; Every reason is kept, and a copy that went and came back is indexed.
+    (gnosis-test-node-sync--write "2copy.org" "y" "b" "b0")
+    (gnosis-nodes-refresh)
+    (should (equal '["ID b is already in 0copy.org" "ID b0 is already in b.org"]
+                   (plist-get (aref (plist-get (gnosis-agent-notes-sync '("2copy.org")) :notes) 0)
+                              :problems)))
+    (let ((copy (expand-file-name "2copy.org" gnosis-nodes-dir)))
+      (rename-file copy (concat copy ".away"))
+      (gnosis-nodes-refresh)
+      (rename-file (concat copy ".away") copy))
+    (gnosis-test-node-sync--settled)
+    (should (gnosis-get 'file 'nodes '(= id "y")))
     ;; A save in Romacs lets go of an ID too.
     (gnosis-test-node-sync--write "1copy.org" "b")
     (gnosis-nodes-refresh)
@@ -168,6 +180,59 @@ An ID given as (ID LINK) also links to the node LINK."
     (gnosis-test-node-sync--settled)
     (should (equal "new.org" (gnosis-get 'file 'nodes '(= id "n"))))))
 
+(ert-deftest gnosis-test-node-sync-failed-write-is-tried-again ()
+  "A note whose write was rolled back is not taken for indexed."
+  (gnosis-test-node-sync--with-vault
+    (gnosis-test-node-sync--write "copy.org" "z" "b")
+    (let ((insert (symbol-function 'gnosis-nodes--insert-settled)))
+      (cl-letf (((symbol-function 'gnosis-nodes--insert-settled)
+                 (lambda (&rest args) (apply insert args) (error "Disk full"))))
+        (gnosis-nodes-refresh)))
+    (should-not (gnosis-get 'file 'nodes '(= id "z")))
+    (gnosis-test-node-sync--settled)
+    (should (gnosis-get 'file 'nodes '(= id "z")))))
+
+(ert-deftest gnosis-test-node-sync-bad-buffer-is-not-the-file ()
+  "A rebuild from a broken unsaved buffer does not keep its file out later."
+  (gnosis-test-node-sync--with-vault
+    (gnosis-test-node-sync--write "c.org" "c")
+    (with-current-buffer (find-file-noselect (expand-file-name "c.org" gnosis-nodes-dir))
+      (erase-buffer)
+      (gnosis-nodes-db-sync t)
+      (set-buffer-modified-p nil)
+      (kill-buffer))
+    (gnosis-nodes-refresh)
+    (should (gnosis-get 'file 'nodes '(= id "c")))))
+
+(ert-deftest gnosis-test-node-sync-rebuild-with-journal ()
+  "A rebuild writes notes and journal together, or neither."
+  (gnosis-test-node-sync--with-vault
+    (cl-flet ((day (&rest args)
+                (let ((gnosis-nodes-dir gnosis-journal-dir))
+                  (apply #'gnosis-test-node-sync--write args)))
+              (entries () (sort (gnosis-select 'id 'journal nil t) #'string<)))
+      (day "day.org" "d" "old")
+      (gnosis-nodes-db-sync t)
+      ;; Another turn saves an entry while the notes are read.
+      (let ((read (symbol-function 'gnosis-nodes--read-notes))
+            (other t))
+        (cl-letf (((symbol-function 'gnosis-nodes--read-notes)
+                   (lambda (&rest args)
+                     (when other
+                       (setq other nil)
+                       (day "day.org" "d" "new")
+                       (gnosis-nodes-update-file (expand-file-name "day.org" gnosis-journal-dir)))
+                     (apply read args))))
+          (gnosis-nodes-db-sync t)))
+      (should (equal '("d" "new") (entries)))
+      ;; Two entries with one ID: the notes stay as they were too.
+      (day "day2.org" "d")
+      (gnosis-test-node-sync--remove "b.org")
+      (let ((before (gnosis-test-node-sync--index)))
+        (should-error (gnosis-nodes-db-sync t))
+        (should (equal before (gnosis-test-node-sync--index)))
+        (should (equal '("d" "new") (entries)))))))
+
 (ert-deftest gnosis-test-node-sync-other-turn-while-reading ()
   "What another turn indexes while notes are read is not undone."
   (gnosis-test-node-sync--with-vault
@@ -186,7 +251,16 @@ An ID given as (ID LINK) also links to the node LINK."
         (gnosis-nodes-refresh)))
     (should (equal '(("a" "a.org") ("b" "b.org") ("new" "a.org"))
                    (gnosis-test-node-sync--nodes)))
-    (gnosis-test-node-sync--settled)))
+    (gnosis-test-node-sync--settled)
+    ;; Another turn turns to another vault: none of this one's notes go there.
+    (gnosis-test-node-sync--write "late.org" "l")
+    (let ((read (symbol-function 'gnosis-nodes--read-notes))
+          (elsewhere (expand-file-name "elsewhere/" gnosis-dir)))
+      (cl-letf (((symbol-function 'gnosis-nodes--read-notes)
+                 (lambda (&rest args)
+                   (prog1 (apply read args) (setq gnosis-nodes-dir elsewhere)))))
+        (gnosis-nodes-refresh))
+      (should-not (gnosis-get 'file 'nodes '(= id "l"))))))
 
 (ert-deftest gnosis-test-node-sync-leaves-out-journal-alias ()
   "A link in the vault to a journal entry does not make it a note."
@@ -215,7 +289,21 @@ An ID given as (ID LINK) also links to the node LINK."
       (gnosis-nodes-refresh)
       (dolist (force '(nil t))
         (should-error (gnosis-nodes-db-sync force) :type 'user-error))
-      (should (equal before (gnosis-test-node-sync--index))))))
+      (should (equal before (gnosis-test-node-sync--index)))
+      (should-not (gnosis-nodes-path "b"))
+      ;; Nor does a vault of which only the journal was left.
+      (rename-file (expand-file-name "away" gnosis-dir)
+                   (directory-file-name gnosis-nodes-dir))
+      (let ((gnosis-journal-dir (expand-file-name "journal/" gnosis-nodes-dir)))
+        (gnosis-test-node-sync--write "journal/day.org" "d")
+        (gnosis-nodes-db-sync t)
+        (gnosis--delete 'nodes '(= file "a.org"))
+        (gnosis--delete 'nodes '(= file "b.org"))
+        (rename-file gnosis-nodes-dir (expand-file-name "away" gnosis-dir))
+        (should-error (gnosis-nodes-db-sync t) :type 'user-error)
+        (gnosis-nodes-path "d")
+        (should (equal '("d") (gnosis-select 'id 'journal nil t)))
+        (should-not (file-exists-p gnosis-nodes-dir))))))
 
 (ert-deftest gnosis-test-node-sync-commands-see-outside-edits ()
   "Node commands find what an agent just wrote or moved."
