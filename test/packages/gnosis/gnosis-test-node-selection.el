@@ -167,7 +167,9 @@ When JOURNAL is non-nil, use the journal directory and index."
       (search-forward "* Child") (org-narrow-to-subtree)
       (search-forward "Insert here.")
       (let ((origin (current-buffer)) (min (point-min)) (start (point)))
-        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+                  ;; Keep the SAME file unindexed, as an encrypted note is.
+                  ((symbol-function 'gnosis-nodes-refresh) #'ignore))
           (gnosis-nodes-insert nil))
         (should (eq origin (current-buffer)))
         (should (= min (point-min)))

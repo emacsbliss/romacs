@@ -194,9 +194,6 @@ Extracts their ID, tags, and links."
 (defvar gnosis-org--parse-buffer nil
   "Dynamically bound hidden `org-mode' scratch buffer for bulk parsing.")
 
-(defvar gnosis-org--hash-buffer nil
-  "Dynamically bound hidden scratch buffer for bulk file hashing.")
-
 (defmacro gnosis-org-with-parse-buffer (&rest body)
   "Run BODY with a single reusable hidden `org-mode' parse buffer."
   (declare (indent 0) (debug t))
@@ -295,16 +292,9 @@ the link list and the SHA1 hash of the file content."
 
 (defun gnosis-org--file-hash (file)
   "Compute SHA1 hash of FILE content."
-  (if (and (buffer-live-p gnosis-org--hash-buffer)
-           (not (eq (current-buffer) gnosis-org--hash-buffer)))
-      (with-current-buffer gnosis-org--hash-buffer
-        (let ((inhibit-modification-hooks t))
-          (erase-buffer)
-          (insert-file-contents file))
-        (secure-hash 'sha1 (current-buffer)))
-    (with-temp-buffer
-      (insert-file-contents file)
-      (secure-hash 'sha1 (current-buffer)))))
+  (with-temp-buffer
+    (insert-file-contents file)
+    (secure-hash 'sha1 (current-buffer))))
 
 (defun gnosis-org--create-name
     (title &optional timestring gpg-p

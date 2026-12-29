@@ -28,7 +28,7 @@
 (declare-function romacs-markdown--fontify-buffer "markdown.rs" (beg end faces))
 (declare-function romacs-markdown--links "markdown.rs" (beg end))
 (declare-function documents-open-link "documents" (path &optional argument))
-(declare-function gnosis-nodes-select "gnosis-nodes" (value table &optional restrictions flatten))
+(declare-function gnosis-nodes-path "gnosis-nodes-index" (id))
 (declare-function gnosis-nodes-goto-id "gnosis-nodes" (&optional id))
 (declare-function library-follow "library" (link &optional argument))
 (declare-function gnosis-lecture-open "gnosis-lecture" (path &optional argument validate))
@@ -221,9 +221,7 @@ Select another window first when OTHER-WINDOW is non-nil."
    other-window
    (lambda ()
      (if (and (require 'gnosis-nodes nil t)
-              (ignore-errors
-                (or (gnosis-nodes-select 'file 'nodes `(= id ,id))
-                    (gnosis-nodes-select 'file 'journal `(= id ,id)))))
+              (ignore-errors (gnosis-nodes-path id)))
          (gnosis-nodes-goto-id id)
        (require 'org-id)
        (org-id-open id nil)))))
