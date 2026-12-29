@@ -221,7 +221,7 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
 
 /// What was typed at a prompt whose command waits, before the close and until
 /// that wait has ended, ends with it: a server that lives on inserts none of
-/// it in the buffer behind. Under `inhibit-quit' the wait outlives the close.
+/// it in the buffer behind. Under `inhibit-quit` the wait outlives the close.
 #[test]
 fn closing_a_server_drops_what_was_typed_at_its_waiting_prompt() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
