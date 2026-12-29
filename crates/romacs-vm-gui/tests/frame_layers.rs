@@ -271,6 +271,7 @@ fn what_floats_over_clipped_windows_stays_in_the_native_window() {
         assert!(floats.starts_with("(1 nil "), "the question to quit at 1200x100: {floats}");
         what_was_shown_follows_the_native_window(vm, &resized, below);
         an_input_stays_in_sight(vm, &resized, below);
+        a_part_of_a_page_is_cut_off_with_its_window(vm, &resized, below);
     });
 }
 
@@ -355,6 +356,31 @@ fn an_input_stays_in_sight(vm: &mut Vm, resized: &dyn Fn(&mut Vm, u32, u32), bel
         }
     }
     vm.eval_source("(romacs-input-destroy S)").unwrap();
+}
+
+/// A layer put at pixels that names its window stays at its place in that, out
+/// of the one above, also shown anew while the native window clips it off. One
+/// that names none is kept in the native window.
+fn a_part_of_a_page_is_cut_off_with_its_window(vm: &mut Vm, resized: &dyn Fn(&mut Vm, u32, u32), below: &str) {
+    resized(vm, 1200, 900);
+    vm.eval_source(below).unwrap();
+    vm.eval_source(r#"(progn (get-buffer-create "part") (setq TOP (+ 100 (nth 1 (window-edges nil t nil t))))
+        (defun put (&rest parameters)
+          (romacs-layer-hide "part")
+          (romacs-layer-show "part" :position (list 'pixel 100 TOP) :columns 10 :lines 2 :parameters parameters)
+          (list (- (cadr (car (floats))) TOP) (outside 1200 (frame-native-height) (floats)))))"#).unwrap();
+    let anchored = "(put (cons 'romacs-layer-anchor (selected-window)))";
+    let before = printed(vm, anchored);
+    assert!(before.starts_with("(0 nil"), "{before}");
+    resized(vm, 1200, 380);
+    let clipped = printed(vm, anchored);
+    assert!(clipped.starts_with("(0 (("), "moved from its window: {clipped}");
+    resized(vm, 1200, 900);
+    assert_eq!(printed(vm, "(list (- (cadr (car (floats))) TOP) (outside 1200 900 (floats)))"), before);
+    resized(vm, 1200, 380);
+    let alone = printed(vm, "(put)");
+    assert!(alone.starts_with("(-") && alone.ends_with(" nil)"), "not in the native window: {alone}");
+    vm.eval_source("(romacs-layer-hide \"part\")").unwrap();
 }
 
 /// A display of top-level frames whose keyboard types KEYS, one command's

@@ -215,6 +215,11 @@ BORDER pixels round it, moved and cut to lie inside ROOT's native rect."
           (max 0 (min top (- frame-height height (* 2 border))))
           width height)))
 
+(defun romacs-layer--page-part-p (position parameters)
+  "Whether a layer at POSITION with PARAMETERS is a part of a window's page:
+one put at pixels that names the window it is anchored to."
+  (and (eq (car-safe position) 'pixel) (alist-get 'romacs-layer-anchor parameters)))
+
 (defun romacs-layer--drawer (side width border &optional root)
   "Where a SIDE (`left' or `right') drawer WIDTH text pixels wide with
 BORDER pixels goes on ROOT: full height between the chrome bands, flush
@@ -344,7 +349,9 @@ BUFFER's text in the room there, at most MAX-LINES (`romacs-layer-max-lines').
 ROOT overrides the parent top-level frame; window-bearing positions derive
 it from their window automatically.  PARAMETERS are applied before border
 measurement, placement, sizing, and visibility; unless they set it, the
-window of a window-bearing POSITION is the frame's `romacs-layer-anchor'."
+window of a window-bearing POSITION is the frame's `romacs-layer-anchor'.
+A layer is kept inside the native window, but one at pixels whose PARAMETERS
+set that anchor is a part of the window's page and is cut off with it."
   (let* ((buffer (window-normalize-buffer buffer))
          (pos (or position romacs-layer-position))
          (root (romacs-layer--position-root pos root))
@@ -358,7 +365,9 @@ window of a window-bearing POSITION is the frame's `romacs-layer-anchor'."
                    (`(,_ ,_ ,w ,h) (romacs-layer-text-size buffer (/ w (frame-char-width root)) (/ h (+ (frame-char-height root) spacing)) root)))))
       (pcase (romacs-layer--placement pos (or columns (car text)) (or rows (cdr text)) border root spacing)
         ((and `(,_ ,_ ,_ ,_) placed)
-         (pcase-let ((`(,left ,top ,width ,height) (apply #'romacs-layer--clamp (append placed (list border root)))))
+         (pcase-let ((`(,left ,top ,width ,height)
+                      (if (romacs-layer--page-part-p pos parameters) placed
+                        (apply #'romacs-layer--clamp (append placed (list border root))))))
            (set-frame-size frame width height t)
            (set-frame-position frame left top))
          (let ((anew (not (frame-visible-p frame))))
