@@ -1481,7 +1481,7 @@ The return value of this function is the retrieval buffer."
              (and auth (concat "Proxy-Authorization: " auth "\r\n")) "\r\n"))))
 
 (defun url-https--send-request (proc buffer host port)
-  "Verify PROC and send BUFFER's request.  Return t, a URL error or nil on cancellation."
+  "Send BUFFER's request via PROC.  Return t, a URL error or nil if cancelled."
   (let ((reason
          (condition-case err
              (cond

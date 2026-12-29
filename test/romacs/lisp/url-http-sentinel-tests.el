@@ -13,6 +13,10 @@
 (require 'cl-lib)
 (require 'url-http)
 
+(defvar url-http-response-status)
+(defvar url-http-end-of-headers)
+(defvar url-http-response-version)
+
 (defmacro url-http-sentinel-tests--with-process (var buffer &rest body)
   "Bind VAR to a pipe process attached to BUFFER and run BODY.
 BUFFER nil detaches the process.  Delete the process afterwards."
