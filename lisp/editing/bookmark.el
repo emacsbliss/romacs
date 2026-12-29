@@ -1963,10 +1963,10 @@ The words are no text of the buffer, so no command takes them for a row."
 
 (defun bookmark-bmenu--revert ()
   "Re-populate `tabulated-list-entries'."
-  (let ((typed (bookmark-bmenu--typed-p)) entries)
-    ;; Else the columns keep the widths they were given.
-    (unless (eq typed (seq-some (lambda (column) (equal (car column) "Type")) tabulated-list-format))
-      (setq tabulated-list-format (bookmark-bmenu--format typed)))
+  (let* ((typed (bookmark-bmenu--typed-p)) (format (bookmark-bmenu--format typed)) entries)
+    ;; The same columns keep the widths they were given.
+    (unless (equal (mapcar #'car format) (mapcar #'car tabulated-list-format))
+      (setq tabulated-list-format format))
     (dolist (full-record (bookmark-maybe-sort-alist))
       (let* ((name       (bookmark-name-from-full-record full-record))
              (type       (bookmark-type-from-full-record full-record))
@@ -1989,11 +1989,10 @@ The words are no text of the buffer, so no command takes them for a row."
               entries)))
     ;; The value of `bookmark-sort-flag' might have changed since the
     ;; last time the buffer contents were generated, so re-check it.
-    (cond ((eq bookmark-sort-flag t)
+    (cond ((not (memq bookmark-sort-flag '(nil last-modified)))
            (setq tabulated-list-sort-key '("Bookmark Name" . nil)
                  tabulated-list-entries entries))
-          ((or (null bookmark-sort-flag)
-               (eq bookmark-sort-flag 'last-modified))
+          (t
            (setq tabulated-list-sort-key nil)
            ;; And since we're not sorting by bookmark name, show bookmarks
            ;; according to order of creation, with the most recently

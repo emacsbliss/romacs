@@ -86,7 +86,17 @@
             (goto-char (point-min))
             (should (re-search-forward "two +Test +/b$" nil t))
             (let ((bookmark-alist (list plain))) (bookmark-bmenu--revert))
-            (should (equal (funcall names) '("" "Bookmark Name" "Type" "File")))))
+            (should (equal (funcall names) '("" "Bookmark Name" "Type" "File")))
+            ;; The list may be sorted by it when the last one goes.
+            (set-default-toplevel-value 'bookmark-alist (list plain))
+            (let ((bookmark-sort-flag 'by-name))
+              (setq tabulated-list-sort-key '("Type" . nil))
+              (bookmark-bmenu--revert))
+            (should (equal (funcall names) '("" "Bookmark Name" "File")))
+            (goto-char (point-min))
+            (should (re-search-forward "one +/a$" nil t))
+            (let ((bookmark-bmenu-toggle-filenames nil)) (bookmark-bmenu--revert))
+            (should (equal (funcall names) '("" "Bookmark Name")))))
       (set-default-toplevel-value 'bookmark-alist all))))
 
 ;;; path-fit-tests.el ends here
