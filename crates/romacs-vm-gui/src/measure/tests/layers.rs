@@ -50,6 +50,49 @@ fn a_viewer_keeps_its_keys_however_narrow_or_zoomed_it_is() {
     }
 }
 
+/// The footer was counted as one line of plain columns. A taller or wider face
+/// than the frame's cut its last key midway, covered the last line of a text
+/// and left that text whole below it.
+#[test]
+fn a_viewers_footer_is_painted_whole_below_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = dir.path().join("long.txt");
+    std::fs::write(&text, "a line of a long note\n".repeat(60)).unwrap();
+    let image = concat!(env!("CARGO_MANIFEST_DIR"), "/harness/fixtures/images/plain.png");
+    let mut wrong = vec![];
+    for (face, height) in [("default", "220"), ("romacs-popup", "1.5"), ("help-key-binding", "1.5")] {
+        let mut h = hosted_with(Some((1100, 700)));
+        h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+        assert!(h.vm.open_display());
+        h.eval(&format!("(progn (require 'romacs-attach) (fset 'make-frame #'romacs--create-frame) (set-face-attribute '{face} nil :height {height}))"));
+        for file in [text.to_str().unwrap(), image] {
+            h.eval(&format!("(progn (redisplay t) (setq romacs-attach--view (list :thing {file:?} :siblings nil :context nil :zoom 1.0)) (romacs-attach--view-show))"));
+            let (keys, end) = viewer_painted(&mut h);
+            if !keys.ends_with("copy path") || end > 0.0 { wrong.push(format!("{face} {file}: {keys:?}, text {end} pixels into it")); }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The footer as far as it is whole in the viewer's window, and how far
+/// below that footer's top its text ends.
+fn viewer_painted(h: &mut Hosted) -> (String, f32) {
+    let snapshot = h.vm.frame_snapshot(h.width, h.height).unwrap();
+    let window = snapshot.children.last().unwrap().windows[0].snapshot.clone();
+    let (frames, _) = h.engine.borrow_mut().layout_children(&snapshot, 1, None).unwrap();
+    let id = window.id.cast_signed();
+    let glyphs = |role: GlyphRowRole| frames.last().unwrap().glyph_list().iter().filter_map(move |g| match g {
+        FrameGlyph::Char { window_id, char, x, y, width, height, row_role, .. }
+            if window_id.get() == id && *row_role == role => Some((*char, *x, *y, x + width, y + height)),
+        _ => None,
+    }).collect::<Vec<_>>();
+    let (text, footer) = (glyphs(GlyphRowRole::Text), glyphs(GlyphRowRole::ModeLine));
+    let left = text.iter().map(|g| g.1).fold(f32::INFINITY, f32::min);
+    let top = footer.iter().map(|g| g.2).fold(f32::INFINITY, f32::min);
+    let end = text.iter().map(|g| g.4).fold(0.0, f32::max);
+    (footer.iter().filter(|g| g.3 <= left + px::of(window.width)).map(|g| g.0).collect(), end - top)
+}
+
 /// which-key counts lines. Its panel cut the last ones of a taller script or
 /// key face, and in a low frame no page was short enough to show them.
 #[test]

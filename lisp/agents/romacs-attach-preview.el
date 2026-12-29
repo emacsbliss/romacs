@@ -172,9 +172,38 @@ the rest of it."
      (romacs-attach-view-copy-path . "copy path"))
    'romacs-popup-also columns "  "))
 
+(defun romacs-attach--view-footer-size (hints)
+  "The pixels (WIDTH . HEIGHT) the current buffer's mode line paints HINTS in."
+  (let ((remaps face-remapping-alist))
+    (with-work-buffer
+      (setq-local face-remapping-alist remaps)
+      (insert hints)
+      (add-face-text-property (point-min) (point-max) 'mode-line-inactive t)
+      (buffer-text-pixel-size nil nil t))))
+
 (defun romacs-attach--view-footer (columns)
-  "The viewer's keys as its mode line of COLUMNS."
-  (romacs-key-hint-escape-percent (romacs-attach--view-hints columns)))
+  "The viewer's keys as its mode line of COLUMNS, the ones painted whole there."
+  (romacs-key-hint-escape-percent
+   (romacs-truncate-painted #'romacs-attach--view-hints columns
+                            (* columns (frame-char-width (romacs-chrome-root-frame)))
+                            (lambda (hints) (car (romacs-attach--view-footer-size hints))))))
+
+(defun romacs-attach--view-footer-room ()
+  "The (COLUMNS . LINES) all the viewer's hints take, the lines not whole."
+  (with-current-buffer (romacs-attach--view-prepare)
+    (let* ((root (romacs-chrome-root-frame)) (hints (romacs-attach--view-hints)) (size (romacs-attach--view-footer-size hints)))
+      (cons (max (string-width hints) (ceiling (car size) (frame-char-width root)))
+            (max 1 (/ (float (cdr size)) (frame-char-height root)))))))
+
+(defun romacs-attach--view-prepare ()
+  "The viewer's buffer, with its keys and its footer."
+  (with-current-buffer (get-buffer-create romacs-attach--view-buffer)
+    ;; The footer's hints are of the buffer's own keys, and the viewer's are
+    ;; a transient map, for it is never selected.
+    (use-local-map romacs-attach-view-map)
+    (setq-local mode-line-format '((:eval (romacs-attach--view-footer (window-width)))) cursor-type nil)
+    (romacs-popup-style-bands (current-buffer))
+    (current-buffer)))
 
 (defun romacs-attach--fit (pixels width height zoom)
   "PIXELS (W . H) fitted inside WIDTH by HEIGHT, never enlarged, then
@@ -209,7 +238,7 @@ of WIDTH by HEIGHT pixels, at ZOOM (1 by default: fitted, never
 enlarged), and return the buffer: an image the header probe sizes, the
 first `romacs-attach-view-text-bytes' of a text file, or a card."
   (let ((item (romacs-attach--thing thing))
-        (buffer (get-buffer-create romacs-attach--view-buffer)))
+        (buffer (romacs-attach--view-prepare)))
     (with-current-buffer buffer
       (let ((inhibit-read-only t)
             (pixels (plist-get item :pixels))
@@ -228,11 +257,6 @@ first `romacs-attach-view-text-bytes' of a text file, or a card."
         (when romacs-attach--view
           (plist-put romacs-attach--view :image pixels)
           (plist-put romacs-attach--view :playable (romacs-media-preview-playable-p)))
-        ;; The footer's hints are of the buffer's own keys, and the viewer's are
-        ;; a transient map, for it is never selected.
-        (use-local-map romacs-attach-view-map)
-        (setq-local mode-line-format '((:eval (romacs-attach--view-footer (window-width)))) cursor-type nil)
-        (romacs-popup-style-bands buffer)
         (setq buffer-read-only t)
         (goto-char (point-min))))
     buffer))
@@ -247,7 +271,7 @@ width and 85% of its height, or what a viewer has there, less its other rows."
          (rows (min (cdr room) (/ (* 0.85 (frame-pixel-height root)) ch))))
     (cons (max 16 (min (* (car room) (frame-char-width root)) (round (* 0.9 (frame-pixel-width root)))))
           ;; The title, and the footer below its gap.
-          (* ch (max 1 (floor (- rows 2 romacs-attach--view-gap)))))))
+          (* ch (max 1 (floor (- rows 1 (cdr (romacs-attach--view-footer-room)) romacs-attach--view-gap)))))))
 
 (defun romacs-attach--view-control (command)
   "Yield COMMAND to the host when it does not apply to this attachment."
@@ -285,11 +309,13 @@ shown in its window: the gap above the footer's rule stays free of it."
          (size (romacs-attach--view-size item box buffer))
          (ch (frame-char-height (romacs-chrome-root-frame))) (most (1+ (/ (cdr box) ch)))
          (more (and (not (plist-get item :pixels)) (> (cdr size) most))))
-    ;; A card is whole but for its path: there is no more of it to read.
-    (plist-put romacs-attach--view :more (and more (string-prefix-p "text/" (plist-get item :mime))))
-    (romacs-popup-show 'viewer buffer
-                       :columns (max (car size) (with-current-buffer buffer (string-width (romacs-attach--view-hints))))
-                       :lines (+ (min most (cdr size)) romacs-attach--view-gap 1))
+    ;; A card is whole but for its path: there is no more of it to read.  A
+    ;; long file has more than was read of it, however little that takes.
+    (plist-put romacs-attach--view :more (and (or more (> (or (plist-get item :bytes) 0) romacs-attach-view-text-bytes))
+                                              (string-prefix-p "text/" (plist-get item :mime))))
+    (pcase-let ((`(,columns . ,lines) (romacs-attach--view-footer-room)))
+      (romacs-popup-show 'viewer buffer :columns (max (car size) columns)
+                         :lines (+ (min most (cdr size)) romacs-attach--view-gap lines)))
     (when more (romacs-attach--view-cut buffer (* most ch)))))
 
 (defun romacs-attach-view-next (n)

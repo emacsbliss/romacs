@@ -81,7 +81,14 @@
         ;; A card cut short is no text to read on.
         (cl-letf (((symbol-function 'romacs-layer-text-size) (lambda (&rest _) '(12 . 99))))
           (romacs-attach-view-next 1))
-        (should (string-search "o open" (romacs-attach--view-footer 80))))))
+        (should (string-search "o open" (romacs-attach--view-footer 80)))
+        ;; A long text has more than was read of it, though that all shows.
+        (cl-letf (((symbol-function 'romacs-attach-item)
+                   (lambda (path) (list :name path :path path :mime "text/plain" :bytes (1+ romacs-attach-view-text-bytes))))
+                  ((symbol-function 'romacs-attach-render) (lambda (&rest _) (current-buffer)))
+                  ((symbol-function 'romacs-layer-text-size) (lambda (&rest _) '(12 . 1))))
+          (romacs-attach-view-next 1))
+        (should (string-search "o read all" (romacs-attach--view-footer 80))))))
   ;; In a tiny frame, 114 pixels are the title, two lines, the gap and the footer.
   (cl-letf (((symbol-function 'frame-char-height) (lambda (&rest _) 25))
             ((symbol-function 'frame-pixel-height) (lambda (&rest _) 150))
