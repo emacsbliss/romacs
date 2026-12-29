@@ -597,12 +597,12 @@ while a list of strings is used as a word list."
                                 ;; rules out macros.  `fboundp' rules in
                                 ;; keymaps, but it seems harmless.
 				(if do-all 'fboundp 'commandp))))
-    (let ((tem apropos-accumulator))
-      (while tem
-	(if (or (get (car tem) 'apropos-inhibit)
-		(apropos-false-hit-symbol (car tem)))
-	    (setq apropos-accumulator (delq (car tem) apropos-accumulator)))
-	(setq tem (cdr tem))))
+    (let (kept)
+      (dolist (sym apropos-accumulator)
+        (unless (or (get sym 'apropos-inhibit)
+                    (apropos-false-hit-symbol sym))
+          (push sym kept)))
+      (setq apropos-accumulator (nreverse kept)))
     (let ((p apropos-accumulator)
 	  doc symbol score)
       (while p
@@ -907,17 +907,43 @@ Only match bare names in DIRECTORIES, so quail/greek is distinct from greek."
            ((symbolp def) (funcall f def))
            ((eq 'defun (car-safe def)) (funcall f (cdr def)))))))))
 
+(defvar apropos--doc-index nil
+  "Optional `eq' hash table indexing `apropos-accumulator' by symbol.")
+
+(defun apropos--lookup-doc-entry (symbol)
+  "Return SYMBOL's entry in `apropos-accumulator'."
+  (if apropos--doc-index
+      (gethash symbol apropos--doc-index)
+    (assq symbol apropos-accumulator)))
+
+(defun apropos--record-doc-entry (entry)
+  "Push ENTRY onto `apropos-accumulator' and index it when active."
+  (push entry apropos-accumulator)
+  (when apropos--doc-index
+    (puthash (car entry) entry apropos--doc-index))
+  entry)
+
 (defun apropos--documentation-add (symbol doc pos)
   (when (setq doc (apropos-documentation-internal doc))
-    (let ((score (apropos-score-doc doc))
-          (item (cdr (assq symbol apropos-accumulator))))
-      (unless item
-        (push (cons symbol
-                    (setq item (list (apropos-score-symbol symbol 2)
-                                     nil nil)))
-              apropos-accumulator))
+    (let* ((score (apropos-score-doc doc))
+           (entry (or (apropos--lookup-doc-entry symbol)
+                      (apropos--record-doc-entry
+                       (list symbol (apropos-score-symbol symbol 2) nil nil))))
+           (item (cdr entry)))
       (setf (nth pos item) doc)
       (setcar item (+ (car item) score)))))
+
+(defun apropos--documentation-scan-symbol (symbol delayed)
+  "Index SYMBOL's loaded or delayed documentation into DELAYED table."
+  (let ((f (apropos-safe-documentation symbol))
+        (v (get symbol 'variable-documentation)))
+    (if (integerp v) (setq v nil))
+    (if (consp f)
+        (push (list symbol (cdr f) 1) (gethash (car f) delayed))
+      (apropos--documentation-add symbol f 1))
+    (if (consp v)
+        (push (list symbol (cdr v) 2) (gethash (car v) delayed))
+      (apropos--documentation-add symbol v 2))))
 
 ;;;###autoload
 (defun apropos-documentation (pattern &optional do-all)
@@ -942,25 +968,16 @@ Returns list of symbols and documentation found."
   (apropos-parse-pattern pattern t)
   (or do-all (setq do-all apropos-do-all))
   (let ((apropos-accumulator ())
+        (apropos--doc-index (make-hash-table :test #'eq))
         (apropos-files-scanned ())
         (delayed (make-hash-table :test #'equal)))
     (with-temp-buffer
       (let ((standard-input (current-buffer))
-            (apropos-sort-by-scores apropos-documentation-sort-by-scores)
-            f v)
+            (apropos-sort-by-scores apropos-documentation-sort-by-scores))
         (apropos-documentation-check-doc-file)
         (funcall
          (if do-all #'mapatoms #'apropos--map-preloaded-atoms)
-         (lambda (symbol)
-           (setq f (apropos-safe-documentation symbol)
-                 v (get symbol 'variable-documentation))
-           (if (integerp v) (setq v nil))
-           (if (consp f)
-               (push (list symbol (cdr f) 1) (gethash (car f) delayed))
-             (apropos--documentation-add symbol f 1))
-           (if (consp v)
-               (push (list symbol (cdr v) 2) (gethash (car v) delayed))
-             (apropos--documentation-add symbol v 2))))
+         (lambda (symbol) (apropos--documentation-scan-symbol symbol delayed)))
         (maphash #'apropos--documentation-add-from-elc delayed)
         (apropos-print nil "\n----------------\n" nil t)))))
 
@@ -1007,7 +1024,7 @@ Paired elements are separated by the string SEP.  Only include
 properties matching the current `apropos-regexp' when COMPARE is
 non-nil."
   (setq pl (symbol-plist pl))
-  (let (p p-out)
+  (let (p chunks)
     (while pl
       (setq p (format "%s %S" (car pl) (nth 1 pl)))
       (if (or (not compare) (string-match apropos-regexp p))
@@ -1019,9 +1036,10 @@ non-nil."
              (put-text-property (match-beginning 0) (match-end 0)
                                 'face apropos-match-face
                                 p))
-        (setq p-out (concat p-out (if p-out sep) p)))
+        (push p chunks))
       (setq pl (nthcdr 2 pl)))
-    p-out))
+    (when chunks
+      (mapconcat #'identity (nreverse chunks) sep))))
 
 
 ;; Finds all documentation related to APROPOS-REGEXP in internal-doc-file-name.
@@ -1054,16 +1072,16 @@ non-nil."
                        ;; So we exclude them.
                        (cond ((= 3 type) (boundp symbol))
                              ((= 2 type) (fboundp symbol))))
-              (let ((apropos-item (assq symbol apropos-accumulator)))
+              (let ((apropos-item (apropos--lookup-doc-entry symbol)))
 		(or (and apropos-item
 			 (setcar (cdr apropos-item)
 			         (apropos-score-doc doc)))
-		    (setq apropos-item (list symbol
-					     (+ (apropos-score-symbol symbol 2)
-					        (apropos-score-doc doc))
-					     nil nil)
-			  apropos-accumulator (cons apropos-item
-						    apropos-accumulator)))
+		    (setq apropos-item
+                          (apropos--record-doc-entry
+                           (list symbol
+                                 (+ (apropos-score-symbol symbol 2)
+                                    (apropos-score-doc doc))
+                                 nil nil))))
 		(when apropos-match-face
 		  (setq doc (substitute-command-keys doc))
 		  (if (or (string-match apropos-pattern-quoted doc)
