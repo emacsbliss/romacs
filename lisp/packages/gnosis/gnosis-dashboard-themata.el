@@ -168,7 +168,8 @@ With prefix arg, prompt for count.  Default 0 (never reviewed)."
   "Major mode for gnosis dashboard themata output."
   :keymap gnosis-dashboard-themata-mode-map
   :interactive nil
-  (gnosis-dashboard--rows-setup))
+  (gnosis-dashboard--rows-setup)
+  (setq-local romacs-list-redraw-function #'gnosis-dashboard--themata-redraw))
 
 (defconst gnosis-dashboard--link-regexp "\\[\\[id:[^]]+\\]\\[\\(.*?\\)\\]\\]"
   "An Org ID link, its description in group 1.")
@@ -311,27 +312,45 @@ Other views read fresh data when next opened."
   #'gnosis-dashboard-return "0.10.6")
 
 (defun gnosis-dashboard--compute-column-format (width)
-  "Compute the themata columns for window WIDTH.
-Cap fixed-vocabulary metadata columns (`Hypothesis', `Type', `Tags') so
-they never waste space at wide widths, keep each column at a usable
-minimum (with 1 cell of right margin on `Due'), and split the remaining
-room between `Keimenon' and `Answer'."
-  (let* ((avail (- width 2 (* 5 2) 11))
-         (hyp (min 14 (max 10 (/ (* avail 15) 100))))
-         (type (min 7 (max 5 (/ (* avail 8) 100))))
-         (tags (min 22 (max 10 (/ (* avail 17) 100))))
-         (main (max 20 (- avail hyp type tags)))
-         (ans (max 10 (/ (* main 45) 100)))
-         (keim (- main ans)))
-    `(("Keimenon" 1 ,keim :gap 2 :sort "trim(t.keimenon, char(34))")
-      ("Hypothesis" 2 ,hyp :gap 2 :face gnosis-dashboard-hypothesis
-       :sort "trim(t.hypothesis, '()' || char(34))")
-      ("Answer" 3 ,ans :gap 2 :face gnosis-dashboard-answer
-       :sort "trim(t.answer, '()' || char(34))")
-      ("Tags" 4 ,tags :gap 2 :face gnosis-dashboard-tags
-       :sort ,(concat "trim(" gnosis-dashboard--themata-tags ", '()' || char(34))"))
-      ("Type" 5 ,type :gap 2 :face gnosis-dashboard-type :sort "trim(t.type, char(34))")
-      ("Due" 6 11 :sort ,gnosis-dashboard--due-order))))
+  "Fit Themata into WIDTH, reserving the date before optional metadata.
+Allow ten columns each for question and answer before adding Type,
+Tags and Hypothesis.  In smaller windows share what remains."
+  (let* ((gap (if (< width 32) 1 2))
+         (room (- width 2 (* 2 gap)))
+         (due (max 1 (min 11 (- room 2))))
+         (avail (- room due))
+         (full (- avail (* 3 gap)))
+         ;; Type costs 5 + 2, then Tags and Hypothesis cost 10 + 2 each.
+         (spare (- avail 20))
+         (type (when (>= spare 7) (min 7 (max 5 (/ (* full 8) 100)))))
+         (tags (when (>= spare 19) (min 22 (max 10 (/ (* full 17) 100)))))
+         (hyp (when (>= spare 31) (min 14 (max 10 (/ (* full 15) 100)))))
+         (main (- avail (cl-loop for size in (list type tags hyp) when size sum (+ size gap))))
+         (ans (if (< main 20) (max 1 (/ main 2)) (max 10 (/ (* main 45) 100))))
+         (keim (max 1 (- main ans))))
+    (delq nil
+          `(("Keimenon" 1 ,keim :gap ,gap :elide display :sort "trim(t.keimenon, char(34))")
+            ,(when hyp
+               `("Hypothesis" 2 ,hyp :gap ,gap :elide display :face gnosis-dashboard-hypothesis
+                 :sort "trim(t.hypothesis, '()' || char(34))"))
+            ("Answer" 3 ,ans :gap ,gap :elide display :face gnosis-dashboard-answer
+             :sort "trim(t.answer, '()' || char(34))")
+            ,(when tags
+               `("Tags" 4 ,tags :gap ,gap :elide display :face gnosis-dashboard-tags
+                 :sort ,(concat "trim(" gnosis-dashboard--themata-tags ", '()' || char(34))")))
+            ,(when type
+               `("Type" 5 ,type :gap ,gap :elide display :face gnosis-dashboard-type
+                 :sort "trim(t.type, char(34))"))
+            ("Due" 6 ,due :sort ,gnosis-dashboard--due-order)))))
+
+(defun gnosis-dashboard--themata-redraw (&optional asked)
+  "Refit columns on a width change and redraw, passing ASKED to the list.
+Keep manual widths on other redraws, including explicit refreshes."
+  (when romacs-list-rows--source
+    (let ((width (romacs-list-columns (current-buffer))))
+      (unless (eql width romacs-list-drawn-width)
+        (setq romacs-list-rows-columns (gnosis-dashboard--compute-column-format width))))
+    (romacs-list-rows-redraw asked)))
 
 (defun gnosis-dashboard-output-themata (thema-ids &optional restore-id)
   "Display THEMA-IDS in first occurrence order, or `all' in ID order.
@@ -350,7 +369,8 @@ Select RESTORE-ID directly, even when it is beyond the first page."
             gnosis-dashboard-themata-current-ids ids
             gnosis-dashboard--database db
             gnosis-dashboard--rows-source-function #'gnosis-dashboard--themata-source
-            romacs-list-rows-columns (gnosis-dashboard--compute-column-format (window-width)))
+            romacs-list-rows-columns
+            (gnosis-dashboard--compute-column-format (romacs-list-columns (current-buffer))))
       (romacs-list-rows-show
        (gnosis-dashboard--sql-source query #'gnosis-dashboard--themata-cells)
        nil (and restore-id (or (eq ids 'all) (member restore-id ids))

@@ -32,7 +32,9 @@
 in a row of the column's cell: a string, an integer or nil.  WIDTH is its
 columns, or `fill' for what the others leave, or nil, the last, for as many as
 it takes.  PROPS are :align, `right' or `left', :face and :gap, the
-spaces before the next column (default 1).  In `romacs-list-rows-table-mode'
+spaces before the next column (default 1).  With :elide display the
+ellipsis displays the original tail, retaining its text and face.
+In `romacs-list-rows-table-mode'
 give each column a distinct name and, to make it sortable, a :sort key
 as the source's :order takes it.")
 
@@ -64,6 +66,7 @@ as the source's :order takes it.")
                    (fixed (and (numberp size) (min romacs-list-rows--widest size)))
                    (face (plist-get props :face))
                    (options `(:gap ,gap
+                              ,@(and (eq (plist-get props :elide) 'display) '(:elide display))
                               :under (,@(when romacs-list-rows--header-function
                                           '(help-echo romacs-list-rows--help-echo))
                                       ,@(and face (list 'face face)))
@@ -93,7 +96,10 @@ as the source's :order takes it.")
          (text (copy-sequence text)))
     ;; What has no width of its own.
     (remove-text-properties 0 (length text) '(composition nil) text)
-    (when (and width (> (string-width text) width)) (setq text (romacs-truncate text width)))
+    (when (and width (> (string-width text) width))
+      (setq text (if (eq (plist-get options :elide) 'display)
+                     (tabulated-list--elide text width)
+                   (romacs-truncate text width))))
     (let ((pad (make-string (max 0 (- (or width 0) (string-width text))) ?\s)))
       (when-let* ((under (plist-get options :under)))
         (setq text (tabulated-list--under text under)))

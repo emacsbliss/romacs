@@ -532,7 +532,7 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
     (gnosis-test-with-db
       (gnosis-test-with-dashboard-buffer
         (dolist (id '(1 2 3 4))
-          (gnosis-test--add-basic-thema "Line one\nline\ttwo" "answer" nil nil id)
+          (gnosis-test--add-basic-thema "Line one\nline\ttwo" (make-string 120 ?a) nil nil id)
           (gnosis-update 'themata '(= hypothesis ("hint")) `(= id ,id)))
         (sqlite-execute gnosis-db "UPDATE scheduler_state SET reps=3, suspended=(thema_id=4),
                         due_day=CASE thema_id WHEN 2 THEN 20261201 WHEN 3 THEN 20261209 ELSE 20261210 END")
@@ -551,6 +551,11 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
         ;; A suspended row is dimmed over every column's face, its Due set apart.
         (should (eq 'gnosis-dashboard-dim (gnosis-test-dashboard--face-in 4 "Keimenon")))
         (should (eq 'gnosis-dashboard-dim (gnosis-test-dashboard--face-in 4 "Answer")))
+        (gnosis-dashboard--goto-id 4)
+        (search-forward "aaaa" (pos-eol))
+        (let ((tail (next-single-property-change (point) 'display nil (pos-eol))))
+          (should (equal (get-text-property tail 'display) (truncate-string-ellipsis)))
+          (should (eq (get-text-property tail 'face) 'gnosis-dashboard-dim)))
         (should (eq 'gnosis-dashboard-suspended (gnosis-test-dashboard--face-in 4 "Due")))))))
 
 (ert-deftest gnosis-test-dashboard-compute-column-format-fills-the-width ()
@@ -576,12 +581,42 @@ unused, the Keimenon takes what is left, Hypothesis fits its heading."
     (should (string-suffix-p "2026-12-10 " (buffer-substring-no-properties (pos-bol) (pos-eol))))))
 
 (ert-deftest gnosis-test-dashboard-compute-column-format-narrow ()
-  "compute-column-format enforces minimum widths for narrow windows."
-  (let ((fmt (gnosis-dashboard--compute-column-format 30)))
-    ;; Minimums enforced
-    (should (>= (nth 2 (nth 0 fmt)) 10))  ;; Keimenon
-    (should (>= (nth 2 (nth 4 fmt)) 5))   ;; Type
-    (should (>= (nth 2 (nth 5 fmt)) 3)))) ;; Due
+  "Drop optional columns in priority order, keeping the date readable."
+  (dolist (case '((60 "Keimenon" "Answer" "Tags" "Type" "Due")
+                  (48 "Keimenon" "Answer" "Type" "Due")
+                  (30 "Keimenon" "Answer" "Due")))
+    (let ((fmt (gnosis-dashboard--compute-column-format (car case))))
+      (should (equal (cdr case) (mapcar #'car fmt)))
+      (should (>= (nth 2 (assoc "Due" fmt)) 10))
+      (should (= (car case) (+ 2 (cl-loop for col in fmt sum
+                                           (+ (nth 2 col) (or (plist-get (nthcdr 3 col) :gap) 0)))))))))
+
+(ert-deftest gnosis-test-dashboard-refit-keeps-date-and-mark ()
+  "A split refits the date inside the window and marks through the newline."
+  (gnosis-test-with-db
+    (save-window-excursion
+      (gnosis-test-with-dashboard-buffer
+        (gnosis-test--add-basic-thema "A" "B" nil nil 1)
+        (gnosis-test--add-basic-thema "C" "D" nil nil 2)
+        (sqlite-execute gnosis-db "UPDATE scheduler_state SET reps=1, due_day=20261210")
+        (switch-to-buffer gnosis-dashboard-buffer-name)
+        (gnosis-dashboard-view-all-themata)
+        (gnosis-dashboard-mark-toggle)
+        (let ((wide romacs-list-drawn-width)
+              (other (split-window-right)))
+          (funcall romacs-list-fit-function)
+          (should (< romacs-list-drawn-width wide))
+          (should (= (gnosis-dashboard--row-id) 2))
+          (goto-char (point-min))
+          (should (search-forward "2026-12-10" (pos-eol) t))
+          (should (<= (current-column) (romacs-list-columns (current-buffer))))
+          (let ((mark (seq-find (lambda (ov) (overlay-get ov 'romacs-list-marked))
+                                (overlays-at (point)))))
+            (should (= (overlay-end mark) (1+ (pos-eol))))
+            (should (eq t (face-attribute (overlay-get mark 'face) :extend))))
+          (delete-window other)
+          (funcall romacs-list-fit-function)
+          (should (assoc "Hypothesis" romacs-list-rows-columns)))))))
 
 ;; ──────────────────────────────────────────────────────────
 ;; Retirement of a paged source

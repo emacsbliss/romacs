@@ -280,5 +280,17 @@
         (call-interactively (key-binding "{"))
         (should (= (nth 2 (cadr romacs-list-rows-columns)) width))))))
 
+(ert-deftest romacs-list-rows-elided-cell-keeps-face ()
+  "A muted cell's ellipsis stays muted over a bright column in both printers."
+  (with-temp-buffer
+    (romacs-list-rows-table-mode)
+    (let ((truncate-string-ellipsis "...")
+          (row (vector 1 (propertize "Long answer" 'face 'shadow) "New")))
+      (setq romacs-list-rows-columns '(("Answer" 1 7 :face bold :elide display) ("Due" 2 4)))
+      (romacs-list-rows-show (romacs-rows-sequence (vector row)))
+      (should (equal "..." (get-text-property 5 'display)))
+      (should (eq 'shadow (get-text-property 5 'face)))
+      (should (equal-including-properties (buffer-string) (romacs-list-rows--line row))))))
+
 (provide 'romacs-list-rows-columns-tests)
 ;;; romacs-list-rows-columns-tests.el ends here
