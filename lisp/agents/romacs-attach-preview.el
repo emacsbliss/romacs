@@ -213,6 +213,30 @@ less the title and key rows."
   (when (plist-get romacs-attach--view (if (eq command 'romacs-attach-view-play) :playable :image))
     command))
 
+(defun romacs-attach--view-cut (window rows)
+  "Cut the viewer's text in WINDOW to ROWS painted rows, a dim ellipsis
+and its keys, the last line, the last two."
+  (with-selected-window window
+    (let ((inhibit-read-only t) (keys (progn (goto-char (point-max)) (pos-bol))))
+      (goto-char (point-min))
+      (vertical-motion (- rows 2))
+      (delete-region (point) keys)
+      (unless (bolp) (insert "\n"))
+      (insert (propertize "…" 'face 'romacs-popup-dim) "\n")
+      (goto-char (point-min)))))
+
+(defun romacs-attach--view-text (buffer box)
+  "Show BUFFER's text in the viewer, as large as it is painted, at most as
+large as an image fitted in BOX; it cannot scroll, so a taller one is cut."
+  (let* ((columns (max 1 (/ (car box) (frame-char-width)))) (rows (+ 2 (/ (cdr box) (frame-char-height))))
+         (size (romacs-layer-text-size buffer columns (1+ rows))))
+    (when (> (cdr size) rows)
+      ;; Rows are counted in a window as wide as they will be.
+      (romacs-attach--view-cut
+       (frame-root-window (romacs-popup-show 'viewer buffer :columns columns :lines rows :max-lines rows)) rows)
+      (setq size (romacs-layer-text-size buffer columns rows)))
+    (romacs-popup-show 'viewer buffer :columns (car size) :lines (cdr size) :max-lines rows)))
+
 (defun romacs-attach--view-show ()
   "Render and show the viewer's current thing."
   (let* ((box (romacs-attach--view-box))
@@ -223,10 +247,11 @@ less the title and key rows."
          (playable (romacs-media-preview-playable-p buffer))
          (fitted (cond (pixels (romacs-attach--fit pixels (car box) (cdr box) zoom))
                        ((romacs-media-preview-file-p (plist-get item :path)) box))))
-    (romacs-popup-show 'viewer buffer
-                       :columns (and fitted (max (1+ (string-width (romacs-attach--view-keys pixels playable)))
-                                                 (ceiling (car fitted) (frame-char-width))))
-                       :lines (and fitted (+ 2 (ceiling (cdr fitted) (frame-char-height)))))))
+    (if (not fitted) (romacs-attach--view-text buffer box)
+      (romacs-popup-show 'viewer buffer
+                         :columns (max (1+ (string-width (romacs-attach--view-keys pixels playable)))
+                                       (ceiling (car fitted) (frame-char-width)))
+                         :lines (+ 2 (ceiling (cdr fitted) (frame-char-height)))))))
 
 (defun romacs-attach-view-next (n)
   "Show the sibling N after the viewed one."
