@@ -306,17 +306,19 @@ When non-nil, CURRENT-VALUES is a plist whose `:type' selects the view."
       ('history
        (gnosis-dashboard-history)))))
 
+(defun gnosis-dashboard--owner-snapshot ()
+  "Identify the current view, even while its row source is being built."
+  (list (current-buffer) major-mode gnosis-dashboard--load-generation gnosis-dashboard--database))
+
 (defun gnosis-dashboard--command-owner (&optional owner)
   "Capture the current row command owner, or revalidate OWNER.
 An owner is (BUFFER MODE GENERATION DATABASE).  Refuse stale projections
 without opening a replacement database or changing the view."
-  (let ((owner (or owner
-                   (list (current-buffer) major-mode
-                         gnosis-dashboard--load-generation
-                         gnosis-dashboard--database))))
+  (let ((owner (or owner (gnosis-dashboard--owner-snapshot))))
     (unless (and (not buffer-file-name)
                  (eq (car owner) (current-buffer))
                  (gnosis-dashboard--view)
+                 (or (not (derived-mode-p 'romacs-list-rows-mode)) romacs-list-rows--source)
                  (eq (nth 1 owner) major-mode)
                  (eql (nth 2 owner) gnosis-dashboard--load-generation)
                  (eq (nth 3 owner) gnosis-dashboard--database)

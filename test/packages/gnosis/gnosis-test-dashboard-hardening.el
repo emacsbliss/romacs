@@ -15,6 +15,7 @@
 (require 'gnosis-dashboard)
 (require 'gnosis-study)
 (require 'gnosis-test-helpers)
+(require 'warm-restart-gnosis)
 
 (defmacro gnosis-test-dashboard--with-view (&rest body)
   "Run BODY in an isolated dashboard."
@@ -41,6 +42,31 @@
          (column (seq-find (lambda (col) (equal (car order) (romacs-list-rows--sort-key col)))
                            romacs-list-rows-columns)))
     (cons (car column) (eq (cdr order) 'desc))))
+
+(defun gnosis-test-dashboard--reattach (retire)
+  "Run RETIRE, then refresh the view and use its new source."
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "Bravo" "Answer" nil nil 1)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (gnosis-test--add-basic-thema "Alpha" "Answer" nil nil 2)
+      (funcall retire)
+      (should-not romacs-list-rows--source)
+      (should-error (gnosis-dashboard--rows-sort 0) :type 'user-error)
+      (revert-buffer nil t)
+      (should romacs-list-rows--source)
+      (should (eq gnosis-dashboard--database gnosis-db))
+      (should (equal '(1 2) (gnosis-dashboard--shown-ids)))
+      (gnosis-dashboard--rows-sort 0)
+      (should (equal '(2 1) (gnosis-dashboard--shown-ids))))))
+
+(ert-deftest gnosis-dashboard-hardening-refresh-canceled-view ()
+  "A live DB alone gives no command authority after cancellation."
+  (gnosis-test-dashboard--reattach #'gnosis-dashboard--cancel-load))
+
+(ert-deftest gnosis-dashboard-hardening-refresh-closed-db ()
+  "Refresh can reopen the database after warm restart teardown."
+  (gnosis-test-dashboard--reattach #'warm-restart--gnosis-close-db))
 
 (ert-deftest gnosis-dashboard-hardening-refresh-external-deletion ()
   "Refresh excludes externally deleted IDs from the visible collection."
@@ -146,6 +172,33 @@
       (should (equal 100 (gnosis-dashboard--row-id)))
       (should (= 6 (current-column)))
       (should-not gnosis-dashboard--selected-ids))))
+
+(ert-deftest gnosis-dashboard-hardening-sort-nil-hypotheses ()
+  "Absent hypotheses and nil list elements contribute no visible text."
+  (gnosis-test-with-db
+    (cl-loop for id from 1
+             for value in '(nil ("Alpha") (nil "Zulu") ("Alpha" nil "Beta" nil) ("nil"))
+             do (gnosis-test--add-basic-thema "Question" "Answer" nil nil id)
+             (sqlite-execute gnosis-db "UPDATE themata SET hypothesis = ? WHERE id = ?"
+                             (list (gnosis-sqlite--serialize value) id)))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (gnosis-dashboard--rows-sort 1)
+      (should (equal '("" "Alpha" "Alpha, Beta" "Zulu" "nil")
+                     (mapcar (lambda (row) (aref (plist-get row :cells) 2))
+                             (romacs-list-shown-rows)))))))
+
+(ert-deftest gnosis-dashboard-hardening-sort-after-bare-link ()
+  "Keep bare links and sort subsequent described links by label."
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "[[id:x]] [[id:z][Alpha]]" "Answer" nil nil 1)
+    (gnosis-test--add-basic-thema "[[id:x]] [[id:a][Bravo]]" "Answer" nil nil 2)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (gnosis-dashboard--rows-sort 0)
+      (should (equal '("[[id:x]] Alpha" "[[id:x]] Bravo")
+                     (mapcar (lambda (row) (aref (plist-get row :cells) 1))
+                             (romacs-list-shown-rows)))))))
 
 (ert-deftest gnosis-dashboard-hardening-sort-link-labels ()
   "SQL text order follows displayed link labels, including in list cells."

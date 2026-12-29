@@ -52,7 +52,7 @@ CELLS takes the raw fields after the ID and the logical DAY."
   "Adapt a `romacs-rows-sql' source SQL to the current dashboard.
 CELLS formats the raw fields for a logical day.  ENCODE-ID and DECODE-ID
 translate only IDs, never the keys used to move between pages."
-  (let ((owner (gnosis-dashboard--command-owner)))
+  (let ((owner (gnosis-dashboard--owner-snapshot)))
     (romacs-rows-source
      (lambda (view anchor n land)
        (gnosis-dashboard--rows-owner owner)
@@ -97,7 +97,8 @@ translate only IDs, never the keys used to move between pages."
       (let ((romacs-list-rows--source (car next))
             (gnosis-dashboard--selected-ids (nth 2 next)))
         (romacs-list-rows--set-view (romacs-list-rows-view) spots 'sort)))
-    (romacs-rows-unlisten romacs-list-rows--source buffer)
+    (when romacs-list-rows--source
+      (romacs-rows-unlisten romacs-list-rows--source buffer))
     (setq gnosis-dashboard--database db
           gnosis-dashboard--load-generation generation
           romacs-list-rows--source (car next)
