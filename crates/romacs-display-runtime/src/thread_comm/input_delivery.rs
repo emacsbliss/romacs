@@ -116,8 +116,7 @@ struct Cut {
 #[derive(Debug)]
 struct Discards {
     cut: Cut,
-    /// Each native root that waited since the last full discard, and what
-    /// is dropped of its input.
+    /// Waiting roots and any earlier generations a peer's discard spared.
     readers: Vec<(u64, Cut)>,
     /// When the last C-g was typed.
     quit: Option<EventTime>,
@@ -175,9 +174,12 @@ impl InputCutoff {
         let Some(quit) = discards.quit else { return 0 };
         discards.spare(roots);
         let Discards { cut, readers, .. } = &mut *discards;
-        // One that waits no more may still have keys a peer's discard spared.
-        let ended = readers.iter_mut().filter(|(id, _)| !roots.contains(id)).map(|(_, cut)| cut);
-        for cut in ended.chain([cut]) { cut.typed = Some(quit); }
+        cut.typed = Some(quit);
+        readers.retain_mut(|(id, reader)| {
+            if roots.contains(id) { return true; }
+            reader.typed = cut.typed;
+            reader.generation != cut.generation
+        });
         self.advance()
     }
 
@@ -230,4 +232,20 @@ fn is_pointer_action(event: &InputEvent) -> bool {
         event,
         InputEvent::PositionedPointer(PositionedPointerInput { action: PointerAction::Button { .. } | PointerAction::Scroll { .. }, .. })
     )
+}
+
+#[test]
+fn quit_prunes_only_ended_readers_with_the_global_generation() {
+    let cutoff = InputCutoff::default();
+    cutoff.discard_except(&[1]);
+    let first = romacs_display_protocol::frame_time::observe_platform_now();
+    cutoff.quit_typed(first);
+    cutoff.discard_before_quit(&[1, 2]);
+    let second = first.plus(std::time::Duration::from_millis(1));
+    cutoff.quit_typed(second);
+    cutoff.discard_before_quit(&[3]);
+
+    let discards = cutoff.discards();
+    let readers: Vec<_> = discards.readers.iter().map(|(id, cut)| (*id, cut.generation, cut.typed)).collect();
+    assert_eq!(readers, [(1, 1, Some(second)), (3, 2, Some(first))]);
 }
