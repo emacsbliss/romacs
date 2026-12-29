@@ -52,6 +52,8 @@
 (require 'romacs-editing-style)
 (require 'romacs-evil-views)
 
+(declare-function evil-emacs-state "evil-states")
+
 (defvar use-vc-backend)
 
 (defconst romacs-evil-views-tests--keys
