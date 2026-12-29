@@ -183,20 +183,23 @@ MARKS as `romacs-click-menu--head'; a rule has none."
       (list row head (string-pixel-width head) tail (if (string-empty-p tail) 0 (string-pixel-width tail))))))
 
 (defun romacs-click-menu--cut (text pixels cell)
-  "TEXT, painted wider than PIXELS, cut to them with an ellipsis.
+  "TEXT, painted wider than PIXELS, cut to them with an ellipsis in its face.
 CELL is a column's pixels."
-  (let* ((columns (max 0 (/ pixels cell))) (cut (romacs-truncate text columns)))
-    (while (and (> columns 0) (> (string-pixel-width cut) pixels))
-      (setq columns (1- columns) cut (romacs-truncate text columns)))
+  (let ((columns (max 0 (/ pixels cell))) (face (get-text-property 0 'face text)) cut)
+    (while (progn (setq cut (propertize (romacs-truncate text columns) 'face face))
+                  (and (> columns 0) (> (string-pixel-width cut) pixels)))
+      (setq columns (1- columns)))
     cut))
 
 (defun romacs-click-menu--line (measured width cell)
   "MEASURED, a row's (HEAD PIXELS TAIL PIXELS), as a line of WIDTH columns
 of CELL pixels."
-  (pcase-let* ((`(,head ,head-pixels ,tail ,tail-pixels) measured)
-               (at (- (* (1- width) cell) tail-pixels)) (room (- at cell)))
-    (concat (if (<= head-pixels room) head (romacs-click-menu--cut head room cell))
-            (propertize " " 'face (get-text-property 0 'face head) 'display `(space :align-to (,at))) tail " ")))
+  (pcase-let* ((`(,head ,head-pixels ,tail ,tail-pixels) measured) (edge (* (1- width) cell)))
+    (when (> tail-pixels edge)
+      (setq tail (romacs-click-menu--cut tail edge cell) tail-pixels (string-pixel-width tail)))
+    (let* ((at (- edge tail-pixels)) (room (- at cell)))
+      (concat (if (<= head-pixels room) head (romacs-click-menu--cut head room cell))
+              (propertize " " 'face (get-text-property 0 'face head) 'display `(space :align-to (,at))) tail " "))))
 
 (defun romacs-click-menu--width (measured most cell)
   "The columns of CELL pixels the MEASURED rows take, up to MOST."

@@ -66,6 +66,8 @@ the choice behind it, it is that item's prefix."
         ;; No row is wider than the room, and none loses its keys.
         (dolist (line (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 9))))
           (should (<= (string-width line) 9)))
+        ;; A title has no room for a state, so none is kept for it.
+        (should (= (cdr (romacs-click-menu--text (cons (romacs-click-menu--row :kind 'title :label "A longer title") rows) 40)) 17))
         (should (equal (mapcar #'romacs-click-menu-row-path
                                (romacs-click-menu--keymap-rows (romacs-click-menu-row-content (car (last rows))) '(sub)))
                        '((sub deep))))))))
@@ -87,7 +89,14 @@ the choice behind it, it is that item's prefix."
       ;; Without the room the label is cut, not its keys.
       (let ((lines (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 14)))))
         (should (equal (mapcar #'string-pixel-width lines) '(14 14)))
-        (should (string-match-p "\\` [🎉r].*… +Z \\'" (car lines)))))))
+        (should (string-match-p "\\` [🎉r].*… +Z \\'" (car lines)))
+        (should (eq (get-text-property (string-search "…" (car lines)) 'face (car lines)) 'romacs-popup-description))))))
+
+(ert-deftest romacs-click-menu-cuts-keys-wider-than-the-menu ()
+  (let* ((row (romacs-click-menu--row :kind 'item :label "Open" :keys "C-x C-longer-than-it" :enabled t))
+         (text (car (romacs-click-menu--text (list row) 12))))
+    (should (string-suffix-p "C-x C-long… " text))
+    (should (equal (get-text-property (text-property-not-all 0 (length text) 'display nil text) 'display text) '(space :align-to (0))))))
 
 (ert-deftest romacs-click-menu-shows-no-click-as-a-key ()
   "The fringe's name comes before its click."
