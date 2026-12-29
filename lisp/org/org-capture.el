@@ -893,7 +893,7 @@ captured item after finalizing."
 	  (org-with-point-at clock-in-task (org-clock-in)))
 	(message "Interrupted clock has been resumed"))))
 
-  (let ((abort-note nil))
+  (let ((abort-note nil) (saved (not (buffer-modified-p))))
     ;; Store the size of the capture buffer
     (org-capture-put :captured-entry-size (- (point-max) (point-min)))
     (widen)
@@ -904,7 +904,7 @@ captured item after finalizing."
 	(let ((beg (org-capture-get :begin-marker 'local))
 	      (end (org-capture-get :end-marker 'local)))
 	  (if (not (and beg end)) (setq abort-note 'dirty)
-	    (setq abort-note t)
+	    (setq abort-note 'clean)
             (when (< beg end)
               (org-capture--kill-region beg end))))
 
@@ -947,7 +947,7 @@ captured item after finalizing."
 	(goto-char (org-capture-get :decrypted))
 	(org-encrypt-entry)))
 
-    (unless (org-capture-get :no-save) (save-buffer))
+    (when (org-capture--save-p saved) (save-buffer))
 
     (let ((return-wconf (org-capture-get :return-to-wconf 'local))
 	  (new-buffer (org-capture-get :new-buffer 'local))
@@ -979,19 +979,16 @@ captured item after finalizing."
 		(goto-char (+ size pos))
 	      (goto-char (if (< ipt pos) (+ size pos) pos))))))
 
-      (if (and base-buffer org-note-abort new-buffer)
-          ;; Unconditionally kill the new buffer when capture is
-          ;; aborted.
-          (with-current-buffer base-buffer
-            (set-buffer-modified-p nil)
-            (kill-buffer))
-        ;; Kill the target buffer if that is desired
-        (when (and base-buffer new-buffer kill-buffer)
-	  (with-current-buffer base-buffer (save-buffer))
-	  (kill-buffer base-buffer)))
-
       ;; Restore the window configuration before capture
-      (set-window-configuration return-wconf))
+      (set-window-configuration return-wconf)
+
+      (cond ((not (and base-buffer new-buffer)))
+	    (org-note-abort
+	     (unless (org-capture--in-use-p base-buffer) (kill-buffer base-buffer)))
+	    ;; Kill the target buffer if that is desired
+	    (kill-buffer
+	     (with-current-buffer base-buffer (save-buffer))
+	     (kill-buffer base-buffer))))
 
     ;; Do not use the local arg to `org-capture--run-template-functions' here.
     ;; The buffer-local value has been stored on `org-capture-plist'.
@@ -1002,7 +999,7 @@ captured item after finalizing."
      (abort-note
       (cl-case abort-note
 	(clean
-	 (message "Capture process aborted and target buffer cleaned up"))
+	 (message "%s" (org-capture--cancelled (org-capture-get :buffer))))
 	(dirty
 	 (error "Capture process aborted, but target buffer could not be \
 cleaned up correctly"))))
@@ -1063,6 +1060,34 @@ for `entry'-type templates"))
   (message "This is the last note stored by a capture process"))
 
 ;;; Supporting functions for handling the process
+
+(defun org-capture--note-target ()
+  "Remember the target's text, if its file holds it, before the template goes in."
+  (with-current-buffer (org-capture-get :buffer)
+    (org-capture-put :target-hash (and (not (buffer-modified-p)) (buffer-hash)))))
+
+(defun org-capture--save-p (saved)
+  "Whether the end of a capture saves its target.
+A cancelled one only takes its own text out of the file.  It does when the
+file held all of the buffer before that text went, SAVED, or when the buffer
+is back to what the file held before the capture.  Anything else there is
+the user's or another capture's, for them to save."
+  (and (not (org-capture-get :no-save))
+       (or (not org-note-abort) saved
+	   (equal (org-capture-get :target-hash) (buffer-hash)))))
+
+(defun org-capture--in-use-p (buffer)
+  "Whether BUFFER has unsaved text, a window or an indirect buffer."
+  (or (buffer-modified-p buffer)
+      (get-buffer-window buffer t)
+      (seq-some (lambda (other) (eq (buffer-base-buffer other) buffer)) (buffer-list))))
+
+(defun org-capture--cancelled (target)
+  "What to say of a cancelled capture into the buffer TARGET."
+  (if (and (buffer-live-p target) (buffer-modified-p target)
+	   (buffer-file-name (or (buffer-base-buffer target) target)))
+      (format "Capture cancelled, %s has changes to save" (buffer-name target))
+    "Capture cancelled"))
 
 (defun org-capture-put-target-region-and-position ()
   "Store the initial region with `org-capture-put'."
@@ -1304,6 +1329,7 @@ When INHIBIT-WCONF-STORE is non-nil, don't store the window configuration, as it
 may have been stored before."
   (unless inhibit-wconf-store
     (org-capture-put :return-to-wconf (current-window-configuration)))
+  (org-capture--note-target)
   (pop-to-buffer
    (org-capture-get-indirect-buffer (org-capture-get :buffer) "CAPTURE")
    '(org-display-buffer-split))

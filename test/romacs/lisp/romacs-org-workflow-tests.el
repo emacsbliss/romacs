@@ -55,6 +55,69 @@
                    (romacs-org-test--capture "Original\n" 'plain nil 0 nil
                                              '(a b save-a abort-b))))))
 
+(defun romacs-org-test--cancel (actions)
+  "Cancel captures into a file of one heading, taking ACTIONS on the way.
+Return the file's text, then its buffer's and whether that is modified if
+the buffer is still open."
+  (let* ((file (make-temp-file "cancel" nil ".org" "* Old\n"))
+         (org-capture-templates
+          `(("e" "" entry (file ,file) "* %?") ("h" "" entry (file+headline ,file "New") "* %?")))
+         (org-capture-after-finalize-hook nil)
+         a b)
+    (cl-flet ((base () (find-buffer-visiting file))
+              (capture (key) (org-capture nil key) (insert "draft") (current-buffer))
+              (end (buffer how) (should (buffer-live-p buffer)) (switch-to-buffer buffer) (funcall how)))
+      (unwind-protect
+          (progn
+            (dolist (action actions)
+              (pcase action
+                ('open (find-file-noselect file))
+                ('type (with-current-buffer (base) (goto-char (point-min)) (insert "mine\n")))
+                ('a (setq a (capture "e")))
+                ('headline (setq a (capture "h")))
+                ('b (setq b (capture "e")))
+                ('more (with-current-buffer a (insert " again")))
+                ('save (with-current-buffer a (save-buffer)))
+                ('cancel (end a #'org-capture-kill))
+                ('cancel-b (end b #'org-capture-kill))
+                ('keep-b (end b #'org-capture-finalize))))
+            (cons (with-temp-buffer (insert-file-contents file) (buffer-string))
+                  (when (base)
+                    (with-current-buffer (base)
+                      (list (org-with-wide-buffer (buffer-substring-no-properties (point-min) (point-max)))
+                            (and (buffer-modified-p) t))))))
+        (while (base)
+          (with-current-buffer (base) (set-buffer-modified-p nil) (kill-buffer)))
+        (delete-file file)))))
+
+(ert-deftest romacs-org-cancelled-capture-takes-only-its-own-text ()
+  "A cancelled capture neither saves nor drops text that is not its own."
+  (save-window-excursion
+    (pcase-dolist
+        (`(,actions . ,left)
+         '(;; Nothing else changed: as it was, and closed if the capture opened it.
+           ((open a cancel) "* Old\n" "* Old\n" nil)
+           ((a cancel) "* Old\n")
+           ;; Text the user has not saved, from before the capture or during it.
+           ((open type a cancel) "* Old\n" "mine\n* Old\n" t)
+           ((open a type cancel) "* Old\n" "mine\n* Old\n" t)
+           ((a type cancel) "* Old\n" "mine\n* Old\n" t)
+           ;; A save during the capture wrote its text: take that back,
+           ((open a save cancel) "* Old\n" "* Old\n" nil)
+           ((a save more cancel) "* Old\n")
+           ((open type a save cancel) "mine\n* Old\n" "mine\n* Old\n" nil)
+           ;; but not by saving what the user wrote since.
+           ((open a save type cancel) "* Old\n* draft\n" "mine\n* Old\n" t)
+           ;; Another capture in the file stays open and can end either way.
+           ((a b cancel) "* Old\n" "* Old\n* draft\n" t)
+           ((a b cancel keep-b) "* Old\n* draft\n" "* Old\n* draft\n" nil)
+           ((a b cancel-b cancel) "* Old\n")
+           ((a b save cancel cancel-b) "* Old\n" "* Old\n" nil)
+           ;; The heading made for a capture stays, not saved.
+           ((headline cancel) "* Old\n" "* Old\n* New\n" t)))
+      (ert-info ((format "%S" actions))
+        (should (equal (romacs-org-test--cancel actions) left))))))
+
 (ert-deftest romacs-org-read-only-tab-before-first-heading ()
   "TAB above the first heading of a read-only text goes to it."
   (cl-flet ((tab (text)
