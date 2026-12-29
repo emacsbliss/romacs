@@ -1462,6 +1462,31 @@ Don't call this function; it is for internal use only."
             (item (if (keymapp val1) (if (keymapp val2) nil val2) val1)))
         (keymap--menu-item-with-binding item map)))))
 
+(defun keymap--canonicalize-bindings (bindings)
+  "Merge duplicate entries in reversed BINDINGS using an `eq' hash table."
+  (let ((seen (make-hash-table :test #'eq :size (length bindings)))
+        (dead (cons nil nil))
+        (ordered ())
+        (has-dups nil))
+    (dolist (binding bindings)
+      (let* ((key (car binding))
+             (oldbind (gethash key seen))
+             (cell (if (not oldbind)
+                       binding
+                     (setq has-dups t)
+                     (setcar oldbind dead)
+                     (cons key (keymap--merge-bindings (cdr binding)
+                                                       (cdr oldbind))))))
+        (puthash key cell seen)
+        (push cell ordered)))
+    (if (not has-dups)
+        ordered
+      (let (filtered)
+        (dolist (cell ordered)
+          (unless (eq (car cell) dead)
+            (push cell filtered)))
+        (nreverse filtered)))))
+
 (defun keymap-canonicalize (map)
   "Return a simpler equivalent keymap.
 This resolves inheritance and redefinitions.  The returned keymap
@@ -1500,17 +1525,19 @@ Subkeymaps may be modified but are not canonicalized."
       ;; Treat char-ranges specially.  FIXME: need to merge as well.
       (define-key map (vector (car binding)) (cdr binding)))
     ;; Process the bindings starting from the end.
-    (dolist (binding (prog1 bindings (setq bindings ())))
-      (let* ((key (car binding))
-             (oldbind (assq key bindings)))
-        (push (if (not oldbind)
-                  ;; The normal case: no duplicate bindings.
-                  binding
-                ;; This is the second binding for this key.
-                (setq bindings (delq oldbind bindings))
-                (cons key (keymap--merge-bindings (cdr binding)
-                                                  (cdr oldbind))))
-              bindings)))
+    (if (length> bindings 16)
+        (setq bindings (keymap--canonicalize-bindings bindings))
+      (dolist (binding (prog1 bindings (setq bindings ())))
+        (let* ((key (car binding))
+               (oldbind (assq key bindings)))
+          (push (if (not oldbind)
+                    ;; The normal case: no duplicate bindings.
+                    binding
+                  ;; This is the second binding for this key.
+                  (setq bindings (delq oldbind bindings))
+                  (cons key (keymap--merge-bindings (cdr binding)
+                                                    (cdr oldbind))))
+                bindings))))
     (nconc map bindings)))
 
 (put 'keyboard-translate-table 'char-table-extra-slots 0)

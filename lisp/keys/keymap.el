@@ -593,6 +593,23 @@ If MESSAGE (and interactively), message the result."
     (setq args (cdr args)))
   form)
 
+(defun keymap--make-seen (defs)
+  "Return a duplicate-key tracker for DEFS: a hash table when large, else a cell."
+  (if (length> defs 32)
+      (make-hash-table :test #'equal :size (/ (length defs) 2))
+    (cons nil nil)))
+
+(defun keymap--record-seen (seen key)
+  "Record KEY in SEEN and return non-nil if KEY was already recorded."
+  (if (hash-table-p seen)
+      (or (gethash key seen)
+          (progn (puthash key t seen) nil))
+    (let ((keys (car seen)))
+      (if (member key keys)
+          t
+        (setcar seen (cons key keys))
+        nil))))
+
 (defun define-keymap (&rest definitions)
   "Create a new keymap and define KEY/DEFINITION pairs as key bindings.
 Return the new keymap.
@@ -660,7 +677,7 @@ should be a MENU form as accepted by `easy-menu-define'.
                    (prefix (define-prefix-command prefix nil name))
                    (full (make-keymap name))
                    (t (make-sparse-keymap name))))
-          seen-keys)
+          (seen-keys (keymap--make-seen definitions)))
       (when suppress
         (suppress-keymap keymap (eq suppress 'nodigits)))
       (when parent
@@ -674,7 +691,7 @@ should be a MENU form as accepted by `easy-menu-define'.
           (let ((def (pop definitions)))
             (if (eq key :menu)
                 (easy-menu-define nil keymap "" def)
-              (when (member key seen-keys)
+              (when (keymap--record-seen seen-keys key)
                 ;; Since the keys can be computed dynamically, it can
                 ;; very well happen that we get duplicate definitions
                 ;; due to some unfortunate configuration rather than
@@ -682,7 +699,6 @@ should be a MENU form as accepted by `easy-menu-define'.
                 ;; not desirable, they shouldn't prevent the users
                 ;; from getting their job done.
                 (message "Duplicate definition for key: %S %s" key keymap))
-              (push key seen-keys)
               (keymap-set keymap key def)))))
       keymap)))
 
@@ -757,15 +773,15 @@ in the echo area.
       (error "Uneven number of key/definition pairs: %s" defs))
 
     (let ((defs defs)
-          key seen-keys)
+          (seen-keys (keymap--make-seen defs))
+          key)
       (while defs
         (setq key (pop defs))
         (pop defs)
-        (when (not (eq key :menu))
-          (if (member key seen-keys)
-              (error "Duplicate definition for key '%s' in keymap '%s'"
-                     key variable-name)
-            (push key seen-keys)))))
+        (when (and (not (eq key :menu))
+                   (keymap--record-seen seen-keys key))
+          (error "Duplicate definition for key '%s' in keymap '%s'"
+                 key variable-name))))
 
     (when repeat
       (let ((defs defs)
