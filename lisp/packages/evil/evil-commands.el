@@ -1867,7 +1867,7 @@ but doesn't insert or remove any spaces."
 Starts at line of BEG and end at line of END.
 Include line number at the start of each line if LINUMP is non-nil.
 Surround line denoted by BORDERLINE with dashes if non-nil."
-  (let ((result-string "")
+  (let ((chunks nil)
         (continue t)
         (line-move-visual nil))
     (save-excursion
@@ -1876,27 +1876,28 @@ Surround line denoted by BORDERLINE with dashes if non-nil."
         (let* ((line-num (line-number-at-pos))
                (border (and (natnump borderline) (= borderline line-num)))
                (raw-line (thing-at-point 'line))
-               (line (if (string= "\n" (substring raw-line -1))
+               (line (if (string-suffix-p "\n" raw-line)
                          raw-line (concat raw-line "\n")))
-               (border-length (1- (min (length line) (frame-width)))))
-          (when border
-            (setq result-string
-                  (concat result-string (make-string border-length ?-) "\n")))
+               (border-line
+                (and border
+                     (concat (make-string
+                              (1- (min (length line) (frame-width))) ?-)
+                             "\n"))))
+          (when border-line
+            (push border-line chunks))
           (when linump
-            (setq result-string
-                  (concat result-string
-                          (propertize (number-to-string (line-number-at-pos))
-                                      'face 'line-number-current-line)
-                          " ")))
+            (push (propertize (number-to-string line-num)
+                              'face 'line-number-current-line)
+                  chunks)
+            (push " " chunks))
           (unless (eobp)
-            (setq result-string (concat result-string line)))
-          (when border
-            (setq result-string
-                  (concat result-string (make-string border-length ?-) "\n")))
+            (push line chunks))
+          (when border-line
+            (push border-line chunks))
           (when (or (= (point) (progn (evil-line-move 1 t) (point)))
                     (> (line-end-position) end))
             (setq continue nil)))))
-    (string-trim-right result-string "\n")))
+    (string-trim-right (apply #'concat (nreverse chunks)) "\n")))
 
 (defun evil--ex-print-to-minibuffer (string)
   "Print STRING to the minibuffer for better persistence."
@@ -1919,10 +1920,15 @@ Surround line denoted by BORDERLINE with dashes if non-nil."
          (substring (evil--ex-string-for-print beg end linump borderline)))
     (cond ((> 1 count) (user-error "Positive count required"))
           (evil--ex-global-active-p
-           (setq evil--ex-print-accumulator
-                 (if (string= "" evil--ex-print-accumulator)
-                     (concat evil--ex-print-accumulator substring)
-                   (concat evil--ex-print-accumulator "\n" substring))))
+           (cond ((consp evil--ex-print-accumulator)
+                  (push substring evil--ex-print-accumulator))
+                 ((or (null evil--ex-print-accumulator)
+                      (string= "" evil--ex-print-accumulator))
+                  (unless (string= "" substring)
+                    (setq evil--ex-print-accumulator (list substring))))
+                 (t
+                  (setq evil--ex-print-accumulator
+                        (list substring evil--ex-print-accumulator)))))
           (t (evil--ex-print-to-minibuffer substring)
              (when (string-match-p "\n" substring)
                (goto-char end)
@@ -1930,10 +1936,13 @@ Surround line denoted by BORDERLINE with dashes if non-nil."
 
 (defun evil--global-print+clear ()
   "Print accumulated print output from :global print, and clear."
-  (let ((s evil--ex-print-accumulator))
-    (unless (string= s "")
+  (let ((acc evil--ex-print-accumulator))
+    (when (and acc (not (equal acc "")))
       (setq evil--ex-print-accumulator "")
-      (evil--ex-print-to-minibuffer s))))
+      (evil--ex-print-to-minibuffer
+       (if (consp acc)
+           (mapconcat #'identity (nreverse acc) "\n")
+         acc)))))
 (add-hook 'evil-after-global-hook #'evil--global-print+clear)
 
 (evil-define-command evil-ex-print (beg end &optional count)
