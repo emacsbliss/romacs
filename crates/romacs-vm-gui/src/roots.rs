@@ -306,10 +306,11 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
         let current = !lost && !stale(vm, host, id);
         if vm.root_size(id).is_none() { continue; }
         if current && host.borrow_mut().roots.keep_peer(vm, id, None)? { continue; }
-        // Titles, tab captions and mode lines can delete their own frame.
+        // Titles, tab captions and mode lines can delete their own frame, and
+        // a title that waits reads its new size.
         crate::title::peer(vm, paints.sender, host, id);
-        if vm.root_size(id).is_none() { continue; }
-        let result = vm.frame_snapshot_of(id, root.width, root.height);
+        let Some((width, height)) = vm.host_size(id) else { continue };
+        let result = vm.frame_snapshot_of(id, width, height);
         if vm.root_size(id).is_none() { continue; }
         let snapshot = result?;
         let frame = Frame { snapshot: Rc::new(snapshot), selected: None };
