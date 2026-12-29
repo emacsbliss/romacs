@@ -19,20 +19,22 @@
 
 ;;; Permission options and questions
 
+(defun romacs-agent--agy-find-option (options &rest kinds)
+  "Return the id of the first matching ACP option in order of KINDS."
+  (when (vectorp options)
+    (cl-some (lambda (kind)
+               (cl-loop for opt across options
+                        when (and (hash-table-p opt) (equal (gethash "kind" opt) kind))
+                        return (gethash "optionId" opt)))
+             kinds)))
+
 (defun romacs-agent--agy-option-id (options allow always)
   "Pick the ACP permission optionId from OPTIONS for ALLOW and ALWAYS."
-  (let ((opts (if (vectorp options) (append options nil) nil)))
-    (cl-flet ((find-kind (kinds)
-                (cl-some (lambda (kind)
-                           (cl-loop for opt in opts
-                                    when (and (hash-table-p opt) (equal (gethash "kind" opt) kind))
-                                    return (gethash "optionId" opt)))
-                         kinds)))
-      (or (cond ((not allow) (find-kind '("reject_once" "reject_always")))
-                (always (find-kind '("allow_always" "allow_once")))
-                (t (find-kind '("allow_once" "allow_always"))))
-          (and (car opts) (hash-table-p (car opts)) (gethash "optionId" (car opts)))
-          (if allow "allow" "deny")))))
+  (or (cond ((not allow) (romacs-agent--agy-find-option options "reject_once" "reject_always"))
+            (always (romacs-agent--agy-find-option options "allow_always" "allow_once"))
+            (t (romacs-agent--agy-find-option options "allow_once" "allow_always")))
+      (and (vectorp options) (> (length options) 0) (hash-table-p (aref options 0)) (gethash "optionId" (aref options 0)))
+      (if allow "allow" "deny")))
 
 (defun romacs-agent--agy-interaction-p (params)
   "Whether `session/request_permission' PARAMS is an interactive question."
@@ -196,6 +198,7 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
     (let* ((key (if (hash-table-p (gethash "args" call)) "args" "rawInput"))
            (args (gethash key call)))
       (and (hash-table-p args)
+           (stringp (romacs-agent--agy-find-option (gethash "options" params) "allow_once"))
            (romacs-agent-driver-whole-command-p
             (gethash "CommandLine" args) (gethash "Cwd" args) cwd
             (cons args '("CommandLine" "Cwd" "toolSummary" "description" "timeout"))

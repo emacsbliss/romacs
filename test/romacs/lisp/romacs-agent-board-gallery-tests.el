@@ -148,9 +148,10 @@ WIDTH columns wide."
                      (draw-ask () (draw 120) (romacs-list-goto "approval"))
                      (approve (harness wire)
                        (ask harness wire) (draw-ask) (romacs-agent-board-approve))
+                     (once () (vector (romacs-mcp--object "optionId" "yes" "kind" "allow_once" "name" "Once")))
                      (agy-wire (name args)
                        (let ((call (romacs-mcp--object "name" name "rawInput" args)))
-                         (list 1 "session/request_permission" (romacs-mcp--object "toolCall" call))))
+                         (list 1 "session/request_permission" (romacs-mcp--object "toolCall" call "options" (once)))))
                      (claude-wire (command)
                        (romacs-mcp--object "tool_name" "Bash" "input" (romacs-mcp--object "command" command))))
            ,@body)))))
@@ -232,6 +233,15 @@ WIDTH columns wide."
       (ert-info ((format "U+%04X" char))
         (should (eq (approve 'claude (claude-wire (concat "echo a" (string char) "b"))) 'review))))))
 
+(ert-deftest romacs-agent-board-never-falls-back-to-a-standing-agy-grant ()
+  (romacs-agent-board-gallery-tests--requests
+    (let ((wire (agy-wire "run_command" (romacs-mcp--object "CommandLine" "make")))
+          (always (romacs-mcp--object "optionId" "yes" "kind" "allow_always" "name" "Always"))
+          (deny (romacs-mcp--object "optionId" "no" "kind" "reject_once" "name" "Deny")))
+      (dolist (options (list (vector always deny) (vector deny) []))
+        (puthash "options" options (nth 2 wire))
+        (should (eq (approve 'agy wire) 'review))))))
+
 (ert-deftest romacs-agent-board-keeps-foreign-command-directories-for-review ()
   (romacs-agent-board-gallery-tests--requests
     (let ((args (romacs-mcp--object "CommandLine" "make" "Cwd" "/elsewhere"))
@@ -257,7 +267,7 @@ WIDTH columns wide."
                      `((claude ,(romacs-mcp--object "type" "control_request" "request_id" "r" "request" request))
                        (codex ,(romacs-mcp--object "id" 2 "method" "item/commandExecution/requestApproval" "params" args))
                        (agy ,(romacs-mcp--object "id" 3 "method" "session/request_permission"
-                                                 "params" (romacs-mcp--object "toolCall" call)))))
+                                                 "params" (romacs-mcp--object "toolCall" call "options" (once))))))
         (setf (romacs-agent-harness session) harness (romacs-agent-driver session) nil)
         (let ((event (cl-find 'approval (romacs-agent--decode-driver-record session 'out line)
                               :key (lambda (ev) (plist-get ev :type)))))
