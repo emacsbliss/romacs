@@ -222,6 +222,27 @@ pub struct PlanNode {
     pub children: Vec<PlanNode>,
 }
 
+/// EXTENT cut in proportion to `weights`, each cumulative edge at the nearest
+/// pixel; `None` where these sum to nothing or to more than a `u32`.
+///
+/// An edge taken to a shorter extent and back can come out a pixel or more from
+/// where it was, but no further however often: a rounding error is at most half
+/// a pixel, less than that on the shorter extent, so the edge there is again the
+/// one it was. Edges rounded down creep to the origin instead.
+#[must_use]
+pub fn divide_extent(extent: u32, weights: &[u32]) -> Option<Vec<u32>> {
+    let total = weights.iter().try_fold(0u32, |sum, &weight| sum.checked_add(weight)).filter(|&sum| sum > 0)?;
+    let (total, extent) = (u64::from(total), u64::from(extent));
+    let (mut sum, mut edge) = (0u64, 0u64);
+    weights.iter().map(|&weight| {
+        sum += u64::from(weight);
+        let next = (sum * extent + total / 2) / total;
+        let size = next - edge;
+        edge = next;
+        u32::try_from(size).ok()
+    }).collect()
+}
+
 /// Placed rectangle produced by [`plan_subtree_geometry`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlacedRect {
@@ -779,6 +800,29 @@ mod tests {
         plan_subtree_geometry(&after_shrink, Rect::new(0, 0, 800, 420), (-60, 0), CELL, &mut restored).unwrap();
         assert_eq!(restored[1].rect, Rect::new(0, 0, 800, 210));
         assert_eq!(restored[2].rect, Rect::new(0, 210, 800, 210));
+    }
+
+    /// Defects: edges creep as a layout is turned again and again, or a cut
+    /// does not fill its extent.
+    #[test]
+    fn a_cut_turned_and_turned_back_settles_at_once() {
+        for (from, to) in (1..60).flat_map(|from| (1..60).map(move |to| (from, to))) {
+            for (a, b) in (0..=from).flat_map(|a| (a..=from).map(move |b| (a, b))) {
+                let cut = [a, b - a, from - b];
+                let turned = divide_extent(to, &cut).unwrap();
+                assert_eq!(turned.iter().sum::<u32>(), to);
+                let back = divide_extent(from, &turned).unwrap();
+                assert_eq!(divide_extent(to, &back).unwrap(), turned, "{cut:?} of {from} in {to}");
+                // So does one rotated on, whose edges count from the other end.
+                let reversed: Vec<u32> = turned.iter().rev().copied().collect();
+                let round = divide_extent(from, &reversed).unwrap();
+                assert_eq!(divide_extent(from, &divide_extent(to, &round).unwrap()).unwrap(), round);
+                let drift = back[0].abs_diff(a).max((back[0] + back[1]).abs_diff(b));
+                assert!(2 * drift * to <= from + to, "{cut:?} of {from} came back from {to} as {back:?}");
+            }
+        }
+        assert_eq!(divide_extent(u32::MAX, &[1, u32::MAX - 1]), Some(vec![1, u32::MAX - 1]));
+        assert_eq!((divide_extent(9, &[u32::MAX, 1]), divide_extent(9, &[0])), (None, None));
     }
 
     #[test]

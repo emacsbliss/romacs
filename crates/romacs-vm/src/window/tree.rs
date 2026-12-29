@@ -9,7 +9,7 @@ use super::{Out, SELECTED, WindowKind, Windows, internal};
 use crate::{Result, Value, Vm, data::Object, prim::Fault};
 
 impl Vm {
-    fn cell_size(&self) -> CellSize {
+    pub(super) fn cell_size(&self) -> CellSize {
         CellSize { line: self.window_state.line, column: self.window_state.column }
     }
 

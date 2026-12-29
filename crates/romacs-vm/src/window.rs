@@ -15,6 +15,7 @@ mod metrics;
 mod placement;
 pub(crate) use placement::HeaderPlacement;
 mod primitives;
+mod rearrange;
 mod scroll_pixels;
 mod selection;
 mod shown;
