@@ -635,11 +635,8 @@ fn a_compile_that_found_no_compile_world_pauses_compiling() {
 }
 
 #[test]
-fn constant_coalescing_handles_properties_identity_cycles_collisions_and_dag_round_trip() {
+fn constant_coalescing_handles_properties_identity_and_cycles() {
     let mut vm = Vm::new();
-
-    // Equal text with distinct text properties stay separate; identical properties coalesce
-    // to the earliest representative.
     assert_eq!(
         through_unit(
             &mut vm,
@@ -653,13 +650,9 @@ fn constant_coalescing_handles_properties_identity_cycles_collisions_and_dag_rou
         ),
         "(t t t bold italic)"
     );
-
-    // Repeated identical object (same Value) keeps identity without duplicate bucket entries.
     vm.eval_source("(setq unit-shared-obj (list 'shared 1 2))").unwrap();
     let repeated_same = "(let ((x unit-shared-obj)) (list 'let (list (list 'a (list 'quote x)) (list 'b (list 'quote x)) (list 'c (list 'quote x))) '(and (eq a b) (eq b c) (equal a '(shared 1 2)))))";
     assert_eq!(through_unit(&mut vm, repeated_same), "t");
-
-    // Equal cyclic constants coalesce; distinct cyclic constants stay separate.
     assert_eq!(
         through_unit(
             &mut vm,
@@ -668,38 +661,39 @@ fn constant_coalescing_handles_properties_identity_cycles_collisions_and_dag_rou
         ),
         "(t t t t x y)"
     );
+}
 
-    // Hash collisions and Small -> Hashed promotion boundary: repeat entries from the first
-    // 8 constants AFTER the 9th entry to prove promotion preserves them, plus vectors
-    // differing past SXHASH_MAX_LEN (7) colliding in public_sxhash.
+#[test]
+fn constant_coalescing_promotes_small_to_hashed_with_collisions() {
+    let mut vm = Vm::new();
+    // Vectors differing past SXHASH_MAX_LEN (7) collide in public_sxhash.
     let v8 = vm.read_source_raw("[1 2 3 4 5 6 7 8]").unwrap().unwrap().0;
     let v9 = vm.read_source_raw("[1 2 3 4 5 6 7 9]").unwrap().unwrap().0;
-    assert_eq!(vm.public_sxhash::<false>(v8), vm.public_sxhash::<false>(v9), "vectors past length 7 should collide");
+    assert_eq!(vm.public_sxhash::<false>(v8), vm.public_sxhash::<false>(v9));
+    // All 10 padding constants are returned live so none are DCE'd and
+    // SMALL_CONSTANTS (8) -> Hashed promotion actually runs.
+    let form = r#"'(let ((p0 '(0)) (p1 '(1)) (p2 '(2)) (p3 '(3))
+                         (p4 '(4)) (p5 '(5)) (p6 '(6)) (p7 '(7))
+                         (p8 '(8)) (p9 '(9))
+                         (p0-after '(0)) (p7-after '(7))
+                         (a [1 2 3 4 5 6 7 8]) (b [1 2 3 4 5 6 7 9])
+                         (c [1 2 3 4 5 6 7 8]) (d [1 2 3 4 5 6 7 9])
+                         (q1 #("dup" 0 3 (face bold))) (q2 #("dup" 0 3 (face italic)))
+                         (q3 #("dup" 0 3 (face bold))) (q4 #("dup" 0 3 (face italic))))
+                     (list (eq p0 p0-after) (eq p7 p7-after)
+                           (eq a c) (eq b d) (not (eq a b)) (aref a 7) (aref b 7)
+                           (eq q1 q3) (eq q2 q4) (not (eq q1 q2))
+                           (get-text-property 0 'face q1) (get-text-property 0 'face q2)
+                           (list p0 p1 p2 p3 p4 p5 p6 p7 p8 p9)))"#;
     assert_eq!(
-        through_unit(
-            &mut vm,
-            r#"'(let ((p0 "pad-0") (_p1 "pad-1") (_p2 "pad-2") (_p3 "pad-3")
-                       (_p4 "pad-4") (_p5 "pad-5") (_p6 "pad-6") (p7 "pad-7")
-                       (_p8 "pad-8") (_p9 "pad-9")
-                       (p0-after "pad-0") (p7-after "pad-7")
-                       (a [1 2 3 4 5 6 7 8])
-                       (b [1 2 3 4 5 6 7 9])
-                       (c [1 2 3 4 5 6 7 8])
-                       (d [1 2 3 4 5 6 7 9])
-                       (q1 #("dup" 0 3 (face bold)))
-                       (q2 #("dup" 0 3 (face italic)))
-                       (q3 #("dup" 0 3 (face bold)))
-                       (q4 #("dup" 0 3 (face italic))))
-                   (list (eq p0 p0-after) (eq p7 p7-after)
-                         (eq a c) (eq b d) (not (eq a b)) (aref a 7) (aref b 7)
-                         (eq q1 q3) (eq q2 q4) (not (eq q1 q2))
-                         (get-text-property 0 'face q1) (get-text-property 0 'face q2)))"#
-        ),
-        "(t t t t t 8 9 t t t bold italic)"
+        through_unit(&mut vm, form),
+        "(t t t t t 8 9 t t t bold italic ((0) (1) (2) (3) (4) (5) (6) (7) (8) (9)))"
     );
+}
 
-    // Compiled cache round trip of a 22-level shared DAG with a cyclic leaf (unspellable
-    // detected in O(V + E), encoded compactly as a shared node graph).
+#[test]
+fn compiled_unit_round_trips_cyclic_shared_dag() {
+    let mut vm = Vm::new();
     let mut dag = vm.read_source_raw("#1=(t . #1#)").unwrap().unwrap().0;
     for _ in 0..22 {
         dag = vm.list_value(&[dag, dag]);

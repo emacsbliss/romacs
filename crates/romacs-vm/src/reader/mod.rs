@@ -156,13 +156,7 @@ impl Vm {
             return Ok(self.eval_quoted_form(quoted));
         }
         if verified == Verified::None && let Some(datum) = self.quote_datum(value, head) {
-            let head_form = self.datum_form_inner(head, depth + 1, mode, Verified::None)?;
-            let body_form = if self.spellable(datum, depth + 1, false) {
-                self.datum_form_inner(datum, depth + 1, mode, Verified::Tree)?
-            } else {
-                Form::Object(crate::handle::FormObject::new(self, datum))
-            };
-            return Ok(Form::List(vec![head_form, body_form]));
+            return self.datum_quote(head, datum, depth, mode);
         }
         let mut mode = self.datum_list_mode(head, mode);
         let mut values = vec![];
@@ -184,6 +178,16 @@ impl Vm {
             let tail = self.datum_form_inner(tail, depth + 1, mode, verified)?;
             Ok(Form::Dotted(values, Box::new(tail)))
         }
+    }
+
+    fn datum_quote(&self, head: Value, datum: Value, depth: usize, mode: Datum) -> Result<Form> {
+        let head_form = self.datum_form_inner(head, depth + 1, mode, Verified::None)?;
+        let body_form = if self.spellable(datum, depth + 1, false) {
+            self.datum_form_inner(datum, depth + 1, mode, Verified::Tree)?
+        } else {
+            Form::Object(crate::handle::FormObject::new(self, datum))
+        };
+        Ok(Form::List(vec![head_form, body_form]))
     }
 
     fn datum_vector(&self, value: Value, items: &[Value], depth: usize, mode: Datum, verified: Verified) -> Result<Form> {
@@ -336,36 +340,99 @@ impl Vm {
     }
 
     fn spell_cons(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<u16> {
+        if let Some(&entry) = state.nodes.get(&value.0) {
+            return (entry != SPELL_OPEN && depth + usize::from(entry) <= SPELLABLE_MAX_DEPTH).then_some(entry);
+        }
         let mut spine = Vec::new();
+        let mut cars = Vec::new();
+        let mut already_memo = crate::HashSet::default();
         let mut tail = value;
-        let mut height = loop {
-            if let Some(&entry) = state.nodes.get(&tail.0) {
-                if entry == SPELL_OPEN || depth + usize::from(entry) > SPELLABLE_MAX_DEPTH {
-                    return None;
-                }
-                break entry;
+        while tail.tag() == 3 {
+            let prev = state.nodes.insert(tail.0, SPELL_OPEN);
+            if prev.is_some_and(|h| h == SPELL_OPEN || depth + usize::from(h) > SPELLABLE_MAX_DEPTH) {
+                return None;
             }
-            state.nodes.insert(tail.0, SPELL_OPEN);
-            let Ok((car, cdr)) = self.cons_pair(tail) else {
-                state.nodes.insert(tail.0, 0);
-                break 0;
-            };
-            let car_height = self.spell_node(car, depth + 1, state)?;
-            spine.push((tail.0, car_height));
+            if prev.is_some() {
+                already_memo.insert(tail.0);
+            }
+            spine.push(tail.0);
+            let Ok((car, cdr)) = self.cons_pair(tail) else { break };
+            cars.push(car);
             tail = cdr;
-            if tail.tag() != 3 {
-                break if tail == Value::NIL {
-                    0
-                } else {
-                    self.spell_node(tail, depth + 1, state)? + 1
-                };
+        }
+        let tail_vec = if let Some(Object::Vector(items)) = self.object_if(tail) {
+            let prev = state.nodes.insert(tail.0, SPELL_OPEN);
+            if prev.is_some_and(|h| h == SPELL_OPEN || depth + usize::from(h) > SPELLABLE_MAX_DEPTH) {
+                return None;
             }
+            if prev.is_some() {
+                already_memo.insert(tail.0);
+            }
+            Some((tail.0, items.as_slice()))
+        } else {
+            None
         };
-        for (key, car_height) in spine.into_iter().rev() {
-            height = height.max(car_height + 1);
+        if !already_memo.is_empty() {
+            let tail_roots = tail_vec.map_or_else(
+                || if tail == value { &[] } else { std::slice::from_ref(&tail) },
+                |(_, items)| items,
+            );
+            if self.reaches_any(&cars, &already_memo) || self.reaches_any(tail_roots, &already_memo) {
+                return None;
+            }
+        }
+        let parts = ConsSpine { spine, cars, tail, tail_vec };
+        self.finish_spell_cons(value, depth, state, &parts)
+    }
+
+    fn finish_spell_cons(&self, value: Value, depth: usize, state: &mut SpellState, parts: &ConsSpine<'_>) -> Option<u16> {
+        let mut car_heights = Vec::with_capacity(parts.cars.len());
+        for &car in &parts.cars {
+            car_heights.push(self.spell_node(car, depth + 1, state)?);
+        }
+        let mut height = if let Some((vec_key, items)) = parts.tail_vec {
+            let mut vec_h = 0u16;
+            for &item in items {
+                vec_h = vec_h.max(self.spell_node(item, depth + 1, state)? + 1);
+            }
+            state.nodes.insert(vec_key, vec_h);
+            vec_h
+        } else if parts.tail != value {
+            self.spell_node(parts.tail, depth + 1, state)? + 1
+        } else {
+            0
+        };
+        if let Some(&broken) = parts.spine.get(car_heights.len()) {
+            state.nodes.insert(broken, 0);
+        }
+        for (&key, &car_h) in parts.spine[..car_heights.len()].iter().rev().zip(car_heights.iter().rev()) {
+            height = height.max(car_h + 1);
             state.nodes.insert(key, height);
         }
         Some(height)
+    }
+
+    /// Whether any root in ROOTS can reach a cons or vector key in TARGETS.
+    fn reaches_any(&self, roots: &[Value], targets: &crate::HashSet<u64>) -> bool {
+        let mut visited = crate::HashSet::default();
+        let mut pending: Vec<Value> = roots.to_vec();
+        while let Some(v) = pending.pop() {
+            if targets.contains(&v.0) {
+                return true;
+            }
+            if !visited.insert(v.0) {
+                continue;
+            }
+            if v.tag() == 3 {
+                if let Ok((car, cdr)) = self.cons_pair(v) {
+                    pending.push(car);
+                    pending.push(cdr);
+                }
+            } else if let Some(Object::Vector(items)) = self.object_if(v) {
+                pending.extend_from_slice(items);
+            }
+        }
+        false
     }
     /// Compile source as one progn for readable IR inspection, without executing.
     /// Source-file eval still executes top-level forms sequentially.
@@ -461,4 +528,11 @@ struct SpellState {
     /// max subtree height (`<= SPELLABLE_MAX_DEPTH`).
     nodes: crate::HashMap<u64, u16>,
     positions: bool,
+}
+
+struct ConsSpine<'a> {
+    spine: Vec<u64>,
+    cars: Vec<Value>,
+    tail: Value,
+    tail_vec: Option<(u64, &'a [Value])>,
 }
