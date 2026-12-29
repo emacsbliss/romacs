@@ -31,6 +31,8 @@
     ("-rw-r--r-- 1 me us 21 2026-12-28 17:26:01.123456789 +0200 " "21B   12-28")
     ("-rw-r--r-- 1 me us 21 12-28 17:26 " "21B   12-28")
     ("-rw-r--r-- 1 me us 21 2024-12-28  " "21B    2024")
+    ("-rw-r--r-- 1 me us 21 2027-01-01 10:00 " "21B    2027")
+    ("-rw-r--r-- 1 me us 21 2026-12-30  " "21B    2026")
     ;; Its other languages: German, Greek, French, Korean, Swedish.
     ("-rw-r--r-- 1 me us 21 28. Dez 17:26 " "21B  28. Dez")
     ("-rw-r--r-- 1 me us 21  4. Mär 2024  " "21B    2024")
@@ -53,7 +55,10 @@
         (should (equal details
                        (and file (substring-no-properties
                                   (romacs-dired-compact--details
-                                   file 85 (romacs-dired-compact--usual #o755) '(2026 12 29 ("Dec" "29")))))))))))
+                                   file 85 (romacs-dired-compact--usual #o755) '(2026 12 29 "Dec")))))))))
+  (pcase-dolist (`(,month . ,day) '(("Dec" . "Dec 29") ("Dez" . "29. Dez") ("12월" . "12월 29일") ("déc." . "29 déc.")))
+    (should (equal (romacs-dired-compact--date day "11:06" nil `(2026 12 29 ,month)) "11:06"))
+    (should (equal (romacs-dired-compact--date day "11:06" nil `(2026 12 28 ,month)) day))))
 
 (ert-deftest romacs-dired-compact-cuts-a-row-to-its-room ()
   "What is left of a row fits, and keeps what tells a name from the next."
@@ -157,6 +162,39 @@ done, and leave point where it went."
     (should (equal (dired-get-filename t) "two"))
     (should (= vc-fit--drawn (vc-fit-columns)))))
 
+(ert-deftest romacs-dired-compact-fits-nothing-that-a-command-took-away ()
+  (romacs-dired-compact-tests--with '("one")
+    (setq vc-fit--drawn 20)
+    (cl-letf (((symbol-function 'romacs--claim-text) (lambda () (vc-fit-watch nil))))
+      (vc-fit--again))))
+
+(ert-deftest romacs-dired-compact-draws-a-name-of-two-lines ()
+  (romacs-dired-compact-tests--with (list (concat (make-string 200 ?a) "\nb") "one")
+    (should (string-match-p "\\`one 3B" (romacs-dired-compact-tests--row "one")))
+    (goto-char (point-min))
+    (search-forward "aaa")
+    (should (seq-some (lambda (overlay) (overlay-get overlay 'after-string)) (overlays-in (pos-bol) (pos-eol))))))
+
+(ert-deftest romacs-dired-compact-draws-a-subdirectory-shown-again ()
+  (romacs-dired-compact-tests--with nil
+    (make-directory "sub")
+    (write-region "abc" nil (expand-file-name "sub/one") nil 'silent)
+    (dired-maybe-insert-subdir (expand-file-name "sub"))
+    (dired-hide-subdir 1)
+    (jit-lock-refontify)
+    (romacs-dired-compact-tests--show)
+    (dired-goto-subdir (expand-file-name "sub"))
+    (dired-hide-subdir 1)
+    (romacs-dired-compact-tests--show)
+    (should (string-match-p "\\`one 3B" (romacs-dired-compact-tests--row "sub/one")))))
+
+(ert-deftest romacs-dired-compact-leaves-nothing-to-another-mode ()
+  (romacs-dired-compact-tests--with '("one")
+    (narrow-to-region (point-min) (1+ (point-min)))
+    (fundamental-mode)
+    (widen)
+    (should-not (overlays-in (point-min) (point-max)))))
+
 (ert-deftest romacs-dired-compact-shows-a-line-it-does-not-know ()
   (let ((dired-listing-switches "-al --time-style=+%d.%m.%Y"))
     (romacs-dired-compact-tests--with '("one")
@@ -171,8 +209,25 @@ done, and leave point where it went."
       (romacs-dired-compact-tests--with '("one")
         (funcall details)
         (should (equal dired-actual-switches "-al"))))
-    (let ((dired-mode-hook (list (lambda () (dired-hide-details-mode -1)))))
-      (romacs-dired-compact-tests--with '("one") (funcall details)))
+    (dolist (hook (list (lambda () (dired-hide-details-mode -1)) (lambda () (setq-local romacs-dired-compact nil))))
+      (let ((dired-mode-hook (list hook)))
+        (romacs-dired-compact-tests--with '("one") (funcall details))))
+    (dolist (hook (list #'dired-hide-details-mode (lambda () (dired-hide-details-mode 1))))
+      (let ((dired-mode-hook (list hook)))
+        (romacs-dired-compact-tests--with '("one")
+          (should (string-match-p "\\`one 3B" (romacs-dired-compact-tests--row "one")))
+          (should (= romacs-measure 88)))))
+    (ert-with-temp-directory dir
+      :suffix ""
+      (write-region "((dired-mode (romacs-dired-compact . nil)))" nil (expand-file-name ".dir-locals.el" dir) nil 'silent)
+      (with-current-buffer (dired-noselect dir)
+        (unwind-protect
+            (progn (should-not dired-hide-details-mode)
+                   (should (equal dired-actual-switches "-al"))
+                   (should (= romacs-measure 120)))
+          (kill-buffer))))
+    (with-current-buffer (dired-noselect temporary-file-directory "-al")
+      (unwind-protect (should (equal dired-actual-switches "-al")) (kill-buffer)))
     (let ((dired-listing-switches "-lA --human-readable")
           (dired-mode-hook (list #'dired-hide-details-mode (lambda () (setq-local romacs-measure 70)))))
       (romacs-dired-compact-tests--with '("one")

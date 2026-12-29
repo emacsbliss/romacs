@@ -1417,10 +1417,6 @@ The return value is the target column for the file names."
               (insert-char ?\s distance 'inherit))
             (forward-line)))))))
 
-(defun dired--default-switches ()
-  "The switches of a listing that is given none."
-  (romacs-dired-compact-switches (connection-local-value dired-listing-switches)))
-
 (defun dired-internal-noselect (dir-or-list &optional switches mode)
   ;; If DIR-OR-LIST is a string and there is an existing dired buffer
   ;; for it, just leave buffer as it is (don't even call dired-revert).
@@ -1476,8 +1472,6 @@ The return value is the target column for the file names."
 	        ;; is passed in directory name syntax
 	        ;; if it was the name of a directory at all.
 	        (file-name-directory dirname)))
-      (or switches
-          (setq switches (dired--default-switches)))
       (if mode (funcall mode)
         (dired-mode dir-or-list switches))
       ;; default-directory and dired-actual-switches are set now
@@ -2957,7 +2951,7 @@ Keybindings:
   ;; Ignore dired-hide-details-* value of invisible text property by default.
   (when (eq buffer-invisibility-spec t)
     (setq buffer-invisibility-spec (list t)))
-  (romacs-dired-compact-setup)
+  (romacs-dired-compact-page romacs-dired-compact)
   ;; The name as it stands: in Wdired it can be half a name.
   (romacs-list-select-lines
    (lambda () (when-let* ((start (dired-move-to-filename))) (buffer-substring-no-properties start (pos-eol)))))
@@ -2972,7 +2966,7 @@ Keybindings:
 			      (car dired-directory)
 			    dired-directory)))
   (setq-local dired-actual-switches
-              (or switches (dired--default-switches)))
+              (or switches (connection-local-value dired-listing-switches)))
   (setq-local font-lock-defaults
               '(dired-font-lock-keywords t nil nil beginning-of-line))
   (setq-local desktop-save-buffer 'dired-desktop-buffer-misc-data)
@@ -3008,7 +3002,8 @@ Keybindings:
   (add-hook 'context-menu-functions 'dired-context-menu 5 t)
   (when dired-auto-toggle-b-switch
     (add-hook 'post-command-hook #'dired--toggle-b-switch nil t))
-  (run-mode-hooks 'dired-mode-hook))
+  (run-mode-hooks 'dired-mode-hook)
+  (romacs-dired-compact-setup (null switches)))
 
 
 ;;; Idiosyncratic dired commands that don't deal with marks
@@ -3567,7 +3562,8 @@ The column of the mark does not tell: a mark put there shows."
        (progn (goto-char start) (line-end-position))
        (progn (goto-char end) (line-end-position))
        '(invisible))
-      (dired-insert-set-properties start end))))
+      (dired-insert-set-properties start end)
+      (jit-lock-refontify start end)))) ; Drawn while hidden, its rows are bare.
 
 ;;; Functions for finding the file name in a dired buffer line
 

@@ -26,7 +26,9 @@
 (defvar dired-hide-details-mode)
 (defvar dired-hide-details-preserved-columns)
 (defvar dired-filename-display-length)
+(defvar dired-actual-switches)
 (declare-function dired-hide-details-mode "dired" (&optional arg))
+(declare-function dired-hide-details-update-invisibility-spec "dired" ())
 (declare-function dired-move-to-filename "dired" (&optional raise-error eol))
 (declare-function dired-move-to-end-of-filename "dired" (&optional no-error))
 (declare-function dired-details-hidden-p "dired" ())
@@ -34,12 +36,15 @@
 (defcustom romacs-dired-compact t
   "Whether Dired shows a file's name first, and its size and date at the right.
 Permissions show only where they are not the usual ones.  `.' and `..' are
-left out, unless you set `dired-listing-switches'.
+left out where `dired-listing-switches' is \"-al\", which counts as the
+default: \"-la\" keeps them.
 \\<dired-mode-map>\\[dired-hide-details-mode] shows the lines of `ls' again,
 and so does turning that mode off in `dired-mode-hook'.  With
 `dired-hide-details-preserved-columns' set, those columns show instead.
-It counts for the Dired buffers made from then on."
+It counts for the Dired buffers made from then on, and `dired-mode-hook' or
+a directory's variables can set it for theirs."
   :type 'boolean
+  :safe #'booleanp
   :group 'dired)
 
 (defface romacs-dired-detail '((t :inherit (romacs-ui-muted shadow)))
@@ -87,17 +92,20 @@ One that has a unit already stays."
 
 (defun romacs-dired-compact--date (day time year now)
   "The most telling of DAY, TIME and YEAR, each nil if unknown, at NOW.
-NOW is the list of today's year, month and day, numbers, and its day as `ls'
-writes it, in a list of the words of it."
-  (pcase-let ((`(,this-year ,month ,date ,words) now))
+NOW is the list of today's year, month and date, numbers, and the name of
+its month."
+  (pcase-let ((`(,this-year ,month ,date ,name) now))
     (if (string-match "\\`\\([0-9]+\\)-\\([0-9]+\\)\\'" day)
-        (let ((ago (- (+ (* 12 this-year) month)
-                      (* 12 (if year (string-to-number year) this-year)) (string-to-number (match-string 1 day)))))
-          (cond ((and time (= ago 0) (= date (string-to-number (match-string 2 day)))) time)
-                ((or (null year) (<= -6 ago 6)) day) ; As far back as `ls' says a time.
+        (let ((age (+ (* 372 (- this-year (if year (string-to-number year) this-year))) ; Months of 31 days.
+                      (* 31 (- month (string-to-number (match-string 1 day))))
+                      (- date (string-to-number (match-string 2 day))))))
+          (cond ((and time (= age 0)) time)
+                ((or (null year) (<= 0 age 186)) day) ; Half a year, as `ls' has it.
                 (t year)))
       (cond (year)
-            ((null (cl-set-exclusive-or (split-string day) words :test #'equal)) time)
+            ((and (string-search name day)
+                  (= date (string-to-number (replace-regexp-in-string "[^0-9]" "" (string-replace name "" day)))))
+             time)
             (t day)))))
 
 (defun romacs-dired-compact--mode (type mode usual)
@@ -156,10 +164,12 @@ what a link is to, which gives way first."
   "The columns the rows are drawn for, nil while the lines are `ls's.")
 (defvar-local romacs-dired-compact--measure nil
   "The `romacs-measure' the buffer got here, to leave one from the user alone.")
+(defvar-local romacs-dired-compact--on nil
+  "Whether the lines are compact while details are hidden.")
 
 (defun romacs-dired-compact-p ()
   "Whether this Dired buffer shows compact lines now."
-  (and romacs-dired-compact--measure (dired-details-hidden-p)))
+  (and romacs-dired-compact--on (dired-details-hidden-p)))
 
 (defun romacs-dired-compact--overlay (start end &rest properties)
   "Put an overlay with PROPERTIES from START to END, to go with that text."
@@ -186,7 +196,8 @@ One of a format not known shows as it is.  USUAL and NOW are as in
           (pcase-dolist (`(,from ,to ,dots)
                          (romacs-dired-compact--cuts
                           (buffer-substring-no-properties name eol)
-                          (- (save-excursion (goto-char name) (or (dired-move-to-end-of-filename t) eol)) name)
+                          ;; A name with a newline goes on in the next line.
+                          (- (min eol (save-excursion (goto-char name) (or (dired-move-to-end-of-filename t) eol))) name)
                           (romacs-dired-compact--name-room columns details dired-filename-display-length)))
             (romacs-dired-compact--overlay
              (+ name from) (+ name to) 'invisible 'romacs-dired-compact 'before-string dots
@@ -220,7 +231,7 @@ Say which those are, whole ones, so that none is drawn for each of its parts."
 (defun romacs-dired-compact--now ()
   "Today, as `romacs-dired-compact--date' takes it."
   (pcase-let ((`(,_ ,_ ,_ ,day ,month ,year) (decode-time)))
-    (list year month day (split-string (format-time-string "%b %e")))))
+    (list year month day (format-time-string "%b"))))
 
 ;;;; The buffer
 
@@ -228,11 +239,11 @@ Say which those are, whole ones, so that none is drawn for each of its parts."
   "The columns of a page of compact lines, and of `ls's: near enough together
 for the eye to go from a name to its date.")
 
-(defun romacs-dired-compact--page (compact)
+(defun romacs-dired-compact-page (compact)
   "Give the buffer the page of COMPACT lines or of `ls's, unless the user did."
   (when (eql romacs-measure romacs-dired-compact--measure)
     (romacs-set-page-default (funcall (if compact #'car #'cdr) romacs-dired-compact--pages))
-    (setq romacs-dired-compact--measure (or romacs-measure t))))
+    (setq romacs-dired-compact--measure romacs-measure)))
 
 (defun romacs-dired-compact--shown ()
   "The parts of the buffer its windows show, (START . END) each, in order."
@@ -258,24 +269,32 @@ the cost."
 
 (defun romacs-dired-compact-refresh ()
   "Draw the buffer's lines anew, as details are shown or hidden or Wdired has it."
-  (when romacs-dired-compact--measure
-    (romacs-dired-compact--page (romacs-dired-compact-p))
+  (when romacs-dired-compact--on
+    (romacs-dired-compact-page (romacs-dired-compact-p))
     (vc-fit-draw #'romacs-dired-compact--draw)))
 
-(defun romacs-dired-compact-switches (switches)
-  "SWITCHES for `ls', without `.' and `..' where they are the ones Dired has.
-A key goes up."
-  (if (and romacs-dired-compact (equal switches "-al")) "-Al" switches))
+(defun romacs-dired-compact--clear ()
+  "Leave the text as `ls' wrote it, for another major mode."
+  (save-restriction
+    (widen)
+    (remove-overlays (point-min) (point-max) 'romacs-dired-compact t)))
 
-(defun romacs-dired-compact-setup ()
-  "Set the page of a Dired buffer, and its lines if they are to be compact."
-  (romacs-set-page-default (cdr romacs-dired-compact--pages))
-  (when (and romacs-dired-compact (null dired-hide-details-preserved-columns))
-    (setq romacs-dired-compact--measure (or romacs-measure t))
+(defun romacs-dired-compact-setup (default)
+  "Make a Dired buffer's lines compact, if they are to be.
+What its directory's variables and `dired-mode-hook' set counts, the hook's
+word on `dired-hide-details-mode' too: they have run.  DEFAULT says that
+nobody asked for its switches: `.' and `..' need no line, as a key goes up."
+  (if (or (not romacs-dired-compact) dired-hide-details-preserved-columns)
+      (romacs-dired-compact-page nil)
+    (when (and default (equal dired-actual-switches "-al")) (setq dired-actual-switches "-Al"))
+    (setq romacs-dired-compact--on t)
     (add-to-invisibility-spec 'romacs-dired-compact)
     (jit-lock-register #'romacs-dired-compact--fontify)
     (vc-fit-watch #'romacs-dired-compact--draw)
-    (dired-hide-details-mode 1)))
+    (add-hook 'change-major-mode-hook #'romacs-dired-compact--clear nil t)
+    (if (local-variable-p 'dired-hide-details-mode)
+        (dired-hide-details-update-invisibility-spec)
+      (dired-hide-details-mode 1))))
 
 (provide 'romacs-dired-compact)
 ;;; romacs-dired-compact.el ends here
