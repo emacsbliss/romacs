@@ -508,15 +508,17 @@ Each sync looks at such a note again, since the other one may let go.")
 
 (defun gnosis-nodes--node-hashes ()
   "Return a hash table of the indexed content hash by index filename.
-The value of a note to index again whatever it holds is `unsettled'."
+The value of a note to index again whatever it holds is `unsettled', also
+if its rows are not all from one reading."
   (let ((table (make-hash-table :test #'equal)))
     (pcase-dolist (`(,file ,hash ,mtime)
                    (gnosis-sqlite-select
                     (gnosis--ensure-db) "SELECT DISTINCT file, hash, mtime FROM nodes"))
-      (unless (gethash file table)
-        (puthash file
-                 (if (and hash (not (equal mtime gnosis-nodes--unsettled))) hash 'unsettled)
-                 table)))
+      (puthash file
+               (if (and hash (not (equal mtime gnosis-nodes--unsettled))
+                        (not (gethash file table)))
+                   hash 'unsettled)
+               table))
     table))
 
 (defun gnosis-nodes--changes (files indexed force)
@@ -701,7 +703,7 @@ When FORCE (prefix arg), index all of them again.  A note that does not parse
 keeps its rows, and an ID two notes have stays with the one that had it.
 Return the report of `gnosis-nodes--sync'."
   (interactive "P")
-  (gnosis-nodes--scan nil)
+  (require 'gnosis-journal)
   (let* ((gc-cons-threshold most-positive-fixnum)
          (report (if force (gnosis-nodes--sync t)
                    ;; Reconcile legacy journal snapshots before notes of the

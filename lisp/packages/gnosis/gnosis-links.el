@@ -202,6 +202,7 @@ initiating context is no longer valid; its return value is ignored."
            (progn
              (gnosis--links-check-owner db)
              (require 'gnosis-nodes)
+             (gnosis-nodes-refresh)
              (gnosis-nodes--completion-candidates
               (gnosis-select '[id title file] 'nodes))))
           (choice (gnosis-completing-read

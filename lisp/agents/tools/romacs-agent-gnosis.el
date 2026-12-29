@@ -426,7 +426,9 @@ as an ordinary thema on explicit request)."
      (gnosis-nodes-refresh)
      (gnosis-agent-content-source (romacs-agent-gnosis--req-string arguments "id")))
     ("encounter" (gnosis-agent-content-encounter))
-    ("preview" (romacs-agent-gnosis--content-preview arguments))
+    ("preview"
+     (gnosis-nodes-refresh)
+     (romacs-agent-gnosis--content-preview arguments))
     ("apply" (gnosis-agent-content-apply (romacs-agent-gnosis--value-of (romacs-agent-gnosis--req-string arguments "plan-token"))))
     (_ (user-error "Unknown gnosis_content action: %s" action))))
 

@@ -334,7 +334,18 @@ An ID given as (ID LINK) also links to the node LINK."
     (gnosis-test-node-sync--write ".git/refs/d.org" "d")
     (gnosis-test-node-sync--settled)
     (should (equal ".private/c.org" (gnosis-get 'file 'nodes '(= id "c"))))
-    (should-not (gnosis-get 'file 'nodes '(= id "d")))))
+    (should-not (gnosis-get 'file 'nodes '(= id "d")))
+    (should-not (equal [] (plist-get (aref (plist-get (gnosis-agent-notes-sync '(".git/refs/d.org"))
+                                                      :notes) 0)
+                                     :problems)))))
+
+(ert-deftest gnosis-test-node-sync-heals-mixed-rows ()
+  "A row left by another reading of a note does not keep its ID."
+  (gnosis-test-node-sync--with-vault
+    (gnosis--insert-into 'nodes '(["extra" "a.org" "Old" 1 nil "0" "other"]))
+    (gnosis-test-node-sync--write "c.org" "extra")
+    (gnosis-test-node-sync--settled)
+    (should (equal "c.org" (gnosis-get 'file 'nodes '(= id "extra"))))))
 
 (ert-deftest gnosis-test-node-sync-looks-at-no-file-in-a-transaction ()
   "Looking at a file can let another turn run, which must not be inside one."

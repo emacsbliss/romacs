@@ -56,11 +56,13 @@
 
 (defun gnosis-agent-notes--note (key problems)
   "Describe the note with index filename KEY, given the sync's PROBLEMS."
-  (let ((reasons (or (cl-loop for (file . reason) in problems
-                              when (equal file key) collect reason)
-                     (ensure-list (gnosis-agent-notes--unread key)))))
+  (let* ((nodes (gnosis-agent-notes--nodes key))
+         (reasons (or (cl-loop for (file . reason) in problems
+                               when (equal file key) collect reason)
+                      (ensure-list (gnosis-agent-notes--unread key))
+                      (unless nodes '("Not indexed: in .git, or another name of a note")))))
     (list :file key
-          :nodes (vconcat (gnosis-agent-notes--nodes key))
+          :nodes (vconcat nodes)
           :broken-links (vconcat (gnosis-agent-notes--broken-links key))
           :problems (vconcat reasons))))
 
