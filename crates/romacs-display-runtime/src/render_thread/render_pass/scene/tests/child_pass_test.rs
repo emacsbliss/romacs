@@ -66,6 +66,36 @@ fn a_moving_child_shows_nothing_beyond_its_edges() {
     }
 }
 
+/// A layer shown in the place of one dismissed is whole in the pass that
+/// first draws it, and nothing of the other is left round it.
+#[test]
+fn a_layer_in_anothers_place_is_all_the_first_pass_draws() {
+    use romacs_display_protocol::frame_time::observe_platform_now;
+    let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for overlays");
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
+    let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
+    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
+    render.set_current_frame(Some(root.clone()));
+    render.compositor.child_frames.set_motion(true);
+    let blank = |id, (w, h): (f32, f32), (x, y): (f32, f32), colour| {
+        let mut child = FrameGlyphBuffer::with_size(w, h);
+        crate::render_thread::place_frame(&mut child, DisplayFrameId::new(id), DisplayFrameId::new(42), x, y, 0, 0.0, Color::BLACK, 1.0);
+        child.background = colour;
+        child
+    };
+    let draw_at = drawer(root);
+    let start = observe_platform_now();
+    assert!(render.update_child_frame(blank(43, (80.0, 48.0), (8.0, 8.0), Color::WHITE)));
+    render.compositor.child_frames.begin_pending(start);
+    let now = start.plus(std::time::Duration::from_millis(200));
+    draw_at(&mut renderer, &mut render, now);
+    assert!(render.remove_child_frame(43));
+    assert!(render.update_child_frame(blank(44, (40.0, 24.0), (28.0, 20.0), Color::GREEN)));
+    render.compositor.child_frames.begin_pending(now);
+    let data = draw_at(&mut renderer, &mut render, now);
+    assert_eq!((&px(&data, 12, 12)[..3], &px(&data, 48, 32)[..3]), (&[0, 0, 0][..], &[0, 255, 0][..]), "beside the new layer, and in it");
+}
+
 /// A pass drawing ROOT and its child frames at a given moment, presented
 /// at once, through the opacity picture where one is needed; its pixels.
 fn drawer(root: FrameGlyphBuffer) -> impl Fn(&mut WgpuRenderer, &mut GuiFrameRenderState, romacs_display_protocol::frame_time::EventTime) -> Vec<u8> {
