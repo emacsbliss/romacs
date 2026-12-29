@@ -184,9 +184,9 @@ one layer: the one it had over another top-level frame goes."
 (defun romacs-layer-text-size (buffer columns lines &optional root)
   "The (COLUMNS . LINES), at most, BUFFER's text is painted in over ROOT.
 One column is the wrap mark's: text wraps one short of COLUMNS.  No more is
-read than LINES rows show.  BUFFER's layer over another root stays in use."
-  (let* ((columns (max 2 columns)) (lines (max 1 lines)) (old (gethash buffer romacs-layer--frames))
-         (frame (if (frame-live-p old) old (romacs-layer--frame buffer root))) (cw (frame-char-width frame))
+read than LINES rows show.  BUFFER's layer shown over another root stays in use."
+  (let* ((columns (max 2 columns)) (lines (max 1 lines)) (buffer (window-normalize-buffer buffer)) (old (gethash buffer romacs-layer--frames))
+         (frame (if (and (frame-live-p old) (frame-visible-p old)) old (romacs-layer--frame buffer root))) (cw (frame-char-width frame))
          (row (+ (frame-char-height frame) (romacs-layer--own-spacing frame)))
          ;; Text wrapped there wraps the same in its widest row's width.
          (size (buffer-text-pixel-size buffer (frame-root-window frame) (* (1- columns) cw) (ceiling (* lines row)))))
