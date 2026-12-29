@@ -15,6 +15,8 @@
 ;; and may type its suffix before the second frame's RET.  After the answer,
 ;; the second frame holds the VM (F7) while C-x 4 and a peer key queue, and
 ;; C-x 4's reader is held in place until its suffix queues behind that key.
+;; Scenario `close-prompt' has one frame, over unsaved text: F6 prompts, and
+;; F7 in the prompt waits on the gated child while the window is closed.
 
 (setq inhibit-startup-screen t
       initial-scratch-message nil
@@ -650,6 +652,30 @@ eval chip's claim and chip."
   (make-frame-invisible nf-frame-1 t)
   (nf-write-whole "first-hidden" (nf-kv `(("eval_stage" . ,nf-eval-stage) ,@(nf-eval-common)))))
 
+(defvar romacs-gui-pending)
+(defun nf-watch-question (asked)
+  "Record the quit question once it is asked, then, with ASKED, its end."
+  (cond ((and romacs-gui-pending (not asked))
+         (setq asked t)
+         (nf-write-whole "asked" (nf-kv `(("minibuffer_depth" . ,(minibuffer-depth))))))
+        ((and asked (not romacs-gui-pending))
+         (nf-write-whole "cancelled" "")))
+  (unless (and asked (not romacs-gui-pending))
+    (run-at-time 0.02 nil #'nf-watch-question asked)))
+
+(defun nf-cmd-prompt-that-waits ()
+  "Prompt over a modified file, with F7 a command that waits on the gate."
+  (interactive)
+  (setq buffer-file-name (expand-file-name "unsaved" nf-dir)
+        command-error-function nf-orig-command-error)
+  (set-buffer-modified-p t)
+  (nf-watch-question nil)
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map minibuffer-local-map)
+    (define-key map [f7] (lambda () (interactive)
+                           (call-process "sh" nil nil nil nf-gate-script nf-dir)))
+    (read-from-minibuffer "nf-answer:" nil map)))
+
 (defun nf-cmd-exit ()
   "Terminate the test editor cleanly."
   (interactive)
@@ -691,8 +717,10 @@ eval chip's claim and chip."
           (add-hook 'minibuffer-setup-hook #'nf-eval-minibuffer-setup)
           (add-hook 'minibuffer-exit-hook #'nf-eval-minibuffer-exit)
           (add-hook 'post-command-hook #'nf-eval-post-command))
-        (global-set-key [f6] (if (member nf-scenario '("progress" "prompt-wait" "prompt-prefix"))
-                                 #'nf-cmd-prompt-here #'nf-cmd-prompt-frame))
+        (global-set-key [f6] (cond ((member nf-scenario '("progress" "prompt-wait" "prompt-prefix"))
+                                    #'nf-cmd-prompt-here)
+                                   ((equal nf-scenario "close-prompt") #'nf-cmd-prompt-that-waits)
+                                   (t #'nf-cmd-prompt-frame)))
         (global-set-key [f7] (cond ((equal nf-scenario "quit") #'nf-cmd-spin)
                                    ((equal nf-scenario "progress") #'nf-cmd-progress)
                                    ((equal nf-scenario "caption") #'nf-cmd-caption)

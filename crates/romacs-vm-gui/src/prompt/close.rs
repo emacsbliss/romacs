@@ -2,8 +2,13 @@
 //! window, or a question whether to quit.
 use super::{InputEvent, ServerState, Shared, discard::typed_at};
 use romacs_display_protocol::frame_time::{EventTime, observe_platform_now};
+use std::time::Duration;
 
-/// The quit question a close asked. A key pressed before it was on screen,
+/// Nobody reads a question and answers it this soon after it shows: a key
+/// that comes before was on its way already.
+const UNREAD: Duration = Duration::from_millis(150);
+
+/// The quit question a close asked. A key pressed before it could be read,
 /// still held or not, was meant for something else and answers nothing.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Question {
@@ -47,7 +52,7 @@ impl Shared {
     }
 
     /// Whether the close's question, if it still WAITS for an answer, drops
-    /// EVENT: a key pressed before it was on screen. A repeat is one, as a
+    /// EVENT: a key pressed before it could be read. A repeat is one, as a
     /// press since then has answered or cancelled the question. C-g ends the
     /// question whenever it was typed.
     pub(crate) fn question_refuses(&mut self, event: &InputEvent, waits: impl FnOnce() -> bool) -> bool {
@@ -55,7 +60,7 @@ impl Shared {
         let early = match self.question {
             None => false,
             Some(Question::Asked(_)) => true,
-            Some(Question::Shown(at)) => typed_at(event) < at || is_repeat(event),
+            Some(Question::Shown(at)) => typed_at(event).saturating_since(at) < UNREAD || is_repeat(event),
         };
         early && crate::native::is_typed(event) && !crate::quit::is_quit_char(event)
     }
@@ -91,7 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_key_typed_once_the_question_is_drawn_answers_it() {
+    fn only_a_key_typed_once_the_question_can_be_read_answers_it() {
         let refuses = |shared: &mut Shared, event: &InputEvent| shared.question_refuses(event, || true);
         let now = || typed('y', observe_platform_now());
         let early = now();
@@ -107,7 +112,10 @@ mod tests {
         assert!(refuses(&mut shared, &now()), "paint 8 is not drawn yet");
         shared.question_drawn((true, true));
         assert!(refuses(&mut shared, &early), "typed before, read after");
-        assert!(!refuses(&mut shared, &now()));
+        let Some(Question::Shown(shown)) = shared.question else { panic!("not shown") };
+        let after = |millis| typed('y', shown.plus(Duration::from_millis(millis)));
+        assert!(refuses(&mut shared, &after(149)), "drawn, but not read yet");
+        assert!(!refuses(&mut shared, &after(150)));
         forget_window(&mut shared);
         assert!(refuses(&mut shared, &now()), "the next window has yet to draw it");
         assert!(!refuses(&mut shared, &crate::quit::quit_key(1)));
@@ -146,6 +154,29 @@ mod tests {
         let (mut live, mut width, mut height) = (Presentation::default(), 640, 480);
         assert!(!crate::close_window(&mut vm, &host, crate::Lent { live: &mut live, width: &mut width, height: &mut height }).unwrap());
         assert_eq!((*settled.borrow(), *ready.borrow()), (1, 1));
+    }
+
+    /// The first paint after the close shows the question: one without it
+    /// would count as the question's, and an unseen `y` as its answer. A `y`
+    /// Lisp had already read, for a server too, answers nothing either.
+    #[test]
+    fn a_close_puts_its_question_in_the_next_paint() {
+        for server in [false, true] { close_asks(server); }
+    }
+
+    fn close_asks(server: bool) {
+        let mut vm = crate::test_world::editor((640, 480, 20, 10), "close-question");
+        vm.set_echo_area_host(true);
+        vm.eval_source(r#"(setq buffer-file-name "/nonexistent/close" unread-command-events (list ?y))
+            (insert "unsaved")
+            (defun romacs-server-window-closed () (romacs-gui-quit) romacs-gui-quit-requested)"#).unwrap();
+        let server = server.then(|| ServerWindow { state: ServerState::Hidden, size: (640, 480), title: String::new() });
+        let host = Rc::new(RefCell::new(Shared { server, ..Shared::default() }));
+        let (mut live, mut width, mut height) = (Presentation::default(), 640, 480);
+        assert!(!crate::close_window(&mut vm, &host, crate::Lent { live: &mut live, width: &mut width, height: &mut height }).unwrap());
+        assert!(matches!(host.borrow().question, Some(Question::Asked(_))));
+        assert!(crate::echo::text(&mut vm).unwrap().starts_with("Modified file buffers exist;"));
+        assert!(!vm.unread_pending());
     }
 
     struct Reader(Rc<RefCell<Shared>>);

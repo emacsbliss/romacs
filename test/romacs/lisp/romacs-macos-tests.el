@@ -89,5 +89,14 @@ request was declined."
                     'quit)))
       (should (= declined 2)))))
 
+(ert-deftest romacs-macos-power-off-drops-what-was-typed-ahead ()
+  "Keys typed while Romacs was busy answer none of its questions."
+  (let ((unread-command-events (list ?a ?n ?y)) (typed 'unasked))
+    (cl-letf (((symbol-function 'romacs--decline-quit) #'ignore)
+              ((symbol-function 'save-buffers-kill-emacs)
+               (lambda (&rest _) (setq typed unread-command-events))))
+      (romacs-macos-power-off))
+    (should-not typed)))
+
 (provide 'romacs-macos-tests)
 ;;; romacs-macos-tests.el ends here

@@ -499,6 +499,9 @@ last told of a newer one.")
           (message "Server still running: quitting would lose unsaved text, a running terminal or outgoing mail"))
         romacs-gui-quit-requested)
     (romacs--native-window 'hide)
+    ;; Typed at the window until it went, perhaps at a prompt the close ended:
+    ;; no command of the session behind.
+    (discard-input)
     (run-hooks 'romacs-server-window-closed-hook)
     nil))
 

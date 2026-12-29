@@ -144,7 +144,7 @@ impl CommandLoop<'_> {
         }
     }
 
-    fn handle_close(&mut self, vm: &mut Vm, root: u64) -> Result<Option<exit::Exit>, String> {
+    fn handle_close(&mut self, vm: &mut Vm, event: InputEvent, root: u64) -> Result<Option<exit::Exit>, String> {
         let host = self.session.host;
         if self.session.options.live && root != 0 {
             let Some(closed) = run_non_command(vm, host, self.view.lend(), self.session.sender, |vm| {
@@ -160,6 +160,12 @@ impl CommandLoop<'_> {
         }
         // A server's closed window may report its end twice.
         if !host.borrow().window_shown() { return Ok(None); }
+        // A question asked now would be hidden by the prompt. End its wait as
+        // a C-g does: it then reads the close, unwinds, and the question comes.
+        if vm.blocked_prompt().is_some_and(|(_, prompt)| vm.quit_prompt_wait(prompt)) {
+            host.borrow_mut().hold_close(event);
+            return Ok(None);
+        }
         if !self.session.options.live || close_window(vm, host, self.view.lend())? {
             return Ok(Some(window_closed()));
         }
@@ -187,7 +193,7 @@ impl CommandLoop<'_> {
         if live && root != vm.selected_root_id() && vm.root_size(root).is_none()
             && native::released(&event).is_none() { return Ok(None); }
         if prompt::closes(&event) {
-            return self.handle_close(vm, root);
+            return self.handle_close(vm, event, root);
         }
         if live && host.borrow_mut().question_refuses(&event, || vm.variable_non_nil("romacs-gui-pending") == Some(true)) { return Ok(None); }
         let (event, key, delivery, ingress) = native_admission(event);
