@@ -147,15 +147,17 @@ pub struct Presentation {
 
 /// Whether FORM, Lisp's answer to a window close, says yes. One that signals
 /// is no answer: the error shows and the session goes on, its unsaved text
-/// with it.
+/// with it. A question it asked is not answered by events read before.
 ///
 /// # Errors
 /// Returns an error if the echo area cannot show FORM's.
 pub fn close_answer(vm: &mut romacs_vm::Vm, form: &str) -> Result<bool, String> {
-    match vm.eval_source(form) {
-        Ok(answer) => Ok(!answer.is_nil()),
-        Err(error) => crate::echo::show(vm, &error).map(|()| false),
-    }
+    let quit = match vm.eval_source(form) {
+        Ok(answer) => !answer.is_nil(),
+        Err(error) => crate::echo::show(vm, &error).map(|()| false)?,
+    };
+    if !quit && vm.variable_non_nil("romacs-gui-pending") == Some(true) { vm.clear_unread_events(); }
+    Ok(quit)
 }
 
 impl Presentation {
@@ -301,11 +303,7 @@ impl Presentation {
     pub fn window_close(&mut self, vm: &mut romacs_vm::Vm) -> Result<bool, String> {
         if vm.eval_source("(fboundp 'romacs-gui-quit)")?.is_nil() { return Ok(true); }
         self.changed();
-        let quit = close_answer(vm, "(set-buffer (window-buffer (selected-window))) (romacs-gui-quit) romacs-gui-quit-requested")?;
-        if !quit && vm.variable_non_nil("romacs-gui-pending") == Some(true) {
-            vm.clear_unread_events();
-        }
-        Ok(quit)
+        close_answer(vm, "(set-buffer (window-buffer (selected-window))) (romacs-gui-quit) romacs-gui-quit-requested")
     }
 
     /// The frame matched the last one painted: nothing to present.

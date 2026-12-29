@@ -87,11 +87,13 @@ impl Shared {
         blocked.held.len() != before
     }
 
-    /// The blocked prompt reads CLOSE before its typeahead, so that none of
-    /// it, typed before the close or after, answers the prompt.
+    /// The blocked prompt reads CLOSE next. Its typeahead, all of it user
+    /// input (`route`), goes: the prompt ends unread, and whatever then has
+    /// the keyboard would run it as commands or insert it.
     pub(crate) fn hold_close(&mut self, close: InputEvent) {
-        let queue = self.blocked.as_mut().map_or(&mut self.pending, |blocked| &mut blocked.held);
-        queue.push_front(close);
+        let Some(blocked) = &mut self.blocked else { return self.pending.push_front(close) };
+        blocked.held.clear();
+        blocked.held.push_back(close);
     }
 
     pub(crate) fn release_input(&mut self) {
@@ -107,20 +109,21 @@ mod tests {
     /// A prompt that waits again gives the close back to the loop, which
     /// ends that wait too.
     #[test]
-    fn a_close_goes_before_the_typeahead_of_its_prompt() {
-        let key = |c| InputEvent::Key { key: romacs_display_runtime::host_types::FrontendKey::Character(c), modifiers: 0, pressed: true, emacs_frame_id: 2 };
+    fn a_close_takes_the_place_of_the_typeahead_of_its_prompt() {
+        let key = |c| InputEvent::Key { key: romacs_display_runtime::host_types::FrontendKey::Character(c), modifiers: 0, pressed: true, emacs_frame_id: if c == 'p' { 1 } else { 2 } };
         let close = || InputEvent::WindowClose { emacs_frame_id: 2 };
         let mut shared = Shared::default();
         shared.reserve_prompt(2);
-        for event in [key('a'), close(), key('y')] { shared.enqueue(event); }
+        for event in [key('a'), close(), key('y'), key('p')] { shared.enqueue(event); }
         let first = shared.pending.pop_front().unwrap();
-        assert!(super::super::closes(&first) && shared.pending.is_empty());
+        assert!(super::super::closes(&first));
         shared.hold_close(first);
-        shared.release_input();
-        assert!(super::super::closes(&shared.pending[0]));
-        assert_eq!(shared.pending.len(), 3);
-        shared.reserve_prompt(2);
-        assert!(super::super::closes(&shared.pending[0]));
-        assert_eq!(shared.pending.len(), 1);
+        for _ in 0..2 {
+            shared.release_input();
+            assert!(super::super::closes(&shared.pending[0]));
+            assert_eq!(user_input_root(&shared.pending[1]), Some(1), "a peer's key stays");
+            assert_eq!(shared.pending.len(), 2);
+            shared.reserve_prompt(2);
+        }
     }
 }
