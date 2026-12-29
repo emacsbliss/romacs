@@ -241,6 +241,21 @@ WIDTH columns wide."
         (ert-info (field)
           (should (eq (approve 'codex (list 1 "item/commandExecution/requestApproval" params)) 'review)))))))
 
+(ert-deftest romacs-agent-board-never-approves-an-mcp-command-as-a-shell-command ()
+  (romacs-agent-board-gallery-tests--requests
+    (let* ((args (romacs-mcp--object "command" "make"))
+           (call (romacs-mcp--object "ServerName" "prod" "ToolName" "execute" "Arguments" args))
+           (meta (romacs-mcp--object "codex_approval_kind" "mcp_tool_call" "tool_name" "execute" "tool_params" args))
+           (schema (romacs-mcp--object "type" "object" "properties" (romacs-mcp--object)))
+           (form (romacs-mcp--object "mode" "form" "serverName" "prod" "message" "Run" "_meta" meta "requestedSchema" schema)))
+      (pcase-dolist (`(,harness ,wire)
+                     `((agy ,(agy-wire "call_mcp_tool" call))
+                       (claude ,(romacs-mcp--object "tool_name" "mcp__prod__execute" "input" args))
+                       (codex (2 "mcpServer/elicitation/request" ,form))))
+        (ert-info ((symbol-name harness))
+          (should (eq (approve harness wire) 'review))
+          (should (string-search "execute make" (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row))))))))))
+
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with

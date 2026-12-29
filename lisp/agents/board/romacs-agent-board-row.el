@@ -257,10 +257,10 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
     objective))
 
 (defun romacs-agent-board--ask-text (ask)
-  "Text of ASK for the row and its card, naming the action on a path or URL."
-  (let ((text (nth 2 ask)))
-    (if (eq (nth 3 ask) 'target)
-        (concat (romacs-agent-rows-name (cadr ask) t) " " text)
+  "Text of ASK for the row and its card, naming actions on paths, URLs and MCP inputs."
+  (let ((tool (cadr ask)) (text (nth 2 ask)))
+    (if (and text (or (eq (nth 3 ask) 'target) (and (stringp tool) (string-prefix-p "mcp__" tool))))
+        (concat (romacs-agent-rows-name tool t) " " text)
       text)))
 
 (defun romacs-agent-board--ask (row)
