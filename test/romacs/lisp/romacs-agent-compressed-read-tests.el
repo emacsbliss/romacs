@@ -295,6 +295,38 @@
           (push (how-many "· Codex history unavailable" (point-min) (point-max)) results))))
     (should (equal results '(1 1)))))
 
+(ert-deftest romacs-agent-compressed-read-note-guards ()
+  "Only a stopped chat with no rows or Earlier link needs the note."
+  (romacs-agent-compressed--with
+    (with-temp-file plain
+      (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Visible\"}}\n"
+              "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" id "\"}}\n"))
+    (setq chat (romacs-agent-log-chat session))
+    (with-current-buffer chat
+      (should (string-search "Visible" (buffer-string)))
+      (should-not (string-search "history unavailable" (buffer-string)))
+      ;; Only metadata fits. The turn is on the other side of Earlier.
+      (let ((romacs-agent-history-page '(1 40 40)))
+        (romacs-agent-log--redraw-session session)
+        (should romacs-agent-log--from)
+        (should-not (string-search "Visible" (buffer-string)))
+        (should-not (string-search "history unavailable" (buffer-string))))
+      (delete-file plain)
+      (let ((coding-system-for-write 'no-conversion))
+        (write-region (unibyte-string 40 181 47 253 32 0 1 0 0) nil archive nil 'silent))
+      (let ((unpack (symbol-function 'romacs-agent-codex-history--unpack)) live)
+        (cl-letf (((symbol-function 'romacs-agent--live-host-p) (lambda (_) live))
+                  ((symbol-function 'romacs-agent-codex-history--unpack)
+                   (lambda (path) (setq live t) (funcall unpack path))))
+          (romacs-agent-log--redraw-session session)
+          (should live)
+          (should-not (string-search "history unavailable" (buffer-string)))))
+      ;; The host has stopped. A narrowing to the draft must not hide the note.
+      (save-restriction
+        (narrow-to-region (point-max) (point-max))
+        (romacs-agent-log--redraw-session session))
+      (should (string-search "Codex history unavailable" (buffer-string))))))
+
 (ert-deftest romacs-agent-compressed-read-stale-cursor ()
   (romacs-agent-compressed--with
     (let* ((other "22222222-2222-4222-8222-222222222222")

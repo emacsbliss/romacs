@@ -586,8 +586,12 @@ With SKIP-IMPORT, omit the import already reported as a gap."
                    (romacs-agent-log--prepare-records session))))
     (cons (lambda ()
             (funcall (car page))
-            (when (and note (not romacs-agent-log--from) (= (point-min) romacs-agent-log--end))
-              (romacs-agent-log--note '(:journal t) note))
+            (save-restriction
+              (widen)
+              ;; Even an Earlier link on its own advances the transcript end.
+              (when (and note (= (point-min) romacs-agent-log--end)
+                         (not (romacs-agent--live-host-p session)))
+                (romacs-agent-log--note '(:journal t) note)))
             (romacs-agent-log--sync-asks session))
           (cdr page))))
 
