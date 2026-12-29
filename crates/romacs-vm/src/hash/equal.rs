@@ -14,23 +14,6 @@ fn same_slots<T: Copy>(left: &[T], right: &[T], mut same: impl FnMut(T, T) -> Ha
 }
 
 impl Vm {
-    /// Whether two closure environments (GNU's alist of `(NAME . VALUE)`
-    /// bindings, bare special declarations and `t`) have the same entries in
-    /// order, a binding by its name alone.
-    fn same_environment_shape(&self, mut a: Value, mut b: Value) -> bool {
-        loop {
-            match (self.cons_pair_if(a), self.cons_pair_if(b)) {
-                (Some((x, rest_a)), Some((y, rest_b))) => {
-                    let binding = |v: Value| self.cons_pair_if(v).map_or((false, v), |(name, _)| (true, name));
-                    if binding(x) != binding(y) { return false; }
-                    (a, b) = (rest_a, rest_b);
-                }
-                (None, None) => return a == b,
-                _ => return false,
-            }
-        }
-    }
-
     /// GNU `Feql`: floats by bit pattern, so 0.0 and -0.0 differ and NaNs
     /// with identical bits match.
     pub(crate) fn eql(&self, a: Value, b: Value) -> bool {
@@ -163,8 +146,9 @@ impl Vm {
     }
 
     /// GNU compares the slots as they stand now. A caller may have changed
-    /// the body, interactive modes or an environment binding. Slot 2 supplies
-    /// the environment shape here and its values in `equal_closures`.
+    /// the body, interactive modes or an environment binding. Two kept
+    /// environments compare here whole, a binding no form can spell too (an
+    /// oclosure has those); any other's values in `equal_closures`.
     fn same_closure_body(&self, left: &Closure, right: &Closure, depth: usize, walk: &mut Walk) -> Hashed<bool> {
         match (left.metadata.is_empty(), right.metadata.is_empty()) {
             (true, true) => {
@@ -174,14 +158,7 @@ impl Vm {
             }
             (false, true) => Ok(self.matches_compiled_closure(left, right)),
             (true, false) => Ok(self.matches_compiled_closure(right, left)),
-            (false, false) => {
-                if left.metadata.len() != right.metadata.len() { return Ok(false); }
-                for (i, (&a, &b)) in left.metadata.iter().zip(&right.metadata).enumerate() {
-                    let same = if i == 2 { self.same_environment_shape(a, b) } else { self.equal_at(a, b, depth + 1, walk)? };
-                    if !same { return Ok(false); }
-                }
-                Ok(true)
-            }
+            (false, false) => same_slots(&left.metadata, &right.metadata, |a, b| self.equal_at(a, b, depth + 1, walk)),
         }
     }
 
@@ -202,6 +179,7 @@ impl Vm {
         if !self.same_closure_body(left, right, depth, walk)? { return Ok(false); }
         let document = |closure: &Closure| closure.metadata.get(4).copied().unwrap_or(closure.document);
         if !self.equal_at(document(left), document(right), depth + 1, walk)? { return Ok(false); }
+        if !left.metadata.is_empty() && !right.metadata.is_empty() { return Ok(true); }
         let bindings = |closure: &Closure| match closure.metadata.get(2) {
             Some(&env) => crate::closure_key::environment_values(self, env),
             None => Some(closure.captures.iter().map(|&v| {
