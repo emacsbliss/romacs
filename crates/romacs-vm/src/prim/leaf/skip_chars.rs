@@ -487,4 +487,29 @@ mod tests {
         assert!(matches!(norm, Err(super::Fault::Signal(cond, _)) if cond == quit));
         assert_eq!(vm.eval_source_raw("(point)").unwrap(), Value::expect_fixnum(1));
     }
+
+    #[test]
+    fn skip_chars_short_class_runs_avoid_mask_overhead() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let mut measure = |multibyte: bool, spec: &str, ch: char, len: usize| {
+            let setup = format!(
+                "(progn (set-buffer (get-buffer-create \"r4-short-skip\")) \
+                   (erase-buffer) (set-buffer-multibyte {}) (insert (make-string {len} ?{ch}) \"!\"))",
+                if multibyte { "t" } else { "nil" },
+            );
+            vm.eval_source_raw(&setup).unwrap();
+            let loop_form = format!("(dotimes (_ 1500) (goto-char 1) (skip-chars-forward \"{spec}\"))");
+            (0..5).map(|_| {
+                let started = std::time::Instant::now();
+                vm.eval_source_raw(&loop_form).unwrap();
+                started.elapsed()
+            }).min().unwrap()
+        };
+        for (mb, spec, ch) in [(true, "[:space:]", ' '), (true, "[:word:]", 'a'), (false, "[:word:]", 'a')] {
+            let short = measure(mb, spec, ch, 4);
+            let mid = measure(mb, spec, ch, 16);
+            assert!(mid < short * 3, "mb={mb} {spec}: 4-char={short:?}, 16-char={mid:?}");
+        }
+    }
 }

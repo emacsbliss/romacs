@@ -385,11 +385,18 @@ fn intern_constant(vm: &Vm, consts: &mut ConstantPool, v: Value) -> Value {
 }
 
 /// O(1)-bounded `equal`-coherent hash for constant-pool bucketing: caps total
-/// visited nodes and samples at most 64 edge bytes per string/bignum so shared
-/// DAGs and large strings never cause unpolled repeated hashing.
+/// visited nodes and samples at most 64 edge bytes/8 limbs per string/bignum
+/// so shared DAGs and large payloads never cause unpolled repeated hashing.
 fn constant_hash(vm: &Vm, v: Value) -> u64 {
     let mut budget = MAX_HASH_NODES;
     hash_constant_value(vm, v, MAX_HASH_DEPTH, &mut budget)
+}
+
+#[cfg(test)]
+pub(super) fn constant_hash_counted(vm: &Vm, v: Value) -> (u64, usize) {
+    let mut budget = MAX_HASH_NODES;
+    let hash = hash_constant_value(vm, v, MAX_HASH_DEPTH, &mut budget);
+    (hash, MAX_HASH_NODES - budget)
 }
 
 #[inline]
@@ -411,9 +418,24 @@ fn hash_sample_bytes(bytes: &[u8]) -> u64 {
     }
 }
 
+fn hash_sample_limbs(negative: bool, limbs: &[u64]) -> u64 {
+    let mut h = mix_hash(u64::from(negative), limbs.len() as u64);
+    let fold = |mut acc: u64, slice: &[u64]| {
+        for &w in slice { acc = mix_hash(acc, w); }
+        acc
+    };
+    if limbs.len() <= 8 {
+        fold(h, limbs)
+    } else {
+        h = fold(h, &limbs[..4]);
+        fold(h, &limbs[limbs.len() - 4..])
+    }
+}
+
 fn hash_constant_value(vm: &Vm, v: Value, depth: usize, budget: &mut usize) -> u64 {
     if *budget == 0 || depth == 0 { return 0; }
     *budget -= 1;
+    let v = vm.sympos_bare(v);
     if v == Value::NIL || matches!(v.tag(), 1 | 7) { return v.0; }
     if v.tag() == 3 {
         let mut h = 0x43u64;
@@ -431,11 +453,10 @@ fn hash_constant_value(vm: &Vm, v: Value, depth: usize, budget: &mut usize) -> u
         Some(Object::Float(f)) => f.to_bits(),
         Some(Object::String(s) | Object::RawString(s)) => mix_hash(0x53, hash_sample_bytes(s.bytes())),
         Some(Object::Bytes(b)) => mix_hash(0x53, hash_sample_bytes(b)),
-        Some(Object::Bignum(n)) => mix_hash(0x42, hash_sample_bytes(&n.to_signed_bytes_le())),
+        Some(Object::Bignum(n)) => mix_hash(0x42, hash_sample_limbs(n.is_negative(), n.limbs())),
         Some(Object::BoolVector(bv)) => mix_hash(bv.len as u64, hash_sample_bytes(&bv.bytes)),
         Some(Object::Vector(items)) => hash_constant_seq(vm, 0x56, items, depth - 1, budget),
         Some(Object::Record(items)) => hash_constant_seq(vm, 0x52, items, depth - 1, budget),
-        Some(Object::SymbolWithPos(sym, _)) => hash_constant_value(vm, *sym, depth, budget),
         _ => 0x4fu64,
     }
 }

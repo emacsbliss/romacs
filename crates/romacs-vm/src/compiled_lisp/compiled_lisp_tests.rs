@@ -730,19 +730,33 @@ fn compiled_unit_round_trips_cyclic_shared_dag() {
 #[test]
 fn compiled_unit_bounds_hashing_for_shared_record_constants() {
     let mut vm = Vm::new();
-    let payload = vm.allocate_object(crate::data::string_object(
-        crate::data::LispString::from_ascii(vec![b'x'; 8192], true),
-    ));
-    let inner = vm.allocate_object(crate::data::Object::Vector(vec![payload; 7]));
-    let outer = vm.allocate_object(crate::data::Object::Vector(vec![inner; 7]));
-    let quote = vm.intern("quote");
-    let list_sym = vm.intern("list");
+    vm.install_lisp_prelude_raw().unwrap();
     let tag = vm.intern("rec");
-    let mut args = vec![list_sym];
-    for i in 0..48i64 {
-        let mut fields = vec![tag, Value::expect_fixnum(i)];
+    let build_dag = |vm: &mut Vm, size: usize, idx: i64| {
+        let s = vm.allocate_object(crate::data::string_object(
+            crate::data::LispString::from_ascii(vec![b'x'; size], true),
+        ));
+        let b = vm.bigint(num_bigint::BigInt::from_bytes_le(num_bigint::Sign::Plus, &vec![0xefu8; size]));
+        let inner = vm.allocate_object(crate::data::Object::Vector(vec![s, b, s, b, s, b, s]));
+        let outer = vm.allocate_object(crate::data::Object::Vector(vec![inner; 7]));
+        let mut fields = vec![tag, Value::expect_fixnum(idx)];
         fields.extend(std::iter::repeat_n(outer, 5));
-        let rec = vm.allocate_record(fields).unwrap();
+        vm.allocate_record(fields).unwrap()
+    };
+    let small_rec = build_dag(&mut vm, 64, 0);
+    let huge_rec = build_dag(&mut vm, 131_072, 1);
+    assert!(unit::constant_hash_counted(&vm, huge_rec).1 <= 64);
+    let bench = |rec: Value| (0..3).map(|_| {
+        let started = std::time::Instant::now();
+        for _ in 0..400 { std::hint::black_box(unit::constant_hash_counted(&vm, rec)); }
+        started.elapsed()
+    }).min().unwrap();
+    let (small_t, huge_t) = (bench(small_rec), bench(huge_rec));
+    assert!(huge_t < small_t * 10, "constant_hash scaled with payload size: 64B={small_t:?}, 128KiB={huge_t:?}");
+    let quote = vm.intern("quote");
+    let mut args = vec![vm.intern("list")];
+    for i in 0..48i64 {
+        let rec = build_dag(&mut vm, 8192, i);
         args.push(vm.list_value(&[quote, rec]));
     }
     let datum = vm.list_value(&args);
@@ -754,13 +768,45 @@ fn compiled_unit_bounds_hashing_for_shared_record_constants() {
     let install = unit::Install { bytes: &bytes, slots: &slots, specials: &RefCell::default() };
     let entry = install.unit(&mut vm, &mut reader).unwrap();
     assert!(reader.done());
-    vm.install_lisp_prelude_raw().unwrap();
-    let out = vm.execute_raw(entry).unwrap();
+    let (mut count, mut tail) = (0usize, vm.execute_raw(entry).unwrap());
     vm.release_request_entry(entry);
-    let (mut count, mut tail) = (0usize, out);
-    while let Some((_, cdr)) = vm.cons_pair_if(tail) {
-        count += 1;
-        tail = cdr;
-    }
+    while let Some((_, cdr)) = vm.cons_pair_if(tail) { count += 1; tail = cdr; }
     assert_eq!((count, tail), (48, Value::NIL));
+}
+
+#[test]
+fn constant_hash_coalesces_positioned_and_bare_symbols_across_budget_boundary() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    vm.eval_source_raw("(setq symbols-with-pos-enabled t)").unwrap();
+    let sym = vm.intern("sym-at-boundary");
+    let pos_sym = vm.allocate_object(crate::data::Object::SymbolWithPos(sym, Value::expect_fixnum(1)));
+    let bare_vec = vm.allocate_object(crate::data::Object::Vector(vec![sym; 8]));
+    let pos_vec = vm.allocate_object(crate::data::Object::Vector(vec![pos_sym; 8]));
+    let tag = vm.intern("rec");
+    let mut plain_fields = vec![tag];
+    plain_fields.extend(std::iter::repeat_n(bare_vec, 6));
+    let mut marked_fields = vec![tag];
+    marked_fields.extend(std::iter::repeat_n(pos_vec, 6));
+    let plain_record = vm.allocate_record(plain_fields).unwrap();
+    let marked_record = vm.allocate_record(marked_fields).unwrap();
+    assert!(vm.equal_including_properties(plain_record, marked_record).unwrap_or(false));
+    assert_eq!(
+        unit::constant_hash_counted(&vm, plain_record),
+        unit::constant_hash_counted(&vm, marked_record),
+    );
+    let quote = vm.intern("quote");
+    let list_sym = vm.intern("list");
+    let mut args = vec![list_sym];
+    for i in 0..9i64 {
+        let pad = vm.allocate_record(vec![tag, Value::expect_fixnum(i)]).unwrap();
+        args.push(vm.list_value(&[quote, pad]));
+    }
+    args.push(vm.list_value(&[quote, plain_record]));
+    args.push(vm.list_value(&[quote, marked_record]));
+    let datum = vm.list_value(&args);
+    let form = vm.expansion_form(datum, 0).unwrap();
+    let mut names = unit::Names::default();
+    let bytes = vm.compile_unit(&form, NameSet::default(), &mut names).unwrap();
+    assert!(!bytes.is_empty());
 }
