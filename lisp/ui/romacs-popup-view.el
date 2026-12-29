@@ -13,6 +13,7 @@
 (require 'romacs-layer)
 (require 'romacs-theme)
 (require 'romacs-truncate)
+(require 'romacs-ui-faces)
 
 (defgroup romacs-popup nil
   "Romacs's floating menus."
@@ -76,7 +77,7 @@ A grey accent falls back to the link colour, then the default text."
     (romacs-faces-derive 'romacs-popup-key (list :inherit 'romacs-layer-glow :weight 'bold :foreground key))
     (romacs-faces-derive 'romacs-popup-also (list :inherit 'romacs-popup-dim :foreground also))
     ;; `romacs-faces-derive' drops `:box nil', which the footer needs.
-    (let* ((rule (or (face-foreground 'romacs-popup-dim nil t) (face-foreground 'shadow nil t)))
+    (let* ((rule (face-foreground 'romacs-ui-rule nil t))
            (spec `((t :inherit romacs-popup :box nil ,@(and rule (list :overline rule))))))
       (unless (equal spec (get 'romacs-popup-drawer-footer 'face-defface-spec))
         (face-spec-set 'romacs-popup-drawer-footer spec 'face-defface-spec)))))

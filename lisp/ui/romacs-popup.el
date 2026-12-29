@@ -21,7 +21,7 @@
 (require 'romacs-grid)
 (require 'romacs-popup-view)
 
-(add-hook 'romacs-chrome-faces-functions #'romacs-popup--key-spec)
+(add-hook 'romacs-chrome-faces-functions #'romacs-popup--key-spec 10) ; once the rules have their colour
 
 ;;;; Menu geometry
 
