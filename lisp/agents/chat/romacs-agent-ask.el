@@ -193,7 +193,10 @@ keys act on: its face, and the host's box under it."
     (set-window-point window (point))
     ;; In view, its row counted from the window's start, as the host's is.
     (unless (pos-visible-in-window-p (line-beginning-position) window)
-      (with-selected-window window (recenter (if (< (point) (window-start window)) 0 -1))))
+      (with-selected-window window
+        (save-excursion
+          (forward-line 0)
+          (recenter (if (< (point) (window-start)) 0 -1)))))
     (let ((row (count-screen-lines (window-start window) (line-beginning-position) nil window))
           (frame (window-frame window)))
       (unless (eq (frame-parameter frame 'romacs-layer-selection) row)

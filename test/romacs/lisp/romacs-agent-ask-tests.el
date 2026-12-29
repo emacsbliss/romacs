@@ -417,7 +417,13 @@
                 (should (= first 3))
                 (romacs-agent-ask-next)
                 ;; " 1 ○ " and 40 words of five columns, on rows COLUMNS wide.
-                (should (= (- (funcall row) first) (ceiling 205.0 columns)))))
+                (should (= (- (funcall row) first) (ceiling 205.0 columns)))
+                ;; Scrolled into the row, point below where it starts.
+                (romacs-agent-ask-previous)
+                (set-window-start (frame-root-window frame) (+ (pos-bol) columns))
+                (goto-char (+ (pos-bol) 150))
+                (romacs-agent-ask--follow)
+                (should (= (funcall row) 0))))
           (romacs-agent-ask-close-all session))))))
 
 (ert-deftest romacs-agent-ask-place-keeps-the-row-clear ()
