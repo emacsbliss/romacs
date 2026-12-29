@@ -258,23 +258,25 @@ another size, as that is once it is laid out."
 (defun romacs-ui-field--refit (window)
   "Have the note out of the way as this minibuffer gets another width, for
 which it may be too long, as the hint may, and go over the field again as the
-text of WINDOW gets another size.  Returns a function that ends this."
+text of WINDOW gets another size.  Returns a function that ends this.
+Between the two `romacs-complete--preview-resize' refits the panel, on the same
+hook: that runs for a window that only moved too, and for no mere selection."
   (let* ((minibuffer (current-buffer))
-         (clear (lambda (_frame)
+         (clear (lambda ()
                   (when (buffer-live-p minibuffer)
                     (with-current-buffer minibuffer (romacs-ui-field--clear-note)))))
-         (draw (lambda (_frame)
+         (draw (lambda ()
                  (when (buffer-live-p minibuffer)
                    (with-current-buffer minibuffer (romacs-ui-field-draw-room)))))
          (zoomed (lambda ()
                    (when (and (window-live-p window) (eq (current-buffer) (window-buffer window)))
                      (run-at-time 0 nil #'romacs-ui-field--zoomed minibuffer window)))))
-    (add-hook 'window-size-change-functions clear -90)
-    (add-hook 'window-size-change-functions draw 90)
+    (add-hook 'window-configuration-change-hook clear -90)
+    (add-hook 'window-configuration-change-hook draw 90)
     (add-hook 'text-scale-mode-hook zoomed)
     (lambda ()
-      (remove-hook 'window-size-change-functions clear)
-      (remove-hook 'window-size-change-functions draw)
+      (remove-hook 'window-configuration-change-hook clear)
+      (remove-hook 'window-configuration-change-hook draw)
       (remove-hook 'text-scale-mode-hook zoomed))))
 
 ;;;; Typing
