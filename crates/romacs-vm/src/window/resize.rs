@@ -84,7 +84,7 @@ impl Vm {
         let native = self.top_geometry(root)?;
         if native.laid_out() == host {
             self.top_geometry_mut(root)?.failed = None;
-            return self.lay_out_root(root, host, self.cell());
+            return self.lay_out_root(root, host, self.cell_size());
         }
         if native.failed.is_some() && native.failed == Some(self.facts(root)?.frame) { return Ok(()); }
         let mini = self.shrink_mini(root)?;
@@ -142,9 +142,6 @@ impl Vm {
         Ok((least(SplitAxis::Horizontal).saturating_add(border), height.saturating_add(border)))
     }
 
-    /// The canonical character cell.
-    fn cell(&self) -> CellSize { CellSize { line: self.window_state.line, column: self.window_state.column } }
-
     /// ROOT's docked mini-window gives back what it grew by, so its windows
     /// have the sizes they are resized from: the height it had, if it did.
     fn shrink_mini(&mut self, root: Value) -> Result<Option<MiniHeight>> {
@@ -187,7 +184,7 @@ impl Vm {
     /// Lay the frame whose id is ID out at its native window's extent along
     /// one axis, or as near as its windows fit.
     fn fit_root_along(&mut self, id: u64, horizontal: bool) -> Result<Along> {
-        let (root, cell) = (self.frame_of_id(id)?, self.cell());
+        let (root, cell) = (self.frame_of_id(id)?, self.cell_size());
         let native = self.top_geometry(root)?;
         let laid = native.laid_out();
         let wanted = if horizontal { (native.host.0, laid.1) } else { (laid.0, native.host.1) };
@@ -241,7 +238,7 @@ impl Vm {
     fn facts(&self, root: Value) -> Result<Facts> {
         let native = self.top_geometry(root)?;
         let (mut frame, mut edges) = (DefaultHasher::new(), DefaultHasher::new());
-        let cell = self.cell();
+        let cell = self.cell_size();
         (native.host, native.laid_out(), cell.line, cell.column, self.host_border(root), self.tab_bar_lines(root)).hash(&mut frame);
         let mut windows = vec![self.frame(root)?.root];
         while let Some(v) = windows.pop() {
