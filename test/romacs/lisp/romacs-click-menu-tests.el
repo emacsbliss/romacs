@@ -36,6 +36,15 @@ the choice behind it, it is that item's prefix."
         (let ((unread-command-events (list click 'sub 'item)))
           (should (equal (read-key-sequence-vector nil) (vector click 'sub 'item))))))))
 
+(defun romacs-click-menu-tests--lines (text)
+  "TEXT's lines as painted, the stretch before a row's keys as spaces."
+  (mapcar (lambda (line)
+            (if-let* ((at (text-property-not-all 0 (length line) 'display nil line))
+                      (end (car-safe (plist-get (cdr-safe (get-text-property at 'display line)) :align-to))))
+                (concat (substring line 0 at) (make-string (- end (string-pixel-width (substring line 0 at))) ?\s) (substring line (1+ at)))
+              line))
+          (split-string text "\n")))
+
 (ert-deftest romacs-click-menu-shows-what-the-keymap-says ()
   (let ((map (make-sparse-keymap "Title")) (romacs-click-menu-glyphs '((on . "x") (submenu . ">"))) (state t))
     (dolist (entry `((end menu-item "--")
@@ -50,16 +59,54 @@ the choice behind it, it is that item's prefix."
       (define-key map (vector (car entry)) (cdr entry)))
     (dlet ((state state))
       (let ((rows (romacs-click-menu--rows map)))
-        (should (equal (split-string (substring-no-properties (car (romacs-click-menu--text rows 40))) "\n")
+        (should (equal (mapcar #'substring-no-properties (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 40))))
                        (list " Title      " " x On       " "   Off    Z "
                              (substring-no-properties (concat " " (romacs-ui-rule :width 10) " "))
                              "   More   > ")))
         ;; No row is wider than the room, and none loses its keys.
-        (dolist (line (split-string (car (romacs-click-menu--text rows 9)) "\n"))
+        (dolist (line (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 9))))
           (should (<= (string-width line) 9)))
+        ;; A title has no room for a state, so none is kept for it.
+        (should (= (cdr (romacs-click-menu--text (cons (romacs-click-menu--row :kind 'title :label "A longer title") rows) 40)) 17))
         (should (equal (mapcar #'romacs-click-menu-row-path
                                (romacs-click-menu--keymap-rows (romacs-click-menu-row-content (car (last rows))) '(sub)))
                        '((sub deep))))))))
+
+;; A font can paint an emoji wider than its two columns, and a face or a
+;; display property any text: the menu cut the label's end off, and the keys
+;; stood askew.
+(ert-deftest romacs-click-menu-is-as-wide-as-its-rows-are-painted ()
+  (dolist (label (list "🎉🚀🐛 release" (propertize "release" 'tall t)))
+    (cl-letf* ((rows (romacs-click-menu--rows `(keymap (a menu-item ,label ignore :keys "Z") (b menu-item "Plain" ignore :keys "Y"))))
+               ((symbol-function 'string-pixel-width)
+                (lambda (text &rest _)
+                  (+ (string-width text)
+                     (cl-loop for at below (length text)
+                              count (or (> (aref text at) #xffff) (get-text-property at 'tall text)))))))
+      (pcase-let* ((`(,text . ,width) (romacs-click-menu--text rows 40)) (lines (romacs-click-menu-tests--lines text)))
+        (should (string-search label (car lines)))
+        (should (equal (mapcar #'string-pixel-width lines) (list width width))))
+      ;; Without the room the label is cut, not its keys.
+      (let ((lines (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 14)))))
+        (should (equal (mapcar #'string-pixel-width lines) '(14 14)))
+        (should (string-match-p "\\` [🎉r].*… +Z \\'" (car lines)))
+        (should (eq (get-text-property (string-search "…" (car lines)) 'face (car lines)) 'romacs-popup-description))))))
+
+(ert-deftest romacs-click-menu-cuts-keys-wider-than-the-menu ()
+  (let* ((row (romacs-click-menu--row :kind 'item :label "Open" :keys "C-x C-longer-than-it" :enabled t))
+         (text (car (romacs-click-menu--text (list row) 12))))
+    (should (string-suffix-p "C-x C-long… " text))
+    (should (equal (get-text-property (text-property-not-all 0 (length text) 'display nil text) 'display text) '(space :align-to (0))))))
+
+;; One column was dropped a measurement, from as many as the room has: 150 of
+;; them for a short label with a wide display space.
+(ert-deftest romacs-click-menu-cuts-a-label-to-the-longest-that-fits ()
+  (let* ((calls 0) (painted (symbol-function 'string-pixel-width)))
+    (cl-letf (((symbol-function 'string-pixel-width) (lambda (&rest args) (cl-incf calls) (apply painted args))))
+      (should (equal (romacs-click-menu--cut (concat "Short label" (propertize " " 'display '(space :width (200)))) 150 1)
+                     "Short labe…"))
+      (should (= (string-width (romacs-click-menu--cut (make-string 200 ?🎉) 61 1)) 61))
+      (should (< calls 8)))))
 
 (ert-deftest romacs-click-menu-shows-no-click-as-a-key ()
   "The fringe's name comes before its click."
@@ -88,7 +135,28 @@ the choice behind it, it is that item's prefix."
                           :key #'car)))
           (should (equal (marks 1) `((,height "B"))))
           (should (equal (marks 3) `((3 "A") (,(+ height 2) "B"))))
-          (should (equal (marks 6) '((6 "A")))))))))
+          (should (equal (marks 6) '((6 "A"))))
+          ;; A last row taller than the menu: the one above it is not shown.
+          (cl-letf (((symbol-function 'window-text-pixel-size) (lambda (&rest _) (cons 1 (1+ height)))))
+            (should (equal (marks rows) `((,rows "A"))))))))))
+
+(ert-deftest romacs-click-menu-keeps-a-column-for-its-marks-only-when-cut ()
+  (cl-flet ((shown (count)
+              (with-temp-buffer
+                (romacs-click-menu-mode)
+                (setq romacs-click-menu--place '(0 . 0))
+                (let (columns (label (make-string 16 ?a)))
+                  (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(20 . 5)))
+                            ((symbol-function 'romacs-layer-text-size)
+                             (lambda (_buffer width lines)
+                               ;; The selected row's face is a line taller.
+                               (cons width (min lines (+ (count-lines (point-min) (point-max))
+                                                         (length (overlays-in (point-min) (point-max))))))))
+                            ((symbol-function 'romacs-popup-show) (lambda (&rest args) (setq columns (plist-get (cddr args) :columns)) nil)))
+                    (romacs-click-menu--show (mapcar (lambda (_) (romacs-click-menu--row :kind 'item :label label)) (number-sequence 1 count))))
+                  (list columns (and (string-search label (buffer-string)) t))))))
+    (should (equal (shown 4) '(20 t)))
+    (should (equal (shown 5) '(20 nil)))))
 
 (ert-deftest romacs-click-menu-stays-whole-in-the-frame ()
   (cl-letf (((symbol-function 'frame-pixel-width) (lambda (&rest _) 1000))

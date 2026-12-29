@@ -181,17 +181,16 @@ one layer: the one it had over another top-level frame goes."
             (set-window-parameter window 'no-delete-other-windows t))
           frame))))
 
-(defun romacs-layer--text-size (buffer)
-  "BUFFER's text in columns and lines, as (COLUMNS . LINES)."
-  (with-current-buffer buffer
-    (save-excursion
-      (goto-char (point-min))
-      (let ((columns 0) (lines 0))
-        (while (not (eobp))
-          (setq columns (max columns (string-width (buffer-substring (point) (line-end-position))))
-                lines (1+ lines))
-          (forward-line 1))
-        (cons (max columns 1) (max lines 1))))))
+(defun romacs-layer-text-size (buffer columns lines &optional root)
+  "The (COLUMNS . LINES), at most, BUFFER's text is painted in over ROOT.
+One column is the wrap mark's: text wraps one short of COLUMNS.  No more is
+read than LINES rows show.  BUFFER's layer shown over another root stays in use."
+  (let* ((columns (max 2 columns)) (lines (max 1 lines)) (buffer (window-normalize-buffer buffer)) (old (gethash buffer romacs-layer--frames))
+         (frame (if (and (frame-live-p old) (frame-visible-p old)) old (romacs-layer--frame buffer root))) (cw (frame-char-width frame))
+         (row (+ (frame-char-height frame) (romacs-layer--own-spacing frame)))
+         ;; Text wrapped there wraps the same in its widest row's width.
+         (size (buffer-text-pixel-size buffer (frame-root-window frame) (* (1- columns) cw) (ceiling (* lines row)))))
+    (cons (min columns (1+ (ceiling (car size) cw))) (max 1 (min lines (ceiling (cdr size) row))))))
 
 (defalias 'romacs-layer--bottom #'romacs-chrome-bottom
   "Where a `bottom' layer of ROOT ends: above the minibuffer line, or the
@@ -340,8 +339,8 @@ POSITION is `bottom', `float' (centred, a margin above the bottom),
 `center', `point', (drawer left|right), (at WINDOW POS),
 \(window-bottom WINDOW ...) or (window-bottom-center WINDOW ...),
 `romacs-layer-position' by default; nil, showing nothing, when POS is
-not shown in WINDOW.  COLUMNS and LINES, whole or not, size it, by default
-to BUFFER's text, at most MAX-LINES lines, by default `romacs-layer-max-lines'.
+not shown in WINDOW.  COLUMNS and LINES, whole or not, size it, by default to
+BUFFER's text in the room there, at most MAX-LINES (`romacs-layer-max-lines').
 ROOT overrides the parent top-level frame; window-bearing positions derive
 it from their window automatically.  PARAMETERS are applied before border
 measurement, placement, sizing, and visibility; unless they set it, the
@@ -351,12 +350,13 @@ window of a window-bearing POSITION is the frame's `romacs-layer-anchor'."
          (root (romacs-layer--position-root pos root))
          (frame (romacs-layer--frame buffer root)))
     (modify-frame-parameters frame `(,@parameters (romacs-layer-anchor . ,(romacs-layer--position-window pos))))
-    (let* ((text (when (pcase pos ('bottom (null lines)) (`(drawer ,_) (null columns)) (_ (not (and columns lines))))
-                   (romacs-layer--text-size buffer)))
-           (rows (or lines (cdr text))) (border (or (frame-parameter frame 'child-frame-border-width) 0)))
-      (pcase (romacs-layer--placement pos (or columns (car text))
-                                      (and rows (min rows (or max-lines romacs-layer-max-lines))) border root
-                                      (and rows (romacs-layer--own-spacing frame)))
+    (let* ((border (or (frame-parameter frame 'child-frame-border-width) 0)) (most (or max-lines romacs-layer-max-lines))
+           (rows (and lines (min lines most))) (spacing (romacs-layer--own-spacing frame))
+           (room (when (pcase pos ('bottom (null lines)) (`(drawer ,_) (null columns)) (_ (not (and columns lines))))
+                   (romacs-layer--placement pos (or columns (frame-width root)) (or rows most) border root spacing)))
+           (text (pcase room
+                   (`(,_ ,_ ,w ,h) (romacs-layer-text-size buffer (/ w (frame-char-width root)) (/ h (+ (frame-char-height root) spacing)) root)))))
+      (pcase (romacs-layer--placement pos (or columns (car text)) (or rows (cdr text)) border root spacing)
         ((and `(,_ ,_ ,_ ,_) placed)
          (pcase-let ((`(,left ,top ,width ,height) (apply #'romacs-layer--clamp (append placed (list border root)))))
            (set-frame-size frame width height t)

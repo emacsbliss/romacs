@@ -39,6 +39,9 @@ counts stay whole."
       (let ((line (romacs-progress-view--line 'restore (list :status 'running :done 1 :of 9 :name name) width)))
         (should (<= (string-width line) width))
         (should (string-suffix-p "1/9" line))))
+    ;; Without room for a bar and its counts, they show all the same.
+    (should (string-match-p "\\`  [━─]\\{4\\}  1000000/2000000\\'"
+                            (string-replace "    " "  " (romacs-progress-view--fitted 'restore '(:status running :name "notes" :done 1000000 :of 2000000) 23 1))))
     ;; A failure's long words and long error share the line.
     (dolist (width '(24 50 80))
       (let ((line (romacs-progress-view--line 'restore (list :status 'failed :name name :error name) width)))
@@ -46,6 +49,31 @@ counts stay whole."
         (should (string-match-p "…  x" line))))
     (dotimes (width 6)
       (should (<= (string-width (romacs-progress-view--line 'restore '(:status failed :error "boom") width)) width)))))
+
+;; A name painted wider than its columns pushed the counts off the card.
+(ert-deftest romacs-progress-view-card-keeps-the-counts-of-a-wide-name ()
+  (require 'romacs-popup)
+  (cl-letf* ((columns nil) (romacs-progress-view--timer nil)
+             (painted (lambda (line) (+ (string-width line) (seq-count (lambda (char) (> char #xffff)) line))))
+             ((symbol-function 'make-frame) #'romacs--create-frame)
+             ((symbol-function 'buffer-text-pixel-size)
+              (lambda (buffer _window most &rest _)
+                (let ((lines (split-string (with-current-buffer buffer (buffer-string)) "\n")))
+                  (cons (min most (apply #'max (mapcar painted lines))) (length lines)))))
+             ((symbol-function 'string-pixel-width) (lambda (line &rest _) (funcall painted line)))
+             ((symbol-function 'romacs-popup-show) (lambda (_kind _buffer &rest args) (setq columns (plist-get args :columns)))))
+    ;; A short name; one that is too wide with columns to spare; one longer
+    ;; than the card's room.  Another step's name that fits stays whole.
+    (dolist (name (list "🎉🚀 notes" (concat (make-string 10 ?🎉) (make-string 13 ?x)) (make-string 20 ?🎉) (make-string 40 ?🎉)))
+      (let ((romacs-progress-state `((restore :status running :name ,(make-string 26 ?y) :done 1 :of 2)
+                                     (worlds :status running :name ,name :done 3 :of 9))))
+        (romacs-progress-view--card)
+        (pcase-let ((`(,wide ,plain) (split-string (with-current-buffer romacs-progress-view--name (buffer-string)) "\n")))
+          (should (string-match-p "🎉.* 3/9\\'" wide))
+          (should (string-match-p "y\\{26\\} .* 1/2\\'" plain))
+          ;; Its last cell is the mark's of a cut line.
+          (should (< (max (funcall painted wide) (funcall painted plain)) columns))
+          (should (<= columns 80)))))))
 
 (ert-deftest romacs-progress-view-shows-a-slow-step-only ()
   "The card comes up for a step still running after the delay, whether the

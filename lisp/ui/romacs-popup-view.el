@@ -13,6 +13,7 @@
 (require 'romacs-layer)
 (require 'romacs-theme)
 (require 'romacs-truncate)
+(require 'romacs-ui-faces)
 
 (defgroup romacs-popup nil
   "Romacs's floating menus."
@@ -46,7 +47,7 @@ theme's dim text, made legible on the menu's glass (`romacs-popup-legible').")
   "A drawer's fixed top header band, seamless with its glass surface.")
 
 (defface romacs-popup-drawer-footer '((t :inherit romacs-popup :box nil))
-  "A drawer's pinned bottom footer band, separated by a hairline overline.")
+  "A drawer's or viewer's pinned bottom band, separated by a hairline overline.")
 
 (defconst romacs-popup-key-contrast 4.5
   "The contrast a menu's text keeps on its glass, WCAG AA for text.")
@@ -76,7 +77,7 @@ A grey accent falls back to the link colour, then the default text."
     (romacs-faces-derive 'romacs-popup-key (list :inherit 'romacs-layer-glow :weight 'bold :foreground key))
     (romacs-faces-derive 'romacs-popup-also (list :inherit 'romacs-popup-dim :foreground also))
     ;; `romacs-faces-derive' drops `:box nil', which the footer needs.
-    (let* ((rule (or (face-foreground 'romacs-popup-dim nil t) (face-foreground 'shadow nil t)))
+    (let* ((rule (face-foreground 'romacs-ui-rule nil t))
            (spec `((t :inherit romacs-popup :box nil ,@(and rule (list :overline rule))))))
       (unless (equal spec (get 'romacs-popup-drawer-footer 'face-defface-spec))
         (face-spec-set 'romacs-popup-drawer-footer spec 'face-defface-spec)))))
@@ -90,8 +91,8 @@ A grey accent falls back to the link colour, then the default text."
     (mode-line-inactive romacs-popup-drawer-footer))
   "Face remappings so a drawer's header and footer bands match its glass.")
 
-(defun romacs-popup--style-drawer-bands (buffer)
-  "Remap BUFFER's header-line and mode-line faces to match drawer glass."
+(defun romacs-popup-style-bands (buffer)
+  "Remap BUFFER's header-line and mode-line faces to match its popup's glass."
   (when (and (display-graphic-p)
              (not (plist-get (cdar (get 'romacs-popup-drawer-footer 'face-defface-spec)) :overline)))
     (romacs-popup--key-spec))
@@ -109,6 +110,21 @@ A grey accent falls back to the link colour, then the default text."
                               face-remapping-alist)))))
 
 ;;;; Placement
+
+(defconst romacs-popup--which-key-faces
+  '( which-key-key-face which-key-separator-face which-key-note-face which-key-special-key-face
+     which-key-command-description-face which-key-local-map-description-face
+     which-key-highlighted-command-face which-key-group-description-face which-key-docstring-face)
+  "The faces a row of which-key's is in.")
+
+(defun romacs-popup--faces-cell (faces)
+  "The pixels (WIDTH . HEIGHT) of the widest of FACES' characters and of a
+line in all of them."
+  (let ((cells (mapcar (lambda (face) (propertize "x" 'face face)) faces)))
+    (cons (apply #'max (mapcar #'string-pixel-width cells))
+          (with-temp-buffer
+            (apply #'insert cells)
+            (cdr (buffer-text-pixel-size nil nil t))))))
 
 (defun romacs-popup--position (kind anchor)
   "Translate KIND and ANCHOR into a layer position."
