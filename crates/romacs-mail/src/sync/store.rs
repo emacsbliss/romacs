@@ -5,11 +5,12 @@ use super::flags::Flags;
 use super::plan::{FolderState, Pair};
 use crate::db::files::{only_in_archive_export_folders, only_in_spam_folders};
 use crate::db::index::{index_files, indexed_message_of, parse_files};
-use crate::db::tag::apply_tags_to;
+use crate::db::tag::{apply_flag_tags_in_tx, apply_tags_to};
+use crate::db::threads::refresh_one_thread;
 use crate::folder::{FolderRole, folder_role};
 use crate::maildir::{FlagRenames, StagedDelivery, apply_flag_rename, plan_flag_rename, sync_names};
 use crate::model::{MailConfig, MailError};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use rustc_hash::FxHashSet;
 use std::path::{Path, PathBuf};
 
@@ -220,14 +221,11 @@ pub fn apply_commit_with_partial(
         index_commit_files(conn, config, &commit.local_folder, &published.all_new, &mut out)?;
         // A file renamed since the pass listed it (the user retagged it) keeps
         // its old agreed flags, so the next pass merges both changes.
-        let mut agreed: Vec<&Pair> = Vec::new();
-        if published.err.is_none() {
-            for pull in &commit.flag_pulls {
-                if pull_flags(conn, &pull.path, pull.flags, &mut out.changed_threads)? {
-                    agreed.push(&pull.agreed);
-                }
-            }
-        }
+        let agreed = if published.err.is_none() {
+            pull_flag_batch(conn, &commit.flag_pulls, &mut out.changed_threads)?
+        } else {
+            Vec::new()
+        };
         out.changed_threads.sort_unstable();
         out.changed_threads.dedup();
         persist_sync_rows(conn, commit, &agreed, &published.unpublished_bases, published.err.is_none())?;
@@ -360,52 +358,117 @@ fn is_taken<T>(renamed: Result<T, MailError>) -> Result<bool, MailError> {
     }
 }
 
-/// Take a server flag change into the index (its tags, and every file of the
-/// message renamed to match), or just rename the file the index lacks.
-/// Threads that changed go to `changed`.  False when the file is no longer
-/// there or another has its new name.
-fn pull_flags(
+/// Per-message `FlagRenames` accumulated across a batched outer transaction;
+/// undone in reverse order if the transaction aborts, kept only after commit.
+#[derive(Default)]
+struct BatchRenames(Vec<FlagRenames>);
+
+impl BatchRenames {
+    fn keep(mut self) {
+        self.0.drain(..).for_each(FlagRenames::keep);
+    }
+}
+
+impl Drop for BatchRenames {
+    fn drop(&mut self) {
+        while self.0.pop().is_some() {}
+    }
+}
+
+enum PullOutcome {
+    Applied(Option<i64>),
+    Taken,
+}
+
+/// Apply all server flag pulls in one outer `Immediate` transaction using
+/// per-message savepoints and one deduplicated thread-refresh pass at commit.
+/// A pull that collides with an existing filename (`AlreadyExists`) rolls back
+/// only its own savepoint and renames and is omitted from the agreed pairs.
+fn pull_flag_batch<'a>(
     conn: &mut Connection,
+    pulls: &'a [FlagPull],
+    changed: &mut Vec<i64>,
+) -> Result<Vec<&'a Pair>, MailError> {
+    if pulls.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut batch_renames = BatchRenames::default();
+    let mut touched_threads = FxHashSet::default();
+    let mut agreed = Vec::with_capacity(pulls.len());
+    for pull in pulls {
+        if !pull.path.is_file() {
+            continue;
+        }
+        let sp = tx.savepoint()?;
+        let mut renames = FlagRenames::default();
+        match pull_one_flag(&sp, &pull.path, pull.flags, &mut renames)? {
+            PullOutcome::Applied(thread_id) => {
+                sp.commit()?;
+                batch_renames.0.push(renames);
+                if let Some(tid) = thread_id {
+                    touched_threads.insert(tid);
+                }
+                agreed.push(&pull.agreed);
+            }
+            PullOutcome::Taken => {
+                sp.finish()?;
+                drop(renames);
+            }
+        }
+    }
+    let mut thread_list: Vec<i64> = touched_threads.into_iter().collect();
+    thread_list.sort_unstable();
+    for &tid in &thread_list {
+        refresh_one_thread(&tx, tid)?;
+    }
+    tx.commit()?;
+    batch_renames.keep();
+    changed.extend(thread_list);
+    Ok(agreed)
+}
+
+/// Take a server flag change into the open savepoint (its tags, and every file
+/// of the message renamed to match), or just rename the file the index lacks.
+fn pull_one_flag(
+    sp: &Connection,
     path: &Path,
     flags: Flags,
-    changed: &mut Vec<i64>,
-) -> Result<bool, MailError> {
-    if !path.is_file() {
-        return Ok(false);
-    }
-    let key = path.to_string_lossy().into_owned();
-    let target: Option<(i64, i64)> = conn
-        .query_row(
+    renames: &mut FlagRenames,
+) -> Result<PullOutcome, MailError> {
+    let key = path.to_string_lossy();
+    let target: Option<(i64, i64)> = sp
+        .prepare_cached(
             "SELECT f.message_id, m.thread_id FROM files f JOIN messages m ON m.id = f.message_id
              WHERE f.path = ?1",
-            [&key],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
+        )?
+        .query_row([key.as_ref()], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    if let Some(t) = target {
+    let mut changed_thread = None;
+    if let Some((msg_id, thread_id)) = target {
         let (add, remove) = flag_tag_edits(flags);
-        let tagged = apply_tags_to(conn, vec![t], &add, &remove, false).map(|done| changed.extend(done.changed_threads));
-        if is_taken(tagged)? {
-            return Ok(false);
+        match apply_flag_tags_in_tx(sp, msg_id, &add, &remove, renames) {
+            Ok(true) => changed_thread = Some(thread_id),
+            Ok(false) => {}
+            Err(MailError::Io(err)) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Ok(PullOutcome::Taken);
+            }
+            Err(err) => return Err(err),
         }
     }
     if path.is_file()
         && let Some(new_path) = plan_flag_rename(path, &flag_tags(flags))
     {
-        let mut renames = FlagRenames::default();
         if is_taken(renames.apply(path, &new_path))? {
-            return Ok(false);
+            return Ok(PullOutcome::Taken);
         }
-        conn.execute(
-            "UPDATE files SET path = ?1 WHERE path = ?2",
-            params![new_path.to_string_lossy().as_ref(), key],
-        )?;
-        renames.keep();
+        sp.prepare_cached("UPDATE files SET path = ?1 WHERE path = ?2")?
+            .execute(params![new_path.to_string_lossy().as_ref(), key.as_ref()])?;
     }
-    Ok(true)
+    Ok(PullOutcome::Applied(changed_thread))
 }
 
-fn flag_tag_edits(flags: Flags) -> (Vec<String>, Vec<String>) {
+fn flag_tag_edits(flags: Flags) -> (Vec<&'static str>, Vec<&'static str>) {
     let mut add = Vec::new();
     let mut remove = Vec::new();
     for (tag, on) in [
@@ -413,14 +476,14 @@ fn flag_tag_edits(flags: Flags) -> (Vec<String>, Vec<String>) {
         ("flagged", flags.contains(Flags::FLAGGED)),
         ("replied", flags.contains(Flags::ANSWERED)),
     ] {
-        if on { &mut add } else { &mut remove }.push(tag.to_owned());
+        if on { &mut add } else { &mut remove }.push(tag);
     }
     (add, remove)
 }
 
 /// The tags `plan_flag_rename` reads the `S F R T` letters from.
 fn flag_tags(flags: Flags) -> Vec<String> {
-    let mut tags = flag_tag_edits(flags).0;
+    let mut tags: Vec<String> = flag_tag_edits(flags).0.into_iter().map(str::to_owned).collect();
     if flags.contains(Flags::from_letters("T")) {
         tags.push("deleted".into());
     }
@@ -610,8 +673,73 @@ mod tests {
         std::fs::create_dir_all(&cur).expect("cur");
         let path = cur.join("b1:2,PS");
         std::fs::write(&path, "x").expect("write");
-        pull_flags(&mut conn, &path, Flags::from_letters("FP"), &mut Vec::new()).expect("pull");
+        let pulls = [FlagPull {
+            agreed: Pair { uid: 1, base: "b1".into(), flags: Flags::from_letters("FP") },
+            path,
+            flags: Flags::from_letters("FP"),
+        }];
+        assert_eq!(pull_flag_batch(&mut conn, &pulls, &mut Vec::new()).expect("pull").len(), 1);
         assert!(cur.join("b1:2,FP").is_file());
+    }
+
+    fn inbox_commit(rows: Vec<Pair>, new_files: Vec<PathBuf>, flag_pulls: Vec<FlagPull>) -> SyncCommit {
+        SyncCommit {
+            account: "A".into(), folder: "INBOX".into(), local_folder: "Acct/Inbox".into(),
+            uidvalidity: 1, highest: u32::try_from(rows.len().max(flag_pulls.len())).unwrap_or(1),
+            rows, new_files, flag_pulls, ..SyncCommit::default()
+        }
+    }
+
+    fn seed_inbox_cur(n: u32, group: u32) -> (tempfile::TempDir, Connection, PathBuf, Vec<PathBuf>) {
+        let dir = tempfile::tempdir().expect("tmp");
+        let mut conn = open_writer(&dir.path().join("i.sqlite")).expect("open");
+        let cur = dir.path().join("Acct/Inbox/cur");
+        std::fs::create_dir_all(&cur).expect("cur");
+        let (mut files, mut rows) = (Vec::new(), Vec::new());
+        for i in 1..=n {
+            let p = cur.join(format!("m{i}:2,"));
+            let irt = if group > 1 && i % group != 1 { format!("In-Reply-To: <m{}@ex>\r\n", i - 1) } else { String::new() };
+            std::fs::write(&p, format!("Message-ID: <m{i}@ex>\r\n{irt}From: a@ex\r\nSubject: s\r\n\r\nb\r\n")).expect("w");
+            files.push(p);
+            rows.push(Pair { uid: i, base: format!("m{i}"), flags: Flags::EMPTY });
+        }
+        apply_commit(&mut conn, &MailConfig::default(), &mut inbox_commit(rows, files.clone(), Vec::new())).expect("init");
+        (dir, conn, cur, files)
+    }
+
+    fn pulls_for(files: &[PathBuf], flags: Flags) -> Vec<FlagPull> {
+        files.iter().enumerate().map(|(i, p)| {
+            let uid = u32::try_from(i + 1).expect("u");
+            FlagPull { agreed: Pair { uid, base: format!("m{uid}"), flags }, path: p.clone(), flags }
+        }).collect()
+    }
+
+    #[test]
+    fn bulk_flag_pull_rolls_back_only_colliding_message_and_keeps_others() {
+        let (_dir, mut conn, cur, files) = seed_inbox_cur(3, 1);
+        std::fs::write(cur.join("m2:2,FS"), "blocker").expect("blocker");
+        let fs = Flags::from_letters("FS");
+        let out = apply_commit(&mut conn, &MailConfig::default(), &mut inbox_commit(Vec::new(), Vec::new(), pulls_for(&files, fs))).expect("batch");
+        assert_eq!(out.changed_threads.len(), 2);
+        assert!(cur.join("m1:2,FS").is_file() && files[1].is_file() && cur.join("m3:2,FS").is_file());
+        let st = load_folder(&conn, "A", "INBOX").expect("load").expect("st");
+        let flag_of = |b: &str| st.pairs.iter().find(|p| p.base == b).unwrap().flags;
+        assert_eq!((flag_of("m1"), flag_of("m2"), flag_of("m3")), (fs, Flags::EMPTY, fs));
+        let m2_tags: String = conn.query_row(
+            "SELECT group_concat(tag, ' ') FROM (SELECT t.tag FROM tags t JOIN messages m ON m.id = t.message_id WHERE m.message_id = 'm2@ex' ORDER BY t.tag)",
+            [], |r| r.get(0),
+        ).expect("tags");
+        assert_eq!(m2_tags, "inbox unread");
+    }
+
+    #[test]
+    fn bulk_flag_pull_handles_many_messages_in_shared_threads() {
+        let (_dir, mut conn, _cur, files) = seed_inbox_cur(40, 4);
+        let pulls = pulls_for(&files, Flags::from_letters("S"));
+        let out = apply_commit(&mut conn, &MailConfig::default(), &mut inbox_commit(Vec::new(), Vec::new(), pulls)).expect("pull");
+        assert_eq!(out.changed_threads.len(), 10);
+        let unread: i64 = conn.query_row("SELECT sum(unread) FROM threads", [], |r| r.get(0)).expect("unread");
+        assert_eq!(unread, 0);
     }
 
     #[test]

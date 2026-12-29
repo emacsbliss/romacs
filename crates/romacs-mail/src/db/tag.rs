@@ -128,11 +128,7 @@ fn change_tags(
         });
     }
 
-    let touches_maildir_flags = !readonly
-        && add
-            .iter()
-            .chain(remove.iter())
-            .any(|t| SYNCED_FLAG_TAGS.contains(&t.as_str()));
+    let touches_flags = touches_maildir_flags(add, remove, readonly);
 
     let spam_target = spam_retrain_target(add, remove);
     let mut changed_msgs = Vec::new();
@@ -150,7 +146,7 @@ fn change_tags(
             spam_retrain_msgs.push(msg_id);
         }
     }
-    if touches_maildir_flags {
+    if touches_flags {
         for &msg_id in &changed_msgs {
             mirror_maildir_flags(&tx, msg_id, &mut renames)?;
         }
@@ -174,6 +170,39 @@ fn change_tags(
     })
 }
 
+/// Apply flag-derived tag edits to one message inside an open transaction or
+/// savepoint, updating `excluded_mask` and recording Maildir renames in
+/// `renames`. Caller refreshes affected threads before commit and keeps
+/// `renames` only after commit. Returns whether any tag changed.
+///
+/// # Errors
+/// Returns `MailError::Db` or `MailError::Io`.
+pub(crate) fn apply_flag_tags_in_tx<S: AsRef<str>>(
+    tx: &Connection,
+    msg_id: i64,
+    add: &[S],
+    remove: &[S],
+    renames: &mut FlagRenames,
+) -> Result<bool, MailError> {
+    let (any_changed, _) = mutate_message_tags(tx, msg_id, add, remove)?;
+    if !any_changed {
+        return Ok(false);
+    }
+    update_message_excluded_mask(tx, msg_id)?;
+    if touches_maildir_flags(add, remove, false) {
+        mirror_maildir_flags(tx, msg_id, renames)?;
+    }
+    Ok(true)
+}
+
+fn touches_maildir_flags<S: AsRef<str>>(add: &[S], remove: &[S], readonly: bool) -> bool {
+    !readonly
+        && add
+            .iter()
+            .chain(remove.iter())
+            .any(|t| SYNCED_FLAG_TAGS.contains(&t.as_ref()))
+}
+
 fn spam_retrain_target(add: &[String], remove: &[String]) -> Option<crate::spam::SpamClass> {
     let adds_spam = add.iter().any(|t| t == "spam");
     let removes_spam = remove.iter().any(|t| t == "spam");
@@ -184,16 +213,17 @@ fn spam_retrain_target(add: &[String], remove: &[String]) -> Option<crate::spam:
     }
 }
 
-fn mutate_message_tags(
+fn mutate_message_tags<S: AsRef<str>>(
     tx: &Connection,
     msg_id: i64,
-    add: &[String],
-    remove: &[String],
+    add: &[S],
+    remove: &[S],
 ) -> Result<(bool, bool), MailError> {
     let mut changed = false;
     let mut spam_changed = false;
     let mut ins = tx.prepare_cached("INSERT OR IGNORE INTO tags (message_id, tag) VALUES (?1, ?2)")?;
     for tag in add {
+        let tag = tag.as_ref();
         if !tag.is_empty() && ins.execute(params![msg_id, tag])? > 0 {
             changed = true;
             if tag == "spam" {
@@ -203,6 +233,7 @@ fn mutate_message_tags(
     }
     let mut del = tx.prepare_cached("DELETE FROM tags WHERE message_id = ?1 AND tag = ?2")?;
     for tag in remove {
+        let tag = tag.as_ref();
         if !tag.is_empty() && del.execute(params![msg_id, tag])? > 0 {
             changed = true;
             if tag == "spam" {
@@ -232,6 +263,7 @@ fn mirror_maildir_flags(tx: &Connection, msg_id: i64, renames: &mut FlagRenames)
         }
         out
     };
+    let mut upd = tx.prepare_cached("UPDATE files SET path = ?1 WHERE path = ?2")?;
     for (folder, old_str) in paths {
         if is_archive_export_folder(&folder) {
             continue;
@@ -243,10 +275,7 @@ fn mirror_maildir_flags(tx: &Connection, msg_id: i64, renames: &mut FlagRenames)
         if let Some(new_path) = plan_flag_rename(old_path, &tags) {
             renames.apply(old_path, &new_path)?;
             let new_str = new_path.to_string_lossy();
-            tx.execute(
-                "UPDATE files SET path = ?1 WHERE path = ?2",
-                params![new_str.as_ref(), old_str],
-            )?;
+            upd.execute(params![new_str.as_ref(), old_str])?;
         }
     }
     Ok(())

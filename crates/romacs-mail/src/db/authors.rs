@@ -35,16 +35,42 @@ fn keep_links(conn: &Connection, ids: Vec<String>) -> Result<Vec<String>, MailEr
     Ok(out)
 }
 
-/// Whether `token` is the address of some indexed message's sender.  The
-/// `fts` from column finds candidates by the address's words; the stored
-/// `from_addr` decides, in SQL before the limit, so look-alikes (the same
-/// words in another address) cannot crowd the sender out.
+/// Whether `token` is the address of some indexed message's sender.
+/// Uses the covering `(address, role, message_id)` primary key on `mailboxes`
+/// first; only falls back to FTS5 when `mailbox_pending` is non-empty (legacy
+/// upgrades or raw-SQL inserts that bypassed `mailbox::store`).
 ///
 /// # Errors
 /// Returns `MailError::Db` on `SQLite` failure.
 pub fn is_sender(conn: &Connection, token: &str) -> Result<bool, MailError> {
-    let words: Vec<&str> = token.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    if words.is_empty() || !token.contains('@') {
+    if !token.contains('@') || !token.chars().any(char::is_alphanumeric) {
+        return Ok(false);
+    }
+    let lower = token.to_lowercase();
+    if conn
+        .prepare_cached("SELECT 1 FROM mailboxes WHERE address = ?1 AND role = 0 LIMIT 1")?
+        .exists([&lower])?
+    {
+        return Ok(true);
+    }
+    if !conn
+        .prepare_cached("SELECT 1 FROM mailbox_pending LIMIT 1")?
+        .exists([])?
+    {
+        return Ok(false);
+    }
+    is_sender_via_fts(conn, token)
+}
+
+/// FTS5 fallback for rows not yet backfilled into `mailboxes`.  The `fts` from
+/// column finds candidates by the address's words; the stored `from_addr`
+/// decides in SQL before the limit so look-alikes cannot crowd the sender out.
+fn is_sender_via_fts(conn: &Connection, token: &str) -> Result<bool, MailError> {
+    let words: Vec<&str> = token
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.is_empty() {
         return Ok(false);
     }
     let query = format!("from_addr:\"{}\"", words.join(" "));
@@ -211,5 +237,37 @@ mod tests {
         assert_eq!(address_of("Ann Example <Ann@Example.org>").as_deref(), Some("ann@example.org"));
         assert_eq!(address_of("ann@example.org").as_deref(), Some("ann@example.org"));
         assert_eq!(address_of("Unknown"), None);
+    }
+
+    #[test]
+    fn mailboxes_fast_path_answers_without_fts_when_no_rows_pending() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let conn = open_writer(&dir.path().join("index.sqlite")).expect("open");
+        // Populate mailboxes directly with no FTS entries and empty mailbox_pending.
+        conn.execute(
+            "INSERT INTO mailboxes (address, role, message_id, name, original)
+             VALUES ('ann@example.org', 0, 1, 'Ann', 'Ann@Example.org'),
+                    ('to@example.org', 1, 1, 'To', 'to@example.org')",
+            [],
+        )
+        .expect("insert");
+        assert!(is_sender(&conn, "ann@example.org").unwrap());
+        assert!(is_sender(&conn, "ANN@EXAMPLE.ORG").unwrap());
+        assert!(!is_sender(&conn, "to@example.org").unwrap(), "role=1 recipient is not a sender");
+        assert!(!is_sender(&conn, "missing@example.org").unwrap());
+    }
+
+    #[test]
+    fn mailbox_pending_triggers_fts_fallback_for_unbackfilled_rows() {
+        let (_d, conn) = index_with(&[(1, "a@x.example.org", "Legacy <legacy@example.org>", "")]);
+        // `index_with` inserts raw `messages` without `mailbox::store`, so the trigger queues `mailbox_pending`.
+        let pending: i64 = conn
+            .query_row("SELECT count(*) FROM mailbox_pending", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pending, 1);
+        assert!(is_sender(&conn, "legacy@example.org").unwrap());
+        // Once pending is cleared and mailboxes lacks it, fast path returns false without FTS.
+        conn.execute("DELETE FROM mailbox_pending", []).unwrap();
+        assert!(!is_sender(&conn, "legacy@example.org").unwrap());
     }
 }

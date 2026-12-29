@@ -5,7 +5,7 @@
 //! nor accents count, as they do not to the search (`db::spelling`).
 
 use crate::mime::snippet::SNIPPET_CHARS;
-use romacs_core::search_fold::{fold, source_span, sources};
+use romacs_core::search_fold::{fold, fold_char, source_span, sources};
 use serde::Serialize;
 
 /// How a word is looked for.
@@ -33,6 +33,9 @@ pub struct Needles {
     /// in order, nothing but punctuation and spaces between.
     phrases: Vec<Vec<Needle>>,
     mode: Mode,
+    /// Bitmask of ASCII first characters across `words` for 1-instruction rejection.
+    ascii_first_mask: u128,
+    has_non_ascii_first: bool,
 }
 
 impl Needles {
@@ -40,7 +43,7 @@ impl Needles {
     /// tokens (`bug#123` is `bug` and `123`), a trailing `*` a prefix.
     #[must_use]
     pub fn new<S: AsRef<str>>(terms: &[S], mode: Mode) -> Self {
-        let mut needles = Vec::new();
+        let mut words = Vec::new();
         let mut phrases = Vec::new();
         for term in terms {
             let term = term.as_ref();
@@ -48,28 +51,39 @@ impl Needles {
                 Mode::Substring => {
                     let word = fold(term.trim());
                     if !word.is_empty() {
-                        needles.push(Needle { word, prefix: true });
+                        words.push(Needle { word, prefix: true });
                     }
                 }
                 Mode::Words => {
                     let prefix = term.ends_with('*');
                     // Folded first: an accent of its own is no letter, but ends no word.
                     let folded = fold(term);
-                    let tokens: Vec<&[char]> = folded.split(|c| !in_word(*c)).filter(|t| !t.is_empty()).collect();
+                    let tokens: Vec<&[char]> =
+                        folded.split(|c| !in_word(*c)).filter(|t| !t.is_empty()).collect();
                     let last = tokens.len().saturating_sub(1);
-                    let words: Vec<Needle> = tokens
+                    let term_words: Vec<Needle> = tokens
                         .into_iter()
                         .enumerate()
                         .map(|(i, token)| Needle { word: token.to_vec(), prefix: prefix && i == last })
                         .collect();
-                    if words.len() > 1 {
-                        phrases.push(words.clone());
+                    if term_words.len() > 1 {
+                        phrases.push(term_words.clone());
                     }
-                    needles.extend(words);
+                    words.extend(term_words);
                 }
             }
         }
-        Self { words: needles, phrases, mode }
+        let (mut ascii_first_mask, mut has_non_ascii_first) = (0u128, false);
+        for n in &words {
+            if let Some(&c) = n.word.first() {
+                if (c as u32) < 128 {
+                    ascii_first_mask |= 1u128 << (c as u32);
+                } else {
+                    has_non_ascii_first = true;
+                }
+            }
+        }
+        Self { words, phrases, mode, ascii_first_mask, has_non_ascii_first }
     }
 
     /// Whether there is nothing to look for.
@@ -82,21 +96,22 @@ impl Needles {
     /// offsets, sorted, overlaps merged.
     #[must_use]
     pub fn spans(&self, line: &str) -> Vec<(usize, usize)> {
+        if self.words.is_empty() {
+            return Vec::new();
+        }
         let hay = fold(line);
+        self.spans_folded(line, &hay)
+    }
+
+    fn spans_folded(&self, line: &str, hay: &[char]) -> Vec<(usize, usize)> {
         let mut spans = Vec::new();
-        for needle in &self.words {
-            let n = needle.word.len();
-            if n == 0 || n > hay.len() {
-                continue;
-            }
-            for at in 0..=hay.len() - n {
-                if hay[at..at + n] == needle.word[..] && self.bounded(&hay, at, n, needle.prefix) {
-                    spans.push((at, at + n));
+        match self.mode {
+            Mode::Words => self.collect_word_spans(hay, &mut spans),
+            Mode::Substring => {
+                for needle in &self.words {
+                    find_all_subslice(hay, &needle.word, &mut spans);
                 }
             }
-        }
-        for phrase in &self.phrases {
-            spans.extend((0..hay.len()).filter_map(|at| self.phrase_at(&hay, at, phrase).map(|end| (at, end))));
         }
         spans.sort_unstable();
         spans.dedup_by(|b, a| {
@@ -115,41 +130,73 @@ impl Needles {
         spans
     }
 
-    /// Where `phrase` starting at `at` in `hay` ends, if it is there.
-    fn phrase_at(&self, hay: &[char], at: usize, phrase: &[Needle]) -> Option<usize> {
-        let mut i = at;
-        for (k, word) in phrase.iter().enumerate() {
-            if k > 0 {
-                let gap = i;
-                while i < hay.len() && !in_word(hay[i]) {
-                    i += 1;
-                }
-                if i == gap {
-                    return None;
+    fn collect_word_spans(&self, hay: &[char], spans: &mut Vec<(usize, usize)>) {
+        let tokens = word_tokens(hay);
+        for &(start, end) in &tokens {
+            let tok = &hay[start..end];
+            if !self.could_start(tok[0]) {
+                continue;
+            }
+            for needle in &self.words {
+                if token_matches(tok, needle) {
+                    spans.push((start, start + needle.word.len()));
                 }
             }
-            let n = word.word.len();
-            if i + n > hay.len() || hay[i..i + n] != word.word[..] || !self.bounded(hay, i, n, word.prefix) {
-                return None;
+        }
+        for phrase in &self.phrases {
+            if tokens.len() < phrase.len() {
+                continue;
             }
-            i += n;
+            for t in 0..=tokens.len() - phrase.len() {
+                if let Some(end) = phrase_at_token(hay, &tokens, t, phrase) {
+                    spans.push((tokens[t].0, end));
+                }
+            }
         }
-        Some(i)
     }
 
-    /// Whether `line` holds every phrase, its words in order.
-    fn phrases_in(&self, line: &str) -> bool {
-        let hay = fold(line);
-        self.phrases.iter().all(|phrase| (0..hay.len()).any(|at| self.phrase_at(&hay, at, phrase).is_some()))
+    fn could_start(&self, c: char) -> bool {
+        let code = c as u32;
+        if code < 128 {
+            (self.ascii_first_mask & (1u128 << code)) != 0
+        } else {
+            self.has_non_ascii_first
+        }
     }
 
-    fn bounded(&self, hay: &[char], at: usize, n: usize, prefix: bool) -> bool {
-        if self.mode == Mode::Substring {
-            return true;
+    fn has_any_word_folded(&self, hay: &[char]) -> bool {
+        match self.mode {
+            Mode::Words => {
+                let mut i = 0;
+                while i < hay.len() {
+                    while i < hay.len() && !in_word(hay[i]) {
+                        i += 1;
+                    }
+                    let start = i;
+                    while i < hay.len() && in_word(hay[i]) {
+                        i += 1;
+                    }
+                    if start < i && self.could_start(hay[start]) {
+                        let tok = &hay[start..i];
+                        if self.words.iter().any(|n| token_matches(tok, n)) {
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+            Mode::Substring => self.words.iter().any(|n| find_subslice(hay, &n.word).is_some()),
         }
-        let before = at == 0 || !in_word(hay[at - 1]);
-        let after = prefix || hay.get(at + n).is_none_or(|c| !in_word(*c));
-        before && after
+    }
+
+    /// Whether `hay` holds every phrase, its words in order.
+    fn phrases_in_folded(&self, hay: &[char]) -> bool {
+        let tokens = word_tokens(hay);
+        self.phrases.iter().all(|phrase| {
+            tokens.len() >= phrase.len()
+                && (0..=tokens.len() - phrase.len())
+                    .any(|t| phrase_at_token(hay, &tokens, t, phrase).is_some())
+        })
     }
 
     /// Whether `text` holds every word.
@@ -161,10 +208,122 @@ impl Needles {
     /// Whether `hay`, text already `fold`ed, holds every word.
     #[must_use]
     pub fn all_in_folded(&self, hay: &[char]) -> bool {
-        self.words.iter().all(|needle| {
-            let n = needle.word.len();
-            n <= hay.len() && (0..=hay.len() - n).any(|at| hay[at..at + n] == needle.word[..] && self.bounded(hay, at, n, needle.prefix))
-        })
+        if self.words.is_empty() {
+            return true;
+        }
+        match self.mode {
+            Mode::Substring => self.words.iter().all(|n| find_subslice(hay, &n.word).is_some()),
+            Mode::Words => self.all_words_in_folded(hay),
+        }
+    }
+
+    fn all_words_in_folded(&self, hay: &[char]) -> bool {
+        let mut seen = vec![false; self.words.len()];
+        let mut remaining = self.words.len();
+        let mut i = 0;
+        while i < hay.len() {
+            while i < hay.len() && !in_word(hay[i]) {
+                i += 1;
+            }
+            let start = i;
+            while i < hay.len() && in_word(hay[i]) {
+                i += 1;
+            }
+            if start == i || !self.could_start(hay[start]) {
+                continue;
+            }
+            let tok = &hay[start..i];
+            for (idx, needle) in self.words.iter().enumerate() {
+                if !seen[idx] && token_matches(tok, needle) {
+                    seen[idx] = true;
+                    remaining -= 1;
+                    if remaining == 0 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+fn token_matches(tok: &[char], needle: &Needle) -> bool {
+    let n = needle.word.len();
+    if needle.prefix {
+        tok.len() >= n && tok[0] == needle.word[0] && tok[..n] == needle.word[..]
+    } else {
+        tok.len() == n && tok[0] == needle.word[0] && tok == needle.word.as_slice()
+    }
+}
+
+fn word_tokens(hay: &[char]) -> Vec<(usize, usize)> {
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < hay.len() {
+        while i < hay.len() && !in_word(hay[i]) {
+            i += 1;
+        }
+        let start = i;
+        while i < hay.len() && in_word(hay[i]) {
+            i += 1;
+        }
+        if start < i {
+            tokens.push((start, i));
+        }
+    }
+    tokens
+}
+
+fn phrase_at_token(
+    hay: &[char],
+    tokens: &[(usize, usize)],
+    at: usize,
+    phrase: &[Needle],
+) -> Option<usize> {
+    for (k, word) in phrase.iter().enumerate() {
+        let (start, end) = tokens[at + k];
+        if !token_matches(&hay[start..end], word) {
+            return None;
+        }
+    }
+    let last = phrase.len() - 1;
+    Some(tokens[at + last].0 + phrase[last].word.len())
+}
+
+fn find_subslice(hay: &[char], needle: &[char]) -> Option<usize> {
+    let (&first, rest) = needle.split_first()?;
+    if needle.len() > hay.len() {
+        return None;
+    }
+    let limit = hay.len() - needle.len();
+    let mut i = 0;
+    while i <= limit {
+        let off = hay[i..=limit].iter().position(|&c| c == first)?;
+        let at = i + off;
+        if hay[at + 1..at + needle.len()] == *rest {
+            return Some(at);
+        }
+        i = at + 1;
+    }
+    None
+}
+
+fn find_all_subslice(hay: &[char], needle: &[char], spans: &mut Vec<(usize, usize)>) {
+    let Some((&first, rest)) = needle.split_first() else { return };
+    if needle.len() > hay.len() {
+        return;
+    }
+    let limit = hay.len() - needle.len();
+    let mut i = 0;
+    while i <= limit {
+        let Some(off) = hay[i..=limit].iter().position(|&c| c == first) else {
+            break;
+        };
+        let at = i + off;
+        if hay[at + 1..at + needle.len()] == *rest {
+            spans.push((at, at + needle.len()));
+        }
+        i = at + 1;
     }
 }
 
@@ -191,16 +350,85 @@ pub fn find(body: &str, needles: &Needles) -> Option<Hit> {
     if needles.is_empty() {
         return None;
     }
-    let lines = || body.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty());
-    let first = |own: bool, whole: bool| {
-        lines().filter(|l| quoted(l) != own && (!whole || needles.phrases_in(l))).find_map(|l| {
-            let spans = needles.spans(&l);
-            (!spans.is_empty()).then(|| clip(&l, &spans))
-        })
-    };
-    let phrases = || first(true, true).or_else(|| first(false, true));
-    let words = || first(true, false).or_else(|| first(false, false));
-    (!needles.phrases.is_empty()).then(phrases).flatten().or_else(words)
+    let has_phrases = !needles.phrases.is_empty();
+    let top_rank: u8 = if has_phrases { 0 } else { 2 };
+    let mut best: Option<(u8, &str)> = None;
+    let mut hay = Vec::new();
+    for raw in body.lines() {
+        let is_quoted = quoted(raw);
+        let floor = if has_phrases { u8::from(is_quoted) } else { 2 + u8::from(is_quoted) };
+        if best.is_some_and(|(rank, _)| rank <= floor) {
+            continue;
+        }
+        fold_collapsed(raw, &mut hay);
+        if hay.is_empty() || !needles.has_any_word_folded(&hay) {
+            continue;
+        }
+        let word_rank = 2 + u8::from(is_quoted);
+        let rank = if has_phrases && needles.phrases_in_folded(&hay) {
+            u8::from(is_quoted)
+        } else {
+            word_rank
+        };
+        if rank == top_rank {
+            let collapsed = collapse_whitespace(raw);
+            let spans = needles.spans_folded(&collapsed, &hay);
+            return Some(clip(&collapsed, &spans));
+        }
+        if best.is_none_or(|(prev, _)| rank < prev) {
+            best = Some((rank, raw));
+        }
+    }
+    let (_, winner) = best?;
+    let collapsed = collapse_whitespace(winner);
+    fold_collapsed(winner, &mut hay);
+    let spans = needles.spans_folded(&collapsed, &hay);
+    Some(clip(&collapsed, &spans))
+}
+
+/// Fold `line` with runs of Unicode whitespace collapsed to a single ASCII `' '`
+/// and leading/trailing whitespace trimmed, matching `fold(&collapse_whitespace(line))`.
+fn fold_collapsed(line: &str, out: &mut Vec<char>) {
+    out.clear();
+    let (mut seen, mut space) = (false, false);
+    if line.is_ascii() {
+        for &b in line.as_bytes() {
+            if b == b' ' || matches!(b, 0x09..=0x0d) {
+                space = seen;
+            } else {
+                if space {
+                    out.push(' ');
+                    space = false;
+                }
+                seen = true;
+                out.push(b.to_ascii_lowercase() as char);
+            }
+        }
+        return;
+    }
+    for c in line.chars() {
+        if c.is_whitespace() {
+            space = seen;
+        } else {
+            if space {
+                out.push(' ');
+                space = false;
+            }
+            seen = true;
+            fold_char(c, &mut |fc| out.push(fc));
+        }
+    }
+}
+
+fn collapse_whitespace(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for word in line.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
 /// Whether `line` quotes another message.
@@ -249,6 +477,8 @@ mod tests {
         assert_eq!(bug.spans("see bug 123 and bug#1234"), [(4, 11), (16, 19)]);
         let kana = Needles::new(&["か"], Mode::Words);
         assert_eq!(kana.spans("が か"), [(2, 3)], "a voiced kana is another letter");
+        let handakuten = Needles::new(&["は"], Mode::Words);
+        assert_eq!(handakuten.spans("ぱ は"), [(2, 3)], "semi-voiced kana stays distinct");
     }
 
     #[test]
@@ -283,6 +513,46 @@ mod tests {
     }
 
     #[test]
+    fn priority_orders_own_phrase_quoted_phrase_own_word_quoted_word() {
+        let needles = Needles::new(&["release date"], Mode::Words);
+        // Quoted phrase beats own word.
+        let body = "> just release\nOwn release only.\n> Quoted release date!\n";
+        assert_eq!(find(body, &needles).unwrap().snippet, "> Quoted release date!");
+        // Own phrase beats quoted phrase even when quoted phrase appears first.
+        let body2 = "> Quoted release date!\nOwn release only.\nOwn release date here.\n";
+        assert_eq!(find(body2, &needles).unwrap().snippet, "Own release date here.");
+        // First match within the same tier wins.
+        let body3 = "> Quoted first release date\n> Quoted second release date\n";
+        assert_eq!(find(body3, &needles).unwrap().snippet, "> Quoted first release date");
+        // Substring with whitespace matches across collapsed tabs/spaces.
+        let sub = Needles::new(&["foo bar"], Mode::Substring);
+        assert_eq!(find("  foo\t  bar  ", &sub).unwrap().spans, [(0, 7)]);
+    }
+
+    #[test]
+    fn phrase_with_trailing_prefix_marks_only_prefix_length() {
+        let needles = Needles::new(&["release dat*"], Mode::Words);
+        let hit = find("Check release dates soon.", &needles).unwrap();
+        assert_eq!(hit.spans, [(6, 17)], "'release dat' inside 'release dates'");
+    }
+
+    #[test]
+    fn fold_collapsed_matches_collapse_then_fold_across_edge_cases() {
+        let mut buf = Vec::new();
+        for sample in [
+            "",
+            "   \t\x0b\x0c  ",
+            "  Hello\t\tWORLD\x0bnext ",
+            "\u{301}  foo \u{301}  bar\u{00a0}baz",
+            "Ο Αντω\u{301}νη\u{301}ς\tが\nぱ",
+        ] {
+            let expected = fold(&collapse_whitespace(sample));
+            fold_collapsed(sample, &mut buf);
+            assert_eq!(buf, expected, "{sample:?}");
+        }
+    }
+
+    #[test]
     fn long_lines_clip_around_the_hit() {
         let line = format!("{} needle {}", "word ".repeat(60), "tail ".repeat(60));
         let hit = find(&line, &Needles::new(&["needle"], Mode::Words)).unwrap();
@@ -305,5 +575,20 @@ mod tests {
         }
         assert_eq!(Needles::new(&["αντω"], Mode::Substring).spans(line), [(2, 7), (13, 17)]);
         assert_eq!(Needles::new(&["αντωνης αντωνης"], Mode::Words).spans(line), [(2, 20)], "a phrase");
+    }
+
+    #[test]
+    fn large_body_single_pass_finds_tail_hit_accurately() {
+        let mut body = String::with_capacity(200_000);
+        body.push_str("> quoted fallback release date\n");
+        for _ in 0..4_000 {
+            body.push_str("ordinary filler line without any matching terms here\n");
+        }
+        body.push_str("final own line with release date inside\n");
+        let needles = Needles::new(&["release date"], Mode::Words);
+        let hit = find(&body, &needles).unwrap();
+        assert_eq!(hit.snippet, "final own line with release date inside");
+        assert_eq!(hit.spans, [(20, 32)]);
+        assert!(Needles::new(&["final", "inside"], Mode::Words).all_in(&hit.snippet));
     }
 }
