@@ -213,6 +213,13 @@ fn scaled_band_column_is_cached_per_face_revision() {
     assert_eq!(calls.load(Ordering::Relaxed), after_fail + 1);
     for _ in 0..3 { assert_eq!(vm.band_column(&table, "header-line").unwrap(), first); }
     assert_eq!(calls.load(Ordering::Relaxed), after_fail + 1, "cached scaled band column must not re-measure");
+    // A font order change invalidates measurements but retains the palette.
+    vm.eval_source("(internal-set-font-selection-order '(:weight :width :height :slant))").unwrap();
+    assert_eq!(vm.display_faces_for(window, buffer).unwrap().id(), table.id());
+    vm.default_cell(&table);
+    let after_default = calls.load(Ordering::Relaxed);
+    assert_eq!(vm.band_column(&table, "header-line").unwrap(), first);
+    assert_eq!(calls.load(Ordering::Relaxed), after_default + 1, "the retained table needs a fresh band width");
     vm.eval_source("(internal-set-lisp-face-attribute 'header-line :height 300 (selected-frame))").unwrap();
     let table = vm.display_faces_for(window, buffer).unwrap();
     let grown = vm.band_column(&table, "header-line").unwrap();
