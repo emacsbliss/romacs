@@ -182,14 +182,14 @@ space: the counts never do."
 
 (defun vc-file-row--path-cuts (entry width)
   "The parts of ENTRY's path to draw as an ellipsis for it to fit in WIDTH
-columns: one in each of its two when it moved, or one in all where that has
-no room for both."
+columns: its old one's when it moved, then its new one's too, or one in all
+where that has no room for both."
   (let* ((old (and (plist-get entry :old) (vc-file-row--shown-name (plist-get entry :old))))
          (file (vc-file-row--shown-name (plist-get entry :file))) (path (vc-file-row-path entry))
          (room (- width 3)))            ; Without the arrow.
     (cond ((<= (string-width path) width) nil)
           ((or (null old) (< room (* 2 vc-file-row--name-least))) (list (vc-file-row--elided path width)))
-          (t (let ((first (min (string-width old) (max (- room (string-width file)) (/ room 2))))
+          (t (let ((first (min (string-width old) (max (- room (string-width file)) vc-file-row--name-least)))
                    (after (+ (length old) 3)))
                (delq nil (list (vc-file-row--elided old first)
                                (when-let* ((cut (vc-file-row--elided file (- room first))))
