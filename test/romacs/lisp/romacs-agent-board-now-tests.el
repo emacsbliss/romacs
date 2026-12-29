@@ -115,5 +115,15 @@
       (let ((row (plist-put (copy-sequence (romacs-list-row)) :section 'needs)))
         (should (string-match-p "claude Bash" (romacs-agent-board--thread-line row 60)))))))
 
+;; Defect: the text kept of a thread at rest names its project as it was
+;; before a second one of that name came.
+(ert-deftest romacs-agent-board-card-follows-its-project-name ()
+  (let ((romacs-agent-board-card--made nil) (summary (list 'same)))
+    (cl-letf (((symbol-function 'romacs-agent-board-active-p) #'ignore)
+              ((symbol-function 'romacs-agent-board-card-text) (lambda (row &rest _) (plist-get row :project))))
+      (cl-flet ((page (project) (romacs-agent-board-card--page (list :summary summary :key 'done :project project) '(0 0 40 20))))
+        (should (string-suffix-p "app" (page "app")))
+        (should (string-suffix-p "work/app" (page "work/app")))))))
+
 (provide 'romacs-agent-board-now-tests)
 ;;; romacs-agent-board-now-tests.el ends here

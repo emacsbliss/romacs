@@ -206,7 +206,7 @@ pixels.  Nil when no card worth showing fits."
 
 (defvar romacs-agent-board-card--timer nil "What opens the card, then asks it again while it shows.")
 (defvar romacs-agent-board-card--made nil
-  "The text last made of a thread at rest, as ((SUMMARY KEY PLACE) . TEXT).")
+  "The text last made of a thread at rest, as ((SUMMARY KEY PROJECT PLACE) . TEXT).")
 
 (defun romacs-agent-board-card--at (seconds &optional repeat)
   "Update the card in SECONDS, and each REPEAT after, instead of when it was to."
@@ -217,6 +217,11 @@ pixels.  Nil when no card worth showing fits."
 (defun romacs-agent-board-card--shown-p ()
   "Whether the card shows, over whichever frame is selected."
   (plist-get (romacs-floater-info romacs-agent-board-card--buffer) :visible))
+
+(defun romacs-agent-board-card--beside-drawer-p ()
+  "Whether the card shows over the frame that the board's drawer is on."
+  (when-let* (((romacs-agent-board-card--shown-p)) (drawer (romacs-agent-board-card--drawer)))
+    (eq (frame-parent (plist-get (romacs-floater-info romacs-agent-board-card--buffer) :frame)) (frame-parent drawer))))
 
 (defun romacs-agent-board-card-hide ()
   "Hide the card and forget what would open it."
@@ -247,7 +252,7 @@ the card has none to show or something else floats over the board."
   "Show TEXT at PLACE, touching nothing that is as it was."
   (pcase-let ((`(,left ,top ,columns ,lines) place) (buffer (get-buffer-create romacs-agent-board-card--buffer)))
     (with-current-buffer buffer
-      (unless (and (equal-including-properties (buffer-string) text) (romacs-agent-board-card--shown-p)
+      (unless (and (equal-including-properties (buffer-string) text) (romacs-agent-board-card--beside-drawer-p)
                    (equal place (get 'romacs-agent-board-card--draw 'place)))
         (setq-local cursor-type nil mode-line-format nil truncate-lines t)
         (let ((inhibit-read-only t)) (erase-buffer) (insert text) (goto-char (point-min)))
@@ -258,9 +263,9 @@ the card has none to show or something else floats over the board."
 
 (defun romacs-agent-board-card--page (row place)
   "The text of ROW's card at PLACE, clear of its edges.
-That of a thread at rest is kept while its summary is the same: why one
+That of a thread at rest is kept while its summary and its project's name are the same: why one
 failed may have to be read from its files."
-  (let ((of (and (not (romacs-agent-board-active-p row)) (list (plist-get row :summary) (plist-get row :key) place))))
+  (let ((of (and (not (romacs-agent-board-active-p row)) (list (plist-get row :summary) (plist-get row :key) (plist-get row :project) place))))
     (if (and of (eq (car of) (caar romacs-agent-board-card--made)) (equal (cdr of) (cdar romacs-agent-board-card--made)))
         (cdr romacs-agent-board-card--made)
       (let ((text (replace-regexp-in-string
