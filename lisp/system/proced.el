@@ -1247,9 +1247,6 @@ This list includes PID unless OMIT-PID is non-nil."
 (defvar proced--pid-table nil
   "Optional `eq' hash table mapping PID to its entry in `process-alist'.")
 
-(defvar proced--children-table nil
-  "Optional `eq' hash table mapping PID to its ordered list of child PIDs.")
-
 (defun proced--index-processes (process-alist)
   "Index PROCESS-ALIST once, returning (BY-PID . CHILDREN) `eq' hash tables.
 BY-PID maps each PID to its first entry in PROCESS-ALIST.
@@ -1328,12 +1325,10 @@ The list of children does not include grandchildren."
 
 (defun proced-children-pids (ppid)
   "Return list of children PIDs of PPID (including PPID)."
-  (let ((children
-         (or proced--children-table
-             (let ((table (make-hash-table :test #'eq :size (length proced-temp-alist))))
-               (dolist (entry proced-temp-alist table)
-                 (unless (gethash (car entry) table)
-                   (puthash (car entry) (cdr entry) table)))))))
+  (let ((children (make-hash-table :test #'eq :size (length proced-temp-alist))))
+    (dolist (entry proced-temp-alist)
+      (unless (gethash (car entry) children)
+        (puthash (car entry) (cdr entry) children)))
     (proced--children-pids-from-table ppid children)))
 
 (defun proced--build-tree-node (root children visited)
@@ -1382,28 +1377,25 @@ The process tree inherits the sorting order of PROCESS-ALIST."
 
 (defun proced-process-tree-internal (pid-alist)
   "Helper function for `proced-process-tree'."
-  (if proced--children-table
-      (proced--build-tree-node (car pid-alist) proced--children-table
-                               (make-hash-table :test #'eq))
-    (let ((cpid-list (cdr pid-alist))
-          (visited (make-hash-table :test #'eq))
-          cpid-alist cpid)
-      (puthash (car pid-alist) t visited)
-      (while (setq cpid (car cpid-list))
-        (cond
-         ((gethash cpid visited)
-          (setcar cpid-list nil))
-         ((setq cpid-alist (assq cpid proced-temp-alist))
-          (puthash cpid t visited)
-          (setq proced-temp-alist (assq-delete-all cpid proced-temp-alist))
-          (setcar cpid-list (proced-process-tree-internal cpid-alist)))
-         (t
-          (puthash cpid t visited)
-          (setcar cpid-list (assq cpid proced-process-tree))
-          (setq proced-process-tree (assq-delete-all cpid proced-process-tree))))
-        (pop cpid-list))
-      (setcdr pid-alist (delq nil (cdr pid-alist)))
-      pid-alist)))
+  (let ((cpid-list (cdr pid-alist))
+        (visited (make-hash-table :test #'eq))
+        cpid-alist cpid)
+    (puthash (car pid-alist) t visited)
+    (while (setq cpid (car cpid-list))
+      (cond
+       ((gethash cpid visited)
+        (setcar cpid-list nil))
+       ((setq cpid-alist (assq cpid proced-temp-alist))
+        (puthash cpid t visited)
+        (setq proced-temp-alist (assq-delete-all cpid proced-temp-alist))
+        (setcar cpid-list (proced-process-tree-internal cpid-alist)))
+       (t
+        (puthash cpid t visited)
+        (setcar cpid-list (assq cpid proced-process-tree))
+        (setq proced-process-tree (assq-delete-all cpid proced-process-tree))))
+      (pop cpid-list))
+    (setcdr pid-alist (delq nil (cdr pid-alist)))
+    pid-alist))
 
 (defun proced-toggle-tree (arg)
   "Toggle the display of the process listing as process tree.

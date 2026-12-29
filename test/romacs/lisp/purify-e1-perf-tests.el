@@ -78,20 +78,105 @@
                               (list 'pe1-g g) (list 'pe1-r2 r2)))
          (package--builtin-alist nil)
          (package-archive-contents nil))
+    ;; Base `delete-dups' + `seq-group-by' orders names by last unique
+    ;; `(name vlist)' occurrence, so `pe1-d' (seen with (2 0) then (1 0)) is last.
     (should (equal (package--dependencies 'pe1-a)
                    '((pe1-c (1 0))
                      (pe1-f (1 0))
-                     (pe1-d (2 0))
                      (pe1-missing (1 2))
                      (emacs (29 1))
                      (pe1-g (1 0))
                      (pe1-b (1 0))
-                     (pe1-e (1 0)))))
+                     (pe1-e (1 0))
+                     (pe1-d (2 0)))))
     ;; Multiple roots preserve second root and merge versions across roots.
     (let ((multi (package--dependencies '(pe1-a pe1-r2))))
-      (should (assoc 'pe1-r2 multi))
-      (should (equal (assoc 'pe1-d multi) '(pe1-d (3 0))))
-      (should (equal (assoc 'pe1-missing multi) '(pe1-missing (1 5)))))))
+      (should (equal multi
+                     '((pe1-c (1 0))
+                       (pe1-f (1 0))
+                       (emacs (29 1))
+                       (pe1-g (1 0))
+                       (pe1-b (1 0))
+                       (pe1-e (1 0))
+                       (pe1-r2 ())
+                       (pe1-missing (1 5))
+                       (pe1-d (3 0))))))))
+
+(ert-deftest purify-e1-package-order-matches-base-nov-and-large-hash-merge ()
+  "Both small and hash (>16) merge paths match base `delete-dups'+`seq-group-by' order."
+  ;; Reproduces the `nov' -> (esxml, emacs 25.1) / esxml -> (emacs 24.4, cl-lib) order.
+  (let* ((nov (package-desc-create :name 'pe1-nov :version '(1 0)
+                                   :reqs '((pe1-esxml (0 3 6)) (emacs (25 1)))))
+         (esxml (package-desc-create :name 'pe1-esxml :version '(0 3 6)
+                                     :reqs '((emacs (24 4)) (pe1-cl-lib (0 5)))))
+         (cl-lib (package-desc-create :name 'pe1-cl-lib :version '(0 5)))
+         (package-alist (list (list 'pe1-nov nov)
+                              (list 'pe1-esxml esxml)
+                              (list 'pe1-cl-lib cl-lib)))
+         (package--builtin-alist nil)
+         (package-archive-contents nil))
+    (should (equal (package--dependencies 'pe1-nov)
+                   '((pe1-esxml (0 3 6))
+                     (pe1-cl-lib (0 5))
+                     (emacs (25 1))))))
+  ;; Over 16 entries exercises `package--merge-dependencies-hash' and matches base exactly.
+  (let* ((entries (append
+                   (cl-loop for i from 1 to 20
+                            collect (list (intern (format "pe1-dep-%d" i)) (list 1 i)))
+                   '((pe1-dep-3 (1 3))
+                     (pe1-dep-5 (2 0))
+                     (pe1-dep-2 (0 5))
+                     (pe1-dep-1 (1 1 0)))))
+         (expected
+          (mapcar (lambda (ent)
+                    (list (car ent)
+                          (seq-reduce (lambda (acc vlist)
+                                        (if (version-list-< acc vlist) vlist acc))
+                                      (mapcar #'cadr (cdr ent)) '())))
+                  (seq-group-by #'car (delete-dups (copy-sequence entries))))))
+    (should (equal (package--merge-dependencies (copy-sequence entries)) expected))))
+
+(ert-deftest purify-e1-package-refresh-reuses-index-and-shallow-avoids-hash ()
+  "Refresh builds each source hash at most once; shallow standalone avoids hashing."
+  (let* ((leaf (package-desc-create :name 'pe1-leaf :version '(1 0) :summary "leaf"))
+         (pkgs (cons (list 'pe1-leaf leaf)
+                     (cl-loop for i from 1 to 90
+                              for sym = (intern (format "pe1-ref-%d" i))
+                              collect (list sym (package-desc-create
+                                                 :name sym :version '(1 0)
+                                                 :reqs '((pe1-leaf (1 0)))
+                                                 :summary "pkg")))))
+         (package-alist nil)
+         (package--builtins nil)
+         (package--builtin-alist nil)
+         (package-archive-contents pkgs)
+         (package--old-archive-priorities package-archive-priorities)
+         (package--compatibility-table nil)
+         (package-menu--hide-packages t)
+         (package-hidden-regexps nil)
+         (package-load-list '(all))
+         (index-builds 0))
+    (package--build-compatibility-table)
+    (let ((orig-index (symbol-function 'package--index-alist)))
+      (cl-letf (((symbol-function 'package--index-alist)
+                 (lambda (alist)
+                   (setq index-builds (1+ index-builds))
+                   (funcall orig-index alist))))
+        ;; Shallow standalone walk does not eagerly hash the archive.
+        (should (equal (package--dependencies 'pe1-ref-1) '((pe1-leaf (1 0)))))
+        (should (= index-builds 0))
+        ;; Full refresh over 91 packages builds the archive hash exactly once.
+        (with-temp-buffer
+          (package-menu-mode)
+          (package-menu--refresh)
+          (should (= (length tabulated-list-entries) 91))
+          (should (= index-builds 1)))
+        ;; Reloading `package-archive-contents' invalidates the cached archive slot.
+        (let* ((package--descriptor-index (vector nil nil nil))
+               (v2 (package-desc-create :name 'pe1-leaf :version '(2 0) :summary "v2")))
+          (should (eq (package-get-descriptor 'pe1-leaf 'archive) leaf))
+          (setq package-archive-contents (list (list 'pe1-leaf v2)))
+          (should (eq (package-get-descriptor 'pe1-leaf 'archive) v2)))))))
 
 (ert-deftest purify-e1-package-cycles-preserve-higher-version-edges ()
   "Cycles terminate and do not drop version requirements via visited caching."
@@ -439,28 +524,34 @@
 ;;;; S10-7: romacs-help-completion snapshot + FZF
 
 (ert-deftest purify-e1-help-completion-snapshot-fzf-and-invalidation ()
-  "Help table registers snapshot for FZF, reuses backing list, and invalidates properly."
+  "Help table registers ordered snapshot for FZF and invalidates properly."
   (with-temp-buffer
     (cl-letf (((symbol-function 'minibufferp) (lambda (&rest _) t)))
       (let* ((calls 0)
-             (pred (lambda (s) (setq calls (1+ calls)) (fboundp s)))
+             (pred (lambda (s)
+                     (setq calls (1+ calls))
+                     (or (fboundp s) (get s 'pe1-load-hist-marker))))
              (romacs-help-index nil))
-        ;; First FZF call populates cache and returns registered snapshot
+        ;; First FZF call populates cache and matches exact `all-completions' order
         (let* ((snap1 (romacs-completion--snapshot-candidates
                        "" #'help--symbol-completion-table pred))
-               (backing1 (car snap1)))
+               (backing1 (car snap1))
+               (all1 (all-completions "" #'help--symbol-completion-table pred)))
           (should (consp snap1))
           (should (romacs-completion-snapshot-p "" #'help--symbol-completion-table pred backing1))
+          (should (equal backing1 all1))
           (should (hash-table-p (romacs-help--list pred)))
           (should (> calls 1000))
-          ;; Second FZF call reuses exact `eq' backing list with zero predicate calls
+          ;; Second FZF call reuses exact `eq' backing list and matches FZF order
           (setq calls 0)
-          (let ((matches (romacs-fzf-all-completions "car" #'help--symbol-completion-table pred 3))
+          (let ((matches (romacs-fzf-all-completions "goto-" #'help--symbol-completion-table pred 5))
+                (baseline (romacs-fzf-all-completions "goto-" all1 nil 5))
                 (snap2 (romacs-completion--snapshot-candidates
                         "" #'help--symbol-completion-table pred)))
             (should (= calls 0))
             (should (eq (car snap2) backing1))
-            (should (member "car" (mapcar #'substring-no-properties matches))))
+            (should (equal (mapcar #'substring-no-properties matches)
+                           (mapcar #'substring-no-properties baseline))))
           ;; Ineligible requests: non-nil `completion-regexp-list' falls back & filters
           (let ((completion-regexp-list '("\\`car\\'")))
             (should-not (romacs-completion--snapshot-candidates
@@ -477,21 +568,45 @@
                   (should (member "purify-e1-help-late-fn"
                                   (mapcar #'substring-no-properties matches))))
               (fmakunbound late)))
-          ;; Invalidation 2: `romacs-help-index' arrival
+          ;; Invalidation 2: `romacs-help-index' arrival and exact order with index
           (let ((idx (make-hash-table :test 'equal)))
-            (puthash "purify-e1-indexed-only-fn" '((function . "pe1-fake-lib")) idx)
+            (puthash "purify-e1-indexed-tie-a" '((function . "pe1-fake-lib")) idx)
+            (puthash "purify-e1-indexed-tie-b" '((function . "pe1-fake-lib")) idx)
             (let ((romacs-help-index idx))
-              (let ((matches (romacs-fzf-all-completions
-                              "purify-e1-indexed-only-fn" #'help--symbol-completion-table pred 25)))
-                (should (member "purify-e1-indexed-only-fn"
-                                (mapcar #'substring-no-properties matches))))))
-          ;; Invalidation 3: `load-history' head change
-          (let ((load-history (cons '("/tmp/pe1-fake.el") load-history)))
-            (setq calls 0)
-            (let ((snap3 (romacs-completion--snapshot-candidates
-                          "" #'help--symbol-completion-table pred)))
-              (should (> calls 1000))
-              (should-not (eq (car snap3) backing1)))))))))
+              (let* ((snap-idx (car (romacs-completion--snapshot-candidates
+                                     "" #'help--symbol-completion-table pred)))
+                     (all-idx (all-completions "" #'help--symbol-completion-table pred))
+                     (matches (romacs-fzf-all-completions
+                               "purify-e1-indexed-tie-" #'help--symbol-completion-table pred 22))
+                     (baseline (romacs-fzf-all-completions
+                                "purify-e1-indexed-tie-" all-idx nil 22)))
+                (should (equal snap-idx all-idx))
+                (should (equal (mapcar #'substring-no-properties matches)
+                               (mapcar #'substring-no-properties baseline))))))
+          ;; Invalidation 3: warm cache with index restored, then mutate ONLY `load-history'
+          (let* ((warm (romacs-completion--snapshot-candidates
+                        "" #'help--symbol-completion-table pred))
+                 (backing-warm (car warm))
+                 (hist-sym (intern "purify-e1-help-load-history-sym")))
+            (unwind-protect
+                (progn
+                  (put hist-sym 'pe1-load-hist-marker t)
+                  ;; Without changing `load-history', cache stays warm (no epoch bump).
+                  (setq calls 0)
+                  (let ((still-warm (romacs-completion--snapshot-candidates
+                                     "" #'help--symbol-completion-table pred)))
+                    (should (= calls 0))
+                    (should (eq (car still-warm) backing-warm))
+                    (should-not (member "purify-e1-help-load-history-sym" (car still-warm))))
+                  ;; Now mutate ONLY `load-history': cache must invalidate and include `hist-sym'.
+                  (let ((load-history (cons '("/tmp/pe1-fake.el") load-history)))
+                    (setq calls 0)
+                    (let ((snap3 (romacs-completion--snapshot-candidates
+                                  "" #'help--symbol-completion-table pred)))
+                      (should (> calls 1000))
+                      (should-not (eq (car snap3) backing-warm))
+                      (should (member "purify-e1-help-load-history-sym" (car snap3))))))
+              (put hist-sym 'pe1-load-hist-marker nil))))))))
 
 (ert-deftest purify-e1-help-completion-metadata-folded-and-chosen-load ()
   "Help completion preserves affixation metadata, folded exact match and chosen loading."

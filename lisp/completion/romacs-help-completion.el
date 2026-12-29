@@ -82,7 +82,7 @@ name once.  Asks a worker for the index of definitions not loaded yet
                    (puthash name t names)
                    (push name list)))
                romacs-help-index))
-    (cons names list)))
+    (cons names (nreverse list))))
 
 (defun romacs-help-completion--cache-key (pred)
   "What decides help's candidates for PRED within a prompt, besides the
