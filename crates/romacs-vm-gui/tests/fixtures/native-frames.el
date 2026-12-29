@@ -19,6 +19,7 @@
 ;; F7 in the prompt waits on the gated child while the window is closed.
 ;; In `spoiled' F7 has tab captions leave the first frame at each redisplay
 ;; that draws it, F8 changes its text and has them do so once more.
+;; In `title' F7 has the first frame's title read until that has a new size.
 
 (setq inhibit-startup-screen t
       initial-scratch-message nil
@@ -712,6 +713,24 @@ No timer is left to wake the loop."
   (setq nf-spoils 1)
   (with-current-buffer nf-buf-1 (goto-char (point-max)) (insert "late")))
 
+(defun nf-title-that-reads ()
+  "Read once until frame 1's window is resized; tell the width then and later."
+  (when (eq (selected-frame) nf-frame-1)
+    (setq frame-title-format "read")
+    (nf-write-whole "in-title" "")
+    (let ((width (frame-native-width)) (reads 50))
+      (while (and (= (frame-native-width) width) (< 0 (setq reads (1- reads))))
+        (read-event nil nil 0.1)))
+    (run-at-time 0 nil (lambda (read)
+                         (nf-write-whole "sized" (nf-kv `(("read" . ,read) ("kept" . ,(frame-native-width nf-frame-1))))))
+                 (frame-native-width))))
+
+(defun nf-cmd-wait-in-title ()
+  "Change what frame 1 shows, for a title that reads."
+  (interactive)
+  (setq frame-title-format '(:eval (nf-title-that-reads)))
+  (with-current-buffer nf-buf-1 (insert "late")))
+
 (defun nf-cmd-exit ()
   "Terminate the test editor cleanly."
   (interactive)
@@ -762,6 +781,7 @@ No timer is left to wake the loop."
                                    ((equal nf-scenario "caption") #'nf-cmd-caption)
                                    ((equal nf-scenario "failure") #'nf-cmd-window-failed)
                                    ((equal nf-scenario "spoiled") #'nf-cmd-spoil)
+                                   ((equal nf-scenario "title") #'nf-cmd-wait-in-title)
                                    ((equal nf-scenario "eval") #'nf-cmd-hide-first)
                                    (t #'nf-cmd-delete-frame-1)))
         (global-set-key [f8] (if (equal nf-scenario "spoiled") #'nf-cmd-spoil-once #'nf-cmd-sync))

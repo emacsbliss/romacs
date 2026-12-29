@@ -77,7 +77,7 @@ impl Drop for Guard {
 }
 
 pub struct X11Driver {
-    conn: RustConnection,
+    pub conn: RustConnection,
     screen: usize,
     min_keycode: u8,
     per_keycode: usize,
