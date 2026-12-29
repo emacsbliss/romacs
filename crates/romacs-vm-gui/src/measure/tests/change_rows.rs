@@ -10,7 +10,7 @@ fn view(width: u32) -> Hosted {
         (let ((files (mapcar (lambda (n)
           (list :file (format "%s/file_%03d.py" (mapconcat #'identity (make-list 5 "a_directory_of_a_long_name") "/") n)
                 :status 'modified :added 1 :deleted 0)) (number-sequence 0 499))))
-          (vc-change-insert-files nil files (vc-change-file-rows files (vc-fit-columns))))
+          (vc-change-insert-files nil files (vc-change-file-rows files (romacs-fit-columns))))
         (goto-char (point-min)))"#);
     h.paint();
     h

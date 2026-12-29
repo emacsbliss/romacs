@@ -255,5 +255,42 @@
     (setq romacs-list-rows-columns '(("Name" 3 4)))
     (should-not (funcall (get-text-property (point) 'help-echo) nil (current-buffer) (point)))))
 
+(ert-deftest romacs-list-rows-padded-table-cells-and-header ()
+  (with-temp-buffer
+    (romacs-list-rows-table-mode)
+    (let ((row (vector 1 (concat (propertize "Z" 'face 'italic) "oe") "Art"))
+          inserted)
+      (setq romacs-list-rows-columns '(("Name" 1 6 :face bold :gap 2) ("Topic" 2 fill))
+            romacs-list-rows-padding 2)
+      (add-hook 'romacs-list-rows-after-insert-functions
+                (lambda (beg end) (setq inserted (buffer-substring beg end))) nil t)
+      (romacs-list-rows-show (romacs-rows-sequence (vector row)))
+      (should (string-prefix-p "  Zoe     Art" (buffer-string)))
+      (should (equal-including-properties inserted (romacs-list-rows--line row)))
+      (should (eq (get-text-property 3 'face) 'italic))
+      (should (eq (get-text-property 4 'face) 'bold))
+      (should (equal (get-text-property 6 'display) '(space :align-to (10 . width))))
+      (let ((header (nth 2 header-line-format)))
+        (should (equal (get-text-property (1- (string-search "Topic" header)) 'display header)
+                       '(space :align-to (+ header-line-indent-width (10 . width))))))
+      (move-to-column 10)
+      (let ((width (- romacs-list-drawn-width 10)))
+        (call-interactively (key-binding "}"))
+        (should (= (nth 2 (cadr romacs-list-rows-columns)) (1+ width)))
+        (call-interactively (key-binding "{"))
+        (should (= (nth 2 (cadr romacs-list-rows-columns)) width))))))
+
+(ert-deftest romacs-list-rows-elided-cell-keeps-face ()
+  "A muted cell's ellipsis stays muted over a bright column in both printers."
+  (with-temp-buffer
+    (romacs-list-rows-table-mode)
+    (let ((truncate-string-ellipsis "...")
+          (row (vector 1 (propertize "Long answer" 'face 'shadow) "New")))
+      (setq romacs-list-rows-columns '(("Answer" 1 7 :face bold :elide display) ("Due" 2 4)))
+      (romacs-list-rows-show (romacs-rows-sequence (vector row)))
+      (should (equal "..." (get-text-property 5 'display)))
+      (should (eq 'shadow (get-text-property 5 'face)))
+      (should (equal-including-properties (buffer-string) (romacs-list-rows--line row))))))
+
 (provide 'romacs-list-rows-columns-tests)
 ;;; romacs-list-rows-columns-tests.el ends here

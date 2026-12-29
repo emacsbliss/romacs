@@ -25,6 +25,7 @@
 (let ((load-path (cons (expand-file-name "mail" (file-name-directory (or load-file-name buffer-file-name))) load-path)))
   (require 'romacs-mail-identity-tests))
 
+(defvar romacs-mail-send--last-failed)
 (defvar romacs-mail-program)
 (defvar romacs-mail-root)
 (defvar romacs-mail-ignore)
@@ -1175,6 +1176,18 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
     (funcall (cadr sent) nil (romacs-mail--error "smtp" "why"))
     (should-error (funcall send) :type 'user-error)
     (should (= (length sent) 2))))
+
+(ert-deftest romacs-agent-mail-unanswered-stays-in-doubt-when-the-user-s-retry-is-refused ()
+  (romacs-agent-mail-tests--with-draft
+    (let ((romacs-mail-send--last-failed nil))
+      (funcall send)
+      (funcall (car sent) nil (romacs-mail--error "disconnected" "gone"))
+      (cl-letf (((symbol-function 'y-or-n-p) #'always))
+        (with-current-buffer draft (message-send)))
+      (funcall (car sent) nil (romacs-mail--error "unavailable" "why"))
+      (dolist (buffer (list draft (plist-get romacs-mail-send--last-failed :buffer)))
+        (should (string-search "Maybe sent" (buffer-local-value 'header-line-format buffer)))
+        (should (memq 'mail (buffer-local-value 'message-sent-message-via buffer)))))))
 
 (ert-deftest romacs-agent-mail-send-frees-a-draft-it-could-not-encode ()
   (romacs-agent-mail-tests--with-draft

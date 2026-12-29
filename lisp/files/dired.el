@@ -40,6 +40,7 @@
 ;; When bootstrapping dired-loaddefs has not been generated.
 (require 'dired-loaddefs nil t)
 (require 'dnd)
+(require 'romacs-dired-compact)
 
 
 ;;; Customizable variables
@@ -922,7 +923,8 @@ so that no pass answers from an index of the old alist.")
 
 (defmacro dired-mark-if (predicate msg)
   "Mark files for PREDICATE, according to `dired-marker-char'.
-PREDICATE is evaluated on each line, with point at beginning of line.
+PREDICATE is evaluated on each line, with point at beginning of line,
+but for those of a hidden subdirectory.
 MSG is a noun phrase for the type of files being marked.
 It should end with a noun that can be pluralized by adding `s'.
 
@@ -954,7 +956,7 @@ Return value is the number of files marked, or nil if none were marked."
                    "")))
       (goto-char beg)
       (while (< (point) end)
-        (when ,predicate
+        (when (and (not (dired--line-hidden-p)) ,predicate)
           (unless (= (following-char) dired-marker-char)
             (delete-char 1)
             (insert dired-marker-char)
@@ -1054,6 +1056,11 @@ on the single marked file's line."
 	           (list ,body)))))))
      ;; save-excursion loses, again
      (dired-move-to-filename)))
+
+(defun dired--some-files (arg results)
+  "RESULTS, from `dired-map-over-marks' for ARG: an error if that is a count
+and no file was there."
+  (if (and (integerp arg) (null results)) (user-error "No files specified") results))
 
 (defun dired-get-marked-files (&optional localp arg filter distinguish-one-marked error)
   "Return the marked files' names as list of strings.
@@ -1470,8 +1477,6 @@ The return value is the target column for the file names."
 	        ;; is passed in directory name syntax
 	        ;; if it was the name of a directory at all.
 	        (file-name-directory dirname)))
-      (or switches
-          (setq switches (connection-local-value dired-listing-switches)))
       (if mode (funcall mode)
         (dired-mode dir-or-list switches))
       ;; default-directory and dired-actual-switches are set now
@@ -1704,7 +1709,8 @@ BEG..END is the line where the file info is located."
   ;; is just before the actual filename, so we refrain from adding
   ;; spaces there (and within the filename as well, of course).
   (save-excursion
-    (let (file file-col other other-col)
+    (let ((buffer-invisibility-spec nil) ; Hidden details have columns too.
+          file file-col other other-col)
       ;; Check that there is indeed a file, and that there is another adjacent
       ;; file with which to align, and that additional spaces are needed to
       ;; align the filenames.
@@ -2950,7 +2956,7 @@ Keybindings:
   ;; Ignore dired-hide-details-* value of invisible text property by default.
   (when (eq buffer-invisibility-spec t)
     (setq buffer-invisibility-spec (list t)))
-  (romacs-set-page-default 120)
+  (romacs-dired-compact-page romacs-dired-compact)
   ;; The name as it stands: in Wdired it can be half a name.
   (romacs-list-select-lines
    (lambda () (when-let* ((start (dired-move-to-filename))) (buffer-substring-no-properties start (pos-eol)))))
@@ -3001,7 +3007,8 @@ Keybindings:
   (add-hook 'context-menu-functions 'dired-context-menu 5 t)
   (when dired-auto-toggle-b-switch
     (add-hook 'post-command-hook #'dired--toggle-b-switch nil t))
-  (run-mode-hooks 'dired-mode-hook))
+  (run-mode-hooks 'dired-mode-hook)
+  (romacs-dired-compact-setup (null switches)))
 
 
 ;;; Idiosyncratic dired commands that don't deal with marks
@@ -3135,13 +3142,19 @@ is controlled by `dired-movement-style'."
   (interactive "^p" dired-mode)
   (dired-next-line (- (or arg 1))))
 
+(defun dired--search-shown (regexp arg)
+  "Go to the ARGth line from here that REGEXP matches, up if negative, but
+for those of a hidden subdirectory.  Return nil where there are fewer."
+  (let ((step (if (> arg 0) 1 -1)))
+    (when (< step 0) (forward-line 0))
+    (while (and (/= arg 0) (re-search-forward regexp nil t step))
+      (unless (dired--line-hidden-p) (decf arg step)))
+    (= arg 0)))
+
 (defun dired--trivial-next-dirline (arg &optional opoint)
   "Goto ARGth next directory file line."
   (or opoint (setq opoint (point)))
-  (if (if (> arg 0)
-	  (re-search-forward dired-re-dir nil t arg)
-	(beginning-of-line)
-	(re-search-backward dired-re-dir nil t (- arg)))
+  (if (dired--search-shown dired-re-dir arg)
       (dired-move-to-filename)		; user may type `i' or `f'
     (goto-char opoint)
     (unless dired-movement-style
@@ -3486,27 +3499,27 @@ See options: `dired-hide-details-hide-symlink-targets',
 		 'dired-hide-details-update-invisibility-spec
 		 t)))
 
+(defun dired-details-hidden-p ()
+  "Whether this buffer hides details: `dired-hide-details-mode' is on, and
+Wdired is not there to edit the permissions."
+  (and dired-hide-details-mode
+       (not (and (derived-mode-p 'wdired-mode) (bound-and-true-p wdired-allow-to-change-permissions)))))
+
 (defun dired-hide-details-update-invisibility-spec ()
-  (funcall (if dired-hide-details-mode
-	       'add-to-invisibility-spec
-	     'remove-from-invisibility-spec)
-	   'dired-hide-details-detail)
-  (funcall (if (and dired-hide-details-mode
-		    dired-hide-details-hide-information-lines)
-	       'add-to-invisibility-spec
-	     'remove-from-invisibility-spec)
-	   'dired-hide-details-information)
-  (funcall (if (and dired-hide-details-mode
-		    dired-hide-details-hide-absolute-location)
-	       #'add-to-invisibility-spec
-	     #'remove-from-invisibility-spec)
-	   'dired-hide-details-absolute-location)
-  (funcall (if (and dired-hide-details-mode
-		    dired-hide-details-hide-symlink-targets
-		    (not (derived-mode-p 'wdired-mode)))
-	       'add-to-invisibility-spec
-	     'remove-from-invisibility-spec)
-	   'dired-hide-details-link))
+  (let ((hidden (dired-details-hidden-p)))
+    (pcase-dolist (`(,what . ,hide)
+                   `((dired-hide-details-detail . ,hidden)
+                     (dired-hide-details-information
+                      . ,(and hidden dired-hide-details-hide-information-lines))
+                     (dired-hide-details-absolute-location
+                      . ,(and hidden dired-hide-details-hide-absolute-location))
+                     (dired-hide-details-link
+                      . ,(and hidden dired-hide-details-hide-symlink-targets
+                              (not (or (romacs-dired-compact-p) (derived-mode-p 'wdired-mode)))))))
+      (remove-from-invisibility-spec what) ; Added again, it would be there twice.
+      (when hide (add-to-invisibility-spec what))))
+  (dired-filename-update-invisibility-spec)
+  (romacs-dired-compact-refresh))
 
 
 ;;; Functions to hide/unhide text
@@ -3514,17 +3527,26 @@ See options: `dired-hide-details-hide-symlink-targets',
 (defun dired-filename-update-invisibility-spec ()
   "Update `buffer-invisibility-spec' for filenames.
 Specifically, the filename invisibility spec is added in Dired
-buffers and removed in WDired buffers."
-  (funcall (if (derived-mode-p 'dired-mode)
-               'add-to-invisibility-spec
-             'remove-from-invisibility-spec)
-           '(dired-filename-hide . t)))
+buffers and removed in WDired buffers and from compact lines, which
+cut names to their own room."
+  (remove-from-invisibility-spec '(dired-filename-hide . t))
+  (when (and (derived-mode-p 'dired-mode) (not (romacs-dired-compact-p)))
+    (add-to-invisibility-spec '(dired-filename-hide . t))))
 
 (defun dired--find-hidden-pos (start end)
   (text-property-any start end 'invisible 'dired))
 
 (defun dired--hidden-p (&optional pos)
   (eq (get-char-property (or pos (point)) 'invisible) 'dired))
+
+(defun dired--line-hidden-p ()
+  "Whether this line is one of a hidden subdirectory.
+The column of the mark does not tell: a mark put there shows."
+  (dired--hidden-p (min (1+ (pos-bol)) (point-max))))
+
+(defun dired--file-shown-p ()
+  "Whether this line shows a file: those no key marks, or goes to, do not."
+  (not (or (dired--line-hidden-p) (dired-between-files))))
 
 (defun dired--hide (start end)
   ;; The old code used selective-display which only works at
@@ -3545,7 +3567,8 @@ buffers and removed in WDired buffers."
        (progn (goto-char start) (line-end-position))
        (progn (goto-char end) (line-end-position))
        '(invisible))
-      (dired-insert-set-properties start end))))
+      (dired-insert-set-properties start end)
+      (jit-lock-refontify start end)))) ; Drawn while hidden, its rows are bare.
 
 ;;; Functions for finding the file name in a dired buffer line
 
@@ -4070,6 +4093,16 @@ as returned by `dired-get-filename'.  LIMIT is the search limit."
 
 (defvar dired-find-subdir)
 
+(defun dired--parent-in-heading (heading)
+  "Where the line at HEADING has the name of the directory's parent, which
+\\`RET' goes to, or HEADING if it has none."
+  (save-excursion
+    (goto-char heading)
+    (if (and (re-search-forward "/\\([^/\n]+\\)/[^/\n]*:\\(?: \\|$\\)" (pos-eol) t)
+             (not (invisible-p (match-beginning 1))))
+        (match-beginning 1)
+      heading)))
+
 ;; FIXME document whatever dired-x is doing.
 (defun dired-initial-position (dirname)
   "Return position of point in a new listing of DIRNAME.
@@ -4079,11 +4112,12 @@ Runs the hook `dired-initial-position-hook'."
   (and (featurep 'dired-x) dired-find-subdir
        (dired-goto-subdir dirname))
   (when dired-trivial-filenames
-    (dired-goto-next-nontrivial-file)
-    ;; An empty directory has none: its last entry, the parent's.
-    (unless (save-excursion (dired-move-to-filename))
-      (when-let* ((parent (save-excursion (forward-line -1) (dired-move-to-filename))))
-        (goto-char parent))))
+    (let ((heading (pos-bol)))
+      (dired-goto-next-nontrivial-file)
+      ;; An empty directory has none: its last entry, the parent's.
+      (unless (save-excursion (dired-move-to-filename))
+        (goto-char (or (save-excursion (forward-line -1) (dired-move-to-filename))
+                       (dired--parent-in-heading heading))))))
   (run-hooks 'dired-initial-position-hook))
 
 ;; These are hooks which make tree dired work.
@@ -4431,11 +4465,12 @@ only the marked files, or none if no files are marked."
     (dired-internal-do-deletions
      (nreverse
       ;; this may move point if ARG is an integer
-      (dired-map-over-marks (cons (dired-get-filename)
-                                  (let ((m (point-marker)))
-                                    (push m markers)
-                                    m))
-                            arg))
+      (dired--some-files
+       arg (dired-map-over-marks (cons (dired-get-filename)
+                                       (let ((m (point-marker)))
+                                         (push m markers)
+                                         m))
+                                 arg)))
      arg t)
     (dolist (m markers) (set-marker m nil)))
   (dired-post-do-command))
@@ -4755,26 +4790,26 @@ argument or confirmation)."
 ;;; Commands to mark or flag file(s) at or near current line
 
 (defun dired-repeat-over-lines (arg function)
-  ;; This version skips non-file lines.
+  ;; FUNCTION runs on lines that show a file alone, on fewer than ARG at an
+  ;; end of the buffer.
   (let ((pos (make-marker)))
     (beginning-of-line)
     (while (and (> arg 0) (not (eobp)))
       (setq arg (1- arg))
       (beginning-of-line)
-      (while (and (not (eobp)) (dired-between-files)) (forward-line 1))
+      (while (not (or (eobp) (dired--file-shown-p))) (forward-line 1))
       (save-excursion
 	(forward-line 1)
 	(move-marker pos (1+ (point))))
-      (save-excursion (funcall function))
+      (when (dired--file-shown-p) (save-excursion (funcall function)))
       ;; Advance to the next line--actually, to the line that *was* next.
       ;; (If FUNCTION inserted some new lines in between, skip them.)
       (goto-char pos))
     (while (and (< arg 0) (not (bobp)))
       (setq arg (1+ arg))
       (forward-line -1)
-      (while (and (not (bobp)) (dired-between-files)) (forward-line -1))
-      (beginning-of-line)
-      (save-excursion (funcall function)))
+      (while (not (or (bobp) (dired--file-shown-p))) (forward-line -1))
+      (when (dired--file-shown-p) (save-excursion (funcall function))))
     (move-marker pos nil)
     (dired-move-to-filename)))
 
@@ -4795,10 +4830,7 @@ return to if no ARGth marked file is found; it defaults to
 the position where this command was invoked."
   (interactive "p\np" dired-mode)
   (or opoint (setq opoint (point)));; return to where interactively started
-  (if (if (> arg 0)
-	  (re-search-forward dired-re-mark nil t arg)
-	(beginning-of-line)
-	(re-search-backward dired-re-mark nil t (- arg)))
+  (if (dired--search-shown dired-re-mark arg)
       (dired-move-to-filename)
     (if (null wrap)
 	(progn
@@ -4832,16 +4864,32 @@ no ARGth marked file is found before this line."
         (error "Start > End"))
     (goto-char start)			; assumed at beginning of line
     (while (< (point) end)
-      ;; Skip subdir line and following garbage like the `total' line:
-      (while (and (< (point) end) (dired-between-files))
-	(forward-line 1))
       (if (and (not (looking-at-p dired-re-dot))
-               (not (dired--hidden-p))
-	       (dired-get-filename nil t))
+               (dired--file-shown-p))
 	  (progn
 	    (delete-char 1)
 	    (insert dired-marker-char)))
       (forward-line 1))))
+
+(defun dired--seek-file (step)
+  "Go from this line on, by STEP lines, to the first that shows a file.
+Return nil where none does, at the end."
+  (forward-line 0)
+  (let (shown)
+    (while (not (or (setq shown (dired--file-shown-p))
+                    (/= 0 (forward-line step)) (eobp))))
+    (when shown (dired-move-to-filename))))
+
+(defun dired--settle-mark (start step)
+  "Go on from START, the line a marking began in, by STEP to the next file.
+Another mark on a heading would mark its whole directory.  Past the last
+file go back to it: up always, down as the movement commands do.  A keyboard
+macro stays there, and fails at its next mark."
+  (cond ((dired--seek-file step))
+        ((not executing-kbd-macro)
+         (when (or dired-movement-style (< step 0))
+           (or (dired--seek-file (- step)) (goto-char start))))
+        ((= start (point)) (romacs-list-stop step))))
 
 (defun dired-mark (arg &optional interactive)
   "Mark the file at point in the Dired buffer.
@@ -4872,29 +4920,17 @@ this subdir."
                     (line-end-position)
                   (line-beginning-position)))))))
    ;; Mark subdir files from the subdir headerline.
-   ((dired-get-subdir)
+   ((and (>= (prefix-numeric-value arg) 0) (dired-get-subdir))
     (save-excursion (dired-mark-subdir-files)))
    ;; Mark the current (or next ARG) files.
    (t
-    (let ((inhibit-read-only t) (start (point)))
+    (let ((inhibit-read-only t) (start (pos-bol)))
       (dired-repeat-over-lines
        (prefix-numeric-value arg)
        (lambda ()
-         (when (or (not (looking-at-p dired-re-dot))
-                   (not (dired--hidden-p))
-                   ;; Don't skip symlinks to ".", "..", etc.
-                   (save-excursion
-                     (re-search-forward
-                      dired-permission-flags-regexp nil t)
-                     (eq (char-after (match-beginning 1)) ?l))
-                   (not (equal dired-marker-char dired-del-marker)))
-           (delete-char 1)
-           (insert dired-marker-char))))
-      ;; Past the last file, back to it, as the movement commands do.  A
-      ;; keyboard macro stays there, and fails at its next mark.
-      (when (and interactive (eobp))
-        (cond ((= start (point)) (romacs-list-stop (prefix-numeric-value arg)))
-              ((and dired-movement-style (not executing-kbd-macro)) (dired-previous-line 1))))))))
+         (delete-char 1)
+         (insert dired-marker-char)))
+      (when interactive (dired--settle-mark start (if (< (prefix-numeric-value arg) 0) -1 1)))))))
 
 (defun dired-unmark (arg &optional interactive)
   "Unmark the file at point in the Dired buffer.
@@ -4945,7 +4981,7 @@ on the whole buffer."
           (end (dired-mark--region-end)))
       (goto-char beg)
       (while (< (point) end)
-        (or (dired-between-files)
+        (or (not (dired--file-shown-p))
             (looking-at-p dired-re-dot)
             ;; use subst instead of insdel because it does not move
             ;; the gap and thus should be faster and because
@@ -4995,7 +5031,6 @@ object files--just `.o' will mark more than you might think."
     (dired-mark-if
      (and (not (looking-at-p dired-re-dot))
 	  (not (eolp))			; empty line
-	  (not (dired--hidden-p))
 	  (let ((fn (dired-get-filename t t)))
 	    (and fn (string-match-p regexp fn))))
      "matching file")))
@@ -5047,7 +5082,6 @@ since it was last visited."
     (dired-mark-if
      (and (not (looking-at-p dired-re-dot))
 	  (not (eolp))			; empty line
-	  (not (dired--hidden-p))
 	  (let ((fn (dired-get-filename nil t)))
 	    (when (and fn (file-readable-p fn)
 		       (not (file-directory-p fn)))

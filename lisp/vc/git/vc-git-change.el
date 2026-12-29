@@ -271,13 +271,23 @@ and an error."
   "The revision the worktree's files were checked out from: HEAD."
   "HEAD")
 
+(defun vc-git--change-ref-name (line)
+  "The short name in LINE, a full ref and that, its kind its `vc-ref-kind'."
+  (pcase-let ((`(,ref ,name) (split-string line " ")))
+    (propertize name 'vc-ref-kind (cond ((string-prefix-p "refs/heads/" ref) 'branch)
+                                        ((string-prefix-p "refs/tags/" ref) 'tag)
+                                        (t 'remote)))))
+
 (defun vc-git-change-revisions (root callback)
   "Start listing the revision names of ROOT for prompts; return a stopper.
 CALLBACK gets HEAD, then its branches, tags and remote refs, most
-recently committed first, and nil; or nil and an error."
-  (vc-git--async root '("for-each-ref" "--sort=-committerdate" "--format=%(refname:short)"
+recently committed first, and nil; or nil and an error.  The property
+`vc-ref-kind' of each says which it is, as `vc-ref-tag' names the kinds."
+  (vc-git--async root '("for-each-ref" "--sort=-committerdate" "--format=%(refname) %(refname:short)"
                         "refs/heads" "refs/tags" "refs/remotes")
-                 (vc-git--change-output callback (lambda (text) (cons "HEAD" (split-string text "\n" t))))))
+                 (vc-git--change-output
+                  callback (lambda (text) (cons (propertize "HEAD" 'vc-ref-kind 'head)
+                                                (mapcar #'vc-git--change-ref-name (split-string text "\n" t)))))))
 
 (cl-defun vc-git-apply-patch (root patch callback &key reverse cached index)
   "Start applying PATCH, a string or a buffer, to ROOT's working tree; return

@@ -26,6 +26,20 @@
         (condition-case nil (kmacro-menu-transpose) (user-error nil)))
       (should (equal last-kbd-macro [?a])))))
 
+(ert-deftest kmacro-menu-marks-an-unchanged-table-without-asking ()
+  "The newest macro is made anew from its variables each time it is asked for."
+  (let ((last-kbd-macro [?b]) (kmacro-ring (list (kmacro [?a])))
+        (kmacro-counter 0) (kmacro-counter-format-start "%d"))
+    (with-temp-buffer
+      (kmacro-menu-mode)
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (prompt) (ert-fail prompt))))
+        (dotimes (_ 2) (kmacro-menu-mark)))
+      (should (equal (buffer-substring-no-properties (point-min) (1+ (point-min))) "*"))
+      ;; One changed since is asked about.
+      (setq last-kbd-macro [?c])
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) (throw 'asked t))))
+        (should (catch 'asked (kmacro-menu-mark) nil))))))
+
 (ert-deftest kmacro-finish-with-universal-argument ()
   (save-window-excursion
     (with-temp-buffer

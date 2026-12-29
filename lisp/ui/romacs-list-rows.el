@@ -381,27 +381,29 @@ window's (`romacs-list-rows-spots')."
                       (seq-remove (lambda (spot) (and (windowp (car spot)) (not (romacs-list-rows--here-p (car spot))))) (cdr keep)))
                      ((consp keep) (mapcar (lambda (w) (cons w keep)) (or (romacs-list-windows (current-buffer)) '(nil))))
                      (keep (romacs-list-rows--window-spots)))))
-    (romacs-list-rows--leave)
     (romacs-list-rows--use source view)
     (if spots (romacs-list-rows--show-spots spots)
       (romacs-list-rows--show 'first #'romacs-list-rows--top))))
 
 (defun romacs-list-rows--use (source view)
-  "Make SOURCE, VIEW of it, the list's rows, none of them shown yet."
-  (setq mode-line-process (funcall romacs-list-filter-lighter-function (plist-get view :filter)))
+  "Switch to VIEW of SOURCE, or detach the current source if SOURCE is nil."
+  (romacs-list-rows--cancel)
+  (when romacs-list-rows--source
+    (romacs-rows-unlisten romacs-list-rows--source (current-buffer)))
+  (setq mode-line-process (and source (funcall romacs-list-filter-lighter-function (plist-get view :filter))))
   (romacs-list-rows--request-view view)
   (setq romacs-list-rows--source source romacs-list-rows--ends nil
         romacs-list-rows--spots nil romacs-list-rows--jump nil romacs-list-rows--rests nil romacs-list-rows--due nil
         romacs-list-rows--named nil)
-  (romacs-list-rows--pend)
-  (let ((buffer (current-buffer)))
-    (romacs-rows-listen source buffer (lambda (ids) (romacs-list-rows--changed buffer ids)))))
+  (if (null source)
+      (romacs-list-rows--arrive)
+    (romacs-list-rows--pend)
+    (let ((buffer (current-buffer)))
+      (romacs-rows-listen source buffer (lambda (ids) (romacs-list-rows--changed buffer ids))))))
 
-(defun romacs-list-rows--leave ()
-  "Show the source no more: its buffer goes, or leaves the mode."
-  (romacs-list-rows--cancel)
-  (when romacs-list-rows--source
-    (romacs-rows-unlisten romacs-list-rows--source (current-buffer))))
+(defun romacs-list-rows-retire ()
+  "Detach the source and end pending work without changing the buffer text."
+  (romacs-list-rows--use nil nil))
 
 (defun romacs-list-rows--changed (buffer ids)
   "Draw BUFFER's list again soon, when it shows: its source's rows changed,
@@ -785,9 +787,8 @@ When the source has it no more, call GONE and stay, or show the first page."
   (add-hook 'post-command-hook #'romacs-list-rows--schedule nil t)
   ;; A window scrolled from another one gets near an end too.
   (add-hook 'window-scroll-functions #'romacs-list-rows--scrolled nil t)
-  (add-hook 'kill-buffer-hook #'romacs-list-rows--leave nil t)
-  (add-hook 'change-major-mode-hook #'romacs-list-rows--leave nil t)
-  (add-hook 'change-major-mode-hook #'romacs-list-rows--arrive nil t))
+  (add-hook 'kill-buffer-hook #'romacs-list-rows-retire nil t)
+  (add-hook 'change-major-mode-hook #'romacs-list-rows-retire nil t))
 
 (provide 'romacs-list-rows)
 ;;; romacs-list-rows.el ends here

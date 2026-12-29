@@ -3,7 +3,7 @@
 ;;; Commentary:
 ;; Unit and parity tests covering algorithmic optimizations in:
 ;; - lisp/org/org-list.el, org-table.el, org-agenda.el
-;; - lisp/packages/gnosis/gnosis-dashboard-{table,core,themata}.el,
+;; - lisp/packages/gnosis/gnosis-dashboard-{table,core,tags}.el,
 ;;   gnosis-export-import.el, gnosis-agent.el
 ;; - lisp/vc/ediff/ediff-diff.el
 ;; - lisp/terminal/eshell/em-cmpl.el, em-ls.el
@@ -21,7 +21,7 @@
 (require 'em-ls)
 (require 'gnosis-dashboard-table)
 (require 'gnosis-dashboard-core)
-(require 'gnosis-dashboard-themata)
+(require 'gnosis-dashboard-tags)
 (require 'gnosis-export-import)
 (require 'gnosis-agent)
 
@@ -218,7 +218,7 @@
 (ert-deftest perf-gnosis-dashboard-replace-and-delete-many ()
   "Test batch `gnosis-dashboard-table-replace-many' and `-delete-many'."
   (with-temp-buffer
-    (gnosis-dashboard-themata-mode)
+    (gnosis-dashboard-tags-mode)
     (setq tabulated-list-format [("Name" 16 t) ("Val" 8 t)]
           tabulated-list-entries
           (cl-loop for i from 1 to 10

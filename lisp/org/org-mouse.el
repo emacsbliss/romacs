@@ -1072,7 +1072,7 @@ This means, between the beginning of line and the point."
 	  :style toggle :selected org-agenda-include-diary
 	  :active (org-agenda-check-type nil 'agenda)]
 	 ["Use Time Grid" org-agenda-toggle-time-grid
-	  :style toggle :selected org-agenda-use-time-grid
+	  :style toggle :selected (org-agenda--time-grid-p)
 	  :active (org-agenda-check-type nil 'agenda)]
 	 ["Follow Mode" org-agenda-follow-mode
 	  :style toggle :selected org-agenda-follow-mode]
