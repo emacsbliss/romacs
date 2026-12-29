@@ -40,24 +40,29 @@
         (puthash icon (list 'display (concat " " icon " ") 'romacs-icons t) cache))))
 
 (defun romacs-icons-dired--fontify (start end)
-  "Show the icon of each file whose line is between START and END."
-  (when (romacs-icons-dired--p)
-    (let ((index (romacs-icons--index)))
-      (save-excursion
+  "Show the icon of each file whose line is between START and END.
+Say which lines those are, whole ones, so that none is done for each part."
+  (save-excursion
+    (let ((start (progn (goto-char start) (pos-bol))) (end (progn (goto-char end) (if (bolp) end (pos-bol 2)))))
+      (when (romacs-icons-dired--p)
         (goto-char start)
-        (forward-line 0)
-        (while (< (point) end)
-          (let ((kind (cond ((looking-at-p dired-re-dir) 'dir)
-                            ((looking-at-p dired-re-sym) 'sym))))
-            (when-let* ((name (dired-move-to-filename))
-                        (end-name (dired-move-to-end-of-filename t))
-                        (file (buffer-substring-no-properties name end-name))
-                        (icon (pcase kind
-                                ('dir (romacs-icons--directory (file-name-nondirectory (directory-file-name file)) index))
-                                ('sym (gethash 'symlink (plist-get index :kinds)))
-                                (_ (romacs-icons--file-or-kind (file-name-nondirectory file) index)))))
-              (add-text-properties (1- name) name (romacs-icons-dired--props icon index))))
-          (forward-line 1))))))
+        (romacs-icons-dired--show end (romacs-icons--index)))
+      `(jit-lock-bounds ,start . ,end))))
+
+(defun romacs-icons-dired--show (end index)
+  "Show the icon, from INDEX, of each file from this line to END."
+  (while (< (point) end)
+    (let ((kind (cond ((looking-at-p dired-re-dir) 'dir)
+                      ((looking-at-p dired-re-sym) 'sym))))
+      (when-let* ((name (dired-move-to-filename))
+                  (end-name (dired-move-to-end-of-filename t))
+                  (file (buffer-substring-no-properties name end-name))
+                  (icon (pcase kind
+                          ('dir (romacs-icons--directory (file-name-nondirectory (directory-file-name file)) index))
+                          ('sym (gethash 'symlink (plist-get index :kinds)))
+                          (_ (romacs-icons--file-or-kind (file-name-nondirectory file) index)))))
+        (add-text-properties (1- name) name (romacs-icons-dired--props icon index))))
+    (forward-line 1)))
 
 (defun romacs-icons-dired--clear ()
   "Take this buffer's icons away."

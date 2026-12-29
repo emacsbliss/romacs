@@ -1704,7 +1704,7 @@ in all cases, since that is the standard symbol for byte."
 		   1024.0
 		 1000.0))
 	(prefixes '("" "k" "M" "G" "T" "P" "E" "Z" "Y" "R" "Q")))
-    (while (and (>= file-size power) (cdr prefixes))
+    (while (and (>= (round file-size) power) (cdr prefixes)) ; 999.9k is 1M.
       (setq file-size (/ file-size power)
 	    prefixes (cdr prefixes)))
     (let* ((prefix (car prefixes))

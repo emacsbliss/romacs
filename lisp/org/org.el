@@ -11606,7 +11606,7 @@ headlines matching this string."
                             (org-add-props
                                 (concat
 			         (if (eq org-tags-match-list-sublevels 'indented)
-			             (make-string (1- level) ?.) "")
+			             (propertize (make-string (1- level) ?.) 'org-agenda-dots t) "")
 			         (org-get-heading))
                                 nil
                               'effort effort

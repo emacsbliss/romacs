@@ -122,6 +122,7 @@
   ],
   "owned": [
     "lisp/calendar/calendar-floater.el",
+    "lisp/editing/path-fit.el",
     "lisp/languages/kotlin-ts-mode.el",
     "lisp/org/org-display-headings.el",
     "lisp/org/org-display-items.el",
@@ -131,6 +132,7 @@
     "lisp/org/org-fold-fast.el",
     "lisp/org/org-presentation-agenda.el",
     "lisp/org/org-presentation-blocks.el",
+    "lisp/org/org-presentation-rows.el",
     "lisp/org/org-romacs-engine-fontify.el",
     "lisp/org/org-romacs-engine-map.el",
     "lisp/org/org-romacs-engine.el",
