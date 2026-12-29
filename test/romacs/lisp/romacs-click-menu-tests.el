@@ -70,19 +70,24 @@ the choice behind it, it is that item's prefix."
                                (romacs-click-menu--keymap-rows (romacs-click-menu-row-content (car (last rows))) '(sub)))
                        '((sub deep))))))))
 
-;; A font can paint an emoji wider than its two columns: the menu cut the
-;; label's end off, and the keys stood askew.
+;; A font can paint an emoji wider than its two columns, and a face or a
+;; display property any text: the menu cut the label's end off, and the keys
+;; stood askew.
 (ert-deftest romacs-click-menu-is-as-wide-as-its-rows-are-painted ()
-  (cl-letf* ((label "🎉🚀🐛 release") (rows (romacs-click-menu--rows `(keymap (a menu-item ,label ignore :keys "Z") (b menu-item "Plain" ignore :keys "Y"))))
-             ((symbol-function 'string-pixel-width)
-              (lambda (text &rest _) (+ (string-width text) (seq-count (lambda (char) (> char #xffff)) text)))))
-    (pcase-let* ((`(,text . ,width) (romacs-click-menu--text rows 40)) (lines (romacs-click-menu-tests--lines text)))
-      (should (string-search label (car lines)))
-      (should (equal (mapcar #'string-pixel-width lines) (list width width))))
-    ;; Without the room the label is cut, not its keys.
-    (let ((lines (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 14)))))
-      (should (equal (mapcar #'string-pixel-width lines) '(14 14)))
-      (should (string-match-p "🎉.*… +Z \\'" (car lines))))))
+  (dolist (label (list "🎉🚀🐛 release" (propertize "release" 'tall t)))
+    (cl-letf* ((rows (romacs-click-menu--rows `(keymap (a menu-item ,label ignore :keys "Z") (b menu-item "Plain" ignore :keys "Y"))))
+               ((symbol-function 'string-pixel-width)
+                (lambda (text &rest _)
+                  (+ (string-width text)
+                     (cl-loop for at below (length text)
+                              count (or (> (aref text at) #xffff) (get-text-property at 'tall text)))))))
+      (pcase-let* ((`(,text . ,width) (romacs-click-menu--text rows 40)) (lines (romacs-click-menu-tests--lines text)))
+        (should (string-search label (car lines)))
+        (should (equal (mapcar #'string-pixel-width lines) (list width width))))
+      ;; Without the room the label is cut, not its keys.
+      (let ((lines (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 14)))))
+        (should (equal (mapcar #'string-pixel-width lines) '(14 14)))
+        (should (string-match-p "\\` [🎉r].*… +Z \\'" (car lines)))))))
 
 (ert-deftest romacs-click-menu-shows-no-click-as-a-key ()
   "The fringe's name comes before its click."
