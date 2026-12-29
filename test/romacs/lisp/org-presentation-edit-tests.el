@@ -7,6 +7,7 @@
 (require 'org)
 (require 'org-display)
 (require 'org-display-headings)
+(require 'romacs-fontify-worker)
 
 (defmacro org-presentation-edit-tests--with (text &rest body)
   (declare (indent 1))
@@ -39,6 +40,53 @@
     (org-presentation-edit-tests--with (concat note "#+startup: showeverything\n")
       (should-not (invisible-p (line-beginning-position 2)))
       (should-not (get-text-property 1 'display)))))
+
+(ert-deftest org-presentation-edit-heading-properties ()
+  "A heading's folded drawer looks like the file's, and open has its name."
+  (let* ((org-startup-folded 'nofold)
+         (entry "* Entry\nDEADLINE: <2026-05-02 Sat>\n  :PROPERTIES:\n  :ID: entry-id\n  :END:\nBody\n* Next\n")
+         (note (concat ":PROPERTIES:\n:ID: file-id\n:END:\n" entry entry)))
+    (org-presentation-edit-tests--with note
+      (cl-flet ((shown ()
+                  (font-lock-ensure)
+                  (org-with-wide-buffer
+                   (goto-char (point-min))
+                   (cl-loop while (search-forward ":PROPERTIES:" nil t)
+                            collect (get-text-property (match-beginning 0) 'display)))))
+        (should (equal (shown) '("…" "…" "…")))
+        (search-forward "DEADLINE")
+        (forward-line 1)
+        (dolist (open (list #'org-cycle #'org-fold-show-all #'org-fold-hide-drawer-toggle))
+          (ert-info ((format "%S" open))
+            (dolist (narrow '(nil t))
+              (when narrow (org-narrow-to-subtree))
+              (funcall open)
+              (should-not (nth 1 (shown)))
+              (org-fold-hide-drawer-all)
+              (widen)
+              (should (equal (shown) '("…" "…" "…"))))))
+        ;; A fold taken along, and one hidden with its heading.
+        (org-back-to-heading)
+        (org-cycle)
+        (org-cycle)
+        (should (equal (nth 1 (shown)) "…"))
+        (should (equal (buffer-string) note))))))
+
+(ert-deftest org-presentation-edit-properties-in-a-worker ()
+  "A Font Lock worker leaves a drawer's name to the session, folded or not:
+what the worker sends stays the same when the drawer opens or folds."
+  (dolist (fold '(folded nofold))
+    (org-presentation-edit-tests--with "* Entry\n:PROPERTIES:\n:ID: a\n:END:\n"
+      (if (eq fold 'folded) (org-fold-hide-drawer-all) (org-fold-show-all))
+      (cl-letf (((symbol-function 'isolate-main-p) #'ignore)) (font-lock-ensure))
+      (search-forward ":PROP")
+      (should-not (funcall (eval romacs-fontify--job-shippable t) (text-properties-at (point))))
+      ;; And the session fontifies the name when that happens, not its line's end alone.
+      (setq-local font-lock-mode t font-lock-fontified t font-lock-flush-function #'jit-lock-refontify)
+      (jit-lock-fontify-now)
+      (should (get-text-property (point) 'fontified))
+      (org-cycle)
+      (should-not (get-text-property (point) 'fontified)))))
 
 (ert-deftest org-presentation-edit-tags-use-source-columns ()
   (let ((org-tags-column -60))

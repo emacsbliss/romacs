@@ -1050,9 +1050,12 @@ New overlays will be added to `org-fold-core--isearch-overlays'.")
 (defvar-local org-fold-core-change-hook nil
   "Hook run after folding or unfolding a region, including silent changes.")
 
-(defun org-fold-core--flush-newline (pos)
-  "Flush the newline at fold boundary POS, if any."
-  (when (equal ?\n (char-after pos)) (font-lock-flush pos (1+ pos))))
+(defun org-fold-core--flush-line (pos)
+  "Flush the line that ends at fold boundary POS, if one does.
+Its newline shows its face, and a drawer's name whether it is folded.
+What a Font Lock worker found is put back for what is flushed alone."
+  (when (equal ?\n (char-after pos))
+    (font-lock-flush (save-excursion (goto-char pos) (pos-bol)) (1+ pos))))
 
 (defun org-fold-core--clear-region-overlays (from to spec)
   "Remove SPEC folds in FROM..TO or open them temporarily during isearch."
@@ -1117,12 +1120,12 @@ If SPEC-OR-ALIAS is omitted and FLAG is nil, unfold everything in the region."
        ;; past the ellipsis.  See bug#65896.  The face properties are
        ;; assigned via `org-activate-folds'.
        (when (or (not spec) (org-fold-core-get-folding-spec-property spec :font-lock))
-         (org-fold-core--flush-newline from)
-         (org-fold-core--flush-newline to)
+         (org-fold-core--flush-line from)
+         (org-fold-core--flush-line to)
          (dolist (region (org-fold-core-get-regions :from from :to to :specs spec))
            ;; Unfolding can splice into either end of an existing fold.
-           (org-fold-core--flush-newline (cadr region))
-           (org-fold-core--flush-newline (car region))))
+           (org-fold-core--flush-line (cadr region))
+           (org-fold-core--flush-line (car region))))
        (when (eq org-fold-core-style 'overlays)
          (org-fold-core--clear-region-overlays from to spec))
        (cond
@@ -1137,7 +1140,7 @@ If SPEC-OR-ALIAS is omitted and FLAG is nil, unfold everything in the region."
        ;; Recalculate trailing faces on newly created and revealed folds.
        (when (or (not spec) (org-fold-core-get-folding-spec-property spec :font-lock))
          (dolist (region (org-fold-core-get-regions :from from :to to :specs spec))
-           (org-fold-core--flush-newline (cadr region)))))))
+           (org-fold-core--flush-line (cadr region)))))))
   (run-hooks 'org-fold-core-change-hook))
 
 (cl-defmacro org-fold-core-regions (regions &key override clean-markers relative)

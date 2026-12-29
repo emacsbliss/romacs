@@ -1,6 +1,6 @@
 //! Spans Org's built-in display decorates: complete blocks, document info
-//! keywords and the zeroth-section property drawer.  The fontifier reports
-//! them from the elements it already parsed, so Lisp never searches again.
+//! keywords and property drawers.  The fontifier reports them from the
+//! elements it already parsed, so Lisp never searches again.
 #![forbid(unsafe_code)]
 
 use std::ops::Range;
@@ -24,8 +24,8 @@ pub(crate) enum PresentationSpan {
     /// `#+title:`, `#+subtitle:`, `#+author:`, `#+email:` or `#+date:`:
     /// `hash` is its `#` and `value` the first byte of its value.
     Info { key: Range<usize>, hash: usize, value: usize },
-    /// The zeroth section's `:PROPERTIES:` drawer: `open` is the opening
-    /// token and `line_end` the end of its line.
+    /// A `:PROPERTIES:` drawer: `open` is the opening token and `line_end`
+    /// the end of its line.
     Properties { open: Range<usize>, line_end: usize },
 }
 

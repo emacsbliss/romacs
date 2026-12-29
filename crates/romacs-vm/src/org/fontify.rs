@@ -59,7 +59,6 @@ pub(crate) fn fontify_runs_in_polled(
         src_blocks: Vec::new(),
         links: Vec::new(),
         presentation: Vec::new(),
-        leading: start == RangeStart::Document,
         outer_block_end: 0,
         has_overlap: false,
         last_end: 0,
@@ -90,8 +89,6 @@ struct EmitCtx<'a, 'p, 's> {
     src_blocks: Vec<SrcBlockSpan>,
     links: Vec<LinkSpan>,
     presentation: Vec<PresentationSpan>,
-    /// No headline seen yet in a parse from the zeroth section.
-    leading: bool,
     /// End of the last block seen; GNU's block search skips what it encloses.
     outer_block_end: usize,
     has_overlap: bool,
@@ -160,9 +157,6 @@ impl EmitCtx<'_, '_, '_> {
     }
 
     fn emit_element(&mut self, elem: Element, depth: u16) -> Result<(), OrgInterrupted> {
-        if matches!(elem.kind, ElementKind::Headline(_)) {
-            self.leading = false;
-        }
         if elem.end <= self.clip.start || elem.begin >= self.clip.end {
             return Ok(());
         }
@@ -274,8 +268,7 @@ impl EmitCtx<'_, '_, '_> {
     ) -> Result<(), OrgInterrupted> {
         let open_end = self.line_end_abs(post_aff);
         self.push(post_aff..open_end, depth, FaceKind::Drawer, RunFlags::NONE);
-        if self.leading
-            && self.meets_clip(post_aff..self.line_end_with_nl_abs(post_aff))
+        if self.meets_clip(post_aff..self.line_end_with_nl_abs(post_aff))
             && let Some(span) = properties_span(self.bytes, self.base, post_aff)
         {
             self.presentation.push(span);

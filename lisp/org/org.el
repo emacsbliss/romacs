@@ -5675,7 +5675,7 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
     (add-text-properties (1- (match-beginning 1)) (1+ (match-end 1))
 			 '(font-lock-fontified t face org-drawer))
     (when (and org-display--active
-               (equal (upcase (match-string-no-properties 1)) "PROPERTIES"))
+               (save-match-data (save-excursion (goto-char (match-beginning 1)) (org-at-property-drawer-p))))
       (org-presentation-blocks--properties
        (1- (match-beginning 1)) (1+ (match-end 1)) (match-end 0)))
     (org-remove-flyspell-overlays-in

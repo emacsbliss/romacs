@@ -57,11 +57,18 @@ theme or the user gives `org-block' a background of its own."
     (org-presentation-blocks--delimiter
      hash value (if (member key '("title" "subtitle")) "" (format "%-7s" (capitalize key))))))
 
+(defconst org-presentation-blocks--folded-drawer
+  (propertize "…" 'face 'romacs-ui-muted)
+  "What a folded drawer shows for its name.
+Having a face, it is not taken from a Font Lock worker.")
+
 (defun org-presentation-blocks--properties (beg end line-end)
-  "Keep a TAB target at BEG..END for a folded file drawer."
-  (when (and (save-excursion (goto-char beg) (= 1 (line-beginning-position)))
-             (org-fold-folded-p line-end 'drawer))
-    (org-presentation-blocks--delimiter beg end "…")))
+  "Show a quiet TAB target for BEG..END, the name of a folded drawer.
+Its line ends at LINE-END, where the fold starts.  Open, it has its name.
+A worker marks both: its text outlives a fold, and what it marks so the
+session fontifies itself."
+  (when (or (org-fold-folded-p line-end 'drawer) (not (isolate-main-p)))
+    (org-presentation-blocks--delimiter beg end org-presentation-blocks--folded-drawer)))
 
 (defun org-presentation-blocks--fontify (type beg head-end lang body close)
   (save-excursion
