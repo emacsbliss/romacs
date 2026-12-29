@@ -248,11 +248,8 @@ those, history in older segments is left out, and said to be."
     (if (and log (not (romacs-agent-history-gap-p log)))
         log
       (let ((read (or (and (romacs-agent--live-host-p session) (romacs-agent-task-read--ring-events session))
-                      (romacs-agent-task-read--kept-events session)))
-            (gap (car (romacs-agent-history-gap log 'gap))))
-        (cons (if (and gap (eq (romacs-agent-history-gap-position session (car (last plan))) 'after))
-                  (append (car read) gap)
-                (append gap (car read)))
+                      (romacs-agent-task-read--kept-events session))))
+        (cons (append (car (romacs-agent-history-gap log 'gap)) (car read))
               (or (cdr read) (and (or log (cdr plan)) t)))))))
 
 ;;; Items: events as T3 Code's timeline items

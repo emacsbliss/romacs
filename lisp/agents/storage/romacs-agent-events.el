@@ -498,16 +498,12 @@ passed over, unparsed."
            (cdr seam) nil skip)))
     (romacs-agent--read-journal-file session function from end skip)))
 
-(defun romacs-agent-events-stored-seq (session)
-  "Last sequence number held in SESSION's journal or SQLite, zero for neither."
-  (max (or (when-let* ((dir (romacs-agent-dir session)))
-             (romacs-agent-store--last-seq (expand-file-name "journal.jsonl" dir))) 0)
-       (if (romacs-agent-events-p session) (1- (romacs-agent-events-end session)) 0)))
-
 (defun romacs-agent--ring-only-p (session seq)
   "Whether SESSION's record SEQ is in its ring host's memory alone: past
 all that its journal and SQLite hold."
-  (and (romacs-agent--ring-host-p session) (> seq (romacs-agent-events-stored-seq session))))
+  (and (romacs-agent--ring-host-p session)
+       (> seq (or (romacs-agent-store--last-seq (expand-file-name "journal.jsonl" (romacs-agent-dir session))) 0))
+       (or (not (romacs-agent-events-p session)) (>= seq (romacs-agent-events-end session)))))
 
 (defun romacs-agent--run-harness (session)
   "The harness SESSION's last run is of, as its manifest says: one just

@@ -53,6 +53,8 @@ line above them brings earlier ones."
 
 (defvar-local romacs-agent-log--selections nil
   "Undrawn selection events by prompt UUID for this ring snapshot.")
+(defvar-local romacs-agent-log--failed-import nil
+  "Import already drawn as a gap, also when Earlier reaches its records.")
 (defvar-local romacs-agent-log--from nil
   "Where to read earlier turns, or nil at the start of the session.
 A number is a record position from `romacs-agent--journal-tail'.
@@ -74,14 +76,6 @@ host has sent, until it has them: those that come meanwhile are not drawn.")
 (defun romacs-agent-log--resume-wait (wait)
   "Keep WAIT as this chat's outstanding request."
   (setq romacs-agent-log--awaited wait))
-
-(defvar-local romacs-agent-log--stored-gap nil
-  "Gap before stored turns as (END . POSITION). Earlier journal and
-SQLite pages go after END. An `import' gap already accounts for the import.")
-
-(defun romacs-agent-log--anchor-gap (position)
-  "Keep a gap at POSITION before stored pages as they arrive."
-  (setq romacs-agent-log--stored-gap (cons (copy-marker romacs-agent-log--end nil) position)))
 
 (defvar-local romacs-agent-log--earlier-segments nil
   "Earlier segment-plan runs above the active transcript handle.")
@@ -135,7 +129,7 @@ drew forgotten, its markers let go, its composer kept."
         romacs-agent-log--attributed nil romacs-agent-log--ended-asks nil
         romacs-agent-log--prompts nil romacs-agent-log--seq 0
         romacs-agent-log--selections nil
-        romacs-agent-log--stored-gap nil
+        romacs-agent-log--failed-import nil
         romacs-agent-log--from nil romacs-agent-log--ring nil romacs-agent-log--awaited nil
         romacs-agent-log--root-kind nil romacs-agent-log--offered nil
         romacs-agent-log--thinking-overrides nil romacs-agent-log--earlier-segments nil))
@@ -366,10 +360,12 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
         (insert (romacs-agent-log--sealed (if (bolp) text (concat "\n" text))))))))
 
 (defun romacs-agent-log--draw-missing-segment (seg)
-  "Draw one clickable placeholder row for missing segment SEG."
-  (let ((label (capitalize (symbol-name (plist-get seg :harness)))))
-    (romacs-agent-log--note '(:journal t)
-                            (format "earlier %s log missing: open the journal view" label))))
+  "Draw one placeholder for a missing or failed segment SEG."
+  (if (romacs-agent-history-failure-p seg)
+      (romacs-agent-log--note '(:journal t) (plist-get (caar (romacs-agent-history-gap seg)) :text))
+    (let ((label (capitalize (symbol-name (plist-get seg :harness)))))
+      (romacs-agent-log--note '(:journal t)
+                              (format "earlier %s log missing: open the journal view" label)))))
 
 (defun romacs-agent-log--renderable-run-p (run)
   "Whether segment plan RUN is directly renderable (`paged')."
@@ -425,8 +421,8 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
 A driver preparing a readable copy may wait.  Defer its read to an
 Earlier step outside the atomic journal page.  The segment plan is
 separate and may repeat the turns in the records."
-  (when-let* (((not (eq (cdr romacs-agent-log--stored-gap) 'import)))
-              (imported (romacs-agent-imported session))
+  (when-let* ((imported (romacs-agent-imported session))
+              ((not (eq imported romacs-agent-log--failed-import)))
               (harness (or (plist-get imported :harness) (romacs-agent-harness session))))
     (if (romacs-agent-history--get harness :read-path)
         (cons #'ignore 'import)
@@ -450,25 +446,12 @@ separate and may repeat the turns in the records."
                (lambda () (funcall (car page)) (romacs-agent-log--apart))))))
       (romacs-agent-log-release-unclaimed buffer (cadr page)))))
 
-(defun romacs-agent-log--journal-page (session handle earlier)
-  "Read one journal page and decide which of EARLIER logs still precede it.
-A bounded read may find only notes.  The first turn proving coverage
-of SESSION's start can arrive on any page."
-  (let* ((page (romacs-agent-events-journal-read-page session handle romacs-agent-log--journal-budget))
-         (turns (romacs-agent-events-journal-turn-p (plist-get page :items)))
-         (before (and earlier
-                      (romacs-agent-history-keep-older-p
-                       (romacs-agent-events-p session) (romacs-agent-events-journal-whole-p session) turns)
-                      earlier)))
-    (append (list :before before :turns turns) page)))
-
 (defun romacs-agent-log--journal-earlier (session handle)
   "Draw one earlier Rust-paged `journal.jsonl' page above the current chat."
-  (let* ((page (romacs-agent-log--journal-page session handle romacs-agent-log--earlier-segments))
+  (let* ((page (romacs-agent-events-journal-read-page session handle romacs-agent-log--journal-budget))
          (sqlite-end (plist-get page :sqlite-end))
          (more (plist-get page :more))
          (items (plist-get page :items)))
-    (romacs-agent-log--keep-earlier-segments (plist-get page :before))
     (unless more (romacs-agent-log--close-handle))
     (let* ((next (cond (more 'transcript)
                        (sqlite-end sqlite-end)
@@ -478,8 +461,7 @@ of SESSION's start can arrive on any page."
        session (or next (cdr read))
        (lambda ()
          (when read (funcall (car read)))
-         (when items (romacs-agent-log--replay-ring session (romacs-agent-events-journal-records items) nil)))
-       (car romacs-agent-log--stored-gap)))))
+         (when items (romacs-agent-log--replay-ring session (romacs-agent-events-journal-records items) nil)))))))
 
 (defun romacs-agent-log--transcript-earlier (session)
   "Draw the page of SESSION's harness transcript above what the chat shows."
@@ -632,8 +614,7 @@ above them, as a fill from the start draws it."
      session (or from (cdr read))
      (lambda ()
        (when read (funcall (car read)))
-       (romacs-agent-log--replay session from end))
-     (car romacs-agent-log--stored-gap))))
+       (romacs-agent-log--replay session from end)))))
 
 (defvar romacs-agent-log-page-init-function nil
   "Function initializing the scratch buffer for `romacs-agent-log--draw-above'.
@@ -664,10 +645,10 @@ chat's prompts now, up to the same one; as it is while that is not drawn."
                when (zerop left) return cells
                finally return recalled))))
 
-(defun romacs-agent-log--draw-above (session from draw &optional after)
+(defun romacs-agent-log--draw-above (session from draw)
   "Put above what the current chat shows the turns DRAW draws of SESSION,
 called in a chat of its own: the live end is untouched.  They begin at
-FROM, nil at the session's start. Insert after marker AFTER when given."
+FROM, nil at the session's start."
   (let* ((width (romacs-agent-log-fit-width))
          (text-map romacs-agent-log--text-map)
          (descriptive romacs-markdown-link-descriptive)
@@ -704,8 +685,7 @@ FROM, nil at the session's start. Insert after marker AFTER when given."
       (widen)
       (romacs-agent-log--writing
         (save-excursion
-          (let ((start (romacs-agent-log--begin-at from)))
-            (goto-char (or after start)))
+          (goto-char (romacs-agent-log--begin-at from))
           (let ((at (point)))
             (insert text)
             (funcall romacs-agent-log-places-changed-function t)
