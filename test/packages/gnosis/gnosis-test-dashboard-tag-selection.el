@@ -44,7 +44,7 @@
      (cl-loop until (eobp)
               when (seq-some (lambda (ov) (overlay-get ov 'gnosis-mark))
                              (overlays-at (point)))
-              collect (tabulated-list-get-id)
+              collect (gnosis-dashboard--row-id)
               do (forward-line 1)))
    (buffer-substring-no-properties (point-min) (point-max))
    (copy-sequence gnosis-dashboard-tags-current)))

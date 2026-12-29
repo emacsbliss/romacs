@@ -11,6 +11,7 @@
 (require 'ert)
 (require 'gnosis-dashboard)
 (require 'gnosis-test-helpers)
+(require 'gnosis-test-dashboard-hardening)
 
 (defmacro gnosis-test-dashboard-owner--with-databases (&rest body)
   "Run BODY with colliding rows in two disposable databases and a view."
@@ -111,6 +112,7 @@
   "A confirmation cannot authorize a refreshed, repurposed or killed view."
   (dolist (replacement '(refresh mode kill))
     (gnosis-test-dashboard-owner--with-databases
+      (ignore successor-db successor-dir)
       (gnosis-dashboard-output-themata '(42))
       (let ((original (gnosis-test-dashboard-owner--snapshot original-db))
             successor-text)
@@ -254,6 +256,7 @@ When AT-NODE is non-nil, replace ownership during node selection instead."
   "Marking another row while a question is open does not retarget the command."
   (dolist (key '("d" "s" "t" "b"))
     (gnosis-test-dashboard-owner--with-databases
+      (ignore successor-db successor-dir)
       (gnosis--insert-into 'nodes '(["node-1" "disposable.org" "Target" "0" nil nil nil]))
       (gnosis-update 'themata '(= keimenon "Original too") '(= id 43))
       (gnosis-dashboard-output-themata '(42 43))
@@ -298,6 +301,25 @@ When AT-NODE is non-nil, replace ownership during node selection instead."
                           :type 'user-error))
           (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))
           (should (equal successor (gnosis-test-dashboard-owner--snapshot successor-db))))))))
+
+(ert-deftest gnosis-dashboard-owner-counts-refresh ()
+  "Refresh all names, including new ones, and retire the former source."
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "Q" "A" '("early") nil 1)
+    (gnosis--insert-into 'nodes '(["early" "a.org" "Early" "1" nil nil nil]))
+    (dolist (open '(gnosis-dashboard-output-nodes gnosis-dashboard-output-tags))
+      (gnosis-test-dashboard--with-view
+        (funcall open)
+        (let ((source (romacs-list-rows-source)))
+          (should (equal '("early") (gnosis-dashboard--shown-ids)))
+          (gnosis-dashboard-mark-toggle)
+          (if (eq open 'gnosis-dashboard-output-nodes)
+              (gnosis--insert-into 'nodes '(["late" "b.org" "Late" "1" nil nil nil]))
+            (gnosis-test--add-basic-thema "Q2" "A" '("late") nil 2))
+          (call-interactively (key-binding (kbd "g")))
+          (should (equal '("early" "late") (gnosis-dashboard--shown-ids)))
+          (should (equal '("early") gnosis-dashboard--selected-ids))
+          (should-error (romacs-rows-ask source nil 'first 1 #'ignore) :type 'user-error))))))
 
 (provide 'gnosis-test-dashboard-owner)
 ;;; gnosis-test-dashboard-owner.el ends here

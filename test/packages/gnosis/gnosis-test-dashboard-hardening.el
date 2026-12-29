@@ -39,9 +39,117 @@
 (defun gnosis-test-dashboard--sort-key ()
   "The name and direction of the sorted column."
   (let* ((order (car (plist-get (romacs-list-rows-view) :order)))
-         (column (seq-find (lambda (col) (equal (car order) (romacs-list-rows--sort-key col)))
+         (column (seq-find (lambda (col) (equal (car order) (plist-get (nthcdr 3 col) :sort)))
                            romacs-list-rows-columns)))
     (cons (car column) (eq (cdr order) 'desc))))
+
+(defun gnosis-test-dashboard--counts-fixture ()
+  "Give one node independent counts of 2, 10 and 3, and one no links."
+  (gnosis--insert-into 'nodes '(["hub" "a.org" "A\"z" "1" nil nil nil]
+                                ["pair" "b.org" "A#" "1" nil nil nil]
+                                ["zero" "c.org" "A\\z" "1" nil nil nil]))
+  (gnosis--insert-into 'node-links '(["hub" "p1"] ["hub" "p2"]))
+  (dotimes (i 12)
+    (let ((id (format "p%d" i)))
+      (gnosis--insert-into 'nodes (list (vector id id "Parent" "1" nil nil nil)))
+      (gnosis--insert-into 'node-links (list (vector id (if (< i 10) "hub" "pair"))))
+      (gnosis-test--add-basic-thema id "A" (list (if (< i 10) "A\"z" "A#")) nil (1+ i))))
+  (gnosis--insert-into 'thema-links '([1 "hub"] [2 "hub"] [3 "hub"])))
+
+(defun gnosis-test-dashboard--count-arrow (name arrow)
+  "Check the header shows ARROW on NAME and the count stays right aligned."
+  (let* ((header (nth 2 header-line-format))
+         (at (string-search (string arrow) header))
+         (column (assoc name romacs-list-rows-columns)))
+    (should at)
+    (should (equal name (get-text-property at 'tabulated-list-column-name header)))
+    (should (eq 'right (plist-get (nthcdr 3 column) :align)))
+    (should (>= (nth 2 column) (+ 3 (length name))))))
+
+(ert-deftest gnosis-dashboard-count-sort-arrows ()
+  "Show count sort arrows after opening, sorting and narrowing a table."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--counts-fixture)
+    (gnosis-test-dashboard--with-view
+      (let ((width 120))
+        (cl-letf (((symbol-function 'romacs-list-columns) (lambda (_buffer) width)))
+          (gnosis-dashboard-output-nodes)
+          (gnosis-test-dashboard--count-arrow "Backlinks" ?▲)
+          (dolist (size '(120 24 34))
+            (setq width size)
+            (funcall romacs-list-fit-function)
+            (cl-loop for name in '("Links" "Backlinks" "Themata") for index from 1 do
+                     (romacs-list-rows-sort index)
+                     (gnosis-test-dashboard--count-arrow name ?▼)
+                     (romacs-list-rows-sort index)
+                     (gnosis-test-dashboard--count-arrow name ?▲)
+                     (should (seq-every-p (lambda (col) (>= (nth 2 col) 3))
+                                          (cdr romacs-list-rows-columns)))
+                     (should (= size (+ romacs-list-rows-padding
+                                        (cl-loop for col in romacs-list-rows-columns
+                                                 sum (+ (nth 2 col) (plist-get (nthcdr 3 col) :gap))))))))
+          (gnosis-dashboard-output-tags)
+          (romacs-list-rows-sort 1)
+          (gnosis-test-dashboard--count-arrow "Total Themata" ?▼)
+          (should (= 15 (caddar romacs-list-rows-columns)))
+          (setq width 120)
+          (funcall romacs-list-fit-function)
+          (romacs-list-rows-sort 1)
+          (gnosis-test-dashboard--count-arrow "Total Themata" ?▲)
+          (should (= 42 (caddar romacs-list-rows-columns))))))))
+
+(ert-deftest gnosis-dashboard-hardening-counts-nodes ()
+  "Native paging orders independent counts numerically and unquoted titles literally."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--counts-fixture)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-output-nodes '("pair" "zero" "hub"))
+      (should (derived-mode-p 'romacs-list-rows-table-mode))
+      (should (eq (key-binding (kbd "S")) #'gnosis-dashboard-nodes-study))
+      (should (equal '("Backlinks" . t) (gnosis-test-dashboard--sort-key)))
+      (should (equal '("hub" "pair" "zero") (gnosis-dashboard--shown-ids)))
+      (should (equal '("A\"z" "2" "10" "3") (mapcar #'gnosis-test-dashboard--cell '(0 1 2 3))))
+      (gnosis-dashboard--goto-id "zero")
+      (should (equal '("A\\z" "0" "0" "0") (mapcar #'gnosis-test-dashboard--cell '(0 1 2 3))))
+      (should (eq 'gnosis-dashboard-dim (get-text-property 0 'face (gnosis-test-dashboard--cell 1))))
+      (gnosis-dashboard-mark-toggle)
+      (gnosis-dashboard-nodes-sort-by-title)
+      (should (equal '("hub" "pair" "zero") (gnosis-dashboard--shown-ids)))
+      (dolist (command '(gnosis-dashboard-nodes-sort-by-links gnosis-dashboard-nodes-sort-by-themata
+                         gnosis-dashboard-nodes-sort-by-backlinks))
+        (gnosis-dashboard--goto-id "zero")
+        (call-interactively command)
+        (should (equal "hub" (gnosis-dashboard--row-id))))
+      (romacs-list-rows-sort 2)
+      (should (equal '("zero" "pair" "hub") (gnosis-dashboard--shown-ids)))
+      (call-interactively (key-binding (kbd "g")))
+      (should (equal '("zero" "pair" "hub") (gnosis-dashboard--shown-ids)))
+      (should (equal '("zero") gnosis-dashboard--selected-ids)))))
+
+(ert-deftest gnosis-dashboard-hardening-counts-tags ()
+  "Quoted names and numeric counts sort over pages, retaining empty membership."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--counts-fixture)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-output-tags '("A\"z" "A#" "A#" "gone"))
+      (should (equal '("A\"z" "A#") (gnosis-dashboard--shown-ids)))
+      (gnosis-dashboard-output-tags nil)
+      (should (derived-mode-p 'romacs-list-rows-table-mode))
+      (call-interactively (key-binding (kbd "g")))
+      (should-not (gnosis-dashboard--shown-ids))
+      (gnosis-dashboard-output-tags)
+      (let ((romacs-list-rows-limit 1))
+        (romacs-list-rows-sort 1)
+        (romacs-list-rows-first)
+        (should (equal '("A#") (gnosis-dashboard--shown-ids)))
+        (should (equal "2" (gnosis-test-dashboard--cell 1))))
+      (should (romacs-list-rows-grow))
+      (should (equal '("A#" "A\"z") (gnosis-dashboard--shown-ids)))
+      (gnosis-dashboard--goto-id "A\"z")
+      (should (equal "10" (gnosis-test-dashboard--cell 1)))
+      (romacs-list-rows-sort 0)
+      (should (equal '("A\"z" "A#") (gnosis-dashboard--shown-ids)))
+      (should (equal "A\"z" (gnosis-dashboard--row-id))))))
 
 (defun gnosis-test-dashboard--reattach (retire)
   "Run RETIRE, then refresh the view and use its new source."
@@ -200,8 +308,32 @@
                      (mapcar (lambda (row) (aref (plist-get row :cells) 1))
                              (romacs-list-shown-rows)))))))
 
+(ert-deftest gnosis-dashboard-hardening-sort-displayed-text ()
+  "Sort the rendered strings even when brackets or trimming change the key."
+  (gnosis-test-with-db
+    (cl-loop for id from 1
+             for question in '("m[0][1] see [[id:x][Label]]" "m[0][1] see Z"
+                               "a [[x] y [[id:b][L]]" "a S" "Other")
+             for items in '(("\nAlpha" "Beta") ("\n" "Beta") ("[[id:x][ Al]]")
+                            ("Aardvark") ("Az"))
+             do (gnosis-test--add-basic-thema question items items nil id)
+             (gnosis-sqlite-execute gnosis-db "UPDATE themata SET hypothesis = ? WHERE id = ?"
+                                    (list items id)))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (dotimes (column 4)
+        (let ((cells (lambda ()
+                       (mapcar (lambda (row) (aref (plist-get row :cells) (1+ column)))
+                               (romacs-list-shown-rows)))))
+          (let ((expected (sort (funcall cells) #'string<)))
+            (should (= (length expected) 5))
+            (romacs-list-rows-sort column)
+            (should (equal expected (funcall cells)))
+            (romacs-list-rows-sort column)
+            (should (equal (reverse expected) (funcall cells)))))))))
+
 (ert-deftest gnosis-dashboard-hardening-sort-link-labels ()
-  "SQL text order follows displayed link labels, including in list cells."
+  "Text order follows displayed link labels, including in list cells."
   (gnosis-test-with-db
     (gnosis-test--add-basic-thema "Bravo" "[[id:abc-123][Alpha]]" nil nil 1)
     (gnosis-test--add-basic-thema "[[id:abc-123][Alpha]]" "Bravo" nil nil 2)
@@ -240,6 +372,140 @@
                        (gnosis-test-dashboard--visible-ids)))
         ;; Alice's next row in the ascending list is Bob.
         (should (equal (nth 2 ids) (gnosis-dashboard--row-id)))))))
+
+(ert-deftest gnosis-dashboard-hardening-sorted-all-delete ()
+  "A marked row before point shifts the rank of the surviving successor."
+  (gnosis-test-with-db
+    (cl-loop for id from 1
+             for question in '("Bravo" "Delta" "Echo" "Charlie" "Alpha")
+             do (gnosis-test--add-basic-thema question "Answer" nil nil id))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (romacs-list-rows-sort 0)
+      (dolist (id '(5 4))
+        (gnosis-dashboard--goto-id id)
+        (gnosis-dashboard-mark-toggle))
+      (gnosis-dashboard--goto-id 4)
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+        (call-interactively (local-key-binding (kbd "d"))))
+      (romacs-list-rows-grow)
+      (should (equal '(1 2 3) (gnosis-dashboard--shown-ids)))
+      (should (equal 2 (gnosis-dashboard--row-id))))))
+
+(defun gnosis-test-dashboard--rank-fixture ()
+  "Seed different Keimenon and Answer orders, with ID 4 in the middle by answer."
+  (cl-loop for id from 1
+           for answer in '("Bravo" "Delta" "Echo" "Charlie" "Alpha")
+           do (gnosis-test--add-basic-thema (format "Q%d" (- 6 id)) answer nil nil id)))
+
+(defun gnosis-test-dashboard--delete-pair (before at)
+  "Mark BEFORE and AT, then delete both with point on AT."
+  (dolist (id (list before at))
+    (gnosis-dashboard--goto-id id)
+    (gnosis-dashboard-mark-toggle))
+  (gnosis-dashboard--goto-id at)
+  (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+    (call-interactively (local-key-binding (kbd "d"))))
+  (romacs-list-rows-grow))
+
+(ert-deftest gnosis-dashboard-hardening-rank-failed-switch ()
+  "A failed page read after sorting cannot replace the displayed Answer ranks."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--rank-fixture)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (romacs-list-rows-sort 2)
+      (let ((cache gnosis-dashboard--rank-cache)
+            (select (symbol-function 'sqlite-select)))
+        (should cache)
+        (cl-letf (((symbol-function 'sqlite-select)
+                   (lambda (db sql &rest args)
+                     (if (string-search "json_each" sql)
+                         (signal 'sqlite-locked-error '("database is locked"))
+                       (apply select db sql args)))))
+          (should-error (romacs-list-rows-sort 0) :type 'sqlite-error))
+        (should (equal '("Answer") (gnosis-test-dashboard--sort-key)))
+        (should (equal '(5 1 4 2 3) (gnosis-dashboard--shown-ids)))
+        (should (eq cache gnosis-dashboard--rank-cache)))
+      (gnosis-test-dashboard--delete-pair 5 4)
+      (should (equal '(1 2 3) (gnosis-dashboard--shown-ids)))
+      (should (= 2 (gnosis-dashboard--row-id))))))
+
+(ert-deftest gnosis-dashboard-hardening-rank-quit ()
+  "Quitting during key generation preserves the old page and permits a retry."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--rank-fixture)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (gnosis-dashboard--goto-id 3)
+      (let ((text (buffer-string)) (pos (point)) (view (romacs-list-rows-view))
+            (cell (symbol-function 'gnosis-dashboard--text-cell)) (count 0))
+        (cl-letf (((symbol-function 'gnosis-dashboard--text-cell)
+                   (lambda (value)
+                     (when (= (cl-incf count) 2) (setq quit-flag t))
+                     (funcall cell value))))
+          (should (eq 'quit (condition-case nil (romacs-list-rows-sort 0) (quit 'quit)))))
+        (should (= count 2))
+        (should (equal-including-properties text (buffer-string)))
+        (should (equal view (romacs-list-rows-view)))
+        (should (= pos (point)))
+        (should-not gnosis-dashboard--rank-cache))
+      (romacs-list-rows-sort 0)
+      (should (equal '(5 4 3 2 1) (gnosis-dashboard--shown-ids)))
+      (should (= 3 (gnosis-dashboard--row-id))))))
+
+(ert-deftest gnosis-dashboard-hardening-rank-cached-pages ()
+  "Send just each page to SQLite, sorting once until another connection writes."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--rank-fixture)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (let ((sorted (symbol-function 'gnosis-dashboard--sorted-ids))
+            (json (symbol-function 'gnosis-dashboard--json-ids))
+            (sorts 0) pages)
+        (cl-letf (((symbol-function 'gnosis-dashboard--sorted-ids)
+                   (lambda (&rest args) (cl-incf sorts) (apply sorted args)))
+                  ((symbol-function 'gnosis-dashboard--json-ids)
+                   (lambda (ids) (push ids pages) (funcall json ids))))
+          (let ((romacs-list-rows-limit 2))
+            (romacs-list-rows-sort 2)
+            (romacs-list-rows-first)
+            (should (equal '(5 1) (gnosis-dashboard--shown-ids))))
+          (let ((romacs-list-rows-slice 2)) (romacs-list-rows-grow))
+          (should (equal '(5 1 4 2 3) (gnosis-dashboard--shown-ids)))
+          (should (= sorts 1))
+          (should (member '(4 2) pages))
+          (should (member '(3) pages))
+          (should (seq-every-p (lambda (ids) (<= (length ids) 2)) pages))
+          (let ((other (sqlite-open gnosis-test--db-file)))
+            (unwind-protect
+                (gnosis-sqlite-execute other "UPDATE themata SET answer=? WHERE id=3" '(("A")))
+              (sqlite-close other)))
+          (should-not (romacs-list-rows-current-p))
+          (romacs-list-rows-redraw)
+          (romacs-list-rows-grow)
+          (should (= sorts 2))
+          (should (equal '(3 5 1 4 2) (gnosis-dashboard--shown-ids))))))))
+
+(ert-deftest gnosis-dashboard-hardening-rank-descending-subset ()
+  "In descending subsets use display order even when a save delayed redraw."
+  (dolist (deferred '(nil t))
+    (gnosis-test-with-db
+      (gnosis-test-dashboard--rank-fixture)
+      (gnosis-test-dashboard--with-view
+        (gnosis-dashboard-output-themata '(4 5 3 1))
+        (romacs-list-rows-sort 2)
+        (romacs-list-rows-sort 2)
+        (should (equal '(3 4 1 5) (gnosis-dashboard--shown-ids)))
+        (when deferred
+          (save-restriction
+            (narrow-to-region (point-min) (pos-bol 2))
+            (gnosis-dashboard-update-entry 3))
+          (should-not gnosis-dashboard--rank-cache))
+        (gnosis-test-dashboard--delete-pair 3 4)
+        (should (equal '(1 5) (gnosis-dashboard--shown-ids)))
+        (should (equal '(5 1) gnosis-dashboard-themata-current-ids))
+        (should (= 1 (gnosis-dashboard--row-id)))))))
 
 (ert-deftest gnosis-dashboard-hardening-sorted-native-edit-save ()
   "Edit and save re-sorts changed text and retires the previous source."

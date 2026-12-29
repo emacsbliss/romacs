@@ -44,16 +44,13 @@
                   (thema-ids &optional restore-id))
 (declare-function gnosis-dashboard-output-tags "gnosis-dashboard-tags" (&optional tags))
 (declare-function gnosis-dashboard-output-nodes "gnosis-dashboard-nodes" (&optional node-ids))
-(declare-function gnosis-dashboard-nodes--data "gnosis-dashboard-nodes" (&optional node-ids))
 (declare-function gnosis-dashboard-output-weak "gnosis-dashboard-nodes" (&optional node-ids))
 (declare-function gnosis-dashboard--rows-revert "gnosis-dashboard-rows" (buffer mode &rest args))
 
 (defconst gnosis-dashboard--views
   '((themata gnosis-dashboard-themata-mode gnosis-dashboard-themata-current-ids)
-    (tags gnosis-dashboard-tags-mode gnosis-dashboard-tags-current
-          gnosis-dashboard-tags--entries)
-    (nodes gnosis-dashboard-nodes-mode gnosis-dashboard-nodes-current-ids
-           gnosis-dashboard-nodes--data)
+    (tags gnosis-dashboard-tags-mode gnosis-dashboard-tags-current)
+    (nodes gnosis-dashboard-nodes-mode gnosis-dashboard-nodes-current-ids)
     (weak gnosis-dashboard-weak-mode gnosis-dashboard-weak-current-ids
           gnosis-dashboard-weak--entries))
   "Collection views: each (TYPE MODE IDS-VARIABLE ENTRIES-FUNCTION).
@@ -301,7 +298,13 @@ When non-nil, CURRENT-VALUES is a plist whose `:type' selects the view."
            (funcall revert-buffer-function nil t)
          (gnosis-dashboard-output-themata gnosis-dashboard-themata-current-ids)))
       ('tags
-       (gnosis-dashboard-output-tags))
+       (if (derived-mode-p 'gnosis-dashboard-tags-mode)
+           (funcall revert-buffer-function nil t)
+         (gnosis-dashboard-output-tags)))
+      ('nodes
+       (if (derived-mode-p 'gnosis-dashboard-nodes-mode)
+           (funcall revert-buffer-function nil t)
+         (gnosis-dashboard-output-nodes)))
       ('weak (gnosis-dashboard-output-weak))
       ('history
        (gnosis-dashboard-history)))))
@@ -318,7 +321,7 @@ without opening a replacement database or changing the view."
     (unless (and (not buffer-file-name)
                  (eq (car owner) (current-buffer))
                  (gnosis-dashboard--view)
-                 (or (not (derived-mode-p 'romacs-list-rows-mode)) romacs-list-rows--source)
+                 (or (not (derived-mode-p 'romacs-list-rows-mode)) (romacs-list-rows-source))
                  (eq (nth 1 owner) major-mode)
                  (eql (nth 2 owner) gnosis-dashboard--load-generation)
                  (eq (nth 3 owner) gnosis-dashboard--database)
@@ -531,8 +534,7 @@ unmarked rows and the header."
   "Highlight the row at point without changing selection."
   (gnosis-dashboard--mark-band (line-beginning-position) (gnosis-dashboard--row-end))
   (gnosis-dashboard--mark-indicator (line-beginning-position))
-  (when (fboundp 'romacs-list--sync-cursor-face)
-    (romacs-list--sync-cursor-face)))
+  (romacs-list-sync-cursor-face))
 
 (defun gnosis-dashboard--project-marks (beg end)
   "Project selected IDs onto newly rendered rows between BEG and END."
@@ -622,7 +624,8 @@ shown, refuse."
   "Sort function for numeric count columns.
 Compares ENTRY1 and ENTRY2 by converting string values to numbers."
   (let* ((col-name (car tabulated-list-sort-key))
-         (col-index (tabulated-list--column-number col-name)))
+         (col-index (seq-position tabulated-list-format col-name
+                                  (lambda (column name) (equal (car column) name)))))
     (< (string-to-number (aref (cadr entry1) col-index))
        (string-to-number (aref (cadr entry2) col-index)))))
 

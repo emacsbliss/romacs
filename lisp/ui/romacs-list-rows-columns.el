@@ -29,6 +29,10 @@ With nil, return to the source's own order.  Show WINDOW's row first."
     (romacs-list-rows--set-view (plist-put (copy-sequence view) :order order)
                                 (romacs-list-rows--window-spots (or window t)) 'sort)))
 
+(defun romacs-list-rows-set-order (order)
+  "Show the current view from its first row in explicit source ORDER."
+  (romacs-list-rows--set-view (plist-put (copy-sequence (romacs-list-rows-view)) :order order) nil))
+
 (defun romacs-list-rows--current-column ()
   "The column containing point, including its padding and gap."
   (or (assoc (get-text-property (point) 'tabulated-list-column-name) romacs-list-rows-columns)

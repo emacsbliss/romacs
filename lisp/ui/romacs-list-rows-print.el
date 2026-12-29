@@ -38,11 +38,27 @@ In `romacs-list-rows-table-mode'
 give each column a distinct name and, to make it sortable, a :sort key
 as the source's :order takes it.")
 
+(defvar-local romacs-list-rows-fit-columns-function nil
+  "Optional function of the available width returning columns for a new page.
+It can use the requested view to fit the sorted column.  The list installs
+the returned columns when replacing its displayed rows.")
+
 (defvar-local romacs-list-rows--source nil "The source whose rows the list shows.")
 (defvar-local romacs-list-rows--printed nil "The columns as `romacs-insert-rows' takes them.")
 
 (defvar-local romacs-list-rows--header-function nil
   "Function of the fitted columns returning the table's header line.")
+
+(defun romacs-list-rows-source ()
+  "Return the current list's source, or nil after retirement."
+  romacs-list-rows--source)
+
+(defun romacs-list-rows--subscribe (source changed)
+  "Switch to SOURCE, calling CHANGED with the buffer and changed IDs."
+  (let ((buffer (current-buffer)))
+    (when romacs-list-rows--source (romacs-rows-unlisten romacs-list-rows--source buffer))
+    (setq romacs-list-rows--source source)
+    (when source (romacs-rows-listen source buffer (lambda (ids) (funcall changed buffer ids))))))
 
 (defun romacs-list-rows--help-echo (window object pos)
   "Show the full text of the cell at POS in OBJECT in WINDOW."
@@ -85,6 +101,16 @@ as the source's :order takes it.")
             (setq rest (cdr rest) x (+ x (aref column 1) (plist-get options :gap)))
             (aset column 4 (plist-put options :pad `(display (space :align-to (,x . width)))))))))
     (vconcat fitted)))
+
+(defun romacs-list-rows--layout (width)
+  "Prepare the columns, print specification and header for WIDTH together."
+  (let* ((romacs-list-rows-columns
+          (if romacs-list-rows-fit-columns-function
+              (funcall romacs-list-rows-fit-columns-function width)
+            romacs-list-rows-columns))
+         (printed (romacs-list-rows--spec romacs-list-rows-columns width)))
+    (list romacs-list-rows-columns printed
+          (and romacs-list-rows--header-function (funcall romacs-list-rows--header-function printed)))))
 
 (defun romacs-list-rows--properties ()
   "The properties of a row's whole line, as `romacs-insert-rows' takes them."

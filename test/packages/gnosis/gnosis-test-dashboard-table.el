@@ -134,10 +134,11 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
              (list 4 (vector "Murmur of aortic stenosis radiates to the…? [variant 1]"
                              "" "carotids" "2027-02-13"))))
       (gnosis-dashboard-table-print)
-      (gnosis-dashboard-table-replace
-       1 (vector "Murmur of aortic stenosis radiates to the…?" "" "replaced" "2026-12-09"))
-      (gnosis-dashboard-table-append
-       (list (list 5 (vector "Appended with …?" "" "appended" "2026-12-10"))))
+      (setcar tabulated-list-entries
+              (list 1 (vector "Murmur of aortic stenosis radiates to the…?" "" "replaced" "2026-12-09")))
+      (setq tabulated-list-entries
+            (append tabulated-list-entries '((5 ["Appended with …?" "" "appended" "2026-12-10"]))))
+      (gnosis-dashboard-table-print t)
       (goto-char (point-min))
       (dotimes (row 5)
         (ert-info ((format "row %d" (1+ row)))
@@ -200,8 +201,8 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
       (should (equal (cdr case) (aref (tabulated-list-get-entry) 0))))
     (should-not (gnosis-dashboard-table-goto 8))
     (should-not (gnosis-dashboard-table-goto "missing"))
-    (gnosis-dashboard-table-replace "tag" ["renamed"])
-    (gnosis-dashboard-table-delete 7)
+    (setq tabulated-list-entries (cons '("tag" ["renamed"]) (cddr tabulated-list-entries)))
+    (gnosis-dashboard-table-print t)
     (should (equal '("tag" (practice . "s1"))
                    (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
     (gnosis-dashboard-table-goto "tag")
