@@ -64,12 +64,25 @@ pub(crate) struct Keep {
     pub head: u64,
 }
 
+/// Append LEN bytes of FILE at AT into BUF, counting them in READ.
+fn read_into(file: &File, at: u64, len: u64, buf: &mut Vec<u8>, read: &mut u64) -> io::Result<()> {
+    let extra = usize::try_from(len).map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?;
+    let old = buf.len();
+    let end = old.checked_add(extra).ok_or_else(|| io::Error::from(io::ErrorKind::OutOfMemory))?;
+    buf.resize(end, 0);
+    // HOST(pure): a positional read of a harness log the caller opened
+    if let Err(err) = file.read_exact_at(&mut buf[old..], at) {
+        buf.truncate(old);
+        return Err(err);
+    }
+    *read += len;
+    Ok(())
+}
+
 /// Read LEN bytes of FILE at AT, counting them in READ.
 fn read_at(file: &File, at: u64, len: u64, read: &mut u64) -> io::Result<Vec<u8>> {
-    let mut bytes = vec![0; usize::try_from(len).map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))?];
-    // HOST(pure): a positional read of a harness log the caller opened
-    file.read_exact_at(&mut bytes, at)?;
-    *read += len;
+    let mut bytes = Vec::new();
+    read_into(file, at, len, &mut bytes, read)?;
     Ok(bytes)
 }
 
@@ -210,9 +223,12 @@ pub(crate) struct Forward<'f> {
     /// Where the next line starts.
     start: u64,
     /// Between the next line's start and it lies no newline, none of it in
-    /// `buf` (what a reader before searched); `buf` holds the bytes from it.
+    /// `buf[pos..]` (what a reader before searched); `buf[pos..]` holds the
+    /// unread bytes from it.
     mid: u64,
     buf: Vec<u8>,
+    /// Start of the unread slice in `buf`.
+    pos: usize,
     /// The next line's newline, when a reader before found it.
     end: Option<u64>,
     /// Bytes read from the file.
@@ -228,7 +244,7 @@ impl<'f> Forward<'f> {
             Some(Frame::At(end)) => (end, Some(end)),
             None => (lo, None),
         };
-        Forward { file, hi, keep, chunk: CHUNK, start: lo, mid, buf: Vec::new(), end, read: 0 }
+        Forward { file, hi, keep, chunk: CHUNK, start: lo, mid, buf: Vec::new(), pos: 0, end, read: 0 }
     }
 
     /// Cap the initial prefetch chunk to CHUNK (at least `MIN_CHUNK`, at most `CHUNK`).
@@ -237,14 +253,30 @@ impl<'f> Forward<'f> {
         self
     }
 
+    /// Unread bytes buffered from `mid` onward.
+    fn unread(&self) -> &[u8] {
+        &self.buf[self.pos..]
+    }
+
     /// Bytes read from the file that are no longer buffered ahead.
     pub fn consumed(&self) -> u64 {
-        self.read.saturating_sub(self.buf.len() as u64)
+        self.read.saturating_sub(self.unread().len() as u64)
     }
 
     /// Where the lines not returned start.
     pub fn edge(&self) -> u64 {
         self.start
+    }
+
+    /// Shift any unread tail to the front of `buf` before refilling from disk.
+    fn compact(&mut self) {
+        if self.pos == 0 {
+            return;
+        }
+        let rem = self.buf.len() - self.pos;
+        self.buf.copy_within(self.pos.., 0);
+        self.buf.truncate(rem);
+        self.pos = 0;
     }
 
     /// The line after those returned, reading at most ALLOW more bytes.
@@ -256,19 +288,21 @@ impl<'f> Forward<'f> {
             if let Some(end) = self.end {
                 break Some(end);
             }
-            if let Some(i) = memchr::memchr(b'\n', &self.buf) {
+            if let Some(i) = memchr::memchr(b'\n', self.unread()) {
                 break Some(self.mid + i as u64);
             }
-            let high = self.mid + self.buf.len() as u64;
+            let unread = self.unread().len() as u64;
+            let high = self.mid + unread;
             if high >= self.hi {
                 break None;
             }
-            let want = self.chunk.max(self.buf.len() as u64).min(self.hi - high).min(allow);
+            let want = self.chunk.max(unread).min(self.hi - high).min(allow);
             if want == 0 {
                 return Ok(Next::Short(Frame::Beyond(high)));
             }
             allow -= want;
-            self.buf.extend(read_at(self.file, high, want, &mut self.read)?);
+            self.compact();
+            read_into(self.file, high, want, &mut self.buf, &mut self.read)?;
         };
         let start = self.start;
         let Some(end) = end else {
@@ -286,7 +320,7 @@ impl<'f> Forward<'f> {
     }
 
     /// The bytes of [START, START + WANT), reading the part before `mid`,
-    /// which `buf` does not hold, if ALLOW covers it.
+    /// which `buf[pos..]` does not hold, if ALLOW covers it.
     fn assemble(&mut self, (start, want): (u64, u64), allow: u64) -> io::Result<Option<Vec<u8>>> {
         let end = start + want;
         let lack = end.min(self.mid) - start;
@@ -294,15 +328,20 @@ impl<'f> Forward<'f> {
             return Ok(None);
         }
         let mut bytes = if lack > 0 { read_at(self.file, start, lack, &mut self.read)? } else { Vec::new() };
-        let held = index(end.saturating_sub(self.mid)).min(self.buf.len());
-        bytes.extend_from_slice(&self.buf[..held]);
+        let unread = self.unread();
+        let held = index(end.saturating_sub(self.mid)).min(unread.len());
+        bytes.extend_from_slice(&unread[..held]);
         Ok(Some(bytes))
     }
 
     /// Past what lies before NEXT, where the next line starts.
     fn advance(&mut self, next: u64) {
-        let drop = index(next - self.mid).min(self.buf.len());
-        self.buf.drain(..drop);
+        let drop = index(next - self.mid).min(self.unread().len());
+        self.pos += drop;
+        if self.pos == self.buf.len() {
+            self.buf.clear();
+            self.pos = 0;
+        }
         (self.start, self.mid, self.end) = (next, next, None);
     }
 }
@@ -450,5 +489,103 @@ mod tests {
         let mut fwd = Forward::new(&file, (0, size), None, ALL);
         assert!(matches!(fwd.next_line(4096).unwrap(), Next::Short(Frame::Beyond(4096))));
         assert_eq!(fwd.read, 4096);
+    }
+
+    fn build_mixed_log() -> Vec<u8> {
+        let mut text = Vec::new();
+        text.extend_from_slice(b"first\n\n");
+        let chunk = usize::try_from(MIN_CHUNK).unwrap();
+        // Exact MIN_CHUNK alignment on a newline, exercising empty-tail buffer clear.
+        let pad = chunk - text.len() - 1;
+        text.extend(std::iter::repeat_n(b'a', pad));
+        text.push(b'\n');
+        assert_eq!(text.len(), chunk);
+        // Short lines then one straddling the next MIN_CHUNK boundary (exercises compaction).
+        for i in 0..40 {
+            text.extend_from_slice(format!("line-{i:04}-payload-0123456789\n").as_bytes());
+        }
+        text.extend(std::iter::repeat_n(b'm', chunk + 333));
+        text.push(b'\n');
+        // Record longer than CHUNK, followed by short lines and a torn tail.
+        text.extend(std::iter::repeat_n(b'L', usize::try_from(CHUNK).unwrap() + 19));
+        text.extend_from_slice(b"\nafter-long\nfinal-torn");
+        text
+    }
+
+    #[test]
+    fn forward_cursor_compaction_matches_backward_and_tracks_io_across_chunks() {
+        let text = build_mixed_log();
+        let file = file_of(&text);
+        let size = text.len() as u64;
+        for keep in [ALL, Keep { whole: MIN_CHUNK, head: 24 }] {
+            let mut expected = backward(&file, (0, size), false, keep);
+            expected.reverse();
+            for chunk_cap in [MIN_CHUNK, MIN_CHUNK + 777, CHUNK] {
+                let mut fwd = Forward::new(&file, (0, size), None, keep).with_chunk(chunk_cap);
+                let mut got = Vec::new();
+                loop {
+                    let prev_consumed = fwd.consumed();
+                    match fwd.next_line(u64::MAX).unwrap() {
+                        Next::End => break,
+                        next => {
+                            assert!(fwd.consumed() >= prev_consumed);
+                            assert!(fwd.consumed() <= fwd.read);
+                            assert_eq!(fwd.consumed(), fwd.edge());
+                            got.push(shape(next).unwrap());
+                        }
+                    }
+                }
+                assert_eq!(got, expected, "chunk_cap={chunk_cap} keep={keep:?}");
+                assert_eq!((fwd.read, fwd.consumed(), fwd.edge()), (size, size, size));
+            }
+        }
+    }
+
+    #[test]
+    fn forward_tight_budget_and_resume_preserve_accounting_and_offsets() {
+        let mut text = b"short\n".to_vec();
+        text.extend(std::iter::repeat_n(b'b', usize::try_from(MIN_CHUNK).unwrap() + 500));
+        text.extend_from_slice(b"\nmid-1\nmid-2\n");
+        text.extend(std::iter::repeat_n(b'c', usize::try_from(MIN_CHUNK).unwrap() * 2 + 17));
+        text.extend_from_slice(b"\nend\n");
+        let file = file_of(&text);
+        let size = text.len() as u64;
+        let keep = Keep { whole: 64, head: 16 };
+        let expected = forward(&file, (0, size), keep);
+        for allow in [24u64, 64, 512, 4096] {
+            let (mut at, mut frame, mut got) = (0u64, None, Vec::new());
+            while at < size {
+                let mut fwd = Forward::new(&file, (at, size), frame, keep).with_chunk(MIN_CHUNK);
+                let next = fwd.next_line(allow).unwrap();
+                assert!(fwd.read <= allow, "read {} > allow {allow}", fwd.read);
+                assert!(fwd.consumed() <= fwd.read);
+                match next {
+                    Next::Short(next_frame) => {
+                        assert_ne!(Some(next_frame), frame, "framing made no progress at {at}");
+                        assert_eq!(fwd.edge(), at);
+                        assert_eq!(fwd.consumed(), 0);
+                        frame = Some(next_frame);
+                    }
+                    Next::End => break,
+                    other => {
+                        got.push(shape(other).unwrap());
+                        at = fwd.edge();
+                        frame = None;
+                    }
+                }
+            }
+            assert_eq!(got, expected, "allow={allow}");
+        }
+        // Resuming from Frame::Beyond when want spans both before and after `mid` in `buf[pos..]`.
+        let resume_at = 6u64;
+        let mut fwd = Forward::new(&file, (resume_at, size), Some(Frame::Beyond(resume_at + 100)), ALL);
+        match fwd.next_line(u64::MAX).unwrap() {
+            Next::Line(line) => {
+                assert_eq!(line.start, resume_at);
+                assert_eq!(line.bytes.len(), usize::try_from(MIN_CHUNK).unwrap() + 500);
+                assert!(line.bytes.iter().all(|&b| b == b'b'));
+            }
+            _ => panic!("expected full assembled line"),
+        }
     }
 }

@@ -2,6 +2,8 @@
 
 use super::starts::{ASKED, StartAnchor};
 use super::{End, Scan};
+use crate::engine::gap;
+use crate::engine::literals::LITERAL_SCAN_SPAN;
 use crate::engine::syntax_lead::{LeadMemo, SyntaxLead};
 use memchr::memmem::FinderRev;
 
@@ -12,7 +14,15 @@ impl Scan<'_, '_> {
         if self.matcher.filters_off() { return self.every_backward(start); }
         match program.anchor {
             StartAnchor::Text => return if self.last == 0 { self.candidate(0) } else { None },
-            StartAnchor::Line => return self.lines_backward(start),
+            StartAnchor::Line => {
+                if start - self.last >= LITERAL_SCAN_SPAN
+                    && let Some(finder) = subject.pattern.literals.line_backward(subject.pattern)
+                    && (!self.subject.more || finder.needle().len() - 1 <= subject.stop.saturating_sub(start))
+                {
+                    return self.line_literal_backward(start, finder);
+                }
+                return self.lines_backward(start);
+            }
             StartAnchor::None => {}
         }
         // What a match here would begin with is not all in the window.
@@ -74,5 +84,37 @@ impl Scan<'_, '_> {
             upper = pos + width - 1;
         }
         None
+    }
+
+    fn line_literal_backward(&mut self, start: usize, finder: &FinderRev<'_>) -> Option<End> {
+        let text = self.subject.text;
+        let needle = finder.needle();
+        let width = needle.len();
+        if start > 0 {
+            let lo = self.last.saturating_sub(1);
+            let mut upper = start.saturating_add(width - 1).min(self.subject.stop);
+            if width == 2 {
+                let second = needle[1];
+                while upper.saturating_sub(lo) >= 2 {
+                    let Some(offset) = memchr::memrchr(b'\n', &text[lo..upper - 1]) else { break };
+                    let pos = lo + offset + 1;
+                    if text[pos] == second && !self.inside_char(pos) && let Some(end) = self.candidate(pos) {
+                        return Some(end);
+                    }
+                    upper = pos;
+                }
+            } else {
+                while upper.saturating_sub(lo) >= width {
+                    let Some(offset) = finder.rfind(&text[lo..upper]) else { break };
+                    let hit = lo + offset;
+                    let pos = hit + 1;
+                    if !self.inside_char(pos) && let Some(end) = self.candidate(pos) { return Some(end); }
+                    // Keep overlapping occurrences.
+                    upper = hit + width - 1;
+                }
+            }
+            gap::pass(start.saturating_sub(self.last) / 16);
+        }
+        if self.last == 0 && !self.inside_char(0) { self.candidate(0) } else { None }
     }
 }
