@@ -13,6 +13,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::Instant};
 mod events;
 mod lisp;
 mod redisplay;
+mod retry;
 mod transport;
 
 /// Stable across passes and shared with Lisp's nested reads.
@@ -40,6 +41,7 @@ struct CommandLoop<'a> {
     view: View,
     previous: Shown,
     trigger: trigger::Trigger,
+    retries: retry::Retries,
     waits: TurnWaits,
     hover: crate::hover::Hover,
     finger: romacs_vm_gui::finger::Finger,
@@ -178,7 +180,7 @@ impl<'a> Session<'a> {
         // A live command's wait parks its turn. The loop resumes it when
         // the wait ends, while other buffers stay live.
         if live { vm.set_host_parking(true); }
-        Ok(CommandLoop { session: self, view, previous, trigger, waits: TurnWaits::default(), hover: crate::hover::Hover::default(),
+        Ok(CommandLoop { session: self, view, previous, trigger, retries: retry::Retries::default(), waits: TurnWaits::default(), hover: crate::hover::Hover::default(),
             finger: romacs_vm_gui::finger::Finger::default(), paint_timings })
     }
 }
