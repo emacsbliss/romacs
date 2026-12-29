@@ -91,7 +91,7 @@ No more of a long TEXT is read than can fill them."
 (defun romacs-agent-board-card--ask (row width)
   "What ROW needs of the user or why it failed, WIDTH columns wide, or nil."
   (when-let* ((tone (romacs-agent-board--tone row)))
-    (let* ((own (cddr (romacs-agent-summary-ask (plist-get row :summary))))
+    (let* ((own (nth 2 (romacs-agent-summary-ask (plist-get row :summary))))
            (key (romacs-agent-board--row-priority row))
            (text (romacs-agent-board-card--lines
                   (if (and own (eq key (plist-get row :key)) (not (string-blank-p own))) own (romacs-agent-board--ask row))

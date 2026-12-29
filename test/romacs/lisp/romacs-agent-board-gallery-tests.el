@@ -104,6 +104,46 @@ WIDTH columns wide."
         (should-not answered)
         (should (equal shown '(codex claude agy)))))))
 
+(ert-deftest romacs-agent-board-approves-plain-commands-with-harness-metadata ()
+  (romacs-agent-board-gallery-tests--with
+    (let ((session (gethash "approval" romacs-agent--sessions))
+          (romacs-agent-approval-policy 'ask)
+          shown answered)
+      (cl-letf (((symbol-function 'romacs-agent-show)
+                 (lambda (chat &rest _) (push (car (romacs-agent-asks chat)) shown)))
+                ((symbol-function 'romacs-agent-respond)
+                 (lambda (_ id allow &rest _) (when allow (push id answered)))))
+        (cl-flet ((agy (&rest extra)
+                    (let ((args (apply #'romacs-mcp--object "CommandLine" "make" "toolSummary" "Build" extra)))
+                      (list 1 "session/request_permission"
+                            (romacs-mcp--object "toolCall" (romacs-mcp--object "name" "run_command" "args" args)))))
+                  (claude (&rest extra)
+                    (romacs-mcp--object "tool_name" "Bash" "input"
+                                        (apply #'romacs-mcp--object "command" "make" "description" "Build" "timeout" 5000 extra)))
+                  (codex (cwd &rest extra)
+                    (list 2 "item/commandExecution/requestApproval"
+                          (apply #'romacs-mcp--object "threadId" "th" "turnId" "t" "itemId" "i" "command" "make" "cwd" cwd extra))))
+          (pcase-dolist
+              (`(,harness ,id ,wire)
+               `((agy "plain-agy" ,(agy))
+                 (claude "plain-claude" ,(claude "extra" :null))
+                 (codex "plain-codex" ,(codex "/w/romacs"))
+                 (agy "async" ,(agy "WaitMsBeforeAsync" 500))
+                 (claude "background" ,(claude "run_in_background" t))
+                 (claude "sandbox" ,(claude "dangerouslyDisableSandbox" t))
+                 (claude "unknown" ,(claude "extra" :false))
+                 (codex "permissions" ,(codex "/w/romacs" "additionalPermissions" (romacs-mcp--object "network" t)))
+                 (codex "elsewhere" ,(codex "/w/other"))))
+            (setf (romacs-agent-harness session) harness (romacs-agent-driver session) nil)
+            (romacs-agent--apply-approval-event session (romacs-agent-request-event session id wire))
+            (romacs-agent--summary-stale "approval")
+            (setq romacs-agent-board--listing nil)
+            (draw 120)
+            (romacs-list-goto "approval")
+            (romacs-agent-board-approve)))
+        (should (equal (nreverse answered) '("plain-agy" "plain-claude" "plain-codex")))
+        (should (equal (nreverse shown) '("async" "background" "sandbox" "unknown" "permissions" "elsewhere")))))))
+
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with

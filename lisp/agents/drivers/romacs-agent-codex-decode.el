@@ -219,8 +219,11 @@ own empty question as a tool approval under allow.  It gets no content."
                 (pcase method
                   ("mcpServer/elicitation/request" (romacs-agent--codex-mcp-approval params))
                   ("item/commandExecution/requestApproval"
-                   (list "Bash" (romacs-mcp--object "command" (romacs-agent--value (gethash "command" params))
-                                                   "cwd" (romacs-agent--value (gethash "cwd" params)))))
+                   ;; Strip the request envelope, keeping all command arguments for review.
+                   (let ((input (copy-hash-table params)))
+                     (dolist (key '("threadId" "turnId" "itemId" "approvalId" "reason" "commandActions" "availableDecisions"))
+                       (remhash key input))
+                     (list "Bash" input)))
                   ("item/fileChange/requestApproval"
                    (list "Edit" (romacs-mcp--object "grantRoot" (or (romacs-agent--value (gethash "grantRoot" params))
                                                                    :null))))

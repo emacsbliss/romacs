@@ -382,7 +382,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
 
 (ert-deftest romacs-agent-board-keys-approve ()
   (romacs-agent-board-tests--with
-    (mk "tool" "tool" 'waiting-approval 10 :driver-state '(:asks ("r1") :ask-says ("r1" "Bash" . "make")))
+    (mk "tool" "tool" 'waiting-approval 10 :driver-state '(:asks ("r1") :ask-says ("r1" "Bash" "make" command)))
     (mk "ask" "ask" 'waiting-approval 20 :driver-state '(:asks ("q1") :questions ("q1")))
     (romacs-agent-board-tests--board
       (let ((answered nil))
@@ -443,7 +443,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (_ id &rest _) (push id answered))))
           (romacs-agent-board-approve)
           (should-not answered)
-          (setf (romacs-agent-driver-state parent) '(:asks ("r") :ask-says ("r" "Bash" . "make install")))
+          (setf (romacs-agent-driver-state parent) '(:asks ("r") :ask-says ("r" "Bash" "make install" command)))
           (romacs-agent--summary-stale "p")
           (romacs-agent-board--redraw t)
           (should (string-search "make install" (buffer-string)))

@@ -157,9 +157,14 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
                   (romacs-mcp--object))))
     (pcase name
       ("run_command"
-       (list "Bash" (romacs-mcp--object "command" (or (romacs-agent--value (gethash "CommandLine" args))
-                                                      (romacs-agent--value (gethash "title" update)) "")
-                                        "description" (romacs-agent--value (gethash "toolSummary" args)))))
+       (let ((input (copy-hash-table args)))
+         ;; Rename the known arguments without losing the others at approval.
+         (remhash "CommandLine" input)
+         (remhash "toolSummary" input)
+         (puthash "command" (romacs-agent--value (gethash "CommandLine" args)) input)
+         (puthash "description" (or (romacs-agent--value (gethash "toolSummary" args))
+                                    (unless (gethash "command" input) (romacs-agent--value (gethash "title" update)))) input)
+         (list "Bash" input)))
       ("read_file" (list "Read" (romacs-agent--agy-tool-read-input args)))
       ("edit_file" (list "Edit" (romacs-agent--agy-edit-input args)))
       ("write_file"

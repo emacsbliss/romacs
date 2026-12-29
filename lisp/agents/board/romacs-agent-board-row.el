@@ -262,8 +262,8 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
     (cond ((romacs-agent-board--worker-asks-p row) (concat "worker: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
           ((and (memq key '(failed unstarted))
                 (or (romacs-agent-summary-failure-reason summary) (romacs-agent-board--reply row))))
-          ((and (cddr ask) (not (string-blank-p (cddr ask))))
-           (if (string-search "\n" (cddr ask)) (romacs-first-line (cddr ask)) (cddr ask)))
+          ((and (nth 2 ask) (not (string-blank-p (nth 2 ask))))
+           (if (string-search "\n" (nth 2 ask)) (romacs-first-line (nth 2 ask)) (nth 2 ask)))
           ((cadr ask) (romacs-agent-rows-name (cadr ask) t))
           ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "Review plan")
           (t (nth 2 (romacs-agent-ui--state-of key))))))
@@ -271,7 +271,7 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
 (defun romacs-agent-board--ask-more (row)
   "How many lines more than its first ROW's own request has, in words, or nil."
   (when-let* (((memq (plist-get row :key) '(approval question)))
-              (text (cddr (romacs-agent-summary-ask (plist-get row :summary))))
+              (text (nth 2 (romacs-agent-summary-ask (plist-get row :summary))))
               (more (cl-count ?\n text)) ((> more 0)))
     (concat "+" (romacs-counted more "line"))))
 
@@ -306,7 +306,7 @@ request how many lines more it has."
          (line (romacs-agent-board--align-right (concat romacs-agent-board--indent left suffix) right width t)))
     (when (eq (plist-get row :key) 'approval)
       (let ((ask (romacs-agent-summary-ask (plist-get row :summary))))
-        (when (and (cadr ask) (equal left (cddr ask)))
+        (when (and (eq (nth 3 ask) 'command) (equal left (nth 2 ask)))
           (put-text-property 0 (length line) 'romacs-agent-board-approval (car ask) line))))
     (if (or (not (eq left main)) (not (equal right project)))
         (propertize line 'help-echo (substring-no-properties (concat main suffix " · " project)))
