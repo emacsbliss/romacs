@@ -114,16 +114,8 @@ in the order they first reported; not a failed one a warning says."
               (reverse (bound-and-true-p romacs-progress-state))))
 
 (defun romacs-progress-view--fitted (step state room cell)
-  "STEP at STATE as a line painted in at most ROOM cells of CELL pixels.
-A font can paint words wider than their columns: they are cut until the
-line fits or none are left."
-  (let ((width room) line over)
-    (while (progn (setq line (romacs-progress-view--line step state width)
-                        over (- (ceiling (string-pixel-width line) cell) room))
-                  (and (> over 0) (> width 8)))
-      ;; It may have been narrower than it was let be.
-      (setq width (max 8 (- (min width (string-width line)) over))))
-    line))
+  "STEP at STATE as a line painted in at most ROOM cells of CELL pixels."
+  (romacs-truncate-painted (lambda (columns) (romacs-progress-view--line step state columns)) room (* room cell)))
 
 (defun romacs-progress-view--fit (buffer root)
   "Draw every step in BUFFER, the card's over ROOT: its (COLUMNS . LINES)."
