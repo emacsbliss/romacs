@@ -2,15 +2,20 @@
 //! too small for them clips the frame.
 use crate::{InputEvent, test_world::{Boot, editor}};
 use romacs_vm::{HostEvent, HostFrame, HostInput, Vm, WindowEnd};
+use std::{cell::RefCell, rc::Rc};
 
-/// A display that gives every top-level frame a window of its own.
-struct Windows;
+/// A display that gives every top-level frame a window of its own, and what
+/// the next read finds.
+#[derive(Default)]
+struct Windows(Rc<RefCell<Option<HostEvent>>>);
 
 impl HostInput for Windows {
     fn top_level_frames(&mut self) -> bool { true }
     fn input_pending(&mut self) -> bool { false }
     fn redisplay(&mut self, _: HostFrame<'_>) -> Result<Vec<WindowEnd>, String> { Ok(Vec::new()) }
-    fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<HostEvent, String> { Ok(HostEvent::Timeout) }
+    fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<HostEvent, String> {
+        Ok(self.0.take().unwrap_or(HostEvent::Timeout))
+    }
 }
 
 /// A session on a display, without which a window centres no page.
@@ -18,7 +23,7 @@ fn session() -> Vm {
     let mut vm = editor(Boot::LOADUP.frame, "resize");
     vm.set_display_host(Some(Box::new(romacs_vm_gui::fonts::Display::new().unwrap())));
     assert!(vm.open_display());
-    vm.set_host_input(Some(Box::new(Windows)));
+    vm.set_host_input(Some(Box::new(Windows::default())));
     vm.eval_source(PROBE).unwrap();
     vm
 }
@@ -31,10 +36,15 @@ fn arranged(vm: &mut Vm, form: &str) -> u64 {
     u64::try_from(vm.eval_source("(frame-id tested)").unwrap().as_integer().unwrap()).unwrap()
 }
 
-/// ROOT's native window is WIDTH by HEIGHT, and it is drawn.
+/// ROOT's native window is WIDTH by HEIGHT, and it is drawn at what it is by then.
 fn resized(vm: &mut Vm, root: u64, (width, height): (u32, u32)) {
     let event = InputEvent::WindowResize { width, height, scale_factor: 1.0, emacs_frame_id: root };
     super::window_event(vm, &event, root).unwrap();
+    drawn(vm, root);
+}
+
+fn drawn(vm: &mut Vm, root: u64) {
+    let (width, height) = vm.host_size(root).unwrap();
     vm.frame_snapshot_of(root, width, height).unwrap();
 }
 
@@ -51,6 +61,12 @@ const PROBE: &str = "(progn (defvar tested (selected-frame))
     (list (window-pixel-width (frame-root-window tested))
           (+ (window-pixel-height (frame-root-window tested)) (window-pixel-height (minibuffer-window tested)))
           (mapcar (lambda (w) (list (window-pixel-edges w) (romacs--window-room w t))) (window-list tested t))))
+  (defun fixed-below (pixels)
+    (with-selected-frame tested
+      (set-window-buffer (setq fixed (split-window nil (- pixels) 'below t)) (get-buffer-create \"fixed\"))
+      (with-current-buffer \"fixed\" (setq window-size-fixed 'height))
+      (setq height (window-pixel-height fixed))))
+  (defun fixed-kept () (= (window-pixel-height fixed) height))
   (defun roomy ()
     (let ((ok t))
       (dolist (w (window-list tested t) ok)
@@ -96,13 +112,71 @@ fn a_fixed_window_keeps_its_height_as_its_frame_shrinks_and_grows() {
     for other in [false, true] {
         let root = arranged(&mut vm, if other { "(setq tested (romacs--create-frame nil))" } else { "nil" });
         resized(&mut vm, root, (1000, 1000));
-        vm.eval_source("(with-selected-frame tested
-          (set-window-buffer (setq fixed (split-window nil -240 'below t)) (get-buffer-create \"fixed\"))
-          (with-current-buffer \"fixed\" (setq window-size-fixed 'height))
-          (setq height (window-pixel-height fixed)))").unwrap();
+        vm.eval_source("(fixed-below 240)").unwrap();
         for height in [1000, 600, 320, 1000] {
             resized(&mut vm, root, (1000, height));
-            assert!(holds(&mut vm, "(= (window-pixel-height fixed) height)"), "other frame {other}, {height} high: {}", probe(&mut vm));
+            assert!(holds(&mut vm, "(fixed-kept)"), "other frame {other}, {height} high: {}", probe(&mut vm));
         }
     }
+}
+
+/// A native window that changes again while window.el resizes its windows:
+/// the later size stands, and the windows are resized for it alone.
+#[test]
+fn a_resize_during_another_stands() {
+    let mut vm = session();
+    let next = Rc::new(RefCell::new(None));
+    vm.set_host_input(Some(Box::new(Windows(next.clone()))));
+    let root = arranged(&mut vm, "nil");
+    resized(&mut vm, root, (1000, 900));
+    vm.eval_source("(progn (fixed-below 300) (setq resize-mini-windows nil)
+        (advice-add 'window--fit-root-window :before (lambda (&rest _) (when reads (setq reads nil) (setq read (read-event nil nil 5))))))").unwrap();
+    for grown in [0, 60] {
+        vm.eval_source(&format!("(progn (window--resize-mini-window (minibuffer-window) {grown}) (setq reads t))")).unwrap();
+        let before = probe(&mut vm);
+        next.replace(Some(HostEvent::Resize { width: 1000, height: 730, scale: 1.0 }));
+        resized(&mut vm, root, (1000, 600));
+        assert_eq!(vm.root_size(root), Some((1000, 730)), "{grown}: {}", probe(&mut vm));
+        resized(&mut vm, root, (1000, 900));
+        assert_eq!(probe(&mut vm), before, "mini-window grown by {grown}");
+    }
+}
+
+/// A docked mini-window that grew gives its room back before the windows are
+/// clipped, and takes none for good.
+#[test]
+fn a_fixed_window_has_its_height_back_under_a_tall_mini_window() {
+    let mut vm = session();
+    let root = arranged(&mut vm, "nil");
+    resized(&mut vm, root, (1000, 800));
+    vm.eval_source("(progn (fixed-below 256) (setq resize-mini-windows nil) (window--resize-mini-window (minibuffer-window) 300))").unwrap();
+    let before = probe(&mut vm);
+    for (height, laid_out) in [(150, 800), (500, 500), (150, 500), (800, 800)] {
+        resized(&mut vm, root, (1000, height));
+        assert_eq!(vm.root_size(root), Some((1000, laid_out)), "{height}: {}", probe(&mut vm));
+    }
+    assert_eq!(probe(&mut vm), before);
+    vm.eval_source("(window--resize-mini-window (minibuffer-window) -300)").unwrap();
+    assert!(holds(&mut vm, "(fixed-kept)"), "{}", probe(&mut vm));
+}
+
+/// window.el says once that a frame is clipped, whatever is typed in it, and
+/// is asked again as its windows no longer have to keep their size.
+#[test]
+fn a_clipped_frame_is_fit_again_only_once_its_windows_changed() {
+    let mut vm = session();
+    let root = arranged(&mut vm, "nil");
+    resized(&mut vm, root, (1000, 800));
+    vm.eval_source("(progn (fixed-below 300) (setq asked 0)
+        (advice-add 'window--fit-root-window :before (lambda (&rest _) (setq asked (1+ asked)))))").unwrap();
+    resized(&mut vm, root, (1000, 200));
+    for _ in 0..20 {
+        vm.eval_source("(insert \"text\\n\")").unwrap();
+        drawn(&mut vm, root);
+    }
+    assert_eq!(vm.eval_source("asked").unwrap().as_integer(), Ok(1));
+    assert_eq!(vm.root_size(root), Some((1000, 800)));
+    vm.eval_source("(with-current-buffer \"fixed\" (setq window-size-fixed nil))").unwrap();
+    drawn(&mut vm, root);
+    assert_eq!(vm.root_size(root), Some((1000, 200)));
 }

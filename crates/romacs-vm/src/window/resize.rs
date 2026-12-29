@@ -2,13 +2,28 @@
 //! frame keeps as it comes (`TopGeometry::host`). Its windows are laid out at
 //! it where they fit, and else keep the layout they had along that axis, which
 //! the host clips (`window_geometry::fit_extent`).
-use romacs_core::window_geometry::{self, CellRoom, CellSize, SplitAxis};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::{Result, Value, Vm};
+use romacs_core::window_geometry::{self, CellRoom, CellSize, Rect, SplitAxis, TopFrameChrome};
+
+use crate::{Result, Value, Vm, frame::MiniHeight};
 
 /// window.el's part of a resize: whether it left the root window's tree
-/// prepared, and `clip` where windows that keep their size leave no room.
-const FIT: &str = "(lambda (root delta horizontal) (and (fboundp 'window--fit-root-window) (window--fit-root-window root delta horizontal)))";
+/// prepared, and `clip` where windows that keep their size leave no room, or
+/// it failed.
+const FIT: &str = "(lambda (root delta horizontal) (and (fboundp 'window--fit-root-window)
+    (condition-case err (window--fit-root-window root delta horizontal)
+      (error (message \"Error resizing the windows: %S\" err) 'clip))))";
+
+/// What window.el made of a tree's new extent along an axis.
+enum Fit {
+    /// The tree is prepared for it.
+    Prepared,
+    /// The windows divide it by their shares.
+    Shares,
+    /// They keep what they have: some keep their size, or it failed or was quit.
+    Keep,
+}
 
 impl Vm {
     /// The selected frame's top-level frame has a native window of WIDTH by
@@ -32,25 +47,28 @@ impl Vm {
 
     /// The native window of the top-level frame whose id is ID is WIDTH by
     /// HEIGHT, whichever frame is selected. window.el resizes its windows,
-    /// which keeps the size of those that have one of their own.
+    /// which keeps the size of those that have one of their own. A clipped
+    /// frame asks it again once something its answer rests on changed.
     ///
     /// # Errors
     /// Returns an error for an unknown or child frame, or one deleted by the
     /// Lisp this runs. A size too small for the windows is none.
     pub fn resize_root(&mut self, id: u64, width: u32, height: u32) -> Result<()> {
-        let root = self.root_of_id(id)?;
-        let host = std::mem::replace(&mut self.top_geometry_mut(root)?.host, (width, height));
+        let (root, host) = (self.root_of_id(id)?, (width, height));
+        let before = std::mem::replace(&mut self.top_geometry_mut(root)?.host, host);
         // A default face refused for want of room may have it now.
-        if host != (width, height) && let Some((revision, _)) = &mut self.window_state.measured { *revision = None; }
-        let laid = self.top_geometry(root)?;
-        let (line, column) = self.canonical_cell();
-        let cell = CellSize { line, column };
-        let mut size = self.fitted_size(root, (width, height), cell)?;
-        // REENTRY(fit_root_along, clean): sizes are plain; the frame is found again by its id after it
-        if !self.fit_root_along(id, i64::from(size.0) - i64::from(laid.width), true)? { size.0 = laid.width; }
-        // REENTRY(fit_root_along, clean): sizes are plain; the frame is found again by its id after it
-        if !self.fit_root_along(id, i64::from(size.1) - i64::from(laid.height), false)? { size.1 = laid.height; }
-        self.lay_out_root(self.frame_of_id(id)?, size, cell)
+        if before != host && let Some((revision, _)) = &mut self.window_state.measured { *revision = None; }
+        let native = self.top_geometry(root)?;
+        if native.laid_out() == host { return self.lay_out_root(root, host, self.cell()); }
+        if native.answered.is_some() && native.answered == Some(self.fit_stamp(root)?) { return Ok(()); }
+        let mini = self.shrink_mini(root)?;
+        // REENTRY(fit_root, clean): the sizes are plain; the frame is found again by its id after it
+        let settled = self.fit_root(id, host);
+        let root = self.frame_of_id(id)?;
+        if let Some(mini) = mini { self.regrow_mini(root, mini)?; }
+        let clipped = self.top_geometry(root)?.laid_out() != host;
+        self.top_geometry_mut(root)?.answered = if settled? && clipped { Some(self.fit_stamp(root)?) } else { None };
+        Ok(())
     }
 
     /// Lay every top-level frame out in canonical characters CELL, and whether
@@ -62,7 +80,7 @@ impl Vm {
         let (mut showing, mut sizes) = (vec![], vec![]);
         for root in self.top_frames() {
             let native = self.top_geometry(root)?;
-            let (laid_out, least) = ((native.width, native.height), self.least_root_size(root, cell)?);
+            let (laid_out, least) = (native.laid_out(), self.least_root_size(root, cell)?);
             if self.frame(root)?.visible { showing.push(CellRoom { host: native.host, laid_out, least }); }
             sizes.push((root, (laid_out.0.max(least.0), laid_out.1.max(least.1))));
         }
@@ -99,34 +117,122 @@ impl Vm {
         Ok((least(SplitAxis::Horizontal).saturating_add(border), height.saturating_add(border)))
     }
 
-    /// The root window of the top-level frame whose id is FRAME.
-    fn root_window_of_id(&self, frame: u64) -> Result<Value> {
-        Ok(self.frame(self.frame_of_id(frame)?)?.root)
+    /// The canonical character cell.
+    fn cell(&self) -> CellSize { CellSize { line: self.window_state.line, column: self.window_state.column } }
+
+    /// ROOT's docked mini-window gives back what it grew by, so its windows
+    /// have the sizes they are resized from: the height it had, if it did.
+    fn shrink_mini(&mut self, root: Value) -> Result<Option<MiniHeight>> {
+        let native = self.top_geometry(root)?;
+        if native.mini_reserved <= self.window_state.line { return Ok(None); }
+        self.top_geometry_mut(root)?.mini = MiniHeight::LINE;
+        self.relayout_top_frame(root)?;
+        Ok(Some(native.mini))
     }
 
-    /// Whether FRAME's windows take DELTA more pixels along an axis, resized
-    /// by window.el where it is loaded. False leaves them as they were. What
-    /// it did not divide, the layout after it divides by their shares.
-    fn fit_root_along(&mut self, frame: u64, delta: i64, horizontal: bool) -> Result<bool> {
-        let root = self.root_window_of_id(frame)?;
-        let w = self.window(root)?;
-        let (size, edge) = (i64::from(w.extent(horizontal)) + delta, w.origin(horizontal));
-        let (Ok(size), false, false) = (u32::try_from(size), delta == 0, w.live()) else { return Ok(true) };
-        // REENTRY(call_prepared_source_raw, clean): its arguments are rooted by the call; the root window is read again from the host frame after it
-        let Ok(answer) = self.call_prepared_source_raw(FIT, &[root, Value::integer(delta)?, Value::from_bool(horizontal)]) else { return Ok(true) };
-        if answer == self.intern("clip") { return Ok(false); }
-        if answer != Value::NIL {
-            let root = self.root_window_of_id(frame)?;
-            self.apply_prepared_size(root, horizontal, size, edge)?;
+    /// ROOT's mini-window is MINI high again, where there is room, unless
+    /// Lisp grew it meanwhile.
+    fn regrow_mini(&mut self, root: Value, mini: MiniHeight) -> Result<()> {
+        let line = self.window_state.line;
+        let native = self.top_geometry_mut(root)?;
+        if native.mini.pixels(line) > line { return Ok(()); }
+        native.mini = mini;
+        self.relayout_top_frame(root)
+    }
+
+    /// Lay the frame whose id is ID out for its native window, HOST, one axis
+    /// after the other. False if Lisp kept changing what this rests on. A
+    /// native window that changed meanwhile was laid out for as it did.
+    fn fit_root(&mut self, id: u64, host: (u32, u32)) -> Result<bool> {
+        for horizontal in [true, false] {
+            // REENTRY(fit_root_along, clean): the id and axis are plain
+            let mut settled = self.fit_root_along(id, horizontal)?;
+            if !settled && self.host_size(id) == Some(host) {
+                // REENTRY(fit_root_along, clean): the id and axis are plain
+                settled = self.fit_root_along(id, horizontal)?;
+            }
+            if !settled { return Ok(false); }
         }
         Ok(true)
+    }
+
+    /// Lay the frame whose id is ID out at its native window's extent along
+    /// one axis, or as near as its windows fit. False, with nothing done, if
+    /// the Lisp this runs changed what it had read.
+    fn fit_root_along(&mut self, id: u64, horizontal: bool) -> Result<bool> {
+        let (root, cell) = (self.frame_of_id(id)?, self.cell());
+        let native = self.top_geometry(root)?;
+        let laid = native.laid_out();
+        let wanted = if horizontal { (native.host.0, laid.1) } else { (laid.0, native.host.1) };
+        let mut size = self.fitted_size(root, wanted, cell)?;
+        let extent = self.root_window_rect(root, size, cell)?.extent(SplitAxis::from_horizontal(horizontal));
+        let tree = self.frame(root)?.root;
+        let w = self.window(tree)?;
+        let (delta, edge) = (i64::from(extent) - i64::from(w.extent(horizontal)), w.origin(horizontal));
+        if delta != 0 && !w.live() {
+            let read = self.fit_stamp(root)?;
+            // REENTRY(ask_fit, clean): what this keeps is plain; the frame and its tree are found again by the id after it
+            let fit = self.ask_fit(tree, delta, horizontal)?;
+            let root = self.frame_of_id(id)?;
+            if self.fit_stamp(root)? != read { return Ok(false); }
+            match fit {
+                Fit::Prepared => { self.apply_prepared_size(self.frame(root)?.root, horizontal, extent, edge)?; }
+                Fit::Shares => {}
+                Fit::Keep => size = laid,
+            }
+        }
+        self.lay_out_root(self.frame_of_id(id)?, size, cell)?;
+        Ok(true)
+    }
+
+    /// What window.el makes of DELTA more pixels for TREE along an axis. Its
+    /// quit ends it alone, or waits for the command this runs in.
+    fn ask_fit(&mut self, tree: Value, delta: i64, horizontal: bool) -> Result<Fit> {
+        let arguments = [tree, Value::integer(delta)?, Value::from_bool(horizontal)];
+        // REENTRY(call_prepared_source_raw, clean): its arguments are rooted by the call; its answer is a symbol
+        let (answer, _) = self.host_lisp(|vm| vm.call_prepared_source_raw(FIT, &arguments));
+        Ok(match answer {
+            Ok(Value::NIL) => Fit::Shares,
+            Ok(Value::TRUE) => Fit::Prepared,
+            _ => Fit::Keep,
+        })
+    }
+
+    /// Where ROOT's root window goes in a layout of SIZE, its mini-window one
+    /// line high.
+    fn root_window_rect(&self, root: Value, size: (u32, u32), cell: CellSize) -> Result<Rect> {
+        let (width, height) = self.host_inner(root, size.0, size.1).unwrap_or((0, 0));
+        let chrome = TopFrameChrome { mini_rows: cell.line, ..self.top_frame_chrome(root, width, height, cell)? };
+        Ok(window_geometry::plan_top_frame_bands(chrome).root_rect)
+    }
+
+    /// What window.el's answer for ROOT rests on, as one number: its native
+    /// window, its layout, what every window's body depends on, and which
+    /// windows keep their size.
+    fn fit_stamp(&mut self, root: Value) -> Result<u64> {
+        let native = self.top_geometry(root)?;
+        let mut stamp = DefaultHasher::new();
+        (native.host, native.laid_out(), self.host_border(root), self.tab_bar_lines(root)).hash(&mut stamp);
+        self.window_change_signature()?.0.hash(&mut stamp);
+        let (fixed, preserved) = (self.slot("window-size-fixed"), self.intern("window-preserved-size"));
+        let mut windows = vec![self.frame(root)?.root];
+        while let Some(v) = windows.pop() {
+            let w = self.window(v)?;
+            w.id.hash(&mut stamp);
+            windows.extend(&w.children);
+            let buffer = w.buffer;
+            let kept = w.parameters.iter().find_map(|&(name, value)| (name == preserved).then_some(value));
+            if buffer != Value::NIL { self.value_in_buffer(fixed, buffer)?.0.hash(&mut stamp); }
+            // (BUFFER WIDTH HEIGHT), for that buffer alone.
+            for value in self.list_values(kept.unwrap_or(Value::NIL))? { (value == buffer, value.integer_value()).hash(&mut stamp); }
+        }
+        Ok(stamp.finish())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::MiniHeight;
 
     struct Display;
     impl crate::DisplayHost for Display {
@@ -210,6 +316,33 @@ mod tests {
             vm.resize_root(id, width, height).unwrap();
         }
         assert_eq!(sizes(&vm), [(800, 600), (60, 50), (60, 30)]);
+    }
+
+    /// Windows window.el fails to resize keep their layout, and it is said.
+    #[test]
+    fn windows_that_cannot_be_resized_keep_their_layout() {
+        let (mut vm, root) = crowded();
+        let id = vm.selected_root_id();
+        vm.install_lisp_prelude().unwrap();
+        let sizes = |vm: &Vm| {
+            let mut windows = vec![];
+            vm.build_plan_node(vm.frame(root).unwrap().root, &mut windows).unwrap();
+            windows.iter().map(|&w| vm.window(w).map(|w| (w.width, w.height)).unwrap()).collect::<Vec<_>>()
+        };
+        let before = sizes(&vm);
+        vm.eval_source("(defun window--fit-root-window (&rest _) (error \"Cannot\"))").unwrap();
+        vm.resize_root(id, 800, 400).unwrap();
+        assert_eq!((sizes(&vm), vm.root_size(id)), (before, Some((800, 600))));
+        assert_eq!(vm.eval_source("(current-message)").unwrap().display().unwrap(), "\"Error resizing the windows: (error \\\"Cannot\\\")\"");
+    }
+
+    #[test]
+    fn an_empty_character_cell_is_refused() {
+        let (mut vm, root) = crowded();
+        for (line, column) in [(0, 10), (20, 0)] {
+            assert!(vm.set_frame_geometry(700, 500, line, column).is_err());
+            assert_eq!((vm.canonical_cell(), vm.top_geometry(root).unwrap().laid_out()), ((20, 10), (800, 600)));
+        }
     }
 
     // CELL(Plain): the character it measures, and how often it was asked.

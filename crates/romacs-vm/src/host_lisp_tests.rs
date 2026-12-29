@@ -68,6 +68,23 @@ fn a_quit_no_key_asked_for_ends_no_call_as_stuck() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// A C-g that ends window.el's part of a resize leaves the windows as they
+/// were, and still quits the command it was typed in.
+#[test]
+fn a_resize_that_is_quit_keeps_the_layout() {
+    for command in [true, false] {
+        let mut host = Host::new();
+        host.vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+        host.vm.eval_source_raw("(progn (set-window-new-pixel (selected-window) 300)
+            (split-window-internal (selected-window) 280 nil 0.5) (defun window--fit-root-window (&rest _) (run-away)))").unwrap();
+        let id = host.vm.selected_root_id();
+        if command { host.vm.mutator.quit.set_busy_state(crate::quit::BusyState::Command); }
+        host.pressed(if command { 1 } else { 2 }, |vm| vm.resize_root(id, 800, 400)).unwrap();
+        assert_eq!((host.vm.root_size(id), host.vm.host_size(id)), (Some((800, 600)), Some((800, 400))), "command {command}");
+        assert_eq!(host.vm.quit_waits(), command);
+    }
+}
+
 /// A call's budget spent quits as a C-g does (`romacs--call-deadline`).
 #[test]
 fn a_spent_budget_ends_no_call_as_stuck() {

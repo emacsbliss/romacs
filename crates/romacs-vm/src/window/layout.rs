@@ -206,7 +206,7 @@ impl Vm {
 
     /// Top-level frame ROOT's text area for a native WIDTH by HEIGHT, its
     /// tab bar included: what GNU's window coordinates span.
-    fn host_inner(&self, root: Value, width: u32, height: u32) -> Option<(u32, u32)> {
+    pub(super) fn host_inner(&self, root: Value, width: u32, height: u32) -> Option<(u32, u32)> {
         window_geometry::frame_inner_size(width, height, self.host_border(root))
     }
 
