@@ -440,7 +440,9 @@ non-nil means return old filename."
   (with-silent-modifications
     (remove-text-properties
      (point-min) (point-max)
-     '(front-sticky nil rear-nonsticky nil read-only nil keymap nil)))
+     '(front-sticky nil rear-nonsticky nil read-only nil keymap nil))
+    ;; Those of the headings went as well.
+    (when dired-make-directory-clickable (dired--make-directory-clickable)))
   (when wdired-search-replace-filenames
     (remove-function (local 'isearch-search-fun-function)
                      #'dired-isearch-search-filenames)
