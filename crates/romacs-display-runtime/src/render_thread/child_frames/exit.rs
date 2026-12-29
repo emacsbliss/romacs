@@ -12,18 +12,19 @@
 //! drawn above it, a frame or another ghost, however the stack is
 //! renumbered after (`below`); a frame shown again takes its ghost's place,
 //! easing in from the ghost's last drawn look; without motion every ghost
-//! vanishes.  The render pass records what it drew once it succeeds
+//! vanishes, and so does that of a layer another takes the place of
+//! (`swap`).  The render pass records what it drew once it succeeds
 //! (`ChildFrameManager::note_pass`), and drops each ghost it showed no more;
 //! the loop pass begins their fades with the reveals (`begin_pending`).
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use romacs_display_protocol::PresentedClip;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
+use romacs_display_protocol::{PresentedClip, RootSurfaceRect};
 
-use super::reveal::{Look, ease_out_cubic};
+use super::reveal::{Look, Reveal, ease_out_cubic};
 use super::{ChildFrameEntry, ChildFrameManager};
 
 /// How long an exit takes.  `romacs-sides--fade` (romacs-sides.el) must be
@@ -38,7 +39,8 @@ pub(crate) struct ExitingChildFrame {
     /// The frame as it was last drawn: its picture, place and clip; its
     /// `last_drawn` the ghost's own.
     pub entry: ChildFrameEntry,
-    /// The opacity and offset its fade starts from: the frame's last drawn.
+    /// The opacity and offset its fade starts from: the frame's last drawn,
+    /// but transparent once another took its place (`swap`).
     from: Look,
     /// When its fade started; None until the loop's next pass.
     start: Option<EventTime>,
@@ -93,6 +95,24 @@ impl ExitingChildFrame {
     fn faded(&self, sample: FrameSample) -> bool {
         self.start.is_some_and(|start| sample.since_at_presentation(start) >= EXIT)
     }
+
+    /// Whether no pass has drawn since its frame was dismissed.
+    fn just_left(&self) -> bool {
+        self.entry.last_drawn.as_ref().is_some_and(|drawn| (drawn.alpha, drawn.offset_y) == self.from)
+    }
+}
+
+/// Whether layer NEW takes the place of layer OLD: each covers the other's
+/// centre, so a toast does not replace the drawer it lies on.  Text on the
+/// page, which has no fill, is no layer, and a transparent one hides nothing.
+fn takes_place(new: &ChildFrameEntry, old: &ChildFrameEntry) -> bool {
+    let (PresentedClip::Rect(a), PresentedClip::Rect(b)) = (new.clip_in_root, old.clip_in_root) else { return false };
+    let on_centre = |a: RootSurfaceRect, b: RootSurfaceRect| {
+        let (x, y) = (b.x() + b.width() / 2.0 - a.x(), b.y() + b.height() / 2.0 - a.y());
+        (0.0..a.width()).contains(&x) && (0.0..a.height()).contains(&y)
+    };
+    let filled = new.frame.background_alpha > 0.0 && old.frame.background_alpha > 0.0;
+    filled && new.applied_frame_alpha > 0.0 && on_centre(a, b) && on_centre(b, a)
 }
 
 impl ChildFrameManager {
@@ -135,6 +155,18 @@ impl ChildFrameManager {
     fn reanchor(&mut self, gone: u64, to: Option<u64>) {
         for ghost in self.exiting.values_mut().filter(|ghost| ghost.below == Some(gone)) {
             ghost.below = to;
+        }
+    }
+
+    /// Before a pass draws what changed since the last: where a new layer
+    /// takes the place of one that left, the new one is whole at once and the
+    /// old one gone, its ghost only keeping its place in the order.
+    pub(crate) fn swap(&mut self) {
+        for old in self.exiting.values_mut().filter(|ghost| ghost.just_left()) {
+            for new in self.frames.values_mut().filter(|new| new.last_drawn.is_none() && takes_place(new, &old.entry)) {
+                new.reveal = Reveal::Settled;
+                old.from.0 = 0.0;
+            }
         }
     }
 

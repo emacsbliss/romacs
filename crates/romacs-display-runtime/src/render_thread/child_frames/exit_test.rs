@@ -49,6 +49,7 @@ fn manager() -> ChildFrameManager {
 /// The render pass at AT, presented a frame later: every frame and ghost
 /// drawn where it shows, as `render_frame_content_overlays` records it.
 fn pass(frames: &mut ChildFrameManager, at: EventTime) {
+    frames.swap();
     let (mut drawn, mut unseen) = (Vec::new(), Vec::new());
     for item in frames.drawing_order() {
         let shows = frames.drawn(item, late(at)).is_some_and(|(entry, (alpha, dy))| alpha > 0.0 && entry.risen_clip(dy).is_some());
@@ -388,4 +389,149 @@ fn a_frame_shown_and_hidden_again_before_a_draw_keeps_its_frozen_picture() {
     let ghost = &frames.exiting[&9];
     assert!(ghost.entry.frame == painted, "still its frozen picture");
     assert_eq!(ghost.from, last, "from where its last ghost was drawn");
+}
+
+/// Frame ID, W by 40 pixels at X, Y and rank Z, FILL opaque: 0 for text on
+/// the page, 1 for a layer.
+fn sized(id: u64, w: f32, at: (f32, f32, i32), fill: f32) -> FrameGlyphBuffer {
+    let mut frame = FrameGlyphBuffer::with_size(w, 40.0);
+    placed(&mut frame, id, ROOT, at);
+    frame.background_alpha = fill;
+    frame
+}
+
+/// A manager showing SHOWN settled and drawn, as `settled`.
+fn settled_all(shown: &[FrameGlyphBuffer]) -> (ChildFrameManager, EventTime) {
+    let mut frames = manager();
+    for frame in shown {
+        frames.update_frame(frame.clone());
+    }
+    let start = observe_platform_now();
+    advance(&mut frames, start);
+    let now = start.plus(REVEAL);
+    pass(&mut frames, now);
+    (frames, now)
+}
+
+/// Frame 1 of FRAMES, settled at NOW, is dismissed as COMES comes:
+/// the opacity the next pass draws its ghost with, 0 for not at all, and
+/// COMES.
+fn replaced(frames: &mut ChildFrameManager, now: EventTime, comes: FrameGlyphBuffer) -> (f32, f32) {
+    let id = comes.frame_placement.frame().get();
+    frames.remove_frame(1);
+    frames.update_frame(comes);
+    advance(frames, now);
+    pass(frames, now);
+    let ghost = frames.exiting[&1].entry.last_drawn.as_ref().map_or(0.0, |drawn| drawn.alpha);
+    (ghost, last_look(frames, id).map_or(0.0, |look| look.0))
+}
+
+/// A layer shown as another goes swaps with it, whole and gone in the first
+/// picture, when each covers the other's centre; one that only lies on it,
+/// or beside its centre, fades in as it fades out.
+#[test]
+fn a_layer_in_the_place_of_another_swaps_with_it_at_once() {
+    for (w, x, y, swaps) in [
+        (100.0, 10.0, 20.0, true),
+        (60.0, 40.0, 25.0, true),
+        (200.0, 0.0, 20.0, true),
+        (100.0, 59.0, 39.0, true),
+        (100.0, 61.0, 20.0, false),
+        (100.0, 10.0, 41.0, false),
+        (20.0, 85.0, 20.0, false),
+        (400.0, 0.0, 20.0, false),
+        (100.0, 400.0, 20.0, false),
+    ] {
+        let (mut frames, now) = settled_all(&[sized(1, 100.0, (10.0, 20.0, 0), 1.0)]);
+        let (old, new) = replaced(&mut frames, now, sized(2, w, (x, y, 0), 1.0));
+        if swaps {
+            assert_eq!((old, new), (0.0, 1.0), "{w} wide at {x}, {y}");
+        } else {
+            assert!(old > 0.0 && new < 1.0, "{w} wide at {x}, {y}: {old} and {new}");
+        }
+    }
+}
+
+/// Text on the page, which has no fill, is no layer: it fades out under one
+/// that comes in its place, and as other text does.
+#[test]
+fn text_on_the_page_swaps_with_nothing() {
+    for (old, new) in [(0.0, 1.0), (0.0, 0.0), (1.0, 0.0)] {
+        let (mut frames, now) = settled_all(&[sized(1, 100.0, (10.0, 20.0, 0), old)]);
+        let (ghost, comes) = replaced(&mut frames, now, sized(2, 100.0, (10.0, 20.0, 0), new));
+        assert!(ghost > 0.0 && comes < 1.0, "a fill of {new} in place of {old}: {ghost} and {comes}");
+    }
+}
+
+/// A layer goes at once with the one in its place even where a third, a
+/// toast, held it above that one.
+#[test]
+fn a_layer_replaced_under_a_toast_goes_at_once() {
+    let toast = |z| sized(3, 20.0, (85.0, 20.0, z), 1.0);
+    let (mut frames, now) = settled_all(&[sized(1, 100.0, (10.0, 20.0, 1), 1.0), toast(2)]);
+    frames.update_frame(toast(1));
+    assert_eq!(replaced(&mut frames, now, sized(2, 100.0, (10.0, 20.0, 0), 1.0)), (0.0, 1.0));
+    assert_eq!(frames.drawing_order(), [ChildDraw::Live(2), ChildDraw::Exiting(1), ChildDraw::Live(3)]);
+}
+
+/// What no pass draws replaces nothing: a layer transparent from before its
+/// first picture, or gone again before it.
+#[test]
+fn a_layer_never_seen_replaces_nothing() {
+    let old = || sized(1, 100.0, (10.0, 20.0, 0), 1.0);
+    let comes = sized(2, 100.0, (10.0, 20.0, 0), 1.0);
+    for withdrawn in [true, false] {
+        let (mut frames, now) = settled_all(&[old()]);
+        frames.remove_frame(1);
+        frames.update_frame(comes.clone());
+        advance(&mut frames, now);
+        if withdrawn {
+            frames.remove_frame(2);
+            advance(&mut frames, now);
+        } else {
+            frames.frames.get_mut(&2).unwrap().applied_frame_alpha = 0.0;
+        }
+        pass(&mut frames, now);
+        assert!(ghost_look(&frames, 1, sample(now)).0 > 0.0, "withdrawn: {withdrawn}");
+    }
+}
+
+/// A layer that comes once the other has begun to fade eases in over it.
+#[test]
+fn a_layer_shown_a_pass_later_swaps_with_nothing() {
+    let (mut frames, now) = settled_all(&[sized(1, 100.0, (10.0, 20.0, 0), 1.0)]);
+    frames.remove_frame(1);
+    advance(&mut frames, now);
+    let later = now.plus(EXIT / 3);
+    pass(&mut frames, later);
+    frames.update_frame(sized(2, 100.0, (10.0, 20.0, 0), 1.0));
+    advance(&mut frames, later);
+    pass(&mut frames, later);
+    assert!(ghost_look(&frames, 1, sample(later)).0 > 0.0 && last_look(&frames, 2).is_none_or(|look| look.0 < 1.0));
+}
+
+/// A layer that goes from over one already shown in its place fades out as
+/// ever: nothing took its place.
+#[test]
+fn a_layer_already_shown_replaces_nothing() {
+    let (mut frames, now) = settled_all(&[sized(2, 100.0, (10.0, 20.0, 0), 1.0), sized(1, 100.0, (10.0, 20.0, 1), 1.0)]);
+    frames.remove_frame(1);
+    advance(&mut frames, now);
+    pass(&mut frames, now);
+    assert!(last_look(&frames, 2).is_some() && ghost_look(&frames, 1, sample(now)).0 > 0.0);
+}
+
+/// What is swapped out keeps its place until its fade would end, so the
+/// ghosts left below it stay below the layer that came.
+#[test]
+fn a_swap_leaves_the_order_as_it_was() {
+    let (mut frames, now) = settled_all(&[sized(3, 100.0, (300.0, 20.0, 0), 1.0), sized(1, 100.0, (10.0, 20.0, 1), 1.0)]);
+    frames.remove_frame(3);
+    frames.update_frame(sized(1, 100.0, (10.0, 20.0, 0), 1.0));
+    advance(&mut frames, now);
+    pass(&mut frames, now);
+    assert_eq!(replaced(&mut frames, now, sized(2, 100.0, (10.0, 20.0, 0), 1.0)), (0.0, 1.0));
+    assert_eq!(frames.drawing_order(), [ChildDraw::Exiting(3), ChildDraw::Exiting(1), ChildDraw::Live(2)]);
+    pass(&mut frames, now.plus(EXIT));
+    assert!(!frames.fading());
 }

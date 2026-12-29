@@ -66,6 +66,7 @@ pub(super) fn render_frame_content_overlays(
     let sample = renderer.frame_sample();
     let target = romacs_renderer_wgpu::SnapshotSize::new(content_size.0, content_size.1)
         .ok_or(super::surface::FrameRenderFailure::WindowNotReady)?;
+    render.compositor.child_frames.swap();
     let (shown, unseen) = shown_children(render, frame, sample, |clip| renderer.child_clip_shows(clip, target));
     let mut drawn = Vec::with_capacity(shown.len());
     let result = (|| {
