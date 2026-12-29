@@ -91,7 +91,10 @@ The caller decides if the record permits it."
      ;; Only the outer pair belongs to Claude.  The command may print tags itself.
      ((string-match (concat "\\`<local-command-\\(stdout\\|stderr\\)>"
                             "\\(\\(?:.\\|\n\\)*\\)</local-command-\\1>\\'") text)
-      (let ((body (match-string 2 text))) (cons 'output (unless (string-blank-p body) body))))
+      ;; Claude's fixed "Compacted" repeats the context compacted row.
+      ;; If Claude changes the wording, we show one extra row.
+      (let ((body (match-string 2 text)))
+        (cons 'output (unless (member (string-trim body) '("" "Compacted")) body))))
      ((string-match-p "\\`[ \t\n]*<task-notification>" text)
       (when (string-match-p "</task-notification>[ \t\n]*\\'" text)
         (list 'arrival (romacs-agent--claude-notification text))))
@@ -218,8 +221,8 @@ its first paragraph, the whole of it in :full."
   "Read live user CONTENT from PARENT, previewing long SYNTHETIC blocks."
   (pcase (unless (and (vectorp content) (romacs-agent--claude-tool-result-p content))
            (romacs-agent--claude-wrapper (romacs-agent--text-of content)))
-    (`(command . ,name) (list (list :type 'input :text name :command t :parent parent)))
-    (`(output . ,body)
+    ;; A live command echo has no turn of its own.
+    ((or `(command . ,body) `(output . ,body))
      (when body (list (list :type 'status :text body :parent parent))))
     (`(arrival . ,notes)
      (mapcar (lambda (note) (append (list :type 'arrival :parent parent) note)) notes))

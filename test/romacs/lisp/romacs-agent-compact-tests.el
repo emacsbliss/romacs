@@ -8,6 +8,7 @@
   (require 'romacs-agent-history))
 
 (require 'romacs-agent-test-attached)
+(require 'romacs-agent-contract-verdict-tests)
 
 (defconst romacs-agent-compact-tests--summary "This session continues: **Kept** facts.")
 
@@ -119,13 +120,23 @@
       (romacs-agent--apply-event session '(:type selection :from (:model "old") :to (:model "new")))
       (should-not (romacs-agent-context-percent session)))))
 
-(ert-deftest romacs-agent-compaction-includes-command-output ()
-  (let ((session (romacs-agent--make :harness 'claude)))
-    (should (equal (romacs-agent-compact-tests--events session (romacs-agent-compact-tests--lines))
-                   `((:type handshake :state (:compaction t))
-                     (:type handshake :state (:compaction nil))
-                     (:type compacted :text ,romacs-agent-compact-tests--summary)
-                     (:type status :text "Compacted " :parent nil))))
+(ert-deftest romacs-agent-compaction-draws-once-live-and-reopened ()
+  (let* ((session (romacs-agent--make :harness 'claude))
+         (lines (romacs-agent-compact-tests--lines))
+         (live (romacs-agent-compact-tests--events session lines))
+         (summary (romacs-mcp--object "type" "user" "isCompactSummary" t
+                                      "message" (gethash "message" (nth 3 lines))))
+         (history (romacs-agent-claude-history--events (list summary (car (last lines))))))
+    (dolist (events (list live history))
+      (let* ((chat (romacs-agent-verdict--chat 'claude events))
+             (row (string-search "context compacted" chat)))
+        (should row)
+        (should-not (string-search "context compacted" chat (1+ row)))
+        (should (string-search "Kept" chat))
+        (should-not (string-search "Compacted" chat))))
+    (should (equal live `((:type handshake :state (:compaction t))
+                          (:type handshake :state (:compaction nil))
+                          (:type compacted :text ,romacs-agent-compact-tests--summary))))
     (should-not (romacs-agent-compacting session))))
 
 (ert-deftest romacs-agent-failed-compaction-is-an-error ()
@@ -137,12 +148,11 @@
   (let ((notice "<task-notification><summary>Build done</summary></task-notification>"))
     (pcase-dolist (`(,text . ,expected)
                    `(("<local-command-stdout>Total cost: $1</local-command-stdout>" (:type status :text "Total cost: $1"))
-                     ("<local-command-stdout>Compacted </local-command-stdout>" (:type status :text "Compacted "))
+                     ("<local-command-stdout>  Compacted \n</local-command-stdout>")
+                     ("<local-command-stdout>Compacted files </local-command-stdout>" (:type status :text "Compacted files "))
                      ("<local-command-stdout>  </local-command-stdout>")
                      ("<local-command-stderr> <local-command-stdout>x</local-command-stdout> </local-command-stderr>"
                       (:type status :text " <local-command-stdout>x</local-command-stdout> "))
-                     ("<command-name>/review</command-name><command-args>changes</command-args>"
-                      (:type input :text "/review changes" :command t))
                      (,notice (:type arrival :from "background task" :state nil :text "Build done" :full ,notice))))
       (dolist (body (list text (vector (romacs-mcp--object "type" "text" "text" text))))
         (let ((line (romacs-mcp--object "type" "user" "message" (romacs-mcp--object "content" body))))
@@ -153,6 +163,22 @@
                                     unless (eq (plist-get event :type) 'meta)
                                     collect (romacs-agent--without event '(:parent :time :uuid :body)))
                            expected))))))))
+
+(ert-deftest romacs-agent-claude-command-echo-leaves-the-plan-offered ()
+  (let ((text "<command-name>/review</command-name><command-args>changes</command-args>"))
+    (dolist (parent '(nil "subagent"))
+      (let* ((session (romacs-agent--make :harness 'claude :state 'idle :options '(:plan t)
+                                         :seq 43 :done-seq 43 :plan-offer 43))
+             (line (romacs-mcp--object "type" "user" "parent_tool_use_id" parent
+                                       "message" (romacs-mcp--object "content" text)))
+             (events (romacs-agent-compact-tests--events session (list line))))
+        (should (eq (romacs-agent-state session) 'idle))
+        (should (equal (romacs-agent-plan-offered session) 43))
+        (should (equal events (list (list :type 'status :text "/review changes" :parent parent))))
+        (let ((command (car (last (romacs-agent-claude-history--events (list line))))))
+          (should (eq (plist-get command :type) 'input))
+          (should (plist-get command :command))
+          (should (equal (plist-get command :text) "/review changes")))))))
 
 (ert-deftest romacs-agent-claude-incomplete-notice-stays-visible ()
   (let* ((text "<task-notification><summary>Build done</summary>")
