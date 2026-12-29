@@ -37,7 +37,9 @@ Do not ask redisplay to compute window-end from our own overlays."
                     (push (cons beg (point)) ranges)
                     (setq beg (save-excursion (goto-char resume) (line-beginning-position))))
                   (goto-char resume)
-                  (unless (bolp) (forward-line 1)))
+                  ;; What shows from here ends the fold's own row, be it a
+                  ;; blank line whole.
+                  (forward-line 1))
               (setq rows (1- rows))
               (forward-line 1)))
           (when (< beg (point)) (push (cons beg (point)) ranges)))

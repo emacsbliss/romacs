@@ -221,7 +221,9 @@ A section other than the last lights up."
   "Attach a compact folded line-count pill before Org's fold boundary at EOL."
   (when (and hidden-lines (> hidden-lines 0))
     (let* ((pos (1- eol)) (base (romacs-org-chrome--folded-last-base pos eol))
-           (badge (concat "  " (propertize (format " +%s " (romacs-counted hidden-lines "line")) 'face 'romacs-org-chrome-fold-badge))))
+           ;; No row ends at a figure space: the pill moves to the next one whole.
+           (count (subst-char-in-string ?\s ?\N{FIGURE SPACE} (format " +%s " (romacs-counted hidden-lines "line"))))
+           (badge (concat "  " (propertize count 'face 'romacs-org-chrome-fold-badge))))
       (romacs-org-chrome--overlay pos eol 'heading 15 'display (concat base badge)))))
 
 (defun romacs-org-chrome--space-overlay (beg end width-px)

@@ -47,7 +47,7 @@
   (let (out)
     (dolist (ov (overlays-in (point-min) (point-max)))
       (let ((disp (overlay-get ov 'display)))
-        (when (and (stringp disp) (string-match "+\\([0-9]+\\) lines?" disp))
+        (when (and (stringp disp) (string-match "+\\([0-9]+\\)\N{FIGURE SPACE}lines?" disp))
           (push (cons (overlay-start ov) (string-to-number (match-string 1 disp))) out))))
     (mapcar #'cdr (sort out (lambda (a b) (< (car a) (car b)))))))
 

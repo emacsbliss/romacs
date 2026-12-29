@@ -660,9 +660,26 @@ back as Org's own rebuild makes it."
         (should (cl-some (lambda (ov) (= (overlay-start ov) next))
                          (org-display-tests--chrome)))
         (should (cl-some (lambda (ov) (let ((str (overlay-get ov 'display)))
-                                        (and (stringp str) (string-match-p "512 lines" str))))
+                                        (and (stringp str) (string-match-p "512\N{FIGURE SPACE}lines" str))))
                          (org-display-tests--chrome)))
         (should (org-display-tests--tables))))))
+
+(ert-deftest org-display-marks-every-folded-heading-shown ()
+  "A fold takes one row, whether or not a blank line parts it from the next.
+Each heading in the window has its marker, and its count on that row."
+  (dolist (body '("body\n" "body\n\n"))
+    (let ((org-presentation t) (org-startup-folded 'content))
+      (org-display-tests--shown
+        (dotimes (i 64) (insert (format "* Heading %d\n%s" i body)))
+        (goto-char 1)
+        (org-mode)
+        (dotimes (_ (window-body-height))
+          (should (looking-at-p "\\* Heading"))
+          (let ((marks (overlays-in (point) (pos-eol))))
+            (should (cl-some (lambda (ov) (= (overlay-start ov) (point))) marks))
+            (should (cl-some (lambda (ov) (string-match-p "\\+[12]\N{FIGURE SPACE}lines?" (format "%s" (overlay-get ov 'display))))
+                             marks)))
+          (outline-next-heading))))))
 
 (ert-deftest org-display-reentering-org-removes-old-overlays ()
   "Re-entering Org must not leave the previous decoration behind."

@@ -324,6 +324,22 @@ fn a_strings_escape_merges_escape_glyph_over_the_strings_face() {
     h.eval("(delete-all-overlays)");
 }
 
+/// A no-break space stands out where the buffer's text has one
+/// (`nobreak-char-display`); in a string Lisp shows it is a plain space.
+#[test]
+fn only_the_buffers_no_break_spaces_are_marked() {
+    let mut h = hosted();
+    h.eval("(progn (erase-buffer) (delete-all-overlays) (setq nobreak-char-display t) (internal-set-lisp-face-attribute 'nobreak-space :foreground \"#a01020\" nil) (insert \"a\\u00a0b!\") (overlay-put (make-overlay 4 5) 'display \"1\\u20072\") (goto-char 1) (set-window-start nil 1))");
+    let frame = h.vm.frame_snapshot(h.width, h.height).unwrap();
+    let snapshot = &frame.windows[0].snapshot;
+    let marked = |space: char| {
+        let at = snapshot.text.utf8.find(space).unwrap_or_else(|| panic!("{space:?} is published"));
+        snapshot.text.face_runs.iter().find(|run| run.bytes.contains(&at)).is_some_and(|run| snapshot.faces[run.face.0 as usize].foreground == [0xa0, 0x10, 0x20])
+    };
+    assert_eq!((marked('\u{a0}'), marked('\u{2007}')), (true, false));
+    h.eval("(delete-all-overlays)");
+}
+
 /// `redisplay' inside a command settles each window's start and end as
 /// the next layout will, so Lisp that asks after it (`sit-for', then
 /// `window-start' and `window-end', as isearch's lazy highlighting does)
