@@ -26,7 +26,7 @@
 
 ;;; Code:
 
-(require 'gnosis-dashboard-core)
+(require 'gnosis-dashboard-rows)
 (require 'gnosis-dashboard-themata)
 
 (defun gnosis-dashboard-output-tag (tag)
@@ -39,7 +39,7 @@
   (interactive)
   (let* ((owner (gnosis-dashboard--command-owner))
          (current-line (line-number-at-pos))
-         (tag (tabulated-list-get-id))
+         (tag (gnosis-dashboard--row-id))
          (new-tag (replace-regexp-in-string
                    "-" "_" (read-string "New tag name: "))))
     (gnosis-dashboard--command-owner owner)
@@ -48,15 +48,14 @@
     (forward-line (- current-line 1))))
 
 (defun gnosis-dashboard-bulk-rename-tags ()
-  "Bulk-rename marked (or all displayed) tags via regex.
+  "Rename marked tags or every tag matching the view via regex.
 Prompts for a regex pattern and replacement string, previews
 which tags will be renamed (and how many will merge), then
 applies via `gnosis--tag-rename-batch'.
 Keep marks on cancellation or mutation failure."
   (interactive)
   (let* ((owner (gnosis-dashboard--command-owner))
-         (tags (or (copy-sequence gnosis-dashboard--selected-ids)
-		   gnosis-dashboard-tags-current))
+         (tags (gnosis-dashboard--target-ids t))
 	 (pattern (gnosis-dashboard--pcre-to-emacs
 		   (read-string "Rename pattern (regex): ")))
          (_ (gnosis-dashboard--command-owner owner))
@@ -129,37 +128,26 @@ to the canonical form via `gnosis--tag-rename-batch'."
 	(gnosis-dashboard-output-tags)))))
 
 (defun gnosis-dashboard-delete-tag (&optional tag)
-  "Delete TAG or marked tags from all themata.
+  "Delete TAG or marked tags matching the view from all themata.
 Keep marks on cancellation or mutation failure."
   (interactive)
   (let ((owner (gnosis-dashboard--command-owner))
-        (tags (or (copy-sequence gnosis-dashboard--selected-ids)
-                  (list (or tag (tabulated-list-get-id))))))
+        (tags (gnosis-dashboard--target-ids nil tag)))
     (when (y-or-n-p (format "Delete %d tag(s)?" (length tags)))
       (gnosis-dashboard--command-owner owner)
       (let ((db (gnosis--ensure-db)))
         (gnosis-sqlite-with-transaction db
           (gnosis-sqlite-execute-batch
            db "DELETE FROM thema_tag WHERE tag IN (%s)" tags)))
-      (setq gnosis-dashboard--selected-ids nil)
-      (remove-overlays nil nil 'gnosis-mark t)
-      (let ((tag-set (make-hash-table :test #'equal :size (length tags))))
-        (dolist (t1 tags) (puthash t1 t tag-set))
-        (setq gnosis-dashboard-tags-current
-              (cl-remove-if (lambda (entry) (gethash entry tag-set))
-                            gnosis-dashboard-tags-current)
-              tabulated-list-entries
-              (cl-remove-if (lambda (entry) (gethash (car entry) tag-set))
-                            tabulated-list-entries))
-        (gnosis-dashboard-table-delete-many tag-set)))))
+      (gnosis-dashboard--clear-marks)
+      (gnosis-dashboard-return))))
 
 (defun gnosis-dashboard-suspend-tag (&optional tag)
-  "Suspend themata of TAG or marked tags.
+  "Suspend themata of TAG or marked tags matching the view.
 Keep marks on cancellation or mutation failure."
   (interactive)
   (let* ((owner (gnosis-dashboard--command-owner))
-         (tags (or (copy-sequence gnosis-dashboard--selected-ids)
-                   (list (or tag (tabulated-list-get-id)))))
+         (tags (gnosis-dashboard--target-ids nil tag))
          (themata (mapcar #'car
 			  (gnosis-sqlite-select-batch (gnosis--ensure-db)
 						      "SELECT DISTINCT thema_id FROM thema_tag WHERE tag IN (%s)"
@@ -178,13 +166,13 @@ Keep marks on cancellation or mutation failure."
   "View themata for TAG, or the tag at point in the current owned view."
   (interactive)
   (unless tag (gnosis-dashboard--command-owner))
-  (let ((tag (or tag (tabulated-list-get-id))))
+  (let ((tag (or tag (gnosis-dashboard--row-id))))
     (gnosis-dashboard--push-current-view)
     (gnosis-dashboard-output-themata (gnosis-get-tag-themata tag))))
 
 (keymap-popup-define gnosis-dashboard-tags-mode-map
   "Tags"
-  :parent gnosis-dashboard-common-map
+  :parent gnosis-dashboard-rows-common-map
   :description (lambda ()
                  (format "Tags (%s)"
                          (propertize
@@ -204,44 +192,25 @@ Keep marks on cancellation or mutation failure."
   "d" ("Delete tag" gnosis-dashboard-delete-tag :stay-open t))
 
 (define-derived-mode gnosis-dashboard-tags-mode
-  tabulated-list-mode "Gnosis Tags"
+  romacs-list-rows-table-mode "Gnosis Tags"
   "Major mode for dashboard output of tags."
   :keymap gnosis-dashboard-tags-mode-map
   :interactive nil
-  (gnosis-dashboard--common-setup))
+  (gnosis-dashboard--rows-setup)
+  (gnosis-dashboard--fit-rows
+   (lambda (width)
+     (gnosis-dashboard--count-columns width "Name" '(("Total Themata" . "total")) 42))))
 
-(defun gnosis-dashboard-tags--entries (&optional tags)
-  "Table entries of TAGS that still have themata, with their counts.
-TAGS defaults to every current database tag."
-  (let ((counts (gnosis-sqlite-select (gnosis--ensure-db)
-                                      "SELECT tag, COUNT(*) FROM thema_tag GROUP BY tag"))
-        (table (make-hash-table :test 'equal)))
-    (pcase-dolist (`(,tag ,count) counts) (puthash tag count table))
-    (cl-loop for tag in (or tags (mapcar #'car counts))
-             for count = (gethash tag table)
-             when count
-             collect (list tag (vector tag (number-to-string count))))))
-
-(cl-defun gnosis-dashboard-output-tags (&optional (tags nil tags-supplied-p))
-  "Format the Gnosis dashboard with existing TAGS.
-When TAGS is omitted, use every current database tag.
-Ignore deleted tags in retained selections and navigation history."
+(cl-defun gnosis-dashboard-output-tags (&optional (tags 'all))
+  "Display existing TAGS, all when omitted and none for explicit nil."
   (interactive)
-  (let* ((database (gnosis--ensure-db))
-         (entries (and (or tags (not tags-supplied-p))
-                       (gnosis-dashboard-tags--entries tags))))
-    (pop-to-buffer-same-window (gnosis-dashboard--buffer))
-    (gnosis-dashboard-tags-mode)
-    (setq gnosis-dashboard-tags-current (mapcar #'car entries)
-          gnosis-dashboard--database database)
-    (setf gnosis-dashboard--current '(:type tags))
-    (setq tabulated-list-format
-          [("Name" 35 t :pad-right 2)
-           ("Total Themata" 10
-            gnosis-dashboard-sort-total-themata :right-align t)])
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries entries)
-    (gnosis-dashboard-table-print t)))
+  (gnosis-dashboard--show-counts
+   'tags tags
+   (lambda (db ids)
+     (gnosis-dashboard--count-query
+      db ids "(SELECT tag AS id, tag AS label, count(*) AS total FROM thema_tag GROUP BY tag)"
+      '("total") nil))
+   nil))
 
 (defun gnosis-dashboard--pcre-to-emacs (pattern)
   "Convert PCRE-style braces in PATTERN to Emacs regex syntax.

@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod blocked;
+mod close;
 mod discard;
 pub(crate) use discard::Discard;
 
@@ -56,8 +57,8 @@ pub struct Shared {
     pub settled: Option<u64>,
     /// During a planned restart, which input acts (discard.rs).
     pub(super) discard: Option<Discard>,
-    /// Latest frame geometry seen by the prompt.
-    pub size: Option<(u32, u32)>,
+    /// The quit question a close left, and whether it is on screen (close.rs).
+    pub(super) question: Option<close::Question>,
     pub closed: bool,
     /// Under --trace-latency, the keys' records, which both loops write
     /// as keys settle (latency.rs).
@@ -85,10 +86,9 @@ pub struct Shared {
     pub event_frame: Option<u64>,
 }
 
-/// A server's window: whether one shows, and the size the next is made at.
+/// A server's window: whether one shows, and the title the next is made with.
 pub struct ServerWindow {
     pub state: ServerState,
-    pub size: (u32, u32),
     pub title: String,
 }
 
@@ -142,9 +142,13 @@ impl Shared {
     }
 
     pub fn open_server(&mut self, root: u64, ready: crate::Opening) {
+        self.begin_window(ServerState::Opening { root, ready, watched: false });
+    }
+
+    pub fn begin_window(&mut self, state: ServerState) {
         if let Some(server) = self.server.as_mut() {
             self.opening_id = self.opening_id.wrapping_add(1);
-            server.state = ServerState::Opening { root, ready, watched: false };
+            server.state = state;
             self.in_flight = None;
             self.painted = None;
             self.settled = None;
@@ -223,7 +227,11 @@ impl Shared {
     pub fn unchanged(&self, frame: &romacs_layout_input::FrameSnapshot, selected: u64) -> Option<Vec<romacs_vm::WindowEnd>> {
         let (painted, shown, presentation, ends) = self.painted.as_ref()?;
         (*presentation == self.presentation && self.in_flight.is_none_or(|(p, _)| p == *presentation)
-            && *shown == Some(selected) && crate::render::frames_alike(painted, frame)).then(|| ends.to_vec())
+            && *shown == Some(selected) && crate::render::frames_alike(painted, frame)).then(|| {
+                let mut kept = ends.to_vec();
+                frame.bind_ends(&mut kept);
+                kept
+            })
     }
 
     /// The frame either loop last painted, if it is still on screen.
@@ -360,20 +368,17 @@ pub fn run_special(vm: &mut romacs_vm::Vm, event: &InputEvent) -> Result<(), Str
     }
 }
 
-/// What SHARED records of an event a prompt read: the frame closing, or its size.
+/// What SHARED records of an event a prompt read: the frame closing, or a held button.
 fn note(shared: &mut Shared, event: &HostEvent) {
     match *event {
         HostEvent::Closed => shared.closed = true,
-        HostEvent::Resize { width, height, .. } => {
-            if shared.event_frame.is_none_or(|id| id == shared.painted_id()) { shared.size = Some((width, height)); }
-        }
         HostEvent::DisplayLost => unreachable!("display loss ends the wait before input classification"),
         HostEvent::Key(CommandEvent::Pointer(ref event)) | HostEvent::NativeKey(CommandEvent::Pointer(ref event), _) => match event.action {
             PointerAction::Press(button) => shared.held.press(button),
             PointerAction::Release { button, .. } => shared.held.release(button),
             PointerAction::Move | PointerAction::Wheel { .. } => {}
         },
-        HostEvent::Focus(_) | HostEvent::WindowFailed | HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background
+        HostEvent::Resize { .. } | HostEvent::Focus(_) | HostEvent::WindowFailed | HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background
         | HostEvent::Process | HostEvent::Timeout
         | HostEvent::Model { .. } | HostEvent::Document { .. } | HostEvent::KeyEdge(_) | HostEvent::SurfacePointer(_) | HostEvent::SurfaceStreamEnded { .. } => {}
     }
@@ -460,6 +465,8 @@ fn next_queued(shared: &mut Shared) -> Next {
 /// and nothing it had in flight will be drawn.
 fn forget_window(shared: &mut Shared) {
     shared.window_changed = true;
+    // `Lent` numbers one presentation for the change itself.
+    if let Some(question) = &mut shared.question { *question = close::Question::Asked(shared.presentation + 1); }
     shared.in_flight = None;
     shared.painted = None;
     shared.held = crate::native::Held::default();
@@ -596,6 +603,10 @@ impl HostInput for GuiHost {
         self.shared.borrow().event_frame
     }
 
+    fn close_stops_turn(&mut self) -> bool {
+        self.shared.borrow_mut().close_stops_turn()
+    }
+
     fn keep_reading(&mut self) {
         self.shared.borrow_mut().closed = false;
     }
@@ -624,12 +635,11 @@ impl HostInput for GuiHost {
         let result = match action {
             NativeWindow::Starting => return Some(starting && shown),
             _ if starting => return Some(shown),
-            NativeWindow::Show if shown => self.sender.raise(root),
+            NativeWindow::Show { .. } if shown => self.sender.raise(root),
             NativeWindow::Hide if !shown || shared.server.is_none() => return Some(shown),
             NativeWindow::Query => return Some(shown),
-            NativeWindow::Show => {
+            NativeWindow::Show { width, height } => {
                 let server = shared.server.as_ref()?;
-                let (width, height) = server.size;
                 self.sender.realize(root, width, height, server.title.clone())
                     .map(|ready| shared.open_server(root, ready))
             }
@@ -664,11 +674,11 @@ impl HostInput for GuiHost {
         key_waits(&self.shared.borrow())
     }
 
-    fn discard_input(&mut self, prefixes: &[u64]) {
+    fn discard_input(&mut self, prefixes: &[u64], quit: bool) {
         // A prefix keeps its suffix after the minibuffer has closed too.
         let mut readers = self.shared.borrow().reserved_roots().to_vec();
         readers.extend_from_slice(prefixes);
-        let cut = self.sender.discard_input(&readers);
+        let cut = self.sender.discard_input(&readers, quit);
         discard_pending(&mut self.shared.borrow_mut(), self.sender.input(), self.sender.input_cutoff(), cut);
     }
 

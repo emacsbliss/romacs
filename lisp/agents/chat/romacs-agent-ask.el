@@ -137,7 +137,6 @@ one pick does not answer it all.  Each choosing row carries
 (defvar-local romacs-agent-ask--request nil "The pending approval that opened this layer.")
 (defvar-local romacs-agent-ask--questions nil "The questions, as the approval event gave them.")
 (defvar-local romacs-agent-ask--picks nil "The picks so far: question index to labels.")
-(defvar-local romacs-agent-ask--columns nil "The layer's width, while it shows.")
 (defvar-local romacs-agent-ask--place nil "The chat row to keep clear when refitting this layer.")
 (defvar-local romacs-agent-ask--row nil "The face of the row the keys act on.")
 
@@ -182,15 +181,6 @@ Use \\[romacs-agent-ask-hide] to hide the questions without answering.
   "The choosing row at point: (INDEX . WHAT), or nil."
   (get-text-property (line-beginning-position) 'romacs-agent-ask))
 
-(defun romacs-agent-ask-row-at (text position columns)
-  "The display row the line starting at POSITION is on, in TEXT (a
-buffer's, from its start) wrapped in COLUMNS: the rows of the lines
-before it."
-  (if (<= position 1) 0
-    ;; Its lines before the newline that ends the last of them.
-    (apply #'+ (mapcar (lambda (line) (romacs-agent-ask--rows-of line columns))
-                       (split-string (substring text 0 (- position 2)) "\n")))))
-
 (defun romacs-agent-ask--follow ()
   "Put the layer's selection, as the completion panel's, on the row the
 keys act on: its face, and the host's box under it."
@@ -198,15 +188,16 @@ keys act on: its face, and the host's box under it."
     (setq romacs-agent-ask--row (make-overlay (point) (point)))
     (overlay-put romacs-agent-ask--row 'face 'romacs-agent-ask-row))
   (move-overlay romacs-agent-ask--row (line-beginning-position) (line-beginning-position 2))
-  (when-let* ((columns romacs-agent-ask--columns)
-              (window (get-buffer-window (current-buffer) t)))
+  (when-let* ((window (get-buffer-window (current-buffer) t)))
     ;; Selecting the reused window to recenter or take a key restores its point.
     (set-window-point window (point))
     ;; In view, its row counted from the window's start, as the host's is.
     (unless (pos-visible-in-window-p (line-beginning-position) window)
-      (with-selected-window window (recenter (if (< (point) (window-start window)) 0 -1))))
-    (let ((row (- (romacs-agent-ask-row-at (buffer-string) (line-beginning-position) columns)
-                  (romacs-agent-ask-row-at (buffer-string) (window-start window) columns)))
+      (with-selected-window window
+        (save-excursion
+          (forward-line 0)
+          (recenter (if (< (point) (window-start)) 0 -1)))))
+    (let ((row (count-screen-lines (window-start window) (line-beginning-position) nil window))
           (frame (window-frame window)))
       (unless (eq (frame-parameter frame 'romacs-layer-selection) row)
         (set-frame-parameter frame 'romacs-layer-selection row)))))
@@ -222,31 +213,6 @@ keys act on: its face, and the host's box under it."
       (if at (goto-char (prop-match-beginning at))
         (romacs-agent-ask--step t)))
     (romacs-agent-ask--follow)))
-
-(defun romacs-agent-ask--rows-of (line columns)
-  "How many rows LINE takes wrapped at words in COLUMNS, as the layer
-wraps it: its indent counts, a row's last column is the wrap's, and a
-word too long for a row starts its own and runs on."
-  (let* ((room (max 1 (1- columns)))
-         (indent (- (length line) (length (string-trim-left line " +"))))
-         (rows 1) (used indent) (first t))
-    ;; Split at each space: two in a row are an empty word, a column.
-    (dolist (word (split-string (substring line indent) " "))
-      (let ((width (string-width word)))
-        (cond (first (setq used (+ used width) first nil))
-              ((<= (+ used 1 width) room) (setq used (+ used 1 width)))
-              (t (setq rows (1+ rows) used width)))
-        ;; A word wider than a row takes rows of its own.
-        (while (> used room)
-          (setq rows (1+ rows) used (- used room)))))
-    rows))
-
-(defun romacs-agent-ask-size (text most)
-  "TEXT's layer size, (COLUMNS . LINES): as wide as its longest line, at
-most MOST columns, and as tall as its lines wrapped at words there."
-  (let* ((lines (split-string (string-trim-right text "\n") "\n"))
-         (columns (min most (+ 2 (apply #'max 1 (mapcar #'string-width lines))))))
-    (cons columns (apply #'+ (mapcar (lambda (line) (romacs-agent-ask--rows-of line columns)) lines)))))
 
 (defun romacs-agent-ask-place (row-top row-height height frame-height)
   "Where the layer goes, (TOP . ROOM) in pixels, clear of the question's
@@ -283,11 +249,9 @@ or nil when it is not in view."
   "Show BUFFER's layer, sized to its text and the frame, taking keys,
 clear of PLACE, the question's row in its chat, (WINDOW . POSITION)."
   (let* ((root (romacs-chrome-root-frame))
-         (size (romacs-agent-ask-size (with-current-buffer buffer (buffer-string))
-                                      (min 100 (max 30 (- (frame-width root) 8)))))
          (most (max 6 (- (frame-text-lines root) 6)))
-         ;; A fallback font can make each pencil row taller than one line.
-         (lines (max (min most (cdr size)) (romacs-popup-measure-lines buffer (car size) most)))
+         (size (romacs-layer-text-size buffer (min 100 (max 30 (- (frame-width root) 8))) most root))
+         (lines (cdr size))
          (line (frame-char-height root))
          ;; No taller than its side has room for: it scrolls instead.
          (fit (romacs-agent-ask-fit lines line
@@ -295,7 +259,7 @@ clear of PLACE, the question's row in its chat, (WINDOW . POSITION)."
                                                             (+ (* lines line) 24) (frame-text-height root))))
          (top (car fit))
          (lines (if fit (cdr fit) lines)))
-    (with-current-buffer buffer (setq romacs-agent-ask--columns (car size) romacs-agent-ask--place place))
+    (with-current-buffer buffer (setq romacs-agent-ask--place place))
     (romacs-popup-show 'palette buffer :columns (car size) :lines lines :max-lines most
                        :anchor (and top (cons (+ (frame-internal-border-width root)
                                                  (max 0 (/ (- (frame-text-width root)

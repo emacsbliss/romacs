@@ -104,7 +104,9 @@ database or revokes pending launches.  `gnosis--ensure-db' reopens lazily."
     (when (fboundp 'gnosis-dashboard--cancel-load)
       (dolist (buffer (buffer-list))
         (with-current-buffer buffer
-          (when (and (boundp 'gnosis-dashboard--timer) (timerp gnosis-dashboard--timer))
+          (when (or (timerp (bound-and-true-p gnosis-dashboard--timer))
+                    (and (eq (bound-and-true-p gnosis-dashboard--buffer-owner) 'dashboard)
+                         (derived-mode-p 'romacs-list-rows-mode)))
             (gnosis-dashboard--cancel-load)))))
     (let ((db gnosis-db))
       (setq gnosis-db nil)

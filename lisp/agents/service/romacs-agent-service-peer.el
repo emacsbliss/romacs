@@ -34,8 +34,10 @@ or nil: told every client in hello's server info (`init_failure').")
 (cl-defstruct (romacs-agent-service--peer (:constructor romacs-agent-service--peer-make) (:copier nil))
   "Connection state after the transport and hello exchanges.
 TOKENS holds continuations as (TOKEN TIME . STATE).  OPEN maps session
-ids to `romacs-agent-service--subscription' records."
-  hello identity instance complete-p completion watching tokens (open (make-hash-table :test #'equal)))
+ids to `romacs-agent-service--subscription' records. INDEXES keeps one
+backward paging index per session, including unsubscribed readers."
+  hello identity instance complete-p completion watching tokens
+  (open (make-hash-table :test #'equal)) (indexes (make-hash-table :test #'equal)))
 
 (define-error 'romacs-agent-service-error "Agent protocol error")
 
@@ -121,6 +123,13 @@ its login and its client's instance as it said them."
           :client (romacs-agent-service--peer-instance peer))))
 
 ;;; Paging
+
+(defun romacs-agent-service--unit (seq harness sent)
+  "One record at SEQ from HARNESS, with bounded events SENT."
+  (let ((unit (romacs-agent-rpc-object "seq" seq "harness" (symbol-name harness))))
+    (if (eq sent 'oversize) (progn (puthash "events" [] unit) (puthash "oversize" t unit))
+      (puthash "events" sent unit))
+    unit))
 
 (defun romacs-agent-service--page-units (units budget &optional started)
   "Take whole JSON UNITS up to BUDGET bytes, in order.

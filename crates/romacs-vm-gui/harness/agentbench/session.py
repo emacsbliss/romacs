@@ -53,7 +53,7 @@ def marked(marker):
 
 def comm(pid):
     try:
-        return Path(f'/proc/{pid}/comm').read_text().strip()
+        return Path(f'/proc/{pid}/comm').read_text(errors='replace').strip()
     except OSError:
         return '?'
 
@@ -61,7 +61,7 @@ def comm(pid):
 def stat(pid):
     """(parent pid, start time) of PID, or None once it is gone."""
     try:
-        fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        fields = Path(f'/proc/{pid}/stat').read_text(errors='replace').rsplit(')', 1)[1].split()
     except (OSError, IndexError):
         return None
     return int(fields[1]), fields[19]

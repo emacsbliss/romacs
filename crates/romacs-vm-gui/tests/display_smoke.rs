@@ -4,7 +4,7 @@
 
 #![cfg(target_os = "linux")]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use romacs_infra::display::DisplaySession;
@@ -217,6 +217,96 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
     let status = child.wait().unwrap();
     assert!(ready && close.unwrap().success() && status.success(), "{}", log());
     assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), "closed\nresumed\n");
+}
+
+/// What was typed at a prompt whose command waits, before the close and until
+/// that wait has ended, ends with it: a server that lives on inserts none of
+/// it in the buffer behind. Under `inhibit-quit` the wait outlives the close.
+#[test]
+fn closing_a_server_drops_what_was_typed_at_its_waiting_prompt() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let Some((display, wtype, _keyboard, mut child)) = asking_server(root, r#"(progn
+      (setq romacs-server-exit-with-last-frame nil)
+      (switch-to-buffer "unsaved.txt")
+      (define-key minibuffer-local-map [f7] (lambda () (interactive)
+        (write-region "" nil "waiting" nil 'silent)
+        (let ((inhibit-quit t)) (call-process "sleep" nil nil nil "3"))))
+      (global-set-key [f6] (lambda () (interactive) (read-from-minibuffer "Branch: ")))
+      (add-hook 'romacs-server-window-closed-hook (lambda ()
+        (run-at-time 0.5 nil (lambda ()
+          (write-region (format "%s %d" (with-current-buffer "unsaved.txt" (buffer-string)) (minibuffer-depth)) nil "left" nil 'silent)
+          (kill-emacs 0))))))"#) else { return };
+    typed(root, &display, &wtype, &["-k", "F6", "-s", "300", "-k", "F7"]);
+    let waiting = until_ready(&mut child, || root.join("waiting").exists());
+    typed(root, &display, &wtype, &["my-branch", "-M", "ctrl", "-k", "F12", "-m", "ctrl", "-s", "500", "late"]);
+    until_ready(&mut child, || false);
+    let _ = child.kill();
+    let status = child.wait().unwrap();
+    assert!(waiting && status.success(), "{}", editor_log(root));
+    assert_eq!(std::fs::read_to_string(root.join("left")).unwrap(), "unsaved 0");
+}
+
+/// A server with unsaved text whose last window C-F12 closes, so that it
+/// asks. It writes `focused` once its window has the keyboard, then runs FORM.
+fn asking_server(root: &Path, form: &str) -> Option<(DisplaySession, PathBuf, display_test::Keyboard, std::process::Child)> {
+    let config = concat!("<labwc_config><core><xwayland>no</xwayland></core>",
+        r#"<keyboard><keybind key="C-F12"><action name="Close"/></keybind></keyboard></labwc_config>"#);
+    let (display, wtype) = display_test::start_labwc_or_skip(root, config)?;
+    let keyboard = display_test::Keyboard::hold(root, &display, &wtype);
+    let mut child = launch(root, &display, true).args(["--eval", &format!(r#"(progn
+      (setq romacs-server-exit-with-last-frame t)
+      (with-current-buffer (find-file-noselect "unsaved.txt") (insert "unsaved"))
+      (while (not (eq (frame-focus-state) t)) (read-event nil nil 0.05))
+      (write-region "" nil "focused" nil 'silent)
+      {form})"#)]).spawn().unwrap();
+    assert!(until_ready(&mut child, || root.join("focused").exists()), "{}", editor_log(root));
+    Some((display, wtype, keyboard, child))
+}
+
+fn editor_log(root: &Path) -> String { std::fs::read_to_string(root.join("editor.log")).unwrap_or_default() }
+
+fn typed(root: &Path, display: &DisplaySession, wtype: &Path, keys: &[&str]) {
+    assert!(display.isolated_command(root, "timeout").unwrap().arg("30").arg(wtype).args(keys).status().unwrap().success());
+}
+
+/// Type `y` until CHILD ends, which it does for the quit it asked about.
+fn answer_ends(root: &Path, display: &DisplaySession, wtype: &Path, child: &mut std::process::Child) {
+    // Refused until the question is drawn, however slow that is here.
+    until_ready(child, || { typed(root, display, wtype, &["y"]); false });
+    let _ = child.kill();
+    let status = child.wait().unwrap();
+    assert!(status.success() && editor_log(root).contains("\"reason\":\"gui-quit\""), "{}", editor_log(root));
+}
+
+/// A `y` typed while Lisp was busy, before the close's question could show,
+/// must not discard unsaved text. One typed at the question does.
+#[test]
+fn a_key_typed_before_the_close_question_shows_does_not_answer_it() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let Some((display, wtype, _keyboard, mut child)) = asking_server(root, r#"
+      (while (not (file-exists-p "typed")) (sleep-for 0.05))
+      (run-at-time 0.5 nil (lambda ()
+        (write-region (format "%s" (and romacs-gui-pending t)) nil "asked" nil 'silent)))"#) else { return };
+    typed(root, &display, &wtype, &["-M", "ctrl", "-k", "F12", "-m", "ctrl"]);
+    typed(root, &display, &wtype, &["y"]);
+    std::fs::write(root.join("typed"), "").unwrap();
+    let asked = until_ready(&mut child, || std::fs::read_to_string(root.join("asked")).is_ok_and(|asked| asked == "t"));
+    assert!(asked, "{}", editor_log(root));
+    answer_ends(root, &display, &wtype, &mut child);
+}
+
+/// A `y` held down since before the close repeats at its question, and that
+/// is no answer. Released and pressed again it is one.
+#[test]
+fn a_key_held_since_before_the_close_question_does_not_answer_it() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let Some((display, wtype, _keyboard, mut child)) = asking_server(root, "nil") else { return };
+    typed(root, &display, &wtype, &["-P", "y", "-M", "ctrl", "-k", "F12", "-m", "ctrl", "-s", "2500", "-p", "y"]);
+    assert!(child.try_wait().unwrap().is_none(), "{}", editor_log(root));
+    answer_ends(root, &display, &wtype, &mut child);
 }
 
 /// The window's close runs no `kill-emacs`, but ends the workers as it
@@ -595,6 +685,68 @@ fn wayland_loss_during_sigterm_finishes_the_same_hook() {
     assert!(log.contains("\"reason\":\"display-lost\""), "{log}");
     assert_eq!(std::fs::read_to_string(root.join("hook")).unwrap(), "start\nend\nsaving\n");
     assert_eq!(std::fs::read_to_string(root.join("saved")).unwrap(), "old\nnew text\n");
+}
+
+/// Timers go on while the window is too small for the windows in it, and
+/// they have their sizes back once it grows.
+#[test]
+fn a_window_too_small_for_its_windows_leaves_the_session_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
+    let mut child = launch(root, &display, false).args(["--eval", r#"(progn
+      (delete-other-windows)
+      (let ((window-min-height 1)) (dotimes (_ 3) (split-window) (balance-windows)))
+      (run-at-time 0 0.05 (lambda ()
+        (write-region (format "%s %s" (frame-pixel-width) (mapcar #'window-pixel-height (window-list))) nil "next" nil 'silent)
+        (rename-file "next" "windows" t))))"#]).spawn().unwrap();
+    let state = || std::fs::read_to_string(root.join("windows")).unwrap_or_default();
+    assert!(until_ready(&mut child, || state().starts_with("640 ")), "{}", editor_log(root));
+    let before = state();
+    let (name, authority) = display_test::x11_display_and_authority(&display);
+    let (x, screen) = display_test::connect_x11(name, &authority).unwrap();
+    let window = display_test::find_viewable_window(&x, screen, 640).unwrap();
+    let mut reaches = |width: u32, height: u32| {
+        x.configure_window(window, &ConfigureWindowAux::new().width(width).height(height)).unwrap().check().unwrap();
+        let wanted = before.replace("640 ", &format!("{width} "));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        until_ready(&mut child, || state() == wanted || Instant::now() > deadline);
+        (state(), wanted)
+    };
+    let results = [reaches(300, 110), reaches(640, 480)];
+    child.kill().unwrap();
+    child.wait().unwrap();
+    for (seen, wanted) in results { assert_eq!(seen, wanted, "{}", editor_log(root)); }
+}
+
+/// Captions that put a new frame in the place of the old at each redisplay send
+/// the loop a window's events each time. Its timers do not wait for the last.
+#[test]
+fn frames_replaced_at_each_redisplay_leave_timers_their_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
+    let mut child = launch(root, &display, false).args(["--eval", r#"(progn
+      (setq swaps 0)
+      (defun replace-frame ()
+        (when (= swaps 0)
+          (run-at-time 0 nil (lambda () (write-region (number-to-string swaps) nil "at-timer" nil 'silent))))
+        (when (< swaps 40)
+          (setq swaps (1+ swaps))
+          (let ((old (selected-frame)) (new (romacs--create-frame '((tab-bar-lines . 1)))))
+            (select-frame new)
+            (set-frame-parameter new 'tab-bar-lines 1)
+            (delete-frame old t)))
+        "tabs")
+      (run-at-time 1 nil (lambda ()
+        (fset 'romacs--tab-bar-string #'replace-frame)
+        (set-frame-parameter nil 'tab-bar-lines 1)
+        (force-window-update))))"#]).spawn().unwrap();
+    let seen = || std::fs::read_to_string(root.join("at-timer")).ok().and_then(|text| text.parse::<u32>().ok());
+    assert!(until_ready(&mut child, || seen().is_some()), "{}", editor_log(root));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(seen().unwrap() < 20, "the timer waited for {} frames", seen().unwrap());
 }
 
 #[test]

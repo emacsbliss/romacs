@@ -21,7 +21,7 @@ fn cell() -> (f32, f32) {
 }
 
 fn block(bytes: Range<usize>, extent: Extent) -> Block {
-    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(), columns: vec![], rule: None, open: [false; 2], moves: None }
+    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(), columns: vec![], rule: None, open: [false; 2], paint_only: false, moves: None }
 }
 
 /// Light on BYTES, over and over.
@@ -412,6 +412,196 @@ fn a_tile_rule_draws_per_slot_and_inline_draws_none() {
     let (hcards, hrules): (Vec<TextBlock>, Vec<TextBlock>) = boxes(&tiled_hairline).iter().copied().partition(|b| b.depth == 0);
     assert_eq!((hcards.len(), hrules.len()), (2, 2));
     assert!(hcards.iter().zip(&hrules).all(|(c, r)| r.bounds.height < 0.1 && Px(r.bounds.width) == Px(c.bounds.width)));
+}
+
+#[test]
+fn an_untiled_tile_falls_back_to_a_full_width_box_selection_and_rule() {
+    let wrapped = format!("{}\nrest\n", "a".repeat(25));
+    let rule = Some(BlockRule { face: FaceHandle(1), share: Some(0.5) });
+    let card = Block { edge: true, rule, ..block(0..26, Extent::Tile) };
+    let selected = Block { depth: 1, moves: Some(romacs_layout_input::Moves::Selected(7)), ..block(0..26, Extent::Tile) };
+    let (frame, _) = lay_out(&mut LayoutEngine::new().unwrap(), &window(&wrapped, 6, vec![card.clone(), selected, light(0..26)]));
+    let cards: Vec<_> = frame.blocks.iter().filter(|b| b.depth == 0 && b.selected.is_none()).collect();
+    let picks: Vec<_> = frame.blocks.iter().filter(|b| b.selected.is_some()).collect();
+    let bars: Vec<_> = frame.blocks.iter().filter(|b| b.depth == TextBlock::RULE_DEPTH).collect();
+    assert_eq!((cards.len(), picks.len(), bars.len()), (1, 1, 1), "blocks: {:?}", frame.blocks);
+    assert_eq!(cells(cards[0].bounds), at([0.0, 20.0, 0.0, 2.0]));
+    assert_eq!(cells(picks[0].bounds), at([0.0, 20.0, 0.0, 2.0]));
+    assert_eq!(picks[0].selected.map(|s| s.row), Some(7));
+    assert_eq!(Px(bars[0].bounds.x), Px(cards[0].bounds.x));
+    assert_eq!(Px(bars[0].bounds.y), Px(cards[0].bounds.bottom() - 3.0));
+    assert_eq!(Px(bars[0].bounds.width), Px(cards[0].bounds.width * 0.5));
+    assert_eq!(Px(bars[0].bounds.height), Px(3.0));
+    assert_eq!(bars[0].within, Some(RoundBox { bounds: cards[0].bounds, radius: cards[0].radius, edge: true }));
+    assert_eq!(frame.glows.lights.iter().map(|l| (l.bounds, Px(l.radius))).collect::<Vec<_>>(),
+               [(cards[0].bounds, Px(cards[0].radius)), (picks[0].bounds, Px(picks[0].radius))]);
+    // Suppressed when cut below the viewport or open at the bottom.
+    assert!(boxes(&window(&wrapped, 1, vec![card.clone()])).iter().all(|b| b.depth < TextBlock::RULE_DEPTH));
+    assert!(boxes(&window(&wrapped, 2, vec![Block { open: [false, true], ..card }])).iter().all(|b| b.depth < TextBlock::RULE_DEPTH));
+    // Reordered untiled text populates `row.lie` with `tiles: []`; fallback still fires.
+    let bidi = "ab \u{5d0}\u{5d1} cd\n";
+    let bidi_made = boxes(&window(bidi, 4, vec![block(0..bidi.len(), Extent::Tile)]));
+    assert_eq!(bidi_made.len(), 1);
+    assert_eq!(cells(bidi_made[0].bounds), at([0.0, 20.0, 0.0, 1.0]));
+}
+
+#[test]
+fn an_untiled_tile_fallback_agrees_with_enclosing_room_tile_room_and_bleed() {
+    let (line, column) = cell();
+    let width = 20.0 * column;
+    let outer_room = BoxRoom {
+        pad: Sides { left: 10, top: 4, right: 12, bottom: 6 },
+        gap: Sides { left: 2, top: 2, right: 2, bottom: 2 },
+    };
+    let outer = Block { edge: true, room: outer_room, ..block(0..6, Extent::Full) };
+    let first_tile = Block { depth: 1, radius: 0.0, ..block(0..3, Extent::Tile) };
+    let last_tile = Block { depth: 1, radius: 0.0, ..block(3..6, Extent::Tile) };
+    let (frame, end) = lay_out(&mut LayoutEngine::new().unwrap(), &window("ab\ncd\n", 6, vec![outer, first_tile, last_tile]));
+    assert_eq!(end.rows.iter().map(|r| Px(r.height)).collect::<Vec<_>>(), [Px(line + 6.0), Px(line + 8.0), Px(line)]);
+    let rect = |left, right, top, bottom| Rect::new(left, top, right - left, bottom - top);
+    let expected_outer = rect(2.0, width - 2.0, 2.0, 2.0 * line + 12.0);
+    let outer_round = Some(RoundBox { bounds: expected_outer, radius: 8.0, edge: true });
+    assert_eq!(frame.blocks.len(), 3);
+    assert_eq!(frame.blocks[0].bounds, expected_outer);
+    assert_eq!(frame.blocks[1].bounds, rect(12.0, width - 14.0, 6.0, 6.0 + line));
+    assert_eq!(frame.blocks[2].bounds, rect(12.0, width - 14.0, 6.0 + line, 6.0 + 2.0 * line));
+    assert_eq!((frame.blocks[1].within, frame.blocks[2].within), (outer_round, outer_round));
+    // A tile block's own room moves no rows; its bleed grows horizontally and insets/grows vertically.
+    let tile_room = BoxRoom { pad: Sides { left: 7, top: 5, right: 7, bottom: 5 }, gap: Sides { left: 3, top: 2, right: 3, bottom: 2 } };
+    let plain = lay_out(&mut LayoutEngine::new().unwrap(), &window("ab\n\ncd\n\nef\n", 6, vec![])).1;
+    let tiled_own = Block { room: tile_room, bleed: (4.0, [-2.0, -2.0]), ..block(4..7, Extent::Tile) };
+    let (own_frame, own_end) = lay_out(&mut LayoutEngine::new().unwrap(), &window("ab\n\ncd\n\nef\n", 6, vec![tiled_own]));
+    assert_eq!(own_end.rows, plain.rows, "Extent::Tile room must not shift measured rows");
+    assert_eq!(own_frame.blocks[0].bounds, rect(-4.0, width + 4.0, 2.0 * line + 2.0, 3.0 * line - 2.0));
+    let bleed_blank = Block { bleed: (0.0, [4.0, 4.0]), ..block(4..7, Extent::Tile) };
+    let blank_made = boxes(&window("ab\n\ncd\n\nef\n", 6, vec![bleed_blank]));
+    assert_eq!(blank_made[0].bounds, rect(0.0, width, 2.0 * line - 4.0, 3.0 * line + 4.0));
+    let bleed_text = Block { bleed: (0.0, [4.0, 4.0]), ..block(3..6, Extent::Tile) };
+    let text_made = boxes(&window("ab\ncd\nef\n", 6, vec![bleed_text]));
+    assert_eq!(text_made[0].bounds, rect(0.0, width, line, 2.0 * line));
+    // Mixed tiled and untiled lines under one Extent::Tile block emit slots on tiled rows and a fallback box on untiled rows.
+    let pad = Sides { left: 6, top: 4, right: 6, bottom: 4 };
+    let strip = Strip { start: 0, shape: std::sync::Arc::new(StripShape { columns: 2, rows: 1, gap: 8, below: 0, pad, tiles: vec![vec![0..3], vec![4..7]] }) };
+    let mixed = WindowSnapshot { strips: vec![strip], ..window("one two\nthree\n", 6, vec![block(0..14, Extent::Tile)]) };
+    let mixed_made = boxes(&mixed);
+    assert_eq!(mixed_made.len(), 3, "two tiled slots plus one fallback row: {mixed_made:?}");
+    assert_eq!(Px(mixed_made[2].bounds.width), Px(width));
+    // Wrapped line inside a padded enclosing box: full line takes top on row 0 and bottom on row 1,
+    // while row-scoped blocks omit bottom on row 0 (`same_below`) and top on row 1 (`same_above`).
+    let wrapped = format!("{}\n", "a".repeat(25));
+    let wrap_outer = Block { edge: true, room: outer_room, ..block(0..26, Extent::Full) };
+    let wrap_full = Block { depth: 1, radius: 0.0, ..block(0..26, Extent::Tile) };
+    let (wframe, wend) = lay_out(&mut LayoutEngine::new().unwrap(), &window(&wrapped, 6, vec![wrap_outer.clone(), wrap_full]));
+    assert_eq!(wend.rows.iter().map(|r| Px(r.height)).collect::<Vec<_>>(), [Px(line + 6.0), Px(line + 8.0), Px(line)]);
+    assert_eq!(wframe.blocks[1].bounds, rect(12.0, width - 14.0, 6.0, 6.0 + 2.0 * line));
+    let split_at = wend.rows[1].start;
+    let (r0, r1) = (Block { depth: 1, radius: 0.0, ..block(0..split_at, Extent::Tile) }, Block { depth: 1, radius: 0.0, ..block(split_at..26, Extent::Tile) });
+    let split = boxes(&window(&wrapped, 6, vec![wrap_outer, r0, r1]));
+    assert_eq!(split[1].bounds, rect(12.0, width - 14.0, 6.0, 6.0 + line));
+    assert_eq!(split[2].bounds, rect(12.0, width - 14.0, 6.0 + line, 6.0 + 2.0 * line));
+}
+
+#[test]
+fn a_shared_row_untiled_tile_uses_text_runs_instead_of_overlapping_full_width() {
+    let text = "maps  12 rivers  8\n";
+    let rule_a = Some(BlockRule { face: FaceHandle(1), share: Some(0.5) });
+    let rule_b = Some(BlockRule { face: FaceHandle(1), share: Some(0.25) });
+    let outer = Block { edge: true, ..block(0..text.len(), Extent::Full) };
+    let first = Block { depth: 1, radius: 0.0, rule: rule_a, ..block(0..8, Extent::Tile) };
+    let second = Block { depth: 1, radius: 0.0, rule: rule_b, ..block(9..18, Extent::Tile) };
+    let pick_a = Block { depth: 1, moves: Some(romacs_layout_input::Moves::Selected(1)), ..block(0..8, Extent::Tile) };
+    let pick_b = Block { depth: 1, moves: Some(romacs_layout_input::Moves::Selected(2)), ..block(9..18, Extent::Tile) };
+    let made = boxes(&window(text, 4, vec![outer, first, second, pick_a, pick_b]));
+    let outer_round = Some(RoundBox { bounds: made[0].bounds, radius: made[0].radius, edge: true });
+    let cards: Vec<_> = made.iter().filter(|b| b.depth == 1 && b.selected.is_none()).collect();
+    let picks: Vec<_> = made.iter().filter(|b| b.selected.is_some()).collect();
+    let bars: Vec<_> = made.iter().filter(|b| b.depth == TextBlock::RULE_DEPTH).collect();
+    assert_eq!((cards.len(), picks.len(), bars.len()), (2, 2, 2), "made: {made:?}");
+    assert_eq!(cells(cards[0].bounds), at([0.0, 8.0, 0.0, 1.0]));
+    assert_eq!(cells(cards[1].bounds), at([9.0, 18.0, 0.0, 1.0]));
+    assert_eq!(cells(picks[0].bounds), at([0.0, 8.0, 0.0, 1.0]));
+    assert_eq!(cells(picks[1].bounds), at([9.0, 18.0, 0.0, 1.0]));
+    assert_eq!((cards[0].within, cards[1].within), (outer_round, outer_round));
+    assert_eq!(Px(bars[0].bounds.width), Px(cards[0].bounds.width * 0.5));
+    assert_eq!(Px(bars[1].bounds.width), Px(cards[1].bounds.width * 0.25));
+    // F6: shared-row positive vertical bleed must not extend over neighboring text lines.
+    let line = cell().0;
+    let bleed_shared = Block { bleed: (0.0, [4.0, 4.0]), ..block(3..5, Extent::Tile) };
+    let bleed_made = boxes(&window("aa\nab cd\nef\n", 4, vec![bleed_shared]));
+    assert_eq!(bleed_made.len(), 1);
+    assert_eq!((Px(bleed_made[0].bounds.y), Px(bleed_made[0].bounds.bottom())), (Px(line), Px(2.0 * line)));
+}
+
+#[test]
+fn a_bidi_shared_row_tile_selection_clips_each_run_to_its_own_parent() {
+    let bidi = "ab \u{5d0}\u{5d1} \u{5d2}\u{5d3} cd\n";
+    let bidi_end = bidi.find('\u{5d0}').unwrap() + 4;
+    for bleed in [(0.0, [0.0; 2]), (25.0, [0.0; 2])] {
+        let bidi_card = Block { depth: 0, edge: true, radius: 8.0, bleed, ..block(0..bidi_end, Extent::Tile) };
+        let bidi_pick = Block { depth: 0, radius: 0.0, bleed, moves: Some(romacs_layout_input::Moves::Selected(4)), ..block(0..bidi_end, Extent::Tile) };
+        let bidi_made = boxes(&window(bidi, 4, vec![bidi_card, bidi_pick]));
+        let bidi_cards: Vec<_> = bidi_made.iter().filter(|b| b.selected.is_none()).collect();
+        let bidi_picks: Vec<_> = bidi_made.iter().filter(|b| b.selected.is_some()).collect();
+        assert_eq!((bidi_cards.len(), bidi_picks.len()), (2, 2), "bleed {bleed:?}: {bidi_made:?}");
+        for (card, pick) in bidi_cards.iter().zip(&bidi_picks) {
+            assert_eq!(pick.within, Some(RoundBox { bounds: card.bounds, radius: card.radius, edge: true }), "bleed {bleed:?}");
+        }
+    }
+}
+
+#[test]
+fn join_tiles_does_not_merge_wrapped_selections_with_distinct_within_clips() {
+    let text = format!("{} tail\n", "a".repeat(45));
+    let card = Block { depth: 0, edge: true, radius: 8.0, ..block(0..45, Extent::Tile) };
+    let pick = Block { depth: 0, radius: 0.0, moves: Some(romacs_layout_input::Moves::Selected(5)), ..block(0..45, Extent::Tile) };
+    let made = boxes(&window(&text, 6, vec![card, pick]));
+    let cards: Vec<_> = made.iter().filter(|b| b.selected.is_none()).collect();
+    let picks: Vec<_> = made.iter().filter(|b| b.selected.is_some()).collect();
+    assert_eq!((cards.len(), picks.len()), (3, 3), "wrapped pieces with distinct within must stay separate: {made:?}");
+    for (card, pick) in cards.iter().zip(&picks) {
+        assert_eq!(pick.bounds, card.bounds);
+        assert_eq!(pick.within, Some(RoundBox { bounds: card.bounds, radius: card.radius, edge: true }));
+    }
+}
+
+#[test]
+fn mixed_tiled_and_untiled_rows_keep_within_and_rules_per_run() {
+    let pad = Sides { left: 6, top: 4, right: 6, bottom: 4 };
+    let rule = Some(BlockRule { face: FaceHandle(1), share: Some(0.5) });
+    // Order 1: tiled row 0 followed by untiled row 1.
+    let strip0 = Strip { start: 0, shape: std::sync::Arc::new(StripShape { columns: 2, rows: 1, gap: 8, below: 0, pad, tiles: vec![vec![0..3], vec![4..7]] }) };
+    let outer1 = Block { edge: true, rule, ..block(0..14, Extent::Tile) };
+    let inner1 = Block { depth: 1, radius: 0.0, ..block(8..14, Extent::Tile) };
+    let made1 = boxes(&WindowSnapshot { strips: vec![strip0], ..window("one two\nthree\n", 6, vec![outer1, inner1]) });
+    let untiled1 = made1.iter().find(|b| b.depth == 0 && b.bounds.y > 0.0).expect("row 1 untiled outer");
+    let nested1 = made1.iter().find(|b| b.depth == 1).expect("row 1 nested inner");
+    assert_eq!(nested1.within, Some(RoundBox { bounds: untiled1.bounds, radius: untiled1.radius, edge: true }));
+    // Order 2: untiled row 0 followed by tiled row 1.
+    let strip1 = Strip { start: 6, shape: std::sync::Arc::new(StripShape { columns: 2, rows: 1, gap: 8, below: 0, pad, tiles: vec![vec![0..3], vec![4..7]] }) };
+    let outer2 = Block { edge: true, rule, ..block(0..14, Extent::Tile) };
+    let inner2 = Block { depth: 1, radius: 0.0, ..block(0..6, Extent::Tile) };
+    let made2 = boxes(&WindowSnapshot { strips: vec![strip1], ..window("three\none two\n", 6, vec![outer2, inner2]) });
+    let untiled2 = made2.iter().find(|b| b.depth == 0 && Px(b.bounds.y) == Px(0.0)).expect("row 0 untiled outer");
+    let nested2 = made2.iter().find(|b| b.depth == 1).expect("row 0 nested inner");
+    assert_eq!(nested2.within, Some(RoundBox { bounds: untiled2.bounds, radius: untiled2.radius, edge: true }));
+    let rules2: Vec<_> = made2.iter().filter(|b| b.depth == TextBlock::RULE_DEPTH).collect();
+    assert_eq!(rules2.len(), 3, "untiled row 0 + two tiled slots on row 1 must all emit rules: {rules2:?}");
+    assert!(rules2.iter().any(|r| Px(r.bounds.y) == Px(untiled2.bounds.bottom() - 3.0) && Px(r.bounds.width) == Px(untiled2.bounds.width * 0.5)));
+}
+
+#[test]
+fn an_equal_depth_square_tile_selection_clips_to_its_rounded_card() {
+    let card = Block { depth: 0, edge: true, radius: 8.0, ..block(0..6, Extent::Tile) };
+    let pick = Block { depth: 0, radius: 0.0, moves: Some(romacs_layout_input::Moves::Selected(3)), ..block(0..5, Extent::Tile) };
+    let made = boxes(&window("hello\n", 4, vec![card, pick]));
+    assert_eq!(made.len(), 2);
+    assert_eq!(made[1].within, Some(RoundBox { bounds: made[0].bounds, radius: 8.0, edge: true }));
+    // F3 trailing newline: selection covering the newline (`0..6`) over a card without it (`0..5`).
+    let card_no_nl = Block { depth: 0, edge: true, radius: 8.0, ..block(0..5, Extent::Tile) };
+    let pick_with_nl = Block { depth: 0, radius: 0.0, moves: Some(romacs_layout_input::Moves::Selected(4)), ..block(0..6, Extent::Tile) };
+    let made_nl = boxes(&window("hello\n", 4, vec![card_no_nl, pick_with_nl]));
+    assert_eq!(made_nl.len(), 2);
+    assert_eq!(made_nl[1].within, Some(RoundBox { bounds: made_nl[0].bounds, radius: 8.0, edge: true }));
 }
 
 #[test]

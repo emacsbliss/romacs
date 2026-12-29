@@ -107,7 +107,10 @@ before- and after-strings appear.  Returns (TEXT . RUNS), each run
                            (next-single-char-property-change position 'display nil end)
                            (next-overlay-change position)))
                 (display (get-char-property position 'display)))
-            (cond ((invisible-p position))
+            (cond ((invisible-p position)
+                   ;; Strings inside hidden text do not show, those at its ends do.
+                   (while (and (< next end) (invisible-p next))
+                     (setq next (next-single-char-property-change next 'invisible nil end))))
                   ((stringp display) (emit display))
                   ((eq (car-safe display) 'space) (emit " "))
                   ((eq (car-safe display) 'image) (emit "<image>"))

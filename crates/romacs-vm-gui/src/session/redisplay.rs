@@ -1,5 +1,5 @@
 //! End-of-pass redisplay and wait policy for a live session.
-use super::CommandLoop;
+use super::{CommandLoop, retry::Redisplay};
 use crate::{cycle_ended, echo, exit, host_wait, next_presentation, pass_done, presentation, prompt, queue,
             quit, roots, run_non_command, service_unread_yield, shutdown_editor, timers};
 use crate::render::{Wait, changed_frame, paint};
@@ -15,34 +15,40 @@ impl CommandLoop<'_> {
         let paints = self.session.paints();
         // A paint retired this pass lets the idle auto-save in, though a
         // repainting timer has already submitted the next.
-        roots::synchronize(vm, paints, &mut self.view.presentation, (&mut self.view.width, &mut self.view.height))?;
+        roots::synchronize(vm, paints, &mut self.view.presentation)?;
         let retired = roots::retire_selected(paints, &mut self.view.presentation, &self.previous);
         if retired { host.borrow_mut().first_paint(); }
+        host.borrow_mut().question_drawn((self.view.presentation.in_flight().is_none(), self.view.presentation.pending()));
         self.settle_layout(vm)?;
-        host.borrow_mut().report_ready(sender.input())?;
+        host.borrow_mut().finish_launch(sender.input())?;
         // Pixels landed, a parse a window waits on did, a spell check
         // changed what a window marks, a publication left images to
         // send, or the renderer lost its images (a device reset woke
         // this wait): paint again.
         if vm.land_images()? || vm.land_treesit() || vm.land_spell() || self.session.images.borrow().behind(sender.as_ref()) { self.view.presentation.changed(); }
         let redraw = self.view.presentation.after_batch(host.borrow().roots.independent()) && host.borrow().can_paint();
-        if redraw && !self.redisplay(vm)? { return Ok(None); }
+        if redraw {
+            let ended = self.redisplay(vm)?;
+            if self.retries.at_once(ended) { return Ok(None); }
+        }
         pass_done(vm, &mut host.borrow_mut().trace);
         // A frame left work for the next: built at once when nothing in
         // flight will wake the loop (a kept frame that matched the last).
-        if vm.deferred_parse_done() && self.view.presentation.owe() { return Ok(None); }
-        if !self.view.presentation.due() { self.finger.release(&mut queue(host), false); }
+        if vm.deferred_parse_done() && self.view.presentation.owe() && !self.retries.exhausted() { return Ok(None); }
+        if !self.view.presentation.due() || self.retries.exhausted() { self.finger.release(&mut queue(host), false); }
         if queue(host).is_empty() && sender.input().is_empty() && !vm.unread_pending() {
             return self.idle(vm, retired);
         }
-        if (unread_budget == 0 && vm.unread_pending()) || vm.host_key_pending() {
+        if (unread_budget == 0 && vm.unread_pending()) || vm.host_key_pending() || self.retries.exhausted() {
             // An unread batch spent its budget, or keys came during this
-            // one and may never stop: service ready process output and
-            // ripe non-idle timers without entering idle mode.
+            // one and may never stop, as may the events of frames that
+            // Lisp makes at each redisplay: service ready process output
+            // and ripe non-idle timers without entering idle mode.
             let lent = self.view.lend();
             if let Some(end) = service_unread_yield(vm, host, lent, &mut self.waits, &mut self.trigger, &self.previous, sender)? {
                 return shutdown_editor(vm, sender, end).map(Some);
             }
+            self.retries.renew();
         }
         Ok(None)
     }
@@ -69,33 +75,33 @@ impl CommandLoop<'_> {
         Ok(())
     }
 
-    /// A vanished root or a new C-g leaves the last paint in place.
-    /// Retry after the input pass, without settling pending typing.
-    fn redisplay(&mut self, vm: &mut Vm) -> Result<bool, String> {
+    /// A vanished root or a new C-g leaves the last paint in place and the
+    /// frame still to paint, without settling pending typing.
+    fn redisplay(&mut self, vm: &mut Vm) -> Result<Redisplay, String> {
         let probe = vm.redisplay_probe();
         match romacs_layout_input::cancel::with_probe(probe, || self.redisplay_cycle(vm)) {
             Err(error) if error == romacs_layout_input::cancel::STOPPED => {
                 vm.deferred_parse_done();
                 self.view.presentation.changed();
-                Ok(false)
+                Ok(Redisplay::Stopped)
             }
             result => result,
         }
     }
 
-    fn redisplay_cycle(&mut self, vm: &mut Vm) -> Result<bool, String> {
+    fn redisplay_cycle(&mut self, vm: &mut Vm) -> Result<Redisplay, String> {
         let host = self.session.host;
         let sender = self.session.sender;
         let paints = self.session.paints();
         let snapshot_start = Instant::now();
-        roots::prepare(vm, &mut self.waits, paints, &mut self.view.presentation, (&mut self.view.width, &mut self.view.height))?;
+        roots::prepare(vm, &mut self.waits, paints, &mut self.view.presentation)?;
         let root = vm.selected_root_id();
         roots::peers(vm, host, &self.session.engine, paints)?;
         let result = if host.borrow().roots.visible(root) {
-            let Some(next) = roots::selected(vm, paints, root, self.view.width, self.view.height)? else {
+            let Some(next) = roots::selected(vm, paints, root)? else {
                 vm.redisplay_done(snapshot_start.elapsed());
                 self.view.presentation.changed();
-                return Ok(false);
+                return Ok(Redisplay::Spoiled);
             };
             romacs_layout_input::cancel::check()?;
             let snapshot_ns = snapshot_start.elapsed().as_nanos();
@@ -116,7 +122,7 @@ impl CommandLoop<'_> {
         // submission; the render thread draws it meanwhile.
         vm.redisplay_done(snapshot_start.elapsed());
         cycle_ended(result, &mut self.view.presentation, vm, host, &mut self.paint_timings);
-        Ok(true)
+        Ok(Redisplay::Done)
     }
 
     fn idle(&mut self, vm: &mut Vm, retired: bool) -> Result<Option<exit::Exit>, String> {
@@ -152,6 +158,7 @@ impl CommandLoop<'_> {
             let _ = echo::say(vm, &format!("Timer: {error}"));
             timers::Idle { ran: true, message: true, delay: None }
         });
+        self.retries.renew();
         // After any ran, check again before blocking.
         if idle.ran || idle.message {
             if idle.message { echo::sync_current_message(vm)?; }

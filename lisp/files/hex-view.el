@@ -200,6 +200,8 @@ Nothing typed searches for the last again."
   "The bytes of a file, in hex and as text.
 \\{hex-view-mode-map}"
   :interactive nil
+  ;; As wide as its rows, and the three columns a list leaves free.
+  (romacs-set-page-default (+ hex-view--digits (* 4 hex-view--width) 4))
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               romacs-list-rows-columns
               `(("Offset" 1 ,(1- hex-view--digits) :face shadow)

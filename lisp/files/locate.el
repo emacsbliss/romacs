@@ -325,7 +325,7 @@ then `locate-post-command-hook'."
 	(pop-to-buffer locate-buffer-name))
 
     (run-hooks 'dired-mode-hook)
-    (dired-next-line 3)			;move to first matching file.
+    (let ((dired-movement-style nil)) (dired-next-line 3)) ; Its heading's lines, to the first file.
     (run-hooks 'locate-post-command-hook)))
 
 ;;;###autoload

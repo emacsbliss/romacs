@@ -5,12 +5,18 @@
 ;; `completion-at-point' in To, Cc and the like asks for a person of the mail
 ;; index, by name or address, and writes them in place of the entry at point.
 ;; The daemon answers while its prompt is open, so the draft never waits.
+;; The addresses of a mail also say which account answers it.
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'subr-x)
+(require 'mail-parse)
 (require 'mailabbrev)
 (require 'romacs-mail-find)
+
+(defvar message-dont-reply-to-names)
+(declare-function message-narrow-to-headers "message" ())
 
 (defconst romacs-mail-address--headers
   "^\\(?:Resent-\\)?\\(?:To\\|B?Cc\\|Reply-To\\|Mail-Followup-To\\|Mail-Copies-To\\):"
@@ -33,6 +39,60 @@ it might be a separate recipient missing a comma."
              (string-match-p "[ \t]" (match-string 1 entry)))
         (cons (car pair) (romacs-mail-address-format (match-string 1 entry) (match-string 2 entry)))
       pair)))
+
+(defun romacs-mail-address-normalize ()
+  "Collapse double spaces after commas in `To' and `Cc' headers in place."
+  (save-excursion
+    (save-restriction
+      (message-narrow-to-headers)
+      (goto-char (point-min))
+      (while (re-search-forward "^\\(?:To\\|Cc\\):" nil t)
+        (let ((end (save-excursion
+                     (forward-line 1)
+                     (while (looking-at-p "[ \t]") (forward-line 1))
+                     (point))))
+          (while (re-search-forward ",[ \t]\\{2,\\}" end t)
+            (replace-match ", " t t)))))))
+
+;;; The account a mail was sent to
+
+(defun romacs-mail-address--of (header-values)
+  "Extract lowercase bare addresses from HEADER-VALUES."
+  (let ((addrs nil))
+    (dolist (val header-values)
+      (when (and (stringp val) (not (string-empty-p (string-trim val))))
+        (dolist (pair (mail-header-parse-addresses val))
+          (when (and (stringp (car pair)) (not (string-empty-p (car pair))))
+            (push (downcase (car pair)) addrs)))))
+    (nreverse addrs)))
+
+(defun romacs-mail-address--account (addrs accounts)
+  "Return the first entry in ACCOUNTS whose `:address' appears in ADDRS."
+  (cl-find-if (lambda (entry)
+                (let ((addr (plist-get (cdr entry) :address)))
+                  (and (stringp addr) (member (downcase addr) addrs))))
+              accounts))
+
+(defun romacs-mail-address-account (header-values accounts &optional fallback-values)
+  "Match an account in ACCOUNTS from HEADER-VALUES, FALLBACK-VALUES, or first."
+  (or (romacs-mail-address--account
+       (romacs-mail-address--of header-values) accounts)
+      (and fallback-values
+           (romacs-mail-address--account
+            (romacs-mail-address--of fallback-values) accounts))
+      (car accounts)))
+
+(defun romacs-mail-address-dont-reply-regexp (accounts)
+  "Return a `message-dont-reply-to-names' regexp covering all ACCOUNTS."
+  (let* ((addrs (delq nil (mapcar (lambda (e) (plist-get (cdr e) :address)) accounts)))
+         (own (and addrs (regexp-opt addrs)))
+         (others (bound-and-true-p message-dont-reply-to-names)))
+    (cond
+     ((and own (stringp others)) (concat "\\(?:" others "\\)\\|\\(?:" own "\\)"))
+     (own own)
+     (t others))))
+
+;;; The recipient at point
 
 ;; A comma in double quotes is part of a name.
 (defun romacs-mail-address--skip-entry ()

@@ -79,6 +79,17 @@
       (should (eq 'prompt (romacs-agent-title-auto session)))
       (should-not (romacs-agent-failed session)))))
 
+(ert-deftest romacs-agent-codex-title-ignores-brief ()
+  (let ((session (romacs-agent--make :id "test" :harness 'codex :title-auto t :harness-session "th"
+                                     :driver-state (list :naming 'new :thread "th" :turn "one"))))
+    (romacs-agent-codex-title-tests--fold
+     session 'in (romacs-mcp--object "method" "turn/start" "romacsBrief" t
+                                     "params" (romacs-mcp--object "input" (vector (romacs-mcp--object "type" "text" "text" "Review")))))
+    (romacs-agent-codex-title-tests--fold
+     session 'out (json-parse-string
+                   "{\"method\":\"item/completed\",\"params\":{\"threadId\":\"th\",\"turnId\":\"one\",\"item\":{\"type\":\"userMessage\"}}}"))
+    (should (eq :ready (romacs-agent--codex-next session)))))
+
 (ert-deftest romacs-agent-codex-title-attachment-only ()
   (let ((session (romacs-agent-codex-title-tests--start)))
     (setf (romacs-agent-title-auto session) t)

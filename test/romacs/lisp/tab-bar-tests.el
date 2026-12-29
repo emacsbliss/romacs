@@ -166,4 +166,38 @@
            (when (buffer-live-p buf)
              (kill-buffer buf))))))))
 
+;; Defects: a command that moves windows of another frame puts this one's configuration in
+;; that one's history, so that going back there undoes the split here, or it ends the command's
+;; own entry.
+(ert-deftest tab-bar-history-keeps-to-the-frame-of-the-command ()
+  (tab-bar-tests--with-clean-tabs
+   (lambda ()
+     (let* ((here (selected-frame)) (mode tab-bar-history-mode)
+            (there (romacs--create-frame `((parent-frame . ,here) (width . 60) (height . 20))))
+            (tab-bar-history-back (make-hash-table)) (tab-bar-history-forward (make-hash-table))
+            (tab-bar-history-old nil) (tab-bar-history-done-command nil))
+       (unwind-protect
+           (cl-flet ((command (name change)
+                       (romacs--run-window-change-functions)
+                       (let ((this-command name))
+                         (run-hooks 'pre-command-hook)
+                         (funcall change)
+                         (romacs--run-window-change-functions))))
+             (tab-bar-history-mode 1)
+             (split-window (frame-selected-window there))
+             (split-window)
+             (command 'flip-there (lambda () (window-layout-flip-topdown (window-main-window there))))
+             (should-not (gethash there tab-bar-history-back))
+             (with-selected-frame there (tab-bar-history-back))
+             (should (= (count-windows nil nil) 2))
+             (command 'split-both (lambda ()
+                                    (window-layout-flip-topdown (window-main-window there))
+                                    (romacs--run-window-change-functions)
+                                    (split-window)))
+             (should (= (length (gethash here tab-bar-history-back)) 1))
+             (tab-bar-history-back)
+             (should (= (count-windows nil nil) 2)))
+         (unless mode (tab-bar-history-mode -1))
+         (delete-frame there))))))
+
 ;;; tab-bar-tests.el ends here

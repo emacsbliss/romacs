@@ -27,6 +27,8 @@
 (declare-function romacs-mail-send-keep-unsaved "romacs-mail-send" (spool why))
 (declare-function romacs-mail-send-unconfirmed-text "romacs-mail-send" (reason))
 (declare-function romacs-mail-send-unconfirmed "romacs-mail-send" (err))
+(declare-function romacs-mail-send-draft-went "romacs-mail-send" (draft))
+(declare-function romacs-mail-send-draft-unconfirmed "romacs-mail-send" (draft unconfirmed))
 (declare-function romacs-mail-account-maildir "romacs-mail-bridge" (name maildir &optional root))
 (declare-function romacs-mail-account-get "romacs-mail-bridge" (plist key &optional fallback))
 (declare-function romacs-mail-known-folders "romacs-mail-bridge" ())
@@ -493,9 +495,9 @@ With TICK, its `buffer-chars-modified-tick' once, only if unedited since."
 
 (defun romacs-agent-mail--sent (result encoded buf resolve)
   "Answer RESOLVE that the server took ENCODED, as the daemon's RESULT says.
-Then tag the message replied to and kill the compose buffer BUF, unless it
-was edited since: neither can make the mail unsent, so what fails there is
-only told."
+Then tag the message replied to and kill the compose buffer BUF, or have it
+show no failure if it was edited since: none of it can make the mail unsent,
+so what fails there is only told."
   (let* ((summary (plist-get encoded :summary))
          (replied-id (plist-get encoded :replied-id))
          (copy-error (gethash "sent_copy_error" result)))
@@ -511,21 +513,23 @@ only told."
     (dolist (step (list (lambda ()
                           (when (and (stringp replied-id) (not (string-empty-p replied-id)))
                             (romacs-mail-tag-message replied-id '("replied") nil)))
+                        (lambda () (romacs-mail-send-draft-went buf))
                         (lambda () (romacs-agent-mail--kill-draft buf (plist-get encoded :tick)))))
       (condition-case failure
           (funcall step)
         ((error quit) (message "Mail sent, but then: %s" (error-message-string failure)))))))
 
-(defun romacs-agent-mail--send-failed (err encoded release owned-buf reject)
+(defun romacs-agent-mail--send-failed (err encoded release draft-buf owned-buf reject)
   "Answer REJECT that ENCODED was not sent, or may have been, as ERR says.
 The transient compose buffer OWNED-BUF goes.  Unless the server may have
 the message, so does the spool file, and RELEASE is called to let the
-caller's draft be sent again; else that file is kept, and named."
+caller's DRAFT-BUF be sent again; else that file is kept, and named, and
+DRAFT-BUF says so to a user who sends it again."
   (let* ((spool (plist-get encoded :spool))
          (unconfirmed (romacs-mail-send-unconfirmed err))
          (file (and unconfirmed (romacs-mail-send-keep-unsaved spool unconfirmed))))
     ;; First: what follows can quit.
-    (unless unconfirmed (funcall release))
+    (if unconfirmed (romacs-mail-send-draft-unconfirmed draft-buf unconfirmed) (funcall release))
     (funcall reject (cond (file (format "%s (the message is in %s)" unconfirmed file))
                           (unconfirmed)
                           (t (romacs-agent-mail--err-text err))))
@@ -556,7 +560,7 @@ RELEASE is called when DRAFT-BUF may be sent again."
        "send" (romacs-agent-rpc-object "path" spool "from" from)
        (lambda (result err)
          (if err
-             (romacs-agent-mail--send-failed err encoded (or release #'ignore) owned-buf reject)
+             (romacs-agent-mail--send-failed err encoded (or release #'ignore) draft-buf owned-buf reject)
            (romacs-agent-mail--sent result encoded (or owned-buf draft-buf) resolve)))
        admit))))
 

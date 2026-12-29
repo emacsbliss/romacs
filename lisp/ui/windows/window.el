@@ -481,9 +481,9 @@ Anything less might crash Romacs.")
      (frame-char-size (window-normalize-window window) t)))
 
 (defcustom romacs-page-defaults t
-  "Whether text and programming modes start with a centred page.
-Set this to nil for the whole window.  For a single mode or buffer,
-set `romacs-measure' locally instead."
+  "Whether modes start with a centred page (`romacs-set-page-default').
+Set this to nil to give every mode the whole window.  For a single mode
+or buffer, set `romacs-measure' locally instead."
   :type 'boolean
   :group 'windows)
 
@@ -502,10 +502,14 @@ its buffer, `(setq-local romacs-measure 72)'."
   :group 'windows)
 
 (defun romacs-set-page-default (columns)
-  "Request COLUMNS at mode entry unless a default width was chosen.
-A derived mode, mode hook or file can still set `romacs-measure' to nil."
-  (when (and romacs-page-defaults (null romacs-measure))
-    (setq-local romacs-measure columns)))
+  "Give the buffer of the mode being entered a page of COLUMNS, nil for none.
+A derived mode's call replaces its parent's; a hook or a file's local
+`romacs-measure' replaces both.  A default value the user gave
+`romacs-measure' is the width of every page, and `romacs-page-defaults'
+nil turns all of them off."
+  (setq-local romacs-measure
+              (and romacs-page-defaults columns
+                   (or (default-value 'romacs-measure) columns))))
 
 (defun window-measure-room (&optional window measure)
   "Return the pixels WINDOW keeps beside its text, past fringes and margins.
@@ -1504,13 +1508,13 @@ unless it has no other choice (like when deleting a neighboring
 window).")
 
 (defun window-preserve-size (&optional window horizontal preserve)
-  "Preserve height of specified WINDOW's body.
+  "Preserve height of specified WINDOW.
 WINDOW must be a live window and defaults to the selected one.
-Optional argument HORIZONTAL non-nil means to preserve the width
-of WINDOW's body.
+Optional argument HORIZONTAL non-nil means to preserve WINDOW's
+width.
 
-PRESERVE t means to preserve the current height/width of WINDOW's
-body in frame and window resizing operations whenever possible.
+PRESERVE t means to preserve the current height/width of WINDOW
+in frame and window resizing operations whenever possible.
 The height/width of WINDOW will change only if Romacs has no other
 choice.  Resizing a window whose height/width is preserved never
 throws an error.
@@ -1523,17 +1527,12 @@ WINDOW as argument also removes the respective restraint.
 
 Other values of PRESERVE are reserved for future use."
   (setq window (window-normalize-window window t))
-  (let* ((parameter (window-parameter window 'window-preserved-size))
-	 (width (if horizontal
-                     (and preserve (+ (window-body-width window t)
-                                      (window-measure-room window)))
-                   (nth 1 parameter)))
-	 (height (if horizontal
-                      (nth 2 parameter)
-                    (and preserve (window-body-height window t)))))
+  (let ((size (and preserve (window-size window horizontal t)))
+        ;; That of a buffer WINDOW showed before is not this one's.
+        (other (window-preserved-size window (not horizontal))))
     (set-window-parameter
      window 'window-preserved-size
-     (list (window-buffer window) width height))))
+     (cons (window-buffer window) (if horizontal (list size other) (list other size))))))
 
 (defun window-preserved-size (&optional window horizontal)
   "Return preserved height of window WINDOW.
@@ -1549,10 +1548,10 @@ width of WINDOW."
   "Return non-nil when the height of WINDOW shall be preserved.
 Optional argument HORIZONTAL non-nil means to return non-nil when
 the width of WINDOW shall be preserved."
+  ;; The whole of the window: its body changes with no resize as a neighbour
+  ;; that comes or goes gives it a divider or takes it.
   (let ((size (window-preserved-size window horizontal)))
-    (and (numberp size)
-	 (= size (+ (window-body-size window horizontal t)
-		    (if horizontal (window-measure-room window) 0))))))
+    (and (numberp size) (= size (window-size window horizontal t)))))
 
 (defun window-safe-min-size (&optional window horizontal pixelwise)
   "Return safe minimum size of WINDOW.
@@ -2349,13 +2348,10 @@ Return nil if no suitable window can be found."
 	      (if hor
 		  (+ (or (cdr posn-cons) 1) (window-pixel-top window))
 		(+ (or (car posn-cons) 1) (window-pixel-left window)))))))
-	 (best-edge
-	  (cond
-	   ((eq direction 'below) (frame-pixel-height frame))
-	   ((eq direction 'right) (frame-pixel-width frame))
-	   (t -1)))
+	 ;; Not the frame's size: its native window can clip its windows.
+	 (best-edge (if (memq direction '(below right)) most-positive-fixnum -1))
 	 (best-edge-2 best-edge)
-	 (best-diff-2 (if hor (frame-pixel-height frame) (frame-pixel-width frame)))
+	 (best-diff-2 most-positive-fixnum)
 	 best best-2 best-diff-2-new)
     (walk-window-tree
      (lambda (w)
@@ -2938,7 +2934,7 @@ instead."
 	  (let ((normal-delta
 		 (/ (float delta)
 		    (window-size (window-parent window) horizontal t))))
-	    (window--resize-this-window sibling (- delta) horizontal nil t)
+	    (window--resize-this-window sibling (- delta) horizontal ignore t)
 	    (set-window-new-normal
 	     window (+ (window-normal-size window horizontal)
 		       normal-delta))
@@ -3148,8 +3144,7 @@ already set by this routine."
 	 ((or (window--resize-child-windows-skip-p sub)
 	      ;; Ignore windows to skip and fixed-size child windows -
 	      ;; in the latter case make it a window to skip.
-	      (and (not ignore)
-		   (window-size-fixed-p sub horizontal ignore)
+	      (and (window-size-fixed-p sub horizontal ignore)
 		   (set-window-new-normal sub 'ignore))))
 	 ((< delta 0)
 	  ;; When shrinking store the number of lines/cols we can get
@@ -3414,6 +3409,33 @@ resizes windows proportionally and never deletes any windows."
 	(window--resize-reset (window-frame window) horizontal)
 	(window--resize-this-window
 	 window pixel-delta horizontal ignore t)))))
+
+;; `Vm::resize_root' (crates/romacs-vm/src/window/resize.rs) runs this.
+(defun window--fit-root-window (window delta horizontal)
+  "Prepare the tree of root WINDOW for a frame that grew by DELTA pixels.
+HORIZONTAL non-nil means the frame's width changed, else its height.
+
+Windows keep above `window-min-height' and `window-min-width' while the
+frame has the room, then above the safe minimum.  A window with a fixed or
+preserved size keeps it, unless all of WINDOW is fixed.  Return `clip' when
+such windows leave the frame no room to shrink, t when the new sizes are
+prepared, and nil to have the space divided by the windows' shares."
+  (let ((fit (lambda (ignore)
+               (when (window-sizable-p window delta horizontal ignore t)
+                 (window--resize-root-window window delta horizontal ignore t)
+                 t))))
+    (cond
+     ((funcall fit nil))
+     ((window-size-fixed-p window horizontal) (funcall fit t))
+     ((let ((window-min-height window-safe-min-height)
+            (window-min-width window-safe-min-width))
+        (funcall fit nil)))
+     (t (catch 'fixed
+          (walk-window-subtree
+           (lambda (sub)
+             (when (window-size-fixed-p sub horizontal) (throw 'fixed 'clip)))
+           window)
+          nil)))))
 
 (defun window--resize-root-window-vertically (window delta pixelwise)
   "Resize root window WINDOW vertically by DELTA lines.
@@ -6159,7 +6181,7 @@ is non-nil)."
       ;; (column) until `rest' is zero.
       (setq sub first)
       (while (and sub (> rest 0))
-        (unless (window--resize-child-windows-skip-p window)
+        (unless (window--resize-child-windows-skip-p sub)
 	  (set-window-new-pixel sub (min rest char-size) t)
 	  (setq rest (- rest char-size)))
         (setq sub (window-right sub))))
@@ -10375,7 +10397,7 @@ accessible position."
        ;; If WINDOW is vertically combined, try to resize it
        ;; vertically.
        ((and (not (eq fit-window-to-buffer-horizontally 'only))
-	     (not (window-size-fixed-p window 'preserved))
+	     (not (window-size-fixed-p window nil 'preserved))
 	     (window-combined-p window))
         (let* ((line-height (window-default-line-height window))
 	       (total-height (window-size window nil pixelwise))
@@ -11529,8 +11551,31 @@ Used in `repeat-mode'."
   ;; Additional keys:
   "v" #'shrink-window)
 
+(defvar-keymap rotate-windows-repeat-map
+  :doc "Keymap to repeat window-rotating commands.
+Used in `repeat-mode'."
+  :repeat t
+  "<left>" #'rotate-windows-back
+  "<right>" #'rotate-windows)
+
+(defvar-keymap window-layout-rotate-repeat-map
+  :doc "Keymap to repeat window layout-rotating commands.
+Used in `repeat-mode'."
+  :repeat t
+  "<left>" #'window-layout-rotate-anticlockwise
+  "<right>" #'window-layout-rotate-clockwise)
+
+(defvar-keymap window-layout-flip-repeat-map
+  :doc "Keymap to repeat window-flipping commands.
+Used in `repeat-mode'."
+  :repeat t
+  "<left>" #'window-layout-flip-leftright
+  "<right>" #'window-layout-flip-leftright
+  "<up>" #'window-layout-flip-topdown
+  "<down>" #'window-layout-flip-topdown)
+
 (defvar-keymap window-prefix-map
-  :doc "Keymap for subcommands of \\`C-x w'."
+  :doc "Keymap for commands that change the window layout."
   "2" #'split-root-window-below
   "3" #'split-root-window-right
   "s" #'window-toggle-side-windows
@@ -11539,7 +11584,17 @@ Used in `repeat-mode'."
   "^ t" #'tab-window-detach
   "-" #'fit-window-to-buffer
   "0" #'delete-windows-on
-  "q" #'quit-window)
+  "q" #'quit-window
+
+  "o <left>" #'rotate-windows-back
+  "o <right>" #'rotate-windows
+  "t" #'window-layout-transpose
+  "r <left>" #'window-layout-rotate-anticlockwise
+  "r <right>" #'window-layout-rotate-clockwise
+  "f <left>" #'window-layout-flip-leftright
+  "f <right>" #'window-layout-flip-leftright
+  "f <up>" #'window-layout-flip-topdown
+  "f <down>" #'window-layout-flip-topdown)
 (define-key ctl-x-map "W" window-prefix-map)
 
 (provide 'window)

@@ -552,10 +552,6 @@ be long, is said after the input, which stays where it was."
         ((romacs-mail-find--torn-p query) (concat ") " query))
         ((concat "(" query ")"))))
 
-(defun romacs-mail-find-escape-header (text)
-  "Escape literal `%' in header-line TEXT so `format-mode-line' keeps it literal."
-  (replace-regexp-in-string "%" "%%" text t t))
-
 (defun romacs-mail-find-filter-badge (filter &optional max-w face)
   "Format active FILTER for a mail header line, cut to MAX-W columns in FACE."
   (if (and (stringp filter) (not (string-empty-p filter)))
@@ -656,7 +652,7 @@ using `…'."
 (defun romacs-mail-find-buffer-metrics (buf)
   "Return (WIDTH . CHAR-PX) for mail list BUF: its columns and the pixels
 each takes in the list's font, nil without a window system."
-  (let* ((win (and (buffer-live-p buf) (get-buffer-window buf)))
+  (let* ((win (and (buffer-live-p buf) (get-buffer-window buf 'visible)))
          (width (if (buffer-live-p buf) (romacs-list-columns buf) 100))
          (char-px (and win (display-graphic-p (window-frame win))
                        (window-font-width win))))

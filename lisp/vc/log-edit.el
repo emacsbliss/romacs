@@ -600,7 +600,8 @@ from which this is used might also provide additional commands (under
 the \\[vc-prefix-map] prefix for VC commands, for example).
 
 \\{log-edit-mode-map}"
-  (setq-local romacs-measure nil font-lock-defaults '(log-edit-font-lock-keywords t))
+  (romacs-set-page-default nil)
+  (setq-local font-lock-defaults '(log-edit-font-lock-keywords t))
   (make-local-variable 'font-lock-extra-managed-props)
   (cl-pushnew 'display-line-numbers-disable font-lock-extra-managed-props)
   (cl-pushnew 'cursor-intangible font-lock-extra-managed-props)

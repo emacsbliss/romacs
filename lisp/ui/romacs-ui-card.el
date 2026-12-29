@@ -371,7 +371,7 @@ as a layer's row has them, for text that stands in from its side."
   (list 'romacs-block :id id :face face :radius (if round (romacs-style-token :radius-band) 0)))
 
 (defun romacs-ui-selection (block)
-  "BLOCK, a row's box or a tile's (`:extent inline'), as the selected one's.
+  "BLOCK, a row's box or a tile's (`:extent tile'), as the selected one's.
 On an overlay it lies on the row's own card, and as it goes to another
 `:id', the row it leaves glows a while, as the theme's `:motion-selection'
 says."

@@ -2,7 +2,7 @@
 //! its end first, the rest on demand.  What is not yet read is one hole,
 //! named by its caller's token for as long as any of it is left.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::path::PathBuf;
@@ -29,7 +29,7 @@ pub struct Log {
 
 /// How much one page shows and reads.  Past any of its limits a page ends
 /// at the next place it may.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Budget {
     /// Lines shown, after which the page ends at the next turn's start, and
     /// at twice as many wherever it may.
@@ -108,17 +108,19 @@ pub enum Item {
 #[derive(Debug, Default)]
 pub struct Page {
     pub items: Vec<Item>,
+    /// Inclusive start for reopening an upward page, inside a long record only on an empty page.
+    pub before: Option<Place>,
     /// Bytes read from the logs.
     pub scanned: u64,
-    /// Calls or results shown whose other half is past the page's edge:
-    /// the hard limit cut between them.
+    /// IDs still open in the read direction at a segment edge or hard cap.
     pub unpaired: usize,
     /// Lines passed over that are no JSON object, or a log's last line cut
     /// short before a later log began.
     pub torn: usize,
-    /// The snapshot ends in a line still being written (the session's last
-    /// log's, never read): the chat says one is coming.  Every fill says
-    /// it, whichever way and wherever it reads.
+    pub unread: BTreeMap<String, usize>,
+    /// The snapshot reaches the last log's EOF inside an unfinished line.
+    /// Every fill reports it. On the final fill, Lisp counts it as an
+    /// unread line in the audit or reports it in the issues log.
     pub writing: bool,
 }
 
@@ -164,8 +166,8 @@ struct Check {
 struct Hole {
     lo: Place,
     hi: Place,
-    /// Whether `hi` is just past a newline; else the bytes back to the
-    /// last newline before it are a line still being written.
+    /// Whether `hi` is just past a newline. A read limit can cut
+    /// through a line that is complete on disk.
     ended: bool,
     /// The window a line at `lo` may name and go on from the line before
     /// it: the last link before `lo` that begins one, and the results and
@@ -221,6 +223,7 @@ impl Transcript {
     /// A log that cannot be opened or read.
     pub fn open_with(logs: &[Log], token: u64, format: Format) -> Result<(Transcript, Option<u64>), Error> {
         let mut segments = Vec::new();
+        let mut writing = false;
         for log in logs {
             // HOST(File::open, block): a harness log its caller names; an open by path, which a FIFO there would block
             let file = File::open(&log.path)?;
@@ -233,11 +236,13 @@ impl Transcript {
             let size = meta.len();
             let end = log.end.map_or(size, |end| end.min(size));
             let ended = ends_line(&file, end, &mut 0)?;
+            // A shorter snapshot can cut a complete line. Only the last log's EOF signals a writer.
+            writing = end == size && !ended;
             segments.push(Segment { file, end, ended });
         }
         let hi = (segments.len().saturating_sub(1), segments.last().map_or(0, |s| s.end));
         let ended = segments.last().is_none_or(|s| s.ended);
-        let mut transcript = Transcript { format, segments, hole: None, writing: !ended };
+        let mut transcript = Transcript { format, segments, hole: None, writing };
         let hole = Hole { lo: (0, 0), hi, ended, above: None, below: Vec::new(), down: None, up: None };
         let token = transcript.normalize(hole).map(|hole| {
             transcript.hole = Some((token, hole));
@@ -299,8 +304,6 @@ impl Transcript {
                 Direction::Up => page.items.insert(0, Item::Hole(token)),
                 Direction::Down => page.items.push(Item::Hole(token)),
             }
-        } else {
-            page.unpaired = 0;
         }
         page
     }
@@ -325,12 +328,22 @@ impl Transcript {
             (at, ended, frame) = (self.segments[segment].end, self.segments[segment].ended, None);
             // No seam is told across logs.
             up.checks.clear();
+            up.page.unpaired += up.edge.retire();
         }
         if (segment, at) == lo {
             up.settle(above.as_ref());
         }
-        let below = up.carried();
-        let page = up.finish();
+        let below = up.checks.into_iter().rev().map(|pending| pending.check).collect();
+        let mut page = up.page;
+        page.items = up.rev.into_iter().flatten().collect();
+        up.edge.finish(&mut page, frame.is_some());
+        page.items.reverse();
+        let start = match frame {
+            // A fresh handle skips a partial tail. Only sacrifice bytes known to be oversized.
+            Some(Frame::Beyond(low) | Frame::At(low)) if page.items.is_empty() && at - low > Self::LARGE + 1 => low,
+            _ => at,
+        };
+        page.before = Some((segment, start));
         Ok((page, Hole { lo, hi: (segment, at), ended, above, below, down, up: frame }, Direction::Up))
     }
 
@@ -354,8 +367,11 @@ impl Transcript {
                 Next::Line(line) => up.take(line, segment),
                 Next::Long(span, head) => up.take_long(span, &head, segment),
             }
-            if up.done() {
-                return Ok((at, ended, None, true));
+            let limit = up.edge.past() || (up.turn && up.edge.shown >= up.edge.budget.lines);
+            if up.checks.iter().all(|pending| pending.rows == up.rows)
+                && let Some(stop) = up.edge.stop(at, at == range.0, limit, up.page.torn)
+            {
+                return Ok((stop, ended, None, true));
             }
         }
     }
@@ -374,6 +390,7 @@ impl Transcript {
             }
             (segment, at, frame) = (segment + 1, 0, None);
             down.links = None;
+            down.page.unpaired += down.edge.retire();
         }
         if (segment, at) == hi {
             for check in below.drain(..) {
@@ -383,8 +400,7 @@ impl Transcript {
             }
         }
         let Down { edge, mut page, links, .. } = down;
-        page.scanned = edge.read;
-        page.unpaired = edge.open.len();
+        edge.finish(&mut page, frame.is_some());
         Ok((page, Hole { lo: (segment, at), hi, ended, above: links, below, down: frame, up }, Direction::Down))
     }
 
@@ -396,8 +412,9 @@ impl Transcript {
         let mut lines = Forward::new(&self.segments[segment].file, range, frame, KEEP)
             .with_chunk(down.edge.budget.scan);
         loop {
-            if down.done() {
-                return Ok((lines.edge(), None, true));
+            let at = lines.edge();
+            if down.edge.taken > 0 && let Some(stop) = down.edge.stop(at, at == range.1, down.edge.past(), down.page.torn) {
+                return Ok((stop, None, true));
             }
             let next = lines.next_line(down.edge.allow());
             down.edge.read = base_read + lines.read;
@@ -409,7 +426,9 @@ impl Transcript {
                 Next::Long(span, head) => down.take_long(span, &head, segment),
                 Next::Line(line) => {
                     let rec = Record::parse_for(self.format, &line.bytes);
-                    if down.ends_before(rec.as_ref()) {
+                    let turn = down.edge.taken > 0 && down.edge.shown >= down.edge.budget.lines
+                        && rec.as_ref().is_some_and(|rec| rec.prompt);
+                    if turn && down.edge.stop(line.start, false, true, down.page.torn).is_some() {
                         // Read, not taken: the next fill reads it again, its end known.
                         let end = line.start + line.bytes.len() as u64;
                         return Ok((line.start, Some(Frame::At(end)), true));
@@ -427,6 +446,7 @@ const KEEP: Keep = Keep { whole: Transcript::LARGE, head: Transcript::HEAD };
 /// Where a page may end, read either way: never before its first line,
 /// never between a call and its result in one turn, and never past its
 /// budget's cap.
+#[derive(Default)]
 struct Edge {
     budget: Budget,
     hard: u64,
@@ -441,11 +461,88 @@ struct Edge {
     /// The ids of the calls whose other half is still to be read: a call's
     /// result reading down, a result's call reading up.
     open: HashSet<String>,
+    /// Physical record, shown row, id and typed flag. Codex has neither seams nor deltas.
+    replies: Vec<(usize, usize, String, bool)>,
+    twins: Vec<(usize, usize)>, // raw, typed in read order
+    unread: BTreeMap<String, usize>,
+    saved: BTreeMap<String, usize>,
+    cut: Option<(usize, u64, usize)>, // shown rows, offset and torn count before looking ahead
 }
 
 impl Edge {
     fn new(budget: Budget) -> Edge {
-        Edge { budget, hard: budget.cap(), read: 0, scanned: 0, taken: 0, shown: 0, shown_bytes: 0, open: HashSet::new() }
+        Edge { budget, hard: budget.cap(), ..Self::default() }
+    }
+
+    /// Calls cannot be paired across logs, even if an id is reused.
+    fn retire(&mut self) -> usize {
+        self.replies.clear();
+        let count = self.open.len();
+        self.open.clear();
+        count
+    }
+
+    const REPLY_DISTANCE: usize = 4;
+
+    fn pending(&self, rows: usize) -> usize {
+        self.replies.iter().filter(|(n, row, ..)| *row < rows && self.taken - n < Self::REPLY_DISTANCE).count()
+    }
+
+    /// Keep a soft cut tentative for up to four records. Only a crossing pair cancels it.
+    fn stop(&mut self, at: u64, end: bool, limit: bool, torn: usize) -> Option<u64> {
+        if self.cut.is_none() && limit && self.open.is_empty() {
+            if self.pending(self.shown) == 0 { return Some(at); }
+            self.saved.clone_from(&self.unread);
+            self.cut = Some((self.shown, at, torn));
+        }
+        let (rows, pos, _) = self.cut?;
+        (end || self.pending(rows) == 0).then_some(pos)
+    }
+
+    fn line(&mut self, len: u64, rec: &Record, direction: Direction) {
+        if let Some((id, typed)) = &rec.reply {
+            self.replies.retain(|(n, ..)| self.taken - n <= Self::REPLY_DISTANCE);
+            if let Some(i) = self.replies.iter().position(|(_, _, old, kind)| old == id && kind != typed) {
+                let (_, row, ..) = self.replies.remove(i);
+                if self.cut.is_some_and(|(rows, ..)| row < rows) { self.cut = None; }
+                self.twins.push(if *typed { (row, self.shown) } else { (self.shown, row) });
+            } else {
+                self.replies.push((self.taken, self.shown, id.clone(), *typed));
+            }
+        }
+        let (wants, meets) = match direction {
+            Direction::Up => (&rec.results, &rec.calls),
+            Direction::Down => (&rec.calls, &rec.results),
+        };
+        self.show(len, rec.kind == Kind::Delta, wants, meets);
+    }
+
+    fn note(&mut self, reason: Option<String>) {
+        if let Some(mut name) = reason {
+            if self.unread.len() >= 198 && name != "invalid" && !self.unread.contains_key(&name) {
+                "overflow".clone_into(&mut name);
+            }
+            *self.unread.entry(name).or_default() += 1;
+        }
+    }
+
+    fn finish(self, page: &mut Page, capped: bool) {
+        page.scanned = self.read;
+        if let Some((rows, _, torn)) = self.cut.filter(|_| !capped) {
+            page.items.truncate(rows);
+            page.torn = torn;
+            page.unread = self.saved;
+        } else {
+            page.unpaired += self.open.len() + if capped { self.pending(self.shown) } else { 0 };
+            page.unread = self.unread;
+        }
+        if self.twins.is_empty() { return; }
+        for (raw, typed) in self.twins {
+            if let Ok([Item::Line(target), Item::Line(source)]) = page.items.get_disjoint_mut([raw, typed]) {
+                target.text = std::mem::take(&mut source.text);
+            }
+        }
+        page.items.retain(|item| !matches!(item, Item::Line(line) if line.text.is_empty()));
     }
 
     /// The bytes the page may still read.
@@ -537,15 +634,6 @@ impl Up {
         self.rev[pending.at] = Some(seam(pending.check.target, SeamKind::Earlier));
     }
 
-    /// Whether the page ends with no more read: no result open, no seam
-    /// held below a row, and at a turn's start once it shows its lines,
-    /// else past a limit.
-    fn done(&self) -> bool {
-        self.edge.open.is_empty()
-            && self.checks.iter().all(|pending| pending.rows == self.rows)
-            && ((self.turn && self.edge.shown >= self.edge.budget.lines) || self.edge.past())
-    }
-
     /// Decide the held seams by REC, the line read above them, in their
     /// window: one it joins settles those naming it, one that begins it
     /// settles all.
@@ -572,13 +660,6 @@ impl Up {
         }
     }
 
-    /// The held seams the hole left keeps, in the file's order: all of
-    /// them.  One held below a row (the cap ended the page) is told by its
-    /// line's offset when a later fill decides it.
-    fn carried(&mut self) -> Vec<Check> {
-        self.checks.drain(..).rev().map(|pending| pending.check).collect()
-    }
-
     /// Take LINE of SEGMENT, the next read up.
     fn take(&mut self, line: RawLine, segment: usize) {
         self.edge.taken += 1;
@@ -591,7 +672,7 @@ impl Up {
         };
         self.meet(&rec);
         if rec.shown() {
-            self.edge.show(line.bytes.len() as u64, rec.is_delta(), &rec.results, &rec.calls);
+            self.edge.line(line.bytes.len() as u64, &rec, Direction::Up);
             self.push(shown_line(segment, line));
         }
         if rec.kind == Kind::Boundary {
@@ -600,11 +681,8 @@ impl Up {
         if let Some(parent) = rec.checked_parent() {
             self.hold(Check { target: place, parent: Some(parent.to_owned()) });
         }
-        if rec.prompt {
-            // Its turn's calls are all below it: a result still open lost its call.
-            self.edge.open.clear();
-        }
         self.turn = rec.prompt;
+        self.edge.note(rec.unread);
     }
 
     /// Take the record too long to read at SPAN of SEGMENT, by its HEAD:
@@ -618,15 +696,6 @@ impl Up {
             self.push(Some(item));
         }
     }
-
-    /// The page, its items in the file's order.
-    fn finish(self) -> Page {
-        let Up { edge, mut page, rev, .. } = self;
-        page.scanned = edge.read;
-        page.unpaired = edge.open.len();
-        page.items = rev.into_iter().rev().flatten().collect();
-        page
-    }
 }
 
 /// A page being read down.
@@ -639,17 +708,6 @@ struct Down {
 }
 
 impl Down {
-    /// Whether the page ends with no more read: past a limit, no call open.
-    fn done(&self) -> bool {
-        self.edge.taken > 0 && self.edge.open.is_empty() && self.edge.past()
-    }
-
-    /// Whether the page ends before REC, the next line: a turn's start
-    /// once it shows its lines.  A call open then never gets its result.
-    fn ends_before(&self, rec: Option<&Record>) -> bool {
-        self.edge.taken > 0 && self.edge.shown >= self.edge.budget.lines && rec.is_some_and(|rec| rec.prompt)
-    }
-
     /// Whether a line naming PARENT goes on from the lines before it:
     /// always when they are not known.
     fn continues(&self, parent: Option<&str>) -> bool {
@@ -688,13 +746,11 @@ impl Down {
         if rec.kind == Kind::Boundary {
             self.page.items.push(seam(place, SeamKind::Summarized));
         }
-        if rec.prompt {
-            self.edge.open.clear();
-        }
         if rec.shown() {
-            self.edge.show(line.bytes.len() as u64, rec.is_delta(), &rec.calls, &rec.results);
+            self.edge.line(line.bytes.len() as u64, &rec, Direction::Down);
             self.page.items.extend(shown_line(segment, line));
         }
+        self.edge.note(rec.unread);
     }
 
     /// Take the record too long to read at SPAN of SEGMENT, by its HEAD:

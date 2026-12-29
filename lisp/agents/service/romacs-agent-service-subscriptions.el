@@ -61,17 +61,18 @@ session and the subscription's next revision put in it)."
   "Each harness's adapter version, made once (`romacs-agent-service--adapter').")
 
 (defun romacs-agent-service--adapter (harness)
-  "The adapter version of HARNESS: a digest of its driver's source and of
-the event schema, so a client holding another's events reads them again
-\(Cursors).  A driver with no source found says so in its version."
+  "Digest the schema and HARNESS's driver directory, including old runs."
   (or (gethash harness romacs-agent-service--adapters)
       (puthash harness
-               (let ((file (locate-library (format "romacs-agent-%s.el" harness) t)))
-                 (if (and file (file-readable-p file))
-                     (substring (secure-hash 'sha256 (concat (prin1-to-string romacs-agent-wire-events)
-                                                             (with-temp-buffer (insert-file-contents file) (buffer-string))))
-                                0 16)
-                   (format "%s-unknown" harness)))
+               (if-let* ((file (locate-library (format "romacs-agent-%s.el" harness) t)))
+                   (with-temp-buffer
+                     (insert (symbol-name harness) "\0" (prin1-to-string romacs-agent-wire-events))
+                     (dolist (part (directory-files (file-name-directory file) t "\\`romacs-agent-.*\\.el\\'"))
+                       (insert (file-name-nondirectory part) "\0")
+                       (insert-file-contents part)
+                       (goto-char (point-max)))
+                     (substring (secure-hash 'sha256 (current-buffer)) 0 16))
+                 (format "%s-unknown" harness))
                romacs-agent-service--adapters)))
 
 (defun romacs-agent-service--epoch (session)
@@ -210,16 +211,13 @@ with the length it had.  A unit still over, or not encodable, is
 
 ;;; Live events
 
-(defun romacs-agent-service--send-unit (rpc subscription id seq sent &optional gap)
-  "Send RPC SENT (`romacs-agent-service--bounded''s) as session ID's record
+(defun romacs-agent-service--send-unit (rpc subscription session seq sent &optional gap)
+  "Send RPC SENT (`romacs-agent-service--bounded''s) as SESSION's record
 unit at SEQ, with GAP, (AFTER . UPTO), when given; its cutoff moves to SEQ."
-  (let ((params (romacs-agent-rpc-object "seq" seq)))
+  (let ((params (romacs-agent-service--unit seq (romacs-agent-harness session) sent)))
     (setf (romacs-agent-service--subscription-cutoff subscription) seq)
     (when gap (puthash "gap" (romacs-agent-rpc-object "after" (car gap) "upto" (cdr gap)) params))
-    (if (eq sent 'oversize)
-        (progn (puthash "events" [] params) (puthash "oversize" t params))
-      (puthash "events" sent params))
-    (romacs-agent-service--notify rpc subscription id "agents/event" params)))
+    (romacs-agent-service--notify rpc subscription (romacs-agent-id session) "agents/event" params)))
 
 (defun romacs-agent-service--unit-event (id session event)
   "Keep SESSION's EVENT for its record unit, sent once whole (its last
@@ -242,7 +240,7 @@ event."
                         session events (romacs-agent-service--subscription-pending (cdar subscriptions)))))
           (pcase-dolist (`(,rpc . ,subscription) subscriptions)
             (when (and (> seq (romacs-agent-service--subscription-cutoff subscription)) (not (equal sent [])))
-              (romacs-agent-service--send-unit rpc subscription id seq sent))
+              (romacs-agent-service--send-unit rpc subscription session seq sent))
             ;; What it waits on, whatever its cutoff: a request kept by the
             ;; open's cursor may be folded only now.
             (romacs-agent-service--pending-changed rpc subscription session pending events))))))
@@ -394,7 +392,7 @@ It reads nothing."
     (pcase-dolist (`(,rpc . ,subscription) subscriptions)
       (let ((cutoff (romacs-agent-service--subscription-cutoff subscription)))
         (when (> seq cutoff)
-          (romacs-agent-service--send-unit rpc subscription id seq [] (cons cutoff seq)))
+          (romacs-agent-service--send-unit rpc subscription session seq [] (cons cutoff seq)))
         ;; A fold may reach a request kept by the open's cursor only now.
         (romacs-agent-service--pending-changed rpc subscription session pending nil)))))
 
@@ -409,6 +407,7 @@ It reads nothing."
   "`agents/session.close': session ID's subscription let go."
   (let ((id (gethash "id" params)))
     (romacs-agent-service--drop-completion (romacs-agent-rpc-data rpc) id)
+    (remhash id (romacs-agent-service--peer-indexes (romacs-agent-rpc-data rpc)))
     (remhash id (romacs-agent-service--peer-open (romacs-agent-rpc-data rpc)))
     (unless (romacs-agent-service--subscriptions id) (remhash id romacs-agent-service--units))
     (romacs-agent-rpc-object)))

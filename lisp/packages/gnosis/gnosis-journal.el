@@ -276,10 +276,10 @@ separate daily file's root node."
   "Return unique existing journal Org files, including retained separate files.
 Enumerate filenames only; callers choose which contents to inspect."
   (let* ((single (gnosis-journal--file))
-         (dir (gnosis-journal--dir))
-         (files (cl-remove-if-not
-                 #'gnosis-nodes--org-file-p
-                 (directory-files dir t nil t))))
+         (dir (gnosis-journal--directory))
+         (files (and (file-directory-p dir)
+                     (cl-remove-if-not #'gnosis-nodes--org-file-p
+                                       (directory-files dir t nil t)))))
     (cl-delete-duplicates
      (append (and single (file-regular-p single)
                   (list (expand-file-name single)))

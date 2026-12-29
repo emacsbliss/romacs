@@ -50,6 +50,16 @@ named, then `romacs-agent-tools--child-note'; an empty TASK stays empty."
    (concat (if (and role (not (string-empty-p role))) (format "Act as the %s sub-agent for this task.\n\n" role) "")
           task "\n\n" romacs-agent-tools--child-note)))
 
+(defun romacs-agent-tools--order (text parent)
+  "Attribute TEXT to PARENT without sending a numbered message.
+Keep the same plain prompt, wake and reply route.  The queue persists
+the origin with the other inputs that have no message envelope."
+  (if (or (not parent) (string-empty-p text)) text
+    (let ((id (romacs-agent-summary-id parent)))
+      (propertize text 'romacs-agent-notice
+                  (list :from (or (romacs-agent-summary-title parent) id) :state "parent"
+                        :delegator id :text text)))))
+
 (defun romacs-agent-tools--answer-request (arguments)
   "Answer the request of a task the caller delegated, as its user would:
 allow (with answers to its questions) or deny with a message."
@@ -167,7 +177,8 @@ with resume it goes on with that conversation of the instance's
                               :role (gethash "role" arguments) :parent parent :request request :wake wake))
          (start (lambda (cwd &rest worktree)
                   (romacs-agent-start
-                   cwd (romacs-agent-tools--brief (gethash "role" arguments) (gethash "task" arguments))
+                   cwd (romacs-agent-tools--order
+                        (romacs-agent-tools--brief (gethash "role" arguments) (gethash "task" arguments)) delegating)
                    (gethash "title" arguments) provider (append start-options worktree))))
          (answer (lambda (child &optional prompted)
                    (romacs-agent-tools--delegated child arguments arrived prompted)))
@@ -178,7 +189,7 @@ with resume it goes on with that conversation of the instance's
           ((and delegating (romacs-agent-summary-cancelled delegating))
            (user-error "Cancelled task %s cannot delegate" parent))
           ((gethash "resume" arguments)
-           (funcall answer (romacs-agent-tools--adopt arguments pinned start-options)))
+           (funcall answer (romacs-agent-tools--adopt arguments pinned start-options delegating)))
           ((equal (gethash "isolation" arguments) "worktree")
            ;; A child that cannot start leaves no worktree behind.
            (romacs-agent--start-instance provider)
@@ -189,13 +200,12 @@ with resume it goes on with that conversation of the instance's
 (defun romacs-agent-tools--same-directory-p (a b)
   (equal (file-name-as-directory (file-truename a)) (file-name-as-directory (file-truename b))))
 
-(defun romacs-agent-tools--adopt (arguments provider options)
+(defun romacs-agent-tools--adopt (arguments provider options parent)
   "The caller's task going on with the conversation ARGUMENTS' resume
 names, of instance PROVIDER, in its own directory cwd, started with
-OPTIONS: imported (`romacs-agent-import') with task as its next message,
-as is, no brief around it.  A conversation a session already goes on
-with is that task, sent nothing, when the caller delegated it, and
-refused otherwise.  Its transcript is found as the history finds one."
+OPTIONS for PARENT.  Import (`romacs-agent-import') with task as its
+next message, as is, no brief around it.  An existing session is sent
+nothing if the caller delegated it and refused otherwise."
   (let* ((thread (gethash "resume" arguments))
          (cwd (or (gethash "cwd" arguments)
                   (user-error "resume needs cwd: the directory conversation %s was held in" thread)))
@@ -219,7 +229,7 @@ refused otherwise.  Its transcript is found as the history finds one."
                                           (or (gethash "title" arguments) (plist-get item :title) (romacs-agent--short thread))
                                           (plist-get instance :name) config-dir
                                           (romacs-agent--instance-options instance options))))
-          (romacs-agent-tools--tell child (gethash "task" arguments))
+          (romacs-agent-tools--tell child (romacs-agent-tools--order (gethash "task" arguments) parent))
           child)))))
 
 (defconst romacs-agent-tools--row-result 300
@@ -450,7 +460,11 @@ on this one (`romacs-agent-switch-harness-soon')."
                      record)
             record))
       ;; Another harness: the same task, in a new conversation there.
-      (let* ((when (romacs-agent-switch-harness-soon task (romacs-agent-pool-name provider) model effort next))
+      (let* ((sender (and next caller (romacs-agent-get caller)))
+             (kind (if (eq sender task) "self" (romacs-agent-tools--kind sender task)))
+             (message (and next (romacs-agent-sent-numbered task (romacs-agent-tools--message kind sender))))
+             (item (and next (romacs-agent-item next :messages (list message))))
+             (when (romacs-agent-switch-harness-soon task (romacs-agent-pool-name provider) model effort item))
              (record (romacs-agent-tools--ack task)))
         (puthash "next" (cond ((equal id caller) "You switch once this turn ends: end your turn now. Your next turn there starts on a brief of this one.")
                               ((eq when 'now) "It switches now: the same task, a new conversation there on a brief of this one; its next end wakes you as before.")

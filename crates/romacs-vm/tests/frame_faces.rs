@@ -136,6 +136,21 @@ fn a_first_snapshot_survives_the_caption_deleting_its_frame() {
     assert_eq!(vm.root_size(g), None);
 }
 
+/// Captions that delete every frame they are asked for end the snapshot, for
+/// the loop has its timers and input to get to.
+#[test]
+fn captions_that_delete_every_frame_do_not_hold_the_snapshot() {
+    let (mut vm, g) = two_frames();
+    eval(&mut vm, "(progn (setq asked 0) (select-frame G)
+      (defun romacs--tab-bar-string ()
+        (when (< (setq asked (1+ asked)) 100)
+          (let ((old (selected-frame))) (select-frame (romacs--create-frame '((tab-bar-lines . 1)))) (delete-frame old)))
+        \"\"))");
+    let (width, height) = vm.root_size(g).unwrap();
+    assert!(vm.frame_snapshot(width, height).is_err());
+    assert_eq!(eval(&mut vm, "(< asked 10)"), "t");
+}
+
 #[test]
 fn the_selected_frame_caption_uses_its_window_during_a_background_turn() {
     let (mut vm, g) = two_frames();

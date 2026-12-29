@@ -25,17 +25,6 @@
 (defvar romacs-agent--queue-quiet nil
   "Non-nil while a queue is rebuilt whole: its views are told once, after.")
 
-(defun romacs-agent--renewal-item (session)
-  "The fallback message of SESSION's automatic renewal, when it may go."
-  (when-let* ((prompt (romacs-agent--pending-renewal-input session))
-              (item (romacs-agent-item
-                     prompt :kind 'next :own romacs-agent--renew-continuation
-                     :valid (lambda ()
-                              (and (not (romacs-agent-queue session))
-                                   (equal prompt (romacs-agent--pending-renewal-input session))))))
-              ((romacs-agent--may-write-p session item)))
-    item))
-
 (defun romacs-agent--next-item (session)
   "The first message SESSION may send now, or nil.
 One that goes now (`romacs-agent--goes-p') may pass one that waits: a
@@ -490,7 +479,7 @@ one's starts a turn."
                                                       (romacs-agent-item-messages item))))
     (romacs-agent--input session (romacs-agent-item-text item) (romacs-agent-item-images item)
                          (romacs-agent-item-messages item) (romacs-agent-item-own item) (romacs-agent-item-id item) joined
-                         (romacs-agent--matching-skills session (romacs-agent-item-skills item)))))
+                         (romacs-agent--matching-skills session (romacs-agent-item-skills item)) (romacs-agent-item-notice item))))
 
 (defun romacs-agent--open (session)
   "Attach or resume SESSION for a newly submitted user message.

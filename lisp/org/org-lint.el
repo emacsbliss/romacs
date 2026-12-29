@@ -377,7 +377,7 @@ key.
 
 BUILD-MESSAGE is a function creating the report message.  It is
 called with one argument, the key used for comparison."
-  (let* (keys
+  (let* ((keys (make-hash-table :test #'equal))
 	 originals
 	 reports
 	 (make-report
@@ -385,13 +385,18 @@ called with one argument, the key used for comparison."
 	    (push (list position (funcall build-message value)) reports))))
     (org-element-map ast type
       (lambda (datum)
-	(let ((key (funcall extract-key datum)))
-	  (cond
-	   ((not key))
-	   ((assoc key keys) (cl-pushnew (assoc key keys) originals)
-	    (funcall make-report (funcall extract-position datum key) key))
-	   (t (push (cons key (funcall extract-position datum key)) keys))))))
-    (dolist (e originals reports) (funcall make-report (cdr e) (car e)))))
+	(when-let* ((key (funcall extract-key datum)))
+	  (let ((entry (gethash key keys)))
+	    (if entry
+		(progn
+		  (unless (aref entry 2)
+		    (aset entry 2 t)
+		    (push entry originals))
+		  (funcall make-report (funcall extract-position datum key) key))
+	      (puthash key (vector key (funcall extract-position datum key) nil)
+		       keys))))))
+    (dolist (e originals reports)
+      (funcall make-report (aref e 1) (aref e 0)))))
 
 (defun org-lint-misplaced-heading (ast)
   "Check for accidentally misplaced heading lines.
@@ -981,29 +986,35 @@ Use \"export %s\" instead"
     reports))
 
 (defun org-lint-undefined-footnote-reference (ast)
-  (let ((definitions
-         (org-element-map ast '(footnote-definition footnote-reference)
-	   (lambda (f)
-             (and (or (org-element-type-p f 'footnote-definition)
-                      (eq 'inline (org-element-property :type f)))
-                  (org-element-property :label f))))))
+  (let ((definitions (make-hash-table :test #'equal)))
+    (org-element-map ast '(footnote-definition footnote-reference)
+      (lambda (f)
+        (when (or (org-element-type-p f 'footnote-definition)
+                  (eq 'inline (org-element-property :type f)))
+          (when-let* ((label (org-element-property :label f)))
+            (puthash label t definitions)))
+        nil))
     (org-element-map ast 'footnote-reference
       (lambda (f)
 	(let ((label (org-element-property :label f)))
 	  (and (eq 'standard (org-element-property :type f))
-	       (not (member label definitions))
+	       (not (gethash label definitions))
 	       (list (org-element-begin f)
 		     (format "Missing definition for footnote [%s]"
 			     label))))))))
 
 (defun org-lint-unreferenced-footnote-definition (ast)
-  (let ((references (org-element-map ast 'footnote-reference
-		      (lambda (f) (org-element-property :label f)))))
+  (let ((references (make-hash-table :test #'equal)))
+    (org-element-map ast 'footnote-reference
+      (lambda (f)
+        (when-let* ((label (org-element-property :label f)))
+          (puthash label t references))
+        nil))
     (org-element-map ast 'footnote-definition
       (lambda (f)
 	(let ((label (org-element-property :label f)))
 	  (and label
-	       (not (member label references))
+	       (not (gethash label references))
 	       (list (org-element-post-affiliated f)
 		     (format "No reference for footnote definition [%s]"
 			     label))))))))

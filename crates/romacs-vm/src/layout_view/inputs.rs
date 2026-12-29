@@ -102,6 +102,11 @@ impl<'a> BufferView<'a> {
                           boxes: bool, published: Option<&'a (std::sync::Arc<WindowSnapshot>, usize)>) {
         if prefixes == Some(true) { self.prefixes = Some(std::cell::RefCell::default()); }
         self.decorations = prefixes::Reads::new(text, wrap, prefixes.is_some(), boxes);
-        if self.decorations.is_none() { self.published = published.map(|(s, base)| (s.as_ref(), *base)); }
+        if let Some((snapshot, base)) = published {
+            // Reused rows bypass slices. Validate the whole publication
+            // along with any other lines the query reads.
+            if let Some(reads) = &self.decorations { reads.include(&(*base..*base + snapshot.text.utf8.len())); }
+            self.published = Some((snapshot, *base));
+        }
     }
 }

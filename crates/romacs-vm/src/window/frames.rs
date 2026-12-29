@@ -152,7 +152,7 @@ impl Windows<'_> {
         let frame = self.decode_live_frame(frame)?;
         let (width, height) = self.vm.frame_native(frame).map_err(internal)?;
         let border = self.vm.frame(frame).map_err(internal)?.border;
-        Ok((width - 2 * border, height - 2 * border))
+        Ok(romacs_core::window_geometry::frame_inner_size(width, height, border).unwrap_or_default())
     }
 
     /// `FRAME_TEXT_WIDTH` and `FRAME_TEXT_HEIGHT`.

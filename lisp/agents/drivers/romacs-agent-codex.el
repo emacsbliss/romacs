@@ -23,6 +23,7 @@
 (require 'romacs-agent-driver)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-codex-history)
+(require 'romacs-agent-codex-markup)
 (require 'romacs-agent-codex-models)
 (require 'romacs-agent-codex-title)
 (require 'romacs-agent-codex-decode)
@@ -66,6 +67,30 @@ a thread is its startup's to say."
             (plist-get instance :arguments))))
 
 ;;; Threads and turns
+
+(defun romacs-agent--codex-tail-answer (session records)
+  "Find a Codex reply outside RECORDS for the first main turn they close.
+Stop at that turn's start.  Another turn's reply must never stand in."
+  (when-let* ((id (cl-loop for rec in records for out = (gethash "out" rec)
+                           when (and (hash-table-p out) (equal (gethash "method" out) "turn/completed"))
+                           thereis (let* ((turn (map-nested-elt out '("params" "turn")))
+                                          (id (and (hash-table-p turn) (gethash "id" turn)))
+                                          (root (and id (gethash "rootTurnId" turn))))
+                                     (and (stringp id) (or (not (stringp root)) (equal root id)) id))))
+              (record (romacs-agent--journal-last
+                       session '("\"type\":\"agentMessage\"" "\"method\":\"turn/started\"")
+                       (lambda (rec)
+                         (let ((out (gethash "out" rec)))
+                           (when (hash-table-p out)
+                             (pcase (gethash "method" out)
+                               ("turn/started" (equal (map-nested-elt out '("params" "turn" "id")) id))
+                               ("item/completed"
+                                (and (equal (map-nested-elt out '("params" "turnId")) id)
+                                     (equal (map-nested-elt out '("params" "item" "type")) "agentMessage")
+                                     (not (romacs-agent--codex-delivery-p (map-nested-elt out '("params" "item"))))))))))))
+              ((< (gethash "seq" record) (gethash "seq" (car records))))
+              ((equal (map-nested-elt record '("out" "method")) "item/completed")))
+    record))
 
 (defun romacs-agent--codex-forking (session)
   "Whether SESSION, a fork, forks its source's thread again on its next
@@ -185,6 +210,8 @@ summarized in detail."
          (options (romacs-agent-options session))
          (model (plist-get options :model))
          (effort (plist-get options :effort)))
+    (when (bound-and-true-p romacs-agent--message-uuid)
+      (puthash "clientUserMessageId" romacs-agent--message-uuid params))
     (when model (puthash "model" model params))
     (when effort (puthash "effort" effort params))
     (when-let* ((mode (plist-get options :mode)))
@@ -214,7 +241,8 @@ summarized in detail."
     (if turn
         (let* ((params (romacs-mcp--object "threadId" (romacs-agent-harness-session session)
                                           "expectedTurnId" turn "input" items))
-               (line (romacs-agent-driver-rpc-request "turn/steer" id params)))
+               (key (or (bound-and-true-p romacs-agent--message-uuid) id))
+               (line (romacs-agent-driver-rpc-request "turn/steer" key params)))
           (puthash "clientUserMessageId" (gethash "id" line) params)
           line)
       (romacs-agent--codex-turn session id items))))
@@ -328,7 +356,7 @@ left to (`romacs-agent--codex-owed-turns')."
 
 (defun romacs-agent--codex-owed-turns (session)
   "The messages SESSION's harness is owed as turns of their own (missed
-steers): each (TEXT IMAGES MESSAGES), oldest first."
+steers): each (TEXT IMAGES MESSAGES ARRIVALS), oldest first."
   (cl-loop for owed in (plist-get (romacs-agent-driver-state session) :owed)
            when (eq (car owed) :turn) collect (cddr owed)))
 
@@ -413,7 +441,7 @@ steers): each (TEXT IMAGES MESSAGES), oldest first."
                             (gethash (romacs-agent-driver-approval-id (plist-get state :run) id)
                                      (romacs-agent-approvals session)))))
           ((gethash "type" line) (romacs-agent--codex-exec-context session line))
-          ((and method id) (list :state state))
+          ((and method id) (list :state state :cwd (romacs-agent-cwd session)))
           ((not method)
            (let ((options (romacs-agent-options session)))
              (list :state state :model (plist-get options :model) :mode (plist-get options :mode)
@@ -477,10 +505,14 @@ thread: its rollout, wherever its day put it, compressed or not."
             (romacs-agent-codex-history--files home thread))))
 
 (defun romacs-agent--codex-log-path (session)
-  "Existing Codex rollout JSONL path for SESSION, or nil for a fresh thread."
+  "Existing plain rollout for SESSION, or nil until Codex announces it.
+On resume from an archive the supervisor needs the size of the restored
+prefix. Giving it the future path now would start its cursor at zero."
   (when-let* ((thread (romacs-agent-harness-session session))
-              (home (romacs-agent--home 'codex (romacs-agent-config-dir session))))
-    (romacs-agent-codex-history--find home thread)))
+              (home (romacs-agent--home 'codex (romacs-agent-config-dir session)))
+              (source (romacs-agent-codex-history--find home thread))
+              (plain (romacs-agent-codex-history--plain source)))
+    (and (file-regular-p plain) plain)))
 
 (romacs-agent-define-harness 'codex
   :display "Codex" :icon 'codex :t3-driver "codex"
@@ -496,12 +528,14 @@ thread: its rollout, wherever its day put it, compressed or not."
   :scrub '("CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS" "CODEX_CI" "CODEX_SANDBOX_NETWORK_DISABLED"
            "CODEX_SESSION_ID" "CODEX_THREAD_ID" "CODEX_TOOL_CALL_ID" "CODEX_VERSION")
   :lifetime 'persistent :forks #'romacs-agent--codex-forking
+  :fork-needs-input-p (lambda (session) (not (romacs-agent-harness-session session)))
   :conversation-files #'romacs-agent--codex-conversation-files
   :rollback #'romacs-agent--codex-rollback
   :owed-turns #'romacs-agent--codex-owed-turns
   ;; A renewed conversation is a new thread, named once Codex starts it
   ;; (`romacs-agent--codex-thread').
   :renew #'ignore
+  :checkpoint-request #'romacs-agent-codex-maintenance
   :manual-renew-only t
   :credentials-stamp #'romacs-agent--codex-credentials-stamp
   :feedback #'romacs-agent--codex-feedback
@@ -522,15 +556,21 @@ thread: its rollout, wherever its day put it, compressed or not."
   :held-messages #'romacs-agent--codex-held-messages
   :respond #'romacs-agent--codex-respond
   :request-event #'romacs-agent--codex-request-event
+  :reply-text #'romacs-agent-codex-markup
   :decode #'romacs-agent--codex-decode
   :decode-context #'romacs-agent--codex-decode-context
   :native-id-p #'romacs-agent--uuid-p
+  :tail-answer #'romacs-agent--codex-tail-answer
   :ring t
   :log-path #'romacs-agent--codex-log-path
-  :history '(:find romacs-agent-codex-history--find
+  :history '(:files native :find romacs-agent-codex-history--find
+             :source-path romacs-agent-codex-history--source
+             :plain-path romacs-agent-codex-history--plain
+             :import-paths romacs-agent-codex-history--import-paths
+             :read-path romacs-agent-codex-history--read-path
              :keep romacs-agent-codex-history--keep
              :events romacs-agent-codex-history--events
-             :page-events romacs-agent-codex-history--page-events
+             :page-records romacs-agent-codex-history--page-records
              :unavailable-note "Codex history unavailable"))
 
 (provide 'romacs-agent-codex)

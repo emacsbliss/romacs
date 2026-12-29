@@ -445,37 +445,36 @@ line, with the most recent command last.  See also
   (let* ((file (if filename (expand-file-name filename) eshell-history-file-name))
          (absolute-file-names-on-host nil))
     (cond
-     ((or (null file)
-	  (equal file ""))
-      nil)
+     ((or (null file) (equal file "")) nil)
      ((not (file-readable-p file))
-      (or silent
-	  (message "Cannot read history file %s" file)))
+      (or silent (message "Cannot read history file %s" file)))
      (t
       (let* ((count 0)
-	     (size eshell-history-size)
-	     (ring (make-ring size))
-	     (ignore-dups eshell-hist-ignoredups))
-	(with-temp-buffer
-	  (insert-file-contents file)
-	  ;; Watch for those date stamps in history files!
-	  (goto-char (point-max))
-	  (while (and (< count size)
-		      (re-search-backward "^[ \t]*\\([^#\n].*\\)[ \t]*$"
-					  nil t))
-	    (let ((history (match-string 1)))
-              (when (or (ring-empty-p ring)
+             (size eshell-history-size)
+             (ring (make-ring size))
+             (ignore-dups eshell-hist-ignoredups)
+             (seen (and (eq ignore-dups 'erase) (> size 0)
+                        (make-hash-table :test #'equal :size (min size 128))))
+             last-entry)
+        (with-temp-buffer
+          (insert-file-contents file)
+          ;; Watch for those date stamps in history files!
+          (goto-char (point-max))
+          (while (and (< count size)
+                      (re-search-backward "^[ \t]*\\([^#\n].*\\)[ \t]*$" nil t))
+            (let ((history (match-string 1)))
+              (when (or (null last-entry)
                         (null ignore-dups)
-                        (and (not (string-equal
-                                   (ring-ref ring (1- (ring-length ring)))
-                                   history))
-                             (not (and (eq ignore-dups 'erase)
-                                       (ring-member ring history)))))
-                (ring-insert-at-beginning
-		 ring (subst-char-in-string ?\177 ?\n history))
-                (setq count (1+ count))))))
-	(setq eshell-history-ring ring
-	      eshell-history-index nil
+                        (if seen
+                            (not (gethash history seen))
+                          (not (string-equal last-entry history))))
+                (let ((entry (subst-char-in-string ?\177 ?\n history)))
+                  (ring-insert-at-beginning ring entry)
+                  (setq last-entry entry
+                        count (1+ count))
+                  (when seen (puthash entry t seen)))))))
+        (setq eshell-history-ring ring
+              eshell-history-index nil
               eshell-hist--new-items 0))))))
 
 (defun eshell-write-history (&optional filename append)
@@ -572,41 +571,44 @@ See also `eshell-read-history'."
    ((string= "%" ref)
     (error "`%%' history word designator not yet implemented"))))
 
+(defun eshell--hist-property-positions (begin end prop &optional end-adjust)
+  "Return integer positions in [BEGIN, END) where text property PROP is non-nil.
+When END-ADJUST is non-nil, position (1- END) is returned as END."
+  (let ((pos (if (markerp begin) (marker-position begin) begin))
+        (limit (if (markerp end) (marker-position end) end))
+        result)
+    (while (< pos limit)
+      (let ((next (or (next-single-property-change pos prop nil limit) limit)))
+        (when (get-text-property pos prop)
+          (while (< pos next)
+            (push (if (and end-adjust (= (1+ pos) limit))
+                      (1+ pos)
+                    pos)
+                  result)
+            (setq pos (1+ pos))))
+        (setq pos next)))
+    (nreverse result)))
+
 (defun eshell-hist-parse-arguments (&optional b e)
   "Parse current command arguments in a history-code-friendly way."
   (let ((end (or e (point)))
-	(begin (or b (save-excursion (beginning-of-line) (point))))
-	(posb (list t))
-	(pose (list t))
-	(textargs (list t))
-	hist args)
+        (begin (or b (save-excursion (beginning-of-line) (point))))
+        posb pose textargs hist args)
     (unless (catch 'eshell-incomplete
-	      (ignore
-	       (setq args (eshell-parse-arguments begin end))))
-      (save-excursion
-	(goto-char begin)
-	(while (< (point) end)
-	  (if (get-text-property (point) 'arg-begin)
-	      (nconc posb (list (point))))
-	  (if (get-text-property (point) 'arg-end)
-	      (nconc pose
-		     (list (if (= (1+ (point)) end)
-			       (1+ (point))
-			     (point)))))
-	  (forward-char))
-	(setq posb (cdr posb)
-	      pose (cdr pose))
-	(cl-assert (= (length posb) (length args)))
-	(cl-assert (<= (length posb) (length pose))))
+              (ignore
+               (setq args (eshell-parse-arguments begin end))))
+      (setq posb (eshell--hist-property-positions begin end 'arg-begin)
+            pose (eshell--hist-property-positions begin end 'arg-end t))
+      (cl-assert (= (length posb) (length args)))
+      (cl-assert (<= (length posb) (length pose)))
       (setq hist (romacs-input-text begin end))
       (let ((b posb) (e pose))
-	(while b
-	  (nconc textargs
-		 (list (substring hist (- (car b) begin)
-				  (- (car e) begin))))
-	  (setq b (cdr b)
-		e (cdr e))))
-      (setq textargs (cdr textargs))
+        (while b
+          (push (substring hist (- (car b) begin) (- (car e) begin))
+                textargs)
+          (setq b (cdr b)
+                e (cdr e))))
+      (setq textargs (nreverse textargs))
       (cl-assert (= (length textargs) (length args)))
       (list textargs posb pose))))
 

@@ -251,7 +251,7 @@ fn vertical_motion_in_a_second_buffer_uses_its_own_run() {
 
 /// Keep ASCII and non-ASCII direct reads eligible except for the tile
 /// property. Both a wrapped and a truncated window must use the strip.
-fn greek(truncated: bool, numbers: bool) {
+fn greek(truncated: bool, numbers: bool) -> (Hosted, String, String) {
     let mut h = hosted_with(Some((558, 460)));
     h.eval(r#"(progn (delete-other-windows) (erase-buffer)
         (setq truncate-lines nil truncate-partial-width-windows nil ctl-arrow t nobreak-char-display nil glyphless-char-display nil)
@@ -263,6 +263,7 @@ fn greek(truncated: bool, numbers: bool) {
     let stride = columns(&mut h);
     assert!(stride > 2);
     h.eval(&format!("(progn (forward-line {}) (forward-char 1))", 6 * stride + 1));
+    let at = h.eval("(point)");
     let paint = h.paint();
     assert_eq!(h.eval("(window-start)"), "1");
     assert_eq!(h.eval("(pos-visible-in-window-p (point))"), "t");
@@ -272,6 +273,7 @@ fn greek(truncated: bool, numbers: bool) {
     assert_eq!(pos, here);
     h.eval("(vertical-motion 1)");
     assert_eq!(h.eval("(line-number-at-pos)"), (7 * stride + 1).to_string());
+    (h, at, here)
 }
 
 #[test]
@@ -281,7 +283,11 @@ fn greek_wrapped_strip_position() { greek(false, false); }
 fn greek_truncated_strip_position() { greek(true, false); }
 
 #[test]
-fn greek_strip_position_beside_numbers() { greek(false, true); }
+fn greek_strip_position_beside_numbers() {
+    let (mut h, at, here) = greek(false, true);
+    let _ = super::scaling::count_view(&mut h.vm, h.engine.clone(), true);
+    assert_eq!(h.eval(&format!("(posn-x-y (posn-at-point {at}))")), here);
+}
 
 /// An EOL annotation belongs to the last band, including in the last
 /// column where the newline itself must remain the strip separator.
@@ -392,4 +398,219 @@ fn malformed_rule_keeps_no_enclosing_room() {
         h.eval(&format!("(put-text-property 1 (point-max) 'romacs-block '((romacs-block :pad (16 . 0) :rule {bad}) (romacs-block :extent tile :face highlight)))"));
         assert_eq!(columns(&mut h), bare, "malformed :rule {bad} must keep no enclosing room");
     }
+}
+
+fn render_frame_pixels(h: &mut Hosted, presentation: u64) -> (Vec<romacs_display_protocol::frame_glyphs::TextBlock>, Vec<u8>) {
+    h.paint();
+    let snapshot = h.vm.frame_snapshot(h.width, h.height).unwrap();
+    let (frame, _) = h.engine.borrow_mut().layout_frame(&std::rc::Rc::new(snapshot), presentation, None).unwrap();
+    let blocks = frame.blocks.as_ref().clone();
+    let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(h.width, h.height).expect("GPU renderer required");
+    let mut atlas = romacs_renderer_wgpu::WgpuGlyphAtlas::new(renderer.device());
+    atlas.set_current_frame_fonts(frame.font_bindings());
+    let target = renderer.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("tile fallback test"),
+        size: wgpu::Extent3d { width: h.width, height: h.height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Bgra8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let romacs_display_protocol::SurfaceState::Drawable(surface) =
+        romacs_display_protocol::SurfaceState::from_device_size(h.width, h.height, romacs_display_protocol::DeviceScale::new(1.0).unwrap()).unwrap()
+    else {
+        panic!("drawable surface");
+    };
+    let mapping = romacs_display_protocol::PresentMapping::top_left_clip(
+        surface,
+        romacs_display_protocol::PresentationExtent::new(
+            frame.presentation_id,
+            romacs_display_protocol::GeometrySize::<romacs_display_protocol::LogicalPixels>::from_px(super::px::of(h.width), super::px::of(h.height)).unwrap(),
+        ),
+    );
+    renderer.render_frame_glyphs(&view, &frame, &mut atlas, mapping, false);
+    let pixels = romacs_renderer_wgpu::gpu_policy::test_gpu::read_texture(
+        renderer.device(),
+        renderer.queue(),
+        &target,
+        std::time::Duration::from_secs(5),
+    );
+    (blocks, pixels)
+}
+
+fn pixel_span(start: f32, end: f32, limit: u32) -> std::ops::Range<u32> {
+    let clamp = |v: f32| u32::try_from(super::px::truncate(v.clamp(0.0, super::px::of(limit)))).unwrap_or(0).min(limit);
+    let from = clamp(start.floor());
+    let to = clamp(end.ceil()).max(from);
+    from..to
+}
+
+fn diff_pixels_in_rect(before: &[u8], after: &[u8], (width, height): (u32, u32), rect: romacs_display_protocol::Rect) -> usize {
+    let xs = pixel_span(rect.x, rect.right(), width);
+    let ys = pixel_span(rect.y, rect.bottom(), height);
+    let mut changed = 0;
+    for y in ys {
+        for x in xs.clone() {
+            let at = ((y * width + x) * 4) as usize;
+            if before[at..at + 4] != after[at..at + 4] { changed += 1; }
+        }
+    }
+    changed
+}
+
+fn pixels_distinct_from(pixels: &[u8], (width, height): (u32, u32), rect: romacs_display_protocol::Rect, avoid: &[[u8; 4]]) -> usize {
+    let xs = pixel_span(rect.x, rect.right(), width);
+    let ys = pixel_span(rect.y, rect.bottom(), height);
+    let mut painted = 0;
+    for y in ys {
+        for x in xs.clone() {
+            let at = ((y * width + x) * 4) as usize;
+            let px: [u8; 4] = pixels[at..at + 4].try_into().unwrap();
+            if !avoid.contains(&px) { painted += 1; }
+        }
+    }
+    painted
+}
+
+fn pixel_at(pixels: &[u8], (width, height): (u32, u32), x: f32, y: f32) -> [u8; 4] {
+    let px = pixel_span(x, x + 1.0, width).start.min(width - 1);
+    let py = pixel_span(y, y + 1.0, height).start.min(height - 1);
+    let at = ((py * width + px) * 4) as usize;
+    pixels[at..at + 4].try_into().unwrap()
+}
+
+fn library_page_host() -> Hosted {
+    let mut h = hosted_with(Some((1212, 680)));
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    h.eval(r##"(progn
+      (require 'romacs-page)
+      (require 'whitespace)
+      (delete-other-windows)
+      (setq mode-line-format nil)
+      (set-face-attribute 'default nil :background "#1a1d24" :foreground "#e0e4ec")
+      (set-face-attribute 'romacs-ui-surface nil :background "#262b36" :foreground "#4a5368")
+      (set-face-attribute 'romacs-ui-surface-selected nil :background "#354460" :foreground "#7aa2f7")
+      (set-face-attribute 'romacs-ui-accent nil :foreground "#7aa2f7")
+      (romacs-page-mode)
+      (romacs-page-show
+       (list (romacs-page-section 'continue "Continue" 'cards
+               (list (romacs-page-item "c1" "Handbook of Maps" :note "Chapter 4" :progress 0.6)
+                     (romacs-page-item "c2" "Atlas of Rivers" :note "Chapter 2" :progress 0.25)
+                     (romacs-page-item "c3" "Coastal Charts" :note "Chapter 1")))
+             (romacs-page-section 'subjects "Subjects" 'links
+               (list (romacs-page-item "maps" "maps" :note "12")
+                     (romacs-page-item "rivers" "rivers" :note "8")
+                     (romacs-page-item "coasts" "coasts" :note "5"))))))"##);
+    h
+}
+
+/// Blocker A1: when `whitespace-mode` activates a display table and suspends
+/// tiling on a `romacs-page` buffer (`cursor-type nil`), `:extent tile` cards,
+/// progress bars and selection must still paint visibly and move pixels inside
+/// both old and new selection bounds, and disabling `whitespace-mode` must
+/// restore multi-column tiled layout.
+#[test]
+fn whitespace_mode_preserves_tile_cards_and_selection_pixels() {
+    let mut h = library_page_host();
+    assert_eq!(h.eval("cursor-type"), "nil");
+    let tiled_cols = columns(&mut h);
+    assert!(tiled_cols > 1, "expected multi-column tiled layout before whitespace-mode, got {tiled_cols}");
+
+    h.eval("(progn (whitespace-mode 1) (romacs-list-highlight))");
+    assert_eq!(columns(&mut h), 0, "whitespace-mode display table must suspend tiling");
+    let (card_blocks, card_pixels) = render_frame_pixels(&mut h, 10);
+    let size = (h.width, h.height);
+    let bg: [u8; 4] = card_pixels[0..4].try_into().unwrap();
+    let card_boxes: Vec<_> = card_blocks.iter().filter(|b| b.depth == 1 && b.selected.is_none()).collect();
+    let card_selected: Vec<_> = card_blocks.iter().filter(|b| b.selected.is_some()).collect();
+    let card_rules: Vec<_> = card_blocks.iter().filter(|b| b.depth == romacs_display_protocol::TextBlock::RULE_DEPTH).collect();
+    assert_eq!(card_boxes.len(), 3, "all 3 Continue card boxes must paint under whitespace-mode: {card_blocks:?}");
+    assert_eq!(card_selected.len(), 1, "Continue card selection must paint under whitespace-mode: {card_blocks:?}");
+    assert_eq!(card_rules.len(), 3, "progress bars for c1 (card + selection) and c2 must paint: {card_blocks:?}");
+    let c2_box = card_boxes[1];
+    let c2_rule = card_rules.iter().find(|r| r.bounds.y >= c2_box.bounds.y && r.bounds.bottom() <= c2_box.bounds.bottom() + 1.0).expect("c2 progress bar");
+    // Sample a text-free interior slice on the right half of c2 to prove card fill itself painted.
+    let fill_rect = romacs_display_protocol::Rect::new(
+        c2_box.bounds.x + c2_box.bounds.width * 0.6, c2_box.bounds.y + 4.0, 60.0, (c2_box.bounds.height - 10.0).max(2.0),
+    );
+    let card_fill = pixel_at(&card_pixels, size, fill_rect.x + 10.0, fill_rect.y + 2.0);
+    assert_ne!(card_fill, bg, "text-free card interior must differ from window background");
+    assert!(pixels_distinct_from(&card_pixels, size, fill_rect, &[bg]) > 0, "unselected card c2 fill must paint visible pixels");
+    // Sample the interior of the progress bar strictly above the 1px bottom card outline:
+    // pixels must differ from bg, card fill, and card edge, and match the rule's accent fill (#7aa2f7 -> BGRA).
+    let card_edge = pixel_at(&card_pixels, size, fill_rect.x + 10.0, c2_box.bounds.bottom() - 0.5);
+    let rule_interior = romacs_display_protocol::Rect::new(
+        c2_rule.bounds.x + 12.0, c2_rule.bounds.y, (c2_rule.bounds.width - 24.0).max(2.0), (c2_rule.bounds.height - 1.5).max(1.0),
+    );
+    let above_rule = pixel_at(&card_pixels, size, fill_rect.x + 10.0, c2_rule.bounds.y - 4.0);
+    assert_eq!(above_rule, card_fill, "text-free region just above rule should hold card fill");
+    assert!(pixels_distinct_from(&card_pixels, size, rule_interior, &[bg, card_fill, card_edge]) > 0,
+            "c2 progress bar interior must differ from window bg, card fill, and card outline");
+    let rule_px = pixel_at(&card_pixels, size, rule_interior.x + 8.0, rule_interior.y + 0.5);
+    let expected_bgra = [0xf7u8, 0xa2, 0x7a, 0xff];
+    assert!(rule_px.iter().zip(expected_bgra).all(|(&got, want)| got.abs_diff(want) <= 2),
+            "c2 progress bar interior pixel {rule_px:?} must match accent fill {expected_bgra:?}");
+
+    h.eval("(progn (romacs-page-next 3) (romacs-list-highlight))");
+    assert_eq!(h.eval("(romacs-page-selected-name)"), "(subjects \"maps\")");
+    let (link_blocks, link_pixels) = render_frame_pixels(&mut h, 11);
+    let link_selected: Vec<_> = link_blocks.iter().filter(|b| b.selected.is_some()).collect();
+    assert_eq!(link_selected.len(), 1, "Subject link selection must paint under whitespace-mode: {link_blocks:?}");
+    assert_ne!(card_selected[0].bounds, link_selected[0].bounds, "selection box must move from Continue card to Subject link");
+    assert!(diff_pixels_in_rect(&card_pixels, &link_pixels, size, card_selected[0].bounds) > 0, "deselected card bounds must change pixels");
+    assert!(diff_pixels_in_rect(&card_pixels, &link_pixels, size, link_selected[0].bounds) > 0, "newly selected link bounds must change pixels");
+
+    h.eval("(progn (whitespace-mode -1) (romacs-list-highlight))");
+    assert_eq!(columns(&mut h), tiled_cols, "disabling whitespace-mode must restore tiled columns");
+}
+
+/// F1 + F3: replacing a tile separator newline with `" "` via `display` joins
+/// two links onto one fallback row, where each link selection must occupy its
+/// own non-overlapping horizontal run and change rendered pixels inside both
+/// old and new bounds; and a square (`:radius 0`) selection overlay over a
+/// rounded depth-0 tile card must clip `within` the card's rounded corners.
+#[test]
+fn separator_replaced_links_paint_distinct_selection_and_clip_square_selection() {
+    let mut h = library_page_host();
+    h.paint();
+    let before_strips = h.vm.frame_snapshot(h.width, h.height).unwrap().windows[0].snapshot.strips.len();
+    assert!(before_strips >= 2, "expected strips for both Continue cards and Subjects links, got {before_strips}");
+    h.eval(r#"(progn
+      (romacs-page-goto 'subjects "maps")
+      (let ((inhibit-read-only t))
+        (put-text-property (line-end-position) (1+ (line-end-position)) 'display " "))
+      (romacs-list-highlight))"#);
+    h.paint();
+    let after_strips = h.vm.frame_snapshot(h.width, h.height).unwrap().windows[0].snapshot.strips.len();
+    assert!(after_strips < before_strips, "replaced separator must suspend tiling for Subjects ({after_strips} < {before_strips})");
+    assert_eq!(h.eval("(romacs-page-selected-name)"), "(subjects \"maps\")");
+    let size = (h.width, h.height);
+    let (maps_blocks, maps_pixels) = render_frame_pixels(&mut h, 20);
+    let maps_sel = maps_blocks.iter().find(|b| b.selected.is_some()).expect("maps selection");
+
+    h.eval("(progn (romacs-page-next 1) (romacs-list-highlight))");
+    assert_eq!(h.eval("(romacs-page-selected-name)"), "(subjects \"rivers\")");
+    let (rivers_blocks, rivers_pixels) = render_frame_pixels(&mut h, 21);
+    let rivers_sel = rivers_blocks.iter().find(|b| b.selected.is_some()).expect("rivers selection");
+    assert_ne!(maps_sel.bounds, rivers_sel.bounds, "shared-row links must have distinct selection bounds");
+    assert!(maps_sel.bounds.right() <= rivers_sel.bounds.x + 1.0, "maps {maps_sel:?} must not overlap rivers {rivers_sel:?}");
+    assert!(diff_pixels_in_rect(&maps_pixels, &rivers_pixels, size, maps_sel.bounds) > 0, "maps bounds must change pixels");
+    assert!(diff_pixels_in_rect(&maps_pixels, &rivers_pixels, size, rivers_sel.bounds) > 0, "rivers bounds must change pixels");
+
+    // F3 overlay publication path: equal-depth `:radius 0` selection overlay over a rounded tile card.
+    h.eval(r#"(progn
+      (romacs-page-mode -1)
+      (let ((inhibit-read-only t)) (erase-buffer))
+      (remove-overlays)
+      (insert (propertize "Card title\n" 'romacs-block '(romacs-block :id c :extent tile :face romacs-ui-surface :edge t :radius 10)))
+      (overlay-put (make-overlay 1 11) 'romacs-block '(romacs-block :id c :extent tile :face romacs-ui-surface-selected :radius 0 :motion selection))
+      (goto-char 1))"#);
+    let blocks = laid_blocks(&mut h);
+    let card = blocks.iter().find(|b| b.selected.is_none()).expect("rounded tile card");
+    let pick = blocks.iter().find(|b| b.selected.is_some()).expect("square selection overlay");
+    assert_eq!(pick.within, Some(romacs_display_protocol::RoundBox { bounds: card.bounds, radius: card.radius, edge: true }));
 }

@@ -45,6 +45,9 @@
 //! have, as an answer no longer waiting on the harness.  Nothing is
 //! journaled after the exit.
 //!
+//! `--unpack-rollout SOURCE CACHE` expands a Codex archive in a private
+//! cache and prints the basename of its completed copy.
+//!
 //! `--clear-sockets DIR SOCKET...` runs no host: it removes each SOCKET that
 //! the host of the session kept in DIR left as it was killed, but one killed
 //! at work: its socket tells the next server of a turn cut short.
@@ -55,6 +58,7 @@ use host_append::Host;
 mod host_clear;
 mod host_output;
 mod host_ring;
+mod host_rollout;
 
 use serde_json::{Value as Json, json};
 use std::fs::{File, OpenOptions};
@@ -781,6 +785,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.split_first() {
         Some((first, pairs)) if first == "--clear-sockets" => host_clear::clear_sockets(pairs),
+        Some((first, paths)) if first == "--unpack-rollout" => host_rollout::unpack(paths),
         _ => parse(args).and_then(|config| run(&config)),
     }.unwrap_or_else(|error| {
         eprintln!("romacs-agent-host: {error}");

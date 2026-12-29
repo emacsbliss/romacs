@@ -48,7 +48,9 @@ folded yet."
                                (append (list :state 'armed) switch))
           :imported (let ((imported (gethash "imported" manifest)))
                       (and (hash-table-p imported)
-                           (list :path (gethash "path" imported) :size (gethash "size" imported)
+                           (list :path (gethash "path" imported)
+                                 :size (let ((size (gethash "size" imported)))
+                                         (and (integerp size) size))
                                  :harness (and (stringp (gethash "harness" imported)) (intern (gethash "harness" imported))))))
           :harness-session (gethash "harnessSession" manifest)
           :cancelled (file-exists-p (expand-file-name "cancelled" dir))
@@ -301,29 +303,6 @@ Keep SESSION's own results for any sequence it already has."
                                       collect end))
                 :key #'car :lessp #'>))))
 
-(defun romacs-agent--tail-answer (session records)
-  "Find a Codex reply outside RECORDS for the first main turn they close.
-Stop at that turn's start.  Another turn's reply must never stand in."
-  (when-let* ((id (cl-loop for rec in records for out = (gethash "out" rec)
-                           when (and (hash-table-p out) (equal (gethash "method" out) "turn/completed"))
-                           thereis (let* ((turn (map-nested-elt out '("params" "turn")))
-                                          (id (and (hash-table-p turn) (gethash "id" turn)))
-                                          (root (and id (gethash "rootTurnId" turn))))
-                                     (and (stringp id) (or (not (stringp root)) (equal root id)) id))))
-              (record (romacs-agent--journal-last
-                       session '("\"type\":\"agentMessage\"" "\"method\":\"turn/started\"")
-                       (lambda (rec)
-                         (let ((out (gethash "out" rec)))
-                           (when (hash-table-p out)
-                             (pcase (gethash "method" out)
-                               ("turn/started" (equal (map-nested-elt out '("params" "turn" "id")) id))
-                               ("item/completed"
-                                (and (equal (map-nested-elt out '("params" "turnId")) id)
-                                     (equal (map-nested-elt out '("params" "item" "type")) "agentMessage")))))))))
-              ((< (gethash "seq" record) (gethash "seq" (car records))))
-              ((equal (map-nested-elt record '("out" "method")) "item/completed")))
-    record))
-
 (defun romacs-agent--load-journal-tail (session manifest)
   "Restore ended SESSION from `journal.jsonl' via the Rust journal pager.
 Reads the whole file when <= 256 KiB and only the last turn when larger.
@@ -348,8 +327,8 @@ Signals on an unreadable journal; returns non-nil when handled."
               (puthash session 0 romacs-agent--turns-partial))
             (when (and large (hash-table-p manifest) (stringp (gethash "harness" manifest)))
               (setf (romacs-agent-harness session) (intern (gethash "harness" manifest))))
-            (when-let* (large ((eq (romacs-agent-harness session) 'codex))
-                        (answer (romacs-agent--tail-answer session records)))
+            (when-let* (large (recover (romacs-agent--harness-get session :tail-answer))
+                        (answer (funcall recover session records)))
               (romacs-agent--record-from-disk session answer))
             (dolist (rec records) (romacs-agent--record-from-disk session rec))
             t))))))

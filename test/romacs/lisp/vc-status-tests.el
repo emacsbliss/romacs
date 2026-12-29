@@ -6,6 +6,7 @@
 (require 'cl-lib)
 (require 'vc-status)
 (require 'vc-git)
+(require 'vc-blame)
 
 (defmacro vc-status-tests--with-repo (&rest body)
   "BODY with `root', a repository of one commit (a.txt of ten lines,
@@ -315,6 +316,23 @@ that holds the git whose command line has the word `hold' names, until
              ,@body)
          (release)))))
 
+(ert-deftest vc-status-refresh-that-cannot-start-reads-nothing ()
+  "With a read under way: that one is stopped, and the header says so."
+  (vc-status-tests--with-repo
+    (vc-status-tests--open root)
+    (vc-status-tests--with-holding-hook
+      (let ((moved (concat (directory-file-name root) "-moved")) (vc-status-slow-after 0.1))
+        (hold "status")
+        (vc-status-refresh)
+        (wait (lambda () (and vc-status--slow (equal (held) "status") (not (vc-status-worktrees-busy-p)))))
+        (should (string-suffix-p "..." header-line-format))
+        (rename-file (directory-file-name root) moved)
+        (unwind-protect (should-error (vc-status-refresh))
+          (rename-file moved (directory-file-name root)))
+        (should-not (vc-change-busy-p))
+        (should-not (string-suffix-p "..." header-line-format))
+        (should-not (string-search "Slow:" (buffer-string)))))))
+
 (ert-deftest vc-status-stop-and-the-write-lock ()
   (vc-status-tests--with-repo
     (vc-status-tests--write root "a.txt" "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n10\n")
@@ -592,6 +610,203 @@ that holds the git whose command line has the word `hold' names, until
       (should (equal (vc-status-tests--git root "log" "--format=%s") "Two, amended\none\n"))
       ;; Nothing staged: no commit.
       (should-error (vc-status-commit) :type 'user-error))))
+
+(defun vc-status-tests--resized ()
+  "Say that the selected window's size changed, as redisplay does."
+  (run-hook-with-args 'window-size-change-functions (selected-window)))
+
+(defun vc-status-tests--place (position)
+  "What a command run at POSITION acts on, and the column there."
+  (let ((section (romacs-sections-at position)))
+    (list section (or (null section) (romacs-sections-heading-p section position))
+          (save-excursion (goto-char position) (- position (pos-bol))))))
+
+(defmacro vc-status-tests--with-wide-status (&rest body)
+  "Run BODY in the only window, showing the status of ROOT: a.txt changed
+and LONG, a file of a long name, staged."
+  (declare (indent 0))
+  `(vc-status-tests--with-repo
+     (let ((long (concat (make-string 60 ?d) ".txt")))
+       (vc-status-tests--write root "a.txt" "changed\n")
+       (vc-status-tests--write root long "new\n")
+       (vc-status-tests--git root "add" long)
+       (vc-status-tests--git root "commit" "--allow-empty" "-qm" (concat "Subject " (make-string 90 ?s)))
+       (vc-status-tests--write root long "newer\n")
+       (vc-status-tests--git root "add" long)
+       (save-window-excursion
+         (vc-status-tests--open root)
+         (delete-other-windows)
+         ,@body))))
+
+(defun vc-status-tests--widest ()
+  "The columns of the widest commit row."
+  (apply #'max (mapcar (lambda (row)
+                         (save-excursion (goto-char (romacs-section-start row))
+                                         (string-width (buffer-substring (point) (pos-eol)))))
+                       (romacs-section-children (vc-status-tests--section 'recent)))))
+
+(defun vc-status-tests--check-folded ()
+  "Check that the recent commits are folded, each row's every character unseen."
+  (let ((recent (vc-status-tests--section 'recent)))
+    (should (romacs-section-hidden recent))
+    (should-not (text-property-any (romacs-section-body recent) (romacs-section-end recent)
+                                   'invisible nil))))
+
+(ert-deftest vc-status-fits-its-windows-in-place ()
+  "Split and whole again: its rows fit the narrower window, and folds, an
+unfolded patch and the sections stay, nothing read, nothing to undo."
+  (vc-status-tests--with-wide-status
+    (let* ((patch (vc-status-tests--expand 'unstaged "a.txt"))
+           (wide (buffer-substring-no-properties (point-min) (point-max))) (sections (romacs-sections-roots)))
+      (romacs-sections-collapse (vc-status-tests--section 'recent))
+      (vc-status-tests--goto-line patch "+changed")
+      (set-window-point nil (point))
+      (cl-letf (((symbol-function 'vc-git-status) (lambda (&rest _) (ert-fail "Read again"))))
+        (let ((other (split-window-right)) (undo buffer-undo-list))
+          (vc-status-tests--resized)
+          (should (<= (vc-status-tests--widest) (window-body-width)))
+          (should (looking-at-p "\\+changed$"))
+          (should (eq (vc-status-tests--file 'unstaged "a.txt") patch))
+          (should (cl-every #'eq (romacs-sections-roots) sections))
+          (vc-status-tests--check-folded)
+          (let ((tick (buffer-chars-modified-tick)))
+            (vc-status-tests--resized)
+            (should (= (buffer-chars-modified-tick) tick)))
+          (delete-window other)
+          (vc-status-tests--resized)
+          (vc-status-tests--check-folded)
+          (romacs-sections-expand (vc-status-tests--section 'recent))
+          (should-not (invisible-p (romacs-section-body (vc-status-tests--section 'recent))))
+          (should (equal wide (buffer-substring-no-properties (point-min) (point-max))))
+          (should (eq buffer-undo-list undo)))))))
+
+(defun vc-status-tests--counts-columns (&rest files)
+  "Where the counts of each of FILES, (KIND NAME), are drawn."
+  (jit-lock-fontify-now)
+  (mapcar (lambda (file)
+            (let ((start (romacs-section-start (apply #'vc-status-tests--file file))))
+              (get-text-property (text-property-any start (point-max) 'vc-file-part 'pad) 'display)))
+          files))
+
+(ert-deftest vc-status-counts-stand-in-one-column-over-its-sections ()
+  "Whatever the window's width, and whatever is folded."
+  (vc-status-tests--with-wide-status
+    (let ((columns (lambda () (vc-status-tests--counts-columns '(unstaged "a.txt") (list 'staged long)))) shown)
+      (dolist (change (list #'ignore #'split-window-right #'split-window-right #'delete-other-windows))
+        (funcall change)
+        (vc-status-tests--resized)
+        (pcase-let ((`(,unstaged ,staged) (funcall columns)))
+          (should (eq (car-safe unstaged) 'space))
+          (should (equal unstaged staged))
+          (push unstaged shown)))
+      (should (= (length (delete-dups (copy-sequence shown))) 3))
+      (romacs-sections-collapse (vc-status-tests--section 'staged))
+      (vc-status-tests--resized)
+      (should (equal (car (funcall columns)) (car shown))))))
+
+(ert-deftest vc-status-refreshed-while-hidden-fits-the-window-it-left ()
+  "Nothing fits it again when it is shown at the same width: every part of a
+draw takes the width that the draw began with."
+  (vc-status-tests--with-wide-status
+    (with-selected-window (split-window-right) (switch-to-buffer "*scratch*"))
+    (vc-status-tests--resized)
+    (let* ((view (current-buffer)) (text (buffer-substring-no-properties (point-min) (point-max)))
+           (columns (lambda () (vc-status-tests--counts-columns '(unstaged "a.txt") (list 'staged long))))
+           (shown (funcall columns)))
+      (switch-to-buffer "*scratch*")
+      (with-current-buffer view
+        (vc-status-refresh)
+        (vc-status-tests--settle))
+      (switch-to-buffer view)
+      (vc-status-tests--resized)
+      (should (equal (funcall columns) shown))
+      (should (equal (buffer-substring-no-properties (point-min) (point-max)) text)))))
+
+(ert-deftest vc-status-narrowed-fits-all-its-rows ()
+  "Those outside the narrowing too, whatever it is to, and it stays."
+  (vc-status-tests--with-wide-status
+    (let ((columns (lambda () (vc-status-tests--counts-columns '(unstaged "a.txt") (list 'staged long)))) narrow)
+      (split-window-right)
+      (vc-status-tests--resized)
+      (setq narrow (list (funcall columns) (vc-status-tests--widest)))
+      (dolist (kind '(staged recent))
+        (delete-other-windows)
+        (vc-status-tests--resized)
+        (should-not (equal (funcall columns) (car narrow)))
+        (let ((section (vc-status-tests--section kind)))
+          (narrow-to-region (romacs-section-start section) (romacs-section-end section))
+          (split-window-right)
+          (vc-status-tests--resized)
+          (should (= (point-min) (romacs-section-start section)))
+          (should (= (point-max) (romacs-section-end section))))
+        (widen)
+        (should (equal (list (funcall columns) (vc-status-tests--widest)) narrow))))))
+
+(ert-deftest vc-status-fits-its-window-after-a-blame-it-refused ()
+  "Blame has nothing of its own to undo there, asked for or turned off."
+  (vc-status-tests--with-wide-status
+    (should-error (vc-blame-mode 1) :type 'user-error)
+    (should-not vc-blame-mode)
+    (split-window-right)
+    (vc-status-tests--resized)
+    (should (<= (vc-status-tests--widest) (window-body-width)))
+    (vc-blame-mode -1)
+    (delete-other-windows)
+    (vc-status-tests--resized)
+    (should (> (vc-status-tests--widest) (/ (window-body-width) 2)))))
+
+(ert-deftest vc-status-resized-keeps-what-a-command-acts-on ()
+  "Point, the mark and another window's point, in the header or in a row, are
+on the same thing and column after a resize: `s' stages what is there."
+  (vc-status-tests--with-wide-status
+    (let ((other (split-window-right)) (head (+ (point-min) 15))
+          (row (+ 12 (romacs-section-start (vc-status-tests--file 'staged long))))
+          (commit (+ 9 (romacs-section-start (car (romacs-section-children (vc-status-tests--section 'recent)))))))
+      (dolist (places (list (list head row commit) (list row commit head) (list commit head row)))
+        (romacs-fit--again)
+        (let ((before (mapcar #'vc-status-tests--place places)))
+          (pcase-let ((`(,point ,mark ,elsewhere) (mapcar #'copy-marker places)))
+            (goto-char point)
+            (set-window-point nil point)
+            (set-mark (marker-position mark))
+            (set-window-point other elsewhere))
+          (cl-letf (((symbol-function 'romacs-fit-columns) (lambda () 50))) (romacs-fit--again))
+          (should (equal (mapcar #'vc-status-tests--place (list (point) (mark t) (window-point other))) before))
+          (should (= (window-point) (point))))))))
+
+(ert-deftest vc-status-fits-again-what-was-not-finished ()
+  "A quit midway, or a header drawn between the split and its hook, leaves
+rows of the old width: the next resize fits them."
+  (vc-status-tests--with-wide-status
+    (let ((other (split-window-right)) (render (symbol-function 'vc-status-render-entry)))
+      (cl-letf (((symbol-function 'vc-status-render-entry) (lambda (&rest _) (signal 'quit nil))))
+        (condition-case nil (vc-status-tests--resized) (quit nil)))
+      (should (eq (symbol-function 'vc-status-render-entry) render))
+      (vc-status-tests--resized)
+      (should (<= (vc-status-tests--widest) (window-body-width)))
+      (delete-window other)
+      (vc-status-tests--resized)
+      (split-window-right)
+      (vc-status--show-header)
+      (vc-status-tests--resized)
+      (should (<= (vc-status-tests--widest) (window-body-width))))))
+
+(ert-deftest vc-status-shows-its-row-at-point-once-drawn-again ()
+  "No command follows a refresh, which draws every row anew."
+  (vc-status-tests--with-repo
+    (vc-status-tests--write root "a.txt" "changed\n")
+    (vc-status-tests--write root "b.txt" "bee\nhive\n")
+    (vc-status-tests--open root)
+    (cl-flet ((shown () (and romacs-list--selection-ov (overlay-start romacs-list--selection-ov))))
+      (goto-char (romacs-section-start (vc-status-tests--file 'unstaged "b.txt")))
+      (vc-status-tests--write root "a.txt" "changed\nmore\n")
+      (vc-status-refresh)
+      (vc-status-tests--settle)
+      (should (eql (shown) (marker-position (romacs-section-start (vc-status-tests--file 'unstaged "b.txt")))))
+      ;; A hunk's lines have their own colours.
+      (vc-status-tests--goto-line (vc-status-tests--expand 'unstaged "b.txt") "+hive")
+      (romacs-list-highlight)
+      (should-not (shown)))))
 
 (ert-deftest vc-status-refresh-keeps-folds-and-point ()
   (vc-status-tests--with-repo
@@ -1209,6 +1424,21 @@ that holds the git whose command line has the word `hold' names, until
       (should (= (seq-count (lambda (word) (equal word "main")) (split-string head)) 2))
       (should (string-search "elsewhere" head)))))
 
+(ert-deftest vc-status-header-line-names-its-repository-in-any-window ()
+  "A narrower one has the folder's name, which outlives every count and the branch."
+  (cl-letf (((symbol-function 'vc-icon) #'ignore) ((symbol-function 'vc-icon-space) (lambda (&rest _) "")))
+    (let ((line (vc-status-render-header-line
+                 "/srv/harbor/" '(:branch "main" :files ((:file "a" :section conflict :added 6 :deleted 19)))
+                 '(:total 1) t)))
+      (should (equal (cl-loop while line collect (string-trim (substring-no-properties line))
+                              do (setq line (get-text-property 0 'romacs-header-narrower line)))
+                     '("* main  +6 −19  1 file  1 conflict  1 worktree  /srv/harbor  ..."
+                       "* main  +6 −19  1 file  1 conflict  1 worktree  harbor  ..."
+                       "* main  +6 −19  1 file  1 conflict  harbor  ..."
+                       "* main  +6 −19  1 conflict  harbor  ..."
+                       "* main  1 conflict  harbor  ..."
+                       "1 conflict  harbor  ..."))))))
+
 (ert-deftest vc-status-header-line-keeps-the-look-of-a-percent-sign ()
   (let* ((line (vc-status-render-header-line "/tmp/a%b/" '(:branch "c%d") nil nil))
          (path (string-search "a%%b" line)) (branch (string-search "c%%d" line)))
@@ -1226,7 +1456,10 @@ that holds the git whose command line has the word `hold' names, until
     (vc-status-tests--git root "commit" "-q" "-am" "second")
     (vc-status-tests--open root)
     (let ((text (buffer-substring-no-properties (point-min) (point-max)))
-          (hl (substring-no-properties (vc-status--header-line))))
+          (hl (substring-no-properties header-line-format)))
+      ;; What stands there is what is so now: nothing is being read.
+      (should (equal header-line-format (vc-status--header-line)))
+      (should-not (string-suffix-p "..." hl))
       (should (string-match-p "Working tree clean" text))
       (should (string-match-p "Tag.*v0\\.1\\.0  \\+1$" text))
       (should (string-match-p "main" hl))
@@ -1495,7 +1728,12 @@ that holds the git whose command line has the word `hold' names, until
           ;; Nothing was ever listed: the section still says so.
           (setq vc-status-worktrees--rows nil)
           (should (string-search "Listing failed: fatal: no luck" (refreshed)))
-          (should-not (vc-status-tests--worktree-rows)))
+          (should-not (vc-status-tests--worktree-rows))
+          ;; Cut in a narrow window, whole again in a wide one.
+          (dolist (narrow '(t nil))
+            (cl-letf (((symbol-function 'romacs-fit-columns) (lambda () (if narrow 29 100))))
+              (romacs-fit--again)
+              (should (eq narrow (not (string-search "Listing failed: fatal: no luck" (buffer-string))))))))
         (should-not (string-search "Listing failed" (refreshed)))
         (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))))))
 
@@ -1700,7 +1938,7 @@ that holds the git whose command line has the word `hold' names, until
                 (cons 'commit (lambda () (vc-log-graph--header)))
                 (cons 'commit (lambda () (vc-region-history--header "f" '(:function "g") 1 1 t nil nil)))
                 (cons 'branch (lambda () (vc-change--header)))
-                (cons 'check (lambda () (vc-change--file-heading '(:file "f" :status modified :added 1 :deleted 0) 20 1))))))
+                (cons 'check (lambda () (vc-change--file-heading (list :file "f" :status 'modified :added 1 :deleted 0 :rows (vc-file-rows nil))))))))
     (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () t))
               ((symbol-function 'vc-change--reviewed-p) (lambda (_) t)))
       (pcase-dolist (`(,mode ,surfaces ,source ,ascii ,shown)

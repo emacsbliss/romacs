@@ -461,10 +461,11 @@ fn ding(cx; optional arg: Value) -> Next {
 }}
 
 // Drain queued host input, then let the Lisp half end any macro being
-// defined and drop `unread-command-events'.
+// defined and drop `unread-command-events'. With QUIT non-nil, for the end of
+// a quit, keep the input typed after the last C-g.
 defsubr! { name = "discard-input", gnu = "keyboard.c:12400", effect = Global,
-fn discard_input(cx) -> Next {
-    cx.discard_host_input();
+fn discard_input(cx; optional quit: Value) -> Next {
+    cx.discard_host_input(quit != Value::NIL);
     enter(cx, "romacs--discard-input", vec![])
 }}
 

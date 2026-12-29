@@ -28,7 +28,7 @@
 ;; is loaded only when you use a VC command.  See commentary of vc.el.
 ;;
 ;; The noninteractive hooks into the rest of Emacs are:
-;; - `vc-refresh-state' in `find-file-hook'
+;; - `vc-visit-refresh' in `find-file-hook' (vc-visit.el)
 ;; - `vc-kill-buffer-hook' in `kill-buffer-hook'
 ;; - `vc-after-save' which is called by `basic-save-buffer'
 ;; - `vc-after-revert' in `after-revert-hook'.
@@ -218,11 +218,9 @@ VC commands are globally reachable under the prefix \\[vc-prefix-map]:
   :version "31.1")
 
 (defun vc-turn-on-auto-revert-mode-for-tracked-files ()
-  "Turn on Auto Revert mode in buffers visiting VCS-tracked files."
-  ;; This should turn on Auto Revert mode whenever `vc-mode' is non-nil.
-  ;; We can't just check that variable directly because `vc-mode-line'
-  ;; may not have been called yet.
-  (when (vc-backend buffer-file-name)
+  "Turn on Auto Revert mode in buffers visiting files in a work tree.
+Tracked or not: this runs on every visit, so it must not start a program."
+  (when (and buffer-file-name (vc-visit-work-tree buffer-file-name))
     (auto-revert-mode 1)))
 
 (defmacro vc-error-occurred (&rest body)
@@ -733,7 +731,8 @@ Before doing that, check if there are any old backups and get rid of them."
     (ignore-errors               ;Be careful not to prevent saving the file.
       (unless (file-exists-p file)
         (vc-file-clearprops file))
-      (and (setq backend (vc-backend file))
+      (and (vc-visit-checked-p file)
+           (setq backend (vc-backend file))
            (vc-up-to-date-p file)
            (eq (vc-checkout-model backend (list file)) 'implicit)
            (vc-call-backend backend 'make-version-backups-p file)
@@ -749,7 +748,7 @@ Before doing that, check if there are any old backups and get rid of them."
   ;; up-to-date, and locking is not used for the file, set
   ;; the state to 'edited and redisplay the mode line.
   (let* ((file buffer-file-name)
-         (backend (vc-backend file)))
+         (backend (and (vc-visit-checked-p file) (vc-backend file))))
     (cond
      ((null backend))
      ((eq (vc-checkout-model backend (list file)) 'implicit)
@@ -766,12 +765,13 @@ Before doing that, check if there are any old backups and get rid of them."
      ((eq (vc-file-getprop file 'vc-state) 'up-to-date)
       (vc-file-setprop file 'vc-state nil)))
     ;; Resynch *vc-dir* buffers, if any are present.
-    (when vc-dir-buffers
+    (when (and vc-dir-buffers (vc-visit-checked-p file))
       (vc-dir-resynch-file file))))
 
 (defun vc-after-revert ()
   "Update VC-Dir contents after reverting a buffer from disk."
   (when-let* (vc-dir-buffers
+              ((vc-visit-checked-p buffer-file-name))
               (backend (vc-backend buffer-file-name)))
     (vc-dir-resynch-file buffer-file-name)))
 
@@ -806,17 +806,10 @@ If BACKEND is passed use it as the VC backend when computing the result."
     (let* ((ml-string (vc-call-backend backend 'mode-line-string file))
 	   (ml-echo (get-text-property 0 'help-echo ml-string)))
       (setq vc-mode
-	    (concat
-	     " "
-	     (propertize
-	      ml-string
-	      'mouse-face 'mode-line-highlight
-	      'help-echo
-	      (concat (or ml-echo
-			  (format "File under the %s version control system"
-				  backend))
-		      "\nmouse-1: Version Control menu")
-	      'local-map vc-mode-line-map))))
+	    (vc-visit-mode-line-string
+	     ml-string
+	     (or ml-echo
+		 (format "File under the %s version control system" backend)))))
     ;; If the user is root, and the file is not owner-writable,
     ;; then pretend that we can't write it
     ;; even though we can (because root can write anything).
@@ -936,9 +929,8 @@ In the latter case, VC mode is deactivated for this buffer."
     (vc-file-clearprops buffer-file-name)
     ;; FIXME: Why use a hook?  Why pass it buffer-file-name?
     (add-hook 'vc-mode-line-hook #'vc-mode-line nil t)
-    (cond*
-     ((bind-and* (backend (with-demoted-errors "VC refresh error: %S"
-                            (vc-backend buffer-file-name))))
+    (when-let* ((backend (with-demoted-errors "VC refresh error: %S"
+                           (vc-backend buffer-file-name))))
       ;; When `auto-revert-handler' calls us then `default-directory'
       ;; may be let-bound to something else for the purpose of some
       ;; command that's currently doing some minibuffer prompting.
@@ -948,49 +940,12 @@ In the latter case, VC mode is deactivated for this buffer."
             (vc--visit-cache (list (expand-file-name buffer-file-name))))
         ;; Let the backend setup any buffer-local things it needs.
         (vc-call-backend backend 'find-file-hook)
-	;; Compute the state and put it in the mode line.
-	(vc-mode-line buffer-file-name backend))
-      (unless vc-make-backup-files
-	;; Use this variable, not make-backup-files,
-	;; because this is for things that depend on the file name.
-        (setq-local backup-inhibited t)))
-     ((bind* (truename (and buffer-file-truename
-			    (expand-file-name buffer-file-truename)))
-	     (link-type (and truename
-			     (not (equal buffer-file-name truename))
-			     (vc-backend truename)))))
-     ((null link-type) nil)             ; Nothing to do.
-     ((not vc-follow-symlinks)
-      (message "Warning: symbolic link to %s-controlled source file"
-               link-type))
-     ((or (not (eq vc-follow-symlinks 'ask))
-	  ;; Assume we cannot ask, default to yes.
-	  noninteractive
-	  ;; Copied from server-start.  Seems like there should
-	  ;; be a better way to ask "can we get user input?"...
-          ;; Use `frame-initial-p'?
-	  (and (daemonp)
-	       (null (cdr (frame-list)))
-	       (eq (selected-frame) terminal-frame))
-	  ;; If we already visited this file by following the link,
-	  ;; don't ask again if we try to visit it again.
-          ;; GUD does that, and repeated questions are painful.
-	  (get-file-buffer
-	   (abbreviate-file-name
-	    (file-chase-links buffer-file-name))))
-      (vc-follow-link)
-      (message "Followed link to %s" buffer-file-name)
-      (vc-refresh-state))
-     ((yes-or-no-p
-       (format "Symbolic link to %s-controlled source file; follow link? "
-               link-type))
-      (vc-follow-link)
-      (message "Followed link to %s" buffer-file-name)
-      (vc-refresh-state))
-     (t
-      (message "Warning: editing through the link bypasses version control")))))
+        ;; Compute the state and put it in the mode line.
+        (vc-mode-line buffer-file-name backend)
+        ;; Use this variable, not make-backup-files,
+        ;; because this is for things that depend on the file name.
+        (unless vc-make-backup-files (setq-local backup-inhibited t))))))
 
-(add-hook 'find-file-hook #'vc-refresh-state)
 (define-obsolete-function-alias 'vc-find-file-hook #'vc-refresh-state "25.1")
 
 (defun vc-kill-buffer-hook ()
@@ -1198,12 +1153,12 @@ they had none before."
   (if (and (symbolp orig-binding) (fboundp orig-binding))
       (setq orig-binding (indirect-function orig-binding)))
   (let ((ext-binding
-         (when vc-mode
-	   (vc-call-backend
-	    (if buffer-file-name
-		(vc-backend buffer-file-name)
-	      (vc-responsible-backend default-directory))
-	    'extra-menu))))
+         (when-let* ((vc-mode)
+                     (backend (if buffer-file-name
+		                  (and (vc-visit-checked-p buffer-file-name)
+                                       (vc-backend buffer-file-name))
+	                        (vc-responsible-backend default-directory))))
+	   (vc-call-backend backend 'extra-menu))))
     ;; Give the VC backend a chance to add menu entries
     ;; specific for that backend.
     (if (null ext-binding)

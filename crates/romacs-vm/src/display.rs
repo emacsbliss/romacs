@@ -106,6 +106,13 @@ pub(super) struct DisplayState {
     /// GNU's redisplay shortcuts (`Vm::reuse_shown`).
     #[snapshot(fresh)]
     shown: BTreeMap<u64, Shown>,
+    /// Each placement names a distinct publication, including those
+    /// that share all their glyphs with the preceding frame.
+    last_publication: u64,
+    /// The last accepted bands survive a failed or interrupted refresh.
+    /// Both `shown` and `previous` may already describe the next frame.
+    #[snapshot(fresh)]
+    painted_bands: BTreeMap<u64, PaintedBands>,
     /// Per window id, the window laid out from its start under a key
     /// (`Vm::window_layout`): by its last paint, or since by redisplay or a
     /// motion, painted or not. A face change misses by the key's face
@@ -203,6 +210,14 @@ pub(super) struct DisplayState {
     check_told: BTreeMap<u64, u16>,
 }
 
+/// A painted window's geometry and the properties expanded with it.
+#[derive(romacs_snapshot::Snapshot)]
+struct PaintedBands {
+    view_generation: u64,
+    snapshot: std::sync::Arc<WindowSnapshot>,
+    clicks: bands::Clicks,
+}
+
 /// SHOWN is SOURCE with its faces' background CHANGE.0 made CHANGE.1.
 #[derive(romacs_snapshot::Snapshot)]
 struct Recoloured {
@@ -256,7 +271,8 @@ impl DisplayState {
     /// Whether no window's layout is recorded: an image holds none, as
     /// what a layout found is this process's (`world_quiescent`).
     pub(crate) fn laid_empty(&self) -> bool {
-        self.laid.is_empty() && self.walks.is_empty()
+        self.laid.is_empty() && self.walks.is_empty() && self.painted_bands.is_empty()
+            && self.shown.values().all(|shown| matches!(shown.band.clicks, bands::Clicks::Empty))
     }
     /// A layout record of no window: what an image must refuse.
     #[cfg(test)]
@@ -302,6 +318,7 @@ impl DisplayState {
         self.previous.remove(&id);
         self.recoloured.remove(&id);
         self.shown.remove(&id);
+        self.painted_bands.remove(&id);
         self.laid.remove(&id);
         self.walks.remove(&id);
         self.tile_sources.remove(&id);
@@ -335,12 +352,33 @@ impl DisplayState {
             spans
         })
     }
+    pub(super) fn place_window(&mut self, id: u64) -> u64 {
+        self.last_publication += 1;
+        if let Some(shown) = self.shown.get_mut(&id) { shown.publication = self.last_publication; }
+        self.last_publication
+    }
+
+    pub(super) fn publication(&self, id: u64) -> Option<u64> {
+        self.shown.get(&id).map(|shown| shown.publication)
+    }
+
     /// Window END.id's last publication was painted as END reports, ending
     /// at buffer byte BYTE.
     pub(super) fn painted_rows(&mut self, end: &romacs_layout_input::WindowEnd, byte: usize) {
         let base = self.base(end.id);
         let segments = self.segments.get(&end.id).cloned();
-        if let Some(shown) = self.shown.get(&end.id) && !shown.mini {
+        let shown = self.shown.get(&end.id).filter(|shown| !shown.mini);
+        if let (Some(shown), Some(snapshot)) = (shown, self.previous.get(&end.id))
+            && !matches!(shown.band.clicks, bands::Clicks::Empty) {
+            self.painted_bands.insert(end.id, PaintedBands {
+                view_generation: shown.view_generation,
+                snapshot: std::sync::Arc::clone(snapshot),
+                clicks: shown.band.clicks.clone(),
+            });
+        } else {
+            self.painted_bands.remove(&end.id);
+        }
+        if let Some(shown) = shown {
             self.laid.insert(end.id, (shown.key.clone(), laid(end, byte, base, shown.len, shown.at_zv, segments.as_deref())));
         }
     }

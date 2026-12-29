@@ -31,3 +31,15 @@ fn composed_display_strings_count_their_characters() {
         assert_eq!(eval_display(&mut vm, expression).as_deref(), Ok(expected), "{expression}");
     }
 }
+
+#[test]
+fn moving_to_a_font_cell_stop_reaches_the_start_of_the_next_field() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let form = r#"(with-temp-buffer
+        (insert "abc" (propertize " " 'display '(space :align-to (5 . width))) "TAIL")
+        (let ((end (current-column)))
+          (goto-char 1)
+          (list end (move-to-column 5) (buffer-substring (point) (point-max)))))"#;
+    assert_eq!(eval_display(&mut vm, form).as_deref(), Ok("(9 5 \"TAIL\")"));
+}

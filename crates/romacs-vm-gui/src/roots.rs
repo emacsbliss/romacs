@@ -1,7 +1,7 @@
 //! Native windows mirror live top-level Lisp frames. They share a GPU and command loop,
 //! but never wait for each other's window creation or presentation.
 use crate::fonts::residency;
-use crate::render::{Frame, Paints, Shown, Wait, frame, paint};
+use crate::render::{Frame, Paints, Shown, Wait, paint, selected_frame};
 use super::{PaintSender, Vm, diagnostic_line, diagnostics, next_presentation, presentation::Presentation, prompt};
 use romacs_display_runtime::paint_host::INITIAL_FRAME;
 use romacs_layout_input::FrameSnapshot;
@@ -125,10 +125,16 @@ impl Roots {
 
     /// Like the selected frame, a peer can lose its window ends without
     /// changing the paint. NEXT is absent when the trigger found it current.
-    fn keep_peer(&self, vm: &mut Vm, id: u64, next: Option<&Frame>) -> Result<bool, String> {
-        let Some(shown) = self.windows.get(&id).and_then(|w| w.shown.as_ref()) else { return Ok(false) };
-        if next.is_some_and(|frame| *frame != shown.frame) { return Ok(false); }
-        vm.display_apply_layout(&shown.ends)?;
+    fn keep_peer(&mut self, vm: &mut Vm, id: u64, next: Option<&Frame>) -> Result<bool, String> {
+        let Some(shown) = self.windows.get_mut(&id).and_then(|w| w.shown.as_mut()) else { return Ok(false) };
+        if let Some(frame) = next {
+            if *frame != shown.frame { return Ok(false); }
+            vm.display_apply_kept_layout(&frame.snapshot, &shown.ends)?;
+            frame.snapshot.bind_ends(Rc::make_mut(&mut shown.ends));
+            shown.frame.snapshot = Rc::clone(&frame.snapshot);
+        } else {
+            vm.display_apply_layout(&shown.ends)?;
+        }
         Ok(true)
     }
 
@@ -219,19 +225,17 @@ fn warn_undrawn(undrawn: u64, waited: Duration) {
 /// Run change hooks once, as a parkable turn. They may change the set of
 /// frames, so reconcile it before taking the first snapshot of this batch.
 pub(super) fn prepare(vm: &mut Vm, waits: &mut romacs_vm_gui::turn_waits::TurnWaits,
-                      paints: Paints<'_>, live: &mut Presentation,
-                      size: (&mut u32, &mut u32)) -> Result<(), String> {
+                      paints: Paints<'_>, live: &mut Presentation) -> Result<(), String> {
     vm.redisplay_begin();
     vm.defer_parse()?;
     let id = waits.next_id();
     if let Some(wait) = vm.run_redisplay_turn(id)? { waits.park_lisp(id, wait); }
-    synchronize(vm, paints, live, size)
+    synchronize(vm, paints, live)
 }
 
 /// A selection change transfers an outstanding paint to its own window.
 /// The incoming frame may submit immediately even if the old one is hidden.
-pub(super) fn synchronize(vm: &mut Vm, paints: Paints<'_>, live: &mut Presentation,
-                          (view_width, view_height): (&mut u32, &mut u32)) -> Result<(), String> {
+pub(super) fn synchronize(vm: &mut Vm, paints: Paints<'_>, live: &mut Presentation) -> Result<(), String> {
     let Paints { host, sender, images, .. } = paints;
     if host.borrow_mut().poll_server() { live.changed(); }
     let results = std::mem::take(&mut host.borrow_mut().window_results);
@@ -259,9 +263,6 @@ pub(super) fn synchronize(vm: &mut Vm, paints: Paints<'_>, live: &mut Presentati
         }
         shared.title = crate::title::Title::default();
     }
-    if let Some(frame) = frames.iter().find(|f| f.id == selected) {
-        (*view_width, *view_height) = (frame.width, frame.height);
-    }
     shared.roots.retire(sender)
 }
 
@@ -277,14 +278,16 @@ pub(super) fn peers_changed(vm: &mut Vm, host: &RefCell<prompt::Shared>) -> bool
     vm.native_roots().iter().any(|r| r.visible && r.id != selected && stale(vm, host, r.id))
 }
 
-/// Lisp formatting a caption can delete the selected frame. In that case
-/// restart from the new selection before using any cached dimensions.
-pub(super) fn selected(vm: &mut Vm, paints: Paints<'_>, id: u64, width: u32, height: u32) -> Result<Option<Frame>, String> {
-    let current = |vm: &Vm| vm.selected_root_matches(id, width, height);
+/// Lisp formatting a caption can delete, leave or resize the selected
+/// frame ID. None then, and the caller restarts from the new selection.
+pub(super) fn selected(vm: &mut Vm, paints: Paints<'_>, id: u64) -> Result<Option<Frame>, String> {
+    let host = vm.host_size(id);
+    let current = |vm: &Vm| vm.selected_root_id() == id && vm.host_size(id) == host;
     if !current(vm) { return Ok(None); }
-    let next = frame(vm, width, height);
+    let Some((width, height)) = host else { return Ok(None) };
+    let snapshot = vm.frame_snapshot_once(width, height);
     if !current(vm) { return Ok(None); }
-    let next = next?;
+    let next = selected_frame(vm, snapshot?)?;
     crate::title::consider(vm, paints.sender, paints.host);
     Ok(current(vm).then_some(next))
 }
@@ -302,16 +305,17 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
         let lost = paints.images.borrow().must_repaint(paints.sender, id);
         let current = !lost && !stale(vm, host, id);
         if vm.root_size(id).is_none() { continue; }
-        if current && host.borrow().roots.keep_peer(vm, id, None)? { continue; }
-        // Titles, tab captions and mode lines can delete their own frame.
+        if current && host.borrow_mut().roots.keep_peer(vm, id, None)? { continue; }
+        // Titles, tab captions and mode lines can delete their own frame, and
+        // a title that waits reads its new size.
         crate::title::peer(vm, paints.sender, host, id);
-        if vm.root_size(id).is_none() { continue; }
-        let result = vm.frame_snapshot_of(id, root.width, root.height);
+        let Some((width, height)) = vm.host_size(id) else { continue };
+        let result = vm.frame_snapshot_of(id, width, height);
         if vm.root_size(id).is_none() { continue; }
         let snapshot = result?;
         let frame = Frame { snapshot: Rc::new(snapshot), selected: None };
         let accepted = vm.display_acceptance()?;
-        if !lost && host.borrow().roots.keep_peer(vm, id, Some(&frame))? {
+        if !lost && host.borrow_mut().roots.keep_peer(vm, id, Some(&frame))? {
             if let Some(w) = host.borrow_mut().roots.windows.get_mut(&id) { w.accepted = Some(accepted); }
             continue;
         }
@@ -344,8 +348,6 @@ pub(super) fn handles_window_event(event: &crate::InputEvent) -> bool {
 
 pub(super) fn window_event(
     vm: &mut Vm,
-    host: &Host,
-    engine: &RefCell<romacs_layout::LayoutEngine>,
     event: &crate::InputEvent,
     root: u64,
 ) -> Result<(), String> {
@@ -353,30 +355,19 @@ pub(super) fn window_event(
     if matches!(event, InputEvent::WindowFailed { .. }) {
         return vm.window_failed(root);
     }
-    let selected = vm.selected_root_id() == root;
-    if !selected && !vm.native_roots().iter().any(|r| r.id == root) { return Ok(()); }
+    if vm.host_size(root).is_none() { return Ok(()); }
     match *event {
         InputEvent::WindowFocus { focused, .. } => vm.focus_root(root, focused),
         InputEvent::WindowResize { width, height, scale_factor, .. } if width > 0 && height > 0 => {
             vm.set_root_scale(root, prompt::device_scale(scale_factor));
-            if selected {
-                if vm.root_size(root) != Some((width, height)) {
-                    {
-                        let mut shared = host.borrow_mut();
-                        shared.size = Some((width, height));
-                        if let Some(server) = shared.server.as_mut() { server.size = (width, height); }
-                    }
-                    let (lh, cw) = crate::measure::frame_cell(vm, engine)?;
-                    vm.set_frame_geometry(width, height, lh, cw)?;
-                }
-            } else {
-                vm.resize_root(root, width, height)?;
-            }
-            Ok(())
+            vm.resize_root(root, width, height)
         }
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod resize_tests;
 
 #[cfg(test)]
 mod tests {
@@ -429,7 +420,7 @@ mod tests {
         let (tx, ready) = crossbeam_channel::bounded(1);
         let server = prompt::ServerWindow {
             state: prompt::ServerState::Opening { root: INITIAL_FRAME, ready, watched: true },
-            size: (640, 480), title: "Romacs".into(),
+            title: "Romacs".into(),
         };
         let mut shared = prompt::Shared { server: Some(server), opening_id: 1, ..prompt::Shared::default() };
         tx.send(Err("rejected".into())).unwrap();
@@ -441,7 +432,7 @@ mod tests {
     #[test]
     fn cancelled_initial_window_replies_retire_without_activating_peer_tracking() {
         let mut shared = prompt::Shared {
-            server: Some(prompt::ServerWindow { state: prompt::ServerState::Hidden, size: (830, 590), title: "romacs".into() }),
+            server: Some(prompt::ServerWindow { state: prompt::ServerState::Hidden, title: "romacs".into() }),
             ..prompt::Shared::default()
         };
         let (old, cancelled) = crossbeam_channel::bounded(1);
@@ -504,6 +495,70 @@ mod tests {
         assert_eq!(end(&mut vm), limit);
         vm.eval_source("(read-event)").unwrap();
         assert_eq!(end(&mut vm), painted);
+    }
+
+    fn peer_with_band_buttons() -> (Vm, romacs_vm::NativeRoot) {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.set_frame_geometry(800, 400, 20, 10).unwrap();
+        vm.set_host_input(Some(Box::new(Reader(Roots::default()))));
+        vm.display_apply_layout(&[]).unwrap();
+        vm.set_collection_floor(usize::MAX);
+        vm.eval_source(r#"(set-buffer (window-buffer))
+            (setq peer (frame-selected-window (romacs--create-frame '((height . 10)))))
+            (with-current-buffer (get-buffer-create "A")
+              (insert "one")
+              (setq mode-line-format (propertize "Z" 'help-echo "A"
+                    'local-map '(keymap (mode-line . (keymap (mouse-1 . click-a))))))
+              (set-window-buffer peer (current-buffer)))
+            (with-current-buffer (get-buffer-create "B")
+              (insert "two")
+              (setq mode-line-format (propertize "Z" 'help-echo "B"
+                    'local-map '(keymap (mode-line . (keymap (mouse-1 . click-b)))))))"#).unwrap();
+        let root = vm.native_roots().into_iter().find(|r| r.id != vm.selected_root_id()).unwrap();
+        (vm, root)
+    }
+
+    #[test]
+    fn skipped_peer_layout_cannot_publish_replacement_band_bindings() {
+        use romacs_layout_input::cancel;
+        let (mut vm, root) = peer_with_band_buttons();
+        let snapshot = |vm: &mut Vm| Rc::new(vm.frame_snapshot_of(root.id, root.width, root.height).unwrap());
+        let hit = |vm: &mut Vm| vm.eval_source("(let ((p (romacs--window-line-string-at peer nil 2)))
+            (and p (list (get-text-property (cdr p) 'help-echo (car p))
+                         (lookup-key (get-text-property (cdr p) 'local-map (car p)) [mode-line mouse-1]))))").unwrap().display().unwrap();
+        let mut engine = romacs_layout::LayoutEngine::new().unwrap();
+        let mut roots = Roots::default();
+        roots.opened(root.id);
+        let first = snapshot(&mut vm);
+        let (_, ends) = engine.layout_frame(&first, 1, None).unwrap();
+        vm.display_apply_layout(&ends).unwrap();
+        roots.prompt_peer(first, 1, ends, vec![], vm.display_acceptance().unwrap());
+        let scene = roots.peer_scene(root.id);
+        assert_eq!(hit(&mut vm), r#"("A" click-a)"#);
+        assert!(!vm.peer_stale(&scene).unwrap());
+
+        vm.eval_source(r#"(set-window-buffer peer (get-buffer "B"))"#).unwrap();
+        let stopped = snapshot(&mut vm);
+        let result = cancel::with_probe(|| true, || engine.layout_frame(&stopped, 2, None));
+        assert_eq!(result.err().as_deref(), Some(cancel::STOPPED));
+        assert_eq!(hit(&mut vm), "nil");
+        // Even replaying A's ends cannot accept the interrupted publication.
+        assert!(roots.keep_peer(&mut vm, root.id, None).unwrap());
+        assert_eq!(hit(&mut vm), "nil");
+        assert!(vm.peer_stale(&scene).unwrap());
+
+        let retry = Frame { snapshot: snapshot(&mut vm), selected: None };
+        assert!(!roots.keep_peer(&mut vm, root.id, Some(&retry)).unwrap());
+        let (_, next_ends) = engine.layout_frame(&retry.snapshot, 3, None).unwrap();
+        assert_eq!(hit(&mut vm), "nil");
+        vm.display_apply_layout(&next_ends).unwrap();
+        assert_eq!(hit(&mut vm), r#"("B" click-b)"#);
+
+        roots.prompt_peer(retry.snapshot, 3, next_ends, vec![], vm.display_acceptance().unwrap());
+        let equal = Frame { snapshot: snapshot(&mut vm), selected: None };
+        assert!(roots.keep_peer(&mut vm, root.id, Some(&equal)).unwrap());
+        assert!(!vm.peer_stale(&roots.peer_scene(root.id)).unwrap());
     }
 
     #[test]

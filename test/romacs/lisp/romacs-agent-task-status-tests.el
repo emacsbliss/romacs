@@ -53,6 +53,14 @@ completes it (`romacs-agent--completed-turn'), its parent not told."
                     :limited (romacs-agent-limited session))
               event room))))
 
+(ert-deftest romacs-agent-task-status-notices-cancellation-by-another-instance ()
+  (romacs-agent-task-status-tests--with
+    (setf (romacs-agent-state child) 'ended)
+    (let ((summary (romacs-agent-summary-held child)))
+      (should-not (equal (romacs-agent-tools--status summary) "cancelled"))
+      (write-region "" nil (expand-file-name "cancelled" (romacs-agent-dir child)) nil 'silent)
+      (should (equal (romacs-agent-tools--status summary) "cancelled")))))
+
 (ert-deftest romacs-agent-task-status-nothing-left-is-completed ()
   (romacs-agent-task-status-tests--with
     (pcase-let ((`(,status ,task ,row ,key ,card) (funcall surfaces)))

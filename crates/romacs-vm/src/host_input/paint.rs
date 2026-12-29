@@ -85,7 +85,7 @@ impl Vm {
             }
             // REENTRY(frame_title_for, clean): only native ids and dimensions are live
             let title = self.frame_title_for(id).ok().flatten();
-            let Some((width, height)) = self.root_size(id) else { continue };
+            let Some((width, height)) = self.host_size(id) else { continue };
             // REENTRY(frame_snapshot_of, clean): the title and geometry are native data
             let frame = self.frame_snapshot_of(id, width, height);
             if self.root_size(id).is_none() { continue; }

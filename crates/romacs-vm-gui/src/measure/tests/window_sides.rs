@@ -96,6 +96,12 @@ fn a_page_is_centred_only_in_a_window_as_wide_as_its_frame() {
         let shown_in = if layout.contains("side-window") { 1 } else { windows };
         assert_eq!(h.eval(pages), format!("({})", vec![page; shown_in].join(" ")), "{layout}");
     }
+    // A child frame is sized to its text: a page would cut a wider menu off.
+    let child = "(let ((w (frame-root-window (romacs--create-frame `((parent-frame . ,(selected-frame)) (minibuffer . ,(minibuffer-window))
+        (width . (text-pixels . 600)) (height . (text-pixels . 160)) (left . 0) (top . 0))))))
+      (set-window-buffer w (current-buffer))
+      (list (> (window-body-width w t) (* 40 (frame-char-width))) (window-measure-room w)))";
+    assert_eq!(h.eval(child), "(t 0)");
 }
 
 /// A larger default face makes the frame's character larger at the next
@@ -127,6 +133,26 @@ fn a_page_follows_the_default_face_with_no_resize() {
     zoom(&mut h, height);
     shown(&mut h);
     assert_eq!(h.eval(SIZES), sizes, "as it was");
+}
+
+/// A smaller default face brings a frame its native window clips back to that
+/// window's size at the next redisplay, with no resize.
+#[test]
+fn a_smaller_face_gives_a_clipped_frame_its_window_back() {
+    let mut h = stacked();
+    let id = h.vm.selected_root_id();
+    let height: u32 = h.eval("(face-attribute 'default :height)").parse().unwrap();
+    shown(&mut h);
+    h.eval(&format!("(set-face-attribute 'default nil :height {})", height * 6));
+    shown(&mut h);
+    let (width, full) = (h.width, h.height);
+    h.height = 300;
+    h.vm.resize_root(id, width, h.height).unwrap();
+    shown(&mut h);
+    assert_eq!(h.vm.root_size(id), Some((width, full)), "clipped");
+    h.eval(&format!("(set-face-attribute 'default nil :height {height})"));
+    shown(&mut h);
+    assert_eq!(h.vm.root_size(id), Some((width, 300)));
 }
 
 /// A prompt a child frame hosts follows the default face too, larger and

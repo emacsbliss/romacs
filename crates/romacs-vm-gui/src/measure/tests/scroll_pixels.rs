@@ -57,6 +57,29 @@ fn step(h: &mut Hosted, pixels: i64) -> i64 {
     moved
 }
 
+#[test]
+fn padded_ascii_cards_scroll_and_move_point_before_redisplay() {
+    let mut h = windowed();
+    h.eval(r#"(progn (erase-buffer) (setq scroll-margin 0)
+        (dotimes (i 60)
+          (insert (propertize (format "%c%c card\n" (+ ?a (/ i 26)) (+ ?a (% i 26)))
+                    'romacs-block (list 'romacs-block :id i :face 'highlight :pad 5))))
+        (goto-char 1) (set-window-start nil 1) (set-window-vscroll nil 0 t))"#);
+    let before = h.paint();
+    let height = px::truncate(before.rows[0].height);
+    assert!(height > h.eval("(default-line-height)").parse::<i64>().unwrap());
+    // Clip the second card. The third is the first whole row for point.
+    let pixels = height + 3;
+    assert_eq!(h.eval(&format!("(romacs-scroll-pixels {pixels})")), pixels.to_string());
+    let place = "(list (window-start) (window-vscroll nil t) (window-point))";
+    let expected = format!("({} 3 {})", before.rows[1].start + 1, before.rows[2].start + 1);
+    assert_eq!(h.eval(place), expected, "before redisplay");
+    let after = h.paint();
+    assert_eq!(h.eval(place), expected, "after redisplay");
+    assert_eq!(px::truncate(labels(&before)["ac"] - labels(&after)["ac"]), pixels);
+    assert_eq!(after.row(after.cursor.unwrap().1).0, 1);
+}
+
 /// A page goes through a row taller than the window by the window's height
 /// less the rows it keeps, and a line of a wheel by a plain row's: by rows,
 /// the rest of a tall picture never showed. Both ways, below and above

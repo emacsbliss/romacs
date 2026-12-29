@@ -34,7 +34,7 @@ setting `romacs-agent-renew-at' to nil."
 (defun romacs-agent-cooperative--enabled-p (session)
   "Whether SESSION supports automatic checkpointing now."
   (and romacs-agent-codex-cooperative-renewal romacs-agent-renew-at
-       (eq (romacs-agent-harness session) 'codex)
+       (romacs-agent--harness-get session :checkpoint-request)
        (plist-get (romacs-agent-driver-state session) :experimental)
        (not (romacs-agent-settled-p session))
        (not (plist-get (romacs-agent-options session) :parent))
@@ -103,7 +103,7 @@ setting `romacs-agent-renew-at' to nil."
   "Send METHOD with PARAMS for PURPOSE on SESSION, tracking its reply in JOB."
   (romacs-agent-cooperative--timeout session job (if (eq purpose 'sample) 180 45))
   (setf (romacs-agent-cooperative--request job)
-        (romacs-agent-codex-maintenance session method params purpose)))
+        (funcall (romacs-agent--harness-get session :checkpoint-request) session method params purpose)))
 
 (defun romacs-agent-cooperative--begin (session turn)
   "Check SESSION's goal before sampling TURN."
@@ -294,7 +294,7 @@ setting `romacs-agent-renew-at' to nil."
   "Advance cooperative renewal for live SESSION on EVENT."
   (when (and (memq (plist-get event :type)
                    '(handshake usage checkpoint maintenance input answered done run exit renewed rolled-back settled))
-             (eq (romacs-agent-harness session) 'codex) (romacs-agent--live-p session))
+             (romacs-agent--live-p session) (romacs-agent--harness-get session :checkpoint-request))
     (romacs-agent-checkpoint-observe session event)
     (if-let* ((job (gethash session romacs-agent-cooperative--pending)))
         (condition-case err

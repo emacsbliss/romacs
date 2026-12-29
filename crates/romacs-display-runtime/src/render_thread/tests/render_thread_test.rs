@@ -5,7 +5,7 @@ use romacs_display_protocol::types::DisplayWindowId;
 use crate::thread_comm::{ThreadComms, WindowCommand};
 use crate::thread_comm::FrameRef;
 use romacs_display_protocol::{
-    Color, CursorStyle, Px, WindowCursor,
+    Color, CursorStyle, WindowCursor,
 };
 use winit::keyboard::{Key, NamedKey};
 
@@ -152,11 +152,6 @@ fn pending_native_recreation_retains_last_usable_editor_size() {
     content.observe_content(901, 0);
     content.observe_content(0, 0);
     assert_eq!((content.width, content.height), (901, 603));
-}
-
-#[test]
-fn child_frames_start_with_square_corners() {
-    assert_eq!(Px(crate::render_thread::state::CHILD_FRAME_STYLE.corner_radius), Px(0.0));
 }
 
 #[test]

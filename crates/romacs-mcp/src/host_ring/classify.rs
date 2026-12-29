@@ -33,6 +33,7 @@ fn out_needs_parse(text: &str, idle: bool) -> bool {
     }
     text.contains("\"result\"")
         || text.contains("\"error\"")
+        || text.contains("\"rate_limit_event\"")
         || text.contains("\"control_request\"")
         || text.contains("\"control_cancel_request\"")
         || text.contains("requestApproval\"")
@@ -218,7 +219,39 @@ pub(super) fn rpc_error_message(val: &Json) -> Option<String> {
     val.get("message").and_then(Json::as_str).filter(|s| !s.is_empty()).map(ToOwned::to_owned)
 }
 
+/// A Claude result may omit the failure reported just before it. Only
+/// rejection at an account window refuses the turn (romacs-agent-usage).
+pub(super) fn claude_refusal(payload: &Json) -> bool {
+    if payload["type"] == "assistant" {
+        return payload["parent_tool_use_id"].is_null() && payload["error"].is_string();
+    }
+    let info = &payload["rate_limit_info"];
+    payload["type"] == "rate_limit_event" && info["status"] == "rejected"
+        && matches!(info["rateLimitType"].as_str(), Some("five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet"))
+}
+
+fn claude_aborted(payload: &Json) -> bool {
+    payload["type"] == "result" && payload["subtype"] == "error_during_execution"
+        && payload["terminal_reason"].as_str().is_some_and(|s| s.starts_with("aborted_"))
+}
+
+/// An error on the turn itself takes precedence over an interruption.
+/// Claude includes diagnostic strings even on a plain interruption.
+pub(super) fn turn_cut(payload: &Json) -> bool {
+    if payload["method"] == "turn/completed" {
+        let turn = &payload["params"]["turn"];
+        return turn["status"] == "interrupted" && turn["error"].is_null();
+    }
+    if payload["type"] == "result" {
+        return claude_aborted(payload) && payload["api_error"].is_null();
+    }
+    payload["result"]["stopReason"] == "cancelled" && payload["error"].is_null()
+}
+
 pub(super) fn result_error(payload: &Json) -> Option<String> {
+    if claude_aborted(payload) {
+        return Some("Interrupted".to_owned());
+    }
     if payload.get("is_error").and_then(Json::as_bool) == Some(true) {
         if let Some(arr) = payload.get("errors").and_then(Json::as_array) {
             let joined: Vec<String> = arr

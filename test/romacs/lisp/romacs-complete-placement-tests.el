@@ -4,6 +4,8 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-complete)
+(require 'romacs-ui-field-read)
+(require 'window-x)
 
 (defconst romacs-complete-placement-tests--ch 20 "Line height.")
 (defconst romacs-complete-placement-tests--mini 20 "Minibuffer window height.")
@@ -182,7 +184,7 @@ whatever the number of candidates."
                                     ('panel (and (eq p 'child-frame-border-width) 8))
                                     (_ (funcall param f p)))))
                    ((symbol-function 'frame-parent) (lambda (&optional f) (if (eq f 'panel) root (funcall parent f))))
-                   ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) 'chrome-bottom)))
+                   ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) most-positive-fixnum)))
            ,@body)
        (delete-window input))))
 
@@ -492,6 +494,48 @@ is then, and so does the end of a prompt entered from it."
             (should (member "7" (shown-for 7)))
             (shown-for -1)
             (should-not marked)))))))
+
+;; Defects: a window that only moved leaves the panel where its field was; the note
+;; is drawn before the panel has its new width; or each selection does all this.
+(ert-deftest romacs-complete-panel-follows-the-window-of-its-field ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let* ((on romacs-complete-mode) (window (selected-window)) (other (split-window)) (width 40) (log nil)
+           (mini (minibuffer-window)) (before (window-buffer mini))
+           (romacs-complete--looks nil)
+           (panel (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 20) (height . 3))))
+           (romacs-complete--layer panel))
+      (unwind-protect
+          (with-temp-buffer
+            (set-window-buffer mini (current-buffer))
+            (setq-local romacs-complete-position (lambda () (list 2 (+ 1 (window-pixel-top window)) width 3 0))
+                        romacs-complete--input t)
+            (cl-letf (((symbol-function 'romacs-complete--host) #'ignore)
+                      ((symbol-function 'romacs-complete--frame) (lambda () panel))
+                      ((symbol-function 'romacs-complete--lay-out) #'ignore)
+                      ((symbol-function 'active-minibuffer-window) (lambda () mini))
+                      ((symbol-function 'minibuffer-selected-window) (lambda () window))
+                      ((symbol-function 'romacs-ui-field--clear-note) (lambda () (push 'clear log)))
+                      ((symbol-function 'romacs-ui-field-draw-room)
+                       (lambda () (push (list (cdr (frame-position panel)) (+ (frame-text-width panel) (* 2 (romacs-complete--border panel)))) log))))
+              (romacs-complete-mode 1)
+              (cl-flet ((told (change)
+                          (romacs--run-window-change-functions)
+                          (setq log nil)
+                          (funcall change)
+                          (romacs--run-window-change-functions)
+                          (nreverse log)))
+                (let ((done (romacs-ui-field--refit window)))
+                  (should (equal (told #'window-layout-flip-topdown) `(clear (,(1+ (window-pixel-top window)) 40))))
+                  (should (> (window-pixel-top window) (window-pixel-top other)))
+                  (should (equal (told (lambda () (setq width 30) (window-resize window 2)))
+                                 `(clear (,(1+ (window-pixel-top window)) 30))))
+                  (should-not (told (lambda () (select-window other))))
+                  (funcall done)
+                  (should-not (told #'window-layout-flip-topdown))))
+              (unless on (romacs-complete-mode -1))))
+        (set-window-buffer mini before)
+        (delete-frame panel)))))
 
 (provide 'romacs-complete-placement-tests)
 ;;; romacs-complete-placement-tests.el ends here

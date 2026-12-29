@@ -5,7 +5,7 @@
 use romacs_display_protocol::frame_time::{EventTime, observe_platform_now};
 use romacs_display_protocol::px;
 use romacs_display_protocol::submission::SubmissionReceipt;
-use romacs_layout_input::{FrameSnapshot, PointPlace, Row, WindowSnapshot};
+use romacs_layout_input::{FrameSnapshot, PlacedWindowSnapshot, PointPlace, Row};
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, KeyOutcome, Outcome, Vm, WindowEnd};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -57,10 +57,11 @@ fn alike(a: &FrameSnapshot, b: &FrameSnapshot) -> bool {
     a.lays_out_like(b) && a.children == b.children
 }
 
-fn laid(snapshot: &WindowSnapshot, paint: Paint) -> WindowEnd {
+fn laid(placed: &PlacedWindowSnapshot, paint: Paint) -> WindowEnd {
+    let snapshot = &placed.snapshot;
     let len = snapshot.text.utf8.len();
     let visible_end = match paint { Paint::Head(n) => (snapshot.start_byte + n).min(len + 1), _ => len + 1 };
-    WindowEnd { id: snapshot.id, end: len, visible_end, body_height: px::of(snapshot.height),
+    WindowEnd { publication: placed.publication, id: snapshot.id, end: len, visible_end, body_height: px::of(snapshot.height),
         rows: vec![Row { start: snapshot.start_byte, y: 0.0, height: 20.0 }], visual_spans: vec![], origin_y: 0.0, point: Some(PointPlace::default()) }
 }
 
@@ -74,7 +75,7 @@ impl HostInput for Screen {
             romacs_layout_input::cancel::check()?;
             panic!("a stopped paint reached submission");
         }
-        let ends: Vec<_> = frame.frame.windows.iter().map(|placed| laid(&placed.snapshot, paint)).collect();
+        let ends: Vec<_> = frame.frame.windows.iter().map(|placed| laid(placed, paint)).collect();
         let again = self.shown.as_ref().is_some_and(|(shown, selected, painted)| (*selected, *painted) == (frame.selected, paint) && alike(shown, &frame.frame));
         if paint != Paint::Nothing && !again {
             self.shown = Some((frame.frame.clone(), frame.selected, paint));

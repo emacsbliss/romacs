@@ -68,6 +68,10 @@ fn layers_follow_the_selected_top_level_frame() {
                   buf (get-buffer-create \" *layer-probe*\")
                   L1 (romacs-layer--frame buf)))").unwrap();
         assert_eq!(printed(vm, "(list (eq (frame-parent L1) F) (eq (romacs-layer--frame buf) L1))"), "(t t)");
+        // Asked only for its size over the other, it stays where it is.
+        assert_eq!(printed(vm, "(progn (make-frame-visible L1) (romacs-layer-text-size buf 40 5 G) (and (frame-live-p L1) (frame-visible-p L1) t))"), "t");
+        // Hidden there, it is measured in the fonts of the one it is for.
+        assert_eq!(printed(vm, "(progn (make-frame-invisible L1) (romacs-layer-text-size (buffer-name buf) 40 5 G) (eq (frame-parent (gethash buf romacs-layer--frames)) G))"), "t");
         assert_eq!(printed(vm, "(progn (select-frame G) (setq L2 (romacs-layer--frame buf)) (list (eq (frame-parent L2) G) (frame-live-p L1)))"),
                    "(t nil)");
         assert_eq!(printed(vm, "(progn (select-frame F) (setq C1 (romacs-complete--frame))
@@ -88,6 +92,54 @@ fn layers_follow_the_selected_top_level_frame() {
         assert_eq!(printed(vm, "(progn (romacs-complete-mode -1)
             (list (frame-live-p C1) (frame-live-p C2)
                   (romacs--minibuffer-host F) (romacs--minibuffer-host G)))"), "(nil nil nil nil)");
+    });
+}
+
+/// What a field says beside its input has the room of its own minibuffer's
+/// window, whichever frame changed or is selected: a toast that comes leaves
+/// the hint as long, a split of another top-level frame leaves the note where
+/// it is, as does a count that comes while that one is selected. A panel that
+/// alone got another width has it drawn for that.
+#[test]
+fn a_field_is_drawn_for_its_own_window_whichever_frame_changed() {
+    on_loadup(|vm| {
+        vm.eval_source("(progn (require 'romacs-complete) (require 'romacs-ui-field-read)
+            ;; This display has no fonts to measure, and nothing is read.
+            (fset 'default-font-width #'frame-char-width)
+            (fset 'minibuffer-prompt (lambda () \"> \"))
+            (setq F (selected-frame) G (make-frame '((name . \"two\") (width . 60))) C (romacs-complete--frame) M (minibuffer-window))
+            (set-frame-size C 900 40 t)
+            (set-window-buffer M (get-buffer-create \" *field-probe*\"))
+            (defun said ()
+              (with-current-buffer (window-buffer M)
+                (list (mapcar (lambda (o) (overlay-get o 'after-string)) romacs-ui-field--overlays)
+                      (and romacs-ui-field--note (overlay-get romacs-ui-field--note 'after-string)))))
+            (defun told (change)
+              (romacs--run-window-change-functions)
+              (setq runs 0)
+              (eval change t)
+              (romacs--run-window-change-functions)
+              (said))
+            (add-hook 'window-configuration-change-hook (lambda () (setq runs (1+ runs))))
+            (with-current-buffer (window-buffer M)
+              (setq romacs-ui-field--window M
+                    romacs-ui-field--how (list :hint (lambda () (format \"room %d\" (romacs-ui-field-room)))
+                                               :note (lambda () '(\"30 results\" . 20))))
+              (romacs-ui-field--refit (selected-window))
+              (romacs-ui-field--draw))
+            (setq S (told nil)))").unwrap();
+        assert_eq!(printed(vm, "(list (stringp (caar S)) (stringp (cadr S)))"), "(t t)");
+        // A toast's frame, a split of G, a count while G is selected.
+        assert_eq!(printed(vm, "(let ((same (lambda (now) (and (equal-including-properties S now) (eq (selected-frame) F)
+                                                    (eq (selected-window) (frame-first-window F))))))
+            (list (funcall same (told '(make-frame `((parent-frame . ,F) (minibuffer . ,M) (width . 5) (height . 1)))))
+                  (funcall same (told '(split-window (frame-root-window G))))
+                  (funcall same (progn (with-selected-frame G (with-current-buffer (window-buffer M) (romacs-ui-field-draw-note))) (said)))))"),
+            "(t t t)");
+        // The hook ran for the split, and drawing in it is no change of its own.
+        assert_eq!(printed(vm, "(list (progn (told '(split-window (frame-root-window G))) runs) (progn (told nil) runs))"), "(1 0)");
+        assert_eq!(printed(vm, "(let ((now (told '(set-frame-size C 700 40 t))))
+            (list (substring-no-properties (caar now)) (stringp (cadr now)) (equal-including-properties (cadr S) (cadr now))))"), "(\"room 64\" t nil)");
     });
 }
 
@@ -141,6 +193,205 @@ fn directional_lookup_finds_the_active_hosted_minibuffer_on_another_frame() {
               (list during (active-minibuffer-window) (funcall target)))))"#),
             "((t t t t) nil nil)");
     });
+}
+
+/// What floats over windows its native window clips shows whole: a prompt,
+/// layers, and a toast that was there before, also when nothing but the
+/// native window changed.
+#[test]
+fn what_floats_over_clipped_windows_stays_in_the_native_window() {
+    on_loadup(|vm| {
+        let root = vm.selected_root_id();
+        let resized = |vm: &mut Vm, width, height| {
+            vm.resize_root(root, width, height).unwrap();
+            vm.frame_snapshot(width, height).unwrap();
+        };
+        resized(vm, 1200, 900);
+        vm.eval_source(r#"(progn (select-window (split-window nil -520 'right t))
+            (switch-to-buffer (generate-new-buffer "wide")) (setq window-size-fixed t)
+            (defun floats ()
+              (delq nil (mapcar (lambda (f) (and (frame-parent f) (frame-visible-p f)
+                                                 (list (car (frame-position f)) (cdr (frame-position f)) (frame-pixel-width f) (frame-pixel-height f))))
+                                (frame-list))))
+            (defun outside (width height floats)
+              (delq nil (mapcar (lambda (f) (and (or (> 0 (car f)) (> 0 (cadr f)) (> (+ (car f) (nth 2 f)) width) (> (+ (cadr f) (nth 3 f)) height)) f)) floats)))
+            (require 'romacs-attach)
+            (require 'which-key)
+            (defun shown (kind)
+              (let ((buffer (get-buffer-create "popup")))
+                (with-current-buffer buffer (erase-buffer) (dotimes (_ 60) (insert (make-string 100 ?x) "\n")))
+                (romacs-popup-show kind buffer)
+                (prog1 (floats) (romacs-popup-hide buffer))))
+            (defun viewed ()
+              (setq romacs-attach--view (list :thing FILE :siblings nil :context nil :zoom 1.0))
+              (romacs-attach--view-show)
+              (prog1 (floats) (romacs-popup-hide romacs-attach--view-buffer)))
+            (defun keyed ()
+              (let ((map (make-sparse-keymap)) (which-key-popup-type 'custom)
+                    (which-key-custom-show-popup-function #'romacs-popup-which-key-show)
+                    (which-key-custom-hide-popup-function #'romacs-popup-which-key-hide)
+                    (which-key-custom-popup-max-dimensions-function #'romacs-popup-which-key-max-dimensions))
+                (dotimes (i 60) (define-key map (vector (+ ?A i)) (cons (format "a long command %d" i) #'ignore)))
+                (which-key--create-buffer-and-show nil map nil "keys")
+                (prog1 (floats) (which-key--hide-popup))))
+            (defun prompted ()
+              (catch 'placed
+                (minibuffer-with-setup-hook
+                    (:append (lambda () (run-hooks 'post-command-hook) (throw 'placed (floats))))
+                  (completing-read "M-x " '("one" "two"))))))"#.replace("FILE", &format!("{:?}", concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))).as_str()).unwrap();
+        // Its message shows at the host's next pass, which this has none of.
+        vm.eval_source("(defun asked ()
+            (cl-letf (((symbol-function 'romacs-gui-echo) #'romacs-complete--message))
+              (romacs-layer-toast-clear)
+              (romacs-gui-confirm-quit)
+              (prog1 (floats) (romacs-gui-answer-no))))").unwrap();
+        let below = r#"(progn (delete-other-windows) (setq window-size-fixed nil) (select-window (split-window nil -500 'below t))
+            (switch-to-buffer (generate-new-buffer "tall")) (setq window-size-fixed 'height))"#;
+        for (windows, sizes, laid_out) in [("nil", vec![(280, 650), (240, 650), (240, 200)], [true, false]), (below, vec![(1200, 400), (1200, 200)], [false, true])] {
+            resized(vm, 1200, 900);
+            vm.eval_source(windows).unwrap();
+            for (width, height) in sizes {
+                vm.eval_source(r#"(romacs-layer-toast "a message")"#).unwrap();
+                resized(vm, width, height);
+                let (wide, high) = vm.root_size(root).unwrap();
+                assert_eq!([wide > width, high > height], laid_out, "the axis it is clipped along");
+                for (what, form) in [("a toast", "(floats)"), ("the question to quit", "(asked)"), ("a prompt", "(prompted)"),
+                                     ("the attachment viewer", "(viewed)"), ("a drawer", "(shown 'drawer)"), ("which-key's page", "(keyed)"),
+                                     ("a layer in the middle", "(progn (romacs-layer-show \"wide\" :position 'center :columns 10 :lines 2) (floats))"),
+                                     ("one at the bottom", "(progn (romacs-layer-show \"wide\" :position 'bottom :lines 2) (prog1 (floats) (romacs-layer-hide \"wide\")))")] {
+                    let floats = printed(vm, &format!("(let ((floats {form})) (list (length floats) (outside {width} {height} floats) floats))"));
+                    // A question and a prompt put the toast away, so each shows alone.
+                    assert!(floats.starts_with("(1 nil "), "{what} at {width}x{height}: {floats}");
+                }
+            }
+        }
+        // Where a toast goes, the question alone ends just past this edge.
+        resized(vm, 1200, 100);
+        let floats = printed(vm, "(let ((floats (asked))) (list (length floats) (outside 1200 100 floats) floats))");
+        assert!(floats.starts_with("(1 nil "), "the question to quit at 1200x100: {floats}");
+        what_was_shown_follows_the_native_window(vm, &resized, below);
+        an_input_stays_in_sight(vm, &resized, below);
+        a_part_of_a_page_is_cut_off_with_its_window(vm, &resized, below);
+    });
+}
+
+/// A selected window of a fixed 520 pixels on the right, which a narrow native
+/// window clips off.
+const BESIDE: &str = "(progn (delete-other-windows) (setq window-size-fixed nil) (select-window (split-window nil -520 'right t))
+    (switch-to-buffer (generate-new-buffer \"wide\")) (setq window-size-fixed t))";
+
+/// What shows over a window as the native window comes to clip that, by its
+/// height or width, is moved into it and laid out for what shows of the window,
+/// and is back where it was as that grows again. A prefix's card goes and,
+/// asked for again, fits.
+fn what_was_shown_follows_the_native_window(vm: &mut Vm, resized: &dyn Fn(&mut Vm, u32, u32), below: &str) {
+    vm.eval_source(r#"(progn (require 'romacs-input) (romacs-layer-toast-clear) (romacs-popup-hints-mode 1)
+        (setq KEYS (define-keymap "n" #'next-line "p" #'previous-line "u" #'capitalize-region "v" #'downcase-region "w" #'upcase-region))
+        (defun settle () (when romacs-popup--hints-scheduled (romacs-popup--hints-reconcile)))
+        (defun whole (frame)
+          (with-current-buffer (window-buffer (frame-root-window frame))
+            (let ((lines (split-string (buffer-string) "\n")))
+              (and (>= (frame-text-lines frame) (length lines))
+                   (seq-every-p (lambda (line) (<= (string-width line) (frame-text-cols frame))) lines)))))
+        (defun over (width height)
+          (mapcar (lambda (f) (append (car (floats)) (list (null (outside width height (floats))) (whole f))))
+                  (seq-filter #'frame-parent (visible-frame-list)))))"#).unwrap();
+    let low = "(progn (delete-other-windows) (setq window-size-fixed nil) (split-window nil 100 'below t)
+        (set-window-buffer (next-window) (generate-new-buffer \"tall\")) (with-current-buffer (window-buffer (next-window)) (setq window-size-fixed 'height)))";
+    let hints = ("hints", "(progn (setq EXIT (set-transient-map KEYS t)) (romacs-popup--hints-show KEYS))", "nil", "(progn (funcall EXIT) (romacs-popup--hints-reconcile))");
+    let card = ("a prefix's card", "(romacs-popup--card-render (kbd \"C-x r\") 0)", "(romacs-popup--card-render (kbd \"C-x r\") 0)", "(romacs-popup--card-hide)");
+    let input = ("an input", "(progn (setq S (romacs-input-create :owner (current-buffer) :buffer (get-buffer-create \" *composer*\"))) (romacs-input-open S))",
+                 "nil", "(romacs-input-destroy S)");
+    let mut wrong = vec![];
+    let (high, wide) = ([(1200, 400), (1200, 200)], [(280, 650), (240, 650)]);
+    for (windows, sizes, (what, show, again, hide)) in [(below, high, hints), (BESIDE, wide, hints), (below, high, card), (BESIDE, wide, card), (low, high, card), (below, high, input), (BESIDE, wide, input)] {
+        resized(vm, 1200, 900);
+        vm.eval_source(windows).unwrap();
+        resized(vm, 1200, 900);
+        vm.eval_source(show).unwrap();
+        let mut shown = |vm: &mut Vm, (width, height), again: &str| {
+            resized(vm, width, height);
+            let kept = printed(vm, &format!("(progn (settle) (seq-every-p (lambda (at) (nth 4 at)) (over {width} {height})))"));
+            if kept != "t" { wrong.push(format!("{what} out of sight at {width}x{height}")); }
+            printed(vm, &format!("(progn {again} (over {width} {height}))"))
+        };
+        let before = shown(vm, (1200, 900), again);
+        let clipped = sizes.map(|size| (size, shown(vm, size, again)));
+        let after = shown(vm, (1200, 900), again);
+        wrong.extend(clipped.into_iter().filter(|(_, now)| !now.ends_with(" t t))")).map(|(size, now)| format!("{what} at {size:?}: {now}")));
+        if after != before { wrong.push(format!("{what} back at {after}, was {before}")); }
+        vm.eval_source(hide).unwrap();
+    }
+    resized(vm, 1200, 900);
+    vm.eval_source(below).unwrap();
+    resized(vm, 1200, 200);
+    // The panel at the bottom asks for the rows it has room for.
+    let rows = printed(vm, r#"(let ((romacs-complete-position 'bottom) (minibuffer-setup-hook (append minibuffer-setup-hook (list (lambda ()
+            (run-hooks 'post-command-hook)
+            (throw 'placed (list (romacs-complete--rows) (1- (frame-text-lines (romacs--minibuffer-host))))))))))
+        (catch 'placed (completing-read "M-x " (mapcar #'number-to-string (number-sequence 1 30)))))"#);
+    if rows.trim_matches(['(', ')']).split_once(' ').is_none_or(|(asked, shown)| asked != shown) { wrong.push(format!("the panel's rows, asked and shown: {rows}")); }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// An input whose window the native one clips off is whole in sight, typed in
+/// or left for another window, and so is its pill. Each is in its place again
+/// as the native window grows.
+fn an_input_stays_in_sight(vm: &mut Vm, resized: &dyn Fn(&mut Vm, u32, u32), below: &str) {
+    resized(vm, 1200, 900);
+    vm.eval_source(below).unwrap();
+    vm.eval_source(r#"(setq UPPER (frame-first-window) S (romacs-input-create :owner (current-buffer) :buffer (get-buffer-create " *typed*") :pill-fn (lambda () "a draft")))"#).unwrap();
+    let after = |vm: &mut Vm, form: &str, height| {
+        vm.eval_source(form).unwrap();
+        resized(vm, 1200, height);
+        printed(vm, &format!("(let ((floats (floats))) (list (length floats) (outside 1200 {height} floats) floats))"))
+    };
+    let typed = r#"(with-current-buffer " *typed*" (insert "x"))"#;
+    let left = "(progn (select-frame-set-input-focus (window-frame UPPER)) (select-window UPPER))";
+    for height in [400, 380] {
+        for (what, show, steps) in [("an input", "(romacs-input-open S)", vec!["nil", typed, left]), ("its pill", "(romacs-input-hide S)", vec!["nil"])] {
+            let before = after(vm, show, 900);
+            for form in steps {
+                let floats = after(vm, form, height);
+                assert!(floats.starts_with("(1 nil "), "{what} at {height}, after {form}: {floats}");
+            }
+            assert_eq!(after(vm, "nil", 900), before, "{what}");
+        }
+    }
+    vm.eval_source("(romacs-input-destroy S)").unwrap();
+}
+
+/// A layer put at pixels that names its window keeps its place in that, out of
+/// the pane before it, and the width it asks for, also shown anew while the
+/// native window clips it off and is narrower than that. One that names none is
+/// kept in the native window, as wide as asked for or as its text.
+fn a_part_of_a_page_is_cut_off_with_its_window(vm: &mut Vm, resized: &dyn Fn(&mut Vm, u32, u32), below: &str) {
+    vm.eval_source(r#"(progn (with-current-buffer (get-buffer-create "part") (insert (make-string 60 ?x)))
+        (defun corner () (seq-take (window-edges nil t nil t) 2))
+        (defun part ()
+          (let ((layer (car (floats))))
+            (append (cl-mapcar #'- layer (corner)) (list (nth 2 layer) (outside (frame-native-width) (frame-native-height) (floats))))))
+        (defun put (columns &rest parameters)
+          (romacs-layer-hide "part")
+          (romacs-layer-show "part" :position (cons 'pixel (cl-mapcar #'+ (corner) '(20 100))) :columns columns :lines 2 :parameters parameters)
+          (part)))"#).unwrap();
+    let anchored = "(put 40 (cons 'romacs-layer-anchor (selected-window)))";
+    for (windows, (width, height)) in [(below, (1200, 380)), (BESIDE, (300, 900))] {
+        resized(vm, 1200, 900);
+        vm.eval_source(windows).unwrap();
+        let before = printed(vm, anchored);
+        assert!(before.starts_with("(20 100 ") && before.ends_with(" nil)"), "{before}");
+        resized(vm, width, height);
+        let clipped = printed(vm, anchored);
+        assert!(clipped.starts_with(&before.replace("nil)", "((")), "not {before} in its window: {clipped}");
+        resized(vm, 1200, 900);
+        assert_eq!(printed(vm, "(part)"), before);
+        resized(vm, width, height);
+        for alone in ["(put 40)", "(put nil)"].map(|put| printed(vm, put)) {
+            assert!(alone.ends_with(" nil)"), "not in the native window: {alone}");
+        }
+        vm.eval_source("(romacs-layer-hide \"part\")").unwrap();
+    }
 }
 
 /// A display of top-level frames whose keyboard types KEYS, one command's
@@ -367,13 +618,13 @@ const SIDES: &str = "(progn
       (and frame (frame-visible-p frame)
            (with-current-buffer buffer (split-string (buffer-substring-no-properties 1 (point-max)) \"[^[:alpha:]]+\" t)))))
   (defun fl-sides (&optional fading)
-    (unless fading (setq romacs-sides--hold 0))
     (dotimes (_ 3)
       (dolist (timer (copy-sequence timer-list))
-        (when (or (eq (timer--function timer) #'romacs-sides--flush) (time-less-p (timer--time timer) (time-add nil 0.2)))
+        (when (or (time-less-p (timer--time timer) (time-add nil 0.2)) (unless fading (eq (timer--function timer) #'romacs-sides--faded)))
           (timer-event-handler timer))))
     (let ((view (cdr (assq W romacs-sides--views))))
       (list (fl-side (romacs-sides--view-left view)) (fl-side (romacs-sides--view-right view)))))
+  (defun fl-ends () (seq-filter (lambda (timer) (eq (timer--function timer) #'romacs-sides--faded)) timer-list))
   (defun fl-state ()
     (list (window-edges W t nil t) (window-point W) (window-start W) (window-vscroll W t) (selected-window)
           (let ((view (cdr (assq W romacs-sides--views))))
@@ -404,16 +655,31 @@ fn a_drawer_hides_only_the_side_it_is_over() {
         assert_eq!(printed(vm, "(progn (romacs-popup-dismiss \"fl-menu\")
             (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides t))"), "(nil (\"Context\"))");
         assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
+        // The side that is clear of it goes on with the page meanwhile.
+        assert_eq!(printed(vm, "(progn (fl-drawer 'right) (setq fl-all fl-places fl-places (seq-take fl-places 2)) (romacs-popup-dismiss \"fl-menu\")
+            (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides t))"), "((\"One\" \"Two\") nil)");
+        assert_eq!(printed(vm, "(progn (setq fl-places fl-all) (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
+        // A fade is timed from the end of the turn that hid the drawer, however long that took. The end of an earlier one ends no later one.
+        assert_eq!(printed(vm, "(progn (fl-drawer 'left) (romacs-popup-dismiss \"fl-menu\")
+            (list (fl-ends) (fl-sides t) (length (fl-ends))))"), "(nil (nil (\"Context\")) 1)");
+        assert_eq!(printed(vm, "(let ((first (car (fl-ends)))) (fl-drawer 'left) (romacs-popup-dismiss \"fl-menu\") (fl-sides t)
+            (timer-event-handler first) (list (fl-sides t) (length (fl-ends))))"), "((nil (\"Context\")) 1)");
+        assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
         // Another drawer, over sides now older than it, then the same again.
         for _ in 0..2 {
             assert_eq!(printed(vm, "(fl-drawer 'right)"), "((\"One\" \"Two\" \"Three\") nil)");
             assert_eq!(printed(vm, "(progn (romacs-popup-dismiss \"fl-menu\") (fl-sides))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
         }
-        // One opened as another goes, whether it was closed first or not, makes its own room at once.
-        for (between, name) in [("(romacs-popup-dismiss \"fl-menu\")", "fl-menu"), ("nil", "fl-other")] {
-            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'left) {between} (fl-drawer 'right nil \"{name}\"))")), "((\"One\" \"Two\" \"Three\") nil)");
+        // One opened as another goes makes its own room at once. The same one opened again elsewhere fades nowhere.
+        for (between, name, left) in [("(romacs-popup-dismiss \"fl-menu\")", "fl-menu", "(\"One\" \"Two\" \"Three\")"), ("nil", "fl-other", "nil")] {
+            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'left) {between} (fl-drawer 'right nil \"{name}\"))")), format!("({left} nil)"));
+            assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") nil)");
             vm.eval_source(&format!("(romacs-popup-dismiss \"{name}\")")).unwrap();
         }
+        // Closed again before the next picture, it does fade where it was last seen.
+        assert_eq!(printed(vm, "(progn (fl-sides) (fl-drawer 'left) (romacs-popup-dismiss \"fl-menu\")
+            (romacs-popup-drawer-display-buffer (get-buffer \"fl-menu\") '((side . right))) (romacs-popup-dismiss \"fl-menu\") (fl-sides t))"), "(nil nil)");
+        assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
         assert_eq!(printed(vm, "(progn (fl-sides) (equal fl-was (fl-state)))"), "t");
         // A page shown under an open drawer, whose buffer then dies.
         vm.eval_source("(fl-drawer 'left)").unwrap();
@@ -424,10 +690,51 @@ fn a_drawer_hides_only_the_side_it_is_over() {
         assert_eq!(children[0].windows[0].snapshot.id, context);
         assert_eq!(printed(vm, "(progn (fl-sides) (kill-buffer \"fl-menu\") (fl-sides t))"), "(nil (\"Context\"))");
         assert_eq!(printed(vm, "(fl-sides)"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
-        // One hidden long before leaves nothing to wait for as it dies, which would hold up a click on a side.
+        // One hidden long before leaves nothing to fade as it dies.
         assert_eq!(printed(vm, "(progn (fl-drawer 'left) (romacs-popup-dismiss \"fl-menu\") (fl-sides)
-            (kill-buffer \"fl-menu\") romacs-sides--pending)"), "nil");
+            (kill-buffer \"fl-menu\") (with-current-buffer \"other\" (romacs-sides-refresh)) (fl-sides t))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
         assert_eq!(printed(vm, "(equal fl-was (fl-state))"), "t");
+    });
+}
+
+/// A click on a side that is clear of a drawer counts at once as the drawer
+/// goes, while it still fades. A release on a page that has changed since its
+/// press does not, even on the same row, and whether the change is drawn yet
+/// or only waits to be.
+#[test]
+fn a_click_beside_a_closing_drawer_counts_unless_the_page_changed() {
+    on_loadup(|vm| {
+        vm.eval_source(COMPOSE).unwrap();
+        vm.eval_source(SIDES).unwrap();
+        vm.eval_source("(defun fl-click (between)
+            (set-window-point W 5) (with-current-buffer \"page\" (romacs-sides-refresh)) (fl-sides t)
+            (let* ((side (romacs-sides--view-left (cdr (assq W romacs-sides--views)))) (window (get-buffer-window side t))
+                   (at (with-current-buffer side (goto-char 1) (1- (search-forward \"Two\")))))
+              (romacs-sides-click `(down-mouse-1 (,window ,at (0 . 0) 0)))
+              (funcall between)
+              (romacs-sides-click `(mouse-1 (,window ,at (0 . 0) 0)))
+              (window-point W)))").unwrap();
+        for gone in ["(romacs-popup-dismiss \"fl-menu\")", "(kill-buffer \"fl-menu\")"] {
+            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'right) {gone} (fl-click #'ignore))")), "11", "{gone}");
+            // The fade ends between the press and the release, and no other timer runs.
+            assert_eq!(printed(vm, "(list (length romacs-sides--fading) (fl-click (lambda () (mapc #'timer-event-handler (fl-ends)))) romacs-sides--fading)"), "(1 11 nil)", "{gone}");
+            assert_eq!(printed(vm, "(fl-click (lambda () (with-current-buffer \"page\" (romacs-sides-refresh))))"), "5", "{gone}");
+            assert_eq!(printed(vm, &format!("(progn (fl-drawer 'right) {gone} (fl-click (lambda () (setq fl-places (vconcat fl-places [(\"Three\" . 13)]))
+                (with-current-buffer \"page\" (romacs-sides-refresh)) (mapc #'timer-event-handler (fl-ends)))))")), "5", "{gone}");
+        }
+    });
+}
+
+/// A page that fails to say what its sides hold leaves the others theirs.
+#[test]
+fn one_page_failing_leaves_the_sides_of_the_others() {
+    on_loadup(|vm| {
+        vm.eval_source(COMPOSE).unwrap();
+        vm.eval_source(SIDES).unwrap();
+        assert_eq!(printed(vm, "(let ((bad (split-window W nil 'below)))
+            (with-current-buffer \"page\" (romacs-sides-setup (lambda (window _) (if (eq window bad) (error \"No\") (list fl-places \"Context\")))))
+            (fl-sides) (setq fl-places (vconcat fl-places [(\"Three\" . 13)]))
+            (mapc #'romacs-sides--queue (list W bad)) (fl-sides))"), "((\"One\" \"Two\" \"Three\") (\"Context\"))");
     });
 }
 

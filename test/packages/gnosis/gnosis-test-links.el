@@ -20,7 +20,7 @@
   (gnosis-test-with-db
     (let* ((source (gnosis-test--add-basic-thema "No links" "Answer"))
            (orphan "missing-node")
-           (node-link '("node-source" "missing-dest")))
+           (node-link '("node-source" nil)))
       (gnosis--insert-into
        'nodes '(["node-source" "node.org" "Node" 0 nil "0" "hash"]))
       (gnosis--insert-into 'thema-links `([,source ,orphan]))

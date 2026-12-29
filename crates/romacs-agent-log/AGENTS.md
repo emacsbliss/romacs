@@ -5,14 +5,13 @@ the end first, the rest as the chat asks. Pure Rust, no evaluator; it only
 reads files. The VM lends it clocks, a liveness check and a worker (`System`).
 
 ## Boundary
-- It selects which lines a page shows, in the file's order, and the seams
-  between them. What a line says stays the harness's Lisp adapter's to
-  read (`lisp/agents/drivers/romacs-agent-claude-history.el`).
+- It selects lines in file order and the seams between them. The harness's
+  Lisp adapter reads each line (`lisp/agents/drivers/romacs-agent-claude-history.el`).
 - It never writes. Every read is counted where it happens (`lines.rs`)
   and held to the fill's cap, but `journal::count_turns`'s pass on a worker.
-- Its one user is `crates/romacs-vm/src/prim/leaf/agent_log.rs`, which owns
-  the Lisp values, the workers and the gate a world build closes. Ask for a
-  time or a thread through `System`, never `Instant::now` or a pool here.
+- `crates/romacs-vm/src/prim/leaf/agent_log.rs` owns Lisp values, workers
+  and the world build gate. Use `System` for clocks and threads. The host
+  in `crates/romacs-mcp` shares the rollout decoder for full archive reads.
 - Nothing here reaches compiled Lisp or an image: the VM's `build.rs` skips it.
 
 ## Contracts
@@ -56,5 +55,6 @@ reads files. The VM lends it clocks, a liveness check and a worker (`System`).
 - File order, not Claude Code's resume walk: the chat shows what the user
   saw stream, an abandoned turn stays above a seam, and one paging model
   fits every harness whose log is in its own order.
-- Pages carry raw JSON lines, not chat events: the Lisp renderer draws
-  each line on its own, so a message's blocks may fall on two pages.
+- Pages carry JSON lines. A page joins raw and typed Codex replies with
+  the same id, keeping the typed line at the raw line's offset. A soft cut
+  waits up to four records for the pair.

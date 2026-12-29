@@ -292,15 +292,17 @@ moving."
   (fit-window-to-buffer window 15 8))
 
 (defun romacs-problems--at-event ()
-  "The problem at point, or at a click on the mark or its indicator."
-  (or (car (if (mouse-event-p last-command-event)
-               (let ((pos (event-end last-command-event)))
-                 (with-selected-window (posn-window pos)
-                   (save-excursion
-                     (goto-char (posn-point pos))
-                     (or (romacs-problems (point)) (romacs-problems (pos-bol) (pos-eol))))))
-             (romacs-problems (point))))
-      (user-error "No diagnostics here")))
+  "The problem at point, or at a click on the mark or its indicator, or nil.
+A click selects its window, whose problems it asks for."
+  (if (not (mouse-event-p last-command-event)) (car (romacs-problems (point)))
+    (let* ((end (event-end last-command-event)) (at (posn-point end)))
+      (when (window-live-p (posn-window end))
+        (select-window (posn-window end))
+        ;; A click on a header or a mode line is at no text.
+        (when (integerp at)
+          (save-excursion
+            (goto-char at)
+            (car (or (romacs-problems (point)) (romacs-problems (pos-bol) (pos-eol))))))))))
 
 (defun romacs-problems-show-buffer-diagnostics (&optional diagnostic)
   "List this buffer's problems, highlighting DIAGNOSTIC when given."

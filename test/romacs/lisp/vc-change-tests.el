@@ -148,6 +148,46 @@ configured only there; views made are killed after."
         (should-not (vc-change-busy-p))
         (should (= (length (romacs-section-children a)) 1))))))
 
+(defun vc-change-tests--counts-column ()
+  "The column the files' counts are drawn at, once the window's size is told."
+  (run-hook-with-args 'window-size-change-functions (selected-window))
+  (jit-lock-fontify-now)
+  (nth 2 (get-text-property (text-property-any (point-min) (point-max) 'vc-file-part 'pad) 'display)))
+
+(defmacro vc-change-tests--with-wide-rows (&rest body)
+  "BODY in the only window, showing a.txt, c.txt and a file of a long name."
+  (declare (indent 0))
+  `(vc-change-tests--with-repo
+     (vc-change-tests--edit root)
+     (vc-change-tests--write root (concat (make-string 60 ?d) ".txt") "new\n")
+     (switch-to-buffer (vc-change-show root "HEAD" :worktree))
+     (delete-other-windows)
+     (vc-change-tests--settle)
+     ,@body))
+
+(ert-deftest vc-change-refreshed-while-hidden-fits-the-window-it-left ()
+  "Nothing fits its rows again when it is shown at the same width."
+  (vc-change-tests--with-wide-rows
+    (with-selected-window (split-window-right) (switch-to-buffer "*scratch*"))
+    (let ((view (current-buffer)) (shown (vc-change-tests--counts-column)))
+      (switch-to-buffer "*scratch*")
+      (with-current-buffer view (vc-change-refresh) (vc-change-tests--settle))
+      (switch-to-buffer view)
+      (should (= (vc-change-tests--counts-column) shown)))))
+
+(ert-deftest vc-change-narrowed-fits-all-its-rows ()
+  "Those outside the narrowing too, and it stays."
+  (vc-change-tests--with-wide-rows
+    (should (> (vc-change-tests--counts-column) (/ (window-body-width) 2)))
+    (let ((second (nth 1 (romacs-sections-roots))))
+      (narrow-to-region (romacs-section-start second) (romacs-section-end second))
+      (split-window-right)
+      (run-hook-with-args 'window-size-change-functions (selected-window))
+      (should (= (point-min) (romacs-section-start second)))
+      (should (= (point-max) (romacs-section-end second)))
+      (widen)
+      (should (< (vc-change-tests--counts-column) (window-body-width))))))
+
 (ert-deftest vc-change-expand-all-in-one-call ()
   (vc-change-tests--with-repo
     (vc-change-tests--edit root)
@@ -278,7 +318,14 @@ configured only there; views made are killed after."
       (vc-change-tests--settle)
       (should (string-match-p "empty tree → [[:xdigit:]]\\{7\\}" (vc-change-tests--shown)))
       (should (equal (mapcar (lambda (s) (plist-get (romacs-section-data s) :status)) (romacs-sections-roots))
-                     '(added added))))))
+                     '(added added)))
+      ;; A name that only starts the id says no more than the short id.
+      (let ((id (string-trim (vc-change-tests--git root "rev-parse" "HEAD"))) (titles nil))
+        (cl-letf (((symbol-function 'vc-git-change-parent) (lambda (_root _revision callback) (funcall callback (list id nil) nil)))
+                  ((symbol-function 'vc-change-show) (lambda (_root _base _target title) (push title titles))))
+          (mapc #'vc-change-show-revision (list id (substring id 0 9) "HEAD"))
+          (vc-change-show-revision id "Given"))
+        (should (equal (nreverse titles) (list (substring id 0 7) (substring id 0 7) (concat "HEAD " (substring id 0 7)) "Given")))))))
 
 (ert-deftest vc-change-faces-as-lines-show ()
   (vc-change-tests--with-repo
@@ -683,8 +730,9 @@ the refusal.  MEANWHILE runs before the answer."
 
 (ert-deftest vc-change-file-icons-by-name ()
   (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () t)))
-    (let ((rust (vc-change--file-heading '(:file "crates/x/src/lib.rs" :status modified :added 1 :deleted 0) 30 1))
-          (lisp (vc-change--file-heading '(:file "lisp/vc/vc-change.el" :status modified :added 1 :deleted 0) 30 1)))
+    (let* ((rows (vc-file-rows nil))
+           (rust (vc-change--file-heading `(:file "crates/x/src/lib.rs" :status modified :added 1 :deleted 0 :rows ,rows)))
+           (lisp (vc-change--file-heading `(:file "lisp/vc/vc-change.el" :status modified :added 1 :deleted 0 :rows ,rows))))
       (should (romacs-icons-for-file "lib.rs"))
       (should (string-search (romacs-icons-for-file "lib.rs") rust))
       (should (string-search (romacs-icons-for-file "vc-change.el") lisp))

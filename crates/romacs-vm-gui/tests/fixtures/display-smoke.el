@@ -13,6 +13,11 @@
     (run-at-time 0.05 nil #'display-smoke-resized before deadline))
    (t (display-smoke-fail (list 'resize before (frame-pixel-width))))))
 
+(defconst display-smoke-timeout-errors
+  '("clipboard request timed out"
+    "The program that owns the selection did not answer")
+  "Transient 1 s clipboard deadline errors retried up to the smoke deadline.")
+
 (defun display-smoke-clipboard (text before deadline)
   (condition-case failure
       (progn
@@ -27,7 +32,11 @@
            ((< (float-time) deadline)
             (run-at-time 0.05 nil #'display-smoke-clipboard text before deadline))
            (t (error "Clipboard round-trip returned %S" pasted)))))
-    (error (display-smoke-fail failure))))
+    (error
+     (if (and (member (cadr failure) display-smoke-timeout-errors)
+              (< (float-time) deadline))
+         (run-at-time 0.05 nil #'display-smoke-clipboard text before deadline)
+       (display-smoke-fail failure)))))
 
 (defun display-smoke-run ()
   (condition-case failure

@@ -626,6 +626,8 @@ Important: the match ends just after the marker.")
   "S-SPC"     #'previous-line
   "<down>"    #'next-line
   "<up>"      #'previous-line
+  "<remap> <next-line>" #'romacs-list-next-line
+  "<remap> <previous-line>" #'romacs-list-previous-line
   ;; marking
   "d"         #'proced-mark ; Dired compatibility ("delete")
   "m"         #'proced-mark
@@ -898,6 +900,8 @@ normal hook `proced-post-display-hook'.
   :interactive nil
   (abbrev-mode -1)
   (auto-fill-mode -1)
+  (romacs-set-page-default nil)         ; The end of its arguments tells a process.
+  (romacs-list-select-lines #'proced-pid-at-point)
   (setq buffer-read-only t
         truncate-lines t
         header-line-format '(:eval (proced-header-line)))
@@ -1020,13 +1024,15 @@ specified via `proced-auto-update-interval'."
 (defun proced-do-mark (mark &optional count)
   "Mark the current (or next COUNT) processes using MARK."
   (or count (setq count 1))
-  (let ((backward (< count 0))
+  (let ((backward (< count 0)) (arg count) (start (pos-bol))
 	buffer-read-only)
     (setq count (1+ (if (<= 0 count) count
                       (min (1- (line-number-at-pos)) (abs count)))))
     (beginning-of-line)
     (while (not (or (zerop (setq count (1- count))) (eobp)))
       (proced-insert-mark mark backward))
+    (when (= start (point)) (romacs-list-stop arg))
+    (unless backward (romacs-list-ensure-row))
     (proced-move-to-goal-column)))
 
 (defun proced-toggle-marks ()
@@ -1238,16 +1244,57 @@ This list includes PID unless OMIT-PID is non-nil."
       (push process parent-list))
     parent-list))
 
+(defvar proced--pid-table nil
+  "Optional `eq' hash table mapping PID to its entry in `process-alist'.")
+
+(defun proced--index-processes (process-alist)
+  "Index PROCESS-ALIST once, returning (BY-PID . CHILDREN) `eq' hash tables.
+BY-PID maps each PID to its first entry in PROCESS-ALIST.
+CHILDREN maps each parent PID to its child PIDs in PROCESS-ALIST order."
+  (let* ((count (length process-alist))
+         (by-pid (make-hash-table :test #'eq :size count))
+         (children (make-hash-table :test #'eq :size count)))
+    (dolist (process process-alist)
+      (let ((pid (car process)))
+        (unless (gethash pid by-pid)
+          (puthash pid process by-pid))))
+    (dolist (process process-alist)
+      (let* ((pid (car process))
+             (ppid (cdr (assq 'ppid (cdr process)))))
+        (when (and ppid (/= ppid pid) (gethash ppid by-pid))
+          (push pid (gethash ppid children)))))
+    (maphash (lambda (ppid cpids)
+               (puthash ppid (nreverse cpids) children))
+             children)
+    (cons by-pid children)))
+
+(defun proced--children-pids-from-table (ppid children)
+  "Return pre-order list of PPID and its descendants in CHILDREN table."
+  (let ((visited (make-hash-table :test #'eq))
+        (stack (list ppid))
+        result)
+    (while stack
+      (let ((pid (pop stack)))
+        (unless (gethash pid visited)
+          (puthash pid t visited)
+          (push pid result)
+          (dolist (child (reverse (gethash pid children)))
+            (unless (gethash child visited)
+              (push child stack))))))
+    (nreverse result)))
+
 (defun proced-filter-children (process-alist ppid &optional omit-ppid)
   "For PROCESS-ALIST return list of child processes of PPID.
 This list includes PPID unless OMIT-PPID is non-nil."
-  (let ((proced-temp-alist (proced-children-alist process-alist))
-        new-alist)
-    (dolist (pid (proced-children-pids ppid))
-      (push (assq pid process-alist) new-alist))
-    (if omit-ppid
-        (assq-delete-all ppid new-alist)
-      new-alist)))
+  (let* ((index (proced--index-processes process-alist))
+         (by-pid (car index))
+         (children (cdr index))
+         new-alist)
+    (dolist (pid (proced--children-pids-from-table ppid children))
+      (let ((proc (gethash pid by-pid)))
+        (unless (and omit-ppid (eq (car proc) ppid))
+          (push proc new-alist))))
+    new-alist))
 
 ;;; Process tree
 
@@ -1257,32 +1304,59 @@ The children alist has elements (PPID PID1 PID2 ...).
 PPID is a parent PID.  PID1, PID2, ... are the child processes of PPID.
 The children alist inherits the sorting order of PROCESS-ALIST.
 The list of children does not include grandchildren."
-  ;; The PPIDs inherit the sorting order of PROCESS-ALIST.
-  (let ((process-tree (mapcar (lambda (a) (list (car a))) process-alist))
-        ppid)
-    (dolist (process process-alist)
-      (setq ppid (cdr (assq 'ppid (cdr process))))
-      (if (and ppid
-               ;; Ignore a PPID that equals PID.
-               (/= ppid (car process))
-               ;; Accept only PPIDs that correspond to members in PROCESS-ALIST.
-               (assq ppid process-alist))
-          (let ((temp-alist process-tree) elt)
-            (while (setq elt (pop temp-alist))
-              (when (eq ppid (car elt))
-                (setq temp-alist nil)
-                (setcdr elt (cons (car process) (cdr elt))))))))
-    ;; The child processes inherit the sorting order of PROCESS-ALIST.
-    (setq process-tree
-          (mapcar (lambda (a) (cons (car a) (nreverse (cdr a))))
-                  process-tree))))
+  ;; The PPIDs and children inherit the sorting order of PROCESS-ALIST.
+  (let ((children (cdr (proced--index-processes process-alist)))
+        (seen (make-hash-table :test #'eq :size (length process-alist))))
+    (mapcar (lambda (process)
+              (let ((pid (car process)))
+                (if (gethash pid seen)
+                    (list pid)
+                  (puthash pid t seen)
+                  (cons pid (copy-sequence (gethash pid children))))))
+            process-alist)))
 
 (defun proced-children-pids (ppid)
   "Return list of children PIDs of PPID (including PPID)."
-  (let ((cpids (cdr (assq ppid proced-temp-alist))))
-    (if cpids
-        (cons ppid (apply #'append (mapcar #'proced-children-pids cpids)))
-      (list ppid))))
+  (let ((children (make-hash-table :test #'eq :size (length proced-temp-alist))))
+    (dolist (entry proced-temp-alist)
+      (unless (gethash (car entry) children)
+        (puthash (car entry) (cdr entry) children)))
+    (proced--children-pids-from-table ppid children)))
+
+(defun proced--build-tree-node (root children visited)
+  "Build nested process tree alist rooted at ROOT from CHILDREN table."
+  (puthash root t visited)
+  (let* ((root-node (list root))
+         (stack (list root-node)))
+    (while stack
+      (let* ((node (pop stack))
+             (child-nodes nil))
+        (dolist (cpid (gethash (car node) children))
+          (unless (gethash cpid visited)
+            (puthash cpid t visited)
+            (push (list cpid) child-nodes)))
+        (setq child-nodes (nreverse child-nodes))
+        (setcdr node child-nodes)
+        (dolist (child-node (reverse child-nodes))
+          (push child-node stack))))
+    root-node))
+
+(defun proced--build-process-tree (process-alist by-pid children)
+  "Build process tree forest for PROCESS-ALIST using BY-PID and CHILDREN."
+  (let ((visited (make-hash-table :test #'eq :size (hash-table-count by-pid)))
+        (trees nil))
+    (dolist (process process-alist)
+      (let* ((pid (car process))
+             (ppid (cdr (assq 'ppid (cdr process)))))
+        (unless (or (gethash pid visited)
+                    (and ppid (/= ppid pid) (gethash ppid by-pid)))
+          (push (proced--build-tree-node pid children visited) trees))))
+    ;; Any remaining processes belong to malformed parent cycles; break cleanly.
+    (dolist (process process-alist)
+      (let ((pid (car process)))
+        (unless (gethash pid visited)
+          (push (proced--build-tree-node pid children visited) trees))))
+    (nreverse trees)))
 
 (defun proced-process-tree (process-alist)
   "Return process tree for PROCESS-ALIST.
@@ -1290,29 +1364,8 @@ It is an alist of alists where the car of each alist is a parent process
 and the cdr is a list of child processes according to the ppid attribute
 of these processes.
 The process tree inherits the sorting order of PROCESS-ALIST."
-  (let ((proced-temp-alist (proced-children-alist process-alist))
-        pid-alist proced-process-tree)
-    (while (setq pid-alist (pop proced-temp-alist))
-      (push (proced-process-tree-internal pid-alist) proced-process-tree))
-    (nreverse proced-process-tree)))
-
-(defun proced-process-tree-internal (pid-alist)
-  "Helper function for `proced-process-tree'."
-  (let ((cpid-list (cdr pid-alist)) cpid-alist cpid)
-    (while (setq cpid (car cpid-list))
-      (if (setq cpid-alist (assq cpid proced-temp-alist))
-          ;; Unprocessed part of process tree that needs to be
-          ;; analyzed recursively.
-          (progn
-            (setq proced-temp-alist
-                  (assq-delete-all cpid proced-temp-alist))
-            (setcar cpid-list (proced-process-tree-internal cpid-alist)))
-        ;; We already processed this subtree and take it "as is".
-        (setcar cpid-list (assq cpid proced-process-tree))
-        (setq proced-process-tree
-              (assq-delete-all cpid proced-process-tree)))
-      (pop cpid-list)))
-  pid-alist)
+  (let ((index (proced--index-processes process-alist)))
+    (proced--build-process-tree process-alist (car index) (cdr index))))
 
 (defun proced-toggle-tree (arg)
   "Toggle the display of the process listing as process tree.
@@ -1348,10 +1401,13 @@ If `proced-tree-flag' is nil, remove the tree attribute.
 Return the rearranged process list."
   (if proced-tree-flag
       ;; add tree attribute
-      (let ((process-tree (proced-process-tree process-alist))
-            (proced-tree-depth 0)
-            (proced-temp-alist process-alist)
-            proced-process-tree pt)
+      (let* ((index (proced--index-processes process-alist))
+             (proced--pid-table (car index))
+             (process-tree (proced--build-process-tree
+                            process-alist (car index) (cdr index)))
+             (proced-tree-depth 0)
+             (proced-temp-alist process-alist)
+             proced-process-tree pt)
         (while (setq pt (pop process-tree))
           (proced-tree-insert pt))
         (nreverse proced-process-tree))
@@ -1365,14 +1421,21 @@ Return the rearranged process list."
 
 (defun proced-tree-insert (process-tree)
   "Helper function for `proced-tree'."
-  (let ((pprocess (assq (car process-tree) proced-temp-alist)))
-    (push (append (list (car pprocess))
-                  (list (cons 'tree proced-tree-depth))
-                  (cdr pprocess))
-          proced-process-tree)
-    (if (cdr process-tree)
-        (let ((proced-tree-depth (1+ proced-tree-depth)))
-          (mapc #'proced-tree-insert (cdr process-tree))))))
+  (let ((stack (list (cons process-tree proced-tree-depth))))
+    (while stack
+      (let* ((frame (pop stack))
+             (node (car frame))
+             (depth (cdr frame))
+             (pprocess (if proced--pid-table
+                           (gethash (car node) proced--pid-table)
+                         (assq (car node) proced-temp-alist))))
+        (push (cons (car pprocess)
+                    (cons (cons 'tree depth) (cdr pprocess)))
+              proced-process-tree)
+        (when (cdr node)
+          (let ((child-depth (1+ depth)))
+            (dolist (child (reverse (cdr node)))
+              (push (cons child child-depth) stack))))))))
 
 ;; Refining
 
@@ -2047,6 +2110,7 @@ After updating a displayed Proced buffer run the normal hook
                                 (nth 1 grammar)))
                     "")))
     (force-mode-line-update)
+    (romacs-list-highlight)
     ;; run `proced-post-display-hook' only for a displayed buffer.
     (if (get-buffer-window) (run-hooks 'proced-post-display-hook))
     ;; done

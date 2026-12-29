@@ -28,7 +28,7 @@
 (defun vc-ops-checkout (revision)
   "Check out REVISION: a branch, a remote branch (a local branch tracking
 it is made), a tag or a commit."
-  (interactive (list (vc-change-read-revision "Check out: " (vc-ops-root))))
+  (interactive (list (vc-change-read-revision "Check out: " (vc-ops-root) t)))
   (vc-ops-act (vc-ops-root) (format "Checking out %s" revision) (format "checked out %s" revision)
               'ops-checkout (list revision)))
 

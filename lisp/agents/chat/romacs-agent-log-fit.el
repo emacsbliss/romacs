@@ -39,7 +39,7 @@ too: a shown one is fitted now, another when a window shows it."
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
       (when romacs-agent-log--end
-        (setq-local romacs-measure columns)
+        (romacs-set-page-default columns)
         (when (get-buffer-window buffer 'visible) (romacs-agent-log-fit))))))
 
 (defcustom romacs-agent-log-width 100
@@ -172,7 +172,8 @@ it never was: what streams asks often."
       (funcall romacs-agent-log-fit-rows-function))))
 
 (defun romacs-agent-log-fit-setup ()
-  "Keep the current chat fitted to the columns its windows give it."
+  "Give the current chat its page, and keep it fitted to its windows' columns."
+  (romacs-set-page-default romacs-agent-log-width)
   (add-hook 'text-scale-mode-hook #'romacs-agent-log-fit--zoom nil t)
   (add-hook 'window-size-change-functions #'romacs-agent-log-fit nil t)
   ;; A narrower pane can leave the chat without resizing any pane still in it.

@@ -556,6 +556,51 @@ come from the backend as the prompt shows, hold it."
       (should-not (vc-ops-tests--do t #'call-interactively #'vc-ops-stash-pop)))
     (should (equal (vc-ops-tests--read root "a.txt") "stashed\n"))))
 
+(ert-deftest vc-ops-an-open-prompt-shows-the-names-once-they-come ()
+  "Without a key, and one left before they come never shows them to the next."
+  (require 'romacs-complete)
+  (vc-ops-tests--with-repo
+    (let* ((romacs-complete-map (copy-keymap romacs-complete-map)) (executing-kbd-macro t)
+           (default-directory root) (answers nil) (seen nil)
+           (named (lambda (name kind) (propertize name 'vc-ref-kind kind)))
+           (offered (lambda () (romacs-complete--update) (append romacs-complete--candidates nil))) signs)
+      (define-key romacs-complete-map [f7]
+        (lambda () (interactive)
+          (push (funcall offered) seen)
+          (funcall (car answers) (list (funcall named "HEAD" 'head) (funcall named "main" 'branch) (funcall named "v1.0.0" 'tag)) nil)
+          (push (funcall offered) seen)
+          (setq signs (mapcar #'cadr (romacs-complete--affixate (car seen))))))
+      (define-key romacs-complete-map [f8]
+        (lambda () (interactive)
+          (funcall (cadr answers) '("stale") nil)
+          (push (funcall offered) seen)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame)
+                    ((symbol-function 'vc-git-change-revisions)
+                     (lambda (_root callback) (push callback answers) #'ignore)))
+            (romacs-complete-mode 1)
+            (dolist (keys '((f7 ?\C-g) (f8 ?\C-g)))
+              (let ((unread-command-events (copy-sequence keys)))
+                (condition-case nil (call-interactively #'vc-ops-checkout) (quit nil)))))
+        (romacs-complete-mode -1))
+      ;; What is checked out is no place to go to.
+      (should (equal (nreverse seen) '(nil ("main" "v1.0.0") nil)))
+      (should (equal signs (list (vc-ref-tag-words 'branch "") (vc-ref-tag-words 'tag "")))))))
+
+(ert-deftest vc-ops-a-prompt-signs-only-names-that-have-a-kind ()
+  "Other names keep the annotations of the user, and the name read is plain."
+  (dolist (kind '(nil tag))
+    (cl-letf* ((name (if kind (propertize "one" 'vc-ref-kind kind) (propertize "one" 'face 'bold))) (signed nil)
+               ((symbol-function 'vc-responsible-backend) (lambda (_root) 'Git))
+               ((symbol-function 'vc-call-backend)
+                (lambda (_backend _fn _root callback) (funcall callback (list name) nil) #'ignore))
+               ((symbol-function 'completing-read)
+                (lambda (_prompt table &rest _)
+                  (setq signed (completion-metadata-get (completion-metadata "" table nil) 'affixation-function))
+                  (car (all-completions "" table)))))
+      (should (equal-including-properties (vc-change-read-name "Name: " "/" 'change-names #'identity) "one"))
+      (should (eq signed (and kind #'vc-ref-tag-affixate))))))
+
 (ert-deftest vc-ops-merge-and-rebase-ask-offering-the-branch-at-point ()
   (vc-ops-tests--with-repo
     (with-temp-buffer

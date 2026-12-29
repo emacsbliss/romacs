@@ -1704,7 +1704,7 @@ in all cases, since that is the standard symbol for byte."
 		   1024.0
 		 1000.0))
 	(prefixes '("" "k" "M" "G" "T" "P" "E" "Z" "Y" "R" "Q")))
-    (while (and (>= file-size power) (cdr prefixes))
+    (while (and (>= (round file-size) power) (cdr prefixes)) ; 999.9k is 1M.
       (setq file-size (/ file-size power)
 	    prefixes (cdr prefixes)))
     (let* ((prefix (car prefixes))
@@ -5287,7 +5287,7 @@ Interactively, confirmation is required unless you supply a prefix argument."
                               (file-modes buffer-file-name))))
     ;; It's likely that the VC status at the new location is different from
     ;; the one at the old location.
-    (vc-refresh-state)))
+    (vc-visit-refresh)))
 
 (defun rename-visited-file (new-location)
   "Rename the file visited by the current buffer to NEW-LOCATION.

@@ -47,6 +47,20 @@ shorter STRING to WIDTH."
     (if padding (concat cut (make-string (max 0 (- width (string-width cut))) padding)) cut)))
 
 ;;;###autoload
+(defun romacs-truncate-painted (cut columns pixels &optional width)
+  "The longest text CUT makes in at most COLUMNS that is painted in PIXELS.
+CUT is called with a number of columns, and WIDTH, by default
+`string-pixel-width', with the text it made.  By halving: columns say little of
+an emoji's pixels, and nothing of a display space's."
+  (let ((least 0) (try columns) (best ""))
+    (while (> try least)
+      (let ((text (funcall cut try)))
+        (if (<= (funcall (or width #'string-pixel-width) text) pixels) (setq least try best text)
+          (setq columns (1- try))))
+      (setq try (/ (+ least columns 1) 2)))
+    best))
+
+;;;###autoload
 (defun romacs-truncate-start (string width)
   "The end of STRING in at most WIDTH columns, a cut one starting with an
 ellipsis when WIDTH leaves room for more than that."
@@ -104,17 +118,28 @@ Those after the first start with the `wrap-prefix' LINE has, if a string."
           (t (cons (car rows) (mapcar (lambda (row) (concat prefix row))
                                       (funcall wrap (string-join (cdr rows) " ") room)))))))
 
+(defun romacs-truncate-middle-part (name width)
+  "The part of NAME, (FROM . TO), that `romacs-truncate-middle' leaves out in
+WIDTH columns, nil when NAME fits."
+  (when (romacs--string-cut name width)
+    ;; By place in NAME: the file name functions drop its faces, ask remote
+    ;; hosts and leave out a version.  Words after a dot are no extension.
+    (let* ((dot (string-match-p "[^/]\\.[^./ ]*\\'" name))
+           (space (- width (string-width (truncate-string-ellipsis))))
+           (end (if (and dot (<= 2 (- space (string-width (substring name (1+ dot)))))) (1+ dot) (length name)))
+           (stem (substring name 0 end))
+           (room (- space (string-width (substring name end)))))
+      (if (< room 2)
+          (cons (romacs--string-cut name (- width (string-width (romacs-truncate--dots width)))) (length name))
+        (cons (romacs--string-cut stem (ceiling room 2)) (romacs--string-cut stem (/ room 2) t))))))
+
 ;;;###autoload
 (defun romacs-truncate-middle (name width)
-  "NAME in at most WIDTH columns, its middle elided and its extension kept."
-  (if (eq (romacs-truncate-head name width) name) name
-    (let* ((extension (file-name-extension name t))
-           (stem (file-name-sans-extension name))
-           (dots (truncate-string-ellipsis))
-           (room (- width (string-width extension) (string-width dots))))
-      (if (< room 2) (romacs-truncate name width)
-        (concat (romacs-truncate-head stem (ceiling room 2)) dots
-                (romacs-truncate--tail stem (/ room 2)) extension)))))
+  "NAME in at most WIDTH columns, its middle elided and its extension kept,
+unless that leaves no room for the rest."
+  (pcase (romacs-truncate-middle-part name width)
+    (`(,from . ,to) (concat (substring name 0 from) (romacs-truncate--dots width) (substring name to)))
+    (_ name)))
 
 ;;; One line of a longer text
 

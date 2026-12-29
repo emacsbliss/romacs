@@ -614,6 +614,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_directory_is_recent_through_the_second_before_the_scan() {
+        let recent = [98, 99, 100, 101].map(|mtime| recent_mtime(mtime, 100));
+        assert_eq!(recent, [false, true, true, true]);
+    }
+
+    #[test]
     fn a_copy_whose_new_directories_may_not_last_is_not_written() {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().expect("tempdir");

@@ -13,6 +13,7 @@
 (require 'subr-x)
 (require 'romacs-agent-agy-subagents)
 (require 'romacs-agent-core)
+(require 'romacs-agent-drivers)
 (require 'romacs-agent-record)
 (require 'romacs-agent-shell)
 (require 'romacs-mcp)
@@ -156,9 +157,17 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
                   (romacs-mcp--object))))
     (pcase name
       ("run_command"
-       (list "Bash" (romacs-mcp--object "command" (or (romacs-agent--value (gethash "CommandLine" args))
-                                                      (romacs-agent--value (gethash "title" update)) "")
-                                        "description" (romacs-agent--value (gethash "toolSummary" args)))))
+       (let ((input (copy-hash-table args)))
+         ;; Rename the known arguments without losing the others at approval.
+         (remhash "CommandLine" input)
+         (remhash "toolSummary" input)
+         (when-let* ((cwd (gethash "Cwd" args)))
+           (remhash "Cwd" input)
+           (puthash "cwd" cwd input))
+         (puthash "command" (romacs-agent--value (gethash "CommandLine" args)) input)
+         (puthash "description" (or (romacs-agent--value (gethash "toolSummary" args))
+                                    (unless (gethash "command" input) (romacs-agent--value (gethash "title" update)))) input)
+         (list "Bash" input)))
       ("read_file" (list "Read" (romacs-agent--agy-tool-read-input args)))
       ("edit_file" (list "Edit" (romacs-agent--agy-edit-input args)))
       ("write_file"
@@ -185,13 +194,11 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
   (cond
    ((stringp content) content)
    ((hash-table-p content)
-    (or (romacs-agent--value (gethash "text" content))
-        (when-let* ((inner (romacs-agent--value (gethash "content" content))))
-          (romacs-agent--agy-content-text inner))
-        ""))
+    (or (and (gethash "text" content) (romacs-agent--required-field content "text" 'agy))
+        (romacs-agent--agy-content-text (gethash "content" content))))
    ((vectorp content)
     (mapconcat #'romacs-agent--agy-content-text content ""))
-   (t "")))
+   (t (when content (romacs-agent--unread 'agy "content")) "")))
 
 (defun romacs-agent--agy-output (update)
   "Extract tool output string from ACP tool_call_update UPDATE."
@@ -200,10 +207,8 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
     (cond
      ((stringp raw) raw)
      ((hash-table-p raw)
-      (or (and (stringp (gethash "output" raw)) (gethash "output" raw))
-          (and (stringp (gethash "text" raw)) (gethash "text" raw))
-          (and (stringp (gethash "error" raw)) (gethash "error" raw))
-          (and (hash-table-p (gethash "error" raw)) (romacs-agent--value (gethash "message" (gethash "error" raw))))
+      (or (romacs-agent--string-field raw "output") (romacs-agent--string-field raw "text")
+          (romacs-agent--string-field raw "error") (romacs-agent--string-field (gethash "error" raw) "message")
           (romacs-agent--json raw)))
      (content (romacs-agent--agy-content-text content))
      (t ""))))

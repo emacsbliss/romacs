@@ -46,7 +46,7 @@ policy with the compatibility guard disabled in the native save pipeline."
                             (error-message-string err)))))
 
 (ert-deftest gnosis-test-node-retained-save-sync-navigation ()
-  "Retained descendants refuse safely before rebuild, then work normally."
+  "A save refuses to guess whose old rows these are; a sync settles them."
   (dolist (namesake '(nil root descendant))
     (gnosis-test-node-paths--with-vault
       (delete-file j)
@@ -58,21 +58,16 @@ policy with the compatibility guard disabled in the native save pipeline."
           (insert ":PROPERTIES:\n:ID: other\n:END:\n#+title: Other\n")))
       (gnosis-test-node-retained--save b)
       (should (equal '(("nested" "same.org")) (gnosis-select '[id file] 'nodes)))
-      (let ((before (gnosis-test-node-paths--index))
-            (origin (current-buffer)))
+      (let ((before (gnosis-test-node-paths--index)))
         (gnosis-test-node-retained--refused
          (lambda () (gnosis-test-node-retained--native-save b)))
         (should (string-suffix-p "Native saved.\nNative saved.\n"
                                 (gnosis-test-node-paths--bytes b)))
-        (gnosis-test-node-retained--refused #'gnosis-nodes-db-sync)
         (should (member "nested" (gnosis-nodes-search-content "Needle nested")))
-        (gnosis-test-node-retained--refused
-         (lambda () (gnosis-nodes-goto-id "nested")))
-        (should (eq origin (current-buffer)))
         (should (equal before (gnosis-test-node-paths--index))))
       (let ((bytes (gnosis-test-node-paths--bytes b)))
-        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-          (call-interactively #'gnosis-nodes-db-force-sync))
+        (should-not (plist-get (gnosis-nodes-db-sync) :problems))
+        (should (equal "sub/same.org" (gnosis-get 'file 'nodes '(= id "nested"))))
         (should (equal bytes (gnosis-test-node-paths--bytes b)))
         (gnosis-test-node-retained--native-save b)
         (gnosis-nodes-db-sync)

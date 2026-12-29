@@ -57,18 +57,17 @@
       (and (not romacs-agent-board--history-listed) (romacs-agent-board--history-p))))
 
 (defun romacs-agent-board--list-history ()
-  "List the transcripts the current board wants; non-nil when that changed
-what it shows.  Once for whatever asks meanwhile; quit, it is asked again."
+  "List the transcripts the current board wants, returning non-nil on change.
+A newer request owns the board state. Retry a quit after the next paint."
   (when (romacs-agent-board--history-wanted-p)
-    (let ((board (current-buffer)) (before romacs-agent-history--listing) (done nil))
+    (let ((board (current-buffer)) (before romacs-agent-history--listing) (result 'retry))
       (setq romacs-agent-board--history-stale nil)
-      (unwind-protect (progn (romacs-agent-history-list) (setq done t))
-        (when (buffer-live-p board)
-          (with-current-buffer board
-            (if done (setq done (not (and romacs-agent-board--history-listed (equal before romacs-agent-history--listing)))
-                           romacs-agent-board--history-listed t)
-              (setq romacs-agent-board--history-stale t)))))
-      done)))
+      (unwind-protect
+          (unless (eq (setq result (romacs-agent-history-list)) 'superseded)
+            (prog1 (not (and romacs-agent-board--history-listed (equal before romacs-agent-history--listing)))
+              (setq romacs-agent-board--history-listed t)))
+        (when (and (eq result 'retry) (romacs-agent-board--buffer-p board))
+          (with-current-buffer board (setq romacs-agent-board--history-stale t)))))))
 
 (defun romacs-agent-board--compare ()
   "Look at the store for changes the system cannot tell of, off this thread
@@ -109,6 +108,7 @@ wait: another mode would have forgotten its timer."
 
 (defun romacs-agent-board--know-stop ()
   "Cancel the board's pending timer: its buffer goes or changes mode."
+  (romacs-agent-history-stop-listing)
   (when (timerp romacs-agent-board--know-timer) (cancel-timer romacs-agent-board--know-timer))
   (setq romacs-agent-board--know-timer nil romacs-agent-board--unread nil))
 

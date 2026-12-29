@@ -271,6 +271,8 @@ If ADVANCE is non-nil, move forward by one line afterwards."
                                 special-mode-map)
   "n"             #'next-line
   "p"             #'previous-line
+  "<remap> <next-line>" #'romacs-list-next-line
+  "<remap> <previous-line>" #'romacs-list-previous-line
   "M-<left>"      #'tabulated-list-previous-column
   "M-<right>"     #'tabulated-list-next-column
   "S"             #'tabulated-list-sort
@@ -318,103 +320,79 @@ Populated by `tabulated-list-init-header'.")
 
 (defun tabulated-list-init-header ()
   "Set up header line for the Tabulated List buffer."
-  ;; FIXME: Should share code with tabulated-list-print-col!
-  (let* ((x (max tabulated-list-padding 0))
-	 (button-props `(help-echo "Click to sort by column"
-			           mouse-face tabulated-list-header-hover
-			           keymap ,tabulated-list-sort-button-map))
-         (len (length tabulated-list-format))
-         ;; Pre-compute width for available-space compution.
-         (hcols (mapcar #'car tabulated-list-format))
-         (tabulated-list--near-rows (list hcols hcols))
-	 (cols nil))
-    (push (propertize " " 'display
-                      `(space :align-to (+ header-line-indent-width ,x)))
-          cols)
-    (dotimes (n len)
-      (let* ((col (aref tabulated-list-format n))
-             (not-last-col (< n (1- len)))
-	     (label (nth 0 col))
-             (lablen (length label))
-	     (width (nth 1 col))
-	     (props (nthcdr 3 col))
-	     (pad-right (or (plist-get props :pad-right) 1))
-             (right-align (plist-get props :right-align))
-             (next-x (+ x pad-right width))
-             (available-space
-              (and not-last-col
-                   (if right-align
-                       width
-                     (tabulated-list--available-space width n)))))
-        (when (and (>= lablen 3)
-                   not-last-col
-                   (> lablen available-space))
-          (setq label (truncate-string-to-width label available-space
-                                                nil nil t)))
-	(push (tabulated-list--header-label
-               col label
-               ;; Romacs: nor before a right-aligned label it would push
-               ;; into the next column.
-               (and not-last-col
-                    (or (< lablen 3) (and right-align (> (+ (string-width label) 2) width))))
-               (and right-align (+ x width (- (string-width label))))
-               button-props)
-	      cols)
-        (when right-align
-          (let ((shift (- width (string-width (car cols)))))
-            (when (> shift 0)
-              (setq cols
-                    (cons (car cols)
-                          (cons
-                           (propertize
-                            (make-string shift ?\s)
-                            'display
-                            `(space :align-to
-                                    (+ header-line-indent-width ,(+ x shift))))
-                           (cdr cols))))
-              (setq x (+ x shift)))))
-	(if (>= pad-right 0)
-	    (push (propertize
-                   " "
-		   'display `(space :align-to
-                                    (+ header-line-indent-width ,next-x))
-		   'face 'fixed-pitch)
-		  cols))
-        (setq x next-x)))
-    (setq cols (apply 'concat (nreverse cols)))
+  (let ((text (tabulated-list-header-string tabulated-list-format tabulated-list-padding
+                                            tabulated-list-sort-key tabulated-list-sort-button-map)))
     (if tabulated-list-use-header-line
-	(setq header-line-format (list "" 'header-line-indent cols))
-      (setq-local tabulated-list--header-string cols))))
+        (setq header-line-format (list "" 'header-line-indent text))
+      (setq-local tabulated-list--header-string (tabulated-list--literal-header text)))))
 
-(defun tabulated-list--header-label (col label short right button-props)
-  "COL's LABEL in the header line, with BUTTON-PROPS where COL sorts.
-The sorted column's label is followed by the sort indicator in a run of
-its own, unless SHORT, its label alone in the sorted face.  A
-right-aligned column's, whose label starts at column RIGHT, is led by
-it, a space where the column has room for one, and a space aligned to
-RIGHT, so the label ends where the column's cells do however wide the
-indicator's glyph draws, apart from it, never running into the next
-column."
-  (let ((name (car col)))
-    (cond
-     ((not (nth 2 col))
-      (propertize label 'tabulated-list-column-name name 'face 'tabulated-list-header))
-     ((equal name (car tabulated-list-sort-key))
-      (let* ((mark (if (cdr tabulated-list-sort-key)
-                       tabulated-list-gui-sort-indicator-desc
-                     tabulated-list-gui-sort-indicator-asc))
-             (indicator (cond (short "")
-                              (right (concat (string mark)
-                                             (and (<= (+ (string-width label) 3) (nth 1 col)) " ")
-                                             (propertize " " 'display `(space :align-to (+ header-line-indent-width ,right)))))
-                              (t (format " %c" mark))))
-             (indicator (apply #'propertize indicator 'face 'tabulated-list-sort-indicator
-                               'tabulated-list-column-name name button-props))
-             (label (apply #'propertize label 'face 'tabulated-list-header-sort
-                           'tabulated-list-column-name name button-props)))
-        (if right (concat indicator label) (concat label indicator))))
-     (t (apply #'propertize label 'face 'tabulated-list-header
-               'tabulated-list-column-name name button-props)))))
+(defun tabulated-list-header-string (columns padding key map)
+  "Return the header for COLUMNS, with PADDING on the left.
+COLUMNS have the form of `tabulated-list-format', KEY that of
+`tabulated-list-sort-key'.  MAP handles clicks on sortable labels."
+  (require 'romacs-truncate)
+  (let* ((x (max padding 0))
+         (cursor x)
+         (buttons `(help-echo "Click to sort by column"
+                    mouse-face tabulated-list-header-hover keymap ,map))
+         ;; The alignment anchor precedes the table's own padding.
+         (cols (list (tabulated-list--header-space (1+ x) x))))
+    (dotimes (n (length columns))
+      (pcase-let* ((col (aref columns n))
+                   (width (nth 1 col))
+                   (props (nthcdr 3 col))
+                   (gap (or (plist-get props :pad-right) 1))
+                   (right (plist-get props :right-align))
+                   (last (= (1+ n) (length columns)))
+                   (`(,label . ,size) (tabulated-list--header-cell col x right last key buttons))
+                   (start (if right (+ x (max 0 (- width size))) x)))
+        (when (> start cursor)
+          (push (tabulated-list--header-space (- start cursor) start) cols))
+        (push label cols)
+        (setq cursor (+ (max start cursor) size)
+              x (+ x width gap))
+        (when (and (>= gap 0) (or last (> x cursor)))
+          (push (tabulated-list--header-space (if last 1 (- x cursor)) x) cols)
+          (setq cursor x))))
+    (let ((text (apply #'concat (nreverse cols))))
+      (if (string-search "%" text) (replace-regexp-in-string "%" "\\&\\&" text) text))))
+
+(defun tabulated-list--literal-header (text)
+  "Decode doubled percent signs in TEXT, preserving the label's properties."
+  (if (string-search "%%" text) (replace-regexp-in-string "\\(%\\)%" "\\1" text) text))
+
+(defun tabulated-list--header-space (count x)
+  "COUNT spaces to column X, in the grid font for pointer measurement."
+  (propertize (make-string count ?\s) 'display `(space :align-to (+ header-line-indent-width (,x . width)))))
+
+(defun tabulated-list--header-cell (col x right last key buttons)
+  "The label for COL at X and its width, with the sort mark if it fits."
+  (let* ((name (car col))
+         (width (nth 1 col))
+         (text (tabulated-list--literal-header name))
+         (text (if last text (romacs-truncate text width)))
+         (sortable (nth 2 col))
+         (sorted (and sortable (equal name (car key))))
+         (props (append (list 'tabulated-list-column-name name) (and sortable buttons)))
+         (face (if sorted 'tabulated-list-header-sort 'tabulated-list-header))
+         (label (apply #'propertize text 'face face props))
+         (size (string-width label))
+         (room (- width size)))
+    (if (not sorted) (cons label size)
+      (let* ((mark (string (if (cdr key) tabulated-list-gui-sort-indicator-desc
+                             tabulated-list-gui-sort-indicator-asc)))
+             ;; A fallback font can draw the triangle two cells wide.
+             (cells (max (string-width mark)
+                         (round (string-pixel-width mark (current-buffer))
+                                (max 1 (string-pixel-width " " (current-buffer))))))
+             (spare (- room cells)))
+        (if (and (or right (not last)) (< spare 1)) (cons label size)
+          (let* ((sign (if right
+                           (concat mark (and (> spare 1) " ") (tabulated-list--header-space 1 (+ x room)))
+                         (concat " " mark)))
+                 (indicator (apply #'propertize sign 'face 'tabulated-list-sort-indicator props)))
+            (cons (if right (concat indicator label) (concat label indicator))
+                  (+ size cells (1- (length sign))))))))))
 
 (defun tabulated-list-print-fake-header ()
   "Insert a fake Tabulated List \"header line\" at the start of the buffer.
@@ -575,6 +553,24 @@ leaves its line.  The selected window's point is the print's to move."
       (move-to-column column))
     (set-window-start window (save-excursion (forward-line (- above)) (pos-bol)) t)))
 
+(defvar-local tabulated-list--page nil
+  "The page this table's mode asked for and the one it got: (ASKED . WIDENED).")
+
+(defun tabulated-list--widen-page ()
+  "Make this table's page, if it has one, wide enough for its columns.
+The last may be of no set width: it gets 60 columns at least."
+  (when romacs-measure
+    (unless (eql romacs-measure (cdr tabulated-list--page))
+      (setq tabulated-list--page (cons romacs-measure nil)))
+    (let ((last (1- (length tabulated-list-format))))
+      (setq-local romacs-measure
+                  (cl-loop for col across tabulated-list-format for n from 0
+                           sum (if (= n last) (max 60 (nth 1 col))
+                                 (+ (nth 1 col) (or (plist-get (nthcdr 3 col) :pad-right) 1)))
+                           into columns
+                           finally return (max (car tabulated-list--page) (+ tabulated-list-padding columns)))))
+    (setcdr tabulated-list--page romacs-measure)))
+
 (defun tabulated-list-print (&optional remember-pos update)
   "Populate the current Tabulated List mode buffer.
 This sorts the `tabulated-list-entries' list if sorting is
@@ -602,6 +598,7 @@ changing `tabulated-list-sort-key'."
 	(entries (if (functionp tabulated-list-entries)
 		     (funcall tabulated-list-entries)
 		   tabulated-list-entries)))
+    (tabulated-list--widen-page)
     (prog1 (if remember-pos
                (romacs-list-keep-places #'tabulated-list--place #'tabulated-list--to-place
                                         (lambda () (tabulated-list--print groups entries t update)))
@@ -756,7 +753,7 @@ right-aligned one takes Lisp, which lends it what the next has spare."
               :ltr t
               ,@(if next-x
                     `(:gap ,(or (plist-get props :pad-right) 1) :elide display
-                      :pad (display (space :align-to ,next-x))
+                      :pad (display (space :align-to (,next-x . width)))
                       ,@(and (plist-get (nthcdr 3 next) :right-align) '(:borrow t)))
                   '(:cut nil))))))
 
@@ -929,7 +926,7 @@ Return the column number after insertion."
       (let ((shift (- width label-width)))
         ;; Romacs: aligned by `display' only past a cell that ran over.
         (insert (if tabulated-list--overflow
-                    (propertize (make-string shift ?\s) 'display `(space :align-to ,(+ x shift)))
+                    (propertize (make-string shift ?\s) 'display `(space :align-to (,(+ x shift) . width)))
                   (make-string shift ?\s)))
         (setq width (- width shift))
         (setq x (+ x shift))))
@@ -943,7 +940,7 @@ Return the column number after insertion."
         (let ((spaces (make-string (+ (max pad-right 0) (- width (min width label-width))) ?\s)))
           ;; Romacs: all its spaces align it, as native ones do, unless
           ;; it ran over.
-          (insert (if (<= label-width width) (propertize spaces 'display `(space :align-to ,next-x)) spaces))))
+          (insert (if (<= label-width width) (propertize spaces 'display `(space :align-to (,next-x . width))) spaces))))
       (put-text-property opoint (point) 'tabulated-list-column-name (car format))
       next-x)))
 
@@ -1011,16 +1008,39 @@ this is the vector stored within it."
       (put-text-property pos (point) 'tabulated-list-entry entry)
       (goto-char opoint))))
 
+(defun tabulated-list--header-column (shown index)
+  "Recover the column at INDEX in the projected header SHOWN."
+  ;; Complete headers can follow other text.  For a clipped bar, verify
+  ;; both the visible prefix at the declared indent and the projected map.
+  (when-let* ((text (and (listp header-line-format) (nth 2 header-line-format)))
+              ((stringp text))
+              (header (tabulated-list--literal-header text)))
+    (if (string-suffix-p header shown)
+        (let ((start (- (length shown) (length header))))
+          (when (>= index start)
+            (get-text-property (- index start) 'tabulated-list-column-name header)))
+      (when-let* ((map (get-text-property index 'keymap shown))
+                  (indent (or (bound-and-true-p header-line-indent) ""))
+                  ((and (stringp indent) (string-prefix-p indent shown)))
+                  (at (- index (length indent)))
+                  ((>= at 0))
+                  ((string-prefix-p (substring shown (length indent)) header))
+                  ((eq map (get-text-property at 'keymap header))))
+        (get-text-property at 'tabulated-list-column-name header)))))
+
+(defun tabulated-list--clicked-column (pos)
+  "Name of the column at click position POS in its window's buffer."
+  (if-let* ((obj (posn-object pos)))
+      (or (get-text-property (cdr obj) 'tabulated-list-column-name (car obj))
+          (tabulated-list--header-column (car obj) (cdr obj)))
+    (get-text-property (posn-point pos) 'tabulated-list-column-name)))
+
 (defun tabulated-list-col-sort (&optional e)
   "Sort Tabulated List entries by the column of the mouse click E."
   (interactive "e")
-  (let* ((pos (event-start e))
-	 (obj (posn-object pos)))
+  (let ((pos (event-start e)))
     (with-current-buffer (window-buffer (posn-window pos))
-      (tabulated-list--sort-by-column-name
-       (get-text-property (if obj (cdr obj) (posn-point pos))
-			  'tabulated-list-column-name
-			  (car obj))))))
+      (tabulated-list--sort-by-column-name (tabulated-list--clicked-column pos)))))
 
 (defun tabulated-list-sort (&optional n)
   "Sort Tabulated List entries by the column at point.
@@ -1044,13 +1064,9 @@ originally displayed in."
                       (< (gethash e1 tabulated-list--original-order)
                          (gethash e2 tabulated-list--original-order)))))
         (setq tabulated-list-sort-key nil)
-        (tabulated-list-init-header)
-        (tabulated-list-print t))
-    ;; Sort based on a column name.
-    (let ((name (if n
-		    (car (aref tabulated-list-format n))
-		  (get-text-property (point)
-				     'tabulated-list-column-name))))
+        (tabulated-list--print-sorted))
+    (let ((name (if n (car (aref tabulated-list-format n))
+                  (get-text-property (point) 'tabulated-list-column-name))))
       (if (nth 2 (assoc name (append tabulated-list-format nil)))
           (tabulated-list--sort-by-column-name name)
         (user-error "Cannot sort by %s" name)))))
@@ -1065,11 +1081,15 @@ originally displayed in."
                do (setf (gethash elem tabulated-list--original-order) i)))
     ;; Flip the sort order on a second click.
     (if (equal name (car tabulated-list-sort-key))
-	(setcdr tabulated-list-sort-key
-		(not (cdr tabulated-list-sort-key)))
+        (setcdr tabulated-list-sort-key (not (cdr tabulated-list-sort-key)))
       (setq tabulated-list-sort-key (cons name nil)))
-    (tabulated-list-init-header)
-    (tabulated-list-print t)))
+    (tabulated-list--print-sorted)))
+
+(defun tabulated-list--print-sorted ()
+  "Restore each window's row and fill the space around it after a sort."
+  (tabulated-list-init-header)
+  (prog1 (tabulated-list-print t)
+    (mapc #'romacs-list-fill-window (romacs-list-windows (current-buffer)))))
 
 (defun tabulated-list-widen-current-column (&optional n)
   "Widen the current tabulated-list column by N chars.
@@ -1183,7 +1203,6 @@ as the ewoc pretty-printer."
   (setq-local revert-buffer-function #'tabulated-list-revert)
   (setq-local glyphless-char-display
               (tabulated-list-make-glyphless-char-display-table))
-  (setq-local text-scale-remap-header-line t)
   (setq-local tabulated-list--original-order nil)
   ;; Avoid messing up the entries' display just because the first
   ;; column of the first entry happens to begin with a R2L letter.

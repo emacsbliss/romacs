@@ -49,6 +49,14 @@ drawn: in a header line."
   (propertize (concat (vc-ref-tag--sign kind) name)
               'face (intern (format "romacs-ui-%s" (car (alist-get kind vc-ref-tag--looks))))))
 
+(defun vc-ref-tag-affixate (names)
+  "NAMES as an `affixation-function' gives them, the sign of each one's kind,
+its `vc-ref-kind', before it."
+  (mapcar (lambda (name)
+            (let ((kind (get-text-property 0 'vc-ref-kind name)))
+              (list name (if kind (vc-ref-tag-words kind "") "") "")))
+          names))
+
 (defun vc-ref-tag-order (refs)
   "REFS, each (KIND . NAME), in the order their tags show, kind by kind."
   (and refs ; Most commits have none.

@@ -197,6 +197,8 @@ end is its task's."
   (when-let* ((end (gethash coordinator romacs-agent-tools--held))
               ((not (gethash (romacs-agent-id coordinator) romacs-agent-tools--pending)))
               ((not (memq (romacs-agent-state coordinator) '(starting running waiting-approval))))
+              ;; Nor a later turn of its own going on under another harness.
+              ((not (romacs-agent--partial-ends-p coordinator)))
               ((not (romacs-agent-tools--delegates-working-p (romacs-agent-summary-held coordinator))))
               (parent (romacs-agent-load-session (plist-get (romacs-agent-options coordinator) :parent)))
               ((eq end (gethash coordinator romacs-agent-tools--held)))
@@ -483,11 +485,20 @@ its parent's end held while it worked may go now
 
 (add-hook 'romacs-agent-worker-rows-functions #'romacs-agent-tools--workers-refreshed)
 
+(defun romacs-agent-tools--notice (child state text)
+  "Mark TEXT reporting CHILD's STATE to its parent."
+  (let* ((title (pcase (romacs-one-line (romacs-agent-title child) 120) ("" "task") (name name)))
+         (body (format "Delegated task %s (%s) %s" title (romacs-agent-id child)
+                       (if (equal state "asks") text (format "[%s]:\n%s" state text)))))
+    (propertize (if (equal state "asks") body (concat body romacs-agent--notice-end))
+                'romacs-agent-notice (list :from title :state state :text body))))
+
 (defun romacs-agent-tools--say-unsure (session event)
   "Tell SESSION's parent of EVENT's uncertain delivery."
   (when-let* (((eq (plist-get event :type) 'error)) ((plist-get event :unsure))
               (parent (romacs-agent-load-session (plist-get (romacs-agent-options session) :parent))))
-    (romacs-agent-tools--deliver parent (plist-get event :text) #'ignore nil nil 'next)))
+    (romacs-agent-tools--deliver parent (romacs-agent-tools--notice session "uncertain" (plist-get event :text))
+                                 #'ignore nil nil 'next)))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--say-unsure)
 
@@ -511,7 +522,8 @@ Reserve the notice across load and admission.  Only delivery pays it."
                                     (romacs-agent--goes-on-p parent))
                                (setcdr notice nil)))))
               (when (funcall valid)
-                (romacs-agent-tools--deliver parent (car notice) (lambda () (setcdr notice 'told)) valid nil 'next)
+                (romacs-agent-tools--deliver parent (romacs-agent-tools--notice child "missing result" (car notice))
+                                             (lambda () (setcdr notice 'told)) valid nil 'next)
                 (when (eq (cdr notice) 'sending) (setcdr notice 'queued)))))
         (when (eq (cdr notice) 'sending) (setcdr notice nil))))))
 
@@ -631,11 +643,10 @@ a sibling's message, sent to TARGET."
 ;; is told, a turn of its own, and may answer it (romacs_task_answer) as
 ;; its user would; the user may still answer in the task's chat.
 
-(defun romacs-agent-tools--question-text (child event)
-  "What CHILD's request EVENT asks, as its parent is told it."
+(defun romacs-agent-tools--question-text (event)
+  "What request EVENT asks, after the task name and id."
   (let ((questions (plist-get event :questions)))
-    (concat (format "Delegated task %s (%s) waits on an answer, request %s:\n"
-                    (romacs-agent-title child) (romacs-agent-id child) (plist-get event :request-id))
+    (concat (format "waits on an answer, request %s:\n" (plist-get event :request-id))
             (cond (questions
                    (mapconcat (lambda (q)
                                 (concat "- " (car q)
@@ -644,7 +655,7 @@ a sibling's message, sent to TARGET."
                               questions "\n"))
                   ((plist-get event :plan) "It presents its plan: proceed?")
                   (t (format "It asks to run %s." (plist-get event :tool))))
-            "\nAnswer it with romacs_task_answer, or leave it to the user in its chat.")))
+            romacs-agent--answer-line)))
 
 (defvar romacs-agent-tools--asked-parents (make-hash-table :test #'equal)
   "(TASK-ID . REQUEST-ID) to its newest notice of this process, (PARENT-ID).")
@@ -672,7 +683,8 @@ user, once, unless SESSION's rule wakes no one or the parent is settled
               (parent (romacs-agent-load-session parent-id))
               ((romacs-agent--goes-on-p parent)))
     (let ((notice (puthash key (list parent-id) romacs-agent-tools--asked-parents)))
-      (romacs-agent-tools--deliver parent (romacs-agent-tools--question-text session event) #'ignore
+      (romacs-agent-tools--deliver parent (romacs-agent-tools--notice session "asks" (romacs-agent-tools--question-text event))
+                                   #'ignore
                                    (lambda () (and (gethash id (romacs-agent-approvals session))
                                                    (eq notice (gethash key romacs-agent-tools--asked-parents))
                                                    (equal parent-id (plist-get (romacs-agent-options session) :parent))))

@@ -81,6 +81,26 @@
           (romacs-gui-answer-yes)
           (should romacs-gui-quit-requested))))))
 
+(ert-deftest romacs-gui-confirm-counts-a-remapped-answer ()
+  "The command a user remapped an answer to answers, any other cancels."
+  (romacs-gui-confirm-tests--with-toasts
+    (romacs-gui-confirm-quit)
+    (let ((this-original-command 'romacs-gui-answer-yes) (this-command 'ignore))
+      (romacs-gui--cancel-unless-answered)
+      (should romacs-gui-pending))
+    (let ((this-original-command 'undefined) (this-command 'undefined))
+      (romacs-gui--cancel-unless-answered)
+      (should-not romacs-gui-pending))))
+
+(ert-deftest romacs-gui-quit-names-what-ends-a-prompt-out-of-sight ()
+  "A prompt whose frame is gone shows nothing, so a toast says it is open."
+  (romacs-gui-confirm-tests--with-toasts
+    (cl-letf (((symbol-function 'minibuffer-depth) (lambda () 1))
+              ((symbol-function 'active-minibuffer-window) #'ignore))
+      (romacs-gui-quit))
+    (should-not romacs-gui-pending)
+    (should (string-match-p "C-\\]" (car (romacs-gui-confirm-tests--shown))))))
+
 (ert-deftest romacs-gui-confirm-shows-its-question-until-answered ()
   ;; While `y' discards everything, the question asking so is on screen.
   (romacs-gui-confirm-tests--with-toasts

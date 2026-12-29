@@ -60,6 +60,27 @@
         (should (equal (buffer-string) "xahunter2typed"))
         (should (equal (secret-writers-tests--marked) "ahunter2"))))))
 
+;; A second handler, as gzip's, reads the decrypted bytes from a file.
+(defun secret-writers-tests--fail (&rest _)
+  "Fail with a quit pending, as when C-g arrives before the cleanup."
+  (let ((inhibit-quit t)) (setq quit-flag t) (signal 'file-error '("refused"))))
+(put 'secret-writers-tests--fail 'operations '(insert-file-contents))
+
+(ert-deftest secret-writers-a-decrypted-file-leaves-no-copy-behind ()
+  (let ((temporary-file-directory (file-name-as-directory (make-temp-file "secret-writers-" t)))
+        (inhibit-quit t) ended)
+    (unwind-protect
+        (cl-letf (((symbol-function 'epg-decrypt-file) (lambda (&rest _) "hunter2")))
+          (with-temp-buffer
+            (condition-case nil
+                (let ((inhibit-quit nil)
+                      (file-name-handler-alist '(("\\.inner\\'" . secret-writers-tests--fail))))
+                  (epa-file-insert-file-contents "~/notes.inner.gpg"))
+              ((quit file-error) (setq quit-flag nil ended (buffer-string)))))
+          (should (equal ended ""))
+          (should-not (directory-files temporary-file-directory nil directory-files-no-dot-files-regexp)))
+      (delete-directory temporary-file-directory t))))
+
 ;; A copy that skips the buffer's filter, as a rectangle's, has the mark too.
 (ert-deftest secret-writers-text-typed-in-a-decrypted-file-is-secret ()
   (with-temp-buffer

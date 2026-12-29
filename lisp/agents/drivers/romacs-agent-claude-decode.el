@@ -12,7 +12,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-agent-core)
-(require 'romacs-agent-drivers)
+(require 'romacs-agent-driver)
 (require 'romacs-agent-record)
 (require 'romacs-agent-usage)
 (require 'romacs-agent-claude-messages)
@@ -80,7 +80,7 @@ messages before it that are not taken yet (`romacs-agent--claude-sent')."
                     ;; Spoken to before any initialize: a run of before, ready as
                     ;; it is.  A refusal reported before it was another turn's.
                     (list :type 'handshake
-                          :state (append (list :spoken t :refused nil)
+                          :state (append (list :spoken t :refused nil :api-error nil :cyber nil)
                                          (and unnamed (romacs-agent--claude-naming text))
                                          (romacs-agent--claude-sent line text sent))))))
     ("control_request"
@@ -115,20 +115,19 @@ messages before it that are not taken yet (`romacs-agent--claude-sent')."
             (pcase type
               ("system" (romacs-agent--claude-system-events line))
               ("stream_event" (romacs-agent--claude-stream-events line parent (plist-get context :message)))
-              ("assistant"
-               (romacs-agent--claude-assistant-events line parent (plist-get context :streamed)))
+              ("assistant" (romacs-agent--claude-assistant-events line parent (plist-get context :streamed)))
               ("user" (romacs-agent--claude-user-events line parent compacting))
-              ("result" (let ((api-error (plist-get context :api-error))
-                              (refused (plist-get context :refused)))
-                          ;; A replay may lack the user line.  A result proves work,
-                          ;; but even a refused launch can send one before it is ready.
-                          (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil))
-                                (romacs-agent--claude-result-events line api-error refused (plist-get context :model)))))
+              ("result"
+               ;; A replay may lack the user line. A result proves work even before launch is ready.
+               (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil :cyber nil))
+                     (romacs-agent--claude-result-events line (plist-get context :api-error)
+                                                         (plist-get context :refused) (plist-get context :model)
+                                                         (plist-get context :cyber))))
               ("control_cancel_request"
                (romacs-agent--claude-cancel (gethash "request_id" line) context))
               ("control_request"
                (romacs-agent--claude-control-request (plist-get context :owed)
-                                                   (gethash "request_id" line) (gethash "request" line)))
+                                                   (gethash "request_id" line) (gethash "request" line) (plist-get context :cwd)))
               ("control_response"
                (romacs-agent--claude-control-response (gethash "response" line) (plist-get context :state)
                                                       (plist-get context :selection) (plist-get context :approval)
@@ -219,6 +218,20 @@ subagent's: no event."
             (when (numberp delay) (format " in %s ms" delay))
             (when (numberp reset) (format-time-string " · usage limit resets %F %T UTC" reset t)))))
 
+(defun romacs-agent--claude-refusal (line)
+  "Decode LINE, a turn a safety filter refused: retried by Claude Code on
+another model, or stopped.  A subagent's or a side question's (its scope
+local) is not the session's."
+  (unless (or (romacs-agent--value (gethash "parent_tool_use_id" line)) (equal (gethash "scope" line) "local"))
+    (let ((from (gethash "original_model" line)) (to (gethash "fallback_model" line))
+          (category (romacs-agent--value (gethash "api_refusal_category" line))))
+      (if (equal (gethash "subtype" line) "model_refusal_fallback")
+          (list (list :type 'status :switched (cons from to)
+                      :text (format "Claude Code switched the model from %s to %s: a safety filter refused the turn%s"
+                                    from to (if category (format " (%s)" category) ""))))
+        (when (equal category "cyber")
+          (list (list :type 'handshake :state '(:cyber t))))))))
+
 (defun romacs-agent--claude-system-events (line)
   "Decode a Claude Code system LINE."
   (pcase (gethash "subtype" line)
@@ -232,6 +245,7 @@ subagent's: no event."
     ("status" (append (and (stringp (gethash "permissionMode" line))
                            (list (list :type 'mode :permission-mode (gethash "permissionMode" line))))
                       (romacs-agent--claude-status line)))
+    ((or "model_refusal_fallback" "model_refusal_no_fallback") (romacs-agent--claude-refusal line))
     ((or "task_started" "task_progress" "task_notification" "task_updated") (romacs-agent--claude-task line))
     (_ nil)))
 
@@ -250,22 +264,23 @@ cache, it reports none) or does not say."
 (defun romacs-agent--claude-stream-events (line parent id)
   "Decode streamed Claude Code LINE from PARENT with prior message ID."
   (let ((event (gethash "event" line)))
-    (pcase (and event (gethash "type" event))
+    (pcase (romacs-agent--string-field event "type")
       ("message_start"
-       (let ((message (gethash "message" event)))
-         (cons (list :type 'record-state :state (list :message (gethash "id" message)))
+       (when-let* ((message (gethash "message" event)) ((hash-table-p message)))
+         (cons (list :type 'record-state :state (list :message (romacs-agent--string-field message "id")))
                (unless parent
                  (list (list :type 'cache :ttl (romacs-agent--claude-cache-ttl (gethash "usage" message))))))))
       ("content_block_delta"
-       (let ((delta (gethash "delta" event)))
+       (let ((delta (romacs-agent--required-field event "delta" 'claude #'hash-table-p)))
          (cons (list :type 'record-state :state (list :streamed id))
-               (pcase (gethash "type" delta)
-                 ("text_delta" (list (list :type 'delta :text (gethash "text" delta) :parent parent :message id)))
-                 ("thinking_delta" (list (list :type 'thinking :text (gethash "thinking" delta) :parent parent))))))))))
+               (pcase (romacs-agent--string-field delta "type")
+                 ("text_delta" (when-let* ((text (romacs-agent--required-field delta "text" 'claude)))
+                                 (list (list :type 'delta :text text :parent parent :message id))))
+                 ("thinking_delta" (when-let* ((text (romacs-agent--required-field delta "thinking" 'claude)))
+                                     (list (list :type 'thinking :text text :parent parent)))))))))))
 
 (defun romacs-agent--claude-assistant-events (line parent streamed)
-  "Decode Claude LINE from PARENT given STREAMED.
-Keep API errors until turn end."
+  "Decode PARENT's LINE given STREAMED, keeping error codes until turn end."
   (let ((uuid (gethash "uuid" line))
         (message (gethash "message" line))
         (code (romacs-agent--value (gethash "error" line))))
@@ -273,23 +288,19 @@ Keep API errors until turn end."
               (list (list :type 'record-state :state (list :resume-at uuid))))
             (when (and (not parent) (stringp code))
               (list (list :type 'handshake :state (list :api-error code))))
-            (romacs-agent--claude-message-events message parent streamed))))
+            (romacs-agent--claude-message-events message parent streamed
+                                                  (gethash "is_api_error_message" line (gethash "isApiErrorMessage" line))))))
 
 (defun romacs-agent--claude-reason (result &optional api-error)
-  "Why RESULT, a turn's end, failed, in the harness's words, or nil.
-Fall back to API-ERROR or RESULT's subtype when `errors' and `result'
-are blank."
+  "Prefer RESULT's explanation, then API-ERROR, then its failure subtype."
   (when (eq (gethash "is_error" result) t)
-    (let* ((errors (append (romacs-agent--value (gethash "errors" result)) nil))
-           (text (if errors
-                     (mapconcat (lambda (e) (if (stringp e) e (romacs-agent--json e))) errors "; ")
-                   (romacs-agent--value (gethash "result" result))))
-           (subtype (romacs-agent--value (gethash "subtype" result))))
-      (cond ((and (stringp text) (not (string-blank-p text))) text)
-            ((let ((code (or (romacs-agent--value (gethash "api_error" result)) api-error)))
-               (and (stringp code) (not (string-blank-p code)) code)))
-            ((and (stringp subtype) (not (string-blank-p subtype)) (not (equal subtype "success")))
-             subtype)))))
+    (let ((errors (romacs-agent--value (gethash "errors" result))) (subtype (gethash "subtype" result)))
+      (seq-find (lambda (s) (and (stringp s) (not (string-blank-p s))))
+                (list (if (and errors (> (length errors) 0))
+                          (mapconcat (lambda (e) (if (stringp e) e (romacs-agent--json e))) errors "; ")
+                        (gethash "result" result))
+                      (or (romacs-agent--value (gethash "api_error" result)) api-error)
+                      (unless (equal subtype "success") subtype))))))
 
 (defun romacs-agent--claude-context-window (usage model)
   "Prefer MODEL in cumulative USAGE, preserving context variants like [1m]."
@@ -306,27 +317,30 @@ are blank."
                usage)
       (or exact (and (length= matches 1) (car matches)) largest))))
 
-(defun romacs-agent--claude-result-events (line api-error refused model)
-  "Decode a Claude Code result LINE, API-ERROR the code its turn's API
-error said (`romacs-agent--claude-assistant-events'), or nil; REFUSED,
-its account refused a request of the turn on MODEL
-\(`romacs-agent--claude-rate-limit-event')."
-  (list (list :type 'done :cost (gethash "total_cost_usd" line)
-              :error (eq (gethash "is_error" line) t) :text (gethash "result" line)
-              ;; Its account's sign-in refused.
-              :failure (and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed")
-                            'authentication)
-              ;; Refused at a usage limit: its instance's, or its model's
-              ;; alone (one that needs usage credits the account has spent;
-              ;; its other models still run).
-              ;; A turn that says no API error at all, a compaction's, ends
-              ;; at the limit its account's report said it was refused at.
-              :limit (pcase (romacs-agent--value (gethash "api_error" line))
-                       ("usage_limit_reached" t) ("model_requires_usage_credits" 'model)
-                       ('nil (and refused (not api-error) t)))
-              :reason (romacs-agent--claude-reason line api-error)
-              :duration (let ((ms (gethash "duration_ms" line))) (and (numberp ms) (/ ms 1000.0)))
-              :context-window (romacs-agent--claude-context-window (gethash "modelUsage" line) model))))
+(defun romacs-agent--claude-result-events (line api-error refused model &optional cyber)
+  "Decode result LINE for MODEL with the turn's API-ERROR code and REFUSED flag.
+CYBER: a cybersecurity filter stopped the turn, whatever LINE calls it."
+  (let* ((reason (gethash "terminal_reason" line))
+         (interrupted (and (equal (gethash "subtype" line) "error_during_execution")
+                           (stringp reason) (string-prefix-p "aborted_" reason))))
+    (list (list :type 'done :cost (gethash "total_cost_usd" line)
+                :error (or cyber (eq (gethash "is_error" line) t))
+                :text (and (gethash "result" line) (romacs-agent--required-field line "result" 'claude))
+                :interrupted interrupted :api-error (romacs-agent--value (gethash "api_error" line))
+                ;; Its account's sign-in refused.
+                :failure (cond (cyber 'cyber)
+                               ((and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed"))
+                                'authentication))
+                ;; A model can exhaust its credits alone. Compaction may
+                ;; report only the account's refusal, without an API error.
+                :limit (pcase (romacs-agent--value (gethash "api_error" line))
+                         ("usage_limit_reached" t) ("model_requires_usage_credits" 'model)
+                         ('nil (and refused (not api-error) t)))
+                :reason (cond (interrupted "Interrupted")
+                              ((romacs-agent--claude-reason line api-error))
+                              (cyber "A cybersecurity filter stopped this turn"))
+                :duration (let ((ms (gethash "duration_ms" line))) (and (numberp ms) (/ ms 1000.0)))
+                :context-window (romacs-agent--claude-context-window (gethash "modelUsage" line) model)))))
 
 ;;; Control requests and replies
 
@@ -345,12 +359,20 @@ its account refused a request of the turn on MODEL
                            :notes (cl-remove-if-not #'cdr options)
                            :multi (eq (gethash "multiSelect" q) t)))))
 
-(defun romacs-agent--claude-request-event (id request)
+(defun romacs-agent--claude-request-event (id request &optional cwd)
   "The approval event for REQUEST ID from Claude Code."
   (when (hash-table-p request)
     (let ((tool (gethash "tool_name" request))
           (input (gethash "input" request)))
       (list :type 'approval :request-id id :tool tool :input input
+            :whole-command
+            (and (equal tool "Bash") (hash-table-p input)
+                 (romacs-agent-driver-whole-command-p
+                  (gethash "command" input) (gethash "cwd" input) cwd
+                  (cons input '("command" "cwd" "description" "timeout"))
+                  (cons request '("subtype" "tool_name" "input" "tool_use_id" "description" "display_name"
+                                  "permission_suggestions" "suppress_always_allow_rule" "classifier_approvable"
+                                  "decision_reason" "decision_reason_type" "decision_reason_code"))))
             :once-only (eq (gethash "suppress_always_allow_rule" request) t)
             :description (gethash "description" request) :plan (equal tool "ExitPlanMode")
             :questions (and (equal tool "AskUserQuestion") (romacs-agent--claude-questions input))))))
@@ -363,7 +385,7 @@ its account refused a request of the turn on MODEL
           ((cl-find id owed :key #'cadr :test #'equal)
            (list (list :type 'handshake :state (list :owed (cl-remove id owed :key #'cadr :test #'equal))))))))
 
-(defun romacs-agent--claude-control-request (owed id request)
+(defun romacs-agent--claude-control-request (owed id request cwd)
   "Decode Claude Code's control REQUEST with ID and the currently OWED lines."
   (pcase (gethash "subtype" request)
     ("elicitation"
@@ -372,7 +394,7 @@ its account refused a request of the turn on MODEL
      (list (list :type 'handshake
                  :state (list :owed (append owed (list (list :hook id request)))))))
     ("can_use_tool"
-     (let* ((event (romacs-agent--claude-request-event id request))
+     (let* ((event (romacs-agent--claude-request-event id request cwd))
             (input (plist-get event :input))
             (plan (and (plist-get event :plan) (hash-table-p input)
                        (romacs-agent--value (gethash "plan" input)))))

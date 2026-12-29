@@ -62,10 +62,19 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2
+      # actions/cache avoids Swatinem/rust-cache#408, which wipes >7-day external
+      # crates on any partial match (e.g. a one-line Cargo.lock change).
+      - name: Cache Cargo dependencies
+        id: cargo-cache
+        uses: actions/cache@v5
         with:
-          key: ${{ env.PACKAGE }}
-          save-if: true
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: v1-cargo-release-${{ env.PACKAGE }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+          restore-keys: |
+            v1-cargo-release-${{ env.PACKAGE }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
 
       - name: Build
         run: |
@@ -86,6 +95,10 @@ jobs:
           name: ${{ env.PACKAGE }}
           path: dist/${{ env.PACKAGE }}.tar.gz
           retention-days: 1
+
+      - name: Clean workspace artifacts before saving cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo clean --workspace --locked --release
 
   checks:
     name: Hosted checks of this commit

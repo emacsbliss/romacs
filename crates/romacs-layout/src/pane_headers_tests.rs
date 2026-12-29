@@ -24,7 +24,7 @@ fn window(id: u64, x: u32) -> PlacedWindowSnapshot {
         mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
         vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(),
         stretches: vec![], images: vec![], wrap_flips: vec![], strips: vec![], prefixes: vec![], spacing: romacs_layout_input::Spacing::default(), blocks: vec![], films: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face(ACTIVE, [220; 3])].into() };
-    PlacedWindowSnapshot { buffer_id: None, x, y: 20, snapshot: snapshot.into() }
+    PlacedWindowSnapshot { publication: 0, buffer_id: None, x, y: 20, snapshot: snapshot.into() }
 }
 
 /// WINDOW's header at X: a pilled name, the right-align marker and a
@@ -247,7 +247,7 @@ fn a_column_header_line_is_ruled_off_the_body() {
         FrameGlyph::Char { row_role: GlyphRowRole::HeaderLine, y, height, window_id, .. } if *window_id == DisplayWindowId::new(1) => Some(y + height),
         _ => None,
     }).unwrap();
-    assert!(y >= row - 1.0 && y < 20.0 + 40.0, "the rule at the header line's bottom: {y}, its text ends at {row}");
+    assert!(y >= row && y < 20.0 + 40.0, "the rule sits below the header line's text cells: {y}, its text ends at {row}");
 }
 
 /// An unfocused pane's floating header at X, Y: a lone tab pill outlined in

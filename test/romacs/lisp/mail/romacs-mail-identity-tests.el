@@ -49,8 +49,9 @@ a daemon with an empty index that the editor finds by itself."
                                                     :connection-type 'pipe :noquery t :buffer nil))
                     (should (romacs-mail-e2e--wait (lambda () (file-exists-p sock)))))
                   (rebuild (&rest lists)
-                    (replace)
+                    ;; First: the editor would find the daemon while it has no mail yet.
                     (romacs-mail-disconnect)
+                    (replace)
                     (let ((romacs-mail-changed-functions nil) (romacs-mail-reconnect-functions nil))
                       (mapc #'index lists)
                       (romacs-mail-disconnect))
@@ -147,6 +148,18 @@ a daemon with an empty index that the editor finds by itself."
         ;; Its key reads it whole.
         (call-interactively (key-binding "g"))
         (should (romacs-mail-e2e--wait (lambda () (string-search "Private" (buffer-string)))))))))
+
+(ert-deftest romacs-mail-identity-rebuild-asks-no-index-without-its-mail ()
+  "However long the new daemon takes to start, longer than the editor waits to reconnect."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (romacs-mail-identity-tests--search "*" 1)
+    (let* ((wait (symbol-function 'romacs-mail-e2e--wait)) (found nil)
+           (romacs-mail-reconnect-functions
+            (list (lambda () (push (caar (romacs-mail-identity-tests--rows "select count(*) from messages")) found)))))
+      (cl-letf (((symbol-function 'romacs-mail-e2e--wait)
+                 (lambda (&rest args) (prog1 (apply wait args) (funcall wait #'ignore 0.4)))))
+        (rebuild romacs-mail-identity-tests--mine))
+      (should (equal (list (length romacs-mail-identity-tests--mine)) found)))))
 
 (ert-deftest romacs-mail-identity-an-interrupted-thread-opens-its-own-attachment ()
   "Its messages have each other's numbers in the new index."

@@ -41,7 +41,6 @@ use super::RenderApp;
 use super::frame_windows::{
     FrameLifecycle, GuiFrameNativeWindowState, GuiFrameRenderState, GuiFrameWindowState,
 };
-use super::state::CHILD_FRAME_STYLE;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::present_trace::Stage;
 use romacs_display_protocol::{PresentMapping, SurfaceState};
@@ -255,7 +254,6 @@ fn draw_frame(
         view,
         frame,
         true,
-        &CHILD_FRAME_STYLE,
     )?;
     transient_overlays::draw_panels(renderer, render, view, size.0, size.1);
     transient_overlays::draw_busy(renderer, render, view, frame, size);

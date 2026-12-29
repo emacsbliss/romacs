@@ -1949,7 +1949,7 @@ Otherwise, revert to previous successful search and continue searching.
 Use `isearch-exit' to quit without signaling."
   (interactive)
   ;; (ding)  signal instead below, if quitting
-  (discard-input)
+  (discard-input t)
   (if (and isearch-success (not isearch-error))
       ;; If search is successful and has no incomplete regexp,
       ;; move back to starting point and really do quit.

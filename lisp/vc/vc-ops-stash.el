@@ -98,9 +98,11 @@ on the stash of that id, wherever it is now, refused once it is gone."
   (vc-ops--use-stash 'drop stash "Dropping" "dropped"))
 
 (defun vc-ops-stash-show (stash)
-  "Show what STASH holds: its change from the commit it was made on."
+  "Show what STASH holds, by its name and subject: its change from the
+commit it was made on."
   (interactive (list (vc-ops--read-stash "Show stash: ")))
-  (vc-change-show-revision (plist-get stash :id)))
+  (vc-change-show-revision (plist-get stash :id)
+                           (string-join (delq nil (list (plist-get stash :name) (plist-get stash :subject))) " ")))
 
 (provide 'vc-ops-stash)
 ;;; vc-ops-stash.el ends here

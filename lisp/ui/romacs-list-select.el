@@ -57,6 +57,7 @@ A view that draws itself anew without a command then calls
 `romacs-list-highlight'.  Leaving the major mode ends it, and so does a
 FUNCTION of nil.  Returns the one there was, for who has this for a while."
   (require 'romacs-ui-card)
+  (require 'hl-line)              ; The row's colours are derived from its face.
   (pcase-dolist (`(,hook . ,shows) romacs-list--selection-hooks)
     (if function (add-hook hook shows nil t) (remove-hook hook shows t)))
   (unless function (romacs-list--clear-selection))
@@ -139,6 +140,51 @@ which runs in WINDOW's buffer."
   (unless (eq window (selected-window))
     (with-current-buffer (window-buffer window)
       (romacs-list--unfocus (romacs-list--other-windows)))))
+
+;;;###autoload
+(defun romacs-list-select-lines (name)
+  "Show the line at point of this buffer as a list shows its row.
+NAME is called at the start of a line.  It returns what names the row there,
+or nil where the line is none, such as a heading."
+  (romacs-list-select-setup
+   (lambda (focused _window)
+     (save-excursion
+       (goto-char (pos-bol))
+       (when-let* ((id (save-excursion (funcall name))))
+         (let ((face (if focused 'romacs-list-row 'romacs-list-row-inactive)))
+           (list (point) (min (point-max) (1+ (pos-eol))) (romacs-ui-band id face) face)))))))
+
+;;;; Moving by lines
+
+(defun romacs-list-stop (arg)
+  "End a move by ARG rows that has no more rows to go to, up if negative.
+Stop silently, but fail in a keyboard macro: one repeated until it fails
+would never end."
+  (when (and executing-kbd-macro (/= arg 0))
+    (signal (if (< arg 0) 'beginning-of-buffer 'end-of-buffer) nil)))
+
+(defun romacs-list-next-line (&optional arg try-vscroll)
+  "Move down ARG lines as `next-line' does, but stop on the last row.
+The empty line after a list's text is none, and shows no row at point.
+With the region active go there all the same, to take the last row in."
+  (interactive "^p\np" tabulated-list-mode proced-mode)
+  (setq arg (or arg 1) this-command 'next-line) ; A run of these keeps its column.
+  (let ((moved (line-move arg t nil try-vscroll)))
+    (when (and (> arg 0) (eobp) (bolp) (not (region-active-p)))
+      (let ((last-command 'next-line)) (line-move -1 t))
+      (setq moved nil))
+    (unless moved (romacs-list-stop arg))))
+
+(defun romacs-list-previous-line (&optional arg try-vscroll)
+  "Move up ARG lines as `previous-line' does, but stop on the last row."
+  (interactive "^p\np" tabulated-list-mode proced-mode)
+  (romacs-list-next-line (- (or arg 1)) try-vscroll))
+
+;; A loop over the rows ends on that line, so only a command calls this.
+(defun romacs-list-ensure-row ()
+  "Go back to the last row from the empty line after it, as after a mark.
+A keyboard macro stays there, for its next mark to find no row and fail."
+  (when (and (eobp) (bolp) (not executing-kbd-macro)) (forward-line -1)))
 
 ;;;; A list's
 
@@ -245,7 +291,7 @@ turns that off draws its own (as mail's do) and gets none of ours."
       (if romacs-list-selection-box (list (car bounds) (cdr bounds) (and row (funcall romacs-list-selection-box row window)))
         (list (car bounds) (cdr bounds) (romacs-list--band row face) face)))))
 
-(defun romacs-list--sync-cursor-face ()
+(defun romacs-list-sync-cursor-face ()
   "Use `romacs-list-row-marked-active' on the focused cursor overlay when
 point is on a row marked with a `romacs-list-marked' overlay, else the
 list's `hl-line-face', and put its box with it."
@@ -264,7 +310,7 @@ alone, highlighted anew when it shows the list.  A window change function."
   (when (overlayp (bound-and-true-p hl-line-overlay)) (overlay-put hl-line-overlay 'window (selected-window)))
   (when (and (bound-and-true-p hl-line-mode) (not romacs-list-multiline) (eq (window-buffer (selected-window)) (current-buffer)))
     (hl-line-highlight)
-    (romacs-list--sync-cursor-face)))
+    (romacs-list-sync-cursor-face)))
 
 (defvar romacs-list-highlight-hook nil
   "Run by `romacs-list-highlight', after each draw: a list that marks its
@@ -291,7 +337,7 @@ the buffer it does show."
     (if (eq (window-buffer) (current-buffer))
         (hl-line-mode 1)
       (let ((hl-line-overlay-buffer nil)) (hl-line-mode 1)))
-    (add-hook 'post-command-hook #'romacs-list--sync-cursor-face 10 t)
+    (add-hook 'post-command-hook #'romacs-list-sync-cursor-face 10 t)
     (add-hook 'window-selection-change-functions #'romacs-list--focus-line nil t)
     (add-hook 'window-buffer-change-functions #'romacs-list--focus-line nil t)))
 

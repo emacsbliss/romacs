@@ -14,6 +14,7 @@
 (declare-function romacs-layer-show "romacs-layer" (buffer &rest keys))
 (declare-function romacs-layer-hide "romacs-layer" (buffer))
 (declare-function romacs-layer--frame "romacs-layer" (buffer &optional root))
+(declare-function romacs-layer-text-size "romacs-layer" (buffer columns lines &optional root))
 (declare-function romacs-layer-wrap-words "romacs-layer" (&optional buffer))
 (declare-function romacs-layer-glass-parameters "romacs-layer" (glass &optional face padding radius))
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
@@ -38,15 +39,9 @@
 
 (defun romacs-tip--measure (buffer frame)
   "BUFFER's (COLUMNS . LINES) in FRAME, wrapped at the tip's width."
-  (let* ((most (or x-max-tooltip-size romacs-tip--size))
-         (cw (frame-char-width frame)) (ch (frame-char-height frame))
-         (window (frame-root-window frame))
-         (room (* cw (min (car most) (max 1 (- (/ (frame-native-width (frame-parent frame)) cw) 4)))))
-         ;; A row as wide as the window keeps a cell for its wrap.
-         (width (+ cw (car (buffer-text-pixel-size buffer window room))))
-         (columns (ceiling width (float cw)))
-         (height (cdr (buffer-text-pixel-size buffer window (* columns cw)))))
-    (cons columns (max 1 (min (cdr most) (ceiling height (float ch)))))))
+  (let ((most (or x-max-tooltip-size romacs-tip--size)) (root (frame-parent frame)))
+    (romacs-layer-text-size buffer (min (car most) (max 1 (- (/ (frame-native-width root) (frame-char-width frame)) 4)))
+                            (cdr most) root)))
 
 (defun romacs-tip--place (at width height dx dy)
   "Where a tip of WIDTH by HEIGHT pixels goes for the pointer AT (FRAME X . Y).

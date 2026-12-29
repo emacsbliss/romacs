@@ -21,10 +21,9 @@ fn drawn(renderer: &mut WgpuRenderer, render: &mut GuiFrameRenderState, root: &F
     let target = target(renderer);
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     draw_root(renderer, render, &view, root);
-    let style = ChildFrameStyle { corner_radius: 0.0, shadow_enabled: false, shadow_layers: 0, shadow_offset: 0.0, shadow_opacity: 0.0 };
     let counts = || [cost::GLYPHS_WALKED, cost::BYTES_UPLOADED].map(call_count::of);
     let before = counts();
-    render_frame_content_overlays(renderer, (W, H), render, &view, root, false, &style).unwrap();
+    render_frame_content_overlays(renderer, (W, H), render, &view, root, false).unwrap();
     let after = counts();
     ([after[0] - before[0], after[1] - before[1]], pixels(renderer, &target))
 }

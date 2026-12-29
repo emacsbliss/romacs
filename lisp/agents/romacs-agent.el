@@ -106,6 +106,7 @@ Pending work, a new message or a failed turn keeps it open. Recoverable from the
 (require 'romacs-agent-limits-view)
 (require 'romacs-agent-research-view)
 (require 'romacs-agent-watch)
+(require 'romacs-agent-fallback)
 
 (provide 'romacs-agent)
 ;;; romacs-agent.el ends here

@@ -2518,18 +2518,23 @@ Interactively, prompt for GROUP-NAME."
             (wc-point . ,(point-marker))))))
 
 (defun tab-bar--history-change ()
-  (when (and (not tab-bar-history-omit) tab-bar-history-old
-             ;; Don't register changes performed by the same command
-             ;; repeated in sequence, such as incremental window resizing.
-             (not (eq tab-bar-history-done-command tab-bar-history-pre-command))
-             (zerop (minibuffer-depth)))
-    (puthash (selected-frame)
-             (seq-take (cons tab-bar-history-old
-                             (gethash (selected-frame) tab-bar-history-back))
-                       tab-bar-history-limit)
-             tab-bar-history-back)
-    (setq tab-bar-history-old nil))
-  (setq tab-bar-history-done-command tab-bar-history-pre-command))
+  "Add the configuration before this command to the history of its frame.
+A change in another frame, as of a popup or of windows moved from here, is
+left out: that configuration is none of that frame's."
+  (when (or (null tab-bar-history-old)
+            (eq (selected-frame) (window-configuration-frame (alist-get 'wc tab-bar-history-old))))
+    (when (and (not tab-bar-history-omit) tab-bar-history-old
+               ;; Don't register changes performed by the same command
+               ;; repeated in sequence, such as incremental window resizing.
+               (not (eq tab-bar-history-done-command tab-bar-history-pre-command))
+               (zerop (minibuffer-depth)))
+      (puthash (selected-frame)
+               (seq-take (cons tab-bar-history-old
+                               (gethash (selected-frame) tab-bar-history-back))
+                         tab-bar-history-limit)
+               tab-bar-history-back)
+      (setq tab-bar-history-old nil))
+    (setq tab-bar-history-done-command tab-bar-history-pre-command)))
 
 (defun tab-bar-history-back ()
   "Restore a previous window configuration used in the current tab.

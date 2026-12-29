@@ -42,7 +42,7 @@ said, or nil when that is none of them or not known."
 (defun romacs-agent-request-event (session id request)
   "Recover SESSION's approval event for its pending REQUEST with ID."
   (or (when-let* ((decode (romacs-agent--harness-get session :request-event)))
-        (funcall decode id request))
+        (funcall decode id request (romacs-agent-cwd session)))
       (list :type 'approval :request-id id)))
 
 (defvar romacs-agent--drivers nil
@@ -84,6 +84,8 @@ instances) is derived again when it changes.")
       caller validates and commits the switch;
   :compact-input   `prompt' for a native /compact prompt, or a function of
       the journaled input returning a dedicated wire request.
+  :slash-commands   record a leading slash on the wire so the history
+      reader can distinguish commands from literal command markup;
   :idle-compact-prompt TEXT   optional: a prompt that compacts the
       harness's conversation while its prompt cache is warm;
   :scrub NAMES   variables it sets for the commands it runs (its own
@@ -137,8 +139,12 @@ instances) is derived again when it changes.")
       :always for the rest of the session;
   :denial-reason   t when :respond sends MESSAGE with a denial;
       Romacs records the reason either way.
-  :request-event (ID REQUEST)   optional: recover the approval event
+  :request-event (ID REQUEST CWD)   optional: recover the approval event
       shown for a pending REQUEST in a new view;
+  :reply-text (TEXT)   optional: pure projection of a finished reply,
+      never of a delta.  Return nonoverlapping (START END MARKDOWN)
+      replacements in descending order of zero-based character offsets,
+      END exclusive, nil for no changes.  See `romacs-agent-reply-text';
   :decode (DIRECTION OBJECT CONTEXT)   decode a journaled object in
       direction `in' (written to the harness) or `out' (written by it);
   :decode-context (SESSION DIRECTION OBJECT)   optional: read the values
@@ -152,8 +158,11 @@ instances) is derived again when it changes.")
       with nil when it no longer applies.  Only public summaries are text.
       `done' ends a turn: :error, :text, :reason, :limit (refused at
       its usage limit) and :failure `authentication' (its account's
-      sign-in refused, `romacs-agent-sign-in-refuse').  :keep-asks retains
-      requests outside the prompt after its own withdrawals.
+      sign-in refused, `romacs-agent-sign-in-refuse') or `cyber' (stopped
+      by a cybersecurity filter, `romacs-agent-cyber-fallbacks').
+      :keep-asks retains requests outside the prompt after its own
+      withdrawals.  A `status' event's :switched, (FROM . TO), is a change
+      of model the harness made itself.
       `record-state' applies private bookkeeping (:state PLIST of
       :reply, :message, :streamed, :compacting, :incoming or :resume-at).
       A tool
@@ -164,6 +173,10 @@ instances) is derived again when it changes.")
       `approval' carries :approval-wire, the pending request to keep
       before delivery.  `answered' removes it; `approval-withdrawn'
       removes it silently.  Both identify it with :request-id;
+  :tail-answer (SESSION RECORDS)   optional: recover the reply preceding
+      a partial journal tail when RECORDS contain only its completion;
+  :automatic-requests (OWED)   the host tracks automatic requests too.
+      When it reports none left, return only the local steps still OWED;
   :reset-on-attach PLIST   optional: driver state updates applied after
       replay, before observers run or queued messages can be sent;
   :next (SESSION)   its next object to write (from
@@ -171,6 +184,8 @@ instances) is derived again when it changes.")
       it owes (an answer to its harness's request); :ready once started
       up, or nil to wait for an answer; absent, it is ready at launch.
       Messages wait until ready;
+  :resumes-turn   on a resume without a message, the harness can reopen
+      an interrupted turn before the first input;
   :resume-environment ENTRIES   added to its environment on a resume, but
       not for a message, which it then reads first (`romacs-agent-resume');
   :streamed-skip ()   optional: called in a buffer of journal lines, a
@@ -178,6 +193,10 @@ instances) is derived again when it changes.")
       what a whole record among them says again (Claude's `stream_event'
       deltas before their `assistant' record): a chat's replay passes
       over it unparsed (`romacs-agent--read-journal');
+  :model-quota-p (MODEL)   optional: limits apply to the selected model
+      even when the refusal omits it.  Return whether recovery needs
+      evidence from a quota window for MODEL.  Otherwise only a model
+      named in the refusal requires that evidence;
   :usage (HOME CALLBACK)   optional: ask, asynchronously, the usage of
       the account configured at HOME (its configuration directory,
       absolute), without a turn: CALLBACK is called once with a
@@ -213,6 +232,8 @@ instances) is derived again when it changes.")
       conversation as it stands, by the harness's own fork (its options'
       :fork, the source's native id): whether SESSION's next run forks its
       source again, having no conversation of its own yet;
+  :fork-needs-input-p (SESSION)   optional: its native transcript needs a
+      message before SESSION can serve as the source of a fork;
   :rollback (SESSION RECORDS REQUEST)   how SESSION's conversation goes
       back to before prompt REQUEST, RECORDS its journal's live records
       (`romacs-agent--live-records'): a line to write its live harness, or
@@ -224,14 +245,16 @@ instances) is derived again when it changes.")
       :rollback's), or nil for its start: kept in the rollback's note, so
       a resume reads it from the fold (`:resume-at' of
       `romacs-agent-driver-state'), never from the records;
-  :owed-turns (SESSION)   optional: the messages SESSION's harness is owed
-      as turns of their own, each (TEXT IMAGES), that its next run would
-      lose (a missed steer's): a renewal sends them to the new one;
+  :owed-turns (SESSION)   optional: missed steers for a renewal to requeue,
+      each (TEXT IMAGES MESSAGES ARRIVALS);
   :renew (SESSION)   present when SESSION can go on in a new conversation
       (romacs-agent-renew.el): the id its next run begins it under, or
       nil when the harness names it as it starts.  A driver may fold
       :renew-block (NATIVE . REASON) into its state to keep an unfinished
       conversation on its own native id, or nil to clear the block;
+  :checkpoint-request (SESSION METHOD PARAMS PURPOSE)   optional: send a
+      cooperative renewal RPC and return its request id.  The stages
+      that follow still use the Codex checkpoint protocol;
   :manual-renew-only   non-nil leaves automatic compaction to the
       harness while still allowing explicitly requested renewal;
   :conversation-files (HOME SESSION)   the files, relative to its
@@ -252,16 +275,23 @@ instances) is derived again when it changes.")
   :external-reply-line (ADDRESS)   optional: reply instruction line for an
       external peer at ADDRESS on this harness;
   :history PLIST   optional transcript reader.  :files (DIRECTORY LIMIT)
-      returns (PATH SIZE MTIME) rows; :find (DIRECTORY ID) returns a path
+      returns (PATH SIZE MTIME) rows, or set :files to `native' for the
+      VM's transcript scan and description.  The scanner knows only
+      Claude and Codex formats.  :source-path (PATH) follows a
+      saved file across compression and resume. :read-path (SOURCE) returns a
+      temporary path for reading only; :plain-path (SOURCE) the path
+      written on resume; :import-paths (SOURCE) lists the names under which
+      it may have been imported. :find (DIRECTORY ID) returns a source path
       or nil.  :find-from (DIRECTORY ID CWD), optional, returns the same
       for a session run in CWD, a hint of where to look first, or nil
       when it has none.  :keep (OBJECT) selects parsed JSON lines.  :describe
       (OBJECTS PATH) returns the description of a bounded head, or nil;
-      :events (OBJECTS) returns chat events in order.  :page-events
-      (ITEMS ABOVE BELOW), optional, reads a page `romacs--harness-log-fill'
-      gives as chat events, ABOVE when the transcript goes on above it
-      (its first turn may have begun there), BELOW when below it (its
-      last turn may go on); with it a view reads the transcript a page
+      :page-records (ITEMS), optional, returns (SEND-IDS . RECORDS)
+      for a page from `romacs--harness-log-fill'.  :events (RECORDS
+      &optional ABOVE BELOW REQUESTS) reads chat events in order.
+      REQUESTS holds this page's recorded sends.  ABOVE and BELOW indicate
+      the transcript goes on before or after a page, so a turn can span
+      pages.  A driver with :page-records reads the transcript a page
       at a time.  :unavailable-note, optional string or function of
       SESSION shown when an offline session has recorded segments but no
       readable transcript.  The
@@ -326,15 +356,163 @@ that `require' can locate on `load-path'."
 (defun romacs-agent--harness-get (session key)
   (plist-get (romacs-agent--driver session) key))
 
+(defun romacs-agent-history--get (harness key)
+  "How HARNESS's history is read: its driver's :history KEY."
+  (plist-get (plist-get (romacs-agent--driver-of harness) :history) key))
+
+(define-error 'romacs-agent-history-unreadable "Cannot read history" 'user-error)
+
+(define-error 'romacs-agent-history-evicted "Decoded history was evicted" 'romacs-agent-history-unreadable)
+
+(cl-defstruct (romacs-agent-history-failure (:copier nil))
+  "The original error of a segment already counted as unreadable."
+  error)
+
+(defun romacs-agent-history-read-segment (harness reader &rest args)
+  "Read one HARNESS segment with READER and ARGS.
+Return its result or a counted failure, never a synthetic event.
+A quit cancels the caller and is not a failure."
+  (condition-case err
+      (apply reader args)
+    ((romacs-agent-history-unreadable file-error)
+     (romacs-agent--unread harness "unreadable")
+     (make-romacs-agent-history-failure :error err))))
+
+(defun romacs-agent-history-require (read)
+  "Return READ, propagating its original error if the segment is required."
+  (if (romacs-agent-history-failure-p read)
+      (let ((err (romacs-agent-history-failure-error read))) (signal (car err) (cdr err)))
+    read))
+
+(defun romacs-agent-history-gap-p (read)
+  "Whether READ marks a missing or failed log, leaving other sources to try."
+  (or (eq read 'gone) (romacs-agent-history-failure-p read)))
+
+(defun romacs-agent-history-gap (read &optional kind)
+  "Present a failed or gone READ as one visible gap of KIND, else return READ."
+  (let ((text (cond ((eq read 'gone) "History log missing")
+                    ((romacs-agent-history-failure-p read) "Gap in history: unreadable log"))))
+    (if text (list (list (list :type (or kind 'status) :text text))) read)))
+
+(defun romacs-agent-history-log-key (harness path)
+  "The writable name of HARNESS's PATH, independent of compression."
+  (funcall (or (romacs-agent-history--get harness :plain-path) #'identity) path))
+
+(defun romacs-agent-history-path (harness source &optional read)
+  "The current source for HARNESS's SOURCE, or with READ its readable copy.
+The latter is for an immediate read only. Never save it."
+  (let* ((resolve (romacs-agent-history--get harness :source-path))
+         (path (if resolve (funcall resolve source) source))
+         (prepare (and read (romacs-agent-history--get harness :read-path))))
+    (if prepare (funcall prepare path) path)))
+
+(defvar romacs-agent--unread-seen (make-hash-table :test #'equal))
+(defvar romacs-agent--audit-counts nil)
+(defvar romacs-agent-unread-function nil "Queue HARNESS and REASON on first sight, without waiting or doing I/O.")
+
+(defun romacs-agent--unread-harness (object field)
+  "Read a supported harness from FIELD of a saved manifest, run or issue."
+  (let* ((name (romacs-agent--string-field object field))
+         (harness (and name (intern-soft name))))
+    (and (gethash harness romacs-agent--driver-table) harness)))
+
+(defun romacs-agent--unread-key (table harness reason method)
+  "Bound HARNESS and REASON to a key in TABLE.
+Only METHOD names may contain slashes."
+  (let* ((case-fold-search nil)
+         (name (if (and (stringp reason) (<= 1 (length reason) 64)
+                        (cl-every (lambda (part)
+                                    (and (string-match-p "\\`[A-Za-z0-9_-]+\\'" part)
+                                         (not (romacs-agent--uuid-p (downcase part)))))
+                                  (if method (split-string reason "/" nil) (list reason))))
+                   (substring-no-properties reason)
+                 "invalid"))
+         (key (list harness name))
+         ;; Reserve invalid and overflow for each registered harness.
+         (limit (- 200 (* 2 (hash-table-count romacs-agent--driver-table)))))
+    (if (or (< (hash-table-count table) limit) (gethash key table) (equal name "invalid"))
+        key
+      (list harness "overflow"))))
+
+(defun romacs-agent--unread (harness reason &optional count method)
+  "Count HARNESS's structural REASON in an audit or report its first sight."
+  (let* ((table (or romacs-agent--audit-counts romacs-agent--unread-seen))
+         (key (romacs-agent--unread-key table harness reason method)))
+    (if romacs-agent--audit-counts
+        (cl-incf (gethash key table 0) (or count 1))
+      (when (and romacs-agent-unread-function (not (gethash key table)) (isolate-main-p))
+        (let ((inhibit-quit t))
+          (funcall romacs-agent-unread-function harness (cadr key))
+          (puthash key t table)))))
+  nil)
+
+(defun romacs-agent--string-field (object key)
+  "Read an optional string KEY from OBJECT, or nil."
+  (let ((value (and (hash-table-p object) (gethash key object))))
+    (and (stringp value) value)))
+
+(defun romacs-agent--required-field (object key harness &optional predicate)
+  "Read KEY of OBJECT or count it as unread by HARNESS.
+PREDICATE defaults to `stringp'."
+  (let ((value (and (hash-table-p object) (gethash key object))))
+    (if (funcall (or predicate #'stringp) value) value (romacs-agent--unread harness key))))
+
+(defvar romacs-agent--journal-replay nil
+  "Session reading missing records off disk, even after an earlier attach.")
+
+;; Native pages and journal replays skip one broken record and count it.
+;; Two readers must see the error: discovery retries the file instead of
+;; caching a bad title, and the live driver reports the failure in the chat.
+(defvar romacs-agent--reading-head nil
+  "Non-nil during discovery, so a failed decode leaves the file retryable.")
+
+(defmacro romacs-agent--each-record (harness binding &rest body)
+  "Like `pcase-dolist' with BINDING and BODY, counting a bad record of HARNESS."
+  (declare (indent 2))
+  `(pcase-dolist ,binding
+     (condition-case err (progn ,@body)
+       (error (if romacs-agent--reading-head (signal (car err) (cdr err))
+                (romacs-agent--unread ,harness "unreadable"))))))
+
+(defun romacs-agent--unknown (harness event)
+  (when (and (eq (plist-get event :type) 'unknown) (gethash harness romacs-agent--driver-table))
+    (let ((raw (plist-get event :raw)) (method (plist-get event :method)))
+      (romacs-agent--unread harness (or method (and (hash-table-p raw) (gethash "type" raw))) nil method))))
+
+(defun romacs-agent--reply-projector (harness)
+  "Return HARNESS's function for finished replies, if any."
+  (plist-get (cdr (gethash harness romacs-agent--driver-table)) :reply-text))
+
+(defun romacs-agent-reply-author (harness event)
+  "Keep HARNESS with a reply EVENT when collecting history across runs."
+  (if (memq (plist-get event :type) '(delta message-end done)) (cl-list* :harness harness event) event))
+
+(defun romacs-agent-reply-text (harness text)
+  "Return finished reply TEXT from HARNESS as Markdown."
+  (let* ((project (romacs-agent--reply-projector harness))
+         (edits (and project (funcall project text))))
+    (if (not edits) text
+      (let ((end (length text)) parts)
+        (pcase-dolist (`(,from ,to ,markdown) edits)
+          (push (substring text to end) parts)
+          (push markdown parts)
+          (setq end from))
+        (apply #'concat (substring text 0 end) parts)))))
+
 (defun romacs-agent--decode-driver-record (session direction object &optional driver)
   "Decode OBJECT in DIRECTION with SESSION's context: its driver's events,
 nil for a driver without :decode.
 DRIVER, when given, is the driver whose records a probe of SESSION reads."
   (when-let* ((driver (or driver (romacs-agent--driver session)))
               (decode (plist-get driver :decode)))
-    (funcall decode direction object
-             (when-let* ((context (plist-get driver :decode-context)))
-               (funcall context session direction object)))))
+    (condition-case err
+        (funcall decode direction object
+                 (when-let* ((context (plist-get driver :decode-context)))
+                   (funcall context session direction object)))
+      (error
+       (if (and (not (eq session romacs-agent--journal-replay)) (romacs-agent--live-p session))
+           (signal (car err) (cdr err))
+         (romacs-agent--unread (romacs-agent-harness session) "unreadable"))))))
 
 (defun romacs-agent--decode-note (note)
   "Decode the journal's NOTE: its events, a harness it names as a symbol."
@@ -343,10 +521,10 @@ DRIVER, when given, is the driver whose records a probe of SESSION reads."
       (when-let* ((harness (plist-get event :harness)))
         (plist-put event :harness (intern harness))))))
 
-(defun romacs-agent--compaction-events (active &optional notice)
-  "Report whether compaction is ACTIVE, followed by any transcript NOTICE."
+(defun romacs-agent--compaction-events (active &optional completed)
+  "Report whether compaction is ACTIVE and mark its COMPLETED item once."
   (cons (list :type 'handshake :state (list :compaction active))
-        (when notice (list (list :type 'status :text notice)))))
+        (when completed (list (list :type 'compacted)))))
 
 (defun romacs-agent--compact-command-p (text own messages)
   "Whether TEXT asks for compaction, excluding OWN prompts and delivered MESSAGES."
@@ -461,6 +639,15 @@ epoch, a decimal integer, exact either side of it (a JSON number rounds)."
 configuration directories can hold the same id."
   (format "%s\n%s\n%s" harness (romacs-agent--home harness config-dir) native))
 
+(defun romacs-agent-history-keys (item)
+  "Return (NATIVE-KEY . IMPORT-PATHS) for a transcript listing ITEM."
+  (let* ((harness (plist-get item :harness))
+         (id (plist-get item :id))
+         (path (plist-get item :path))
+         (names (romacs-agent-history--get harness :import-paths)))
+    (cons (and id (romacs-agent--native-key harness (plist-get item :config-dir) id))
+          (if names (funcall names path) (list path)))))
+
 (defun romacs-agent--import-id (harness config-dir native)
   "The session id of HARNESS's conversation NATIVE in CONFIG-DIR, imported:
 a digest of its identity, UUID-shaped."
@@ -484,7 +671,7 @@ keeps across runs, including the renewal kind until its first request."
   (let ((old (romacs-agent-driver-state session)))
     (append state
             (cl-loop for key in '(:rolled-back :resume-at :renew-block :renew-kind :renew-continuation
-                                  :checkpoint-ready :checkpoint-record :checkpoint-attempt)
+                                  :renew-own :renew-user :renew-messages :checkpoint-ready :checkpoint-record :checkpoint-attempt)
                      when (plist-member old key) append (list key (plist-get old key))))))
 
 (defun romacs-agent--steer-deferred-p (session)

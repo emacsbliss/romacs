@@ -351,7 +351,9 @@ fn a_line_being_written_is_passed_over_and_said() {
     // An end given inside a line: the line is not the snapshot's.
     let first = std::fs::read_to_string(&path).unwrap().lines().take(3).map(|l| l.len() as u64 + 1).sum::<u64>();
     let (mut transcript, token) = Transcript::open(&[Log { path: path.clone(), end: Some(first + 5) }], TOKEN).unwrap();
-    assert_eq!(read_up(&mut transcript, token.unwrap(), WIDE).0, ids[..3]);
+    let (shown, page) = read_up(&mut transcript, token.unwrap(), WIDE);
+    assert_eq!(shown, ids[..3]);
+    assert!(!page.writing);
     let (_, none) = Transcript::open(&[Log { path, end: Some(0) }], TOKEN).unwrap();
     assert!(none.is_none());
 }

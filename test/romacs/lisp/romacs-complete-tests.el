@@ -545,7 +545,7 @@ it leaves that be, and none comes once the picker is over."
         (width 1280) (height 900)
         (window-size-change-functions nil))
     ;; Batch has no native configure or shaping host. Report a second
-    ;; row only when the child window's width has already been clamped.
+    ;; row only when the text is measured at the width it is clamped to.
     (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame)
               ((symbol-function 'current-message) (lambda () echo))
               ((symbol-function 'frame-char-width) (lambda (_) 10))
@@ -553,10 +553,10 @@ it leaves that be, and none comes once the picker is over."
               ((symbol-function 'frame-native-width) (lambda (_) width))
               ((symbol-function 'frame-text-height) (lambda (_) height))
               ((symbol-function 'frame-native-height) (lambda (_) height))
-              ((symbol-function 'window-text-pixel-size)
-               (lambda (window)
-                 (cons 0 (* (frame-char-height (window-frame window))
-                            (if (< (window-pixel-width window) 480) 2 1))))))
+              ((symbol-function 'buffer-text-pixel-size)
+               (lambda (_buffer window room _limit)
+                 (cons (min room (* 10 (length echo)))
+                       (* (frame-char-height (window-frame window)) (if (< room 480) 2 1))))))
       (let ((romacs--startup-read-prompt (cons echo nil)))
         (romacs-complete--message echo)
         (let* ((frame (romacs-layer--frame-of (cdr romacs--startup-read-prompt)))

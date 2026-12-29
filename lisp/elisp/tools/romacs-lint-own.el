@@ -8,6 +8,7 @@
 ;;   - no `declare-function' for a library the file has loaded by then;
 ;;   - the XDG base directories are read in xdg.el, which knows that an empty
 ;;     or relative value counts as unset;
+;;   - a harness decision outside its driver uses a driver property;
 ;;   - a predicate, whose name ends in -p, writes nothing.
 ;;
 ;; A memo is the one thing a predicate may write.  `with-memoization' says so
@@ -115,6 +116,40 @@ assigns anywhere may hold a value of its own by then, and is left out."
              collect (format "in %s: a predicate writes `%s'; fix: return the answer and let the caller write, or rename it for what it does; for a memo use `with-memoization', or put `SMELL(impure-predicate): %s, REASON' in the comment above it"
                              predicate name name))))
 
+;;;; Agent drivers
+
+(defconst romacs-lint-own--harness-names '(claude codex agy))
+
+(defun romacs-lint-own--harness-test (form &optional pattern depth)
+  "Look for a harness comparison in FORM, or a literal name in a PATTERN.
+DEPTH is the number of enclosing backquotes still quoting FORM."
+  (let ((depth (or depth 0)))
+    (cond
+     ((atom form) (and pattern (> depth 0) (memq form romacs-lint-own--harness-names)))
+     ((eq (car form) '\`) (romacs-lint-own--harness-test (cadr form) pattern (1+ depth)))
+     ((and (> depth 0) (memq (car form) '(\, \,@)))
+      (romacs-lint-own--harness-test (cadr form) pattern (1- depth)))
+     ;; In a backquoted pair even the tail can be literal or unquoted.
+     ((> depth 0)
+      (or (romacs-lint-own--harness-test (car form) pattern depth)
+          (romacs-lint-own--harness-test (cdr form) pattern depth)))
+     ((eq (car form) 'quote)
+      (and pattern (cl-intersection (romacs-lint-loops-symbols (cadr form)) romacs-lint-own--harness-names)))
+     (t (or (and (not pattern) (symbolp (car form)) (proper-list-p form)
+                 (romacs-lint-own--harness-call form))
+            (cl-loop while (consp form)
+                     thereis (romacs-lint-own--harness-test (pop form) pattern)))))))
+
+(defun romacs-lint-own--harness-call (call)
+  "Whether CALL selects behavior by a literal harness symbol."
+  (pcase (car call)
+    ((or 'eq 'eql 'equal 'memq 'memql 'member 'cl-member)
+     (romacs-lint-own--harness-test (cdr call) t))
+    ((or 'pcase 'pcase-exhaustive 'cl-case 'cl-ecase)
+     (cl-loop for clause in (cddr call) for pattern = (car-safe clause)
+              thereis (romacs-lint-own--harness-test
+                       (if (memq (car call) '(cl-case cl-ecase)) (list 'quote pattern) pattern) t)))))
+
 ;;;; One file
 
 (defun romacs-lint-own--guards (guards root)
@@ -128,11 +163,15 @@ Each is (LINE WHERE FORM), WHERE naming the definition it is in."
                            (format "%s`%S' is always true: every host that may run this tree has the primitive; fix: drop the test and the code it rules out"
                                    where form)))))
 
-(defun romacs-lint-own-findings (forms text root)
+(defun romacs-lint-own-findings (forms text root &optional file)
   "What FORMS, those of TEXT as (LINE . FORM), do that Romacs's own Lisp may not.
-ROOT is the tree they are in.  Each finding is (LINE LEVEL WHAT)."
-  (let ((loaded (mapcan (lambda (entry) (romacs-lint-own--loads (cdr entry))) forms))
-        findings guards)
+FILE belongs to the tree at ROOT.  Each finding is (LINE LEVEL WHAT)."
+  (let* ((path (and file (romacs-lint-modules--relative file root)))
+         (agent (and path (string-prefix-p "lisp/agents/" path)
+                     (not (string-match-p (rx bos "lisp/agents/drivers/romacs-agent-"
+                                              (or "claude" "codex" "agy") (any ".-")) path))))
+         (loaded (mapcan (lambda (entry) (romacs-lint-own--loads (cdr entry))) forms))
+         findings guards lines)
     (pcase-dolist (`(,line . ,form) (romacs-lint-modules-flatten forms))
       (let (git directory environment
             (where (romacs-lint-modules--naming "in %s: " (romacs-lint-modules--form-name form))))
@@ -148,6 +187,13 @@ ROOT is the tree they are in.  Each finding is (LINE LEVEL WHAT)."
                 (when (romacs-lint-guard-tested call) (push (list line where call) guards))
                 (when-let* ((what (or (romacs-lint-own--declaration call loaded) (romacs-lint-own--environment call))))
                   (push (list line 'warning (concat where what)) findings))))
+        (when (and agent (romacs-lint-own--harness-test form))
+          (unless lines (setq lines (vconcat (split-string text "\n"))))
+          (unless (string-match-p (rx "SMELL(harness-name):" (* blank) (not space))
+                                  (romacs-lint-modules-comment line lines))
+            (push (list line 'warning
+                        (concat where "tests a harness name; fix: ask the driver for the fact or explain the data use above the form with SMELL(harness-name): REASON"))
+                  findings)))
         (when (and git directory (not environment))
           (push (list line 'hint
                       (concat where "a Git hook can redirect this command to another repository; fix: require `vc-git-environment' and prepend `vc-git-redirecting-variables' to `process-environment'"))
