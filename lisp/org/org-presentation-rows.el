@@ -39,55 +39,72 @@ STATE is a keyword, `open' or `done' for the keywords not listed, or
 
 ;;;; What an entry says
 
-(defun org-presentation-rows--parse (text keywords)
-  "What TEXT, an entry's from its heading on, says, as a plist.
-KEYWORDS are the states there are.  Its :heading is (START . END) in TEXT,
-and :tags are its own, not those it inherits, which Org puts before \"::\"."
-  (let* ((case-fold-search nil)
-         (tags (and (string-match "[ \t]+:\\([[:alnum:]_@#%:]+\\):[ \t]*\\'" text) (match-string 1 text)))
-         (end (if tags (match-beginning 0) (string-match "[ \t]*\\'" text)))
-         (start 0) indent state priority)
-    ;; Dots before a keyword are the depth of an indented tags view's match.
-    (when (and (string-match "\\`\\(\\.*\\)\\([^ \t]+\\)[ \t]*" text) (member (match-string 2 text) keywords))
-      (setq indent (- (match-end 1) (match-beginning 1)) state (match-string 2 text) start (match-end 0)))
-    (when (eql start (string-match "\\[#\\([A-Z0-9]+\\)\\][ \t]*" text start))
-      (setq priority (match-string 1 text) start (match-end 0)))
-    (list :indent (or indent 0) :state state :priority priority :heading (cons start (max start end))
-          :tags (and tags (split-string (if (string-match "::\\|:\\'" tags) (substring tags (match-end 0)) tags) ":" t)))))
+(defun org-presentation-rows--parse (text entry)
+  "Where the heading is in TEXT, and what is around it, as a plist.
+ENTRY is the properties Org gave the line: a keyword, a priority or a tag that
+is not one of the entry's own is a word of the heading.  That is \(START . END)
+in TEXT, :heading, and what an indented view has before it are :dots."
+  (let* ((case-fold-search nil) (own (plist-get entry 'tags)) (sexp (equal (plist-get entry 'type) "sexp"))
+         (end (string-match "[ \t]*\\'" text)) tags state priority
+         (dots (if (get-text-property 0 'org-agenda-dots text)
+                   (or (next-single-property-change 0 'org-agenda-dots text) (length text))
+                 0))
+         (start dots))
+    (when (string-match "[ \t]+:\\([[:alnum:]_@#%:]+\\):[ \t]*\\'" text)
+      (let ((from (match-beginning 0)) (said (split-string (match-string-no-properties 1 text) ":" t)))
+        (when (cl-subsetp said own :test #'equal) (setq tags said end from))))
+    (unless sexp
+      (when-let* ((regexp (plist-get entry 'org-todo-regexp))
+                  ((eql start (string-match (concat regexp "\\(?:[ \t]+\\|\\'\\)") text start))))
+        (setq state (match-string-no-properties 1 text) start (match-end 0)))
+      (when-let* (((eql start (string-match (format "\\[#\\(%s\\)\\][ \t]*" org-priority-value-regexp) text start)))
+                  (value (match-string-no-properties 1 text)) (next (match-end 0))
+                  ((<= (plist-get entry 'org-priority-highest) (org-priority-to-value value) (plist-get entry 'org-priority-lowest))))
+        (setq priority value start next)))
+    (list :dots dots :state state :priority priority :heading (cons start (max start end))
+          :tags (if (eq org-agenda-show-inherited-tags 'always) tags
+                  (seq-remove (lambda (tag) (get-text-property 0 'inherited (car (member tag own)))) tags)))))
 
 (defun org-presentation-rows--days (days)
-  "DAYS in three columns, or as good as."
-  (cond ((< days 100) (format "%dd" days))
-        ((< days 300) (format "%dmo" (/ days 30)))
-        (t (format "%dy" (round days 365)))))
+  "DAYS, a number in digits, in three columns, or as good as."
+  (let ((days (string-to-number days)))
+    (cond ((< days 100) (format "%dd" days))
+          ((< days 300) (format "%dmo" (/ days 30)))
+          (t (format "%dy" (round days 365))))))
 
-(defconst org-presentation-rows--times "\\`[ \t]*\\(\\+?[0-9]+:[0-9]+\\(?:[ap]m\\)?\\)\\(?:-\\(\\+?[0-9]+:[0-9]+\\(?:[ap]m\\)?\\)\\)?"
+(defun org-presentation-rows--leader (extra)
+  "EXTRA, what Org has before a planned entry, in short.
+It is nil for words other than Org's own, which a row does not say."
+  (cond ((member extra '("" "Scheduled: ")) "")
+        ((equal extra "Deadline:  ") "due")
+        ((string-match "\\`In +\\([0-9]+\\) d\\.: \\'" extra) (concat "in " (org-presentation-rows--days (match-string 1 extra))))
+        ((string-match "\\` *\\([0-9]+\\) d\\. ago: \\'" extra) (concat (org-presentation-rows--days (match-string 1 extra)) " late"))
+        ((string-match "\\`Sched\\. *\\([0-9]+\\)x: \\'" extra) (concat (org-presentation-rows--days (match-string 1 extra)) " ago"))))
+
+(defconst org-presentation-rows--times
+  (let ((time "[ \t]*\\(\\+?[0-9]+:[0-9]+\\(?:[ap]m\\)?\\)")) (concat "\\`" time "\\(?:-" time "\\)?"))
   "A start, and an end if there is one, in an entry's `time'.")
 
-(defun org-presentation-rows--when (entry today)
-  "When ENTRY, a line's properties, is, as (TEXT . FACE).
-It is seen from TODAY, a day number."
-  (let* ((time (or (plist-get entry 'time) "")) (type (or (plist-get entry 'type) ""))
-         (day (plist-get entry 'day)) (date (plist-get entry 'ts-date)) (here (and day (= day today)))
-         (days (if (and here (numberp date)) (- date day) 0))
-         (deadline (string-suffix-p "deadline" type)))
-    (cons (cond ((string-match org-presentation-rows--times time) (match-string 1 time))
-                ((and deadline (> days 0)) (concat "in " (org-presentation-rows--days days)))
-                ((and deadline (< days 0)) (concat (org-presentation-rows--days (- days)) " late"))
-                (deadline "due")
-                ((and (equal type "past-scheduled") (< days 0)) (concat (org-presentation-rows--days (- days)) " ago"))
-                (t ""))
-          (if (and deadline here (<= days 1)) 'org-presentation-agenda-imminent 'org-presentation-agenda-secondary))))
+(defun org-presentation-rows--when (entry)
+  "When ENTRY, a line's properties, is, as (WHEN DUE END NOTE), each a text or nil.
+DUE is what WHEN, its time, has no room for, and NOTE how long was clocked, or
+which day of a range it is.  All is nil for words of the user's own before a
+planned entry."
+  (let* ((extra (or (plist-get entry 'extra) "")) (time (or (plist-get entry 'time) ""))
+         (timed (string-match org-presentation-rows--times time))
+         (start (and timed (match-string 1 time))) (end (and timed (match-string 2 time)))
+         (planned (string-match-p "deadline\\|scheduled" (plist-get entry 'type)))
+         (leader (if planned (org-presentation-rows--leader extra) ""))
+         (words (unless planned (split-string (string-replace "[" "inactive " extra) "[ ()]+\\|:[ ]+\\|:\\'" t))))
+    (when leader
+      (list (or start leader) (and start (not (equal leader "")) leader)
+            (and end (concat "to " end)) (and words (string-join words " "))))))
 
-(defun org-presentation-rows--note (entry)
-  "What else ENTRY's prefix says, or nil: when it ends, how long was clocked,
-or which day of a range it is."
-  (let ((time (or (plist-get entry 'time) "")) (type (or (plist-get entry 'type) "")))
-    (cond ((string-match-p "deadline\\|scheduled" type) nil)
-          ((and (not (equal type "clock")) (string-match org-presentation-rows--times time) (match-string 2 time))
-           (concat "to " (match-string 2 time)))
-          (t (let ((words (split-string (or (plist-get entry 'extra) "") "[ ()]+\\|:[ ]+\\|:\\'" t)))
-               (and words (string-join words " ")))))))
+(defun org-presentation-rows--urgent-p (entry done)
+  "Whether ENTRY, DONE or not, is a deadline that presses today: tomorrow's,
+or an earlier one."
+  (and (not done) (equal (plist-get entry 'day) (org-today)) (string-suffix-p "deadline" (plist-get entry 'type))
+       (<= (- (or (plist-get entry 'ts-date) most-positive-fixnum) (plist-get entry 'day)) 1)))
 
 ;;;; How a row looks
 
@@ -113,13 +130,12 @@ or which day of a range it is."
 
 (defun org-presentation-rows--lead (when mark column)
   "What a row has before its heading, which is three columns after MARK's COLUMN:
-a list of `display' values, one after the other.  WHEN is as
-`org-presentation-rows--when' has it, or nil in a view without days.
+a list of `display' values, one after the other.  WHEN is a text, or nil in a
+view without days.
 The first two are for the characters a bulk mark goes over: a blank of the
 text, for point to be at, and nothing."
   `(nil "" ,@(when when
-               (list (org-presentation-rows--space (max 1 (- org-presentation-rows--when-width (length (car when)))))
-                     (propertize (car when) 'face (cdr when))))
+               (list (org-presentation-rows--space (max 1 (- org-presentation-rows--when-width (length when)))) when))
         ;; A glyph may be drawn wider than its column.
         ,(org-presentation-rows--space column) ,mark ,(org-presentation-rows--space (+ column 3))))
 
@@ -133,13 +149,13 @@ text, for point to be at, and nothing."
 
 (defun org-presentation-rows--edge (parts file width file-width)
   "The right edge of a row in WIDTH columns, nil for none.
-PARTS are a priority, a note and tags, those there are.  FILE has a column of
-FILE-WIDTH in a wide window, and where there is nothing else is said in a
-narrower one.  In a narrow pane the heading needs the room, and only the
-priority stays."
+PARTS are a priority, that it is due, notes and tags, those there are.  FILE
+has a column of FILE-WIDTH in a wide window, and where there is nothing else is
+said in a narrower one.  In a narrow pane the heading needs the room, and only
+the first two stay."
   (let* ((quiet (lambda (text) (propertize text 'face 'org-presentation-agenda-secondary)))
          (file (or file ""))
-         (said (romacs-truncate (string-join (delq nil (if (< width 50) (list (car parts)) parts)) (funcall quiet "  "))
+         (said (romacs-truncate (string-join (delq nil (if (< width 50) (take 2 parts) parts)) (funcall quiet "  "))
                                 (/ width 3))))
     (cond ((>= width 100) (concat said (propertize "  " 'display (org-presentation-rows--space (1+ file-width) t))
                                  (funcall quiet (romacs-truncate file file-width ?\s))))
@@ -169,22 +185,29 @@ clock or a column, goes before."
   (seq-some (lambda (overlay) (car (memq (overlay-get overlay 'face) '(org-agenda-dimmed-todo-face org-agenda-clocking))))
             (overlays-at at)))
 
+(defun org-presentation-rows--dress (string under)
+  "STRING in the face of a heading, and in UNDER, that of Org's over the line."
+  (let ((string (copy-sequence string)))
+    (when under (add-face-text-property 0 (length string) under (eq under 'org-agenda-clocking) string))
+    (add-face-text-property 0 (length string) 'org-presentation-rows-heading t string)
+    string))
+
 (defun org-presentation-rows--instead (beg end string)
   "Draw STRING where the text from BEG to END is.
 A `display' string aligns nothing, one before the text does, but has the
 text's own face and no overlay's: STRING says those itself."
-  (let ((string (copy-sequence string)) (under (org-presentation-rows--under beg)))
-    (when under (add-face-text-property 0 (length string) under (eq under 'org-agenda-clocking) string))
-    (add-face-text-property 0 (length string) 'org-presentation-rows-heading t string)
-    (org-presentation-rows--over beg end 'display "" 'before-string string)))
+  (org-presentation-rows--over beg end 'display "" 'before-string
+                               (org-presentation-rows--dress string (org-presentation-rows--under beg))))
 
 (defun org-presentation-rows--begin (end lead)
   "Draw LEAD, as `org-presentation-rows--lead' has it, over point's line up to END.
 Each piece takes one character, and the last what is left."
-  (let ((at (pos-bol)))
+  (let* ((at (pos-bol)) (under (org-presentation-rows--under at)) (face (delq nil (list under 'org-presentation-rows-heading))))
     (while lead
-      (let ((next (if (cdr lead) (min end (1+ at)) end)))
-        (when-let* ((piece (pop lead))) (org-presentation-rows--over at next 'display piece 'face 'org-presentation-rows-heading))
+      (let ((next (if (cdr lead) (min end (1+ at)) end)) (piece (pop lead)))
+        (when piece
+          (org-presentation-rows--over
+           at next 'face face 'display (if (stringp piece) (org-presentation-rows--dress piece under) piece)))
         (setq at next)))))
 
 (defun org-presentation-rows--cut (beg end room)
@@ -215,53 +238,67 @@ Each piece takes one character, and the last what is left."
       (unless (get-text-property beg 'htmlize-link) (org-presentation-rows--over beg next 'face face))
       (setq beg next))))
 
+(defun org-presentation-rows--stamp (beg end)
+  "Where Org put an entry's new date over its line's text, BEG to END, or nil."
+  (when-let* (((< beg end)) (display (get-text-property (1- end) 'display)) ((stringp display)) ((string-match-p " => " display)))
+    (or (previous-single-property-change end 'display nil beg) beg)))
+
 (defun org-presentation-rows--put (beg end lead edge face room)
   "Draw point's line as LEAD, its text from BEG to END in ROOM columns, and EDGE.
 The text is in FACE, unless that is nil.  What is left after it is not shown."
   (let* ((cut (and (org-presentation-rows--cut beg end room) (org-presentation-rows--cut beg end (1- room))))
-         (eol (pos-eol))
+         (eol (pos-eol)) (stamp (org-presentation-rows--stamp beg eol))
          ;; An edge needs a character to be drawn over: the last if no more follow.
          (from (cond (cut) ((< end eol) end) ((= beg eol) (1- eol))
                      (edge (org-presentation-rows--cut beg end (1- (string-width (org-presentation-rows--shown beg end)))))))
-         (kept (cond (cut "…") ((and from (< from end) (< beg eol)) (org-presentation-rows--shown from end))))
-         (own (or (null face) (and from (get-text-property from 'htmlize-link))))
-         (tail (org-presentation-rows--tail (if (or own (null kept)) kept (propertize kept 'face face)) edge)))
+         ;; What a new date is over is to be seen as well.
+         (from (if stamp (min stamp from) from))
+         (kept (when (and from (< beg eol)) (concat (org-presentation-rows--shown from (or cut (max from end))) (and cut "…"))))
+         (own (or (null face) (and from (get-text-property from 'htmlize-link)))))
+    (when kept (remove-text-properties 0 (length kept) '(display nil) kept))
     (org-presentation-rows--begin (if (= beg eol) (1- beg) beg) lead)
     (when face (org-presentation-rows--colour beg (or from end) face))
-    (when from (org-presentation-rows--instead from eol tail))))
+    (when from
+      (org-presentation-rows--instead from eol (org-presentation-rows--tail (if (or own (null kept)) kept (propertize kept 'face face)) edge)))))
 
-(defun org-presentation-rows--stamp (beg end)
-  "Where Org put an entry's new date over the end of its line, BEG to END, or nil."
-  (when-let* (((< beg end)) ((stringp (get-text-property (1- end) 'display))))
-    (previous-single-property-change end 'display nil beg)))
+(defun org-presentation-rows--parts (entry facts when)
+  "What ENTRY, its FACTS and WHEN it is have for the right edge, before the file."
+  (let ((quiet (lambda (text) (and text (propertize text 'face 'org-presentation-agenda-secondary))))
+        (priority (plist-get facts :priority)) (tags (plist-get facts :tags)))
+    (cons (and priority (org-presentation-rows--priority priority (plist-get entry 'org-priority-highest)))
+          (mapcar quiet (append (cdr when) (list (and tags (string-join tags " "))))))))
 
-(defun org-presentation-rows--parts (entry facts)
-  "What ENTRY and its FACTS have for the right edge, before the file."
-  (let ((quiet (lambda (text) (propertize text 'face 'org-presentation-agenda-secondary)))
-        (priority (plist-get facts :priority)) (note (org-presentation-rows--note entry)) (tags (plist-get facts :tags)))
-    (list (and priority (org-presentation-rows--priority priority (plist-get entry 'org-priority-highest)))
-          (and note (funcall quiet note))
-          (and tags (funcall quiet (string-join tags " "))))))
+(defun org-presentation-rows--moved (eol room)
+  "The new date Org put over the end of the line at EOL, in ROOM columns, or nil."
+  (when (org-presentation-rows--stamp (pos-bol) eol)
+    (romacs-truncate (string-trim (replace-regexp-in-string "[[<]\\([0-9][^]>]*\\)[]>]" "\\1" (get-text-property (1- eol) 'display)))
+                     (max 12 room))))
 
-(defun org-presentation-rows--draw-entry (beg today width)
-  "Draw the entry on point's line, whose heading is from BEG, on the day TODAY."
+(defun org-presentation-rows--draw-entry (beg width)
+  "Draw the entry on point's line, whose heading is from BEG, in WIDTH columns.
+A line that a row could not say stays as Org made it."
   (let* ((entry (text-properties-at (pos-bol))) (eol (pos-eol)) (dated (eq (plist-get entry 'org-agenda-type) 'agenda))
-         (facts (org-presentation-rows--parse (buffer-substring-no-properties beg eol) org-todo-keywords-for-agenda))
-         (state (or (plist-get facts :state)
-                    (and (equal org-agenda-todo-keyword-format "") (plist-get entry 'todo-state))))
-         (done (and (member state org-done-keywords-for-agenda) t))
-         (face (if done 'org-presentation-agenda-secondary 'org-presentation-rows-heading))
-         (column (+ (org-presentation-rows--column dated) (plist-get facts :indent)))
-         (lead (org-presentation-rows--lead (and dated (org-presentation-rows--when entry today))
-                                            (org-presentation-rows--mark state done) column))
-         (start (+ beg (car (plist-get facts :heading)))) (stamp (org-presentation-rows--stamp start eol))
-         (edge (if stamp (string-trim (get-text-property (1- eol) 'display))
-                 (org-presentation-rows--edge (org-presentation-rows--parts entry facts) (plist-get entry 'org-category)
-                                              width org-presentation-rows--file-width)))
-         (room (- width column 3 (if edge (+ 2 (string-width edge)) 0))))
-    (if (plist-get entry 'org-habit-p)
-        (org-presentation-rows--put-habit start lead edge face room)
-      (org-presentation-rows--put start (min (+ beg (cdr (plist-get facts :heading))) (or stamp eol)) lead edge face (max 1 room)))))
+         (txt (or (plist-get entry 'txt) "")) (habit (plist-get entry 'org-habit-p))
+         ;; Org writes a habit's graph over its line's text.
+         (facts (org-presentation-rows--parse (if habit txt (buffer-substring beg eol)) entry))
+         (state (plist-get facts :state)) (when (org-presentation-rows--when entry)))
+    (when (and when (equal state (plist-get (org-presentation-rows--parse txt entry) :state)))
+      (let* ((done (and state (not (string-match-p (concat "\\`" (plist-get entry 'org-not-done-regexp) "\\'") state))))
+             (face (if done 'org-presentation-agenda-secondary 'org-presentation-rows-heading))
+             (column (+ (org-presentation-rows--column dated) (plist-get facts :dots)))
+             (urgent (if (org-presentation-rows--urgent-p entry done) 'org-presentation-agenda-imminent 'org-presentation-agenda-secondary))
+             (lead (org-presentation-rows--lead (and dated (propertize (car when) 'face urgent))
+                                                (org-presentation-rows--mark state done) column))
+             (edge (or (org-presentation-rows--moved eol (- width column 17))
+                       (org-presentation-rows--edge (org-presentation-rows--parts entry facts when) (plist-get entry 'org-category)
+                                                    width org-presentation-rows--file-width)
+                       ;; Org's face over the line goes to the end of the row.
+                       (and (org-presentation-rows--under (pos-bol)) "")))
+             (room (max 1 (- width column 3 (if edge (+ 2 (string-width edge)) 0)))))
+        (pcase-let ((`(,start . ,end) (plist-get facts :heading)))
+          (if habit
+              (org-presentation-rows--put-habit beg (org-link-display-format (substring-no-properties txt start end)) lead edge face room)
+            (org-presentation-rows--put (+ beg start) (+ beg end) lead edge face room)))))))
 
 ;;;; A habit, whose graph Org writes over its line's text
 
@@ -275,29 +312,26 @@ The text is in FACE, unless that is nil.  What is left after it is not shown."
     ;; Blanks fill a line too short to have it at its column.
     (buffer-substring (max at (- to 1 org-habit-preceding-days org-habit-following-days)) to)))
 
-(defun org-presentation-rows--put-habit (beg lead edge face room)
-  "Draw point's line, a habit's whose heading is from BEG, as LEAD, that, its
-graph and EDGE.  The heading, in FACE, has ROOM columns with the graph, which
-is left out where too few would be left."
-  (let* ((text (or (get-text-property (pos-bol) 'txt) ""))
-         (span (plist-get (org-presentation-rows--parse text org-todo-keywords-for-agenda) :heading))
-         (graph (org-presentation-rows--graph beg (pos-eol)))
+(defun org-presentation-rows--put-habit (beg heading lead edge face room)
+  "Draw point's line, a habit's whose text is from BEG, as LEAD, HEADING, its
+graph and EDGE.  HEADING, in FACE, has ROOM columns with the graph, which is
+left out where too few would be left."
+  (let* ((graph (org-presentation-rows--graph beg (pos-eol)))
          (left (- room (if graph (+ 2 (string-width graph)) 0))))
-    (when (< left 12) (setq graph nil left (max 1 room)))
+    (when (< left 12) (setq graph nil left room))
     (org-presentation-rows--begin beg lead)
     (org-presentation-rows--instead
      beg (pos-eol)
-     (concat (propertize (romacs-truncate (substring-no-properties text (car span) (cdr span)) left) 'face face)
-             (org-presentation-rows--tail
-              nil (concat graph (unless (string-prefix-p " " (or edge " ")) "  ") edge))))))
+     (concat (propertize (romacs-truncate heading left) 'face face)
+             (org-presentation-rows--tail nil (if graph (concat graph (unless (string-prefix-p " " (or edge " ")) "  ") edge) edge))))))
 
 ;;;; The other lines
 
 (defun org-presentation-rows--draw-day ()
   "Draw the date on point's line shorter, and off the entries over it.
 A date in a format of the user's own stays."
-  (when (eq org-agenda-format-date 'org-agenda-format-date-aligned)
-    (let* ((at (pos-bol)) (day (get-text-property at 'day)) (date (calendar-gregorian-from-absolute day)))
+  (let* ((at (pos-bol)) (day (get-text-property at 'day)) (date (calendar-gregorian-from-absolute day)))
+    (when (equal (buffer-substring-no-properties at (pos-eol)) (org-agenda-format-date-aligned date))
       (org-presentation-rows--over
        at (pos-eol) 'display
        (concat (format "%s %d %s" (calendar-day-name date) (cadr date) (calendar-month-name (car date)))
@@ -306,12 +340,11 @@ A date in a format of the user's own stays."
                ;; A taller blank keeps the day off the entries over it.
                (when (get-text-property (max (point-min) (- at 2)) 'day) (propertize " " 'face '(:height 1.4))))))))
 
-(defun org-presentation-rows--draw-hour (beg width)
-  "Draw the hour of the time grid on point's line, whose text is from BEG."
+(defun org-presentation-rows--draw-hour (beg face width)
+  "Draw the hour of the time grid on point's line, whose text is from BEG, in FACE."
   (let ((time (string-trim (get-text-property (pos-bol) 'time) nil "[^0-9apm]+")) (column (org-presentation-rows--column t)))
     (org-presentation-rows--put
-     beg (pos-eol) (org-presentation-rows--lead (cons time (get-text-property beg 'face)) "" column)
-     nil nil (- width column 3))))
+     beg (pos-eol) (org-presentation-rows--lead (propertize time 'face face) "" column) nil nil (max 1 (- width column 3)))))
 
 ;;;; Drawing them as they show
 
@@ -325,15 +358,15 @@ A date in a format of the user's own stays."
           (org-agenda-buffer nil) (org-agenda-prefix-format (org-presentation-default-prefix view)))
       (org-compile-prefix-format view))))
 
-(defun org-presentation-rows--draw-line (today width)
-  "Draw point's line, on the day TODAY, in WIDTH columns, if it is one to draw."
-  (let* ((at (pos-bol)) (beg (or (text-property-any at (pos-eol) 'org-heading t) (pos-eol)))
-         (format (get-text-property at 'format)) (face (and (< beg (pos-eol)) (get-text-property beg 'face))))
-    (cond (org-agenda-columns-active)
-          ((and (get-text-property at 'org-agenda-date-header) (get-text-property at 'day)) (org-presentation-rows--draw-day))
-          ((or (null format) (not (equal format (org-presentation-rows--format (get-text-property at 'org-agenda-type))))))
-          ((memq face '(org-time-grid org-agenda-current-time)) (org-presentation-rows--draw-hour beg width))
-          (t (org-presentation-rows--draw-entry beg today width)))))
+(defun org-presentation-rows--draw-line (width)
+  "Draw point's line in WIDTH columns, if it is one to draw."
+  (let* ((at (pos-bol)) (eol (pos-eol)) (beg (or (text-property-any at eol 'org-heading t) eol))
+         (format (get-text-property at 'format)) (face (get-text-property (max at (min (+ at 2) (1- eol))) 'face)))
+    (when (and format (not org-agenda-columns-active)
+               (equal format (org-presentation-rows--format (get-text-property at 'org-agenda-type))))
+      (cond ((get-text-property at 'org-agenda-date-header) (org-presentation-rows--draw-day))
+            ((get-text-property at 'type) (org-presentation-rows--draw-entry beg width))
+            ((memq face '(org-time-grid org-agenda-current-time)) (org-presentation-rows--draw-hour beg face width))))))
 
 (defun org-presentation-rows--draw (start end)
   "Draw the lines from START to END as they show, for `jit-lock-mode'."
@@ -341,11 +374,11 @@ A date in a format of the user's own stays."
     (save-match-data
       (goto-char start)
       (forward-line 0)
-      (let ((today (org-today)) (width (vc-fit-columns))
+      (let ((width (vc-fit-columns))
             (org-presentation-rows--scale (if (= (romacs-ui-zoom) 0) 1 (/ (default-font-width) (float (frame-char-width))))))
         (while (< (point) end)
           (remove-overlays (point) (pos-eol) 'org-presentation-row t)
-          (org-presentation-rows--draw-line today width)
+          (org-presentation-rows--draw-line width)
           (forward-line 1))))))
 
 (defun org-presentation-rows--measure ()
@@ -373,13 +406,14 @@ entry can be listed twice."
 (defun org-presentation-rows--refresh (enable)
   "Have this agenda's accessible lines drawn as rows as they show if ENABLE,
 or show them as Org made them.  Org asks for a line again once it changed it."
-  (if (not (and enable org-presentation-rows)) (org-presentation-rows--remove)
-    (unless (buffer-narrowed-p)
+  (if (not (and enable org-presentation-rows (org-presentation-standard-p))) (org-presentation-rows--remove)
+    (unless (and (buffer-narrowed-p) org-presentation-rows--file-width)
       (setq org-presentation-rows--file-width (org-presentation-rows--measure))
       ;; Rows fit, but are measured before they are drawn.
       (when (org-presentation-rows--all-p) (setq-local truncate-lines t))
       (romacs-list-select-lines #'org-presentation-rows--at-point)
       (vc-fit-watch (lambda (_) (jit-lock-refontify)))
+      (add-hook 'change-major-mode-hook #'org-presentation-rows--remove nil t)
       (jit-lock-register #'org-presentation-rows--draw))
     (vc-fit-draw #'ignore)
     (jit-lock-refontify (point-min) (point-max))))
@@ -389,6 +423,7 @@ or show them as Org made them.  Org asks for a line again once it changed it."
   (when org-presentation-rows--file-width
     (setq org-presentation-rows--file-width nil)
     (jit-lock-unregister #'org-presentation-rows--draw)
+    (remove-hook 'change-major-mode-hook #'org-presentation-rows--remove t)
     (vc-fit-watch nil)
     (romacs-list-select-setup nil)
     (if org-startup-truncated (setq truncate-lines t) (kill-local-variable 'truncate-lines))

@@ -37,8 +37,11 @@ apply a local change in an existing buffer."
   "Show each agenda entry in one line that fits its window.
 It has when the entry is, a mark for its state (`org-presentation-rows-glyphs'),
 its heading, and at the right edge its priority, tags and file.  Only the
-look is another: the text stays as Org made it.  Entries in a prefix format
-of your own (`org-agenda-prefix-format') keep that.  Without
+look is another: the text stays as Org made it.  The tags are the entry's
+own, and inherited ones as well with `org-agenda-show-inherited-tags' set to
+`always'.  Entries in a prefix format of your own (`org-agenda-prefix-format')
+keep that, and with leaders, a keyword format or category icons of your own
+\(as `org-agenda-deadline-leaders') there are no rows.  Without
 `org-presentation' this does nothing."
   :group 'org-appearance
   :type 'boolean
@@ -50,9 +53,15 @@ of your own (`org-agenda-prefix-format') keep that.  Without
   "The prefix format that Org itself has for the entries of the agenda VIEW."
   (alist-get view (eval (car (get 'org-agenda-prefix-format 'standard-value)) t)))
 
+(defun org-presentation-standard-p ()
+  "Whether an entry's words are Org's own, which are what a row says."
+  (seq-every-p (lambda (option) (or (not (boundp option)) (equal (symbol-value option) (eval (car (get option 'standard-value)) t))))
+               '(org-agenda-scheduled-leaders org-agenda-deadline-leaders org-agenda-timerange-leaders org-agenda-inactive-leader
+                 org-agenda-todo-keyword-format org-agenda-category-icon-alist)))
+
 (defun org-presentation-rows-p (view)
   "Whether the entries of the agenda VIEW are shown as rows."
-  (and org-presentation org-presentation-rows (listp org-agenda-prefix-format)
+  (and org-presentation org-presentation-rows (not noninteractive) (org-presentation-standard-p) (listp org-agenda-prefix-format)
        (equal (alist-get view org-agenda-prefix-format) (org-presentation-default-prefix view))))
 
 (defun org-presentation--local-faces ()

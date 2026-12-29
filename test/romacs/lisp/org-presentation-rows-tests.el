@@ -8,6 +8,7 @@
 (require 'org-agenda)
 (require 'org-refile)
 (require 'org-colview)
+(require 'org-habit)
 (require 'org-presentation-rows)
 
 (defun org-presentation-rows-tests--day (days)
@@ -32,7 +33,6 @@
           (org-todo-keywords '((sequence "TODO" "NEXT" "|" "DONE"))) (org-log-done nil)
           (org-modules (cons 'org-habit org-modules)) (org-presentation t) (org-presentation-rows ,rows)
           (org-agenda-buffer-name (generate-new-buffer-name "*Rows agenda*")))
-     (require 'org-habit)
      (unwind-protect
          (save-window-excursion
            (org-agenda-list)
@@ -95,29 +95,141 @@
   "Entries in a prefix format of the user's own, and a grid with them, stay."
   (let ((org-agenda-prefix-format '((agenda . " %-10:c %?-12t% s") (todo . " %c ") (tags . " %c ") (search . " %c "))))
     (org-presentation-rows-tests--with-agenda t
-      (should (equal (seq-uniq (mapcar (lambda (overlay) (get-text-property (overlay-start overlay) 'format))
-                                       (org-presentation-rows-tests--drawn)))
-                     '(nil)))
-      (let ((org-agenda-use-time-grid 'auto)) (should (org-agenda--time-grid-p)))))
-  (let ((org-agenda-use-time-grid 'auto) (org-presentation t) (org-presentation-rows t) (org-agenda-type 'agenda))
+      (should-not (org-presentation-rows-tests--drawn))
+      (let ((org-agenda-use-time-grid 'auto) noninteractive) (should (org-agenda--time-grid-p)))))
+  (let ((org-agenda-deadline-leaders '("Due: " "In %d: " "%d ago: ")))
+    (org-presentation-rows-tests--with-agenda t (should-not (org-presentation-rows-tests--drawn))))
+  (let (noninteractive (org-agenda-use-time-grid 'auto) (org-presentation t) (org-presentation-rows t) (org-agenda-type 'agenda))
     (should-not (org-agenda--time-grid-p))))
 
-(ert-deftest org-presentation-rows-say-when-and-what ()
-  "What Org says in words before an entry, and in its line."
-  (let ((today 1000))
-    (cl-flet ((said (&rest entry) (list (car (org-presentation-rows--when entry today)) (org-presentation-rows--note entry))))
-      (should (equal (said 'type "timestamp" 'day 1000 'time "13:00-14:00 ") '("13:00" "to 14:00")))
-      (should (equal (said 'type "upcoming-deadline" 'day 1000 'ts-date 1003 'extra "In   3 d.: ") '("in 3d" nil)))
-      (should (equal (said 'type "deadline" 'day 1000 'ts-date 600 'extra "400 d. ago: ") '("1y late" nil)))
-      (should (equal (said 'type "past-scheduled" 'day 1000 'ts-date 998 'extra "Sched. 2x: ") '("2d ago" nil)))
-      (should (equal (said 'type "clock" 'day 1000 'time "9:00-10:20" 'extra "Clocked:   (1:20)") '("9:00" "Clocked 1:20")))
-      (should (equal (said 'type "block" 'day 1000 'extra "(2/5): ") '("" "2/5")))))
-  (cl-flet ((parts (text) (let* ((facts (org-presentation-rows--parse text '("TODO" "DONE"))) (span (plist-get facts :heading)))
-                            (list (plist-get facts :indent) (plist-get facts :state) (plist-get facts :priority)
-                                  (substring text (car span) (cdr span)) (plist-get facts :tags)))))
-    (should (equal (parts "TODO [#B] Pay rent   :home::due:") '(0 "TODO" "B" "Pay rent" ("due"))))
-    (should (equal (parts "..TODO Pack   :move::") '(2 "TODO" nil "Pack" nil)))
-    (should (equal (parts "TODOS and :colons: in it") '(0 nil nil "TODOS and :colons: in it" nil)))))
+;;;; What is drawn
+
+(defun org-presentation-rows-tests--blank (string)
+  "STRING as it shows, with a blank for each stretch of space."
+  (let ((at 0) shown)
+    (while (< at (length string))
+      (let* ((next (next-single-property-change at 'display string (length string))) (display (get-text-property at 'display string)))
+        (push (cond ((stringp display) display) (display " ") (t (substring string at next))) shown)
+        (setq at next)))
+    (apply #'concat (nreverse shown))))
+
+(defun org-presentation-rows-tests--shown ()
+  "What point's line looks like: its text under the overlays over it.
+`display' and `invisible' are heeded, and stretches of blanks are one."
+  (let ((at (pos-bol)) shown)
+    (while (< at (pos-eol))
+      (let* ((next (min (next-char-property-change at (pos-eol)) (next-single-char-property-change at 'display nil (pos-eol))))
+             (display (get-char-property at 'display)))
+        (dolist (overlay (overlays-at at))
+          (when (= (overlay-start overlay) at)
+            (push (org-presentation-rows-tests--blank (or (overlay-get overlay 'before-string) "")) shown)))
+        (push (cond ((invisible-p at) "") ((stringp display) (org-presentation-rows-tests--blank display)) (display " ")
+                    (t (buffer-substring at next)))
+              shown)
+        (setq at next)))
+    (string-trim (replace-regexp-in-string "[ \t]+" " " (apply #'concat (nreverse shown))))))
+
+(defun org-presentation-rows-tests--rows (table)
+  "TABLE, of (TEXT ... ROW), with what each line looks like for ROW.
+The line is the one whose Org text has TEXT."
+  (org-presentation-rows-tests--drawn)
+  (mapcar (lambda (entry)
+            (goto-char (point-min))
+            (search-forward (car entry))
+            (append (butlast entry) (list (substring-no-properties (org-presentation-rows-tests--shown)))))
+          table))
+
+(defun org-presentation-rows-tests--faces (text)
+  "The faces of each thing drawn over the line with TEXT."
+  (org-presentation-rows-tests--drawn)
+  (goto-char (point-min))
+  (search-forward text)
+  (cl-loop for overlay in (overlays-in (pos-bol) (pos-eol))
+           for drawn = (or (overlay-get overlay 'before-string) (overlay-get overlay 'display))
+           when (and (overlay-get overlay 'org-presentation-row) (not (member drawn '(nil ""))))
+           collect (flatten-tree (if (stringp drawn) (get-text-property 0 'face drawn) (overlay-get overlay 'face)))))
+
+(defun org-presentation-rows-tests--dim-p ()
+  "Whether all of the row of an entry that waits for another is dimmed."
+  (let ((faces (org-presentation-rows-tests--faces "Parent")))
+    (and faces (cl-every (lambda (faces) (memq 'org-agenda-dimmed-todo-face faces)) faces))))
+
+(defconst org-presentation-rows-tests--entries
+  '(;; Text to find, the entry, and the row.  @N is the day N days from today.
+    ("Sit" "* TODO Sit\nSCHEDULED: <@0 10:00-11:00>" "10:00 ○ Sit to 11:00 post")
+    ("Hand in" "* TODO Hand in\nDEADLINE: <@0 15:00-16:00>" "15:00 ○ Hand in due to 16:00 post")
+    ("Handed" "* DONE Handed\nDEADLINE: <@0>" "due ✓ Handed post")
+    ("Overdue" "* TODO Overdue\nDEADLINE: <@-400>" "1y late ○ Overdue post")
+    ("Soon" "* NEXT Soon\nDEADLINE: <@3>" "in 3d ● Soon post")
+    ("Often" "* TODO Often\nSCHEDULED: <@-2 +1w>" "2d ago ○ Often post")
+    ("Trip" "* Trip\n<@-1>--<@3>" "◇ Trip 2/5 post")
+    ("Lapsed" "* Lapsed\n[@0 9:00]" "9:00 ◇ Lapsed inactive post")
+    ("REVIEW the" "* REVIEW the contract\n<@0>" "◇ REVIEW the contract post")
+    ("[#42]" "* TODO [#42] Ticket\nSCHEDULED: <@0>" "○ [#42] Ticket post")
+    ("[#ABC]" "* TODO [#ABC] Letters\nSCHEDULED: <@0>" "○ [#ABC] Letters post")
+    ("Rent" "* TODO [#A] Rent :home:\nSCHEDULED: <@0>" "○ Rent #A home post")
+    ("Under" "* TODO Parent :old:\nSCHEDULED: <@0>\n** TODO Under :own:\nSCHEDULED: <@0>" "○ Under own post")
+    ("Exercise" "* TODO [[https://example.org][Exercise]] daily :health:\nSCHEDULED: <@-1 .+2d>\n:PROPERTIES:\n:STYLE: habit\n:END:"
+     "○ Exercise daily ! health post")
+    ("Bob" "* TODO Names\n%%(diary-date t t t) Bob :50% at 9:15 :tag" "9:15 ◇ Bob :50% at :tag post")
+    ("Plain" "* TODO Top :old:\n** [#B] .Plain\n<@0>" "◇ .Plain #B post")
+    ("Lengthy" "* TODO Lengthy words on all there is to say of the room, twice over\nSCHEDULED: <@0>"
+     "○ Lengthy words on all there is to say of the room, twice over post"))
+  "Entries of an agenda, and what each looks like.")
+
+(defun org-presentation-rows-tests--source-of (table)
+  "An Org file of the entries in TABLE."
+  (concat "#+category: post\n"
+          (mapconcat (lambda (entry)
+                       (replace-regexp-in-string
+                        "@-?[0-9]+" (lambda (match) (org-presentation-rows-tests--day (string-to-number (substring match 1)))) (nth 1 entry) t t))
+                     table "\n")
+          "\n"))
+
+(ert-deftest org-presentation-rows-draw-what-org-says ()
+  "A row says what Org's line does, by the entry's own keywords, priorities and tags."
+  (let ((other (make-temp-file "rows" nil ".org" "#+todo: REVIEW | MERGED\n* REVIEW Other file\n")) (columns 120)
+        (source (org-presentation-rows-tests--source-of org-presentation-rows-tests--entries))
+        (org-agenda-skip-deadline-if-done nil) (org-agenda-include-inactive-timestamps t) (org-tags-match-list-sublevels 'indented)
+        (org-habit-preceding-days 4) (org-habit-following-days 2) (org-habit-graph-column 30)
+        (org-enforce-todo-dependencies t) (org-blocker-hook '(org-block-todo-from-children-or-siblings-or-parent)))
+    (cl-letf (((symbol-function 'org-presentation-rows-tests--source) (lambda () source))
+              ((symbol-function 'vc-fit-columns) (lambda () columns)))
+      (unwind-protect
+          (org-presentation-rows-tests--with-agenda t
+            (push other org-agenda-files)
+            (org-agenda-redo)
+            (should (equal (org-presentation-rows-tests--rows org-presentation-rows-tests--entries) org-presentation-rows-tests--entries))
+            (should (memq 'org-presentation-agenda-imminent (flatten-tree (org-presentation-rows-tests--faces "Overdue"))))
+            (should-not (memq 'org-presentation-agenda-imminent (flatten-tree (org-presentation-rows-tests--faces "Handed"))))
+            ;; Org's own face over a line is over all of its row, and `#' puts it there again.
+            (should (org-presentation-rows-tests--dim-p))
+            (mapc #'delete-overlay (overlays-in (point-min) (point-max)))
+            (org-agenda-dim-blocked-tasks)
+            (should (org-presentation-rows-tests--dim-p))
+            (org-presentation-rows-tests--moves (lambda (width) (setq columns width)))
+            (org-tags-view nil "old")
+            (let ((rows '(("Parent" "○ Parent old post") ("Under" "○ Under own post") ("Plain" "◇ .Plain #B post"))))
+              (should (equal (org-presentation-rows-tests--rows rows) rows)))
+            (fundamental-mode)
+            (should-not (seq-filter (lambda (overlay) (overlay-get overlay 'org-presentation-row)) (overlays-in (point-min) (point-max)))))
+        (when-let* ((buffer (get-file-buffer other))) (kill-buffer buffer))
+        (delete-file other)))))
+
+(defun org-presentation-rows-tests--moves (fit)
+  "Tag an entry, and move it to the next day.
+Its row has the title and the date, both cut where FIT makes it narrow."
+  (let ((day (org-presentation-rows-tests--day 1)) (title "Lengthy words on all there is to say of the room, twice over"))
+    (cl-flet ((row () (cadar (org-presentation-rows-tests--rows '(("Lengthy" ""))))))
+      (search-forward "Lengthy")
+      (org-agenda-set-tags "new" 'on)
+      (should (equal (row) (format "○ %s new post" title)))
+      (org-agenda-date-later 1)
+      (should (equal (row) (format "○ %s => %s" title day)))
+      (funcall fit 42)
+      (jit-lock-refontify)
+      (should (equal (row) (format "○ Lengthy wor… => %s …" (substring day 0 10))))
+      (funcall fit 120))))
 
 (provide 'org-presentation-rows-tests)
 ;;; org-presentation-rows-tests.el ends here

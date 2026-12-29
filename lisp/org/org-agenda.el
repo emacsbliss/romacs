@@ -4163,6 +4163,7 @@ dimming them."                   ;FIXME: The arg isn't used, actually!
         (if (= (point-max) (line-end-position))
             (goto-char (point-max))
 	  (move-beginning-of-line 2)))))
+  (when jit-lock-mode (jit-lock-refontify (point-min) (point-max)))
   (when (called-interactively-p 'interactive)
     (message "Dim or hide blocked tasks...done")))
 
@@ -4520,6 +4521,7 @@ items if they have an hour specification like [h]h:mm."
 			     (org-agenda-get-day-face date))
 	  (put-text-property s (1- (point)) 'org-date-line t)
 	  (put-text-property s (1- (point)) 'org-agenda-date-header t)
+	  (put-text-property s (1- (point)) 'format org-prefix-format-compiled)
 	  (put-text-property s (1- (point)) 'org-day-cnt day-cnt)
 	  (when todayp
 	    (put-text-property s (1- (point)) 'org-today t))
@@ -9786,6 +9788,9 @@ If FORCE-TAGS is non-nil, the car of it returns the new tags."
 	      (when mark (move-overlay mark (point) (+ 2 (point)))))
             (add-text-properties (line-beginning-position)
                                  (line-end-position) props)
+            ;; These are the old line's in PROPS.
+            (add-text-properties (line-beginning-position) (line-end-position)
+                                 (list 'tags tags 'txt (get-text-property 0 'txt new)))
 	    (when fixface
 	      (add-text-properties
                (line-beginning-position) (line-end-position)
