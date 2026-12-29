@@ -548,7 +548,7 @@ Its words go to the daemon, the tree following its answer."
                   (add-hook 'after-change-functions
                             (lambda (&rest _)
                               (let ((text (minibuffer-contents-no-properties)))
-                                (with-current-buffer tree (romacs-mail-tree--set-filter text))))
+                                (save-match-data (with-current-buffer tree (romacs-mail-tree--set-filter text)))))
                             nil t))
               (romacs-mail-find-over-window
                (lambda () (completing-read "Words or tag: " cands nil nil old 'romacs-mail-tree--filter-history))))
