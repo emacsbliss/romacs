@@ -92,9 +92,10 @@ You may want to include buffer names such as *Help*, *Apropos*,
                    finally return (< a b)))))
 
 (defun winner-win-data ()
-  ;; Essential properties of the windows in the selected frame.
+  ;; Essential properties of the windows in the selected frame, its buffer the
+  ;; cdr of each.  Two on one buffer that changed places are another configuration.
   (cl-loop for win in (winner-sorted-window-list)
-           collect (cons (window-edges win) (window-buffer win))))
+           collect (cons (cons win (window-edges win)) (window-buffer win))))
 
 ;; This variable is updated with the current window configuration
 ;; every time it changes.

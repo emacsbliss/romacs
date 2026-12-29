@@ -441,7 +441,7 @@ steers): each (TEXT IMAGES MESSAGES ARRIVALS), oldest first."
                             (gethash (romacs-agent-driver-approval-id (plist-get state :run) id)
                                      (romacs-agent-approvals session)))))
           ((gethash "type" line) (romacs-agent--codex-exec-context session line))
-          ((and method id) (list :state state))
+          ((and method id) (list :state state :cwd (romacs-agent-cwd session)))
           ((not method)
            (let ((options (romacs-agent-options session)))
              (list :state state :model (plist-get options :model) :mode (plist-get options :mode)

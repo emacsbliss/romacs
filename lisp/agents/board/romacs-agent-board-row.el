@@ -256,14 +256,27 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
               ((not (member objective (list "" (romacs-agent-summary-title summary))))))
     objective))
 
+(defun romacs-agent-board--request (row)
+  "Read ROW's request.  Keep only the id and tool from older records."
+  (when-let* ((ask (romacs-agent-summary-ask (plist-get row :summary))))
+    (if (eq (proper-list-p ask) 4) ask
+      (list (car-safe ask) (car-safe (cdr-safe ask))))))
+
+(defun romacs-agent-board--ask-text (ask)
+  "Show ASK on the row and card, naming tools for paths, URLs and MCP calls."
+  (let ((tool (cadr ask)) (text (nth 2 ask)))
+    (if (and text (or (eq (nth 3 ask) 'target) (and (stringp tool) (string-prefix-p "mcp__" tool))))
+        (concat (romacs-agent-rows-name tool t) " " text)
+      text)))
+
 (defun romacs-agent-board--ask (row)
   "What ROW asks of the user, or why it stopped, in a line."
-  (let* ((summary (plist-get row :summary)) (key (plist-get row :key)) (ask (romacs-agent-summary-ask summary)))
+  (let* ((summary (plist-get row :summary)) (key (plist-get row :key))
+         (ask (romacs-agent-board--request row)) (text (romacs-agent-board--ask-text ask)))
     (cond ((romacs-agent-board--worker-asks-p row) (concat "worker: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
           ((and (memq key '(failed unstarted))
                 (or (romacs-agent-summary-failure-reason summary) (romacs-agent-board--reply row))))
-          ((and (cddr ask) (not (string-blank-p (cddr ask))))
-           (if (string-search "\n" (cddr ask)) (romacs-first-line (cddr ask)) (cddr ask)))
+          ((and text (not (string-blank-p text))) (if (string-search "\n" text) (romacs-first-line text) text))
           ((cadr ask) (romacs-agent-rows-name (cadr ask) t))
           ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "Review plan")
           (t (nth 2 (romacs-agent-ui--state-of key))))))
@@ -271,7 +284,7 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
 (defun romacs-agent-board--ask-more (row)
   "How many lines more than its first ROW's own request has, in words, or nil."
   (when-let* (((memq (plist-get row :key) '(approval question)))
-              (text (cddr (romacs-agent-summary-ask (plist-get row :summary))))
+              (text (nth 2 (romacs-agent-board--request row)))
               (more (cl-count ?\n text)) ((> more 0)))
     (concat "+" (romacs-counted more "line"))))
 
@@ -305,9 +318,9 @@ request how many lines more it has."
          (left (romacs-agent-board--cut main (max 1 (- room (string-width (or suffix ""))))))
          (line (romacs-agent-board--align-right (concat romacs-agent-board--indent left suffix) right width t)))
     (when (eq (plist-get row :key) 'approval)
-      (let ((ask (romacs-agent-summary-ask (plist-get row :summary))))
-        (when (equal left (cddr ask))
-          (put-text-property 0 (length line) 'romacs-agent-board-approval (car ask) line))))
+      (let ((ask (romacs-agent-board--request row)))
+        (when (and (eq (nth 3 ask) 'command) (equal left (nth 2 ask)))
+          (put-text-property 0 (length line) 'romacs-agent-board-approval ask line))))
     (if (or (not (eq left main)) (not (equal right project)))
         (propertize line 'help-echo (substring-no-properties (concat main suffix " · " project)))
       line)))

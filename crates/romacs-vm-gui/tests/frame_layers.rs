@@ -95,6 +95,54 @@ fn layers_follow_the_selected_top_level_frame() {
     });
 }
 
+/// What a field says beside its input has the room of its own minibuffer's
+/// window, whichever frame changed or is selected: a toast that comes leaves
+/// the hint as long, a split of another top-level frame leaves the note where
+/// it is, as does a count that comes while that one is selected. A panel that
+/// alone got another width has it drawn for that.
+#[test]
+fn a_field_is_drawn_for_its_own_window_whichever_frame_changed() {
+    on_loadup(|vm| {
+        vm.eval_source("(progn (require 'romacs-complete) (require 'romacs-ui-field-read)
+            ;; This display has no fonts to measure, and nothing is read.
+            (fset 'default-font-width #'frame-char-width)
+            (fset 'minibuffer-prompt (lambda () \"> \"))
+            (setq F (selected-frame) G (make-frame '((name . \"two\") (width . 60))) C (romacs-complete--frame) M (minibuffer-window))
+            (set-frame-size C 900 40 t)
+            (set-window-buffer M (get-buffer-create \" *field-probe*\"))
+            (defun said ()
+              (with-current-buffer (window-buffer M)
+                (list (mapcar (lambda (o) (overlay-get o 'after-string)) romacs-ui-field--overlays)
+                      (and romacs-ui-field--note (overlay-get romacs-ui-field--note 'after-string)))))
+            (defun told (change)
+              (romacs--run-window-change-functions)
+              (setq runs 0)
+              (eval change t)
+              (romacs--run-window-change-functions)
+              (said))
+            (add-hook 'window-configuration-change-hook (lambda () (setq runs (1+ runs))))
+            (with-current-buffer (window-buffer M)
+              (setq romacs-ui-field--window M
+                    romacs-ui-field--how (list :hint (lambda () (format \"room %d\" (romacs-ui-field-room)))
+                                               :note (lambda () '(\"30 results\" . 20))))
+              (romacs-ui-field--refit (selected-window))
+              (romacs-ui-field--draw))
+            (setq S (told nil)))").unwrap();
+        assert_eq!(printed(vm, "(list (stringp (caar S)) (stringp (cadr S)))"), "(t t)");
+        // A toast's frame, a split of G, a count while G is selected.
+        assert_eq!(printed(vm, "(let ((same (lambda (now) (and (equal-including-properties S now) (eq (selected-frame) F)
+                                                    (eq (selected-window) (frame-first-window F))))))
+            (list (funcall same (told '(make-frame `((parent-frame . ,F) (minibuffer . ,M) (width . 5) (height . 1)))))
+                  (funcall same (told '(split-window (frame-root-window G))))
+                  (funcall same (progn (with-selected-frame G (with-current-buffer (window-buffer M) (romacs-ui-field-draw-note))) (said)))))"),
+            "(t t t)");
+        // The hook ran for the split, and drawing in it is no change of its own.
+        assert_eq!(printed(vm, "(list (progn (told '(split-window (frame-root-window G))) runs) (progn (told nil) runs))"), "(1 0)");
+        assert_eq!(printed(vm, "(let ((now (told '(set-frame-size C 700 40 t))))
+            (list (substring-no-properties (caar now)) (stringp (cadr now)) (equal-including-properties (cadr S) (cadr now))))"), "(\"room 64\" t nil)");
+    });
+}
+
 #[test]
 fn windmove_down_ignores_the_inactive_hosted_minibuffer() {
     on_loadup(|vm| {

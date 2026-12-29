@@ -257,7 +257,7 @@ as LEADING when there is text before that invocation."
        ("control_cancel_request"
         (list :owed (plist-get (romacs-agent-driver-state session) :owed)
               :approval (and (gethash (gethash "request_id" line) (romacs-agent-approvals session)) t)))
-       ("control_request" (list :owed (plist-get (romacs-agent-driver-state session) :owed)))
+       ("control_request" (list :owed (plist-get (romacs-agent-driver-state session) :owed) :cwd (romacs-agent-cwd session)))
        ("control_response"
         (let ((id (gethash "request_id" (gethash "response" line))))
           (list :state (romacs-agent-driver-state session) :interrupted (romacs-agent-interrupted session)

@@ -1,6 +1,8 @@
 ;;; window-change-tests.el --- Window change hooks -*- lexical-binding: t; -*-
 
 (require 'ert)
+(require 'cl-lib)
+(require 'window-x)
 
 (ert-deftest window-change-a-hook-may-delete-a-window-yet-to-be-visited ()
   (save-window-excursion
@@ -41,6 +43,34 @@
                     (romacs--run-window-change-functions))
                   (should (> left 0)))
               (when (frame-live-p frame) (delete-frame frame)))))))))
+
+;; Defects: a flip of equal windows tells no hook, a place counts as a size, or a resize,
+;; which moves its neighbours too, runs a hook twice.
+(ert-deftest window-change-tells-once-of-windows-that-only-moved ()
+  (save-window-excursion
+    (with-temp-buffer
+      (delete-other-windows)
+      (set-window-buffer nil (current-buffer))
+      (let* ((above (selected-window)) (below (split-window)) (log nil)
+             (told (lambda (change)
+                     (romacs--run-window-change-functions)
+                     (setq log nil)
+                     (funcall change)
+                     (romacs--run-window-change-functions)
+                     (let ((told (nreverse log)))
+                       (setq log nil)
+                       (romacs--run-window-change-functions)
+                       (should-not log)
+                       told))))
+        (add-hook 'window-state-change-functions (lambda (window) (push window log)) nil t)
+        (cl-letf (((default-value 'window-size-change-functions) (list (lambda (_) (push 'size log))))
+                  ((default-value 'window-state-change-functions) (list (lambda (_) (push 'state log))))
+                  ((default-value 'window-configuration-change-hook) (list (lambda () (push 'configuration log))))
+                  ((default-value 'window-state-change-hook) (list (lambda () (push 'state-hook log)))))
+          (should (equal (funcall told #'window-layout-flip-topdown)
+                         (list below above 'state 'configuration 'state-hook)))
+          (should (equal (funcall told (lambda () (window-resize below 2)))
+                         (list below above 'size 'state 'configuration 'state-hook))))))))
 
 (provide 'window-change-tests)
 ;;; window-change-tests.el ends here

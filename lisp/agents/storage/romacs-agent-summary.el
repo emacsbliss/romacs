@@ -439,7 +439,7 @@ T3 Code's words: a plan it offers waits on its user as an approval does.
 Stopped at its account's usage limit it is limited; idle with what it
 waits on (`romacs-agent-tools--waits') it is waiting, not completed."
   (let ((state (romacs-agent-summary-state summary)))
-    ;; An unloaded task's row says only 'ended for a cancellation.
+    ;; Another instance can cancel an ended session still loaded here.
     (cond ((or (romacs-agent-summary-cancelled summary)
                (and (eq state 'ended) (romacs-agent--cancelled-on-disk-p (romacs-agent-summary-dir summary))))
            "cancelled")
