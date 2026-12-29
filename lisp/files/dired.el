@@ -40,6 +40,7 @@
 ;; When bootstrapping dired-loaddefs has not been generated.
 (require 'dired-loaddefs nil t)
 (require 'dnd)
+(require 'romacs-dired-compact)
 
 
 ;;; Customizable variables
@@ -1415,6 +1416,10 @@ The return value is the target column for the file names."
               (insert-char ?\s distance 'inherit))
             (forward-line)))))))
 
+(defun dired--default-switches ()
+  "The switches of a listing that is given none."
+  (romacs-dired-compact-switches (connection-local-value dired-listing-switches)))
+
 (defun dired-internal-noselect (dir-or-list &optional switches mode)
   ;; If DIR-OR-LIST is a string and there is an existing dired buffer
   ;; for it, just leave buffer as it is (don't even call dired-revert).
@@ -1471,7 +1476,7 @@ The return value is the target column for the file names."
 	        ;; if it was the name of a directory at all.
 	        (file-name-directory dirname)))
       (or switches
-          (setq switches (connection-local-value dired-listing-switches)))
+          (setq switches (dired--default-switches)))
       (if mode (funcall mode)
         (dired-mode dir-or-list switches))
       ;; default-directory and dired-actual-switches are set now
@@ -1704,7 +1709,8 @@ BEG..END is the line where the file info is located."
   ;; is just before the actual filename, so we refrain from adding
   ;; spaces there (and within the filename as well, of course).
   (save-excursion
-    (let (file file-col other other-col)
+    (let ((buffer-invisibility-spec nil) ; Hidden details have columns too.
+          file file-col other other-col)
       ;; Check that there is indeed a file, and that there is another adjacent
       ;; file with which to align, and that additional spaces are needed to
       ;; align the filenames.
@@ -2950,7 +2956,7 @@ Keybindings:
   ;; Ignore dired-hide-details-* value of invisible text property by default.
   (when (eq buffer-invisibility-spec t)
     (setq buffer-invisibility-spec (list t)))
-  (romacs-set-page-default 120)
+  (romacs-dired-compact-setup)
   ;; The name as it stands: in Wdired it can be half a name.
   (romacs-list-select-lines
    (lambda () (when-let* ((start (dired-move-to-filename))) (buffer-substring-no-properties start (pos-eol)))))
@@ -2965,7 +2971,7 @@ Keybindings:
 			      (car dired-directory)
 			    dired-directory)))
   (setq-local dired-actual-switches
-              (or switches (connection-local-value dired-listing-switches)))
+              (or switches (dired--default-switches)))
   (setq-local font-lock-defaults
               '(dired-font-lock-keywords t nil nil beginning-of-line))
   (setq-local desktop-save-buffer 'dired-desktop-buffer-misc-data)
@@ -3486,27 +3492,27 @@ See options: `dired-hide-details-hide-symlink-targets',
 		 'dired-hide-details-update-invisibility-spec
 		 t)))
 
+(defun dired-details-hidden-p ()
+  "Whether this buffer hides details: `dired-hide-details-mode' is on, and
+Wdired is not there to edit the permissions."
+  (and dired-hide-details-mode
+       (not (and (derived-mode-p 'wdired-mode) (bound-and-true-p wdired-allow-to-change-permissions)))))
+
 (defun dired-hide-details-update-invisibility-spec ()
-  (funcall (if dired-hide-details-mode
-	       'add-to-invisibility-spec
-	     'remove-from-invisibility-spec)
-	   'dired-hide-details-detail)
-  (funcall (if (and dired-hide-details-mode
-		    dired-hide-details-hide-information-lines)
-	       'add-to-invisibility-spec
-	     'remove-from-invisibility-spec)
-	   'dired-hide-details-information)
-  (funcall (if (and dired-hide-details-mode
-		    dired-hide-details-hide-absolute-location)
-	       #'add-to-invisibility-spec
-	     #'remove-from-invisibility-spec)
-	   'dired-hide-details-absolute-location)
-  (funcall (if (and dired-hide-details-mode
-		    dired-hide-details-hide-symlink-targets
-		    (not (derived-mode-p 'wdired-mode)))
-	       'add-to-invisibility-spec
-	     'remove-from-invisibility-spec)
-	   'dired-hide-details-link))
+  (let ((hidden (dired-details-hidden-p)))
+    (pcase-dolist (`(,what . ,hide)
+                   `((dired-hide-details-detail . ,hidden)
+                     (dired-hide-details-information
+                      . ,(and hidden dired-hide-details-hide-information-lines))
+                     (dired-hide-details-absolute-location
+                      . ,(and hidden dired-hide-details-hide-absolute-location))
+                     (dired-hide-details-link
+                      . ,(and hidden dired-hide-details-hide-symlink-targets
+                              (not (or (romacs-dired-compact-p) (derived-mode-p 'wdired-mode)))))))
+      (remove-from-invisibility-spec what) ; Added again, it would be there twice.
+      (when hide (add-to-invisibility-spec what))))
+  (dired-filename-update-invisibility-spec)
+  (romacs-dired-compact-refresh))
 
 
 ;;; Functions to hide/unhide text
@@ -3514,11 +3520,11 @@ See options: `dired-hide-details-hide-symlink-targets',
 (defun dired-filename-update-invisibility-spec ()
   "Update `buffer-invisibility-spec' for filenames.
 Specifically, the filename invisibility spec is added in Dired
-buffers and removed in WDired buffers."
-  (funcall (if (derived-mode-p 'dired-mode)
-               'add-to-invisibility-spec
-             'remove-from-invisibility-spec)
-           '(dired-filename-hide . t)))
+buffers and removed in WDired buffers and from compact lines, which
+cut names to their own room."
+  (remove-from-invisibility-spec '(dired-filename-hide . t))
+  (when (and (derived-mode-p 'dired-mode) (not (romacs-dired-compact-p)))
+    (add-to-invisibility-spec '(dired-filename-hide . t))))
 
 (defun dired--find-hidden-pos (start end)
   (text-property-any start end 'invisible 'dired))
@@ -4070,6 +4076,13 @@ as returned by `dired-get-filename'.  LIMIT is the search limit."
 
 (defvar dired-find-subdir)
 
+(defun dired--parent-in-heading (heading)
+  "Where the line at HEADING has the name of the directory's parent, which
+\\`RET' goes to, or HEADING if it has none."
+  (save-excursion
+    (goto-char heading)
+    (if (re-search-forward "/\\([^/\n]+\\)/[^/\n]*:" (pos-eol) t) (match-beginning 1) heading)))
+
 ;; FIXME document whatever dired-x is doing.
 (defun dired-initial-position (dirname)
   "Return position of point in a new listing of DIRNAME.
@@ -4079,11 +4092,12 @@ Runs the hook `dired-initial-position-hook'."
   (and (featurep 'dired-x) dired-find-subdir
        (dired-goto-subdir dirname))
   (when dired-trivial-filenames
-    (dired-goto-next-nontrivial-file)
-    ;; An empty directory has none: its last entry, the parent's.
-    (unless (save-excursion (dired-move-to-filename))
-      (when-let* ((parent (save-excursion (forward-line -1) (dired-move-to-filename))))
-        (goto-char parent))))
+    (let ((heading (pos-bol)))
+      (dired-goto-next-nontrivial-file)
+      ;; An empty directory has none: its last entry, the parent's.
+      (unless (save-excursion (dired-move-to-filename))
+        (goto-char (or (save-excursion (forward-line -1) (dired-move-to-filename))
+                       (dired--parent-in-heading heading))))))
   (run-hooks 'dired-initial-position-hook))
 
 ;; These are hooks which make tree dired work.

@@ -12,6 +12,8 @@
 
 (require 'romacs-list)
 
+(declare-function romacs--claim-text "crates/romacs-vm/src/prims/turn_claims.rs" ())
+
 (defvar-local vc-fit--function nil "What fits the buffer's text to its windows again.")
 (defvar-local vc-fit--drawn nil "The columns the buffer's text was last fitted to, nil before it was
 drawn, or `unfinished' where that stopped midway.")
@@ -37,6 +39,7 @@ error stops is called for again."
   "Fit the buffer's text again if a window shows it in other columns: all of
 it, what a narrowing leaves out too."
   (when (and vc-fit--function vc-fit--drawn (not (eql vc-fit--drawn (vc-fit-columns))))
+    (romacs--claim-text) ; A command waiting in it goes on first, and leaves its point there.
     (save-restriction
       (widen)
       (vc-fit-draw vc-fit--function))))

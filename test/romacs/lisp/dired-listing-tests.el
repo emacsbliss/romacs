@@ -247,12 +247,17 @@
 ;; `dired-goto-next-nontrivial-file' skipped `.' and `..' and stopped on the
 ;; blank line after them, where RET is an error.
 (ert-deftest dired-empty-directory-starts-on-the-parent ()
-  "Point in an empty directory's listing is on its last entry."
+  "In an empty directory's listing RET goes up, with `..' listed or not."
   (let ((dir (make-temp-file "dired-empty" t)))
     (unwind-protect
-        (with-current-buffer (dired-noselect dir)
-          (should (equal (dired-get-filename 'no-dir t) ".."))
-          (kill-buffer))
+        (save-window-excursion
+          (dolist (switches '("-al" "-Al"))
+            (dired dir switches)
+            (let ((empty (current-buffer)))
+              (call-interactively (key-binding (kbd "RET") nil nil (point)))
+              (should (file-equal-p default-directory (file-name-directory dir)))
+              (kill-buffer)
+              (kill-buffer empty))))
       (delete-directory dir t))))
 
 ;; The search for a first file is also how an entry is put into a listing:
