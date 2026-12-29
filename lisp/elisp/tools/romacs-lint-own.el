@@ -118,23 +118,37 @@ assigns anywhere may hold a value of its own by then, and is left out."
 
 ;;;; Agent drivers
 
-(defun romacs-lint-own--harness-pattern (pattern)
-  "Whether PATTERN names a built-in harness literally."
-  (pcase pattern
-    (`(quote ,value)
-     (cl-intersection (if (proper-list-p value) value (list value)) '(claude codex agy)))
-    (`(or . ,alternatives)
-     (and (proper-list-p alternatives) (cl-some #'romacs-lint-own--harness-pattern alternatives)))))
+(defconst romacs-lint-own--harness-names '(claude codex agy))
 
-(defun romacs-lint-own--harness-test (call)
+(defun romacs-lint-own--harness-test (form &optional pattern depth)
+  "Look for a harness comparison in FORM, or a literal name in a PATTERN.
+DEPTH is the number of enclosing backquotes still quoting FORM."
+  (let ((depth (or depth 0)))
+    (cond
+     ((atom form) (and pattern (> depth 0) (memq form romacs-lint-own--harness-names)))
+     ((eq (car form) '\`) (romacs-lint-own--harness-test (cadr form) pattern (1+ depth)))
+     ((and (> depth 0) (memq (car form) '(\, \,@)))
+      (romacs-lint-own--harness-test (cadr form) pattern (1- depth)))
+     ;; In a backquoted pair even the tail can be literal or unquoted.
+     ((> depth 0)
+      (or (romacs-lint-own--harness-test (car form) pattern depth)
+          (romacs-lint-own--harness-test (cdr form) pattern depth)))
+     ((eq (car form) 'quote)
+      (and pattern (cl-intersection (romacs-lint-loops-symbols (cadr form)) romacs-lint-own--harness-names)))
+     (t (or (and (not pattern) (symbolp (car form)) (proper-list-p form)
+                 (romacs-lint-own--harness-call form))
+            (cl-loop while (consp form)
+                     thereis (romacs-lint-own--harness-test (pop form) pattern)))))))
+
+(defun romacs-lint-own--harness-call (call)
   "Whether CALL selects behavior by a literal harness symbol."
   (pcase (car call)
     ((or 'eq 'eql 'equal 'memq 'memql 'member 'cl-member)
-     (cl-some #'romacs-lint-own--harness-pattern (cdr call)))
+     (romacs-lint-own--harness-test (cdr call) t))
     ((or 'pcase 'pcase-exhaustive 'cl-case 'cl-ecase)
      (cl-loop for clause in (cddr call) for pattern = (car-safe clause)
-              thereis (romacs-lint-own--harness-pattern
-                       (if (memq (car call) '(cl-case cl-ecase)) (list 'quote pattern) pattern))))))
+              thereis (romacs-lint-own--harness-test
+                       (if (memq (car call) '(cl-case cl-ecase)) (list 'quote pattern) pattern) t)))))
 
 ;;;; One file
 
@@ -159,7 +173,7 @@ FILE belongs to the tree at ROOT.  Each finding is (LINE LEVEL WHAT)."
          (loaded (mapcan (lambda (entry) (romacs-lint-own--loads (cdr entry))) forms))
          findings guards lines)
     (pcase-dolist (`(,line . ,form) (romacs-lint-modules-flatten forms))
-      (let (git directory environment harness
+      (let (git directory environment
             (where (romacs-lint-modules--naming "in %s: " (romacs-lint-modules--form-name form))))
         (romacs-lint-modules-each-call
          form (lambda (call)
@@ -170,11 +184,10 @@ FILE belongs to the tree at ROOT.  Each finding is (LINE LEVEL WHAT)."
                   ((or 'process-environment 'with-environment-variables 'setenv) (setq environment t)))
                 (when-let* ((args (romacs-lint-own--git call)))
                   (setq git t directory (or directory (member "-C" args))))
-                (when (and agent (romacs-lint-own--harness-test call)) (setq harness t))
                 (when (romacs-lint-guard-tested call) (push (list line where call) guards))
                 (when-let* ((what (or (romacs-lint-own--declaration call loaded) (romacs-lint-own--environment call))))
                   (push (list line 'warning (concat where what)) findings))))
-        (when harness
+        (when (and agent (romacs-lint-own--harness-test form))
           (unless lines (setq lines (vconcat (split-string text "\n"))))
           (unless (string-match-p (rx "SMELL(harness-name):" (* blank) (not space))
                                   (romacs-lint-modules-comment line lines))

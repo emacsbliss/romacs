@@ -49,16 +49,24 @@ Most tasks have none, however long the log grows.")
 (defun romacs-agent-history--fill (harness handle direction budget)
   (romacs-agent-history--count-page harness (apply #'romacs--harness-log-fill handle direction budget)))
 
+(defun romacs-agent-history--audit-harness (object field)
+  "Read FIELD in OBJECT. Count an unrecognized driver without saving its name."
+  (or (romacs-agent--unread-harness object field)
+      (when (romacs-agent--string-field object field)
+        (romacs-agent--unread 'unknown "harness")
+        'unknown)))
+
 (defun romacs-agent-history--audit-journal-page (harness items)
   "Audit journal ITEMS starting in HARNESS. Return the last run's harness."
   (romacs-agent--each-record harness (row (romacs-agent--page-records items))
     (if (romacs-agent--note-p row "run")
-        (when-let* ((next (romacs-agent--unread-harness (gethash "note" row) "harness")))
+        (when-let* ((next (romacs-agent-history--audit-harness (gethash "note" row) "harness")))
           (setq harness next))
       (when-let* ((out (gethash "out" row))
                   ((hash-table-p out))
                   ((or (gethash "method" out) (gethash "type" out)))
-                  (decode (plist-get (romacs-agent--driver-of harness) :decode)))
+                  (driver (gethash harness romacs-agent--driver-table))
+                  (decode (plist-get (cdr driver) :decode)))
         (dolist (event (funcall decode 'out out nil))
           (romacs-agent--unknown harness event)))))
   harness)
@@ -91,9 +99,14 @@ Most tasks have none, however long the log grows.")
   "Return (HARNESS REASON COUNT) rows for native histories,
 Agy journals and journals of sessions that switched harnesses.
 Read configured instances in batch, including compressed rollouts."
+  ;; Batch callers may have loaded only the last run's driver.
+  (require 'romacs-agent-session)
   (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
         (places (cl-remove-if-not (lambda (p) (romacs-agent-history--native-scan-p (cadr p))) (romacs-agent-history--places)))
         romacs-agent-unread-function rows)
+    ;; Only registered drivers have space reserved by `romacs-agent--unread-key'.
+    ;; An unknown run can still have structural findings from the journal pager.
+    (puthash '(unknown "overflow") 0 romacs-agent--audit-counts)
     (dolist (place places)
       (romacs-agent-history--walk
        place nil
@@ -107,12 +120,14 @@ Read configured instances in batch, including compressed rollouts."
     (dolist (file (file-expand-wildcards (expand-file-name "*/journal.jsonl" (romacs-agent--state-root))))
       (when-let* ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" (file-name-directory file))))
                   ((hash-table-p manifest)))
-        (let ((start (romacs-agent--unread-harness manifest "startHarness"))
-              (current (romacs-agent--unread-harness manifest "harness")))
+        (let ((start (romacs-agent-history--audit-harness manifest "startHarness"))
+              (current (romacs-agent-history--audit-harness manifest "harness")))
           ;; A single-harness journal needs an audit only without a native transcript.
-          (when (or start (and current (not (romacs-agent-history--native-scan-p current))))
+          (when (or start (eq current 'unknown)
+                    (and current (not (romacs-agent-history--native-scan-p current))))
             (romacs-agent-history--audit-file (or start current) file t)))))
-    (maphash (lambda (key count) (push (append key (list count)) rows)) romacs-agent--audit-counts)
+    (maphash (lambda (key count) (when (> count 0) (push (append key (list count)) rows)))
+             romacs-agent--audit-counts)
     rows))
 
 (defun romacs-agent-history-import-for (session harness path)
