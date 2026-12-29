@@ -22,6 +22,7 @@
 (require 'romacs-agent-history-read)
 (require 'romacs-agent-log-render)
 (require 'romacs-agent-log-activity)
+(require 'romacs-agent-composer)
 
 (declare-function romacs-agent--fetch-ring "romacs-agent-journal" (session &optional query wait))
 (declare-function romacs-agent--replaying-p "romacs-agent-core" (session))
@@ -29,6 +30,10 @@
 (declare-function romacs-agent--ring-host-p "romacs-agent-journal" (session))
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
+
+(defvar-local romacs-agent-log--title nil "The title the chat's name was made from.")
+(defvar-local romacs-agent-log--preparing nil
+  "During a redraw, (EVENTS) received while the old chat is still visible.")
 
 ;;; Windows
 
@@ -98,38 +103,69 @@ that has no log."
      (romacs-agent-log--plan-before-active session (romacs-agent-history-segment-plan session t) path)
      path (romacs-agent--value (gethash "logEnd" meta)))))
 
-(defun romacs-agent-log--draw-ring-tail (session snap running)
-  "Draw SNAP, the last of SESSION's ring, whose turn is RUNNING; what is
-before it is read as asked."
-  (setq romacs-agent-log--ring (romacs-agent-log-ring-window (plist-get snap :after) nil (plist-get snap :entry)))
-  (romacs-agent-log--begin-at 'ring)
-  (romacs-agent-log--replay-ring session (plist-get snap :records) running romacs-agent-log--ring))
+(defun romacs-agent-log--prepare-plan (session plan &optional local)
+  "Read back to SESSION's newest page in PLAN, keeping missing rows.
+For a LOCAL chat with no page, prefer its journal when available."
+  (let ((left (reverse plan)) run page empty missing skip-import)
+    (while (and left (not page))
+      (setq run (pop left))
+      (let ((read (romacs-agent-history-open-run
+                   run :session session :selections romacs-agent-log--selections)))
+        (cond
+         ((or (null read) (romacs-agent-history-failure-p read))
+          (push (or read run) missing)
+          (when empty (setq left nil))
+          (when (and read local)
+            (setq skip-import (or skip-import
+                                  (romacs-agent-history-import-for
+                                   session (plist-get run :harness) (car (plist-get run :paths)))))))
+         ((or (car read) (cdr read)) (setq page read))
+         ;; Only contiguous readable logs of one harness form a run.
+         ;; A gap or a harness change ends an empty run.
+         ((eq (plist-get run :harness) (plist-get (car left) :harness)) (setq empty t))
+         (t (setq left nil)))))
+    (let* ((before (nreverse left))
+           (harness (plist-get run :harness))
+           (backup (and local (not page)
+                        (or (romacs-agent-log--fill-journal session skip-import)
+                            (and (or (romacs-agent-events-p session) (romacs-agent-imported session))
+                                 (romacs-agent-log--prepare-records session skip-import))))))
+      (when (or plan backup)
+        (cons (lambda ()
+                (when backup (funcall (car backup)))
+                (romacs-agent-log--draw-segment-plan session before harness page missing skip-import))
+              (or (cdr page) (cdr backup)))))))
+
+(defun romacs-agent-log--prepare-ring (session snap)
+  "Find a nonblank tail before changing the chat, returning (DRAW . HANDLE)."
+  (let* ((meta (plist-get snap :meta))
+         (running (romacs-agent-log--ring-running-p meta))
+         (records (plist-get snap :records))
+         (after (plist-get snap :after))
+         (window (and after (romacs-agent-log-ring-window after nil (plist-get snap :entry))))
+         (tail (and window (romacs-agent-log--prepare-tail session records running window)))
+         (blank (and window (not (romacs-agent-log-ring-window-started window))))
+         (romacs-agent-log-ring-records
+          (if blank (romacs-agent-log-ring-longer window (gethash "seq" meta 0)) romacs-agent-log-ring-records))
+         (longer (and blank (romacs-agent-log-ring-snapshot session))))
+    (if longer (romacs-agent-log--prepare-ring session longer)
+      (let* ((selections (romacs-agent-log--selection-index meta))
+             (logs (unless window
+                     (let ((romacs-agent-log--selections selections))
+                       (romacs-agent-log--prepare-plan session (romacs-agent-log--ring-plan session meta))))))
+        (cons (lambda ()
+                (romacs-agent-log--resume-tail selections window)
+                (when logs (funcall (car logs)))
+                (if tail
+                    (funcall tail)
+                  (when records (romacs-agent-log--replay-ring session records running)))
+                (romacs-agent-log--advance (max (gethash "seq" meta 0) (or (plist-get snap :asked) 0))))
+              (cdr logs))))))
 
 (defun romacs-agent-log--fill-ring (session snap)
-  "Fill the current chat for live ring SESSION from one atomic SNAP: its
-records alone when they are the ring's last, more being before them.
-Else reads `logPath' strictly up to SNAP's exact `logEnd' (earlier
-segments whole), then replays SNAP's ring records with no overlap.
-Then goes on with what the session was sent meanwhile."
-  (let* ((meta (plist-get snap :meta))
-         (records (plist-get snap :records))
-         (running (romacs-agent-log--ring-running-p meta)))
-    (setq romacs-agent-log--selections (romacs-agent-log--selection-index meta))
-    (if (plist-get snap :after)
-        (romacs-agent-log--draw-ring-tail session snap running)
-      (when-let* ((plan (romacs-agent-log--ring-plan session meta)))
-        (romacs-agent-log--draw-segment-plan session plan))
-      (when records
-        (romacs-agent-log--replay-ring session records running)))
-    (setq romacs-agent-log--seq (max romacs-agent-log--seq (gethash "seq" meta 0) (or (plist-get snap :asked) 0)))
-    (let* ((blank (and romacs-agent-log--ring (not (romacs-agent-log-ring-window-started romacs-agent-log--ring))))
-           (romacs-agent-log-ring-records
-            (if blank (romacs-agent-log-ring-longer romacs-agent-log--ring (gethash "seq" meta 0)) romacs-agent-log-ring-records))
-           (longer (and blank (romacs-agent-log-ring-snapshot session))))
-      ;; Unanswered, what is drawn stands: the line above it asks again.
-      (if (null longer) (romacs-agent-log--go-on session 0)
-        (romacs-agent-log--clear)
-        (romacs-agent-log--fill-ring session longer)))))
+  "Fill the current chat from SESSION's SNAP, then catch up with the host."
+  (funcall (car (romacs-agent-log--prepare-ring session snap)))
+  (romacs-agent-log--go-on session 0))
 
 (defun romacs-agent-log--ring-running-p (meta)
   "Whether the turn of a ring of META goes on."
@@ -257,23 +293,91 @@ shows already that comes after them.  RUNNING, they end in a turn."
   "Ask SESSION's host again for what the current chat, which waits, lacks."
   (let ((wait romacs-agent-log--awaited))
     (unless (funcall (romacs-agent-log-fill-wait-again wait))
-      (setq romacs-agent-log--awaited wait)
+      (romacs-agent-log--resume-wait wait)
       (romacs-agent-log--draw-ended session))))
 
-(defun romacs-agent-log--redraw-waited (session fill)
-  "Draw SESSION afresh in the current chat by calling FILL, then what came
-as it waited for its host."
-  (let ((events (romacs-agent-log-fill-wait-events romacs-agent-log--awaited)))
-    (romacs-agent-log--redraw
-     (lambda ()
-       (funcall fill)
-       (dolist (event (reverse events)) (romacs-agent-log-draw session event))
-       (when romacs-agent-log--awaited (setf (romacs-agent-log-fill-wait-events romacs-agent-log--awaited) events))))))
+(defun romacs-agent-log--redraw-session (session &optional snap)
+  "Prepare SESSION's log page before replacing the current chat from SNAP.
+Keep the old view on quit, failure or a newer redraw."
+  (let* ((chat (current-buffer))
+         (wait romacs-agent-log--awaited)
+         (pending (list (and wait (romacs-agent-log-fill-wait-events wait))))
+         page)
+    (setq romacs-agent-log--preparing pending)
+    (unwind-protect
+        (progn
+          (setq page (if snap (romacs-agent-log--prepare-ring session snap)
+                       (romacs-agent-log--prepare-local session nil)))
+          (when (and (eq chat (current-buffer)) (eq session romacs-agent-log--session)
+                     (eq pending romacs-agent-log--preparing))
+            (setq romacs-agent-log--preparing nil)
+            (romacs-agent-log--redraw
+             (lambda ()
+               (funcall (car page))
+               (dolist (event (reverse (car pending))) (romacs-agent-log--draw-live session event snap))))
+            (when snap
+              (romacs-agent-log--go-on session 0)
+              ;; Only unsequenced events have no record to bring them back
+              ;; if catching up itself needs another redraw.
+              (when-let* ((next romacs-agent-log--awaited))
+                (setf (romacs-agent-log-fill-wait-events next)
+                      (append (romacs-agent-log-fill-wait-events next)
+                              (cl-remove-if (lambda (e) (plist-get e :seq)) (car pending))))))))
+      (when (and (buffer-live-p chat) (eq pending (buffer-local-value 'romacs-agent-log--preparing chat)))
+        (with-current-buffer chat (setq romacs-agent-log--preparing nil)))
+      (romacs-agent-log-release-unclaimed chat (cdr page)))))
 
 (defun romacs-agent-log--draw-ended (session)
-  "Draw SESSION, its host gone, afresh in the current chat, which waits."
-  (romacs-agent-log--redraw-waited
-   session (lambda () (romacs-agent-log-source-fill romacs-agent-log--source session))))
+  "Draw SESSION afresh in the current chat once its host is gone."
+  (romacs-agent-log--redraw-session session))
+
+(defun romacs-agent-log--only-text-p (session event)
+  "Whether SESSION's EVENT, applied, brought the chat no more than text: a
+stream's increment (`romacs-agent--increments') that leaves what the
+separator says SESSION does.  What else the header and the queue's rows
+show comes with an event of its own, or by the clock."
+  (and (memq (plist-get event :type) romacs-agent--increments)
+       (equal (romacs-agent-log--doing session) romacs-agent-log--state)))
+
+(defun romacs-agent-log--draw-live (session event &optional snap)
+  "Draw SESSION's live EVENT once and update the chat header.
+During redraw from ring snapshot SNAP, leave jumps to
+`romacs-agent-log--go-on'. A record may have arrived after the host
+took the snapshot but before the redraw began."
+  (let* ((seq (plist-get event :seq))
+         (new (cond ((null seq) t)
+                    (snap (= seq (1+ romacs-agent-log--seq)))
+                    (t (> seq romacs-agent-log--seq)))))
+    (when new
+      (unless (and (eq session romacs-agent-log--session)
+                   (equal (romacs-agent-title session) romacs-agent-log--title))
+        (setq romacs-agent-log--title (romacs-agent-title session))
+        (romacs-agent-log--set-session session))
+      (romacs-agent-log-fill-live session event seq snap)
+      (romacs-agent-composer-observe-event (current-buffer) session event))
+    (unless (romacs-agent-log--only-text-p session event)
+      (when new (romacs-agent-log--separator))
+      (romacs-agent-log--header-show))
+    (when (and new (eq (car romacs-agent-log--state) 'working)) (romacs-agent-log--tick-start))))
+
+(defun romacs-agent-log-fill-live (session event seq &optional snap)
+  "Draw or queue SESSION's new EVENT with record number SEQ, if any.
+With SNAP, the ring still has to supply any missing records, even
+when a detach notice has arrived in the meantime."
+  ;; Keep the old view live if the read is quit. On success these
+  ;; events follow the snapshot, subject to the same sequence check.
+  (when romacs-agent-log--preparing (push event (car romacs-agent-log--preparing)))
+  (pcase (plist-get event :type)
+    ('ring-reattach (romacs-agent-log-fill-gap session (or (plist-get event :host-seq) 0)))
+    ((guard romacs-agent-log--awaited) (romacs-agent-log-fill-meanwhile session event))
+    ((guard (and seq (romacs-agent-log-fill-replay-p session))) (romacs-agent-log-fill-replayed session event))
+    (_ (romacs-agent-log-draw session event)
+       (cond ((and seq (plist-get event :last)) (romacs-agent-log--advance seq))
+             ;; Its connection ended: all it heard is drawn, records
+             ;; that say nothing at its end too.
+             ((and (not snap) (null seq) (eq (romacs-agent-state session) 'detached)
+                   (eq romacs-agent-log--source romacs-agent-log-local))
+              (romacs-agent-log--advance (romacs-agent-seq session)))))))
 
 (defun romacs-agent-log-fill-meanwhile (session event)
   "SESSION's EVENT came as the current chat waits for its host.  One of a
@@ -290,7 +394,7 @@ not answer: the user can."
 them.  Return nil when it has no such host."
   (romacs-agent-log--ask-host
    session (apply-partially #'romacs-agent-log-ring-await session)
-   (lambda (snap) (romacs-agent-log--redraw-waited session (lambda () (romacs-agent-log--fill-ring session snap))))))
+   (apply-partially #'romacs-agent-log--redraw-session session)))
 
 (defun romacs-agent-log--go-on (session upto &optional later)
   "Draw what SESSION was sent past what the current chat shows, seq UPTO at
@@ -319,7 +423,7 @@ the ring no longer holds all of them: the logs do."
       (romacs-agent-log--draw-missed session (plist-get snap :records)
                                      (or (< last (gethash "seq" meta 0)) (romacs-agent-log--ring-running-p meta))
                                      after)
-      (setq romacs-agent-log--seq (max last romacs-agent-log--seq))
+      (romacs-agent-log--advance last)
       (if (<= (max upto (romacs-agent-seq session)) romacs-agent-log--seq) (romacs-agent-log--go-on session upto)
         (run-at-time 0 nil (romacs-agent-log--while-waiting (lambda () (romacs-agent-log--go-on session upto t))))))))
 
@@ -368,6 +472,7 @@ from the harness transcript above them."
   (let ((end romacs-agent-log--from))
     (cond ((null end) (user-error "This chat shows the session from its start"))
           ((eq end 'ring) (romacs-agent-log--ring-earlier session))
+          ((eq end 'import) (romacs-agent-log--earlier-import session))
           ((eq end 'transcript) (romacs-agent-log--transcript-earlier session))
           (t (romacs-agent-log--records-earlier session end)))))
 
@@ -383,7 +488,10 @@ host no longer holds what the chat drew, its logs do: draw it afresh."
      ((and live (null snap)) (user-error "This session's host did not answer: try again"))
      ((not (and snap (romacs-agent-log-ring-window-started later)
                 (romacs-agent-ring-holds-p (plist-get snap :meta) (romacs-agent-log-ring-window-first later))))
-      (romacs-agent-log--redraw (lambda () (romacs-agent-log-source-fill romacs-agent-log--source session))))
+      (if (not live) (romacs-agent-log--redraw-session session)
+        (if-let* ((latest (romacs-agent-log-ring-snapshot session)))
+            (romacs-agent-log--redraw-session session latest)
+          (romacs-agent-log--await-ring session))))
      ((null (plist-get snap :records))
       (setq romacs-agent-log--from (romacs-agent-log--ring-to-log session (plist-get snap :meta)))
       (if romacs-agent-log--from (romacs-agent-log--transcript-earlier session)
@@ -412,79 +520,82 @@ harnesses it switched from, when its own keeps no log."
               (romacs-agent-events-journal-whole-p session))
     (romacs-agent-log--plan-before-active session (romacs-agent-history-segment-plan session))))
 
-(defun romacs-agent-log--fill-journal (session)
-  "Fill the current chat tail-first from SESSION's `journal.jsonl' via Rust.
-Returns non-nil when `journal.jsonl' existed and was paged: not when an
-imported session's holds no turn past SQLite's records
-\(`romacs-agent-events-journal-page'), nor a stopped one's past the logs
-before it (`romacs-agent-log--journal-before')."
+(defun romacs-agent-log--prepare-import (session)
+  "Prepare SESSION's import if its records start in this page."
+  (when-let* ((import (romacs-agent-imported session)))
+    (romacs-agent-log-prepare-imported session import)))
+
+(defun romacs-agent-log--fill-journal (session &optional skip-import)
+  "Prepare SESSION's journal as (DRAW . HANDLE).
+With SKIP-IMPORT, omit the import already reported as a gap."
   (when-let* ((dir (romacs-agent-dir session))
               (journal (expand-file-name "journal.jsonl" dir))
               ((and (file-exists-p journal) (not (file-directory-p journal))))
               (handle (condition-case nil (romacs--harness-log-open (list journal) 'journal) (error nil))))
-    (let ((keep nil))
+    (let (keep)
       (unwind-protect
           (let* ((page (romacs-agent-events-journal-read-page session handle romacs-agent-log--journal-budget))
                  (sqlite-end (plist-get page :sqlite-end))
                  (more (plist-get page :more))
                  (items (plist-get page :items))
                  (before (romacs-agent-log--journal-before session)))
-            ;; An imported session's journal with no turn past SQLite's:
-            ;; SQLite's last turns are read, then its journal past them.
+            ;; The journal may have no turns past SQLite or the preceding logs.
             (unless (and (or sqlite-end (and before (not more) (not (romacs-agent--live-host-p session))))
                          (not (romacs-agent-events-journal-turn-p items)))
-              (romacs-agent-log--keep-earlier-segments before)
-              (cond
-               (more
-                (setq keep t)
-                (let ((inhibit-quit t)) (romacs-agent-log--keep-transcript handle 'journal))
-                (romacs-agent-log--begin-at 'transcript))
-               (sqlite-end (romacs-agent-log--begin-at sqlite-end))
-               (before (romacs-agent-log--begin-at 'transcript)))
-              ;; The logs before it hold the transcript it was imported from.
-              (when (and (not more) (not sqlite-end) (not before) (romacs-agent-imported session))
-                (romacs-agent-log-draw-imported session (romacs-agent-imported session)))
-              (when items
-                (romacs-agent-log--replay-ring
-                 session (romacs-agent-events-journal-records items)
-                 (memq (romacs-agent-state session) '(running waiting-approval))))
-              (romacs-agent-log--sync-asks session)
-              t))
+              (let ((import (unless (or more sqlite-end before skip-import) (romacs-agent-log--prepare-import session)))
+                    (records (romacs-agent-events-journal-records items)))
+                (setq keep more)
+                (cons (lambda ()
+                        (romacs-agent-log--keep-earlier-segments before)
+                        (cond (more (romacs-agent-log--keep-transcript handle 'journal)
+                                    (romacs-agent-log--begin-at 'transcript))
+                              (sqlite-end (romacs-agent-log--begin-at sqlite-end))
+                              (before (romacs-agent-log--begin-at 'transcript))
+                              (import (romacs-agent-log-draw-prepared import)))
+                        (when records
+                          (romacs-agent-log--replay-ring
+                           session records (memq (romacs-agent-state session) '(running waiting-approval)))))
+                      (if more handle (cadr import))))))
         (unless keep (romacs-agent-history-close handle))))))
 
-(defun romacs-agent-log--fill-unavailable (session)
-  "Draw SESSION's missing-history note when its driver declares one."
-  (when-let* (((not (romacs-agent-events-p session)))
-              ((not (and (romacs-agent-dir session)
-                         (file-exists-p (expand-file-name "journal.jsonl" (romacs-agent-dir session))))))
-              (note (romacs-agent-history-unavailable-note session)))
-    (romacs-agent-log--note '(:journal t) note)
-    (romacs-agent-log--sync-asks session)
-    t))
+(defun romacs-agent-log--unavailable-note (session)
+  "Prepare SESSION's fallback note before drawing can replace the chat."
+  (unless (or (romacs-agent-events-p session)
+              (and (romacs-agent-dir session)
+                   (file-exists-p (expand-file-name "journal.jsonl" (romacs-agent-dir session)))))
+    (romacs-agent-history-unavailable-note session)))
+
+(defun romacs-agent-log--prepare-records (session &optional skip-import)
+  "Read SESSION's legacy records with their imported prefix unless SKIP-IMPORT."
+  (let* ((from (romacs-agent-tail-start session romacs-agent-log-turns romacs-agent-log-records))
+         (draw (romacs-agent-log--replay session from nil t))
+         (import (unless (or from skip-import) (romacs-agent-log--prepare-import session))))
+    (cons (lambda ()
+            (romacs-agent-log--begin-at from)
+            (when import (romacs-agent-log-draw-prepared import))
+            (funcall draw))
+          (cadr import))))
+
+(defun romacs-agent-log--prepare-local (session live)
+  "Prepare SESSION's local tail, with LIVE indicating a running host."
+  (let* ((plan (unless live (romacs-agent-history-segment-plan session)))
+         (paged (romacs-agent-history-paged-p (romacs-agent-harness session)))
+         (note (unless live (romacs-agent-log--unavailable-note session)))
+         (page (or (and (not paged) (romacs-agent-log--fill-journal session))
+                   (romacs-agent-log--prepare-plan session plan t)
+                   (romacs-agent-log--prepare-records session))))
+    (cons (lambda ()
+            (funcall (car page))
+            (when (and note (not romacs-agent-log--from) (= (point-min) romacs-agent-log--end))
+              (romacs-agent-log--note '(:journal t) note))
+            (romacs-agent-log--sync-asks session))
+          (cdr page))))
 
 (cl-defmethod romacs-agent-log-source-fill ((_source romacs-agent-log-local-source) session)
-  "Draw SESSION's last turns: from harness logs plus host ring for a live
-ring host, from harness logs for a stored paged session, from `journal.jsonl'
-via the Rust tail pager, else from legacy records."
-  (let* ((live (romacs-agent--live-host-p session))
-         (plan (unless live (romacs-agent-history-segment-plan session))))
-    (cond
-     ((and live (romacs-agent--ring-host-p session) (romacs-agent-log--fill-live session)))
-     ;; Logs, if any, are of the harnesses it switched from.
-     ((and (not (romacs-agent-history-paged-p (romacs-agent-harness session)))
-           (romacs-agent-log--fill-journal session)))
-     ((and plan (romacs-agent-log--draw-segment-plan session plan))
-      (romacs-agent-log--sync-asks session))
-     ((romacs-agent-log--fill-journal session))
-     ((and (not live) (romacs-agent-log--fill-unavailable session)))
-     (t
-      (let* ((from (romacs-agent-tail-start session romacs-agent-log-turns romacs-agent-log-records)))
-        (romacs-agent-log--begin-at from)
-        ;; From its start: an imported session's harness transcript first.
-        (when-let* (((null from)) (imported (romacs-agent-imported session)))
-          (romacs-agent-log-draw-imported session imported))
-        (romacs-agent-log--replay session from nil)
-        (romacs-agent-log--sync-asks session))))))
+  "Draw SESSION's last turns from its ring, harness logs, journal or older records."
+  (let ((live (romacs-agent--live-host-p session)))
+    (unless (and live (romacs-agent--ring-host-p session) (romacs-agent-log--fill-live session))
+      (funcall (car (romacs-agent-log--prepare-local session live))))))
 
 (provide 'romacs-agent-log-fill)
 ;;; romacs-agent-log-fill.el ends here

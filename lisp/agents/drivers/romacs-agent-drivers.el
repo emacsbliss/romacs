@@ -255,7 +255,11 @@ instances) is derived again when it changes.")
   :external-reply-line (ADDRESS)   optional: reply instruction line for an
       external peer at ADDRESS on this harness;
   :history PLIST   optional transcript reader.  :files (DIRECTORY LIMIT)
-      returns (PATH SIZE MTIME) rows; :find (DIRECTORY ID) returns a path
+      returns (PATH SIZE MTIME) rows. :source-path (PATH) follows a
+      saved file across compression and resume. :read-path (SOURCE) returns a
+      temporary path for reading only; :plain-path (SOURCE) the path
+      written on resume; :import-paths (SOURCE) lists the names under which
+      it may have been imported. :find (DIRECTORY ID) returns a source path
       or nil.  :find-from (DIRECTORY ID CWD), optional, returns the same
       for a session run in CWD, a hint of where to look first, or nil
       when it has none.  :keep (OBJECT) selects parsed JSON lines.  :describe
@@ -329,6 +333,56 @@ that `require' can locate on `load-path'."
 
 (defun romacs-agent--harness-get (session key)
   (plist-get (romacs-agent--driver session) key))
+
+(defun romacs-agent-history--get (harness key)
+  "How HARNESS's history is read: its driver's :history KEY."
+  (plist-get (plist-get (romacs-agent--driver-of harness) :history) key))
+
+(define-error 'romacs-agent-history-unreadable "Cannot read history" 'user-error)
+
+(define-error 'romacs-agent-history-evicted "Decoded history was evicted" 'romacs-agent-history-unreadable)
+
+(cl-defstruct (romacs-agent-history-failure (:copier nil))
+  "The original error of a segment already counted as unreadable."
+  error)
+
+(defun romacs-agent-history-read-segment (harness reader &rest args)
+  "Read one HARNESS segment with READER and ARGS.
+Return its result or a counted failure, never a synthetic event.
+A quit cancels the caller and is not a failure."
+  (condition-case err
+      (apply reader args)
+    ((romacs-agent-history-unreadable file-error)
+     (romacs-agent--unread harness "unreadable")
+     (make-romacs-agent-history-failure :error err))))
+
+(defun romacs-agent-history-require (read)
+  "Return READ, propagating its original error if the segment is required."
+  (if (romacs-agent-history-failure-p read)
+      (let ((err (romacs-agent-history-failure-error read))) (signal (car err) (cdr err)))
+    read))
+
+(defun romacs-agent-history-gap-p (read)
+  "Whether READ marks a missing or failed log, leaving other sources to try."
+  (or (eq read 'gone) (romacs-agent-history-failure-p read)))
+
+(defun romacs-agent-history-gap (read &optional kind)
+  "Present a failed or gone READ as one visible gap of KIND, else return READ."
+  (let ((text (cond ((eq read 'gone) "History log missing")
+                    ((romacs-agent-history-failure-p read) "Gap in history: unreadable log"))))
+    (if text (list (list (list :type (or kind 'status) :text text))) read)))
+
+(defun romacs-agent-history-log-key (harness path)
+  "The writable name of HARNESS's PATH, independent of compression."
+  (funcall (or (romacs-agent-history--get harness :plain-path) #'identity) path))
+
+(defun romacs-agent-history-path (harness source &optional read)
+  "The current source for HARNESS's SOURCE, or with READ its readable copy.
+The latter is for an immediate read only. Never save it."
+  (let* ((resolve (romacs-agent-history--get harness :source-path))
+         (path (if resolve (funcall resolve source) source))
+         (prepare (and read (romacs-agent-history--get harness :read-path))))
+    (if prepare (funcall prepare path) path)))
 
 (defvar romacs-agent--unread-seen (make-hash-table :test #'equal))
 (defvar romacs-agent--audit-counts nil)
@@ -561,6 +615,15 @@ epoch, a decimal integer, exact either side of it (a JSON number rounds)."
   "The identity of HARNESS's conversation NATIVE in CONFIG-DIR: two
 configuration directories can hold the same id."
   (format "%s\n%s\n%s" harness (romacs-agent--home harness config-dir) native))
+
+(defun romacs-agent-history-keys (item)
+  "Return (NATIVE-KEY . IMPORT-PATHS) for a transcript listing ITEM."
+  (let* ((harness (plist-get item :harness))
+         (id (plist-get item :id))
+         (path (plist-get item :path))
+         (names (romacs-agent-history--get harness :import-paths)))
+    (cons (and id (romacs-agent--native-key harness (plist-get item :config-dir) id))
+          (if names (funcall names path) (list path)))))
 
 (defun romacs-agent--import-id (harness config-dir native)
   "The session id of HARNESS's conversation NATIVE in CONFIG-DIR, imported:

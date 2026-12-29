@@ -154,7 +154,10 @@ impl RingStore {
 
     fn sync_log_evidence(&mut self) {
         let Some(path) = self.log_path.as_deref() else { return };
-        let size = log_size(Some(path));
+        // Codex can replace the plain log with an archive. Only a
+        // successful stat can prove that the verified prefix shrank.
+        let Ok(meta) = std::fs::metadata(path) else { return };
+        let size = meta.len();
         if size < self.verified_log_offset {
             self.verified_log_offset = 0;
             self.seen_uuids.clear();

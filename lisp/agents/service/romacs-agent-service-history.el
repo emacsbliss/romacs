@@ -28,7 +28,6 @@
 (declare-function romacs-agent-service--last-seq "romacs-agent-service-subscriptions" (session))
 (declare-function romacs-agent--live-host-p "romacs-agent-relay" (session))
 (declare-function romacs-agent--ring-host-p "romacs-agent-journal" (session))
-(declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
 
 (defconst romacs-agent-service--catch-up 4000
   "The most records a history read after a place spans: further behind,
@@ -287,50 +286,53 @@ Returns `reset', `empty', or (FROM-SEQ START-BYTE REPORT-FROM)."
 
 ;;; Ring host and native harness transcript backend
 
-(defun romacs-agent-service-history--indexed-runs (plan)
-  "Annotate `paged' segments of PLAN with cumulative virtual byte ranges."
-  (let ((offset 0) (runs nil))
+(defun romacs-agent-service-history--length (harness entry)
+  "Decoded bytes of HARNESS log ENTRY, or `gone' if it vanished."
+  (or (and (consp entry) (cdr entry))
+      (when-let* ((info (romacs-agent-history-inspect harness (if (consp entry) (car entry) entry))))
+        (file-attribute-size (cdr info)))
+      'gone))
+
+(defun romacs-agent-service-history--indexed-runs (plan &optional prior end)
+  "Index PLAN by decoded bytes, up to END on a prior read.
+A gap retains the length measured for that log, or one byte if it was
+already unreadable at open. Only a fresh opening replaces a gap."
+  (let ((offset 0) runs)
     (dolist (seg plan)
-      (when (eq (plist-get seg :kind) 'paged)
-        (let ((files nil) (start offset))
-          (dolist (entry (plist-get seg :paths))
-            (let* ((path (if (consp entry) (car entry) entry))
-                   (bound (and (consp entry) (cdr entry)))
-                   (len (and (stringp path) (file-readable-p path)
-                             (or bound (file-attribute-size (file-attributes path))))))
-              (when (and (integerp len) (> len 0))
-                (push (cons path len) files)
-                (setq offset (+ offset len)))))
-          (when files
-            (push (list :harness (plist-get seg :harness) :start start :end offset :files (nreverse files))
-                  runs)))))
+      (dolist (entry (plist-get seg :paths))
+        (when (or (null end) (< offset end))
+          (let* ((harness (plist-get seg :harness))
+                 (path (if (consp entry) (car entry) entry))
+                 (key (romacs-agent-history-log-key harness path))
+                 (old (and (eq harness (plist-get (car prior) :harness))
+                           (equal key (plist-get (car prior) :key)) (pop prior)))
+                 (read (or (plist-get old :gap)
+                           (romacs-agent-history-read-segment
+                            harness #'romacs-agent-service-history--length harness entry)))
+                 (gap (unless (integerp read) read))
+                 (length (cond ((not gap) read)
+                               (old (- (plist-get old :end) (plist-get old :start)))
+                               (t 1))))
+            (when (> length 0)
+              (push (list :harness harness :key key :start offset :end (+ offset length)
+                          :files (list (cons path length)) :gap gap) runs)
+              (cl-incf offset length))))))
     (nreverse runs)))
 
-(defun romacs-agent-service-history--slice-run (runs end-byte)
-  "Pick the last run in RUNS starting before END-BYTE (nil: full end).
-Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
-  (let* ((limit (or end-byte (and runs (plist-get (car (last runs)) :end))))
-         (target (and limit (> limit 0)
-                      (cl-find-if (lambda (r) (< (plist-get r :start) limit)) (reverse runs)))))
-    (when target
-      (let ((rem (- limit (plist-get target :start))) (sliced nil))
-        (dolist (file (plist-get target :files))
-          (when (> rem 0)
-            (let ((take (min rem (cdr file))))
-              (push (cons (car file) take) sliced)
-              (setq rem (- rem take)))))
-        (when sliced
-          (list :harness (plist-get target :harness)
-                :start (plist-get target :start)
-                :files (nreverse sliced)))))))
+(defun romacs-agent-service-history--prefix (runs end)
+  "File coordinates of RUNS needed at END, ignoring later growth."
+  (cl-loop for run in runs while (< (plist-get run :start) end)
+           collect (list (plist-get run :harness) (plist-get run :key)
+                         (plist-get run :start) (min end (plist-get run :end)))))
 
-(defun romacs-agent-service-history--item-offset (files item)
-  "Virtual byte offset within a run for Rust log ITEM `(KIND SEG OFF ...)'."
-  (let ((seg (nth 1 item)) (off (nth 2 item)) (sum 0) (idx 0))
-    (dolist (file files)
-      (when (< idx seg) (setq sum (+ sum (cdr file))))
-      (setq idx (1+ idx)))
-    (+ sum off)))
+(defun romacs-agent-service-history--slice-run (runs end-byte)
+  "Pick the last run in RUNS starting before END-BYTE (nil: full end)."
+  (when-let* ((limit (or end-byte (plist-get (car (last runs)) :end)))
+              (run (cl-find-if (lambda (r) (< (plist-get r :start) limit)) runs :from-end t))
+              (start (plist-get run :start))
+              (path (caar (plist-get run :files))))
+    (list :harness (plist-get run :harness) :start start :run run
+          :files (list (cons path (- (min limit (plist-get run :end)) start))))))
 
 (defun romacs-agent-service-history--pack-events (ops session harness events base-seq max-seq)
   "Encode HARNESS transcript EVENTS of SESSION as bounded units from BASE-SEQ."
@@ -353,29 +355,39 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
            while (and (plist-get page :hole) (null (plist-get page :items)))
            finally return page))
 
+(defun romacs-agent-service-history--read-files (harness files)
+  "Read one HARNESS page from FILES and release its handle."
+  (when-let* ((handle (romacs-agent-history-log-open harness files)))
+    (unwind-protect (romacs-agent-service-history--fill-up harness handle)
+      (romacs-agent-history-close handle))))
+
 (defun romacs-agent-service-history--read-run-page (ops session slice below max-seq)
   "Read one tail page from SLICE for SESSION, returning (:units :from :next-end)."
   (let* ((harness (plist-get slice :harness))
          (files (plist-get slice :files))
          (run-start (plist-get slice :start))
-         (handle (condition-case nil (romacs--harness-log-open files harness) (error nil))))
-    (if (not handle)
-        (list :units nil :from nil :next-end nil)
-      (unwind-protect
-          (let* ((page (romacs-agent-service-history--fill-up harness handle))
-                 (items (plist-get page :items))
-                 (hole (plist-get page :hole))
-                 (first-pos (+ run-start (romacs-agent-service-history--item-offset files (plist-get page :before))))
-                 (events (if (and hole (null items))
-                             (list '(:type status :text "Gap in history: oversized record or hidden entries"))
-                           (romacs-agent-history-decode-page harness items :above hole :below below :session session)))
-                 (next-end (cond ((and hole (> first-pos 0)) first-pos)
-                                 ((> run-start 0) run-start)))
-                 (from-seq (and next-end (- next-end romacs-agent-service--transcript-zero)))
-                 (base-seq (or from-seq (- first-pos romacs-agent-service--transcript-zero)))
-                 (units (romacs-agent-service-history--pack-events ops session harness events base-seq max-seq)))
-            (list :units units :from from-seq :next-end next-end))
-        (romacs-agent-history-close handle)))))
+         (first-pos run-start)
+         (run (plist-get slice :run))
+         (gap (plist-get run :gap))
+         (read (or gap (romacs-agent-history-read-segment
+                        harness #'romacs-agent-service-history--read-files harness files)
+                   'gone))
+         (page (and (listp read) read))
+         (items (plist-get page :items))
+         (hole (plist-get page :hole)))
+    ;; Opening may fail after measurement. Keep the span already promised.
+    (if page (cl-incf first-pos (nth 2 (plist-get page :before)))
+      (plist-put run :gap read))
+    (let* ((events (cond ((not page) (car (romacs-agent-history-gap read)))
+                         ((and hole (null items))
+                          (list '(:type status :text "Gap in history: oversized record or hidden entries")))
+                         (t (romacs-agent-history-decode-page harness items :above hole :below below :session session))))
+           (next-end (cond ((and hole (> first-pos 0)) first-pos)
+                           ((> run-start 0) run-start)))
+           (from-seq (and next-end (- next-end romacs-agent-service--transcript-zero)))
+           (base-seq (or from-seq (- first-pos romacs-agent-service--transcript-zero)))
+           (units (romacs-agent-service-history--pack-events ops session harness events base-seq max-seq)))
+      (list :units units :from from-seq :next-end next-end))))
 
 (defun romacs-agent-service-history--read-transcript (ops session runs end-byte below max-seq)
   "Read a non-empty transcript page from RUNS ending at END-BYTE."
@@ -420,17 +432,25 @@ An error in THEN is what RESPOND is given."
   "SESSION's page of harness logs ending at UPTO, a transcript's place, or
 at the logs' end: where its ring's records begin, by its META, if any."
   (let* ((earlier (< upto 0))
-         (plan (if meta
-                   (romacs-agent-history-bound-plan
-                    (romacs-agent-history-segment-plan session t)
-                    (romacs-agent--value (gethash "logPath" meta))
-                    (romacs-agent--value (gethash "logEnd" meta)))
-                 (romacs-agent-history-segment-plan session)))
-         (runs (romacs-agent-service-history--indexed-runs plan)))
-    (and runs
-         (romacs-agent-service-history--read-transcript
-          ops session runs (and earlier (+ upto romacs-agent-service--transcript-zero 1))
-          earlier (if earlier upto -1)))))
+         (end (and earlier (+ upto romacs-agent-service--transcript-zero 1)))
+         (index (plist-get ops :index))
+         (prior (and end (car index)))
+         (runs (if (plist-member ops :runs) (plist-get ops :runs)
+                 (romacs-agent-service-history--indexed-runs
+                  (if meta
+                      (romacs-agent-history-bound-plan
+                       (romacs-agent-history-segment-plan session t)
+                       (romacs-agent--value (gethash "logPath" meta))
+                       (romacs-agent--value (gethash "logEnd" meta)))
+                    (romacs-agent-history-segment-plan session))
+                  prior end))))
+    (if (and end index
+             (not (and prior (equal (romacs-agent-service-history--prefix prior end)
+                                    (romacs-agent-service-history--prefix runs end)))))
+        '(:reset t)
+      (when index (setcar index runs))
+      (and runs (romacs-agent-service-history--read-transcript
+                 ops session runs end earlier (if earlier upto -1))))))
 
 (defun romacs-agent-service-history--after-logs (ops session meta upto units)
   "UNITS, from the first record SESSION's ring of META or its journal
@@ -491,7 +511,8 @@ logs do not end there, as when a turn read back from has ended since."
     (let ((page (romacs-agent-service-history--log-page ops session meta upto)))
       (romacs-agent-service-history--reply
        rpc ops session upto epoch (plist-get page :units)
-       (not (equal (funcall (plist-get ops :epoch) session) epoch)) (plist-get page :from)))))
+       (or (plist-get page :reset) (not (equal (funcall (plist-get ops :epoch) session) epoch)))
+       (plist-get page :from)))))
 
 (defun romacs-agent-service-history--transcript-page (rpc ops session upto records epoch)
   "Serve an initial or earlier transcript page through UPTO for SESSION, no
@@ -538,7 +559,14 @@ Returns either a JSON-RPC reply hash-table or an async responder function."
            (or (romacs-agent-events-journal-whole-p session)
                (and (not (romacs-agent-history-paged-p (romacs-agent-harness session)))
                     (<= (or (romacs-agent-events--first-seq journal) most-positive-fixnum) upto))
-               (not (romacs-agent-history-segment-plan session))))
+               (and (>= upto 0)
+                    (let ((runs (romacs-agent-service-history--indexed-runs
+                                 (romacs-agent-history-segment-plan session))))
+                      (setq ops (cl-list* :runs runs ops))
+                      ;; A partial journal can overlap any readable run.
+                      (or (null runs)
+                          (and (cl-every (lambda (run) (plist-get run :gap)) runs)
+                               (<= (or (romacs-agent-events--first-seq journal) most-positive-fixnum) upto)))))))
       (romacs-agent-service-history--journal rpc ops session journal upto after turns records epoch))
      (t
       (romacs-agent-service-history--transcript rpc ops session upto after records epoch)))))

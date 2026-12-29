@@ -16,6 +16,7 @@
 (defmacro romacs-agent-unread--fixture (&rest body)
   (declare (indent 0))
   `(let* ((dir (make-temp-file "unread" t))
+          (process-environment (copy-sequence process-environment))
           (id "01010101-1010-1010-1010-101010101010")
           (claude (expand-file-name (concat "projects/sample/" id ".jsonl") dir))
           (codex (expand-file-name (concat "sessions/2026/01/01/rollout-" id ".jsonl") dir))
@@ -52,7 +53,26 @@
               "\"content\":[{\"type\":\"output_text\",\"text\":\"answer\"}]}}\n"
               "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"FutureItem\"}}}\n"
               "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n"))
-    (let ((file-name-handler-alist nil)) (make-empty-file (concat codex ".zst")))
+    ;; A plain sibling wins over a broken archive. A separate compressed
+    ;; rollout contains a session header and one unknown ArchivedItem.
+    (let ((file-name-handler-alist nil)
+          (coding-system-for-write 'no-conversion)
+          (archive (concat (string-replace id "02020202-2020-2020-2020-202020202020" codex) ".zst")))
+      (setenv "XDG_CACHE_HOME" (expand-file-name "cache" dir))
+      (make-empty-file (concat codex ".zst"))
+      (write-region
+       (base64-decode-string
+        (concat
+         "KLUv/QRYdQMAckYVGYC3Ovb9R8KJmNpGOJbFDGr67eE40JgCFgLE7jqvA/zBCssgKMbrC5dtpbwyws"
+         "ukxo8Tuw4YGQ/LxeaYAzjGyMicIKNqBaKci5U+k9HYe39GvkPUSQgAQxlAc3fHDGgojw5rBQRA6VoN"
+         "rgyDti2n"))
+       nil archive nil 'silent)
+      ;; An archived conversation remains auditable after leaving the board.
+      (let ((folder (expand-file-name "archived_sessions/" dir)))
+        (make-directory folder)
+        (copy-file archive folder)
+        (with-temp-file (expand-file-name "rollout-old.jsonl" folder)
+          (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"ArchivedEvent\"}}\n"))))
     (dotimes (_ 2)
       (let ((handle (romacs--harness-log-open (list codex) 'codex)))
         (unwind-protect (romacs-agent-history-page 'codex handle)
@@ -61,8 +81,10 @@
       (should (= (cl-count "FutureItem" issues :key (lambda (ev) (plist-get (cddr ev) :reason)) :test #'equal) 1))
       (let ((rows (romacs-agent-history-audit)))
         (dolist (row '((claude "queued_command" 1) (claude "invalid" 1)
-                       (codex "FutureItem" 1) (codex "compressed" 1)))
+                       (codex "FutureItem" 1) (codex "ArchivedItem" 2) (codex "ArchivedEvent" 1)))
           (should (member row rows)))
+        (dolist (name '("unreadable" "compressed"))
+          (should-not (assoc name (mapcar #'cdr rows))))
         (should-not (string-match-p "SECRET\\|task_started\\|file-history-snapshot" (prin1-to-string rows)))))
     (should (= (cl-count "FutureItem" issues :key (lambda (ev) (plist-get (cddr ev) :reason)) :test #'equal) 1))
     (should-not (cl-some #'cadr issues))

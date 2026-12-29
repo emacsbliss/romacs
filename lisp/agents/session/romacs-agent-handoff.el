@@ -183,24 +183,37 @@ every sender."
                           (romacs-agent-reply-text (plist-get item :harness) (plist-get item :text)))
              unless (and text (string-blank-p text)) collect (if text (list :role 'assistant :text text) item))))
 
+(declare-function romacs-agent-history--find-from "romacs-agent-history-scan" (harness dir id cwd))
 (declare-function romacs-agent-history-events "romacs-agent-history-read")
 (declare-function romacs-agent-history-opening "romacs-agent-history-read" (harness imported))
 
-(defun romacs-agent-handoff--transcript (harness transcript)
+(defun romacs-agent-handoff--read-transcript (harness transcript)
   "Read TRANSCRIPT through HARNESS, preserving context and the first request."
   (require 'romacs-agent-history-read)
   (let ((read (romacs-agent-history-events harness transcript)))
+    (unless read (signal 'romacs-agent-history-unreadable '("Transcript not found. Start a new session or use /clear to discard the history")))
     (append (when-let* ((cut (cdr read))
                         (prefix (if (integerp cut) (cons :size (cons cut transcript)) transcript))
                         (opening (romacs-agent-history-opening harness prefix)))
               (append opening '((:type gap :text "earlier turns of this thread left out"))))
             (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read)))))
 
+(defun romacs-agent-handoff--transcript (harness transcript &optional later)
+  "Read TRANSCRIPT, tolerating a gap only if LATER has a readable turn."
+  (let ((read (romacs-agent-history-read-segment
+               harness #'romacs-agent-handoff--read-transcript harness transcript)))
+    (if (and (romacs-agent-history-failure-p read)
+             (cl-some (lambda (item) (memq (plist-get item :role) '(user assistant)))
+                      (romacs-agent-handoff-items later)))
+        (car (romacs-agent-history-gap read 'gap))
+      (romacs-agent-history-require read))))
+
 (defun romacs-agent-handoff-thread (session journal-events)
   "SESSION's thread as events: the transcript it was imported from, then
 JOURNAL-EVENTS, what its journal holds (`romacs-agent-events')."
   (append (when-let* ((imported (romacs-agent-imported session)))
-            (romacs-agent-handoff--transcript (or (plist-get imported :harness) (romacs-agent-harness session)) imported))
+            (romacs-agent-handoff--transcript (or (plist-get imported :harness) (romacs-agent-harness session))
+                                              imported journal-events))
           journal-events))
 
 (defun romacs-agent-handoff-conversation (events &optional session)
@@ -239,13 +252,25 @@ For a journal, SESSION supplies any imported history before the first turn."
 
 (defun romacs-agent-handoff-native-items (session &optional live)
   "Read SESSION's current transcript and any LIVE turns beyond its end."
-  (let* ((snap (and live (romacs-agent-handoff--ring session)))
+  (require 'romacs-agent-history-read)
+  (let* ((harness (romacs-agent-harness session))
+         (snap (and live (romacs-agent-handoff--ring session)))
          (meta (plist-get snap :meta))
-         (end (and meta (romacs-agent--value (gethash "logEnd" meta))))
-         (path (or (and meta (romacs-agent--value (gethash "logPath" meta)))
-                   (when-let* ((find (romacs-agent--harness-get session :log-path))) (funcall find session))))
-         (logged (and path (not (eql end 0))
-                      (romacs-agent-handoff--transcript (romacs-agent-harness session) (list :path path :size end :session session))))
+         (announced (and meta (romacs-agent--value (gethash "logPath" meta))))
+         ;; Until the host names a log, its zero offset bounds no file.
+         (end (and announced (romacs-agent--value (gethash "logEnd" meta))))
+         (path (or announced
+                   ;; History also finds archives the live ring cannot follow.
+                   (when-let* ((dir (romacs-agent--home harness (romacs-agent-config-dir session))))
+                     (romacs-agent-history--find-from harness dir (romacs-agent--native-id session)
+                                                      (romacs-agent-cwd session)))))
+         ;; Without a ring boundary the import is a floor, not a cut.
+         (import (and (not announced) (romacs-agent-history-import-for session harness path)))
+         (source (or path (plist-get import :path)))
+         (logged (and source (not (eql end 0))
+                      (romacs-agent-handoff--transcript
+                       harness (list :path source :size end :minimum (plist-get import :size)
+                                     :session session))))
          (tail (and snap (romacs-agent-handoff--replay session snap))))
     (romacs-agent-handoff-conversation (append logged tail))))
 

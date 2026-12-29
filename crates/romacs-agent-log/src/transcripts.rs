@@ -3,14 +3,16 @@
 //! `SQLite` or a batch subprocess.
 
 use serde_json::Value as Json;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::hash::BuildHasher;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// Maximum bytes read from a transcript's head (1 MiB).
 const MAX_HEAD_BYTES: u64 = 1_048_576;
+/// Limit even frames that produce little or no output.
+const MAX_COMPRESSED_BYTES: u64 = 2 * MAX_HEAD_BYTES;
 /// Incremental read chunk size (16 KiB).
 const CHUNK_BYTES: usize = 16_384;
 
@@ -31,6 +33,14 @@ impl TranscriptHarness {
     }
 }
 
+/// Which Codex rollouts a caller wants to discover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rollouts {
+    Plain,
+    Sessions,
+    Audit,
+}
+
 /// One configured harness history directory to scan.
 #[derive(Clone, Debug)]
 pub struct TranscriptPlace {
@@ -38,6 +48,7 @@ pub struct TranscriptPlace {
     pub harness: TranscriptHarness,
     pub provider: String,
     pub config_dir: Option<String>,
+    pub rollouts: Rollouts,
 }
 
 /// Outcome of reading a single transcript head.
@@ -47,11 +58,14 @@ pub struct HeadResult {
     pub id: Option<String>,
     pub cwd: Option<String>,
     pub record: Option<String>,
+    /// On a non-seekable stream, give Lisp subsequent candidates from
+    /// the same bounded pass instead of seeking to a decoded offset.
+    pub following: Option<Vec<String>>,
     pub end: u64,
     pub scanned: u64,
 }
 
-/// One transcript entry returned by `scan_transcripts`.
+/// One transcript entry returned by `Walk::batch`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScannedTranscript {
     pub cached: bool,
@@ -62,17 +76,6 @@ pub struct ScannedTranscript {
     pub harness: TranscriptHarness,
     pub provider: String,
     pub config_dir: Option<String>,
-}
-
-struct UncachedFile {
-    slot: usize,
-    path: PathBuf,
-    path_str: String,
-    size: u64,
-    mtime: f64,
-    harness: TranscriptHarness,
-    provider: String,
-    config_dir: Option<String>,
 }
 
 fn statx_size_mtime(path: &Path) -> Option<(u64, f64)> {
@@ -99,19 +102,17 @@ fn read_dir_entries(dir: &Path) -> impl Iterator<Item = (String, PathBuf)> + use
         .filter_map(|e| e.file_name().to_str().map(|n| (n.to_owned(), e.path())))
 }
 
-fn discover_claude(dir: &Path, limit: usize) -> Vec<(PathBuf, u64, f64)> {
+fn discover_claude(dir: &Path, stop: super::Stop<'_>) -> Vec<(PathBuf, u64, f64)> {
     let mut found = Vec::new();
-    for (proj_name, proj_path) in read_dir_entries(&dir.join("projects")) {
+    for (proj_name, proj_path) in read_dir_entries(&dir.join("projects")).take_while(|_| !stop()) {
         // HOST(Path::is_dir, pure): check whether project entry under Claude projects is a directory
         if proj_name.starts_with('.') || !proj_path.is_dir() { continue; }
-        for (name, path) in read_dir_entries(&proj_path) {
+        for (name, path) in read_dir_entries(&proj_path).take_while(|_| !stop()) {
             if is_claude_name(&name) && let Some((size, mtime)) = statx_size_mtime(&path) {
                 found.push((path, size, mtime));
             }
         }
     }
-    found.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
-    found.truncate(limit);
     found
 }
 
@@ -121,29 +122,32 @@ fn numeric_subdirs(parent: &Path) -> impl Iterator<Item = PathBuf> + use<> {
         .map(|(_, p)| p)
 }
 
-fn discover_codex(dir: &Path, limit: usize, stop: super::Stop<'_>) -> Vec<(PathBuf, u64, f64)> {
-    let mut found = Vec::new();
-    let newest = |a: &(PathBuf, u64, f64), b: &(PathBuf, u64, f64)| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0));
+fn plain_sibling(path: &Path) -> bool {
+    // HOST(Path::is_file, pure): an unpacked rollout takes precedence
+    path.with_extension("").is_file()
+}
+
+fn discover_codex(dir: &Path, rollouts: Rollouts, stop: super::Stop<'_>) -> Vec<(PathBuf, u64, f64)> {
     // The folder dates the first turn. A resumed conversation can be anywhere.
-    for year in numeric_subdirs(&dir.join("sessions")).take_while(|_| !stop()) {
-        for month in numeric_subdirs(&year).take_while(|_| !stop()) {
-            for day in numeric_subdirs(&month).take_while(|_| !stop()) {
-                for (name, path) in read_dir_entries(&day).take_while(|_| !stop()) {
-                    if name.starts_with("rollout-") && name.strip_suffix(".jsonl").is_some()
-                        && let Some((size, mtime)) = statx_size_mtime(&path)
-                    {
-                        found.push((path, size, mtime));
-                        if found.len() == limit.saturating_mul(2) {
-                            found.select_nth_unstable_by(limit, newest);
-                            found.truncate(limit);
-                        }
-                    }
-                }
+    let days = numeric_subdirs(&dir.join("sessions"))
+        .take_while(|_| !stop())
+        .flat_map(|year| numeric_subdirs(&year))
+        .take_while(|_| !stop())
+        .flat_map(|month| numeric_subdirs(&month));
+    let archived = (rollouts == Rollouts::Audit).then(|| dir.join("archived_sessions"));
+    let mut found = Vec::new();
+    for folder in days.chain(archived).take_while(|_| !stop()) {
+        for (name, path) in read_dir_entries(&folder).take_while(|_| !stop()) {
+            if !name.starts_with("rollout-") { continue; }
+            // Prefer a plain sibling before ranking by date.
+            let archive = rollouts != Rollouts::Plain && name.ends_with(".jsonl.zst") && !plain_sibling(&path);
+            if (name.strip_suffix(".jsonl").is_some() || archive)
+                && let Some((size, mtime)) = statx_size_mtime(&path)
+            {
+                found.push((path, size, mtime));
             }
         }
     }
-    found.sort_by(newest);
-    found.truncate(limit);
     found
 }
 
@@ -165,27 +169,86 @@ fn codex_header(head: &mut HeadResult, stem: Option<&str>, payload: &Json) {
     if payload["thread_source"] == "subagent" { head.reason = Some("child"); }
 }
 
-/// Return the first candidate after START, always within the original head.
+/// The host can reject a known oversize frame before evicting any cache
+/// entries. Discovery only needs a prefix, regardless of the total size.
+///
+/// # Errors
+/// Returns an error if reading the header or setting up the decoder fails,
+/// or if the frame advertises a size above the supplied limit.
+pub fn rollout_decoder<R: BufRead>(mut input: R, limit: Option<u64>) -> io::Result<zstd::Decoder<'static, R>> {
+    if let Some(limit) = limit
+        && let Ok(Some(size)) = zstd::zstd_safe::get_frame_content_size(input.fill_buf()?)
+        && size > limit
+    {
+        return Err(io::Error::other("rollout exceeds cache limit"));
+    }
+    let mut decoder = zstd::Decoder::with_buffer(input)?;
+    decoder.window_log_max(27)?; // Reject frames requiring more than 128 MiB of history.
+    Ok(decoder)
+}
+
+/// Read candidates within the first MiB. Only a plain file can resume at START.
 #[must_use]
 pub fn describe_file(path: &Path, size: u64, harness: TranscriptHarness, start: u64) -> HeadResult {
-    let unreadable = || HeadResult { reason: Some("unreadable"), ..HeadResult::default() };
-    // HOST(File::open, acquisition): open transcript file for bounded head scan
-    let Ok(mut file) = File::open(path) else { return unreadable() };
-    if start > 0 && file.seek(SeekFrom::Start(start)).is_err() { return unreadable() }
-    let limit = size.min(MAX_HEAD_BYTES).saturating_sub(start);
-    let mut reader = BufReader::with_capacity(CHUNK_BYTES, file.take(limit));
-    let mut head = HeadResult { end: start, ..HeadResult::default() };
+    let open = || -> io::Result<HeadResult> {
+        // HOST(File::open, acquisition): open transcript file for bounded head scan
+        let mut file = File::open(path)?;
+        if harness == TranscriptHarness::Codex && path.extension().is_some_and(|s| s == "zst") {
+            let input = BufReader::with_capacity(CHUNK_BYTES, file.take(MAX_COMPRESSED_BYTES));
+            let mut decoder = rollout_decoder(input, None)?;
+            let plain = path.with_extension("");
+            let result = read_head(&mut decoder, &plain, harness, None, 0);
+            if result.is_err() && decoder.finish().get_ref().limit() == 0 && size > MAX_COMPRESSED_BYTES {
+                return Ok(HeadResult { reason: Some("truncated"), ..HeadResult::default() });
+            }
+            return result;
+        }
+        if start > 0 { file.seek(SeekFrom::Start(start))?; }
+        read_head(file, path, harness, Some(size), start)
+    };
+    open().unwrap_or_else(|_| HeadResult { reason: Some("unreadable"), ..HeadResult::default() })
+}
+
+impl HeadResult {
+    /// A final line may lack a newline, but never accept one cut by our limit.
+    fn next_line(
+        &mut self, reader: &mut BufReader<io::Take<impl Read>>, size: Option<u64>, line: &mut Vec<u8>,
+    ) -> io::Result<Option<bool>> {
+        if size.is_some_and(|len| self.end >= len) { return Ok(None); }
+        line.clear();
+        let n = reader.read_until(b'\n', line)?;
+        self.end += n as u64;
+        if line.last() == Some(&b'\n') {
+            line.pop();
+            return Ok(Some(true));
+        }
+        let cut = size.map_or_else(|| reader.get_ref().limit() == 0, |len| self.end < len);
+        if cut && self.record.is_none() { self.reason = Some("truncated"); }
+        Ok((!cut && n > 0).then_some(false))
+    }
+
+    /// Stop at the first candidate if we can seek back for more.
+    fn candidate(&mut self, line: Vec<u8>) -> bool {
+        let Ok(text) = String::from_utf8(line) else { return false; };
+        if let (Some(_), Some(rest)) = (&self.record, &mut self.following) {
+            rest.push(text);
+        } else {
+            self.record = Some(text);
+        }
+        self.following.is_none()
+    }
+}
+
+fn read_head(input: impl Read, path: &Path, harness: TranscriptHarness, size: Option<u64>, start: u64) -> io::Result<HeadResult> {
+    let limit = size.unwrap_or(MAX_HEAD_BYTES).min(MAX_HEAD_BYTES).saturating_sub(start);
+    let mut reader = BufReader::with_capacity(CHUNK_BYTES, input.take(limit));
+    let mut head = HeadResult { end: start, following: size.is_none().then(Vec::new), ..HeadResult::default() };
     let stem = path.file_stem().and_then(|s| s.to_str());
     if harness == TranscriptHarness::Claude { head.id = stem.filter(|id| is_uuid(id)).map(str::to_owned); }
     let (mut header, mut spoken) = (start != 0, false);
     let mut line = Vec::new();
     let mut deferred = Vec::new();
-    while head.end < size {
-        line.clear();
-        let Ok(n) = reader.read_until(b'\n', &mut line) else { return unreadable() };
-        head.end += n as u64;
-        let complete = line.last() == Some(&b'\n');
-        if complete { line.pop(); } else if head.end < size { head.reason = Some("truncated"); break }
+    while let Some(complete) = head.next_line(&mut reader, size, &mut line)? {
         // Decode bulky rollout context only if needed to distinguish an
         // assistant-only transcript from an empty one.
         if complete && harness == TranscriptHarness::Codex && !codex_candidate(&line) {
@@ -210,7 +273,7 @@ pub fn describe_file(path: &Path, size: u64, harness: TranscriptHarness, start: 
             head.cwd = directory(&obj);
         }
         spoken |= record.shown();
-        if record.prompt { head.record = String::from_utf8(line).ok(); break }
+        if record.prompt && head.candidate(std::mem::take(&mut line)) { break; }
     }
     head.scanned = limit - reader.get_ref().limit();
     if head.reason.is_none() && !spoken
@@ -219,51 +282,50 @@ pub fn describe_file(path: &Path, size: u64, harness: TranscriptHarness, start: 
         head.reason = Some("empty");
     }
     if start == 0 && head.id.is_none() && !matches!(head.reason, Some("empty" | "child")) { head.reason = Some("no-identity"); }
-    head
+    Ok(head)
 }
 
-/// Scan `places` for up to `limit` newest Claude/Codex transcripts per place.
-#[must_use]
-pub fn scan_transcripts<S: BuildHasher>(
-    places: &[TranscriptPlace],
-    limit: usize,
-    cache: &HashMap<String, (u64, f64), S>,
-    stop: super::Stop<'_>,
-) -> Vec<ScannedTranscript> {
-    if limit == 0 { return Vec::new(); }
-    let (mut slots, mut uncached) = (Vec::new(), Vec::new());
-    for place in places.iter().take_while(|_| !stop()) {
-        let files = match place.harness {
-            TranscriptHarness::Claude => discover_claude(&place.dir, limit),
-            TranscriptHarness::Codex => discover_codex(&place.dir, limit, stop),
+/// A single generation of directory metadata, newest first. Keep only
+/// names and attributes between batches, never file handles or heads.
+pub struct Walk {
+    place: TranscriptPlace,
+    files: VecDeque<(PathBuf, u64, f64, bool)>,
+}
+
+impl Walk {
+    #[must_use]
+    pub fn rank<S: BuildHasher>(
+        place: TranscriptPlace, cache: &HashMap<String, (u64, f64), S>, stop: super::Stop<'_>,
+    ) -> Self {
+        let mut found = match place.harness {
+            TranscriptHarness::Claude => discover_claude(&place.dir, stop),
+            TranscriptHarness::Codex => discover_codex(&place.dir, place.rollouts, stop),
         };
-        for (path, size, mtime) in files {
-            let path_str = path.to_string_lossy().into_owned();
-            let slot = slots.len();
-            if cache.get(&path_str).is_some_and(|&(cs, cm)| cs == size && cm.to_bits() == mtime.to_bits()) {
-                slots.push(Some(ScannedTranscript {
-                    cached: true, head: HeadResult::default(), path: path_str, size, mtime, harness: place.harness,
-                    provider: place.provider.clone(), config_dir: place.config_dir.clone(),
-                }));
-            } else {
-                slots.push(None);
-                uncached.push(UncachedFile {
-                    slot, path, path_str, size, mtime, harness: place.harness,
-                    provider: place.provider.clone(), config_dir: place.config_dir.clone(),
-                });
-            }
-        }
+        found.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        let files = found.into_iter().map(|(path, size, mtime)| {
+            let cached = cache.get(path.to_string_lossy().as_ref())
+                .is_some_and(|&(cs, cm)| cs == size && cm.to_bits() == mtime.to_bits());
+            (path, size, mtime, cached)
+        }).collect();
+        Self { place, files }
     }
-    for part in super::par_map_chunks(&uncached, 16, |chunk| {
-        chunk.iter().take_while(|_| !stop()).map(|c| {
-            let h = describe_file(&c.path, c.size, c.harness, 0);
-            (c.slot, ScannedTranscript {
-                cached: false, head: h, path: c.path_str.clone(), size: c.size, mtime: c.mtime,
-                harness: c.harness, provider: c.provider.clone(), config_dir: c.config_dir.clone(),
-            })
-        }).collect::<Vec<_>>()
-    }) {
-        for (slot, item) in part { slots[slot] = Some(item); }
+
+    #[must_use]
+    pub fn more(&self) -> bool { !self.files.is_empty() }
+
+    pub fn batch(&mut self, limit: usize, stop: super::Stop<'_>) -> Vec<ScannedTranscript> {
+        let files: Vec<_> = self.files.drain(..limit.min(self.files.len())).collect();
+        let threshold = if files.iter().filter(|f| !f.3).count() < 16 { usize::MAX } else { 16 };
+        let place = &self.place;
+        super::par_map_chunks(&files, threshold, |part| {
+            part.iter().take_while(|_| !stop()).map(|(path, size, mtime, cached)| {
+                let head = if *cached { HeadResult::default() } else { describe_file(path, *size, place.harness, 0) };
+                ScannedTranscript {
+                    cached: *cached, head, path: path.to_string_lossy().into_owned(), size: *size,
+                    mtime: *mtime, harness: place.harness, provider: place.provider.clone(),
+                    config_dir: place.config_dir.clone(),
+                }
+            }).collect::<Vec<_>>()
+        }).into_iter().flatten().collect()
     }
-    slots.into_iter().flatten().collect()
 }

@@ -183,6 +183,7 @@ session's fold."
       (setq romacs-agent-service--peers (delq rpc romacs-agent-service--peers))
       ;; A session no connection has open any more keeps nothing.
       (when rpc
+        (clrhash (romacs-agent-service--peer-indexes (romacs-agent-rpc-data rpc)))
         (romacs-agent-service--drop-completion (romacs-agent-rpc-data rpc))
         (maphash (lambda (id _) (unless (romacs-agent-service--subscriptions id) (remhash id romacs-agent-service--units)))
                  (romacs-agent-service--peer-open (romacs-agent-rpc-data rpc)))))))
@@ -316,6 +317,7 @@ unless given."
   (let* ((id (gethash "id" params))
          (session (romacs-agent-service--read-session id))
          (upto (or (gethash "upto" params) (romacs-agent-service--last-seq session)))
+         (indexes (romacs-agent-service--peer-indexes (romacs-agent-rpc-data rpc)))
          (after (gethash "after" params))
          (turns (let ((n (gethash "turns" params))) (if (and (integerp n) (> n 0)) (min n 50) 3)))
          (records (let ((n (gethash "records" params)))
@@ -324,9 +326,14 @@ unless given."
                       romacs-agent-service--records))))
     (unless (and (integerp upto) (or (null after) (and (integerp after) (<= after upto))))
       (romacs-agent-service--fail -32602 "bad-params" "upto, and after when given, are seqs, after <= upto"))
+    ;; Replace the cell too: a late answer from the previous opening
+    ;; cannot install its index in this one.
+    (when (and (null after) (>= upto 0))
+      (puthash id (list nil) indexes))
     (romacs-agent-service-history-read
      rpc
-     (list :unit-budget romacs-agent-service--unit-budget
+     (list :index (gethash id indexes (list nil))
+           :unit-budget romacs-agent-service--unit-budget
            :live-peer-p (lambda (peer) (and (romacs-agent-rpc-live-p peer) (memq peer romacs-agent-service--peers)))
            :epoch #'romacs-agent-service--epoch
            :adapter #'romacs-agent-service--adapter

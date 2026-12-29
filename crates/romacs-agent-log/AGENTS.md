@@ -9,9 +9,9 @@ reads files. The VM lends it clocks, a liveness check and a worker (`System`).
   Lisp adapter reads each line (`lisp/agents/drivers/romacs-agent-claude-history.el`).
 - It never writes. Every read is counted where it happens (`lines.rs`)
   and held to the fill's cap, but `journal::count_turns`'s pass on a worker.
-- Its one user is `crates/romacs-vm/src/prim/leaf/agent_log.rs`, which owns
-  the Lisp values, the workers and the gate a world build closes. Ask for a
-  time or a thread through `System`, never `Instant::now` or a pool here.
+- `crates/romacs-vm/src/prim/leaf/agent_log.rs` owns Lisp values, workers
+  and the world build gate. Use `System` for clocks and threads. The host
+  in `crates/romacs-mcp` shares the rollout decoder for full archive reads.
 - Nothing here reaches compiled Lisp or an image: the VM's `build.rs` skips it.
 
 ## Contracts
