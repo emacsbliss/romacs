@@ -55,6 +55,15 @@
     {"out":{"type":"result","subtype":"error_during_execution","terminal_reason":"aborted_tools","is_error":true,"errors":["[ede_diagnostic] result_type=sample"]}},
     {"out":{"type":"result","subtype":"error_during_execution","terminal_reason":"aborted_tools","is_error":true,"errors":["[ede_diagnostic] result_type=sample"]}}
   ]],
+  ["new run without an exit", "claude", true, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
+    {"note":{"type":"run","harness":"claude"}}
+  ]],
+  ["new run after refusal without an exit", "claude", true, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
+    {"out":{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}},
+    {"note":{"type":"run","harness":"claude"}}
+  ]],
   ["lost run after refusal", "claude", true, [
     {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
     {"out":{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}},

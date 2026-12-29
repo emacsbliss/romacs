@@ -728,8 +728,13 @@ fn handover_follows_the_last_input_across_turns() {
     let mut failures = Vec::new();
     for (name, harness, cut, records) in cases {
         let dir = temp_dir("handover-sequence");
-        let mut store = RingStore::open(&dir, None, 0, harness, "first".into()).unwrap();
+        let mut store = RingStore::open(&dir, None, 0, harness.clone(), "first".into()).unwrap();
         for (seq, record) in (1..).zip(records) {
+            // Where Lisp sees a run note, the new host reads the previous status.
+            if record["note"]["type"] == "run" {
+                store = RingStore::open(&dir, None, seq, harness.clone(), "next".into()).unwrap();
+                continue;
+            }
             let kind = ["in", "out", "exit"].into_iter().find(|k| record.get(*k).is_some()).unwrap();
             keep_one(&mut store, seq, kind, &record[kind]);
         }
