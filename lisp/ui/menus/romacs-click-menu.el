@@ -184,17 +184,10 @@ MARKS as `romacs-click-menu--head'; a rule has none."
 
 (defun romacs-click-menu--cut (text pixels cell)
   "TEXT, painted wider than PIXELS, cut to them with an ellipsis in its face.
-CELL is a column's pixels.  The longest cut that fits, by halving: columns
-say little of an emoji's pixels, and nothing of a display space's."
-  (let* ((face (get-text-property 0 'face text)) (least 0) (most (min (/ pixels cell) (1- (string-width text))))
-         (cut (lambda (columns) (propertize (romacs-truncate text columns) 'face face)))
-         (try most) (best ""))
-    (while (> try least)
-      (let ((shorter (funcall cut try)))
-        (if (<= (string-pixel-width shorter) pixels) (setq least try best shorter)
-          (setq most (1- try))))
-      (setq try (/ (+ least most 1) 2)))
-    best))
+CELL is a column's pixels."
+  (let ((face (get-text-property 0 'face text)))
+    (romacs-truncate-painted (lambda (columns) (propertize (romacs-truncate text columns) 'face face))
+                             (min (/ pixels cell) (1- (string-width text))) pixels)))
 
 (defun romacs-click-menu--line (measured width cell)
   "MEASURED, a row's (HEAD PIXELS TAIL PIXELS), as a line of WIDTH columns
