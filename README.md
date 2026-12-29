@@ -77,6 +77,11 @@ Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
 Apple Silicon only. See the
 [installation guide](doc/getting-started.org#install-on-apple-silicon-experimental).
 
+### Windows
+
+See [romacs-windows](https://github.com/fatfingererr/romacs-windows),
+a downstream port by @fatfingererr.
+
 ## Romacs 101
 
 On the welcome screen, press `a` to start an agent session or `f` to open a file.
