@@ -127,14 +127,32 @@
   "A fresh automatic count yields without publishing a partial result."
   (gnosis-test-with-db
     (gnosis-test-links--add-missing 600)
+    (gnosis-sqlite-with-transaction gnosis-db
+      (dotimes (i 300)
+        (let ((id (number-to-string i)))
+          (gnosis--insert-into 'nodes `([,id "a.org" "A" "1" nil nil nil]))
+          (gnosis--insert-into 'node-links
+                               `([,id "gnosis-model:r"] [,id "library:absent"]
+                                 [,id ,(concat "gnosis-lecture:/" id)])))))
     (with-temp-buffer
       (gnosis-dashboard-mode)
       (setq gnosis-dashboard--database gnosis-db)
       (let ((callbacks nil)
             (extract (symbol-function 'gnosis-extract-id-links))
             (select (symbol-function 'gnosis-sqlite-select))
-            (extracts 0))
-        (cl-letf (((symbol-function 'run-with-timer)
+            (extracts 0) (checks 0)
+            (check (symbol-function 'gnosis-links--check))
+            (forbidden (lambda (&rest _) (ert-fail "An audit opened a source or refreshed notes"))))
+        (cl-letf (((symbol-function 'gnosis-links--check)
+                   (lambda (key nodes) (cl-incf checks) (funcall check key nodes)))
+                  ((symbol-function 'gnosis-nodes-refresh) forbidden)
+                  ((symbol-function 'library-open) forbidden)
+                  ((symbol-function 'library-item) forbidden)
+                  ((symbol-function 'romacs-document-query) forbidden)
+                  ((symbol-function 'gnosis-model-explore-open) forbidden)
+                  ((symbol-function 'gnosis-lecture-open) forbidden)
+                  ((symbol-function 'make-process) forbidden)
+                  ((symbol-function 'run-with-timer)
                    (lambda (_delay _repeat fn &rest args)
                      (push (cons fn args) callbacks) nil))
                   ((symbol-function 'gnosis-sqlite-select)
@@ -155,7 +173,8 @@
                 (should (<= (- extracts before) 512)))
               (cl-incf steps)
               (should (< steps 30))))
-          (should (= gnosis-dashboard--link-issues 600)))))))
+          (should (= checks 302))
+          (should (= gnosis-dashboard--link-issues 900)))))))
 
 (ert-deftest gnosis-test-dashboard-link-audit-rejects-retired-owners ()
   "Queued pages cannot publish or schedule after their view owner retires."

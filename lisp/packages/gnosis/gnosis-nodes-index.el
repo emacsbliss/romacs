@@ -334,7 +334,7 @@ A sync that read notes while another turn wrote starts over.")
             (gnosis-nodes--insert-into 'node-tag `([,id ,tag]) t)))
         (when (and (eq table 'nodes) (stringp (plist-get item :master)))
           (gnosis-nodes--insert-into
-           'node-links `([,id ,(plist-get item :master)]) t))))
+           'node-links `([,id ,(romacs-link-node-key (plist-get item :master))]) t))))
     (when (eq table 'nodes)
       (dolist (link (car (last (butlast info))))
         (gnosis-nodes--insert-into
@@ -501,10 +501,6 @@ Reading errors propagate so sync cannot silently accept an unreadable file."
                         'hash table
                         `(= file ,(gnosis-nodes--file-key file (eq table 'journal)))))))
     (not (and indexed (equal (gnosis-nodes--file-hash file) indexed)))))
-
-(defconst gnosis-nodes--unsettled "unsettled"
-  "Stored as the mtime of a note some of whose IDs another note has.
-Each sync looks at such a note again, since the other one may let go.")
 
 (defun gnosis-nodes--node-hashes ()
   "Return a hash table of the indexed content hash by index filename.

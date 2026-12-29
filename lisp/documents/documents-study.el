@@ -22,6 +22,8 @@
 
 (require 'cl-lib)
 (require 'documents)
+(require 'romacs-link)
+(declare-function org-id-find-id-in-file "org-id" (id file &optional markerp))
 
 (declare-function library-link-target "library" (link))
 (declare-function org-entry-get "org" (epom property &optional inherit literal-nil))
@@ -73,13 +75,16 @@ PAGES keep the order their source lists them in, as do the steps."
 (defun documents-study--linked-document (end)
   "The first document a link before END leads to, from point, or nil."
   (cl-loop while (re-search-forward "\\[\\[\\(?:file:\\|docview:\\|pdfview:\\)?\\([^]]+\\)\\]" end t)
-           for file = (expand-file-name (car (documents-link-target (match-string 1))))
-           when (documents-viewable-p file) return file))
+           for link = (match-string 1)
+           for file = (if (string-prefix-p "library:" link)
+                          (documents-study-link-file link)
+                        (expand-file-name (car (documents-link-target link))))
+           when (and file (documents-viewable-p file)) return file))
 
 (defun documents-study--id-file (id)
   "The document the Org heading with ID links to first, or nil."
   (require 'org-id)
-  (pcase (org-id-find id)
+  (pcase (or (org-id-find-id-in-file id (romacs-link-note-file id)) (org-id-find id))
     (`(,file . ,position)
      (with-current-buffer (find-file-noselect file)
        (save-excursion

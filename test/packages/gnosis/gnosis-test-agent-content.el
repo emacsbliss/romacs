@@ -39,6 +39,37 @@
             review-events review-voids review-activity-baseline
             practice-events practice-encounters practice-voids study-session study-history)))
 
+(ert-deftest gnosis-content-mixed-citations-round-trip ()
+  "Preserve two places in one book and a model through edit and import."
+  (require 'gnosis-export-import)
+  (require 'gnosis-review)
+  (gnosis-test-with-db
+    (let* ((question "See [[gnosis-model:r#t]]")
+           (extra "[[library:book::page=1]] [[library:book::page=2]] [[id:item]]")
+           (file (expand-file-name "cards.db" gnosis-dir))
+           (keys ["gnosis-model:r" "item" "library:book"]))
+      (gnosis-add-thema-fields "basic" question '("") '("A") extra '("old") 0
+                               (gnosis--thema-expected-links question extra) nil 101)
+      (let* ((change (gnosis-test-content-change "101" :add-tags ["new"]))
+             (plan (gnosis-test-content-plan (vector change))))
+        (gnosis-agent-content-apply plan)
+        (should-error (gnosis-agent-content-apply plan) :type 'user-error))
+      (gnosis-export-db file)
+      (gnosis-test-with-db
+        (gnosis-import--apply-changes file '(101) nil (gnosis-import--file-sha256 file))
+        (should-not (gnosis-agent-content--editor-losses '(101)))
+        (gnosis-test-content-source "library:book")
+        (should-error (gnosis-agent-content-source "library:book") :type 'user-error)
+        (should (equal "found" (plist-get (gnosis-agent-content-source "id:library:book") :status)))
+        (let* ((result (gnosis-agent-content-search :source-id "library:book"))
+               (item (aref (plist-get result :items) 0)))
+          (should (equal (plist-get item :source-ids) keys))
+          (should (equal (plist-get item :authored-source-ids) ["gnosis-model:r" "library:book" "item"]))
+          (should (equal (plist-get item :question) question))
+          (should (equal (plist-get item :parathema) extra))
+          (should (equal (mapcar #'cdr (gnosis-study-sources 101))
+                         '((model . "r#t") (library "book" "page=1") (library "book" "page=2")))))))))
+
 (ert-deftest gnosis-content-fetch-cloze-aliases-and-lossless-json ()
   (gnosis-test-with-db
     (gnosis-add-thema-fields "cloze" "See 12.2 and 2 vessels; vein and vein."

@@ -87,7 +87,7 @@ Keep Org IDs in the values, not the labels.  Without IDS, refresh the index."
 Do not filter eligibility, expand the graph, shuffle or limit membership."
   (when nodes
     (delete-dups
-     (gnosis-select 'source 'thema-links `(in dest ,(vconcat nodes)) t))))
+     (gnosis-select 'source 'thema-links `(in dest ,(vconcat (mapcar #'romacs-link-node-key nodes))) t))))
 
 (defun gnosis-study--eligible-ids (ids rows today)
   "Filter IDS in order using scheduler/bury/family ROWS.
@@ -615,21 +615,47 @@ Do not record recall or replace an unfinished edit."
     (gnosis-study--check-owner owner)
     (gnosis-edit-thema id)))
 
+(declare-function gnosis-lecture-sources "gnosis-lecture" (text))
+(declare-function gnosis-lecture-open "gnosis-lecture" (path &optional argument validate))
+(declare-function gnosis-lecture-open-item "gnosis-lecture" (id fields validate))
+
+(defun gnosis-study-sources (id)
+  "Return distinct node and authored source choices for thema ID."
+  (require 'gnosis-lecture)
+  (let* ((text (concat (gnosis-get 'keimenon 'themata `(= id ,id)) "\n"
+                       (gnosis-get 'parathema 'extras `(= id ,id))))
+         (ids (gnosis-linked-node-ids (list id)))
+         (sources (delete-dups (append (and ids (gnosis-study-topic-candidates ids))
+                                      (gnosis-lecture-sources text))))
+         (labels (mapcar #'car sources)))
+    (if (= (length labels) (length (delete-dups labels))) sources
+      (cl-loop for (label . target) in sources for index from 1
+               collect (cons (format "[%d] %s" index label) target)))))
+
+(defun gnosis-study-visit-source (target validate)
+  "Visit source TARGET at its authored place.
+Pass VALIDATE to the document navigation."
+  (pcase target
+    (`(model . ,path) (funcall (romacs-link-operation "gnosis-model" :open) path))
+    (`(lecture . ,path) (gnosis-lecture-open path nil validate))
+    (`(library ,id ,fields) (gnosis-lecture-open-item id fields validate))
+    (_ (gnosis-nodes-goto-id target))))
+
 (defun gnosis-study-source (&optional if-available)
   "Visit the topic source or an identity-selected source of the current thema.
 With IF-AVAILABLE non-nil, do nothing when no indexed source exists."
   (interactive)
   (let* ((owner (gnosis-study--check-owner))
          (id (tabulated-list-get-id))
-         (nodes (if gnosis-study--topic (list gnosis-study--topic)
-                  (and id (gnosis-select 'dest 'thema-links `(= source ,id) t))))
-         (candidates (and nodes (gnosis-study-topic-candidates nodes))))
+         (candidates (if gnosis-study--topic
+                         (gnosis-study-topic-candidates (list gnosis-study--topic))
+                       (and id (gnosis-study-sources id)))))
     (if candidates
         (let ((node (if (= (length candidates) 1) (cdar candidates)
                       (cdr (assoc (completing-read "Source: " candidates nil t)
                                   candidates)))))
           (gnosis-study--check-owner owner)
-          (gnosis-nodes-goto-id node))
+          (gnosis-study-visit-source node (lambda () (gnosis-study--check-owner owner))))
       (unless if-available (user-error "No indexed source for this thema")))))
 
 (defun gnosis-study-create ()
@@ -879,10 +905,7 @@ PRACTICE contains the effective practice rows already read for DATE."
                        AND event_id NOT IN (SELECT event_id FROM review_voids)"
                    (list date))))
          (ids (delete-dups (delq nil (append (mapcar #'cadr practice) scheduled))))
-         (nodes (when ids
-                  (delete-dups
-                   (gnosis-select 'dest 'thema-links
-                                  `(in source ,(vconcat ids)) t)))))
+         (nodes (gnosis-linked-node-ids ids)))
     (and nodes (gnosis-study-topic-candidates nodes))))
 
 (defun gnosis-study--day-payload (date)

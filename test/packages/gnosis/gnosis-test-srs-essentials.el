@@ -109,8 +109,8 @@ v12 schema."
         ;; Migrate and verify idempotent reopen.
         (dotimes (_ 2)
           (gnosis-db-init)
-          (should (= 13 (gnosis--db-version)))
-          (gnosis-db--check-schema gnosis-db 13))
+          (should (= 14 (gnosis--db-version)))
+          (gnosis-db--check-schema gnosis-db 14))
         ;; Every pre-existing trigger and live-like table row is preserved intact.
         (should (equal triggers-before
                        (sqlite-select gnosis-db
@@ -154,7 +154,7 @@ v12 schema."
       (should-not (gnosis-table-exists-p 'thema-bury))
       (should-not (gnosis-table-exists-p 'exam-nodes)))
     (gnosis-db-init)
-    (should (= 13 (gnosis--db-version)))))
+    (should (= 14 (gnosis--db-version)))))
 
 ;;; 2. Batch image occlusion
 
@@ -717,7 +717,7 @@ v12 schema."
     (dolist (id '(201 202 203 204 205 206))
       (gnosis-scheduler-initialize-thema id 20261001 0))
     (gnosis-db-init)
-    (should (= 13 (gnosis--db-version)))
+    (should (= 14 (gnosis--db-version)))
     (should-not (gnosis-db-thema-family 201))
     (should-not (gnosis-db-thema-family 202))
     (should-not (gnosis-db-thema-family 203))

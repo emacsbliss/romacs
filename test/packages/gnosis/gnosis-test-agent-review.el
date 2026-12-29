@@ -14,7 +14,7 @@
          :reference-answer "It opens.\nThen flow increases."
          :rubric "Require opening and increased flow; reject reverse causality."
          :hints ["Think about direction"] :parathema "Synthetic teaching material"
-         :tags ["synthetic"] :source "Synthetic source: opening the valve increases flow.")))
+         :tags ["synthetic"] :source "Synthetic source: opening the valve increases flow. [[library:book::page=2]] [[gnosis-model:r#v]]")))
 
 (defun gnosis-test-local--reserve (&optional questions)
   "Reserve a legacy format-2 fixture without dispatching a native timer.
@@ -34,7 +34,6 @@ New public reservations use format 3; these tests retain the old controller."
   (declare (indent 0))
   `(gnosis-test-with-db
     (let* ((gnosis-review-buffer-name (generate-new-buffer-name "*local review test*"))
-           (gnosis-review-centered nil)
            (state (gnosis-test-local--reserve))
            (review (gnosis-review--setup-buffer nil 'practice)))
       (unwind-protect
@@ -151,6 +150,8 @@ Only recursive input and feedback choice are controlled; writers are real."
    (let* ((id (gnosis-review-state-session-id state))
           (receipt (gnosis-agent-review-save-question id "q1")))
      (should (= 1 (length (gnosis-select '* 'themata))))
+     (should (equal (sort (gnosis-select 'dest 'thema-links nil t) #'string<)
+                    '("gnosis-model:r" "library:book")))
      (should (equal receipt (gnosis-agent-review-save-question id "q1")))
      (should-not (gnosis-select '* 'review-events))
      (should-not (gnosis-select '* 'practice-events))
@@ -419,7 +420,6 @@ Only recursive input and feedback choice are controlled; writers are real."
   (gnosis-test-with-db
    (let* ((gnosis-agent--launches nil)
           (gnosis-review-buffer-name (generate-new-buffer-name "*local launch*"))
-          (gnosis-review-centered nil)
           (gnosis-agent-review-function
            (lambda (request resolve reject)
              (if (equal (plist-get request :phase) "evaluate")

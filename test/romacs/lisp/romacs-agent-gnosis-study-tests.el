@@ -61,8 +61,8 @@
   "`gnosis_study' exposes `weak' and `leeches' with tag/topic/limit filters."
   (romacs-agent-gnosis-study-tests--with-db
     ;; Seed two nodes and two themata with distinct tags and scheduler states.
-    (sqlite-execute gnosis-db "INSERT INTO nodes (id, file, title, level, hash) VALUES ('n-heme', 'heme.org', 'Heme', 0, 'h1')")
-    (sqlite-execute gnosis-db "INSERT INTO nodes (id, file, title, level, hash) VALUES ('n-renal', 'renal.org', 'Renal', 0, 'h2')")
+    (gnosis--insert-into 'nodes '(["n-heme" "heme.org" "Heme" 0 nil nil "h1"]
+                                  ["n-renal" "renal.org" "Renal" 0 nil nil "h2"]))
     (let* ((id1 (gnosis-add-thema-fields "basic" "Rate-limiting enzyme of heme?" '("") '("ALA synthase")
                                          "[[id:n-heme][Heme]]" '("biochem") 0 '("n-heme")))
            (id2 (gnosis-add-thema-fields "basic" "Site of loop diuretic action?" '("") '("TAL")
@@ -155,8 +155,8 @@ collection without creating it, and reads an existing one without writing."
 (ert-deftest romacs-agent-gnosis-study-schedule-matches-gnosis ()
   "`schedule' reports exactly what Gnosis's own functions return, and writes nothing."
   (romacs-agent-gnosis-study-tests--with-db
-    (sqlite-execute gnosis-db "INSERT INTO nodes (id, file, title, level, hash) VALUES ('n-heme', 'heme.org', 'Heme', 0, 'h1')")
-    (sqlite-execute gnosis-db "INSERT INTO nodes (id, file, title, level, hash) VALUES ('n-renal', 'renal.org', 'Renal', 0, 'h2')")
+    (gnosis--insert-into 'nodes '(["n-heme" "heme.org" "Heme" 0 nil nil "h1"]
+                                  ["n-renal" "renal.org" "Renal" 0 nil nil "h2"]))
     (dolist (spec '(("Heme enzyme?" "ALA synthase" "biochem" "n-heme")
                     ("Loop diuretic site?" "TAL" "renal" "n-renal")))
       (let ((id (gnosis-add-thema-fields "basic" (nth 0 spec) '("") (list (nth 1 spec)) ""

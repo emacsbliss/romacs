@@ -58,7 +58,7 @@
 (declare-function gnosis-agent-content-fetch "gnosis-agent-content" (ids))
 (declare-function gnosis-agent-content-search "gnosis-agent-content" (&key text tag source-id limit cursor))
 (declare-function gnosis-agent-content-vocabulary "gnosis-agent-content" (kind &key limit cursor))
-(declare-function gnosis-agent-content-source "gnosis-agent-content" (id))
+(declare-function gnosis-agent-content-source "gnosis-agent-content" (key))
 (declare-function gnosis-agent-content-encounter "gnosis-agent-content" ())
 (declare-function gnosis-agent-notes-sync "gnosis-agent-notes" (&optional files))
 (declare-function gnosis-nodes-refresh "gnosis-nodes-index" ())
@@ -271,6 +271,7 @@ review history, so it is computed only for `fit'."
 (defun romacs-agent-gnosis--study-leeches (arguments)
   "Handle `gnosis_study' action `leeches' with JSON ARGUMENTS."
   (require 'gnosis-leech)
+  (require 'gnosis-study)
   (let* ((ids (romacs-agent-gnosis--list (gethash "thema-ids" arguments) #'integerp "thema-ids"))
          (tag (romacs-mcp-arg arguments "tag"))
          (topic (romacs-mcp-arg arguments "topic"))
@@ -279,7 +280,7 @@ review history, so it is computed only for `fit'."
     (when tag (setq items (seq-filter (lambda (it) (member tag (plist-get it :tags))) items)))
     (when topic
       (let ((linked (make-hash-table :test #'eql)))
-        (dolist (src (gnosis-select 'source 'thema-links `(= dest ,topic) t))
+        (dolist (src (gnosis-study--topic-linked-ids (list topic)))
           (puthash (if (stringp src) (string-to-number src) src) t linked))
         (setq items (seq-filter (lambda (it) (gethash (plist-get it :id) linked)) items))))
     (list :api-version 1 :total (length items)
@@ -439,9 +440,9 @@ Actions: sync (call after writing, moving or deleting notes: indexes what change
 the changed ones -> each note's nodes with the count of cards citing them, broken-links, problems such as \
 an ID another note has), search (cards: literal text, optional tag, source-id, limit, cursor token), fetch (decimal-string ids \
 up to 500), vocabulary (kind \"tags\" or \"sources\", optional limit, cursor), source (indexed Org subtree \
-by id), encounter (read-only metadata of running native encounter), preview (owner from fetch + changes \
+by node key), encounter (read-only metadata of running native encounter), preview (owner from fetch + changes \
 [{id, revision, add-tags?, remove-tags?, add-sources?, remove-sources?}] -> plan + plan-token), \
-apply (atomically apply plan-token)."
+apply (atomically apply plan-token). Source IDs are destination keys. Only node keys support source and source edits."
  '(("sync" "files") ("search" "text" "tag" "source-id" "limit" "cursor") ("fetch" "ids")
    ("vocabulary" "kind" "limit" "cursor") ("source" "id") ("encounter")
    ("preview" "owner" "changes") ("apply" "plan-token"))
