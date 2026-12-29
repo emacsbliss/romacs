@@ -122,8 +122,9 @@ where its text is edited or its details asked for.  The text is `ls's."
                      (should (string-match-p "\\`one 3B [0-9]+:[0-9]+\\'" (romacs-dired-compact-tests--row "one")))
                      (should (string-match-p "\\`begin-+…-+end\\.txt 3B" (romacs-dired-compact-tests--row romacs-dired-compact-tests--long)))
                      ;; One of each row and one of the cut: none is left behind.
+                     ;; The heading has its own, if the directory's name and the disk's free space need it.
                      (should (= 3 (cl-count-if (lambda (overlay) (overlay-get overlay 'romacs-dired-compact))
-                                               (overlays-in (point-min) (point-max))))))))
+                                               (overlays-in (save-excursion (goto-char (point-min)) (pos-bol 2)) (point-max))))))))
       (funcall compact)
       (dired-goto-file (expand-file-name "one"))
       (dired-mark 1)
