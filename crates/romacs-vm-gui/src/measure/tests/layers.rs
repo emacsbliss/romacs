@@ -26,7 +26,11 @@ fn a_viewer_keeps_its_keys_however_narrow_or_zoomed_it_is() {
     let dir = tempfile::tempdir().unwrap();
     let (text, image) = (dir.path().join("words.txt"), dir.path().join("small-image-with-a-long-name-".repeat(3) + ".png"));
     std::fs::write(&text, "some words and longer ones to be wrapped ".repeat(17) + "\n").unwrap();
-    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/harness/fixtures/images/plain.png"), &image).unwrap();
+    // Emoji are painted wider than their columns.
+    let emoji = dir.path().join("🎉".repeat(12) + ".png");
+    for image in [&image, &emoji] {
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/harness/fixtures/images/plain.png"), image).unwrap();
+    }
     for width in [450, 800] {
         let mut h = hosted_with(Some((width, 700)));
         h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
@@ -41,8 +45,8 @@ fn a_viewer_keeps_its_keys_however_narrow_or_zoomed_it_is() {
                       (and (>= (window-mode-line-height w) (frame-char-height))
                            (<= (+ (cdr (frame-position (window-frame w))) (frame-pixel-height (window-frame w))) (frame-pixel-height)))
                       (>= (window-body-height w t) (cdr (window-text-pixel-size w)))))))");
-        let shown = h.eval(&format!("(list (shown {text:?} 1.0) (shown {image:?} 1.0) (seq-take (shown {image:?} 400.0) 2))"));
-        assert_eq!(shown, "((0 t t) (0 t t) (0 t))", "{width}");
+        let shown = h.eval(&format!("(list (shown {text:?} 1.0) (shown {image:?} 1.0) (shown \"{}\" 1.0) (seq-take (shown {image:?} 400.0) 2))", emoji.display()));
+        assert_eq!(shown, "((0 t t) (0 t t) (0 t t) (0 t))", "{width}");
     }
 }
 

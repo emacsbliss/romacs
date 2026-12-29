@@ -111,8 +111,7 @@
     (should-not (keymap-lookup map "+"))
     (with-temp-buffer
       (use-local-map map)
-      (should (equal (substring-no-properties (romacs-attach--view-footer))
-                     "q close · n p next · o open · w copy path"))
+      (should (equal (substring-no-properties (romacs-attach--view-footer 80)) "q close  n next  p prev  o open  w copy path"))
       ;; The way out is the last to go where the viewer is narrow.
       (should (equal (substring-no-properties (romacs-attach--view-footer 12)) "q close")))
     (setq romacs-attach--view '(:image t))
