@@ -298,20 +298,17 @@ impl Vm {
     }
 
     /// Whether VALUE has a tree spelling for `datum_form`: no cons or vector
-    /// within it contains itself, nesting stays in its limit, shared DAG
-    /// expansion stays bounded and, with POSITIONS, it holds no symbol with
-    /// position.
+    /// within it contains itself, nesting stays in its limit and, with
+    /// POSITIONS, it holds no symbol with position.
     fn spellable(&self, value: Value, depth: usize, positions: bool) -> bool {
         let mut state = SpellState {
-            open: crate::HashSet::default(),
-            memo: crate::HashMap::default(),
+            nodes: crate::HashMap::default(),
             positions,
-            shared: false,
         };
         self.spell_node(value, depth, &mut state).is_some()
     }
 
-    fn spell_node(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<SpellMetrics> {
+    fn spell_node(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<u16> {
         if depth > SPELLABLE_MAX_DEPTH || (state.positions && self.symbol_with_pos(value).is_some()) {
             return None;
         }
@@ -321,80 +318,54 @@ impl Vm {
         if let Some(Object::Vector(items)) = self.object_if(value) {
             return self.spell_vector(value, items, depth, state);
         }
-        Some(SpellMetrics { height: 0, expanded: 1 })
+        Some(0)
     }
 
-    fn spell_vector(&self, value: Value, items: &[Value], depth: usize, state: &mut SpellState) -> Option<SpellMetrics> {
-        if let Some(&metrics) = state.memo.get(&value.0) {
-            state.shared = true;
-            if depth.saturating_add(metrics.height) > SPELLABLE_MAX_DEPTH
-                || metrics.expanded > SPELLABLE_SHARED_NODES
-            {
-                return None;
-            }
-            return Some(metrics);
+    fn spell_vector(&self, value: Value, items: &[Value], depth: usize, state: &mut SpellState) -> Option<u16> {
+        if let Some(&entry) = state.nodes.get(&value.0) {
+            return (entry != SPELL_OPEN && depth + usize::from(entry) <= SPELLABLE_MAX_DEPTH).then_some(entry);
         }
-        if !state.open.insert(value.0) {
-            return None;
-        }
-        let mut height = 0usize;
-        let mut expanded = 1usize;
+        state.nodes.insert(value.0, SPELL_OPEN);
+        let mut height = 0u16;
         for &item in items {
             let child = self.spell_node(item, depth + 1, state)?;
-            height = height.max(child.height + 1);
-            expanded = expanded.saturating_add(child.expanded);
-            if state.shared && expanded > SPELLABLE_SHARED_NODES {
-                return None;
-            }
+            height = height.max(child + 1);
         }
-        state.open.remove(&value.0);
-        let metrics = SpellMetrics { height, expanded };
-        state.memo.insert(value.0, metrics);
-        Some(metrics)
+        state.nodes.insert(value.0, height);
+        Some(height)
     }
 
-    fn spell_cons(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<SpellMetrics> {
+    fn spell_cons(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<u16> {
         let mut spine = Vec::new();
         let mut tail = value;
-        let mut metrics = loop {
-            if let Some(&cached) = state.memo.get(&tail.0) {
-                state.shared = true;
-                if depth.saturating_add(cached.height) > SPELLABLE_MAX_DEPTH
-                    || cached.expanded > SPELLABLE_SHARED_NODES
-                {
+        let mut height = loop {
+            if let Some(&entry) = state.nodes.get(&tail.0) {
+                if entry == SPELL_OPEN || depth + usize::from(entry) > SPELLABLE_MAX_DEPTH {
                     return None;
                 }
-                break cached;
+                break entry;
             }
-            if !state.open.insert(tail.0) {
-                return None;
-            }
+            state.nodes.insert(tail.0, SPELL_OPEN);
             let Ok((car, cdr)) = self.cons_pair(tail) else {
-                state.open.remove(&tail.0);
-                break SpellMetrics { height: 0, expanded: 0 };
+                state.nodes.insert(tail.0, 0);
+                break 0;
             };
-            let car_metrics = self.spell_node(car, depth + 1, state)?;
-            spine.push((tail.0, car_metrics));
+            let car_height = self.spell_node(car, depth + 1, state)?;
+            spine.push((tail.0, car_height));
             tail = cdr;
             if tail.tag() != 3 {
                 break if tail == Value::NIL {
-                    SpellMetrics { height: 0, expanded: 0 }
+                    0
                 } else {
-                    let tail_metrics = self.spell_node(tail, depth + 1, state)?;
-                    SpellMetrics { height: tail_metrics.height + 1, expanded: tail_metrics.expanded }
+                    self.spell_node(tail, depth + 1, state)? + 1
                 };
             }
         };
-        for (key, car_metrics) in spine.into_iter().rev() {
-            state.open.remove(&key);
-            metrics.height = metrics.height.max(car_metrics.height + 1);
-            metrics.expanded = metrics.expanded.saturating_add(1).saturating_add(car_metrics.expanded);
-            if state.shared && metrics.expanded > SPELLABLE_SHARED_NODES {
-                return None;
-            }
-            state.memo.insert(key, metrics);
+        for (key, car_height) in spine.into_iter().rev() {
+            height = height.max(car_height + 1);
+            state.nodes.insert(key, height);
         }
-        Some(metrics)
+        Some(height)
     }
     /// Compile source as one progn for readable IR inspection, without executing.
     /// Source-file eval still executes top-level forms sequentially.
@@ -468,9 +439,7 @@ impl Vm {
 }
 
 const SPELLABLE_MAX_DEPTH: usize = 256;
-/// Cap expanded tree nodes only when a DAG reuses nodes (sharing).
-/// Unshared source trees of any size keep their ordinary `Form` spelling.
-const SPELLABLE_SHARED_NODES: usize = 65_536;
+const SPELL_OPEN: u16 = u16::MAX;
 
 /// What a datum becomes source for: compiler source, a macro expansion
 /// (objects with no spelling carried as themselves) or `eval`'s datum
@@ -487,15 +456,9 @@ enum Verified {
     TreeAndPositions,
 }
 
-#[derive(Clone, Copy)]
-struct SpellMetrics {
-    height: usize,
-    expanded: usize,
-}
-
 struct SpellState {
-    open: crate::HashSet<u64>,
-    memo: crate::HashMap<u64, SpellMetrics>,
+    /// `SPELL_OPEN` while on the active DFS stack; finished nodes hold their
+    /// max subtree height (`<= SPELLABLE_MAX_DEPTH`).
+    nodes: crate::HashMap<u64, u16>,
     positions: bool,
-    shared: bool,
 }

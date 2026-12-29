@@ -378,28 +378,28 @@ fn spellable_handles_shared_dags_depths_cycles_positions_and_source_rejection() 
         );
     }
 
-    // Exponential shared DAG (depth 22 conses & vectors) resolves immediately as Form::Object
-    // without hanging or blowing up expanded Forms.
+    // O(V + E) memoization on deep shared DAGs: a 30-level shared binary DAG that exceeds
+    // depth 256, ends in a cycle, or has a trailing positioned symbol fails spellable in
+    // O(V + E) instead of O(2^30).
     let mut cons_dag = vm.list_value(&[Value::TRUE, Value::TRUE]);
     let mut vec_dag = vm.allocate_object(Object::Vector(vec![Value::TRUE, Value::TRUE]));
-    for _ in 0..22 {
+    for _ in 0..30 {
         cons_dag = vm.list_value(&[cons_dag, cons_dag]);
         vec_dag = vm.allocate_object(Object::Vector(vec![vec_dag, vec_dag]));
     }
-    let quoted_dag = vm.list_value(&[quote, cons_dag]);
-    assert!(matches!(vm.source_form(quoted_dag, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Object(_))));
-    assert!(matches!(vm.eval_datum_form(vec_dag).unwrap(), crate::Form::Object(_)));
+    let deep_dag = wrap(&mut vm, cons_dag, 230);
+    let quoted_deep_dag = vm.list_value(&[quote, deep_dag]);
+    assert!(matches!(vm.source_form(quoted_deep_dag, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Object(_))));
+    let sym = vm.intern("pos-sym");
+    let sympos = vm.make_symbol_with_pos(sym, Value::integer(7).unwrap());
+    let dag_with_sympos = vm.allocate_object(Object::Vector(vec![vec_dag, sympos]));
+    assert!(matches!(vm.eval_datum_form(dag_with_sympos).unwrap(), crate::Form::Object(_)));
 
-    // Unshared large flat list (> SPELLABLE_SHARED_NODES) must NOT be converted to Form::Object.
-    let mut flat = Value::NIL;
-    for i in 0..70_000_i64 {
-        flat = vm.alloc_cons(Value::integer(i).unwrap(), flat);
-    }
-    let quoted_flat = vm.list_value(&[quote, flat]);
-    assert!(
-        matches!(vm.source_form(quoted_flat, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::List(ref elts) if elts.len() == 70_000)),
-        "large unshared source list must keep Form::List spelling"
-    );
+    // Nested quotes and nested vectors stay O(N) via Verified propagation.
+    let nested_q = vm.read_source_raw(&format!("{}x", "'".repeat(200))).unwrap().unwrap().0;
+    assert!(matches!(vm.source_form(nested_q, 0).unwrap(), crate::Form::List(_)));
+    let nested_v = vm.read_source_raw(&format!("{}x{}", "[".repeat(200), "]".repeat(200))).unwrap().unwrap().0;
+    assert!(matches!(vm.eval_datum_form(nested_v).unwrap(), crate::Form::Vector(_)));
 
     // Cyclic conses and vectors become Form::Object in both source quotes and eval vectors.
     for src in [
@@ -419,8 +419,6 @@ fn spellable_handles_shared_dags_depths_cycles_positions_and_source_rejection() 
     assert!(matches!(vm.eval_datum_form(cyc_vec).unwrap(), crate::Form::Object(_)));
 
     // Positioned symbols in eval vectors, including nested inside backquote + quote + comma!
-    let sym = vm.intern("pos-sym");
-    let sympos = vm.make_symbol_with_pos(sym, Value::integer(7).unwrap());
     let vec_pos = vm.allocate_object(Object::Vector(vec![sympos]));
     assert!(matches!(vm.eval_datum_form(vec_pos).unwrap(), crate::Form::Object(_)));
     let dotted_cell = vm.alloc_cons(a, sympos);
@@ -454,7 +452,51 @@ fn spellable_handles_shared_dags_depths_cycles_positions_and_source_rejection() 
 }
 
 #[test]
-fn reader_labels_preserve_nested_shadowing_errors_and_gc_barriers() {
+fn spellable_preserves_backquote_expansion_and_non_aliasing_on_large_shared_datums() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+
+    // `'(,x BIG BIG)` via eval and via macro (Datum::Expansion) must expand `,x` to 42.
+    let eval_big = r"(let* ((big (make-list 40000 'k))
+                            (form (list '\` (list 'quote (list (list '\, 'x) big big))))
+                            (v (eval (list 'let '((x 42)) form))))
+                       (list (car v) (car (car (cdr v)))))";
+    assert_eq!(evaluated(&mut vm, eval_big), "(quote 42)");
+
+    let macro_big = r"(progn
+                        (fset 'r1-bq-big (cons 'macro (lambda ()
+                          (let ((big (make-list 40000 'k)))
+                            (list '\` (list 'quote (list (list '\, 'x) big big)))))))
+                        (let ((v (eval '(let ((x 42)) (r1-bq-big)))))
+                          (list (car v) (car (car (cdr v))))))";
+    assert_eq!(evaluated(&mut vm, macro_big), "(quote 42)");
+
+    // One tiny shared cons inside a large 70k-element template must still expand `,x`.
+    let tiny_shared = r"(let* ((s (list 'a))
+                               (form (list '\` (list 'quote (cons (list '\, 'x) (cons s (cons s (make-list 70000 1)))))))
+                               (v (eval (list 'let '((x 42)) form))))
+                          (list (car v) (car (car (cdr v)))))";
+    assert_eq!(evaluated(&mut vm, tiny_shared), "(quote 42)");
+
+    // Acyclic depth<=256 shared vectors and quoted macro expansions must NOT become Form::Object
+    // (preserving non-aliasing semantics of Base).
+    let vec_no_alias = r"(let* ((big (make-list 40000 1))
+                                (v (vector big big))
+                                (r (eval (list 'progn v))))
+                           (aset r 0 'mutated)
+                           (list (eq (aref v 0) big) (not (eq r v))))";
+    assert_eq!(evaluated(&mut vm, vec_no_alias), "(t t)");
+
+    vm.eval_source_raw("(setq r1-big (make-list 40000 1))").unwrap();
+    vm.eval_source_raw("(fset 'r1-quote-big (cons 'macro (lambda () (list 'quote (list r1-big r1-big)))))").unwrap();
+    let macro_no_alias = r"(let ((r (r1-quote-big)))
+                             (setcar (car r) 'mutated)
+                             (list (eq (car r1-big) 1) (not (eq (car r) r1-big))))";
+    assert_eq!(evaluated(&mut vm, macro_no_alias), "(t t)");
+}
+
+#[test]
+fn reader_labels_preserve_nested_shadowing_errors_and_moving_gc() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude_raw().unwrap();
 
@@ -514,40 +556,94 @@ fn reader_labels_preserve_nested_shadowing_errors_and_gc_barriers() {
         "(t t t t t t)"
     );
 
-    // Force BOTH minor GC (old-to-young write barriers!) and moving GC during and after
-    // reading cyclic/shadowed `#N=` forms through a Lisp function stream.
+    // Moving GC during stream reads of cyclic/shadowed `#N=` forms.
     let stream_expr = r#"(let* ((s "(#1=[a (b . #1#) #s(tag #1# plain) #2=[#1#] #2#] #1# #3=[#3# #3=[z]] #3#)")
                                  (i 0)
                                  (v (read (lambda (&optional c)
                                             (if c (setq i (1- i))
                                               (if (< i (length s)) (prog1 (aref s i) (setq i (1+ i))) nil))))))
-                            (setq r1-gc-keep v)
                             (list (eq (nth 0 v) (nth 1 v))
                                   (eq (cdr (aref (nth 0 v) 1)) (nth 0 v))
                                   (eq (aref (aref (nth 0 v) 2) 1) (nth 0 v))
                                   (eq (aref (aref (nth 0 v) 3) 0) (nth 0 v))
                                   (eq (aref (nth 2 v) 0) (nth 2 v))
                                   (eq (aref (nth 2 v) 1) (nth 3 v))))"#;
-    for (minor, moving) in [(true, false), (false, true), (true, true)] {
-        vm.set_gc_minor(minor);
-        vm.set_gc_moving(moving);
+    vm.set_gc_moving(true);
+    vm.set_gc_verify(true);
+    vm.set_gc_stress(1);
+    let res = evaluated(&mut vm, stream_expr);
+    vm.set_gc_stress(0);
+    vm.set_gc_verify(false);
+    vm.set_gc_moving(false);
+    assert_eq!(res, "(t t t t t t)");
+}
+
+/// Leaf GC write-barrier test for `substitute` cons stores (`set_car` and `set_cdr`):
+/// promotes ONLY the cons holder to old, substitutes a young vector into it, roots
+/// ONLY the old cons, and runs a real minor GC with GC verification on.
+#[test]
+fn reader_substitute_cons_write_barriers_survive_minor_gc() {
+    for in_car in [true, false] {
+        let mut vm = Vm::new();
+        vm.set_gc_minor(true);
         vm.set_gc_verify(true);
-        vm.set_gc_stress(1);
-        let res = evaluated(&mut vm, stream_expr);
-        vm.set_gc_stress(0);
-        // Trigger an explicit minor + full collection on the retained cyclic result.
-        let keep = vm.eval_source_raw("r1-gc-keep").unwrap();
-        let _ = vm.collect_minor(&[keep]);
-        let mut rooted = [keep];
-        vm.collect(&mut rooted);
-        vm.set_gc_verify(false);
-        assert_eq!(res, "(t t t t t t)", "minor={minor} moving={moving}");
-        assert_eq!(
-            evaluated(&mut vm, "(list (eq (cdr (aref (nth 0 r1-gc-keep) 1)) (nth 0 r1-gc-keep)) (eq (aref (aref (nth 0 r1-gc-keep) 2) 1) (nth 0 r1-gc-keep)) (eq (aref (nth 2 r1-gc-keep) 0) (nth 2 r1-gc-keep)))"),
-            "(t t t)",
-            "post-GC integrity failed for minor={minor} moving={moving}"
+        let mark = vm.mutator.external_roots.len();
+        let slot = build::label(&mut vm, ());
+        let hole = vm.mutator.external_roots[slot];
+        let holder = if in_car { vm.alloc_cons(hole, Value::TRUE) } else { vm.alloc_cons(Value::TRUE, hole) };
+        vm.mutator.external_roots.push(holder);
+        assert!(vm.collect_minor(&[]), "minor GC must promote cons holder to old");
+        let holder = vm.mutator.external_roots[slot + 1];
+        let young_whole = vm.allocate_object(Object::Vector(vec![holder]));
+        vm.mutator.external_roots.push(young_whole);
+        build::labelled(&mut vm, (slot, slot + 2, true)).unwrap();
+        vm.mutator.external_roots.truncate(mark);
+        vm.mutator.external_roots.push(holder);
+        assert!(vm.collect_minor(&[]), "minor GC must trace young vector through old cons barrier");
+        let (car, cdr) = vm.cons_pair(holder).unwrap();
+        let target = if in_car { car } else { cdr };
+        assert!(
+            matches!(vm.object(target), Ok(Object::Vector(items)) if items.as_slice() == [holder]),
+            "cons barrier failed (in_car={in_car})"
         );
     }
-    vm.set_gc_minor(false);
-    vm.set_gc_moving(false);
+}
+
+/// Leaf GC write-barrier test for `substitute` vector and record stores (`update_element`):
+/// promotes ONLY the old vector or record holder, substitutes a young vector into it,
+/// roots ONLY that old holder, and runs a real minor GC with GC verification on.
+#[test]
+fn reader_substitute_slot_object_write_barriers_survive_minor_gc() {
+    for is_record in [false, true] {
+        let mut vm = Vm::new();
+        vm.set_gc_minor(true);
+        vm.set_gc_verify(true);
+        let mark = vm.mutator.external_roots.len();
+        let slot = build::label(&mut vm, ());
+        let hole = vm.mutator.external_roots[slot];
+        let holder = if is_record {
+            let tag = vm.intern("tag");
+            vm.allocate_record(vec![tag, hole]).unwrap()
+        } else {
+            vm.allocate_object(Object::Vector(vec![hole]))
+        };
+        vm.mutator.external_roots.push(holder);
+        assert!(vm.collect_minor(&[]), "minor GC must promote holder to old");
+        let holder = vm.mutator.external_roots[slot + 1];
+        let young_whole = vm.allocate_object(Object::Vector(vec![holder]));
+        vm.mutator.external_roots.push(young_whole);
+        build::labelled(&mut vm, (slot, slot + 2, true)).unwrap();
+        vm.mutator.external_roots.truncate(mark);
+        vm.mutator.external_roots.push(holder);
+        assert!(vm.collect_minor(&[]), "minor GC must trace young vector through old slot barrier");
+        let target = match vm.object(holder) {
+            Ok(Object::Record(items)) if is_record => items[1],
+            Ok(Object::Vector(items)) if !is_record => items[0],
+            _ => panic!("unexpected holder object"),
+        };
+        assert!(
+            matches!(vm.object(target), Ok(Object::Vector(items)) if items.as_slice() == [holder]),
+            "slot object barrier failed (is_record={is_record})"
+        );
+    }
 }

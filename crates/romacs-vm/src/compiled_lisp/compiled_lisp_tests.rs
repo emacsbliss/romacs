@@ -669,35 +669,38 @@ fn constant_coalescing_handles_properties_identity_cycles_collisions_and_dag_rou
         "(t t t t x y)"
     );
 
-    // Hash collisions past SMALL_CONSTANTS promotion: vectors differing past SXHASH_MAX_LEN (7)
-    // collide in public_sxhash, and must preserve distinct values and earliest-representative
-    // coalescing in both Small and Hashed modes.
+    // Hash collisions and Small -> Hashed promotion boundary: repeat entries from the first
+    // 8 constants AFTER the 9th entry to prove promotion preserves them, plus vectors
+    // differing past SXHASH_MAX_LEN (7) colliding in public_sxhash.
     let v8 = vm.read_source_raw("[1 2 3 4 5 6 7 8]").unwrap().unwrap().0;
     let v9 = vm.read_source_raw("[1 2 3 4 5 6 7 9]").unwrap().unwrap().0;
     assert_eq!(vm.public_sxhash::<false>(v8), vm.public_sxhash::<false>(v9), "vectors past length 7 should collide");
     assert_eq!(
         through_unit(
             &mut vm,
-            r#"'(let ((_p0 "pad-0") (_p1 "pad-1") (_p2 "pad-2") (_p3 "pad-3")
-                       (_p4 "pad-4") (_p5 "pad-5") (_p6 "pad-6") (_p7 "pad-7")
+            r#"'(let ((p0 "pad-0") (_p1 "pad-1") (_p2 "pad-2") (_p3 "pad-3")
+                       (_p4 "pad-4") (_p5 "pad-5") (_p6 "pad-6") (p7 "pad-7")
                        (_p8 "pad-8") (_p9 "pad-9")
+                       (p0-after "pad-0") (p7-after "pad-7")
                        (a [1 2 3 4 5 6 7 8])
                        (b [1 2 3 4 5 6 7 9])
                        (c [1 2 3 4 5 6 7 8])
                        (d [1 2 3 4 5 6 7 9])
-                       (p1 #("dup" 0 3 (face bold)))
-                       (p2 #("dup" 0 3 (face italic)))
-                       (p3 #("dup" 0 3 (face bold)))
-                       (p4 #("dup" 0 3 (face italic))))
-                   (list (eq a c) (eq b d) (not (eq a b)) (aref a 7) (aref b 7)
-                         (eq p1 p3) (eq p2 p4) (not (eq p1 p2))
-                         (get-text-property 0 'face p1) (get-text-property 0 'face p2)))"#
+                       (q1 #("dup" 0 3 (face bold)))
+                       (q2 #("dup" 0 3 (face italic)))
+                       (q3 #("dup" 0 3 (face bold)))
+                       (q4 #("dup" 0 3 (face italic))))
+                   (list (eq p0 p0-after) (eq p7 p7-after)
+                         (eq a c) (eq b d) (not (eq a b)) (aref a 7) (aref b 7)
+                         (eq q1 q3) (eq q2 q4) (not (eq q1 q2))
+                         (get-text-property 0 'face q1) (get-text-property 0 'face q2)))"#
         ),
-        "(t t t 8 9 t t t bold italic)"
+        "(t t t t t 8 9 t t t bold italic)"
     );
 
-    // Compiled cache round trip of a depth-22 quoted shared DAG (S5-1 + S5-3 integration).
-    let mut dag = vm.list_value(&[Value::TRUE, Value::TRUE]);
+    // Compiled cache round trip of a 22-level shared DAG with a cyclic leaf (unspellable
+    // detected in O(V + E), encoded compactly as a shared node graph).
+    let mut dag = vm.read_source_raw("#1=(t . #1#)").unwrap().unwrap().0;
     for _ in 0..22 {
         dag = vm.list_value(&[dag, dag]);
     }
