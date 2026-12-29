@@ -114,9 +114,12 @@ so, may give the work to another: a late start does not go on with it."
 told, in place of the ends held till then."
   (when-let* ((entry (romacs-agent-fallback--released session))
               ((plist-get (romacs-agent-options session) :parent)))
-    ;; The stopped turn's even while a load still reads the ends back.
-    (dolist (seq (cl-adjoin (plist-get entry :seq) (mapcar #'car (romacs-agent-tools--unhanded session))))
-      (when (< seq (romacs-agent-input-seq session)) (romacs-agent-tools--answer session seq)))
+    ;; The stopped turn's even while a load still reads the ends back, and
+    ;; none before it: a result still on its way goes on.
+    (let ((first (plist-get entry :first)))
+      (dolist (seq (cl-adjoin first (mapcar #'car (romacs-agent-tools--unhanded session))))
+        (when (and (<= first seq) (< seq (romacs-agent-input-seq session)))
+          (romacs-agent-tools--answer session seq))))
     (romacs-agent-fallback--tell
      session "model switched"
      (format "A cybersecurity filter stopped its turn%s. The same task goes on with %s, in a new conversation \
@@ -140,7 +143,7 @@ Go on with the work from where it stopped." from to)
      (lambda (outcome)
        (if (eq (car outcome) :error) (romacs-agent-fallback--failed session (cadr outcome))
          (when-let* ((entry (gethash session romacs-agent--going-on))) (romacs-agent-fallback--wait session entry)))))
-    (romacs-agent-fallback--wait session (list :seq seq :from from :item item))
+    (romacs-agent-fallback--wait session (list :first seq :seq seq :from from :item item))
     (romacs-agent--raise session (list :type 'status :text (format "Stopped by a cybersecurity filter: going on with %s" to)))))
 
 (defun romacs-agent-fallback--journaled (session entry)
@@ -154,9 +157,15 @@ A turn the old harness took by itself meanwhile is behind it."
 (defun romacs-agent-fallback--loaded (session _manifest)
   "SESSION, loaded with its continuation still to go, a restart having cut
 its switch: its stopped turn is held as it was."
-  (when (and (not (gethash session romacs-agent--going-on)) (romacs-agent--limit-allowed-p session)
-             (cl-find romacs-agent--fallback-continue (romacs-agent-queue session) :key #'romacs-agent-item-own :test #'equal))
-    (romacs-agent-fallback--wait session (list :seq (romacs-agent-done-seq session)))))
+  (when-let* (((not (gethash session romacs-agent--going-on)))
+              ((romacs-agent--limit-allowed-p session))
+              (item (cl-find romacs-agent--fallback-continue (romacs-agent-queue session)
+                             :key #'romacs-agent-item-own :test #'equal)))
+    ;; Its id names the turn it goes on from.
+    (romacs-agent-fallback--wait
+     session (list :first (string-to-number (string-remove-prefix (concat romacs-agent--fallback-continue "-")
+                                                                  (romacs-agent-item-id item)))
+                   :seq (romacs-agent-done-seq session)))))
 
 ;; Its queue is restored first (`romacs-agent--restore-queue').
 (add-hook 'romacs-agent-loaded-functions #'romacs-agent-fallback--loaded 10)

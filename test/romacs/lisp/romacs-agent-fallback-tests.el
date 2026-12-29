@@ -224,6 +224,8 @@ its old run gone and its new one not begun."
 
 (ert-deftest romacs-agent-fallback-a-restart-keeps-a-switch-under-way ()
   (romacs-agent-fallback-tests--with 'codex
+    ;; An earlier result its parent has yet to take.
+    (push (list 1 "an earlier result" nil "m0") (romacs-agent-ends session))
     (romacs-agent-fallback-tests--switch session)
     (let ((stopped (romacs-agent-done-seq session)))
       (should (equal (mapcar #'romacs-agent-item-own (romacs-agent-store-queued (romacs-agent-id session)))
@@ -238,7 +240,8 @@ its old run gone and its new one not begun."
       (romacs-agent-fallback-tests--begin session)
       (should (= (length told) 1))
       (should (gethash stopped (romacs-agent-tools--answered-table session)))
-      (should-not (romacs-agent-tools--any-wanted-p session)))))
+      (should (equal (mapcar #'car (romacs-agent-ends session)) '(1)))
+      (should (romacs-agent-tools--any-wanted-p session)))))
 
 (ert-deftest romacs-agent-fallback-a-switch-that-fails-gives-the-parent-its-end ()
   (romacs-agent-fallback-tests--with 'codex

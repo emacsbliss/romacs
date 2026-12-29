@@ -68,8 +68,9 @@ runs them here, unlike an intermediate refusal that will be retried."
 
 (defvar romacs-agent--going-on (make-hash-table :test #'eq :weakness 'key)
   "Sessions whose stopped turn goes on under another harness, until a turn
-of it begins (`romacs-agent-fallback--wait'), each to a plist: :seq, the
-stopped turn's end; :from, what ran it; :item, its continuation until
+of it begins (`romacs-agent-fallback--wait'), each to a plist: :first,
+the stopped turn's end; :seq, the last end before the new harness's;
+:from, what ran it; :item, its continuation until
 queued; :timer, which gives up.")
 
 (defun romacs-agent--partial-ends-p (session)
