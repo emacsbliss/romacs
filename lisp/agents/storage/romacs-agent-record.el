@@ -200,11 +200,12 @@ running, and a false cut flag cannot erase a refusal seen in replay.
 An older host omits the flag: keep PRIOR for the same end."
   (let* ((turn (gethash "turnSeq" status))
          (open (and (integerp turn) (> turn done)))
-         (cut (gethash "lastTurnCut" status)))
+         ;; The file reader decodes JSON false as nil.
+         (cut (gethash "lastTurnCut" status :absent)))
     (cond ((and open (not (gethash "attached" status))) 'cut)
           ((eq cut t) 'cut)
-          ((or open cut) (and (eq prior 'refused) prior))
-          (t prior))))
+          ((and (not open) (eq cut :absent)) prior)
+          ((eq prior 'refused) prior))))
 
 (defun romacs-agent--record-exit (state status)
   "Release the steers held in STATE before the harness exits with STATUS."
