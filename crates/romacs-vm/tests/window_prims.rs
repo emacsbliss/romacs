@@ -183,3 +183,58 @@ fn vm2_win5_frame_type_and_character_metrics_are_a_documented_hybrid() {
     vm.set_frame_geometry(800, 600, 24, 8).unwrap();
     assert_eq!(show(&mut vm, src), "(t 24 8 t t)", "VM2-WIN5: character metrics must follow backend geometry");
 }
+
+/// Defects: a refused layout has already moved, dropped or relinked a window,
+/// a circular one never ends, or a window that a kept combination squeezes
+/// out of its own is let through.
+#[test]
+fn a_refused_layout_leaves_the_windows_as_they_were() {
+    let mut vm = Vm::new();
+    let tree = format!("(progn {SPLIT} (delete-other-windows-internal wp-a) (setq wp-dead wp-b) {HSPLIT} \
+         (let* ((h (window-pixel-height wp-b)) (half (/ h 2))) (set-window-new-pixel wp-b (- h half)) \
+         (setq wp-c (split-window-internal wp-b half nil 0.5) wp-group (window-parent wp-b))) nil)");
+    assert_eq!(show(&mut vm, &tree), "nil", "three windows and a deleted one");
+    let state = "(let ((windows (list wp-p wp-a wp-group wp-b wp-c)) out w) (while windows (setq w (car windows) windows (cdr windows) \
+         out (cons (list w (window-parent w) (window-pixel-width w) (window-pixel-height w) (window-pixel-left w) (window-pixel-top w) \
+         (window-normal-size w) (window-normal-size w t) (window-next-sibling w)) out))) out)";
+    let before = show(&mut vm, state);
+    assert!(before.starts_with("((#<window"), "{before}");
+    for spec in [
+        "'horizontal", "'(horizontal)", "(list 'diagonal nil (cons 1 wp-a) (cons 1 wp-group))",
+        "(list 'vertical nil (cons 0 wp-a) (cons 1 wp-group))", "(list 'vertical nil (cons 0.5 wp-a) (cons 1 wp-group))",
+        "(list 'vertical nil (cons 1 wp-p))", "(list 'vertical nil (cons 1 wp-a) (cons 1 wp-b))",
+        "(list 'vertical nil (cons 1 wp-a) (cons 1 wp-group) (cons 1 wp-c))", "(list 'vertical nil (cons 1 wp-a) (cons 1 wp-a) (cons 1 wp-c))",
+        "(list 'vertical nil (cons 1 wp-a) (cons 1 wp-b) (cons 1 (minibuffer-window)))",
+        "(list 'vertical nil (cons 1 wp-a) (cons 1 wp-group) (cons 1 wp-dead))",
+        "(let ((l (list (cons 1 wp-a)))) (setcdr l l) (cons 'vertical (cons nil l)))",
+        "(let ((l (list 'vertical nil (cons 1 wp-a) (cons 1 nil)))) (setcdr (nth 3 l) l) (setcdr (nth 2 l) l) l)",
+    ] {
+        assert!(show(&mut vm, &format!("(romacs--rearrange-window-tree wp-p {spec})")).starts_with("(sig (error"), "{spec} was not refused");
+        assert_eq!(show(&mut vm, state), before, "{spec} changed the windows");
+    }
+    for weight in [9999, 12] {
+        let spec = format!("(list 'vertical nil (cons {weight} wp-a) (cons 1 wp-group))");
+        assert!(show(&mut vm, &format!("(romacs--rearrange-window-tree wp-p {spec})")).starts_with("(sig (user-error"), "{spec} was not refused");
+        assert_eq!(show(&mut vm, state), before, "{spec} changed the windows");
+    }
+    assert!(show(&mut vm, "(romacs--rearrange-window-tree wp-a (list 'vertical nil (cons 1 wp-b) (cons 1 wp-c)))").starts_with("(sig (error"));
+}
+
+/// Defects: a new combination has a stale share of its parent, so a later
+/// resize skews it, or a collection loses it, or the one it replaced lives on.
+#[test]
+fn a_new_layout_has_its_own_shares_and_retires_the_old_combination() {
+    let mut vm = Vm::new();
+    let split = format!("(progn {HSPLIT} (let* ((h (window-pixel-height wp-b)) (half (/ h 2))) \
+         (set-window-new-pixel wp-b (- h half)) (setq wp-c (split-window-internal wp-b half nil 0.5) wp-group (window-parent wp-b))) nil)");
+    assert_eq!(show(&mut vm, &split), "nil");
+    vm.eval_source("(romacs--rearrange-window-tree wp-p (list 'vertical nil (cons 3 (list 'horizontal nil (cons 1 wp-c) (cons 1 wp-a))) (cons 1 wp-b)))").unwrap();
+    vm.eval_source(&format!("(progn {JUNK} nil)")).unwrap();
+    vm.collect_garbage();
+    assert_eq!(
+        show(&mut vm, "(let ((new (window-parent wp-c))) (list (eq (frame-root-window) wp-p) (window-valid-p wp-group) (eq new (window-parent wp-a)) \
+             (eq (window-parent new) wp-p) (eq (window-next-sibling new) wp-b) (eq (window-next-sibling wp-c) wp-a) \
+             (window-normal-size new) (window-normal-size new t) (window-normal-size wp-b) (window-normal-size wp-a) (window-normal-size wp-a t)))"),
+        "(t nil t t t t 0.75 1.0 0.25 1.0 0.5)"
+    );
+}

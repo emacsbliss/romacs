@@ -739,12 +739,13 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
       (raise-frame frame)
       (run-hook-with-args 'romacs-floater-show-functions frame 'palette))))
 
-(defun romacs-complete--preview-resize (frame)
-  "Refit the active prompt panel and any file preview when FRAME resizes."
+(defun romacs-complete--preview-resize (&optional frame)
+  "Refit the active prompt panel and any file preview.
+FRAME, by default the selected one, had a window change size or move."
   (when-let* ((panel romacs-complete--layer)
               ((frame-live-p panel))
               ((frame-visible-p panel))
-              ((eq frame (frame-parent panel)))
+              ((eq (or frame (selected-frame)) (frame-parent panel)))
               (mini (active-minibuffer-window)))
     (with-current-buffer (window-buffer mini)
       (when (functionp romacs-complete-position)
