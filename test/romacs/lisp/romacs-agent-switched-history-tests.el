@@ -186,6 +186,31 @@ its journal holds, though that begins past record 1; Claude's come before."
       (delete-directory root t))
     (should-not mismatches)))
 
+(ert-deftest romacs-agent-switched-import-before-first-turn ()
+  "Until a new log has turns, the imported conversation is still visible."
+  (let ((root (make-temp-file "import" t))
+        (romacs-agent-log--chats (make-hash-table :test #'equal))
+        mismatches)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-history--find-from)
+                   (lambda (_h _dir id _cwd) (expand-file-name id root))))
+          (dolist (harness '(claude codex))
+            (dolist (state '(empty header gone))
+              (let* ((session (romacs-agent-switched-tests--runs root harness "3" state))
+                     (expected (if (eq state 'gone) '("Turn 1" "log missing") '("Turn 1"))))
+                (setf (romacs-agent-imported session) (list :harness harness :path (expand-file-name "1" root)))
+                (romacs-agent--set-segments session (last (romacs-agent-segments session)))
+                (when (eq state 'header)
+                  (with-temp-file (expand-file-name "3" root)
+                    (insert (if (eq harness 'claude)
+                                "{\"type\":\"file-history-snapshot\",\"snapshot\":{}}\n"
+                              "{\"type\":\"session_meta\",\"payload\":{\"id\":\"3\"}}\n"))))
+                (let ((actual (romacs-agent-switched-tests--read session 'chat)))
+                  (unless (equal actual (list expected 0))
+                    (push (list harness state actual) mismatches)))))))
+      (delete-directory root t))
+    (should-not mismatches)))
+
 (ert-deftest romacs-agent-switched-empty-log-keeps-late-journal ()
   (let* ((root (make-temp-file "late-journal" t))
          (log (expand-file-name "empty" root))
