@@ -364,6 +364,20 @@ A parent:ID term matches threads directly delegated by session ID."
   "Leave point on an entry when a change of view exposes a heading."
   (when (romacs-agent-board--heading-p (romacs-list-row)) (romacs-list-next)))
 
+(defun romacs-agent-board-first ()
+  "Move to the first entry on the board."
+  (interactive nil romacs-agent-board-mode)
+  (unless (region-active-p) (push-mark))
+  (goto-char (point-min))
+  (romacs-agent-board--skip-heading))
+
+(defun romacs-agent-board-last ()
+  "Move to the last entry on the board."
+  (interactive nil romacs-agent-board-mode)
+  (unless (region-active-p) (push-mark))
+  (goto-char (point-max))
+  (romacs-list-previous))
+
 (defun romacs-agent-board-toggle-fold ()
   "Fold this item's project, or show it again; on the row of the finished
 threads it folds, show those, or fewer again."
@@ -570,6 +584,8 @@ it, and how full the thread's context is."
 (defvar-keymap romacs-agent-board-mode-map
   :doc "Keys of the agent board, besides `special-mode''s."
   :parent romacs-list-mode-map
+  "<remap> <beginning-of-buffer>" #'romacs-agent-board-first
+  "<remap> <end-of-buffer>" #'romacs-agent-board-last
   "RET" #'romacs-agent-board-open "c" #'romacs-agent-board-new
   "w" #'romacs-agent-board-open-worker
   "a" #'romacs-agent-board-approve "A" #'romacs-agent-board-adopt

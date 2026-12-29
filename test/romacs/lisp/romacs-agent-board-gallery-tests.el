@@ -144,6 +144,17 @@ WIDTH columns wide."
         (should (equal (nreverse answered) '("plain-agy" "plain-claude" "plain-codex")))
         (should (equal (nreverse shown) '("async" "background" "sandbox" "unknown" "permissions" "elsewhere")))))))
 
+(ert-deftest romacs-agent-board-end-of-buffer-stays-on-the-last-thread-after-refresh ()
+  (romacs-agent-board-gallery-tests--with
+    (draw 55)
+    (let ((last-id (plist-get (car (last (romacs-list-shown-rows))) :id)))
+      (call-interactively (key-binding (kbd "M->")))
+      (should (equal (plist-get (romacs-list-row) :id) last-id))
+      (revert-buffer)
+      (should (equal (plist-get (romacs-list-row) :id) last-id))
+      (call-interactively (key-binding (kbd "M-<")))
+      (should (equal (plist-get (romacs-list-row) :id) "asker")))))
+
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with
