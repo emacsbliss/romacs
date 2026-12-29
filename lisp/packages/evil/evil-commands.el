@@ -1876,7 +1876,7 @@ Surround line denoted by BORDERLINE with dashes if non-nil."
         (let* ((line-num (line-number-at-pos))
                (border (and (natnump borderline) (= borderline line-num)))
                (raw-line (thing-at-point 'line))
-               (line (if (string-suffix-p "\n" raw-line)
+               (line (if (= (aref raw-line (1- (length raw-line))) ?\n)
                          raw-line (concat raw-line "\n")))
                (border-line
                 (and border

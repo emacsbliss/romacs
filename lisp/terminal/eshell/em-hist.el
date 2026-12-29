@@ -572,15 +572,16 @@ See also `eshell-read-history'."
     (error "`%%' history word designator not yet implemented"))))
 
 (defun eshell--hist-property-positions (begin end prop &optional end-adjust)
-  "Return positions in [BEGIN, END) where text property PROP is non-nil.
+  "Return integer positions in [BEGIN, END) where text property PROP is non-nil.
 When END-ADJUST is non-nil, position (1- END) is returned as END."
-  (let ((pos begin)
+  (let ((pos (if (markerp begin) (marker-position begin) begin))
+        (limit (if (markerp end) (marker-position end) end))
         result)
-    (while (< pos end)
-      (let ((next (or (next-single-property-change pos prop nil end) end)))
+    (while (< pos limit)
+      (let ((next (or (next-single-property-change pos prop nil limit) limit)))
         (when (get-text-property pos prop)
           (while (< pos next)
-            (push (if (and end-adjust (= (1+ pos) end))
+            (push (if (and end-adjust (= (1+ pos) limit))
                       (1+ pos)
                     pos)
                   result)

@@ -35,38 +35,42 @@
         (should (equal (substring-no-properties out) "1 four\n2 five"))))))
 
 (ert-deftest purify-e3-evil-print-empty-line-and-eob ()
-  "Handle empty lines and trailing newline trimming in `evil--ex-string-for-print'."
+  "Handle empty lines, trailing newline trimming, and empty-buffer errors."
   (with-temp-buffer
     (insert "alpha\n\nbeta\n")
     (let ((out (evil--ex-string-for-print (point-min) (1- (point-max)) nil nil)))
-      (should (equal out "alpha\n\nbeta")))))
+      (should (equal out "alpha\n\nbeta"))))
+  ;; Match base behavior on empty buffer: signal `wrong-type-argument'.
+  (with-temp-buffer
+    (should-error (evil--ex-string-for-print (point-min) (point-max) nil nil)
+                  :type 'wrong-type-argument)
+    (should-error (evil--ex-string-for-print (point-min) (point-max) t nil)
+                  :type 'wrong-type-argument)))
 
 (ert-deftest purify-e3-evil-global-print-accumulator ()
-  "Accumulate :global prints in order, preserve faces, and clear across runs."
+  "Dispatch :global print through `evil-after-global-hook', preserving faces and reset."
   (let ((printed nil))
     (cl-letf (((symbol-function 'evil--ex-print-to-minibuffer)
                (lambda (s) (push s printed))))
       (with-temp-buffer
-        (insert "first\nsecond\nthird\n")
-        (let ((evil--ex-global-active-p t)
-              (evil--ex-print-accumulator ""))
-          ;; Empty accumulator stays empty on empty print.
-          (evil--ex-print (point-max) (point-max) 1 nil)
+        (insert "alpha\nbeta\nalpaca\n")
+        (let ((evil--ex-print-accumulator ""))
+          (evil-ex-execute "g/alp/p")
           (should (equal evil--ex-print-accumulator ""))
-          (evil--ex-print 1 6 1 t)
-          (evil--ex-print 7 13 1 t)
-          (evil--global-print+clear)
+          ;; Second global session with line numbers starts fresh.
+          (evil-ex-execute "g/alp/#")
           (should (equal evil--ex-print-accumulator ""))
-          ;; Second global session starts fresh.
-          (evil--ex-print 14 19 1 nil)
-          (evil--global-print+clear)
-          (should (equal evil--ex-print-accumulator "")))))
+          ;; Empty print leaves empty accumulator untouched.
+          (let ((evil--ex-global-active-p t))
+            (evil--ex-print (point-max) (point-max) 1 nil)
+            (should (equal evil--ex-print-accumulator ""))))))
     (setq printed (nreverse printed))
     (should (= (length printed) 2))
-    (should (equal (substring-no-properties (nth 0 printed)) "1 first\n2 second"))
-    (should (eq (get-text-property 0 'face (nth 0 printed))
-                'line-number-current-line))
-    (should (equal (nth 1 printed) "third"))))
+    (should (equal (nth 0 printed) "alpha\nalpaca"))
+    (should (string-prefix-p "1 alpha\n3 alpaca"
+                             (substring-no-properties (nth 1 printed))))
+    (should (eq (get-text-property 0 'face (nth 1 printed))
+                'line-number-current-line))))
 
 (ert-deftest purify-e3-evil-concat-keymap-alists-semantics ()
   "Preserve repeated vars, map identity dedup, and priority for small and large inputs."
@@ -233,7 +237,18 @@
   ;; Incomplete command returns nil.
   (with-temp-buffer
     (insert "echo \"unterminated")
-    (should-not (eshell-hist-parse-arguments (point-min) (point-max)))))
+    (should-not (eshell-hist-parse-arguments (point-min) (point-max))))
+  ;; Advancing marker as BEGIN must yield integer positions and expand cleanly.
+  (with-temp-buffer
+    (insert "!!")
+    (let* ((eshell-history-ring (make-ring 4))
+           (beg (copy-marker 1 t))
+           (parsed (eshell-hist-parse-arguments beg (point-max))))
+      (should (cl-every #'integerp (nth 1 parsed)))
+      (should (cl-every #'integerp (nth 2 parsed)))
+      (ring-insert eshell-history-ring "echo hi")
+      (eshell-expand-history-references beg (point-max))
+      (should (equal (buffer-string) "echo hi")))))
 
 (provide 'purify-e3-perf-tests)
 ;;; purify-e3-perf-tests.el ends here
