@@ -196,6 +196,14 @@ before any of the name."
          (lambda (columns) (propertize (romacs-truncate-middle name columns) 'face 'romacs-popup-title))
          (min (1- columns) (1- (string-width name))) pixels))))
 
+(defun romacs-attach--view-image (item width height zoom)
+  "Insert ITEM's image at ZOOM, what WIDTH by HEIGHT pixels show of it."
+  (let ((size (romacs-attach--fit (plist-get item :pixels) width height zoom)))
+    (romacs-media-preview-image
+     (create-image (plist-get item :path) nil nil :scale 1 :width (car size))
+     (and (or (> (car size) width) (> (cdr size) height))
+          (list 0 0 (min width (car size)) (min height (cdr size)))))))
+
 (defun romacs-attach-render (thing width height &optional zoom)
   "Fill the viewer's buffer with THING (an item or a local file) for a box
 of WIDTH by HEIGHT pixels, at ZOOM (1 by default: fitted, never
@@ -211,9 +219,7 @@ first `romacs-attach-view-text-bytes' of a text file, or a card."
         (erase-buffer)
         (insert (romacs-attach--title item (/ width (frame-char-width (romacs-chrome-root-frame)))) "\n")
         (cond
-         (pixels
-          (romacs-media-preview-image
-           (create-image path nil nil :scale 1 :width (car (romacs-attach--fit pixels width height (or zoom 1.0))))))
+         (pixels (romacs-attach--view-image item width height (or zoom 1.0)))
          ((romacs-media-preview-file-p path)
           (romacs-media-preview-insert path width height (plist-get item :mime)))
          ((string-prefix-p "text/" (plist-get item :mime))
@@ -232,12 +238,17 @@ first `romacs-attach-view-text-bytes' of a text file, or a card."
         (goto-char (point-min))))
     buffer))
 
+(defconst romacs-attach--view-gap 0.4
+  "The lines between what the viewer shows and its footer's rule.")
+
 (defun romacs-attach--view-box ()
-  "The viewer's image box: 90% of the frame's width, or what a viewer has
-there, and 85% of its height less the title and key rows."
-  (let* ((root (romacs-chrome-root-frame)) (room (* (car (romacs-popup-room 'viewer)) (frame-char-width root))))
-    (cons (max 16 (min room (round (* 0.9 (frame-pixel-width root)))))
-          (max 16 (- (round (* 0.85 (frame-pixel-height root))) (* 2 (frame-char-height root)))))))
+  "The pixels the viewer has below its title, whole lines: 90% of the frame's
+width and 85% of its height, or what a viewer has there, less its other rows."
+  (let* ((root (romacs-chrome-root-frame)) (room (romacs-popup-room 'viewer)) (ch (frame-char-height root))
+         (rows (min (cdr room) (/ (* 0.85 (frame-pixel-height root)) ch))))
+    (cons (max 16 (min (* (car room) (frame-char-width root)) (round (* 0.9 (frame-pixel-width root)))))
+          ;; The title, and the footer below its gap.
+          (* ch (max 1 (floor (- rows 2 romacs-attach--view-gap)))))))
 
 (defun romacs-attach--view-control (command)
   "Yield COMMAND to the host when it does not apply to this attachment."
@@ -251,10 +262,21 @@ player fitted in BOX.  A text that goes on below BOX is a line taller."
          (pixels (plist-get item :pixels))
          (fitted (cond (pixels (romacs-attach--fit pixels (car box) (cdr box) (plist-get romacs-attach--view :zoom)))
                        ((romacs-media-preview-file-p (plist-get item :path)) box))))
-    (if fitted (cons (max (ceiling (car fitted) cw)
+    (if fitted (cons (max (ceiling (min (car fitted) (car box)) cw)
                           (1+ (ceiling (string-pixel-width (romacs-attach--title item (/ (car box) cw))) cw)))
                      (1+ (ceiling (cdr fitted) ch)))
       (romacs-layer-text-size buffer (/ (car box) cw) (+ 2 (ceiling (cdr box) ch))))))
+
+(defun romacs-attach--view-cut (buffer height)
+  "Hide BUFFER's text from the first row not whole in HEIGHT pixels on, as
+shown in its window: the gap above the footer's rule stays free of it."
+  (when-let* ((window (get-buffer-window buffer t))
+              (at (posn-point (posn-at-x-y 0 height window))))
+    (with-current-buffer buffer
+      (save-excursion
+        (goto-char at)
+        (vertical-motion 0 window)
+        (narrow-to-region (point-min) (point))))))
 
 (defun romacs-attach--view-show ()
   "Render and show the viewer's current thing."
@@ -262,14 +284,13 @@ player fitted in BOX.  A text that goes on below BOX is a line taller."
          (item (romacs-attach--thing (plist-get romacs-attach--view :thing)))
          (buffer (romacs-attach-render item (car box) (cdr box) (plist-get romacs-attach--view :zoom)))
          (size (romacs-attach--view-size item box buffer))
-         (most (1+ (ceiling (cdr box) (frame-char-height (romacs-chrome-root-frame)))))
+         (ch (frame-char-height (romacs-chrome-root-frame))) (most (1+ (/ (cdr box) ch)))
          (more (and (not (plist-get item :pixels)) (> (cdr size) most))))
     (plist-put romacs-attach--view :more more)
     (romacs-popup-show 'viewer buffer
                        :columns (max (car size) (+ (if more 2 0) (with-current-buffer buffer (string-width (romacs-attach--view-hints)))))
-                       ;; Where it ends there is air above the footer's rule.
-                       ;; A text that goes on does so under it, as a drawer's.
-                       :lines (1+ (if more most (+ 0.4 (cdr size)))))))
+                       :lines (+ (min most (cdr size)) romacs-attach--view-gap 1))
+    (when more (romacs-attach--view-cut buffer (* most ch)))))
 
 (defun romacs-attach-view-next (n)
   "Show the sibling N after the viewed one."

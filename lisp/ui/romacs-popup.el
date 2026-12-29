@@ -39,14 +39,16 @@
 \(COLUMNS . ROWS): the frame's text area below its top chrome and above
 `romacs-chrome-bottom', less the kind's padding each side and
 `romacs-layer-margin' (above it `romacs-layer-float-gap'), in the
-frame's columns and lines.  A `viewer' has the columns `center' grants."
+frame's columns and lines.  A `viewer' has the columns `center' grants, and
+the rows it leaves below the top chrome with as much free at the bottom."
   (let* ((root (romacs-chrome-root-frame))
-         (padding (romacs-popup--padding kind))
-         (width (if (eq kind 'viewer) (nth 2 (romacs-layer--placement 'center (frame-width root) 1 padding root))
+         (padding (romacs-popup--padding kind)) (top (romacs-chrome-top root)) (viewer (eq kind 'viewer))
+         (width (if viewer (nth 2 (romacs-layer--placement 'center (frame-width root) 1 padding root))
                   (- (frame-text-width root) (* 2 (+ padding romacs-layer-margin))))))
     (cons (max 1 (/ width (frame-char-width root)))
-          (max 1 (/ (- (romacs-chrome-bottom root) (romacs-chrome-top root)
-                       (* 2 padding) romacs-layer-margin (romacs-layer-float-gap root))
+          (max 1 (/ (- (if viewer (- (frame-native-height root) top)
+                         (- (romacs-chrome-bottom root) romacs-layer-margin (romacs-layer-float-gap root)))
+                       top (* 2 padding))
                     (frame-char-height root))))))
 
 (defun romacs-popup-window-columns (kind window)
