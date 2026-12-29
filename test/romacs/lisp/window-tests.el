@@ -37,7 +37,12 @@
                     (should (equal romacs-measure (car local)))))
               (kill-buffer)))))
       (with-current-buffer (dired-noselect dir)
-        (unwind-protect (should (equal romacs-measure 120)) (kill-buffer))))))
+        (unwind-protect
+            (progn
+              (should (equal romacs-measure 88))
+              (dired-hide-details-mode -1) ; The lines of `ls' are wider.
+              (should (equal romacs-measure 120)))
+          (kill-buffer))))))
 
 (ert-deftest window-page-defaults-by-mode ()
   (let ((romacs-page-defaults t)

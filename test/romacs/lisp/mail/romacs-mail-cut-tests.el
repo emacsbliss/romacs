@@ -207,6 +207,12 @@ instead, and the second, with NEXT, on the row after its own."
       (should-not (romacs-mail-place-tests--type "n d"))
       (should (= 1 (length (romacs-mail-identity-tests--tagged "deleted")))))))
 
+(defun romacs-mail-cut-tests--lists-settled-p ()
+  "Whether every list of threads shows what it was last asked."
+  (cl-loop for buffer in (buffer-list)
+           always (with-current-buffer buffer
+                    (or (not (derived-mode-p 'romacs-mail-search-mode)) (romacs-mail-search-field-tests--settled-p)))))
+
 (defun romacs-mail-cut-tests--given-up (keys how nth acts)
   "Over two windows on m109 and m123, type KEYS, whose <f6> replaces the index,
 the request NTH for rows from then on ending in HOW, a signal, or, `late', its
@@ -231,8 +237,12 @@ Return whether so many were made."
              keys (lambda ()
                     (setq requests 0)
                     (condition-case nil
-                        (rebuild (cl-loop for n below 30 collect (list (number-to-string (+ 300 n)) (format "new%d" n) "New"))
-                                 (romacs-mail-search-field-tests--mails 30))
+                        (progn
+                          (rebuild (cl-loop for n below 30 collect (list (number-to-string (+ 300 n)) (format "new%d" n) "New"))
+                                   (romacs-mail-search-field-tests--mails 30))
+                          ;; However late the answers, what the lists ask is asked before the next key.
+                          (should (romacs-mail-e2e--wait
+                                   (lambda () (or (>= requests nth) (romacs-mail-cut-tests--lists-settled-p))))))
                       (quit nil))))
           (error (unless (equal err '(error "cut")) (signal (car err) (cdr err)))))
         (when late (funcall late)))

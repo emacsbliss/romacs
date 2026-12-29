@@ -123,6 +123,20 @@
           (should (member (buffer-name draft) (names "bufferKind" "mail"))))
       (mapc #'kill-buffer (cons plain conversations)))))
 
+(ert-deftest romacs-mcp-dogfood-observe-hidden-rows ()
+  "A row that a filter hides says nothing, and a cut in one that shows does."
+  (with-temp-buffer
+    (setq buffer-invisibility-spec '(filtered cut))
+    (insert "shown\nhidden\nlong name\nlast")
+    (cl-flet ((over (from to &rest properties)
+                (let ((overlay (make-overlay from to)))
+                  (cl-loop for (key value) on properties by #'cddr do (overlay-put overlay key value)))))
+      (over 9 11 'display "" 'before-string "[edge]")
+      (over 10 12 'after-string "[tail]")
+      (put-text-property 6 13 'invisible 'filtered)
+      (over 18 23 'invisible 'cut 'before-string "…"))
+    (should (equal (car (romacs-mcp-session--display-text (point-min) (point-max) nil)) "shown\nlong…\nlast"))))
+
 (ert-deftest romacs-mcp-dogfood-observe-raw-mail ()
   (require 'romacs-mail-show)
   (let* ((file (make-temp-file "raw-mail-" nil ".txt" "Subject: Private subject\n\nBody\n"))

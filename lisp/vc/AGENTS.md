@@ -7,7 +7,7 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
 
 - Generic views carry no "git" literal and no process call: `vc-change*.el`,
   `vc-commit.el`, `vc-status*.el`, `vc-re*.el`, `vc-log-*.el`, `vc-blame.el`,
-  `vc-ops*.el`, `vc-worktree-rows.el`, `vc-icon.el`, `vc-fit.el`,
+  `vc-ops*.el`, `vc-worktree-rows.el`, `vc-icon.el`, `lisp/ui/romacs-fit.el`,
   `lisp/ui/romacs-sections.el`.  They reach git only through
   `vc-call-backend` (`vc-ops-step` in an operation).
 - Git lives in one backend file per view, `vc-git-change.el` (runner and

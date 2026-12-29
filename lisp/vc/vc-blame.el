@@ -21,7 +21,7 @@
 (require 'cl-lib)
 (require 'hl-line)
 (require 'vc-change)
-(require 'vc-fit)
+(require 'romacs-fit)
 (require 'vc-request)
 (require 'romacs-key-hint)
 (require 'romacs-truncate)
@@ -165,7 +165,7 @@ over it and the stretches of the same commit just before and after it."
 
 (defun vc-blame--came (chunks)
   "CHUNKS of the blame came: show each over its lines."
-  (let ((starts vc-blame--starts) (now (float-time)) (width (vc-fit-columns))
+  (let ((starts vc-blame--starts) (now (float-time)) (width (romacs-fit-columns))
         (last (1- (length vc-blame--starts))))
     (unless (cadr vc-blame--times) (setcar (cdr vc-blame--times) (float-time)))
     (dolist (chunk chunks)
@@ -241,8 +241,8 @@ buffer's revision."
         (add-hook 'before-revert-hook #'vc-blame--off nil t)
         (add-hook 'before-change-functions #'vc-blame--changed nil t)
         (add-hook 'read-only-mode-hook #'vc-blame--writable nil t)
-        (vc-fit-watch #'vc-blame--fit)
-        (vc-fit-draw #'ignore)          ; No heading yet: each comes fitted.
+        (romacs-fit-watch #'vc-blame--fit)
+        (romacs-fit-draw #'ignore)          ; No heading yet: each comes fitted.
         (vc-blame--start))
     (t (vc-blame--off)
        (signal (car err) (cdr err)))))
@@ -270,7 +270,7 @@ writable."
   (mapc #'delete-overlay vc-blame--overlays)
   (setq vc-blame--overlays nil vc-blame--starts nil)
   (when vc-blame--kept                  ; Else it never began: the fitting is another's.
-    (vc-fit-watch nil)
+    (romacs-fit-watch nil)
     (pcase-let ((`(,read-only ,header) vc-blame--kept))
       (setq buffer-read-only read-only header-line-format header vc-blame--kept nil)))
   (remove-hook 'kill-buffer-hook #'vc-blame--stop-blame t)
