@@ -5287,7 +5287,7 @@ Interactively, confirmation is required unless you supply a prefix argument."
                               (file-modes buffer-file-name))))
     ;; It's likely that the VC status at the new location is different from
     ;; the one at the old location.
-    (vc-refresh-state)))
+    (vc-visit-refresh)))
 
 (defun rename-visited-file (new-location)
   "Rename the file visited by the current buffer to NEW-LOCATION.

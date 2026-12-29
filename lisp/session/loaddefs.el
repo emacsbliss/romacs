@@ -28703,6 +28703,17 @@ This command shares argument histories with \\[rgrep] and \\[grep].
 (register-definition-prefixes "vc-git-environment" '("vc-git-"))
 
 
+;;; Generated autoloads from ../vc/git/vc-git-head.el
+
+(autoload 'vc-git-visit-head "vc-git-head"
+"Return what the Git work tree FILE lies in has checked out, without Git.
+The value is a branch's name, another ref's or a commit's short id, \"\"
+when it cannot be read, or nil when FILE lies in no work tree.
+
+(fn FILE)")
+(register-definition-prefixes "vc-git-head" '("vc-git-head--"))
+
+
 ;;; Generated autoloads from ../vc/git/vc-git-history.el
 
 (register-definition-prefixes "vc-git-history" '("vc-git-"))

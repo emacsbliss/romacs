@@ -363,7 +363,7 @@ EXTENSIONS and FOLDERS are as `library-scan--reads' takes them."
   (pcase (dir-locals-find-file path)
     ((and (pred stringp) dir)
      (dolist (file (dir-locals--all-files dir)) (with-temp-buffer (insert-file-contents-literally file)))))
-  (ignore-errors (vc-backend path))
+  (ignore-errors (vc-visit-work-tree path))
   (let ((parts (and (directory-name-p path) (library-scan-parts path (library-scan--reads extensions folders))))
         (playable (library-scan--playable extensions)))
     (cons (library-scan--digest path parts)
