@@ -1471,69 +1471,69 @@ The return value of this function is the retrieval buffer."
 
 (defun url-https-proxy-connect (connection)
   (setq url-http-after-change-function #'url-https-proxy-after-change-function)
-  (process-send-string
-   connection
-   (format
-    (concat "CONNECT %s:%d HTTP/1.1\r\n"
-            "Host: %s\r\n"
-            (let ((proxy-auth (let ((url-basic-auth-storage
-                                     'url-http-proxy-basic-auth-storage))
-                                (url-get-authentication url-http-proxy nil
-                                                        'any nil))))
-              (and proxy-auth
-                   (concat "Proxy-Authorization: " proxy-auth "\r\n")))
-            "\r\n")
-    (puny-encode-domain (url-host url-current-object))
-    (or (url-port url-current-object)
-        url-https-default-port)
-    (puny-encode-domain (url-host url-current-object)))))
+  (let ((host (puny-encode-domain (url-host url-current-object)))
+        (port (or (url-port url-current-object) url-https-default-port))
+        (auth (let ((url-basic-auth-storage 'url-http-proxy-basic-auth-storage))
+                (url-get-authentication url-http-proxy nil 'any nil))))
+    (process-send-string
+     connection
+     (concat (format "CONNECT %s:%d HTTP/1.1\r\nHost: %s\r\n" host port host)
+             (and auth (concat "Proxy-Authorization: " auth "\r\n")) "\r\n"))))
+
+(defun url-https--verify-tunnel (proc host port)
+  "Return t for a verified tunnel to HOST:PORT, or a failure reason."
+  (condition-case err
+      (cond
+       ((not (gnutls-available-p)) "GnuTLS unavailable")
+       ((not (gnutls-negotiate :process proc :hostname host :verify-error nil))
+        "negotiation failed")
+       ((not (nsm-verify-connection proc host port)) "certificate verification failed")
+       (t (if (process-live-p proc) t "connection closed")))
+    (error (error-message-string err))))
+
+(defun url-https--start-tunnel ()
+  (let ((buffer (current-buffer)) (proc url-http-process)
+        (host (puny-encode-domain (url-host url-current-object)))
+        (port (url-port url-current-object)) result)
+    ;; NSM can prompt or delete PROC, running its sentinel immediately.
+    (set-process-sentinel proc #'ignore)
+    (set-process-filter proc #'ignore)
+    (erase-buffer)
+    (setq url-http-response-status nil url-http-response-version nil
+          url-http-end-of-headers nil)
+    (unwind-protect
+        (setq result (url-https--verify-tunnel proc host port))
+      (unless (and (eq result t) (buffer-live-p buffer))
+        (when (process-live-p proc) (delete-process proc))
+        (when (and (null result) (buffer-live-p buffer)) (kill-buffer buffer))))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (if (eq result t)
+            (progn
+              (setq url-http-after-change-function #'url-http-wait-for-headers-change-function
+                    url-http-no-retry t)
+              (set-process-filter proc #'url-http-generic-filter)
+              (set-process-sentinel proc #'url-http-end-of-document-sentinel)
+              (process-send-string proc (url-http-create-request)))
+          (let ((message (format "TLS failure for %s:%d: %s" host port result)))
+            (setcar url-callback-arguments
+                    `(:error (error tls-failed ,message :host ,host :service ,port)
+                      ,@(car url-callback-arguments)))
+            (apply url-callback-function url-callback-arguments)))))))
 
 (defun url-https-proxy-after-change-function (_st _nd _length)
-  (let* ((process-buffer (current-buffer))
-         (proc (get-buffer-process process-buffer)))
-    (goto-char (point-min))
-    (when (re-search-forward "^\r?\n" nil t)
-      (backward-char 1)
-      ;; Saw the end of the headers
-      (setq url-http-end-of-headers (set-marker (make-marker) (point)))
-      (url-http-parse-response)
-      (cond
-       ((null url-http-response-status)
-        ;; We got back a headerless malformed response from the
-        ;; server.
-        (url-http-activate-callback)
-        (error "Malformed response from proxy, fail!"))
-       ((= url-http-response-status 200)
-        (if (gnutls-available-p)
-            (condition-case e
-                (let ((tls-connection
-                       (gnutls-negotiate
-                        :process proc
-                        :hostname (puny-encode-domain (url-host url-current-object))
-                        :verify-error nil)))
-                  ;; check certificate validity
-                  (setq tls-connection
-                        (nsm-verify-connection
-                         tls-connection
-                         (puny-encode-domain (url-host url-current-object))
-                         (url-port url-current-object)))
-                  (with-current-buffer process-buffer (erase-buffer))
-                  (set-process-buffer tls-connection process-buffer)
-                  (setq url-http-after-change-function
-                        #'url-http-wait-for-headers-change-function)
-                  (set-process-filter tls-connection 'url-http-generic-filter)
-                  (process-send-string tls-connection
-                                       (url-http-create-request)))
-              (gnutls-error
-               (url-http-activate-callback)
-               (error "gnutls-error: %s" e))
-              (error
-               (url-http-activate-callback)
-               (error "Error: %s" e)))
-          (error "Error: gnutls support needed!")))
-       (t
-        (url-http-debug "error response: %d" url-http-response-status)
-        (url-http-activate-callback))))))
+  (goto-char (point-min))
+  (when (re-search-forward "^\r?\n" nil t)
+    (setq url-http-end-of-headers (copy-marker (1- (point))))
+    (url-http-parse-response)
+    (cond
+     ((null url-http-response-status)
+      (url-http-activate-callback)
+      (error "Malformed response from proxy, fail!"))
+     ((= url-http-response-status 200) (url-https--start-tunnel))
+     (t
+      (url-http-debug "error response: %d" url-http-response-status)
+      (url-http-activate-callback)))))
 
 (defun url-http-async-sentinel (proc why)
   ;; We are performing an asynchronous connection, and a status change

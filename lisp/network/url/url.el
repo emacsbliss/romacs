@@ -221,6 +221,18 @@ URL-encoded before it's used."
 	(url-history-update-url url (current-time)))
     buffer))
 
+(defun url--follow-redirects (buffer)
+  "Discard superseded retrieval buffers and return their final destination."
+  (let (next kill-buffer-query-functions)
+    (while (and (buffer-live-p buffer)
+                (setq next (buffer-local-value 'url-redirect-buffer buffer))
+                (not (eq buffer next)))
+      (url-debug 'retrieval "Redirect in url-retrieve-synchronously: %S -> %S"
+                 buffer next)
+      (kill-buffer buffer)
+      (setq buffer next))
+    buffer))
+
 ;;;###autoload
 (defun url-retrieve-synchronously (url &optional silent inhibit-cookies timeout)
   "Retrieve URL synchronously.
@@ -235,56 +247,37 @@ how long to wait for a response before giving up."
   (url-do-setup)
   (let* (;; Ensure we can stop during connection setup (bug#71295).
          (url-asynchronous (not (null timeout)))
-         data-buffer
-         (callback (lambda (&rest _args)
-                     (setq data-buffer (current-buffer))
-                     (url-debug 'retrieval
-                                "Synchronous fetching done (%S)"
-                                data-buffer)))
+         data-buffer failure
+         (callback (lambda (&optional status &rest _args)
+                     (setq data-buffer (current-buffer)
+                           failure (plist-get status :error))
+                     (url-debug 'retrieval "Synchronous fetching done (%S)" data-buffer)))
          (start-time (current-time))
-         (proc-buffer (url-retrieve url callback nil silent
-                                    inhibit-cookies)))
-    (if (not proc-buffer)
-        (url-debug 'retrieval "Synchronous fetching unnecessary %s" url)
-      (unwind-protect
-          (catch 'done
-            (while (not data-buffer)
-              (when (and timeout (time-less-p timeout
-                                              (time-since start-time)))
-                (url-debug 'retrieval "Timed out %s (after %ss)" url
-                           (float-time (time-since start-time)))
-                (throw 'done 'timeout))
-	      (url-debug 'retrieval
-		         "Spinning in url-retrieve-synchronously: nil (%S)"
-		         proc-buffer)
-              (when-let* ((redirect-buffer
-                           (buffer-local-value 'url-redirect-buffer
-                                               proc-buffer)))
-                (unless (eq redirect-buffer proc-buffer)
-                  (url-debug
-                   'retrieval "Redirect in url-retrieve-synchronously: %S -> %S"
-		   proc-buffer redirect-buffer)
-                  (let (kill-buffer-query-functions)
-                    (kill-buffer proc-buffer))
-                  ;; Accommodate hack in commit 55d1d8b.
-                  (setq proc-buffer redirect-buffer)))
-              (when-let* ((proc (get-buffer-process proc-buffer)))
-                (when (memq (process-status proc)
-                            '(closed exit signal failed))
-                  ;; Process sentinel vagaries occasionally cause
-                  ;; url-retrieve to fail calling callback.
-                  (unless data-buffer
-                    (url-debug 'retrieval "Dead process %s" url)
-		    (throw 'done 'exception))))
-              ;; Querying over consumer internet in the US takes 100
-              ;; ms, so split the difference.
-              (accept-process-output nil 0.05)))
-        ;; Kill the process buffer on redirects.
-        (when (and data-buffer
-                   (not (eq data-buffer proc-buffer)))
-          (let (kill-buffer-query-functions)
-            (kill-buffer proc-buffer)))))
-    data-buffer))
+         (proc-buffer (url-retrieve url callback nil silent inhibit-cookies)))
+    (unwind-protect
+        (catch 'done
+          (while (and (not data-buffer) (buffer-live-p proc-buffer))
+            (when (and timeout (time-less-p timeout (time-since start-time)))
+              (url-debug 'retrieval "Timed out %s (after %ss)" url
+                         (float-time (time-since start-time)))
+              (throw 'done 'timeout))
+            (setq proc-buffer (url--follow-redirects proc-buffer))
+            (unless (buffer-live-p proc-buffer) (throw 'done 'killed))
+            (when-let* ((proc (get-buffer-process proc-buffer)))
+              ;; The sentinel may have failed to invoke the callback.
+              (when (memq (process-status proc) '(closed exit signal failed))
+                (url-debug 'retrieval "Dead process %s" url)
+                (throw 'done 'exception)))
+            (accept-process-output nil 0.05)))
+      ;; A redirect can complete before the wait loop sees it.
+      (when (and data-buffer (not (eq data-buffer proc-buffer)))
+        (let (kill-buffer-query-functions)
+          (when (buffer-live-p proc-buffer) (kill-buffer proc-buffer)))))
+    (pcase failure
+      (`(error tls-failed ,reason . ,_)
+       (when (buffer-live-p data-buffer) (kill-buffer data-buffer))
+       (error "%s" reason))
+      (_ (and (buffer-live-p data-buffer) data-buffer)))))
 
 ;; url-mm-callback called from url-mm, which requires mm-decode.
 (declare-function mm-dissect-buffer "mm-decode"

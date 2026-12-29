@@ -90,4 +90,88 @@ BUFFER nil detaches the process.  Delete the process afterwards."
         (should-not (local-variable-p 'url-http-connection-opened)))
       (should-not calls))))
 
+(defun url-http-sentinel-tests--connect (proc origin callback)
+  "Deliver a proxy's CONNECT response for redirected ORIGIN to PROC."
+  (setq-local url-current-object (url-generic-parse-url origin)
+              url-http-target-url url-current-object
+              url-http-response-status nil
+              url-http-response-version nil
+              url-http-end-of-headers nil
+              url-http-process proc
+              url-http-connection-opened t
+              url-http-after-change-function #'url-https-proxy-after-change-function
+              url-callback-arguments (list (list :redirect origin))
+              url-callback-function callback)
+  (set-process-sentinel proc #'url-http-async-sentinel)
+  (url-http-generic-filter proc "HTTP/1.1 200 Connection established\r\n\r\n"))
+
+(ert-deftest url-http-proxy-rejected-tunnel ()
+  "Deleting the tunnel during verification must not deliver CONNECT as HTTP."
+  (with-temp-buffer
+    (url-http-sentinel-tests--with-process proc (current-buffer)
+      (let ((origin "https://origin.example/archive")
+            (url-http-open-connections (make-hash-table :test #'equal))
+            calls during-verification)
+        (cl-letf (((symbol-function 'gnutls-available-p) #'always)
+                  ((symbol-function 'gnutls-negotiate) (lambda (&rest _) proc))
+                  ((symbol-function 'nsm-verify-connection)
+                   (lambda (connection _host _port)
+                     (setq during-verification
+                           (list url-http-response-status url-http-end-of-headers
+                                 url-http-response-version (buffer-string)))
+                     (delete-process connection)
+                     nil)))
+          (url-http-sentinel-tests--connect proc origin (lambda (status) (push status calls))))
+        (should (equal during-verification '(nil nil nil "")))
+        (should (= (length calls) 1))
+        (should (equal (plist-get (car calls) :redirect) origin))
+        (let ((failure (plist-get (car calls) :error)))
+          (should (eq (cadr failure) 'tls-failed))
+          (should (string-match-p "origin\\.example" (nth 2 failure))))
+        (should-not (process-live-p proc))
+        (should (zerop (hash-table-count url-http-open-connections)))))))
+
+(ert-deftest url-http-proxy-negotiation-error ()
+  "A failed handshake closes the live socket before the callback can throw."
+  (with-temp-buffer
+    (url-http-sentinel-tests--with-process proc (current-buffer)
+      (let ((url-http-open-connections (make-hash-table :test #'equal))
+            calls live)
+        (cl-letf (((symbol-function 'gnutls-available-p) #'always)
+                  ((symbol-function 'gnutls-negotiate)
+                   (lambda (&rest _) (error "handshake failed"))))
+          (let ((err (should-error
+                      (url-http-sentinel-tests--connect
+                       proc "https://origin.example/"
+                       (lambda (status)
+                         (setq live (process-live-p proc))
+                         (push (plist-get status :error) calls)
+                         (error "caller failed"))))))
+            (should (equal err '(error "caller failed")))))
+        (should (= (length calls) 1))
+        (should-not live)
+        (should (eq (cadar calls) 'tls-failed))
+        (should (zerop (hash-table-count url-http-open-connections)))))))
+
+(ert-deftest url-http-sync-proxy-failure-after-redirect ()
+  "Only TLS failure escapes the callback, after both buffers are cleaned up."
+  (let ((first (generate-new-buffer " *url-first*"))
+        (last (generate-new-buffer " *url-last*"))
+        (failure '(error tls-failed "TLS verification failed for origin.example"))
+        returned)
+    (unwind-protect
+        (cl-letf (((symbol-function 'url-retrieve)
+                   (lambda (_url callback &rest _)
+                     (with-current-buffer first (setq-local url-redirect-buffer last))
+                     (with-current-buffer last (funcall callback (list :error failure)))
+                     (setq returned t)
+                     first)))
+          (let ((err (should-error (url-retrieve-synchronously "https://first.example"))))
+            (should returned)
+            (should (equal (error-message-string err) (nth 2 failure))))
+          (should-not (buffer-live-p first))
+          (should-not (buffer-live-p last)))
+      (kill-buffer first)
+      (kill-buffer last))))
+
 ;;; url-http-sentinel-tests.el ends here
