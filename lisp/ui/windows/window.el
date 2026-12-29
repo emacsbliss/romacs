@@ -1508,13 +1508,13 @@ unless it has no other choice (like when deleting a neighboring
 window).")
 
 (defun window-preserve-size (&optional window horizontal preserve)
-  "Preserve height of specified WINDOW's body.
+  "Preserve height of specified WINDOW.
 WINDOW must be a live window and defaults to the selected one.
-Optional argument HORIZONTAL non-nil means to preserve the width
-of WINDOW's body.
+Optional argument HORIZONTAL non-nil means to preserve WINDOW's
+width.
 
-PRESERVE t means to preserve the current height/width of WINDOW's
-body in frame and window resizing operations whenever possible.
+PRESERVE t means to preserve the current height/width of WINDOW
+in frame and window resizing operations whenever possible.
 The height/width of WINDOW will change only if Romacs has no other
 choice.  Resizing a window whose height/width is preserved never
 throws an error.
@@ -1527,17 +1527,12 @@ WINDOW as argument also removes the respective restraint.
 
 Other values of PRESERVE are reserved for future use."
   (setq window (window-normalize-window window t))
-  (let* ((parameter (window-parameter window 'window-preserved-size))
-	 (width (if horizontal
-                     (and preserve (+ (window-body-width window t)
-                                      (window-measure-room window)))
-                   (nth 1 parameter)))
-	 (height (if horizontal
-                      (nth 2 parameter)
-                    (and preserve (window-body-height window t)))))
+  (let ((size (and preserve (window-size window horizontal t)))
+        ;; That of a buffer WINDOW showed before is not this one's.
+        (other (window-preserved-size window (not horizontal))))
     (set-window-parameter
      window 'window-preserved-size
-     (list (window-buffer window) width height))))
+     (cons (window-buffer window) (if horizontal (list size other) (list other size))))))
 
 (defun window-preserved-size (&optional window horizontal)
   "Return preserved height of window WINDOW.
@@ -1553,10 +1548,10 @@ width of WINDOW."
   "Return non-nil when the height of WINDOW shall be preserved.
 Optional argument HORIZONTAL non-nil means to return non-nil when
 the width of WINDOW shall be preserved."
+  ;; The whole of the window: its body changes with no resize as a neighbour
+  ;; that comes or goes gives it a divider or takes it.
   (let ((size (window-preserved-size window horizontal)))
-    (and (numberp size)
-	 (= size (+ (window-body-size window horizontal t)
-		    (if horizontal (window-measure-room window) 0))))))
+    (and (numberp size) (= size (window-size window horizontal t)))))
 
 (defun window-safe-min-size (&optional window horizontal pixelwise)
   "Return safe minimum size of WINDOW.
@@ -2939,7 +2934,7 @@ instead."
 	  (let ((normal-delta
 		 (/ (float delta)
 		    (window-size (window-parent window) horizontal t))))
-	    (window--resize-this-window sibling (- delta) horizontal nil t)
+	    (window--resize-this-window sibling (- delta) horizontal ignore t)
 	    (set-window-new-normal
 	     window (+ (window-normal-size window horizontal)
 		       normal-delta))
@@ -3149,8 +3144,7 @@ already set by this routine."
 	 ((or (window--resize-child-windows-skip-p sub)
 	      ;; Ignore windows to skip and fixed-size child windows -
 	      ;; in the latter case make it a window to skip.
-	      (and (not ignore)
-		   (window-size-fixed-p sub horizontal ignore)
+	      (and (window-size-fixed-p sub horizontal ignore)
 		   (set-window-new-normal sub 'ignore))))
 	 ((< delta 0)
 	  ;; When shrinking store the number of lines/cols we can get
@@ -6187,7 +6181,7 @@ is non-nil)."
       ;; (column) until `rest' is zero.
       (setq sub first)
       (while (and sub (> rest 0))
-        (unless (window--resize-child-windows-skip-p window)
+        (unless (window--resize-child-windows-skip-p sub)
 	  (set-window-new-pixel sub (min rest char-size) t)
 	  (setq rest (- rest char-size)))
         (setq sub (window-right sub))))
@@ -10403,7 +10397,7 @@ accessible position."
        ;; If WINDOW is vertically combined, try to resize it
        ;; vertically.
        ((and (not (eq fit-window-to-buffer-horizontally 'only))
-	     (not (window-size-fixed-p window 'preserved))
+	     (not (window-size-fixed-p window nil 'preserved))
 	     (window-combined-p window))
         (let* ((line-height (window-default-line-height window))
 	       (total-height (window-size window nil pixelwise))
