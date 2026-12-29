@@ -183,14 +183,114 @@
     (nconc (plist-get info :ignore-list) (list (nth 1 blocks)))
     (should (equal (mapcar (lambda (b) (org-export-get-loc b info)) blocks)
                    '(0 nil 3 9 10)))
-    ;; Filter application invalidates caches after tree mutation.
+    ;; Reset `:ignore-list' to nil, warm both caches, then mutate AST in place
+    ;; inside a filter while keeping `:parse-tree' and `:ignore-list' eq.
+    (plist-put info :ignore-list nil)
+    (should (eq (org-export-resolve-radio-link rlink info) (nth 0 radios)))
+    (should (= (org-export-get-loc (nth 1 blocks) info) 2))
     (org-export-filter-apply-functions
-     (list (lambda (val _be inf)
-             (plist-put inf :ignore-list nil)
+     (list (lambda (val _be _inf)
+             (org-element-put-property (nth 0 radios) :value "Changed")
+             (org-element-put-property (nth 0 blocks) :value "a\nb\nc\nd\n")
              val))
      "x" info)
-    (should (eq (org-export-resolve-radio-link rlink info) (nth 0 radios)))
-    (should (= (org-export-get-loc (nth 2 blocks) info) 6))))
+    (should (eq (org-export-resolve-radio-link rlink info) (nth 1 radios)))
+    (should (= (org-export-get-loc (nth 1 blocks) info) 4))))
+
+(ert-deftest purify-e5-ox-radio-unicode-case-fold ()
+  "Radio-target index matches `org-string-equal-ignore-case' for Unicode folding."
+  ;; Single target Σ linked by final sigma ς.
+  (let ((html (purify-e5--export-html "<<<Σ>>>.\n\nSee ς.\n")))
+    (should (string-match-p "<a href=\"#org[0-9a-f]+\">ς</a>" html)))
+  ;; First-match precedence across Unicode case-fold equivalences.
+  (dolist (pair '(("ΟΣ" "ος") ("ς" "σ") ("Σ" "ς")
+                  ("ſame" "Same") ("ı" "I") ("µ" "Μ") ("Σας" "ΣΑΣ")))
+    (let* ((doc (format "<<<%s>>> and <<<%s>>>.\n\nSee %s.\n"
+                        (car pair) (cadr pair) (cadr pair)))
+           (pair-data (purify-e5--parse-export doc))
+           (tree (car pair-data))
+           (info (cdr pair-data))
+           (rlink (org-element-map tree 'link
+                    (lambda (l) (and (equal (org-element-property :type l) "radio") l))
+                    info t))
+           (direct (org-element-property
+                    :value (org-export-resolve-radio-link rlink info))))
+      (plist-put info :org-export--transcoding t)
+      (should (equal direct (car pair)))
+      (should (equal (org-element-property
+                      :value (org-export-resolve-radio-link rlink info))
+                     direct))))
+  ;; Special-casing string expansion ("ß" vs "SS") must NOT falsely match.
+  (let* ((pair-data (purify-e5--parse-export "<<<ß>>>.\n\nSee SS.\n"))
+         (info (cdr pair-data))
+         (fake-link (org-element-create 'link '(:type "radio" :path "SS"))))
+    (plist-put info :org-export--transcoding t)
+    (should-not (org-export-resolve-radio-link fake-link info))))
+
+(ert-deftest purify-e5-ox-ordinal-inline-image-rules ()
+  "Changing `:html-inline-image-rules' mid-export updates standalone image ordinals."
+  (let ((orig-params (copy-tree org-link-parameters)))
+    (unwind-protect
+        (progn
+          (org-link-set-parameters
+           "e5img"
+           :export (lambda (_path _desc _backend info)
+                     (plist-put info :html-inline-image-rules
+                                '(("file" . "\\.\\(jpg\\|png\\)\\'")))
+                     "Switched"))
+          (let ((html (purify-e5--export-html
+                       (concat "#+CAPTION: One\n[[file:pic.jpg]]\n\n"
+                               "[[e5img:enable]]\n\n"
+                               "#+CAPTION: Two\n[[file:pic.png]]\n")
+                       '(:html-inline-image-rules (("file" . "\\.jpg\\'"))))))
+            (should (string-match-p "Figure 1:" html))
+            (should (string-match-p "Figure 2:" html))))
+      (setq org-link-parameters orig-params)))
+  ;; In-place mutation of `:html-inline-image-rules' alist must also miss cache.
+  (let* ((pair (purify-e5--parse-export "[[file:pic.png]]\n"))
+         (tree (car pair))
+         (info (cdr pair))
+         (img (org-element-map tree 'link #'identity info t))
+         (rules (list (cons "file" "\\.png\\'"))))
+    (plist-put info :org-export--transcoding t)
+    (plist-put info :html-inline-image-rules rules)
+    (should (= (org-export-get-ordinal img info nil #'org-html-standalone-image-p) 1))
+    (setcdr (car rules) "\\.jpg\\'")
+    (should-not (org-export-get-ordinal img info nil #'org-html-standalone-image-p))))
+
+(ert-deftest purify-e5-ox-ignore-list-interior-delq ()
+  "Interior `delq' on `:ignore-list' invalidates radio, loc, and ordinal caches."
+  (let* ((doc (concat "<<<Foo>>> and <<<Foo>>> and <<<Foo>>>.\n\nSee Foo.\n\n"
+                      "[[file:a.png]]\n\n[[file:b.png]]\n\n"
+                      "#+begin_src text -n\na\n#+end_src\n\n"
+                      "#+begin_src text +n\nb\n#+end_src\n\n"
+                      "#+begin_src text +n\nc\n#+end_src\n"))
+         (pair (purify-e5--parse-export doc))
+         (tree (car pair))
+         (info (cdr pair))
+         (radios (org-element-map tree 'radio-target #'identity info))
+         (rlink (org-element-map tree 'link
+                  (lambda (l) (and (equal (org-element-property :type l) "radio") l))
+                  info t))
+         (imgs (org-element-map tree 'link
+                 (lambda (l) (and (equal (org-element-property :type l) "file") l))
+                 info))
+         (blocks (org-element-map tree 'src-block #'identity info))
+         ;; Keep head=(car radios) and tail=(cadr blocks); delete interior items.
+         (ig (list (nth 0 radios) (nth 1 radios) (nth 0 imgs)
+                   (nth 0 blocks) (nth 1 blocks))))
+    (plist-put info :org-export--transcoding t)
+    (plist-put info :ignore-list ig)
+    (should (eq (org-export-resolve-radio-link rlink info) (nth 2 radios)))
+    (should (= (org-export-get-loc (nth 2 blocks) info) 0))
+    (should (= (org-export-get-ordinal (nth 1 imgs) info nil #'org-html-standalone-image-p) 1))
+    ;; Interior `delq' keeps head and tail cons `eq'.
+    (delq (nth 1 radios) ig)
+    (delq (nth 0 imgs) ig)
+    (delq (nth 0 blocks) ig)
+    (should (eq (org-export-resolve-radio-link rlink info) (nth 1 radios)))
+    (should (= (org-export-get-loc (nth 2 blocks) info) 1))
+    (should (= (org-export-get-ordinal (nth 1 imgs) info nil #'org-html-standalone-image-p) 2))))
 
 ;;;; S7-6: org-lint.el
 
@@ -276,7 +376,7 @@
       (should semi)
       (should (= (treesit-node-start semi) (treesit-node-end semi)))
       (should (funcall m-zero semi decl))))
-  ;; Custom `#pred?' callback must run on out-of-range captures too.
+  ;; Custom `#pred?' and `.pred?' callbacks must run on out-of-range captures too.
   (with-temp-buffer
     (insert "class D { void f() { int a = 1; int b = 2; int c = 3; } }")
     (let* ((parser (treesit-parser-create 'java))
@@ -286,12 +386,17 @@
            (seen 0))
       (cl-letf (((symbol-function 'purify-e5--ts-pred)
                  (lambda (_n) (cl-incf seen) t)))
-        (let ((m-pred (funcall (alist-get 'query treesit-simple-indent-presets)
-                               (treesit-query-compile
-                                'java '(((local_variable_declaration) @id
-                                         (:pred purify-e5--ts-pred @id)))))))
-          (should (funcall m-pred (nth 0 stmts) block))
-          (should (= seen 3)))))))
+        (dolist (qry (list (treesit-query-compile
+                            'java '(((local_variable_declaration) @id
+                                     (:pred purify-e5--ts-pred @id))))
+                           (treesit-query-compile
+                            'java "((local_variable_declaration) @id (#pred? purify-e5--ts-pred @id))")
+                           (treesit-query-compile
+                            'java "((local_variable_declaration) @id (.pred? purify-e5--ts-pred @id))")))
+          (setq seen 0)
+          (let ((m-pred (funcall (alist-get 'query treesit-simple-indent-presets) qry)))
+            (should (funcall m-pred (nth 0 stmts) block))
+            (should (= seen 3))))))))
 
 (ert-deftest purify-e5-treesit-navigate-thing-tactics-and-callbacks ()
   "Lazy `treesit-navigate-thing' matches eager across tactics and preserves callbacks."
@@ -327,6 +432,44 @@
                      (apply orig-prev args))))
           (should (treesit-navigate-thing 1 1 'beg fn-pred 'nested parser))
           (should (> prev-calls 0)))))))
+
+(ert-deftest purify-e5-treesit-navigate-named-fn-and-c-things ()
+  "Callable `named' takes precedence; `c-ts-mode' `sentence'/`sexp' stay pure."
+  ;; Stateful callable `named' function must not be treated as pure built-in.
+  (with-temp-buffer
+    (insert "void a() {} void b() {} void c() {}")
+    (let ((p (treesit-parser-create 'c))
+          (seen nil))
+      (cl-letf (((symbol-function 'named)
+                 (lambda (n)
+                   (let ((beg (treesit-node-start n)))
+                     (when (and (equal (treesit-node-type n) "function_definition")
+                                (not (memq beg seen)))
+                       (push beg seen) t)))))
+        (should-not (treesit--thing-pure-p 'named p))
+        (should (= (treesit-navigate-thing 13 1 'end 'named 'nested p) 24))
+        (should (equal seen '(25 13 1))))))
+  ;; `c-ts-mode' `sentence' and `sexp' resolve via `treesit-thing-definition'
+  ;; as pure and skip `treesit-thing-prev' when moving forward.
+  (with-temp-buffer
+    (insert "void f() { int x; int y; }\n")
+    (c-ts-mode)
+    (let* ((parser (car (treesit-parser-list)))
+           (orig (symbol-function 'treesit-thing-prev))
+           (calls 0))
+      (cl-letf (((symbol-function 'treesit-thing-prev)
+                 (lambda (&rest args) (cl-incf calls) (apply orig args))))
+        (dolist (thing '(sentence sexp))
+          (let ((pred (treesit-thing-definition thing 'c)))
+            (should (treesit--thing-pure-p thing parser))
+            (setq calls 0)
+            (let ((by-sym (treesit-navigate-thing 10 1 'end thing 'nested parser))
+                  (by-pred (treesit-navigate-thing 10 1 'end pred 'nested parser)))
+              (should (= calls 0))
+              (should (equal by-sym by-pred))))))
+      ;; Cyclic thing definition terminates cleanly as impure.
+      (let ((treesit-thing-settings '((c (e5-cyc e5-cyc)))))
+        (should-not (treesit--thing-pure-p 'e5-cyc parser))))))
 
 ;;;; S7-5: outline.el
 

@@ -2438,12 +2438,14 @@ standalone.  If the function returns a position, that position is used
 as the anchor.")
 
 (defun treesit--query-has-pred-p (query)
-  "Return non-nil if QUERY may contain a `#pred?' callback predicate."
+  "Return non-nil if QUERY may contain a `#pred?' or `.pred?' predicate."
   (cond
    ((treesit-compiled-query-p query)
     (treesit--query-has-pred-p (treesit-query-source query)))
    ((stringp query)
-    (and (string-search "#pred?" query) t))
+    (and (or (string-search "#pred?" query)
+             (string-search ".pred?" query))
+         t))
    ((consp query)
     (or (treesit--query-has-pred-p (car query))
         (treesit--query-has-pred-p (cdr query))))
@@ -2451,7 +2453,7 @@ as the anchor.")
     (cl-some #'treesit--query-has-pred-p query))
    ((symbolp query)
     (or (memq query '(:pred :pred?))
-        (string= (symbol-name query) "#pred?")))))
+        (and (member (symbol-name query) '("#pred?" ".pred?")) t)))))
 
 (defun treesit--indent-query-matcher (pattern)
   "Return an indent matcher closure for `(query PATTERN)'."
@@ -4082,24 +4084,35 @@ language."
 ;;    -> Obviously we don't want to go to parent's end, instead, we
 ;;       want to go to parent's prev-sibling's end.  Again, we recurse
 ;;       in the function to do that.
-(defun treesit--thing-pure-p (thing parser &optional depth)
+(defun treesit--thing-pure-p (thing parser &optional seen)
   "Return non-nil if THING in PARSER has no arbitrary Lisp callback."
-  (let ((depth (or depth 0)))
-    (and (< depth 16)
-         (cond
-          ((stringp thing) t)
-          ((memq thing '(named anonymous)) t)
-          ((and (symbolp thing) (not (functionp thing)))
-           (let ((def (alist-get thing
-                                 (alist-get (treesit-parser-language parser)
-                                            treesit-thing-settings))))
-             (or (null def)
-                 (treesit--thing-pure-p def parser (1+ depth)))))
-          ((and (consp thing) (memq (car thing) '(and or not)))
-           (cl-every (lambda (sub)
-                       (treesit--thing-pure-p sub parser (1+ depth)))
-                     (cdr thing)))
-          (t nil)))))
+  (cond
+   ((stringp thing) t)
+   ((and (functionp thing)
+         (not (and (symbolp thing) (get thing 'treesit-thing-symbol))))
+    nil)
+   ((symbolp thing)
+    (cond
+     ((memq thing '(named anonymous)) t)
+     ((memq thing seen) nil)
+     (t
+      (let ((def (treesit-thing-definition
+                  thing (treesit-parser-language parser))))
+        (and def
+             (treesit--thing-pure-p def parser (cons thing seen)))))))
+   ((consp thing)
+    (pcase (car thing)
+      ('not (and (consp (cdr thing))
+                 (null (cddr thing))
+                 (treesit--thing-pure-p (cadr thing) parser seen)))
+      ((or 'and 'or)
+       (and (consp (cdr thing))
+            (proper-list-p (cdr thing))
+            (cl-every (lambda (sub)
+                        (treesit--thing-pure-p sub parser seen))
+                      (cdr thing))))
+      (_ nil)))
+   (t nil)))
 
 (defun treesit--navigate-sibling (pos thing parser parent prev-p)
   "Return adjacent sibling of POS for THING in PARSER enclosed by PARENT."
