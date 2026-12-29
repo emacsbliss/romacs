@@ -2045,15 +2045,16 @@ only the marked files, or none if no files are marked."
     ;; message much faster than making dired-map-over-marks show progress
     (dired-uncache
      (if (consp dired-directory) (car dired-directory) dired-directory))
-    (dired-map-over-marks (let ((fname (dired-get-filename nil t))
-				;; Postpone readin hook till we map
-				;; over all marked files (Bug#6810).
-				(dired-after-readin-hook nil))
-			    (if (not fname)
-				(error "No file on this line")
-			      (message "Redisplaying... %s" fname)
-			      (dired-update-file-line fname)))
-			  arg)
+    (dired--some-files
+     arg (dired-map-over-marks (let ((fname (dired-get-filename nil t))
+				     ;; Postpone readin hook till we map
+				     ;; over all marked files (Bug#6810).
+				     (dired-after-readin-hook nil))
+				 (if (not fname)
+				     (error "No file on this line")
+				   (message "Redisplaying... %s" fname)
+				   (dired-update-file-line fname)))
+			       arg))
     (run-hooks 'dired-after-readin-hook)
     (dired-move-to-filename)
     (message "Redisplaying...done")))

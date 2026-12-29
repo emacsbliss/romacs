@@ -1057,6 +1057,11 @@ on the single marked file's line."
      ;; save-excursion loses, again
      (dired-move-to-filename)))
 
+(defun dired--some-files (arg results)
+  "RESULTS, from `dired-map-over-marks' for ARG: an error if that is a count
+and no file was there."
+  (if (and (integerp arg) (null results)) (user-error "No files specified") results))
+
 (defun dired-get-marked-files (&optional localp arg filter distinguish-one-marked error)
   "Return the marked files' names as list of strings.
 The list is in the same order as the Dired buffer text, that is, the car
@@ -4460,11 +4465,12 @@ only the marked files, or none if no files are marked."
     (dired-internal-do-deletions
      (nreverse
       ;; this may move point if ARG is an integer
-      (dired-map-over-marks (cons (dired-get-filename)
-                                  (let ((m (point-marker)))
-                                    (push m markers)
-                                    m))
-                            arg))
+      (dired--some-files
+       arg (dired-map-over-marks (cons (dired-get-filename)
+                                       (let ((m (point-marker)))
+                                         (push m markers)
+                                         m))
+                                 arg)))
      arg t)
     (dolist (m markers) (set-marker m nil)))
   (dired-post-do-command))
@@ -4784,7 +4790,8 @@ argument or confirmation)."
 ;;; Commands to mark or flag file(s) at or near current line
 
 (defun dired-repeat-over-lines (arg function)
-  ;; This version skips non-file lines, and files that do not show.
+  ;; FUNCTION runs on lines that show a file alone, on fewer than ARG at an
+  ;; end of the buffer.
   (let ((pos (make-marker)))
     (beginning-of-line)
     (while (and (> arg 0) (not (eobp)))
@@ -4794,7 +4801,7 @@ argument or confirmation)."
       (save-excursion
 	(forward-line 1)
 	(move-marker pos (1+ (point))))
-      (save-excursion (funcall function))
+      (when (dired--file-shown-p) (save-excursion (funcall function)))
       ;; Advance to the next line--actually, to the line that *was* next.
       ;; (If FUNCTION inserted some new lines in between, skip them.)
       (goto-char pos))
@@ -4802,8 +4809,7 @@ argument or confirmation)."
       (setq arg (1+ arg))
       (forward-line -1)
       (while (not (or (bobp) (dired--file-shown-p))) (forward-line -1))
-      (beginning-of-line)
-      (save-excursion (funcall function)))
+      (when (dired--file-shown-p) (save-excursion (funcall function))))
     (move-marker pos nil)
     (dired-move-to-filename)))
 
@@ -4922,9 +4928,8 @@ this subdir."
       (dired-repeat-over-lines
        (prefix-numeric-value arg)
        (lambda ()
-         (unless (dired-between-files) ; Going up can end on a heading.
-           (delete-char 1)
-           (insert dired-marker-char))))
+         (delete-char 1)
+         (insert dired-marker-char)))
       (when interactive (dired--settle-mark start (if (< (prefix-numeric-value arg) 0) -1 1)))))))
 
 (defun dired-unmark (arg &optional interactive)

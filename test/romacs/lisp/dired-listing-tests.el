@@ -279,8 +279,9 @@
 
 ;;;; A hidden subdirectory
 
-(defun dired-listing-tests--marks (start command)
-  "Call COMMAND from START in a listing of a, a hidden b and c, five files each.
+(defun dired-listing-tests--marks (start command &optional hidden)
+  "Call COMMAND from START in a listing of a, b and c, five files each.
+HIDDEN is the one of them that is hidden, by default b, and is to stay so.
 Return where point is left and what is marked, as (LINE . MARKS).
 A mark, or point, on a line that does not show is an error."
   (ert-with-temp-directory root
@@ -296,11 +297,12 @@ A mark, or point, on a line that does not show is an error."
         (unwind-protect
             (progn
               (dolist (sub '("a" "b" "c")) (dired-insert-subdir (expand-file-name sub root)))
-              (dired-goto-subdir (expand-file-name "b" root))
+              (dired-goto-subdir (expand-file-name (or hidden "b") root))
               (dired-hide-subdir 1)
               (if start (dired-goto-file (expand-file-name start root)) (goto-char (point-min)))
               (funcall command)
               (should-not (dired--line-hidden-p))
+              (should (dired-subdir-hidden-p (expand-file-name (or hidden "b") root)))
               (cons (dired-get-filename t t)
                     (save-excursion
                       (goto-char (point-min))
@@ -340,6 +342,35 @@ A mark, or point, on a line that does not show is an error."
            (,(keys #'dired-prev-dirline 1) "c/2dir" "a/2dir")))
       (ert-info ((format "%S from %s" command start))
         (should (equal (dired-listing-tests--marks start command) expected))))))
+
+(ert-deftest dired-a-count-takes-the-files-there-are ()
+  "A command run on the end of the buffer, for a file it lacks, failed there
+and showed the hidden subdirectory again."
+  (pcase-dolist (`(,start ,count ,hidden . ,files)
+                 '(("a/5" 2 "b" "a/5" "c/#0#") ("b/5" 2 "c" "b/5") ("b/5" 1 "c" "b/5") ("c/4link" 9 "b" "c/4link" "c/5")
+                   ("b" -9 "c" "a") ("a" -2 "c") (nil -1 "c") (nil 1 "c" "a") ("c/#0#" -1 "b" "a/5")))
+    (ert-info ((format "%S from %s, %s hidden" count start hidden))
+      (dired-listing-tests--marks
+       start
+       (lambda ()
+         (let ((from (point)))
+           (should (equal (nreverse (dired-map-over-marks (dired-get-filename t) count)) files))
+           (goto-char from)
+           (if files (dired-do-redisplay count)
+             (should-error (dired-do-redisplay count) :type 'user-error)
+             (cl-letf (((symbol-function 'dired-mark-pop-up) (lambda (&rest _) (ert-fail "Asked about no file"))))
+               (should-error (dired-do-delete count) :type 'user-error)))))
+       hidden)))
+  (ert-with-temp-directory dir
+    :suffix ""
+    (with-current-buffer (dired-noselect dir "-Al")
+      (unwind-protect
+          (dolist (at (list (point-min) (point-max)))
+            (dolist (count '(-1 2))
+              (goto-char at)
+              (should-not (dired-map-over-marks (dired-get-filename) count))
+              (dired-mark count t)))
+        (kill-buffer)))))
 
 (ert-deftest dired-hidden-marks-are-passed-by-and-all-taken-away ()
   (should (equal (dired-listing-tests--marks
