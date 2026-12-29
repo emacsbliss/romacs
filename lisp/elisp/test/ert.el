@@ -57,6 +57,7 @@
 (require 'cl-lib)
 (require 'debug)
 (require 'backtrace)
+(require 'ert-report)
 (require 'ewoc)
 (require 'find-func)
 (require 'pp)
@@ -71,7 +72,7 @@
   :prefix "ert-"
   :group 'lisp)
 
-(defcustom ert-batch-backtrace-right-margin 70
+(defcustom ert-batch-backtrace-right-margin 120
   "Maximum length of lines in ERT backtraces in batch mode.
 Use nil for no limit (caution: backtrace lines can be very long)."
   :type '(choice (const :tag "No truncation" nil) integer))
@@ -79,7 +80,7 @@ Use nil for no limit (caution: backtrace lines can be very long)."
 (defvar ert-batch-print-length 10
   "`print-length' setting used in `ert-run-tests-batch'.
 
-When formatting lists in test conditions, `print-length' will be
+When formatting lists in backtraces, `print-length' will be
 temporarily set to this value.  See also
 `ert-batch-backtrace-line-length' for its effect on stack
 traces.")
@@ -87,7 +88,7 @@ traces.")
 (defvar ert-batch-print-level 5
   "`print-level' setting used in `ert-run-tests-batch'.
 
-When formatting lists in test conditions, `print-level' will be
+When formatting lists in backtraces, `print-level' will be
 temporarily set to this value.  See also
 `ert-batch-backtrace-line-length' for its effect on stack
 traces.")
@@ -315,11 +316,14 @@ DATA is displayed to the user and should state the reason for skipping."
               (value (gensym "value-"))
               (default-value (gensym "ert-form-evaluation-aborted-")))
           `(let* ((,fn (function ,fn-name))
-                  (,args (condition-case err
-                             (list ,@arg-forms)
-                           (error (progn (setq ,fn #'signal)
-                                         (list (car err)
-                                               (cdr err)))))))
+                  (,args ,(if (memq (car whole) '(should should-not))
+                              ;; Uncaught, an error keeps its frames.
+                              `(list ,@arg-forms)
+                            `(condition-case err
+                                 (list ,@arg-forms)
+                               (error (progn (setq ,fn #'signal)
+                                             (list (car err)
+                                                   (cdr err))))))))
              (let ((,value ',default-value))
                ,(funcall inner-expander
                          `(setq ,value (apply ,fn ,args))
@@ -756,7 +760,8 @@ in front of the value of MESSAGE-FORM."
 (cl-defstruct (ert-test-result-with-condition (:include ert-test-result))
   (condition (cl-assert nil))
   (backtrace (cl-assert nil))
-  (infos (cl-assert nil)))
+  (infos (cl-assert nil))
+  (report nil))
 (cl-defstruct (ert-test-quit (:include ert-test-result-with-condition)))
 (cl-defstruct (ert-test-failed (:include ert-test-result-with-condition)))
 (cl-defstruct (ert-test-skipped (:include ert-test-result-with-condition)))
@@ -818,16 +823,27 @@ ERR is the error object."
              (make-ert-test-failed :condition condition
                                    :backtrace backtrace
                                    :infos infos))))
-    ;; FIXME: We should probably implement more fine-grained
-    ;; control a la non-t `debug-on-error' here.
-    (cond
-     ((ert--test-execution-info-ert-debug-on-error info)
-      ;; The `debugfun' arg tells `debug' which backtrace frame starts
-      ;; the "entering the debugger" code so it can hide those frames
-      ;; from the backtrace.
-      (funcall debugger 'error condition :backtrace-base debugfun))
-     (t))
-    (funcall (ert--test-execution-info-exit-continuation info))))
+    ;; A test may have replaced what the report calls: whatever comes of
+    ;; that, the test ends with the result above.
+    (unwind-protect
+        (when (eq type 'failed)
+          (setf (ert-test-result-with-condition-report (ert--test-execution-info-result info))
+                (save-match-data
+                  (save-excursion
+                    (save-restriction (ignore-errors (ert-report-condition condition)))))))
+      (ert--end-failed-test info condition debugfun))))
+
+(defun ert--end-failed-test (info condition debugfun)
+  "End the test of INFO, first debugging CONDITION when that is asked for.
+DEBUGFUN is the handler that caught it."
+  ;; FIXME: We should probably implement more fine-grained
+  ;; control a la non-t `debug-on-error' here.
+  (when (ert--test-execution-info-ert-debug-on-error info)
+    ;; The `debugfun' arg tells `debug' which backtrace frame starts
+    ;; the "entering the debugger" code so it can hide those frames
+    ;; from the backtrace.
+    (funcall debugger 'error condition :backtrace-base debugfun))
+  (funcall (ert--test-execution-info-exit-continuation info)))
 
 (defun ert--run-test-internal (test-execution-info)
   "Low-level function to run a test according to TEST-EXECUTION-INFO.
@@ -1432,8 +1448,28 @@ RESULT must be an `ert-test-result-with-condition'."
                    (line-number-at-pos point))))
       (format "at %s:%s" file line))))
 
-(defvar ert-batch-backtrace-right-margin 70
-  "The maximum line length for printing backtraces in `ert-run-tests-batch'.")
+(defun ert--batch-backtrace (frames)
+  "FRAMES as text, each line cut at `ert-batch-backtrace-right-margin'."
+  (let ((backtrace-line-length
+         (if (eq ert-batch-backtrace-line-length t)
+             backtrace-line-length
+           ert-batch-backtrace-line-length))
+        (print-level ert-batch-print-level)
+        (print-length ert-batch-print-length))
+    (mapconcat (lambda (line)
+                 (truncate-string-to-width line (or ert-batch-backtrace-right-margin (length line))))
+               (split-string (backtrace-to-string frames) "\n" t) "\n")))
+
+(defun ert--batch-report (test result)
+  "Print how TEST came to RESULT: its own frames, then its condition."
+  (when-let* ((frames (ert-report-frames (ert-test-result-with-condition-backtrace result))))
+    (message "Test %S backtrace:\n%s" (ert-test-name test) (ert--batch-backtrace frames)))
+  (with-temp-buffer
+    (ert--insert-infos result)
+    (insert (or (ert-test-result-with-condition-report result)
+                (ignore-errors (ert-report-condition (ert-test-result-with-condition-condition result)))
+                (format "  %S" (ert-test-result-with-condition-condition result))))
+    (message "Test %S condition:\n%s" (ert-test-name test) (string-trim-right (buffer-string)))))
 
 ;;;###autoload
 (defun ert-run-tests-batch (&optional selector)
@@ -1516,43 +1552,7 @@ Returns the stats object."
               (ert-test-passed
                (message "Test %S passed unexpectedly" (ert-test-name test)))
               (ert-test-result-with-condition
-               (message "Test %S backtrace:" (ert-test-name test))
-               (with-temp-buffer
-                 (let ((backtrace-line-length
-                        (if (eq ert-batch-backtrace-line-length t)
-                            backtrace-line-length
-                          ert-batch-backtrace-line-length))
-                       (print-level ert-batch-print-level)
-                       (print-length ert-batch-print-length))
-                   (insert (backtrace-to-string
-                            (ert-test-result-with-condition-backtrace result))))
-                 (if (not ert-batch-backtrace-right-margin)
-                     (message "%s"
-                              (buffer-substring-no-properties (point-min)
-                                                              (point-max)))
-                   (goto-char (point-min))
-                   (while (not (eobp))
-                     (let ((start (point))
-                           (end (line-end-position)))
-                       (setq end (min end
-                                      (+ start
-                                         ert-batch-backtrace-right-margin)))
-                       (message "%s" (buffer-substring-no-properties
-                                      start end)))
-                     (forward-line 1))))
-               (with-temp-buffer
-                 (ert--insert-infos result)
-                 (insert "    ")
-                 (let ((print-escape-newlines t)
-                       (print-level ert-batch-print-level)
-                       (print-length ert-batch-print-length))
-                   (ert--pp-with-indentation-and-newline
-                    (ert-test-result-with-condition-condition result)))
-                 (goto-char (1- (point-max)))
-                 (cl-assert (looking-at "\n"))
-                 (delete-char 1)
-                 (message "Test %S condition:" (ert-test-name test))
-                 (message "%s" (buffer-string))))
+               (ert--batch-report test result))
               (ert-test-aborted-with-non-local-exit
                (message "Test %S aborted with non-local exit"
                         (ert-test-name test)))
