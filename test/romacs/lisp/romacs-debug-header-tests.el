@@ -136,7 +136,14 @@ the room there is once a narrower window has gone."
         (romacs--run-window-change-functions)
         (delete-window narrow)
         (romacs--run-window-change-functions)
-        (should (length= (romacs-debug-header-tests--rows) 1))))))
+        (should (length= (romacs-debug-header-tests--rows) 1))
+        ;; Once the debugger is left nothing fits it any more.
+        (let ((shown (get-buffer-window)))
+          (set-window-buffer (split-window shown -34 'left) (current-buffer)))
+        (romacs--run-window-change-functions)
+        (should (length= (romacs-debug-header-tests--rows) 3))
+        (backtrace-mode)
+        (should-not (overlays-in (point-min) (point-max)))))))
 
 (provide 'romacs-debug-header-tests)
 ;;; romacs-debug-header-tests.el ends here

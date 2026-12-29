@@ -122,6 +122,7 @@
   ],
   "owned": [
     "lisp/calendar/calendar-floater.el",
+    "lisp/editing/path-fit.el",
     "lisp/languages/kotlin-ts-mode.el",
     "lisp/org/org-display-headings.el",
     "lisp/org/org-display-items.el",

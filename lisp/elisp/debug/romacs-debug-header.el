@@ -91,6 +91,10 @@ It breaks after a space if a row has one past its first half."
   (setq romacs-debug-header--width nil)
   (romacs-debug-header-fit))
 
+(defun romacs-debug-header-unfit ()
+  "Leave no breaks to another mode, which would not fit them again."
+  (remove-overlays nil nil 'romacs-debug-header t))
+
 (defun romacs-debug-header (args buffer)
   "Return a header printer for debugger ARGS raised in BUFFER.
 Capture the explanation once so redrawing the backtrace keeps it."

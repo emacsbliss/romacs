@@ -646,6 +646,7 @@ Complete list of commands:
   (add-hook 'window-size-change-functions #'romacs-debug-header-fit nil t)
   (add-hook 'romacs-window-left-hook #'romacs-debug-header-fit nil t)
   (add-hook 'text-scale-mode-hook #'romacs-debug-header-fit nil t)
+  (add-hook 'change-major-mode-hook #'romacs-debug-header-unfit nil t)
   (use-local-map debugger-mode-map))
 
 (defcustom debugger-record-buffer "*Debugger-record*"
