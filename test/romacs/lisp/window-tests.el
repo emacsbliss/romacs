@@ -230,6 +230,92 @@
           (window-layout-flip-leftright)
           (should (< (window-pixel-left fixed) (window-pixel-left above))))))))
 
+;; Defect: a window that gains or loses its divider, as it is flipped or a neighbour comes or
+;; goes, forgets the width it was told to keep, and the next resize takes it.
+(ert-deftest window-preserved-width-outlasts-its-divider ()
+  (with-temp-buffer
+    (dolist (change '(flip side-window deletion))
+      (ert-info ((symbol-name change))
+        (save-window-excursion
+          (delete-other-windows)
+          (let* ((kept (split-window nil -24 'right))
+                 (beside (and (eq change 'deletion) (split-window kept -10 'right)))
+                 (width (window-pixel-width kept)) (body (window-body-width kept t)))
+            (window-preserve-size kept t t)
+            (pcase change
+              ('flip (window-layout-flip-leftright))
+              ('side-window (display-buffer-in-side-window (current-buffer) '((side . right) (window-width . 10))))
+              ('deletion (delete-window beside)))
+            ;; Unless its divider came or went this tests nothing.
+            (should-not (= (window-body-width kept t) body))
+            (balance-windows)
+            (should (= (window-pixel-width kept) width))
+            (window-preserve-size kept t nil)
+            (balance-windows)
+            (should-not (= (window-pixel-width kept) width))))))))
+
+;; Defect: what is left over as windows are balanced goes to the first of them, though it keeps
+;; its width, and ends that.
+(ert-deftest window-balancing-gives-a-kept-window-no-remainder ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let* ((kept (selected-window)) (other (split-window kept 25 'right)) (width (window-pixel-width kept)))
+      (window-preserve-size kept t t)
+      (split-window other nil 'right)
+      (let ((room (- (window-pixel-width (frame-root-window)) width)))
+        (should (= (% room 2) 1)))
+      (dotimes (_ 2)
+        (balance-windows)
+        (should (= (window-pixel-width kept) width))))))
+
+;; Defect: a window fitted to its text takes from a neighbour that keeps its height, though another
+;; has the room.
+(ert-deftest window-fitting-spares-a-kept-neighbour ()
+  (with-temp-buffer
+    (insert "one\ntwo")
+    (save-window-excursion
+      (delete-other-windows)
+      (let* ((window (selected-window)) (last (split-window window -5 'below))
+             (kept (split-window window -5 'below)) (height (window-pixel-height kept))
+             (room (window-pixel-height last)))
+        (set-window-buffer window (current-buffer))
+        (window-preserve-size kept nil t)
+        (fit-window-to-buffer window)
+        (should (> (window-pixel-height last) room))
+        (should (= (window-pixel-height kept) height))))))
+
+;; Defect: enlarging a window beside a pair that both keep their width fails, though the check
+;; before it said the pair gives way.
+(ert-deftest window-enlarging-moves-a-kept-pair ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let* ((left (selected-window)) (right (split-window nil nil 'right))
+           (window (split-root-window-right)) (width (window-pixel-width window)))
+      (window-preserve-size left t t)
+      (window-preserve-size right t t)
+      (with-selected-window window (enlarge-window-horizontally 2))
+      (should (= (window-pixel-width window) (+ width 2))))))
+
+;; Defects: a width a window keeps stops its height from being fitted to its text, or outlives the
+;; buffer it was kept for once the height of the next one is fitted.
+(ert-deftest window-fitted-height-leaves-the-width-alone ()
+  (with-temp-buffer
+    (insert "one\ntwo\nthree")
+    (dolist (replaced '(nil t))
+      (ert-info ((if replaced "another buffer" "its buffer"))
+        (save-window-excursion
+          (delete-other-windows)
+          (let* ((window (split-window nil -24 'right)) (width (window-pixel-width window)))
+            (split-window window nil 'below)
+            (unless replaced (set-window-buffer window (current-buffer)))
+            (window-preserve-size window t t)
+            (set-window-buffer window (current-buffer))
+            (let ((height (window-pixel-height window)))
+              (fit-window-to-buffer window)
+              (should (< (window-pixel-height window) height)))
+            (balance-windows)
+            (should (eq (= (window-pixel-width window) width) (not replaced)))))))))
+
 ;; Defects: a combination turned onto its parent's axis dissolves with the window beside it,
 ;; here into the side window's level, or a flip drops the limit of a protected group.
 (ert-deftest window-layout-commands-keep-combinations-from-merging ()
