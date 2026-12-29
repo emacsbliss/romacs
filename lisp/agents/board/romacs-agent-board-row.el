@@ -256,14 +256,21 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
               ((not (member objective (list "" (romacs-agent-summary-title summary))))))
     objective))
 
+(defun romacs-agent-board--ask-text (ask)
+  "Text of ASK for the row and its card, naming the action on a path or URL."
+  (let ((text (nth 2 ask)))
+    (if (eq (nth 3 ask) 'target)
+        (concat (romacs-agent-rows-name (cadr ask) t) " " text)
+      text)))
+
 (defun romacs-agent-board--ask (row)
   "What ROW asks of the user, or why it stopped, in a line."
-  (let* ((summary (plist-get row :summary)) (key (plist-get row :key)) (ask (romacs-agent-summary-ask summary)))
+  (let* ((summary (plist-get row :summary)) (key (plist-get row :key))
+         (ask (romacs-agent-summary-ask summary)) (text (romacs-agent-board--ask-text ask)))
     (cond ((romacs-agent-board--worker-asks-p row) (concat "worker: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
           ((and (memq key '(failed unstarted))
                 (or (romacs-agent-summary-failure-reason summary) (romacs-agent-board--reply row))))
-          ((and (nth 2 ask) (not (string-blank-p (nth 2 ask))))
-           (if (string-search "\n" (nth 2 ask)) (romacs-first-line (nth 2 ask)) (nth 2 ask)))
+          ((and text (not (string-blank-p text))) (if (string-search "\n" text) (romacs-first-line text) text))
           ((cadr ask) (romacs-agent-rows-name (cadr ask) t))
           ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "Review plan")
           (t (nth 2 (romacs-agent-ui--state-of key))))))

@@ -66,7 +66,7 @@
     ("w2" "Two" running 5 :options (:parent "lead"))
     ("w3" "Three" running 5 :options (:parent "lead-tool"))
     ("asker" "Asks through its worker" running 5 :turn-start 700 :cwd "/w/gnosis/")
-    ("w4" "Index the shelves" waiting-approval 5 :cwd "/w/gnosis/" :options (:parent "asker") :driver-state (:asks ("r") :ask-says ("r" "Write" "shelf.el"))))
+    ("w4" "Index the shelves" waiting-approval 5 :cwd "/w/gnosis/" :options (:parent "asker") :driver-state (:asks ("r") :ask-says ("r" "Write" "shelf.el" target))))
   "Every entry as (ID TITLE STATE AGE . FIELDS), as `romacs-agent--make'
 takes them but a :turn-start, in seconds ago, and a :watch, a unit.")
 

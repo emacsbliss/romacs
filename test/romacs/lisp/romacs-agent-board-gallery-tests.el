@@ -155,6 +155,22 @@ WIDTH columns wide."
       (call-interactively (key-binding (kbd "M-<")))
       (should (equal (plist-get (romacs-list-row) :id) "asker")))))
 
+(ert-deftest romacs-agent-board-names-the-action-on-a-path-in-row-and-card ()
+  (romacs-agent-board-gallery-tests--with
+    (let* ((session (gethash "approval" romacs-agent--sessions))
+           (romacs-agent-approval-policy 'ask)
+           (edit (romacs-mcp--object "Path" "/work/notes.txt" "Target" "before" "Replacement" "after"))
+           (call (romacs-mcp--object "name" "edit_file" "rawInput" edit))
+           (wire (list 1 "session/request_permission" (romacs-mcp--object "toolCall" call))))
+      (setf (romacs-agent-harness session) 'agy (romacs-agent-driver session) nil)
+      (romacs-agent--apply-approval-event session (romacs-agent-request-event session "edit" wire))
+      (draw 120)
+      (romacs-list-goto "approval")
+      (let ((row (romacs-list-row)))
+        (should (string-search "Edit /work/notes.txt" (cadr (romacs-agent-board-gallery-tests--lines row))))
+        (should (string-search "Edit /work/notes.txt" (romacs-agent-board-card--ask row 55)))
+        (should-not (romacs-agent-board--shown-approval))))))
+
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with

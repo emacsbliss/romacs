@@ -24,7 +24,7 @@
 
 (defun romacs-agent--ask-says (event cwd)
   "What EVENT asks in CWD as (TOOL TEXT KIND).
-KIND is `command' only when TEXT describes the whole call."
+KIND is `command' for a whole command or `target' for a path or URL."
   (let ((input (plist-get event :input)) (questions (plist-get event :questions)) (tool (plist-get event :tool)))
     (cond (questions (list nil (car (split-string (or (car-safe (car questions)) "") "\n" t))))
           ((plist-get event :plan) nil)
@@ -32,7 +32,9 @@ KIND is `command' only when TEXT describes the whole call."
            (cl-loop for key in '("command" "file_path" "path" "url" "query" "description")
                     for value = (gethash key input)
                     when (and (stringp value) (not (string-blank-p value)))
-                    return (list tool value (and (romacs-agent--whole-command-p input cwd) 'command))
+                    return (list tool value
+                                 (cond ((member key '("file_path" "path" "url")) 'target)
+                                       ((romacs-agent--whole-command-p input cwd) 'command)))
                     finally return (list tool)))
           (t (list tool)))))
 
