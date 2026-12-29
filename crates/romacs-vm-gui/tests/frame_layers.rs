@@ -270,6 +270,7 @@ fn what_floats_over_clipped_windows_stays_in_the_native_window() {
         let floats = printed(vm, "(let ((floats (asked))) (list (length floats) (outside 1200 100 floats) floats))");
         assert!(floats.starts_with("(1 nil "), "the question to quit at 1200x100: {floats}");
         what_was_shown_follows_the_native_window(vm, &resized, below);
+        an_input_stays_in_sight(vm, &resized, below);
     });
 }
 
@@ -327,6 +328,33 @@ fn what_was_shown_follows_the_native_window(vm: &mut Vm, resized: &dyn Fn(&mut V
         (catch 'placed (completing-read "M-x " (mapcar #'number-to-string (number-sequence 1 30)))))"#);
     if rows.trim_matches(['(', ')']).split_once(' ').is_none_or(|(asked, shown)| asked != shown) { wrong.push(format!("the panel's rows, asked and shown: {rows}")); }
     assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// An input whose window the native one clips off is whole in sight, typed in
+/// or left for another window, and so is its pill. Each is in its place again
+/// as the native window grows.
+fn an_input_stays_in_sight(vm: &mut Vm, resized: &dyn Fn(&mut Vm, u32, u32), below: &str) {
+    resized(vm, 1200, 900);
+    vm.eval_source(below).unwrap();
+    vm.eval_source(r#"(setq UPPER (frame-first-window) S (romacs-input-create :owner (current-buffer) :buffer (get-buffer-create " *typed*") :pill-fn (lambda () "a draft")))"#).unwrap();
+    let after = |vm: &mut Vm, form: &str, height| {
+        vm.eval_source(form).unwrap();
+        resized(vm, 1200, height);
+        printed(vm, &format!("(let ((floats (floats))) (list (length floats) (outside 1200 {height} floats) floats))"))
+    };
+    let typed = r#"(with-current-buffer " *typed*" (insert "x"))"#;
+    let left = "(progn (select-frame-set-input-focus (window-frame UPPER)) (select-window UPPER))";
+    for height in [400, 380] {
+        for (what, show, steps) in [("an input", "(romacs-input-open S)", vec!["nil", typed, left]), ("its pill", "(romacs-input-hide S)", vec!["nil"])] {
+            let before = after(vm, show, 900);
+            for form in steps {
+                let floats = after(vm, form, height);
+                assert!(floats.starts_with("(1 nil "), "{what} at {height}, after {form}: {floats}");
+            }
+            assert_eq!(after(vm, "nil", 900), before, "{what}");
+        }
+    }
+    vm.eval_source("(romacs-input-destroy S)").unwrap();
 }
 
 /// A display of top-level frames whose keyboard types KEYS, one command's
