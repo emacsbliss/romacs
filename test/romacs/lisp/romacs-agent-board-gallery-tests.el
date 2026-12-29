@@ -221,6 +221,11 @@ WIDTH columns wide."
       (should (eq (romacs-agent-board-approve) 'review))
       (should (romacs-list-goto "working")))))
 
+(ert-deftest romacs-agent-board-reviews-commands-with-right-to-left-operands ()
+  (romacs-agent-board-gallery-tests--requests
+    (dolist (command '("cp א/1 ב/2" "cp ا/1 ب/2" "cp ١/1 ٢/2"))
+      (should (eq (approve 'claude (claude-wire command)) 'review)))))
+
 (ert-deftest romacs-agent-board-keeps-foreign-command-directories-for-review ()
   (romacs-agent-board-gallery-tests--requests
     (let ((args (romacs-mcp--object "CommandLine" "make" "Cwd" "/elsewhere"))
