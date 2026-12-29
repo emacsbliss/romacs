@@ -439,7 +439,7 @@ impl Vm {
         let Some(old) = state.previous.get(&id) else { return Ok(None) };
         if old.text.utf8.len() < romacs_layout_input::Publication::MIN || old.wrap == romacs_layout_input::LineWrap::Truncate
             || !pos.checked_sub(state.base(id)).is_some_and(|at| long_line_at(old.text.utf8.as_bytes(), at))
-            || state.segments(id).is_some() || !old.blocks.is_empty() || !old.strips.is_empty()
+            || state.segments(id).is_some() || !old.blocks.is_empty() || !old.strips.is_empty() || !old.prefixes.is_empty()
             || state.shown.get(&id).is_none_or(|s| s.region.is_some() || s.table != table.id()) {
             return Ok(None);
         }
