@@ -36,6 +36,7 @@
 (declare-function gnosis-completing-read "gnosis")
 (declare-function gnosis-collect-thema-ids "gnosis")
 (declare-function gnosis-nodes--completion-candidates "gnosis-nodes")
+(declare-function gnosis-nodes-refresh "gnosis-nodes-index" ())
 
 (declare-function library-item "library-store" (id-or-path))
 
@@ -565,6 +566,7 @@ node-links (source dest) lists."
 (defun gnosis-links-check ()
   "Report link health for thema-links and node-links."
   (interactive)
+  (gnosis-nodes-refresh)
   (let ((orphaned-dests (gnosis--orphaned-link-dests))
         (stale (gnosis--stale-links))
         (missing (gnosis--missing-links))
@@ -672,7 +674,10 @@ deleted."
 
 (defun gnosis--links-maintain (sync)
   "Remove broken links and, with SYNC, insert links to available targets.
-Confirm the plan outside the transaction and recheck its inputs."
+A node's link to a missing target stays, since its note still makes it;
+`gnosis-links-check' reports those.  Confirm the plan outside the
+transaction and recheck its inputs."
+  (gnosis-nodes-refresh)
   (let* ((db (gnosis--ensure-db))
          (state (gnosis--links-plan-state db))
          (items (make-hash-table :test 'equal))
@@ -680,10 +685,9 @@ Confirm the plan outside the transaction and recheck its inputs."
          (stale (gnosis--stale-links))
          (missing (and sync (gnosis--missing-links)))
          (insertable (gnosis-links--insertable missing items))
-         (broken (cl-remove-duplicates
-                  (append (gnosis--node-links-missing-dest items)
-                          (gnosis--node-links-missing-source))
-                  :test #'equal)))
+         (broken (cl-union (gnosis--node-links-missing-source)
+                           (seq-remove #'cadr (gnosis--node-links-missing-dest items))
+                           :test #'equal)))
     (if (not (or orphaned stale insertable broken))
         (message (cond ((not sync) "No broken links found")
                        (missing "%d missing links have unavailable targets")
@@ -717,7 +721,7 @@ Confirm the plan outside the transaction and recheck its inputs."
 
 ;;;###autoload
 (defun gnosis-links-cleanup ()
-  "Remove orphaned or stale thema-links and broken node-links."
+  "Remove orphaned or stale thema-links, and node-links no note makes."
   (interactive)
   (gnosis--links-maintain nil))
 

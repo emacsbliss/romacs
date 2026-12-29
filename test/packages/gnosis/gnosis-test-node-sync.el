@@ -13,6 +13,7 @@
 (require 'gnosis-nodes)
 (require 'gnosis-journal)
 (require 'gnosis-agent-notes)
+(require 'gnosis-dashboard)
 
 (defun gnosis-test-node-sync--write (name &rest ids)
   "Write note NAME with a node for each of IDS, the first one its root.
@@ -304,6 +305,83 @@ An ID given as (ID LINK) also links to the node LINK."
     (should (equal [(:source "a" :dest "b")]
                    (plist-get (aref (plist-get (gnosis-agent-notes-sync '("a.org")) :notes) 0)
                               :broken-links)))))
+
+(ert-deftest gnosis-test-node-sync-link-maintenance-sees-files ()
+  "Link commands judge by the notes there are, and keep the links they make."
+  (gnosis-test-node-sync--with-vault
+    (gnosis-test--add-basic-thema "[[id:b]]" "A" '("t") nil 201)
+    (gnosis--insert-into 'thema-links '([201 "b"]))
+    (gnosis-test-node-sync--remove "b.org")
+    (let (shown)
+      (cl-letf (((symbol-function 'gnosis-dashboard-output-themata)
+                 (lambda (ids) (setq shown ids))))
+        (gnosis-dashboard-themata-show-orphaned))
+      (should (equal '(201) shown)))
+    (cl-letf (((symbol-function 'y-or-n-p) #'always))
+      (gnosis-links-cleanup)
+      (should-not (gnosis-select 'dest 'thema-links nil t))
+      ;; The note comes back, and so does the card's link to it.
+      (gnosis-test-node-sync--write "b.org" "b" "b1")
+      (gnosis-links-sync))
+    (should (equal '("b") (gnosis-select 'dest 'thema-links nil t)))
+    (should (member '("a" "b") (gnosis-select '[source dest] 'node-links)))
+    (gnosis-test-node-sync--settled)))
+
+(ert-deftest gnosis-test-node-sync-hidden-directory ()
+  "Notes in a hidden directory are notes, but Git's files are not."
+  (gnosis-test-node-sync--with-vault
+    (gnosis-test-node-sync--write ".private/c.org" "c")
+    (gnosis-test-node-sync--write ".git/refs/d.org" "d")
+    (gnosis-test-node-sync--settled)
+    (should (equal ".private/c.org" (gnosis-get 'file 'nodes '(= id "c"))))
+    (should-not (gnosis-get 'file 'nodes '(= id "d")))))
+
+(ert-deftest gnosis-test-node-sync-looks-at-no-file-in-a-transaction ()
+  "Looking at a file can let another turn run, which must not be inside one."
+  (gnosis-test-node-sync--with-vault
+    (gnosis-test-node-sync--write "new.org" "n")
+    (let ((mtime (symbol-function 'gnosis-nodes--mtime))
+          (looks 0))
+      (cl-letf (((symbol-function 'gnosis-nodes--mtime)
+                 (lambda (file)
+                   (cl-incf looks)
+                   (should-not gnosis-sqlite--transaction-dbs)
+                   (funcall mtime file))))
+        (gnosis-nodes--refresh)
+        (gnosis-nodes-db-sync t))
+      (should (> looks 3)))))
+
+(ert-deftest gnosis-test-node-sync-journal-file-becomes-note ()
+  "A journal file moved into the vault is a note only, and keeps its links."
+  (gnosis-test-node-sync--with-vault
+    (cl-flet ((day (&rest args)
+                (let ((gnosis-nodes-dir gnosis-journal-dir))
+                  (apply #'gnosis-test-node-sync--write args)))
+              (entries () (sort (gnosis-select 'id 'journal nil t) #'string<)))
+      (day "day.org" '("d" "b") "entry" "gone")
+      (gnosis-nodes-db-sync t)
+      (delete-file (expand-file-name "day.org" gnosis-journal-dir))
+      (gnosis-test-node-sync--write "archive.org" '("d" "b") "entry")
+      (gnosis-nodes-db-sync t)
+      (should (equal '("gone") (entries)))
+      (should (equal "archive.org" (gnosis-get 'file 'nodes '(= id "d"))))
+      ;; An entry with a note's ID goes, and the note's links stay.
+      (day "day.org" "d")
+      (gnosis-nodes-db-sync)
+      (day "day.org" "other")
+      (gnosis-nodes-db-sync)
+      (should (equal '("other") (entries)))
+      (should (member '("d" "b") (gnosis-select '[source dest] 'node-links)))
+      ;; The single journal file, now a note, no longer has the heading h.
+      (delete-file (expand-file-name "day.org" gnosis-journal-dir))
+      (gnosis-test-node-sync--write "single.org" "s" "h")
+      (let ((gnosis-journal-file (expand-file-name "single.org" gnosis-nodes-dir)))
+        (gnosis-nodes-db-sync t)
+        (should (equal '("h" "s") (entries))))
+      (gnosis-test-node-sync--write "single.org" "s")
+      (gnosis-nodes-db-sync t)
+      (should-not (entries))
+      (should-not (gnosis-nodes-path "h")))))
 
 (ert-deftest gnosis-test-node-sync-missing-vault-keeps-index ()
   "An unmounted or emptied vault does not empty the index."
