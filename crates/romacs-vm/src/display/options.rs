@@ -611,7 +611,11 @@ impl Vm {
         if !self.ui.has_layout() { return frame; }
         let revision = self.display_state.face_revision;
         if let Some(cell) = self.face_table(table).cell.get() && cell.revision == revision { return cell.default; }
-        let cell = self.try_face_cell(self.face_table(table).face(FaceHandle(0)), frame).unwrap_or(frame);
+        let Some(cell) = self.try_face_cell(self.face_table(table).face(FaceHandle(0)), frame) else {
+            // Band and digit widths from an older revision no longer apply either.
+            self.face_table(table).cell.set(None);
+            return frame;
+        };
         self.face_table(table).cell.set(Some(super::faces::Cells { revision, default: cell, digit: None, bands: [None; 4] }));
         cell
     }
