@@ -70,12 +70,12 @@ it might be a separate recipient missing a comma."
 (defun romacs-mail-address-dont-reply-regexp (accounts)
   "Return a `message-dont-reply-to-names' regexp covering all ACCOUNTS."
   (let* ((addrs (delq nil (mapcar (lambda (e) (plist-get (cdr e) :address)) accounts)))
-         (own (and addrs (regexp-opt addrs))))
+         (own (and addrs (regexp-opt addrs)))
+         (others (bound-and-true-p message-dont-reply-to-names)))
     (cond
-     ((and own (stringp message-dont-reply-to-names))
-      (concat "\\(?:" message-dont-reply-to-names "\\)\\|\\(?:" own "\\)"))
+     ((and own (stringp others)) (concat "\\(?:" others "\\)\\|\\(?:" own "\\)"))
      (own own)
-     (t message-dont-reply-to-names))))
+     (t others))))
 
 ;;; The recipient at point
 
