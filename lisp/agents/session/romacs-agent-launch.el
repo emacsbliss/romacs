@@ -378,9 +378,8 @@ resumed for a message (`romacs-agent-resume')."
      (romacs-mcp--object "type" "run" "provider" (romacs-agent-provider session)
                          "harness" (symbol-name (romacs-agent-harness session))
                          "forMessage" (if message t :false)
-                         ;; Only this resume makes Claude's first init a turn start.
                          "resumeTurn" (if (and (not message) (romacs-agent-interrupted session)
-                                               (eq (romacs-agent-harness session) 'claude)) t :false)
+                                               (romacs-agent--harness-get session :resumes-turn)) t :false)
                          ;; Its two parts: the file, and its time to the nanosecond.
                          "credentials" (if (romacs-agent--valid-stamp-p stamp) (car stamp) :null)
                          "stamp" (if (romacs-agent--valid-stamp-p stamp) (romacs-agent--time-text (cdr stamp)) :null)))))

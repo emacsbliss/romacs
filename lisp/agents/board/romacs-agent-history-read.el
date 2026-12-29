@@ -92,7 +92,7 @@ Most tasks have none, however long the log grows.")
 Agy journals and journals of sessions that switched harnesses.
 Read configured instances in batch, including compressed rollouts."
   (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
-        (places (cl-remove-if-not (lambda (p) (memq (cadr p) '(claude codex))) (romacs-agent-history--places)))
+        (places (cl-remove-if-not (lambda (p) (romacs-agent-history--native-scan-p (cadr p))) (romacs-agent-history--places)))
         romacs-agent-unread-function rows)
     (dolist (place places)
       (romacs-agent-history--walk
@@ -109,7 +109,8 @@ Read configured instances in batch, including compressed rollouts."
                   ((hash-table-p manifest)))
         (let ((start (romacs-agent--unread-harness manifest "startHarness"))
               (current (romacs-agent--unread-harness manifest "harness")))
-          (when (or start (eq current 'agy))
+          ;; A single-harness journal needs an audit only without a native transcript.
+          (when (or start (and current (not (romacs-agent-history--native-scan-p current))))
             (romacs-agent-history--audit-file (or start current) file t)))))
     (maphash (lambda (key count) (push (append key (list count)) rows)) romacs-agent--audit-counts)
     rows))

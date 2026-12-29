@@ -91,6 +91,20 @@
     (should-not timers)
     (should-not (string-match-p "SECRET" (prin1-to-string issues)))))
 
+(ert-deftest romacs-agent-contract-unread-registered-journal ()
+  (romacs-agent-unread--fixture
+    (let ((romacs-agent--driver-table (copy-hash-table romacs-agent--driver-table))
+          (romacs-agent--drivers romacs-agent--drivers)
+          (romacs-agent--driver-generation romacs-agent--driver-generation))
+      (romacs-agent-define-harness 'extra
+        :decode (lambda (_direction object _context) (list (list :type 'unknown :raw object))))
+      (make-directory (expand-file-name id dir))
+      (with-temp-file (expand-file-name (concat id "/manifest.json") dir)
+        (insert "{\"harness\":\"extra\"}"))
+      (with-temp-file (expand-file-name (concat id "/journal.jsonl") dir)
+        (insert "{\"out\":{\"type\":\"NewRecord\"}}\n"))
+      (should (equal (romacs-agent-history-audit) '((extra "NewRecord" 1)))))))
+
 (ert-deftest romacs-agent-contract-unread-agy ()
   (romacs-agent-unread--fixture
     (make-directory (expand-file-name id dir))
@@ -176,6 +190,17 @@
       (should (<= (hash-table-count romacs-agent--audit-counts) 200))
       (should (= (gethash '(claude "overflow") romacs-agent--audit-counts) 57))
       (should-not (or timers issues)))))
+
+(ert-deftest romacs-agent-contract-unread-bounded-with-extra-driver ()
+  (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+        (romacs-agent--driver-table (copy-hash-table romacs-agent--driver-table))
+        (romacs-agent--drivers romacs-agent--drivers)
+        (romacs-agent--driver-generation romacs-agent--driver-generation))
+    (romacs-agent-define-harness 'extra :lifetime 'per-turn)
+    (romacs-agent-unread--many-names)
+    (romacs-agent--unread 'extra "another")
+    (romacs-agent--unread 'extra nil)
+    (should (<= (hash-table-count romacs-agent--audit-counts) 200))))
 
 (ert-deftest romacs-agent-contract-unread-bounded-issues ()
   (romacs-agent-unread--fixture
