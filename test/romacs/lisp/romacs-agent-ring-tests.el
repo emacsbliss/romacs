@@ -127,7 +127,8 @@ def command(action):
     if action == 'result':
         emit({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'ok'})
     elif action == 'abort':
-        emit({'type': 'result', 'subtype': 'error_during_execution', 'is_error': True, 'errors': ['interrupted']})
+        emit({'type': 'result', 'subtype': 'error_during_execution', 'is_error': True,
+              'terminal_reason': 'aborted_tools', 'errors': ['interrupted']})
     elif action.startswith('flush-'):
         append_lines(pending[action.removeprefix('flush-')])
     elif action in ('partial-mid', 'partial-ordinal'):
@@ -1826,6 +1827,26 @@ and never when there is none."
           (should (equal answers '(nil nil))))
       (delete-process server)
       (delete-directory run t))))
+
+(ert-deftest romacs-agent-ring-handover-after-interrupt ()
+  "The live fold and a dead ring's status agree even after the host has gone."
+  (romacs-agent-ring-tests--with-live
+   nil
+   (lambda (ctx)
+     (let ((session (plist-get ctx :session))
+           (proc (plist-get ctx :proc)))
+       (romacs-agent-ring-tests--send-prompt session "mid")
+       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "reply-mid")) 5 "reply")
+       (romacs-agent-ring-tests--action (plist-get ctx :control) "abort")
+       (romacs-agent-ring-tests--wait (lambda () (> (romacs-agent-completed-seq session) 0)) 5 "turn end")
+       (should (equal (romacs-agent-switch-prompt session) romacs-agent-switch-after-cut))
+       (romacs-agent-ring-tests--drop session)
+       (signal-process proc 'SIGKILL)
+       (romacs-agent-ring-tests--wait (lambda () (not (process-live-p proc))) 5 "exit")
+       (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+              (restored (romacs-agent--load (plist-get ctx :dir))))
+         (should (= (romacs-agent-completed-seq session) (romacs-agent-completed-seq restored)))
+         (should (equal (romacs-agent-switch-prompt restored) romacs-agent-switch-after-cut)))))))
 
 (ert-deftest romacs-agent-ring-interrupted-stream-not-pruned-by-prefix-id-or-offset ()
   "LR4-01: Neither message_start id nor assistant offset prunes an interrupted stream."

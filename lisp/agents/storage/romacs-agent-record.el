@@ -185,6 +185,21 @@ SENDER-FIELDS as for `romacs-agent--message-sender-of'."
   "Keep EVENTS visible when a turn ends without confirming their intake."
   (mapcar (lambda (event) (append '(:unconfirmed t) event)) events))
 
+(defun romacs-agent--status-state (name)
+  "Map host status string NAME to a `romacs-agent' state symbol, or nil."
+  (pcase name
+    ("starting" 'starting) ("running" 'running) ("ask" 'waiting-approval)
+    ("idle" 'idle) ("unstarted" 'unstarted) ("exited" 'ended)))
+
+(defun romacs-agent--status-cut (status done)
+  "Read the last turn's outcome in STATUS, nil if an older host omitted it.
+A turn past DONE in a dead host's file was cut even without a result.
+On attachment that same cursor names the turn still running."
+  (let ((turn (gethash "turnSeq" status)))
+    (if (and (integerp turn) (> turn done))
+        (if (gethash "attached" status) :false t)
+      (gethash "lastTurnCut" status))))
+
 (defun romacs-agent--record-exit (state status)
   "Release the steers held in STATE before the harness exits with STATUS."
   (nconc (romacs-agent--unconfirmed-steers (plist-get state :deferred-steers)) (list (list :type 'exit :status status))))

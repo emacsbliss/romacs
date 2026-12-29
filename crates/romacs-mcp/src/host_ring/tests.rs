@@ -687,3 +687,45 @@ mod delta;
 mod page;
 mod requests;
 mod subagent;
+
+#[test]
+fn handover_keeps_the_last_turn_outcome_across_an_idle_restart() {
+    // The Lisp fold reads these same results in romacs-agent-contract-table-tests.el.
+    let cases: Vec<(String, bool, Vec<Json>)> = serde_json::from_str(include_str!(
+        "../../../../test/romacs/lisp/romacs-agent-handover-resources/ends.json"
+    )).unwrap();
+    for (harness, cut, outputs) in cases {
+        let dir = temp_dir("handover");
+        let start = match harness.as_str() {
+            "agy" => json!({"method":"session/prompt","id":"session/prompt:1"}),
+            "codex" => json!({"method":"turn/start"}),
+            _ => json!({"type":"user"}),
+        };
+        let mut store = RingStore::open(&dir, None, 0, harness.clone(), "first".into()).unwrap();
+        keep_one(&mut store, 1, "in", &start);
+        let mut seq = 1;
+        for out in &outputs {
+            seq += 1;
+            keep_one(&mut store, seq, "out", out);
+        }
+        let status = read_json(&dir, "status.json");
+        assert_eq!(status["doneSeq"], seq, "{outputs:?}");
+        assert_eq!(status["lastTurnCut"], cut, "{outputs:?}");
+        let mut next = RingStore::open(&dir, None, seq, harness, "next".into()).unwrap();
+        assert_eq!(read_json(&dir, "status.json")["lastTurnCut"], cut, "{outputs:?}");
+        keep_one(&mut next, seq + 1, "in", &start);
+        assert_eq!(read_json(&dir, "status.json")["lastTurnCut"], false, "{outputs:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn handover_remembers_an_unfinished_turn_when_the_host_died_before_writing_exit() {
+    let dir = temp_dir("lost-host");
+    let mut store = RingStore::open(&dir, None, 0, "claude".into(), "first".into()).unwrap();
+    keep_one(&mut store, 1, "in", &json!({"type":"user"}));
+    drop(store);
+    RingStore::open(&dir, None, 1, "claude".into(), "next".into()).unwrap();
+    assert_eq!(read_json(&dir, "status.json")["lastTurnCut"], true);
+    std::fs::remove_dir_all(dir).unwrap();
+}

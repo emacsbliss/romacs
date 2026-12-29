@@ -168,6 +168,32 @@ Saved lines are native records or the symbol journal for replay."
       (romacs-agent-table--check harness fact (or history want)
                                  (romacs-agent-table--history harness saved records)))))
 
+(defconst romacs-agent-table--ends-file
+  (expand-file-name "romacs-agent-handover-resources/ends.json"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "The same turn ends that romacs-agent-host folds into status.json.")
+
+(ert-deftest romacs-agent-contract-table-handover ()
+  "The live driver and the restored host status must agree on the default prompt."
+  (pcase-dolist (`[,name ,cut ,outputs]
+                 (with-temp-buffer
+                   (insert-file-contents romacs-agent-table--ends-file)
+                   (append (json-parse-buffer :false-object nil :null-object :null) nil)))
+    (ert-info ((json-serialize outputs))
+      (let* ((driver (intern name))
+             (done (1+ (length outputs)))
+             (session (romacs-agent--make :id "live" :harness driver :provider name))
+             (restored (romacs-agent--make :id "restored" :harness driver :provider name))
+             (romacs-agent-event-functions nil))
+        (dolist (record (romacs-agent-table--records session (cons 'ask (append outputs nil))))
+          (romacs-agent--record session record))
+        (should (= (romacs-agent-completed-seq session) done))
+        (romacs-agent--apply-status restored (romacs-mcp--object "turnSeq" 1 "doneSeq" done "lastTurnCut" cut))
+        (dolist (s (list session restored))
+          (let ((item (romacs-agent-verdict--switch-item s nil)))
+            (should (equal (romacs-agent-item-text item)
+                           (if cut romacs-agent-switch-after-cut romacs-agent-switch-default)))))))))
+
 (ert-deftest romacs-agent-contract-table-claude-abort ()
   "Only the execution result's terminal reason identifies an interruption."
   (pcase-dolist (`(,subtype ,reason ,status)

@@ -360,8 +360,11 @@ it runs on, and what it switches to meanwhile."
                    (romacs-agent--read-effort efforts (if (member current efforts) current default) default))))
     (list provider model
           (unless same
-            (let ((next (read-from-minibuffer (format "Go on with (default %s): " romacs-agent-switch-default)
-                                              nil nil nil nil romacs-agent-switch-default)))
+            (let* ((prompt (romacs-agent-switch-prompt session))
+                   (question (if (memq (romacs-agent-state session) '(running waiting-approval))
+                                 "Next message (Enter decides at turn end: report if cut short, otherwise continue): "
+                               (format "Next message (default %s): " prompt)))
+                   (next (read-from-minibuffer question nil nil nil nil prompt)))
               (unless (string-empty-p next) next)))
           effort)))
 

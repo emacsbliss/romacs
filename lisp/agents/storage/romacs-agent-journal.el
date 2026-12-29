@@ -81,6 +81,7 @@ and why."
         (cost (plist-get event :cost)))
     (list :seq (or (plist-get event :seq) 0) :turns (1+ (plist-get before :turns))
           :reply reply
+          :cut (and (plist-get event :interrupted) (not limit) (not (plist-get event :failure)))
           :failed (and (plist-get event :error) (or (and (not limit) (not (plist-get event :interrupted)) (romacs-agent--failure-reason (plist-get event :reason))) t))
           :limited (when limit
                      (append (list :provider (plist-get before :provider)
@@ -386,12 +387,6 @@ An automatic reply stays pending until the journal echoes it."
              (not (eql (gethash "attention" status 0) 0))
              (not (eql (gethash "asksBytes" status 0) 0))))))
 
-(defun romacs-agent--status-state (name)
-  "Map host status string NAME to a `romacs-agent' state symbol, or nil."
-  (pcase name
-    ("starting" 'starting) ("running" 'running) ("ask" 'waiting-approval)
-    ("idle" 'idle) ("unstarted" 'unstarted) ("exited" 'ended)))
-
 (defvar romacs-agent--turns-partial (make-hash-table :test #'eq :weakness 'key)
   "Sessions loaded from a partial tail, or made from a row that says none,
 whose turns are uncounted till `romacs-agent--turns-counted' says them.")
@@ -424,9 +419,14 @@ prompt a cold summary may not hold."
           (state (romacs-agent--status-state (gethash "state" status))))
       (when (and (not keep-seq) (integerp seq) (> seq (romacs-agent-seq session)))
         (setf (romacs-agent-seq session) seq))
-      (when (and (integerp done) (> done (romacs-agent-completed-seq session)))
-        (setf (romacs-agent-completed-seq session) done
-              (romacs-agent-done-seq session) done))
+      (when (and (integerp done) (>= done (romacs-agent-completed-seq session)))
+        (let ((new (> done (romacs-agent-completed-seq session)))
+              (cut (romacs-agent--status-cut status done)))
+          ;; An older host cannot contradict a result we folded ourselves.
+          (when (or new cut) (setf (romacs-agent-last-turn-cut session) (eq cut t)))
+          (when new
+            (setf (romacs-agent-completed-seq session) done
+                  (romacs-agent-done-seq session) done))))
       (when (and (not keep-seq) (integerp turns) (>= turns (romacs-agent-turns session)))
         (romacs-agent--turns-counted session turns))
       ;; An older host's says no count, and its ring holds its last turns alone.
