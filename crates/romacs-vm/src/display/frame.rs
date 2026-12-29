@@ -36,29 +36,43 @@ impl Vm {
         // REENTRY(frame_snapshot, clean): the dimensions and snapshot are plain data.
         (started, self.frame_snapshot(width, height))
     }
+    /// `frame_snapshot_once`, and the surviving frame's if a tab caption
+    /// deleted that one, as it can even on the first paint: a few times,
+    /// for each survivor's captions can do so.
+    ///
+    /// # Errors
+    /// Returns an error if redisplay or conversion of the selected frame
+    /// fails, or none survived.
+    pub fn frame_snapshot(&mut self, width: u32, height: u32) -> Result<romacs_layout_input::FrameSnapshot> {
+        const DELETIONS: u32 = 3;
+        self.ensure_windows()?;
+        let mut frame = self.selected_root_id();
+        // REENTRY(frame_snapshot_once, clean): only a native id and dimensions survive the callbacks
+        let mut result = self.frame_snapshot_once(width, height);
+        for _ in 0..DELETIONS {
+            if self.root_size(frame).is_some() { break; }
+            let survivor = self.frame(self.selected_top_frame())?;
+            let (width, height) = survivor.native.host;
+            frame = survivor.id;
+            // REENTRY(frame_snapshot_once, clean): only a native id and dimensions survive the callbacks
+            result = self.frame_snapshot_once(width, height);
+        }
+        result
+    }
     /// Freeze every live leaf and the inactive minibuffer of the selected
     /// frame's top-level frame, its native window WIDTH by HEIGHT; no heap
     /// handles escape.
     ///
     /// # Errors
-    /// Returns an error if redisplay or conversion of the selected frame fails.
-    pub fn frame_snapshot(&mut self, width: u32, height: u32) -> Result<romacs_layout_input::FrameSnapshot> {
+    /// Returns an error if redisplay or conversion of the frame fails, or its
+    /// Lisp deletes it.
+    pub fn frame_snapshot_once(&mut self, width: u32, height: u32) -> Result<romacs_layout_input::FrameSnapshot> {
         self.ensure_windows()?;
-        let mut frame = self.selected_root_id();
+        let frame = self.selected_root_id();
         self.publish_input_wishes()?;
         self.prepare_redisplay()?;
-        let mut size = (width, height);
-        loop {
-            // REENTRY(frame_snapshot_of, clean): only a native id and dimensions survive the callbacks
-            let result = self.frame_snapshot_of(frame, size.0, size.1);
-            // A tab caption can delete the frame even on the first paint.
-            // Recompute only on actual removal, using the survivor's size.
-            if self.selected_root_id() == frame || self.root_size(frame).is_some() { return result; }
-            let survivor = self.frame(self.selected_top_frame())?;
-            frame = survivor.id;
-            size = survivor.native.host;
-            self.publish_input_wishes()?;
-        }
+        // REENTRY(frame_snapshot_of, clean): only a native id and dimensions survive the callbacks
+        self.frame_snapshot_of(frame, width, height)
     }
     /// Freeze every live leaf and the inactive minibuffer of the top-level
     /// frame whose id is FRAME, its native window WIDTH by HEIGHT. The

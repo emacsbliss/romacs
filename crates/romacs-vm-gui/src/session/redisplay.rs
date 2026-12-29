@@ -35,18 +35,20 @@ impl CommandLoop<'_> {
         // A frame left work for the next: built at once when nothing in
         // flight will wake the loop (a kept frame that matched the last).
         if vm.deferred_parse_done() && self.view.presentation.owe() && !self.retries.exhausted() { return Ok(None); }
-        if !self.view.presentation.due() { self.finger.release(&mut queue(host), false); }
+        if !self.view.presentation.due() || self.retries.exhausted() { self.finger.release(&mut queue(host), false); }
         if queue(host).is_empty() && sender.input().is_empty() && !vm.unread_pending() {
             return self.idle(vm, retired);
         }
-        if (unread_budget == 0 && vm.unread_pending()) || vm.host_key_pending() {
+        if (unread_budget == 0 && vm.unread_pending()) || vm.host_key_pending() || self.retries.exhausted() {
             // An unread batch spent its budget, or keys came during this
-            // one and may never stop: service ready process output and
-            // ripe non-idle timers without entering idle mode.
+            // one and may never stop, as may the events of frames that
+            // Lisp makes at each redisplay: service ready process output
+            // and ripe non-idle timers without entering idle mode.
             let lent = self.view.lend();
             if let Some(end) = service_unread_yield(vm, host, lent, &mut self.waits, &mut self.trigger, &self.previous, sender)? {
                 return shutdown_editor(vm, sender, end).map(Some);
             }
+            self.retries.renew();
         }
         Ok(None)
     }
@@ -156,6 +158,7 @@ impl CommandLoop<'_> {
             let _ = echo::say(vm, &format!("Timer: {error}"));
             timers::Idle { ran: true, message: true, delay: None }
         });
+        self.retries.renew();
         // After any ran, check again before blocking.
         if idle.ran || idle.message {
             if idle.message { echo::sync_current_message(vm)?; }

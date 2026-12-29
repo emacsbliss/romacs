@@ -1,7 +1,7 @@
 //! Native windows mirror live top-level Lisp frames. They share a GPU and command loop,
 //! but never wait for each other's window creation or presentation.
 use crate::fonts::residency;
-use crate::render::{Frame, Paints, Shown, Wait, frame, paint};
+use crate::render::{Frame, Paints, Shown, Wait, paint, selected_frame};
 use super::{PaintSender, Vm, diagnostic_line, diagnostics, next_presentation, presentation::Presentation, prompt};
 use romacs_display_runtime::paint_host::INITIAL_FRAME;
 use romacs_layout_input::FrameSnapshot;
@@ -284,9 +284,10 @@ pub(super) fn selected(vm: &mut Vm, paints: Paints<'_>, id: u64) -> Result<Optio
     let host = vm.host_size(id);
     let current = |vm: &Vm| vm.selected_root_id() == id && vm.host_size(id) == host;
     if !current(vm) { return Ok(None); }
-    let next = frame(vm);
+    let Some((width, height)) = host else { return Ok(None) };
+    let snapshot = vm.frame_snapshot_once(width, height);
     if !current(vm) { return Ok(None); }
-    let next = next?;
+    let next = selected_frame(vm, snapshot?)?;
     crate::title::consider(vm, paints.sender, paints.host);
     Ok(current(vm).then_some(next))
 }

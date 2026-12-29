@@ -94,6 +94,11 @@ pub(super) fn changed_frame(vm: &mut Vm, shown: &Shown, next: Frame, presentatio
 pub(super) fn frame(vm: &mut Vm) -> Result<Frame, String> {
     let (width, height) = vm.host_size(vm.selected_root_id()).ok_or("no frame is selected")?;
     let snapshot = vm.frame_snapshot(width, height)?;
+    selected_frame(vm, snapshot)
+}
+
+/// SNAPSHOT, the selected frame's, with the window selected in it.
+pub(super) fn selected_frame(vm: &mut Vm, snapshot: FrameSnapshot) -> Result<Frame, String> {
     snapshot_dump::dump(&snapshot);
     let selected = selected_window::id(vm, &snapshot)?;
     Ok(Frame { snapshot: std::rc::Rc::new(snapshot), selected })

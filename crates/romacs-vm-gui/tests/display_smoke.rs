@@ -719,6 +719,36 @@ fn a_window_too_small_for_its_windows_leaves_the_session_running() {
     for (seen, wanted) in results { assert_eq!(seen, wanted, "{}", editor_log(root)); }
 }
 
+/// Captions that put a new frame in the place of the old at each redisplay send
+/// the loop a window's events each time. Its timers do not wait for the last.
+#[test]
+fn frames_replaced_at_each_redisplay_leave_timers_their_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
+    let mut child = launch(root, &display, false).args(["--eval", r#"(progn
+      (setq swaps 0)
+      (defun replace-frame ()
+        (when (= swaps 0)
+          (run-at-time 0 nil (lambda () (write-region (number-to-string swaps) nil "at-timer" nil 'silent))))
+        (when (< swaps 40)
+          (setq swaps (1+ swaps))
+          (let ((old (selected-frame)) (new (romacs--create-frame '((tab-bar-lines . 1)))))
+            (select-frame new)
+            (set-frame-parameter new 'tab-bar-lines 1)
+            (delete-frame old t)))
+        "tabs")
+      (run-at-time 1 nil (lambda ()
+        (fset 'romacs--tab-bar-string #'replace-frame)
+        (set-frame-parameter nil 'tab-bar-lines 1)
+        (force-window-update))))"#]).spawn().unwrap();
+    let seen = || std::fs::read_to_string(root.join("at-timer")).ok().and_then(|text| text.parse::<u32>().ok());
+    assert!(until_ready(&mut child, || seen().is_some()), "{}", editor_log(root));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(seen().unwrap() < 20, "the timer waited for {} frames", seen().unwrap());
+}
+
 #[test]
 fn wayland_loss_ends_sigterm_confirmation() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
