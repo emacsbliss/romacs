@@ -104,26 +104,30 @@ translate only IDs, never the keys used to move between pages."
             (seq-filter (lambda (item) (eq db (plist-get item :database)))
                         gnosis-dashboard--history)))))
 
-(defun gnosis-dashboard--preserve-width (auto current next)
-  "Use NEXT's fit unless CURRENT has a manual width relative to AUTO."
-  (if (eql (nth 2 auto) (nth 2 current)) next
-    (let ((column (copy-sequence next)))
-      (setf (nth 2 column) (nth 2 current))
-      column)))
+(defun gnosis-dashboard--manual-widths (auto current manual)
+  "Keep MANUAL overrides and include edits to CURRENT since the last AUTO fit.
+A sort can temporarily fit a column at exactly its manual width."
+  (cl-loop for column in current for fitted in auto
+           when (or (assoc (car column) manual) (/= (caddr column) (caddr fitted)))
+           collect (cons (car column) (caddr column))))
 
 (defun gnosis-dashboard--fit-rows (columns)
   "Fit COLUMNS to width and order, keeping manual widths until a resize."
-  (let ((auto (funcall columns (romacs-list-columns (current-buffer)))) next)
+  (let ((auto (funcall columns (romacs-list-columns (current-buffer))))
+        manual next overrides)
     (setq-local romacs-list-rows-columns auto
                 romacs-list-rows-fit-columns-function
                 (lambda (width)
-                  (setq next (funcall columns width))
-                  (if (eql width romacs-list-drawn-width)
-                      (cl-mapcar #'gnosis-dashboard--preserve-width
-                                 auto romacs-list-rows-columns next)
-                    next)))
+                  (setq next (funcall columns width)
+                        overrides (and (eql width romacs-list-drawn-width)
+                                       (gnosis-dashboard--manual-widths
+                                        auto romacs-list-rows-columns manual)))
+                  (if (null overrides) next
+                    (let ((fitted (mapcar #'copy-sequence next)))
+                      (dolist (edit overrides fitted)
+                        (setf (nth 2 (assoc (car edit) fitted)) (cdr edit)))))))
     (add-hook 'romacs-list-rows-after-install-functions
-              (lambda (_stamp) (setq auto next)) nil t)))
+              (lambda (_stamp) (setq auto next manual overrides)) nil t)))
 
 (defconst gnosis-dashboard--name-order
   "replace(replace(substr(label,2,length(label)-2),char(92,34),char(34)),char(92,92),char(92))"
