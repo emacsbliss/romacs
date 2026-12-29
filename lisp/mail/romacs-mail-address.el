@@ -16,6 +16,7 @@
 (require 'romacs-mail-find)
 
 (defvar message-dont-reply-to-names)
+(declare-function message-narrow-to-headers "message" ())
 
 (defconst romacs-mail-address--headers
   "^\\(?:Resent-\\)?\\(?:To\\|B?Cc\\|Reply-To\\|Mail-Followup-To\\|Mail-Copies-To\\):"
@@ -38,6 +39,20 @@ it might be a separate recipient missing a comma."
              (string-match-p "[ \t]" (match-string 1 entry)))
         (cons (car pair) (romacs-mail-address-format (match-string 1 entry) (match-string 2 entry)))
       pair)))
+
+(defun romacs-mail-address-normalize ()
+  "Collapse double spaces after commas in `To' and `Cc' headers in place."
+  (save-excursion
+    (save-restriction
+      (message-narrow-to-headers)
+      (goto-char (point-min))
+      (while (re-search-forward "^\\(?:To\\|Cc\\):" nil t)
+        (let ((end (save-excursion
+                     (forward-line 1)
+                     (while (looking-at-p "[ \t]") (forward-line 1))
+                     (point))))
+          (while (re-search-forward ",[ \t]\\{2,\\}" end t)
+            (replace-match ", " t t)))))))
 
 ;;; The account a mail was sent to
 

@@ -272,20 +272,6 @@ in place of text a stretch is not drawn, but its characters, with gaps."
   (setq romacs-mail-send--quotes-expanded (not romacs-mail-send--quotes-expanded))
   (romacs-mail-send--fold-nested-quotes))
 
-(defun romacs-mail-send--normalize-addresses ()
-  "Collapse double spaces after commas in `To' and `Cc' headers in place."
-  (save-excursion
-    (save-restriction
-      (message-narrow-to-headers)
-      (goto-char (point-min))
-      (while (re-search-forward "^\\(?:To\\|Cc\\):" nil t)
-        (let ((end (save-excursion
-                     (forward-line 1)
-                     (while (looking-at-p "[ \t]") (forward-line 1))
-                     (point))))
-          (while (re-search-forward ",[ \t]\\{2,\\}" end t)
-            (replace-match ", " t t)))))))
-
 (defun romacs-mail-send--style-buffer (kind)
   "Apply Romacs Mail typography, face remaps, header line, and divider for KIND."
   (pcase-let ((`(,_ ,_ ,mname) (romacs-mail-send--kind-info kind)))
@@ -517,7 +503,7 @@ When ALL is non-nil, compose a wide reply."
     (romacs-mail-send--answer
      msg (if all #'message-wide-reply #'message-reply) (if all 'reply-all 'reply)
      (lambda ()
-       (romacs-mail-send--normalize-addresses)
+       (romacs-mail-address-normalize)
        (let ((inhibit-message t)) (message-yank-original))
        (romacs-mail-send--pad-reply-body)
        (let ((mid (romacs-mail-name msg)))
@@ -742,8 +728,13 @@ Intended as `message-send-mail-function'; returns immediately without blocking."
          (draft message-romacs-mail-pending-draft)
          (spool (romacs-mail-send--spool-path)))
     (romacs-mail-send--write-spool mailbuf spool)
-    (romacs-mail-send--dispatch-spool spool from (cdr draft) replied-id (car draft)
-                                      message-romacs-mail-unconfirmed)
+    ;; What came while this was encoded, only the draft was told: an answer, or its end.
+    (unless (or (null draft) (buffer-live-p (car draft)))
+      (delete-file spool)
+      (user-error "The draft was killed: not sent"))
+    (romacs-mail-send--dispatch-spool
+     spool from (cdr draft) replied-id (car draft)
+     (buffer-local-value 'message-romacs-mail-unconfirmed (or (car draft) mailbuf)))
     t))
 
 ;;;###autoload
