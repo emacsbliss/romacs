@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
 
 #[test]
 fn idle_frame_snapshots_read_no_busy_badge_options_or_faces() {
@@ -173,26 +174,27 @@ fn busy_badge_can_target_a_command_before_its_first_park() {
     assert!(frame.windows.iter().any(|placed| placed.buffer_id == Some(id)));
 }
 
+struct Counting { calls: Arc<AtomicUsize>, fail_next: Arc<AtomicBool> }
+
+impl crate::LayoutHost for Counting {
+    fn measure(&mut self, input: &romacs_layout_input::MeasureInput, _: &dyn romacs_layout_input::Columns) -> std::result::Result<romacs_layout_input::Measured, String> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        if self.fail_next.swap(false, Ordering::Relaxed) { return Err("stopped".into()); }
+        let width = romacs_display_protocol::px::extent(input.faces[0].pixel_size).max(1);
+        Ok(romacs_layout_input::Measured {
+            glyphs: vec![(width, 20)],
+            face_heights: vec![20],
+            ascents: vec![16],
+            face_ascents: vec![16],
+            fallback: vec![false],
+        })
+    }
+    fn lay_out(&mut self, _: &romacs_layout_input::FrameSnapshot, _: &dyn romacs_layout_input::Columns) -> std::result::Result<Vec<crate::WindowEnd>, String> { Ok(vec![]) }
+    fn query(&mut self, _: &dyn romacs_layout_input::TextView, _: &romacs_layout_input::WindowCtx<'_>, _: &dyn romacs_layout_input::Columns, _: romacs_layout_input::Query) -> std::result::Result<romacs_layout_input::Reply, String> { unreachable!() }
+}
+
 #[test]
 fn scaled_band_column_is_cached_per_face_revision() {
-    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
-    struct Counting { calls: Arc<AtomicUsize>, fail_next: Arc<AtomicBool> }
-    impl crate::LayoutHost for Counting {
-        fn measure(&mut self, input: &romacs_layout_input::MeasureInput, _: &dyn romacs_layout_input::Columns) -> std::result::Result<romacs_layout_input::Measured, String> {
-            self.calls.fetch_add(1, Ordering::Relaxed);
-            if self.fail_next.swap(false, Ordering::Relaxed) { return Err("stopped".into()); }
-            let width = romacs_display_protocol::px::extent(input.faces[0].pixel_size).max(1);
-            Ok(romacs_layout_input::Measured {
-                glyphs: vec![(width, 20)],
-                face_heights: vec![20],
-                ascents: vec![16],
-                face_ascents: vec![16],
-                fallback: vec![false],
-            })
-        }
-        fn lay_out(&mut self, _: &romacs_layout_input::FrameSnapshot, _: &dyn romacs_layout_input::Columns) -> std::result::Result<Vec<crate::WindowEnd>, String> { Ok(vec![]) }
-        fn query(&mut self, _: &dyn romacs_layout_input::TextView, _: &romacs_layout_input::WindowCtx<'_>, _: &dyn romacs_layout_input::Columns, _: romacs_layout_input::Query) -> std::result::Result<romacs_layout_input::Reply, String> { unreachable!() }
-    }
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
