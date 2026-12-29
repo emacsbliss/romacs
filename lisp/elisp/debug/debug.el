@@ -152,6 +152,7 @@ where CAUSE can be:
   (let ((inhibit-read-only t))
     (erase-buffer)
     (insert (debugger--buffer-state-content state)))
+  (romacs-debug-header-fit-again)
   (goto-char (debugger--buffer-state-pos state)))
 
 (defun debugger--duplicate-p (args)
@@ -642,6 +643,9 @@ Complete list of commands:
   (add-hook 'kill-buffer-hook
             (lambda () (if (> (recursion-depth) 0) (top-level)))
             nil t)
+  (add-hook 'window-size-change-functions #'romacs-debug-header-fit nil t)
+  (add-hook 'romacs-window-left-hook #'romacs-debug-header-fit nil t)
+  (add-hook 'text-scale-mode-hook #'romacs-debug-header-fit nil t)
   (use-local-map debugger-mode-map))
 
 (defcustom debugger-record-buffer "*Debugger-record*"

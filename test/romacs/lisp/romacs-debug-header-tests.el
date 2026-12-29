@@ -85,5 +85,58 @@
          (hint (romacs-debug-header--hint '(void-function nil) (current-buffer) frame)))
     (should (string-search "Enclosing call: funcall via (plist-get opts :on-done)" hint))))
 
+(defun romacs-debug-header-tests--rows ()
+  "The current buffer's header as its breaks show it, a list of rows."
+  (let ((end (next-single-property-change (point-min) 'backtrace-index)) (from (point-min)) pieces)
+    (dolist (break (sort (overlays-in (point-min) (point-max)) :key #'overlay-start))
+      (should (< (overlay-start break) end))
+      (push (buffer-substring-no-properties from (overlay-start break)) pieces)
+      (push (overlay-get break 'before-string) pieces)
+      (setq from (overlay-start break)))
+    (split-string (string-join (nreverse (cons (buffer-substring-no-properties from (1- end)) pieces))) "\n")))
+
+(ert-deftest romacs-debug-header-breaks-at-the-window-edge ()
+  "The error shows whole and a very long one leaves room, in the same text."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let* ((width (window-max-chars-per-line))
+             (value (string-join (make-list (/ width 12) "Ένα μεγάλο κείμενο, 日本語の長い文章です") " ")))
+        (cl-flet ((rows (err)
+                    (romacs-debug-header-tests--caller (list 'error err) (current-buffer))
+                    (romacs-debug-header-tests--rows)))
+          (let ((rows (rows `(error ,value))))
+            (should (length> rows 1))
+            (should-not (seq-some (lambda (row) (> (string-width row) width)) rows))
+            (should (equal (concat "Debugger entered--Lisp error: (error \"" value "\")")
+                           (buffer-substring-no-properties (point-min) (pos-eol))))
+            ;; Back from a debugger entered in this one.
+            (let ((state (debugger--save-buffer-state)))
+              (rows '(error "oops"))
+              (debugger--restore-buffer-state state)
+              (should (equal rows (romacs-debug-header-tests--rows)))))
+          ;; The window cuts the last row of one that is too long.
+          (let ((rows (rows (list 'error (make-string 4000 ?x)))))
+            (should (length= rows romacs-debug-header--rows))
+            (should-not (seq-some (lambda (row) (> (string-width row) width)) (butlast rows)))))
+        ;; The end of a line is no place to break it, however little room there is.
+        (should-not (romacs-debug-header--breaks "語" 1))))))
+
+(ert-deftest romacs-debug-header-fits-the-windows-that-show-it ()
+  "Drawn beside the selected window it comes before the frames, and it takes
+the room there is once a narrower window has gone."
+  (save-window-excursion
+    (let ((source (current-buffer)) (narrow (split-window nil -34 'left)))
+      (with-temp-buffer
+        (set-window-buffer narrow (current-buffer))
+        (romacs-debug-header-tests--caller '(error (error "one two three four five six seven")) source)
+        (should (equal (romacs-debug-header-tests--rows)
+                       '("Debugger entered--Lisp error: " "    (error \"one two three four " "    five six seven\")")))
+        (set-window-buffer (split-window (frame-root-window) nil 'below) (current-buffer))
+        (romacs--run-window-change-functions)
+        (delete-window narrow)
+        (romacs--run-window-change-functions)
+        (should (length= (romacs-debug-header-tests--rows) 1))))))
+
 (provide 'romacs-debug-header-tests)
 ;;; romacs-debug-header-tests.el ends here
