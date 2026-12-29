@@ -67,42 +67,97 @@ AGAIN: its turn was itself a fallback's, so only those after its own."
               ((romacs-agent--goes-on-p parent)))
     (romacs-agent-tools--deliver parent (romacs-agent-tools--notice session state text) #'ignore nil nil 'next)))
 
-(defun romacs-agent-fallback--switched (session end text outcome)
-  "SESSION's switch from its stopped turn has OUTCOME; END is that turn's.
-Done, its parent is told TEXT in END's place.  Failed, END goes to it."
-  (if (eq (car outcome) :done)
-      (progn
-        (when end
-          (romacs-agent-tools--write-answered session (car end))
-          (romacs-agent-tools--owed-paid session))
-        (romacs-agent-fallback--tell session "model switched" text))
+;; A task that goes on is not failed: its stopped turn's end stays owed to
+;; its parent, unreported (`romacs-agent--partial-ends-p'), until a turn
+;; begins under the new harness.  Whatever stops that gives the end back.
+
+(defun romacs-agent-fallback--wait (session entry)
+  "Hold SESSION's stopped turn from its parent as ENTRY says
+\(`romacs-agent--going-on'), anew for `romacs-agent-start-deadline'."
+  (when-let* ((timer (plist-get entry :timer))) (cancel-timer timer))
+  (puthash session (plist-put entry :timer (run-at-time romacs-agent-start-deadline nil #'romacs-agent-fallback--failed
+                                                        session "it did not start in time"))
+           romacs-agent--going-on))
+
+(defun romacs-agent-fallback--released (session)
+  "Hold SESSION's stopped turn no longer; return what held it, or nil."
+  (when-let* ((entry (gethash session romacs-agent--going-on)))
+    (cancel-timer (plist-get entry :timer))
     (remhash session romacs-agent--going-on)
-    (romacs-agent--raise session (list :type 'error :text (format "Not switched to another model: %s" (cadr outcome))))
-    (when end
-      (remhash (car end) (romacs-agent-tools--answered-table session))
-      (push end (romacs-agent-ends session))
-      (romacs-agent--summary-stale (romacs-agent-id session))
-      (romacs-agent-tools--wake session))))
+    (romacs-agent--summary-stale (romacs-agent-id session))
+    entry))
+
+(defun romacs-agent-fallback--given-up (session)
+  "SESSION does not go on: its parent has its stopped turn's end."
+  (when (romacs-agent-fallback--released session)
+    (dolist (item (cl-remove romacs-agent--fallback-continue (romacs-agent-queue session)
+                             :key #'romacs-agent-item-own :test-not #'equal))
+      (romacs-agent--dequeue session item))
+    (when (plist-get (romacs-agent-options session) :parent) (romacs-agent-tools--wake session))
+    (romacs-agent--changed session)))
+
+(defun romacs-agent-fallback--failed (session why)
+  "SESSION's switch from its stopped turn failed for WHY."
+  (when (gethash session romacs-agent--going-on)
+    (romacs-agent-fallback--given-up session)
+    (romacs-agent--raise session (list :type 'error :text (format "Not switched to another model: %s" why)))))
+
+(defun romacs-agent-fallback--taken (session)
+  "A turn of SESSION began under the harness it goes on with: its parent is
+told, in place of the stopped turn's end."
+  (when-let* ((entry (romacs-agent-fallback--released session))
+              ((plist-get (romacs-agent-options session) :parent)))
+    (romacs-agent-tools--answer session (plist-get entry :seq))
+    (romacs-agent-fallback--tell
+     session "model switched"
+     (format "A cybersecurity filter stopped its turn%s. The same task goes on with %s, in a new conversation \
+briefed on this one. Its result comes as usual: do not delegate it again."
+             (if-let* ((from (plist-get entry :from))) (concat " with " from) "")
+             (romacs-agent-fallback--name (romacs-agent-model session) (romacs-agent-provider session))))))
+
+(defun romacs-agent-fallback--name (model provider)
+  (format "%s on %s" (or model "the default model") provider))
 
 (defun romacs-agent-fallback--go-on (session instance model)
-  "Switch SESSION, its turn just stopped, to INSTANCE on MODEL.
-Its end is held from its parent until the switch is made: a task that goes
-on is not reported failed, nor given to another."
-  (let* ((from (format "%s on %s" (or (romacs-agent-model session) "its model") (romacs-agent-provider session)))
-         (to (format "%s on %s" (or model "the default model") (plist-get instance :name)))
-         (end (car (romacs-agent-ends session)))
-         (end (and (eql (car end) (romacs-agent-done-seq session)) end))
-         (text (format "A cybersecurity filter stopped its turn with %s. The same task goes on with %s, \
-in a new conversation briefed on this one. Its result comes as usual: do not delegate it again." from to)))
-    (romacs-agent-switch-harness
-     session (plist-get instance :name) model nil
-     (romacs-agent-item (format "A cybersecurity filter stopped the last turn, run with %s. You now run with %s. \
+  "Switch SESSION, its turn just stopped, to INSTANCE on MODEL."
+  (let* ((from (romacs-agent-fallback--name (romacs-agent-model session) (romacs-agent-provider session)))
+         (to (romacs-agent-fallback--name model (plist-get instance :name)))
+         (seq (romacs-agent-done-seq session))
+         (item (romacs-agent-item (format "A cybersecurity filter stopped the last turn, run with %s. You now run with %s. \
 Go on with the work from where it stopped." from to)
-                        :own romacs-agent--fallback-continue)
-     (lambda (outcome) (romacs-agent-fallback--switched session end text outcome)))
-    (puthash session t romacs-agent--going-on)
-    (when end (romacs-agent-tools--answer session (car end) t))
+                                  :kind 'next :own romacs-agent--fallback-continue :id (format "%s-%d" romacs-agent--fallback-continue seq))))
+    (romacs-agent-switch-harness
+     session (plist-get instance :name) model nil item
+     (lambda (outcome)
+       (if (eq (car outcome) :error) (romacs-agent-fallback--failed session (cadr outcome))
+         (when-let* ((entry (gethash session romacs-agent--going-on))) (romacs-agent-fallback--wait session entry)))))
+    (romacs-agent-fallback--wait session (list :seq seq :from from :item item))
     (romacs-agent--raise session (list :type 'status :text (format "Stopped by a cybersecurity filter: going on with %s" to)))))
+
+(defun romacs-agent-fallback--journaled (session entry)
+  "SESSION's switch is journaled: its continuation, in ENTRY, goes ahead of
+what waits, and a restart finds it (`romacs-agent-fallback--loaded')."
+  (when-let* ((item (plist-get entry :item)))
+    (plist-put entry :item nil)
+    (romacs-agent--enqueue-first session item)))
+
+(defun romacs-agent-fallback--loaded (session _manifest)
+  "SESSION, loaded with its continuation still to go, a restart having cut
+its switch: its stopped turn is held as it was."
+  (when (and (not (gethash session romacs-agent--going-on)) (romacs-agent--limit-allowed-p session)
+             (cl-find romacs-agent--fallback-continue (romacs-agent-queue session) :key #'romacs-agent-item-own :test #'equal))
+    (romacs-agent-fallback--wait session (list :seq (romacs-agent-done-seq session)))))
+
+;; Its queue is restored first (`romacs-agent--restore-queue').
+(add-hook 'romacs-agent-loaded-functions #'romacs-agent-fallback--loaded 10)
+
+(defun romacs-agent-fallback--follow (session entry event)
+  "SESSION goes on as ENTRY says: EVENT may begin its turn, or stop that."
+  (cond ((or (eq (plist-get event :type) 'unstarted) (not (romacs-agent--limit-allowed-p session)))
+         (romacs-agent-fallback--given-up session))
+        ((eq (plist-get event :type) 'renewed) (romacs-agent-fallback--journaled session entry))
+        ((and (not (plist-get entry :item)) (> (or (romacs-agent-input-seq session) 0) (plist-get entry :seq)))
+         (romacs-agent-fallback--taken session))))
 
 (defun romacs-agent-fallback--stopped (session)
   "SESSION's live turn was stopped by a cybersecurity filter: go on elsewhere.
@@ -120,8 +175,8 @@ told: a harness can switch anew each turn.")
 
 (defun romacs-agent-fallback--on-event (session event)
   "Go on from a stopped turn of SESSION, or tell of a switch, as EVENT says."
+  (when-let* ((entry (gethash session romacs-agent--going-on))) (romacs-agent-fallback--follow session entry event))
   (pcase (plist-get event :type)
-    ((or 'input 'unstarted) (remhash session romacs-agent--going-on))
     ('done (when (and (eq (plist-get event :failure) 'cyber) (romacs-agent--live-p session))
              (romacs-agent-fallback--stopped session)))
     ('status (when-let* ((switched (plist-get event :switched))

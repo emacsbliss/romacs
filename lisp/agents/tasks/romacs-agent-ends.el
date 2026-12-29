@@ -66,9 +66,17 @@ runs them here, unlike an intermediate refusal that will be retried."
   "Whether SESSION's `owed' mark says it has a turn end to give its parent."
   (file-exists-p (expand-file-name (format "%s.owed" (romacs-agent-id session)) (romacs-agent--marks-dir))))
 
+(defvar romacs-agent--going-on (make-hash-table :test #'eq :weakness 'key)
+  "Sessions whose stopped turn goes on under another harness, until a turn
+of it begins (`romacs-agent-fallback--wait'), each to a plist: :seq, the
+stopped turn's end; :from, what ran it; :item, its continuation until
+queued; :timer, which gives up.")
+
 (defun romacs-agent--partial-ends-p (session)
-  "Whether SESSION still lacks the evidence to report its result."
-  (or (gethash session romacs-agent--ends-partial) (romacs-agent--recovering-ends-p session)))
+  "Whether SESSION still lacks the evidence to report its result: it is
+read back, or its stopped turn goes on elsewhere."
+  (or (gethash session romacs-agent--ends-partial) (romacs-agent--recovering-ends-p session)
+      (and (gethash session romacs-agent--going-on) t)))
 
 (defun romacs-agent--ends-unknown-p (session)
   "Whether SESSION's turn ends are not all known yet: still replayed
@@ -225,10 +233,6 @@ For a WAKE blocked on buffered records, check again after the last slice."
   "A coordinator to its end held while the tasks it delegated worked
 \(`romacs-agent-tools--hand-on').  A restart loses none: the end stays
 unanswered and its `owed' mark loads it, handed on anew.")
-
-(defvar romacs-agent--going-on (make-hash-table :test #'eq :weakness 'key)
-  "Sessions whose stopped turn goes on under another harness, until its
-next turn begins: idle meanwhile, but at work.")
 
 (declare-function romacs-agent--summary-stale "romacs-agent-summary-cache" (id))
 

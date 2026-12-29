@@ -86,6 +86,31 @@ instance beside it; `told' has what its parent is told."
     (while (and (not (funcall done)) (< (float-time) end)) (accept-process-output nil 0.05))
     (should (funcall done))))
 
+(defun romacs-agent-fallback-tests--switch (session)
+  "Stop SESSION's turn at a filter and wait for its switch to be journaled,
+its old run gone and its new one not begun."
+  (let ((from (romacs-agent-harness session)))
+    (romacs-agent-fallback-tests--stop session)
+    (romacs-agent-fallback-tests--until (lambda () (not (eq (romacs-agent-harness session) from)))))
+  (setf (romacs-agent-state session) 'detached)
+  (romacs-agent--summary-stale (romacs-agent-id session)))
+
+(defun romacs-agent-fallback-tests--begin (session)
+  "A turn of SESSION begins under its new harness, with what waits first."
+  (let ((item (car (romacs-agent-queue session))))
+    (romacs-agent--dequeue session item)
+    (romacs-agent--raise session (list :type 'run :seq (cl-incf (romacs-agent-seq session))))
+    (romacs-agent--raise session (list :type 'input :text (romacs-agent-item-text item) :own (romacs-agent-item-own item)
+                                       :seq (cl-incf (romacs-agent-seq session))))))
+
+(defun romacs-agent-fallback-tests--given-back (session stopped)
+  "SESSION's turn end STOPPED reaches its parent, once, as any failure does."
+  (romacs-agent-fallback-tests--until (lambda () (gethash "lead" romacs-agent-tools--pending)))
+  (should (equal (mapcar #'cadr (gethash "lead" romacs-agent-tools--pending)) (list stopped)))
+  (should-not (gethash session romacs-agent--going-on))
+  (should-not (romacs-agent-queue session))
+  (should-not (equal (romacs-agent-fallback-tests--status session) "running")))
+
 (defun romacs-agent-fallback-tests--status (session)
   (romacs-agent-tools--status (romacs-agent-summary (romacs-agent-id session))))
 
@@ -117,10 +142,24 @@ instance beside it; `told' has what its parent is told."
         ;; Codex's turn is stopped with agy out of room, so the next is taken.
         (when (eq from 'codex)
           (puthash "agy" (list :status 'rejected :resets (+ (float-time) 600)) romacs-agent--room))
+        ;; A message that waits already goes after the work it was sent to.
+        (romacs-agent--enqueue session (romacs-agent-item "And the docs" :kind 'next))
+        (romacs-agent--mark-owed session)
         (romacs-agent-fallback-tests--stop session)
-        ;; Meanwhile neither a wait nor a list finds it failed.
+        ;; Meanwhile neither a wait nor a list finds it failed, and its end
+        ;; is owed still, for a restart to find.
         (should (equal (romacs-agent-fallback-tests--status session) "running"))
-        (romacs-agent-fallback-tests--until (lambda () (and (= relaunched 1) told)))
+        (romacs-agent-fallback-tests--until (lambda () (= relaunched 1)))
+        (setf (romacs-agent-state session) 'detached)
+        (romacs-agent--summary-stale (romacs-agent-id session))
+        (accept-process-output nil 0.7)
+        (should (equal (romacs-agent-fallback-tests--status session) "running"))
+        (should-not told)
+        (should-not (gethash "lead" romacs-agent-tools--pending))
+        (should (romacs-agent-tools--any-wanted-p session))
+        (should (romacs-agent--owed-p session))
+        (should (equal (mapcar #'romacs-agent-item-own (romacs-agent-queue session)) (list romacs-agent--fallback-continue nil)))
+        (romacs-agent-fallback-tests--begin session)
         (should (eq (romacs-agent-harness session) to))
         (should (equal (plist-get (romacs-agent-options session) :model) model))
         (should (string-match-p (if (eq from 'codex) "half reviewed" "its tests pass") (romacs-agent-brief-text session)))
@@ -135,6 +174,38 @@ instance beside it; `told' has what its parent is told."
         (let ((own (gethash "romacsOwn" (car (romacs-agent-renew-tests--notes session)))))
           (should (romacs-agent--work-turn-p own))
           (should (equal (romacs-agent--turn-answers own nil "m1") "m1")))))))
+
+(ert-deftest romacs-agent-fallback-a-switch-cut-short-gives-the-parent-its-end ()
+  (dolist (cut (list (lambda (session) (romacs-agent-stop session))
+                     (lambda (session) (romacs-agent-settle session))
+                     ;; Its old run never went, or its new one never began.
+                     #'ignore))
+    (romacs-agent-fallback-tests--with 'codex
+      (let ((romacs-agent-start-deadline 1.5))
+        (romacs-agent-fallback-tests--switch session)
+        (should (gethash session romacs-agent--going-on))
+        (let ((stopped (romacs-agent-done-seq session)))
+          (funcall cut session)
+          (romacs-agent-fallback-tests--given-back session stopped))
+        (should-not told)))))
+
+(ert-deftest romacs-agent-fallback-a-restart-keeps-a-switch-under-way ()
+  (romacs-agent-fallback-tests--with 'codex
+    (romacs-agent-fallback-tests--switch session)
+    (let ((stopped (romacs-agent-done-seq session)))
+      (should (equal (mapcar #'romacs-agent-item-own (romacs-agent-store-queued (romacs-agent-id session)))
+                     (list romacs-agent--fallback-continue)))
+      ;; What memory alone held is gone; its queue and its ends are read back.
+      (cancel-timer (plist-get (gethash session romacs-agent--going-on) :timer))
+      (clrhash romacs-agent--going-on)
+      (romacs-agent-fallback--loaded session nil)
+      (romacs-agent-tools--wake-missed)
+      (should-not (gethash "lead" romacs-agent-tools--pending))
+      (should (equal (romacs-agent-fallback-tests--status session) "running"))
+      (romacs-agent-fallback-tests--begin session)
+      (should (= (length told) 1))
+      (should (gethash stopped (romacs-agent-tools--answered-table session)))
+      (should-not (romacs-agent-tools--any-wanted-p session)))))
 
 (ert-deftest romacs-agent-fallback-a-switch-that-fails-gives-the-parent-its-end ()
   (romacs-agent-fallback-tests--with 'codex
@@ -170,7 +241,13 @@ instance beside it; `told' has what its parent is told."
                                (romacs-agent-fallback-tests--events session (list line))))
           (romacs-agent-fallback--on-event session event))
         (should (= (length told) 1))
-        (should (string-match-p "switched the model from a to b" (cdar told)))))))
+        (should (string-match-p "switched the model from a to b" (cdar told))))))
+  ;; A side question's leaves the session's model as it was.
+  (let ((session (romacs-agent--make :id "s" :harness 'claude :state 'running :seq 0)))
+    (should-not (romacs-agent-fallback-tests--of
+                 'status (romacs-agent-fallback-tests--events
+                          session (list (romacs-agent-fallback-tests--claude "model_refusal_fallback" "fallback_model" "b"
+                                                                             "scope" "local")))))))
 
 (provide 'romacs-agent-fallback-tests)
 ;;; romacs-agent-fallback-tests.el ends here

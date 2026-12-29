@@ -334,7 +334,6 @@ its user: as data, its reply shared, not copied
       (cond ((romacs-agent--damaged-ends-p session)
              (setf (romacs-agent-summary-failed summary) t (romacs-agent-summary-reply summary) nil))
             ((or (romacs-agent--partial-ends-p session)
-                 (and (eq (romacs-agent-state session) 'idle) (gethash session romacs-agent--going-on))
                  (and (eq (romacs-agent-state session) 'ended) (not (romacs-agent-cancelled session))
                       (romacs-agent--open-work-p session) (romacs-agent--stopped-work session))
                  (and (eq (romacs-agent-state session) 'idle) (not (romacs-agent-failed session))

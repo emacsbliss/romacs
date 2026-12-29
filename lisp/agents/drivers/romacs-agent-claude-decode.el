@@ -220,8 +220,9 @@ subagent's: no event."
 
 (defun romacs-agent--claude-refusal (line)
   "Decode LINE, a turn a safety filter refused: retried by Claude Code on
-another model, or stopped.  A subagent's is not the session's."
-  (unless (romacs-agent--value (gethash "parent_tool_use_id" line))
+another model, or stopped.  A subagent's or a side question's (its scope
+local) is not the session's."
+  (unless (or (romacs-agent--value (gethash "parent_tool_use_id" line)) (equal (gethash "scope" line) "local"))
     (let ((from (gethash "original_model" line)) (to (gethash "fallback_model" line))
           (category (romacs-agent--value (gethash "api_refusal_category" line))))
       (if (equal (gethash "subtype" line) "model_refusal_fallback")
