@@ -91,6 +91,7 @@ the mark, at once: what that needs has been asked for, and no quit comes."
     (unless (eq buffer-undo-list t) (setq buffer-undo-list nil))
     (goto-char (romacs-list-rows--from))
     (forward-line (or (plist-get page :at) 0))
+    (run-hook-with-args 'romacs-list-rows-after-install-functions (plist-get page :stamp))
     (funcall place))
   (romacs-list-rows--say)
   (romacs-list-highlight))

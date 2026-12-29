@@ -104,16 +104,26 @@ translate only IDs, never the keys used to move between pages."
             (seq-filter (lambda (item) (eq db (plist-get item :database)))
                         gnosis-dashboard--history)))))
 
+(defun gnosis-dashboard--preserve-width (auto current next)
+  "Use NEXT's fit unless CURRENT has a manual width relative to AUTO."
+  (if (eql (nth 2 auto) (nth 2 current)) next
+    (let ((column (copy-sequence next)))
+      (setf (nth 2 column) (nth 2 current))
+      column)))
+
 (defun gnosis-dashboard--fit-rows (columns)
   "Fit COLUMNS to width and order, keeping manual widths until a resize."
-  (let ((auto (funcall columns (romacs-list-columns (current-buffer)))))
+  (let ((auto (funcall columns (romacs-list-columns (current-buffer)))) next)
     (setq-local romacs-list-rows-columns auto
                 romacs-list-rows-fit-columns-function
                 (lambda (width)
-                  (if (or (not (eql width romacs-list-drawn-width))
-                          (eq auto romacs-list-rows-columns))
-                      (setq auto (funcall columns width))
-                    romacs-list-rows-columns)))))
+                  (setq next (funcall columns width))
+                  (if (eql width romacs-list-drawn-width)
+                      (cl-mapcar #'gnosis-dashboard--preserve-width
+                                 auto romacs-list-rows-columns next)
+                    next)))
+    (add-hook 'romacs-list-rows-after-install-functions
+              (lambda (_stamp) (setq auto next)) nil t)))
 
 (defconst gnosis-dashboard--name-order
   "replace(replace(substr(label,2,length(label)-2),char(92,34),char(34)),char(92,92),char(92))"

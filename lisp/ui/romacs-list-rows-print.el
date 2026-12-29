@@ -27,6 +27,10 @@
 (defvar-local romacs-list-rows-after-insert-functions nil
   "Hook called with the start and end of each newly inserted page.")
 
+(defvar-local romacs-list-rows-after-install-functions nil
+  "Hook called with the page stamp when a new page replaces the displayed rows.
+Runs after the rows, header and columns are installed, before placing windows.")
+
 (defvar-local romacs-list-rows-columns nil
   "The list's columns: each (NAME CELL WIDTH . PROPS).  CELL is the index
 in a row of the column's cell: a string, an integer or nil.  WIDTH is its

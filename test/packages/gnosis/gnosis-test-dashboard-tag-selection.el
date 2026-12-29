@@ -49,6 +49,42 @@
    (buffer-substring-no-properties (point-min) (point-max))
    (copy-sequence gnosis-dashboard-tags-current)))
 
+(defun gnosis-test-tag-selection--filter (text)
+  "Use the native filter command to show TEXT in the Tags view."
+  (cl-letf (((symbol-function 'romacs-list-read-filter)
+             (lambda (_initial show) (funcall show text))))
+    (call-interactively (key-binding (kbd "/"))))
+  (should (equal (list text) (gnosis-dashboard--shown-ids))))
+
+(ert-deftest gnosis-dashboard-tag-selection-hidden-only ()
+  "No mutation or prompt is allowed when all marked tags are hidden."
+  (gnosis-test-tag-selection--with-view
+    (gnosis-test-tag-selection--filter "other")
+    (let ((before (gnosis-test-tag-selection--snapshot)))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (ert-fail "Asked for pattern")))
+                ((symbol-function 'y-or-n-p) (lambda (&rest _) (ert-fail "Asked for confirmation"))))
+        (dolist (key '("d" "s" "R"))
+          (should-error (call-interactively (key-binding (kbd key))) :type 'user-error)
+          (should (equal before (gnosis-test-tag-selection--snapshot))))))))
+
+(ert-deftest gnosis-dashboard-tag-selection-mixed ()
+  "Delete, suspend and bulk rename act only on the visible marked tag."
+  (dolist (key '("d" "s" "R"))
+    (ert-info (key)
+      (gnosis-test-tag-selection--with-view
+        (gnosis-test-tag-selection--filter "b")
+        (let ((answers (list "[ab]" "new")))
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers)))
+                    ((symbol-function 'y-or-n-p) #'always))
+            (call-interactively (key-binding (kbd key)))))
+        (should (equal '("a") (gnosis-get-tags-for-ids '(41))))
+        (should-not (gnosis-suspended-p 41))
+        (should (equal '("other") (gnosis-get-tags-for-ids '(43))))
+        (pcase key
+          ("d" (should-not (gnosis-get-tags-for-ids '(42))))
+          ("s" (should (gnosis-suspended-p 42)))
+          ("R" (should (equal '("new") (gnosis-get-tags-for-ids '(42))))))))))
+
 (ert-deftest gnosis-dashboard-tag-selection-cancel-and-error ()
   "Declines, prompt quits, invalid regexps and write errors preserve marks."
   (dolist (key '("d" "s" "R"))
