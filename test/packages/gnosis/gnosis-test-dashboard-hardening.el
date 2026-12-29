@@ -284,6 +284,121 @@
       (should (equal '(1 2 3) (gnosis-dashboard--shown-ids)))
       (should (equal 2 (gnosis-dashboard--row-id))))))
 
+(defun gnosis-test-dashboard--rank-fixture ()
+  "Seed different Keimenon and Answer orders, with ID 4 in the middle by answer."
+  (cl-loop for id from 1
+           for answer in '("Bravo" "Delta" "Echo" "Charlie" "Alpha")
+           do (gnosis-test--add-basic-thema (format "Q%d" (- 6 id)) answer nil nil id)))
+
+(defun gnosis-test-dashboard--delete-pair (before at)
+  "Mark BEFORE and AT, then delete both with point on AT."
+  (dolist (id (list before at))
+    (gnosis-dashboard--goto-id id)
+    (gnosis-dashboard-mark-toggle))
+  (gnosis-dashboard--goto-id at)
+  (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+    (call-interactively (local-key-binding (kbd "d"))))
+  (romacs-list-rows-grow))
+
+(ert-deftest gnosis-dashboard-hardening-rank-failed-switch ()
+  "A failed page read after sorting cannot replace the displayed Answer ranks."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--rank-fixture)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (romacs-list-rows-sort 2)
+      (let ((cache gnosis-dashboard--rank-cache)
+            (select (symbol-function 'sqlite-select)))
+        (should cache)
+        (cl-letf (((symbol-function 'sqlite-select)
+                   (lambda (db sql &rest args)
+                     (if (string-search "json_each" sql)
+                         (signal 'sqlite-locked-error '("database is locked"))
+                       (apply select db sql args)))))
+          (should-error (romacs-list-rows-sort 0) :type 'sqlite-error))
+        (should (equal '("Answer") (gnosis-test-dashboard--sort-key)))
+        (should (equal '(5 1 4 2 3) (gnosis-dashboard--shown-ids)))
+        (should (eq cache gnosis-dashboard--rank-cache)))
+      (gnosis-test-dashboard--delete-pair 5 4)
+      (should (equal '(1 2 3) (gnosis-dashboard--shown-ids)))
+      (should (= 2 (gnosis-dashboard--row-id))))))
+
+(ert-deftest gnosis-dashboard-hardening-rank-quit ()
+  "Quitting during key generation preserves the old page and permits a retry."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--rank-fixture)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (gnosis-dashboard--goto-id 3)
+      (let ((text (buffer-string)) (pos (point)) (view (romacs-list-rows-view))
+            (cell (symbol-function 'gnosis-dashboard--text-cell)) (count 0))
+        (cl-letf (((symbol-function 'gnosis-dashboard--text-cell)
+                   (lambda (value)
+                     (when (= (cl-incf count) 2) (setq quit-flag t))
+                     (funcall cell value))))
+          (should (eq 'quit (condition-case nil (romacs-list-rows-sort 0) (quit 'quit)))))
+        (should (= count 2))
+        (should (equal-including-properties text (buffer-string)))
+        (should (equal view (romacs-list-rows-view)))
+        (should (= pos (point)))
+        (should-not gnosis-dashboard--rank-cache))
+      (romacs-list-rows-sort 0)
+      (should (equal '(5 4 3 2 1) (gnosis-dashboard--shown-ids)))
+      (should (= 3 (gnosis-dashboard--row-id))))))
+
+(ert-deftest gnosis-dashboard-hardening-rank-cached-pages ()
+  "Send just each page to SQLite, sorting once until another connection writes."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--rank-fixture)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (let ((sorted (symbol-function 'gnosis-dashboard--sorted-ids))
+            (json (symbol-function 'gnosis-dashboard--json-ids))
+            (sorts 0) pages)
+        (cl-letf (((symbol-function 'gnosis-dashboard--sorted-ids)
+                   (lambda (&rest args) (cl-incf sorts) (apply sorted args)))
+                  ((symbol-function 'gnosis-dashboard--json-ids)
+                   (lambda (ids) (push ids pages) (funcall json ids))))
+          (let ((romacs-list-rows-limit 2))
+            (romacs-list-rows-sort 2)
+            (romacs-list-rows-first)
+            (should (equal '(5 1) (gnosis-dashboard--shown-ids))))
+          (let ((romacs-list-rows-slice 2)) (romacs-list-rows-grow))
+          (should (equal '(5 1 4 2 3) (gnosis-dashboard--shown-ids)))
+          (should (= sorts 1))
+          (should (member '(4 2) pages))
+          (should (member '(3) pages))
+          (should (seq-every-p (lambda (ids) (<= (length ids) 2)) pages))
+          (let ((other (sqlite-open gnosis-test--db-file)))
+            (unwind-protect
+                (gnosis-sqlite-execute other "UPDATE themata SET answer=? WHERE id=3" '(("A")))
+              (sqlite-close other)))
+          (should-not (romacs-list-rows-current-p))
+          (romacs-list-rows-redraw)
+          (romacs-list-rows-grow)
+          (should (= sorts 2))
+          (should (equal '(3 5 1 4 2) (gnosis-dashboard--shown-ids))))))))
+
+(ert-deftest gnosis-dashboard-hardening-rank-descending-subset ()
+  "In descending subsets use display order even when a save delayed redraw."
+  (dolist (deferred '(nil t))
+    (gnosis-test-with-db
+      (gnosis-test-dashboard--rank-fixture)
+      (gnosis-test-dashboard--with-view
+        (gnosis-dashboard-output-themata '(4 5 3 1))
+        (romacs-list-rows-sort 2)
+        (romacs-list-rows-sort 2)
+        (should (equal '(3 4 1 5) (gnosis-dashboard--shown-ids)))
+        (when deferred
+          (save-restriction
+            (narrow-to-region (point-min) (pos-bol 2))
+            (gnosis-dashboard-update-entry 3))
+          (should-not gnosis-dashboard--rank-cache))
+        (gnosis-test-dashboard--delete-pair 3 4)
+        (should (equal '(1 5) (gnosis-dashboard--shown-ids)))
+        (should (equal '(5 1) gnosis-dashboard-themata-current-ids))
+        (should (= 1 (gnosis-dashboard--row-id)))))))
+
 (ert-deftest gnosis-dashboard-hardening-sorted-native-edit-save ()
   "Edit and save re-sorts changed text and retires the previous source."
   (require 'gnosis-export-import)

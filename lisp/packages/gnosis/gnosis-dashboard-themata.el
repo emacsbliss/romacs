@@ -280,14 +280,13 @@ SUBSET is immutable.  A different list means a different request.")
 
 (defun gnosis-dashboard--ranks (db ids order)
   "Return the current text sort cache for DB, IDS and ORDER."
-  (let ((stamp (romacs-rows--sql-stamp db))
+  (let ((stamp (romacs-rows-sql-stamp db))
         (cache gnosis-dashboard--rank-cache))
-    (unless (and (eq db (car cache)) (eq ids (nth 1 cache))
-                 (equal order (nth 2 cache)) (equal stamp (nth 3 cache)))
+    (if (and (eq db (car cache)) (eq ids (nth 1 cache))
+             (equal order (nth 2 cache)) (equal stamp (nth 3 cache)))
+        cache
       (let ((rows (gnosis-dashboard--sorted-ids db ids order)))
-        (setq gnosis-dashboard--rank-cache
-              (list db ids order stamp rows (romacs-rows-sequence rows)))))
-    gnosis-dashboard--rank-cache))
+        (list db ids order stamp rows (romacs-rows-sequence rows))))))
 
 (defun gnosis-dashboard--rank-page (db ids order anchor n)
   "Fetch N rows of IDS in text ORDER at ANCHOR from DB.
@@ -308,6 +307,8 @@ so even a filtered page can resume from its last examined row."
       (user-error "Themata changed while sorting, refresh the dashboard"))
     (plist-put page :less (plist-get span :less))
     (plist-put page :more (plist-get span :more))
+    ;; A failed sort leaves the old page and its deletion anchors in use.
+    (setq gnosis-dashboard--rank-cache cache)
     page))
 
 (defun gnosis-dashboard--themata-orders (db ids)
@@ -364,30 +365,46 @@ so even a filtered page can resume from its last examined row."
     (romacs-list-rows-show romacs-list-rows--source (romacs-list-rows-view) spots))
   (romacs-list-rows--freshen t))
 
+(defun gnosis-dashboard--rank-successor (spot ranked gone)
+  "Find the first ID after SPOT in RANKED that is not in GONE."
+  (let* ((id (cadr spot))
+         (rank (car-safe (caddr spot)))
+         (at (if (and (integerp rank) (< -1 rank (length ranked))
+                      (equal id (car (aref ranked rank))))
+                 rank
+               (cl-position id ranked :key #'car :test #'equal))))
+    (when at
+      (cl-loop for i from (1+ at) below (length ranked)
+               for next = (car (aref ranked i))
+               unless (gethash next gone) return next))))
+
 (defun gnosis-dashboard--remove-entries (ids)
   "Remove deleted IDS and follow each window's surviving successor."
   (gnosis-dashboard--check-rendering)
   (let* ((subset gnosis-dashboard-themata-current-ids)
          (order (car (plist-get (romacs-list-rows-view) :order)))
-         (ranked (and order (equal order (nth 2 gnosis-dashboard--rank-cache))
-                      (nth 4 gnosis-dashboard--rank-cache)))
-         (spots (when (or ranked (and (not order) (listp subset)))
+         (text (assq (car order) gnosis-dashboard--text-columns))
+         (cache gnosis-dashboard--rank-cache)
+         (ranked (and text (eq gnosis-dashboard--database (car cache))
+                      (eq subset (nth 1 cache)) (equal order (nth 2 cache))
+                      (nth 4 cache)))
+         (spots (when (or text (and (not order) (listp subset)))
                   (romacs-list-rows-spots)))
+         ;; A save can invalidate the ranks while narrowing defers the draw.
+         (shown (if text (unless ranked (gnosis-dashboard--shown-ids)) subset))
          (gone (make-hash-table :test 'equal)))
     (dolist (id ids) (puthash id t gone))
     ;; Only a rank shifts under deletion.  SQL values remain valid anchors.
     (dolist (spot (cdr spots))
       (when (gethash (cadr spot) gone)
         (when-let* ((next (if ranked
-                              (cl-loop for i from (1+ (car (caddr spot))) below (length ranked)
-                                       for id = (car (aref ranked i))
-                                       unless (gethash id gone) return id)
+                              (gnosis-dashboard--rank-successor spot ranked gone)
                             (seq-find (lambda (id) (not (gethash id gone)))
-                                      (cdr (member (cadr spot) subset))))))
+                                      (cdr (member (cadr spot) shown))))))
           (setcar (cdr spot) next))))
     (unless (eq subset 'all)
       (setq gnosis-dashboard-themata-current-ids (seq-remove (lambda (id) (gethash id gone)) subset)))
-    (gnosis-dashboard--update-entries (and (eq subset 'all) (not ranked) ids) spots)))
+    (gnosis-dashboard--update-entries (and (eq subset 'all) (not text) ids) spots)))
 
 (defun gnosis-dashboard-update-entry (id)
   "Update thema ID in the current themata view after `gnosis-save-hook'.
