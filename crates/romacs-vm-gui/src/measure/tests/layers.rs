@@ -45,3 +45,26 @@ fn a_viewer_keeps_its_keys_however_narrow_or_zoomed_it_is() {
         assert_eq!(shown, "((0 t t) (0 t t) (0 t))", "{width}");
     }
 }
+
+/// A menu had one line a row: rows in a taller font or script hid its last
+/// ones, and one cut by its room had its mark on a row that was not shown.
+#[test]
+fn a_menu_of_tall_rows_shows_its_last_one_or_marks_where_it_is_cut() {
+    let mut h = windowed();
+    h.eval("(progn (require 'romacs-click-menu) (fset 'make-frame #'romacs--create-frame)
+        (set-face-attribute 'romacs-popup-description nil :height 1.5)
+        (defun shown (count)
+          (with-current-buffer (get-buffer-create \" *menu-probe*\")
+            (romacs-click-menu-mode)
+            (setq romacs-click-menu--place '(0 . 0))
+            (let* ((w (frame-root-window (romacs-click-menu--show
+                                          (mapcar (lambda (i) (romacs-click-menu--row :kind 'item :label (format \"Item %d\" i)))
+                                                  (number-sequence 1 count)))))
+                   (mark (seq-some (lambda (o) (and (overlay-get o 'romacs-click-menu-edge) (overlay-end o)))
+                                   (overlays-in (point-min) (point-max))))
+                   (end (or mark (point-max))))
+              (list (and mark t) (>= (window-body-height w t) (cdr (window-text-pixel-size w (point-min) end)))
+                    ;; No row more would have been shown whole.
+                    (or (null mark) (< (window-body-height w t) (cdr (window-text-pixel-size w (point-min) (+ end 2))))))))))");
+    assert_eq!(h.eval("(mapcar #'shown '(4 40))"), "((nil t t) (t t t))");
+}

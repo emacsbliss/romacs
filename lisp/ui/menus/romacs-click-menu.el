@@ -292,7 +292,11 @@ A `window-scroll-functions' hook."
     (remove-overlays (point-min) (point-max) 'romacs-click-menu-edge t)
     (goto-char start)
     (unless (bobp) (romacs-click-menu--edge 'above))
+    ;; By height: a row can be taller than a line, never lower.
     (forward-line (1- (window-body-height window)))
+    (while (and (> (point) start)
+                (> (cdr (window-text-pixel-size window start (pos-eol))) (window-body-height window t)))
+      (forward-line -1))
     ;; A single row has room for one mark.
     (unless (or (= (pos-eol) (point-max)) (and (= (point) start) (> start (point-min))))
       (romacs-click-menu--edge 'below))))
@@ -311,12 +315,7 @@ right of it, above it when there is no room below, whole in the frame."
   "Show ROWS in the menu's buffer, current, with point at POINT or on the
 first row one can choose.  Its frame, or nil."
   (let* ((root (romacs-chrome-root-frame)) (room (romacs-popup-room 'palette))
-         (lines (min (length rows) (cdr room)))
-         ;; A row's last column would be the continuation glyph's.  Where rows
-         ;; are cut off, their mark (`romacs-click-menu--edge') has one too.
-         (spare (if (< lines (length rows)) 2 1))
-         (text (romacs-click-menu--text rows (- (car room) spare)))
-         (columns (+ (cdr text) spare))
+         (text (romacs-click-menu--text rows (- (car room) 2)))
          (edges (* 2 (plist-get (alist-get 'palette romacs-popup-look) :padding)))
          (inhibit-read-only t))
     (setq romacs-click-menu--now rows)
@@ -326,7 +325,12 @@ first row one can choose.  Its frame, or nil."
     (goto-char (or point (point-min)))
     (unless (romacs-click-menu--here) (romacs-click-menu--step 1))
     (romacs-click-menu--follow)
-    (when-let* ((frame (romacs-popup-show
+    (when-let* ((painted (cdr (romacs-layer-text-size (current-buffer) (cdr text) (1+ (cdr room)))))
+                (lines (min painted (cdr room)))
+                ;; A row's last column would be the continuation glyph's.  Where
+                ;; rows are cut off, their mark (`romacs-click-menu--edge') has one too.
+                (columns (+ (cdr text) (if (< lines painted) 2 1)))
+                (frame (romacs-popup-show
                         'palette (current-buffer) :columns columns :lines lines :max-lines lines
                         :anchor (romacs-click-menu--at romacs-click-menu--place
                                                        (+ edges (* columns (frame-char-width root)))
