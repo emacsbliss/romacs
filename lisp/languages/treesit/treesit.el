@@ -452,19 +452,8 @@ If NAMED is non-nil, collect named child only."
           (number-sequence
            0 (1- (treesit-node-child-count node named)))))
 
-(defun treesit-node-index (node &optional named)
-  "Return the index of NODE in its parent.
-If NAMED is non-nil, count named child only."
-  (let ((count 0))
-    (while (setq node (treesit-node-prev-sibling node named))
-      (incf count))
-    count))
-
-(defun treesit-node-field-name (node)
-  "Return the field name of NODE as a child of its parent."
-  (when-let* ((parent (treesit-node-parent node))
-              (idx (treesit-node-index node)))
-    (treesit-node-field-name-for-child parent idx)))
+(declare-function treesit-node-index "prims/treesit.rs" (node &optional named))
+(declare-function treesit-node-field-name "prims/treesit.rs" (node))
 
 (defun treesit-node-get (node instructions)
   "Get things from NODE by INSTRUCTIONS.

@@ -1,5 +1,49 @@
 //! Node validity, navigation, positions and subtree measurements.
 use super::{Fault, Kind, Leaf, Out, R, RECURSION_LIMIT, Value, native, ts};
+use crate::quit::{NativeStop, Steps, Stopped};
+
+fn node_index_fallback(mut node: native::Node, named: bool, stop: &NativeStop) -> Result<i64, Stopped> {
+    let mut count = 0i64;
+    let mut steps = Steps::default();
+    while let Some(prev) = if named { node.prev_named_sibling() } else { node.prev_sibling() } {
+        if steps.tick() && stop.due() { return Err(Stopped); }
+        count += 1;
+        node = prev;
+    }
+    Ok(count)
+}
+
+/// Index of TARGET among its parent's children (named only when NAMED),
+/// stopping with `Stopped` when STOP asks.
+fn node_index_in(root: native::Node, target: native::Node, named: bool, stop: &NativeStop) -> Result<i64, Stopped> {
+    let found = native::with_scratch_cursor(root, |cursor| {
+        if !native::goto_node(cursor, target, target.start(), target.end(), RECURSION_LIMIT) {
+            return Ok(None);
+        }
+        if !cursor.parent() { return Ok(Some(0)); }
+        if !named && target.start() < target.end()
+            && let Some(index) = cursor.first_child_for_byte_index(target.start())
+        {
+            if cursor.node().same(target) {
+                return Ok(Some(i64::try_from(index).unwrap_or(i64::MAX)));
+            }
+            cursor.parent();
+        }
+        if !cursor.first_child() { return Ok(Some(0)); }
+        let mut count = 0i64;
+        let mut steps = Steps::default();
+        while !cursor.node().same(target) {
+            if steps.tick() && stop.due() { return Err(Stopped); }
+            if !named || cursor.node().is_named() { count += 1; }
+            if !cursor.next_sibling() { break; }
+        }
+        Ok(Some(count))
+    })?;
+    match found {
+        Some(index) => Ok(index),
+        None => node_index_fallback(target, named, stop),
+    }
+}
 
 impl Leaf<'_> {
     /// The root node of PARSER's current tree; a parser never parsed (its
@@ -130,6 +174,24 @@ impl Leaf<'_> {
         let Some(index) = self.ts_index(n, ts_node.child_count(false))? else { return Ok(Value::NIL) };
         Ok(ts_node.field_name_for_child(index).map_or(Value::NIL, |name| self.ts_text_value(name)))
     }
+    pub(crate) fn ts_node_index(&mut self, node: Value, named: Value) -> Out {
+        if node == Value::NIL { return Ok(Value::expect_fixnum(0)); }
+        let (ts_node, _) = self.ts_validate_node(node)?;
+        let root = self.ts_node(node)?.tree.root();
+        let named = named != Value::NIL;
+        let index = self.quittable(|cx| cx.unless_stopped(|stop| node_index_in(root, ts_node, named, stop).ok()))?;
+        Ok(Value::expect_fixnum(index))
+    }
+    pub(crate) fn ts_node_field_name(&mut self, node: Value) -> Out {
+        if node == Value::NIL { return Ok(Value::NIL); }
+        let (ts_node, _) = self.ts_validate_node(node)?;
+        let root = self.ts_node(node)?.tree.root();
+        let field = native::with_scratch_cursor(root, |cursor| {
+            native::goto_node(cursor, ts_node, ts_node.start(), ts_node.end(), RECURSION_LIMIT)
+                .then(|| cursor.field_name()).flatten()
+        });
+        Ok(field.map_or(Value::NIL, |name| self.ts_text_value(name)))
+    }
     pub(crate) fn ts_node_child_count(&mut self, node: Value, named: Value) -> Out {
         if node == Value::NIL { return Ok(Value::NIL); }
         let (ts_node, _) = self.ts_validate_node(node)?;
@@ -209,10 +271,15 @@ impl Leaf<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Fault, Leaf, Value};
+    use crate::Vm;
+
+    fn eval_text(vm: &mut Vm, source: &str) -> String {
+        vm.eval_source(source).unwrap_or_else(|e| panic!("{source}: {e}")).display().unwrap()
+    }
 
     #[test]
     fn child_indices_count_from_the_end_and_reject_overflow() {
-        let mut vm = crate::Vm::new();
+        let mut vm = Vm::new();
         let leaf = Leaf::new(&mut vm);
         let index = |n: i64| leaf.ts_index(Value::expect_fixnum(n), 2);
         assert!(matches!(index(-3), Ok(None)));
@@ -221,5 +288,117 @@ mod tests {
         assert!(matches!(index(i64::from(u32::MAX)), Ok(Some(u32::MAX))));
         let wide = i64::from(u32::MAX) + 1;
         assert!(matches!(index(wide), Err(Fault::Range1(n)) if n.integer_value() == Some(wide)));
+    }
+
+    #[test]
+    fn node_index_nil_root_named_anonymous_and_zero_width() {
+        let mut vm = Vm::new();
+        let got = eval_text(&mut vm, r#"(progn
+            (insert "int a[] = {1, 2, 3};")
+            (let* ((root (treesit-parser-root-node (treesit-parser-create 'c)))
+                   (init (treesit-search-subtree root "initializer_list"))
+                   (n (treesit-node-child-count init))
+                   (all nil) (named nil) (i 0))
+              (while (< i n)
+                (let ((c (treesit-node-child init i)))
+                  (setq all (cons (treesit-node-index c) all)
+                        named (cons (treesit-node-index c t) named)
+                        i (1+ i))))
+              (list (treesit-node-index nil) (treesit-node-index nil t)
+                    (treesit-node-index root) (treesit-node-index root t)
+                    (nreverse all) (nreverse named))))"#);
+        // Children of `{1, 2, 3}': { 1 , 2 , 3 }
+        assert_eq!(got, "(0 0 0 0 (0 1 2 3 4 5 6) (0 0 1 1 2 2 3))");
+        // Missing `;' produces a zero-width node (start == end).
+        let missing = eval_text(&mut vm, r#"(progn
+            (erase-buffer) (insert "int a = 1")
+            (let* ((root (treesit-parser-root-node (treesit-parser-create 'c)))
+                   (decl (treesit-node-child root 0))
+                   (semi (treesit-node-child decl (1- (treesit-node-child-count decl)))))
+              (list (treesit-node-check semi 'missing)
+                    (= (treesit-node-start semi) (treesit-node-end semi))
+                    (treesit-node-index semi)
+                    (treesit-node-index semi t))))"#);
+        assert_eq!(missing, "(t t 2 2)");
+    }
+
+    #[test]
+    fn node_index_and_field_name_match_reference_across_ast() {
+        let mut vm = Vm::new();
+        let source = r#"(progn
+            (insert "/* c */ int f(int x, int y) { int z = x + y; return z; }")
+            (let* ((root (treesit-parser-root-node (treesit-parser-create 'c)))
+                   (stack (list root)) (bad nil))
+              (while stack
+                (let* ((node (car stack)) (parent (treesit-node-parent node))
+                       (cnt-all 0) (cnt-named 0) (cur node) (i 0))
+                  (setq stack (cdr stack))
+                  (while (setq cur (treesit-node-prev-sibling cur nil)) (setq cnt-all (1+ cnt-all)))
+                  (setq cur node)
+                  (while (setq cur (treesit-node-prev-sibling cur t)) (setq cnt-named (1+ cnt-named)))
+                  (unless (= (treesit-node-index node) cnt-all) (setq bad (cons 'all bad)))
+                  (unless (= (treesit-node-index node t) cnt-named) (setq bad (cons 'named bad)))
+                  (let ((got (treesit-node-field-name node))
+                        (want (and parent (treesit-node-field-name-for-child parent cnt-all))))
+                    (unless (and (equal got want) (eq (and got (multibyte-string-p got)) (and want (multibyte-string-p want))))
+                      (setq bad (cons (list 'field got want) bad))))
+                  (while (< i (treesit-node-child-count node))
+                    (setq stack (cons (treesit-node-child node i) stack) i (1+ i)))))
+              (let* ((fn (treesit-search-subtree root "function_definition"))
+                     (bin (treesit-search-subtree root "binary_expression"))
+                     (cmt (treesit-search-subtree root "comment")))
+                (list bad (treesit-node-field-name nil) (treesit-node-field-name root)
+                      (treesit-node-field-name cmt)
+                      (treesit-node-field-name (treesit-node-child-by-field-name fn "body"))
+                      (treesit-node-field-name (treesit-node-child bin 1))))))"#;
+        assert_eq!(eval_text(&mut vm, source), "(nil nil nil nil \"body\" \"operator\")");
+    }
+
+    #[test]
+    fn node_index_and_field_name_validate_node_errors() {
+        let mut vm = Vm::new();
+        let got = eval_text(&mut vm, r#"(let* ((b (get-buffer-create "ts-err"))
+                   (p (progn (set-buffer b) (insert "int a;") (treesit-parser-create 'c)))
+                   (old (treesit-parser-root-node p))
+                   (wrong (list (condition-case e (treesit-node-index 42) (wrong-type-argument (car e)))
+                                (condition-case e (treesit-node-field-name "x") (wrong-type-argument (car e))))))
+              (insert " int b;")
+              (treesit-parser-root-node p)
+              (let ((outdated (list (condition-case e (treesit-node-index old) (treesit-node-outdated (car e)))
+                                    (condition-case e (treesit-node-field-name old) (treesit-node-outdated (car e)))))
+                    (fresh (treesit-parser-root-node p)))
+                (kill-buffer b)
+                (list wrong outdated
+                      (condition-case e (treesit-node-index fresh) (treesit-node-buffer-killed (car e)))
+                      (condition-case e (treesit-node-field-name fresh) (treesit-node-buffer-killed (car e))))))"#);
+        assert_eq!(got, "((wrong-type-argument wrong-type-argument) (treesit-node-outdated treesit-node-outdated) treesit-node-buffer-killed treesit-node-buffer-killed)");
+    }
+
+    #[test]
+    fn node_index_polls_quit_on_wide_parent_and_exposes_docstrings() {
+        let mut vm = Vm::new();
+        let signal = std::sync::Arc::new(crate::QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let last = vm.eval_source_raw(r#"(progn
+            (insert "int a[] = {")
+            (let ((i 0)) (while (< i 5000) (insert (if (= i 0) "0" ", 1")) (setq i (1+ i))))
+            (insert "};")
+            (let* ((root (treesit-parser-root-node (treesit-parser-create 'c)))
+                   (init (treesit-search-subtree root "initializer_list")))
+              (treesit-node-child init (1- (treesit-node-child-count init)))))"#).unwrap();
+        assert_eq!(Leaf::new(&mut vm).ts_node_index(last, Value::NIL).ok().and_then(Value::integer_value), Some(10000));
+        let (outcome, polls) = crate::quit::query_polls::count_once(2, || {
+            Leaf::new(&mut vm).ts_node_index(last, Value::TRUE)
+        });
+        assert_eq!(outcome.ok().and_then(Value::integer_value), Some(5000));
+        assert!(polls > 2, "expected multiple quit polls, got {polls}");
+        assert!(signal.interrupt());
+        let quit = vm.intern("quit");
+        assert!(matches!(Leaf::new(&mut vm).ts_node_index(last, Value::TRUE), Err(Fault::Signal(s, _)) if s == quit));
+        let idx_doc = eval_text(&mut vm, "(internal-subr-documentation (symbol-function 'treesit-node-index))");
+        let fld_doc = eval_text(&mut vm, "(internal-subr-documentation (symbol-function 'treesit-node-field-name))");
+        assert!(idx_doc.contains("Return the index of NODE in its parent.") && idx_doc.contains("(fn NODE &optional NAMED)"));
+        assert!(fld_doc.contains("Return the field name of NODE as a child of its parent.") && fld_doc.contains("(fn NODE)"));
     }
 }

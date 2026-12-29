@@ -637,9 +637,17 @@ impl Cursor {
     pub(crate) fn previous_sibling(&mut self) -> bool {
         self.0.goto_previous_sibling()
     }
+    /// `ts_tree_cursor_current_field_name`: the current node's field name in its parent.
+    pub(crate) fn field_name(&self) -> Option<&'static [u8]> {
+        self.0.field_name().map(str::as_bytes)
+    }
     /// Whether the cursor moved to a child spanning or following BYTE.
     pub(crate) fn first_child_for_byte(&mut self, byte: u32) -> bool {
         self.0.goto_first_child_for_byte(byte as usize).is_some()
+    }
+    /// Move to the first child spanning or following BYTE and return its child index.
+    pub(crate) fn first_child_for_byte_index(&mut self, byte: u32) -> Option<usize> {
+        self.0.goto_first_child_for_byte(byte as usize)
     }
 }
 
