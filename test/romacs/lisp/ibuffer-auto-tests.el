@@ -73,4 +73,17 @@ A `%' in one is text, no mode-line construct."
         (ibuffer-backward-line 1 skip-group-names)
         (should-not (ibuffer-current-buffer))))))
 
+(ert-deftest ibuffer-header-line-indents-to-body ()
+  "Both header-line styles align their text to the body's left inset."
+  (dolist (ibuffer-use-header-line '(title t))
+    (save-window-excursion
+      (ibuffer nil "*ibuffer header indent*" '((name . "scratch")))
+      (unwind-protect
+          (let ((spacer (nth 2 header-line-format)))
+            (should (eq (nth 1 header-line-format) 'header-line-indent))
+            (should (stringp spacer))
+            (should (equal (get-text-property 0 'display spacer)
+                           '(space :align-to header-line-indent-width))))
+        (kill-buffer "*ibuffer header indent*")))))
+
 ;;; ibuffer-auto-tests.el ends here

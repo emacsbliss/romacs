@@ -2700,7 +2700,9 @@ will be inserted before the group at point."
                   ,@state))
     ;; `ibuffer-update' puts this on header-line-format when needed.
     (setq ibuffer-header-line-format
-          `("" ,mode-name ,@state (:eval (ibuffer--filter-construct)))))
+          `("" header-line-indent
+            ,(propertize " " 'display '(space :align-to header-line-indent-width))
+            ,mode-name ,@state (:eval (ibuffer--filter-construct)))))
   (add-hook 'window-size-change-functions #'ibuffer--refit-filters nil t)
 
   (setq buffer-read-only t)
