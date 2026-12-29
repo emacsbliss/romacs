@@ -56,6 +56,48 @@
       (gnosis-test--add-basic-thema id "A" (list (if (< i 10) "A\"z" "A#")) nil (1+ i))))
   (gnosis--insert-into 'thema-links '([1 "hub"] [2 "hub"] [3 "hub"])))
 
+(defun gnosis-test-dashboard--count-arrow (name arrow)
+  "Check the header shows ARROW on NAME and the count stays right aligned."
+  (let* ((header (nth 2 header-line-format))
+         (at (string-search (string arrow) header))
+         (column (assoc name romacs-list-rows-columns)))
+    (should at)
+    (should (equal name (get-text-property at 'tabulated-list-column-name header)))
+    (should (eq 'right (plist-get (nthcdr 3 column) :align)))
+    (should (>= (nth 2 column) (+ 3 (length name))))))
+
+(ert-deftest gnosis-dashboard-count-sort-arrows ()
+  "Show count sort arrows after opening, sorting and narrowing a table."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--counts-fixture)
+    (gnosis-test-dashboard--with-view
+      (let ((width 120))
+        (cl-letf (((symbol-function 'romacs-list-columns) (lambda (_buffer) width)))
+          (gnosis-dashboard-output-nodes)
+          (gnosis-test-dashboard--count-arrow "Backlinks" ?▲)
+          (dolist (size '(120 24 34))
+            (setq width size)
+            (funcall romacs-list-fit-function)
+            (cl-loop for name in '("Links" "Backlinks" "Themata") for index from 1 do
+                     (romacs-list-rows-sort index)
+                     (gnosis-test-dashboard--count-arrow name ?▼)
+                     (romacs-list-rows-sort index)
+                     (gnosis-test-dashboard--count-arrow name ?▲)
+                     (should (seq-every-p (lambda (col) (>= (nth 2 col) 3))
+                                          (cdr romacs-list-rows-columns)))
+                     (should (= size (+ romacs-list-rows-padding
+                                        (cl-loop for col in romacs-list-rows-columns
+                                                 sum (+ (nth 2 col) (plist-get (nthcdr 3 col) :gap))))))))
+          (gnosis-dashboard-output-tags)
+          (romacs-list-rows-sort 1)
+          (gnosis-test-dashboard--count-arrow "Total Themata" ?▼)
+          (should (= 15 (caddar romacs-list-rows-columns)))
+          (setq width 120)
+          (funcall romacs-list-fit-function)
+          (romacs-list-rows-sort 1)
+          (gnosis-test-dashboard--count-arrow "Total Themata" ?▲)
+          (should (= 42 (caddar romacs-list-rows-columns))))))))
+
 (ert-deftest gnosis-dashboard-hardening-counts-nodes ()
   "Native paging orders independent counts numerically and unquoted titles literally."
   (gnosis-test-with-db

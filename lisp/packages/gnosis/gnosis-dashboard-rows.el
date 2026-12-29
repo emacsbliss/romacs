@@ -105,29 +105,50 @@ translate only IDs, never the keys used to move between pages."
                         gnosis-dashboard--history)))))
 
 (defun gnosis-dashboard--fit-rows (columns)
-  "Fit COLUMNS on open and width changes, keeping manual widths otherwise."
-  (setq-local romacs-list-rows-columns (funcall columns (romacs-list-columns (current-buffer)))
-              romacs-list-redraw-function
-              (lambda (&optional asked)
-                (when (romacs-list-rows-source)
-                  (let ((width (romacs-list-columns (current-buffer))))
-                    (unless (eql width romacs-list-drawn-width)
-                      (setq romacs-list-rows-columns (funcall columns width))))
-                  (romacs-list-rows-redraw asked)))))
+  "Fit COLUMNS to width and order, keeping manual widths until a resize."
+  (let ((auto (funcall columns (romacs-list-columns (current-buffer)))))
+    (setq-local romacs-list-rows-columns auto
+                romacs-list-rows-fit-columns-function
+                (lambda (width)
+                  (if (or (not (eql width romacs-list-drawn-width))
+                          (eq auto romacs-list-rows-columns))
+                      (setq auto (funcall columns width))
+                    romacs-list-rows-columns)))))
 
 (defconst gnosis-dashboard--name-order
   "replace(replace(substr(label,2,length(label)-2),char(92,34),char(34)),char(92,92),char(92))"
   "SQL order of a printed Lisp string with quotes and backslashes unescaped.")
 
-(defun gnosis-dashboard--count-columns (width name counts)
+(defun gnosis-dashboard--count-sizes (counts room sorted)
+  "Share ROOM among COUNTS, keeping space for the arrow on SORTED.
+The last header is never truncated, so shorten earlier labels first."
+  (let* ((sizes (mapcar (lambda (col) (+ 3 (length (car col)))) counts))
+         ;; Reserve five cells for the title while the counts fit.
+         (short (- (+ 5 (apply #'+ sizes)) room))
+         active)
+    (dolist (minimum '(label 3 1))
+      ;; Use the last four title cells before reducing counts below three.
+      (when (eq minimum 1) (cl-decf short 4))
+      (cl-loop for col in counts for tail on sizes while (> short 0)
+               if (equal sorted (cdr col)) do (setq active tail)
+               else do
+               (let* ((floor (if (eq minimum 'label) (length (car col)) minimum))
+                      (cut (min short (- (car tail) floor))))
+                 (cl-decf (car tail) cut)
+                 (cl-decf short cut))))
+    (when (and active (> short 0))
+      (setcar active (max 1 (- (car active) short))))
+    sizes))
+
+(defun gnosis-dashboard--count-columns (width name counts &optional name-limit)
   "Fit NAME and right-aligned COUNTS into WIDTH, including the mark gutter.
-COUNTS pairs headings with SQL keys.  Shrink the gaps before the numbers."
+COUNTS pairs headings with SQL keys.  Cap NAME at NAME-LIMIT when given."
   (let* ((n (length counts))
          (gap (if (< width 44) 1 2))
          (room (- width 2 (* n gap)))
-         (cap (max 1 (/ (- room (min 8 (/ room 3))) n)))
-         (sizes (mapcar (lambda (col) (min cap (max 6 (1+ (length (car col)))))) counts))
-         (left (max 1 (- room (apply #'+ sizes)))))
+         (sorted (caar (plist-get (romacs-list-rows-view) :order)))
+         (sizes (gnosis-dashboard--count-sizes counts room sorted))
+         (left (max 1 (min (or name-limit width) (- room (apply #'+ sizes))))))
     (cons (list name 1 left :gap gap :elide 'display :sort gnosis-dashboard--name-order)
           (cl-loop for (heading . key) in counts for size in sizes for index from 2
                    collect (list heading index size :gap (if (= index (1+ n)) 0 gap)

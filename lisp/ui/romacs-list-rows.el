@@ -63,12 +63,11 @@ until it returns non-nil, or `end' while the page at an end is looked for.")
 (defun romacs-list-rows--start (page place)
   "Make PAGE the stretch, and PLACE put point, on its row :at, every window and
 the mark, at once: what that needs has been asked for, and no quit comes."
-  (let* ((width (romacs-list-columns (current-buffer)))
-         (printed (romacs-list-rows--spec romacs-list-rows-columns width))
-         (header (and romacs-list-rows--header-function (funcall romacs-list-rows--header-function printed)))
-         (old (romacs-list-rows--to))
-         (moved (romacs-list-rows--moves))
-         (inhibit-quit t))
+  (pcase-let* ((width (romacs-list-columns (current-buffer)))
+               (`(,columns ,printed ,header) (romacs-list-rows--layout width))
+               (old (romacs-list-rows--to))
+               (moved (romacs-list-rows--moves))
+               (inhibit-quit t))
     (save-excursion
       (romacs-list-rows--drawing
         (goto-char old)
@@ -78,6 +77,7 @@ the mark, at once: what that needs has been asked for, and no quit comes."
     (romacs-list-rows--arrive)
     (when (eq romacs-list-rows--jump 'end) (setq romacs-list-rows--jump nil))
     (setq romacs-list-drawn-width width
+          romacs-list-rows-columns columns
           romacs-list-rows--printed printed
           romacs-list-rows--due nil
           romacs-list-rows--moved moved

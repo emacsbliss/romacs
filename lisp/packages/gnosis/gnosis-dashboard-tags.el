@@ -202,7 +202,7 @@ Keep marks on cancellation or mutation failure."
   (gnosis-dashboard--rows-setup)
   (gnosis-dashboard--fit-rows
    (lambda (width)
-     (gnosis-dashboard--count-columns width "Name" '(("Total Themata" . "total"))))))
+     (gnosis-dashboard--count-columns width "Name" '(("Total Themata" . "total")) 42))))
 
 (cl-defun gnosis-dashboard-output-tags (&optional (tags 'all))
   "Display existing TAGS, all when omitted and none for explicit nil."
