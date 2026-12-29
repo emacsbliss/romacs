@@ -101,10 +101,24 @@ An ID given as (ID LINK) also links to the node LINK."
     (should (equal '(("a" "a.org") ("b" "b.org") ("b1" "b.org") ("b2" "b.org")
                      ("n" "new.org") ("z" "0copy.org"))
                    (gnosis-test-node-sync--nodes)))
+    ;; Nothing changed, so nothing is written, which would end a page cursor.
+    (let ((writes (gnosis-sqlite-select (gnosis--ensure-db) "SELECT total_changes()")))
+      (should (equal '("0copy.org") (mapcar #'car (plist-get (gnosis-nodes--refresh) :problems))))
+      (should (equal writes (gnosis-sqlite-select (gnosis--ensure-db)
+                                                  "SELECT total_changes()"))))
+    (gnosis-test-node-sync--settled)
+    (should (equal "b.org" (gnosis-get 'file 'nodes '(= id "b"))))
     ;; The owner drops the ID.  The copy did not change, yet must take it.
     (gnosis-test-node-sync--write "b.org" "b0")
     (gnosis-test-node-sync--settled)
-    (should (equal "0copy.org" (gnosis-get 'file 'nodes '(= id "b"))))))
+    (should (equal "0copy.org" (gnosis-get 'file 'nodes '(= id "b"))))
+    ;; A save in Romacs lets go of an ID too.
+    (gnosis-test-node-sync--write "1copy.org" "b")
+    (gnosis-nodes-refresh)
+    (gnosis-test-node-sync--write "0copy.org" "z")
+    (gnosis-nodes-update-file (expand-file-name "0copy.org" gnosis-nodes-dir))
+    (gnosis-test-node-sync--settled)
+    (should (equal "1copy.org" (gnosis-get 'file 'nodes '(= id "b"))))))
 
 (ert-deftest gnosis-test-node-sync-bad-note-keeps-the-others ()
   "An unparsable note keeps its old rows, is named once, and blocks nothing."
@@ -124,7 +138,74 @@ An ID given as (ID LINK) also links to the node LINK."
       ;; What is known not to parse is not parsed again.
       (cl-letf (((symbol-function 'gnosis-nodes--read-note)
                  (lambda (&rest _) (ert-fail "Read a known note again"))))
-        (check)))))
+        (check)))
+    ;; Not even a rebuild loses the rows of a note it cannot parse.
+    (gnosis-test-node-sync--settled)
+    (should (equal "b.org" (gnosis-get 'file 'nodes '(= id "b1"))))))
+
+(ert-deftest gnosis-test-node-sync-note-losing-its-ids ()
+  "Rows go when a note loses its IDs, also once a save put them back."
+  (gnosis-test-node-sync--with-vault
+    (dolist (index (list (lambda (_) (gnosis-nodes-refresh)) #'gnosis-nodes-update-file))
+      (gnosis-test-node-sync--write "b.org" "b" "b1")
+      (funcall index (expand-file-name "b.org" gnosis-nodes-dir))
+      (should (equal '(("a" "a.org") ("b" "b.org") ("b1" "b.org"))
+                     (gnosis-test-node-sync--nodes)))
+      (with-temp-file (expand-file-name "b.org" gnosis-nodes-dir) (insert "#+title: B\n"))
+      (gnosis-test-node-sync--settled)
+      (should (equal '(("a" "a.org")) (gnosis-test-node-sync--nodes))))))
+
+(ert-deftest gnosis-test-node-sync-note-finished-while-read ()
+  "A note completed just as its first half failed to parse is read again."
+  (gnosis-test-node-sync--with-vault
+    (with-temp-file (expand-file-name "new.org" gnosis-nodes-dir) (insert ":PROPERTIES:\n"))
+    (let ((info (symbol-function 'gnosis-nodes--file-info)))
+      (cl-letf (((symbol-function 'gnosis-nodes--file-info)
+                 (lambda (&rest args)
+                   (unwind-protect (apply info args)
+                     (gnosis-test-node-sync--write "new.org" "n")))))
+        (gnosis-nodes-refresh)))
+    (gnosis-test-node-sync--settled)
+    (should (equal "new.org" (gnosis-get 'file 'nodes '(= id "n"))))))
+
+(ert-deftest gnosis-test-node-sync-other-turn-while-reading ()
+  "What another turn indexes while notes are read is not undone."
+  (gnosis-test-node-sync--with-vault
+    (gnosis-test-node-sync--write "a.org" "a" "old")
+    (gnosis-test-node-sync--remove "b.org")
+    (let ((read (symbol-function 'gnosis-nodes--read-notes))
+          (other t))
+      (cl-letf (((symbol-function 'gnosis-nodes--read-notes)
+                 (lambda (&rest args)
+                   (prog1 (apply read args)
+                     (when other
+                       (setq other nil)
+                       (gnosis-test-node-sync--write "a.org" "a" "new")
+                       (gnosis-test-node-sync--write "b.org" "b")
+                       (gnosis-nodes-refresh))))))
+        (gnosis-nodes-refresh)))
+    (should (equal '(("a" "a.org") ("b" "b.org") ("new" "a.org"))
+                   (gnosis-test-node-sync--nodes)))
+    (gnosis-test-node-sync--settled)))
+
+(ert-deftest gnosis-test-node-sync-leaves-out-journal-alias ()
+  "A link in the vault to a journal entry does not make it a note."
+  (gnosis-test-node-sync--with-vault
+    (let ((gnosis-nodes-dir gnosis-journal-dir)) (gnosis-test-node-sync--write "day.org" "j"))
+    (make-symbolic-link (expand-file-name "day.org" gnosis-journal-dir)
+                        (expand-file-name "alias.org" gnosis-nodes-dir))
+    (gnosis-nodes-refresh)
+    (should-not (gnosis-get 'file 'nodes '(= id "j")))))
+
+(ert-deftest gnosis-test-node-sync-deleted-note-leaves-broken-links ()
+  "After the delete command an agent still learns which links broke."
+  (gnosis-test-node-sync--with-vault
+    (cl-letf (((symbol-function 'y-or-n-p) #'always))
+      (gnosis-nodes-delete-file (expand-file-name "b.org" gnosis-nodes-dir)))
+    (gnosis-test-node-sync--settled)
+    (should (equal [(:source "a" :dest "b")]
+                   (plist-get (aref (plist-get (gnosis-agent-notes-sync '("a.org")) :notes) 0)
+                              :broken-links)))))
 
 (ert-deftest gnosis-test-node-sync-missing-vault-keeps-index ()
   "An unmounted or emptied vault does not empty the index."
@@ -132,7 +213,8 @@ An ID given as (ID LINK) also links to the node LINK."
     (let ((before (gnosis-test-node-sync--index)))
       (rename-file gnosis-nodes-dir (expand-file-name "away" gnosis-dir))
       (gnosis-nodes-refresh)
-      (should-error (gnosis-nodes-db-sync) :type 'user-error)
+      (dolist (force '(nil t))
+        (should-error (gnosis-nodes-db-sync force) :type 'user-error))
       (should (equal before (gnosis-test-node-sync--index))))))
 
 (ert-deftest gnosis-test-node-sync-commands-see-outside-edits ()
@@ -149,6 +231,25 @@ An ID given as (ID LINK) also links to the node LINK."
                    (expand-file-name "c.org" gnosis-nodes-dir))
       (gnosis-nodes-goto-id "b1")
       (should (equal "c.org" (file-name-nondirectory buffer-file-name)))
+      (kill-buffer)
+      ;; Both files stay, so only their contents tell where the heading went.
+      (gnosis-test-node-sync--write "c.org" "b")
+      (gnosis-test-node-sync--write "a.org" "a" "b1")
+      (gnosis-nodes-goto-id "b1")
+      (should (equal "a.org" (file-name-nondirectory buffer-file-name)))
+      (kill-buffer)
+      ;; Moved while the prompt was open.
+      (let ((gnosis-nodes-completing-read-func
+             (lambda (_ candidates &rest _)
+               (rename-file (expand-file-name "c.org" gnosis-nodes-dir)
+                            (expand-file-name "d.org" gnosis-nodes-dir))
+               (car (member "c.org" candidates)))))
+        (gnosis-nodes-find))
+      (should (equal "d.org" (file-name-nondirectory buffer-file-name)))
+      (kill-buffer)
+      (gnosis-test-node-sync--write "late.org" "l")
+      (gnosis-nodes-find nil nil "l")
+      (should (equal "l" (org-id-get)))
       (kill-buffer))))
 
 (ert-deftest gnosis-test-node-sync-hash-cache-sees-every-write ()
@@ -188,6 +289,13 @@ An ID given as (ID LINK) also links to the node LINK."
                        :broken-links [(:source "b" :dest "nowhere")]
                        :problems [])))
       (should (equal ["No such file"] (plist-get (aref notes 1) :problems))))
+    ;; What a sync does not read is not reported as fine.
+    (dolist (name '("list.txt" "secret.org.gpg"))
+      (let (file-name-handler-alist)
+        (write-region "x" nil (expand-file-name name gnosis-nodes-dir) nil 'silent))
+      (should-not (equal [] (plist-get (aref (plist-get (gnosis-agent-notes-sync (list name))
+                                                        :notes) 0)
+                                       :problems))))
     (should-error (gnosis-agent-notes-sync '("../outside.org")) :type 'user-error)))
 
 (provide 'gnosis-test-node-sync)

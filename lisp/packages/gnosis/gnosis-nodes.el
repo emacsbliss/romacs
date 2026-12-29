@@ -223,7 +223,7 @@ requires `gnosis-nodes-db-force-sync'."
                   (progn
                     (when exists (delete-file file))
                     (gnosis-nodes--delete-file
-                     file nil nil (and journal-files (list journal-files journal-rows))))
+                     file nil (and journal-files (list journal-files journal-rows))))
                 ((error quit)
                  (if (or (file-exists-p file) (file-symlink-p file))
                      (signal (car err) (cdr err))
@@ -388,7 +388,7 @@ Use DIRECTORY and TEMPLATES for creation.  An explicit ID takes precedence
 over TITLE and never creates a new node."
   (interactive)
   (gnosis-nodes-ensure-directories)
-  (unless (or id title) (gnosis-nodes-refresh))
+  (unless file (gnosis-nodes-refresh))
   (let* ((node (cond (id (car (gnosis-nodes-select
                               '[id title file tags] 'nodes `(= id ,id))))
                      (title (gnosis-nodes--unique-title
@@ -406,7 +406,8 @@ over TITLE and never creates a new node."
            (gnosis-nodes--create-file
             title directory (gnosis-nodes-select-template
                              (or templates gnosis-nodes-templates))))
-          ((file-exists-p (expand-file-name file directory))
+          ;; The note can have moved since the caller or the prompt read FILE.
+          ((or (gnosis-nodes-path id) (file-exists-p (expand-file-name file directory)))
            (gnosis-nodes-goto-id id))
           (t (error "File %s does not exist.  \
 Try `gnosis-nodes-db-force-sync' to resolve this" file)))))
@@ -420,7 +421,7 @@ Uses the node-tag junction table for proper querying."
 (defun gnosis-nodes-find-by-tag (&optional tag)
   "Find node under TAG."
   (interactive)
-  (unless tag (gnosis-nodes-refresh))
+  (gnosis-nodes-refresh)
   (let* ((tag (or tag (funcall gnosis-nodes-completing-read-func
 			       "Select tag: "
 			       (gnosis-nodes--all-tags))))
@@ -613,6 +614,16 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
             (org-element-property :path element))))
     id-link))
 
+(defun gnosis-nodes--visit (id file)
+  "Visit node or journal entry ID in FILE, widened, in `gnosis-nodes-mode'."
+  (let ((org-id-track-globally nil))
+    (unless (gnosis-nodes--journal-indexed-file-p file)
+      (gnosis-nodes--check-node-ownership file))
+    (find-file file)
+    (widen)
+    (org-id-goto id)
+    (gnosis-nodes-mode 1)))
+
 (defun gnosis-nodes-goto-id (&optional id)
   "Visit file for ID.
 Enable `gnosis-nodes-mode' and widen a resolved node or journal destination.
@@ -620,36 +631,12 @@ If file or id are not found, use `org-open-at-point' without changing modes.
 Refuse unresolved basename ownership before visiting another file."
   (interactive)
   (let* ((id (or id (gnosis-nodes--get-id-at-point)))
-	 (org-id-track-globally nil))
-    (if (not id)
-        (org-open-at-point)
-      ;; An agent may have just written or moved the note.
-      (gnosis-nodes-path id)
-      (cond ((gnosis-nodes-select 'file 'nodes `(= id ,id))
-	     (gnosis-nodes--check-node-ownership
-              (expand-file-name
-               (car (gnosis-nodes-select 'file 'nodes `(= id ,id) t))
-               gnosis-nodes-dir))
-	     (find-file
-	      (expand-file-name
-               (car (gnosis-nodes-select 'file 'nodes `(= id ,id) t))
-	       gnosis-nodes-dir))
-             (widen)
-	     (org-id-goto id)
-             (gnosis-nodes-mode 1))
-	    ((gnosis-nodes-select 'file 'journal `(= id ,id))
-	     (find-file
-	      (expand-file-name
-	       (car (gnosis-nodes-select 'file 'journal
-				         `(= id ,id) t))
-	       (gnosis-nodes--journal-dir)))
-             (widen)
-	     (org-id-goto id)
-             (gnosis-nodes-mode 1))
-            ((progn
-               (require 'gnosis-journal)
-               (gnosis-journal--goto-live-id id)))
-	    (t (org-open-at-point))))))
+         (file (and id (gnosis-nodes-path id)))
+         (org-id-track-globally nil))
+    (cond (file (gnosis-nodes--visit id file))
+          ((and id (progn (require 'gnosis-journal)
+                          (gnosis-journal--goto-live-id id))))
+          (t (org-open-at-point)))))
 
 ;;; Minor mode
 

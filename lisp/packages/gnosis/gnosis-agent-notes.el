@@ -45,12 +45,20 @@
            unless (gnosis-links--item-p dest)
            collect (list :source source :dest dest)))
 
+(defun gnosis-agent-notes--unread (key)
+  "Say why a sync does not read index filename KEY, or return nil."
+  (let ((file (expand-file-name key gnosis-nodes-dir)))
+    (cond ((not (file-exists-p file)) "No such file")
+          ((not (gnosis-nodes--org-file-p file)) "Not an Org file")
+          ((gnosis-nodes--journal-file-p file) "A journal file, not a note")
+          ((string-suffix-p ".gpg" key)
+           "Encrypted; M-x gnosis-nodes-db-sync indexes it"))))
+
 (defun gnosis-agent-notes--note (key problems)
   "Describe the note with index filename KEY, given the sync's PROBLEMS."
-  (let ((reasons (cl-loop for (file . reason) in problems
-                          when (equal file key) collect reason)))
-    (unless (or reasons (file-exists-p (expand-file-name key gnosis-nodes-dir)))
-      (setq reasons (list "No such file")))
+  (let ((reasons (or (cl-loop for (file . reason) in problems
+                              when (equal file key) collect reason)
+                     (ensure-list (gnosis-agent-notes--unread key)))))
     (list :file key
           :nodes (vconcat (gnosis-agent-notes--nodes key))
           :broken-links (vconcat (gnosis-agent-notes--broken-links key))

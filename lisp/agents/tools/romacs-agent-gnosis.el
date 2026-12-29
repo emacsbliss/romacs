@@ -397,7 +397,6 @@ as an ordinary thema on explicit request)."
 (defun romacs-agent-gnosis--content (action arguments)
   "Dispatch `gnosis_content' ACTION with JSON ARGUMENTS."
   (require 'gnosis-agent-content)
-  (when (member action '("vocabulary" "source")) (gnosis-nodes-refresh))
   (pcase action
     ("sync"
      (require 'gnosis-agent-notes)
@@ -416,12 +415,16 @@ as an ordinary thema on explicit request)."
        (unless (vectorp ids) (user-error "ids must be an array"))
        (gnosis-agent-content-fetch (vconcat (romacs-agent-gnosis--list ids #'stringp "ids")))))
     ("vocabulary"
+     ;; Not between pages: a change would end the cursor.
+     (unless (romacs-mcp-arg arguments "cursor") (gnosis-nodes-refresh))
      (romacs-agent-gnosis--paged
       (gnosis-agent-content-vocabulary (romacs-agent-gnosis--req-string arguments "kind")
                                        :limit (or (romacs-mcp-arg arguments "limit") 100)
                                        :cursor (romacs-agent-gnosis--value-of (gethash "cursor" arguments)))
       :next))
-    ("source" (gnosis-agent-content-source (romacs-agent-gnosis--req-string arguments "id")))
+    ("source"
+     (gnosis-nodes-refresh)
+     (gnosis-agent-content-source (romacs-agent-gnosis--req-string arguments "id")))
     ("encounter" (gnosis-agent-content-encounter))
     ("preview" (romacs-agent-gnosis--content-preview arguments))
     ("apply" (gnosis-agent-content-apply (romacs-agent-gnosis--value-of (romacs-agent-gnosis--req-string arguments "plan-token"))))

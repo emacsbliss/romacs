@@ -28,7 +28,7 @@
 (declare-function documents-current-page "documents" ())
 (declare-function gnosis-org-get-id "gnosis-org" ())
 (declare-function gnosis-org-get-data--topic "gnosis-org" (&optional parsed-data))
-(declare-function gnosis-nodes-select "gnosis-nodes" (value table &optional restrictions flatten))
+(declare-function gnosis-nodes-select "gnosis-nodes-index" (value table &optional restrictions flatten))
 (declare-function gnosis-nodes--read-node "gnosis-nodes" (prompt rows &optional require-match))
 (declare-function gnosis-inbox-file "gnosis-inbox" ())
 (declare-function gnosis-leech-requests "gnosis-leech" ())

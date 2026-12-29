@@ -23,6 +23,7 @@
 (declare-function gnosis-journal--configured-file "gnosis-journal")
 (declare-function gnosis-journal--file-p "gnosis-journal")
 (declare-function gnosis-journal-db-sync "gnosis-journal")
+(declare-function gnosis-journal--source-files "gnosis-journal")
 
 (defgroup gnosis-nodes nil
   "Gnosis node management."
@@ -165,7 +166,9 @@ by index filename (default the current index)."
     (dolist (file (gnosis-nodes--walk))
       ;; A file can go between the walk and this look.
       (when-let* ((id (gnosis-nodes--file-identity file))
-                  ((not (equal id single-id))))
+                  ((not (or (equal id single-id)
+                            (and (file-symlink-p file)
+                                 (gnosis-nodes--journal-file-p file))))))
         (let ((other (gethash id names)))
           (unless other (push id ids))
           (when (or (not other)
@@ -175,6 +178,9 @@ by index filename (default the current index)."
     (mapcar (lambda (id) (gethash id names)) (nreverse ids))))
 
 ;;; Ownership
+
+(defvar gnosis-nodes--rebuilding nil
+  "Non-nil while each ordinary row is known to come from the file it names.")
 
 (defun gnosis-nodes--legacy-journal-ids (file ids)
   "Return legacy node IDs owned by journal FILE containing current IDS.
@@ -249,7 +255,7 @@ same-basename source survives.  Never use a successor buffer as evidence."
 
 (defun gnosis-nodes--journal-ownership (file &optional info journal)
   "Resolve ordinary rows belonging to the journal affected by FILE.
-Return (JOURNAL-FILE OWNED-IDS CURRENT-IDS), or nil if no related ordinary
+Return (JOURNAL-FILE OWNED-IDS), or nil if no related ordinary
 rows exist.  INFO is FILE's parsed replacement, when available.
 An explicit relative path owns its whole snapshot even after IDs change
 or the file disappears.  Basename rows still need legacy owner evidence.
@@ -257,13 +263,16 @@ Use this same resolution before physical deletion and index cleanup.
 JOURNAL retains FILE's journal classification across physical deletion."
   (let* ((journal-p (or journal (gnosis-nodes--journal-file-p file)))
          (journal-file
-          (if journal-p file
+          (cond
+           (gnosis-nodes--rebuilding nil)
+           (journal-p file)
+           (t
             (when-let* ((single (progn
                                   (require 'gnosis-journal)
                                   (gnosis-journal--configured-file))))
               (when (equal (file-name-nondirectory file)
                            (file-name-nondirectory single))
-                single)))))
+                single))))))
     (when journal-file
       (let* ((basename (file-name-nondirectory journal-file))
              (key (gnosis-nodes--file-key journal-file nil))
@@ -280,7 +289,7 @@ JOURNAL retains FILE's journal classification across physical deletion."
                               (butlast journal-info 2)))
                  (owned (append explicit
                                 (gnosis-nodes--legacy-journal-ids journal-file ids))))
-            (list journal-file owned ids)))))))
+            (list journal-file owned)))))))
 
 (defun gnosis-nodes--journal-indexed-file-p (file)
   "Return non-nil for journal FILE or its missing retained index path.
@@ -307,6 +316,10 @@ Only filesystem identity, never shared IDs or hashes, establishes an alias."
 
 ;;; Rows
 
+(defvar gnosis-nodes--generation 0
+  "Counts the writes to the node index.
+A sync that read notes while another turn wrote starts over.")
+
 (defun gnosis-nodes--insert-file-data (table filename mtime info)
   "Insert parsed INFO for FILENAME with MTIME into TABLE and its indexes."
   (let ((hash (car (last info))))
@@ -330,10 +343,10 @@ Only filesystem identity, never shared IDs or hashes, establishes an alias."
         (gnosis-nodes--insert-into
          'node-links `[,(cdr link) ,(car link)] t)))))
 
-(defun gnosis-nodes--delete-file (&optional file preserve-incoming info journal-owner)
+(defun gnosis-nodes--delete-file (&optional file info journal-owner)
   "Delete contents for FILE in database.
-Removes node rows, associated links, and tags.
-When PRESERVE-INCOMING is non-nil, retain links from other files.
+Removes node rows, their tags and the links they make.  Links from other
+notes stay in the index, broken or not, as they stay in those notes.
 INFO, when non-nil, is FILE's parsed replacement for journal adoption.
 JOURNAL-OWNER is (FILENAMES ROWS), captured before physical deletion.
 Reconcile journal ownership and check ordinary basename ownership before
@@ -352,13 +365,11 @@ erasing evidence; refuse unresolved ownership without changing the index."
                                                     `(in file ,(vconcat filenames))))))
           (user-error "Journal index changed since deletion; sync surviving files"))
         (pcase ownership
-          (`(,journal-file ,owned ,ids)
+          (`(,journal-file ,owned)
            (if journal-p
                (dolist (id owned)
-                 ;; Tags and outgoing links cascade; only survivors keep backlinks.
-                 (gnosis-nodes--delete 'nodes `(= id ,id))
-                 (unless (and preserve-incoming (member id ids))
-                   (gnosis-nodes--delete 'node-links `(= dest ,id))))
+                 ;; Tags and outgoing links cascade; backlinks stay.
+                 (gnosis-nodes--delete 'nodes `(= id ,id)))
              (when owned
                ;; Use the index operation, never the journal's TODO save hook.
                (gnosis-nodes--update-file
@@ -372,9 +383,9 @@ erasing evidence; refuse unresolved ownership without changing the index."
                       `(in file ,(vconcat filenames)) t))
           (gnosis-nodes--delete (if journal-p 'journal 'nodes) `(= id ,node))
           (gnosis-nodes--delete 'node-tag `(= node-id ,node))
-          (gnosis-nodes--delete 'node-links `(= source ,node))
-          (unless preserve-incoming
-            (gnosis-nodes--delete 'node-links `(= dest ,node))))))))
+          (gnosis-nodes--delete 'node-links `(= source ,node)))
+        (gnosis-nodes--stop-waiting)
+        (cl-incf gnosis-nodes--generation)))))
 
 (defun gnosis-nodes--mtime (file)
   "Return FILE's modification time as the index stores it."
@@ -383,7 +394,7 @@ erasing evidence; refuse unresolved ownership without changing the index."
 (defun gnosis-nodes--update-journal (file info)
   "Replace the index of journal FILE with its parsed INFO."
   (gnosis-sqlite-with-transaction (gnosis--ensure-db)
-    (gnosis-nodes--delete-file file t info)
+    (gnosis-nodes--delete-file file info)
     (gnosis-nodes--insert-file-data
      'journal (gnosis-nodes--file-key file t) (gnosis-nodes--mtime file) info)))
 
@@ -401,9 +412,9 @@ Say which IDs of a note stay out because another note has them."
                    (expand-file-name file gnosis-nodes-dir))))
         (when-let* ((problems
                      (gnosis-sqlite-with-transaction (gnosis--ensure-db)
-                       (let ((owners (gnosis-nodes-select '[id file] 'nodes)))
-                         (gnosis-nodes--delete-file path t info)
-                         (gnosis-nodes--insert-settled (list (cons path info)) owners)))))
+                       (gnosis-nodes--delete-file path info)
+                       (gnosis-nodes--insert-settled
+                        (list (cons path info)) (gnosis-nodes-select '[id file] 'nodes)))))
           (message "Gnosis: %s" (gnosis-nodes--problems-text problems)))))))
 
 (defun gnosis-nodes-update-file (&optional file index-only)
@@ -425,9 +436,25 @@ Unresolved basename ownership requires `gnosis-nodes-db-force-sync'."
 (defvar gnosis-nodes--hash-cache (make-hash-table :test #'equal)
   "Hash table of (STAMP . HASH) by file name: contents already read once.")
 
-(defvar gnosis-nodes--unindexable (make-hash-table :test #'equal)
-  "Hash table of (HASH . REASON) by file name.
-Contents with that HASH cannot be indexed, whatever other notes hold.")
+(defvar gnosis-nodes--set-aside (list nil)
+  "(DATABASE . TABLE) of notes that syncs with DATABASE leave alone.
+TABLE maps a file name to (HASH KIND . REASON) while its contents have HASH.
+KIND is `failed' for contents that do not parse, `empty' for contents without
+an ID, and `waiting' for an ID another note has, until some note changes.")
+
+(defun gnosis-nodes--set-aside ()
+  "Return the table of notes set aside for the current database."
+  (unless (eq (car gnosis-nodes--set-aside) (gnosis--ensure-db))
+    (setq gnosis-nodes--set-aside
+          (cons (gnosis--ensure-db) (make-hash-table :test #'equal))))
+  (cdr gnosis-nodes--set-aside))
+
+(defun gnosis-nodes--stop-waiting ()
+  "Have the next sync look again at the notes waiting for an ID."
+  (let ((table (gnosis-nodes--set-aside)))
+    (maphash (pcase-lambda (file `(,_ ,kind . ,_))
+               (when (eq kind 'waiting) (remhash file table)))
+             table)))
 
 (defun gnosis-nodes--file-stamp (file)
   "Return a value that differs once FILE's contents do, or nil if none is safe.
@@ -483,20 +510,30 @@ The value of a note to index again whatever it holds is `unsettled'."
 (defun gnosis-nodes--changes (files indexed)
   "Compare FILES with INDEXED, a table from `gnosis-nodes--node-hashes'.
 Return (CHANGED GONE PROBLEMS): files to index, index filenames without a
-file, and (KEY . REASON) for files known to be unindexable as they are."
+file, and (KEY . REASON) for the notes left alone.  A note can only get the
+ID it waits for once another note changes or goes."
   (let ((present (make-hash-table :test #'equal))
-        changed gone problems)
+        (aside (gnosis-nodes--set-aside))
+        changed waiting gone problems)
     (dolist (file files)
       (let ((key (gnosis-nodes--file-key file nil)))
         (puthash key t present)
         (condition-case err
-            (let ((hash (gnosis-nodes--file-hash file))
-                  (known (gethash file gnosis-nodes--unindexable)))
-              (cond ((equal hash (gethash key indexed)))
-                    ((equal hash (car known)) (push (cons key (cdr known)) problems))
-                    (t (push file changed))))
+            (let ((hash (gnosis-nodes--file-hash file)))
+              (pcase (gethash file aside)
+                ((guard (equal hash (gethash key indexed))))
+                (`(,(pred (equal hash)) waiting . ,reason)
+                 (push (cons file (cons key reason)) waiting))
+                ((and `(,(pred (equal hash)) ,kind . ,reason)
+                      ;; Rows of earlier contents must still go.
+                      (guard (or (eq kind 'failed) (not (gethash key indexed)))))
+                 (push (cons key reason) problems))
+                (_ (push file changed))))
           (file-error (push (cons key (error-message-string err)) problems)))))
     (maphash (lambda (key _) (unless (gethash key present) (push key gone))) indexed)
+    (if (or changed gone)
+        (setq changed (append changed (mapcar #'car waiting)))
+      (setq problems (append (mapcar #'cdr waiting) problems)))
     (list (nreverse changed) (nreverse gone) (nreverse problems))))
 
 ;;; Settling IDs
@@ -522,7 +559,7 @@ Call CONFLICT with each ID left out and the key of its owner."
         (links (seq-filter
                 (lambda (link)
                   (let ((owner (gethash (cdr link) owners)))
-                    (or (null owner) (equal (car owner) key))))
+                    (and owner (equal (car owner) key))))
                 (car (last info 2)))))
     (append items (list links (car (last info))))))
 
@@ -567,49 +604,58 @@ OWNERS is as for `gnosis-nodes--settle-ids'.  Return its problems."
                           parsed)
                   owners)))
       (pcase-dolist (`(,key . ,info) settled)
-        (gnosis-nodes--insert-file-data
-         'nodes key
-         (if (assoc key problems) gnosis-nodes--unsettled
-           (gnosis-nodes--mtime (gethash key files)))
-         info))
+        (let ((file (gethash key files))
+              (reason (cdr (assoc key problems))))
+          (when reason
+            (puthash file `(,(car (last info)) waiting . ,reason) (gnosis-nodes--set-aside)))
+          (gnosis-nodes--insert-file-data
+           'nodes key
+           (if reason gnosis-nodes--unsettled (gnosis-nodes--mtime file))
+           info)))
       problems)))
 
 ;;; Sync
 
 (defun gnosis-nodes--read-note (file live)
   "Parse FILE, or its visiting buffer if LIVE.  Return (INFO . REASON).
-REASON says why it holds no node, or is nil."
-  (condition-case err
-      (let ((info (gnosis-nodes--file-info
-                   file (and live (find-buffer-visiting file)))))
-        (cons info (unless (gnosis-nodes--info-ids info) "No ID property")))
-    (error (cons nil (error-message-string err)))))
+REASON says why it holds no node, or is nil.  Set such a file aside."
+  (let ((aside (gnosis-nodes--set-aside))
+        (hash (ignore-errors (gnosis-nodes--file-hash file))))
+    (remhash file aside)
+    (condition-case err
+        (let ((info (gnosis-nodes--file-info
+                     file (and live (find-buffer-visiting file)))))
+          (if (gnosis-nodes--info-ids info) (list info)
+            (puthash file `(,(car (last info)) empty . "No ID property") aside)
+            (cons info "No ID property")))
+      (error
+       (let ((reason (error-message-string err)))
+         ;; Not if it was being written: the finished note may parse.
+         (when (and hash (equal hash (ignore-errors (gnosis-nodes--file-hash file))))
+           (puthash file `(,hash failed . ,reason) aside))
+         (cons nil reason))))))
 
 (defun gnosis-nodes--read-notes (files live)
   "Parse FILES, or their visiting buffers if LIVE.
 Return (PARSED . PROBLEMS), ((FILE . INFO) ...) and ((KEY . REASON) ...).
 A file without IDs is in both: its old rows go."
-  (let ((progress (make-progress-reporter "Indexing notes..." 0 (length files)))
-        (done 0)
-        parsed problems)
+  (let (parsed problems)
     (gnosis-org-with-parse-buffer
       (dolist (file files)
         (pcase-let ((`(,info . ,reason) (gnosis-nodes--read-note file live)))
           (when info (push (cons file info) parsed))
           (when reason
-            (push (cons (gnosis-nodes--file-key file nil) reason) problems)
-            (unless live
-              (when-let* ((hash (ignore-errors (gnosis-nodes--file-hash file))))
-                (puthash file (cons hash reason) gnosis-nodes--unindexable)))))
-        (progress-reporter-update progress (cl-incf done))))
+            (push (cons (gnosis-nodes--file-key file nil) reason) problems)))))
     (cons (nreverse parsed) (nreverse problems))))
 
-(defun gnosis-nodes--index (files gone live)
-  "Index FILES and drop the rows of index filenames GONE, as one transaction.
-Parse visiting buffers if LIVE.  Links to a dropped node stay, as they do in
-the notes that make them.  Return ((KEY . REASON) ...) for what stays out."
-  (pcase-let ((`(,parsed . ,problems) (gnosis-nodes--read-notes files live)))
-    (gnosis-sqlite-with-transaction (gnosis--ensure-db)
+(defun gnosis-nodes--index (parsed gone generation)
+  "Index PARSED, ((FILE . INFO) ...), and drop the index filenames GONE.
+Links to a dropped node stay, as they do in the notes that make them.
+Return ((KEY . REASON) ...) for the IDs left out, or `stale', with nothing
+written, if the index is past GENERATION."
+  (gnosis-sqlite-with-transaction (gnosis--ensure-db)
+    (if (/= generation gnosis-nodes--generation) 'stale
+      (cl-incf gnosis-nodes--generation)
       (dolist (key gone)
         (gnosis-nodes--delete 'nodes `(= file ,key)))
       (let ((owners (gnosis-nodes-select '[id file] 'nodes)))
@@ -617,24 +663,46 @@ the notes that make them.  Return ((KEY . REASON) ...) for what stays out."
         ;; unlike in `gnosis-nodes--delete-file'.
         (pcase-dolist (`(,file . ,_) parsed)
           (gnosis-nodes--delete 'nodes `(= file ,(gnosis-nodes--file-key file nil))))
-        (append problems (gnosis-nodes--insert-settled parsed owners))))))
+        (gnosis-nodes--insert-settled parsed owners)))))
 
-(defun gnosis-nodes--sync (files indexed &optional live)
-  "Bring the index INDEXED in step with FILES, all the notes there are.
-INDEXED is a table from `gnosis-nodes--node-hashes'.  With LIVE, parse
-visiting buffers.  Return a report: (:indexed KEYS :removed KEYS :problems
-\((KEY . REASON) ...)).  One bad note never keeps the others out."
-  (when (and (null files) (> (hash-table-count indexed) 0))
-    (user-error "No notes in %s; the index is unchanged" gnosis-nodes-dir))
-  (pcase-let* ((`(,changed ,gone ,known) (gnosis-nodes--changes files indexed))
-               (problems (append known
-                                 (when (or changed gone)
-                                   (gnosis-nodes--index changed gone live)))))
-    (list :indexed (seq-remove (lambda (key) (assoc key problems))
-                               (mapcar (lambda (file) (gnosis-nodes--file-key file nil))
-                                       changed))
-          :removed gone
-          :problems problems)))
+(defun gnosis-nodes--scan (plain)
+  "Return (FILES . INDEXED), the notes there are and the index of them.
+INDEXED is a table from `gnosis-nodes--node-hashes'.  If PLAIN, leave out
+encrypted notes.  Refuse a vault without notes if the index has some: it is
+more likely unmounted than emptied."
+  (let* ((indexed (gnosis-nodes--node-hashes))
+         (files (and (file-directory-p gnosis-nodes-dir) (gnosis-nodes--files indexed))))
+    (when (and (null files) (> (hash-table-count indexed) 0))
+      (user-error "No notes in %s; the index is unchanged" gnosis-nodes-dir))
+    (when plain
+      (setq files (seq-remove (lambda (file) (string-suffix-p ".gpg" file)) files))
+      (maphash (lambda (key _) (when (string-suffix-p ".gpg" key) (remhash key indexed)))
+               indexed))
+    (cons files indexed)))
+
+(defun gnosis-nodes--sync (&optional force plain)
+  "Bring the index in step with the notes.
+With FORCE, index every note again, from its visiting buffer if any.  If
+PLAIN, leave encrypted notes as they are.  Return a report: (:indexed KEYS
+:removed KEYS :problems ((KEY . REASON) ...)).  One bad note never keeps the
+others out."
+  (when force (clrhash (gnosis-nodes--set-aside)))
+  ;; Reading files can let another turn run, so nothing is locked meanwhile.
+  (pcase-let* ((generation gnosis-nodes--generation)
+               (`(,files . ,indexed) (gnosis-nodes--scan plain))
+               (`(,changed ,gone ,known) (gnosis-nodes--changes files indexed))
+               (changed (if force files changed))
+               (`(,parsed . ,unread) (gnosis-nodes--read-notes changed force))
+               (unsettled (when (or parsed gone)
+                            (gnosis-nodes--index parsed gone generation))))
+    (if (eq unsettled 'stale)
+        (gnosis-nodes--sync force plain)
+      (let ((problems (append (unless force known) unread unsettled)))
+        (list :indexed (seq-remove (lambda (key) (assoc key problems))
+                                   (mapcar (lambda (file) (gnosis-nodes--file-key file nil))
+                                           changed))
+              :removed gone
+              :problems problems)))))
 
 (defun gnosis-nodes--problems-text (problems)
   "Describe PROBLEMS, ((KEY . REASON) ...), in one line."
@@ -643,32 +711,43 @@ visiting buffers.  Return a report: (:indexed KEYS :removed KEYS :problems
                        (seq-take problems 3) "; ")
             (when (> more 0) (format "; and %d more" more)))))
 
+(defun gnosis-nodes--rebuild ()
+  "Index every note and journal entry again and return the sync report.
+Read the journal first, so that one that does not parse changes nothing."
+  (let* ((entries (mapcar (lambda (file)
+                            (cons file (gnosis-nodes--file-info
+                                        file (find-buffer-visiting file))))
+                          (gnosis-journal--source-files)))
+         (report (gnosis-nodes--sync t))
+         ;; Each note's rows are its own now, so none is a legacy journal's.
+         (gnosis-nodes--rebuilding t))
+    (gnosis-sqlite-with-transaction (gnosis--ensure-db)
+      (gnosis--delete 'journal)
+      (pcase-dolist (`(,file . ,info) entries)
+        (gnosis-nodes--update-journal file info)))
+    report))
+
 ;;;###autoload
 (defun gnosis-nodes-db-sync (&optional force)
-  "Index every note and journal entry that changed, and drop those gone.
-When FORCE (prefix arg), rebuild from scratch.  Return the report of
-`gnosis-nodes--sync'."
+  "Index every note and journal entry that changed, and drop notes gone.
+When FORCE (prefix arg), index all of them again.  A note that does not parse
+keeps its rows, and an ID two notes have stays with the one that had it.
+Return the report of `gnosis-nodes--sync'."
   (interactive "P")
+  (gnosis-nodes--scan nil)
   (gnosis-nodes-ensure-directories)
   (require 'gnosis-journal)
-  (let ((gc-cons-threshold most-positive-fixnum)
-        (files (gnosis-nodes--files))
-        report)
-    (gnosis-sqlite-with-transaction (gnosis--ensure-db)
-      (when force
-        (clrhash gnosis-nodes--unindexable)
-        (dolist (table '(nodes journal node-links node-tag))
-          (gnosis--delete table)))
-      ;; Reconcile legacy journal snapshots before ordinary basename-wide
-      ;; updates can erase their ownership evidence.  Keep both in this
-      ;; transaction so ambiguous ownership leaves the entire index unchanged.
-      (gnosis-journal-db-sync force)
-      (setq report (gnosis-nodes--sync files (gnosis-nodes--node-hashes) force)))
-    (let ((problems (plist-get report :problems)))
-      (message "Notes: %d indexed, %d removed%s"
-               (length (plist-get report :indexed))
-               (length (plist-get report :removed))
-               (if problems (concat "; left out " (gnosis-nodes--problems-text problems)) "")))
+  (let* ((gc-cons-threshold most-positive-fixnum)
+         (report (if force (gnosis-nodes--rebuild)
+                   ;; Reconcile legacy journal snapshots before notes of the
+                   ;; same basename can erase their ownership evidence.
+                   (gnosis-journal-db-sync)
+                   (gnosis-nodes--sync)))
+         (problems (plist-get report :problems)))
+    (message "Notes: %d indexed, %d removed%s"
+             (length (plist-get report :indexed))
+             (length (plist-get report :removed))
+             (if problems (concat "; left out " (gnosis-nodes--problems-text problems)) ""))
     report))
 
 ;;;###autoload
@@ -687,12 +766,7 @@ When FORCE (prefix arg), rebuild from scratch.  Return the report of
   "Index the notes that changed outside Romacs and return the sync report.
 Cheap when none did.  Journals and encrypted notes wait for
 `gnosis-nodes-db-sync', since reading them can ask for a passphrase."
-  (cl-flet ((plain-p (file) (not (string-suffix-p ".gpg" file))))
-    (let* ((indexed (gnosis-nodes--node-hashes))
-           (files (seq-filter #'plain-p (gnosis-nodes--files indexed))))
-      (maphash (lambda (key _) (unless (plain-p key) (remhash key indexed)))
-               (copy-hash-table indexed))
-      (gnosis-nodes--sync files indexed))))
+  (gnosis-nodes--sync nil t))
 
 ;;;###autoload
 (defun gnosis-nodes-refresh ()
@@ -706,21 +780,13 @@ On an error say so and leave the index as it was."
             (message "Gnosis: %s" (gnosis-nodes--problems-text problems)))))
     (error (message "Gnosis: notes not refreshed: %s" (error-message-string err)))))
 
-(defun gnosis-nodes--indexed-path (id)
-  "Return the existing note or journal file the index has for ID, or nil."
-  (seq-some (pcase-lambda (`(,table . ,directory))
-              (when-let* ((key (car (gnosis-nodes-select 'file table `(= id ,id) t)))
-                          (path (expand-file-name key directory))
-                          ((file-exists-p path)))
-                path))
-            `((nodes . ,gnosis-nodes-dir) (journal . ,(gnosis-nodes--journal-dir)))))
-
 (defun gnosis-nodes-path (id)
-  "Return the note or journal file that holds ID, or nil.
-Refresh the index when it does not lead to one."
-  (or (gnosis-nodes--indexed-path id)
-      (progn (gnosis-nodes-refresh)
-             (gnosis-nodes--indexed-path id))))
+  "Return the note or journal file that holds ID now, or nil."
+  (gnosis-nodes-refresh)
+  (seq-some (pcase-lambda (`(,table . ,directory))
+              (when-let* ((key (car (gnosis-nodes-select 'file table `(= id ,id) t))))
+                (expand-file-name key directory)))
+            `((nodes . ,gnosis-nodes-dir) (journal . ,(gnosis-nodes--journal-dir)))))
 
 (provide 'gnosis-nodes-index)
 ;;; gnosis-nodes-index.el ends here
