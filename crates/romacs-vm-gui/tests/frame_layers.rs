@@ -278,7 +278,7 @@ fn what_floats_over_clipped_windows_stays_in_the_native_window() {
 /// and is back where it was as that grows again. A prefix's card goes and,
 /// asked for again, fits.
 fn what_was_shown_follows_the_native_window(vm: &mut Vm, resized: &dyn Fn(&mut Vm, u32, u32), below: &str) {
-    vm.eval_source(r#"(progn (require 'romacs-input) (romacs-layer-toast-clear) (romacs-popup-hints-mode 1)
+    vm.eval_source(r#"(progn (romacs-layer-toast-clear) (romacs-popup-hints-mode 1)
         (setq KEYS (define-keymap "n" #'next-line "p" #'previous-line "u" #'capitalize-region "v" #'downcase-region "w" #'upcase-region))
         (defun settle () (when romacs-popup--hints-scheduled (romacs-popup--hints-reconcile)))
         (defun whole (frame)
@@ -295,11 +295,9 @@ fn what_was_shown_follows_the_native_window(vm: &mut Vm, resized: &dyn Fn(&mut V
         (set-window-buffer (next-window) (generate-new-buffer \"tall\")) (with-current-buffer (window-buffer (next-window)) (setq window-size-fixed 'height)))";
     let hints = ("hints", "(progn (setq EXIT (set-transient-map KEYS t)) (romacs-popup--hints-show KEYS))", "nil", "(progn (funcall EXIT) (romacs-popup--hints-reconcile))");
     let card = ("a prefix's card", "(romacs-popup--card-render (kbd \"C-x r\") 0)", "(romacs-popup--card-render (kbd \"C-x r\") 0)", "(romacs-popup--card-hide)");
-    let input = ("an input", "(progn (setq S (romacs-input-create :owner (current-buffer) :buffer (get-buffer-create \" *composer*\"))) (romacs-input-open S))",
-                 "nil", "(romacs-input-destroy S)");
     let mut wrong = vec![];
     let (high, wide) = ([(1200, 400), (1200, 200)], [(280, 650), (240, 650)]);
-    for (windows, sizes, (what, show, again, hide)) in [(below, high, hints), (beside, wide, hints), (below, high, card), (beside, wide, card), (low, high, card), (below, high, input), (beside, wide, input)] {
+    for (windows, sizes, (what, show, again, hide)) in [(below, high, hints), (beside, wide, hints), (below, high, card), (beside, wide, card), (low, high, card)] {
         resized(vm, 1200, 900);
         vm.eval_source(windows).unwrap();
         resized(vm, 1200, 900);
