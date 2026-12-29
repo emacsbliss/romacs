@@ -28,7 +28,7 @@ impl Blocked {
         if user_input_root(&event).is_none_or(|id| self.roots().binary_search(&id).is_err()) {
             return Some(event);
         }
-        // Nor does a prompt being closed take more, but a C-g for its wait.
+        // A prompt being closed takes only a C-g, for a wait not over yet.
         if self.held.front().is_some_and(super::closes) && !quit::is_quit_char(&event) { return None; }
         if let Readers::Prompt { quit_pending, .. } = &mut self.readers {
             *quit_pending |= quit::is_quit_char(&event);
