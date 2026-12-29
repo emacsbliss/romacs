@@ -212,13 +212,32 @@ is said as WHAT's, never taken for a failed write that sends it again."
 
 (defun romacs-agent--answered (messages)
   "The id of the message among MESSAGES, one input's, its turn answers:
-its parent's last, as its end goes to its parent; else the first."
-  (plist-get (or (car (last (cl-remove-if-not (lambda (m) (equal (plist-get m :kind) "parent")) messages)))
-                 (car messages))
+its parent's last, else the first from someone other than itself."
+  (plist-get (or (cl-find-if (lambda (m) (equal (plist-get m :kind) "parent")) messages :from-end t)
+                 (cl-find-if-not (lambda (m) (equal (plist-get m :kind) "self")) messages))
              :id))
 
 (defconst romacs-agent--renew-continuation "renew-continue"
   "The romacsOwn value of a turn that continues work after renewal.")
+
+(defconst romacs-agent--switch-report "switch-report"
+  "The romacsOwn value of a report after a cut, which does not resume work.")
+
+(defun romacs-agent--handover-next (state event &optional value)
+  "Fold EVENT into handover STATE, as in the host's Handover::after.
+An input's VALUE is its origin, an end's is whether it was cut short.
+Only an input replaces the decision. Losing an open turn counts as a
+cut even after a refusal."
+  (pcase event
+    ('input (and (equal value romacs-agent--switch-report) 'cut))
+    ('refusal (or state 'refused))
+    ('end (or state (and value 'cut)))
+    ('lost-run 'cut)))
+
+(defun romacs-agent--handover-record (session event &optional value)
+  "Record EVENT and VALUE for SESSION's next handover."
+  (setf (romacs-agent-handover session)
+        (romacs-agent--handover-next (romacs-agent-handover session) event value)))
 
 (defconst romacs-agent--limit-continue "limit-continue"
   "The romacsOwn value of the turn that goes on from a turn stopped at
@@ -226,9 +245,9 @@ its usage limit, once it has moved or its limit has reset.")
 
 (defun romacs-agent--work-turn-p (own)
   "Whether a turn of OWN (`romacs-agent-own-turn') is work: its user's or
-a sender's (nil), or Romacs's own going on with work after a renewal or a
-usage limit.  Its end goes to a parent, and a full context renews at it."
-  (member own (list nil romacs-agent--renew-continuation romacs-agent--limit-continue)))
+a sender's (nil), or a continuation or report requested by Romacs.
+Its end goes to a parent, and a full context renews at it."
+  (member own (list nil romacs-agent--renew-continuation romacs-agent--switch-report romacs-agent--limit-continue)))
 
 (defun romacs-agent--turn-answers (own messages answering)
   "The id of the message a turn begun with MESSAGES answers: a limit's
@@ -237,10 +256,18 @@ what the turn it goes on from answered; any other its MESSAGES' own
 \=(`romacs-agent--answered')."
   (if (equal own romacs-agent--limit-continue) answering (romacs-agent--answered messages)))
 
-(defun romacs-agent--decorate-input-record (record request switched)
-  "Attach REQUEST's metadata to RECORD.  A SWITCHED session can have
-received its brief from a supervisor whose records are gone."
+(defun romacs-agent-brief-text (session)
+  "Render SESSION's pending context and warnings for the wire only."
+  (when-let* ((pending (romacs-agent-brief session)))
+    (concat (plist-get pending :brief)
+            (mapconcat #'identity (plist-get pending :warnings) "")
+            (plist-get pending :cut))))
+
+(defun romacs-agent--decorate-input-record (record request keep-handoff)
+  "Attach REQUEST's metadata to RECORD.  KEEP-HANDOFF saves the history
+when the renewal note may be gone.  A recovery warning carries none."
   (puthash "romacsRequest" (plist-get request :id) record)
+  (puthash "romacsNotice" (or (plist-get request :notice) :null) record)
   (cl-loop for (key . field) in '((:own . "romacsOwn") (:queued . "romacsQueued"))
            for value = (plist-get request key)
            when value do (puthash field value record))
@@ -249,9 +276,10 @@ received its brief from a supervisor whose records are gone."
     (puthash "images" (vconcat images) record))
   (when-let* ((messages (plist-get request :messages)))
     (puthash "romacsMessages" (vconcat (mapcar #'romacs-agent--message-json messages)) record))
-  (when-let* ((brief (plist-get request :brief)))
-    (puthash "romacsBrief" t record)
-    (when switched (puthash "romacsHandoff" brief record))))
+  (when (plist-get request :prefix)
+    (puthash "romacsBrief" t record))
+  (when-let* (keep-handoff (history (plist-get request :handoff)))
+    (puthash "romacsHandoff" history record)))
 
 (defvar romacs-agent--message-uuid nil
   "Turn UUID shared by journal and wire messages during `romacs-agent--input'.")
@@ -260,12 +288,31 @@ received its brief from a supervisor whose records are gone."
   "Each live session's active turn UUID, for `romacs.jsonl' answer pairing.")
 
 (defun romacs-agent--romacs-log (session object)
-  "Append JSON OBJECT as one line to SESSION's `romacs.jsonl'."
+  "Append JSON OBJECT to SESSION's `romacs.jsonl'.  Return t on success."
   (when-let* ((dir (romacs-agent-dir session))
               ((file-directory-p dir)))
     (ignore-errors
-      (write-region (concat (json-serialize object) "\n") nil
-                    (expand-file-name "romacs.jsonl" dir) t 'silent))))
+      ;; Isolate the next record even after a torn append.
+      (write-region (concat "\n" (json-serialize object) "\n") nil
+                    (expand-file-name "romacs.jsonl" dir) t 'silent)
+      t)))
+
+(defun romacs-agent--log-input (session wire request text)
+  "Keep REQUEST under WIRE's id before sending it to SESSION.
+Return (ID . SAVED) or nil when no record is needed.  Without a record,
+the input reads back as it does for older sessions.
+Lengths count Lisp characters, like substring.  Keep TEXT only if changed."
+  (when-let* ((id (or (gethash "uuid" wire) (map-nested-elt wire '("params" "clientUserMessageId"))))
+              ((stringp id))
+              (body (romacs-agent--text-of (or (map-nested-elt wire '("message" "content"))
+                                                (map-nested-elt wire '("params" "input")))))
+              (data (romacs-mcp--object "length" (length body))))
+    (romacs-agent--decorate-input-record data request t)
+    (when (and (romacs-agent--harness-get session :slash-commands) (string-prefix-p "/" (string-trim-left body)))
+      (puthash "slash" t data))
+    (unless (equal text body) (puthash "text" text data))
+    (cons id (or (not (romacs-agent-dir session))
+                 (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" data "uuid" id))))))
 
 (defun romacs-agent--actor (by)
   "BY, who answers (`romacs-agent-respond'), as an actor: this editor's

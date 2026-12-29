@@ -46,14 +46,20 @@ pub(crate) struct HostedInput {
     pub room: [u32; 2],
 }
 
-/// A top-level frame's native geometry, as its window and its last
-/// layout left it. Unused on a child frame, whose size is its own.
+/// A top-level frame's native geometry: its window's as the host last said,
+/// and what its last layout left. Unused on a child frame, whose size is its own.
 #[derive(Clone, Copy, romacs_snapshot::Snapshot)]
 pub(crate) struct TopGeometry {
     /// Device pixels per logical pixel on this root's current output.
     pub device_scale: f32,
+    /// The native window's size. The host clips a layout larger than it.
+    pub host: (u32, u32),
+    /// The size its windows are laid out and painted at (`window/resize.rs`).
     pub width: u32,
     pub height: u32,
+    /// The native facts window.el last failed to resize its windows on.
+    #[snapshot(fresh)]
+    pub failed: Option<u64>,
     /// What its mini-window grew to, whoever hosts it.
     pub mini: MiniHeight,
     /// The pixels the last layout left below the root windows for the
@@ -65,9 +71,12 @@ pub(crate) struct TopGeometry {
     /// one did: a canonical line), one for every pane of the frame.
     pub header_height: u32,
 }
+impl TopGeometry {
+    pub const fn laid_out(self) -> (u32, u32) { (self.width, self.height) }
+}
 impl Default for TopGeometry {
     fn default() -> Self {
-        Self { device_scale: 1.0, width: 640, height: 480, mini: MiniHeight::LINE, mini_reserved: 0, text_area: [640, 480], header_height: 0 }
+        Self { device_scale: 1.0, host: (640, 480), width: 640, height: 480, failed: None, mini: MiniHeight::LINE, mini_reserved: 0, text_area: [640, 480], header_height: 0 }
     }
 }
 

@@ -1,8 +1,10 @@
 """The curl installer and the CEF browser runtime: detection, download,
 verification, prompts, its system packages, upgrade and removal."""
 import fcntl
+import json
 import os
 from pathlib import Path
+import platform
 import pty
 import select
 import shutil
@@ -19,6 +21,54 @@ from install_helpers import (  # noqa: E402
 
 
 class CefTests(InstallerCase):
+    def test_spotify_latest_and_lookup_failure(self):
+        target = 'linux64' if platform.machine() == 'x86_64' else 'linuxarm64'
+        xdg = self.root / 'data'
+        cef = xdg / 'romacs/cef'
+        stubs = self.root / 'bin'
+        log = self.root / 'requests'
+        stub(stubs, 'curl', f'''case "$*" in
+  *spotifycdn*) echo "$*" >>"{log}"
+    case "$*" in
+      */index.json) cat index.json ;;
+      *.sha256) cat digest ;;
+      *) while [ "$1" != -o ]; do shift || exit 1; done
+         cp latest.tar.xz "$2" ;;
+    esac ;;
+  *) exec {shutil.which("curl")} "$@" ;;
+esac
+''')
+        env = dict(ROMACS_CEF_SEARCH_PATH=str(cef), XDG_DATA_HOME=str(xdg),
+                   ROMACS_OS_RELEASE=str(self._os_deb), ROMACS_LDCONFIG=str(self._ldconfig_full))
+
+        def install(flag='--with-cef'):
+            log.write_text('')
+            run = self.run_script(flag, path=f'{stubs}:{self.base_path}', env_extra=env)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            return log.read_text().splitlines()
+
+        index = self.root / 'index.json'
+        index.write_text('{}')
+        self.assertEqual(install('--no-cef'), [])
+        self.assertIn(f'160.1.0%2Bg2ac1e63%2Bchromium-160.0.8195.19_{target}_beta_minimal.tar.xz', install()[-1])
+        self.assertFalse(cef.exists())
+
+        _, sha = cef_archive(self.root, 'split', 'latest.tar.xz', mode='w:xz')
+        latest = f'cef_binary_161.10.0+g123abcd+chromium-161.0.8200.1_{target}_beta_minimal.tar.xz'
+        names = [latest.replace('10.0', '9.0'), latest, latest.replace(target, 'macosarm64').replace('161.', '162.')]
+        index.write_text(json.dumps({target: {'versions': [{'files': [{'name': name}]} for name in names]}}))
+        (self.root / 'digest').write_text(sha)
+        url = latest.replace('+', '%2B')
+        self.assertEqual([line.split('/')[-1] for line in install()], ['index.json', url + '.sha256', url])
+        self.assertEqual((cef / '.romacs-installer-managed').read_text().strip(), sha)
+        stable = latest.replace('161.', '162.').replace('_beta', '')
+        index.write_text(json.dumps({target: {'versions': [{'files': [{'name': stable}]}]}}))
+        (self.root / 'digest').write_text('0' * 64)
+        self.assertTrue(install()[-1].endswith(stable.replace('+', '%2B')))
+        self.assertEqual((cef / '.romacs-installer-managed').read_text().strip(), sha)
+        index.write_text('{}')
+        self.assertEqual(len(install()), 1, 'a failed lookup must not downgrade an existing runtime')
+
     def test_existing_cef_detection_flat_and_split(self):
         bad_dir = self.root / 'cef-incomplete'
         bad_dir.mkdir()

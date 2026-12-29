@@ -39,7 +39,7 @@ rebuild, such as `hard' newlines the user typed."
   :group 'warm-restart
   :type '(repeat regexp))
 
-(defcustom warm-restart-text-modes '(text-mode prog-mode)
+(defcustom warm-restart-text-modes '(text-mode prog-mode romacs-tutorial-mode)
   "Mode families whose buffers without a file are carried as text, besides
 `fundamental-mode' itself."
   :group 'warm-restart

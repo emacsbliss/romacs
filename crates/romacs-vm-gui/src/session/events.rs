@@ -34,7 +34,12 @@ impl Drop for CommandLoop<'_> {
 }
 
 impl CommandLoop<'_> {
-    pub(super) fn run(mut self, vm: &mut Vm) -> Result<exit::Exit, String> {
+    /// With `launch_closed` the launch window is gone and Lisp has still to
+    /// answer its close.
+    pub(super) fn run(mut self, vm: &mut Vm, launch_closed: bool) -> Result<exit::Exit, String> {
+        if launch_closed && close_window(vm, self.session.host, self.view.lend())? {
+            return shutdown_editor(vm, self.session.sender, window_closed());
+        }
         let live = self.session.options.live;
         let requests = (!live).then(super::transport::requests);
         let end = loop {
@@ -139,7 +144,7 @@ impl CommandLoop<'_> {
         }
     }
 
-    fn handle_close(&mut self, vm: &mut Vm, root: u64) -> Result<Option<exit::Exit>, String> {
+    fn handle_close(&mut self, vm: &mut Vm, event: InputEvent, root: u64) -> Result<Option<exit::Exit>, String> {
         let host = self.session.host;
         if self.session.options.live && root != 0 {
             let Some(closed) = run_non_command(vm, host, self.view.lend(), self.session.sender, |vm| {
@@ -155,6 +160,12 @@ impl CommandLoop<'_> {
         }
         // A server's closed window may report its end twice.
         if !host.borrow().window_shown() { return Ok(None); }
+        // A question asked now would be hidden by the prompt. End its wait as
+        // a C-g does: it then reads the close, unwinds, and the question comes.
+        if vm.blocked_prompt().is_some_and(|(_, prompt)| vm.quit_prompt_wait(prompt)) {
+            host.borrow_mut().hold_close(event);
+            return Ok(None);
+        }
         if !self.session.options.live || close_window(vm, host, self.view.lend())? {
             return Ok(Some(window_closed()));
         }
@@ -182,14 +193,15 @@ impl CommandLoop<'_> {
         if live && root != vm.selected_root_id() && vm.root_size(root).is_none()
             && native::released(&event).is_none() { return Ok(None); }
         if prompt::closes(&event) {
-            return self.handle_close(vm, root);
+            return self.handle_close(vm, event, root);
         }
+        if live && host.borrow_mut().question_refuses(&event, || vm.variable_non_nil("romacs-gui-pending") == Some(true)) { return Ok(None); }
         let (event, key, delivery, ingress) = native_admission(event);
         // read_char's timer_stop_idle: Emacs is idle until a key arrives.
         if live && (key.is_some() || timers::ends_idle(&event, Some(&self.previous.frame.snapshot))) { vm.timer_stop_idle(); }
         let command_start = Instant::now();
         if live && roots::handles_window_event(&event) {
-            return self.run_hook(vm, |vm, session| roots::window_event(vm, host, &session.engine, &event, root));
+            return self.run_hook(vm, |vm, _| roots::window_event(vm, &event, root));
         }
         // A click on the tab bar runs its binding there and then; a
         // window's press, a pane header's among them, ends in its release.
@@ -306,12 +318,11 @@ mod tests {
                       (defun handle-focus-out (_event) (interactive "e") (setq lost-focus t)))"#,
         ).unwrap();
         let host = Rc::new(RefCell::new(prompt::Shared::default()));
-        let engine = RefCell::new(romacs_layout::LayoutEngine::new().unwrap());
         let root = vm.selected_root_id();
         queue(&host).extend([true, false].map(|focused| InputEvent::WindowFocus { focused, emacs_frame_id: root }));
         let next = |vm: &mut Vm| {
             let event = queue(&host).pop_front().unwrap();
-            roots::window_event(vm, &host, &engine, &event, root)
+            roots::window_event(vm, &event, root)
         };
         let error = next(&mut vm).unwrap_err();
         assert!(error.to_lowercase().contains("quit"), "{error}");

@@ -118,6 +118,14 @@
     (romacs-agent-claude-title-tests--say session "please fix the parser")
     (should (equal '("please fix the parser") (romacs-agent-claude-title-tests--asked)))))
 
+(ert-deftest romacs-agent-claude-title-after-notice ()
+  (romacs-agent-claude-title-tests--with t
+    (romacs-agent-claude-title-tests--say session "Notice" "romacsNotice"
+                                          (romacs-mcp--object "from" "Romacs" "state" "scheduled" "text" "Notice"))
+    (should-not (romacs-agent-claude-title-tests--asked))
+    (romacs-agent-claude-title-tests--say session "Review this" "romacsNotice" :null "romacsOwn" "renew-continue")
+    (should (equal '("Review this") (romacs-agent-claude-title-tests--asked)))))
+
 (ert-deftest romacs-agent-claude-title-leaves-codex-naming-alone ()
   (romacs-agent-claude-title-tests--with t
     (setf (romacs-agent-harness session) 'codex)

@@ -339,6 +339,50 @@ fn a_mark_that_changed_draws_its_row_anew_and_no_other() {
     }
 }
 
+#[test]
+fn pane_dim_fades_text_but_preserves_images_and_surfaces() {
+    let mut h = try_harness().expect("pane compositing requires a GPU adapter");
+    let texture = romacs_renderer_wgpu::renderer::external_surfaces::texture(h.renderer.device(), (8, 8), wgpu::TextureFormat::Bgra8UnormSrgb);
+    paint_surface(&h, &texture, [0, 0, 0, 255]);
+    h.renderer.install_external_surface(SURFACE, texture).expect("installed");
+    upload_test_image(&mut h.renderer, 1, (2, 2), [0, 0, 0, 255].repeat(4));
+
+    let scale = 1.25;
+    h.renderer.set_scale_factor(scale);
+    let mut frame = band_frame(scale, 12.0, 0, 0, true);
+    frame.background = Color::rgb(0.8, 0.8, 0.8);
+    let mut builder = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    builder.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    let at = (40.0, 0.0, builder.slot_row(0.0));
+    builder.add_image((ImageId::new(1), ImageSourceRect::FULL), at, (8.0, 9.0), Rect::new(40.0, 0.0, 8.0, 9.0), FaceId::new(0));
+    frame.window_cursors.push(WindowCursor {
+        x: 12.0, y: 0.0, width: 4.0, height: 12.0, style: CursorStyle::Bar(2.0), active: false,
+        ..frame_with_cursor(Color::BLUE).window_cursors[0]
+    });
+    // At 1.25x the shared edge snaps from 63.75 to 64 device pixels.
+    frame.window_cursors.push(WindowCursor { x: 51.0, window_id: DisplayWindowId::new(2), active: true, ..frame.window_cursors[0] });
+    frame.panes.push(Pane { bounds: Rect::new(0.0, 0.0, 51.0, frame.height), radius: 0.0, edge: None, dim: 0.0 });
+    let mut rows = RowCache::default();
+    let (_, lit) = through_rows(&mut h, &mut rows, &frame, scale, true);
+    frame.panes[0].dim = 0.12;
+    let (_, dim) = through_rows(&mut h, &mut rows, &frame, scale, true);
+    let media = |pixels: &[u8]| [px(pixels, 30, 4), px(pixels, 55, 4)];
+    assert_eq!(media(&lit), [[0, 0, 0, 255]; 2]);
+    assert_eq!(media(&dim), media(&lit), "surface and image should stay black");
+    assert!((0..10).any(|y| (0..7).any(|x| {
+        let ink = px(&lit, x, y);
+        ink[1] > px(&lit, 10, y)[1] && ink != px(&dim, x, y)
+    })), "the letter should be dimmed");
+    assert_eq!(px(&dim, 16, 5), px(&dim, 16, 13), "the cursor beside the image dims uniformly");
+    assert_eq!(px(&dim, 65, 5), px(&lit, 65, 5), "the adjoining pane's cursor stays lit");
+    frame.window_cursors.clear();
+    let mut builder = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    builder.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::ModeLine, None);
+    builder.add_stretch((0.0, 9.0, builder.slot_row(9.0)), (64.0, 12.0), BAND, FaceId::new(0), StretchLook::default());
+    let (_, bar) = through_rows(&mut h, &mut rows, &frame, scale, false);
+    assert_eq!(px(&bar, 30, 11), px(&bar, 30, 12), "the mode line starts at 11.25 device pixels");
+}
+
 /// A row that shows another image, another part of it or another surface in
 /// the same box is not the row kept for the old one.
 #[test]

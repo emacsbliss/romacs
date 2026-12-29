@@ -182,11 +182,23 @@ A keymap alist is a list of cons cells (VAR . MAP) where each keymap
 may occur only once, but where the variables may be repeated
 \(e.g., (VAR . MAP1) (VAR . MAP2) is allowed). The order matters,
 with the highest priority keymaps being listed first."
-  (let (result)
-    (dolist (sequence sequences)
-      (dolist (elt sequence)
-        (unless (rassq (cdr-safe elt) result)
-          (push elt result))))
+  (let ((total 0)
+        result)
+    (dolist (seq sequences)
+      (setq total (+ total (length seq))))
+    (if (> total 24)
+        (let ((seen (make-hash-table :test #'eq :size total)))
+          (dolist (sequence sequences)
+            (dolist (elt sequence)
+              (let ((map (cdr-safe elt)))
+                (unless (gethash map seen)
+                  (when (consp elt)
+                    (puthash map t seen))
+                  (push elt result))))))
+      (dolist (sequence sequences)
+        (dolist (elt sequence)
+          (unless (rassq (cdr-safe elt) result)
+            (push elt result)))))
     (nreverse result)))
 
 (defun evil-plist-delete (prop plist)

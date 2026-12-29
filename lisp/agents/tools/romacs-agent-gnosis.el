@@ -60,6 +60,8 @@
 (declare-function gnosis-agent-content-vocabulary "gnosis-agent-content" (kind &key limit cursor))
 (declare-function gnosis-agent-content-source "gnosis-agent-content" (id))
 (declare-function gnosis-agent-content-encounter "gnosis-agent-content" ())
+(declare-function gnosis-agent-notes-sync "gnosis-agent-notes" (&optional files))
+(declare-function gnosis-nodes-refresh "gnosis-nodes-index" ())
 (declare-function gnosis-agent-content-preview "gnosis-agent-content" (owner changes))
 (declare-function gnosis-agent-content-apply "gnosis-agent-content" (plan))
 (declare-function gnosis-agent-content-create "gnosis-agent-content" (cards &key dry-run))
@@ -396,6 +398,11 @@ as an ordinary thema on explicit request)."
   "Dispatch `gnosis_content' ACTION with JSON ARGUMENTS."
   (require 'gnosis-agent-content)
   (pcase action
+    ("sync"
+     (require 'gnosis-agent-notes)
+     (gnosis-agent-notes-sync
+      (when-let* ((files (romacs-mcp-arg arguments "files")))
+        (romacs-agent-gnosis--list files #'stringp "files"))))
     ("search"
      (romacs-agent-gnosis--paged
       (gnosis-agent-content-search :text (or (romacs-mcp-arg arguments "text") "")
@@ -408,29 +415,37 @@ as an ordinary thema on explicit request)."
        (unless (vectorp ids) (user-error "ids must be an array"))
        (gnosis-agent-content-fetch (vconcat (romacs-agent-gnosis--list ids #'stringp "ids")))))
     ("vocabulary"
+     ;; Not between pages: a change would end the cursor.
+     (unless (romacs-mcp-arg arguments "cursor") (gnosis-nodes-refresh))
      (romacs-agent-gnosis--paged
       (gnosis-agent-content-vocabulary (romacs-agent-gnosis--req-string arguments "kind")
                                        :limit (or (romacs-mcp-arg arguments "limit") 100)
                                        :cursor (romacs-agent-gnosis--value-of (gethash "cursor" arguments)))
       :next))
-    ("source" (gnosis-agent-content-source (romacs-agent-gnosis--req-string arguments "id")))
+    ("source"
+     (gnosis-nodes-refresh)
+     (gnosis-agent-content-source (romacs-agent-gnosis--req-string arguments "id")))
     ("encounter" (gnosis-agent-content-encounter))
-    ("preview" (romacs-agent-gnosis--content-preview arguments))
+    ("preview"
+     (gnosis-nodes-refresh)
+     (romacs-agent-gnosis--content-preview arguments))
     ("apply" (gnosis-agent-content-apply (romacs-agent-gnosis--value-of (romacs-agent-gnosis--req-string arguments "plan-token"))))
     (_ (user-error "Unknown gnosis_content action: %s" action))))
 
 (romacs-agent-gnosis--register
  "gnosis_content"
  "Inspect and organize Gnosis content (tags, sources, search, atomic preview/apply). \
-Actions: search (literal text, optional tag, source-id, limit, cursor token), fetch (decimal-string ids \
+Actions: sync (call after writing, moving or deleting notes: indexes what changed; optional files, else \
+the changed ones -> each note's nodes with the count of cards citing them, broken-links, problems such as \
+an ID another note has), search (cards: literal text, optional tag, source-id, limit, cursor token), fetch (decimal-string ids \
 up to 500), vocabulary (kind \"tags\" or \"sources\", optional limit, cursor), source (indexed Org subtree \
 by id), encounter (read-only metadata of running native encounter), preview (owner from fetch + changes \
 [{id, revision, add-tags?, remove-tags?, add-sources?, remove-sources?}] -> plan + plan-token), \
 apply (atomically apply plan-token)."
- '(("search" "text" "tag" "source-id" "limit" "cursor") ("fetch" "ids")
+ '(("sync" "files") ("search" "text" "tag" "source-id" "limit" "cursor") ("fetch" "ids")
    ("vocabulary" "kind" "limit" "cursor") ("source" "id") ("encounter")
    ("preview" "owner" "changes") ("apply" "plan-token"))
- '(("ids" . "array") ("text" . "string") ("tag" . "string") ("source-id" . "string")
+ '(("files" . "array") ("ids" . "array") ("text" . "string") ("tag" . "string") ("source-id" . "string")
    ("kind" . "string") ("id" . "string") ("limit" . "integer") ("cursor" . "string")
    ("owner" . "string") ("changes" . "array") ("plan-token" . "string"))
  #'romacs-agent-gnosis--content)
@@ -672,7 +687,8 @@ plan-token), card_save (save plan-token idempotently)."
 
 (defconst romacs-agent-gnosis--study-note
   "Study workspace (Gnosis notes). Read any local AGENTS.md conventions before editing. \
-Keep notes as Org files with stable `[[id:...][...]]' links. Stage flashcards for learner \
+Keep notes as Org files with stable `[[id:...][...]]' links. After editing notes call `gnosis_content` \
+(`action: \"sync\"`, `files`) and fix the problems and broken links it reports. Stage flashcards for learner \
 approval via `gnosis_cards` (`action: \"propose\"`, check duplicates first with `action: \"check\"`; \
 never `create` unless explicitly asked); the learner reviews drafts in `M-x gnosis-inbox`. \
 Use `gnosis_study` (`action: \"schedule\"` for what is due), `gnosis_content`, `gnosis_model`, \

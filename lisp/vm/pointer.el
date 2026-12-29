@@ -190,20 +190,13 @@ the window's tab line; Rust keeps its text as painted
       (romacs--pane-header-string-at (nth 0 position) (car (nth 2 position)))
     (romacs--line-string-at position)))
 
+(declare-function romacs--window-line-string-at "prims/bars.rs" (window header x))
+
 (defun romacs--line-string-at (position)
   "The (STRING . INDEX) of POSITION in a window's mode line or header
 line (`romacs--band-string-at')."
-  (let* ((window (nth 0 position)) (x (car (nth 2 position)))
-         (format (window-parameter window (if (eq (nth 1 position) 'mode-line) 'mode-line-format 'header-line-format)))
-         (string (format-mode-line (or format (buffer-local-value (if (eq (nth 1 position) 'mode-line) 'mode-line-format 'header-line-format)
-                                                                   (window-buffer window)))
-                                   t window))
-         (low 0) (high (length string)))
-    ;; The largest index whose text before it is no wider than X.
-    (while (> (- high low) 1)
-      (let ((middle (/ (+ low high) 2)))
-        (if (<= (string-pixel-width (substring string 0 middle) (window-buffer window)) x) (setq low middle) (setq high middle))))
-    (and (< 0 (length string)) (<= x (string-pixel-width string (window-buffer window))) (cons string low))))
+  (romacs--window-line-string-at (car position) (eq (nth 1 position) 'header-line)
+                                 (car (nth 2 position))))
 
 (defun romacs--pointer-event (pointer)
   "The mouse event of host event POINTER, (romacs-pointer PREFIX BASE X Y

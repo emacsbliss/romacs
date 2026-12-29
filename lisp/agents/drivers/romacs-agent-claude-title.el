@@ -33,7 +33,7 @@ Written beside its turn, not as a startup step: no message waits for it."
               (prompt (plist-get (plist-get event :state) :naming)))
     (romacs-agent--apply-driver-state session '(:naming nil))
     (when (and romacs-agent-claude-auto-title (romacs-agent--live-p session)
-               (memq (romacs-agent-title-auto session) '(t prompt)))
+               (eq (romacs-agent-title-auto session) 'prompt))
       (with-demoted-errors "romacs-agent: asking for a title: %S"
         (romacs-agent--line session (romacs-agent--claude-title-request session prompt))))))
 

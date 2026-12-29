@@ -153,6 +153,47 @@ the buffer as it was once quit."
     (should-not buffer-read-only)
     (should-not (vc-blame-tests--headings))))
 
+(ert-deftest vc-blame-headings-fit-the-narrowest-window ()
+  "One wrapped takes the line numbers of the lines below it."
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--commit root "f.txt" "a\n" (make-string 300 ?s))
+    (vc-ops-tests--commit root "f.txt" "a\nb\n" (make-string 300 ?t))
+    (save-window-excursion
+      (delete-other-windows)
+      (find-file (expand-file-name "f.txt" root))
+      (vc-blame)
+      (vc-blame-tests--wait)
+      (cl-flet ((widest () (apply #'max (mapcar #'string-width (vc-blame-tests--headings))))
+                (resized () (run-hook-with-args 'window-size-change-functions (selected-window))))
+        (let ((wide (widest)))
+          (should (<= 40 wide (window-body-width)))
+          (split-window-right)
+          (resized)
+          (should (<= (widest) (window-body-width)))
+          (delete-other-windows)
+          (resized)
+          (should (= (widest) wide)))))))
+
+(ert-deftest vc-blame-headings-drawn-together-have-one-width ()
+  "Those that come at once, and all at a refit: the width it then remembers."
+  (with-temp-buffer
+    (insert "a\nb\nc\n")
+    (setq vc-blame--starts (vc-blame--line-starts) vc-blame--times (list 0 nil nil)
+          vc-blame--headings (make-hash-table :test #'equal))
+    (let* ((room 70)
+           (widths (lambda () (seq-uniq (mapcar #'string-width (vc-blame-tests--headings))))))
+      ;; Each measurement finds less room than the one before.
+      (cl-letf (((symbol-function 'romacs-fit-columns) (lambda () (cl-decf room 4))))
+        (romacs-fit-watch #'vc-blame--fit)
+        (romacs-fit-draw #'ignore)
+        (vc-blame--came (mapcar (lambda (line) (list :id (format "%040d" line) :line line :count 1 :author "A" :time 0
+                                                     :summary (make-string 90 ?s)))
+                                '(1 2 3)))
+        (should (= (length (vc-blame-tests--headings)) 3))
+        (should (= (length (funcall widths)) 1))
+        (romacs-fit--again)
+        (should (equal (funcall widths) (list romacs-fit--drawn)))))))
+
 (ert-deftest vc-blame-moves-between-stretches ()
   "Next and previous go to the stretches' first lines."
   (vc-blame-tests--with-file
@@ -281,8 +322,9 @@ of its own that quitting kills."
 (ert-deftest vc-blame-annotates-where-nothing-blames ()
   "A file of a backend without blame is annotated instead."
   (vc-blame-tests--with-file
-    (let ((annotated nil))
-      (cl-letf (((symbol-function 'vc-find-backend-function) (lambda (_backend _fn) nil))
+    (let ((annotated nil) (find (symbol-function 'vc-find-backend-function)))
+      (cl-letf (((symbol-function 'vc-find-backend-function)
+                 (lambda (backend fn) (unless (string-search "blame" (symbol-name fn)) (funcall find backend fn))))
                 ((symbol-function 'vc-annotate)
                  (lambda (_file _rev &optional _display-mode _buf _move-point-to _backend)
                    (interactive (list nil nil))

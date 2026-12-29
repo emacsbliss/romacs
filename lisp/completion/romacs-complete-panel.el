@@ -43,6 +43,7 @@
 (require 'romacs-complete-mouse)
 (require 'romacs-complete-preview)
 (require 'romacs-key-hint)
+(require 'romacs-truncate)
 (require 'romacs-ui-card)
 
 ;; Romacs: one panel, as Zed's file finder shows one (its proportions:
@@ -151,15 +152,16 @@ While nerd-icons-completion's mode is on, that package's show instead."
 ;; Romacs: a file candidate shown as a file finder shows it, its name
 ;; first and its directory muted after it.  Only the display changes: the
 ;; candidate itself is what RET and TAB take.
-(defun romacs-complete--dim-directory (cand)
+(defun romacs-complete--file-text (cand room)
   "CAND, a file name, shown as its last component (a trailing separator
-kept) then its directory in `romacs-complete-directory'."
+kept) then its directory in `romacs-complete-directory'.  Names can differ
+only at their ends, so one wider than ROOM columns is cut in its middle."
   (let ((slash (string-match-p "/[^/]+/?\\'" cand)))
     (if (not slash)
-        cand
+        (romacs-truncate-middle cand room)
       (let ((dir (substring cand 0 (1+ slash))))
         (add-face-text-property 0 (length dir) 'romacs-complete-directory 'append dir)
-        (concat (substring cand (1+ slash)) "  " dir)))))
+        (concat (romacs-truncate-middle (substring cand (1+ slash)) room) "  " dir)))))
 
 (defun romacs-complete--display-string (str)
   "Return display STR without display and invisible properties."
@@ -255,13 +257,21 @@ WIDTH columns."
            (cl-position 0 romacs-complete--lines
                         :key (lambda (line) (get-text-property 0 'romacs-complete-index line))))))
 
+(defun romacs-complete--name-room (prefix suffix width)
+  "The columns a name has between PREFIX and SUFFIX in a row of WIDTH.
+Half of what PREFIX leaves is the name's: a wide SUFFIX is what the row's
+end cuts."
+  (let ((room (- width (if (romacs-complete--given) romacs-complete-indent 0)
+                 (string-width (romacs-complete--display-string prefix)))))
+    (max 1 (/ room 2) (- room (string-width (romacs-complete--display-string suffix))))))
+
 (defun romacs-complete--format-candidate (cand prefix suffix index width)
   "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
 In a field it is `romacs-complete-indent' in."
   (when (string-search "\n" cand)
     (setq cand (romacs-complete--truncate-multiline cand width)))
   (when (memq (romacs-complete--metadata-get 'category) '(file project-file))
-    (setq cand (romacs-complete--dim-directory (copy-sequence cand))))
+    (setq cand (romacs-complete--file-text cand (romacs-complete--name-room prefix suffix width))))
   (setq cand (romacs-complete--display-string (concat prefix cand suffix)))
   (when (romacs-complete--given) (setq cand (concat (make-string romacs-complete-indent ?\s) cand)))
   ;; In a field, where RET keeps what is typed, the row has the key that takes it.
@@ -543,12 +553,11 @@ With RESIZE, let the visible minibuffer wrap before recording its height."
 (defun romacs-complete--mode-line-top (root)
   "The top of the mode line of the window the minibuffer was entered
 from, or the ROOT window a layer it was in is anchored to, in ROOT's
-native pixels; or where a layer anchored at ROOT's bottom ends without
-one (`romacs-chrome-bottom', the panel itself excepted)."
+native pixels, or where the native window clips that; or where a layer
+anchored at ROOT's bottom ends without one (`romacs-chrome-bottom', the panel
+itself excepted)."
   (let ((window (romacs-layer-anchored-window (minibuffer-selected-window) root)))
-    (if window
-        (- (nth 3 (window-edges window nil nil t)) (window-mode-line-height window)
-           (window-bottom-divider-width window))
+    (if window (nth 3 (romacs-chrome-window-edges window romacs-complete--layer))
       (romacs-chrome-bottom root romacs-complete--layer))))
 
 (defun romacs-complete--panel-top (root tallest ch)
@@ -729,12 +738,13 @@ the current one's, running `romacs-floater-show-functions' when shown anew."
       (raise-frame frame)
       (run-hook-with-args 'romacs-floater-show-functions frame 'palette))))
 
-(defun romacs-complete--preview-resize (frame)
-  "Refit the active prompt panel and any file preview when FRAME resizes."
+(defun romacs-complete--preview-resize (&optional frame)
+  "Refit the active prompt panel and any file preview.
+FRAME, by default the selected one, had a window change size or move."
   (when-let* ((panel romacs-complete--layer)
               ((frame-live-p panel))
               ((frame-visible-p panel))
-              ((eq frame (frame-parent panel)))
+              ((eq (or frame (selected-frame)) (frame-parent panel)))
               (mini (active-minibuffer-window)))
     (with-current-buffer (window-buffer mini)
       (when (functionp romacs-complete-position)

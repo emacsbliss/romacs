@@ -33,6 +33,7 @@
 ;;; Code:
 
 (require 'pp)
+(require 'path-fit)
 (require 'tabulated-list)
 (require 'text-property-search)
 (require 'fringe) ; for builds --without-x
@@ -1932,9 +1933,40 @@ Don't affect the buffer ring order."
         (save-window-excursion
           (bookmark-bmenu-list)))))
 
+(defun bookmark-bmenu--say-empty ()
+  "Say in a list with no bookmark how to make one, else say nothing.
+The words are no text of the buffer, so no command takes them for a row."
+  (remove-overlays (point-min) (point-max) 'bookmark-bmenu-empty t)
+  ;; A search binds `bookmark-alist' to what it found.
+  (unless (or tabulated-list-entries (default-toplevel-value 'bookmark-alist))
+    (require 'romacs-key-hint)
+    (let ((overlay (make-overlay (point-min) (point-min))))
+      (overlay-put overlay 'bookmark-bmenu-empty t)
+      (overlay-put overlay 'after-string
+                   (concat (make-string (+ tabulated-list-padding 2) ?\s)
+                           (romacs-key-hint "No bookmarks yet.  \\[bookmark-set] in a file makes one." 'romacs-ui-muted))))))
+
+(defun bookmark-bmenu--typed-p ()
+  "Whether a bookmark has a type to show, one that a search leaves out too."
+  (seq-some (lambda (record) (not (member (bookmark-type-from-full-record record) '(nil ""))))
+            (append bookmark-alist (default-toplevel-value 'bookmark-alist))))
+
+(defun bookmark-bmenu--format (typed)
+  "The list's `tabulated-list-format', with a column of types if TYPED."
+  `[("" 1) ;; Space to add "*" for bookmark with annotation
+    ("Bookmark Name"
+     ,bookmark-bmenu-file-column bookmark-bmenu--name-predicate)
+    ,@(if typed
+          `(("Type" ,bookmark-bmenu-type-column-width bookmark-bmenu--type-predicate)))
+    ,@(if bookmark-bmenu-toggle-filenames
+          '(("File" 0 bookmark-bmenu--file-predicate)))])
+
 (defun bookmark-bmenu--revert ()
   "Re-populate `tabulated-list-entries'."
-  (let (entries)
+  (let* ((typed (bookmark-bmenu--typed-p)) (format (bookmark-bmenu--format typed)) entries)
+    ;; The same columns keep the widths they were given.
+    (unless (equal (mapcar #'car format) (mapcar #'car tabulated-list-format))
+      (setq tabulated-list-format format))
     (dolist (full-record (bookmark-maybe-sort-alist))
       (let* ((name       (bookmark-name-from-full-record full-record))
              (type       (bookmark-type-from-full-record full-record))
@@ -1951,17 +1983,16 @@ Don't affect the buffer ring order."
                                   'follow-link t
                                   'help-echo "mouse-2: go to this bookmark in other window")
                     name)
-                 ,(or type "")
+                 ,@(if typed (list (or type "")))
                  ,@(if bookmark-bmenu-toggle-filenames
-                       (list location))])
+                       (list (path-fit-text location)))])
               entries)))
     ;; The value of `bookmark-sort-flag' might have changed since the
     ;; last time the buffer contents were generated, so re-check it.
-    (cond ((eq bookmark-sort-flag t)
+    (cond ((not (memq bookmark-sort-flag '(nil last-modified)))
            (setq tabulated-list-sort-key '("Bookmark Name" . nil)
                  tabulated-list-entries entries))
-          ((or (null bookmark-sort-flag)
-               (eq bookmark-sort-flag 'last-modified))
+          (t
            (setq tabulated-list-sort-key nil)
            ;; And since we're not sorting by bookmark name, show bookmarks
            ;; according to order of creation, with the most recently
@@ -1984,7 +2015,8 @@ Don't affect the buffer ring order."
     ;; indicator will be shown in the named column, but if it's
     ;; nil then the indicator will not be shown.
     (tabulated-list-init-header))
-  (tabulated-list-print t))
+  (tabulated-list-print t)
+  (bookmark-bmenu--say-empty))
 
 ;;;###autoload
 (defun bookmark-bmenu-get-buffer ()
@@ -2078,19 +2110,14 @@ At any time you may use \\[revert-buffer] to go back to sorting by creation orde
   (setq buffer-read-only t)
   ;; FIXME: The header could also display the current default bookmark file
   ;; according to `bookmark-bookmarks-timestamp'.
-  (setq tabulated-list-format
-        `[("" 1) ;; Space to add "*" for bookmark with annotation
-          ("Bookmark Name"
-           ,bookmark-bmenu-file-column bookmark-bmenu--name-predicate)
-          ("Type" ,bookmark-bmenu-type-column-width bookmark-bmenu--type-predicate)
-          ,@(if bookmark-bmenu-toggle-filenames
-                '(("File" 0 bookmark-bmenu--file-predicate)))])
+  (setq tabulated-list-format (bookmark-bmenu--format (bookmark-bmenu--typed-p)))
   (setq tabulated-list-padding bookmark-bmenu-marks-width)
   (when (and bookmark-sort-flag
              (not (eq bookmark-sort-flag 'last-modified)))
     (setq tabulated-list-sort-key '("Bookmark Name" . nil)))
   (add-hook 'tabulated-list-revert-hook #'bookmark-bmenu--revert nil t)'
   (setq revert-buffer-function 'bookmark-bmenu--revert)
+  (path-fit-setup)
   (tabulated-list-init-header))
 
 
@@ -2198,11 +2225,20 @@ If the annotation does not exist, do nothing."
     (setq buffer-read-only t)))
 
 
+(defun bookmark-bmenu--mark-row (tag step)
+  "Put TAG on this line's bookmark, then move by STEP, 1 or -1 lines.
+A keyboard macro that repeats it ends where there is no other bookmark."
+  (when (and (> step 0) (eobp)) (romacs-list-stop step))
+  (bookmark-bmenu-ensure-position)
+  (tabulated-list-put-tag tag)
+  (unless (zerop (forward-line step)) (romacs-list-stop step))
+  (romacs-list-ensure-row))
+
+
 (defun bookmark-bmenu-mark ()
   "Mark bookmark on this line to be displayed by \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-select]."
   (interactive nil bookmark-bmenu-mode)
-  (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag ">" t))
+  (bookmark-bmenu--mark-row ">" 1))
 
 
 (defun bookmark-bmenu-mark-all ()
@@ -2381,19 +2417,15 @@ Optional BACKUP means move up."
   ;; any flags to reset according to circumstances?  How about a
   ;; flag indicating whether this bookmark is being visited?
   ;; well, we don't have this now, so maybe later.
-  (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag " ")
-  (forward-line (if backup -1 1)))
+  (bookmark-bmenu--mark-row " " (if backup -1 1)))
 
 
 (defun bookmark-bmenu-backup-unmark ()
   "Move up and cancel all requested operations on bookmark on line above."
   (interactive nil bookmark-bmenu-mode)
-  (forward-line -1)
+  (unless (zerop (forward-line -1)) (romacs-list-stop -1))
   (bookmark-bmenu-ensure-position)
-  (bookmark-bmenu-unmark)
-  (forward-line -1)
-  (bookmark-bmenu-ensure-position))
+  (tabulated-list-put-tag " "))
 
 
 (defun bookmark-bmenu-unmark-all ()
@@ -2410,16 +2442,14 @@ Optional BACKUP means move up."
   "Mark bookmark on this line to be deleted.
 To carry out the deletions that you've marked, use \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-execute-deletions]."
   (interactive nil bookmark-bmenu-mode)
-  (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag "D" t))
+  (bookmark-bmenu--mark-row "D" 1))
 
 
 (defun bookmark-bmenu-delete-backwards ()
   "Mark bookmark on this line to be deleted, then move up one line.
 To carry out the deletions that you've marked, use \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-execute-deletions]."
   (interactive nil bookmark-bmenu-mode)
-  (bookmark-bmenu-delete)
-  (forward-line -2))
+  (bookmark-bmenu--mark-row "D" -1))
 
 
 (defun bookmark-bmenu-delete-all ()

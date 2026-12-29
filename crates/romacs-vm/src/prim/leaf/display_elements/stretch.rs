@@ -36,12 +36,13 @@ impl Source<'_, '_> {
         if self.leaf.pair(spec).is_none_or(|(car, _)| car != s.space) { return None; }
         let plist = self.leaf.pair(spec).map_or(Value::NIL, |(_, p)| p);
         let column = self.view.column;
-        if self.leaf.plist_value(plist, s.width) == Value::NIL
+        let width = self.leaf.plist_value(plist, s.width);
+        if width == Value::NIL
             && let Some(factor) = self.leaf.number_value(self.leaf.plist_value(plist, s.relative_width)).filter(|&f| f > 0.0) {
             return Some(StretchWidth::Width { width: px::truncate64(factor * px::signed64(column)), zero_ok: false });
         }
         let origin = Origin { charpos: self.view.begv, string: Value::NIL, strpos: None, from_display: true, text_area: true, whitespace_under: false };
-        Some(match self.stretch_shape(spec, origin) {
+        Some(match self.space_shape(plist, width, origin) {
             Ok(Shape::Stretch { width, .. }) => width,
             Ok(Shape::RelativeStretch { factor, .. }) => StretchWidth::Width { width: px::truncate64(factor * px::signed64(column)), zero_ok: true },
             Ok(_) | Err(_) => StretchWidth::Width { width: column, zero_ok: false },
@@ -52,7 +53,6 @@ impl Source<'_, '_> {
     pub(super) fn stretch_shape(&mut self, spec: Value, origin: Origin) -> R<Shape> {
         let s = self.syms;
         let plist = self.leaf.pair(spec).map_or(Value::NIL, |(_, p)| p);
-        let rule = self.stretch_rule(plist);
         let width = self.leaf.plist_value(plist, s.width);
         // shr-indent expresses indentation in the displayed face's
         // width. The font host measures its space in that face.
@@ -62,6 +62,12 @@ impl Source<'_, '_> {
         {
             return Ok(Shape::RelativeStretch { factor, c: 0x20 });
         }
+        self.space_shape(plist, width, origin)
+    }
+
+    fn space_shape(&mut self, plist: Value, width: Value, origin: Origin) -> R<Shape> {
+        let s = self.syms;
+        let rule = self.stretch_rule(plist);
         if width != Value::NIL && let Some(tem) = self.pixels(width, &mut Alignment::Width)? {
             return Ok(Shape::Stretch { width: self.fixed_space(plist, px::truncate64(tem), true), rule });
         }
@@ -204,7 +210,7 @@ impl Source<'_, '_> {
         if self.leaf.kind(prop) == Kind::Symbol {
             let name = self.leaf.symbol_name(prop)?;
             // visual-wrap combines a pixel offset and (N . width) columns.
-            if name == "width" { return Ok(Some(px::signed64(self.view.column))); }
+            if name == "width" { return Ok(Some(px::signed64(self.view.font_width))); }
             if prop == s.height || matches!(name.as_str(), "in" | "mm" | "cm") { return Ok(None); }
             if let Some(width) = self.window_element(prop, alignment) { return Ok(Some(width)); }
             self.leaf.vm.note_unknown();

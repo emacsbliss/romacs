@@ -6,11 +6,14 @@
 (require 'json)
 (require 'romacs-agent)
 (require 'romacs-agent-claude)
+(require 'romacs-agent-codex)
+(require 'romacs-agent-task-read)
 (require 'romacs-agent-agy)
 (require 'romacs-agent-log)
 (require 'romacs-agent-service)
 (require 'romacs-agent-test-ring)
 (require 'romacs-agent-test-state)
+(require 'romacs-agent-test-stored)
 
 (defun romacs-agent-switched-tests--agy-turn (seq n)
   "An agy turn N's journal lines from SEQ on: its prompt, reply and end."
@@ -92,6 +95,154 @@ its journal holds, though that begins past record 1; Claude's come before."
             (should (= (how-many "claude prompt" (point-min) (point-max)) 1))
             (should (string-match-p "claude prompt\\(?:.\\|\n\\)*agy reply 1\\(?:.\\|\n\\)*agy reply 4" (buffer-string)))))
       (when (buffer-live-p chat) (kill-buffer chat))
+      (delete-directory root t))))
+
+(defun romacs-agent-switched-tests--remote (session upto)
+  "Read all pages of SESSION through UPTO on one connection."
+  (let ((ops (list :index (list nil) :unit-budget 1000000 :live-peer-p #'always
+                   :epoch (lambda (_) 1) :adapter #'symbol-name :bounded (lambda (evs _) (romacs-agent-service--bounded evs))))
+        pages)
+    (while upto
+      (should (length< pages 5))
+      (let* ((reply (romacs-agent-test-history-read nil ops session upto nil 3 100))
+             (from (gethash "from" reply)))
+        (should (eq (gethash "reset" reply) :false))
+        (push (json-serialize (gethash "units" reply)) pages)
+        (setq upto (and (integerp from) (1- from)))))
+    (apply #'concat pages)))
+
+(defun romacs-agent-switched-tests--rows (text)
+  "Read the fixture's prompt and gap rows from TEXT in order."
+  (let ((pos 0) rows)
+    (while (string-match "Turn [123]\\|log missing\\|Gap in history" text pos)
+      (push (match-string 0 text) rows)
+      (setq pos (match-end 0)))
+    (nreverse rows)))
+
+(defun romacs-agent-switched-tests--read (session reader)
+  "What READER shows of SESSION, and how many failures it reports."
+  (let* ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+         (text
+          (pcase reader
+            ('task (json-serialize (gethash "items" (romacs-agent-task-read session (romacs-mcp--object)))))
+            ('remote (romacs-agent-switched-tests--remote session 0))
+            ('chat
+             (let ((chat (romacs-agent-log-chat session)))
+               (unwind-protect
+                   (with-current-buffer chat
+                     (cl-loop repeat 5 while romacs-agent-log--from do (romacs-agent-log-earlier))
+                     (should-not romacs-agent-log--from)
+                     (buffer-substring-no-properties (point-min) (point-max)))
+                 (kill-buffer chat)))))))
+    (list (romacs-agent-switched-tests--rows text)
+          (gethash (list (romacs-agent-harness session) "unreadable") romacs-agent--audit-counts 0))))
+
+(defun romacs-agent-switched-tests--runs (root harness bad state)
+  "Write three HARNESS logs under ROOT with BAD in STATE, returning their session."
+  (let ((session (romacs-agent--make :id "neighbours" :harness harness :config-dir root
+                                     :harness-session "3" :cwd root :state 'ended))
+        segments)
+    (dolist (id '("1" "2" "3"))
+      (push (list :id id :harness harness :config-dir root) segments)
+      (let ((path (expand-file-name id root)))
+        (when (file-exists-p path) (delete-file path))
+        (unless (and (equal id bad) (eq state 'gone))
+          (with-temp-file path
+            (unless (and (equal id bad) (eq state 'empty))
+              (insert (format (if (eq harness 'claude)
+                                  "{\"type\":\"user\",\"message\":{\"content\":\"Turn %s\"}}\n"
+                                "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Turn %s\"}}\n")
+                              id)))))))
+    (romacs-agent--set-segments session (nreverse segments))
+    session))
+
+(ert-deftest romacs-agent-switched-each-log-stands-alone ()
+  "A named log can disappear after lookup. Its neighbours still page in order."
+  (let ((root (make-temp-file "neighbours" t))
+        (readable (symbol-function 'file-readable-p))
+        (romacs-agent-log--chats (make-hash-table :test #'equal))
+        mismatches)
+    (unwind-protect
+        (dolist (harness '(codex claude))
+          (dolist (bad '("3" "2" "1"))
+            (dolist (state '(gone empty failed))
+              (let ((session (romacs-agent-switched-tests--runs root harness bad state))
+                    (denied (and (eq state 'failed) (expand-file-name bad root))))
+                (cl-letf (((symbol-function 'romacs-agent-history--find-from)
+                           (lambda (_h _dir id _cwd) (expand-file-name id root)))
+                          ((symbol-function 'file-readable-p)
+                           (lambda (file) (and (not (equal denied file)) (funcall readable file)))))
+                  (dolist (reader '(chat task remote))
+                    ;; A task read covers only the current conversation.
+                    (let* ((ids (if (eq reader 'task) '("3") '("1" "2" "3")))
+                           (rows (cl-loop for id in ids
+                                          for row = (if (equal id bad)
+                                                        (pcase state ('gone "log missing") ('failed "Gap in history"))
+                                                      (concat "Turn " id))
+                                          when row collect row))
+                           (actual (romacs-agent-switched-tests--read session reader)))
+                      (unless (equal actual (list rows (if (member "Gap in history" rows) 1 0)))
+                        (push (list harness bad state reader actual) mismatches)))))))))
+      (delete-directory root t))
+    (should-not mismatches)))
+
+(ert-deftest romacs-agent-switched-remote-overlap ()
+  "A late journal can start inside a readable older log."
+  (let ((root (make-temp-file "overlap" t))
+        (file-name-handler-alist nil) ; Write the broken archive literally.
+        (romacs-agent--audit-counts (make-hash-table :test #'equal)))
+    (unwind-protect
+        (let ((session (romacs-agent-switched-tests--runs root 'codex "3" 'gone)))
+          (setf (romacs-agent-dir session) root (romacs-agent-seq session) 2)
+          (with-temp-file (expand-file-name "3.zst" root) (insert "corrupt"))
+          (with-temp-file (expand-file-name "journal.jsonl" root)
+            (insert "{\"seq\":2,\"in\":{\"method\":\"turn/start\",\"romacsRequest\":2,"
+                    "\"params\":{\"input\":[{\"type\":\"text\",\"text\":\"Turn 2\"}]}}}\n"))
+          (cl-letf (((symbol-function 'romacs-agent-history--find-from)
+                     (lambda (_h _dir id _cwd) (expand-file-name id root))))
+            (should (equal (romacs-agent-switched-tests--rows (romacs-agent-switched-tests--remote session 2))
+                           '("Turn 1" "Turn 2" "Gap in history")))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-switched-import-before-first-turn ()
+  "Until a new log has turns, the imported conversation is still visible."
+  (let ((root (make-temp-file "import" t))
+        (romacs-agent-log--chats (make-hash-table :test #'equal))
+        mismatches)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-history--find-from)
+                   (lambda (_h _dir id _cwd) (expand-file-name id root))))
+          (dolist (harness '(claude codex))
+            (dolist (state '(empty header gone))
+              (let* ((session (romacs-agent-switched-tests--runs root harness "3" state))
+                     (expected (if (eq state 'gone) '("Turn 1" "log missing") '("Turn 1"))))
+                (setf (romacs-agent-imported session) (list :harness harness :path (expand-file-name "1" root)))
+                (romacs-agent--set-segments session (last (romacs-agent-segments session)))
+                (when (eq state 'header)
+                  (with-temp-file (expand-file-name "3" root)
+                    (insert (if (eq harness 'claude)
+                                "{\"type\":\"file-history-snapshot\",\"snapshot\":{}}\n"
+                              "{\"type\":\"session_meta\",\"payload\":{\"id\":\"3\"}}\n"))))
+                (let ((actual (romacs-agent-switched-tests--read session 'chat)))
+                  (unless (equal actual (list expected 0))
+                    (push (list harness state actual) mismatches)))))))
+      (delete-directory root t))
+    (should-not mismatches)))
+
+(ert-deftest romacs-agent-switched-empty-log-keeps-late-journal ()
+  (let* ((root (make-temp-file "late-journal" t))
+         (log (expand-file-name "empty" root))
+         (session (romacs-agent--make :id "late" :harness 'claude :cwd root :dir root :state 'ended :seq 2)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-history-segment-plan)
+                   (lambda (_) (list (list :kind 'paged :harness 'claude :paths (list log))))))
+          (with-temp-file log)
+          (with-temp-file (expand-file-name "journal.jsonl" root)
+            (insert "{\"seq\":2,\"in\":{\"type\":\"user\",\"romacsRequest\":1,\"message\":{\"role\":\"user\",\"content\":\"Turn 1\"}}}\n"))
+          (should (string-search "Turn 1" (romacs-agent-switched-tests--remote session 2)))
+          (romacs-agent-test-with-store
+            (romacs-agent-test-import session)
+            (should (equal (romacs-agent-switched-tests--read session 'chat) '(("Turn 1") 0)))))
       (delete-directory root t))))
 
 (provide 'romacs-agent-switched-history-tests)

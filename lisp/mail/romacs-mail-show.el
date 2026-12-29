@@ -100,9 +100,11 @@ a bad-signature warning gets priority."
               (propertize (format " %d" att-count) 'face 'romacs-mail-count)))))
 
 (defun romacs-mail-show--window-width ()
-  "Return target column width for fitting message header strips."
-  (let ((win (get-buffer-window (current-buffer))))
-    (max 20 (- (if win (window-body-width win) (frame-width)) 4))))
+  "Return target column width for fitting message header strips: that of the
+narrowest window, as all show the same text.  A hidden frame's count too:
+showing it again changes no size."
+  (let ((windows (get-buffer-window-list nil nil t)))
+    (max 20 (- (if windows (apply #'min (mapcar #'window-max-chars-per-line windows)) (frame-width)) 4))))
 
 (defun romacs-mail-show--build-header-line (msg expanded sig-status sig-info max-w)
   "Build a single-line header strip for MSG fitting inside MAX-W columns.
@@ -151,15 +153,14 @@ and tag chips when collapsed."
 (defun romacs-mail-show--insert-field (label value)
   "Insert a message detail header line for LABEL and VALUE when non-empty."
   (when (and (stringp value) (not (string-empty-p value)))
-    (insert "  "
-            (propertize (concat label ": ") 'face 'romacs-mail-header-label)
+    (insert (propertize (concat label ": ") 'face 'romacs-mail-header-label)
             (propertize value 'face 'romacs-mail-header-value)
             "\n")))
 
 (defun romacs-mail-show--insert-tags (msg)
   "Insert a line of MSG's tags, when it has any."
   (when-let* ((tags (romacs-mail-message-tags msg)))
-    (insert "  " (propertize "Tags: " 'face 'romacs-mail-header-label)
+    (insert (propertize "Tags: " 'face 'romacs-mail-header-label)
             (romacs-mail-format-tags tags) "\n")))
 
 (defun romacs-mail-show--insert-attachments (msg)
@@ -174,8 +175,7 @@ and tag chips when collapsed."
                (size-str (if (integerp size) (file-size-human-readable size) ""))
                (icon (romacs-mail-icon 'mail-attach 'romacs-mail-attachment))
                (start (point)))
-          (insert "  "
-                  (if (string-empty-p icon) "" (concat icon " "))
+          (insert (if (string-empty-p icon) "" (concat icon " "))
                   (propertize name 'face 'romacs-mail-attachment)
                   "  "
                   (propertize (format "%s (%s)" ctype size-str) 'face 'romacs-mail-muted)
@@ -228,20 +228,17 @@ and tag chips when collapsed."
   "Commands the thread header line names as space permits, in order.")
 
 (defun romacs-mail-show--header-line (subject max-w)
-  "Build thread header line for SUBJECT with whole key hints fitting MAX-W."
+  "The header line for SUBJECT and the key hints there is room for in MAX-W.
+SUBJECT is cut for the first of them alone."
   (let* ((icon (romacs-mail-icon 'mail 'romacs-mail-section))
          (prefix (if (string-empty-p icon) " " (concat " " icon " ")))
          (avail (- max-w (string-width prefix)))
-         (whole (ceiling (* 1.1 (string-width subject))))
-         (subject (if (<= (+ whole 3 24) avail)
-                      subject
-                    (romacs-mail-truncate-width subject (max 8 (floor (* 0.6 avail) 1.1)))))
-         (subj-str (concat prefix (romacs-mail-message-subject-heading subject)))
-         (room (- avail (ceiling (* 1.1 (string-width subject))) 3))
-         (hints (if (> room 6)
-                    (romacs-key-hints romacs-mail-show--header-hints 'romacs-mail-muted room)
-                  "")))
-    (romacs-mail-find-escape-header (if (string-empty-p hints) subj-str (concat subj-str "   " hints)))))
+         (first (romacs-key-hints (list (car romacs-mail-show--header-hints)) 'romacs-mail-muted))
+         (subject (romacs-mail-truncate-width subject (max 8 (- avail 3 (string-width first)))))
+         (room (- avail (string-width subject) 3))
+         (hints (if (> room 6) (romacs-key-hints romacs-mail-show--header-hints 'romacs-mail-muted room) "")))
+    (romacs-mail-view-header
+     (concat prefix (romacs-mail-message-subject-heading subject) (unless (string-empty-p hints) "   ") hints))))
 
 (defun romacs-mail-show--text (state width)
   "The text this view has as STATE (`romacs-mail-show--render'), WIDTH wide.
@@ -275,6 +272,7 @@ Return nil once it is."
    (propertize (if one "Loading message...\n" "Loading thread...\n") 'face 'romacs-mail-muted)
    (romacs-mail-show--header-line "(no subject)" (romacs-mail-show--window-width))
    `((romacs-mail-show--thread-id . ,thread) (romacs-mail-show--message-id . ,one)
+     (romacs-mail-desktop-members . ,(unless one (cl-adjoin thread romacs-mail-desktop-members :test #'equal)))
      (romacs-mail-tag-visit . ,(list nil)) (romacs-mail-show--pending-refresh) (romacs-mail-show--number) (romacs-mail-show--messages) (romacs-mail-show--expanded)))
   (when one (romacs-mail-point-drawn)))
 
@@ -328,6 +326,7 @@ stay where they were in their own message while it is there."
     `((romacs-mail-show--messages . ,msgs)
       (romacs-mail-show--thread-id . ,(or (car (member romacs-mail-show--thread-id names)) (car names)))
       (romacs-mail-show--message-id . ,(and romacs-mail-show--message-id (car names)))
+      (romacs-mail-desktop-members . ,(unless romacs-mail-show--message-id names))
       (romacs-mail-show--number . ,(gethash "thread" (car msgs)))
       (romacs-mail-show--expanded . ,(cond (how (romacs-mail-desktop-expanded how))
                                            (romacs-mail-show--expanded)
@@ -387,7 +386,9 @@ stay where they were in their own message while it is there."
      ((romacs-mail-show--render nil (romacs-mail-show--state msgs how))
       (when how (romacs-mail-desktop-goto how))
       (romacs-desktop-view-settle)
-      (romacs-mail-rename-for-subject "*romacs-mail-message:" "Message" (gethash "subject" (car msgs)))
+      (apply #'romacs-mail-rename-for-subject
+             `(,@(if romacs-mail-show--message-id '("*romacs-mail-message:" "Message") '("*romacs-mail-thread:" "Thread"))
+               ,(gethash "subject" (car msgs))))
       (when (and (car visit) (eq visit romacs-mail-tag-visit))
         (setcar visit nil)
         (romacs-mail-show--mark-read msgs)
@@ -412,13 +413,13 @@ just asked.  The index there is now has numbers of its own."
         (unless (or (romacs-mail-view-asked-p "show") (romacs-desktop-view-refill) (null romacs-mail-show--messages))
           (romacs-mail-show--fetch))))))
 
-(defun romacs-mail-show--resized (window)
-  "Refit the header strips of the thread in WINDOW when its width changes."
-  (with-current-buffer (window-buffer window)
+(defun romacs-mail-show--resized (&optional window)
+  "Refit the header strips of the thread, in WINDOW if given, to its new width."
+  (with-current-buffer (if window (window-buffer window) (current-buffer))
     (when (and romacs-mail-show--messages
                (not romacs-mail-show--rendering)
                romacs-mail-show--last-width
-               (get-buffer-window)
+               (get-buffer-window nil t)
                (/= (romacs-mail-show--window-width) romacs-mail-show--last-width))
       (romacs-mail-show--render))))
 
@@ -725,13 +726,18 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
 \\{romacs-mail-show-mode-map}"
   :interactive nil
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              romacs-pane-header 'below ; As its thread's: the tab has no room for a subject.
               word-wrap t
               truncate-lines nil
               romacs-mail-target-function #'romacs-mail-show--target
               romacs-mail-context-function #'romacs-mail-show--view-context
               romacs-mail-show--body-cache (make-hash-table :test #'equal)
               revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh)))
+  (romacs-set-page-default romacs-mail-find-measure)
+  (face-remap-set-base 'romacs-mail-header-subject 'bold 'romacs-mail-subject)
   (add-hook 'window-size-change-functions #'romacs-mail-show--resized nil t)
+  (add-hook 'romacs-window-left-hook #'romacs-mail-show--resized nil t)
+  (add-hook 'text-scale-mode-hook #'romacs-mail-show--resized nil t)
   (setq-local romacs-mail-point-row-function #'romacs-mail-desktop-start romacs-mail-point-keep-function #'romacs-mail-desktop-keep-place)
   (romacs-mail-point-guard #'romacs-mail-show--at-point))
 
@@ -764,7 +770,8 @@ tree view; SINGLE (one message) opens flat with TERMS."
   "Display the thread of the mail THREAD whole in `romacs-mail-show-mode'.
 With KEEP-UNREAD leave unread messages unread; mark TERMS when non-nil."
   (interactive "sMessage-ID: ")
-  (let ((buf (get-buffer-create (format "*romacs-mail-thread: %s*" thread))))
+  (let ((buf (or (romacs-mail-desktop-buffer 'romacs-mail-show-mode thread)
+                 (get-buffer-create (format "*romacs-mail-thread: %s*" thread)))))
     (with-current-buffer buf
       (romacs-mail-desktop-enter 'romacs-mail-show-mode)
       (setq romacs-mail-show-terms terms

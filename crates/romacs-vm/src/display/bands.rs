@@ -1,13 +1,18 @@
 //! Mode-line and header-line band formatting, `format-mode-line`, band slice
 //! conversion, stretch resolution, and band face selection.
 use super::{FaceTable, TableRef, mode_line};
+use std::sync::Arc;
+mod click;
+use click::Source;
+pub(super) use click::Clicks;
 use std::fmt::Write;
 use std::collections::hash_map::Entry;
 use crate::{Form, Result, Value, Vm, coordinates::ByteOffset, data::{self, Object}, properties::Key};
 use romacs_layout_input::{BandStretches, FaceHandle, FaceRun, Stretch, StretchWidth, TextSlice};
 
 /// Values over byte ranges.
-type Ranged<T> = Vec<(std::ops::Range<usize>, T)>;
+type Run<T> = (std::ops::Range<usize>, T);
+type Ranged<T> = Vec<Run<T>>;
 /// A projected form's object, or the form itself (by address) to evaluate.
 type Identity = std::result::Result<Value, *const Form>;
 
@@ -18,17 +23,24 @@ pub(super) struct Bands {
     pub(super) header_line: Option<mode_line::Band>,
 }
 
-/// A mode-line band as a text slice whose faces index TABLE, and the
-/// stretches its runs of SPACES make (`Vm::band_spaces`).
-pub(super) fn band_slice(vm: &Vm, table: &FaceTable, band: mode_line::Band, base: &str, spaces: &[(std::ops::Range<usize>, StretchWidth)]) -> (TextSlice, Vec<Stretch>) {
-    let (utf8, runs, stretches) = shown_band(&band.text, band.runs, spaces);
-    (TextSlice { extends: vec![],
-        face_runs: runs.into_iter()
-            .filter_map(|(bytes, face)| Some(FaceRun { bytes, face: vm.band_face(table, &face, base)? }))
-            .collect(),
-        utf8,
-        raw: vec![],
-    }, stretches)
+pub(super) struct BandSlices {
+    pub(super) mode_line: Option<TextSlice>,
+    pub(super) header_line: Option<TextSlice>,
+    pub(super) band_stretches: BandStretches,
+    pub(super) clicks: Clicks,
+}
+
+type ByteMap = Vec<(usize, usize)>;
+
+/// Keep Lisp properties in the VM. Only resolved faces, shown text and
+/// stretches go to layout.
+fn band_slice(vm: &Vm, table: &FaceTable, band: mode_line::Band, base: &str, spaces: &[(std::ops::Range<usize>, StretchWidth)])
+    -> (TextSlice, Vec<Stretch>, Arc<Source>) {
+    let faces = band.runs.iter().filter_map(|(bytes, face)| Some((bytes.clone(), vm.band_face(table, face, base)?))).collect();
+    let (utf8, runs, stretches, map) = shown_band(&band.text, faces, spaces);
+    let face_runs = runs.into_iter().map(|(bytes, face)| FaceRun { bytes, face }).collect();
+    let source = Source { text: band.text, runs: band.runs, props: band.props, base: base.to_owned(), map };
+    (TextSlice { extends: vec![], face_runs, utf8, raw: vec![] }, stretches, Arc::new(source))
 }
 
 /// A band's text as the display shows it, with its face runs moved to
@@ -39,9 +51,9 @@ pub(super) fn band_slice(vm: &Vm, table: &FaceTable, band: mode_line::Band, base
 /// keeps them; a subject with a control character in a header line is
 /// drawn, never refused.
 pub(super) fn shown_band<T>(text: &str, runs: Ranged<T>, spaces: &[(std::ops::Range<usize>, StretchWidth)])
-                 -> (String, Ranged<T>, Vec<Stretch>) {
+                 -> (String, Ranged<T>, Vec<Stretch>, ByteMap) {
     if spaces.is_empty() && !text.chars().any(char::is_control) {
-        return (text.to_owned(), runs, vec![]);
+        return (text.to_owned(), runs, vec![], vec![]);
     }
     // (old byte, new byte) at each character, then the end.
     let mut map = Vec::with_capacity(text.len() + 1);
@@ -67,7 +79,7 @@ pub(super) fn shown_band<T>(text: &str, runs: Ranged<T>, spaces: &[(std::ops::Ra
     map.push((text.len(), shown.len()));
     let moved = |byte: usize| map[map.partition_point(|&(old, _)| old < byte)].1;
     let runs = runs.into_iter().map(|(bytes, face)| (moved(bytes.start)..moved(bytes.end), face)).collect();
-    (shown, runs, stretches)
+    (shown, runs, stretches, map)
 }
 
 /// The formats whose mutable inputs the window conversion recorded,
@@ -76,6 +88,7 @@ pub(super) fn shown_band<T>(text: &str, runs: Ranged<T>, spaces: &[(std::ops::Ra
 pub(super) struct PublishedBands {
     pub(super) literal: Option<[Value; 2]>,
     pub(super) stamp: (u64, u64),
+    pub(super) clicks: Clicks,
 }
 
 impl Vm {
@@ -240,14 +253,19 @@ impl Vm {
         let band = outcome?;
         // A quit that cut it short is the caller's now, not its cleanup's.
         self.poll_quit()?;
-        self.mode_line_string(&band, face)
+        self.mode_line_string(&band.text, &band.runs, &band.props, face)
+    }
+    /// Whether WINDOW's header line carries a 1 px rule below it: stacked
+    /// under a pane header.
+    pub(super) fn header_line_has_rule(&mut self, window: Value, header_line: bool) -> Result<bool> {
+        Ok(header_line && self.window_tab_line_height(window)? > 0)
     }
     /// The colour of the 1 px rule under WINDOW's header line
     /// (`WindowSnapshot::header_line_rule`), where it shows one (`header_line`)
     /// stacked under its pane header: `romacs-pane-header-rule`'s
     /// foreground in TABLE, else `romacs-pane-border`'s, else the default's.
     pub(super) fn header_line_rule(&mut self, window: Value, table: &TableRef, header_line: bool) -> Result<Option<[u8; 3]>> {
-        if !header_line || self.window_tab_line_height(window)? == 0 { return Ok(None); }
+        if !self.header_line_has_rule(window, header_line)? { return Ok(None); }
         let ft = self.face_table(table);
         let face = ["romacs-pane-header-rule", "romacs-pane-border"].iter().find_map(|n| self.band_face(ft, n, "default")).unwrap_or(FaceHandle(0));
         Ok(Some(ft.face(face).foreground))
@@ -255,26 +273,28 @@ impl Vm {
     /// BANDS as the window paints them (`band_slice'), each band's text
     /// with the stretches its `(space ...)' displays make, resolved with
     /// the window ROOT holds.
-    pub(super) fn band_slices(&mut self, root: usize, table: &TableRef, bands: Bands, mode_face: &str, header_face: &str) -> Result<(Option<TextSlice>, Option<TextSlice>, BandStretches)> {
-        let slice = |vm: &mut Vm, band: Option<mode_line::Band>, base: &str| -> Result<(Option<TextSlice>, Vec<Stretch>)> {
-            let Some(band) = band else { return Ok((None, vec![])) };
-            let spaces = vm.band_spaces(root, &band)?;
-            let (text, stretches) = band_slice(vm, vm.face_table(table), band, base, &spaces);
-            Ok((Some(text), stretches))
+    pub(super) fn band_slices(&mut self, root: usize, table: &TableRef, bands: Bands, mode_face: &str, header_face: &str) -> Result<BandSlices> {
+        let slice = |vm: &mut Vm, band: Option<mode_line::Band>, base: &str| -> Result<_> {
+            let Some(band) = band else { return Ok((None, vec![], None)) };
+            let spaces = vm.band_spaces(root, &band, table, base)?;
+            let (text, stretches, source) = band_slice(vm, vm.face_table(table), band, base, &spaces);
+            Ok((Some(text), stretches, Some(source)))
         };
-        let (mode_line, mode) = slice(self, bands.mode_line, mode_face)?;
-        let (header_line, header) = slice(self, bands.header_line, header_face)?;
-        Ok((mode_line, header_line, BandStretches { header_line: header, mode_line: mode }))
+        let (mode_line, mode, footer) = slice(self, bands.mode_line, mode_face)?;
+        let (header_line, header, top) = slice(self, bands.header_line, header_face)?;
+        let band_stretches = BandStretches { header_line: header, mode_line: mode };
+        Ok(BandSlices { mode_line, header_line, band_stretches, clicks: Clicks::new(top, footer) })
     }
     /// The runs of BAND a `display` property shows as a stretch, each run
     /// of pieces sharing one value once (a display replaces all the text it
     /// covers), its width as GNU's display of the band of the window ROOT
     /// holds computes it (`Leaf::band_stretch`). Another display shows the
     /// text.
-    fn band_spaces(&mut self, root: usize, band: &mode_line::Band) -> Result<Vec<(std::ops::Range<usize>, StretchWidth)>> {
+    fn band_spaces(&mut self, root: usize, band: &mode_line::Band, table: &TableRef, base: &str) -> Result<Ranged<StretchWidth>> {
         let mut props: Vec<&(std::ops::Range<usize>, mode_line::Projected)> = band.props.iter()
             .filter(|(_, projected)| projected.iter().any(|(name, _)| *name == "display")).collect();
         if props.is_empty() { return Ok(vec![]); }
+        let font_width = self.band_column(table, base)?;
         props.sort_by_key(|(range, _)| range.start);
         // A run is the adjacent pieces whose value is one object: a string's
         // own property is the object it carries (split at every face or
@@ -305,17 +325,16 @@ impl Vm {
             self.set_var(slot, cell);
         }
         let (window, specs) = (self.var(root), self.var(slot));
-        let widths = crate::prim::Leaf::new(self).band_stretches(window, specs).unwrap_or_default();
+        let widths = crate::prim::Leaf::new(self).band_stretches(window, specs, font_width).unwrap_or_default();
         self.set_var(slot, Value::UNBOUND);
         Ok(runs.into_iter().zip(widths).filter_map(|((range, _, _), width)| Some((range, width?))).collect())
     }
-    pub(super) fn mode_line_string(&mut self, band: &mode_line::Band, face: Value) -> Result<Value> {
-        let text = &band.text;
+    fn mode_line_string(&mut self, text: &str, faces: &[Run<String>], props: &[Run<mode_line::Projected>], face: Value) -> Result<Value> {
         let mut string = data::LispString::from_bytes(text.as_bytes().to_vec(), !text.is_ascii());
-        let mut bounds: Vec<usize> = band.runs.iter().flat_map(|(r, _)| [r.start, r.end]).chain([0, text.len()]).collect();
+        let mut bounds: Vec<usize> = faces.iter().flat_map(|(r, _)| [r.start, r.end]).chain([0, text.len()]).collect();
         bounds.sort_unstable();
         bounds.dedup();
-        let mut runs: Vec<&(std::ops::Range<usize>, String)> = band.runs.iter().collect();
+        let mut runs: Vec<&(std::ops::Range<usize>, String)> = faces.iter().collect();
         runs.sort_by_key(|(r, _)| r.start);
         for span in bounds.windows(2) {
             let range = span[0]..span[1];
@@ -329,7 +348,11 @@ impl Vm {
             if let Some(face) = added { string.properties.put_value(text.len(), range, Key::FACE, face, false, &mut self.store_pool); }
         }
         let string = self.allocate_object(Object::String(Box::new(string)));
-        if band.props.is_empty() { return Ok(string); }
+        self.mode_line_properties(string, props)
+    }
+
+    fn mode_line_properties(&mut self, string: Value, props: &[Run<mode_line::Projected>]) -> Result<Value> {
+        if props.is_empty() { return Ok(string); }
         // The projected properties (VM2-G1B). A value may be made by Lisp
         // that collects, so the string is rooted while each is put.
         let slot = self.slot("#:vm2-mode-line-string");
@@ -338,8 +361,9 @@ impl Vm {
             // A value shared by several pieces (one `:propertize') is made
             // once, so every piece carries the same object, as GNU's do.
             let mut made: std::collections::HashMap<(*const Form, &'static str), Value> = std::collections::HashMap::new();
-            for (range, projected) in &band.props {
+            for (range, projected) in props {
                 for (name, form) in projected.iter() {
+                    if *name == "display" { continue; }
                     let property = self.intern_property_key(name);
                     let key = (std::sync::Arc::as_ptr(form), *name);
                     let value = match made.entry(key) {

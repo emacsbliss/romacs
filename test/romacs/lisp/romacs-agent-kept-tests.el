@@ -232,7 +232,7 @@
         (unwind-protect
             (dolist (case (list (list nil nil nil) (list options "maintenance" nil)
                                 (list options nil t) (list options romacs-agent--renew-continuation t)
-                                (list options romacs-agent--limit-continue t)))
+                                (list options "switch-report" t) (list options romacs-agent--limit-continue t)))
               (setf (romacs-agent-options session) (car case) (romacs-agent-state session) 'idle)
               (cl-letf (((symbol-function 'romacs-agent--line)
                          (lambda (&rest _) (should (eq (romacs-agent--owed-p session) (nth 2 case))))))

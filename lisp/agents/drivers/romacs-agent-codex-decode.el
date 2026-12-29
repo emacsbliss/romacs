@@ -29,7 +29,7 @@
                (result (romacs-agent--value (gethash "result" line)))
                (event (list :type 'maintenance :purpose purpose :id id :method method :direction direction)))
     (cons (if request (append event (list :params (gethash "params" line)))
-            (append event (list :result result :error (romacs-agent-driver-rpc-error line))))
+            (append event (list :result result :error (romacs-agent--codex-rpc-error line))))
           (when (and (eq purpose 'stage) (equal method "thread/start")
                      (or request (equal id (plist-get state :codex-starting))))
             (let* ((thread (and (hash-table-p result) (gethash "thread" result)))
@@ -52,7 +52,7 @@
           ((not method)
            (romacs-agent--codex-answer state (plist-get context :model) (plist-get context :interrupted)
                                        id line (plist-get context :mode) context))
-          (id (romacs-agent--codex-asked state id method params))
+          (id (romacs-agent--codex-asked state id method params (plist-get context :cwd)))
           ((romacs-agent--codex-other-thread-p (plist-get context :thread) method params)
            (when-let* ((thread (gethash "threadId" params))
                        ((not (equal thread (plist-get context :candidate)))))
@@ -67,6 +67,10 @@
     (pcase method
       ((or "turn/start" "turn/steer")
        (append (romacs-agent--codex-message state object (plist-get context :sender-fields))
+               (when (and (eq (plist-get state :naming) 'new)
+                          (or (gethash "romacsBrief" object) (gethash "romacsMessages" object)
+                              (romacs-agent--value (gethash "romacsNotice" object))))
+                 (romacs-agent--codex-title-state nil))
                ;; An override may change the sandbox before settings are reported.
                (and (plist-get state :sandbox) (not (gethash "romacsCompact" object))
                     (gethash "sandboxPolicy" (gethash "params" object))
@@ -119,7 +123,8 @@ A retry carries the original steer's id, text and sender."
            (romacs-agent--codex-steer state (gethash "id" object) client input
                                       (romacs-agent--record-input-context object t sender-fields)
                                       (gethash "expectedTurnId" params)))
-          (owed (cons (append input (list :messages (nth 4 owed))) (romacs-agent-driver-paid (plist-get state :owed) retry)))
+          (owed (cons (append input (list :messages (nth 4 owed) :arrivals (nth 5 owed)))
+                      (romacs-agent-driver-paid (plist-get state :owed) retry)))
           ((eq (gethash "romacsCompact" object) t)
            (list input (list :type 'handshake :state (list :compact-turn (gethash "id" object)))))
           (t (list input)))))
@@ -127,7 +132,7 @@ A retry carries the original steer's id, text and sender."
 (defun romacs-agent--codex-steer (state id client input context turn)
   "Track ID for retry and CLIENT for placement of INPUT in TURN.
 Old journals lack CLIENT.  They keep their input at write time."
-  (let* ((entry (list id (plist-get input :text) (plist-get input :images) (plist-get context :messages)))
+  (let* ((entry (list id (plist-get input :text) (plist-get input :images) (plist-get context :messages) (plist-get context :arrivals)))
          (patch (list :steers (cons entry (plist-get state :steers)))))
     (if client
         (let ((event (append input context (list :client-id client :native-turn turn))))
@@ -161,7 +166,7 @@ A success after turn end lacks evidence the steer reached the model."
                   (late (romacs-agent--unconfirmed-steers (list event))))
             (list (list :type 'handshake :state patch)))))
 
-(defun romacs-agent--codex-asked (state id method params)
+(defun romacs-agent--codex-asked (state id method params cwd)
   "The events of request ID, METHOD with PARAMS, Codex asks of Romacs:
 An approval or questions go to the user.  STATE holds the run and its
 owed lines."
@@ -170,7 +175,7 @@ owed lines."
          ;; Answers are journaled and shown.
          (secret (and (equal method "item/tool/requestUserInput")
                       (cl-some (lambda (q) (eq (gethash "isSecret" q) t)) (gethash "questions" params))))
-         (event (unless secret (romacs-agent--codex-request-event handle wire))))
+         (event (unless secret (romacs-agent--codex-request-event handle wire cwd))))
     (if event
         (append (when-let* ((turn (gethash "turnId" params))
                             ((stringp turn)) ((not (member turn (plist-get state :ended))))
@@ -206,16 +211,29 @@ own empty question as a tool approval under allow.  It gets no content."
           (or (romacs-agent--value (gethash "tool_params" meta)) (romacs-mcp--object))
           (format "%s — %s" server message))))
 
-(defun romacs-agent--codex-request-event (id request)
+(defun romacs-agent--codex-request-event (id request &optional cwd)
   "Describe Codex REQUEST with handle ID, or nil if unsupported."
   (pcase-let* ((`(,_ ,method ,params) request)
                (user (equal method "item/tool/requestUserInput"))
-               (`(,tool ,input ,description)
+               (`(,tool ,input ,description ,whole)
                 (pcase method
                   ("mcpServer/elicitation/request" (romacs-agent--codex-mcp-approval params))
                   ("item/commandExecution/requestApproval"
-                   (list "Bash" (romacs-mcp--object "command" (romacs-agent--value (gethash "command" params))
-                                                   "cwd" (romacs-agent--value (gethash "cwd" params)))))
+                   ;; A plain accept grants neither of the proposed policy amendments.
+                   (let ((input (romacs-mcp--object))
+                         (envelope '("threadId" "turnId" "itemId" "startedAtMs" "approvalId" "reason"
+                                     "commandActions" "availableDecisions" "proposedExecpolicyAmendment"
+                                     "proposedNetworkPolicyAmendments" "timeout")))
+                     (when (equal (gethash "kind" params) "command") (push "kind" envelope))
+                     (when (equal (gethash "environmentId" params) "local") (push "environmentId" envelope))
+                     (maphash (lambda (key value)
+                                (unless (or (memq value '(nil :null)) (member key envelope))
+                                  (puthash key value input)))
+                              params)
+                     (list "Bash" input nil
+                           (romacs-agent-driver-whole-command-p
+                            (gethash "command" params) (gethash "cwd" params) cwd
+                            (cons params (append '("command" "cwd" "description") envelope))))))
                   ("item/fileChange/requestApproval"
                    (list "Edit" (romacs-mcp--object "grantRoot" (or (romacs-agent--value (gethash "grantRoot" params))
                                                                    :null))))
@@ -223,6 +241,7 @@ own empty question as a tool approval under allow.  It gets no content."
                   ("item/tool/requestUserInput" (list "Question" params)))))
     (when tool
       (list :type 'approval :request-id id :tool tool :input input
+            :whole-command whole
             :questions (and user (romacs-agent--codex-questions params))
             :user user :description (or description (romacs-agent--value (gethash "reason" params)))))))
 
@@ -272,7 +291,7 @@ gives none."
 MODEL is the configured fallback.  INTERRUPTED says a prior turn was cut.
 MODE overrides the thread mode.  CONTEXT supplies liveness and options."
   (let ((result (romacs-agent--value (gethash "result" object)))
-        (error (romacs-agent-driver-rpc-error object))
+        (error (romacs-agent--codex-rpc-error object))
         (method (romacs-agent-driver-rpc-method id)))
     (pcase method
       ((or "initialize" "thread/start" "thread/resume" "thread/fork")
@@ -418,14 +437,13 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
                      (when (and completed (eq (plist-get state :naming) 'new))
                        (romacs-agent--codex-title-state (list 'sample (gethash "turnId" params)))))
            (romacs-agent--codex-item-events context item completed))))
-      ("item/agentMessage/delta" (romacs-agent--codex-message-delta params))
+      ("item/agentMessage/delta" (romacs-agent--codex-delta params 'message))
+      ("item/commandExecution/outputDelta" (romacs-agent--codex-delta params 'tool))
       ("item/reasoning/summaryTextDelta" (romacs-agent--codex-summary-delta params (plist-get context :shown)))
-      ("item/commandExecution/outputDelta"
-       (list (list :type 'tool-output :id (gethash "itemId" params) :text (gethash "delta" params))))
       ("item/mcpToolCall/progress"
-       (when-let* ((message (romacs-agent--value (gethash "message" params))))
+       (when-let* ((message (romacs-agent--required-field params "message" 'codex)))
          (list (list :type 'tool-output :id (gethash "itemId" params) :text (concat message "\n")))))
-      ("turn/plan/updated" (romacs-agent-driver-steps (gethash "plan" params) "step" (gethash "explanation" params)))
+      ("turn/plan/updated" (romacs-agent-driver-steps 'codex params "plan" "step" (gethash "explanation" params)))
       ("skills/changed" '((:type skills-changed)))
       ("account/updated" '((:type record-state :state (:driver-state (:usage-read nil :usage-account nil)))))
       ("account/rateLimits/updated"
@@ -438,7 +456,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
       ((and (or "thread/goal/updated" "thread/goal/cleared") (guard (hash-table-p params)))
        (romacs-agent--codex-goal-events method params))
       ("error"
-       (let ((text (romacs-agent-driver-rpc-error params)))
+       (let ((text (or (romacs-agent--codex-error params) "error")))
          (if (eq (gethash "willRetry" params) t) (list (list :type 'status :text (format "Retrying: %s" text)))
            (list (list :type 'error :text text)))))
       (_ (romacs-agent--codex-notice context method params)))))
@@ -457,7 +475,8 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
                                                 (and (stringp why) (concat " — " why))))))))
     ("item/autoApprovalReview/completed" (romacs-agent--codex-review params))
     ((or "warning" "configWarning" "deprecationNotice" "guardianWarning")
-     (list (list :type 'status :text (or (gethash "message" params) (gethash "summary" params)))))
+     (when-let* ((text (romacs-agent--required-field params (if (gethash "message" params) "message" "summary") 'codex)))
+       (list (list :type 'status :text text))))
     ("thread/settings/updated"
      (when-let* ((patch (romacs-agent--codex-settings-patch (gethash "threadSettings" params) context)))
        (list (list :type 'handshake :state patch))))
@@ -490,7 +509,7 @@ Only an ordinary turn carries a change of effort."
                            :state (append (list :turn nil :ended (seq-take (cons id ended) 8) :thinking nil)
                                           (and (plist-get state :deferred-steers) (list :deferred-steers pending))
                                           (and (plist-get state :compact-turn) '(:compact-turn nil))))
-                     (romacs-agent--codex-done turn reply (plist-get state :window))))))))
+                     (romacs-agent--codex-done turn reply (plist-get state :window) (plist-get state :reply-msg))))))))
 
 (defun romacs-agent--codex-split-steers (state)
   "Split STATE's held steers into unanswered RPCs and unconfirmed inputs.
@@ -504,15 +523,15 @@ A refusal can arrive after completion.  Its new turn owns the prompt."
           (push event unconfirmed)))
       (cons (nreverse pending) (nreverse unconfirmed)))))
 
-(defun romacs-agent--codex-done (turn reply window)
-  "Decode the end of TURN using the prior REPLY and context WINDOW."
+(defun romacs-agent--codex-done (turn reply window &optional message)
+  "Decode the end of TURN with REPLY from MESSAGE and context WINDOW."
   (let* ((status (gethash "status" turn))
-         (interrupted (equal status "interrupted"))
-         (error (gethash "error" turn))
+         (error (romacs-agent--value (gethash "error" turn)))
+         (interrupted (and (equal status "interrupted") (not error)))
          (info (and (hash-table-p error) (gethash "codexErrorInfo" error)))
          (reason (or (romacs-agent--codex-error turn) (and interrupted "Interrupted")))
          (ms (gethash "durationMs" turn)))
-    (list :type 'done :native-turn (gethash "id" turn) :text reply :error (not (equal status "completed"))
+    (list :type 'done :native-turn (gethash "id" turn) :message (and reply message) :text reply :error (not (equal status "completed"))
           :interrupted interrupted :reason reason :duration (and (numberp ms) (/ ms 1000.0))
           :limit (equal info "usageLimitExceeded")
           :failure (and (equal info "unauthorized") 'authentication)
@@ -545,7 +564,7 @@ A refusal can arrive after completion.  Its new turn owns the prompt."
          (known (plist-get state :usage-account)))
     (when (equal (plist-get state :usage-read)
                  (list id (plist-get context :provider) (plist-get context :thread)))
-      (let* ((error (or (romacs-agent-driver-rpc-error line)
+      (let* ((error (or (romacs-agent--codex-rpc-error line)
                         (and known (not (equal account known)) "Codex usage account changed")))
              (allowed (and (hash-table-p result) (gethash "ordinaryUsageAllowed" result)))
              (report (and (not error) (hash-table-p result) (car (romacs-agent--codex-rate-limits-events result)))))
@@ -603,38 +622,53 @@ plans, MONTHLY the plans whose first is a month."
 (defun romacs-agent--codex-decode-item (type id item completed shown)
   "Decode ITEM of TYPE by ID, given whether COMPLETED and what was SHOWN."
   (pcase type
-    ("agentMessage"
-     (when completed
-       (let ((text (gethash "text" item)))
-         (list (list :type 'record-state :state (list :reply text))
-               (list :type 'delta :text (if shown "\n" (concat text "\n")) :message id)
-               (romacs-agent--codex-message-end id item)))))
+    ("agentMessage" (when completed (romacs-agent--codex-completed-message id item shown)))
     ("reasoning" (when completed (romacs-agent--codex-summary-end id item shown)))
-    ("contextCompaction" (romacs-agent--compaction-events (not completed) (and completed "Context compacted")))
+    ("contextCompaction" (romacs-agent--compaction-events (not completed) completed))
     ;; A plan proposed (plan mode): the completed item is the plan, no
     ;; request; proceeding with it is leaving plan mode (:proceed).
-    ("plan" (when (and completed (stringp (gethash "text" item)))
-              (list (list :type 'plan :text (gethash "text" item) :proceed t))))
+    ("plan" (when-let* ((text (and completed (romacs-agent--required-field item "text" 'codex))))
+              (list (list :type 'plan :text text :proceed t))))
     ("subAgentActivity"
-     (when (or completed (equal (gethash "kind" item) "started"))
-       (romacs-agent--codex-activity-events item)))
+     (when-let* ((kind (romacs-agent--required-field item "kind" 'codex))
+                 ((or completed (equal kind "started"))))
+       (romacs-agent--codex-activity-events item kind)))
     ("collabAgentToolCall"
      (append (romacs-agent--codex-tool-events id item completed shown)
              (and completed (romacs-agent--codex-collab-events item))))
     ((or "userMessage" "hookPrompt" "todo_list" "error") nil)
     (_ (romacs-agent--codex-tool-events id item completed shown))))
 
-(defun romacs-agent--codex-message-delta (params)
-  "Emit the reply text in PARAMS and mark the message as streamed."
-  (let ((id (gethash "itemId" params)))
-    (list (list :type 'record-state :state (list :streamed id))
-          (list :type 'delta :text (gethash "delta" params) :message id))))
+(defun romacs-agent--codex-delivery-p (item)
+  "Whether ITEM reports a separate delivery to the user."
+  (romacs-agent--value (gethash "delivery" item)))
+
+(defun romacs-agent--codex-delta (params kind)
+  "Read a message or tool delta of KIND from PARAMS."
+  (when-let* ((text (romacs-agent--required-field params "delta" 'codex)))
+    (let ((id (gethash "itemId" params)))
+      (pcase kind
+        ('tool (list (list :type 'tool-output :id id :text text)))
+        ('message
+         (list (list :type 'record-state :state (list :streamed id))
+               (list :type 'delta :text text :message id)))))))
+
+(defun romacs-agent--codex-completed-message (id item shown)
+  "Finish ITEM under ID, leaving the text already SHOWN in place."
+  (let ((text (romacs-agent--required-field item "text" 'codex))
+        (delivery (romacs-agent--codex-delivery-p item)))
+    (cond ((and delivery shown) (list (list :type 'message-end :message id :commentary t :delivery t)))
+          ((not text) (when shown (list (romacs-agent--codex-message-end id item))))
+          (delivery (list (list :type 'status :text text)))
+          (t (list (list :type 'record-state :state (list :reply text :driver-state (list :reply-msg id)))
+                   (list :type 'delta :text (if shown "\n" (concat text "\n")) :message id)
+                   (romacs-agent--codex-message-end id item))))))
 
 (defun romacs-agent--codex-summary-delta (params stream)
   "Emit the public summary delta in PARAMS.  STREAM is (ID PART . CHUNKS),
 with the chunks newest first until completion."
-  (when-let* ((delta (gethash "delta" params))
-              ((and (stringp delta) (not (string-empty-p delta)))))
+  (when-let* ((delta (romacs-agent--required-field params "delta" 'codex))
+              ((not (string-empty-p delta))))
     (let* ((part (gethash "summaryIndex" params 0))
            (text (if (and stream (not (equal part (cadr stream)))) (concat "\n\n" delta) delta))
            (next (cl-list* (gethash "itemId" params) part text (cddr stream))))
@@ -643,9 +677,12 @@ with the chunks newest first until completion."
 
 (defun romacs-agent--codex-summary-end (id item stream)
   "Finish ITEM's public summary under ID, adding only what STREAM lacks."
-  (let* ((parts (romacs-agent--value (gethash "summary" item)))
-         (full (string-join (seq-filter (lambda (s) (and (stringp s) (not (string-empty-p s)))) parts) "\n\n"))
+  (let* ((summary (gethash "summary" item []))
+         (parts (and (vectorp summary) (seq-filter #'stringp summary)))
+         (full (string-join (seq-remove #'string-empty-p parts) "\n\n"))
          (seen (apply #'concat (reverse (cddr stream)))))
+    (unless (and (vectorp summary) (= (length summary) (length parts)))
+      (romacs-agent--unread 'codex "summary"))
     (append (when stream '((:type record-state :state (:message nil))))
             (when (and (> (length full) (length seen)) (string-prefix-p seen full))
               (list (list :type 'thinking :text (substring full (length seen)))))
@@ -670,7 +707,7 @@ with the chunks newest first until completion."
       ("turn.failed"
        (let ((reason (or (romacs-agent--codex-error line) "turn failed")))
          (list (list :type 'done :error t :text reason :reason reason))))
-      ("error" (list (list :type 'error :text (gethash "message" line))))
+      ("error" (list (list :type 'error :text (or (romacs-agent--required-field line "message" 'codex) "error"))))
       (_ (list (list :type 'unknown :raw line))))))
 
 (defun romacs-agent--codex-exec-item (item)

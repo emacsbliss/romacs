@@ -172,7 +172,7 @@ def worker_memory(parent):
         try:
             if not proc.name.isdigit() or b'--isolate' not in (proc / 'cmdline').read_bytes():
                 continue
-            status = dict(line.split(':', 1) for line in (proc / 'status').read_text().splitlines() if ':' in line)
+            status = dict(line.split(':', 1) for line in (proc / 'status').read_text(errors='replace').splitlines() if ':' in line)
             if int(status['PPid']) == parent:
                 found.append({k: int(status[k].split()[0]) // 1024 for k in ('VmRSS', 'VmHWM', 'RssAnon', 'RssFile', 'RssShmem')})
         except (OSError, KeyError, ValueError):

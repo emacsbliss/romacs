@@ -15,6 +15,11 @@
 ;; and may type its suffix before the second frame's RET.  After the answer,
 ;; the second frame holds the VM (F7) while C-x 4 and a peer key queue, and
 ;; C-x 4's reader is held in place until its suffix queues behind that key.
+;; Scenario `close-prompt' has one frame, over unsaved text: F6 prompts, and
+;; F7 in the prompt waits on the gated child while the window is closed.
+;; In `spoiled' F7 has tab captions leave the first frame at each redisplay
+;; that draws it, F8 changes its text and has them do so once more.
+;; In `title' F7 has the first frame's title read until that has a new size.
 
 (setq inhibit-startup-screen t
       initial-scratch-message nil
@@ -126,9 +131,15 @@
 (defun nf-command-error (data context caller)
   "Record command error DATA immediately and delegate to `nf-orig-command-error'."
   (if (and (equal nf-scenario "quit") (eq (car-safe data) 'quit))
-      (nf-write-whole "quit" (nf-kv `(("frame" . ,(frame-id (selected-frame)))
-                                      ("command" . ,this-command)
-                                      ("buffer" . ,(buffer-name)))))
+      (progn
+        (nf-write-whole "quit" (nf-kv `(("frame" . ,(frame-id (selected-frame)))
+                                        ("command" . ,this-command)
+                                        ("buffer" . ,(buffer-name)))))
+        ;; The next key comes before the quit is reported.  A wait would let
+        ;; another turn read it.
+        (let ((end (+ (float-time) 10)))
+          (while (not (or (input-pending-p) (> (float-time) end)))))
+        (unless (input-pending-p) (nf-record-error 'no-key-after-quit nil)))
     (nf-record-error 'command-error data))
   (when (functionp nf-orig-command-error)
     (funcall nf-orig-command-error data context caller)))
@@ -644,6 +655,82 @@ eval chip's claim and chip."
   (make-frame-invisible nf-frame-1 t)
   (nf-write-whole "first-hidden" (nf-kv `(("eval_stage" . ,nf-eval-stage) ,@(nf-eval-common)))))
 
+(defvar romacs-gui-pending)
+(defun nf-watch-question (asked)
+  "Record the quit question once it is asked, then, with ASKED, its end."
+  (cond ((and romacs-gui-pending (not asked))
+         (setq asked t)
+         (nf-write-whole "asked" (nf-kv `(("minibuffer_depth" . ,(minibuffer-depth))))))
+        ((and asked (not romacs-gui-pending))
+         (nf-write-whole "cancelled" "")))
+  (unless (and asked (not romacs-gui-pending))
+    (run-at-time 0.02 nil #'nf-watch-question asked)))
+
+(defun nf-cmd-prompt-that-waits ()
+  "Prompt over a modified file, with F7 a command that waits on the gate."
+  (interactive)
+  (setq buffer-file-name (expand-file-name "unsaved" nf-dir)
+        command-error-function nf-orig-command-error)
+  (set-buffer-modified-p t)
+  (nf-watch-question nil)
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map minibuffer-local-map)
+    (define-key map [f7] (lambda () (interactive)
+                           (call-process "sh" nil nil nil nf-gate-script nf-dir)))
+    (read-from-minibuffer "nf-answer:" nil map)))
+
+(defvar nf-spoils 0 "How many more redisplays of frame 1 its captions leave.")
+(defvar nf-drawing-first nil "Whether this redisplay selected frame 1.")
+
+(defun nf-spoiling-captions ()
+  "Tab captions that leave frame 1 for frame 2 while it is drawn."
+  (when (and (> nf-spoils 0) (eq (selected-frame) nf-frame-1) nf-drawing-first)
+    (setq nf-spoils (1- nf-spoils) nf-drawing-first nil)
+    (select-frame nf-frame-2)
+    (nf-write-whole "spoiled" (nf-kv `(("left" . ,nf-spoils)))))
+  "tabs")
+
+(defun nf-draw-first (_windows)
+  "While frames are to be spoiled, have the redisplay draw frame 1."
+  (when (setq nf-drawing-first (> nf-spoils 0)) (select-frame nf-frame-1)))
+
+(defun nf-cmd-spoil ()
+  "Spoil each redisplay from when the key is up.
+No timer is left to wake the loop."
+  (interactive)
+  (fset 'romacs--tab-bar-string #'nf-spoiling-captions)
+  (dolist (frame (list nf-frame-1 nf-frame-2)) (set-frame-parameter frame 'tab-bar-lines 1))
+  (run-at-time 0.5 nil
+               (lambda ()
+                 (setq timer-list nil timer-idle-list nil
+                       pre-redisplay-function #'nf-draw-first
+                       nf-spoils 1000000)
+                 (force-window-update))))
+
+(defun nf-cmd-spoil-once ()
+  "Change frame 1's text, and spoil its next frame alone."
+  (interactive)
+  (setq nf-spoils 1)
+  (with-current-buffer nf-buf-1 (goto-char (point-max)) (insert "late")))
+
+(defun nf-title-that-reads ()
+  "Read once until frame 1's window is resized; tell the width then and later."
+  (when (eq (selected-frame) nf-frame-1)
+    (setq frame-title-format "read")
+    (nf-write-whole "in-title" "")
+    (let ((width (frame-native-width)) (reads 50))
+      (while (and (= (frame-native-width) width) (< 0 (setq reads (1- reads))))
+        (read-event nil nil 0.1)))
+    (run-at-time 0 nil (lambda (read)
+                         (nf-write-whole "sized" (nf-kv `(("read" . ,read) ("kept" . ,(frame-native-width nf-frame-1))))))
+                 (frame-native-width))))
+
+(defun nf-cmd-wait-in-title ()
+  "Change what frame 1 shows, for a title that reads."
+  (interactive)
+  (setq frame-title-format '(:eval (nf-title-that-reads)))
+  (with-current-buffer nf-buf-1 (insert "late")))
+
 (defun nf-cmd-exit ()
   "Terminate the test editor cleanly."
   (interactive)
@@ -685,15 +772,19 @@ eval chip's claim and chip."
           (add-hook 'minibuffer-setup-hook #'nf-eval-minibuffer-setup)
           (add-hook 'minibuffer-exit-hook #'nf-eval-minibuffer-exit)
           (add-hook 'post-command-hook #'nf-eval-post-command))
-        (global-set-key [f6] (if (member nf-scenario '("progress" "prompt-wait" "prompt-prefix"))
-                                 #'nf-cmd-prompt-here #'nf-cmd-prompt-frame))
+        (global-set-key [f6] (cond ((member nf-scenario '("progress" "prompt-wait" "prompt-prefix"))
+                                    #'nf-cmd-prompt-here)
+                                   ((equal nf-scenario "close-prompt") #'nf-cmd-prompt-that-waits)
+                                   (t #'nf-cmd-prompt-frame)))
         (global-set-key [f7] (cond ((equal nf-scenario "quit") #'nf-cmd-spin)
                                    ((equal nf-scenario "progress") #'nf-cmd-progress)
                                    ((equal nf-scenario "caption") #'nf-cmd-caption)
                                    ((equal nf-scenario "failure") #'nf-cmd-window-failed)
+                                   ((equal nf-scenario "spoiled") #'nf-cmd-spoil)
+                                   ((equal nf-scenario "title") #'nf-cmd-wait-in-title)
                                    ((equal nf-scenario "eval") #'nf-cmd-hide-first)
                                    (t #'nf-cmd-delete-frame-1)))
-        (global-set-key [f8] #'nf-cmd-sync)
+        (global-set-key [f8] (if (equal nf-scenario "spoiled") #'nf-cmd-spoil-once #'nf-cmd-sync))
         (global-set-key [f9] #'nf-cmd-exit)
         (nf-write-whole
          "ready"

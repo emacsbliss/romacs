@@ -334,8 +334,8 @@ fn completion_faces(vm: &mut Vm, report: &mut Vec<String>) {
     // Only the characters fzf matched carry the match face; a file shows
     // its name, then its directory, muted.
     report.push(printed(vm, "(let* ((completion-styles '(fzf)) (completion-lazy-hilit nil)
-                (s (romacs-complete--dim-directory
-                    (romacs-complete--accent (copy-sequence (car (completion-all-completions \"band\" '(\"docs/band.rs\") nil 4))))))
+                (s (romacs-complete--file-text
+                    (romacs-complete--accent (copy-sequence (car (completion-all-completions \"band\" '(\"docs/band.rs\") nil 4)))) 40))
                 (with (lambda (face) (seq-filter (lambda (i) (memq face (ensure-list (get-text-property i 'face s))))
                                                  (number-sequence 0 (1- (length s)))))))
             (list (string-to-multibyte (substring-no-properties s)) (funcall with 'romacs-complete-match) (funcall with 'romacs-complete-directory)))"));

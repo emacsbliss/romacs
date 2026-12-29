@@ -80,14 +80,16 @@ time in its :first and :last."
 
 (defun romacs-usage-query--error (table traces record name message)
   "Count error RECORD, of symbol NAME and MESSAGE, in TABLE's groups;
-TRACES gives a backtrace by \"COMMAND NAME\"."
+TRACES has the records with a backtrace (`romacs-usage-query--traces')."
   (let* ((command (plist-get record :command)) (mode (plist-get record :mode))
+         (trace (or (gethash (list command name mode) traces) (gethash (list command name) traces)))
          (group (romacs-usage-query--group
                  table (format "%s %s %s" command mode name)
                  (lambda ()
                    (list :command command :mode mode :error name :count 0 :first :null :last :null
                          :message message
-                         :backtrace (or (gethash (format "%s %s" command name) traces) :null)))
+                         :backtrace (or (plist-get trace :backtrace) :null)
+                         :backtraceMode (or (plist-get trace :mode) :null)))
                  record)))
     (plist-put (romacs-usage-query--add group :count 1) :message message)))
 
@@ -121,18 +123,19 @@ most LIMIT, as a vector."
     (vconcat (seq-take groups limit))))
 
 (defun romacs-usage-query--traces (records)
-  "Each error kind's backtrace in RECORDS, by \"COMMAND SYMBOL\": the log
-writes one with a kind's first error only, so it is taken from them all,
-the first of a kind kept (a log two sessions wrote has one each)."
+  "The first of RECORDS with a backtrace for each (COMMAND SYMBOL MODE) and
+each (COMMAND SYMBOL).  The log writes a backtrace with the first error of
+a command and symbol only, whatever its mode, so another mode's error may
+have none but that."
   (let ((traces (make-hash-table :test 'equal)))
     (dolist (record records traces)
-      (when-let* (((equal (plist-get record :kind) "error"))
-                  ((romacs-usage-query--valid-p record))
-                  (frames (plist-get record :backtrace))
-                  (key (format "%s %s" (plist-get record :command)
-                               (car (romacs-usage-query--error-parts (plist-get record :error)))))
-                  ((not (gethash key traces))))
-        (puthash key frames traces)))))
+      (when (and (equal (plist-get record :kind) "error")
+                 (romacs-usage-query--valid-p record)
+                 (plist-get record :backtrace))
+        (let ((kind (list (plist-get record :command)
+                          (car (romacs-usage-query--error-parts (plist-get record :error))))))
+          (dolist (key (list kind (append kind (list (plist-get record :mode)))))
+            (unless (gethash key traces) (puthash key record traces))))))))
 
 (defun romacs-usage-query--count (state record since)
   "Count RECORD in STATE, a plist of the :errors and :slow groups' tables,
@@ -162,7 +165,8 @@ keeps only records logged since then: those that carry no time are
 counted as undated and left out.  At most LIMIT groups of each kind
 \(`romacs-usage-query-limit').  The answer has :errors (groups of
 :command, :mode, :error, :count, :first, :last, the latest :message, and
-a :backtrace when the log has one) and :slow (groups of :command and
+a :backtrace when the log has one, with the :backtraceMode it was taken
+in, which may be another mode's) and :slow (groups of :command and
 :mode: :count slow commands, :totalMs and :maxMs their time; :turns slow
 turns, :turnMs their loops' time, :redisplayMs their redisplays' and
 :turnMaxMs the longest; :first, :last), each the largest first;

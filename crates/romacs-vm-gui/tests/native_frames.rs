@@ -401,7 +401,8 @@ fn run_peer_quit(label: &'static str, start: fn(&Path) -> Option<(DisplaySession
     assert_eq!(kv_u64(&quit, "frame"), t.frame1_id);
     assert_state(label, "focused quit", &quit, &[("buffer", "*nf-one*"), ("command", "keyboard-quit")]);
     s.send(Key::Letter('c'));
-    s.wait_rendered(t.frame1_id, Some("ONE_ac"), timeout);
+    // Longer than the fixture waits for the key, so that it says when none came.
+    s.wait_rendered(t.frame1_id, Some("ONE_ac"), 2 * timeout);
     s.shutdown();
 }
 

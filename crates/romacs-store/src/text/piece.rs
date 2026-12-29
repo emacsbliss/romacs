@@ -38,7 +38,7 @@ fn inline_bytes(bytes: &[u8]) -> ([u8; INLINE_MAX], u8) {
 
 /// An immutable text payload: small payloads (`<= 32` bytes) live inline with
 /// zero heap allocations; larger payloads are a list of bounded shared chunks.
-/// Cloning is O(1); every insertion into a [`Text`] builds fresh treap priorities.
+/// Cloning is O(1); insertion into a [`Text`] shares the chunk backings.
 #[derive(Clone)]
 pub struct Piece {
     pub(crate) data: PieceData,
@@ -329,7 +329,7 @@ impl Piece {
         }
     }
 
-    /// Build a fresh-priority treap sharing this piece's bounded chunk backings.
+    /// Build a tree sharing this piece's bounded chunk backings.
     pub(super) fn to_tree(&self) -> Tree<Chunk> {
         if self.is_empty() {
             return Tree::default();

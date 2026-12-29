@@ -77,6 +77,7 @@ pub(super) fn text(row: &SessionRow) -> String {
 /// Never started, then unread, then read results, then the rest. Within
 /// each group preserve the board's idle, detached, ended order.
 pub(super) fn urgency(row: &SessionRow, known: bool) -> u8 {
+    if row.state == SessionState::Cancelled { return 0; }
     if row.state == SessionState::Unstarted { return 7; }
     let finished = row.parent.is_none() && row.done_seq >= row.input_seq.unwrap_or(0).max(1);
     let news = row.parent.is_none() && row.seen_seq.is_some_and(|seen| row.done_seq > seen);

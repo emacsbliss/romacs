@@ -13,6 +13,9 @@ use romacs_display_protocol::{FrameGlyphBuffer, Px};
 /// first window shows. Every other frame has the id the evaluator gave it.
 pub const INITIAL_FRAME: u64 = 1;
 
+/// A pending window closed by the user. Its reply can beat the close event.
+pub const STARTUP_CLOSED: &str = "Native window closed during GPU startup";
+
 pub use crate::input_bridge::PaintDiagnostic;
 
 pub struct PaintHost {
@@ -116,6 +119,17 @@ impl PaintHost {
                 external_bindings,
             },
         ))
+    }
+
+    /// Request the launch surface before the evaluator starts. A server may
+    /// continue windowless after cancellation, once its driver work ends.
+    ///
+    /// # Errors
+    /// The window request could not be queued.
+    pub fn launch(&mut self, sender: &PaintSender, title: String)
+        -> Result<crossbeam_channel::Receiver<Result<(), String>>, String> {
+        self.render.launching_server = self.render.keep_alive_without_frames;
+        sender.realize(INITIAL_FRAME, self.size.width, self.size.height, title)
     }
 
     /// Let the render thread take the quit character out of band while the
@@ -689,10 +703,11 @@ impl PaintSender {
     }
 
     /// Advance the input ingress discard cutoff (`discard-input`), dropping
-    /// old user input other than a parked prompt's, even in the bridge.
-    pub fn discard_input(&self, roots: &[u64]) -> u64 {
+    /// old user input other than a parked prompt's, even in the bridge: for
+    /// a QUIT, only what was typed before its C-g.
+    pub fn discard_input(&self, roots: &[u64], quit: bool) -> u64 {
         romacs_display_protocol::call_count::count("sender.discard_input");
-        self.input_cutoff.discard_except(roots)
+        if quit { self.input_cutoff.discard_before_quit(roots) } else { self.input_cutoff.discard_except(roots) }
     }
 
     /// Whether EVENT was stamped at or before the current `discard-input` cutoff.

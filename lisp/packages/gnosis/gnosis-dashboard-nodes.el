@@ -26,10 +26,10 @@
 
 ;;; Code:
 
-(require 'gnosis-dashboard-core)
+(require 'gnosis-dashboard-rows)
 (require 'gnosis-dashboard-themata)
 
-(declare-function gnosis-review-count-due "gnosis-review" ())
+(declare-function gnosis-review-count-due "gnosis-review" (&optional scope tags))
 (declare-function gnosis-review-resume "gnosis-review" ())
 (declare-function gnosis-review--session-target "gnosis-review" ())
 (declare-function gnosis-review-topic "gnosis-review"
@@ -63,6 +63,7 @@ When non-nil, sort in ascending order (smaller values first)."
 (defun gnosis-dashboard-view-all-nodes ()
   "Display all nodes and reset dashboard navigation history."
   (interactive)
+  (gnosis-nodes-refresh)
   (setq gnosis-dashboard--history nil)
   (gnosis-dashboard-output-nodes))
 
@@ -70,6 +71,7 @@ When non-nil, sort in ascending order (smaller values first)."
   "Display isolated nodes with all nodes as the previous view.
 Reset dashboard navigation history before opening these views."
   (interactive)
+  (gnosis-nodes-refresh)
   (setq gnosis-dashboard--history nil)
   (gnosis-dashboard-output-nodes)
   (gnosis-dashboard-nodes-show-isolated))
@@ -92,46 +94,27 @@ Queries the thema-links table where dest = NODE-ID."
   "Return list of node IDs that NODE-ID links to (forward links)."
   (gnosis-select 'dest 'node-links `(= source ,node-id) t))
 
-(defun gnosis-dashboard-nodes--count (count)
-  "COUNT as a cell: zero dimmed, as nothing to follow."
-  (if (zerop count)
-      (propertize "0" 'face 'gnosis-dashboard-dim)
-    (number-to-string count)))
+(defconst gnosis-dashboard-nodes--from
+  "(SELECT n.id, n.title AS label,
+           (SELECT count(*) FROM node_links WHERE source=n.id) AS links,
+           (SELECT count(*) FROM node_links WHERE dest=n.id) AS backlinks,
+           (SELECT count(*) FROM thema_links WHERE dest=n.id) AS themata
+      FROM nodes n)"
+  "Count each relationship independently, including nodes with none.")
 
-(defun gnosis-dashboard-nodes--data (&optional node-ids)
-  "Get nodes data formatted for `tabulated-list-mode'.
-If NODE-IDS is provided, only get data for those nodes.
-Returns list of (ID [TITLE LINK-COUNT BACKLINK-COUNT THEMATA-LINKS-COUNT])."
-  (let* ((nodes-data (gnosis-nodes-get-nodes-data node-ids))
-	 (all-ids (mapcar #'car nodes-data))
-	 ;; Bulk fetch forward links (1 query instead of N)
-	 (fwd-raw (if all-ids
-		      (gnosis-select '[source dest] 'node-links
-				     `(in source ,(vconcat all-ids)))
-		    (gnosis-select '[source dest] 'node-links)))
-	 (fwd-hash (let ((h (make-hash-table :test 'equal)))
-		     (dolist (link fwd-raw h)
-		       (puthash (nth 0 link)
-				(1+ (or (gethash (nth 0 link) h) 0)) h))))
-	 ;; Bulk fetch themata links (1 query instead of N)
-	 (themata-raw (if all-ids
-			  (gnosis-select '[dest source] 'thema-links
-					 `(in dest ,(vconcat all-ids)))
-			(gnosis-select '[dest source] 'thema-links)))
-	 (themata-hash (let ((h (make-hash-table :test 'equal)))
-			 (dolist (link themata-raw h)
-			   (puthash (nth 0 link)
-				    (1+ (or (gethash (nth 0 link) h) 0)) h)))))
-    (mapcar
-     (lambda (node)
-       (let* ((id (nth 0 node))
-	      (title (nth 1 node))
-	      (link-count (gnosis-dashboard-nodes--count (or (gethash id fwd-hash) 0)))
-	      (backlink-count (gnosis-dashboard-nodes--count (nth 2 node)))
-	      (themata-links-count
-	       (gnosis-dashboard-nodes--count (or (gethash id themata-hash) 0))))
-	 (list id (vector title link-count backlink-count themata-links-count))))
-     nodes-data)))
+(defconst gnosis-dashboard-nodes--counts
+  '(("Links" . "links") ("Backlinks" . "backlinks") ("Themata" . "themata")))
+
+(defun gnosis-dashboard-nodes--columns (width)
+  "Fit the node title and counts into WIDTH."
+  (gnosis-dashboard--count-columns width "Title" gnosis-dashboard-nodes--counts))
+
+(defun gnosis-dashboard-nodes--order (column ascending)
+  "The SQL order for COLUMN, descending unless ASCENDING."
+  (let ((key (if (equal column "Title") gnosis-dashboard--name-order
+               (or (cdr (assoc column gnosis-dashboard-nodes--counts))
+                   (user-error "Unknown node column %s" column)))))
+    (list (cons key (if ascending 'asc 'desc)))))
 
 (defun gnosis-dashboard-nodes--show-results (ids empty-message &optional display-fn)
   "Display nonempty IDS after saving the current view to navigation history.
@@ -151,7 +134,7 @@ GET-IDS-FN takes a node-id and returns related IDs.
 NO-RESULTS-MSG is displayed when no related items are found.
 DISPLAY-FN displays results, defaults to `gnosis-dashboard-output-nodes'."
   (gnosis-dashboard--command-owner)
-  (let* ((node-id (tabulated-list-get-id))
+  (let* ((node-id (gnosis-dashboard--row-id))
          (related-ids (funcall get-ids-fn node-id)))
     (gnosis-dashboard-nodes--show-results related-ids no-results-msg display-fn)))
 
@@ -181,30 +164,12 @@ DISPLAY-FN displays results, defaults to `gnosis-dashboard-output-nodes'."
   "Show isolated nodes (nodes with no connections at all).
 Isolated nodes have no backlinks, no forward links, and no themata links."
   (interactive)
-  (let* ((all-nodes-data (gnosis-nodes-get-nodes-data))
-	 (all-ids (mapcar #'car all-nodes-data))
-	 ;; Bulk fetch forward links (1 query instead of N)
-	 (fwd-raw (when all-ids
-		    (gnosis-select '[source dest] 'node-links
-				   `(in source ,(vconcat all-ids)))))
-	 (fwd-set (let ((h (make-hash-table :test 'equal)))
-		    (dolist (link fwd-raw h)
-		      (puthash (nth 0 link) t h))))
-	 ;; Bulk fetch themata links (1 query instead of N)
-	 (themata-raw (when all-ids
-			(gnosis-select '[dest source] 'thema-links
-				       `(in dest ,(vconcat all-ids)))))
-	 (themata-set (let ((h (make-hash-table :test 'equal)))
-			(dolist (link themata-raw h)
-			  (puthash (nth 0 link) t h))))
-         (isolated-ids (cl-loop for node in all-nodes-data
-				for id = (nth 0 node)
-				for backlink-count = (nth 2 node)
-				when (and (= backlink-count 0)
-					  (not (gethash id fwd-set))
-					  (not (gethash id themata-set)))
-				collect id)))
-    (gnosis-dashboard-nodes--show-results isolated-ids "No isolated nodes found")))
+  (gnosis-dashboard-nodes--show-results
+   (mapcar #'car (gnosis-sqlite-select
+                  (gnosis--ensure-db)
+                  (concat "SELECT id FROM " gnosis-dashboard-nodes--from
+                          " WHERE links=0 AND backlinks=0 AND themata=0")))
+   "No isolated nodes found"))
 
 (defun gnosis-dashboard-nodes--titled (query nodes)
   "The ids of NODES, (ID TITLE) rows, whose title has QUERY in it.
@@ -221,6 +186,7 @@ whatever its case and accents."
   (interactive "sSearch all nodes by title: ")
   (when (string-empty-p query)
     (user-error "Search query cannot be empty"))
+  (gnosis-nodes-refresh)
   (let* ((all-nodes (gnosis-select '[id title] 'nodes))
          (matching-ids (gnosis-dashboard-nodes--titled query all-nodes)))
     (gnosis-dashboard-nodes--show-results
@@ -251,6 +217,7 @@ Only searches within currently displayed nodes."
   (interactive "sSearch all nodes by content: ")
   (when (string-empty-p query)
     (user-error "Search query cannot be empty"))
+  (gnosis-nodes-refresh)
   (let ((matching-ids (gnosis-nodes-search-content query)))
     (gnosis-dashboard-nodes--show-results
      matching-ids (format "No nodes found matching '%s'" query))))
@@ -273,9 +240,11 @@ Only searches within currently displayed nodes."
 (defun gnosis-dashboard-nodes-search-by-tag (tag)
   "Search ALL nodes by TAG."
   (interactive
-   (list (completing-read "Search nodes by tag: "
-                          (gnosis-nodes--all-tags)
-                          nil t)))
+   (progn
+     (gnosis-nodes-refresh)
+     (list (completing-read "Search nodes by tag: "
+                            (gnosis-nodes--all-tags)
+                            nil t))))
   (when (string-empty-p tag)
     (user-error "Tag cannot be empty"))
   (let ((matching-ids (gnosis-nodes--nodes-by-tag tag)))
@@ -320,22 +289,21 @@ Only searches within currently displayed nodes."
   (interactive)
   (gnosis-dashboard--command-owner)
   (gnosis-nodes-goto-id
-   (or (tabulated-list-get-id) (user-error "No node at point"))))
+   (or (gnosis-dashboard--row-id) (user-error "No node at point"))))
 
 (defun gnosis-dashboard-nodes-refresh ()
   "Refresh the current nodes view."
   (interactive)
-  (gnosis-dashboard-output-nodes gnosis-dashboard-nodes-current-ids))
+  (gnosis-dashboard--check-rendering t)
+  (gnosis-nodes-refresh)
+  (gnosis-dashboard-return '(:type nodes)))
 
 (defun gnosis-dashboard-nodes--sort-by (column &optional ascending)
   "Sort nodes dashboard by COLUMN.
 If ASCENDING is non-nil, sort in ascending order, otherwise descending.
 Moves cursor to the beginning of the buffer after sorting."
   (gnosis-dashboard--check-rendering)
-  (setq tabulated-list-sort-key (cons column (not ascending)))
-  (tabulated-list-init-header)
-  (gnosis-dashboard-table-print t)
-  (goto-char (point-min)))
+  (romacs-list-rows-set-order (gnosis-dashboard-nodes--order column ascending)))
 
 (defun gnosis-dashboard-nodes-sort-by-title ()
   "Sort nodes by title in ascending order and move to the first row."
@@ -387,14 +355,14 @@ Moves cursor to the beginning of the buffer after sorting."
   (interactive)
   (let ((owner (gnosis-dashboard--command-owner)))
     (gnosis-review-topic
-     (or (tabulated-list-get-id) (user-error "No topic at point"))
+     (or (gnosis-dashboard--row-id) (user-error "No topic at point"))
      nil nil nil (lambda () (gnosis-dashboard--command-owner owner)))))
 
 (defun gnosis-dashboard-nodes-review-with-depth ()
   "Review themata for node at point, prompting for link depths."
   (interactive)
   (let* ((owner (gnosis-dashboard--command-owner))
-         (node (or (tabulated-list-get-id) (user-error "No topic at point")))
+         (node (or (gnosis-dashboard--row-id) (user-error "No topic at point")))
          (_ (require 'gnosis-review))
          (target (gnosis-review--session-target))
          (fwd (read-number "Forward link depth: " 1))
@@ -408,7 +376,7 @@ Moves cursor to the beginning of the buffer after sorting."
   "Open the study view for the node at point."
   (interactive)
   (gnosis-dashboard--command-owner)
-  (gnosis-study-topic (or (tabulated-list-get-id) (user-error "No topic at point"))))
+  (gnosis-study-topic (or (gnosis-dashboard--row-id) (user-error "No topic at point"))))
 
 (defun gnosis-dashboard-nodes-practice ()
   "Practise marked nodes or the node at point, without rescheduling."
@@ -416,7 +384,7 @@ Moves cursor to the beginning of the buffer after sorting."
   (let ((owner (gnosis-dashboard--command-owner)))
     (gnosis-practice-topic
      (or (copy-sequence gnosis-dashboard--selected-ids)
-         (list (or (tabulated-list-get-id) (user-error "No topic at point"))))
+         (list (or (gnosis-dashboard--row-id) (user-error "No topic at point"))))
      nil nil nil (lambda () (gnosis-dashboard--command-owner owner)))))
 
 (defun gnosis-dashboard-nodes-due ()
@@ -425,12 +393,12 @@ Moves cursor to the beginning of the buffer after sorting."
   (let ((owner (gnosis-dashboard--command-owner)))
     (gnosis-review-due-topic
      (or (copy-sequence gnosis-dashboard--selected-ids)
-         (list (or (tabulated-list-get-id) (user-error "No topic at point"))))
+         (list (or (gnosis-dashboard--row-id) (user-error "No topic at point"))))
      nil nil nil (lambda () (gnosis-dashboard--command-owner owner)))))
 
 (keymap-popup-define gnosis-dashboard-nodes-mode-map
   "Nodes"
-  :parent gnosis-dashboard-common-map
+  :parent gnosis-dashboard-rows-common-map
   :description (lambda ()
                  (format "Nodes (%s)"
                          (propertize
@@ -460,42 +428,24 @@ Moves cursor to the beginning of the buffer after sorting."
   "R" ("Reschedule with depth" gnosis-dashboard-nodes-review-with-depth))
 
 (define-derived-mode gnosis-dashboard-nodes-mode
-  tabulated-list-mode "Gnosis Nodes"
+  romacs-list-rows-table-mode "Gnosis Nodes"
   "Major mode for gnosis dashboard nodes output."
   :keymap gnosis-dashboard-nodes-mode-map
   :interactive nil
-  (gnosis-dashboard--common-setup))
+  (gnosis-dashboard--rows-setup)
+  (gnosis-dashboard--fit-rows #'gnosis-dashboard-nodes--columns))
 
 (defun gnosis-dashboard-output-nodes (&optional node-ids)
-  "Display nodes in dashboard.
-If NODE-IDS is provided, display only those nodes.
-Otherwise display all nodes.  Shows title, link count,
-backlink count, and themata links count."
+  "Display NODE-IDS or all nodes, with link and thema counts."
   (interactive)
-  (let* ((database (gnosis--ensure-db))
-         (entries (gnosis-dashboard-nodes--data node-ids)))
-    (pop-to-buffer-same-window (gnosis-dashboard--buffer))
-    (gnosis-dashboard-nodes-mode)
-    (setq gnosis-dashboard--database database)
-    (setf tabulated-list-format
-          `[("Title" ,(/ (window-width) 2) t :pad-right 2)
-            ("Links" ,(/ (window-width) 8)
-             gnosis-dashboard-sort-count :right-align t :pad-right 2)
-            ("Backlinks" ,(/ (window-width) 8)
-             gnosis-dashboard-sort-count :right-align t :pad-right 2)
-            ("Themata" ,(/ (window-width) 8)
-             gnosis-dashboard-sort-count :right-align t)]
-          tabulated-list-entries nil
-          ;; Default sort based on user preferences.
-          ;; tabulated-list uses FLIP where t=descending,
-          ;; nil=ascending, so we invert the custom value.
-          tabulated-list-sort-key
-          (cons gnosis-dashboard-nodes-default-sort-column
-		(not gnosis-dashboard-nodes-default-sort-ascending)))
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries entries
-          gnosis-dashboard-nodes-current-ids (mapcar #'car entries))
-    (gnosis-dashboard-table-print t)))
+  (let ((order (gnosis-dashboard-nodes--order gnosis-dashboard-nodes-default-sort-column
+                                              gnosis-dashboard-nodes-default-sort-ascending)))
+    (gnosis-dashboard--show-counts
+     'nodes (or node-ids 'all)
+     (lambda (db ids)
+       (gnosis-dashboard--count-query db ids gnosis-dashboard-nodes--from
+                                      (mapcar #'cdr gnosis-dashboard-nodes--counts) order))
+     order)))
 
 ;;; Weak notes
 
@@ -523,7 +473,7 @@ Weakest first."
   "Start a MODE batch of the weak themata of marked nodes or the one at point."
   (let ((owner (gnosis-dashboard--command-owner))
         (nodes (or (copy-sequence gnosis-dashboard--selected-ids)
-                   (list (or (tabulated-list-get-id) (user-error "No note at point"))))))
+                   (list (or (gnosis-dashboard--row-id) (user-error "No note at point"))))))
     (gnosis-dashboard--command-owner owner)
     (gnosis-weak--start nodes mode)))
 

@@ -4,10 +4,9 @@
 //! `uuid`/`parentUuid` link, which tells a seam.  What it says is the Lisp
 //! adapter's to read (`romacs-agent-claude-history--events`).
 
-use serde::Deserialize;
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Kind {
     User,
     Assistant,
@@ -23,13 +22,15 @@ pub(crate) enum Kind {
     /// above it was summarized.
     Boundary,
     /// Anything else: other system lines, attachments, snapshots.
+    #[default]
     Other,
 }
 
 /// What a page needs of one transcript line.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Record {
     pub kind: Kind,
+    pub unread: Option<String>,
     pub uuid: Option<String>,
     /// The line before it in its conversation, by `parentUuid`.
     pub parent: Option<String>,
@@ -39,30 +40,31 @@ pub(crate) struct Record {
     pub calls: Vec<String>,
     /// The ids of the calls a user line returns the results of.
     pub results: Vec<String>,
-    /// Whether it begins a turn: a prompt typed, or what came from
-    /// elsewhere (`romacs-agent-claude-history--turn-start`).  Only where
-    /// a page may end depends on it.
+    /// A structural page candidate. The adapter decides what it says.
     pub prompt: bool,
+    pub reply: Option<(String, bool)>, // Codex id and whether this is the typed copy
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Raw {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    subtype: Option<String>,
-    uuid: Option<String>,
-    parent_uuid: Option<String>,
-    is_sidechain: Option<bool>,
-    is_meta: Option<bool>,
-    is_compact_summary: Option<bool>,
-    prompt_id: Option<Value>,
-    message: Option<RawMessage>,
+fn name(value: &Value) -> String {
+    value.as_str().filter(|s| (1..=64).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        && (s.len() != 36 || !crate::transcripts::is_uuid(&s.to_ascii_lowercase()))).unwrap_or("invalid").to_owned()
 }
 
-#[derive(Deserialize)]
-struct RawMessage {
-    content: Option<Value>,
+/// A steer consumed during a turn. Claude also queues task notifications,
+/// which have their own mode and must never be treated as prompts.
+fn queued_prompt(attachment: &Value) -> bool {
+    attachment["type"] == "queued_command"
+        && attachment["commandMode"] == "prompt"
+        && attachment["origin"]["kind"] != "task-notification"
+        && attachment["source_uuid"].as_str().is_some_and(|id| !id.is_empty())
+        && match &attachment["prompt"] {
+            Value::String(_) => true,
+            Value::Array(blocks) => blocks.iter().any(|block| {
+                block["type"] == "image" || (block["type"] == "text" && block["text"].is_string())
+            }),
+            _ => false,
+        }
 }
 
 impl Record {
@@ -84,7 +86,7 @@ impl Record {
             let method = inp.get("method").and_then(Value::as_str);
             let prompt = matches!(method, Some("turn/start" | "session/prompt"))
                 || (inp.get("type").and_then(Value::as_str) == Some("user")
-                    && inp.pointer("/message/content").is_some_and(begins_turn));
+                    && inp.pointer("/message/content").is_some_and(|c| !has_result(c)));
             (Kind::User, prompt)
         } else if let Some(out) = map.get("out").filter(|v| v.is_object()) {
             let method = out.get("method").and_then(Value::as_str);
@@ -101,7 +103,7 @@ impl Record {
                 )
             ) || matches!(update, Some("agent_message_chunk" | "agent_thought_chunk"))
                 || out.get("type").and_then(Value::as_str) == Some("stream_event");
-            (if delta { Kind::Delta } else { Kind::Assistant }, false)
+            (if delta { Kind::Delta } else if out["type"] == "user" { Kind::User } else { Kind::Assistant }, false)
         } else if map.contains_key("written") {
             (Kind::Delta, false)
         } else if map.contains_key("note") || map.contains_key("exit") || map.contains_key("err") {
@@ -109,104 +111,110 @@ impl Record {
         } else {
             (Kind::Other, false)
         };
-        Some(Record { kind, uuid: None, parent: None, sidechain: false, meta: false, calls: Vec::new(), results: Vec::new(), prompt })
+        let (calls, results) = tool_ids(kind, obj.pointer("/out/message/content"));
+        Some(Record { kind, calls, results, prompt, ..Self::default() })
     }
 
     /// The record of a Codex rollout line's BYTES, or None for what is not a
     /// JSON object.
     pub fn parse_codex(bytes: &[u8]) -> Option<Record> {
-        let obj: Value = serde_json::from_slice(bytes).ok()?;
-        let map = obj.as_object()?;
-        let outer = map.get("type").and_then(Value::as_str);
-        let payload = map.get("payload").and_then(Value::as_object);
-        let inner = payload.and_then(|p| p.get("type")).and_then(Value::as_str);
-        let call_id = || {
-            payload
-                .and_then(|p| p.get("call_id"))
-                .and_then(Value::as_str)
-                .map(|id| vec![id.to_owned()])
-                .unwrap_or_default()
+        Self::codex(&serde_json::from_slice(bytes).ok()?)
+    }
+
+    pub fn codex(obj: &Value) -> Option<Record> {
+        obj.as_object()?;
+        let p = &obj["payload"];
+        let item = &p["item"];
+        let call = || p["call_id"].as_str().map(str::to_owned).into_iter().collect();
+        let reply = |v: &Value, typed| v["id"].as_str().filter(|id| !id.is_empty()).map(|id| (id.to_owned(), typed));
+        let mut rec = Self::default();
+        rec.kind = match (obj["type"].as_str().unwrap_or_default(), p["type"].as_str().unwrap_or_default()) {
+            ("response_item", "message") if p["role"] == "assistant" => {
+                rec.reply = reply(p, false);
+                Kind::Assistant
+            }
+            ("response_item", "reasoning") if has_text(&p["summary"], true) => Kind::Assistant,
+            ("response_item", "reasoning") if p.get("summary").is_some_and(|s| !s.is_array()) => {
+                rec.unread = Some("summary".into());
+                Kind::Other
+            }
+            ("response_item", "function_call" | "custom_tool_call") => {
+                rec.calls = call();
+                Kind::Assistant
+            }
+            ("response_item", "function_call_output" | "custom_tool_call_output") => {
+                rec.results = call();
+                Kind::User
+            }
+            ("event_msg", "user_message") => Kind::User,
+            ("event_msg", "item_completed") => match item["type"].as_str() {
+                Some("UserMessage") => Kind::User,
+                Some("AgentMessage") if has_text(&item["content"], false) => {
+                    if item["delivery"].is_null() { rec.reply = reply(item, true); }
+                    Kind::Assistant
+                }
+                Some("CommandExecution" | "McpToolCall" | "FileChange" | "ContextCompaction") => Kind::Assistant,
+                Some("AgentMessage" | "Reasoning" | "SubAgentActivity") => Kind::Other,
+                _ => { rec.unread = Some(name(&item["type"])); Kind::Other }
+            },
+            ("turn_context", _) | ("response_item", "local_shell_call" | "web_search_call")
+            | ("event_msg", "task_complete" | "turn_aborted" | "token_count") => Kind::Assistant,
+            ("session_meta" | "compacted" | "inter_agent_communication_metadata" | "world_state" | "token_usage_record", _)
+            | ("event_msg", "task_started" | "item_started" | "thread_settings_applied")
+            | ("response_item", "message" | "reasoning" | "additional_tools" | "configuration_update") => Kind::Other,
+            ("event_msg" | "response_item", _) => { rec.unread = Some(name(&p["type"])); Kind::Other }
+            _ => { rec.unread = Some(name(&obj["type"])); Kind::Other }
         };
-        let (kind, calls, results, prompt) = match (outer, inner) {
-            (Some("response_item"), Some("message")) => {
-                let role = payload.and_then(|p| p.get("role")).and_then(Value::as_str);
-                (if role == Some("assistant") { Kind::Assistant } else { Kind::Other }, Vec::new(), Vec::new(), false)
-            }
-            (Some("response_item"), Some("reasoning")) if codex_has_summary(&obj) => {
-                (Kind::Assistant, Vec::new(), Vec::new(), false)
-            }
-            (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
-                (Kind::Assistant, call_id(), Vec::new(), false)
-            }
-            (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
-                (Kind::User, Vec::new(), call_id(), false)
-            }
-            (Some("event_msg"), Some("user_message")) => {
-                let text = payload.and_then(|p| p.get("message")).and_then(Value::as_str);
-                (Kind::User, Vec::new(), Vec::new(), text.is_some_and(prompt_text_begins_turn))
-            }
-            (Some("event_msg"), Some("item_completed")) => {
-                let item = payload.and_then(|p| p.get("item")).and_then(Value::as_object);
-                let kind = match item.and_then(|i| i.get("type")).and_then(Value::as_str) {
-                    Some("UserMessage") => Kind::User,
-                    Some("CommandExecution" | "McpToolCall" | "FileChange") => Kind::Assistant,
-                    _ => Kind::Other,
-                };
-                let prompt = kind == Kind::User && item.and_then(|i| i.get("content")).is_some_and(begins_turn);
-                (kind, Vec::new(), Vec::new(), prompt)
-            }
-            (Some("turn_context"), _)
-            | (Some("response_item"), Some("local_shell_call" | "web_search_call"))
-            | (Some("event_msg"), Some("task_complete" | "turn_aborted" | "token_count")) => {
-                (Kind::Assistant, Vec::new(), Vec::new(), false)
-            }
-            _ => (Kind::Other, Vec::new(), Vec::new(), false),
-        };
-        Some(Record { kind, uuid: None, parent: None, sidechain: false, meta: false, calls, results, prompt })
+        rec.prompt = rec.kind == Kind::User && obj["type"] == "event_msg";
+        Some(rec)
     }
 
     /// The record of a transcript line's BYTES, or None for what is not a
     /// JSON object.
     pub fn parse(bytes: &[u8]) -> Option<Record> {
-        let raw: Raw = serde_json::from_slice(bytes).ok()?;
-        let kind = match (raw.kind.as_deref(), raw.subtype.as_deref()) {
+        Self::claude(&serde_json::from_slice(bytes).ok()?)
+    }
+
+    pub fn claude(obj: &Value) -> Option<Record> {
+        obj.as_object()?;
+        let kind = match (obj["type"].as_str(), obj["subtype"].as_str()) {
             (Some("user"), _) => Kind::User,
+            (Some("attachment"), _) if queued_prompt(&obj["attachment"]) => Kind::User,
             (Some("assistant"), _) => Kind::Assistant,
             (Some("progress"), _) => Kind::Progress,
             (Some("system"), Some("compact_boundary")) => Kind::Boundary,
             _ => Kind::Other,
         };
-        let content = raw.message.and_then(|m| m.content);
-        let blocks = content.as_ref().and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-        let ids = |kind: &str, key: &str| -> Vec<String> {
-            blocks
-                .iter()
-                .filter(|b| b.get("type").and_then(Value::as_str) == Some(kind))
-                .filter_map(|b| b.get(key).and_then(Value::as_str).map(str::to_owned))
-                .collect()
+        let content = obj.pointer("/message/content");
+        let (calls, results) = tool_ids(kind, content);
+        let sidechain = obj["isSidechain"] == true;
+        let meta = obj["isMeta"] == true && !(kind == Kind::User && obj["origin"]["kind"] == "peer");
+        let prompt = obj["type"] == "user" && !sidechain && !meta && obj["isCompactSummary"] != true && !content.is_some_and(has_result);
+        let uuid = obj["uuid"].as_str().map(str::to_owned);
+        let parent = obj["parentUuid"].as_str().map(str::to_owned);
+        let unread = match obj["type"].as_str() {
+            Some("attachment") if kind == Kind::User && !sidechain && !meta => None,
+            Some("attachment") => match obj["attachment"]["type"].as_str() {
+                Some("date" | "session_context" | "skill_listing" | "agent_listing_delta" | "deferred_tools_delta"
+                    | "deferred_tools_record" | "auto_mode" | "total_tokens_reminder" | "environment"
+                    | "prompt_snapshot" | "model" | "credential_org" | "mcp_instructions_delta" | "instructions"
+                    | "advisor_tool" | "silent_turn_reminder" | "critical_system_reminder" | "thinking_drop") => None,
+                _ => Some(name(&obj["attachment"]["type"])),
+            },
+            Some("file-history-snapshot" | "queue-operation" | "last-prompt" | "system" | "summary" | "custom-title"
+                | "ai-title" | "api-request" | "api-request-blob" | "api-request-route" | "api-request-shape" | "atis-latch"
+                | "call-started" | "cost-state" | "data-flow-incomplete" | "data-flow-records" | "derived-from" | "mode"
+                | "permission-mode" | "pr-link" | "session-owner" | "tools-used") => None,
+            _ if kind == Kind::Other => Some(name(&obj["type"])),
+            _ => None,
         };
-        let calls = if kind == Kind::Assistant { ids("tool_use", "id") } else { Vec::new() };
-        let results = if kind == Kind::User { ids("tool_result", "tool_use_id") } else { Vec::new() };
-        let sidechain = raw.is_sidechain.unwrap_or(false);
-        let meta = raw.is_meta.unwrap_or(false);
-        let prompt = kind == Kind::User
-            && !sidechain
-            && !meta
-            && !raw.is_compact_summary.unwrap_or(false)
-            && content.as_ref().is_some_and(begins_turn)
-            && !content.as_ref().is_some_and(|c| claude_interrupted(c, raw.prompt_id.as_ref()));
-        Some(Record { kind, uuid: raw.uuid, parent: raw.parent_uuid, sidechain, meta, calls, results, prompt })
+        Some(Record { kind, unread, uuid, parent, sidechain, meta, calls, results, prompt, reply: None })
     }
 
     /// Whether the line is one the chat shows: a message of the session's
     /// own conversation.
     pub fn shown(&self) -> bool {
         matches!(self.kind, Kind::User | Kind::Assistant | Kind::Delta) && !self.meta && !self.sidechain
-    }
-
-    /// Whether the line is a streaming delta that should not consume turn-line budget.
-    pub fn is_delta(&self) -> bool {
-        self.kind == Kind::Delta
     }
 
     /// Whether it joins the window of the link before it rather than
@@ -230,46 +238,28 @@ impl Record {
     }
 }
 
-fn codex_has_summary(line: &Value) -> bool {
-    line.pointer("/payload/summary").and_then(Value::as_array).is_some_and(|parts| {
-        parts.iter().any(|part| {
-            part.get("type").and_then(Value::as_str) == Some("summary_text")
-                && part.get("text").and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty())
-        })
-    })
+fn has_text(parts: &Value, summary: bool) -> bool {
+    parts.as_array().is_some_and(|parts| parts.iter().any(|part| {
+        (!summary || part["type"] == "summary_text") && part["text"].as_str().is_some_and(|s| !s.trim().is_empty())
+    }))
 }
 
-pub(crate) fn claude_interrupted(content: &Value, prompt_id: Option<&Value>) -> bool {
-    if prompt_id.is_some_and(Value::is_string) { return false; }
-    let text = match content {
-        Value::Array(blocks) if blocks.len() == 1 && blocks[0]["type"] == "text" => blocks[0]["text"].as_str(),
-        _ => content.as_str(),
+fn tool_ids(kind: Kind, content: Option<&Value>) -> (Vec<String>, Vec<String>) {
+    let blocks = content.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let ids = |kind: &str, key: &str| -> Vec<String> {
+        blocks
+            .iter()
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some(kind))
+            .filter_map(|b| b.get(key).and_then(Value::as_str).map(str::to_owned))
+            .collect()
     };
-    matches!(text, Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]"))
+    let calls = if kind == Kind::Assistant { ids("tool_use", "id") } else { Vec::new() };
+    let results = if kind == Kind::User { ids("tool_result", "tool_use_id") } else { Vec::new() };
+    (calls, results)
 }
 
-/// Whether TEXT begins a user turn (non-blank, not injected XML/instructions).
-fn prompt_text_begins_turn(text: &str) -> bool {
-    let text = text.trim_start();
-    let incoming = text.starts_with("<task-notification>")
-        || text.strip_prefix("<romacs-message").is_some_and(|rest| rest.starts_with([' ', '>']));
-    incoming || (!text.is_empty() && !text.starts_with('<') && !text.starts_with("# AGENTS.md instructions"))
-}
-
-/// Whether a user message's CONTENT begins a turn: text, no tool's result,
-/// that is a prompt's title or what came from elsewhere.
-fn begins_turn(content: &Value) -> bool {
-    let text = match content {
-        Value::String(text) => text.clone(),
-        Value::Array(blocks) => {
-            if blocks.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result")) {
-                return false;
-            }
-            blocks.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect()
-        }
-        _ => return false,
-    };
-    prompt_text_begins_turn(&text)
+fn has_result(content: &Value) -> bool {
+    content.as_array().is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "tool_result"))
 }
 
 /// Whether a record too long to read is one the chat shows for FORMAT.
@@ -443,17 +433,18 @@ mod tests {
     }
 
     #[test]
-    fn turn_starts_match_the_lisp_reader() {
+    fn user_text_cannot_change_a_page_candidate() {
         assert!(user(&json!("fix the build")).prompt);
         assert!(user(&json!([{"type": "text", "text": "  look at this"}, {"type": "image"}])).prompt);
         assert!(user(&json!("Delegated task 3 finished")).prompt);
         assert!(user(&json!("<task-notification><status>done</status></task-notification>")).prompt);
         assert!(user(&json!("\n<romacs-message from=\"x\">hi</romacs-message>")).prompt);
-        assert!(!user(&json!("<romacs-messages>")).prompt);
-        assert!(!user(&json!("<command-name>/clear</command-name>")).prompt);
-        assert!(!user(&json!("<local-command-stdout>ok</local-command-stdout>")).prompt);
-        assert!(!user(&json!("# AGENTS.md instructions for /x")).prompt);
-        assert!(!user(&json!("   ")).prompt);
+        assert!(user(&json!("<romacs-messages>")).prompt);
+        assert!(user(&json!("<command-name>/clear</command-name>")).prompt);
+        assert!(user(&json!("<local-command-stdout>ok</local-command-stdout>")).prompt);
+        assert!(user(&json!("# AGENTS.md instructions for /x")).prompt);
+        assert!(user(&json!("   ")).prompt);
+        assert!(!user(&json!([{"type": "tool_result"}, {"type": "text", "text": "also"}])).prompt);
         assert!(!user(&json!([{"type": "tool_result", "tool_use_id": "t", "content": "out"}])).prompt);
     }
 
@@ -520,6 +511,8 @@ mod tests {
 
     #[test]
     fn codex_rollout_parse_and_sniff() {
+        let bad = Record::parse_codex(br#"{"type":"response_item","payload":{"type":"reasoning","summary":42}}"#).unwrap();
+        assert_eq!(bad.unread.as_deref(), Some("summary"));
         let meta = Record::parse_codex(br#"{"type":"session_meta","payload":{"id":"t1"}}"#).unwrap();
         assert!(!meta.shown());
         let prompt = Record::parse_codex(br#"{"type":"event_msg","payload":{"type":"user_message","message":"hello"}}"#).unwrap();

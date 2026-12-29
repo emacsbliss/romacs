@@ -10,7 +10,7 @@
 #   --dest DIR      where the CDM goes
 #                   (default $XDG_DATA_HOME/romacs/widevine)
 #   --prodversion V the Chromium version the update check names
-#                   (default the CEF tools/install.sh pins)
+#                   (default the Chromium version in build-cef.sh)
 #   --crx FILE      install this CRX3 package instead of downloading one
 #
 # DIR then holds manifest.json, LICENSE and

@@ -108,13 +108,22 @@ Say so at the second.  START, a position, is text to call fontified."
   "Keep what the echo area shows: the next key clears it."
   (run-with-timer 0 0.05 (lambda () (setq quit-test-echoed (or (current-message) quit-test-echoed)))))
 
+(defun quit-test-set-aside-p ()
+  "Whether this buffer's display does without something, and the log says so.
+The echo area may not: a second C-g read as a key says \"Quit\" over it."
+  (and romacs-set-aside
+       (with-current-buffer (messages-buffer)
+         (save-excursion
+           (goto-char (point-min))
+           (search-forward "turn its mode off and on" nil t)))))
+
 (defun quit-test-usable (turn start)
-  "Say that the session is usable, and what it said and shows.
+  "Say that the session is usable, and what it set aside and shows.
 The window should still start at START.  Then TURN the case's mode off and
 on, and leave."
   (quit-test-say
    (concat (if quit-test-keys (format "%d C-g read, " quit-test-keys) "")
-           (if (string-search "turn its mode off and on" quit-test-echoed) "set aside, " "")
+           (if (quit-test-set-aside-p) "set aside, " "")
            (if (= (window-start) start) "" "start lost, ")
            "usable"))
   (funcall turn nil)

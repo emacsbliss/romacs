@@ -7,7 +7,7 @@ use std::time::Instant;
 use romacs_browser_proto::{Push, Request};
 use serde_json::{Value, json};
 
-use super::http::{http_response, http_serve};
+use super::http::{answer, http_response, http_serve, serve};
 use super::session::{BOUND, Session, scratch, shut, spawn, staged, viewport};
 use super::{private, runtime};
 
@@ -94,15 +94,18 @@ fn video_snapshot_tracks_embed_playback_only_in_the_current_document() {
     let (url, stop) = http_serve(respond);
     session.send(&Request::Open { page: 1, url: url.clone(), viewport: viewport(), hidden: false, load: 1 });
     session.until("generated video", |push| matches!(push, Push::State { state, .. } if state.title == "ready"));
-    let preload = snapshot(&mut session, 1).expect("video snapshot supported");
+    // Variants stay visible until CEF reports the master playlist complete.
+    let list = format!("{url}list");
+    let preload = wait_for(&mut session, |v| {
+        v["sources"].as_array().is_some_and(|s| s.len() == 2 && s.iter().any(|s| s["url"] == list))
+    });
     assert!(preload["url"] == url);
     assert_eq!(preload["playing"], json!([]));
     assert!(preload["players"] == json!([]));
     let sources = preload["sources"].as_array().expect("sources");
-    assert_eq!(sources.len(), 2);
     let sources: Vec<_> = sources.iter().filter(|s| s["kind"] == "hls").collect();
     assert_eq!(sources.len(), 1);
-    assert!(sources[0]["url"] == format!("{url}list") && sources[0]["kind"] == "hls");
+    assert!(sources[0]["url"] == list && sources[0]["kind"] == "hls");
     session.evaluate(2, "frames[0].v.play(); true");
     let playing = wait_for(&mut session, |v| v["playing"][0]["url"].as_str().is_some_and(|s| s.starts_with("blob:")));
     assert!(playing["playing"][0]["frame"] == sources[0]["frame"] && sources[0]["frame"].is_string());
@@ -153,7 +156,8 @@ fn video_snapshot_isolates_a_player_from_a_noisy_iframe() {
         };
         document.body.appendChild(noisy); true");
     session.until("player fetch", |push| matches!(push, Push::State { state, .. } if state.title == "ready"));
-    let first = snapshot(&mut session, 1).expect("player");
+    // The renderer can set the title before CEF reports the last completed request.
+    let first = wait_for(&mut session, |v| v["sources"].as_array().is_some_and(|s| s.len() == 2));
     for list in ["late", "large", "empty"] {
         session.evaluate(3, &format!(r"
             noisy.onload = () => noisy.contentWindow.eval(`(async () => {{
@@ -173,12 +177,77 @@ fn video_snapshot_isolates_a_player_from_a_noisy_iframe() {
         noisy.contentWindow.eval(`Promise.all(Array.from({length: 35}, (_, i) => fetch('top.mpd?' + i).then(r=>r.text())))
             .then(()=>top.document.title='done')`); true");
     session.until("noisy frame", |push| matches!(push, Push::State { state, .. } if state.title == "done"));
-    let next = snapshot(&mut session, 1).expect("healthy player still available");
+    wait_for(&mut session, |v| v == &first);
     let sources = first["sources"].as_array().expect("sources");
     assert_eq!(sources.len(), 2);
     assert!(sources.iter().any(|s| s["url"] == format!("{url}child.m3u8") && s["kind"] == "hls"));
     assert!(sources.iter().any(|s| s["url"] == format!("{url}file.webm") && s["kind"] == "video"));
-    assert!(next == first);
+    stop.store(true, Ordering::Release);
+    shut(child, session);
+}
+
+#[test]
+fn video_download_before_the_first_document_is_not_its_source() {
+    download_before_commit("video-download", false);
+}
+
+#[test]
+fn video_fetch_from_the_temporary_blank_stays_behind() {
+    download_before_commit("video-blank", true);
+}
+
+fn download_before_commit(name: &str, fetch: bool) {
+    let Some(runtime) = runtime::cef() else { return };
+    let dir = scratch(name);
+    let (child, mut session) = spawn(&staged(&runtime, &dir.join("staged")), &dir.join("profile"));
+    let (url, stop) = http_serve(|head| {
+        if head.starts_with("GET /movie.mpd ") {
+            http_response("200 OK", "Content-Type: application/octet-stream\r\nContent-Disposition: attachment\r\n", "<MPD/>")
+        } else if head.starts_with("GET /empty.bin ") {
+            http_response("200 OK", "Content-Type: application/octet-stream\r\nContent-Disposition: attachment\r\n", "ok")
+        } else {
+            respond(head)
+        }
+    });
+    let movie = format!("{url}movie.mpd");
+    let first = if fetch { format!("{url}empty.bin") } else { movie.clone() };
+    session.send(&Request::Open { page: 1, url: first, viewport: viewport(), hidden: false, load: 1 });
+    let (prompt, _) = super::session::next_prompt(&mut session);
+    session.send(&Request::PromptReply { prompt, ok: false, values: vec![] });
+    session.until("download canceled", |push| matches!(push, Push::Download { download, .. } if download.status.ended()));
+    if fetch {
+        let script = format!("fetch('{url}top.mpd', {{mode:'no-cors'}}).then(()=>document.title='fetched'); location.href");
+        assert_eq!(session.evaluate(28, &script), Some(json!("about:blank")));
+        session.until("blank's fetch", |push| matches!(push, Push::State { state, .. } if state.title == "fetched"));
+    }
+    // Same origin as the download / blank's fetch: only request_initiator distinguishes them.
+    session.send(&Request::Navigate { page: 1, url: format!("{url}blank"), load: 2 });
+    session.wait_for_load(1, 2);
+    let next = snapshot(&mut session, 1).expect("next document");
+    assert_eq!(next["sources"], json!([]));
+    session.send(&Request::Navigate { page: 1, url: movie.clone(), load: 3 });
+    super::session::next_prompt(&mut session);
+    wait_for(&mut session, |v| v["sources"][0]["url"] == movie);
+    stop.store(true, Ordering::Release);
+    shut(child, session);
+}
+
+#[test]
+fn video_early_fetch_belongs_to_the_destination_of_a_redirect() {
+    let Some(runtime) = runtime::cef() else { return };
+    let dir = scratch("video-redirect");
+    let (child, mut session) = spawn(&staged(&runtime, &dir.join("staged")), &dir.join("profile"));
+    let (url, stop) = http_serve(respond);
+    let redirect = http_response("302 Found", &format!("Location: {url}\r\n"), "");
+    let (port, stop_redirect) = serve(move |stream| answer(stream, |_| redirect.clone()));
+    let start = format!("http://127.0.0.1:{port}/");
+    session.send(&Request::Open { page: 1, url: start, viewport: viewport(), hidden: false, load: 1 });
+    session.until("redirected player", |push| matches!(push, Push::State { state, .. } if state.title == "ready"));
+    let video = snapshot(&mut session, 1).expect("video snapshot supported");
+    assert_eq!(video["url"], url);
+    let sources = video["sources"].as_array().expect("sources");
+    assert!(sources.iter().any(|s| s["url"] == format!("{url}top.mpd")));
+    stop_redirect.store(true, Ordering::Release);
     stop.store(true, Ordering::Release);
     shut(child, session);
 }

@@ -2645,6 +2645,55 @@ tree.  KEY is a symbol, by convention with the backend's prefix."
                       new))))
       (with-memoization (gethash key memo) (funcall build)))))
 
+(defun org-export--ignore-snapshot (ignore)
+  "Return a vector snapshot of proper `:ignore-list' IGNORE, or nil.
+Signals `circular-list' or `wrong-type-argument' if IGNORE is improper."
+  (when ignore
+    (unless (proper-list-p ignore)
+      (if (consp ignore)
+          (org-export--list-tail ignore)
+        (signal 'wrong-type-argument (list 'listp ignore))))
+    (vconcat ignore)))
+
+(defun org-export--ignore-unchanged-p (ignore cached-head snap)
+  "Return non-nil if IGNORE still has the exact `eq' elements of SNAP."
+  (cond
+   ((null ignore) (null snap))
+   ((not (and snap (eq ignore cached-head))) nil)
+   (t
+    (let ((len (length snap))
+          (i 0)
+          (tail ignore)
+          (same t))
+      (while (and same (< i len) (consp tail))
+        (if (eq (car tail) (aref snap i))
+            (setq i (1+ i) tail (cdr tail))
+          (setq same nil)))
+      (and same (= i len) (null tail))))))
+
+(defun org-export--tree-memo (info key build)
+  "Return cached BUILD result for KEY during transcoding.
+Invalidated when `:parse-tree' or `:ignore-list' changes or a filter runs."
+  (if (not (plist-get info :org-export--transcoding))
+      (funcall build)
+    (let* ((tree (plist-get info :parse-tree))
+           (ignore (plist-get info :ignore-list))
+           (entry (org-export-memo
+                   info key
+                   (lambda ()
+                     (vector tree ignore (org-export--ignore-snapshot ignore)
+                             (funcall build))))))
+      (unless (and (eq (aref entry 0) tree)
+                   (org-export--ignore-unchanged-p
+                    ignore (aref entry 1) (aref entry 2)))
+        (when (plist-get info :org-export--ignore-set)
+          (plist-put info :org-export--ignore-set nil))
+        (aset entry 0 tree)
+        (aset entry 1 ignore)
+        (aset entry 2 (org-export--ignore-snapshot ignore))
+        (aset entry 3 (funcall build)))
+      (aref entry 3))))
+
 (defun org-export-filter-apply-functions (filters value info)
   "Call every function in FILTERS.
 
@@ -4911,6 +4960,38 @@ tree or a file name.  Assume LINK type is either \"id\" or
         (cdr (assoc id (plist-get info :id-alist)))
         (signal 'org-link-broken (list id)))))
 
+(defun org-export--fold-string-key (str)
+  "Return case-fold key for STR matching `string-equal-ignore-case'."
+  (if (and (multibyte-string-p str) (= (length str) (string-bytes str)))
+      (upcase str)
+    (concat (mapcar #'upcase (string-to-multibyte str)))))
+
+(defun org-export--radio-target-index (info)
+  "Return hash table indexing first radio-target per folded value."
+  (let* ((ct (current-case-table))
+         (mb enable-multibyte-characters)
+         (build (lambda ()
+                  (let ((ht (make-hash-table :test #'equal)))
+                    (org-element-map (plist-get info :parse-tree) 'radio-target
+                      (lambda (radio)
+                        (let ((key (org-export--fold-string-key
+                                    (org-string-clean-whitespace
+                                     (org-element-property :value radio)))))
+                          (unless (gethash key ht)
+                            (puthash key radio ht)))
+                        nil)
+                      info)
+                    (vector ct mb ht))))
+         (cached (org-export--tree-memo
+                  info 'org-export--radio-target-index build)))
+    (if (and (eq (aref cached 0) ct) (eq (aref cached 1) mb))
+        (aref cached 2)
+      (let ((fresh (funcall build)))
+        (aset cached 0 (aref fresh 0))
+        (aset cached 1 (aref fresh 1))
+        (aset cached 2 (aref fresh 2))
+        (aref cached 2)))))
+
 (defun org-export-resolve-radio-link (link info)
   "Return radio-target object referenced as LINK destination.
 
@@ -4919,13 +5000,16 @@ INFO is a plist used as a communication channel.
 Return value can be a radio-target object or nil.  Assume LINK
 has type \"radio\"."
   (let ((path (org-string-clean-whitespace (org-element-property :path link))))
-    (org-element-map (plist-get info :parse-tree) 'radio-target
-      (lambda (radio)
-	(and (org-string-equal-ignore-case
-	      (org-string-clean-whitespace (org-element-property :value radio))
-              path)
-	     radio))
-      info 'first-match)))
+    (if (plist-get info :org-export--transcoding)
+        (gethash (org-export--fold-string-key path)
+                 (org-export--radio-target-index info))
+      (org-element-map (plist-get info :parse-tree) 'radio-target
+        (lambda (radio)
+	  (and (org-string-equal-ignore-case
+	        (org-string-clean-whitespace (org-element-property :value radio))
+                path)
+	       radio))
+        info 'first-match))))
 
 (defun org-export-resolve-link (link info)
   "Return LINK destination.
@@ -5182,20 +5266,62 @@ matching DATUM before creating a new reference."
           (plist-put info :internal-references cache)
           reference-string)))))
 
-(defun org-export--ordinal-query-cached (element map-types info)
-  "Return ELEMENT's ordinal for MAP-TYPES (nil predicate) during transcoding."
+(defconst org-export--pure-ordinal-predicates
+  '(org-html--has-caption-p
+    org-html-standalone-image-p
+    org-html--math-environment-p
+    org-html--numbered-math-environment-p
+    org-ascii--has-caption-p)
+  "Known-pure ordinal predicates safe to cache during transcoding.")
+
+(defun org-export--ordinal-cache-key (map-types predicate info)
+  "Return cache key for MAP-TYPES, PREDICATE, and INFO, or nil if uncacheable."
+  (cond
+   ((null predicate) map-types)
+   ((not (memq predicate org-export--pure-ordinal-predicates)) nil)
+   ((eq predicate 'org-html-standalone-image-p)
+    (let* ((sub (and (boundp 'org-html-standalone-image-predicate)
+                     (symbol-value 'org-html-standalone-image-predicate)))
+           (sub-key (cond
+                     ((null sub) :none)
+                     ((not (symbolp sub)) nil)
+                     ((not (fboundp sub)) :none)
+                     ((and (not (eq sub 'org-html-standalone-image-p))
+                           (memq sub org-export--pure-ordinal-predicates))
+                      (org-export--ordinal-cache-key map-types sub info))
+                     (t nil))))
+      (when sub-key
+        (list map-types predicate sub-key
+              (copy-tree (or (plist-get info :html-inline-image-rules)
+                             org-export-default-inline-image-rule))
+              search-spaces-regexp))))
+   ((memq predicate '(org-html--math-environment-p
+                      org-html--numbered-math-environment-p))
+    (list map-types predicate
+          (and (boundp 'org-latex-math-environments-re)
+               (symbol-value 'org-latex-math-environments-re))
+          (not (null case-fold-search))
+          search-spaces-regexp))
+   (t (list map-types predicate))))
+
+(defun org-export--ordinal-query-cached
+    (element map-types info &optional predicate cache-key)
+  "Return ELEMENT's ordinal for MAP-TYPES and PREDICATE during transcoding."
   (let* ((tree (plist-get info :parse-tree))
          (ignore (plist-get info :ignore-list))
-         (cache (plist-get info :org-export--ordinal-cache)))
+         (cache (plist-get info :org-export--ordinal-cache))
+         (key (or cache-key map-types)))
     (unless (and cache
                  (eq (aref cache 0) tree)
-                 (eq (aref cache 1) ignore)
-                 (or (null ignore) (null (cdr (aref cache 2)))))
-      (setq cache (vector tree ignore (org-export--list-tail ignore)
+                 (org-export--ignore-unchanged-p
+                  ignore (aref cache 1) (aref cache 2)))
+      (when (plist-get info :org-export--ignore-set)
+        (plist-put info :org-export--ignore-set nil))
+      (setq cache (vector tree ignore (org-export--ignore-snapshot ignore)
                           (make-hash-table :test #'equal)))
       (plist-put info :org-export--ordinal-cache cache))
     (let* ((bucket (aref cache 3))
-           (ht (or (gethash map-types bucket)
+           (ht (or (gethash key bucket)
                    (let* ((new (make-hash-table :test #'eq))
                           (counter 0)
                           (objects? (cl-intersection
@@ -5208,12 +5334,29 @@ matching DATUM before creating a new reference."
                                              org-element-greater-elements)))))
                      (org-element-ast-map tree map-types
                        (lambda (el)
-                         (puthash el (cl-incf counter) new)
+                         (when (or (not predicate) (funcall predicate el info))
+                           (puthash el (cl-incf counter) new))
                          nil)
                        (org-export--ignore-for-ast-map info)
                        nil no-rec nil (not objects?))
-                     (puthash map-types new bucket)))))
+                     (puthash key new bucket)))))
       (gethash element ht))))
+
+(defun org-export--ordinal-other (element info types predicate)
+  "Compute ordinal for non-headline, non-item, non-footnote ELEMENT."
+  (let* ((el-type (org-element-type element))
+         (map-types (and el-type
+                         (if types
+                             (if (memq el-type types) types (cons el-type types))
+                           (list el-type))))
+         (cache-key (and map-types
+                         (plist-get info :org-export--transcoding)
+                         (plist-get info :parse-tree)
+                         (org-export--ordinal-cache-key
+                          map-types predicate info))))
+    (if cache-key
+        (org-export--ordinal-query-cached element map-types info predicate cache-key)
+      (org-export--ordinal-direct element info types predicate))))
 
 (defun org-export--ordinal-direct (element info types predicate)
   "Compute ELEMENT's ordinal directly via `org-element-map' with short-circuit."
@@ -5287,17 +5430,7 @@ objects of the same type."
     ((footnote-definition footnote-reference)
      (org-export-get-footnote-number element info))
     (otherwise
-     (if (or predicate (not (plist-get info :org-export--transcoding)))
-         (org-export--ordinal-direct element info types predicate)
-       (when-let* ((el-type (org-element-type element)))
-         (when (plist-get info :parse-tree)
-           (let ((map-types (if types
-                                (if (memq el-type types)
-                                    types
-                                  (cons el-type types))
-                              (list el-type))))
-             (org-export--ordinal-query-cached
-              element map-types info))))))))
+     (org-export--ordinal-other element info types predicate))))
 
 ;;;; For Raw objects
 ;;
@@ -5334,6 +5467,26 @@ from the export backend."
 ;; line numbering and code references inclusion, and returns source
 ;; code in a format suitable for plain text or verbatim output.
 
+(defun org-export--loc-index (info)
+  "Return hash table mapping continued code blocks to their line offset."
+  (org-export--tree-memo
+   info 'org-export--loc-index
+   (lambda ()
+     (let ((ht (make-hash-table :test #'eq))
+           (loc 0))
+       (org-element-map (plist-get info :parse-tree) '(src-block example-block)
+         (lambda (el)
+           (when-let* ((linum (org-element-property :number-lines el)))
+             (let ((lines (org-count-lines (org-element-property :value el))))
+               (pcase linum
+                 (`(new . ,n) (setq loc (+ n lines)))
+                 (`(continued . ,n)
+                  (puthash el (+ loc n) ht)
+                  (cl-incf loc (+ n lines))))))
+           nil)
+         info)
+       ht))))
+
 (defun org-export-get-loc (element info)
   "Return count of lines of code before ELEMENT.
 
@@ -5346,23 +5499,25 @@ ELEMENT doesn't allow line numbering."
   (pcase (org-element-property :number-lines element)
     (`(new . ,n) n)
     (`(continued . ,n)
-     (let ((loc 0))
-       (org-element-map (plist-get info :parse-tree) '(src-block example-block)
-	 (lambda (el)
-	   ;; ELEMENT is reached: Quit loop and return locs.
-	   (if (eq el element) (+ loc n)
-	     ;; Only count lines from src-block and example-block
-	     ;; elements with a "+n" or "-n" switch.
-	     (let ((linum (org-element-property :number-lines el)))
-	       (when linum
-		 (let ((lines (org-count-lines
-			       (org-element-property :value el))))
-		   ;; Accumulate locs or reset them.
-		   (pcase linum
-		     (`(new . ,n) (setq loc (+ n lines)))
-		     (`(continued . ,n) (cl-incf loc (+ n lines)))))))
-	     nil))		      ;Return nil to stay in the loop.
-	 info 'first-match)))))
+     (if (plist-get info :org-export--transcoding)
+         (gethash element (org-export--loc-index info))
+       (let ((loc 0))
+         (org-element-map (plist-get info :parse-tree) '(src-block example-block)
+	   (lambda (el)
+	     ;; ELEMENT is reached: Quit loop and return locs.
+	     (if (eq el element) (+ loc n)
+	       ;; Only count lines from src-block and example-block
+	       ;; elements with a "+n" or "-n" switch.
+	       (let ((linum (org-element-property :number-lines el)))
+	         (when linum
+		   (let ((lines (org-count-lines
+			         (org-element-property :value el))))
+		     ;; Accumulate locs or reset them.
+		     (pcase linum
+		       (`(new . ,n) (setq loc (+ n lines)))
+		       (`(continued . ,n) (cl-incf loc (+ n lines)))))))
+	       nil))		      ;Return nil to stay in the loop.
+	   info 'first-match))))))
 
 (defun org-export-unravel-code (element)
   "Clean source code and extract references out of it.

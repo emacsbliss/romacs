@@ -325,9 +325,11 @@ are in ORDER, and each is one range of an index on it.  Null sorts first."
           (setq limit (- limit (length found)) rows (nconc rows found)))))
     rows))
 
-(defun romacs-rows--sql-stamp (db)
-  "What changes when DB or one attached to it does: by this connection, or
-by another."
+(defun romacs-rows-sql-stamp (db)
+  "Return the current stamp of DB for comparison with `equal'.
+The stamp tracks writes by this connection and commits by other
+connections, including changes to attached databases.  Compare only
+stamps from the same connection."
   (cons (caar (sqlite-select db "select total_changes()"))
         (mapcar (pcase-lambda (`(,name))
                   (cons name (caar (sqlite-select db (format "pragma \"%s\".data_version" (string-replace "\"" "\"\"" name))))))
@@ -336,9 +338,9 @@ by another."
 (defun romacs-rows--sql-at-once (db read)
   "The page READ returns, :stamp'ed, read again while DB changes meanwhile:
 one that kept changing has a stamp of its own."
-  (let* ((stamp (romacs-rows--sql-stamp db)) (page (funcall read)) (now (romacs-rows--sql-stamp db)) (reads 1))
+  (let* ((stamp (romacs-rows-sql-stamp db)) (page (funcall read)) (now (romacs-rows-sql-stamp db)) (reads 1))
     (while (and (not (equal stamp now)) (< reads 3))
-      (setq stamp now page (funcall read) now (romacs-rows--sql-stamp db) reads (1+ reads)))
+      (setq stamp now page (funcall read) now (romacs-rows-sql-stamp db) reads (1+ reads)))
     (append page (list :stamp (if (equal stamp now) now (list 'changing stamp now))))))
 
 (defun romacs-rows--sql-nth (db from id where args order n)
@@ -352,10 +354,9 @@ one that kept changing has a stamp of its own."
 
 (defun romacs-rows--sql-key (db from id where args order row-id)
   "The KEY in ORDER of the row of FROM whose ID is ROW-ID now, or nil."
-  (car (sqlite-select db (concat "select " (mapconcat #'car order ", ") " from " from " where " id " = ?"
-                                 (and where (concat " and (" where ")")))
-                      ;; WHERE's values come after the id's.
-                      (cons row-id args))))
+  (car (sqlite-select db (concat "select " (mapconcat #'car order ", ") " from " from " where "
+                                 (and where (concat "(" where ") and ")) id " = ?")
+                      (append args (list row-id)))))
 
 (cl-defun romacs-rows-sql (db &key from columns (id "id") order where args)
   "A source over the rows of FROM in the SQLite database DB: each a list of
@@ -370,7 +371,7 @@ read in, defines FROM anew, or attaches or detaches what it reads, says so
          (order-of (lambda (view) (romacs-rows--sql-order (or (plist-get view :order) order) id)))
          (source (romacs-rows-source nil :key (lambda (row &rest _) (funcall key-of row))
                                      :nth (lambda (view n) (romacs-rows--sql-nth db from id where args (funcall order-of view) n))
-                                     :current (lambda (stamp _read) (equal stamp (romacs-rows--sql-stamp db))))))
+                                     :current (lambda (stamp _read) (equal stamp (romacs-rows-sql-stamp db))))))
     (setf (romacs-rows-source-ask source)
           (lambda (view anchor n _land)
             (let* ((order (funcall order-of view))

@@ -50,7 +50,7 @@
       (gnosis-test-dashboard--with-view
         (gnosis-dashboard-output-themata '(1 2 3 4))
         (call-interactively (local-key-binding (kbd "m")))
-        (tabulated-list-sort 0)
+        (romacs-list-rows-sort 0)
         (let ((before (gnosis-test-dashboard-owner--snapshot gnosis-db))
               (prompts 0) draft)
           (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "1"))
@@ -64,13 +64,35 @@
             (should-error (call-interactively (local-key-binding (kbd key)))
                           :type 'user-error))
           (should (= prompts 1))
-          (drain)
+          (should-not romacs-list-rows--timer)
           (should (equal draft (gnosis-test-dashboard-file--snapshot)))
           (should (equal before (gnosis-test-dashboard-owner--snapshot gnosis-db)))
           (set-buffer-modified-p nil))))))
 
+(ert-deftest gnosis-dashboard-file-pending-filter-cannot-dim-draft ()
+  "Neither a pending dim callback nor its overlay survives file association."
+  (gnosis-test-with-db
+    (dotimes (i 3)
+      (gnosis-test--add-basic-thema (number-to-string i) "Answer" nil nil (1+ i)))
+    (dolist (already-dim '(nil t))
+      (gnosis-test-dashboard--with-view
+        (let ((romacs-list-rows-limit 2) (romacs-rows--budget 0))
+          (gnosis-dashboard-view-all-themata)
+          (romacs-list-rows--filter "absent" nil)
+          (let ((timer romacs-list-rows--waiting))
+            (should (timerp timer))
+            (when already-dim (timer-event-handler timer))
+            (gnosis-test-dashboard-file--draft)
+            (set-buffer-modified-p nil)
+            (unless already-dim (timer-event-handler timer))
+            (should-not (romacs-list-rows-dim-p))
+            (should-not (romacs-list-pending-p))
+            (should-not (memq 'romacs-list-pending
+                              (mapcar (lambda (ov) (overlay-get ov 'face))
+                                      (overlays-in (point-min) (point-max)))))))))))
+
 (ert-deftest gnosis-dashboard-file-queued-render-preserves-draft ()
-  "Sorted and unsorted retained append callbacks cannot touch file drafts."
+  "Sorted and unsorted retained sources cannot touch file drafts."
   (dolist (sorted '(nil t))
     (dolist (modified '(nil t))
       (gnosis-test-with-db
@@ -78,25 +100,20 @@
           (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
         (gnosis-test-dashboard--with-view
           (gnosis-dashboard-output-themata '(1 2 3 4))
-          (when sorted (tabulated-list-sort 0))
-          (let ((callback (car callbacks))
+          (when sorted (romacs-list-rows-sort 0))
+          (let ((source romacs-list-rows--source)
                 (owner (gnosis-dashboard--command-owner))
                 (before (gnosis-test-dashboard-owner--snapshot gnosis-db)))
-            (should callback)
             ;; Also prove the boundary itself, independently of hook cleanup.
             (let ((after-set-visited-file-name-hook nil))
               (gnosis-test-dashboard-file--draft))
             (set-buffer-modified-p modified)
             (let ((draft (gnosis-test-dashboard-file--snapshot)))
-              (dotimes (_ 2) (apply (car callback) (cdr callback)))
+              (should-error (romacs-rows-ask source nil 'first 2 #'ignore) :type 'user-error)
               (should (equal draft (gnosis-test-dashboard-file--snapshot)))
               (should-error (gnosis-dashboard--command-owner owner) :type 'user-error)
               ;; Direct save-hook and settlement entry points are stale too.
               (gnosis-dashboard-update-entry 1)
-              (gnosis-dashboard--finish-render t)
-              (gnosis-dashboard--progressive-render
-               (gnosis-dashboard--output-themata '(1 2 3 4))
-               gnosis-dashboard--load-generation)
               (should-error (gnosis-dashboard--update-entries '(1)) :type 'user-error)
               (should-error (gnosis-dashboard--remove-entries '(1)) :type 'user-error)
               (should (equal draft (gnosis-test-dashboard-file--snapshot)))
@@ -152,19 +169,24 @@
   (gnosis-test-with-db
     (dolist (id '(1 2 3 4))
       (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
-    (gnosis-test-dashboard--with-view
-      (gnosis-dashboard-output-themata '(1 2 3 4))
-      (let ((owner (gnosis-dashboard--command-owner))
-            (callback (car callbacks)))
-        (gnosis-test-dashboard-file--draft)
-        (should-not gnosis-dashboard--pending-entries)
-        (should-not gnosis-dashboard--timer)
-        (set-visited-file-name nil t)
-        (let ((draft (gnosis-test-dashboard-file--snapshot)))
-          (should-error (gnosis-dashboard--command-owner owner) :type 'user-error)
-          (dotimes (_ 2) (apply (car callback) (cdr callback)))
-          (should (equal draft (gnosis-test-dashboard-file--snapshot))))
-        (set-buffer-modified-p nil)))))
+    (gnosis--insert-into 'nodes '(["one" "one.org" "One" "1" nil nil nil]))
+    (dolist (view '(themata nodes tags))
+      (gnosis-test-dashboard--with-view
+        (pcase view
+          ('themata (gnosis-dashboard-output-themata '(1 2 3 4)))
+          ('nodes (gnosis-dashboard-output-nodes))
+          ('tags (gnosis-dashboard-output-tags)))
+        (let ((owner (gnosis-dashboard--command-owner))
+              (source (romacs-list-rows-source)))
+          (gnosis-test-dashboard-file--draft)
+          (should-not (romacs-list-rows-source))
+          (should-not romacs-list-rows--timer)
+          (set-visited-file-name nil t)
+          (let ((draft (gnosis-test-dashboard-file--snapshot)))
+            (should-error (gnosis-dashboard--command-owner owner) :type 'user-error)
+            (should-error (romacs-rows-ask source nil 'first 2 #'ignore) :type 'user-error)
+            (should (equal draft (gnosis-test-dashboard-file--snapshot))))
+          (set-buffer-modified-p nil))))))
 
 (provide 'gnosis-test-dashboard-file-owner)
 ;;; gnosis-test-dashboard-file-owner.el ends here

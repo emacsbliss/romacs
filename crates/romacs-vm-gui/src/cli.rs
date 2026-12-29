@@ -79,6 +79,10 @@ pub(super) struct Server {
     pub landing: bool,
 }
 
+impl Server {
+    pub fn launches_frame(&self) -> bool { self.name.is_some() && self.frame }
+}
+
 #[derive(Default)]
 pub(super) struct Restart {
     pub restoring: bool,

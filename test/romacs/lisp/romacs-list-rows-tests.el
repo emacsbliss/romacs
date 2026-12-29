@@ -664,7 +664,7 @@ as rows come above."
 (ert-deftest romacs-list-rows-a-change-during-a-read-is-read-anew ()
   "Rows another connection moves between a page's queries show once each."
   (let* ((file (make-temp-file "list-rows" nil ".db")) (db (sqlite-open file)) (other (sqlite-open file))
-         (stamp (symbol-function 'romacs-rows--sql-stamp)) (reads 0))
+         (stamp (symbol-function 'romacs-rows-sql-stamp)) (reads 0))
     (unwind-protect
         (progn
           (sqlite-execute db "create table item (id integer primary key, title text, kind text, at integer)")
@@ -672,7 +672,7 @@ as rows come above."
           (dotimes (i 700) (sqlite-execute db "insert into item values (?, ?, ?, ?)" (list i (format "title %d" i) "k" i)))
           (sqlite-execute db "commit")
           (romacs-list-rows-tests--with (romacs-rows-sql db :from "item" :columns '("title" "kind") :order '(("at" . asc)))
-            (cl-letf (((symbol-function 'romacs-rows--sql-stamp)
+            (cl-letf (((symbol-function 'romacs-rows-sql-stamp)
                        (lambda (db)
                          (prog1 (funcall stamp db)
                            (when (= (setq reads (1+ reads)) 1)

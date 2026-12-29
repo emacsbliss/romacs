@@ -429,6 +429,12 @@ ENV distinguishes a local main-thread binding from the runtime flag."
        (romacs-lint--walk (nth 2 form) env known special emit))
      t)))
 
+(defun romacs-lint-modules-comment (line lines)
+  "The comment directly above LINE, a number, of LINES, a vector of strings."
+  (mapconcat #'identity (cl-loop for at downfrom (- line 2) to 0
+                                 while (string-match-p "\\`[ \t]*;" (aref lines at)) collect (aref lines at))
+             "\n"))
+
 (defun romacs-lint-modules-each-call (form visit)
   "Call VISIT with each list in FORM that starts with a symbol, outer ones first.
 Macro bodies are walked as they are written.  Quoted data is no code."

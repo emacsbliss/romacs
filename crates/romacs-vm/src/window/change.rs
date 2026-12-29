@@ -1,6 +1,8 @@
 //! Window changes since the last redisplay. The signature skips an
 //! unchanged layout. Otherwise the diff determines which callbacks
 //! `lisp/vm/window-change.el` runs before updating the record.
+use std::ops::Range;
+
 use super::{internal, Out, Windows};
 use crate::known::Known;
 use crate::prim::Fault;
@@ -8,18 +10,24 @@ use crate::{Result, Value, Vm};
 
 /// A window as the record keeps it: the window, its buffer, its pixel
 /// width and height, its body's pixel width and height, the device
-/// scale's bits and the width of its numbers. On a centred page
-/// the numbers can grow without moving the text.
-type State = [Value; 8];
+/// scale's bits and the width of its numbers, then its left and top pixel.
+/// On a centred page the numbers can grow without moving the text.
+type State = [Value; 10];
+const SIZES: Range<usize> = 2..8;
+const PLACE: Range<usize> = 8..10;
 
 /// Switching buffers also counts as a size change. A new window has no old buffer.
 enum WindowChange {
     Unchanged,
+    /// It stands elsewhere at the same size.
+    Moved,
     Resized,
     Switched(Option<Value>),
 }
 
 impl WindowChange {
+    fn resized(&self) -> bool { matches!(self, Self::Resized | Self::Switched(_)) }
+
     fn local_calls(
         self,
         [on_buffer, on_size, on_selection, on_state]: [Value; 4],
@@ -31,7 +39,7 @@ impl WindowChange {
             if let Some(old) = previous { call(on_buffer, old, false); }
             call(on_buffer, buffer, false);
         }
-        if !matches!(self, Self::Unchanged) { call(on_size, buffer, true); }
+        if self.resized() { call(on_size, buffer, true); }
         if selection { call(on_selection, buffer, true); }
         if selection || !matches!(self, Self::Unchanged) { call(on_state, buffer, true); }
     }
@@ -46,10 +54,12 @@ impl Windows<'_> {
         let old_buffer = self.change_nth(old, 1);
         if old_buffer != buffer {
             WindowChange::Switched(Some(old_buffer))
-        } else if self.change_same_sizes(state, old) {
-            WindowChange::Unchanged
-        } else {
+        } else if !self.change_same_in(state, old, &SIZES) {
             WindowChange::Resized
+        } else if !self.change_same_in(state, old, &PLACE) {
+            WindowChange::Moved
+        } else {
+            WindowChange::Unchanged
         }
     }
 
@@ -57,7 +67,7 @@ impl Windows<'_> {
     /// (local SYMBOL BUFFER WINDOW CHECK-LIVE), its buffer's SYMBOL
     /// functions with WINDOW, which CHECK-LIVE says need WINDOW still live;
     /// for a frame that changed, (frame FRAME BUFFER SIZE SELECTION
-    /// DELETED), what changed in it. Nil when no frame changed.
+    /// DELETED MOVED), what changed in it. Nil when no frame changed.
     pub(crate) fn window_change_plan(&mut self) -> Out {
         let record = self.change_global(Known::ChangeRecord);
         let (old_frame, old_window) = (self.change_global(Known::OldSelectedFrame), self.change_global(Known::OldSelectedWindow));
@@ -80,34 +90,39 @@ impl Windows<'_> {
                 None => (Value::NIL, Value::NIL),
             };
             let states = self.change_states(frame)?;
+            // A native window that clips its frame can change size alone.
+            let host = self.native_window(frame)?;
+            let resized = recorded.is_some_and(|entry| [3, 4].map(|n| self.change_nth(entry, n)) != host);
             let window_change = recorded.is_none() || !self.change_same(&states, old_states);
             let frame_selected_change = selected_frame_change && (frame == old_frame || frame == selected_frame);
             let frame_selected = self.vm.frame(frame).map_err(internal)?.selected;
             let selected_window_change = old_selected != frame_selected;
-            if !(window_change || frame_selected_change || selected_window_change) {
+            if !(window_change || resized || frame_selected_change || selected_window_change) {
                 continue;
             }
-            let (mut buffer_change, mut size_change) = (false, false);
+            let (mut buffer_change, mut size_change, mut moved) = (false, resized, false);
             for state in &states {
                 let [window, buffer, ..] = *state;
                 let change = if window_change { self.window_change(state, old_states) } else { WindowChange::Unchanged };
                 let selection = (frame_selected_change && (window == old_window || window == selected_window))
                     || (selected_window_change && (window == old_selected || window == frame_selected));
                 buffer_change |= matches!(change, WindowChange::Switched(_));
-                size_change |= !matches!(change, WindowChange::Unchanged);
+                size_change |= change.resized();
+                moved |= matches!(change, WindowChange::Moved);
                 change.local_calls(hooks, buffer, selection, |symbol, target, check| {
                     plan.push(self.vm.list_value(&[local, symbol, target, window, Value::from_bool(check)]));
                 });
             }
             let deleted = states.len() < self.change_length(old_states);
-            let flags = [buffer_change, size_change, frame_selected_change || selected_window_change, deleted].map(Value::from_bool);
-            plan.push(self.vm.list_value(&[frame_call, frame, flags[0], flags[1], flags[2], flags[3]]));
+            let flags = [buffer_change, size_change, frame_selected_change || selected_window_change, deleted, moved].map(Value::from_bool);
+            let call: Vec<Value> = [frame_call, frame].into_iter().chain(flags).collect();
+            plan.push(self.vm.list_value(&call));
         }
         Ok(self.vm.list_value(&plan))
     }
 
-    /// window.c `window_change_record`: each live frame's selected window and
-    /// its windows' states, then the selected window and frame.
+    /// window.c `window_change_record`: each live frame's selected window,
+    /// its windows' states and its native window's size, then the selected window and frame.
     pub(crate) fn window_change_record(&mut self) -> Out {
         let selected_frame = self.frame();
         let mut entries = vec![];
@@ -116,7 +131,8 @@ impl Windows<'_> {
             let states = self.change_states(frame)?;
             let states: Vec<Value> = states.iter().map(|state| self.vm.list_value(state)).collect();
             let states = self.vm.list_value(&states);
-            entries.push(self.vm.list_value(&[frame, selected, states]));
+            let [width, height] = self.native_window(frame)?;
+            entries.push(self.vm.list_value(&[frame, selected, states, width, height]));
         }
         let record = self.vm.list_value(&entries);
         let selected_window = self.vm.frame(selected_frame).map_err(internal)?.selected;
@@ -127,6 +143,13 @@ impl Windows<'_> {
         Ok(Value::NIL)
     }
 
+    /// Top-level FRAME's native window's width and height. A child frame's
+    /// never changes: its size is its own.
+    fn native_window(&self, frame: Value) -> std::result::Result<[Value; 2], Fault> {
+        let (width, height) = self.vm.frame(frame).map_err(internal)?.native.host;
+        Ok([Self::int(i64::from(width))?, Self::int(i64::from(height))?])
+    }
+
     /// FRAME's live windows' states, in `window-list FRAME t` order from its
     /// first window: its live leaves, then its mini-window when it is its
     /// own and live.
@@ -135,12 +158,13 @@ impl Windows<'_> {
         self.frame_windows(frame, &mut windows)?;
         windows.retain(|&window| self.get(window).is_ok_and(super::Window::live));
         windows.into_iter().map(|window| {
-            let (buffer, width, height) = { let w = self.get(window)?; (w.buffer, w.width, w.height) };
+            let (buffer, pixels) = { let w = self.get(window)?; (w.buffer, [w.width, w.height, w.x, w.y]) };
+            let [width, height, left, top] = pixels.map(|n| Self::int(i64::from(n)));
             let body_width = self.window_body_size(window, Value::TRUE, true)?;
             let body_height = self.window_body_size(window, Value::TRUE, false)?;
             let scale = Self::int(i64::from(self.vm.top_geometry(self.vm.top_frame(frame)).map_err(internal)?.device_scale.to_bits()))?;
             let numbers = Self::int(i64::from(self.vm.window_sides(window).map_err(internal)?.numbers))?;
-            Ok([window, buffer, Self::int(i64::from(width))?, Self::int(i64::from(height))?, body_width, body_height, scale, numbers])
+            Ok([window, buffer, width?, height?, body_width, body_height, scale, numbers, left?, top?])
         }).collect()
     }
 
@@ -183,23 +207,18 @@ impl Windows<'_> {
     fn change_same(&self, states: &[State], mut old: Value) -> bool {
         for state in states {
             let Some((recorded, rest)) = self.vm.cons_pair_if(old) else { return false };
-            if !self.change_same_from(state, recorded, 0) { return false; }
+            if !self.change_same_in(state, recorded, &(0..state.len())) { return false; }
             old = rest;
         }
         old == Value::NIL
     }
 
-    /// Whether STATE's sizes are the recorded OLD's.
-    fn change_same_sizes(&self, state: &State, old: Value) -> bool {
-        self.change_same_from(state, old, 2)
-    }
-
-    /// Whether STATE from FIRST on is the recorded list OLD from FIRST on.
-    fn change_same_from(&self, state: &State, old: Value, first: usize) -> bool {
+    /// Whether STATE's FIELDS are those of the recorded list OLD.
+    fn change_same_in(&self, state: &State, old: Value, fields: &Range<usize>) -> bool {
         let mut tail = old;
         for (i, &value) in state.iter().enumerate() {
             let Some((recorded, rest)) = self.vm.cons_pair_if(tail) else { return false };
-            if i >= first && recorded != value { return false; }
+            if fields.contains(&i) && recorded != value { return false; }
             tail = rest;
         }
         tail == Value::NIL
@@ -257,7 +276,7 @@ impl Vm {
     /// parameters, margins and fringes, whether their buffers show a mode or header
     /// line and where its pane header puts it, the frame's divider widths and
     /// pane header style, whether a window system is open, the faces' revision
-    /// the frame's line and column, the device scale). The numbers, then the objects,
+    /// the frame's line and column, the native window's size, the device scale). The numbers, then the objects,
     /// compared by `eq`: a collection that moves them leaves it as it was.
     fn window_change_signature(&mut self) -> Result<(Vec<u64>, Vec<Value>)> {
         let mut numbers = vec![self.display_state.face_revision, u64::from(self.window_state.line), u64::from(self.window_state.column),
@@ -266,7 +285,7 @@ impl Vm {
         let lines = [self.known_slot(Known::ModeLineFormat), self.known_slot(Known::HeaderLineFormat)];
         for frame in self.frames() {
             let Ok(f) = self.frame(frame) else { continue };
-            numbers.extend([u64::from(f.native.device_scale.to_bits()), u64::from(f.dividers[0]), u64::from(f.dividers[1]), f.pane_header.style as u64, f.pane_header.header_line as u64]);
+            numbers.extend([u64::from(f.native.host.0), u64::from(f.native.host.1), u64::from(f.native.device_scale.to_bits()), u64::from(f.dividers[0]), u64::from(f.dividers[1]), f.pane_header.style as u64, f.pane_header.header_line as u64]);
             objects.extend([frame, f.selected]);
             let mut pending = vec![f.root, f.minibuffer];
             while let Some(window) = pending.pop() {

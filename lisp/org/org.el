@@ -7375,7 +7375,8 @@ If optional TREE is given, use this text instead of the kill ring.
 
 When FOR-YANK is set, this is called by `org-yank'.  In this case, do not
 move back over whitespace before inserting, and move point to the end of
-the inserted text when done.
+the inserted text when done.  Say that it was pasted, unless FOR-YANK
+is `silently'.
 
 When REMOVE is non-nil, remove the subtree from the clipboard."
   (interactive "P")
@@ -7460,7 +7461,7 @@ When REMOVE is non-nil, remove the subtree from the clipboard."
 	       (setq shift (+ delta shift)))
 	     (goto-char (point-min))
 	     (setq newend (point-max)))))
-       (when (or for-yank (called-interactively-p 'interactive))
+       (when (or (and for-yank (not (eq for-yank 'silently))) (called-interactively-p 'interactive))
          (message "Clipboard pasted as level %d subtree" new-level))
        (when (and (not for-yank) ; in this case, org-yank will decide about folding
 		  (equal org-subtree-clip tree)
@@ -11605,7 +11606,7 @@ headlines matching this string."
                             (org-add-props
                                 (concat
 			         (if (eq org-tags-match-list-sublevels 'indented)
-			             (make-string (1- level) ?.) "")
+			             (propertize (make-string (1- level) ?.) 'org-agenda-dots t) "")
 			         (org-get-heading))
                                 nil
                               'effort effort

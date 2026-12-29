@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'romacs-agent-drivers)
 (require 'romacs-agent-incoming)
 (require 'romacs-agent-record)
 (require 'romacs-agent-transcript)
@@ -22,34 +23,36 @@
   (romacs-mcp--object "type" "control_request" "request_id" id
                       "request" (apply #'romacs-mcp--object "subtype" subtype fields)))
 
-(defconst romacs-agent--claude-peer-open
-  "\\`[ \t\n]*<cross-session-message\\(\\(?: [^>\n]*\\)?\\)>\n?"
-  "The head of a message another Claude Code session sent this one, its
-attributes in group 1.")
-
-(defun romacs-agent--claude-attribute (attributes name)
-  "The value of attribute NAME in ATTRIBUTES, an envelope's, or nil."
-  (and (string-match (format "\\(?:\\`\\| \\)%s=\"\\([^\"]*\\)\"" (regexp-quote name)) attributes)
-       (match-string 1 attributes)))
-
-(defun romacs-agent--claude-peer (line text)
-  "The `input' event of TEXT, LINE's, when another Claude Code session sent
-it (its own channel's <cross-session-message> envelope), else nil.  Its
-record is an external sender's, addressed by the envelope's from: what
-the model's SendMessage answers it by.  Its id is LINE's own, the same on
-every replay."
-  (when (string-match romacs-agent--claude-peer-open text)
-    (let* ((attributes (match-string 1 text))
-           (body (string-trim-right (substring text (match-end 0)) "\n?</cross-session-message>[ \t\n]*"))
-           (address (romacs-agent--claude-attribute attributes "from"))
-           (from (list :name (or (romacs-agent--claude-attribute attributes "from-name") address)
-                       :address address
-                       :claude-session (romacs-agent--claude-attribute attributes "from-session")))
-           (uuid (romacs-agent--value (gethash "uuid" line)))
-           (id (concat "m-" (or uuid (secure-hash 'md5 text))))
-           (message (romacs-agent-make-message id "external" from nil body))
-           (time (romacs-agent-transcript-time (gethash "timestamp" line))))
-      (list (list :type 'input :text body :messages (list (append message (list :time time))))))))
+(defun romacs-agent--claude-peer (line text &optional history)
+  "Read LINE's peer origin, filling missing parts from TEXT's envelope.
+HISTORY has already checked the origin and needs the record's coordinates.
+A live message without that origin needs the envelope at the start."
+  (let* ((origin (gethash "origin" line))
+         (peer (and (hash-table-p origin) (equal (gethash "kind" origin) "peer") origin))
+         (known (and peer (or history (stringp (gethash "body" peer)))))
+         (open (concat (unless known "\\`[ \t\n]*") "<cross-session-message\\(\\(?: [^>\n]*\\)?\\)>\n?"))
+         (attrs (and (string-match open text) (match-string 1 text)))
+         (start (and attrs (match-end 0))))
+    (when (or known attrs)
+      (cl-labels ((part (v) (and (stringp v) (not (string-blank-p v)) v))
+                  (field (key) (and peer (part (gethash key peer))))
+                  (attr (name)
+                    (and attrs (string-match (concat " " name "=\"\\([^\"]+\\)\"") attrs)
+                         (part (match-string 1 attrs)))))
+        (let* ((body (or (field "body")
+                         (and start (part (string-trim-right (substring text start)
+                                                             "\n?</cross-session-message>[ \t\n]*")))))
+               (address (or (field "from") (attr "from"))))
+          (if (not (and address body))
+              (list (list :type 'status :text (or body (part text) "[No text]")))
+            (let* ((from (list :name (or (field "name") (attr "from-name") address)
+                               :address address :claude-session (attr "from-session")))
+                   (uuid (part (gethash "uuid" line)))
+                   (id (concat "m-" (or uuid (secure-hash 'md5 text))))
+                   (message (romacs-agent-make-message id "external" from nil body))
+                   (time (romacs-agent-transcript-time (gethash "timestamp" line))))
+              (list (append (list :type 'input :text body :messages (list (append message (list :time time))))
+                            (and history (list :time time :uuid uuid)))))))))))
 
 (defun romacs-agent--claude-reply-line (address)
   "Claude Code's reply instruction for an external peer at ADDRESS."
@@ -57,37 +60,45 @@ every replay."
           (romacs-agent--attribute address)))
 
 (defun romacs-agent--claude-notification (text)
-  "TEXT, a user's turn Claude Code wrote itself, read as its notification
-of a background task (<task-notification>): (:from :state :text), or nil."
-  (when (and (stringp text) (string-match-p "\\`[ \t\n]*<task-notification>" text))
-    (let ((tag (lambda (name) (and (string-match (format "<%s>\\(\\(?:.\\|\n\\)*?\\)</%s>" name name) text)
-                                   (string-trim (match-string 1 text))))))
-      (list :from "background task" :state (funcall tag "status")
-            :text (or (funcall tag "summary") (funcall tag "result") "")
-            ;; RET shows all of it, its result too.
-            :full text))))
+  "Read the fields of a complete background task notification in TEXT."
+  (let ((tag (lambda (name) (and (string-match (format "<%s>\\(\\(?:.\\|\n\\)*?\\)</%s>" name name) text)
+                                 (string-trim (match-string 1 text))))))
+    (list :from "background task" :state (funcall tag "status")
+          :text (or (funcall tag "summary") (funcall tag "result") "")
+          ;; RET shows all of it, its result too.
+          :full text)))
 
-(defun romacs-agent--claude-incoming (text)
-  "TEXT, a user's turn nobody typed, as what came from elsewhere: Claude
-Code's notification, another session's message or a task's wakes
-\(`romacs-agent-incoming-of'), each a plist; nil for none."
-  (if-let* ((notification (romacs-agent--claude-notification text)))
-      (list notification)
-    (romacs-agent-incoming-of text)))
+(defun romacs-agent--claude-command (text)
+  "Read a complete slash command record from TEXT."
+  (let ((case-fold-search nil))
+    (when (string-match
+           (concat "\\`[ \t\n]*\\(?:<command-message>[^<]*</command-message>[ \t\n]*\\)?"
+                   "<command-name>\\(/[^<\n]+\\)</command-name>[ \t\n]*"
+                   "\\(?:<command-message>[^<]*</command-message>[ \t\n]*\\)?"
+                   "\\(?:<command-args>\\(\\(?:.\\|\n\\)*\\)</command-args>\\)?[ \t\n]*\\'") text)
+      (string-trim-right (concat (match-string 1 text) " " (match-string 2 text))))))
 
-(defun romacs-agent--claude-arrivals (text parent)
-  "Decode notifications and messages in TEXT from PARENT as arrivals."
-  (mapcar (lambda (incoming) (append (list :type 'arrival :parent parent) incoming))
-          (romacs-agent--claude-incoming text)))
-
-(defun romacs-agent--claude-injected (text parent)
-  "The events of TEXT, a turn nobody typed: what came from elsewhere, as
-`arrival' events, else a local command's output.  The compaction's own
-\"Compacted\" is already said by its row."
-  (or (romacs-agent--claude-arrivals text parent)
-      (let ((output (string-trim (replace-regexp-in-string "</?local-command-\\(?:stdout\\|stderr\\)>" "" text))))
-        (unless (member output '("" "Compacted"))
-          (list (list :type 'status :text output :parent parent))))))
+(defun romacs-agent--claude-wrapper (text)
+  "Read a complete wrapper in TEXT as (command . NAME), (output . BODY)
+or (arrival . NOTICES).  BODY is nil for a command without output.
+The caller decides if the record permits it."
+  ;; Live, isSynthetic after compact_boundary marks a summary and skills
+  ;; have previews.  On disk, isCompactSummary and isMeta decide instead.
+  (let* ((case-fold-search nil)
+         (command (romacs-agent--claude-command text)))
+    (cond
+     (command (cons 'command command))
+     ;; Only the outer pair belongs to Claude.  The command may print tags itself.
+     ((string-match (concat "\\`<local-command-\\(stdout\\|stderr\\)>"
+                            "\\(\\(?:.\\|\n\\)*\\)</local-command-\\1>\\'") text)
+      ;; Claude's fixed "Compacted" repeats the context compacted row.
+      ;; If Claude changes the wording, we show one extra row.
+      (let ((body (match-string 2 text)))
+        (cons 'output (unless (member (string-trim body) '("" "Compacted")) body))))
+     ((string-match-p "\\`[ \t\n]*<task-notification>" text)
+      (when (string-match-p "</task-notification>[ \t\n]*\\'" text)
+        (list 'arrival (romacs-agent--claude-notification text))))
+     (t (when-let* ((notes (romacs-agent-incoming-of text))) (cons 'arrival notes))))))
 
 (defconst romacs-agent--claude-subagent-tools '("Agent" "Task")
   "Claude Code tool names that spawn an internal subagent.")
@@ -96,40 +107,60 @@ Code's notification, another session's message or a task's wakes
   "Return (:title TITLE :type TYPE) when Claude tool NAME with INPUT spawns
 a subagent, else nil."
   (when (member name romacs-agent--claude-subagent-tools)
-    (list :title (and (hash-table-p input) (or (gethash "description" input) "task"))
-          :type (and (hash-table-p input) (gethash "subagent_type" input)))))
+    (list :title (or (romacs-agent--string-field input "description") "task")
+          :type (romacs-agent--string-field input "subagent_type"))))
 
 (defun romacs-agent--claude-tool-error (output)
   "Strip Claude Code's `<tool_use_error>' wrapper tags from OUTPUT."
   (string-trim (replace-regexp-in-string "</?tool_use_error>" "" (or output ""))))
 
-(defun romacs-agent--claude-message-events (message parent streamed)
-  "Decode a Claude assistant MESSAGE from PARENT, already STREAMED when non-nil."
-  (let* ((id (gethash "id" message)) (text nil)
-         (usage (and (not parent) (gethash "usage" message)))
+(defun romacs-agent--claude-block-type (block &optional user)
+  "Recognize BLOCK by the fields its assistant or USER event needs."
+  (let ((type (romacs-agent--string-field block "type")))
+    (unless (or (equal type "redacted_thinking")
+                (and user (not (member type '("text" "tool_result")))))
+      (if (pcase type
+            ("text" (stringp (gethash "text" block)))
+            ("tool_result" (and user (stringp (gethash "tool_use_id" block))))
+            ("thinking" (stringp (gethash "thinking" block)))
+            ("tool_use" (and (stringp (gethash "id" block))
+                             (stringp (gethash "name" block))
+                             (hash-table-p (gethash "input" block)))))
+          type
+        (romacs-agent--unread 'claude type)))))
+
+(defun romacs-agent--claude-message-events (message parent streamed &optional api-error)
+  "Decode PARENT's MESSAGE, possibly STREAMED or flagged as an API-ERROR."
+  (let* ((content (and (hash-table-p message) (gethash "content" message)))
+         (id (romacs-agent--string-field message "id")) (text nil)
+         (usage (and (hash-table-p message) (not parent) (gethash "usage" message)))
          (speed (and (hash-table-p usage) (gethash "speed" usage))))
     (append
      (when (hash-table-p usage)
        (list (list :type 'handshake :state (list :speed (and (member speed '("standard" "fast" "ultrafast")) speed)))
-             (list :type 'usage :context-used (+ (or (gethash "input_tokens" usage) 0)
-                                                 (or (gethash "cache_read_input_tokens" usage) 0)
-                                                 (or (gethash "cache_creation_input_tokens" usage) 0)))))
-     (cl-loop for block across (gethash "content" message)
-              for btype = (gethash "type" block)
-              when (equal btype "text") do (setq text t)
-              when (and (equal btype "thinking") (not streamed))
-              collect (list :type 'thinking :text (gethash "thinking" block) :parent parent)
-              when (and (equal btype "text") (not streamed))
-              collect (list :type 'delta :text (gethash "text" block) :parent parent :message id)
-              when (equal btype "tool_use")
-              collect (let* ((tname (gethash "name" block))
-                             (tinput (gethash "input" block))
-                             (sub (romacs-agent--claude-subagent-tool tname tinput)))
-                        (append (list :type 'tool :state 'started :id (gethash "id" block)
-                                      :name tname :input tinput :parent parent)
-                                (when sub (list :subagent sub)))))
+             (list :type 'usage :context-used
+                   (cl-loop for key in '("input_tokens" "cache_read_input_tokens" "cache_creation_input_tokens")
+                            for n = (gethash key usage) when (natnump n) sum n))))
+     (cond
+      ((eq api-error t) (list (list :type 'error :text (romacs-agent--text-of content) :parent parent)))
+      ((not (vectorp content)) (romacs-agent--unread 'claude "assistant"))
+      (t (cl-loop for block across content
+                  for btype = (romacs-agent--claude-block-type block)
+                  ;; Even an unreadable text block ends the streamed reply.
+                  when (equal (romacs-agent--string-field block "type") "text") do (setq text t)
+                  when (and (equal btype "thinking") (not streamed))
+                  collect (list :type 'thinking :text (gethash "thinking" block) :parent parent)
+                  when (and (equal btype "text") (not streamed))
+                  collect (list :type 'delta :text (gethash "text" block) :parent parent :message id)
+                  when (equal btype "tool_use")
+                  collect (let ((name (gethash "name" block)) (input (gethash "input" block)))
+                            (append (list :type 'tool :state 'started :id (gethash "id" block)
+                                          :name name :input input :parent parent)
+                                    (when-let* ((sub (romacs-agent--claude-subagent-tool name input)))
+                                      (list :subagent sub)))))))
      ;; The message's text is whole: its view may render it once.
-     (when text (list (list :type 'message-end :message id :parent parent))))))
+     (when (or text (and streamed (not (vectorp content))))
+       (list (list :type 'message-end :message id :parent parent))))))
 
 (defun romacs-agent--claude-tool-result-p (blocks)
   "Return non-nil if BLOCKS include a tool result, even among text blocks."
@@ -162,38 +193,53 @@ its first paragraph, the whole of it in :full."
       (list :type 'status :text (romacs-agent--claude-injected-paragraph text) :full text :parent parent)
     (list :type 'status :text text :parent parent)))
 
+(defun romacs-agent--claude-summary (content)
+  "Keep CONTENT intact, starting the preview after Claude's leading reminder."
+  (let ((text (romacs-agent--text-of content)) (case-fold-search nil))
+    (append (list :type 'compacted :text text)
+            (when (and (string-match "\\`\\(?:[^\n]*\n\n\\)?<system-reminder>" text)
+                       (string-match "</system-reminder>[ \t\n]*" text (match-end 0)))
+              (list :preview-start (match-end 0))))))
+
 (defun romacs-agent--claude-user-events (line parent compacting)
   "Decode a Claude Code user LINE from PARENT, with its prior COMPACTING state."
-  (let ((content (gethash "content" (gethash "message" line))))
+  (let ((content (map-nested-elt line '("message" "content"))))
     (cond
-     ;; The synthetic line right after a boundary is its summary: a
-     ;; string from /compact, text blocks from an automatic compaction.
+     ((not (or (stringp content) (vectorp content))) (romacs-agent--unread 'claude "user"))
      ((and compacting (eq (gethash "isSynthetic" line) t))
-      (list (list :type 'compacted :text (romacs-agent--text-of content))))
+      (list (romacs-agent--claude-summary content)))
      ;; Another Claude Code session's message, to this session's own
      ;; conversation: an input, said to be theirs.
      ((and (not parent)
            ;; Text, never a tool's result: those are most of these lines.
            (or (stringp content)
-               (and (> (length content) 0) (equal (gethash "type" (aref content 0)) "text")))
+               (and (> (length content) 0) (hash-table-p (aref content 0)) (equal (gethash "type" (aref content 0)) "text")))
            (romacs-agent--claude-peer line (romacs-agent--text-of content))))
-     ((stringp content) (romacs-agent--claude-injected content parent))
-     ;; Text blocks of what came from elsewhere (no tool's result).
-     ((and (not (romacs-agent--claude-tool-result-p content))
-           (romacs-agent--claude-arrivals (romacs-agent--text-of content) parent)))
-     (t
-      (cl-loop for block across content
-               for btype = (gethash "type" block)
-               when (equal btype "tool_result")
-               collect (let* ((failed (eq (gethash "is_error" block) t))
-                              (raw (romacs-agent--text-of (gethash "content" block))))
-                         (list :type 'tool :state (if failed 'failed 'completed)
-                               :id (gethash "tool_use_id" block)
-                               :output (if failed (romacs-agent--claude-tool-error raw) raw)
-                               :parent parent))
-               when (equal btype "text")
-               collect (romacs-agent--claude-text-status (gethash "text" block) parent
-                                                         (eq (gethash "isSynthetic" line) t)))))))
+     (t (romacs-agent--claude-live-text content parent (eq (gethash "isSynthetic" line) t))))))
+
+(defun romacs-agent--claude-live-text (content parent &optional synthetic)
+  "Read live user CONTENT from PARENT, previewing long SYNTHETIC blocks."
+  (pcase (unless (and (vectorp content) (romacs-agent--claude-tool-result-p content))
+           (romacs-agent--claude-wrapper (romacs-agent--text-of content)))
+    ;; A live command echo has no turn of its own.
+    ((or `(command . ,body) `(output . ,body))
+     (when body (list (list :type 'status :text body :parent parent))))
+    (`(arrival . ,notes)
+     (mapcar (lambda (note) (append (list :type 'arrival :parent parent) note)) notes))
+    ((guard (stringp content))
+     (unless (string-blank-p content) (list (list :type 'status :text (string-trim content) :parent parent))))
+    (_
+     (cl-loop for block across content
+              for btype = (romacs-agent--claude-block-type block t)
+              when (equal btype "tool_result")
+              collect (let* ((failed (eq (gethash "is_error" block) t))
+                             (raw (romacs-agent--text-of (gethash "content" block))))
+                        (list :type 'tool :state (if failed 'failed 'completed)
+                              :id (gethash "tool_use_id" block)
+                              :output (if failed (romacs-agent--claude-tool-error raw) raw)
+                              :parent parent))
+              when (equal btype "text")
+              collect (romacs-agent--claude-text-status (gethash "text" block) parent synthetic)))))
 
 (provide 'romacs-agent-claude-messages)
 ;;; romacs-agent-claude-messages.el ends here

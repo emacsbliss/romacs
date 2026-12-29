@@ -2029,6 +2029,7 @@ for this is to reveal context in an outline mode when the occurrence is hidden."
 Alternatively, click \\[occur-mode-mouse-goto] on an item to go to it.
 
 \\{occur-mode-map}"
+  (romacs-set-page-default 160)         ; Code after its line's number.
   (setq-local revert-buffer-function #'occur-revert-function)
   (add-hook 'kill-buffer-hook #'occur--garbage-collect-revert-args nil t)
   (setq next-error-function #'occur-next-error))
@@ -3293,6 +3294,63 @@ and END."
                  region-bounds)))))
 
 (defvar overriding-text-conversion-style)
+(declare-function romacs-layer-question "romacs-layer" (text))
+
+(defun replace--question (backward delimited regexp)
+  "The question of each match, a format of what is replaced and with what.
+BACKWARD, DELIMITED and REGEXP are how `perform-replace' looks for it."
+  (apply #'propertize
+         (concat "Replace "
+                 (if backward "backward " "")
+                 (if delimited
+                     (or (and (symbolp delimited) (get delimited 'isearch-message-prefix))
+                         "word ")
+                   "")
+                 (if regexp "regexp " "")
+                 "%s with %s?")
+         minibuffer-prompt-properties))
+
+(defun replace--answers (map)
+  "The line under a question: the keys of MAP that answer it."
+  (concat "\n"
+          (mapconcat (pcase-lambda (`(,key . ,label))
+                       (concat (propertize key 'face 'help-key-binding)
+                               (propertize (concat " " label) 'face '(romacs-ui-muted shadow))))
+                     (seq-filter #'car (list (cons (replace--answer-key 'act map) "replace")
+                                             (cons (replace--answer-key 'skip map) "skip")
+                                             (cons (replace--answer-key 'help map) "help")))
+                     (propertize " · " 'face '(romacs-ui-muted shadow)))))
+
+(defun replace--answer-key (answer map)
+  "The key of MAP that gives ANSWER, or nil.  Best is one typed alone: no
+space, capital or control character."
+  (let* ((case-fold-search nil) (keys (where-is-internal answer map))
+         (key (or (seq-find (lambda (key) (string-match-p "\\`[!-@[-~]\\'" (key-description key))) keys)
+                  (car keys))))
+    (and key (key-description key))))
+
+(defun replace--read-answer (prompt map)
+  "Read the key that answers PROMPT, as a key of MAP.
+PROMPT shows until the key comes or \\`C-g' quits."
+  (when (fboundp 'romacs-layer-question) (romacs-layer-question prompt))
+  (unwind-protect
+      ;; `read-key' maps escape sequences back to the intended key.
+      (romacs-key-or-latin (read-key prompt)
+                           (lambda (key) (lookup-key map (vector key) t)))
+    (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))))
+
+(defun replace--adjacent-match (regexp backward)
+  "The match data of REGEXP's match at point, before it if BACKWARD.
+Nil if there is none or it is empty.  T if the caller's own search
+\(`replace-re-search-function') has a filter that refuses it: that search
+says what comes next."
+  (when (if backward (looking-back regexp nil) (looking-at regexp))
+    (let* ((match (match-data)) (beg (nth 0 match)) (end (nth 1 match)))
+      (cond ((= beg end) nil)
+            ((or (null replace-re-search-function)
+                 (funcall isearch-filter-predicate beg end))
+             match)
+            (t t)))))
 
 (defun perform-replace (from-string replacements
 		        query-flag regexp-flag delimited-flag
@@ -3364,21 +3422,7 @@ characters."
          ;; Data for the next match.  If a cons, it has the same format as
          ;; (match-data); otherwise it is t if a match is possible at point.
          (match-again t)
-         (message
-          (if query-flag
-              (apply #'propertize
-                     (concat "Query replacing "
-                             (if backward "backward " "")
-                             (if delimited-flag
-                                 (or (and (symbolp delimited-flag)
-                                          (get delimited-flag
-                                               'isearch-message-prefix))
-                                     "word ") "")
-                             (if regexp-flag "regexp " "")
-                             "%s with %s: "
-                             (substitute-command-keys
-                              "(\\<query-replace-map>\\[help] for help) "))
-                     minibuffer-prompt-properties))))
+         (message (if query-flag (replace--question backward delimited-flag regexp-flag))))
 
     ;; Unless a single contiguous chunk is selected, operate on multiple chunks.
     (when region-noncontiguous-p
@@ -3483,12 +3527,7 @@ characters."
 	  (setq match-again
 		(and nonempty-match
 		     (or (not regexp-flag)
-			 (and (if backward
-				  (looking-back search-string nil)
-				(looking-at search-string))
-			      (let ((match (match-data)))
-				(and (/= (nth 0 match) (nth 1 match))
-				     match))))))
+			 (replace--adjacent-match search-string backward))))
 
 	  (cond
 	   ;; Optionally ignore matches that have a read-only property.
@@ -3576,13 +3615,11 @@ characters."
 							      nocasify literal))
 			    next-replacement))
 			 (prompt
-			  (format message
-                                  (query-replace-descr from-string)
-                                  (query-replace-descr
-                                   replacement-presentation))))
-                    ;; Use `read-key' so that escape sequences on TTYs
-                    ;; are properly mapped back to the intended key.
-		    (setq key (romacs-key-or-latin (read-key prompt) (lambda (key) (lookup-key map (vector key) t)))))
+			  (concat (format message
+                                          (query-replace-descr from-string)
+                                          (query-replace-descr replacement-presentation))
+                                  (replace--answers map))))
+		    (setq key (replace--read-answer prompt map)))
 		  ;; Necessary in case something happens during
 		  ;; read-event that clobbers the match data.
 		  (set-match-data real-match-data)
@@ -3774,8 +3811,8 @@ characters."
 			 ;; decide whether the search string
 			 ;; can match again just after this match.
 			 (if (and regexp-flag nonempty-match)
-			     (setq match-again (and (looking-at search-string)
-						    (match-data)))))
+			     (setq match-again (replace--adjacent-match
+						search-string backward))))
 			;; Edit replacement.
 			((or (eq def 'edit-replacement)
                              (eq def 'edit-replacement-exact-case))

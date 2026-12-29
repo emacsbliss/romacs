@@ -36,6 +36,7 @@
 (require 'romacs-agent-index)
 (require 'romacs-agent-sent)
 (require 'romacs-agent-ends)
+(require 'romacs-agent-now)
 
 (defun romacs-agent-summary--plain (value)
   "VALUE with every string in it, at any depth, without text properties:
@@ -313,6 +314,7 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary-cancelled summary) (romacs-agent-cancelled session)
           (romacs-agent-summary-crew summary) (romacs-agent-summary--crew summary session)
           (romacs-agent-summary-round-at summary) (romacs-agent-round-at session)
+          (romacs-agent-summary-call summary) (romacs-agent-summary--plain (romacs-agent-now session))
           (romacs-agent-summary-objective summary) (romacs-agent-summary--plain (plist-get options :objective))
           (romacs-agent-summary-ask summary)
           (when-let* ((says (plist-get (romacs-agent-driver-state session) :ask-says))
@@ -437,7 +439,7 @@ T3 Code's words: a plan it offers waits on its user as an approval does.
 Stopped at its account's usage limit it is limited; idle with what it
 waits on (`romacs-agent-tools--waits') it is waiting, not completed."
   (let ((state (romacs-agent-summary-state summary)))
-    ;; An unloaded task's row says only 'ended for a cancellation.
+    ;; Another instance can cancel an ended session still loaded here.
     (cond ((or (romacs-agent-summary-cancelled summary)
                (and (eq state 'ended) (romacs-agent--cancelled-on-disk-p (romacs-agent-summary-dir summary))))
            "cancelled")

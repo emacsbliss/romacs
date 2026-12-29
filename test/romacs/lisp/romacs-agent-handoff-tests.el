@@ -66,7 +66,8 @@
   (require 'romacs-agent-tools)
   (let* ((child (romacs-agent-summary--make :id "11111111-0000-4000-8000-000000000000" :title "t"))
          (wake (romacs-agent-tools--wake-text child '(1 "done" nil)))
-         (items (romacs-agent-handoff-items (list '(:type input :text "do it") (list :type 'input :text wake)))))
+         (input (romacs-agent--journal-input (list :type 'input :text wake)))
+         (items (romacs-agent-handoff-items (list '(:type input :text "do it") input))))
     (should (equal (mapcar (lambda (i) (plist-get i :role)) items) '(user tool)))
     ;; The last request is the user's, not the wake.
     (should (string-match-p "User: do it" (romacs-agent-handoff-brief items "x" "Go." 40)))))
@@ -135,8 +136,8 @@
   (let ((session (romacs-agent--make :id "i" :harness 'claude :imported '(:path "/x.jsonl" :size 9))))
     (cl-letf (((symbol-function 'romacs-agent-history-events)
                (lambda (_h _i) (cons '((:type input :text "recent ask") (:type done :text "recent reply")) t)))
-              ((symbol-function 'romacs-agent-history-first-request)
-               (lambda (_h _i) '(:type input :text "the first ask"))))
+              ((symbol-function 'romacs-agent-history-opening)
+               (lambda (_h _i) '((:type input :text "the first ask")))))
       (let ((brief (romacs-agent-handoff-brief
                     (romacs-agent-handoff-items (romacs-agent-handoff-thread session nil)) "claude" "Go." 200)))
         (should (string-match-p "User: the first ask\n\n\\[earlier turns of this thread left out\\]\n\nUser: recent ask"

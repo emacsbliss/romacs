@@ -742,6 +742,7 @@ to continue it.
 Entry to this mode runs the hooks on `comint-mode-hook'."
   (setq mode-line-process
         (list (propertize ":%s" 'help-echo "Process status")))
+  (romacs-set-page-default 120)
   (setq-local window-point-insertion-type t)
   (setq-local comint-last-input-start (point-min-marker))
   (setq-local comint-last-input-end (point-min-marker))
@@ -2133,62 +2134,63 @@ Freezes the `font-lock-face' text property in place."
     ;; (this) prompt.
     (setq comint-last-prompt nil)))
 
+(defun comint--apply-carriage-motion (lbeg delete-end)
+  "Process BS, LF, and CR from point to `point-max' in a narrowed buffer.
+LBEG is the current line start and DELETE-END is a reusable marker."
+  (let (ch)
+    (while (and (skip-chars-forward "^\b\n\r") (not (eobp)))
+      (setq ch (following-char))
+      (cond ((= ch ?\b) ; CH = BS
+             (delete-char 1)
+             (when (> (point) lbeg)
+               (delete-char -1)))
+            ((= ch ?\n) ; CH = LF
+             (when (marker-position delete-end)
+               (when (< delete-end (point))
+                 (delete-region lbeg delete-end))
+               (set-marker delete-end nil))
+             (forward-char 1)
+             (setq lbeg (point)))
+            (t ; CH = CR
+             (delete-char 1)
+             (if (marker-position delete-end)
+                 (when (< delete-end (point))
+                   (delete-region lbeg delete-end)
+                   (set-marker delete-end (point)))
+               (set-marker delete-end (point))))))
+    (when (marker-position delete-end)
+      (if (< delete-end (point))
+          (delete-region lbeg delete-end)
+        (put-text-property lbeg delete-end 'comint-must-overwrite t)))))
+
 (defun comint-carriage-motion (start end)
   "Interpret carriage control characters in the region from START to END.
 Translate carriage return/linefeed sequences to linefeeds.
 Make single carriage returns delete to the beginning of the line.
 Make backspaces delete the previous character."
   (save-excursion
-    ;; We used to check the existence of \b and \r at first to avoid
-    ;; calling save-match-data and save-restriction.  But, such a
-    ;; check is not necessary now because we don't use regexp search
-    ;; nor save-restriction.  Note that the buffer is already widen,
-    ;; and calling narrow-to-region and widen are not that heavy.
     (goto-char start)
     (let* ((inhibit-field-text-motion t)
-	   (inhibit-read-only t)
-	   (lbeg (line-beginning-position))
-	   delete-end ch)
-      ;; If the preceding text is marked as "must-overwrite", record
-      ;; it in delete-end.
-      (when (and (> start (point-min))
-		 (get-text-property (1- start) 'comint-must-overwrite))
-	(setq delete-end (point-marker))
-	(remove-text-properties lbeg start '(comint-must-overwrite nil)))
-      (narrow-to-region lbeg end)
-      ;; Handle BS, LF, and CR specially.
-      (while (and (skip-chars-forward "^\b\n\r") (not (eobp)))
-	(setq ch (following-char))
-	(cond ((= ch ?\b)		; CH = BS
-	       (delete-char 1)
-	       (if (> (point) lbeg)
-		   (delete-char -1)))
-	      ((= ch ?\n)
-	       (when delete-end		; CH = LF
-		 (if (< delete-end (point))
-		     (delete-region lbeg delete-end))
-		 (set-marker delete-end nil)
-		 (setq delete-end nil))
-	       (forward-char 1)
-	       (setq lbeg (point)))
-	      (t			; CH = CR
-	       (delete-char 1)
-	       (if delete-end
-		   (when (< delete-end (point))
-		     (delete-region lbeg delete-end)
-		     (move-marker delete-end (point)))
-		 (setq delete-end (point-marker))))))
-      (when delete-end
-	(if (< delete-end (point))
-	    ;; As there's a text after the last CR, make the current
-	    ;; line contain only that text.
-	    (delete-region lbeg delete-end)
-	  ;; Remember that the process output ends by CR, and thus we
-	  ;; must overwrite the contents of the current line next
-	  ;; time.
-	  (put-text-property lbeg delete-end 'comint-must-overwrite t))
-	(set-marker delete-end nil))
-      (widen))))
+           (inhibit-read-only t)
+           (pending
+            (and (> start (point-min))
+                 (get-text-property (1- start) 'comint-must-overwrite))))
+      (if (and (not pending)
+               (<= start end)
+               (progn (skip-chars-forward "^\b\r" end)
+                      (= (point) end)))
+          (widen)
+        (let ((lbeg (line-beginning-position))
+              (delete-end (make-marker)))
+          (unwind-protect
+              (progn
+                (when pending
+                  (set-marker delete-end (point))
+                  (remove-text-properties lbeg start '(comint-must-overwrite nil)))
+                (narrow-to-region lbeg end)
+                (comint--apply-carriage-motion lbeg delete-end)
+                (widen))
+            (set-marker delete-end nil)))))))
 
 (defconst comint--prompt-faces '(comint-highlight-prompt)
   "The `font-lock-face' of prompt text that has no other face.

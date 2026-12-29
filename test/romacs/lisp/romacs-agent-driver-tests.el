@@ -459,13 +459,13 @@ line's `env' sets only its own configuration variable."
     (should (equal (romacs-agent-answering session) "from-parent"))))
 
 (ert-deftest romacs-agent-input-commits-before-notifying-the-sender ()
-  (let* ((session (romacs-agent--make :id "sent" :harness 'claude :state 'idle :brief "Handoff\n"))
+  (let* ((session (romacs-agent--make :id "sent" :harness 'claude :state 'idle :brief '(:brief "Handoff\n")))
          (written nil)
          (observed nil)
          (romacs-agent-event-functions nil)
          (romacs-agent-input-functions
           (list (lambda (state id)
-                  (push (list id (romacs-agent-state state) (romacs-agent-brief state)) observed)
+                  (push (list id (romacs-agent-state state) (romacs-agent-brief-text state)) observed)
                   (error "Observer failed")))))
     (cl-letf (((symbol-function 'romacs-agent--line)
                (lambda (_ wire record) (push (cons wire record) written))))

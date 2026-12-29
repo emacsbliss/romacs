@@ -183,9 +183,8 @@
          (idx 0))
     (erase-buffer)
     (romacs-sections-reset)
-    (setq vc-change--refine-queue nil
-          vc-change--refined (make-hash-table :test #'eq :weakness 'key)
-          vc-region-history--counts (cons (length visible) (length vc-region-history--commits)))
+    (vc-change-forget-refined)
+    (setq vc-region-history--counts (cons (length visible) (length vc-region-history--commits)))
     (vc-region-history--insert-header)
     (dolist (commit visible)
       (vc-region-history--insert-commit commit now (< idx vc-region-history-expand-initial)

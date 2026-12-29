@@ -1,4 +1,16 @@
 # lisp
+Lisp is the glue of Romacs. Agents write nearly all of it, and people read,
+steer and change it. Good Lisp here is simple, composable and idiomatic.
+- Rust or another program does the heavy work. Lisp says what should happen
+  and joins the results. Ask once for the whole result, not once per item.
+- Data before functions, functions before macros. Write small functions that
+  take plain values and return them. Keep effects at the edge, in the command.
+- One thing in one obvious way. Reuse what exists and delete before adding.
+  Add no layer, option or abstraction for a need that may come later.
+- Prefer familiar Elisp to clever Elisp. Let names carry the meaning, so a
+  reader follows a function without opening five others.
+- A wrong call fails at once and says what was wrong and what to do instead.
+
 Put libraries together by job. See `lisp/README.md` for the directory map.
 Keep the root free of .el files. Keep library names stable when moving files.
 - List each search directory in `lisp/bundled.json`. Input methods under

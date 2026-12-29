@@ -4031,7 +4031,7 @@ changes from the current branch."
     (if (equal (car files) buffer-file-name) (pop files))
     (if (null files)
         (message "No more conflicted files")
-      (find-file (pop files))
+      (vc-visit-checked (pop files) #'find-file)
       (message "%s more conflicted files after this one"
                (if files (length files) "No")))))
 

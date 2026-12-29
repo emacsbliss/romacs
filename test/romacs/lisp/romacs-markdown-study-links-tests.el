@@ -39,8 +39,7 @@
   (let (calls browsed)
     (cl-letf (((symbol-function 'browse-url)
                (lambda (url &rest _) (push url browsed)))
-              ((symbol-function 'gnosis-nodes-select)
-               (lambda (_val table _restr &rest _) (and (eq table 'nodes) '("heme.org"))))
+              ((symbol-function 'gnosis-nodes-path) (lambda (_id) "heme.org"))
               ((symbol-function 'gnosis-nodes-goto-id)
                (lambda (id) (push (list 'id id) calls)))
               ((symbol-function 'library-open)
@@ -71,7 +70,7 @@
 (ert-deftest romacs-markdown-study-links-id-falls-back-to-org-id ()
   "`id:' links fall back to `org-id-open' when not indexed in Gnosis."
   (let (opened)
-    (cl-letf (((symbol-function 'gnosis-nodes-select) (lambda (&rest _) nil))
+    (cl-letf (((symbol-function 'gnosis-nodes-path) #'ignore)
               ((symbol-function 'org-id-open) (lambda (id _) (setq opened id))))
       (romacs-markdown-open-link "id:plain-org-id")
       (should (equal opened "plain-org-id")))))

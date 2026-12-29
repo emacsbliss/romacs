@@ -34,7 +34,7 @@ const ENTRIES: &[&str] = &[
     "compile_walk", "compile_unit", "run_aftermath",
     "call_prepared_source", "call_prepared_source_propagating", "invoke_prepared_with",
     "frame_snapshot_of", "frame_title_for", "show_peers", "resize_root",
-    "frame_snapshot", "freeze_host_frame", "resize_root_window", "read_source_raw",
+    "frame_snapshot", "frame_snapshot_once", "freeze_host_frame", "fit_root", "fit_root_along", "ask_fit", "read_source_raw",
     "catching", "run_command_step", "idle_round", "resume_parked", "leaf_lisp", "eval_prepare",
 ];
 

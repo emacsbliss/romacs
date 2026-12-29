@@ -109,6 +109,20 @@ the turn it was sent into.  The driver decides when it can steer."
                         (not (plist-get state :renew-block)))))
       (plist-get state :renew-continuation))))
 
+(defun romacs-agent--renewal-item (session)
+  "The fallback message of SESSION's automatic renewal, when it may go."
+  (when-let* ((prompt (romacs-agent--pending-renewal-input session))
+              (state (romacs-agent-driver-state session))
+              (item (romacs-agent-item
+                     prompt :kind 'next :own (or (plist-get state :renew-own) romacs-agent--renew-continuation)
+                     :user (plist-get state :renew-user)
+                     :messages (plist-get state :renew-messages)
+                     :valid (lambda ()
+                              (and (not (romacs-agent-queue session))
+                                   (equal prompt (romacs-agent--pending-renewal-input session))))))
+              ((romacs-agent--may-write-p session item)))
+    item))
+
 (defun romacs-agent--ended-text (session)
   "What a refusal of SESSION, its harness ended, says."
   (format "Session %s has ended. Resume it to continue." (romacs-agent-title session)))
@@ -254,14 +268,14 @@ For an acknowledgement, REPLAYED is the last sequence seen before it."
 
 (defun romacs-agent--settle-replayed-requests (session record)
   "Retire requests the host no longer holds for SESSION at acknowledgement RECORD."
-  ;; Only Claude's host tracks every automatic request.  Mode recovery is local.
-  (when (and (eq (romacs-agent-harness session) 'claude) record
-             (eql (gethash "attention" record) 0) (eql (gethash "asksBytes" record) 0))
+  (when-let* ((record)
+              ((eql (gethash "attention" record) 0))
+              ((eql (gethash "asksBytes" record) 0))
+              (local (romacs-agent--harness-get session :automatic-requests)))
     (dolist (id (hash-table-keys (romacs-agent-approvals session)))
       (romacs-agent--apply-record-event session (list :type 'approval-withdrawn :request-id id)))
-    (let* ((owed (plist-get (romacs-agent-driver-state session) :owed))
-           (local (cl-loop for item in owed when (eq (car item) :line) collect item)))
-      (romacs-agent--apply-driver-state session (list :owed local)))))
+    (let ((owed (plist-get (romacs-agent-driver-state session) :owed)))
+      (romacs-agent--apply-driver-state session (list :owed (funcall local owed))))))
 
 (defun romacs-agent--reset-after-replay (session record replayed)
   "Reset SESSION for a new attachment after sequence REPLAYED.
@@ -318,6 +332,16 @@ group began one, or nil: (BEFORE . BEGAN).")
 
 (defvar romacs-agent--input-echo-function nil
   "Function of SESSION and INPUT confirming a queue group's write.")
+
+(defvar romacs-agent--attribution-warnings (make-hash-table :test #'eq :weakness 'key)
+  "Sessions already told that the sender could not be recorded.")
+
+(defun romacs-agent--warn-attribution (session)
+  "Show one notice in SESSION after a send without its attribution."
+  (unless (gethash session romacs-agent--attribution-warnings)
+    (puthash session t romacs-agent--attribution-warnings)
+    (romacs-agent--raise session '(:type status :text "Romacs could not record who sent your last message. \
+It may show under another sender when you reopen the chat."))))
 
 (defun romacs-agent--write-line (session connection line journal)
   "Reserve SESSION's JOURNAL group before sending LINE on CONNECTION.

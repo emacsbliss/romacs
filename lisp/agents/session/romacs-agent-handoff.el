@@ -17,6 +17,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-state)
+(require 'romacs-agent-transcript)
 (require 'romacs-agent-ring)
 (require 'seq)
 (require 'romacs-quantity)
@@ -25,6 +26,25 @@
 (defcustom romacs-agent-handoff-budget 60000
   "The most characters of history a handoff's brief carries."
   :type 'natnum :group 'romacs-agent)
+
+(defconst romacs-agent-switch-default "Go on from where this thread left off."
+  "The usual prompt for a switch with no next request.")
+
+(defconst romacs-agent-switch-after-cut
+  "The last turn was stopped before it finished. Do not resume its work or run its commands again. \
+Say briefly where things stand, then wait for the next message."
+  "The default switch prompt after an interrupted turn.")
+
+(defun romacs-agent-switch-default-item (session)
+  "The prompt and origin of SESSION's switch when nobody supplied a message."
+  (if (or (eq (romacs-agent-handover session) 'cut)
+          (and (memq (romacs-agent-state session) '(ended detached)) (romacs-agent--run-cut-p session)))
+      (romacs-agent-item romacs-agent-switch-after-cut :own romacs-agent--switch-report)
+    (romacs-agent-item romacs-agent-switch-default :own romacs-agent--renew-continuation)))
+
+(defun romacs-agent-switch-prompt (session)
+  "What to ask on switching SESSION when nobody supplied a next message."
+  (romacs-agent-item-text (romacs-agent-switch-default-item session)))
 
 (defconst romacs-agent-handoff--head
   "Context handoff (%s): the conversation below happened in another agent session, \
@@ -43,7 +63,7 @@ not replayed: read files again before relying on them."
 
 (defun romacs-agent-handoff--chosen (items budget)
   "The indexes of ITEMS, chronological plists of :role and :text, a brief
-keeps within BUDGET characters: the first and last user's, the last
+keeps within BUDGET: the first parent order, first and last user's, last
 assistant's, then the latest of the rest, unbroken, while it lasts."
   (let* ((n (length items))
          (vec (vconcat items))
@@ -51,10 +71,12 @@ assistant's, then the latest of the rest, unbroken, while it lasts."
          (last-of (lambda (role) (cl-loop for i downfrom (1- n) to 0
                                           when (eq (plist-get (aref vec i) :role) role) return i)))
          (first-user (cl-loop for i below n when (eq (plist-get (aref vec i) :role) 'user) return i))
+         (parent (cl-loop for i below n when (plist-get (aref vec i) :parent-order) return i))
          ;; A note (what an import left out) always says so, and a brief
          ;; the thread began with is always carried on.
          (notes (cl-loop for i below n when (memq (plist-get (aref vec i) :role) '(note context)) collect i))
-         (kept (delete-dups (append notes (delq nil (list first-user (funcall last-of 'user) (funcall last-of 'assistant))))))
+         (requests (list parent first-user (funcall last-of 'user) (funcall last-of 'assistant)))
+         (kept (delete-dups (append notes (delq nil requests))))
          (used (apply #'+ (mapcar size kept))))
     ;; The latest stretch, unbroken: an older item that would fit after
     ;; one that did not is no part of it.
@@ -68,12 +90,8 @@ assistant's, then the latest of the rest, unbroken, while it lasts."
         (cl-decf i)))
     (sort kept #'<)))
 
-(defun romacs-agent-handoff-brief (items from next &optional budget head)
-  "A brief carrying ITEMS, a thread's chronological plists of :role (user,
-assistant, tool, note or context: a brief it began with) and :text, from
-FROM (where it ran), to go on with NEXT, within BUDGET characters of
-history (`romacs-agent-handoff-budget').  HEAD is its first paragraph, a
-format of FROM (default a handoff's)."
+(defun romacs-agent-handoff-history (items &optional budget)
+  "Render chronological ITEMS within BUDGET, without the handoff heading."
   (let* ((chosen (romacs-agent-handoff--chosen items (or budget romacs-agent-handoff-budget)))
          (vec (vconcat items))
          (lines nil) (previous -1))
@@ -85,9 +103,14 @@ format of FROM (default a handoff's)."
     (when (< (1+ previous) (length items))
       (push (format "[%s left out]" (romacs-counted (- (length items) previous 1) "item"))
             lines))
-    (concat (format (or head romacs-agent-handoff--head) from) "\n\n"
-            (mapconcat #'identity (nreverse lines) "\n\n")
-            "\n\n---\n\n" next)))
+    (mapconcat #'identity (nreverse lines) "\n\n")))
+
+(defun romacs-agent-handoff-brief (items from next &optional budget head)
+  "A brief carrying ITEMS from FROM, to go on with NEXT, within BUDGET.
+HEAD is its first paragraph, a format of FROM (default a handoff's)."
+  (concat (romacs-agent--frame-history (format (or head romacs-agent-handoff--head) from)
+                                       (romacs-agent-handoff-history items budget))
+          next))
 
 (defun romacs-agent-handoff-tool-line (event)
   "A tool call EVENT in a line: its name and what it was given."
@@ -98,15 +121,29 @@ format of FROM (default a handoff's)."
     (concat (or (plist-get event :name) "tool")
             (if what (concat " " (romacs-one-line what 200)) ""))))
 
-(declare-function romacs-agent-tools--wakes-parse "romacs-agent-incoming")
+(defun romacs-agent-handoff-reply (parts end)
+  "Return the message and text of streamed PARTS (newest first) closed by END.
+A separately delivered notice is already visible in the chat."
+  (when (and parts (not (plist-get end :delivery)))
+    (let ((text (apply #'concat (reverse parts))))
+      (unless (string-blank-p text) (list :message (plist-get end :message) :text text)))))
 
-(defun romacs-agent-handoff-wake-p (text)
-  "Whether TEXT is the wake of a delegated task: context, not a request."
-  (and (fboundp 'romacs-agent-tools--wakes-parse) (romacs-agent-tools--wakes-parse text)))
+(defun romacs-agent-handoff-same-reply-p (reply result)
+  "Whether RESULT repeats REPLY.  Compare ids before any layout text."
+  (let ((id (plist-get result :message)) (previous (plist-get reply :message)))
+    (if (and previous id) (equal previous id)
+      (equal (string-trim (plist-get reply :text)) (string-trim (plist-get result :text))))))
 
 (defun romacs-agent-handoff-sender (message)
   "Who sent MESSAGE, another session's, as a brief names it."
   (format "%s (%s)" (plist-get (plist-get message :from) :name) (plist-get message :kind)))
+
+(defun romacs-agent-handoff--message-item (messages text)
+  "Label TEXT by its MESSAGES' senders before applying the budget."
+  (let ((names (delete-dups (mapcar #'romacs-agent-handoff-sender messages))))
+    (append (list :role 'tool :text (format "Message from %s: %s" (string-join names ", ") text))
+            (when (romacs-agent-transcript-parent-message messages)
+              '(:parent-order t)))))
 
 (defun romacs-agent-handoff--message-items (messages text)
   "A brief's items for an input of TEXT, MESSAGES' (other sessions', not
@@ -116,64 +153,86 @@ texts kept bounded, or one delivery's results) one item of TEXT naming
 every sender."
   (if (and (cdr messages)
            (equal (mapconcat (lambda (m) (or (plist-get m :text) "")) messages "\n\n") text))
-      (mapcar (lambda (m) (list :role 'tool :text (format "Message from %s: %s" (romacs-agent-handoff-sender m)
-                                                          (plist-get m :text))))
-              messages)
-    (list (list :role 'tool :text (format "Message from %s: %s"
-                                          (string-join (delete-dups (mapcar #'romacs-agent-handoff-sender messages)) ", ")
-                                          text)))))
+      (mapcar (lambda (m) (romacs-agent-handoff--message-item (list m) (plist-get m :text))) messages)
+    (list (romacs-agent-handoff--message-item messages text))))
+
+(defun romacs-agent-handoff--input (event)
+  "Items for EVENT, keeping commands and arrivals as context."
+  (when-let* ((text (romacs-agent-transcript-input-text event)))
+    (if-let* ((messages (or (plist-get event :messages)
+                            (when-let* ((parent (romacs-agent-transcript-delegator event)))
+                              (list (list :kind "parent" :from parent))))))
+        (romacs-agent-handoff--message-items messages text)
+      (list (list :role (if (or (plist-get event :arrivals) (plist-get event :command)) 'tool 'user)
+                  :text text)))))
 
 (defun romacs-agent-handoff-items (events)
-  "A thread's EVENTS (`romacs-agent-events') as a brief's items: each
-request (a delegated task's wake as context), each tool call started at
-the top, and each turn's last complete message and any distinct result."
-  (let ((items nil) (streamed nil) (reply nil))
-    (cl-flet ((close-turn ()
-                (when (and reply (not (string-empty-p (string-trim reply))))
-                  (push (list :role 'assistant :text reply) items))
-                (setq reply nil streamed nil)))
-      (dolist (event events)
-        (pcase (plist-get event :type)
-          ('gap (close-turn) (push (list :role 'note :text (plist-get event :text)) items))
-          ('input (close-turn)
-                  (when-let* ((text (plist-get event :text)))
-                    (if-let* ((messages (plist-get event :messages)))
-                        (dolist (item (romacs-agent-handoff--message-items messages text))
-                          (push item items))
-                      (push (list :role (if (romacs-agent-handoff-wake-p text) 'tool 'user) :text text) items))))
-          ('arrival (unless (plist-get event :parent)
-                      (close-turn)
-                      (push (list :role 'tool :text (or (plist-get event :full) (plist-get event :text))) items)))
-          ('delta (unless (plist-get event :parent) (push (plist-get event :text) streamed)))
-          ('message-end (unless (plist-get event :parent)
-                          (when streamed (setq reply (apply #'concat (reverse streamed)) streamed nil))))
-          ('tool (when (and (eq (plist-get event :state) 'started) (not (plist-get event :parent)))
-                   (push (list :role 'tool :text (romacs-agent-handoff-tool-line event)) items)))
-          ('done (let ((text (plist-get event :text)))
-                   (when (and (stringp text) (not (string-empty-p text)))
-                     (when (and reply (not (equal reply text))) (close-turn))
-                     (setq reply text)))
-                 (when streamed (setq reply (or reply (apply #'concat (reverse streamed)))))
-                 (close-turn))))
-      (close-turn))
-    (nreverse items)))
+  "A thread's EVENTS as requests, context, calls and complete replies."
+  (let (items streamed reply errors)
+    (dolist (event events)
+      (unless (plist-get event :parent)
+        (let* ((type (plist-get event :type)) (text (plist-get event :text))
+               (failed (and (eq type 'done) (plist-get event :error))))
+          (pcase type
+            ('gap (push (list :role 'note :text text) items))
+            ('input (dolist (item (romacs-agent-handoff--input event)) (push item items)))
+            ('arrival (push (list :role 'tool :text (or (plist-get event :full) text)) items))
+            ('delta (push text streamed))
+            ('tool (when (eq (plist-get event :state) 'started)
+                     (push (list :role 'tool :text (romacs-agent-handoff-tool-line event)) items)))
+            ((or 'message-end 'done)
+             (if (and (eq type 'done) (not failed) (stringp text) (not (string-blank-p text)))
+                 (if (and reply (romacs-agent-handoff-same-reply-p reply event))
+                     (plist-put reply :text text)
+                   (push event items))
+               (when-let* ((message (romacs-agent-handoff-reply streamed event)))
+                 (setq reply (plist-put message :harness (plist-get event :harness)))
+                 (push reply items)))
+             (setq streamed nil)))
+          (when-let* ((why (if (eq type 'error) text (and failed (or (plist-get event :reason) text))))
+                      ((and (stringp why) (not (string-blank-p why)) (not (and failed (member why errors))))))
+            (push why errors)
+            (push (list :role 'tool :text (concat "Error: " why)) items))
+          (when (memq type '(gap input done)) (setq errors nil))
+          (when (and (memq type '(gap input arrival done)) (not (plist-get event :unconfirmed)))
+            (setq reply nil streamed nil)))))
+    ;; Compare raw replies before projecting the surviving text.
+    (cl-loop for item in (nreverse items)
+             for text = (unless (plist-get item :role)
+                          (romacs-agent-reply-text (plist-get item :harness) (plist-get item :text)))
+             unless (and text (string-blank-p text)) collect (if text (list :role 'assistant :text text) item))))
 
+(declare-function romacs-agent-history--find-from "romacs-agent-history-scan" (harness dir id cwd))
 (declare-function romacs-agent-history-events "romacs-agent-history-read")
+(declare-function romacs-agent-history-opening "romacs-agent-history-read" (harness imported))
 
-(defun romacs-agent-handoff--transcript (harness transcript)
-  "Read TRANSCRIPT through HARNESS, keeping the first and latest requests."
+(defun romacs-agent-handoff--read-transcript (harness transcript)
+  "Read TRANSCRIPT through HARNESS, preserving context and the first request."
   (require 'romacs-agent-history-read)
   (let ((read (romacs-agent-history-events harness transcript)))
-    (append (and (cdr read)
-                 (when-let* ((first (romacs-agent-history-first-request harness transcript)))
-                   (list first (list :type 'gap :text "earlier turns of this thread left out"))))
-            (car read))))
+    (unless read (signal 'romacs-agent-history-unreadable '("Transcript not found. Start a new session or use /clear to discard the history")))
+    (append (when-let* ((cut (cdr read))
+                        (prefix (if (integerp cut) (cons :size (cons cut transcript)) transcript))
+                        (opening (romacs-agent-history-opening harness prefix)))
+              (append opening '((:type gap :text "earlier turns of this thread left out"))))
+            (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read)))))
+
+(defun romacs-agent-handoff--transcript (harness transcript &optional later)
+  "Read TRANSCRIPT, tolerating a gap only if LATER has a readable turn."
+  (let ((read (romacs-agent-history-read-segment
+               harness #'romacs-agent-handoff--read-transcript harness transcript)))
+    (if (and (romacs-agent-history-failure-p read)
+             (cl-some (lambda (item) (memq (plist-get item :role) '(user assistant)))
+                      (romacs-agent-handoff-items later)))
+        (car (romacs-agent-history-gap read 'gap))
+      (romacs-agent-history-require read))))
 
 (defun romacs-agent-handoff-thread (session journal-events)
   "SESSION's thread as events: the transcript it was imported from, then
 JOURNAL-EVENTS, what its journal holds (`romacs-agent-events')."
   (append (when-let* ((imported (romacs-agent-imported session)))
-            (romacs-agent-handoff--transcript (or (plist-get imported :harness) (romacs-agent-harness session)) imported))
+            (romacs-agent-handoff--transcript (or (plist-get imported :harness) (romacs-agent-harness session))
+                                              imported journal-events))
           journal-events))
 
 (defun romacs-agent-handoff-conversation (events &optional session)
@@ -184,10 +243,11 @@ For a journal, SESSION supplies any imported history before the first turn."
                            when (or (eq (plist-get (car rest) :type) 'renewed) (plist-get (car rest) :handoff))
                            do (setq last rest)
                            finally return last)))
-      (let* ((handoff (plist-get (car tail) :handoff))
-             (brief (or handoff (plist-get (car tail) :brief))))
-        (append (and (stringp brief) (not (string-blank-p brief)) (list (list :role 'context :text (string-trim brief))))
-                (romacs-agent-handoff-items (if handoff tail (cdr tail)))))
+      (let ((history (plist-get (car tail) :handoff))
+            (renewed (eq (plist-get (car tail) :type) 'renewed)))
+        (append (when (and (stringp history) (not (string-blank-p history)))
+                  (list (list :role 'context :text (string-trim history))))
+                (romacs-agent-handoff-items (if renewed (cdr tail) tail))))
     (romacs-agent-handoff-items (if session (romacs-agent-handoff-thread session events) events))))
 
 (defun romacs-agent-handoff--ring (session)
@@ -202,7 +262,7 @@ For a journal, SESSION supplies any imported history before the first turn."
   "Decode the records of SNAP still waiting for SESSION's transcript."
   (let* ((copy (romacs-agent-replay-copy session nil (romacs-agent-harness session)))
          (events nil)
-         (romacs-agent-event-functions (list (lambda (_ event) (push event events)))))
+         (romacs-agent-event-functions (list (lambda (s e) (push (romacs-agent-reply-author (romacs-agent-harness s) e) events)))))
     (when (plist-get snap :after)
       (push '(:type gap :text "earlier live activity left out") events))
     (dolist (record (plist-get snap :records))
@@ -211,13 +271,25 @@ For a journal, SESSION supplies any imported history before the first turn."
 
 (defun romacs-agent-handoff-native-items (session &optional live)
   "Read SESSION's current transcript and any LIVE turns beyond its end."
-  (let* ((snap (and live (romacs-agent-handoff--ring session)))
+  (require 'romacs-agent-history-read)
+  (let* ((harness (romacs-agent-harness session))
+         (snap (and live (romacs-agent-handoff--ring session)))
          (meta (plist-get snap :meta))
-         (end (and meta (romacs-agent--value (gethash "logEnd" meta))))
-         (path (or (and meta (romacs-agent--value (gethash "logPath" meta)))
-                   (when-let* ((find (romacs-agent--harness-get session :log-path))) (funcall find session))))
-         (logged (and path (not (eql end 0))
-                      (romacs-agent-handoff--transcript (romacs-agent-harness session) (list :path path :size end))))
+         (announced (and meta (romacs-agent--value (gethash "logPath" meta))))
+         ;; Until the host names a log, its zero offset bounds no file.
+         (end (and announced (romacs-agent--value (gethash "logEnd" meta))))
+         (path (or announced
+                   ;; History also finds archives the live ring cannot follow.
+                   (when-let* ((dir (romacs-agent--home harness (romacs-agent-config-dir session))))
+                     (romacs-agent-history--find-from harness dir (romacs-agent--native-id session)
+                                                      (romacs-agent-cwd session)))))
+         ;; Without a ring boundary the import is a floor, not a cut.
+         (import (and (not announced) (romacs-agent-history-import-for session harness path)))
+         (source (or path (plist-get import :path)))
+         (logged (and source (not (eql end 0))
+                      (romacs-agent-handoff--transcript
+                       harness (list :path source :size end :minimum (plist-get import :size)
+                                     :session session))))
          (tail (and snap (romacs-agent-handoff--replay session snap))))
     (romacs-agent-handoff-conversation (append logged tail))))
 

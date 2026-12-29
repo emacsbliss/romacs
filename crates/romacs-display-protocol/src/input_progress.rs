@@ -15,7 +15,13 @@ pub struct InputReceipt(Arc<AtomicBool>);
 
 /// The queued event's half: dropping its last copy marks the receipt taken.
 #[derive(Clone, Debug)]
-pub struct InputDelivery(Arc<Delivery>, Option<EventTime>, u64);
+pub struct InputDelivery {
+    taken: Arc<Delivery>,
+    typed: Option<EventTime>,
+    follows: bool,
+    generation: u64,
+    repeat: bool,
+}
 
 #[derive(Debug)]
 struct Delivery(Arc<AtomicBool>);
@@ -35,32 +41,59 @@ impl InputDelivery {
     /// The delivery of a native key, with its platform arrival when known.
     #[must_use]
     pub fn with_ingress(ingress: Option<EventTime>) -> Self {
-        Self(Arc::new(Delivery(Arc::default())), ingress, 0)
+        Self { taken: Arc::new(Delivery(Arc::default())), typed: ingress, follows: false, generation: 0, repeat: false }
     }
 
     /// Tag this delivery with its ingress discard generation (1-based; 0 when untagged).
     #[must_use]
     pub fn with_generation(mut self, generation: u64) -> Self {
-        self.2 = generation;
+        self.generation = generation;
         self
     }
 
     /// The discard generation stamped at input ingress (0 when untagged).
     #[must_use]
     pub fn generation(&self) -> u64 {
-        self.2
+        self.generation
     }
 
-    /// When the platform delivered the key press, stamped on the render
-    /// thread; None for an event no platform key made.
+    /// Say whether this key FOLLOWS another of the same press.
+    #[must_use]
+    pub fn following(mut self, follows: bool) -> Self {
+        self.follows = follows;
+        self
+    }
+
+    /// When the platform delivered the press, stamped on the render thread,
+    /// for each key it gave; None for an event no platform key made.
+    #[must_use]
+    pub fn typed(&self) -> Option<EventTime> {
+        self.typed
+    }
+
+    /// `typed` for the first key of a press only, so that one press is one
+    /// latency.
     #[must_use]
     pub fn ingress(&self) -> Option<EventTime> {
-        self.1
+        self.typed.filter(|_| !self.follows)
+    }
+
+    /// Say whether this press is a held key's REPEAT.
+    #[must_use]
+    pub fn with_repeat(mut self, repeat: bool) -> Self {
+        self.repeat = repeat;
+        self
+    }
+
+    /// Whether the platform repeats a held key with this press.
+    #[must_use]
+    pub fn is_repeat(&self) -> bool {
+        self.repeat
     }
 
     #[must_use]
     pub fn receipt(&self) -> InputReceipt {
-        InputReceipt(self.0.0.clone())
+        InputReceipt(self.taken.0.clone())
     }
 }
 

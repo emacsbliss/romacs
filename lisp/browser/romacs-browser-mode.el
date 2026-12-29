@@ -12,7 +12,7 @@
 ;;   scroll, and C-q sends the next key to the page as is.  Unbound keys
 ;;   (printing or not) go to the page.
 ;; - Insert: keys go to the page, except C-g and ESC (back to Normal),
-;;   C-x, M-x and C-h.  C-q sends the next key whatever it is.  The page
+;;   C-x, M-x, C-h and C-;.  C-q sends the next key whatever it is.  The page
 ;;   focusing a text field enters it, leaving the field leaves it.
 ;; - Passthrough: for a web app's own shortcuts.  Keys go to the page but
 ;;   C-c, C-x, M-x and C-g, as in a terminal running a full-screen
@@ -173,17 +173,17 @@ Defaults to nil so the web page fills the entire viewport."
                    "<prior>" "<next>" "<home>" "<end>" "<delete>"
                    "<f5>" "<f6>" "<f7>" "<f8>" "<f9>" "<f12>"))
       (define-key map (kbd key) 'romacs-browser-send-key))
+    ;; Label this map: a composed one would keep labels in its first component.
+    (keymap-popup-annotate map
+      :description "Browser" :exit-key "C-g"
+      :group "Pages" romacs-browser-open "Open URL" romacs-browser-reload "Reload" romacs-browser-stop "Stop loading"
+      romacs-browser-back "Back" romacs-browser-forward "Forward" :group "Links" romacs-browser-follow-hint "Follow link"
+      romacs-browser-follow-hint-new-buffer "Open link in new buffer" romacs-browser-copy-url "Copy URL"
+      :group "Page controls" romacs-browser-find "Find" romacs-browser-insert "Insert mode"
+      romacs-browser-passthrough "Toggle passthrough" romacs-browser-zoom-reset "Reset zoom")
     (make-composed-keymap (list romacs-browser-navigation-map (romacs-browser-bind-pointer map))))
   "Keys of a browser buffer in Normal: bound keys are commands, C-q sends
 the next key as is, and unbound keys go to the page.")
-
-(keymap-popup-annotate romacs-browser-mode-map
-  :description "Browser" :exit-key "C-g" :group "Pages" romacs-browser-open "Open URL" romacs-browser-reload "Reload"
-  romacs-browser-stop "Stop loading" romacs-browser-back "Back" romacs-browser-forward "Forward"
-  :group "Links" romacs-browser-follow-hint "Follow link"
-  romacs-browser-follow-hint-new-buffer "Open link in new buffer" romacs-browser-copy-url "Copy URL"
-  :group "Page controls" romacs-browser-find "Find" romacs-browser-insert "Insert mode"
-  romacs-browser-passthrough "Toggle passthrough" romacs-browser-zoom-reset "Reset zoom")
 
 (defvar romacs-browser-insert-map
   (let ((map (make-sparse-keymap)))
@@ -224,7 +224,7 @@ the old one (`romacs-browser--route-maps')."
   (set-default symbol value)
   (setq romacs-browser--route-maps nil))
 
-(defcustom romacs-browser-insert-exceptions '("C-x" "M-x" "C-h")
+(defcustom romacs-browser-insert-exceptions '("C-x" "M-x" "C-h" "C-;")
   "Keys that keep their Emacs bindings in Insert, as `kbd' strings.
 `romacs-browser-insert-map' binds C-g, ESC and C-q besides.  After
 a plain `setq' of it, set `romacs-browser--route-maps' to nil; Customize
@@ -400,10 +400,10 @@ changes mode."
 ;;;###autoload
 (define-derived-mode romacs-browser-mode special-mode "Browser"
   "Major mode of a buffer showing one web page, driven from the keyboard.
-Keys go to commands in Normal, to the page in Insert and Passthrough;
-the mode line names the state.
+Keys go to commands in Normal, else to the page; the mode line names the state.
 
 \\{romacs-browser-mode-map}"
+  (romacs-set-page-default nil)
   (setq-local mode-line-process '(:eval (romacs-browser--badge))
               header-line-format (and romacs-browser-show-header-line romacs-browser--header-line-format)
               bookmark-make-record-function #'romacs-browser-bookmark-make-record

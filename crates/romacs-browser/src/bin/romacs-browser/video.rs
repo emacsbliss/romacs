@@ -13,7 +13,6 @@ use crate::state::{self, Life, Profile};
 mod playlist;
 
 const MAX_URL: usize = 8192;
-const MAX_FRAMES: usize = 64;
 const MAX_ITEMS: usize = 32;
 const MAX_FILES: usize = 12;
 
@@ -28,17 +27,8 @@ pub struct Frames(Arc<Mutex<Registry>>);
 
 #[derive(Default)]
 struct Registry {
-    main: String,
-    entries: BTreeMap<String, FrameEvidence>,
+    documents: romacs_browser::video::Documents<Evidence>,
     cached: VecDeque<(String, BTreeMap<String, Evidence>)>,
-}
-
-// On IO the parser can request a resource before UI has seen OnLoadStart.
-// Keep it invisible until that frame's first commit.
-#[derive(Default)]
-struct FrameEvidence {
-    committed: bool,
-    data: Arc<Mutex<Evidence>>,
 }
 
 #[derive(Default)]
@@ -81,24 +71,14 @@ fn location(frame: &Frame) -> Option<String> {
 }
 
 impl Registry {
-    fn entry(&mut self, id: String) -> Option<&mut FrameEvidence> {
-        if id.is_empty() || (self.entries.len() >= MAX_FRAMES && !self.entries.contains_key(&id)) {
-            return None;
-        }
-        Some(self.entries.entry(id).or_default())
-    }
-
     // CEF destroys even a cached main frame's wrapper. Its globally unique
     // identifier returns on Back, while its children may never reattach.
     fn detach(&mut self, id: &str) {
-        if id != self.main {
-            self.entries.remove(id);
-            return;
-        }
+        let Some(detached) = self.documents.detach(id) else { return };
         let mut saved = BTreeMap::new();
         let mut budget = 2 * MAX_ITEMS + 2 * playlist::MAX_LINKS;
-        for (frame, entry) in self.entries.extract_if(.., |_, entry| entry.committed) {
-            let Ok(mut data) = entry.data.lock() else { continue };
+        for (frame, entry) in detached {
+            let Ok(mut data) = entry.lock() else { continue };
             let size = data.sources.len() + data.links.variants.len() + data.links.segments.len() + data.files.len();
             if (!data.sources.is_empty() || !data.files.is_empty()) && !data.overflow && size <= budget {
                 budget -= size;
@@ -106,21 +86,19 @@ impl Registry {
                 saved.insert(frame, std::mem::take(&mut *data));
             }
         }
-        let main = std::mem::take(&mut self.main);
         if !saved.is_empty() {
-            self.cached.push_front((main, saved));
+            self.cached.push_front((id.to_owned(), saved));
             self.cached.truncate(3);
         }
     }
 
     fn restore(&mut self, id: &str) {
-        if self.main != id { return }
+        if !self.documents.current(id) { return }
         let Some(index) = self.cached.iter().position(|(main, _)| main == id) else { return };
         let Some((_, saved)) = self.cached.remove(index) else { return };
         for (frame, old) in saved {
-            let Some(entry) = self.entry(frame) else { continue };
-            entry.committed = true;
-            let Ok(mut data) = entry.data.lock() else { continue };
+            let Some(entry) = self.documents.commit(frame) else { continue };
+            let Ok(mut data) = entry.lock() else { continue };
             // The renderer can already have reported resumed playback.
             for (url, kind) in old.sources { data.record(url, kind); }
             data.link(old.links);
@@ -140,25 +118,21 @@ impl Frames {
         if let Ok(mut frames) = self.0.lock() { *frames = Registry::default(); }
     }
 
-    pub fn start(&self, frame: &Frame) {
-        let main = frame.is_main() != 0;
-        let id = identifier(frame);
-        let Ok(mut frames) = self.0.lock() else { return };
-        let pending = frames.entries.remove(&id).filter(|frame| !frame.committed).unwrap_or_default();
-        if main {
-            frames.entries.clear();
-            frames.main.clone_from(&id);
-        }
-        if let Some(entry) = frames.entry(id) {
-            *entry = FrameEvidence { committed: true, ..pending };
-        }
+    pub fn bootstrap(&self) {
+        if let Ok(mut frames) = self.0.lock() { frames.documents.bootstrap(); }
     }
 
-    pub fn capture(&self, frame: &Frame) -> Option<Capture> {
+    pub fn start(&self, frame: &Frame, main: bool, url: &str) {
         let id = identifier(frame);
+        let Ok(mut frames) = self.0.lock() else { return };
+        frames.documents.start(id, main, url);
+    }
+
+    pub fn capture(&self, frame: &Frame, initiator: &str) -> Option<Capture> {
+        let id = identifier(frame);
+        let main = frame.is_main() != 0;
         let mut frames = self.0.lock().ok()?;
-        let frame = frames.entry(id)?;
-        Some(Capture { evidence: Arc::downgrade(&frame.data), pending: OnceLock::new() })
+        Some(Capture { evidence: frames.documents.capture(id, main, initiator)?, pending: OnceLock::new() })
     }
 
     pub fn playback(&self, frame: &Frame, args: &ListValue) {
@@ -167,8 +141,8 @@ impl Frames {
         let url = CefString::from(&args.string(1)).to_string();
         let location = location(frame);
         let Ok(mut frames) = self.0.lock() else { return };
-        let Some(entry) = frames.entry(id) else { return };
-        let Ok(mut evidence) = entry.data.lock() else { return };
+        let Some(entry) = frames.documents.data(id) else { return };
+        let Ok(mut evidence) = entry.lock() else { return };
         evidence.playing.remove(&player);
         let blob = url.strip_prefix("blob:").is_some_and(web);
         if web(&url) || blob {
@@ -187,12 +161,11 @@ impl Frames {
         let mut playing = Vec::new();
         let mut players = Vec::new();
         let frames = self.0.lock().ok()?;
-        if main.is_empty() || main != frames.main { return None }
+        if !frames.documents.current(main) { return None }
         let mut active = Vec::new();
         let mut files = Vec::new();
-        for (frame, evidence) in &frames.entries {
-            if !evidence.committed { continue }
-            let evidence = evidence.data.lock().ok()?;
+        for (frame, evidence) in frames.documents.visible() {
+            let evidence = evidence.lock().ok()?;
             if frame != main && evidence.reported_playback {
                 players.push(frame.clone());
             }
@@ -275,7 +248,7 @@ wrap_frame_handler! {
             let blank = !main && matches!(CefString::from(&frame.url()).to_string().as_str(), "" | "about:blank");
             let Ok(mut frames) = self.frames.0.lock() else { return };
             if main && reattached != 0 { frames.restore(&id); }
-            if blank && let Some(entry) = frames.entry(id) { entry.committed = true; }
+            if blank { frames.documents.commit(id); }
         }
         fn on_frame_detached(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>) {
             if let Some(frame) = frame {

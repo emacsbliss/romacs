@@ -61,7 +61,7 @@ fn child_frames_alike(a: &ChildFrameSnapshot, b: &ChildFrameSnapshot) -> bool {
 
 fn windows_alike(a: &[PlacedWindowSnapshot], b: &[PlacedWindowSnapshot]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| {
-        let PlacedWindowSnapshot { x, y, buffer_id, snapshot } = a;
+        let PlacedWindowSnapshot { x, y, buffer_id, snapshot, publication: _ } = a;
         (*x, *y, *buffer_id) == (b.x, b.y, b.buffer_id)
             && snapshot.paints_like(&b.snapshot)
     })
@@ -86,12 +86,19 @@ pub(super) struct Shown {
 /// the same frame lays out to the same ends.
 pub(super) fn changed_frame(vm: &mut Vm, shown: &Shown, next: Frame, presentation: u64, force: bool) -> Result<Option<Frame>, String> {
     if force || shown.presentation != presentation || shown.frame != next { return Ok(Some(next)); }
-    vm.display_apply_layout(&shown.ends)?;
+    vm.display_apply_kept_layout(&next.snapshot, &shown.ends)?;
     Ok(None)
 }
 
-pub(super) fn frame(vm: &mut Vm, width: u32, height: u32) -> Result<Frame, String> {
+/// The selected frame's top-level frame, frozen for its native window.
+pub(super) fn frame(vm: &mut Vm) -> Result<Frame, String> {
+    let (width, height) = vm.host_size(vm.selected_root_id()).ok_or("no frame is selected")?;
     let snapshot = vm.frame_snapshot(width, height)?;
+    selected_frame(vm, snapshot)
+}
+
+/// SNAPSHOT, the selected frame's, with the window selected in it.
+pub(super) fn selected_frame(vm: &mut Vm, snapshot: FrameSnapshot) -> Result<Frame, String> {
     snapshot_dump::dump(&snapshot);
     let selected = selected_window::id(vm, &snapshot)?;
     Ok(Frame { snapshot: std::rc::Rc::new(snapshot), selected })

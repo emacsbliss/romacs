@@ -13,9 +13,9 @@ pub(crate) use command_channel::{CommandReceiver, CommandSender, command_channel
 mod frame_opacity;
 pub(crate) use frame_opacity::FrameOpacityState;
 mod input_delivery;
-use input_delivery::{pointer_delivery, stamp_delivery};
+use input_delivery::{pointer_delivery, tracked};
 pub(crate) use input_delivery::{Arrival, is_lossy_input_event};
-pub use input_delivery::{InputCutoff, input_generation, is_discardable_user_input, user_input_root};
+pub use input_delivery::{InputCutoff, delivery, input_generation, is_discardable_user_input, user_input_root};
 use romacs_display_protocol::{ImageId, Selection};
 pub use romacs_display_protocol::VisualConfig;
 
@@ -498,6 +498,7 @@ impl ThreadComms {
             monitors_wanted: true,
             external_bindings: Arc::default(),
             keep_alive_without_frames: false,
+            launching_server: false,
             pixel_policy: crate::render_thread::PixelPolicy::Physical,
             maximize_primary: false,
             cmd_rx: self.cmd_rx,
@@ -529,9 +530,9 @@ pub(crate) struct EmacsComms {
 /// key event is that character and counts it for a busy evaluator.
 pub trait InputInterrupt: Send + Sync {
     /// Whether the key EVENT was taken as an interrupt instead of being
-    /// queued: true only while the evaluator is busy. RECEIPT tells when one
-    /// that is queued was read.
-    fn interrupt(&self, event: &InputEvent, receipt: Option<&romacs_display_protocol::input_progress::InputReceipt>) -> bool;
+    /// queued: true only while the evaluator is busy, and never for one
+    /// discarded since it was typed.
+    fn interrupt(&self, event: &InputEvent) -> bool;
     /// Current `discard-input` generation read at ingress (0 when unused).
     fn input_generation(&self) -> u64 { 0 }
     /// The last native window requested a close.
@@ -558,6 +559,7 @@ pub(crate) struct RenderComms {
     pub(crate) external_bindings: Arc<crate::external_frames::Shared>,
     /// Daemon root, rather than the primary native frame, owns display lifetime.
     pub keep_alive_without_frames: bool,
+    pub launching_server: bool,
     pub cmd_rx: CommandReceiver,
     pub input_tx: Sender<InputEvent>,
     pub facts_tx: Sender<Fact>,
@@ -581,6 +583,7 @@ impl RenderComms {
         #[cfg(target_os = "linux")]
         if romacs_display_protocol::present_trace::enabled() {
             let frame = match event {
+                InputEvent::Tracked { event, .. } => return Self::trace_input_received(event),
                 InputEvent::Key {
                     pressed: true,
                     emacs_frame_id,
@@ -668,10 +671,7 @@ impl RenderComms {
     /// reached the display in GENERATION.
     fn stamped(event: InputEvent, delivery: Option<romacs_display_protocol::input_progress::InputDelivery>, generation: u64) -> InputEvent {
         Self::trace_input_received(&event);
-        match stamp_delivery(&event, delivery, generation) {
-            Some(delivery) => InputEvent::Tracked { delivery, event: Box::new(event) },
-            None => event,
-        }
+        tracked(event, delivery, generation)
     }
 
     pub(super) fn send_window_close(&self, emacs_frame_id: u64, terminal: bool) {
@@ -686,27 +686,26 @@ impl RenderComms {
         event: InputEvent,
         ingress: Option<romacs_display_protocol::frame_time::EventTime>,
     ) -> Option<romacs_display_protocol::input_progress::InputReceipt> {
-        let (event, receipt) = self.prepared_key_input(event, ingress, self.discard_generation())?;
+        let (event, receipt) = self.prepared_key_input(event, romacs_display_protocol::input_progress::InputDelivery::with_ingress(ingress), self.discard_generation())?;
         self.send_prepared(event);
         receipt
     }
 
-    /// Key EVENT, which the platform delivered at INGRESS in GENERATION,
+    /// Key EVENT, which the platform delivered in GENERATION with DELIVERY,
     /// ready to queue, with the receipt of a press: none when the quit hook
-    /// took it. A key discarded since quits nothing.
+    /// took it.
     pub(super) fn prepared_key_input(
         &self,
         event: InputEvent,
-        ingress: Option<romacs_display_protocol::frame_time::EventTime>,
+        delivery: romacs_display_protocol::input_progress::InputDelivery,
         generation: u64,
     ) -> Option<(InputEvent, Option<romacs_display_protocol::input_progress::InputReceipt>)> {
-        let delivery = matches!(&event, InputEvent::Key { pressed: true, .. })
-            .then(|| romacs_display_protocol::input_progress::InputDelivery::with_ingress(ingress));
+        let delivery = matches!(&event, InputEvent::Key { pressed: true, .. }).then_some(delivery);
         let receipt = delivery.as_ref().map(romacs_display_protocol::input_progress::InputDelivery::receipt);
-        if generation == self.discard_generation() && self.input_interrupt.as_ref().is_some_and(|hook| hook.interrupt(&event, receipt.as_ref())) {
-            return None;
-        }
-        Some((Self::stamped(event, delivery, generation), receipt))
+        let event = tracked(event, delivery, generation);
+        if self.input_interrupt.as_ref().is_some_and(|hook| hook.interrupt(&event)) { return None; }
+        Self::trace_input_received(&event);
+        Some((event, receipt))
     }
 
     fn queue_input(

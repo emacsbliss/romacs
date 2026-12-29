@@ -22,7 +22,19 @@ jobs:
           persist-credentials: false
       - run: brew install pkgconf fontconfig freetype
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      # actions/cache avoids Swatinem/rust-cache#408, which wipes >7-day external
+      # crates on any partial match (e.g. a one-line Cargo.lock change).
+      - name: Cache Cargo dependencies
+        id: cargo-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+          restore-keys: |
+            v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: Check all targets and test the headless crates
         run: |
           crates=(-p romacs-allocator -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media
@@ -72,6 +84,9 @@ jobs:
           for name in "${selected[@]}"; do
             grep -q "^test $name.* ok$" "$log" || { echo "no test ran for $name"; exit 1; }
           done
+      - name: Clean workspace artifacts before saving cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo clean --workspace --locked
 
   macos-app:
     name: macOS app and helpers
@@ -86,7 +101,17 @@ jobs:
           persist-credentials: false
       - run: brew install pkgconf fontconfig freetype coreutils
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Cargo dependencies
+        id: cargo-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+          restore-keys: |
+            v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: Link the editor and companion binaries
         run: |
           source tools/lib/release-targets.sh
@@ -140,6 +165,9 @@ jobs:
             grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
             if grep -F 'skipped:' "$log"; then exit 1; fi
           done
+      - name: Clean workspace artifacts before saving cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo clean --workspace --locked
 
   macos-gui:
     name: macOS GUI layer
@@ -154,7 +182,17 @@ jobs:
           persist-credentials: false
       - run: brew install pkgconf fontconfig freetype coreutils
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache Cargo dependencies
+        id: cargo-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+          restore-keys: |
+            v1-cargo-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
       - name: Link the editor and companion binaries
         run: |
           source tools/lib/release-targets.sh
@@ -178,3 +216,6 @@ jobs:
             render_thread::input::tests::an_edge_of_a_key_that_is_no_modifier_holds_nothing \
             render_thread::input::tests::control_text_adds_ctrl_only_to_an_uncooked_mask \
             render_thread::input::tests::keys_that_name_no_character_are_function_keys
+      - name: Clean workspace artifacts before saving cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: cargo clean --workspace --locked

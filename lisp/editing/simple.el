@@ -595,6 +595,7 @@ A special major mode is intended to view specially formatted data
 rather than files.  These modes usually use read-only buffers."
   ;; Written again while no window shows it, it has no old place to return to.
   (setq-local switch-to-buffer-preserve-window-point nil)
+  (romacs-set-page-default 120)
   (setq buffer-read-only t))
 
 ;; Making and deleting lines.
@@ -3392,7 +3393,7 @@ at the end of the minibuffer using `minibuffer-message' to not obscure
 the minibuffer contents."
   (if (error-has-type-p data 'minibuffer-quit)
       (ding t)
-    (discard-input)
+    (discard-input (error-has-type-p data 'quit))
     (ding))
   (let ((string (error-message-string data)))
     ;; If we know from where the error was signaled, show it in

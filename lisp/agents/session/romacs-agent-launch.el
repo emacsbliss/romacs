@@ -114,13 +114,14 @@ prompt as SESSION's harness reads it."
                                                           :text (or (plist-get m :text) text))
                                                :time time))
                         messages)))
-    (cons (if stamped (romacs-agent--messages-text stamped text session) text) stamped)))
+    (cons (if (or (not stamped) (equal (plist-get (car stamped) :kind) "self")) text
+            (romacs-agent--messages-text stamped text session)) stamped)))
 
 (defun romacs-agent--input-sent (session request answering)
   "Commit a written REQUEST to SESSION, with its ANSWERING message id."
-  (when (plist-get request :brief)
+  (when (plist-get request :prefix)
     (setf (romacs-agent-brief session) nil))
-  ;; Commit before observers or the log can let a result arrive.
+  ;; Commit before observers can let a result arrive.
   (unless (and (romacs-agent--echoed-p) (not (romacs-agent--turn-under-way-p session)))
     ;; A harness event replaces this tentative opening with its own.
     (unless (plist-get (romacs-agent-driver-state session) :turn-open)
@@ -149,15 +150,11 @@ prompt as SESSION's harness reads it."
     (unless (= id (romacs-agent--next-request-id session)) (throw 'defer-input t)))
   (setf (romacs-agent-requests session) id))
 
-(defun romacs-agent--input (session text &optional images messages own queued joined skills)
-  "Write TEXT to SESSION's persistent harness, with the attached IMAGES.
-MESSAGES, when given, are deliveries from other sessions.  OWN names a
-prompt Romacs supplies.  QUEUED names the persisted queue entry, JOINED
-those joined with it (`romacs-agent--write-queue-group').
-The harness reads the delivery envelopes and any renewal brief.  The
-journal keeps the original text, file paths, and metadata for replay.
-SKILLS lists names to invoke only on the wire.
-Both encodings use the same request id and turn uuid."
+(defun romacs-agent--input (session text &optional images messages own queued joined skills notice)
+  "Write TEXT and IMAGES to SESSION.  MESSAGES are other sessions' deliveries,
+OWN a Romacs prompt and NOTICE a watch or restart report.  QUEUED and JOINED
+name the persisted items.  The journal keeps the original text and metadata.
+The harness gets envelopes, SKILLS and any renewal brief under the same id."
   (let* ((connection (romacs-agent-connection session))
          (romacs-agent--message-uuid (romacs-agent--uuid))
          (compact (romacs-agent--compact-input session text images own messages))
@@ -167,21 +164,21 @@ Both encodings use the same request id and turn uuid."
          (id (romacs-agent--next-request-id session))
          (record (funcall encode session text id))
          (prompt (romacs-agent--prepare-prompt text messages (float-time) session))
-         (brief (and (romacs-agent--work-turn-p own)
-                     (romacs-agent-brief session)))
-         (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt) :brief brief))
+         (prefix (and (romacs-agent--work-turn-p own) (romacs-agent-brief-text session)))
+         (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt)
+                        :prefix prefix :notice notice :handoff (and prefix (plist-get (romacs-agent-brief session) :handoff))))
          ;; Resolve the parent before handing the request to the transport.
          (answering (romacs-agent--turn-answers own (cdr prompt) (romacs-agent-answering session)))
-         (turn-uuid nil))
+         (logged nil))
     (romacs-agent--decorate-input-record record request (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'switch))
     (let ((wire (if (functionp compact) (funcall compact record)
-                  (let* ((body (if brief (concat brief (car prompt)) (car prompt)))
+                  (let* ((body (if prefix (concat prefix (car prompt)) (car prompt)))
                          (romacs-agent--message-images images)
                          (romacs-agent--message-skill-spans
                           (when (and skills (not (or own messages)))
-                            (romacs-agent--skill-spans body (length brief) skills))))
+                            (romacs-agent--skill-spans body (length prefix) skills))))
                     (funcall encode session body id)))))
-      (setq turn-uuid (romacs-agent--value (gethash "uuid" wire)))
+      (setq logged (romacs-agent--log-input session wire request text))
       (romacs-agent--owe-input session own)
       (let ((fence (romacs-agent-checkpoint-before-input session)))
         (unwind-protect
@@ -190,11 +187,11 @@ Both encodings use the same request id and turn uuid."
       (romacs-agent--sent (lambda () (romacs-agent--line session wire record)) t))
     ;; Written: what fails after is said, never a failed write.
     (when (eq connection (romacs-agent-connection session))
-      (when (stringp turn-uuid) (puthash session turn-uuid romacs-agent--turn-uuids))
+      (when logged (puthash session (car logged) romacs-agent--turn-uuids))
       (romacs-agent--after-write "romacs-agent--input-sent"
-                                 (lambda () (romacs-agent--input-sent session request answering)))
-      (when (stringp turn-uuid)
-        (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" id "uuid" turn-uuid))))))
+                                 (lambda () (romacs-agent--input-sent session request answering))))
+    (when (and logged (not (cdr logged)))
+      (romacs-agent--after-write "Sender notice" (lambda () (romacs-agent--warn-attribution session))))))
 
 (defun romacs-agent--turn (session text &optional images messages)
   "Run one turn of SESSION's per-turn harness on prompt TEXT with the
@@ -381,9 +378,8 @@ resumed for a message (`romacs-agent-resume')."
      (romacs-mcp--object "type" "run" "provider" (romacs-agent-provider session)
                          "harness" (symbol-name (romacs-agent-harness session))
                          "forMessage" (if message t :false)
-                         ;; Only this resume makes Claude's first init a turn start.
                          "resumeTurn" (if (and (not message) (romacs-agent-interrupted session)
-                                               (eq (romacs-agent-harness session) 'claude)) t :false)
+                                               (romacs-agent--harness-get session :resumes-turn)) t :false)
                          ;; Its two parts: the file, and its time to the nanosecond.
                          "credentials" (if (romacs-agent--valid-stamp-p stamp) (car stamp) :null)
                          "stamp" (if (romacs-agent--valid-stamp-p stamp) (romacs-agent--time-text (cdr stamp)) :null)))))
@@ -527,8 +523,8 @@ with the conversation it leaves, and its next message tells it
         (romacs-agent--manifest-put session "options" (romacs-agent--options-object (romacs-agent-options session)))
         (romacs-agent--apply-driver-state session (list :rolled-back t :resume-at nil)))
       (setf (romacs-agent-cwd session) to
-            (romacs-agent-brief session) (romacs-agent--with-note (romacs-agent-brief session)
-                                                                  (romacs-agent--cwd-note from to lost)))
+            (romacs-agent-brief session)
+            (romacs-agent--with-note (romacs-agent-brief session) (romacs-agent--cwd-note from to lost)))
       (romacs-agent--put-harness-session session (romacs-agent-harness-session session) "cwd" to)
       (romacs-agent--note session (romacs-mcp--object "type" "cwd" "from" from "to" to "lost" (if lost t :false)
                                                       "conversation" conversation
@@ -733,8 +729,7 @@ its turn was cut, unless it was stopped here, which was meant to leave
 that turn, or a /compact waits, which goes with no word before it."
   (let ((brief (romacs-agent-brief session)))
     (cond ((not message)
-           (let ((rest (string-replace romacs-agent--cut-note "" (or brief ""))))
-             (unless (string-empty-p rest) rest)))
+           (romacs-agent--without brief '(:cut)))
           ((and (not (romacs-agent-stopped session))
                 ;; Known here, or by its last supervisor's word alone.
                 (or (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session))
@@ -743,7 +738,7 @@ that turn, or a /compact waits, which goes with no word before it."
                              (romacs-agent--compact-command-p (romacs-agent-item-text item) (romacs-agent-item-own item)
                                                               (romacs-agent-item-messages item)))
                            (romacs-agent-queue session)))
-           (romacs-agent--with-note brief romacs-agent--cut-note))
+           (plist-put (copy-sequence brief) :cut romacs-agent--cut-note))
           (t brief))))
 
 (defvar romacs-agent--resume-target-function nil

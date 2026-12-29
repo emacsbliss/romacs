@@ -620,6 +620,7 @@ header goes itself (`romacs-pane-header--automatic-p');
   (if (not (eq major-mode 'org-agenda-mode))
       (setq org-columns-current-fmt nil)
     (setq org-agenda-columns-active nil)
+    (org-display-refresh)
     (message
      "Modification not yet reflected in Agenda buffer, use `r' to refresh")))
 
@@ -1776,6 +1777,8 @@ definition."
   "Turn on or update column view in the agenda."
   (interactive)
   (org-columns-remove-overlays)
+  ;; Columns are drawn over the text itself, not over rows.
+  (remove-overlays nil nil 'org-presentation-row t)
   (if (markerp org-columns-begin-marker)
       (move-marker org-columns-begin-marker (point))
     (setq org-columns-begin-marker (point-marker)))

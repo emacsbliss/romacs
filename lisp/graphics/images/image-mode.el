@@ -1150,7 +1150,7 @@ tar mode buffers."
           (candidate file))
       (while (and (> remaining 0)
                   (let ((before (point)))
-                    (dired-next-line step)
+                    (ignore-error (beginning-of-buffer end-of-buffer) (dired-next-line step))
                     (/= before (point))))
         (setq candidate (dired-get-filename nil t))
         (cond ((and candidate (string-match-p regexp candidate))

@@ -99,7 +99,9 @@ class LispOfOtherSources(unittest.TestCase):
         for source, suite in (('crates/romacs-vm/src/prims/backquote.rs', 'backquote-native'),
                               ('crates/romacs-vm/src/expand.rs', 'backquote-native'),
                               ('crates/romacs-vm/src/prims/word_motion.rs', 'word-motion'),
-                              ('doc/themes.org', 'romacs-theme-author')):
+                              ('doc/themes.org', 'romacs-theme-author'),
+                              ('etc/manual.org', 'romacs-manual'),
+                              ('etc/tutorial.org', 'romacs-tutorial')):
             self.assertIn(f'test/romacs/lisp/{suite}-tests.el', impact.quick_ert([source]))
 
 

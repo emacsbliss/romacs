@@ -19,7 +19,7 @@ use romacs_display_protocol::frame_glyphs::BoxLight;
 use romacs_display_protocol::{Color, DisplayWindowId, FaceId, FrameGlyphBuffer, Rect, TextBlock};
 use std::ops::Not;
 use crate::faces::Fonts;
-use romacs_layout_input::{FaceHandle, Inlined, PointPlace, Rooms, Row, Sides, Spacing, TextSlice, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{FaceHandle, Inlined, PointPlace, Publication, Rooms, Row, Sides, Spacing, TextSlice, WindowEnd, WindowSnapshot};
 
 /// What a layout works with beside its snapshot: the lines kept, the
 /// faces realised, and the fonts.
@@ -115,9 +115,12 @@ impl<'a> Pass<'a> {
         while self.seen.len() <= n {
             if !self.lines.next(&mut self.view, &mut self.table, kept.faces, kept.fonts)? { return Ok(None); }
             let seen = see(&self.view, self.snapshot, &mut self.slots, kept)?;
-            // A retained frame can get equal text in a new publication.
-            // A cursor miss must bind that publication too.
-            if (seen.start..=seen.end).contains(&self.snapshot.point_byte) {
+            // Remember a visible tail only if this window start has no
+            // hint. Crossing a blank line must not evict the paragraph.
+            if (seen.start..=seen.end).contains(&self.snapshot.point_byte)
+                || self.seen.is_empty() && seen.end - seen.start >= Publication::MIN
+                    && kept.cache.published(self.snapshot).is_none_or(|hit| hit.window_start != self.snapshot.start_byte)
+            {
                 kept.cache.publish(self.snapshot, seen.key, self.from, seen.start..seen.end, &self.view.indexes);
             }
             self.seen.push(seen);
@@ -381,7 +384,7 @@ fn geometry(pass: &mut Pass, published: Option<&[Metrics]>, kept: &mut Kept) -> 
         }
         Ok(height)
     };
-    let header = band_height(&snapshot.header_line, snapshot.header_line_face)?;
+    let header = band_height(&snapshot.header_line, snapshot.header_line_face)? + crate::pane_headers::column_header_rule_height(snapshot);
     let mode = band_height(&snapshot.mode_line, snapshot.mode_line_face)?;
     let body_height = (px::of(snapshot.height) - header - mode).max(0.0);
     let geom = WrapGeom::new(
@@ -397,7 +400,7 @@ fn geometry(pass: &mut Pass, published: Option<&[Metrics]>, kept: &mut Kept) -> 
 pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kept: &mut Kept, (ox, top): (f32, f32), padding: ink::Room,
                             cursor: Option<(bool, Color)>) -> Result<WindowEnd, String> {
     let Some(mut pass) = Pass::begin(snapshot, &paint, kept)? else {
-        return Ok(WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None });
+        return Ok(WindowEnd { publication: 0, id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None });
     };
     let published = match &mut paint {
         Paint::Whole(frame, next) => Some(pass.publish(frame, **next, kept)?),
@@ -771,7 +774,7 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
         }
         count(kept, wrapped);
     };
-    Ok(View { end: WindowEnd { id: snapshot.id, end: end_byte, visible_end, body_height: body, rows, visual_spans, origin_y: 0.0, point: place }, marks, placed, cursor, reached_end })
+    Ok(View { end: WindowEnd { publication: 0, id: snapshot.id, end: end_byte, visible_end, body_height: body, rows, visual_spans, origin_y: 0.0, point: place }, marks, placed, cursor, reached_end })
 }
 
 impl Shown {

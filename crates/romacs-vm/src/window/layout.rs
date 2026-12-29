@@ -3,12 +3,12 @@
 use romacs_core::window_geometry::{self, CellSize, PlanNode, Rect, Sides, SplitAxis, TopFrameChrome};
 
 use super::{HeaderPlacement, ROOT, Window, placement::{self, PaneWant}};
-use crate::{Result, Value, Vm, coordinates, data::Object, frame::MiniHeight, known::Known};
+use crate::{Result, Value, Vm, coordinates, data::Object, frame::{MiniHeight, TopGeometry}, known::Known};
 
 /// A box in pixels: (x, y, width, height).
 type PixelBox = (u32, u32, u32, u32);
 
-struct TopFrameLayout {
+pub(super) struct TopFrameLayout {
     /// The mini-window's height this layout has room for, and what it takes
     /// of this frame.
     mini: MiniHeight,
@@ -90,7 +90,7 @@ impl Vm {
     }
 
     /// Freeze the leaf publications of the top-level frame whose id is
-    /// FRAME, laid out WIDTH by HEIGHT, using stable scalar IDs across
+    /// FRAME, its native window WIDTH by HEIGHT, using stable scalar IDs across
     /// collecting mode-line eval (the frame too is named by its id).
     pub(crate) fn frame_window_snapshots(
         &mut self,
@@ -101,6 +101,8 @@ impl Vm {
         // REENTRY(resize_root, clean): its size is plain; the frame is found again by its id after it
         self.resize_root(frame, width, height)?;
         let root = self.frame_of_id(frame)?;
+        // What its windows were laid out at, which a small host clips.
+        let TopGeometry { width, height, .. } = self.top_geometry(root)?;
         let mut ids = vec![];
         self.frame_window_ids(root, &mut ids)?;
         let mini = self.frame(root)?.minibuffer;
@@ -204,7 +206,7 @@ impl Vm {
 
     /// Top-level frame ROOT's text area for a native WIDTH by HEIGHT, its
     /// tab bar included: what GNU's window coordinates span.
-    fn host_inner(&self, root: Value, width: u32, height: u32) -> Option<(u32, u32)> {
+    pub(super) fn host_inner(&self, root: Value, width: u32, height: u32) -> Option<(u32, u32)> {
         window_geometry::frame_inner_size(width, height, self.host_border(root))
     }
 
@@ -222,7 +224,7 @@ impl Vm {
             let (buffer, mini) = (window.buffer, window.mini);
             let buffer_id = if mini { None } else { self.assign_busy_buffer_id(buffer) };
             match self.snapshot_window(v, width, height) {
-                Ok(snapshot) => snapshots.push(romacs_layout_input::PlacedWindowSnapshot { x, y, snapshot, buffer_id }),
+                Ok(snapshot) => snapshots.push(romacs_layout_input::PlacedWindowSnapshot { x, y, snapshot, buffer_id, publication: self.display_state.place_window(id) }),
                 Err(_) if self.live_window(id).is_none() => {}
                 Err(error) => return Err(error),
             }
@@ -476,38 +478,6 @@ impl Vm {
         true
     }
 
-    /// Lay the selected frame's top-level frame out WIDTH by HEIGHT native
-    /// pixels, with canonical characters `line_height` by `column_width`.
-    ///
-    /// # Errors
-    /// Returns an error if the frame cannot be initialized or its windows
-    /// do not fit the requested size.
-    pub fn set_frame_geometry(
-        &mut self,
-        width: u32,
-        height: u32,
-        line_height: u32,
-        column_width: u32,
-    ) -> Result<()> {
-        self.ensure_windows()?;
-        self.set_top_frame_geometry(self.selected_top_frame(), width, height, line_height, column_width)
-    }
-
-    /// Lay the top-level frame whose id is ID out WIDTH by HEIGHT native
-    /// pixels, whichever frame is selected, at the canonical characters:
-    /// window.el resizes its root window first (`resize_root_window`).
-    ///
-    /// # Errors
-    /// Returns an error for an unknown or child frame, or if resizing its windows fails.
-    pub fn resize_root(&mut self, id: u64, width: u32, height: u32) -> Result<()> {
-        self.root_of_id(id)?;
-        let (line, column) = (self.window_state.line, self.window_state.column);
-        // REENTRY(resize_root_window, clean): its size is plain; the frame is found again by its id after it
-        self.resize_root_window(id, width, height)?;
-        let root = self.frame_of_id(id)?;
-        self.set_top_frame_geometry(root, width, height, line, column)
-    }
-
     /// The canonical character cell: its height (the frame's line) and
     /// width (its column), in pixels.
     pub fn canonical_cell(&self) -> (u32, u32) {
@@ -537,26 +507,9 @@ impl Vm {
         self.apply_top_frame_layout(root_frame, (width, height), inner, cell, planned)
     }
 
-    /// Lay every top-level frame out in canonical characters CELL, each at
-    /// its own native size: all of them, or none where the windows of one
-    /// that shows do not fit. Runs no Lisp.
-    pub(crate) fn set_canonical_cell(&mut self, cell: CellSize) -> Result<()> {
-        let mut planned = vec![];
-        for root in self.top_frames() {
-            let native = self.top_geometry(root)?;
-            let size = (native.width, native.height);
-            match self.plan_top_frame(root, size, cell) {
-                Ok(plan) => planned.push((root, size, plan)),
-                Err(error) => if self.frame(root)?.visible { return Err(error) },
-            }
-        }
-        for (root, size, (inner, plan)) in planned { self.apply_top_frame_layout(root, size, inner, cell, plan)?; }
-        Ok(())
-    }
-
     /// Plan top-level frame ROOT at native SIZE in canonical characters
     /// CELL, changing nothing: the size inside its border, and its layout.
-    fn plan_top_frame(&self, root: Value, size: (u32, u32), cell: CellSize) -> Result<((u32, u32), TopFrameLayout)> {
+    pub(super) fn plan_top_frame(&self, root: Value, size: (u32, u32), cell: CellSize) -> Result<((u32, u32), TopFrameLayout)> {
         let inner = self.host_inner(root, size.0, size.1).unwrap_or((0, 0));
         if !cell.is_safe_frame(inner.0, inner.1) {
             return Err("frame geometry is below safe window minimum".into());
@@ -565,7 +518,7 @@ impl Vm {
         Ok((inner, self.plan_top_frame_layout(root, chrome)?))
     }
 
-    fn top_frame_chrome(&self, root_frame: Value, width: u32, height: u32, cell: CellSize) -> Result<TopFrameChrome> {
+    pub(super) fn top_frame_chrome(&self, root_frame: Value, width: u32, height: u32, cell: CellSize) -> Result<TopFrameChrome> {
         let native = self.top_geometry(root_frame)?;
         Ok(TopFrameChrome {
             inner_width: width,
@@ -599,7 +552,7 @@ impl Vm {
         Ok(TopFrameLayout { mini, mini_height: bands.mini_height, geometry })
     }
 
-    fn apply_top_frame_layout(
+    pub(super) fn apply_top_frame_layout(
         &mut self,
         root_frame: Value,
         (native_width, native_height): (u32, u32),
@@ -624,44 +577,7 @@ impl Vm {
         Ok(())
     }
 
-    /// GNU `resize_frame_windows` (window.c:5046) where window.el is loaded,
-    /// before the top-level frame is laid out WIDTH by HEIGHT native pixels.
-    pub(crate) fn resize_root_window(&mut self, frame: u64, width: u32, height: u32) -> Result<()> {
-        self.ensure_windows()?;
-        let root = self.frame_of_id(frame)?;
-        let Some((width, height)) = self.host_inner(root, width, height) else { return Ok(()) };
-        let [old_width, old_height] = self.top_geometry(root)?.text_area;
-        self.resize_root_along(frame, i64::from(width) - i64::from(old_width), true)?;
-        self.resize_root_along(frame, i64::from(height) - i64::from(old_height), false)
-    }
-
-    /// The root window of the top-level frame whose id is FRAME.
-    fn root_window_of_id(&self, frame: u64) -> Result<Value> {
-        Ok(self.frame(self.frame_of_id(frame)?)?.root)
-    }
-
-    fn resize_root_along(&mut self, frame: u64, delta: i64, horizontal: bool) -> Result<()> {
-        const RESIZE: &str = "(lambda (root delta horizontal ignore) (and (fboundp 'window--resize-root-window) (progn (window--resize-root-window root delta horizontal ignore t) t)))";
-        let w = self.window(self.root_window_of_id(frame)?)?;
-        let (size, edge) = (i64::from(w.extent(horizontal)) + delta, w.origin(horizontal));
-        let (Ok(size), false, false) = (u32::try_from(size), delta == 0, w.live()) else { return Ok(()) };
-        let axis = Value::from_bool(horizontal);
-        for ignore in [Value::NIL, Value::TRUE] {
-            let root = self.root_window_of_id(frame)?;
-            // REENTRY(call_prepared_source_raw, clean): its arguments are rooted by the call; the root window is read again from the host frame after it
-            match self.call_prepared_source_raw(RESIZE, &[root, Value::integer(delta)?, axis, ignore]) {
-                Ok(called) if called != Value::NIL => {}
-                _ => return Ok(()),
-            }
-            let root = self.root_window_of_id(frame)?;
-            if self.apply_prepared_size(root, horizontal, size, edge)? {
-                break;
-            }
-        }
-        Ok(())
-    }
-
-    fn build_plan_node(&self, v: Value, values: &mut Vec<Value>) -> Result<PlanNode> {
+    pub(super) fn build_plan_node(&self, v: Value, values: &mut Vec<Value>) -> Result<PlanNode> {
         let index = values.len();
         values.push(v);
         let w = self.window(v)?;
@@ -715,17 +631,40 @@ impl Vm {
     /// Rejects the whole journal if a window is no longer live or a
     /// position cannot be mapped back to its buffer.
     pub fn display_apply_layout(&mut self, ends: &[crate::WindowEnd]) -> Result<()> {
-        // Validate the complete journal before publishing any per-window end.
-        let (mut changes, mut bytes) = (vec![], vec![]);
-        for &crate::WindowEnd { id, end, .. } in ends {
-            let index = self.live_window_index(id).ok_or("layout journal names an unknown live window")?;
-            let Object::Window(w) = &self.objects[index] else { unreachable!("live window") };
+        self.apply_layout(ends, ends.iter().map(|end| (end.id, end.publication)))
+    }
+
+    /// Accept FRAME after the host verified it paints just like the last
+    /// frame. Reuse its geometry without copying the rows or its bindings.
+    ///
+    /// # Errors
+    /// As for `display_apply_layout`, or if the windows differ.
+    pub fn display_apply_kept_layout(&mut self, frame: &romacs_layout_input::FrameSnapshot, ends: &[crate::WindowEnd]) -> Result<()> {
+        self.apply_layout(ends, frame.placements().map(|w| (w.snapshot.id, w.publication)))
+    }
+
+    fn apply_layout(&mut self, ends: &[crate::WindowEnd], mut placements: impl Iterator<Item = (u64, u64)>) -> Result<()> {
+        // A delayed journal no longer names the mappings, rows or click
+        // sources it was built from. Discard it as a whole.
+        let mut changes = Vec::with_capacity(ends.len());
+        let mut current = true;
+        for end in ends {
+            let index = self.live_window_index(end.id).ok_or("layout journal names an unknown live window")?;
+            let Some((id, publication)) = placements.next().filter(|(id, _)| *id == end.id)
+                else { return Err("layout journal windows differ".into()) };
+            current &= self.display_state.publication(id) == Some(publication);
+            changes.push((index, 0));
+        }
+        if !current { return Ok(()); }
+        let mut bytes = Vec::with_capacity(ends.len());
+        for (&crate::WindowEnd { id, end, .. }, (index, distance)) in ends.iter().zip(&mut changes) {
+            let Object::Window(w) = &self.objects[*index] else { unreachable!("live window") };
             let b = self.shown_text(w.buffer)?;
             let end = end + self.display_state.base(id);
             let end = self.display_state.segments(id)
                 .map_or(end, |segments| crate::display::shown_end(segments, end, b.len_bytes(), |at| b.newline_at(at)));
             let end_char = b.char_of_byte(coordinates::ByteOffset(end))?.0;
-            changes.push((index, b.len_chars() - end_char));
+            *distance = b.len_chars() - end_char;
             bytes.push(end);
         }
         self.check_painted_rows(ends);

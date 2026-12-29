@@ -164,6 +164,10 @@ SHORTCUT names the command in a `romacs-key-hint' template."
   "What keeps the text around a chat's prose in the frame's font, nil while
 the prose reads in it too (`romacs-agent-log-faces-set-prose').")
 (defvar-local romacs-agent-log--seq 0 "The seq of the last record drawn.")
+(defun romacs-agent-log--advance (seq)
+  "Mark all records through SEQ drawn."
+  (setq romacs-agent-log--seq (max romacs-agent-log--seq seq)))
+
 (defvar-local romacs-agent-log--session nil "The session this chat shows.")
 (defvar-local romacs-agent-log--session-id nil
   "The id of the session this chat shows: what its views read of it is
@@ -220,11 +224,6 @@ Each entry holds an undo list cell, the old composer start and the delta.")
               (start (romacs-agent-log-call-start call))
               ((eq (marker-buffer start) (current-buffer))))
     start))
-
-(defun romacs-agent-log--block-subagent (block)
-  "Normalized subagent metadata retained for open call BLOCK, or nil."
-  (and block romacs-agent-log--subagents
-       (gethash (romacs-agent-log-call-id block) romacs-agent-log--subagents)))
 
 (defvar-local romacs-agent-log--subagent-msgs nil
   "Map from open subagent call to its message's
@@ -360,7 +359,6 @@ seq and turn put on it (`romacs-agent-log--prompt').")
 (defvar-local romacs-agent-log--offered nil
   "The seq of the plan whose row this chat drew taking y, or nil.")
 
-(defvar-local romacs-agent-log--title nil "The title the chat's name was made from.")
 (defvar-local romacs-agent-log--header-made nil
   "What the header was last made from: made again only when it differs.")
 

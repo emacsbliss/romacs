@@ -181,6 +181,8 @@
   :group "Layout & Switch"
   split-root-window-below "Split root below"
   split-root-window-right "Split root right"
+  window-layout-transpose "Transpose layout"
+  rotate-windows "Rotate windows"
   window-toggle-side-windows "Toggle side windows"
   quit-window "Quit window"
   :group "Resize & Balance"

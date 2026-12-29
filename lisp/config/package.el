@@ -2167,6 +2167,120 @@ from ELPA by either using `\\[package-upgrade]' or
              (concat "; Rejected: " (mapconcat #'symbol-name rejected ", "))
            ""))))))
 
+(defvar package--descriptor-index nil
+  "Optional per-operation lookup cache `[INSTALLED BUILTIN ARCHIVE]'.")
+
+(defun package--index-alist (alist)
+  "Index package ALIST by package name in an `eq' hash table."
+  (let ((table (make-hash-table :test #'eq :size (length alist)))
+        (missing (make-symbol "missing")))
+    (dolist (entry alist table)
+      (when (eq (gethash (car entry) table missing) missing)
+        (puthash (car entry) (cdr entry) table)))))
+
+(defun package--source-alist (source load)
+  "Return the alist for SOURCE, loading it lazily when LOAD is non-nil."
+  (pcase-exhaustive source
+    ('installed (if load (package--alist) package-alist))
+    ('builtin (if load (package--builtin-alist) package--builtin-alist))
+    ('archive (if load (package--archive-contents) package-archive-contents))))
+
+(defun package--source-lookup (index source pkg)
+  "Look up PKG in SOURCE using lazy per-operation INDEX."
+  (let* ((slot (pcase-exhaustive source
+                 ('installed 0)
+                 ('builtin 1)
+                 ('archive 2)))
+         (entry (aref index slot))
+         (alist (package--source-alist source nil)))
+    (unless (and entry (eq alist (car entry)))
+      (setq alist (package--source-alist source t))
+      (setq entry (cons alist 0))
+      (aset index slot entry))
+    (when alist
+      (let ((state (cdr entry)))
+        (cond
+         ((hash-table-p state)
+          (gethash pkg state))
+         ((>= state 63)
+          (let ((table (package--index-alist alist)))
+            (setcdr entry table)
+            (gethash pkg table)))
+         (t
+          (setcdr entry (1+ state))
+          (alist-get pkg alist)))))))
+
+(defun package--collect-dependencies (pkg-desc min-version seen expanded-cell acc)
+  "Collect transitive dependencies of PKG-DESC into ACC cell.
+Returns non-nil if traversal encountered a cycle back to SEEN."
+  (push (list (package-desc-name pkg-desc) min-version) (car acc))
+  (let ((cycle-hit nil)
+        (expanded (car expanded-cell)))
+    (unless (and expanded (gethash pkg-desc expanded))
+      (pcase-dolist (`(,name ,vlist) (reverse (package-desc-reqs pkg-desc)))
+        (let ((pred (lambda (d) (version-list-<= vlist (package-desc-version d)))))
+          (cond
+           ((memq name seen)
+            (setq cycle-hit t))
+           ((eq name 'emacs)
+            (push (list name vlist) (car acc)))
+           ((when-let* ((desc (package-get-descriptor name t pred)))
+              (unless (car expanded-cell)
+                (setcar expanded-cell (make-hash-table :test #'eq)))
+              (when (package--collect-dependencies
+                     desc vlist (cons name seen) expanded-cell acc)
+                (setq cycle-hit t))
+              t))
+           (t
+            (push (list name vlist) (car acc))))))
+      (when (and (not cycle-hit) (car expanded-cell))
+        (puthash pkg-desc t (car expanded-cell))))
+    cycle-hit))
+
+(defun package--merge-dependencies-hash (entries)
+  "Merge dependency ENTRIES in O(N), matching `delete-dups' + `seq-group-by'."
+  (let ((seen-pairs (make-hash-table :test #'equal :size (length entries)))
+        (versions (make-hash-table :test #'eq))
+        (missing (make-symbol "missing"))
+        (unique nil))
+    (dolist (entry entries)
+      (unless (gethash entry seen-pairs)
+        (puthash entry t seen-pairs)
+        (push entry unique)
+        (let* ((name (car entry))
+               (vlist (cadr entry))
+               (cur (gethash name versions missing)))
+          (if (eq cur missing)
+              (puthash name (if (version-list-< '() vlist) vlist '()) versions)
+            (when (version-list-< cur vlist)
+              (puthash name vlist versions))))))
+    (let ((emitted (make-hash-table :test #'eq :size (hash-table-count versions)))
+          (result nil))
+      (dolist (entry unique result)
+        (let ((name (car entry)))
+          (unless (gethash name emitted)
+            (puthash name t emitted)
+            (push (list name (gethash name versions)) result)))))))
+
+(defun package--merge-dependencies (entries)
+  "Merge dependency ENTRIES matching `delete-dups' + `seq-group-by' order."
+  (cond
+   ((null entries) nil)
+   ((null (cdr entries))
+    (let* ((e (car entries))
+           (v (cadr e)))
+      (list (list (car e) (if (version-list-< '() v) v '())))))
+   ((nthcdr 16 entries)
+    (package--merge-dependencies-hash entries))
+   (t
+    (mapcar
+     (lambda (ent)
+       (list (car ent)
+             (seq-reduce (lambda (acc vlist)
+                           (if (version-list-< acc vlist) vlist acc))
+                         (mapcar #'cadr (cdr ent)) '())))
+     (seq-group-by #'car (delete-dups entries))))))
+
 (defun package--dependencies (pkg)
   "Return a list of all transitive dependencies of PKG.
 Each element of the resulting list is a cons-cell (NAME VERSION-LIST),
@@ -2176,28 +2290,16 @@ This format is intentionally meant to mirror that of
 `package-desc-reqs', which see.  PKG is either a symbol designating a
 package name known in the archives or a `package-desc' object, or a list
 of package names."
-  (cl-loop for desc in (mapcar (lambda (d) (package-get-descriptor d t))
-                               (ensure-list pkg))
-           when desc
-           append (named-let rec ((pkg-desc desc) (min-version nil) (seen '()))
-                    (let ((deps '()))
-                      (pcase-dolist (`(,name ,vlist) (package-desc-reqs pkg-desc))
-                        (cond*
-                         ((bind* (pred (lambda (d) (version-list-<= vlist (package-desc-version d))))))
-                         ((memq name seen))
-                         ((eq name 'emacs) (push (list name vlist) deps))
-                         ((bind-and* (desc (package-get-descriptor name t pred)))
-                          (setq deps (nconc (rec desc vlist (cons name seen)) deps)))
-                         (t (push (list name vlist) deps))))
-                      (cons (list (package-desc-name pkg-desc) min-version) deps)))
-           into all
-           finally return
-           (mapcar
-            (lambda (ent)
-              (list (car ent) (seq-reduce (lambda (acc vlist)
-                                            (if (version-list-< acc vlist) vlist acc))
-                                          (mapcar #'cadr (cdr ent)) '())))
-            (seq-group-by #'car (delete-dups (cdr all))))))
+  (if (and (package-desc-p pkg) (null (package-desc-reqs pkg)))
+      nil
+    (let ((package--descriptor-index
+           (or package--descriptor-index (vector nil nil nil)))
+          (expanded-cell (list nil))
+          (acc (list nil)))
+      (dolist (item (ensure-list pkg))
+        (when-let* ((desc (package-get-descriptor item t)))
+          (package--collect-dependencies desc nil '() expanded-cell acc)))
+      (package--merge-dependencies (cdr (nreverse (car acc)))))))
 
 (defun package-strip-rcs-id (str)
   "Strip RCS version ID from the version string STR.
@@ -3448,6 +3550,7 @@ KEYWORDS should be nil or a list of keywords."
   ;; Construct list of (PKG-DESC . STATUS).
   (unless packages (setq packages t))
   (let ((hidden-names (mapconcat #'identity package-hidden-regexps "\\|"))
+        (package--descriptor-index (vector nil nil nil))
         info-list)
     ;; Installed packages:
     (dolist (elt package-alist)
@@ -3563,7 +3666,7 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
 ;;; Package menu faces
 
 (defface package-name
-  '((t :inherit link))
+  '((t :inherit bold))
   "Face used on package names in the package menu."
   :version "25.1")
 
@@ -3572,9 +3675,10 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   "Face used on package description summaries in the package menu."
   :version "25.1")
 
-;; Shame this hyphenates "built-in", when "font-lock-builtin-face" doesn't.
+;; A status has a colour only where it asks for something or is yours: a
+;; theme may draw code's faces in its error red.
 (defface package-status-built-in
-  '((t :inherit font-lock-builtin-face))
+  '((t :inherit (romacs-ui-muted shadow)))
   "Face used on the status and version of built-in packages."
   :version "25.1")
 
@@ -3594,37 +3698,37 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   :version "25.1")
 
 (defface package-status-held
-  '((t :inherit font-lock-constant-face))
+  '((t :inherit bold))
   "Face used on the status and version of held packages."
   :version "25.1")
 
 (defface package-status-disabled
-  '((t :inherit font-lock-warning-face))
+  '((t :inherit (romacs-ui-warning warning)))
   "Face used on the status and version of disabled packages."
   :version "25.1")
 
 (defface package-status-installed
-  '((t :inherit font-lock-comment-face))
+  '((t :inherit (romacs-ui-success success)))
   "Face used on the status and version of installed packages."
   :version "25.1")
 
 (defface package-status-from-source
-  '((t :inherit font-lock-negation-char-face))
+  '((t :inherit (romacs-ui-success success)))
   "Face used on the status and version of installed packages."
   :version "29.1")
 
 (defface package-status-dependency
-  '((t :inherit package-status-installed))
+  '((t :inherit (romacs-ui-muted shadow)))
   "Face used on the status and version of dependency packages."
   :version "25.1")
 
 (defface package-status-unsigned
-  '((t :inherit font-lock-warning-face))
+  '((t :inherit (romacs-ui-warning warning)))
   "Face used on the status and version of unsigned packages."
   :version "25.1")
 
 (defface package-status-incompat
-  '((t :inherit error))
+  '((t :inherit (romacs-ui-error error)))
   "Face used on the status and version of incompat packages."
   :version "25.1")
 
@@ -3634,25 +3738,18 @@ Return (PKG-DESC [NAME VERSION STATUS DOC])."
   :version "25.1")
 
 (defface package-status-obsolete
-  '((t :inherit font-lock-warning-face))
+  '((t :inherit (romacs-ui-warning warning)))
   "Face used on the status and version of obsolete packages."
   :version "31.1")
 
 (defface package-mark-install-line
-  '((((class color) (background light))
-     :background "darkolivegreen1" :extend t)
-    (((class color) (background dark))
-     :background "seagreen" :extend t)
-    (t :inherit (highlight) :extend t))
-  "Face used for highlighting in package-menu packages marked to be installed."
+  '((t :inherit romacs-ui-row-marked :extend t))
+  "Face used for highlighting in package-menu packages marked to be installed.
+A background alone, so each column keeps its face."
   :version "31.1")
 
 (defface package-mark-delete-line
-  '((((class color) (background light))
-     :background "rosybrown1" :extend t)
-    (((class color) (background dark))
-     :background "indianred4" :extend t)
-    (t :inherit (highlight) :extend t))
+  '((t :inherit package-mark-install-line :extend t))
   "Face used for highlighting in package-menu packages marked to be deleted."
   :version "31.1")
 
@@ -3737,11 +3834,13 @@ function.  The args ARG and NOCONFIRM, passed from
   (package-refresh-contents package-menu-async))
 
 (defun package-menu--overlay-line (face)
-  "Highlight whole line with face FACE."
+  "Highlight whole line with face FACE, under the row at point's highlight."
   (let ((ov (make-overlay (line-beginning-position)
                           (1+ (line-end-position)))))
     (overlay-put ov 'pkg-menu-ov t)
     (overlay-put ov 'evaporate t)
+    (overlay-put ov 'priority -60)
+    (overlay-put ov 'romacs-list-marked t)
     (overlay-put ov 'face face)))
 
 (defun package-menu--remove-overlay ()
@@ -3749,6 +3848,16 @@ function.  The args ARG and NOCONFIRM, passed from
   (remove-overlays (line-beginning-position)
                    (1+ (line-end-position))
                    'pkg-menu-ov t))
+
+(defun package-menu--put-mark (mark)
+  "Put MARK, a string, on this line for the one it has, and go to the next."
+  (package-menu--remove-overlay)
+  (pcase mark
+    ("D" (package-menu--overlay-line 'package-mark-delete-line)
+     ;; The letter alone is red: red text on the row's band is hard to read.
+     (setq mark (propertize mark 'font-lock-face '(romacs-ui-error error))))
+    ("I" (package-menu--overlay-line 'package-mark-install-line)))
+  (tabulated-list-put-tag mark t))
 
 (defun package-menu-hide-package ()
   "Hide in Package Menu packages that match a regexp.
@@ -3797,43 +3906,41 @@ package(s); this is always nil in interactive invocations."
         (describe-package pkg-desc)
       (user-error "No package here"))))
 
+(defun package-menu--mark-row (mark &optional statuses)
+  "Put MARK on this line's package, unless STATUSES lack its own, and go on.
+A keyboard macro that repeats it ends where there is no package left."
+  (package--ensure-package-menu-mode)
+  (when (eobp) (romacs-list-stop 1))
+  (if (or (null statuses) (member (package-menu-get-status) statuses))
+      (package-menu--put-mark mark)
+    (forward-line))
+  (romacs-list-ensure-row))
+
 ;; fixme numeric argument
 (defun package-menu-mark-delete (&optional _num)
   "Mark the current package for deletion and move to the next line.
 The current package is the package at point."
   (interactive "p" package-menu-mode)
-  (package--ensure-package-menu-mode)
-  (if (member (package-menu-get-status)
-              '("installed" "source" "dependency" "obsolete" "unsigned"))
-      (progn (package-menu--overlay-line 'package-mark-delete-line)
-             (tabulated-list-put-tag "D" t))
-    (forward-line)))
+  (package-menu--mark-row "D" '("installed" "source" "dependency" "obsolete" "unsigned")))
 
 (defun package-menu-mark-install (&optional _num)
   "Mark the current package for installation and move to the next line.
 The current package is the package at point."
   (interactive "p" package-menu-mode)
-  (package--ensure-package-menu-mode)
-  (if (member (package-menu-get-status) '("available" "avail-obso" "new" "dependency"))
-      (progn (package-menu--overlay-line 'package-mark-install-line)
-             (tabulated-list-put-tag "I" t))
-    (forward-line)))
+  (package-menu--mark-row "I" '("available" "avail-obso" "new" "dependency")))
 
 (defun package-menu-mark-unmark (&optional _num)
   "Clear any marks on the current package and move to the next line.
 The current package is the package at point."
   (interactive "p" package-menu-mode)
-  (package--ensure-package-menu-mode)
-  (package-menu--remove-overlay)
-  (tabulated-list-put-tag " " t))
+  (package-menu--mark-row " "))
 
 (defun package-menu-backup-unmark ()
   "Back up one line and clear any marks on that line's package."
   (interactive nil package-menu-mode)
   (package--ensure-package-menu-mode)
-  (forward-line -1)
-  (package-menu--remove-overlay)
-  (tabulated-list-put-tag " "))
+  (unless (zerop (forward-line -1)) (romacs-list-stop -1))
+  (save-excursion (package-menu--put-mark " ")))
 
 (defun package-menu-mark-obsolete-for-deletion ()
   "Mark all obsolete packages for deletion."
@@ -3843,8 +3950,7 @@ The current package is the package at point."
     (goto-char (point-min))
     (while (not (eobp))
       (if (equal (package-menu-get-status) "obsolete")
-          (progn (package-menu--overlay-line 'package-mark-delete-line)
-                 (tabulated-list-put-tag "D" t))
+          (package-menu--put-mark "D")
         (forward-line 1)))))
 
 (defvar package--quick-help-keys
@@ -3932,16 +4038,15 @@ Implementation of `package-menu-mark-upgrades'."
         (while (not (eobp))
           (let* ((pkg-desc (tabulated-list-get-id))
                  (upgrade (cdr (assq (package-desc-name pkg-desc) upgrades))))
-            (cond ((null upgrade)
-                   (forward-line 1))
-                  ((equal pkg-desc upgrade)
-                   (package-menu-mark-install))
-                  (t
-                   (if (package-matches-selector-p
-                        package-retention-policy
-                        pkg-desc)
-                       (forward-line)
-                     (package-menu-mark-delete)))))))
+            (save-excursion             ; Marking stays on the last row.
+              (cond ((null upgrade))
+                    ((equal pkg-desc upgrade)
+                     (package-menu-mark-install))
+                    ((not (package-matches-selector-p
+                           package-retention-policy
+                           pkg-desc))
+                     (package-menu-mark-delete)))))
+          (forward-line)))
       (message "Packages marked for upgrading: %d"
                (length upgrades)))))
 
@@ -4546,7 +4651,7 @@ Unlike other filters, this leaves the marks intact."
             (goto-char (point-min))
             (while (not (eobp))
               (setq mark (cdr (assq (tabulated-list-get-id) marks)))
-              (tabulated-list-put-tag (char-to-string mark) t)))
+              (package-menu--put-mark (char-to-string mark))))
         (user-error "No packages found")))))
 
 (defun package-menu-filter-upgradable ()
@@ -4964,10 +5069,9 @@ and prevents the object from being returned if the predicate returns nil."
                        ((eq sources nil) '(installed archive))
                        ((eq sources t) '(installed builtin archive))
                        ((delete-dups (ensure-list sources)))))
-        (dolist (desc (alist-get pkg (pcase-exhaustive source
-                                       ('installed (package--alist))
-                                       ('builtin (package--builtin-alist))
-                                       ('archive (package--archive-contents)))))
+        (dolist (desc (if package--descriptor-index
+                          (package--source-lookup package--descriptor-index source pkg)
+                        (alist-get pkg (package--source-alist source t))))
           (when (or (null pred) (funcall pred desc))
             (throw 'found desc))))))
    ((error "Failed to recognize package %S" pkg))))

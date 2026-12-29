@@ -143,15 +143,16 @@ changed: it is read from what :save says now."
           (or (funcall (romacs-desktop-view--of-mode :save)) romacs-desktop-view--recipe)))
   (romacs-desktop-view-refill))
 
-(defun romacs-desktop-view-explain (text)
-  "Show TEXT, why this view has nothing to show, and the key that retries.
+(defun romacs-desktop-view-explain (text &optional hint)
+  "Show TEXT, why this view has nothing to show, and the key that retries, or
+where that cannot help HINT, what can (as `substitute-command-keys' has it).
 What it was a view of stays its recipe."
   (setq romacs-desktop-view--recipe (romacs-desktop-view-current))
   (let ((inhibit-read-only t))
     (erase-buffer)
-    (insert text (if (string-suffix-p "." text) "\n" ".\n")
+    (insert text (if (string-match-p "[.:]\\'" text) "\n" ".\n")
             (substitute-command-keys
-             (format "\\[%s] tries again." (romacs-desktop-view--of-mode :refresh))))
+             (or hint (format "\\[%s] tries again." (romacs-desktop-view--of-mode :refresh)))))
     (set-buffer-modified-p nil)
     (goto-char (point-min))))
 

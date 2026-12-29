@@ -239,6 +239,30 @@ fn read_status(dir: &Path) -> Json {
 }
 
 #[test]
+fn claude_status_replaces_only_abort_diagnostics() {
+    let dir = temp_dir("claude-abort");
+    let mut store = RingStore::open(&dir, None, 0, "claude".into(), "run".into()).unwrap();
+    let diagnostic = "[ede_diagnostic] result_type=sample";
+    for (seq, subtype, reason, expected) in [
+        (1, "error_during_execution", "tool_error", diagnostic),
+        (3, "error_max_turns", "aborted_tools", diagnostic),
+        (5, "error_during_execution", "aborted_tools", "Interrupted"),
+        (7, "error_during_execution", "aborted_streaming", "Interrupted"),
+        (9, "error_during_execution", "aborted_sample", "Interrupted"),
+    ] {
+        keep_one(&mut store, seq, "in", &json!({"type": "user", "uuid": format!("u-{seq}")}));
+        keep_one(&mut store, seq + 1, "out", &json!({
+            "type": "result", "subtype": subtype, "is_error": true,
+            "terminal_reason": reason, "errors": [diagnostic]
+        }));
+        let saved = read_status(&dir);
+        assert_eq!(saved["doneSeq"], seq + 1);
+        assert_eq!(saved["failed"], expected, "{subtype} {reason}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn codex_and_agy_status_tracker_writes_status_json() {
     let dir = temp_dir("codex-status");
     let mut codex = RingStore::open(&dir, None, 0, "codex".into(), "run-c".into()).unwrap();
@@ -663,3 +687,72 @@ mod delta;
 mod page;
 mod requests;
 mod subagent;
+
+#[test]
+fn handover_keeps_the_last_turn_outcome_across_an_idle_restart() {
+    // The Lisp fold reads these same results in romacs-agent-contract-table-tests.el.
+    let cases: Vec<(String, bool, Vec<Json>)> = serde_json::from_str(include_str!(
+        "../../../../test/romacs/lisp/romacs-agent-handover-resources/ends.json"
+    )).unwrap();
+    for (harness, cut, records) in cases {
+        let dir = temp_dir("handover");
+        let mut store = RingStore::open(&dir, None, 0, harness.clone(), "first".into()).unwrap();
+        let mut seq = 0;
+        for record in &records {
+            seq += 1;
+            let kind = if record.get("in").is_some() { "in" } else { "out" };
+            keep_one(&mut store, seq, kind, &record[kind]);
+            if kind == "in" {
+                assert_eq!(store.ack_json(1, true, "ring")["lastTurnCut"], record["in"]["romacsOwn"] == "switch-report");
+            }
+        }
+        let status = read_json(&dir, "status.json");
+        assert_eq!(status["doneSeq"], seq, "{records:?}");
+        assert_eq!(status["lastTurnCut"], cut, "{records:?}");
+        let mut next = RingStore::open(&dir, None, seq, harness, "next".into()).unwrap();
+        assert_eq!(read_json(&dir, "status.json")["lastTurnCut"], cut, "{records:?}");
+        let mut start = records[0]["in"].clone();
+        start.as_object_mut().unwrap().remove("romacsOwn");
+        keep_one(&mut next, seq + 1, "in", &start);
+        assert_eq!(read_json(&dir, "status.json")["lastTurnCut"], false, "{records:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn handover_follows_the_last_input_across_turns() {
+    // Fold the same input, refusal, end and lost-run sequences as Lisp.
+    let cases: Vec<(String, String, bool, Vec<Json>)> = serde_json::from_str(include_str!(
+        "../../../../test/romacs/lisp/romacs-agent-handover-resources/sequences.json"
+    )).unwrap();
+    let mut failures = Vec::new();
+    for (name, harness, cut, records) in cases {
+        let dir = temp_dir("handover-sequence");
+        let mut store = RingStore::open(&dir, None, 0, harness.clone(), "first".into()).unwrap();
+        for (seq, record) in (1..).zip(records) {
+            // Where Lisp sees a run note, the new host reads the previous status.
+            if record["note"]["type"] == "run" {
+                store = RingStore::open(&dir, None, seq, harness.clone(), "next".into()).unwrap();
+                continue;
+            }
+            let kind = ["in", "out", "exit"].into_iter().find(|k| record.get(*k).is_some()).unwrap();
+            keep_one(&mut store, seq, kind, &record[kind]);
+        }
+        if read_json(&dir, "status.json")["lastTurnCut"] != cut || store.ack_json(1, true, "ring")["lastTurnCut"] != cut {
+            failures.push(name);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn handover_remembers_an_unfinished_turn_when_the_host_died_before_writing_exit() {
+    let dir = temp_dir("lost-host");
+    let mut store = RingStore::open(&dir, None, 0, "claude".into(), "first".into()).unwrap();
+    keep_one(&mut store, 1, "in", &json!({"type":"user"}));
+    drop(store);
+    RingStore::open(&dir, None, 1, "claude".into(), "next".into()).unwrap();
+    assert_eq!(read_json(&dir, "status.json")["lastTurnCut"], true);
+    std::fs::remove_dir_all(dir).unwrap();
+}

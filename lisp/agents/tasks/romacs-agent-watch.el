@@ -37,6 +37,7 @@
 (require 'seq)
 (require 'romacs-mcp-dev)
 (require 'romacs-agent-task)
+(require 'romacs-agent-incoming)
 (require 'romacs-agent-idle)
 (require 'romacs-agent-status)
 (require 'romacs-agent-watch-exit)
@@ -155,10 +156,11 @@ A byte that is not UTF-8 (a character cut by the tail too) reads U+FFFD."
 
 (defun romacs-agent-watch--message (watch status &optional tail)
   "What a task is told when WATCH's unit ended with STATUS."
-  (concat (format "Unit %s ended: %s (romacs_task_watch)." (plist-get watch :unit) status)
-          (when (plist-get watch :output)
-            (format "\nLast lines of %s:\n%s" (plist-get watch :output)
-                    (or tail (romacs-agent-watch--tail (plist-get watch :output)))))))
+  (let* ((unit (plist-get watch :unit)) (file (plist-get watch :output)) (lines (and file (or tail (romacs-agent-watch--tail file)))))
+    (propertize (concat (format "Unit %s ended: %s (romacs_task_watch)." unit status)
+                        (when file (format "\nLast lines of %s:\n%s" file lines)))
+                'romacs-agent-notice (list :from (string-remove-suffix ".service" unit) :state "ended"
+                                           :text (if lines (concat status "\n" lines) status)))))
 
 (defun romacs-agent-watch--replace (task watch next)
   "Put NEXT in place of TASK's WATCH, kept on disk, if it is still registered.
@@ -185,11 +187,11 @@ Return the watches TASK had then."
           (when-let* ((task (romacs-agent-get id))
                       ((memq watch (gethash id romacs-agent-watch--watches))))
             ;; Told first: what could not be told is not yet seen.
-            (when-let* ((new (romacs-agent-watch--new-entries entries seen)))
+            (when-let* ((new (romacs-agent-watch--new-entries entries seen))
+                        (file (plist-get watch :file)) (body (romacs-agent-watch--notice new)))
               (romacs-agent-tools--tell
-               task (format "New under %s in %s (romacs_task_watch):\n%s"
-                            (if section (format "\"%s\"" section) "its lines")
-                            (plist-get watch :file) (romacs-agent-watch--notice new))))
+               task (propertize (format "New under %s in %s (romacs_task_watch):\n%s" (if section (format "\"%s\"" section) "its lines") file body)
+                                'romacs-agent-notice (list :from (file-name-nondirectory file) :state "changed" :text body))))
             (romacs-agent-watch--record-file task watch keys version)))))))
 
 ;;; Interval watches
@@ -216,10 +218,11 @@ stay due until idle.  The last tick retires the watch."
   (when-let* ((task (romacs-agent-get id))
               ((>= now (plist-get watch :next-at)))
               ((memq watch (gethash id romacs-agent-watch--watches))))
-    (let* ((every (plist-get watch :every))
+    (let* ((every (plist-get watch :every)) (name (plist-get watch :interval)) (prompt (plist-get watch :prompt))
            (busy (romacs-agent-watch--busy-p task now))
            (ticks (1+ (plist-get watch :ticks)))
            (max (plist-get watch :max-ticks))
+           (tick (if max (format "#%d/%d" ticks max) (format "#%d" ticks)))
            (due (plist-put (copy-sequence watch) :next-at (+ now every))))
       ;; Reserve the period, not the tick.  A refused admission leaves it
       ;; due next period.  A stop or replacement wins across either write.
@@ -228,9 +231,9 @@ stay due until idle.  The last tick retires the watch."
         (when (and (not busy) (memq due (gethash id romacs-agent-watch--watches))
                    (not (romacs-agent-watch--busy-p task now))
                    (memq (romacs-agent-tools--tell
-                          task (format "[watch: %s #%d%s] (romacs_task_watch, every %ds)\n%s"
-                                       (plist-get watch :interval) ticks (if max (format "/%d" max) "")
-                                       every (plist-get watch :prompt))
+                          task (propertize (format "[watch: %s %s] (romacs_task_watch, every %ds)\n%s"
+                                                   name tick every prompt)
+                                           'romacs-agent-notice (list :from name :state (concat "watch " tick) :text prompt))
                           nil nil nil nil (lambda () (and (eq task (gethash id romacs-agent--sessions))
                                                          (memq due (gethash id romacs-agent-watch--watches)))))
                          '(queued sent steered interrupting)))
@@ -649,7 +652,8 @@ for a busy task, and watching or ending the unit again replaces it."
 (defun romacs-agent-watch--deliver (task schedule)
   "Try one prompt now.  Never leave it waiting behind another turn."
   (let ((item (romacs-agent-item
-               (concat "[Scheduled prompt]\n" (plist-get schedule :prompt)) :kind 'next
+               (propertize (concat "[Scheduled prompt]\n" (plist-get schedule :prompt) romacs-agent--notice-end) 'romacs-agent-notice
+                           (list :from "Romacs" :state "scheduled" :text (plist-get schedule :prompt))) :kind 'next
                :valid (lambda () (and (romacs-agent-watch--current-p task schedule)
                                       (not (romacs-agent--turn-under-way-p task)))))))
     (when (and (eq (romacs-agent-state task) 'idle)

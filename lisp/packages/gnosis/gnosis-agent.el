@@ -177,6 +177,7 @@ Refuse active native input.  The human answers later; this records no grade."
                                       (lambda (id) (and (stringp id) (not (string-empty-p id)))))
                                     (or thema-ids topic-ids)))
             (user-error "Provide thema IDs or topic IDs and a positive unique limit"))
+          (when topic-ids (gnosis-nodes-refresh))
           (let* ((target (gnosis-review--session-target))
                  (policy (gnosis-review-practice-policy policy))
                  (topics (delete-dups (copy-sequence topic-ids)))

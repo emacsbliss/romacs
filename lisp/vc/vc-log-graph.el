@@ -97,6 +97,10 @@ them the lanes are cut, so a merge of many leaves its subject room."
 (defconst vc-log-graph--subject-room 24
   "The columns a subject keeps before tags are cut, when it is that long.")
 
+(defconst vc-log-graph--author-from 68
+  "The columns a log takes at least to show its authors: in fewer they
+would leave a subject no room.")
+
 (defun vc-log-graph--graph-span (graph limit)
   "The columns of GRAPH shown in LIMIT, as (FROM . TO): its first ones,
 or, its commit's mark past them, those ending at the mark, an ellipsis's
@@ -150,13 +154,15 @@ ref's name, for filters, tags shown or not."
                 (mapconcat #'cdr (plist-get record :refs) " "))
       (vector index "" graph "" "" index record width ""))))
 
-(defun vc-log-graph--columns (id-width)
-  "The log's columns, its ids ID-WIDTH wide.  No cell of a plain row has a
-`display' property, which would have Lisp print the row, at ten times the
-cost: the age ends where the list's text does."
+(defun vc-log-graph--columns (id-width &optional width)
+  "The columns of a log WIDTH columns wide (nil: any), its ids ID-WIDTH
+wide.  No cell of a plain row has a `display' property, which would have
+Lisp print the row, at ten times the cost: the age ends where the list's
+text does."
   `(("Commit" 1 ,id-width :face vc-log-graph-id)
     ("Subject" 2 fill)
-    ("Author" 3 ,vc-log-graph-author-width :face vc-change-author)
+    ,@(when (or (null width) (>= width vc-log-graph--author-from))
+        `(("Author" 3 ,vc-log-graph-author-width :face vc-change-author)))
     ("Age" 4 4 :align right :face vc-change-time)))
 
 ;;; The feed: a stream's lines, made rows as they are asked for
@@ -280,14 +286,15 @@ not come yet: LAND gets the page when they do."
 
 (defun vc-log-graph-source (feed)
   "A source of rows (romacs-rows.el) over FEED, each row's KEY its line.
-A filter matches the cells a view shows and every ref's name besides."
+A filter matches the cells a view shows, the author, shown or not, and
+every ref's name besides."
   (let ((rows (romacs-rows-source (lambda (view anchor n land) (vc-log-graph--ask feed view anchor n land))
                                   :id 0
                                   :key (lambda (row &rest _) (aref row 5))
                                   :cancel (lambda (ticket) (vc-log-graph--feed-cancel feed ticket)))))
     (romacs-rows-source (lambda (view anchor n land)
                           (romacs-rows-ask rows (if (plist-get view :filter)
-                                                    (plist-put (copy-sequence view) :cells (append (plist-get view :cells) '(8)))
+                                                    (plist-put (copy-sequence view) :cells (seq-union (plist-get view :cells) '(3 8)))
                                                   view)
                                            anchor n land))
                         :id 0 :filters t :current #'always ; a line that came stays as it is
@@ -367,6 +374,19 @@ say as they stop goes nowhere."
                         sum (if (numberp (nth 2 column)) (nth 2 column) 0))))
     (max 8 (- (romacs-list-columns (current-buffer)) fixed (1- (length romacs-list-rows-columns))))))
 
+(defun vc-log-graph--fit-columns (id-width)
+  "Give the log the columns its windows have room for, its ids ID-WIDTH
+wide; non-nil if they are others than it had."
+  (let ((columns (vc-log-graph--columns id-width (romacs-list-columns (current-buffer)))))
+    (unless (equal columns romacs-list-rows-columns)
+      (setq romacs-list-rows-columns columns))))
+
+(defun vc-log-graph--fit ()
+  "Fit the log to its windows, whose columns may be others now."
+  (if (vc-log-graph--fit-columns (nth 2 (assoc "Commit" romacs-list-rows-columns)))
+      (romacs-list-rows-redraw)
+    (romacs-list-fit)))
+
 (defun vc-log-graph--id-width (feed from)
   "The columns the short id of FEED's first commit from line FROM on
 takes, seven at least, or nil while none came."
@@ -385,8 +405,8 @@ then pages land.  A log printed before that commit came is drawn again."
     (vc-log-graph--feed-add feed lines)
     (unless vc-log-graph--fitted
       (when-let* ((width (vc-log-graph--id-width feed from)))
-        (setq vc-log-graph--fitted t
-              romacs-list-rows-columns (vc-log-graph--columns width))
+        (setq vc-log-graph--fitted t)
+        (vc-log-graph--fit-columns width)
         (when (> (or (plist-get romacs-list-rows--ends :rows) 0) 0) (romacs-list-rows-redraw))))
     (vc-log-graph--feed-land feed)
     (when vc-log-graph--to-end (force-mode-line-update))
@@ -426,8 +446,8 @@ The row filter stays."
                 :parse (vc-log-graph--bisect-parse (vc-find-backend-function vc-log-graph--backend 'log-graph-parse)
                                                    (vc-log-graph-bisect-refs (ignore-errors (vc-ops-bisect-state vc-log-graph--root))))
                 :width (lambda () (and (buffer-live-p buffer) (with-current-buffer buffer (vc-log-graph--fill-width)))))))
-    (setq vc-log-graph--feed feed vc-log-graph--fitted nil vc-ops-stale nil
-          romacs-list-rows-columns (vc-log-graph--columns 9))
+    (setq vc-log-graph--feed feed vc-log-graph--fitted nil vc-ops-stale nil)
+    (vc-log-graph--fit-columns 9)
     (push (vc-call-backend vc-log-graph--backend 'log-graph vc-log-graph--root vc-log-graph--scope
                            (vc-log-graph--current buffer feed #'vc-log-graph--arrived)
                            (vc-log-graph--current buffer feed #'vc-log-graph--ended))
@@ -621,6 +641,7 @@ without the rows between; any command meanwhile stays where it is."
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               romacs-list-rows-slice 100
               romacs-list-rows-columns (vc-log-graph--columns 9)
+              romacs-list-fit-function #'vc-log-graph--fit
               romacs-list-empty-function #'vc-log-graph--empty
               ;; Not on a line of graph alone, which has no commit to act on.
               romacs-list-stop-function #'vc-log-graph--commit-row-p
@@ -631,6 +652,7 @@ without the rows between; any command meanwhile stays where it is."
               vc-ops-range-function #'vc-log-graph--range-at-point
               vc-ops-name-function #'vc-log-graph--name-at-point
               vc-ops-shows-function #'vc-log-graph--shows-p)
+  (romacs-set-page-default 160)         ; A subject stands after its graph and names.
   (romacs-list-inset 6)
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--show-mark nil t)
   (add-hook 'post-command-hook #'vc-log-graph--schedule-follow nil t)

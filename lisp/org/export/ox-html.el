@@ -3149,6 +3149,13 @@ Starred and \"displaymath\" environments are not numbered."
   (not (string-match-p "\\`[ \t]*\\\\begin{\\(.*\\*\\|displaymath\\)}"
 		       (org-element-property :value element))))
 
+(defun org-html--numbered-math-environment-p (element &optional _info)
+  "Non-nil when ELEMENT is a numbered LaTeX math environment.
+This function is meant to be used as a predicate for
+`org-export-get-ordinal'."
+  (and (org-html--latex-environment-numbered-p element)
+       (org-html--math-environment-p element)))
+
 (defun org-html--unlabel-latex-environment (latex-frag)
   "Change environment in LATEX-FRAG string to an unnumbered one.
 For instance, change an `equation' environment to `equation*'."
@@ -3168,14 +3175,11 @@ CONTENTS is nil.  INFO is a plist holding contextual information."
 		     (org-element-property :value latex-environment)))
         (attributes (org-export-read-attribute :attr_html latex-environment))
         (label (org-html--reference latex-environment info t))
-        (caption (and (org-html--latex-environment-numbered-p latex-environment)
-                      (org-html--math-environment-p latex-environment)
+        (caption (and (org-html--numbered-math-environment-p latex-environment)
 		      (number-to-string
 		       (org-export-get-ordinal
 			latex-environment info nil
-			(lambda (l _)
-			  (and (org-html--math-environment-p l)
-			       (org-html--latex-environment-numbered-p l))))))))
+			#'org-html--numbered-math-environment-p)))))
     (cond
      ((memq processing-type '(t mathjax))
       (org-html-format-latex
@@ -3914,8 +3918,8 @@ contextual information."
       (org-html-table--table.el-table table info)
     ;; Standard table.
     (let* ((caption (org-export-get-caption table))
-	   (number (org-export-get-ordinal
-		    table info nil #'org-html--has-caption-p))
+	   (number (and caption (org-export-get-ordinal
+				 table info nil #'org-html--has-caption-p)))
 	   (attributes
 	    (org-html--make-attribute-string
 	     (org-combine-plists

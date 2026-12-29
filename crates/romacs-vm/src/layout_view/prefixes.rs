@@ -30,21 +30,40 @@ impl Vm {
         self.plain_view(window, buffer, false, &Scope::Buffer)
     }
 
-    /// Truncated redisplay can validate substitutions in just the bytes
-    /// the row walker read. All other queries need a whole-buffer proof.
+    /// For truncated text and the goal column, check substitutions in
+    /// the slices the query read. A published row already passed the
+    /// conversion check: a substitution would have left a segment map.
     pub(crate) fn query_redisplay(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query) -> Result<Option<Reply>> {
-        let prefixes = self.window_line_wrap(window, buffer)? == romacs_layout_input::LineWrap::Truncate;
-        if !self.plain_view(window, buffer, prefixes, &Scope::Read)? { return Ok(None); }
+        let truncate = self.window_line_wrap(window, buffer)? == LineWrap::Truncate;
+        let (prefixes, scope) = match q {
+            Query::XOf { pos } | Query::Rows { from: pos, .. } | Query::RowEnd { from: pos, .. } =>
+                (truncate || !self.shown_text(buffer)?.is_ascii(), self.measurement_scope(buffer, pos..pos)?),
+            _ => (truncate, Scope::Read),
+        };
+        if !self.plain_view(window, buffer, prefixes, &scope)? { return Ok(None); }
         self.query_buffer(window, buffer, opts, q, Some(prefixes))
+    }
+
+    /// Wrapped motion validates each actual read in `checked_reply`.
+    /// Truncation can skip lines without asking the layout host.
+    pub(crate) fn plain_motion(&mut self, window: Value, buffer: Value, at: usize) -> Result<bool> {
+        let check_reads = !self.shown_text(buffer)?.is_ascii() && self.window_line_wrap(window, buffer)? != LineWrap::Truncate;
+        self.plain_view(window, buffer, check_reads, &self.measurement_scope(buffer, at..at)?)
     }
 
     /// Motion can leave its starting line. Validate each step's actual
     /// reads before accepting its position, including a separate goal.
     pub(crate) fn query_motion(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query) -> Result<Option<Reply>> {
-        self.query_buffer(window, buffer, opts, q, Some(false))
+        self.query_buffer(window, buffer, opts, q, Some(!self.shown_text(buffer)?.is_ascii()))
     }
 
     pub(crate) fn plain_measurement(&mut self, window: Value, buffer: Value, span: Range<usize>) -> Result<bool> {
+        self.plain_view(window, buffer, false, &self.measurement_scope(buffer, span)?)
+    }
+
+    /// Reject a prefix on the starting line before doing layout. Reads
+    /// still checks other lines reached by the query.
+    fn measurement_scope(&self, buffer: Value, span: Range<usize>) -> Result<Scope> {
         let text = self.shown_text(buffer)?;
         let end = if span.is_empty() || (span.end > 0 && text.newline_at(span.end - 1)) {
             span.end.saturating_add(1).min(text.accessible().end.0)
@@ -53,7 +72,7 @@ impl Vm {
         let head = if present(text, Key::LINE_PREFIX) || present(text, Key::WRAP_PREFIX) {
             crate::window::line_start(text, text.accessible().start.0, span.start)
         } else { span.start };
-        self.plain_view(window, buffer, false, &Scope::Measure(head..end))
+        Ok(Scope::Measure(head..end))
     }
 
     pub(super) fn prefixes_clear(&mut self, window: Value, buffer: Value, scope: &Scope) -> Result<bool> {

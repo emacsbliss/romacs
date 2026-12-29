@@ -309,9 +309,9 @@ kept, not as the line is written.")
   ;; A delegated session's turn ends its parent has not had, newest
   ;; first: (SEQ RESULT FAILED).
   ends
-  ;; The journal seq of its last turn's end, and whether that end failed
-  ;; (an error, or the harness exiting mid-turn).
-  (done-seq 0) failed
+  ;; The last end and failure. Handover follows the last input, even
+  ;; across turns the harness starts itself (nil, refused or cut).
+  (done-seq 0) failed handover
   ;; The journal's size when its last supervisor started.
   journal-start
   ;; What its views show, kept as its events arrive: the harness's permission
@@ -355,10 +355,10 @@ kept, not as the line is written.")
   ;; and the messages a per-turn harness's next prompt is, with its text
   ;; (:text :messages).
   received answering incoming
-  ;; A renewal's brief (romacs-agent-renew.el), carried by its next
-  ;; message to the new conversation: folded from the note, the message
-  ;; written clears it.  Until a run follows, renewing holds the target
-  ;; selection for a switch or t for a renewal on the current harness.
+  ;; Pending context and warnings for the next send.  Folded from notes,
+  ;; saved for retry as one value, cleared on write.  Until a run follows,
+  ;; renewing holds the target selection for a switch or t for a renewal
+  ;; on the current harness.
   brief renewing
   ;; What Romacs asked of it itself, when its last turn began with such a prompt
   ;; (`romacs-agent--input''s OWN, e.g. a renewal's note), whose end is no answer.

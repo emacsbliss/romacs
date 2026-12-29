@@ -258,10 +258,13 @@ read nested in another's restores the outer one's.")
 
 (defun romacs-macos-power-off ()
   "Answer macOS's request to quit: offer to save, and end the session.
+Keys typed before that, while Romacs was busy, answer none of its
+questions: they are dropped.
 Run `save-buffers-kill-emacs'; when it returns, or a quit or an error
 leaves it, without ending the session, tell the display the request is
 declined (`romacs--decline-quit'), so a logout waiting on Romacs stops."
   (interactive)
+  (discard-input)
   (unwind-protect
       (cond ((fboundp 'save-buffers-kill-emacs) (save-buffers-kill-emacs))
             ;; The standalone workspace confirms dirty files and terminals.
@@ -381,12 +384,13 @@ and show it in the echo area; *Messages* logs it with SIGNAL, the function
 that signalled, as print_error_message logs its caller.
 Preserve pending input when a background command fails."
   (or (stringp context) (signal 'wrong-type-argument (list 'stringp context)))
-  (let ((text (concat context (error-message-string data)))
-        (minibuffer-quit (memq 'minibuffer-quit (get (car-safe data) 'error-conditions))))
+  (let* ((text (concat context (error-message-string data)))
+         (conditions (get (car-safe data) 'error-conditions))
+         (minibuffer-quit (memq 'minibuffer-quit conditions)))
     (unless noninteractive
       (if (or minibuffer-quit (romacs-turn-background-p))
           (ding t)
-        (discard-input)
+        (discard-input (memq 'quit conditions))
         (ding)))
     (cond ((and noninteractive (not minibuffer-quit))
            (message "%s" text) (kill-emacs -1))

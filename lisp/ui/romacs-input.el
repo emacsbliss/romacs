@@ -300,7 +300,7 @@ BUFFER defaults to the current buffer."
          (text (propertize label 'mouse-face 'highlight 'keymap romacs-input--pill-map))
          (cols (max 16 (1+ (string-width label))))
          (edge (or rim 'romacs-layer-glow))
-         (geom (list window (window-edges window t nil t) edge cols))
+         (geom (list (romacs-chrome-window-place window) edge cols))
          (changed (or (not (romacs-input-pill-visible-p session))
                       (not (equal geom (romacs-input-session-pill-last-geom session))))))
     (with-current-buffer pill
@@ -412,7 +412,7 @@ its card takes, :above."
          (row (with-current-buffer (romacs-input-session-buffer session) (romacs-input--row-height root)))
          (above (romacs-input--above-room session (- (nth 3 edges) (nth 1 edges)) row root)))
     (cl-list*
-     edges :above above
+     :above above
      (romacs-input-geometry
       (- (nth 2 edges) (nth 0 edges)) (- (nth 3 edges) (nth 1 edges))
       (frame-char-width root) row border
@@ -428,13 +428,13 @@ its card takes, :above."
 (defvar-local romacs-input-after-fit-hook nil
   "Hook run in the input buffer after its floating frame is repositioned.")
 
-(defun romacs-input--apply-fit (session win root edges geom force)
-  "Show or update SESSION's frame over WIN on ROOT for EDGES and GEOM."
+(defun romacs-input--apply-fit (session win root geom force)
+  "Show or update SESSION's frame over WIN on ROOT for GEOM."
   (let* ((buf (romacs-input-session-buffer session))
          (rim (or (and (romacs-input-session-rim-fn session)
                        (funcall (romacs-input-session-rim-fn session)))
                   'romacs-layer-glow))
-          (sig (list edges geom rim))
+          (sig (list (romacs-chrome-window-place win) geom rim))
           (changed (or force (not (romacs-input-visible-p session))
                        (not (equal sig (romacs-input-session-last-geom session))))))
     (setf (romacs-input-session-window session) win
@@ -467,12 +467,10 @@ its card takes, :above."
     (when (and (not (romacs-input-session-destroyed-p session))
                (buffer-live-p buf) win (romacs-input-active-p))
       (let* ((root (romacs-chrome-root-frame (window-frame win)))
-             (pair (romacs-input--session-geometry session win root))
-             (edges (car pair))
-             (geom (cdr pair)))
+             (geom (romacs-input--session-geometry session win root)))
         (if (plist-get geom :too-small)
             (progn (romacs-input--suspend-for-room session win) nil)
-          (romacs-input--apply-fit session win root edges geom force))))))
+          (romacs-input--apply-fit session win root geom force))))))
 
 ;;; A card on top of the input
 

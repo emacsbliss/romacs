@@ -552,7 +552,7 @@ fn an_input_is_as_high_as_its_spaced_draft() {
         h.eval(&format!(r#"(with-current-buffer draft (erase-buffer) (insert (mapconcat #'identity (make-list {lines} "word") "\n")))"#));
         let texts = |h: &mut Hosted| h.eval("(cdr (assq 'window-texts (romacs--display-stats)))");
         let before = texts(&mut h);
-        let high: i64 = h.eval("(round (* (plist-get (cdr (romacs-input--session-geometry session (selected-window) (selected-frame))) :lines)
+        let high: i64 = h.eval("(round (* (plist-get (romacs-input--session-geometry session (selected-window) (selected-frame)) :lines)
             (with-current-buffer draft (romacs-input--row-height (selected-frame)))))").parse().unwrap();
         assert_eq!(texts(&mut h), before, "{lines}: counted in a text of its own");
         let drawn: i64 = h.eval("(progn (set-window-buffer nil draft) (prog1 (cdr (window-text-pixel-size)) (set-window-buffer nil (romacs-input-session-owner session))))").parse().unwrap();

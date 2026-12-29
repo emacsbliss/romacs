@@ -137,7 +137,12 @@
     (dotimes (width 24)
       (should (<= (string-width (romacs-truncate-middle "abcdef.txt" width)) width))
       (should (<= (string-width (romacs-truncate-middle romacs-truncate-tests--long width)) width)))
-    (should (equal (romacs-truncate-middle romacs-truncate-tests--long 14) "abcd...nop.txt"))))
+    (should (equal (romacs-truncate-middle romacs-truncate-tests--long 14) "abcd...nop.txt"))
+    (dolist (row '(("a-long-backup-name.txt.~123~" . "a-lon....txt.~123~")
+                   ("12.11 notes about the first" . "12.11 no...he first")
+                   ;; An extension as wide as the room is cut as the rest is.
+                   ("release.2026-12-28T16-27-30Z" . "release....-27-30Z")))
+      (should (equal (romacs-truncate-middle (car row) (length (cdr row))) (cdr row))))))
 
 (ert-deftest romacs-layer-error-toast-keeps-its-look-on-another-frame ()
   (let ((romacs-layer--toasts nil) (romacs-layer--toast-lasting nil)
@@ -146,7 +151,8 @@
         (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame)
                   ;; Batch supports only one top-level frame.  Use OTHER as the second root.
                   ((symbol-function 'romacs-chrome-root-frame)
-                   (lambda (&optional f) (or (and f (frame-parent f)) (selected-frame)))))
+                   (lambda (&optional f)
+                     (or (and f (frame-parent (if (window-live-p f) (window-frame f) f))) (selected-frame)))))
           (romacs-layer-notify "Failed" 'error)
           (with-selected-frame other
             (run-hook-with-args 'window-selection-change-functions other)

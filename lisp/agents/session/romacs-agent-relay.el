@@ -734,9 +734,11 @@ its harness looks for it from TO."
           (if lost " Its conversation could not follow it there: you may start fresh, without the turns before this one." "")
           "\n\n"))
 
-(defun romacs-agent--with-note (brief note)
-  "BRIEF with NOTE after it, once: a BRIEF holding NOTE already is BRIEF."
-  (if (and brief (string-search note brief)) brief (concat brief note)))
+(defun romacs-agent--with-note (pending note)
+  "Append directory warning NOTE once, keeping PENDING history untouched."
+  (let ((warnings (plist-get pending :warnings)))
+    (if (member note warnings) pending
+      (plist-put (copy-sequence pending) :warnings (append warnings (list note))))))
 
 (defun romacs-agent--cwd-gone-p (session)
   "Whether SESSION's directory, when it has one, no longer exists."

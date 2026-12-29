@@ -13,6 +13,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-incoming)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-record)
 (require 'romacs-agent-transport)
@@ -154,6 +155,8 @@ uncounted (`romacs-agent--turns-partial') when ROW says none."
                          (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
                  (intern (or state "detached")) last cost input (or done 0) seen settled (and (eql failed 1) 'stored) mode used window
                  offer native created ended)))
+    (when (eq (romacs-agent-state session) 'cancelled)
+      (setf (romacs-agent-state session) 'ended (romacs-agent-cancelled session) t))
     (if turns (setf (romacs-agent-turns session) turns)
       (puthash session 0 romacs-agent--turns-partial))
     session))
@@ -173,6 +176,20 @@ Lisp caller's string can hold) goes to no harness and no store."
   "Path to session ID's kept queued messages file (`DIR/queued.json')."
   (expand-file-name "queued.json" (expand-file-name id (romacs-agent--state-root))))
 
+(defun romacs-agent-item-notice (item)
+  "The report marked on all of ITEM, never a user's draft."
+  (unless (or (romacs-agent-item-user item) (romacs-agent-item-messages item))
+    (let ((text (romacs-agent-item-text item)))
+      (if-let* ((own (romacs-agent-item-own item)))
+          (list :from "Romacs" :text text
+                :state (pcase own
+                         ("renew-note" "handoff note")
+                         ("switch-report" "reports after interruption")
+                         ("limit-continue" "continues after the usage limit")
+                         (_ "continues after renewal")))
+        (unless (next-single-property-change 0 'romacs-agent-notice text)
+          (get-text-property 0 'romacs-agent-notice text))))))
+
 (defun romacs-agent-store--item-object (item)
   "Encode queued ITEM as a JSON-serializable hash table."
   (romacs-mcp--object "id" (romacs-agent-item-id item)
@@ -183,6 +200,7 @@ Lisp caller's string can hold) goes to no harness and no store."
                       "messages" (vconcat (mapcar #'romacs-agent-store--message-object (romacs-agent-item-messages item)))
                       "own" (or (romacs-agent-item-own item) :null)
                       "user" (if (romacs-agent-item-user item) t :false)
+                      "notice" (or (romacs-agent-item-notice item) :null)
                       "sending" (if (memq (romacs-agent-item-held item) '(sending written)) t :false)
                       ;; An interrupt's: still first, and alone, after a restart.
                       "front" (if (romacs-agent-item-front item) t :false)))
@@ -215,7 +233,7 @@ Lisp caller's string can hold) goes to no harness and no store."
 
 (defun romacs-agent-store--item-from-object (id position object)
   "Decode a queued item from ID, POSITION, and parsed JSON OBJECT strictly."
-  (let ((text (gethash "text" object))
+  (let ((text (gethash "text" object)) (notice (gethash "notice" object))
         (user (gethash "user" object))
         (own (gethash "own" object))
         (images (gethash "images" object))
@@ -236,11 +254,14 @@ Lisp caller's string can hold) goes to no harness and no store."
       (error "queued.json entry has invalid images field"))
     (unless (or (null messages) (vectorp messages))
       (error "queued.json entry has invalid messages field"))
-    ;; None in a row kept before it was kept.
     (unless (memq sending '(t :false))
       (error "queued.json entry has invalid sending field"))
     (unless (memq front '(nil t :false))
       (error "queued.json entry has invalid front field"))
+    (when-let* (((eq user :false))
+                (mark (if notice (and (hash-table-p notice) notice)
+                        (romacs-agent--without (romacs-agent--notice-of text) '(:full)))))
+      (put-text-property 0 (length text) 'romacs-agent-notice mark text))
     (romacs-agent-item text
                        :images (append images nil) :skills (romacs-agent-store--queued-skills object)
                        :messages (mapcar #'romacs-agent-store--queued-message messages)

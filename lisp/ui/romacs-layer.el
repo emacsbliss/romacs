@@ -181,17 +181,16 @@ one layer: the one it had over another top-level frame goes."
             (set-window-parameter window 'no-delete-other-windows t))
           frame))))
 
-(defun romacs-layer--text-size (buffer)
-  "BUFFER's text in columns and lines, as (COLUMNS . LINES)."
-  (with-current-buffer buffer
-    (save-excursion
-      (goto-char (point-min))
-      (let ((columns 0) (lines 0))
-        (while (not (eobp))
-          (setq columns (max columns (string-width (buffer-substring (point) (line-end-position))))
-                lines (1+ lines))
-          (forward-line 1))
-        (cons (max columns 1) (max lines 1))))))
+(defun romacs-layer-text-size (buffer columns lines &optional root)
+  "The (COLUMNS . LINES), at most, BUFFER's text is painted in over ROOT.
+One column is the wrap mark's: text wraps one short of COLUMNS.  No more is
+read than LINES rows show.  BUFFER's layer shown over another root stays in use."
+  (let* ((columns (max 2 columns)) (lines (max 1 lines)) (buffer (window-normalize-buffer buffer)) (old (gethash buffer romacs-layer--frames))
+         (frame (if (and (frame-live-p old) (frame-visible-p old)) old (romacs-layer--frame buffer root))) (cw (frame-char-width frame))
+         (row (+ (frame-char-height frame) (romacs-layer--own-spacing frame)))
+         ;; Text wrapped there wraps the same in its widest row's width.
+         (size (buffer-text-pixel-size buffer (frame-root-window frame) (* (1- columns) cw) (ceiling (* lines row)))))
+    (cons (min columns (1+ (ceiling (car size) cw))) (max 1 (min lines (ceiling (cdr size) row))))))
 
 (defalias 'romacs-layer--bottom #'romacs-chrome-bottom
   "Where a `bottom' layer of ROOT ends: above the minibuffer line, or the
@@ -215,6 +214,11 @@ BORDER pixels round it, moved and cut to lie inside ROOT's native rect."
     (list (max 0 (min left (- frame-width width (* 2 border))))
           (max 0 (min top (- frame-height height (* 2 border))))
           width height)))
+
+(defun romacs-layer--page-part-p (position parameters)
+  "Whether a layer at POSITION with PARAMETERS is a part of a window's page:
+one put at pixels that names the window it is anchored to."
+  (and (eq (car-safe position) 'pixel) (alist-get 'romacs-layer-anchor parameters)))
 
 (defun romacs-layer--drawer (side width border &optional root)
   "Where a SIDE (`left' or `right') drawer WIDTH text pixels wide with
@@ -276,15 +280,17 @@ frame's value, meant for text one reads, would push their last rows out."
         (setq-local line-spacing 0)))
     (romacs--line-height window 'spacing)))
 
-(defun romacs-layer--placement (position columns lines border &optional root spacing)
+(defun romacs-layer--placement (position columns lines border &optional root spacing part)
   "Where POSITION puts a layer of COLUMNS by LINES with BORDER pixels on ROOT:
 \(LEFT TOP WIDTH HEIGHT), outer position and text size in pixels.  Each of
-LINES, whole or not, is SPACING pixels taller than the frame's."
+LINES, whole or not, is SPACING pixels taller than the frame's.  PART, a
+part of a window's page, is as wide as COLUMNS, others at most as ROOT."
   (let* ((root (romacs-layer--position-root position root))
          (cw (frame-char-width root)) (ch (frame-char-height root))
          (inset (frame-internal-border-width root))
          (frame-width (- (frame-text-width root) (* 2 border)))
-         (width (and columns (min (round (* columns cw)) frame-width)))
+         (asked (and columns (round (* columns cw))))
+         (width (if (and asked (not part)) (min asked frame-width) asked))
          (height (and lines (round (* lines (+ ch (or spacing 0))))))
          (outer-height (and height (+ height (* 2 border)))))
     (pcase position
@@ -340,25 +346,31 @@ POSITION is `bottom', `float' (centred, a margin above the bottom),
 `center', `point', (drawer left|right), (at WINDOW POS),
 \(window-bottom WINDOW ...) or (window-bottom-center WINDOW ...),
 `romacs-layer-position' by default; nil, showing nothing, when POS is
-not shown in WINDOW.  COLUMNS and LINES, whole or not, size it, by default
-to BUFFER's text, at most MAX-LINES lines, by default `romacs-layer-max-lines'.
+not shown in WINDOW.  COLUMNS and LINES, whole or not, size it, by default to
+BUFFER's text in the room there, at most MAX-LINES (`romacs-layer-max-lines').
 ROOT overrides the parent top-level frame; window-bearing positions derive
 it from their window automatically.  PARAMETERS are applied before border
 measurement, placement, sizing, and visibility; unless they set it, the
-window of a window-bearing POSITION is the frame's `romacs-layer-anchor'."
+window of a window-bearing POSITION is the frame's `romacs-layer-anchor'.
+A layer is kept inside the native window, but one at pixels whose PARAMETERS
+set that anchor is a part of the window's page: it keeps its place and width
+and is cut off with the window."
   (let* ((buffer (window-normalize-buffer buffer))
          (pos (or position romacs-layer-position))
          (root (romacs-layer--position-root pos root))
-         (frame (romacs-layer--frame buffer root)))
+         (frame (romacs-layer--frame buffer root)) (part (romacs-layer--page-part-p pos parameters)))
     (modify-frame-parameters frame `(,@parameters (romacs-layer-anchor . ,(romacs-layer--position-window pos))))
-    (let* ((text (when (pcase pos ('bottom (null lines)) (`(drawer ,_) (null columns)) (_ (not (and columns lines))))
-                   (romacs-layer--text-size buffer)))
-           (rows (or lines (cdr text))) (border (or (frame-parameter frame 'child-frame-border-width) 0)))
-      (pcase (romacs-layer--placement pos (or columns (car text))
-                                      (and rows (min rows (or max-lines romacs-layer-max-lines))) border root
-                                      (and rows (romacs-layer--own-spacing frame)))
+    (let* ((border (or (frame-parameter frame 'child-frame-border-width) 0)) (most (or max-lines romacs-layer-max-lines))
+           (rows (and lines (min lines most))) (spacing (romacs-layer--own-spacing frame))
+           (room (when (pcase pos ('bottom (null lines)) (`(drawer ,_) (null columns)) (_ (not (and columns lines))))
+                   (romacs-layer--placement pos (or columns (frame-width root)) (or rows most) border root spacing part)))
+           (text (pcase room
+                   (`(,_ ,_ ,w ,h) (romacs-layer-text-size buffer (/ w (frame-char-width root)) (/ h (+ (frame-char-height root) spacing)) root)))))
+      (pcase (romacs-layer--placement pos (or columns (car text)) (or rows (cdr text)) border root spacing part)
         ((and `(,_ ,_ ,_ ,_) placed)
-         (pcase-let ((`(,left ,top ,width ,height) (apply #'romacs-layer--clamp (append placed (list border root)))))
+         (pcase-let ((`(,left ,top ,width ,height)
+                      (if part placed
+                        (apply #'romacs-layer--clamp (append placed (list border root))))))
            (set-frame-size frame width height t)
            (set-frame-position frame left top))
          (let ((anew (not (frame-visible-p frame))))
@@ -471,44 +483,48 @@ window's toasts stack in the frame's corner."
 
 (defun romacs-layer--toast-area ()
   "Where toasts stack, in the root frame's native pixels: (LEFT TOP RIGHT
-BOTTOM COLUMNS), COLUMNS the most a toast's text is wide.  The selected
-window's text area for `window' (`romacs-layer-toast-position'), else
-the frame's, below the chrome above it and above the chrome below it.
-A window too narrow for a toast of `romacs-layer-toast-min-columns' with
-its padding and margin inside it takes the frame's area instead."
+BOTTOM COLUMNS), COLUMNS the most a toast's text is wide.  For `window'
+\(`romacs-layer-toast-position') the selected window's text and the room right
+of its page, else the frame's area between its chrome, as for a window that
+shows too little of itself for `romacs-layer-toast-min-columns' or
+`romacs-layer-toast-lines' with their padding and margin."
   (let* ((root (romacs-chrome-root-frame))
          (cw (frame-char-width root))
          (window (and (eq romacs-layer-toast-position 'window) (romacs-layer--toast-window)))
+         (edge (- (frame-native-width root) (frame-internal-border-width root)))
+         (floor (romacs-chrome-bottom root))
+         (tallest (+ 12 (* 2 romacs-layer--toast-padding) (* (max 1 romacs-layer-toast-lines) (frame-char-height root))))
          ;; The columns a toast PIXELS wide holds for its text: less the
          ;; glass padding either side and the column a window's last keeps
          ;; for its continuation glyph.
          (columns (lambda (pixels) (1- (/ (- pixels (* 2 romacs-layer--toast-padding)) cw))))
          (widest (funcall columns romacs-layer-toast-width)))
     (or (and (window-live-p window)
-             (pcase-let ((`(,left ,top ,right ,bottom) (window-edges window t nil t)))
-               (let ((room (funcall columns (- right left 24))))
-                 (and (>= room romacs-layer-toast-min-columns)
-                      (list left top right (min bottom (romacs-chrome-bottom root)) (min widest room))))))
-        (list 0 (romacs-chrome-top root) (- (frame-native-width root) (frame-internal-border-width root))
-              (romacs-chrome-bottom root)
+             (pcase-let* ((`(,left ,top ,end ,bottom) (romacs-chrome-window-edges window))
+                          (right (min edge (+ end (nth 2 (window-measure-room window t)))))
+                          (room (funcall columns (- right left 24))))
+               (and (>= room romacs-layer-toast-min-columns) (>= (- bottom top) tallest)
+                    (list left top right bottom (min widest room)))))
+        (list 0 (romacs-chrome-top root) edge floor
               (min widest (funcall columns (- (frame-native-width root) 24)))))))
 
 (defun romacs-layer--toast-follow (frame)
   "Restack the toasts after a change to FRAME's windows (the selection, a
-size), when FRAME is the root frame and where they go moved."
+size, a place), when FRAME is the root frame and where they go moved."
   (when (and romacs-layer--toasts (eq frame (romacs-chrome-root-frame))
              (not (equal romacs-layer--toast-placed (cons frame (cons (romacs-layer--toast-area) romacs-layer--toasts)))))
     (romacs-layer--toast-stack)))
 
 (defun romacs-layer--toast-hooks (on)
   "Follow window changes while toasts show (ON), else not."
-  (dolist (hook '(window-selection-change-functions window-size-change-functions))
+  (dolist (hook '(window-selection-change-functions window-state-change-functions))
     (if on (add-hook hook #'romacs-layer--toast-follow) (remove-hook hook #'romacs-layer--toast-follow))))
 
 (defun romacs-layer--toast-stack ()
   "Place the shown toasts from the top right of `romacs-layer--toast-area'
 downward, the question then the newest on top; a toast that would pass
-its bottom waits hidden, but the question shows past it."
+its bottom waits hidden, but the question shows past it, within the native
+window."
   (pcase-let* ((root (romacs-chrome-root-frame))
                (cw (frame-char-width root)) (ch (frame-char-height root))
                ((and area `(,_ ,area-top ,right ,bottom ,most)) (romacs-layer--toast-area))
@@ -539,6 +555,8 @@ its bottom waits hidden, but the question shows past it."
             (when (and (< x (+ hx (frame-pixel-width host))) (< hx (+ x width (* 2 border)))
                        (< top (+ hy (frame-pixel-height host))) (< hy (+ top height (* 2 border))))
               (setq top (+ hy (frame-pixel-height host) gap)))))
+        (when (romacs-layer--question-p toast)
+          (setq top (nth 1 (romacs-layer--clamp 0 top width height border root))))
         (set-frame-position frame (- right width (* 2 border) margin) top)
         (if (and (> (+ top height (* 2 border)) bottom) (not (romacs-layer--question-p toast)))
             (when (frame-visible-p frame) (make-frame-invisible frame))

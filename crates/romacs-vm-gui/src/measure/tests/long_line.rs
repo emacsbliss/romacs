@@ -691,45 +691,109 @@ fn line_change(i: usize, at: u32) -> String {
 #[test]
 fn published_motion_reads_no_long_line_after_paint() {
     beside_control("published_motion_reads_no_long_line_after_paint", || counted(true), |h, reads, twin| {
-        h.eval(r#"(progn (delete-other-windows) (erase-buffer)
-            (setq noninteractive nil truncate-lines nil word-wrap t line-move-visual t tab-width 4)
-            (insert "one\ntwo\nthree\n")
-            (dotimes (_ 240)
-              (insert "ab\t" (propertize "wide " 'face 'hosted-sans)
-                      (propertize "frame " 'face '(:box (:line-width 1)))
-                      (propertize "bold words " 'face 'bold)))
-            (goto-char 230) (set-window-start nil 1))"#);
-        h.paint();
-        let mut seed = 193_u32;
-        for i in 0..16 {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let at = 20 + seed % 120;
-            let edit = match i % 4 {
-                0 => "(put-text-property 18 510 'face 'hosted-big)".to_owned(),
-                1 => "(put-text-property 18 510 'face 'hosted-small)".to_owned(),
-                2 => format!("(save-excursion (goto-char {at}) (insert \"iii W\\t\"))"),
-                _ => format!("(delete-region {at} {})", at + 6),
-            };
-            let goal = (seed / 32) % 21;
-            let step = if seed & 1 == 0 { 1 } else { -1 };
-            let query = format!("(save-excursion (list (vertical-motion '({goal} . {step})) (point)))");
-            let mut compare = |h: &mut Hosted, phase: &str, fresh: bool| {
-                if twin.is_twin() { *h.engine.borrow_mut() = romacs_layout::LayoutEngine::new().unwrap(); }
-                reads.set(0);
-                let context = format!("{phase} {edit} {query}");
-                twin.agrees(&h.eval(&query), &context);
-                if fresh && !twin.is_twin() {
-                    // The host also measures the default cell for the goal.
-                    assert!(reads.get() <= 2, "{context}: motion read {} bytes", reads.get());
-                } else if twin.is_twin() {
-                    assert!(reads.get() >= 4096, "{context}: control missed the full line");
-                }
-            };
-            compare(h, "before edit", true);
-            h.eval(&edit);
-            compare(h, "after edit", false);
+        for sample in ["ab", "αλφάβητο", "café界😀"] {
+            check_published_motion(h, reads, twin, sample);
+        }
+        // Decorations on an offscreen heading leave the paragraph's rows alone.
+        h.eval(r#"(progn (erase-buffer) (insert "heading\n" (apply #'concat (make-list 1000 "αλφα βητα ")) "\nend")
+            (goto-char 5000) (set-window-start nil (save-excursion (vertical-motion -4) (point))))"#);
+        for heading in [r#"(line-prefix "   ")"#, "(romacs-block (romacs-block :face highlight :pad 5))"] {
+            h.eval(&format!("(set-text-properties 1 4 '{heading})"));
             h.paint();
-            compare(h, "after paint", true);
+            reads.set(0);
+            twin.agrees(&h.eval("(save-excursion (list (vertical-motion 1) (point)))"), heading);
+            if !twin.is_twin() {
+                assert!(reads.get() <= 2, "{heading}: motion read {} bytes", reads.get());
+            }
+        }
+        // The window starts in a long tail. A visit to the blank
+        // line must not evict the paragraph we are about to re-enter.
+        h.eval(r#"(progn (erase-buffer) (insert (make-string 6000 ?a) "\n\n" (make-string 12000 ?b))
+            (goto-char 6003) (set-window-start nil 5801))"#);
+        h.paint();
+        assert_eq!(h.eval("(progn (vertical-motion -1) (point))"), "6002");
+        h.paint();
+        assert_eq!(h.eval("(progn (vertical-motion 1) (point))"), "6003");
+        reads.set(0);
+        twin.agrees(&h.eval("(list (vertical-motion 1) (point))"), "re-entered paragraph");
+        if !twin.is_twin() {
+            assert!(reads.get() <= 2, "re-entering the paragraph read {} bytes", reads.get());
         }
     });
+}
+
+fn check_published_motion(h: &mut Hosted, reads: &std::cell::Cell<usize>, twin: &mut Twin, sample: &str) {
+    h.eval(&format!(r#"(progn (delete-other-windows) (erase-buffer)
+        (setq noninteractive nil truncate-lines nil word-wrap t line-move-visual t tab-width 4 nobreak-char-display t)
+        (insert "one\ntwo\nthree\n")
+        (dotimes (_ 240)
+          (insert "{sample}\t" (propertize "wide " 'face 'hosted-sans)
+                  (propertize "frame " 'face '(:box (:line-width 1)))
+                  (propertize "bold words " 'face 'bold)))
+        (goto-char 230) (set-window-start nil 1))"#));
+    h.paint();
+    let mut seed = 193_u32;
+    for i in 0..16 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let at = 20 + seed % 120;
+        let edit = match i % 4 {
+            0 => "(put-text-property 18 510 'face 'hosted-big)".to_owned(),
+            1 => "(put-text-property 18 510 'face 'hosted-small)".to_owned(),
+            2 => format!("(save-excursion (goto-char {at}) (insert \"iii W\\t\"))"),
+            _ => format!("(delete-region {at} {})", at + 6),
+        };
+        let goal = (seed / 32) % 21;
+        let step = if seed & 1 == 0 { 1 } else { -1 };
+        let query = format!("(save-excursion (list (vertical-motion '({goal} . {step})) (point)))");
+        let mut compare = |h: &mut Hosted, phase: &str, fresh: bool| {
+            if twin.is_twin() { *h.engine.borrow_mut() = romacs_layout::LayoutEngine::new().unwrap(); }
+            reads.set(0);
+            let context = format!("{sample} {phase} {edit} {query}");
+            twin.agrees(&h.eval(&query), &context);
+            if fresh && !twin.is_twin() {
+                // The host also measures the default cell for the goal.
+                assert!(reads.get() <= 2, "{context}: motion read {} bytes", reads.get());
+            } else if twin.is_twin() {
+                assert!(reads.get() >= 4096, "{context}: control missed the full line");
+            }
+        };
+        compare(h, "before edit", true);
+        h.eval(&edit);
+        compare(h, "after edit", false);
+        h.paint();
+        compare(h, "after paint", true);
+    }
+}
+
+/// Changing a table in place can invalidate the painted bytes without
+/// changing the buffer. A zero-width lambda leaves exactly the original
+/// row of x's visible, but moves the second row one position forward.
+#[test]
+fn published_motion_observes_a_glyphless_override() {
+    let mut h = hosted();
+    h.eval("(progn (erase-buffer)
+        (delete-other-windows) (setq noninteractive nil truncate-partial-width-windows nil)
+        (setq-local truncate-lines nil word-wrap nil)
+        (put 'glyphless-char-display 'char-table-extra-slots 1)
+        (setq-local glyphless-char-display (make-char-table 'glyphless-char-display))
+        (insert (make-string 6000 ?x)) (goto-char 1) (set-window-start nil 1))");
+    h.paint();
+    let next = "(save-excursion (vertical-motion 1) (point))";
+    let x = h.eval(next).parse::<usize>().unwrap();
+    assert!((5..150).contains(&x), "expected a wrapped row, got {x}");
+    h.eval(r#"(save-excursion (goto-char 3) (insert "λ"))"#);
+    h.paint();
+    h.eval("(aset glyphless-char-display ?λ 'zero-width)");
+    assert_eq!(h.eval(next), (x + 1).to_string());
+    h.paint();
+    assert_eq!(h.eval(next), (x + 1).to_string());
+
+    // An escaped no-break space occupies two cells in place of one.
+    h.eval(r#"(progn (erase-buffer) (insert "xx\u00a0" (make-string 6000 ?x))
+        (setq nobreak-char-display nil) (goto-char 1) (set-window-start nil 1))"#);
+    h.paint();
+    h.eval("(setq nobreak-char-display 'escape)");
+    assert_eq!(h.eval(next), (x - 1).to_string());
+    h.paint();
+    assert_eq!(h.eval(next), (x - 1).to_string());
 }

@@ -70,6 +70,9 @@
 `romacs-list-render'.  Called with no argument; with one non-nil, the
 data under the rows changed.")
 
+(defvar-local romacs-list-fit-function #'romacs-list-fit
+  "Called in a list whose windows may give it other columns now, or as many
+of another size: see to it that the rows are cut to them.")
 (defvar-local romacs-list-shown-function nil
   "Bring the current buffer's list up to date when a window shows it again,
 called with no argument; nil: `romacs-list-redraw-function'.")
@@ -372,6 +375,22 @@ frame shows nothing."
   (seq-filter (lambda (window) (frame-visible-p (window-frame window)))
               (get-buffer-window-list buffer nil t)))
 
+(defun romacs-list-window-capacity (window)
+  "Number of whole default rows that fit in WINDOW, at least one.
+Count the window's text scale and line spacing."
+  (max 1 (/ (window-body-height window t) (window-default-line-height window))))
+
+(defun romacs-list-fill-window (window &optional more)
+  "After sorting, show earlier lines if WINDOW would end with blank space.
+Keep point and a full window where they are.  With MORE, wait for the
+following rows first.  Return non-nil if more rows could still fit."
+  (save-excursion
+    (goto-char (point-max))
+    (let ((short (/= 0 (forward-line (- (romacs-list-window-capacity window))))))
+      (when (and (not more) (> (window-start window) (point)))
+        (set-window-start window (point) t))
+      (or short (and more (> (window-start window) (point)))))))
+
 (defun romacs-list-keep-places (at back draw)
   "Call DRAW, which draws the current buffer's list anew, and return its value.
 Each window showing the list stays at its place: AT, called with the window
@@ -486,11 +505,21 @@ another buffer now runs the list's window hooks too."
               ((eq buffer (current-buffer))))
     (funcall (or romacs-list-shown-function romacs-list-redraw-function))))
 
+(defun romacs-list-fit ()
+  "Draw the list again unless it was drawn for the columns it has."
+  (unless (eql (romacs-list-columns (current-buffer)) romacs-list-drawn-width)
+    (funcall romacs-list-redraw-function)))
+
 (defun romacs-list--resized (window)
-  "Draw the list again when WINDOW, showing it, changed its width."
+  "Fit the list in WINDOW, whose size changed."
   (when-let* ((buffer (romacs-list--in window)))
-    (unless (eql (romacs-list-columns buffer) (buffer-local-value 'romacs-list-drawn-width buffer))
-      (with-current-buffer buffer (funcall romacs-list-redraw-function)))))
+    (with-current-buffer buffer (funcall romacs-list-fit-function))))
+
+(defun romacs-list--rearranged ()
+  "Fit the list once its text is zoomed or a window shows it no more, which
+change the size of no window that does."
+  (when (and romacs-list-drawn-width (romacs-list-windows (current-buffer)))
+    (funcall romacs-list-fit-function)))
 
 ;;; Commands
 
@@ -584,6 +613,8 @@ up, on the row of the level it came from."
   (add-hook 'change-major-mode-after-body-hook #'romacs-list--highlight nil t)
   (add-hook 'window-buffer-change-functions #'romacs-list--shown-in nil t)
   (add-hook 'window-size-change-functions #'romacs-list--resized nil t)
+  (add-hook 'romacs-window-left-hook #'romacs-list--rearranged nil t)
+  (add-hook 'text-scale-mode-hook #'romacs-list--rearranged nil t)
   (add-hook 'kill-buffer-hook #'romacs-list--stop-ticker nil t)
   (add-hook 'change-major-mode-hook #'romacs-list--stop-ticker nil t))
 
