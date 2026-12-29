@@ -71,7 +71,8 @@ impl Vm {
     /// The native window of the top-level frame whose id is ID is WIDTH by
     /// HEIGHT, whichever frame is selected. window.el resizes its windows,
     /// which keeps the size of those that have one of their own. It is asked
-    /// at each redisplay of a clipped frame, whose windows may fit by now.
+    /// again as a clipped frame, whose windows may fit by now, is laid out:
+    /// the selected one at each redisplay, another once what it shows changed.
     /// After an error, which it reports, only once the native facts changed.
     ///
     /// # Errors
