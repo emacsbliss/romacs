@@ -134,10 +134,11 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
              (list 4 (vector "Murmur of aortic stenosis radiates to the…? [variant 1]"
                              "" "carotids" "2027-02-13"))))
       (gnosis-dashboard-table-print)
-      (gnosis-dashboard-table-replace
-       1 (vector "Murmur of aortic stenosis radiates to the…?" "" "replaced" "2026-12-09"))
-      (gnosis-dashboard-table-append
-       (list (list 5 (vector "Appended with …?" "" "appended" "2026-12-10"))))
+      (setcar tabulated-list-entries
+              (list 1 (vector "Murmur of aortic stenosis radiates to the…?" "" "replaced" "2026-12-09")))
+      (setq tabulated-list-entries
+            (append tabulated-list-entries '((5 ["Appended with …?" "" "appended" "2026-12-10"]))))
+      (gnosis-dashboard-table-print t)
       (goto-char (point-min))
       (dotimes (row 5)
         (ert-info ((format "row %d" (1+ row)))
@@ -200,8 +201,8 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
       (should (equal (cdr case) (aref (tabulated-list-get-entry) 0))))
     (should-not (gnosis-dashboard-table-goto 8))
     (should-not (gnosis-dashboard-table-goto "missing"))
-    (gnosis-dashboard-table-replace "tag" ["renamed"])
-    (gnosis-dashboard-table-delete 7)
+    (setq tabulated-list-entries (cons '("tag" ["renamed"]) (cddr tabulated-list-entries)))
+    (gnosis-dashboard-table-print t)
     (should (equal '("tag" (practice . "s1"))
                    (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
     (gnosis-dashboard-table-goto "tag")
@@ -247,16 +248,19 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
     (should (equal '(2 1) gnosis-dashboard-themata-current-ids))))
 
 (ert-deftest gnosis-test-dashboard-table-delete-clears-returning-mark ()
-  "A hidden mark cannot reappear after deleting the last page's selection."
+  "Deleting marks across pages removes the unloaded row and clears its mark."
   (let ((romacs-list-rows-limit 2))
     (gnosis-test-dashboard-table--with-themata 3
       (gnosis-dashboard-mark-toggle)
       (romacs-list-rows-last)
       (gnosis-dashboard-mark-toggle)
-      (should (equal '(3) (gnosis-dashboard--target-ids)))
+      (should-not (memq 1 (gnosis-dashboard--shown-ids)))
+      (should (equal '(3 1) (gnosis-dashboard--target-ids)))
       (cl-letf (((symbol-function 'y-or-n-p) #'always))
         (gnosis-dashboard-delete))
-      (should (memq 1 (gnosis-dashboard--shown-ids)))
+      (should (equal '(2) (gnosis-dashboard--shown-ids)))
+      (should (equal '((2)) (gnosis-select '[id] 'themata)))
+      (should-not gnosis-dashboard--selected-ids)
       (should-not (gnosis-test-dashboard-table--marked))
       (should (equal (list (gnosis-dashboard--row-id)) (gnosis-dashboard--target-ids))))))
 
@@ -303,19 +307,30 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
     (should (equal '(4) gnosis-dashboard--selected-ids))
     (should (equal '(4) (gnosis-test-dashboard-table--marked)))))
 
-(ert-deftest gnosis-test-dashboard-table-targets-only-drawn-rows ()
-  "With no marks, acting on all acts on the rows drawn, never on those
-still streaming in; marks on no drawn row refuse."
+(ert-deftest gnosis-test-dashboard-table-targets-across-pages ()
+  "Bulk targets include unloaded matches and exclude marks hidden by a filter."
   (gnosis-test-dashboard-table--with-themata 5
     (romacs-list-rows-frame 'foot "More rows\n")
     (gnosis-dashboard-mark-all)
     (should (equal '(1 2) (gnosis-test-dashboard-table--marked)))
     (gnosis-dashboard-unmark-all)
-    (should (equal '(1 2) (gnosis-dashboard--target-ids t)))
+    (should (equal '(1 2 3 4 5) (gnosis-dashboard--target-ids t)))
     (setq gnosis-dashboard--selected-ids '(4 5))
-    (should-error (gnosis-dashboard--target-ids t) :type 'user-error)
+    (should (equal '(4 5) (gnosis-dashboard--target-ids t)))
     (setq gnosis-dashboard--selected-ids '(5 2))
-    (should (equal '(2) (gnosis-dashboard--target-ids t)))))
+    (should (equal '(5 2) (gnosis-dashboard--target-ids t)))
+    (should (equal '(1 2) (gnosis-dashboard--shown-ids)))
+    (cl-letf (((symbol-function 'romacs-list-read-filter)
+               (lambda (_initial show) (funcall show "Question"))))
+      (call-interactively (key-binding (kbd "/"))))
+    (should-not (memq 5 (gnosis-dashboard--shown-ids)))
+    (should (equal '(5 2) (gnosis-dashboard--target-ids)))
+    (cl-letf (((symbol-function 'romacs-list-read-filter)
+               (lambda (_initial show) (funcall show "Question 2"))))
+      (call-interactively (key-binding (kbd "/"))))
+    (should (equal '(2) (gnosis-dashboard--target-ids t)))
+    (setq gnosis-dashboard--selected-ids '(4 5))
+    (should-error (gnosis-dashboard--target-ids t) :type 'user-error)))
 
 ;;; Marks a filter hides, rows it hides
 

@@ -268,6 +268,46 @@
                    '("one two three four" "short" "a b c") '(5 5 5) 'header "  " nil '(80 140 180))))
     (should (= (length (split-string rendered "\n")) 4))))
 
+(defun perf2-test--study-review (db)
+  "Check the study rows and review summary for the seeded DB."
+  ;; 1. gnosis-study-refresh parity (including flag precedence red > blue)
+  (with-temp-buffer
+    (gnosis-study-mode)
+    (setq gnosis-study--topic "topic-1")
+    (gnosis-study-refresh)
+    (should (= (length tabulated-list-entries) 4))
+    (let ((e101 (cadr (assq 101 tabulated-list-entries)))
+          (e102 (cadr (assq 102 tabulated-list-entries)))
+          (e103 (cadr (assq 103 tabulated-list-entries)))
+          (e104 (cadr (assq 104 tabulated-list-entries))))
+      (should (equal (aref e101 0) "Q1"))
+      (should (equal (substring-no-properties (aref e101 1)) "needs_work Red"))
+      (should (equal (aref e101 2) "Due"))
+      (should (equal (aref e101 3) "1 / 2"))
+      (should (equal (substring-no-properties (aref e102 1)) "Green"))
+      (should (equal (aref e102 2) "New"))
+      (should (equal (aref e103 2) "Not due"))
+      (should (equal (aref e104 2) "Suspended"))))
+  ;; 2. gnosis-review-summary, policy-summary, and scheduled-selection
+  (let* ((st (gnosis-review-state-create
+              :mode 'practice :initial 4 :selected '(101 102 103 999)
+              :skipped '(103 103)
+              :policy '(:successes-required 1 :successes-after-failure 1
+                        :max-attempts-per-thema 2 :consecutive t)
+              :outcomes '((101 . t) (102 . nil) (102 . nil) (101 . nil))))
+         (sum (gnosis-review-summary st))
+         (pol (gnosis-review-policy-summary st)))
+    (should (equal sum '(:selected 4 :unique 2 :attempts 4
+                         :first-success 0 :first-failure 2
+                         :retry-success 1 :retry-failure 1
+                         :needs-work 1 :excluded 1 :unattempted 2)))
+    (should (equal pol '(:target-reached 1 :attempt-limit 1 :unfinished 0 :excluded 2))))
+  ;; Also test missing scheduler_state row -> 'ineligible
+  (gnosis-sqlite-execute db "DELETE FROM scheduler_state WHERE thema_id = 102")
+  (should (equal (gnosis-review--scheduled-selection '(101 102 103 104 999))
+                 '((101 . due) (102 . ineligible) (103 . not-due)
+                   (104 . suspended) (999 . deleted)))))
+
 (ert-deftest perf2-gnosis-study-review-tags-and-anki-parity ()
   "Verify batched Gnosis study refresh, review summaries, tag delete, and Anki chunk."
   (skip-unless (locate-library "gnosis-study"))
@@ -292,43 +332,7 @@
           (gnosis-sqlite-execute db "UPDATE scheduler_state SET suspended = 1 WHERE thema_id = 104")
           (gnosis-sqlite-execute db "INSERT INTO review_events VALUES ('e1', 101, 1, 1000, ?, 1, 2, NULL, NULL, 1.0, 5.0, 1.0, 1, ?, 0, 1, 0, 1, 1)" (list today today))
           (gnosis-sqlite-execute db "INSERT INTO review_events VALUES ('e2', 101, 1, 2000, ?, 3, 3, NULL, NULL, 2.0, 5.0, 2.0, 2, ?, 1, 2, 1, 1, 0)" (list today today))
-          ;; 1. gnosis-study-refresh parity (including flag precedence red > blue)
-          (with-temp-buffer
-            (gnosis-study-mode)
-            (setq gnosis-study--topic "topic-1")
-            (gnosis-study-refresh)
-            (should (= (length tabulated-list-entries) 4))
-            (let ((e101 (cadr (assq 101 tabulated-list-entries)))
-                  (e102 (cadr (assq 102 tabulated-list-entries)))
-                  (e103 (cadr (assq 103 tabulated-list-entries)))
-                  (e104 (cadr (assq 104 tabulated-list-entries))))
-              (should (equal (aref e101 0) "Q1"))
-              (should (equal (substring-no-properties (aref e101 1)) "needs_work Red"))
-              (should (equal (aref e101 2) "Due"))
-              (should (equal (aref e101 3) "1 / 2"))
-              (should (equal (substring-no-properties (aref e102 1)) "Green"))
-              (should (equal (aref e102 2) "New"))
-              (should (equal (aref e103 2) "Not due"))
-              (should (equal (aref e104 2) "Suspended"))))
-          ;; 2. gnosis-review-summary, policy-summary, and scheduled-selection
-          (let* ((st (gnosis-review-state-create
-                      :mode 'practice :initial 4 :selected '(101 102 103 999)
-                      :skipped '(103 103)
-                      :policy '(:successes-required 1 :successes-after-failure 1
-                                :max-attempts-per-thema 2 :consecutive t)
-                      :outcomes '((101 . t) (102 . nil) (102 . nil) (101 . nil))))
-                 (sum (gnosis-review-summary st))
-                 (pol (gnosis-review-policy-summary st)))
-            (should (equal sum '(:selected 4 :unique 2 :attempts 4
-                                 :first-success 0 :first-failure 2
-                                 :retry-success 1 :retry-failure 1
-                                 :needs-work 1 :excluded 1 :unattempted 2)))
-            (should (equal pol '(:target-reached 1 :attempt-limit 1 :unfinished 0 :excluded 2))))
-          ;; Also test missing scheduler_state row -> 'ineligible
-          (gnosis-sqlite-execute db "DELETE FROM scheduler_state WHERE thema_id = 102")
-          (should (equal (gnosis-review--scheduled-selection '(101 102 103 104 999))
-                         '((101 . due) (102 . ineligible) (103 . not-due)
-                           (104 . suspended) (999 . deleted))))
+          (perf2-test--study-review db)
           ;; 3. gnosis-dashboard-delete-tag bulk deletion
           (save-window-excursion
             (gnosis-dashboard-output-tags)
@@ -339,9 +343,10 @@
               (should-not (member "t1" gnosis-dashboard-tags-current))
               (should-not (member "t2" gnosis-dashboard-tags-current))
               (should (member "imported" gnosis-dashboard-tags-current))
-              (should-not (assoc "t1" tabulated-list-entries))
-              (should-not (assoc "t2" tabulated-list-entries))
-              (should (= (length (gnosis-sqlite-select db "SELECT tag FROM thema_tag WHERE tag IN ('t1', 't2')")) 0)))))
+              (should-not (member "t1" (gnosis-dashboard--shown-ids)))
+              (should-not (member "t2" (gnosis-dashboard--shown-ids)))
+              (should (member "imported" (gnosis-dashboard--shown-ids)))
+              (should (= (length (gnosis-sqlite-select db "SELECT tag FROM thema_tag WHERE tag IN (?, ?)" '("t1" "t2"))) 0)))))
       (when gnosis-db (ignore-errors (sqlite-close gnosis-db)))
       (delete-directory tmp t))))
 

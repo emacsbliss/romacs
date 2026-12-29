@@ -54,30 +54,34 @@
     (should (memq command '(tabulated-list-col-sort romacs-list-rows-col-sort)))
     (funcall (or (command-remapping command) command) event)))
 
+(defun gnosis-test-dashboard-native--open (view)
+  "Open VIEW before testing its retired commands."
+  (pcase view
+    ('themata (gnosis-dashboard-output-themata '(1 2 3 4 5)))
+    ('tags (gnosis-dashboard-output-tags))
+    ('nodes (gnosis-dashboard-output-nodes))
+    ('history (gnosis-dashboard-history '((20260101 3 1))))))
+
 (ert-deftest gnosis-dashboard-native-retired-routes ()
   "Native keys, headers and retained reverts preserve successor drafts."
   (dolist (view '(themata tags nodes history))
     (dolist (transition '(associate detach mode))
       (gnosis-test-dashboard-native--with-view
-        (pcase view
-          ('themata (gnosis-dashboard-output-themata '(1 2 3 4 5)))
-          ('tags (gnosis-dashboard-output-tags))
-          ('nodes (gnosis-dashboard-output-nodes))
-          ('history (gnosis-dashboard-history '((20260101 3 1)))))
+        (gnosis-test-dashboard-native--open view)
         (let ((header (gnosis-test-dashboard-native--header-event))
               (revert revert-buffer-function)
               (commands (mapcar (lambda (key) (key-binding (kbd key)))
                                 (pcase view
-                                  ('nodes '("}" "{"))
-                                  ('themata '("S" "}" "{" "/" "C-s"))
+                                  ('nodes '("}" "{" "/" "C-s"))
+                                  ((or 'themata 'tags) '("S" "}" "{" "/" "C-s"))
                                   (_ '("S" "}" "{"))))))
           (gnosis-test-dashboard-file--draft)
           (pcase transition
             ('detach (set-visited-file-name nil t))
             ('mode (text-mode)))
           (let* ((before (gnosis-test-dashboard-file--snapshot))
-                 (columns (if (eq view 'themata) 'romacs-list-rows-columns 'tabulated-list-format))
-                 (order (if (eq view 'themata) 'romacs-list-rows--view 'tabulated-list-sort-key))
+                 (columns (if (eq view 'history) 'tabulated-list-format 'romacs-list-rows-columns))
+                 (order (if (eq view 'history) 'tabulated-list-sort-key 'romacs-list-rows--view))
                  (format (copy-tree (symbol-value columns) t))
                  (sort-key (copy-tree (symbol-value order))))
             (dolist (command commands)
@@ -89,7 +93,7 @@
               (should-error (gnosis-test-dashboard-native--header-sort header)))
             (should-error (funcall revert nil t))
             (unless (eq transition 'mode)
-              (if (eq view 'themata)
+              (if (not (eq view 'history))
                   (should-not romacs-list-rows--source)
                 (should-error (tabulated-list-print t) :type 'user-error)))
             (accept-process-output nil 0.03)
@@ -98,6 +102,23 @@
             (should (equal before (gnosis-test-dashboard-file--snapshot)))
             (should (equal format (symbol-value columns)))
             (should (equal sort-key (symbol-value order)))))))))
+
+(defun gnosis-test-dashboard-native--invoke (route transition key popup command)
+  "Try KEY through ROUTE after TRANSITION, using the retained POPUP or COMMAND."
+  (pcase route
+    ;; Retain the old sort map without restoring its owner.
+    ('key
+     (let ((overriding-local-map gnosis-dashboard-nodes-sort-map))
+       (execute-kbd-macro (kbd key))))
+    ('popup
+     ;; The native binding survives association/detachment;
+     ;; after mode loss exercise its retained launcher.
+     (if (eq transition 'mode)
+         (call-interactively popup)
+       (execute-kbd-macro (kbd "s")))
+     (should (get-buffer-window keymap-popup--buffer-name))
+     (execute-kbd-macro (kbd key)))
+    ('retained (call-interactively command))))
 
 (ert-deftest gnosis-dashboard-native-retired-node-sorts ()
   "Named sort keys, popups and retained commands preserve successor state."
@@ -118,35 +139,22 @@
                 ;; Give the successor nonempty state even after mode reset.
                 (setq-local header-line-format
                             (propertize "Successor header λ" 'face 'warning))
-                (setq-local tabulated-list-sort-key '("Successor" . t))
+                (setq-local romacs-list-rows--view '(:order (("Successor" . desc))))
                 (setq-local gnosis-dashboard--selected-ids '(successor))
                 (add-text-properties (point-min) (point-max) '(face italic))
                 (goto-char (+ (point-min) 3))
                 (let ((before (gnosis-test-dashboard-file--snapshot))
-                      (sort-key (copy-tree tabulated-list-sort-key))
-                      (format (copy-tree tabulated-list-format t)))
+                      (sort-key (copy-tree (romacs-list-rows-view)))
+                      (format (copy-tree romacs-list-rows-columns t)))
                   (should-error
-                   (pcase route
-                     ;; Retain the old sort map without restoring its owner.
-                     ('key
-                      (let ((overriding-local-map gnosis-dashboard-nodes-sort-map))
-                        (execute-kbd-macro (kbd key))))
-                     ('popup
-                      ;; The native binding survives association/detachment;
-                      ;; after mode loss exercise its retained launcher.
-                      (if (eq transition 'mode)
-                          (call-interactively popup)
-                        (execute-kbd-macro (kbd "s")))
-                      (should (get-buffer-window keymap-popup--buffer-name))
-                      (execute-kbd-macro (kbd key)))
-                     ('retained (call-interactively command)))
+                   (gnosis-test-dashboard-native--invoke route transition key popup command)
                    :type 'user-error)
                   (should (equal before (gnosis-test-dashboard-file--snapshot)))
                   (should (equal-including-properties (car before) (buffer-string)))
                   (should (equal-including-properties
                            (nth 5 before) header-line-format))
-                  (should (equal sort-key tabulated-list-sort-key))
-                  (should (equal format tabulated-list-format)))
+                  (should (equal sort-key (romacs-list-rows-view)))
+                  (should (equal format romacs-list-rows-columns)))
                 (set-buffer-modified-p nil)))))))))
 
 (ert-deftest gnosis-dashboard-native-original-order ()
@@ -252,6 +260,115 @@
     (romacs-list-rows--filter "" nil)
     (gnosis-test-dashboard-native--drain)
     (gnosis-test-dashboard--assert-marks '(1 179))))
+
+(defun gnosis-test-dashboard-native--bulk-fixture ()
+  "Add targets spanning several pages and one outside the requested subset."
+  (cl-loop for id from 6 to 14
+           for group = (if (memq id '(8 9 10 11)) "other" "match")
+           do (gnosis-test--add-basic-thema
+               (format "Topic %d" id) "Answer" (list (format "old_%s%d" group id)) nil id)))
+
+(defun gnosis-test-dashboard-native--bulk-filter (filter)
+  "Apply FILTER through the dashboard key while only the first page is held."
+  (when filter
+    (cl-letf (((symbol-function 'romacs-list-read-filter)
+               (lambda (_before show) (funcall show filter))))
+      (call-interactively (key-binding (kbd "/")))))
+  (should (equal filter (romacs-list-rows-filter-text)))
+  (should-not (cdr (romacs-list-rows-held)))
+  (should-not gnosis-dashboard--selected-ids))
+
+(ert-deftest gnosis-dashboard-native-mark-all-pages ()
+  "M replaces an existing mark with every match, and suspend acts on that set."
+  (dolist (filter '("match" nil))
+    (ert-info ((format "Filter %S" filter))
+      (gnosis-test-dashboard-native--with-view
+        (gnosis-test-dashboard-native--bulk-fixture)
+        (let ((romacs-list-rows-limit 2)
+              (expected (if filter '(6 7 12 13) (number-sequence 6 13))))
+          (gnosis-dashboard-output-themata (number-sequence 6 13))
+          (setq-local romacs-list-rows-slice 2)
+          (gnosis-test-dashboard-native--bulk-filter filter)
+          (call-interactively (key-binding (kbd "m")))
+          (should (equal '(6) gnosis-dashboard--selected-ids))
+          (call-interactively (key-binding (kbd "M")))
+          (should (equal expected gnosis-dashboard--selected-ids))
+          (should (equal '(6 7) (gnosis-dashboard--shown-ids)))
+          (should (equal '(6 7) (gnosis-test-dashboard--marked-ids)))
+          (romacs-list-rows-last)
+          (should (equal '(12 13) (gnosis-test-dashboard--marked-ids)))
+          (cl-letf (((symbol-function 'y-or-n-p) #'always))
+            (call-interactively (key-binding (kbd "s"))))
+          (should (equal expected
+                         (seq-filter #'gnosis-suspended-p (number-sequence 1 14))))
+          (should-not gnosis-dashboard--selected-ids))))))
+
+(ert-deftest gnosis-dashboard-native-mark-new-tag-after-sort ()
+  "A tag first seen on a sort can be deleted alone or with an older mark."
+  (dolist (mixed '(t nil))
+    (gnosis-test-with-db
+      (gnosis-test--add-basic-thema "A" "Answer" '("Alpha") nil 1)
+      (gnosis-test--add-basic-thema "B" "Answer" '("Bravo") nil 2)
+      (gnosis-test-dashboard--with-view
+        (gnosis-dashboard-output-tags)
+        (should (equal '("Alpha" "Bravo") (gnosis-dashboard--shown-ids)))
+        (gnosis-test--add-basic-thema "C" "Answer" '("Charlie") nil 3)
+        (romacs-list-rows-sort 0)
+        (should (romacs-list-rows-current-p))
+        (should (equal '("Alpha" "Bravo" "Charlie") (gnosis-dashboard--shown-ids)))
+        (when mixed
+          (gnosis-dashboard--goto-id "Alpha")
+          (call-interactively (key-binding (kbd "m"))))
+        (gnosis-dashboard--goto-id "Charlie")
+        (call-interactively (key-binding (kbd "m")))
+        (should (equal (if mixed '("Charlie" "Alpha") '("Charlie"))
+                       gnosis-dashboard--selected-ids))
+        (cl-letf (((symbol-function 'y-or-n-p) #'always))
+          (call-interactively (key-binding (kbd "d"))))
+        (should-not (gnosis-get-tags-for-ids '(3)))
+        (should (equal (unless mixed '("Alpha")) (gnosis-get-tags-for-ids '(1))))
+        (should (equal '("Bravo") (gnosis-get-tags-for-ids '(2))))))))
+
+(ert-deftest gnosis-dashboard-native-bulk-rename-pages ()
+  "Rename every matching tag across pages and leave excluded tags alone."
+  (dolist (filter '("match" nil))
+    (ert-info ((format "Filter %S" filter))
+      (gnosis-test-dashboard-native--with-view
+        (gnosis-test-dashboard-native--bulk-fixture)
+        (let ((romacs-list-rows-limit 2)
+              (answers (list "^old_" "new_")))
+          (gnosis-dashboard-output-tags (gnosis-get-tags-for-ids (number-sequence 6 13)))
+          (setq-local romacs-list-rows-slice 2)
+          (gnosis-test-dashboard-native--bulk-filter filter)
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers)))
+                    ((symbol-function 'y-or-n-p) #'always))
+            (call-interactively (key-binding (kbd "R"))))
+          (cl-loop for id from 6 to 14
+                   for other = (<= 8 id 11)
+                   for prefix = (if (or (= id 14) (and filter other)) "old" "new")
+                   do (should (equal (list (format "%s_%s%d" prefix (if other "other" "match") id))
+                                     (gnosis-get-tags-for-ids (list id))))))))))
+
+(ert-deftest gnosis-dashboard-native-bulk-link-pages ()
+  "Link matching themata across pages, including matches beyond a gap."
+  (dolist (filter '("match" nil))
+    (ert-info ((format "Filter %S" filter))
+      (gnosis-test-dashboard-native--with-view
+        (gnosis-test-dashboard-native--bulk-fixture)
+        (gnosis--insert-into 'nodes '(["topic" "topic.org" "Topic" "1" nil nil nil]))
+        (let ((romacs-list-rows-limit 2))
+          (gnosis-dashboard-output-themata (number-sequence 6 13))
+          (setq-local romacs-list-rows-slice 2)
+          (gnosis-test-dashboard-native--bulk-filter filter)
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Topic"))
+                    ((symbol-function 'gnosis-completing-read) (lambda (&rest _) "Topic"))
+                    ((symbol-function 'y-or-n-p) #'always))
+            (call-interactively (key-binding (kbd "b"))))
+          (should (equal (if filter '(6 7 12 13) (number-sequence 6 13))
+                         (mapcar #'car (gnosis-sqlite-select
+                                        gnosis-db "SELECT source FROM thema_links ORDER BY source"))))
+          (should (equal "[[id:topic][Topic]] 13" (gnosis-get 'keimenon 'themata '(= id 13))))
+          (should (equal "Topic 14" (gnosis-get 'keimenon 'themata '(= id 14)))))))))
 
 (ert-deftest gnosis-dashboard-native-failed-read-keeps-page ()
   "A locked query leaves the previous view usable and can be retried."

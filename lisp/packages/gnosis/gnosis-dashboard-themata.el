@@ -168,7 +168,9 @@ With prefix arg, prompt for count.  Default 0 (never reviewed)."
   :keymap gnosis-dashboard-themata-mode-map
   :interactive nil
   (gnosis-dashboard--rows-setup)
-  (setq-local romacs-list-redraw-function #'gnosis-dashboard--themata-redraw))
+  (gnosis-dashboard--fit-rows #'gnosis-dashboard--compute-column-format)
+  (add-hook 'romacs-list-rows-after-install-functions #'gnosis-dashboard--install-ranks nil t)
+  (add-hook 'romacs-list-rows-cut-hook #'gnosis-dashboard--discard-ranks nil t))
 
 (defconst gnosis-dashboard--link-regexp "\\[\\[[^]]+\\]\\[\\(.*?\\)\\]\\]"
   "An Org link, its description in group 1.")
@@ -186,7 +188,7 @@ Newlines and tabs show as spaces."
 (defun gnosis-dashboard--list-cell (items)
   "ITEMS, a list, as one line: its nonblank elements joined by commas."
   (mapconcat #'identity
-             (cl-loop for item in items
+             (cl-loop for item in (ensure-list items)
                       for text = (string-trim (gnosis-dashboard--text-cell item))
                       unless (string-empty-p text) collect text)
              ", "))
@@ -213,9 +215,9 @@ scheduled."
   (pcase-let* ((`(,keimenon ,hypothesis ,answer ,tags ,type ,suspended ,due ,reps)
                 (mapcar #'gnosis-sqlite--decode fields))
                (cells (list (gnosis-dashboard--text-cell keimenon)
-                            (gnosis-dashboard--list-cell (ensure-list hypothesis))
-                            (gnosis-dashboard--list-cell (ensure-list answer))
-                            (gnosis-dashboard--list-cell (ensure-list tags))
+                            (gnosis-dashboard--list-cell hypothesis)
+                            (gnosis-dashboard--list-cell answer)
+                            (gnosis-dashboard--list-cell tags)
                             (gnosis-dashboard--type-cell type))))
     (vconcat (if (eql suspended 1)
                  (mapcar (lambda (cell) (propertize cell 'face 'gnosis-dashboard-dim)) cells)
@@ -225,64 +227,19 @@ scheduled."
 (defconst gnosis-dashboard--themata-tags
   "(SELECT '(' || GROUP_CONCAT(tag, ' ') || ')' FROM thema_tag WHERE thema_id = t.id)")
 
-(defconst gnosis-dashboard--list-order
-  (let ((size "CASE WHEN substr(rest,1,1) = '\"' THEN
-                1 + instr(replace(replace(substr(rest,2), char(92,92), '__'), char(92,34), '__'), '\"')
-              ELSE instr(rest || ' ', ' ') - 1 END"))
-    ;; Mask escaped backslashes and quotes only while measuring a token.
-    ;; Read the original text so a quoted \"nil\" stays distinct from nil.
-    (format
-     "(WITH RECURSIVE items(token,rest) AS (
-         SELECT '', substr(v,2,length(v)-2)
-         UNION ALL
-         SELECT substr(rest,1,%s), ltrim(substr(rest,1+%s))
-           FROM items WHERE rest <> '')
-       SELECT coalesce(group_concat(nullif(trim(
-                CASE WHEN substr(token,1,1) = '\"' THEN substr(token,2,length(token)-2)
-                     ELSE token END), ''), ', '), '')
-         FROM items WHERE token <> 'nil')" size size))
-  "SQL for the nonblank elements of serialized list v, in display order.")
-
-(defun gnosis-dashboard--text-order (column)
-  "SQL key for a serialized string or string list in COLUMN.
-Each step consumes one link, preserving bare links and using the label
-of described links.  Only sorting uses this key."
-  (format
-   "(WITH RECURSIVE raw(v) AS (SELECT coalesce(%s, '')),
-      cell(s) AS (
-        SELECT CASE WHEN v = 'nil' THEN ''
-                    WHEN substr(v,1,1) = '(' THEN %s
-                    WHEN substr(v,1,1) = '\"' THEN substr(v,2,length(v)-2)
-                    ELSE cast(v AS text) END FROM raw),
-      plain(s) AS (
-        SELECT replace(replace(s, char(92,34), char(34)), char(92,92), char(92)) FROM cell),
-      labels(done,s) AS (
-        SELECT '', replace(replace(s, char(10), ' '), char(9), ' ') FROM plain
-        UNION ALL
-        SELECT done || CASE WHEN instr(s,'[[') > 0
-                             AND instr(s,'][') > instr(s,'[[')+2
-                             AND instr(s,']]') >= instr(s,'][')+2
-                        THEN substr(s,1,instr(s,'[[')-1) ||
-                             substr(s,instr(s,'][')+2,instr(s,']]')-instr(s,'][')-2)
-                        ELSE substr(s,1,instr(s,']]')+1) END,
-               substr(s,instr(s,']]')+2)
-          FROM labels WHERE instr(s,']]') > 0)
-    SELECT done || s FROM labels WHERE instr(s,']]') = 0)"
-   column gnosis-dashboard--list-order))
-
 (defconst gnosis-dashboard--due-order
   "CASE WHEN s.suspended = 1 THEN 'Suspended' WHEN s.reps = 0 THEN 'New'
         WHEN s.due_day IS NULL THEN ''
         ELSE printf('%04d-%02d-%02d', s.due_day/10000, s.due_day/100%100, s.due_day%100) END")
 
-(defun gnosis-dashboard--themata-query (db ids)
-  "Read DB in primary key order for `all', or in the supplied order of IDS."
+(defun gnosis-dashboard--themata-query (db ids &optional offset)
+  "Read DB in primary key order for `all', or IDS ranked from OFFSET."
   (let* ((args (unless (eq ids 'all) (list (gnosis-dashboard--json-ids ids))))
          (sql (romacs-rows-sql
                db :id "t.id"
                :from (concat (when args
-                               "(SELECT _sub.rowid AS _rank, _sub.value AS wanted
-                                   FROM json_each(?) _sub) CROSS JOIN ")
+                               (format "(SELECT _sub.rowid + %d AS _rank, _sub.value AS wanted
+                                   FROM json_each(?) _sub) CROSS JOIN " (or offset 0)))
                              "themata t JOIN scheduler_state s ON s.thema_id = t.id")
                :where (and args "t.id = wanted")
                :args args :order (and args '(("_rank" . asc)))
@@ -297,20 +254,113 @@ of described links.  Only sorting uses this key."
                 (setcar args (gnosis-dashboard--json-ids ids))))))
     sql))
 
-(defun gnosis-dashboard--existing-themata (db ids)
-  "Keep the ordered IDS still in DB, independently of any display filter."
-  (if (or (null ids) (eq ids 'all)) ids
-    (mapcar #'car
-            (sqlite-select db "SELECT j.value FROM json_each(?) j
-                               CROSS JOIN themata t ON t.id = j.value
-                               JOIN scheduler_state s ON s.thema_id = t.id
-                               ORDER BY j.rowid"
-                           (list (gnosis-dashboard--json-ids ids))))))
+(defconst gnosis-dashboard--text-columns
+  `((keimenon "t.keimenon" gnosis-dashboard--text-cell)
+    (hypothesis "t.hypothesis" gnosis-dashboard--list-cell)
+    (answer "t.answer" gnosis-dashboard--list-cell)
+    (tags ,gnosis-dashboard--themata-tags gnosis-dashboard--list-cell)))
+
+(defvar-local gnosis-dashboard--rank-cache nil
+  "Last (DB SUBSET ORDER STAMP ROWS SOURCE) for a text sort.
+SUBSET is immutable.  A different list means a different request.")
+
+(defvar-local gnosis-dashboard--pending-ranks nil
+  "Ranks shared by reads for a page that has not been installed yet.")
+
+(defun gnosis-dashboard--discard-ranks ()
+  "Discard a candidate order without changing the displayed deletion anchors."
+  (setq gnosis-dashboard--pending-ranks nil))
+
+(defun gnosis-dashboard--install-ranks (stamp)
+  "Publish the ranks matching the installed view and its day and SQL STAMP."
+  (let ((cache gnosis-dashboard--pending-ranks))
+    (when (and cache (eq gnosis-dashboard--database (car cache))
+               (equal (car (plist-get (romacs-list-rows-view) :order)) (nth 2 cache))
+               (equal (cdr-safe stamp) (nth 3 cache)))
+      (setq gnosis-dashboard--rank-cache cache))
+    (gnosis-dashboard--discard-ranks)))
+
+(defun gnosis-dashboard--sorted-ids (db ids order)
+  "Read just the IDs and ORDER's field from DB for IDS, breaking ties by ID."
+  (pcase-let* ((`(,_ ,column ,cell) (assq (car order) gnosis-dashboard--text-columns))
+               (subset (unless (eq ids 'all) (list (gnosis-dashboard--json-ids ids))))
+               (rows (sqlite-select
+                      db (concat "SELECT t.id, " column
+                                 " FROM themata t JOIN scheduler_state s ON s.thema_id = t.id"
+                                 (when subset " WHERE t.id IN (SELECT value FROM json_each(?))")
+                                 " ORDER BY t.id") subset))
+               (key (lambda (row) (funcall cell (gnosis-sqlite--decode (cadr row)))))
+               (sorted (sort rows :key key :lessp #'string< :reverse (eq (cdr order) 'desc)
+                             :in-place t)))
+    ;; Keep only the ID column for the sequence's indexed anchor lookup.
+    (dolist (row sorted) (setcdr row nil))
+    (vconcat sorted)))
+
+(defun gnosis-dashboard--ranks (db ids order)
+  "Return the current text sort cache for DB, IDS and ORDER."
+  (let ((stamp (romacs-rows-sql-stamp db)))
+    (or (seq-find (lambda (cache)
+                    (and (eq db (car cache)) (eq ids (nth 1 cache))
+                         (equal order (nth 2 cache)) (equal stamp (nth 3 cache))))
+                  (list gnosis-dashboard--rank-cache gnosis-dashboard--pending-ranks))
+        (let ((rows (gnosis-dashboard--sorted-ids db ids order)))
+          (list db ids order stamp rows (romacs-rows-sequence rows))))))
+
+(defun gnosis-dashboard--rank-page (db ids order anchor n)
+  "Fetch N rows of IDS in text ORDER at ANCHOR from DB.
+Bind only this page to json_each.  Its SQL ranks include the offset
+so even a filtered page can resume from its last examined row."
+  (let* ((cache (gnosis-dashboard--ranks db ids order))
+         (at (if (consp anchor)
+                 (cons (car anchor) (cons (cadr anchor)
+                                          (if (integerp (caddr anchor)) (caddr anchor) 0)))
+               anchor))
+         (span (romacs-rows-ask (nth 5 cache) nil at n #'ignore))
+         (start (plist-get span :start))
+         (end (+ start (plist-get span :n)))
+         (wanted (mapcar #'car (substring (plist-get span :rows) start end)))
+         (query (gnosis-dashboard--themata-query db wanted start))
+         (page (romacs-rows-ask query nil 'first n #'ignore)))
+    (unless (equal (nth 3 cache) (plist-get page :stamp))
+      (user-error "Themata changed while sorting, refresh the dashboard"))
+    (plist-put page :less (plist-get span :less))
+    (plist-put page :more (plist-get span :more))
+    (setq gnosis-dashboard--pending-ranks cache)
+    page))
+
+(defun gnosis-dashboard--themata-orders (db ids)
+  "Route text orders to cached ranks and all other orders to SQL for DB and IDS."
+  (let* ((sql (gnosis-dashboard--themata-query db ids))
+         (ask (romacs-rows-source-ask sql))
+         (nth-row (romacs-rows-source-nth sql))
+         (change (romacs-rows-source-change sql)))
+    (setf (romacs-rows-source-ask sql)
+          (lambda (view anchor n land)
+            (let ((order (car (plist-get view :order))))
+              (if (assq (car order) gnosis-dashboard--text-columns)
+                  (gnosis-dashboard--rank-page db ids order anchor n)
+                (funcall ask view anchor n land))))
+          (romacs-rows-source-nth sql)
+          (lambda (view n)
+            (let ((order (car (plist-get view :order))))
+              (if (assq (car order) gnosis-dashboard--text-columns)
+                  (let* ((rows (nth 4 (gnosis-dashboard--ranks db ids order)))
+                         (rank (1- (min n (length rows)))))
+                    (when (>= rank 0)
+                      (let ((id (car (aref rows rank)))) (list id rank id))))
+                (funcall nth-row view n))))
+          (romacs-rows-source-change sql)
+          (lambda (changed)
+            (setq ids gnosis-dashboard-themata-current-ids
+                  gnosis-dashboard--rank-cache nil)
+            (gnosis-dashboard--discard-ranks)
+            (when change (funcall change changed))))
+    sql))
 
 (defun gnosis-dashboard--themata-source (db ids marks)
   "Refresh the requested IDS and MARKS in DB, retaining hidden marks."
   (let* ((ids (gnosis-dashboard--existing-themata db ids))
-         (query (gnosis-dashboard--themata-query db ids)))
+         (query (gnosis-dashboard--themata-orders db ids)))
     (list (gnosis-dashboard--sql-source query #'gnosis-dashboard--themata-cells)
           ids (if (eq ids 'all) (gnosis-dashboard--existing-themata db marks)
                 (and marks (gnosis-dashboard--keep marks ids))))))
@@ -318,29 +368,51 @@ of described links.  Only sorting uses this key."
 (defun gnosis-dashboard--update-entries (ids &optional spots)
   "Re-read changed IDS, respecting the current order and filter at SPOTS."
   (gnosis-dashboard--check-rendering)
-  (romacs-rows-changed romacs-list-rows--source ids)
+  (romacs-rows-changed (romacs-list-rows-source) ids)
   (when spots
-    (romacs-list-rows-show romacs-list-rows--source (romacs-list-rows-view) spots))
-  (romacs-list-rows--freshen t))
+    (romacs-list-rows-show (romacs-list-rows-source) (romacs-list-rows-view) spots))
+  (romacs-list-rows-freshen t))
+
+(defun gnosis-dashboard--rank-successor (spot ranked gone)
+  "Find the first ID after SPOT in RANKED that is not in GONE."
+  (let* ((id (cadr spot))
+         (rank (car-safe (caddr spot)))
+         (at (if (and (integerp rank) (< -1 rank (length ranked))
+                      (equal id (car (aref ranked rank))))
+                 rank
+               (cl-position id ranked :key #'car :test #'equal))))
+    (when at
+      (cl-loop for i from (1+ at) below (length ranked)
+               for next = (car (aref ranked i))
+               unless (gethash next gone) return next))))
 
 (defun gnosis-dashboard--remove-entries (ids)
-  "Remove deleted IDS from the requested subset and refresh the projection."
+  "Remove deleted IDS and follow each window's surviving successor."
   (gnosis-dashboard--check-rendering)
-  (if (eq gnosis-dashboard-themata-current-ids 'all)
-      (gnosis-dashboard--update-entries ids)
-    (let ((gone (make-hash-table :test 'equal))
-          (order gnosis-dashboard-themata-current-ids)
-          (spots (unless (plist-get (romacs-list-rows-view) :order) (romacs-list-rows-spots))))
-      (dolist (id ids) (puthash id t gone))
-      ;; Ranks shift in the default order.  Anchor each affected window
-      ;; to its surviving successor before compacting the subset.
-      (dolist (spot (cdr spots))
-        (when (gethash (cadr spot) gone)
-          (when-let* ((next (seq-find (lambda (id) (not (gethash id gone)))
-                                      (cdr (member (cadr spot) order)))))
-            (setcar (cdr spot) next))))
-      (setq gnosis-dashboard-themata-current-ids (seq-remove (lambda (id) (gethash id gone)) order))
-      (gnosis-dashboard--update-entries nil spots))))
+  (let* ((subset gnosis-dashboard-themata-current-ids)
+         (order (car (plist-get (romacs-list-rows-view) :order)))
+         (text (assq (car order) gnosis-dashboard--text-columns))
+         (cache gnosis-dashboard--rank-cache)
+         (ranked (and text (eq gnosis-dashboard--database (car cache))
+                      (eq subset (nth 1 cache)) (equal order (nth 2 cache))
+                      (nth 4 cache)))
+         (spots (when (or text (and (not order) (listp subset)))
+                  (romacs-list-rows-spots)))
+         ;; A save can invalidate the ranks while narrowing defers the draw.
+         (shown (if text (unless ranked (gnosis-dashboard--shown-ids)) subset))
+         (gone (make-hash-table :test 'equal)))
+    (dolist (id ids) (puthash id t gone))
+    ;; Only a rank shifts under deletion.  SQL values remain valid anchors.
+    (dolist (spot (cdr spots))
+      (when (gethash (cadr spot) gone)
+        (when-let* ((next (if ranked
+                              (gnosis-dashboard--rank-successor spot ranked gone)
+                            (seq-find (lambda (id) (not (gethash id gone)))
+                                      (cdr (member (cadr spot) shown))))))
+          (setcar (cdr spot) next))))
+    (unless (eq subset 'all)
+      (setq gnosis-dashboard-themata-current-ids (seq-remove (lambda (id) (gethash id gone)) subset)))
+    (gnosis-dashboard--update-entries (and (eq subset 'all) (not text) ids) spots)))
 
 (defun gnosis-dashboard-update-entry (id)
   "Update thema ID in the current themata view after `gnosis-save-hook'.
@@ -383,28 +455,19 @@ Tags and Hypothesis.  In smaller windows share what remains."
          (ans (if (< main 20) (max 1 (/ main 2)) (max 10 (/ (* main 45) 100))))
          (keim (max 1 (- main ans))))
     (delq nil
-          `(("Keimenon" 1 ,keim :gap ,gap :elide display :sort ,(gnosis-dashboard--text-order "t.keimenon"))
+          `(("Keimenon" 1 ,keim :gap ,gap :elide display :sort keimenon)
             ,(when hyp
                `("Hypothesis" 2 ,hyp :gap ,gap :elide display :face gnosis-dashboard-hypothesis
-                 :sort ,(gnosis-dashboard--text-order "t.hypothesis")))
+                 :sort hypothesis))
             ("Answer" 3 ,ans :gap ,gap :elide display :face gnosis-dashboard-answer
-             :sort ,(gnosis-dashboard--text-order "t.answer"))
+             :sort answer)
             ,(when tags
                `("Tags" 4 ,tags :gap ,gap :elide display :face gnosis-dashboard-tags
-                 :sort ,(gnosis-dashboard--text-order gnosis-dashboard--themata-tags)))
+                 :sort tags))
             ,(when type
                `("Type" 5 ,type :gap ,gap :elide display :face gnosis-dashboard-type
                  :sort "trim(t.type, char(34))"))
             ("Due" 6 ,due :sort ,gnosis-dashboard--due-order)))))
-
-(defun gnosis-dashboard--themata-redraw (&optional asked)
-  "Refit columns on a width change and redraw, passing ASKED to the list.
-Keep manual widths on other redraws, including explicit refreshes."
-  (when romacs-list-rows--source
-    (let ((width (romacs-list-columns (current-buffer))))
-      (unless (eql width romacs-list-drawn-width)
-        (setq romacs-list-rows-columns (gnosis-dashboard--compute-column-format width))))
-    (romacs-list-rows-redraw asked)))
 
 (defun gnosis-dashboard-output-themata (thema-ids &optional restore-id)
   "Display THEMA-IDS in first occurrence order, or `all' in ID order.
@@ -413,7 +476,7 @@ Select RESTORE-ID directly, even when it is beyond the first page."
   (let* ((db (gnosis--ensure-db))
          (ids (if (eq thema-ids 'all) 'all
                 (gnosis-dashboard--existing-themata db (gnosis-dashboard--dedupe-ids thema-ids))))
-         (query (gnosis-dashboard--themata-query db ids)))
+         (query (gnosis-dashboard--themata-orders db ids)))
     ;; Fail a locked or invalid query before replacing the previous view.
     (romacs-rows-ask query nil 'first 1 #'ignore)
     (pop-to-buffer-same-window (gnosis-dashboard--buffer))
@@ -422,9 +485,7 @@ Select RESTORE-ID directly, even when it is beyond the first page."
       (setq gnosis-dashboard--current '(:type themata)
             gnosis-dashboard-themata-current-ids ids
             gnosis-dashboard--database db
-            gnosis-dashboard--rows-source-function #'gnosis-dashboard--themata-source
-            romacs-list-rows-columns
-            (gnosis-dashboard--compute-column-format (romacs-list-columns (current-buffer))))
+            gnosis-dashboard--rows-source-function #'gnosis-dashboard--themata-source)
       (romacs-list-rows-show
        (gnosis-dashboard--sql-source query #'gnosis-dashboard--themata-cells)
        nil (and restore-id (or (eq ids 'all) (member restore-id ids))
@@ -438,7 +499,7 @@ Select RESTORE-ID directly, even when it is beyond the first page."
   (setq gnosis-dashboard--history nil))
 
 (defun gnosis-dashboard-bulk-link ()
-  "Bulk link string in marked or all displayed themata."
+  "Link a string in marked themata or every thema matching the view."
   (interactive nil gnosis-dashboard-themata-mode)
   (let* ((owner (gnosis-dashboard--command-owner))
          (ids (gnosis-dashboard--target-ids t))

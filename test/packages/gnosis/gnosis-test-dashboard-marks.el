@@ -32,6 +32,20 @@
   (should (equal (sort (copy-sequence ids) #'<)
                  (sort (gnosis-test-dashboard--marked-ids) #'<))))
 
+(ert-deftest gnosis-dashboard-marks-narrowed-all ()
+  "M respects narrowing and leaves no stale highlight after widening."
+  (gnosis-test-with-db
+    (dolist (id '(1 2 3))
+      (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (call-interactively (key-binding (kbd "m")))
+      (save-restriction
+        (narrow-to-region (pos-bol) (pos-bol 2))
+        (call-interactively (key-binding (kbd "M")))
+        (gnosis-test-dashboard--assert-marks '(2)))
+      (gnosis-test-dashboard--assert-marks '(2)))))
+
 (ert-deftest gnosis-dashboard-marks-sort-and-append ()
   "Native and fast sorting preserve one, multiple, or all visible marks."
   (gnosis-test-with-db
@@ -246,6 +260,37 @@
                        (sort (gnosis-select '[thema-id suspended] 'scheduler-state)
                              (lambda (a b) (< (car a) (car b))))))
         (gnosis-test-dashboard--assert-marks nil)))))
+
+(ert-deftest gnosis-dashboard-marks-counts-refit ()
+  "A split keeps the last count and full mark visible, then restores the width."
+  (gnosis-test-with-db
+    (let ((long (make-string 120 ?x)))
+      (gnosis--insert-into 'nodes (list (vector "id" "a.org" long "1" nil nil nil)))
+      (gnosis-test--add-basic-thema "Q" "A" (list long) nil 1)
+      (gnosis--insert-into 'thema-links '([1 "id"]))
+      (dolist (open '(gnosis-dashboard-output-nodes gnosis-dashboard-output-tags))
+        (gnosis-test-dashboard--with-view
+          (funcall open)
+          (gnosis-dashboard-mark-toggle)
+          (let ((wide (nth 2 (car romacs-list-rows-columns)))
+                (other (split-window-right)))
+            (funcall romacs-list-fit-function)
+            (should (< (nth 2 (car romacs-list-rows-columns)) wide))
+            (goto-char (point-min))
+            (should (search-forward long (pos-eol) t))
+            (should (equal (get-text-property (1- (point)) 'display) (truncate-string-ellipsis)))
+            (should (search-forward "1" (pos-eol) t))
+            (should (= (romacs-list-columns (current-buffer))
+                       (+ romacs-list-rows-padding
+                          (cl-loop for col in romacs-list-rows-columns
+                                   sum (+ (nth 2 col) (plist-get (nthcdr 3 col) :gap))))))
+            (let ((mark (seq-find (lambda (ov) (overlay-get ov 'romacs-list-marked))
+                                  (overlays-at (pos-bol)))))
+              (should (= (overlay-end mark) (1+ (pos-eol))))
+              (should (eq t (face-attribute (overlay-get mark 'face) :extend))))
+            (delete-window other)
+            (funcall romacs-list-fit-function)
+            (should (= wide (nth 2 (car romacs-list-rows-columns))))))))))
 
 (provide 'gnosis-test-dashboard-marks)
 ;;; gnosis-test-dashboard-marks.el ends here

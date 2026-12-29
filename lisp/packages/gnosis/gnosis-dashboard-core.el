@@ -44,16 +44,13 @@
                   (thema-ids &optional restore-id))
 (declare-function gnosis-dashboard-output-tags "gnosis-dashboard-tags" (&optional tags))
 (declare-function gnosis-dashboard-output-nodes "gnosis-dashboard-nodes" (&optional node-ids))
-(declare-function gnosis-dashboard-nodes--data "gnosis-dashboard-nodes" (&optional node-ids))
 (declare-function gnosis-dashboard-output-weak "gnosis-dashboard-nodes" (&optional node-ids))
 (declare-function gnosis-dashboard--rows-revert "gnosis-dashboard-rows" (buffer mode &rest args))
 
 (defconst gnosis-dashboard--views
   '((themata gnosis-dashboard-themata-mode gnosis-dashboard-themata-current-ids)
-    (tags gnosis-dashboard-tags-mode gnosis-dashboard-tags-current
-          gnosis-dashboard-tags--entries)
-    (nodes gnosis-dashboard-nodes-mode gnosis-dashboard-nodes-current-ids
-           gnosis-dashboard-nodes--data)
+    (tags gnosis-dashboard-tags-mode gnosis-dashboard-tags-current)
+    (nodes gnosis-dashboard-nodes-mode gnosis-dashboard-nodes-current-ids)
     (weak gnosis-dashboard-weak-mode gnosis-dashboard-weak-current-ids
           gnosis-dashboard-weak--entries))
   "Collection views: each (TYPE MODE IDS-VARIABLE ENTRIES-FUNCTION).
@@ -301,7 +298,13 @@ When non-nil, CURRENT-VALUES is a plist whose `:type' selects the view."
            (funcall revert-buffer-function nil t)
          (gnosis-dashboard-output-themata gnosis-dashboard-themata-current-ids)))
       ('tags
-       (gnosis-dashboard-output-tags))
+       (if (derived-mode-p 'gnosis-dashboard-tags-mode)
+           (funcall revert-buffer-function nil t)
+         (gnosis-dashboard-output-tags)))
+      ('nodes
+       (if (derived-mode-p 'gnosis-dashboard-nodes-mode)
+           (funcall revert-buffer-function nil t)
+         (gnosis-dashboard-output-nodes)))
       ('weak (gnosis-dashboard-output-weak))
       ('history
        (gnosis-dashboard-history)))))
@@ -318,7 +321,7 @@ without opening a replacement database or changing the view."
     (unless (and (not buffer-file-name)
                  (eq (car owner) (current-buffer))
                  (gnosis-dashboard--view)
-                 (or (not (derived-mode-p 'romacs-list-rows-mode)) romacs-list-rows--source)
+                 (or (not (derived-mode-p 'romacs-list-rows-mode)) (romacs-list-rows-source))
                  (eq (nth 1 owner) major-mode)
                  (eql (nth 2 owner) gnosis-dashboard--load-generation)
                  (eq (nth 3 owner) gnosis-dashboard--database)
@@ -531,8 +534,7 @@ unmarked rows and the header."
   "Highlight the row at point without changing selection."
   (gnosis-dashboard--mark-band (line-beginning-position) (gnosis-dashboard--row-end))
   (gnosis-dashboard--mark-indicator (line-beginning-position))
-  (when (fboundp 'romacs-list--sync-cursor-face)
-    (romacs-list--sync-cursor-face)))
+  (romacs-list-sync-cursor-face))
 
 (defun gnosis-dashboard--project-marks (beg end)
   "Project selected IDs onto newly rendered rows between BEG and END."
@@ -553,15 +555,32 @@ unmarked rows and the header."
   "The IDs drawn in the buffer, in display order, excluding hidden rows."
   (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)))
 
-(defun gnosis-dashboard--target-ids (&optional all)
-  "The IDs a command acts on: the marked rows shown, else, with ALL, every
-row drawn (`gnosis-dashboard--shown-ids'), else the row at point.  A
-marked row a filter hides is never acted on: with marks, but none
-shown, refuse."
-  (or (if gnosis-dashboard--selected-ids
-          (gnosis-dashboard--keep gnosis-dashboard--selected-ids (gnosis-dashboard--shown-ids))
-        (if all (gnosis-dashboard--shown-ids) (ensure-list (gnosis-dashboard--row-id))))
-      (user-error "No visible themata selected")))
+(defun gnosis-dashboard--matching-ids ()
+  "Read all IDs in the current order and filter without drawing more rows.
+Dashboard SQL sources are synchronous.  Even an empty filtered page
+can have a continuation key for the next group of candidates."
+  (let ((source (romacs-list-rows-source))
+        (view (romacs-list-rows-view))
+        (size (max 1 romacs-list-rows-slice))
+        (anchor 'first) stamp ids)
+    (while anchor
+      (let ((page (romacs-rows-ask source view anchor size #'ignore)))
+        (unless stamp (setq stamp (plist-get page :stamp)))
+        (unless (and (consp stamp) (equal stamp (plist-get page :stamp)))
+          (user-error "Dashboard changed while reading rows, refresh and retry"))
+        (dolist (row (plist-get page :rows))
+          (push (romacs-rows-id source row) ids))
+        (setq anchor (when (plist-get page :more)
+                       `(after nil . ,(plist-get page :last))))))
+    (unless (romacs-rows-current-p source stamp (float-time))
+      (user-error "Dashboard changed while reading rows, refresh and retry"))
+    (nreverse ids)))
+
+(defun gnosis-dashboard--view-ids ()
+  "All IDs matching the view, restricted to accessible rows when narrowed."
+  (if (and (derived-mode-p 'romacs-list-rows-mode) (not (buffer-narrowed-p)))
+      (gnosis-dashboard--matching-ids)
+    (gnosis-dashboard--shown-ids)))
 
 (defun gnosis-dashboard-mark-toggle ()
   "Toggle mark on the current item in the dashboard."
@@ -611,18 +630,22 @@ shown, refuse."
     (message "No entry at point")))
 
 (defun gnosis-dashboard-mark-all ()
-  "Mark every row shown and collect their IDs."
+  "Replace the selection with every matching row, respecting narrowing."
   (interactive)
   (gnosis-dashboard--check-rendering)
-  (setq gnosis-dashboard--selected-ids (gnosis-dashboard--shown-ids))
-  (gnosis-dashboard--project-marks (point-min) (point-max))
+  (setq gnosis-dashboard--selected-ids (gnosis-dashboard--view-ids))
+  ;; Clear highlights of previous marks outside the restriction too.
+  (save-restriction
+    (widen)
+    (gnosis-dashboard--project-marks (point-min) (point-max)))
   (message "Marked %d items" (length gnosis-dashboard--selected-ids)))
 
 (defun gnosis-dashboard-sort-count (entry1 entry2)
   "Sort function for numeric count columns.
 Compares ENTRY1 and ENTRY2 by converting string values to numbers."
   (let* ((col-name (car tabulated-list-sort-key))
-         (col-index (tabulated-list--column-number col-name)))
+         (col-index (seq-position tabulated-list-format col-name
+                                  (lambda (column name) (equal (car column) name)))))
     (< (string-to-number (aref (cadr entry1) col-index))
        (string-to-number (aref (cadr entry2) col-index)))))
 

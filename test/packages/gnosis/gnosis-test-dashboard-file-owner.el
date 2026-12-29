@@ -169,19 +169,24 @@
   (gnosis-test-with-db
     (dolist (id '(1 2 3 4))
       (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
-    (gnosis-test-dashboard--with-view
-      (gnosis-dashboard-output-themata '(1 2 3 4))
-      (let ((owner (gnosis-dashboard--command-owner))
-            (source romacs-list-rows--source))
-        (gnosis-test-dashboard-file--draft)
-        (should-not romacs-list-rows--source)
-        (should-not romacs-list-rows--timer)
-        (set-visited-file-name nil t)
-        (let ((draft (gnosis-test-dashboard-file--snapshot)))
-          (should-error (gnosis-dashboard--command-owner owner) :type 'user-error)
-          (should-error (romacs-rows-ask source nil 'first 2 #'ignore) :type 'user-error)
-          (should (equal draft (gnosis-test-dashboard-file--snapshot))))
-        (set-buffer-modified-p nil)))))
+    (gnosis--insert-into 'nodes '(["one" "one.org" "One" "1" nil nil nil]))
+    (dolist (view '(themata nodes tags))
+      (gnosis-test-dashboard--with-view
+        (pcase view
+          ('themata (gnosis-dashboard-output-themata '(1 2 3 4)))
+          ('nodes (gnosis-dashboard-output-nodes))
+          ('tags (gnosis-dashboard-output-tags)))
+        (let ((owner (gnosis-dashboard--command-owner))
+              (source (romacs-list-rows-source)))
+          (gnosis-test-dashboard-file--draft)
+          (should-not (romacs-list-rows-source))
+          (should-not romacs-list-rows--timer)
+          (set-visited-file-name nil t)
+          (let ((draft (gnosis-test-dashboard-file--snapshot)))
+            (should-error (gnosis-dashboard--command-owner owner) :type 'user-error)
+            (should-error (romacs-rows-ask source nil 'first 2 #'ignore) :type 'user-error)
+            (should (equal draft (gnosis-test-dashboard-file--snapshot))))
+          (set-buffer-modified-p nil))))))
 
 (provide 'gnosis-test-dashboard-file-owner)
 ;;; gnosis-test-dashboard-file-owner.el ends here
