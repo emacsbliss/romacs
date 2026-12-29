@@ -196,6 +196,18 @@
         (aset typical i (max 1 (or (nth (min (max 0 (1- len)) (floor (* 0.75 len))) sorted) 1)))))
     (cons (append maxw nil) (append typical nil))))
 
+;; `romacs-org-table-wrap-cell' breaks rows at the same spaces.
+(defun romacs-org-table--longest-words (rows ncols)
+  "Return the width of the longest word of each of NCOLS columns in ROWS."
+  (let ((longest (make-vector ncols 1)))
+    (dolist (row rows)
+      (unless (eq row 'hline)
+        (cl-loop for cell in row for i from 0
+                 when (> (romacs-org-table--display-width cell) (aref longest i))
+                 do (dolist (word (split-string cell "[ \t]+" t))
+                      (aset longest i (max (aref longest i) (romacs-org-table--display-width word)))))))
+    (append longest nil)))
+
 (defun romacs-org-table--distribute-open (widths natural typical open rem)
   "Distribute REM columns proportionally across OPEN column indices."
   (let* ((nat (vconcat natural)) (typ (vconcat typical))
@@ -236,10 +248,27 @@
   "Return padding and gutter width for NCOLS columns."
   (+ 2 (* (length (romacs-org-table--gutter ncols)) (max 0 (1- ncols)))))
 
-(defun romacs-org-table-solve-widths (natural typical budget)
+(defun romacs-org-table--widen-to-words (widths words)
+  "Return WIDTHS with no column narrower than its longest word, in WORDS.
+What that takes comes from the columns with the most room beside theirs."
+  (let ((room (vconcat (cl-mapcar #'- widths words))) (short 0))
+    (dotimes (i (length room))
+      (when (< (aref room i) 0)
+        (cl-decf short (aref room i))
+        (aset room i 0)))
+    (dotimes (_ short)
+      (let ((most 0))
+        (dotimes (i (length room))
+          (when (> (aref room i) (aref room most)) (setq most i)))
+        (cl-decf (aref room most))))
+    (cl-mapcar #'+ words room)))
+
+(defun romacs-org-table-solve-widths (natural typical budget &optional words)
   "Compute column widths fitting BUDGET from NATURAL and TYPICAL widths.
 Columns that fit their natural width keep it; overflowing columns share
-remaining space weighted by their typical and max widths."
+remaining space weighted by their typical and max widths.  WORDS are the
+widths of the columns' longest words: where BUDGET has room for all of
+them, no word is broken."
   (let* ((nat (vconcat natural)) (ncols (length nat))
          (overhead (romacs-org-table--overhead ncols))
          (avail (max ncols (- budget overhead))))
@@ -260,7 +289,9 @@ remaining space weighted by their typical and max widths."
             (let ((n (length open)))
               (cl-loop for i in open for j from 0
                        do (aset widths i (+ (/ rem n) (if (< j (% rem n)) 1 0)))))))
-        (append widths nil)))))
+        (if (and words (<= (apply #'+ words) avail))
+            (romacs-org-table--widen-to-words widths words)
+          (append widths nil))))))
 
 (defun romacs-org-table--simple-token-p (token len full-w)
   "Non-nil when TOKEN's display width is strictly additive per character."

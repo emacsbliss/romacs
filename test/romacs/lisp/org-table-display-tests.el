@@ -591,6 +591,30 @@ flag or undo."
     (should (>= (nth 1 fitted) 18))
     (should (>= (nth 2 fitted) 35))))
 
+(ert-deftest org-table-display-breaks-no-word-it-has-room-for ()
+  "A column is as wide as its longest word when all of them fit, and else as
+wide as it would be without that."
+  (let ((prose "sow it thin and then move the best of it out in May"))
+    (org-table-display-tests--with (format "| Strawberries | %s | %s |\n" prose prose)
+      (split-window nil 40 'right)
+      (romacs-org-table--sync)
+      (should (string-search "Strawberries" (overlay-get (org-table-display-tests--on "Straw" (selected-window))
+                                                         'display)))))
+  (random "words")
+  (dotimes (_ 300)
+    (let* ((ncols (1+ (random 7))) (budget (+ 10 (random 120)))
+           (words (cl-loop repeat ncols collect (1+ (random 20))))
+           (natural (mapcar (lambda (word) (+ word (random 60))) words))
+           (typical (mapcar (lambda (width) (1+ (random width))) natural))
+           (loose (romacs-org-table-solve-widths natural typical budget))
+           (widths (romacs-org-table-solve-widths natural typical budget words)))
+      (ert-info ((format "%S" (list natural typical words budget)))
+        (if (> (+ (apply #'+ words) (romacs-org-table--overhead ncols)) budget)
+            (should (equal widths loose))
+          (should (= (apply #'+ widths) (apply #'+ loose)))
+          (should (cl-every #'<= words widths))
+          (should (cl-every #'<= widths natural)))))))
+
 (ert-deftest org-table-display-formats-inline-and-wraps-preserving-faces ()
   "Cells hide emphasis markers, prettify arrows, and keep faces when wrapped."
   (let* ((cell (romacs-org-table-format-cell "*Superior oblique* -> CN IV"))

@@ -195,6 +195,7 @@ A rule takes no line: the row above it shows it."
           :indent (plist-get block :indent)
           :rows (romacs-org-table--index-rows lines rows header-idx)
           :stats (romacs-org-table--column-stats rows ncols)
+          :words (romacs-org-table--longest-words rows ncols)
           :right (romacs-org-table--numeric-columns
                   (if header-idx (nthcdr (1+ header-idx) rows) rows) ncols))))
 
@@ -233,7 +234,8 @@ A rule takes no line: the row above it shows it."
   "Create WINDOW's visible row overlays for prepared table PREP."
   (pcase-let* ((left (romacs-org-table--left prep)) (stats (plist-get prep :stats))
          (`(,columns . ,unit) (alist-get window romacs-org-table--views))
-         (widths (romacs-org-table-solve-widths (car stats) (cdr stats) (- columns left)))
+         (widths (romacs-org-table-solve-widths (car stats) (cdr stats) (- columns left)
+                                                (plist-get prep :words)))
          (places (romacs-org-table-places widths left unit))
          (start (plist-get prep :beg)) (rows (plist-get prep :rows)))
     (pcase-dolist (`(,beg . ,end) (alist-get window romacs-org-table--ranges))
