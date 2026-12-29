@@ -225,30 +225,50 @@ scheduled."
 (defconst gnosis-dashboard--themata-tags
   "(SELECT '(' || GROUP_CONCAT(tag, ' ') || ')' FROM thema_tag WHERE thema_id = t.id)")
 
+(defconst gnosis-dashboard--list-order
+  (let ((size "CASE WHEN substr(rest,1,1) = '\"' THEN
+                1 + instr(replace(replace(substr(rest,2), char(92,92), '__'), char(92,34), '__'), '\"')
+              ELSE instr(rest || ' ', ' ') - 1 END"))
+    ;; Mask escaped backslashes and quotes only while measuring a token.
+    ;; Read the original text so a quoted \"nil\" stays distinct from nil.
+    (format
+     "(WITH RECURSIVE items(token,rest) AS (
+         SELECT '', substr(v,2,length(v)-2)
+         UNION ALL
+         SELECT substr(rest,1,%s), ltrim(substr(rest,1+%s))
+           FROM items WHERE rest <> '')
+       SELECT coalesce(group_concat(nullif(trim(
+                CASE WHEN substr(token,1,1) = '\"' THEN substr(token,2,length(token)-2)
+                     ELSE token END), ''), ', '), '')
+         FROM items WHERE token <> 'nil')" size size))
+  "SQL for the nonblank elements of serialized list v, in display order.")
+
 (defun gnosis-dashboard--text-order (column)
   "SQL key for a serialized string or string list in COLUMN.
-Remove only the outer delimiters, keeping punctuation in the text.
-Each recursive step replaces one described link with its label, so
-the shortest result is the displayed text.  Only sorting uses this key."
+Each step consumes one link, preserving bare links and using the label
+of described links.  Only sorting uses this key."
   (format
    "(WITH RECURSIVE raw(v) AS (SELECT coalesce(%s, '')),
       cell(s) AS (
-        SELECT CASE WHEN substr(v,1,2) = '(\"' THEN
-                      replace(substr(v,3,length(v)-4), '\" \"', ', ')
+        SELECT CASE WHEN v = 'nil' THEN ''
+                    WHEN substr(v,1,1) = '(' THEN %s
                     WHEN substr(v,1,1) = '\"' THEN substr(v,2,length(v)-2)
                     ELSE cast(v AS text) END FROM raw),
       plain(s) AS (
         SELECT replace(replace(s, char(92,34), char(34)), char(92,92), char(92)) FROM cell),
-      labels(s) AS (
-        SELECT replace(replace(s, char(10), ' '), char(9), ' ') FROM plain
+      labels(done,s) AS (
+        SELECT '', replace(replace(s, char(10), ' '), char(9), ' ') FROM plain
         UNION ALL
-        SELECT substr(s,1,instr(s,'[[')-1) ||
-               substr(s,instr(s,'][')+2,instr(s,']]')-instr(s,'][')-2) ||
+        SELECT done || CASE WHEN instr(s,'[[') > 0
+                             AND instr(s,'][') > instr(s,'[[')+2
+                             AND instr(s,']]') >= instr(s,'][')+2
+                        THEN substr(s,1,instr(s,'[[')-1) ||
+                             substr(s,instr(s,'][')+2,instr(s,']]')-instr(s,'][')-2)
+                        ELSE substr(s,1,instr(s,']]')+1) END,
                substr(s,instr(s,']]')+2)
-          FROM labels WHERE instr(s,'[[') > 0
-                        AND instr(s,'][') > instr(s,'[[')+2
-                        AND instr(s,']]') >= instr(s,'][')+2)
-    SELECT s FROM labels ORDER BY length(s) LIMIT 1)" column))
+          FROM labels WHERE instr(s,']]') > 0)
+    SELECT done || s FROM labels WHERE instr(s,']]') = 0)"
+   column gnosis-dashboard--list-order))
 
 (defconst gnosis-dashboard--due-order
   "CASE WHEN s.suspended = 1 THEN 'Suspended' WHEN s.reps = 0 THEN 'New'
