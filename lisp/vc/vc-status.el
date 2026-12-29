@@ -613,7 +613,9 @@ a file's line, the full review dashboard, or toggle a section."
   (if (vc-status-worktrees-at-point)
       (vc-status-worktrees-status)
     (let ((file (or (vc-change-file-section) (user-error "Not on a file or worktree"))))
-      (find-file-other-window (vc-change-path (plist-get (romacs-section-data file) :file) (vc-status--root))))))
+      ;; Git runs for this view already: show the state, and start on a conflict.
+      (let ((vc-check-on-visit t))
+        (find-file-other-window (vc-change-path (plist-get (romacs-section-data file) :file) (vc-status--root)))))))
 
 (defun vc-status-copy ()
   "Copy the identifier at point: worktree branch, commit id, file or branch."

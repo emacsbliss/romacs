@@ -270,6 +270,7 @@ and load nothing when none is."
 (load "romacs-lint-live.el" nil t t)
 (load "float-sup.el" nil t t)
 (load "vc-hooks.el" nil t t)
+(load "vc-visit.el" nil t t)
 (load "ediff-hook.el" nil t t)
 (load "uniquify.el" nil t t)
 (load "electric.el" nil t t)
