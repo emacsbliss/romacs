@@ -271,6 +271,13 @@ WIDTH columns wide."
     (ask 'claude (claude-wire "make clean"))
     (should (eq (romacs-agent-board-approve) 'review))))
 
+(ert-deftest romacs-agent-board-first-drawn-in-another-window-keeps-buffer-point-on-a-thread ()
+  (romacs-agent-board-gallery-tests--with
+    (save-window-excursion
+      (set-window-buffer (split-window-right) (current-buffer))
+      (draw 55)
+      (should (equal (plist-get (romacs-list-row) :id) "asker")))))
+
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with

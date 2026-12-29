@@ -580,7 +580,7 @@ left point on, unless the user moves off it.  With nil, give up."
   (let* ((before (mapcar (lambda (win) (cons win (romacs-agent-board--window-id win)))
                          (romacs-list-windows buffer)))
          (empty (cl-loop for (win . id) in before unless id collect win))
-         (unplaced (and (not before) (not (romacs-list-row)))))
+         (unplaced (not (romacs-list-row))))
     (romacs-list-render buffer rows width reuse)
     (when-let* (((or empty unplaced))
                 (first (romacs-agent-board--first-thread))
