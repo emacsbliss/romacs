@@ -200,21 +200,24 @@ fn a_refused_layout_leaves_the_windows_as_they_were() {
     let before = show(&mut vm, state);
     assert!(before.starts_with("((#<window"), "{before}");
     for spec in [
-        "'horizontal", "(list 'diagonal (cons 1 wp-a) (cons 1 wp-group))",
-        "(list 'vertical (cons 0 wp-a) (cons 1 wp-group))", "(list 'vertical (cons 0.5 wp-a) (cons 1 wp-group))",
-        "(list 'vertical (cons 1 wp-p))", "(list 'vertical (cons 1 wp-a) (cons 1 wp-b))",
-        "(list 'vertical (cons 1 wp-a) (cons 1 wp-group) (cons 1 wp-c))", "(list 'vertical (cons 1 wp-a) (cons 1 wp-a) (cons 1 wp-c))",
-        "(list 'vertical (cons 1 wp-a) (cons 1 wp-b) (cons 1 (minibuffer-window)))",
-        "(list 'vertical (cons 1 wp-a) (cons 1 wp-group) (cons 1 wp-dead))",
-        "(let ((l (list (cons 1 wp-a)))) (setcdr l l) (cons 'vertical l))",
-        "(let ((l (list 'vertical (cons 1 wp-a) (cons 1 nil)))) (setcdr (nth 2 l) l) (setcdr (nth 1 l) l) l)",
-        "(list 'vertical (cons 9999 wp-a) (cons 1 wp-group))",
-        "(list 'vertical (cons 12 wp-a) (cons 1 wp-group))",
+        "'horizontal", "'(horizontal)", "(list 'diagonal nil (cons 1 wp-a) (cons 1 wp-group))",
+        "(list 'vertical nil (cons 0 wp-a) (cons 1 wp-group))", "(list 'vertical nil (cons 0.5 wp-a) (cons 1 wp-group))",
+        "(list 'vertical nil (cons 1 wp-p))", "(list 'vertical nil (cons 1 wp-a) (cons 1 wp-b))",
+        "(list 'vertical nil (cons 1 wp-a) (cons 1 wp-group) (cons 1 wp-c))", "(list 'vertical nil (cons 1 wp-a) (cons 1 wp-a) (cons 1 wp-c))",
+        "(list 'vertical nil (cons 1 wp-a) (cons 1 wp-b) (cons 1 (minibuffer-window)))",
+        "(list 'vertical nil (cons 1 wp-a) (cons 1 wp-group) (cons 1 wp-dead))",
+        "(let ((l (list (cons 1 wp-a)))) (setcdr l l) (cons 'vertical (cons nil l)))",
+        "(let ((l (list 'vertical nil (cons 1 wp-a) (cons 1 nil)))) (setcdr (nth 3 l) l) (setcdr (nth 2 l) l) l)",
     ] {
         assert!(show(&mut vm, &format!("(romacs--rearrange-window-tree wp-p {spec})")).starts_with("(sig (error"), "{spec} was not refused");
         assert_eq!(show(&mut vm, state), before, "{spec} changed the windows");
     }
-    assert!(show(&mut vm, "(romacs--rearrange-window-tree wp-a (list 'vertical (cons 1 wp-b) (cons 1 wp-c)))").starts_with("(sig (error"));
+    for weight in [9999, 12] {
+        let spec = format!("(list 'vertical nil (cons {weight} wp-a) (cons 1 wp-group))");
+        assert!(show(&mut vm, &format!("(romacs--rearrange-window-tree wp-p {spec})")).starts_with("(sig (user-error"), "{spec} was not refused");
+        assert_eq!(show(&mut vm, state), before, "{spec} changed the windows");
+    }
+    assert!(show(&mut vm, "(romacs--rearrange-window-tree wp-a (list 'vertical nil (cons 1 wp-b) (cons 1 wp-c)))").starts_with("(sig (error"));
 }
 
 /// Defects: a new combination has a stale share of its parent, so a later
@@ -225,7 +228,7 @@ fn a_new_layout_has_its_own_shares_and_retires_the_old_combination() {
     let split = format!("(progn {HSPLIT} (let* ((h (window-pixel-height wp-b)) (half (/ h 2))) \
          (set-window-new-pixel wp-b (- h half)) (setq wp-c (split-window-internal wp-b half nil 0.5) wp-group (window-parent wp-b))) nil)");
     assert_eq!(show(&mut vm, &split), "nil");
-    vm.eval_source("(romacs--rearrange-window-tree wp-p (list 'vertical (cons 3 (list 'horizontal (cons 1 wp-c) (cons 1 wp-a))) (cons 1 wp-b)))").unwrap();
+    vm.eval_source("(romacs--rearrange-window-tree wp-p (list 'vertical nil (cons 3 (list 'horizontal nil (cons 1 wp-c) (cons 1 wp-a))) (cons 1 wp-b)))").unwrap();
     vm.eval_source(&format!("(progn {JUNK} nil)")).unwrap();
     vm.collect_garbage();
     assert_eq!(

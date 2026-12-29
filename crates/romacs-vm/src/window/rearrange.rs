@@ -3,11 +3,25 @@
 use romacs_core::window_geometry::{self, PlanNode, Rect, SplitAxis, recombine_normal_share};
 
 use super::{Out, WindowKind, Windows, internal};
-use crate::{Result, Value, Vm, data::Object};
+use crate::{Result, Value, Vm, data::{LispString, Object}, prim::Fault};
+
+/// Why a layout is not taken.
+enum Refused {
+    /// Its windows are too small for it: nothing is wrong with the request.
+    Unfit,
+    Invalid(String),
+}
+
+impl<T: Into<String>> From<T> for Refused {
+    fn from(message: T) -> Self { Self::Invalid(message.into()) }
+}
+
+type Planned<T> = std::result::Result<T, Refused>;
 
 /// A combination as SPEC asks for it, with every child in its place.
 struct Combination {
     axis: SplitAxis,
+    limit: Value,
     rect: Rect,
     children: Vec<(Child, Rect)>,
 }
@@ -21,8 +35,10 @@ enum Child {
 impl Vm {
     /// Read SPEC and place it in RECT. ROOM is how many more nodes a layout
     /// can name, which ends the walk of a circular one.
-    fn plan_combination(&self, spec: Value, rect: Rect, room: &mut usize) -> Result<Combination> {
-        let (axis, mut entries) = self.cons_pair(spec).map_err(|_| "A layout is (AXIS (WEIGHT . NODE) ...)")?;
+    fn plan_combination(&self, spec: Value, rect: Rect, room: &mut usize) -> Planned<Combination> {
+        let malformed = |_| "A layout is (AXIS LIMIT (WEIGHT . NODE) ...)";
+        let (axis, tail) = self.cons_pair(spec).map_err(malformed)?;
+        let (limit, mut entries) = self.cons_pair(tail).map_err(malformed)?;
         let axis = match self.symbol_name_of(axis).as_deref() {
             Some("horizontal") => SplitAxis::Horizontal,
             Some("vertical") => SplitAxis::Vertical,
@@ -48,27 +64,27 @@ impl Vm {
                 Err(_) => Child::New(self.plan_combination(node, rect, room)?),
             };
             Ok((child, rect))
-        }).collect::<Result<_>>()?;
-        Ok(Combination { axis, rect, children })
+        }).collect::<Planned<_>>()?;
+        Ok(Combination { axis, limit, rect, children })
     }
 
     /// RECT cut along AXIS in proportion to WEIGHTS.
-    fn divide(&self, axis: SplitAxis, rect: Rect, weights: &[u32]) -> Result<Vec<Rect>> {
+    fn divide(&self, axis: SplitAxis, rect: Rect, weights: &[u32]) -> Planned<Vec<Rect>> {
         let node = |index, extent, children| PlanNode { index, width: extent, height: extent, axis, normal_lines: None, children };
         let total = weights.iter().try_fold(0u32, |sum, &weight| sum.checked_add(weight)).ok_or("A layout's weights are too large")?;
         let children = weights.iter().enumerate().map(|(i, &weight)| node(i + 1, weight, vec![])).collect();
         let mut placed = Vec::with_capacity(weights.len() + 1);
         window_geometry::plan_subtree_geometry(&node(0, total, children), rect, (0, 0), self.cell_size(), &mut placed)
-            .map_err(|_| "The windows do not fit in that layout")?;
+            .map_err(|_| Refused::Unfit)?;
         Ok(placed[1..].iter().map(|place| place.rect).collect())
     }
 
     /// Where each window COMBINATION keeps goes, with those inside it.
-    fn kept_geometry(&self, combination: &Combination, out: &mut Vec<(Value, Rect)>) -> Result<()> {
+    fn kept_geometry(&self, combination: &Combination, out: &mut Vec<(Value, Rect)>) -> Planned<()> {
         for (child, rect) in &combination.children {
             match child {
                 Child::Kept(window) => self.plan_window_geometry(*window, *rect, (0, 0), self.cell_size(), out)
-                    .map_err(|_| "The windows do not fit in that layout")?,
+                    .map_err(|_| Refused::Unfit)?,
                 Child::New(nested) => self.kept_geometry(nested, out)?,
             }
         }
@@ -97,8 +113,7 @@ impl Vm {
                 Child::New(nested) => {
                     let c = self.allocate_window(Value::NIL)?;
                     self.install_combination(c, frame, nested)?;
-                    // Along its parent's axis it would otherwise dissolve in a later delete.
-                    self.window_mut(c)?.combination_limit = Value::from_bool(nested.axis == plan.axis);
+                    self.window_mut(c)?.combination_limit = nested.limit;
                     c
                 }
             };
@@ -113,12 +128,23 @@ impl Vm {
         let w = self.window_mut(v)?;
         w.frame = frame;
         w.kind = if horizontal { WindowKind::Horizontal } else { WindowKind::Vertical };
-        w.children = children;
+        w.children.clone_from(&children);
         w.set_rect(plan.rect);
+        children.into_iter().try_for_each(|c| self.keep_nested(c))
+    }
+
+    /// A combination on its parent's axis would dissolve in a later delete:
+    /// limit V if it is one.
+    fn keep_nested(&mut self, v: Value) -> Result<()> {
+        let w = self.window(v)?;
+        if w.children.is_empty() || w.parent == Value::NIL || w.combination_limit != Value::NIL { return Ok(()); }
+        if self.window(w.parent)?.horizontal() == w.horizontal() {
+            self.window_mut(v)?.combination_limit = Value::TRUE;
+        }
         Ok(())
     }
 
-    fn rearrange_combination(&mut self, root: Value, spec: Value) -> Result<()> {
+    fn rearrange_combination(&mut self, root: Value, spec: Value) -> Planned<()> {
         let mut leaves = vec![];
         self.window_leaves(root, &mut leaves)?;
         let (rect, frame) = { let w = self.window(root)?; (w.rect(), w.frame) };
@@ -133,6 +159,7 @@ impl Vm {
         // Everything is checked: from here on nothing fails.
         let replaced = self.replaced_combinations(root, &geometry)?;
         self.install_combination(root, frame, &plan)?;
+        self.keep_nested(root)?;
         self.apply_window_geometry(geometry)?;
         for v in replaced {
             self.window_mut(v)?.children = vec![];
@@ -149,7 +176,14 @@ impl Windows<'_> {
     /// between them that SPEC spells out anew are replaced.
     pub(crate) fn rearrange_window_tree(&mut self, root: Value, spec: Value) -> Out {
         let root = self.valid(root)?;
-        self.vm.rearrange_combination(root, spec).map_err(internal)?;
+        self.vm.rearrange_combination(root, spec).map_err(|refused| match refused {
+            Refused::Unfit => {
+                let message = LispString::new("The windows do not fit in that layout");
+                let message = self.vm.allocate_object(Object::String(Box::new(message)));
+                Fault::Signal(self.vm.intern("user-error"), self.vm.list_value(&[message]))
+            }
+            Refused::Invalid(message) => internal(message),
+        })?;
         Ok(Value::NIL)
     }
 }

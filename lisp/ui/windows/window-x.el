@@ -30,7 +30,8 @@
 ;;; Code:
 
 ;; A layout is what `romacs--rearrange-window-tree' takes: a window, moved as
-;; it is, or (AXIS (PIXELS . LAYOUT) ...), a combination along AXIS.
+;; it is, or (AXIS LIMIT (PIXELS . LAYOUT) ...), a combination along AXIS with
+;; LIMIT as its `window-combination-limit'.
 
 (defun window--layout (window)
   "Return the layout of WINDOW, an atomic window group as one window."
@@ -44,28 +45,29 @@
                       (window--layout child))
                 children)
           (setq child (window-next-sibling child)))
-        (cons (if horizontal 'horizontal 'vertical) (nreverse children))))))
+        (cons (if horizontal 'horizontal 'vertical)
+              (cons (window-combination-limit window) (nreverse children)))))))
 
 (defun window--layout-turn (layout transpose &rest reversed)
   "Return LAYOUT with its combinations along the axes REVERSED in reverse order.
 With TRANSPOSE non-nil, also change the axis of every combination."
   (if (windowp layout)
       layout
-    (pcase-let* ((`(,axis . ,children) layout)
+    (pcase-let* ((`(,axis ,limit . ,children) layout)
                  (turned (mapcar (pcase-lambda (`(,pixels . ,child))
                                    (cons pixels (apply #'window--layout-turn child transpose reversed)))
                                  children)))
       (cons (if transpose (if (eq axis 'horizontal) 'vertical 'horizontal) axis)
-            (if (memq axis reversed) (nreverse turned) turned)))))
+            (cons limit (if (memq axis reversed) (nreverse turned) turned))))))
 
 (defun window--layout-replace (layout places)
   "Return LAYOUT with each window replaced by its associate in PLACES."
   (if (windowp layout)
       (alist-get layout places)
-    (cons (car layout)
-          (mapcar (pcase-lambda (`(,pixels . ,child))
-                    (cons pixels (window--layout-replace child places)))
-                  (cdr layout)))))
+    `(,(car layout) ,(cadr layout)
+      ,@(mapcar (pcase-lambda (`(,pixels . ,child))
+                  (cons pixels (window--layout-replace child places)))
+                (cddr layout)))))
 
 (defun window--rotate-interactive-arg ()
   "Return interactive window argument for window rotation commands."
@@ -132,7 +134,8 @@ you want to rotate windows within their frame's layout, consider using
 Signal an error if WINDOW is not a parent window or some descendants of
 WINDOW are of fixed size or atomic.  Also signal an error if
 `transpose-dedicated-windows' is nil and a descendant window is
-dedicated."
+dedicated.
+Parent windows inside WINDOW are made anew and lose their parameters."
   (interactive (list (window--rotate-interactive-arg)))
   (window--rearrange window t t 'vertical))
 
@@ -152,7 +155,8 @@ layout, consider using `rotate-windows-back' instead.
 Signal an error if WINDOW is not a parent window or one of WINDOW's
 descendants is of fixed size or atomic.  Also signal an error if
 `transpose-dedicated-windows' is nil and a descendant window is
-dedicated."
+dedicated.
+Parent windows inside WINDOW are made anew and lose their parameters."
   (interactive (list (window--rotate-interactive-arg)))
   (window--rearrange window t t 'horizontal))
 
@@ -168,7 +172,8 @@ Recursively flip the layout of WINDOW's child windows so that a child
 window on the right becomes a child window on the left and vice-versa.
 Every window keeps its size, and an atomic window group moves as one.
 Signal an error if WINDOW is not a parent window, is part of an atomic
-window or has side windows."
+window or has side windows.
+Parent windows inside WINDOW are made anew and lose their parameters."
   (interactive (list (window--rotate-interactive-arg)))
   (window--rearrange window nil nil 'horizontal))
 
@@ -183,7 +188,8 @@ Recursively flip the layout of WINDOW's child windows so that a child
 window on the top becomes a child window on the bottom and vice-versa.
 Every window keeps its size, and an atomic window group moves as one.
 Signal an error if WINDOW is not a parent window, is part of an atomic
-window or has side windows."
+window or has side windows.
+Parent windows inside WINDOW are made anew and lose their parameters."
   (interactive (list (window--rotate-interactive-arg)))
   (window--rearrange window nil nil 'vertical))
 
@@ -198,7 +204,8 @@ Recursively reorganize WINDOW's child windows so that each horizontal
 split becomes a vertical split and vice versa.  Signal an error if
 WINDOW is not a parent window or one of WINDOW's descendants is of fixed
 size or atomic.  Also signal an error if `transpose-dedicated-windows'
-is nil and a descendant window is dedicated."
+is nil and a descendant window is dedicated.
+Parent windows inside WINDOW are made anew and lose their parameters."
   (interactive (list (window--rotate-interactive-arg)))
   (window--rearrange window t t))
 
@@ -229,7 +236,8 @@ Rotating windows leaves the way a frame layout has been produced via
 splitting, deleting and resizing windows unaltered.  It only \"moves\"
 windows within that layout such that the space formerly occupied by any
 window is now occupied by the window preceding (following if REVERSE is
-non-nil) it in the cycling ordering.
+non-nil) it in the cycling ordering.  Parent windows inside WINDOW
+are made anew and lose their parameters.
 
 If you want to rotate the entire layout of windows, consider using the
 function `window-layout-rotate-clockwise' instead.  If you want to
@@ -267,7 +275,8 @@ Rotating windows backwards leaves the way a frame layout has been
 produced via splitting, deleting and resizing windows unaltered.  It
 only \"moves\" windows within that layout such that the space formerly
 occupied by any window is now occupied by the window following it in
-the cycling ordering.
+the cycling ordering.  Parent windows inside WINDOW
+are made anew and lose their parameters.
 
 If you want to rotate the entire layout of windows backwards, consider
 using the function `window-layout-rotate-anticlockwise' instead.  If you

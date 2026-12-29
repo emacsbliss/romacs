@@ -180,8 +180,8 @@
               (should (eq (selected-window) a))))
         (mapc #'kill-buffer buffers)))))
 
-;; Defects: a side window joins the layout, an atomic group comes apart, a fixed window
-;; changes size, or a refused command has already moved a window.
+;; Defects: a side window joins the layout, an atomic group comes apart, a fixed or dedicated
+;; window changes size, or a refused command has already moved a window.
 (ert-deftest window-layout-commands-keep-groups-sides-and-fixed-sizes ()
   (save-window-excursion
     (delete-other-windows)
@@ -218,7 +218,54 @@
             (should (equal (window-pixel-edges side) side-edges)))
           (walk-window-subtree (lambda (window) (set-window-parameter window 'window-atom nil)) group t)
           (funcall refused 'window-layout-transpose 'window-layout-rotate-anticlockwise 'rotate-windows-back)
-          (kill-buffer " *layout fixed*"))))))
+          (kill-buffer " *layout fixed*")
+          (set-window-dedicated-p fixed t)
+          (let ((transpose-dedicated-windows nil))
+            (funcall refused 'window-layout-transpose 'window-layout-rotate-clockwise 'rotate-windows))
+          (window-layout-flip-leftright)
+          (should (< (window-pixel-left fixed) (window-pixel-left above))))))))
+
+;; Defects: a combination turned onto its parent's axis dissolves with the window beside it,
+;; here into the side window's level, or a flip drops the limit of a protected group.
+(ert-deftest window-layout-commands-keep-combinations-from-merging ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (let* ((a (selected-window))
+             (side (display-buffer-in-side-window (current-buffer) '((side . left) (window-width . 10))))
+             (b (split-window a nil 'right))
+             (c (split-window b nil 'below)))
+        (with-selected-window b
+          (let ((current-prefix-arg '(4))) (call-interactively #'window-layout-transpose)))
+        (should (window-combined-p b t))
+        (delete-window a)
+        (should (eq (window-main-window) (window-parent b)))
+        (should (eq (window-parent b) (window-parent c)))
+        (window-layout-transpose)
+        (should (window-combined-p b))
+        (delete-window side))
+      (delete-other-windows)
+      (let* ((b (split-window nil nil 'below))
+             (c (split-window b nil 'right))
+             (d (let ((window-combination-limit t)) (split-window c nil 'below))))
+        (window-layout-flip-topdown)
+        (delete-window b)
+        (should (= (window-child-count (window-parent c)) 2))
+        (should (eq (window-next-sibling d) c))))))
+
+;; Defect: a layout command works on the selected frame's windows instead of its argument's.
+(ert-deftest window-layout-commands-reach-an-unselected-frame ()
+  (let* ((window (selected-window))
+         (frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 80) (height . 30))))
+         (a (frame-selected-window frame))
+         (b (split-window a nil 'right)))
+    (unwind-protect
+        (progn
+          (rotate-windows (window-main-window frame))
+          (should (< (window-pixel-left b) (window-pixel-left a)))
+          (should (eq (frame-selected-window frame) b))
+          (should (eq (selected-window) window)))
+      (delete-frame frame))))
 
 (ert-deftest romacs-delete-other-windows-preserves-subtree-height ()
   (save-window-excursion
