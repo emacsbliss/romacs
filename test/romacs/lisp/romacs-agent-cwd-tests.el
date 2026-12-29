@@ -220,9 +220,8 @@ local directory, every project is asked each time, and no remote host."
                    (setq asked 0)
                    (cl-letf (((symbol-function 'file-exists-p)
                               (lambda (file) (cl-incf asked) (funcall exists file))))
-                     (let ((chat (plist-get (romacs-agent-history--resolve-segment
-                                             session (list :harness 'claude :id id :config-dir home))
-                                            :path)))
+                     (let* ((seg (list :harness 'claude :id id :config-dir home))
+                            (chat (car (plist-get (romacs-agent-history--resolve-segment session seg) :paths))))
                        (when chat (should (equal (romacs-agent--claude-log-path session) chat)))
                        chat)))))
       (setf (romacs-agent-harness-session session) id)

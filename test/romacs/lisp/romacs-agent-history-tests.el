@@ -639,12 +639,12 @@ replacement prompt branching from the first."
       (delete-file file))))
 
 (defun romacs-agent-history-tests--paged-logs (session)
-  "SESSION's segment logs as (HARNESS . PATHS) when its plan is one paged
-harness, else nil."
+  "Return (HARNESS . PATHS) for a single paged harness in SESSION."
   (when-let* ((plan (romacs-agent-history-segment-plan session))
-              ((= (length plan) 1))
-              ((eq (plist-get (car plan) :kind) 'paged)))
-    (cons (plist-get (car plan) :harness) (plist-get (car plan) :paths))))
+              (harness (plist-get (car plan) :harness)))
+    (cl-loop for run in plan
+             unless (and (eq (plist-get run :harness) harness) (eq (plist-get run :kind) 'paged)) return nil
+             append (plist-get run :paths) into paths finally return (cons harness paths))))
 
 (ert-deftest romacs-agent-history-segments-write-append-and-derive ()
   ;; Launches write `segments' oldest first into manifest.json, updates append
@@ -1583,8 +1583,8 @@ chat opens and it resumes with that."
                                        :history (list :find (lambda (_dir id) (and (equal id "custom") file))
                                                       :page-records #'ignore))
           (should (equal (plist-get (romacs-agent-history--resolve-segment session '(:harness history-test :id "custom"))
-                                    :path)
-                         file))
+                                    :paths)
+                         (list file)))
           (should (romacs-agent--conversation-p session)))
       (delete-file file))))
 

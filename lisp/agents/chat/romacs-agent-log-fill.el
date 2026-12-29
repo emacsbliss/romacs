@@ -103,12 +103,25 @@ that has no log."
      (romacs-agent-log--plan-before-active session (romacs-agent-history-segment-plan session t) path)
      path (romacs-agent--value (gethash "logEnd" meta)))))
 
-(defun romacs-agent-log--prepare-plan (session plan)
-  "Prepare PLAN's newest page for SESSION as (DRAW . HANDLE)."
-  (let* ((run (cadr (romacs-agent-log--split-plan plan)))
-         (opened (and run (romacs-agent-log--open-run session run))))
-    (when (and plan (or (not run) (car opened) (cdr opened)))
-      (cons (lambda () (romacs-agent-log--draw-segment-plan session plan opened)) (cdr opened)))))
+(defun romacs-agent-log--prepare-plan (session plan &optional local)
+  "Read back to SESSION's newest page in PLAN, keeping missing rows.
+For a LOCAL chat with no page, prefer its journal when available."
+  (let ((left (reverse plan)) run opened missing)
+    (while (and left (not (or (car opened) (cdr opened))))
+      (setq run (pop left)
+            opened (romacs-agent-log--open-run session run))
+      (unless opened (push run missing)))
+    (let* ((before (nreverse left))
+           (harness (plist-get run :harness))
+           (page (and (or (car opened) (cdr opened)) opened))
+           (backup (and local (not page)
+                        (or (romacs-agent-log--fill-journal session)
+                            (and (romacs-agent-events-p session) (romacs-agent-log--prepare-records session))))))
+      (when (or plan backup)
+        (cons (lambda ()
+                (when backup (funcall (car backup)))
+                (romacs-agent-log--draw-segment-plan session before harness page missing))
+              (or (cdr page) (cdr backup)))))))
 
 (defun romacs-agent-log--prepare-ring (session snap)
   "Find a nonblank tail before changing the chat, returning (DRAW . HANDLE)."
@@ -555,8 +568,7 @@ harnesses it switched from, when its own keeps no log."
   (let* ((plan (unless live (romacs-agent-history-segment-plan session)))
          (paged (romacs-agent-history-paged-p (romacs-agent-harness session)))
          (page (or (and (not paged) (romacs-agent-log--fill-journal session))
-                   (and plan (romacs-agent-log--prepare-plan session plan))
-                   (and paged (romacs-agent-log--fill-journal session))
+                   (romacs-agent-log--prepare-plan session plan paged)
                    (and (not live) (romacs-agent-log--fill-unavailable session))
                    (romacs-agent-log--prepare-records session))))
     (cons (lambda () (funcall (car page)) (romacs-agent-log--sync-asks session)) (cdr page))))

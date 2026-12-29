@@ -363,10 +363,10 @@ A quit cancels the caller and is not a failure."
     read))
 
 (defun romacs-agent-history-gap (read &optional kind)
-  "Present a failed READ as one visible gap of KIND, else return READ."
-  (if (romacs-agent-history-failure-p read)
-      (list (list (list :type (or kind 'status) :text "Gap in history: unreadable log")))
-    read))
+  "Present a failed or gone READ as one visible gap of KIND, else return READ."
+  (let ((text (cond ((eq read 'gone) "History log missing")
+                    ((romacs-agent-history-failure-p read) "Gap in history: unreadable log"))))
+    (if text (list (list (list :type (or kind 'status) :text text))) read)))
 
 (defun romacs-agent-history-log-key (harness path)
   "The writable name of HARNESS's PATH, independent of compression."

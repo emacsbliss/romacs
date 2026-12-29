@@ -112,13 +112,15 @@ before its journal's page.")
 end read within `romacs-agent-task-read--budget', to where its harness
 has written it: (EVENTS . CUT), CUT whether history before them was left
 unread (the run's start, or runs before it); nil when the newest
-segment's is no log to read (missing, empty, its harness keeps none) or
-shows nothing yet: an older one is never taken for the current."
+segment has no named log or shows nothing yet. A named log that has
+vanished leaves a gap. An older one is never taken for the current."
   (when-let* ((run (car (last plan)))
+              ((eq (plist-get run :kind) 'paged))
               (harness (plist-get run :harness))
-              (read (romacs-agent-history-open-run run :budget (romacs-agent-task-read--budget)
-                                                   :session session :current t)))
-    (if (romacs-agent-history-failure-p read)
+              (read (or (romacs-agent-history-open-run run :budget (romacs-agent-task-read--budget)
+                                                       :session session :current t)
+                        'gone)))
+    (if (or (eq read 'gone) (romacs-agent-history-failure-p read))
         (cons (car (romacs-agent-history-gap read 'gap)) t)
       (when (cdr read) (romacs-agent-history-close (cdr read)))
       (when (car read)
@@ -246,7 +248,7 @@ those, history in older segments is left out, and said to be."
         (let ((read (or (and (romacs-agent--live-host-p session) (romacs-agent-task-read--ring-events session))
                         (romacs-agent-task-read--kept-events session)
                         (list nil)))
-              (older (or (cdr plan) (cdr (plist-get (car plan) :paths)))))
+              (older (cdr plan)))
           (cons (car read) (or (cdr read) (and older t)))))))
 
 ;;; Items: events as T3 Code's timeline items
