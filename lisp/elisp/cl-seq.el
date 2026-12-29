@@ -1293,19 +1293,6 @@ Any element of TREE which matches is changed to NEW (via a call to `setcar').
               (cons a d)))
         tree))))
 
-(defun cl--nsublis-hash-rec (table tree)
-  "Substitute entries from hash TABLE into TREE destructively."
-  (while (consp tree)
-    (let ((entry (gethash (car tree) table)))
-      (if entry
-          (setcar tree (cdr entry))
-        (when (consp (car tree))
-          (cl--nsublis-hash-rec table (car tree)))))
-    (let ((entry (gethash (cdr tree) table)))
-      (if entry
-          (progn (setcdr tree (cdr entry)) (setq tree nil))
-        (setq tree (cdr tree))))))
-
 ;;;###autoload
 (defun cl-sublis (alist tree &rest cl-keys)
   "Perform substitutions indicated by ALIST in TREE (non-destructively).
@@ -1345,15 +1332,8 @@ Any matching element of TREE is changed via a call to `setcar'.
   (declare (important-return-value t))
   (cl--parsing-keywords (:test :test-not :key :if :if-not) ()
     (let ((hold (list tree))
-          (htest (and (not cl-if) (not cl-if-not)
-                      (length> alist 16)
-                      (cl--hashable-test cl-test cl-test-not cl-key))))
-      ;; Exclude `equal' in destructive mode: mutating cons cells in place
-      ;; can invalidate structural keys shared with ALIST.
-      (if (memq htest '(eq eql))
-          (cl--nsublis-hash-rec (cl--alist-to-hash alist htest) hold)
-        (let ((cl--alist alist))
-          (cl--nsublis-rec hold)))
+          (cl--alist alist))
+      (cl--nsublis-rec hold)
       (car hold))))
 
 (defun cl--nsublis-rec (tree)   ;Uses cl--alist cl-key/test*/if*.

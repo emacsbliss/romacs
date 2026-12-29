@@ -213,7 +213,22 @@
         (should (equal (error-message-string err)
                        (format-message
                         "Duplicate definition for key '%s' in keymap '%s'"
-                        "<purify-k-0>" 'purify-e2-dup)))))))
+                        "<purify-k-0>" 'purify-e2-dup))))))
+  ;; Verify :repeat expansion still emits enter/continue/exit/hints properties.
+  (let ((expanded (macroexpand-1
+                   '(defvar-keymap purify-e2-rep
+                      :doc "Rep"
+                      :repeat (:enter (rep-enter)
+                               :exit (rep-exit)
+                               :continue (rep-cont)
+                               :hints ((rep-a . "A")))
+                      "a" #'rep-a
+                      "b" #'rep-exit))))
+    (should (eq (car expanded) 'progn))
+    (should (member '(put 'rep-enter 'repeat-map 'purify-e2-rep) expanded))
+    (should (member '(put #'rep-a 'repeat-map 'purify-e2-rep) expanded))
+    (should-not (member '(put #'rep-exit 'repeat-map 'purify-e2-rep) expanded))
+    (should (member '(put 'rep-a 'repeat-hint '"A") expanded))))
 
 ;;; S6-6: cl-sublis and cl-nsublis
 
@@ -292,6 +307,25 @@
     (should (equal res '((b) (b) matched-cell (nil . dot-new))))
     (should (eq (nth 0 res) shared-val))
     (should (eq (nth 1 res) shared-val))))
+
+(ert-deftest purify-e2-cl-nsublis-shared-entry-and-key-callback ()
+  "Destructive `cl-nsublis' keeps linear semantics for shared entries and `:key'."
+  ;; E2-F1: mutating a cons cell shared with ALIST updates subsequent lookups.
+  (let* ((entry (cons 'a 'x))
+         (alist (cons entry (make-list 16 '(f . g))))
+         (tree (list entry 'a)))
+    (should (equal (cl-nsublis alist tree) '((x . x) a))))
+  ;; E2-F3: `:key' callbacks fire identically above the 16-entry threshold.
+  (let* ((key-calls 0)
+         (alist (purify-e2--pad-alist 20 (list (cons 1 'one) (cons 2 'two))))
+         (tree (list (cons 1 'a) (cons 2 'b) (cons 3 'c)))
+         (res (cl-nsublis alist tree
+                          :key (lambda (x)
+                                 (setq key-calls (1+ key-calls))
+                                 (car-safe x)))))
+    (should (eq res tree))
+    (should (equal res '(one two (3 . c))))
+    (should (> key-calls 0))))
 
 (ert-deftest purify-e2-cl-nsublis-equal-not-hash-corrupted ()
   "Destructive `cl-nsublis' with `:test equal' stays safe under in-place mutation."

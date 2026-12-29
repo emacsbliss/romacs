@@ -593,22 +593,53 @@ If MESSAGE (and interactively), message the result."
     (setq args (cdr args)))
   form)
 
-(defun keymap--make-seen (defs)
-  "Return a duplicate-key tracker for DEFS: a hash table when large, else a cell."
-  (if (length> defs 32)
-      (make-hash-table :test #'equal :size (/ (length defs) 2))
-    (cons nil nil)))
+(defun define-keymap--init (definitions)
+  "Parse leading keywords in DEFINITIONS and return (KEYMAP . REMAINING)."
+  (let (full suppress parent name prefix keymap)
+    (while (and definitions
+                (keywordp (car definitions))
+                (not (eq (car definitions) :menu)))
+      (let ((keyword (pop definitions)))
+        (unless definitions
+          (error "Missing keyword value for %s" keyword))
+        (let ((value (pop definitions)))
+          (pcase keyword
+            (:full (setq full value))
+            (:keymap (setq keymap value))
+            (:parent (setq parent value))
+            (:suppress (setq suppress value))
+            (:name (setq name value))
+            (:prefix (setq prefix value))
+            (_ (error "Invalid keyword: %s" keyword))))))
+    (when (and prefix (or full parent suppress keymap))
+      (error "A prefix keymap can't be defined with :full/:parent/:suppress/:keymap keywords"))
+    (when (and keymap full)
+      (error "Invalid combination: :keymap with :full"))
+    (let ((keymap (cond
+                   (keymap keymap)
+                   (prefix (define-prefix-command prefix nil name))
+                   (full (make-keymap name))
+                   (t (make-sparse-keymap name)))))
+      (when suppress
+        (suppress-keymap keymap (eq suppress 'nodigits)))
+      (when parent
+        (set-keymap-parent keymap parent))
+      (cons keymap definitions))))
 
-(defun keymap--record-seen (seen key)
-  "Record KEY in SEEN and return non-nil if KEY was already recorded."
-  (if (hash-table-p seen)
-      (or (gethash key seen)
-          (progn (puthash key t seen) nil))
-    (let ((keys (car seen)))
-      (if (member key keys)
-          t
-        (setcar seen (cons key keys))
-        nil))))
+(defun define-keymap--set-hashed (keymap definitions)
+  "Install KEY/DEFINITION pairs in KEYMAP using an `equal' hash table."
+  (let ((seen (make-hash-table :test #'equal :size (/ (length definitions) 2))))
+    (while definitions
+      (let ((key (pop definitions)))
+        (unless definitions
+          (error "Uneven number of key/definition pairs"))
+        (let ((def (pop definitions)))
+          (if (eq key :menu)
+              (easy-menu-define nil keymap "" def)
+            (when (gethash key seen)
+              (message "Duplicate definition for key: %S %s" key keymap))
+            (puthash key t seen)
+            (keymap-set keymap key def)))))))
 
 (defun define-keymap (&rest definitions)
   "Create a new keymap and define KEY/DEFINITION pairs as key bindings.
@@ -647,60 +678,68 @@ should be a MENU form as accepted by `easy-menu-define'.
 \(fn &key FULL PARENT SUPPRESS NAME PREFIX KEYMAP &rest [KEY DEFINITION]...)"
   (declare (indent defun)
            (compiler-macro define-keymap--compile))
-  (let (full suppress parent name prefix keymap)
-    ;; Handle keywords.
-    (while (and definitions
-                (keywordp (car definitions))
-                (not (eq (car definitions) :menu)))
-      (let ((keyword (pop definitions)))
-        (unless definitions
-          (error "Missing keyword value for %s" keyword))
-        (let ((value (pop definitions)))
-          (pcase keyword
-            (:full (setq full value))
-            (:keymap (setq keymap value))
-            (:parent (setq parent value))
-            (:suppress (setq suppress value))
-            (:name (setq name value))
-            (:prefix (setq prefix value))
-            (_ (error "Invalid keyword: %s" keyword))))))
+  (let ((keymap (if (and definitions
+                         (keywordp (car definitions))
+                         (not (eq (car definitions) :menu)))
+                    (let ((init (define-keymap--init definitions)))
+                      (setq definitions (cdr init))
+                      (car init))
+                  (make-sparse-keymap))))
+    ;; Do the bindings.
+    (if (length> definitions 32)
+        (define-keymap--set-hashed keymap definitions)
+      (let (seen-keys)
+        (while definitions
+          (let ((key (pop definitions)))
+            (unless definitions
+              (error "Uneven number of key/definition pairs"))
+            (let ((def (pop definitions)))
+              (if (eq key :menu)
+                  (easy-menu-define nil keymap "" def)
+                (when (member key seen-keys)
+                  ;; Since the keys can be computed dynamically, it can
+                  ;; very well happen that we get duplicate definitions
+                  ;; due to some unfortunate configuration rather than
+                  ;; due to an actual bug.  While such duplicates are
+                  ;; not desirable, they shouldn't prevent the users
+                  ;; from getting their job done.
+                  (message "Duplicate definition for key: %S %s" key keymap))
+                (push key seen-keys)
+                (keymap-set keymap key def)))))))
+    keymap))
 
-    (when (and prefix
-               (or full parent suppress keymap))
-      (error "A prefix keymap can't be defined with :full/:parent/:suppress/:keymap keywords"))
+(defun defvar-keymap--check-hashed (defs variable-name size)
+  "Signal an error if DEFS repeats a non-`:menu' key for VARIABLE-NAME."
+  (let ((seen (make-hash-table :test #'equal :size size)))
+    (while defs
+      (let ((key (pop defs)))
+        (pop defs)
+        (unless (eq key :menu)
+          (if (gethash key seen)
+              (error "Duplicate definition for key '%s' in keymap '%s'"
+                     key variable-name)
+            (puthash key t seen)))))))
 
-    (when (and keymap full)
-      (error "Invalid combination: :keymap with :full"))
-
-    (let ((keymap (cond
-                   (keymap keymap)
-                   (prefix (define-prefix-command prefix nil name))
-                   (full (make-keymap name))
-                   (t (make-sparse-keymap name))))
-          (seen-keys (keymap--make-seen definitions)))
-      (when suppress
-        (suppress-keymap keymap (eq suppress 'nodigits)))
-      (when parent
-        (set-keymap-parent keymap parent))
-
-      ;; Do the bindings.
-      (while definitions
-        (let ((key (pop definitions)))
-          (unless definitions
-            (error "Uneven number of key/definition pairs"))
-          (let ((def (pop definitions)))
-            (if (eq key :menu)
-                (easy-menu-define nil keymap "" def)
-              (when (keymap--record-seen seen-keys key)
-                ;; Since the keys can be computed dynamically, it can
-                ;; very well happen that we get duplicate definitions
-                ;; due to some unfortunate configuration rather than
-                ;; due to an actual bug.  While such duplicates are
-                ;; not desirable, they shouldn't prevent the users
-                ;; from getting their job done.
-                (message "Duplicate definition for key: %S %s" key keymap))
-              (keymap-set keymap key def)))))
-      keymap)))
+(defun defvar-keymap--repeat-props (variable-name defs repeat)
+  "Build `repeat-mode' property forms for VARIABLE-NAME from DEFS and REPEAT."
+  (let (props def)
+    (dolist (def (plist-get repeat :enter))
+      (push `(put ',def 'repeat-map ',variable-name) props))
+    (dolist (def (plist-get repeat :continue))
+      (push `(let ((val (get ',def 'repeat-continue)))
+               (when (listp val)
+                 (put ',def 'repeat-continue
+                      (cons ',variable-name val))))
+            props))
+    (while defs
+      (pop defs)
+      (setq def (pop defs))
+      (when (and (memq (car def) '(function quote))
+                 (not (memq (cadr def) (plist-get repeat :exit))))
+        (push `(put ,def 'repeat-map ',variable-name) props)))
+    (dolist (def (plist-get repeat :hints))
+      (push `(put ',(car def) 'repeat-hint ',(cdr def)) props))
+    (nreverse props)))
 
 (defmacro defvar-keymap (variable-name &rest defs)
   "Define VARIABLE-NAME as a variable with a keymap definition.
@@ -749,69 +788,38 @@ in the echo area.
 
 \(fn VARIABLE-NAME &key DOC FULL PARENT SUPPRESS NAME PREFIX KEYMAP REPEAT &rest [KEY DEFINITION]...)"
   (declare (indent 1))
-  (let ((opts nil)
-        doc repeat props)
-    (while (and defs
-                (keywordp (car defs))
-                (not (eq (car defs) :menu)))
+  (let ((opts nil) doc repeat props)
+    (while (and defs (keywordp (car defs)) (not (eq (car defs) :menu)))
       (let ((keyword (pop defs)))
-        (unless defs
-          (error "Uneven number of keywords"))
+        (unless defs (error "Uneven number of keywords"))
         (cond
-         ((eq keyword :doc)
-          (setq doc (pop defs)))
-         ((eq keyword :repeat)
-          (setq repeat (pop defs)))
+         ((eq keyword :doc) (setq doc (pop defs)))
+         ((eq keyword :repeat) (setq repeat (pop defs)))
          ((and (eq keyword :prefix) (eq (car defs) t))
-          (setq defs (cdr defs))
-          (push keyword opts)
-          (push `',variable-name opts))
-         (t
-          (push keyword opts)
-          (push (pop defs) opts)))))
-    (unless (zerop (% (length defs) 2))
-      (error "Uneven number of key/definition pairs: %s" defs))
-
-    (let ((defs defs)
-          (seen-keys (keymap--make-seen defs))
-          key)
-      (while defs
-        (setq key (pop defs))
-        (pop defs)
-        (when (and (not (eq key :menu))
-                   (keymap--record-seen seen-keys key))
-          (error "Duplicate definition for key '%s' in keymap '%s'"
-                 key variable-name))))
-
+          (setq defs (cdr defs)
+                opts (cons `',variable-name (cons keyword opts))))
+         (t (setq opts (cons (pop defs) (cons keyword opts)))))))
+    (let ((n-defs (length defs)))
+      (unless (zerop (% n-defs 2))
+        (error "Uneven number of key/definition pairs: %s" defs))
+      (if (> n-defs 32)
+          (defvar-keymap--check-hashed defs variable-name (/ n-defs 2))
+        (let ((defs defs) key seen-keys)
+          (while defs
+            (setq key (pop defs))
+            (pop defs)
+            (unless (eq key :menu)
+              (if (member key seen-keys)
+                  (error "Duplicate definition for key '%s' in keymap '%s'"
+                         key variable-name)
+                (push key seen-keys)))))))
     (when repeat
-      (let ((defs defs)
-            def)
-        (dolist (def (plist-get repeat :enter))
-          (push `(put ',def 'repeat-map ',variable-name) props))
-        (dolist (def (plist-get repeat :continue))
-          (push `(let ((val (get ',def 'repeat-continue)))
-                   (when (listp val)
-                     (put ',def 'repeat-continue
-                          (cons ',variable-name val))))
-                props))
-        (while defs
-          (pop defs)
-          (setq def (pop defs))
-          (when (and (memq (car def) '(function quote))
-                     (not (memq (cadr def) (plist-get repeat :exit))))
-            (push `(put ,def 'repeat-map ',variable-name) props)))
-        (dolist (def (plist-get repeat :hints))
-          (push `(put ',(car def) 'repeat-hint ',(cdr def)) props))))
-
+      (setq props (defvar-keymap--repeat-props variable-name defs repeat)))
     (let ((defvar-form
            `(defvar ,variable-name
               (define-keymap ,@(nreverse opts) ,@defs)
               ,@(and doc (list doc)))))
-      (if props
-          `(progn
-             ,defvar-form
-             ,@(nreverse props))
-        defvar-form))))
+      (if props `(progn ,defvar-form ,@props) defvar-form))))
 
 (defun make-non-key-event (symbol)
   "Mark SYMBOL as an event that shouldn't be returned from `where-is'."
