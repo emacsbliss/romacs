@@ -1539,15 +1539,17 @@ Timestamps in the headline will be ignored."
   :group 'org-agenda-time-grid
   :type 'boolean)
 
-(defcustom org-agenda-use-time-grid t
+(defcustom org-agenda-use-time-grid 'auto
   "Non-nil means show a time grid in the agenda schedule.
+With `auto', a view shows it unless its entries are rows, each with its time
+in the first column (`org-presentation-rows').
 A time grid is a set of lines for specific times (like every two hours between
 8:00 and 20:00).  The items scheduled for a day at specific times are
 sorted in between these lines.
 For details about when the grid will be shown, and what it will look like, see
 the variable `org-agenda-time-grid'."
   :group 'org-agenda-time-grid
-  :type 'boolean)
+  :type '(choice (const :tag "Unless entries are rows" auto) (const :tag "Yes" t) (const :tag "No" nil)))
 
 (defcustom org-agenda-time-grid
   (let ((graphical (and (display-graphic-p)
@@ -2580,7 +2582,7 @@ The following commands are available:
       :style toggle :selected org-agenda-include-deadlines
       :active (org-agenda-check-type nil 'agenda)]
      ["Use Time Grid" org-agenda-toggle-time-grid
-      :style toggle :selected org-agenda-use-time-grid
+      :style toggle :selected (org-agenda--time-grid-p)
       :active (org-agenda-check-type nil 'agenda)]
      "--"
      ["Show clock report" org-agenda-clockreport-mode
@@ -3985,6 +3987,8 @@ This function is called just before displaying the agenda.  If
 you want to add your own functions to the finalization of the
 agenda display, configure `org-agenda-finalize-hook'."
   (unless org-agenda-multi
+    ;; Rows drawn over the text have other columns than it has.
+    (remove-overlays (point-min) (point-max) 'org-presentation-row t)
     (let ((inhibit-read-only t))
       (save-excursion
 	(goto-char (point-min))
@@ -4075,6 +4079,7 @@ agenda display, configure `org-agenda-finalize-hook'."
 			   org-clock-hd-marker)
                 (setq ov (make-overlay (line-beginning-position)
                                        (1+ (line-end-position))))
+		(jit-lock-refontify (overlay-start ov) (overlay-end ov))
 		(overlay-put ov 'type 'org-agenda-clocking)
 		(overlay-put ov 'face 'org-agenda-clocking)
 		(overlay-put ov 'help-echo
@@ -4084,6 +4089,7 @@ agenda display, configure `org-agenda-finalize-hook'."
   "Unmark the current clocking task."
   (mapc (lambda (o)
 	  (when (eq (overlay-get o 'type) 'org-agenda-clocking)
+	    (jit-lock-refontify (overlay-start o) (overlay-end o))
 	    (delete-overlay o)))
 	(overlays-in (point-min) (point-max))))
 
@@ -7064,6 +7070,12 @@ The modified list may contain inherited tags, and tags matched by
 
 (defvar org-agenda-sorting-strategy) ;; because the def is in a let form
 
+(defun org-agenda--time-grid-p ()
+  "Whether `org-agenda-use-time-grid' asks for a grid in this view."
+  (if (eq org-agenda-use-time-grid 'auto)
+      (not (org-presentation-rows-p 'agenda))
+    org-agenda-use-time-grid))
+
 (defun org-agenda-add-time-grid-maybe (list ndays todayp)
   "Add a time-grid for agenda items which need it.
 
@@ -7071,7 +7083,7 @@ LIST is the list of agenda items formatted by `org-agenda-list'.
 NDAYS is the span of the current agenda view.
 TODAYP is t when the current agenda view is on today."
   (catch 'exit
-    (cond ((not org-agenda-use-time-grid) (throw 'exit list))
+    (cond ((not (org-agenda--time-grid-p)) (throw 'exit list))
 	  ((and todayp (member 'today (car org-agenda-time-grid))))
 	  ((and (= ndays 1) (member 'daily (car org-agenda-time-grid))))
 	  ((member 'weekly (car org-agenda-time-grid)))
@@ -9008,7 +9020,7 @@ When called with a prefix argument, include all archive files as well."
   "Toggle time grid in an agenda buffer."
   (interactive)
   (org-agenda-check-type t 'agenda)
-  (setq org-agenda-use-time-grid (not org-agenda-use-time-grid))
+  (setq org-agenda-use-time-grid (not (org-agenda--time-grid-p)))
   (org-agenda-redo)
   (org-agenda-set-mode-name)
   (message "Time-grid turned %s"
@@ -9025,7 +9037,7 @@ When called with a prefix argument, include all archive files as well."
 	      (if org-agenda-entry-text-mode " ETxt"   "")
 	      (if org-agenda-include-diary   " Diary"  "")
 	      (if org-agenda-include-deadlines " Ddl"  "")
-	      (if org-agenda-use-time-grid   " Grid"   "")
+	      (if (org-agenda--time-grid-p)  " Grid"   "")
 	      (if (and (boundp 'org-habit-show-habits)
 		       org-habit-show-habits)
 		  " Habit"   "")
@@ -10061,6 +10073,7 @@ When called programmatically, FORCE-DIRECTION can be `set', `up',
       (goto-char (point-max))
       (while (not (bobp))
 	(when (equal marker (org-get-at-bol 'org-marker))
+          (remove-overlays (line-beginning-position) (line-end-position) 'org-presentation-row t)
           (remove-text-properties (line-beginning-position)
 				  (line-end-position)
 				  '(display nil))

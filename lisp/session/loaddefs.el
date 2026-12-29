@@ -18234,6 +18234,11 @@ With a numeric prefix, show all headlines up to that level.
 (register-definition-prefixes "org-presentation-blocks" '("org-presentation-blocks-"))
 
 
+;;; Generated autoloads from ../org/org-presentation-rows.el
+
+(register-definition-prefixes "org-presentation-rows" '("org-presentation-rows-"))
+
+
 ;;; Generated autoloads from ../org/org-protocol.el
 
 (register-definition-prefixes "org-protocol" '("org-"))

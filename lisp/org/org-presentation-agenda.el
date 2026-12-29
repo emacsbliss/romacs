@@ -71,5 +71,7 @@ Only remap faces, leaving entries and their editing state intact."
             ((and active (not enable))
              (face-remap-remove-relative cookie))))))
 
+(add-hook 'org-display-agenda-functions #'org-display--agenda)
+
 (provide 'org-presentation-agenda)
 ;;; org-presentation-agenda.el ends here

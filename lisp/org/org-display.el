@@ -7,6 +7,10 @@
 (require 'romacs-ui-faces)
 
 (defvar org-hide-emphasis-markers)
+(defvar org-agenda-prefix-format)
+(defvar org-display-agenda-functions nil
+  "What presents the current agenda, or with nil shows it as Org made it.
+A library that has a part in it adds its function as it loads.")
 (defvar-local org-display--active nil)
 (defvar-local org-display--hide-markers nil)
 (defvar org-presentation-blocks--editing)
@@ -28,6 +32,28 @@ apply a local change in an existing buffer."
   :initialize #'custom-initialize-default
   :set #'org-display--set
   :safe #'booleanp)
+
+(defcustom org-presentation-rows t
+  "Show each agenda entry in one line that fits its window.
+It has when the entry is, a mark for its state (`org-presentation-rows-glyphs'),
+its heading, and at the right edge its priority, tags and file.  Only the
+look is another: the text stays as Org made it.  Entries in a prefix format
+of your own (`org-agenda-prefix-format') keep that.  Without
+`org-presentation' this does nothing."
+  :group 'org-appearance
+  :type 'boolean
+  :initialize #'custom-initialize-default
+  :set #'org-display--set
+  :safe #'booleanp)
+
+(defun org-presentation-default-prefix (view)
+  "The prefix format that Org itself has for the entries of the agenda VIEW."
+  (alist-get view (eval (car (get 'org-agenda-prefix-format 'standard-value)) t)))
+
+(defun org-presentation-rows-p (view)
+  "Whether the entries of the agenda VIEW are shown as rows."
+  (and org-presentation org-presentation-rows (listp org-agenda-prefix-format)
+       (equal (alist-get view org-agenda-prefix-format) (org-presentation-default-prefix view))))
 
 (defun org-presentation--local-faces ()
   "Make inherited face entries private before remapping them in place."
@@ -92,9 +118,9 @@ apply a local change in an existing buffer."
   (interactive)
   (cond
    ((derived-mode-p 'org-agenda-mode)
-    (when (or org-presentation (featurep 'org-presentation-agenda))
-      (require 'org-presentation-agenda)
-      (org-display--agenda org-presentation)))
+    (when (or org-presentation org-display-agenda-functions)
+      (require 'org-presentation-rows)
+      (run-hook-with-args 'org-display-agenda-functions org-presentation)))
    ((derived-mode-p 'org-mode)
     (cond ((and org-presentation (not org-display--active)) (org-display--setup))
           ((and (not org-presentation) org-display--active) (org-display--teardown))))))
