@@ -87,6 +87,57 @@ reverting a file, and does once a command asks; then saving stays current."
         (should (equal (substring-no-properties vc-mode) " Git-main")))
       (should-not (file-exists-p (expand-file-name "../ran"))))))
 
+(ert-deftest vc-visit-follows-a-link-between-work-trees ()
+  "A link in one work tree to a file of another is followed; a link within
+one, and a file reached by a link to its directory, are not."
+  (skip-unless (executable-find vc-git-program))
+  (vc-visit-tests--with-repo dir
+    (let ((vc-follow-symlinks t))
+      (vc-visit-tests--git "init" "-q" "-b" "outer" "..")
+      (make-symbolic-link (expand-file-name "file.txt") "../link.txt")
+      (make-symbolic-link "file.txt" "inner.txt")
+      (make-symbolic-link (directory-file-name dir) "../name")
+      (pcase-dolist (`(,path ,visits) '(("../link.txt" "file.txt") ("inner.txt" "inner.txt")
+                                        ("../name/file.txt" "../name/file.txt")))
+        (with-current-buffer (let ((find-file-visit-truename nil)) (find-file-noselect (expand-file-name path)))
+          (vc-visit-refresh)
+          (should (equal (buffer-file-name) (expand-file-name visits dir))))
+        (dolist (buffer (buffer-list))
+          (when (buffer-file-name buffer) (kill-buffer buffer))))
+      (should-not (file-exists-p (expand-file-name "../ran" dir))))))
+
+(ert-deftest vc-visit-directory-buffer-vouches-for-its-own-tree ()
+  "A VC Directory of the outer repository starts no Git in a nested one."
+  (skip-unless (executable-find vc-git-program))
+  (vc-visit-tests--with-repo dir
+    (vc-visit-tests--git "init" "-q" "-b" "outer" "..")
+    (with-temp-buffer
+      (setq default-directory (expand-file-name "../" dir))
+      (let ((vc-dir-buffers (list (current-buffer))))
+        (should-not (vc-visit-checked-p (expand-file-name "file.txt" dir)))
+        (should (vc-visit-checked-p (expand-file-name "other.txt")))))))
+
+(ert-deftest vc-visit-commands-check-an-open-conflict ()
+  "`vc-find-conflicted-file' starts on a conflict already open unchecked, and
+the menu of an unchecked or untracked file is the general one."
+  (skip-unless (executable-find vc-git-program))
+  (vc-visit-tests--with-repo dir
+    (vc-visit-tests--git "config" "--unset" "core.fsmonitor")
+    (vc-visit-tests--git "config" "commit.gpgsign" "false")
+    (dolist (step '(("side" "two\n") ("main" "three\n")))
+      (vc-visit-tests--git "checkout" "-q" (if (equal (car step) "side") "-b" "main") (if (equal (car step) "side") "side" "--"))
+      (write-region (cadr step) nil "file.txt" nil 'silent)
+      (vc-visit-tests--git "commit" "-qam" (car step)))
+    (call-process vc-git-program nil nil nil "merge" "side")
+    (save-window-excursion
+      (with-current-buffer (find-file-noselect (expand-file-name "file.txt"))
+        (should-not (bound-and-true-p smerge-mode))
+        (should (equal (vc-menu-map-filter '(keymap)) '(keymap))))
+      (find-file (expand-file-name "new.txt"))
+      (vc-find-conflicted-file)
+      (should (equal buffer-file-name (expand-file-name "file.txt" dir)))
+      (should (bound-and-true-p smerge-mode)))))
+
 (ert-deftest vc-visit-reads-what-git-has-checked-out ()
   "Branch, linked worktree and commit are read from files; a .git file
 naming another host or a pipe is not followed."

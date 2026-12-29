@@ -218,11 +218,9 @@ VC commands are globally reachable under the prefix \\[vc-prefix-map]:
   :version "31.1")
 
 (defun vc-turn-on-auto-revert-mode-for-tracked-files ()
-  "Turn on Auto Revert mode in buffers visiting VCS-tracked files."
-  ;; This should turn on Auto Revert mode whenever `vc-mode' is non-nil.
-  ;; We can't just check that variable directly because `vc-mode-line'
-  ;; may not have been called yet.
-  (when (vc-backend buffer-file-name)
+  "Turn on Auto Revert mode in buffers visiting files in a work tree.
+Tracked or not: this runs on every visit, so it must not start a program."
+  (when (and buffer-file-name (vc-visit-work-tree buffer-file-name))
     (auto-revert-mode 1)))
 
 (defmacro vc-error-occurred (&rest body)
@@ -1156,12 +1154,12 @@ they had none before."
   (if (and (symbolp orig-binding) (fboundp orig-binding))
       (setq orig-binding (indirect-function orig-binding)))
   (let ((ext-binding
-         (when vc-mode
-	   (vc-call-backend
-	    (if buffer-file-name
-		(vc-backend buffer-file-name)
-	      (vc-responsible-backend default-directory))
-	    'extra-menu))))
+         (when-let* ((vc-mode)
+                     (backend (if buffer-file-name
+		                  (and (vc-visit-checked-p buffer-file-name)
+                                       (vc-backend buffer-file-name))
+	                        (vc-responsible-backend default-directory))))
+	   (vc-call-backend backend 'extra-menu))))
     ;; Give the VC backend a chance to add menu entries
     ;; specific for that backend.
     (if (null ext-binding)
