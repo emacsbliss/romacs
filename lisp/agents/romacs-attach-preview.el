@@ -183,18 +183,18 @@ first `romacs-attach-view-text-bytes' of a text file, or a card."
         (cond
          (pixels
           (romacs-media-preview-image
-           (create-image path nil nil :scale 1 :width (car (romacs-attach--fit pixels width height (or zoom 1.0)))))
-          (insert "\n"))
+           (create-image path nil nil :scale 1 :width (car (romacs-attach--fit pixels width height (or zoom 1.0))))))
          ((romacs-media-preview-file-p path)
-          (romacs-media-preview-insert path width height (plist-get item :mime))
-          (insert "\n"))
+          (romacs-media-preview-insert path width height (plist-get item :mime)))
          ((string-prefix-p "text/" (plist-get item :mime))
           (insert-file-contents path nil 0 romacs-attach-view-text-bytes)
           (goto-char (point-max)))
-         (t (romacs-attach--card item) (insert "\n")))
+         (t (romacs-attach--card item)))
         (when romacs-attach--view
           (plist-put romacs-attach--view :image pixels)
           (plist-put romacs-attach--view :playable (romacs-media-preview-playable-p)))
+        ;; The keys have a line of their own, also under a file that ends in none.
+        (unless (bolp) (insert "\n"))
         (insert (romacs-attach--view-keys pixels (romacs-media-preview-playable-p)))
         (setq-local mode-line-format nil cursor-type nil)
         (setq buffer-read-only t)

@@ -143,20 +143,22 @@
                     (string-suffix-p "9\u00a0files" row))))))))
 
 ;; The longest line wrapped for want of its wrap mark's cell and pushed the
-;; keys, the last row, out of the viewer.
+;; keys, the last row, out of the viewer; a file without a final newline had
+;; them on its last line.
 (ert-deftest romacs-attach-viewer-shows-its-keys-under-a-longest-line ()
-  (let ((file (make-temp-file "viewer" nil ".txt" (concat "Notes\n" (make-string 50 ?x) "\nEnd")))
-        ;; A batch frame has a pixel a cell: a border of one.
-        (romacs-layer-glass nil) (romacs-attach--view nil))
-    (unwind-protect
-        (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame))
-          (setq romacs-attach--view (list :thing file :siblings (list file) :context nil :zoom 1.0))
-          (romacs-attach--view-show)
-          ;; Batch draws no mark and says of no row that it is in view: the
-          ;; line's 50 cells and the mark's, and four rows, the keys' last.
-          (let ((window (get-buffer-window romacs-attach--view-buffer t)))
-            (should (equal (cons (window-body-width window) (window-body-height window)) '(51 . 4)))))
-      (when (get-buffer romacs-attach--view-buffer) (kill-buffer romacs-attach--view-buffer))
-      (delete-file file))))
+  (dolist (end '("End" "End\n"))
+    (let ((file (make-temp-file "viewer" nil ".txt" (concat "Notes\n" (make-string 50 ?x) "\n" end)))
+          ;; A batch frame has a pixel a cell: a border of one.
+          (romacs-layer-glass nil) (romacs-attach--view nil))
+      (unwind-protect
+          (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame))
+            (setq romacs-attach--view (list :thing file :siblings (list file) :context nil :zoom 1.0))
+            (romacs-attach--view-show)
+            ;; Batch draws no mark and says of no row that it is in view: the
+            ;; line's 50 cells and the mark's, and five rows, the keys' last.
+            (let ((window (get-buffer-window romacs-attach--view-buffer t)))
+              (should (equal (cons (window-body-width window) (window-body-height window)) '(51 . 5)))))
+        (when (get-buffer romacs-attach--view-buffer) (kill-buffer romacs-attach--view-buffer))
+        (delete-file file)))))
 
 ;;; romacs-attach-tests.el ends here
