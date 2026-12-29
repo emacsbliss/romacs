@@ -128,6 +128,9 @@ BARS the glyphs of the longest bar.  LAYOUT is how they are drawn now, as
 (defconst vc-file-row--name-least 4
   "The columns each of a moved file's two names needs to be told at all.")
 
+(defconst vc-file-row--name-fair 12
+  "The columns the old name keeps, up to a third, where the new one is cut too.")
+
 (defconst vc-file-row--lead 4 "The columns before a row's path: its icon and status.")
 
 (defun vc-file-row--counts-width (entry)
@@ -189,8 +192,11 @@ where that has no room for both."
          (room (- width 3)))            ; Without the arrow.
     (cond ((<= (string-width path) width) nil)
           ((or (null old) (< room (* 2 vc-file-row--name-least))) (list (vc-file-row--elided path width)))
-          (t (let ((first (min (string-width old) (max (- room (string-width file)) vc-file-row--name-least)))
-                   (after (+ (length old) 3)))
+          (t (let* ((left (- room (string-width file)))
+                    (first (min (string-width old)
+                                (if (>= left vc-file-row--name-least) left
+                                  (max vc-file-row--name-least (min vc-file-row--name-fair (/ room 3))))))
+                    (after (+ (length old) 3)))
                (delq nil (list (vc-file-row--elided old first)
                                (when-let* ((cut (vc-file-row--elided file (- room first))))
                                  (cons (+ after (car cut)) (+ after (cdr cut)))))))))))

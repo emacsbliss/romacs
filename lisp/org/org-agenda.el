@@ -1045,8 +1045,9 @@ current item's tree, in an indirect buffer."
   :version "24.1"
   :type 'boolean)
 
-(defcustom org-agenda-show-outline-path t
+(defcustom org-agenda-show-outline-path nil
   "Non-nil means show outline path in echo area after line motion.
+It covers rows of the agenda at each step.
 
 If set to `title', show outline path with prepended document
 title.  Fallback to file name is no title is present."

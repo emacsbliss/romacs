@@ -25,7 +25,7 @@
     (let ((row (path-fit-tests--drawn)) (copied (filter-buffer-substring (pos-bol) (pos-eol))))
       (ert-info ((format "%s in %d: %s" major-mode columns row))
         (should (<= (string-width row) columns))
-        (should (string-suffix-p "itself.txt" row))
+        (should (string-suffix-p (if (>= columns 75) "/the_module_itself.txt" "itself.txt") row))
         (should (eq (> columns 150) (string-suffix-p path-fit-tests--path row)))
         ;; Copied and searched, it is whole.
         (should (string-suffix-p path-fit-tests--path copied))

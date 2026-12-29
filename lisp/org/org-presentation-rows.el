@@ -86,16 +86,17 @@ It is nil for words other than Org's own, which a row does not say."
   (let ((time "[ \t]*\\(\\+?[0-9]+:[0-9]+\\(?:[ap]m\\)?\\)")) (concat "\\`" time "\\(?:-" time "\\)?"))
   "A start, and an end if there is one, in an entry's `time'.")
 
-(defun org-presentation-rows--when (entry)
+(defun org-presentation-rows--when (entry &optional done)
   "When ENTRY, a line's properties, is, as (WHEN DUE END NOTE), each a text or nil.
 DUE is what WHEN, its time, has no room for, and NOTE how long was clocked, or
-which day of a range it is.  All is nil for words of the user's own before a
-planned entry."
+which day of a range it is.  Nothing is due any more once it is DONE.  All is
+nil for words of the user's own before a planned entry."
   (let* ((extra (or (plist-get entry 'extra) "")) (time (or (plist-get entry 'time) ""))
          (timed (string-match org-presentation-rows--times time))
          (start (and timed (match-string 1 time))) (end (and timed (match-string 2 time)))
          (planned (string-match-p "deadline\\|scheduled" (plist-get entry 'type)))
          (leader (if planned (org-presentation-rows--leader extra) ""))
+         (leader (if (and done (equal leader "due")) "" leader))
          (extra (if (member (plist-get entry 'type) '("timestamp" "block")) (replace-regexp-in-string "\\`\\[" "inactive " extra) extra))
          (words (unless planned (split-string extra "[ ()]+\\|:[ ]+\\|:\\'" t))))
     (when leader
@@ -159,16 +160,14 @@ text, for point to be at, and nothing."
   "The right edge of a row in WIDTH columns, nil for none.
 PARTS are a priority, that it is due, notes and tags, those there are, in ROOM
 columns or a third of the row.  FILE has a column of FILE-WIDTH in a wide
-window, and where there is nothing else is said in a narrower one.  In a narrow
-pane the heading needs the room, and only the first two stay."
+window, and is not said in a narrower one.  In a narrow pane the heading needs
+the room, and only the first two parts stay."
   (let* ((quiet (lambda (text) (propertize text 'face 'org-presentation-agenda-secondary)))
-         (file (or file ""))
          (said (romacs-truncate (string-join (delq nil (if (< width 50) (take 2 parts) parts)) (funcall quiet "  "))
                                 (or room (/ width 3)))))
     (cond ((>= width 100) (concat said (propertize "  " 'display (org-presentation-rows--space (1+ file-width) t))
-                                 (funcall quiet (romacs-truncate file file-width ?\s))))
-          ((not (string-empty-p said)) said)
-          ((and (>= width 60) (<= 1 (string-width (romacs-truncate file 12)) (or room 12))) (funcall quiet (romacs-truncate file 12))))))
+                                 (funcall quiet (romacs-truncate (or file "") file-width ?\s))))
+          ((not (string-empty-p said)) said))))
 
 (defun org-presentation-rows--tail (kept edge)
   "What is drawn after a row's heading: KEPT, the end of that, then EDGE."
@@ -221,8 +220,9 @@ Each piece takes one character, and the last what is left."
         (setq at next)))))
 
 (defun org-presentation-rows--cut (beg end room)
-  "Where the text shown from BEG to END passes ROOM columns, or nil."
-  (let (cut)
+  "Where the text shown from BEG to END passes ROOM columns, or nil.
+Not after a blank, which would part an ellipsis from its word."
+  (let ((from beg) cut)
     (while (and (not cut) (< beg end))
       (let ((next (next-single-char-property-change beg 'invisible nil end)))
         (unless (invisible-p beg)
@@ -230,7 +230,8 @@ Each piece takes one character, and the last what is left."
             (if-let* ((at (romacs--string-cut text room))) (setq cut (+ beg at))
               (cl-decf room (string-width text)))))
         (setq beg next)))
-    cut))
+    (when cut
+      (save-excursion (goto-char cut) (skip-chars-backward " \t" from) (point)))))
 
 (defun org-presentation-rows--shown (beg end)
   "The text shown from BEG to END, faces and all."
@@ -291,10 +292,10 @@ A line that a row could not say stays as Org made it."
          (txt (or (plist-get entry 'txt) "")) (habit (plist-get entry 'org-habit-p))
          ;; Org writes a habit's graph over its line's text.
          (facts (org-presentation-rows--parse (if habit txt (buffer-substring beg eol)) entry))
-         (state (plist-get facts :state)) (when (org-presentation-rows--when entry)))
+         (state (plist-get facts :state)) (done (org-presentation-rows--done-p state (plist-get entry 'org-not-done-regexp)))
+         (when (org-presentation-rows--when entry done)))
     (when (and when (equal state (plist-get (org-presentation-rows--parse txt entry) :state)))
-      (let* ((done (org-presentation-rows--done-p state (plist-get entry 'org-not-done-regexp)))
-             (face (if done 'org-presentation-agenda-secondary 'org-presentation-rows-heading))
+      (let* ((face (if done 'org-presentation-agenda-secondary 'org-presentation-rows-heading))
              (column (+ (org-presentation-rows--column dated) (plist-get facts :dots)))
              (urgent (if (org-presentation-rows--urgent-p entry done) 'org-presentation-agenda-imminent 'org-presentation-agenda-secondary))
              (lead (org-presentation-rows--lead (and dated (propertize (car when) 'face urgent))
@@ -350,7 +351,7 @@ where a heading, after a mark at COLUMN, would have fewer than 12 columns."
     (cl-flet ((place (room tags)
                 (let ((at (+ at (if (> room 0) (+ 2 room) 0))))
                   (when (>= (- width column 17 at) 0) `(,at ,room . ,tags)))))
-      (or (place (max bare (min (/ width 6) (max most (if (<= 60 width 99) (min 12 file) 0)))) t)
+      (or (place (max bare (min (/ width 6) most)) t)
           (place bare nil)))))
 
 (defun org-presentation-rows--put-habit (beg heading lead edge face room at)

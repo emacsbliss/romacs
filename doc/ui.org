@@ -1360,12 +1360,14 @@ list's banner and the mail home.
     as chips.  Priority, progress and dates stay as text.
   - Each agenda entry is one line that fits its window: when it is, a mark
     for its state (=org-presentation-rows-glyphs=), its heading, and at the
-    right edge its priority, tags and file.  Only the look differs from
+    right edge its priority, tags and, in a wide window, file.  Only the look differs from
     Org's.  The text and its properties, which commands and hooks read, are
     as Org made them.  A view with a prefix format of your own in
     =org-agenda-prefix-format= keeps that, and leaders or a keyword format of
     your own turn the rows off.  =G= shows the hours of the day,
-    and =(setopt org-agenda-use-time-grid t)= has them always.  To have
+    and =(setopt org-agenda-use-time-grid t)= has them always.
+    =(setopt org-agenda-show-outline-path t)= names the file and the headings
+    over an entry as you move to it.  To have
     Org's own lines, put =(setopt org-presentation-rows nil)= in your init.
   - Tables fit each window.  A thin line separates the header from the
     body.  Lines between body rows stay visible too.  Type in a table to

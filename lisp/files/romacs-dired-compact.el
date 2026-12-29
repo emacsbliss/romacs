@@ -27,6 +27,7 @@
 (defvar dired-hide-details-preserved-columns)
 (defvar dired-filename-display-length)
 (defvar dired-actual-switches)
+(defvar dired-subdir-regexp)
 (declare-function dired-hide-details-mode "dired" (&optional arg))
 (declare-function dired-hide-details-update-invisibility-spec "dired" ())
 (declare-function dired-move-to-filename "dired" (&optional raise-error eol))
@@ -208,6 +209,18 @@ One of a format not known shows as it is.  USUAL and NOW are as in
                (overlay-put overlay 'invisible (and hide 'romacs-dired-compact))
                (overlay-put overlay 'before-string (and hide dots))))))))))
 
+(defun romacs-dired-compact--draw-heading (columns)
+  "Draw point's line, a directory's name, to fit in COLUMNS.
+The space free there goes first, and then the middle of the name."
+  (let* ((start (match-beginning 1)) (end (match-beginning 2)) (free (get-text-property end 'display))
+         (room (- columns (- start (point)))))
+    (when (and (stringp free) (> (+ (string-width (buffer-substring start end)) (string-width free)) room))
+      (romacs-dired-compact--overlay end (1+ end) 'display ":"))
+    (pcase (romacs-truncate-middle-part (buffer-substring-no-properties start end) (max 1 (1- room)))
+      (`(,from . ,to)
+       (romacs-dired-compact--overlay (+ start from) (+ start to) 'invisible 'romacs-dired-compact
+                                      'before-string (truncate-string-ellipsis))))))
+
 (defun romacs-dired-compact--fontify (start end)
   "Draw the lines from START to END, as they come to show.
 Say which those are, whole ones, so that none is drawn for each of its parts."
@@ -219,7 +232,9 @@ Say which those are, whole ones, so that none is drawn for each of its parts."
           (goto-char start)
           (while (< (point) end)
             (let* ((bol (point)) (eol (pos-eol)) (name (and (not (invisible-p bol)) (dired-move-to-filename))))
-              (when (and name (> name (1+ bol))) (romacs-dired-compact--draw-row bol name eol usual now))
+              (cond ((and name (> name (1+ bol))) (romacs-dired-compact--draw-row bol name eol usual now))
+                    ((save-excursion (goto-char bol) (looking-at dired-subdir-regexp))
+                     (save-excursion (goto-char bol) (romacs-dired-compact--draw-heading romacs-dired-compact--columns-now))))
               (goto-char eol)
               (forward-line 1)))))
       `(jit-lock-bounds ,start . ,end))))

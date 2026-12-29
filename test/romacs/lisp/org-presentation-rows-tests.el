@@ -158,7 +158,8 @@ The line is the one whose Org text has TEXT."
   '(;; Text to find, the entry, and the row.  @N is the day N days from today.
     ("Sit" "* TODO Sit\nSCHEDULED: <@0 10:00-11:00>" "10:00 ○ Sit to 11:00 post")
     ("Hand in" "* TODO Hand in\nDEADLINE: <@0 15:00-16:00>" "15:00 ○ Hand in due to 16:00 post")
-    ("Handed" "* DONE Handed\nDEADLINE: <@0>" "due ✓ Handed post")
+    ("Handed" "* DONE Handed\nDEADLINE: <@0>" "✓ Handed post")
+    ("Given" "* DONE Given\nDEADLINE: <@0 12:00>" "12:00 ✓ Given post")
     ("Overdue" "* TODO Overdue\nDEADLINE: <@-400>" "1y late ○ Overdue post")
     ("Soon" "* NEXT Soon\nDEADLINE: <@3>" "in 3d ● Soon post")
     ("Often" "* TODO Often\nSCHEDULED: <@-2 +1w>" "2d ago ○ Often post")
@@ -226,7 +227,11 @@ The line is the one whose Org text has TEXT."
 Its row has the title and the date, both cut where FIT makes it narrow."
   (let ((day (org-presentation-rows-tests--day 1)) (title "Lengthy words on all there is to say of the room, twice over"))
     (cl-flet ((row () (cadar (org-presentation-rows-tests--rows '(("Lengthy" ""))))))
-      (search-forward "Lengthy")
+      ;; No blank parts an ellipsis from its word.
+      (funcall fit 41)
+      (should (equal (row) "○ Lengthy words on all there…"))
+      (funcall fit 120)
+      (should (equal (row) (format "○ %s post" title)))
       (org-agenda-set-tags "new" 'on)
       (should (equal (row) (format "○ %s new post" title)))
       (org-agenda-date-later 1)
@@ -264,6 +269,10 @@ Where FIT makes the rows narrow only the tags go."
     (let ((rows '(("Exercise" "○ Exercise daily !") ("Jog" "○ Jog ! #A"))))
       (should (equal (org-presentation-rows-tests--rows rows) rows)))
     (should (in-one-column-p))
+    ;; A file there would look like a tag.
+    (funcall fit 80)
+    (let ((rows '(("Often" "2d ago ○ Often") ("Under" "○ Under own"))))
+      (should (equal (org-presentation-rows-tests--rows rows) rows)))
     (funcall fit 120)))
 
 (provide 'org-presentation-rows-tests)

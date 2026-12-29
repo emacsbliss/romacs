@@ -171,6 +171,19 @@ done, and leave point where it went."
     (cl-letf (((symbol-function 'romacs--claim-text) (lambda () (romacs-fit-watch nil))))
       (romacs-fit--again))))
 
+(ert-deftest romacs-dired-compact-cuts-its-heading-to-its-room ()
+  "The space free goes before any of the directory's name."
+  (with-temp-buffer
+    (let ((start (progn (insert "  /srv/one/two/three:\n") (goto-char (point-min)) (+ (point) 2))))
+      (put-text-property (- (point-max) 2) (1- (point-max)) 'display ": (205 GiB available)")
+      (pcase-dolist (`(,columns ,free ,cut) '((60 t nil) (41 t nil) (40 nil nil) (22 nil nil) (21 nil nil) (20 nil t)))
+        (remove-overlays)
+        (should (looking-at dired-subdir-regexp))
+        (romacs-dired-compact--draw-heading columns)
+        (ert-info ((format "%d" columns))
+          (should (eq free (not (equal ":" (get-char-property (- (point-max) 2) 'display)))))
+          (should (eq cut (and (seq-find (lambda (overlay) (overlay-get overlay 'invisible)) (overlays-in start (point-max))) t))))))))
+
 (ert-deftest romacs-dired-compact-draws-a-name-of-two-lines ()
   (romacs-dired-compact-tests--with (list (concat (make-string 200 ?a) "\nb") "one")
     (should (string-match-p "\\`one 3B" (romacs-dired-compact-tests--row "one")))

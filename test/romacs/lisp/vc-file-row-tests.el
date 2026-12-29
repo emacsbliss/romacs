@@ -137,7 +137,11 @@ A row's own text, and what is copied from it, stay whole."
                    ;; The icon and status, an old name of four columns, the arrow.
                    (when (>= columns (+ 6 4 3 (length new))) (should (string-suffix-p (concat " → " new) row)))
                    (when (string-search old row) (should (string-search new row)))))
-       `((:file ,new :old ,old :status renamed))))))
+       `((:file ,new :old ,old :status renamed)))))
+  ;; Once the new one is cut too, the old one is still told.
+  (vc-file-row-tests--rows
+   50 (lambda (_file row &rest _) (should (string-match-p "docs/arch\\.md → src/.*…" row)))
+   `((:file "src/renamed/a_new_and_rather_long_name_for_it.txt" :old "docs/arch.md" :status renamed))))
 
 (ert-deftest vc-file-rows-in-a-third-of-a-small-frame ()
   "A pane of 19 columns, of which a list leaves the last three."
