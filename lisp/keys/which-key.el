@@ -1884,90 +1884,105 @@ Requires `which-key-compute-remaps' to be non-nil."
          (filter (plist-get plist :filter)))
     (if filter (funcall filter binding) binding)))
 
+(defun which-key--init-seen (start)
+  "Build an `equal' hash table of key descriptions already in START."
+  (let ((seen (make-hash-table :test #'equal)))
+    (dolist (binding start seen)
+      (when (consp binding)
+        (puthash (car binding) t seen)))))
+
+(defun which-key--describe-def (def)
+  "Return the unformatted description string for keymap binding DEF."
+  (let ((def (if (eq 'menu-item (car-safe def))
+                 (which-key--get-menu-item-binding def)
+               def)))
+    (cond
+     ((symbolp def) (which-key--compute-binding def))
+     ((keymapp def) "prefix")
+     ((functionp def)
+      (cond
+       ((eq 'lambda (car-safe def)) "lambda")
+       ((eq 'closure (car-safe def)) "closure")
+       (t "function")))
+     ((stringp def) def)
+     ((vectorp def) (key-description def))
+     ((and (consp def)
+           ;; looking for (STRING . DEFN)
+           (stringp (car def)))
+      (concat (when (keymapp (cdr-safe def)) "group:")
+              (car def)))
+     (t "unknown"))))
+
 (defun which-key--get-keymap-bindings-1
-    (keymap start &optional prefix filter all ignore-commands)
+    (keymap start &optional prefix filter all ignore-commands seen)
   "See `which-key--get-keymap-bindings'."
   (let ((bindings start)
         (prefix-map (if prefix (lookup-key keymap prefix) keymap)))
     (when (keymapp prefix-map)
-      (map-keymap
-       (lambda (ev def)
-         (let* ((key (vconcat prefix (list ev)))
-                (key-desc (key-description key)))
-           (cond
-            ((assoc key-desc bindings))
-            ((and (listp ignore-commands) (symbolp def) (memq def ignore-commands)))
-            ((or (string-match-p
-                  which-key--ignore-non-evil-keys-regexp key-desc)
-                 (eq ev 'menu-bar)))
-            ((and (keymapp def)
-                  (string-match-p which-key--evil-keys-regexp key-desc)))
-            ((and (keymapp def)
-                  (or all
-                      ;; event 27 is escape, so this will pick up meta
-                      ;; bindings and hopefully not too much more
-                      (eql ev 27)))
-             (setq bindings
-                   (which-key--get-keymap-bindings-1
-                    keymap bindings key nil all ignore-commands)))
-            (def
-             (let* ((def (if (eq 'menu-item (car-safe def))
-                             (which-key--get-menu-item-binding def)
-                           def))
-                    (binding
-                     (cons key-desc
-                           (cond
-                            ((symbolp def) (which-key--compute-binding def))
-                            ((keymapp def) "prefix")
-                            ((functionp def)
-                             (cond
-                              ((eq 'lambda (car-safe def)) "lambda")
-                              ((eq 'closure (car-safe def)) "closure")
-                              (t "function")))
-                            ((stringp def) def)
-                            ((vectorp def) (key-description def))
-                            ((and (consp def)
-                                  ;; looking for (STRING . DEFN)
-                                  (stringp (car def)))
-                             (concat (when (keymapp (cdr-safe def))
-                                       "group:")
-                                     (car def)))
-                            (t "unknown")))))
-               (when (or (null filter)
-                         (and (functionp filter)
-                              (funcall filter binding)))
-                 (push binding bindings)))))))
-       prefix-map))
+      (let ((seen (or seen (which-key--init-seen start))))
+        (map-keymap
+         (lambda (ev def)
+           (let* ((key (vconcat prefix (list ev)))
+                  (key-desc (key-description key)))
+             (cond
+              ((gethash key-desc seen))
+              ((and (listp ignore-commands) (symbolp def)
+                    (memq def ignore-commands)))
+              ((or (string-match-p
+                    which-key--ignore-non-evil-keys-regexp key-desc)
+                   (eq ev 'menu-bar)))
+              ((and (keymapp def)
+                    (string-match-p which-key--evil-keys-regexp key-desc)))
+              ((and (keymapp def)
+                    (or all
+                        ;; event 27 is escape, so this will pick up meta
+                        ;; bindings and hopefully not too much more
+                        (eql ev 27)))
+               (setq bindings
+                     (which-key--get-keymap-bindings-1
+                      keymap bindings key nil all ignore-commands seen)))
+              (def
+               (let ((binding (cons key-desc (which-key--describe-def def))))
+                 (when (or (null filter)
+                           (and (functionp filter)
+                                (funcall filter binding)))
+                   (puthash key-desc t seen)
+                   (push binding bindings)))))))
+         prefix-map)))
     bindings))
 
 (defun which-key--get-keymap-bindings
-    (keymap &optional start prefix filter all evil)
+    (keymap &optional start prefix filter all evil seen)
   "Retrieve top-level bindings from KEYMAP.
 PREFIX limits bindings to those starting with this key
 sequence.  START is a list of existing bindings to add to.  If ALL
 is non-nil, recursively retrieve all bindings below PREFIX.  If
-EVIL is non-nil, extract active evil bindings."
+EVIL is non-nil, extract active evil bindings.  SEEN is an
+optional `equal' hash table of key descriptions already present
+in START."
   (let ((bindings start)
         (ignore '(self-insert-command ignore ignore-event company-ignore))
         (evil-map
          (when (and evil (bound-and-true-p evil-local-mode))
            (lookup-key keymap (kbd (format "<%s-state>" evil-state))))))
     (when (keymapp evil-map)
-      (setq bindings (which-key--get-keymap-bindings-1
-                      evil-map bindings prefix filter all ignore)))
+      (setq seen (or seen (which-key--init-seen start))
+            bindings (which-key--get-keymap-bindings-1
+                      evil-map bindings prefix filter all ignore seen)))
     (which-key--get-keymap-bindings-1
-     keymap bindings prefix filter all ignore)))
+     keymap bindings prefix filter all ignore seen)))
 
 (defun which-key--get-current-bindings (&optional prefix filter)
   "Generate a list of current active bindings."
-  (let (bindings
+  (let ((bindings nil)
+        (seen (make-hash-table :test #'equal))
         (maps (nconc (current-active-maps t)
                      (mapcar #'symbol-value which-key-extra-keymaps))))
     (dolist (map maps bindings)
       (when (cdr map)
         (setq bindings
               (which-key--get-keymap-bindings
-               map bindings prefix filter))))))
+               map bindings prefix filter nil nil seen))))))
 
 (defun which-key--get-bindings (&optional prefix keymap filter recursive)
   "Collect key bindings.

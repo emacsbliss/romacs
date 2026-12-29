@@ -741,6 +741,15 @@ This is a keymap alist, determined by the current state
       ;; update `evil-mode-map-alist'
       (setq evil-mode-map-alist temp))))
 
+(defun evil--rassq-keymap-symbol (map alist)
+  "Return the first entry in ALIST whose cdr's symbol-value is `eq' to MAP."
+  (let (found)
+    (while (and alist (not found))
+      (let ((entry (pop alist)))
+        (when (eq map (symbol-value (cdr-safe entry)))
+          (setq found entry))))
+    found))
+
 (defun evil-mode-for-keymap (keymap &optional default)
   "Return the minor mode associated with KEYMAP.
 Return DEFAULT if no mode is found.
@@ -752,13 +761,8 @@ See also `evil-keymap-for-mode'."
     (or (when var
           (or (car (rassq var evil-global-keymaps-alist))
               (car (rassq var evil-local-keymaps-alist))))
-        (car (rassq map (mapcar #'(lambda (e)
-                                    ;; from (MODE-VAR . MAP-VAR)
-                                    ;; to (MODE-VAR . MAP)
-                                    (cons (car-safe e)
-                                          (symbol-value (cdr-safe e))))
-                                (append evil-global-keymaps-alist
-                                        evil-local-keymaps-alist))))
+        (car-safe (or (evil--rassq-keymap-symbol map evil-global-keymaps-alist)
+                      (evil--rassq-keymap-symbol map evil-local-keymaps-alist)))
         (car (rassq map minor-mode-map-alist))
         default)))
 
