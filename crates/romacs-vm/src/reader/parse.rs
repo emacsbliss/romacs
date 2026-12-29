@@ -57,6 +57,32 @@ fn delimiter(c: u32) -> bool {
 fn key_text(token: &[u8]) -> Result<&str> {
     std::str::from_utf8(token).map_err(|_| "reader token is not key text".into())
 }
+#[derive(Default)]
+struct Labels {
+    by_number: BTreeMap<i64, usize>,
+    /// Open `#N=` root slots and whether `#N#` referenced them before closing.
+    open: crate::HashMap<usize, bool>,
+}
+
+impl Labels {
+    fn open(&mut self, number: i64, slot: usize) {
+        self.by_number.insert(number, slot);
+        self.open.insert(slot, false);
+    }
+
+    fn reference(&mut self, number: i64) -> Option<usize> {
+        let slot = self.by_number.get(&number).copied()?;
+        if let Some(referenced) = self.open.get_mut(&slot) {
+            *referenced = true;
+        }
+        Some(slot)
+    }
+
+    fn close(&mut self, slot: usize) -> bool {
+        self.open.remove(&slot).unwrap_or(false)
+    }
+}
+
 /// One read: orchestration over the VM. Lisp (a function stream, `\N{NAME}`
 /// by name) runs only under GC, the permission; a read without one refuses it.
 struct Reader<'a, 'r, 'm, 'b, 'g> {
@@ -78,7 +104,7 @@ struct Reader<'a, 'r, 'm, 'b, 'g> {
     next_poll: usize,
     lookahead: Lookahead,
     error: Option<String>,
-    labels: BTreeMap<i64, usize>,
+    labels: Labels,
     /// The root of a `(CONDITION . DATA)` the read failed with, when known.
     signal: Option<usize>,
     /// Elements read, counted for the poll between them (`Reader::poll`).
@@ -293,12 +319,13 @@ impl Reader<'_, '_, '_, '_, '_> {
             }
             61 => {
                 let slot = self.m.leaf((), build::label);
-                self.labels.insert(number, slot);
+                self.labels.open(number, slot);
                 let value = self.form(depth + 1)?;
-                let built = self.m.leaf((slot, value), build::labelled);
+                let referenced = self.labels.close(slot);
+                let built = self.m.leaf((slot, value, referenced), build::labelled);
                 self.built(built)
             }
-            35 => match self.labels.get(&number).copied() {
+            35 => match self.labels.reference(number) {
                 Some(slot) => Ok(self.m.leaf(slot, build::reference)),
                 None => Err(self.syntax("undefined numbered reference")),
             },
@@ -578,7 +605,7 @@ impl<'a, 'r, 'm, 'b, 'g> Reader<'a, 'r, 'm, 'b, 'g> {
             next_poll: RUN_POLL,
             lookahead: Lookahead::Empty,
             error: None,
-            labels: BTreeMap::new(),
+            labels: Labels::default(),
             signal: None,
             steps: crate::quit::Steps::default(),
             #[cfg(test)]

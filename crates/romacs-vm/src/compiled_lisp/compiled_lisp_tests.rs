@@ -633,3 +633,99 @@ fn a_compile_that_found_no_compile_world_pauses_compiling() {
     assert!(built.may_compile() && !built.identity.paused());
     assert_eq!(built.identity(), Some("env"));
 }
+
+#[test]
+fn constant_coalescing_handles_properties_identity_cycles_collisions_and_dag_round_trip() {
+    let mut vm = Vm::new();
+
+    // Equal text with distinct text properties stay separate; identical properties coalesce
+    // to the earliest representative.
+    assert_eq!(
+        through_unit(
+            &mut vm,
+            r#"'(let ((a #("abc" 0 3 (face bold)))
+                       (b #("abc" 0 3 (face italic)))
+                       (c #("abc" 0 3 (face bold)))
+                       (d #("abc" 0 3 (face italic))))
+                   (list (eq a c) (eq b d) (not (eq a b))
+                         (get-text-property 0 'face a)
+                         (get-text-property 0 'face b)))"#
+        ),
+        "(t t t bold italic)"
+    );
+
+    // Repeated identical object (same Value) keeps identity without duplicate bucket entries.
+    vm.eval_source("(setq unit-shared-obj (list 'shared 1 2))").unwrap();
+    let repeated_same = "(let ((x unit-shared-obj)) (list 'let (list (list 'a (list 'quote x)) (list 'b (list 'quote x)) (list 'c (list 'quote x))) '(and (eq a b) (eq b c) (equal a '(shared 1 2)))))";
+    assert_eq!(through_unit(&mut vm, repeated_same), "t");
+
+    // Equal cyclic constants coalesce; distinct cyclic constants stay separate.
+    assert_eq!(
+        through_unit(
+            &mut vm,
+            "'(let ((a '#1=(x . #1#)) (b '#2=(x . #2#)) (c '#3=(y . #3#)))
+                (list (eq a b) (not (eq a c)) (eq a (cdr a)) (eq c (cdr c)) (car a) (car c)))"
+        ),
+        "(t t t t x y)"
+    );
+
+    // Hash collisions past SMALL_CONSTANTS promotion: vectors differing past SXHASH_MAX_LEN (7)
+    // collide in public_sxhash, and must preserve distinct values and earliest-representative
+    // coalescing in both Small and Hashed modes.
+    let v8 = vm.read_source_raw("[1 2 3 4 5 6 7 8]").unwrap().unwrap().0;
+    let v9 = vm.read_source_raw("[1 2 3 4 5 6 7 9]").unwrap().unwrap().0;
+    assert_eq!(vm.public_sxhash::<false>(v8), vm.public_sxhash::<false>(v9), "vectors past length 7 should collide");
+    assert_eq!(
+        through_unit(
+            &mut vm,
+            r#"'(let ((_p0 "pad-0") (_p1 "pad-1") (_p2 "pad-2") (_p3 "pad-3")
+                       (_p4 "pad-4") (_p5 "pad-5") (_p6 "pad-6") (_p7 "pad-7")
+                       (_p8 "pad-8") (_p9 "pad-9")
+                       (a [1 2 3 4 5 6 7 8])
+                       (b [1 2 3 4 5 6 7 9])
+                       (c [1 2 3 4 5 6 7 8])
+                       (d [1 2 3 4 5 6 7 9])
+                       (p1 #("dup" 0 3 (face bold)))
+                       (p2 #("dup" 0 3 (face italic)))
+                       (p3 #("dup" 0 3 (face bold)))
+                       (p4 #("dup" 0 3 (face italic))))
+                   (list (eq a c) (eq b d) (not (eq a b)) (aref a 7) (aref b 7)
+                         (eq p1 p3) (eq p2 p4) (not (eq p1 p2))
+                         (get-text-property 0 'face p1) (get-text-property 0 'face p2)))"#
+        ),
+        "(t t t 8 9 t t t bold italic)"
+    );
+
+    // Compiled cache round trip of a depth-22 quoted shared DAG (S5-1 + S5-3 integration).
+    let mut dag = vm.list_value(&[Value::TRUE, Value::TRUE]);
+    for _ in 0..22 {
+        dag = vm.list_value(&[dag, dag]);
+    }
+    let quote = vm.intern("quote");
+    let let_sym = vm.intern("let");
+    let d_sym = vm.intern("d");
+    let eq_sym = vm.intern("eq");
+    let head_fn = vm.intern("car");
+    let tail_fn = vm.intern("cdr");
+    let quoted_dag = vm.list_value(&[quote, dag]);
+    let d_bind = vm.list_value(&[d_sym, quoted_dag]);
+    let bind = vm.list_value(&[d_bind]);
+    let first_branch = vm.list_value(&[head_fn, d_sym]);
+    let rest_branch = vm.list_value(&[tail_fn, d_sym]);
+    let second_branch = vm.list_value(&[head_fn, rest_branch]);
+    let check = vm.list_value(&[eq_sym, first_branch, second_branch]);
+    let datum = vm.list_value(&[let_sym, bind, check]);
+    let form = vm.expansion_form(datum, 0).unwrap();
+    let mut names = unit::Names::default();
+    let bytes = Arc::new(vm.compile_unit(&form, NameSet::default(), &mut names).unwrap());
+    assert!(bytes.len() < 2048, "shared DAG unit should stay compact, got {} bytes", bytes.len());
+    let slots = Arc::new(names.names.iter().map(|n| vm.slot(n)).collect::<Vec<usize>>());
+    let mut reader = codec::Reader::new(&bytes);
+    let install = unit::Install { bytes: &bytes, slots: &slots, specials: &RefCell::default() };
+    let entry = install.unit(&mut vm, &mut reader).unwrap();
+    assert!(reader.done());
+    vm.install_lisp_prelude_raw().unwrap();
+    let result = vm.execute_raw(entry).unwrap();
+    vm.release_request_entry(entry);
+    assert_eq!(vm.display(result).unwrap(), "t");
+}

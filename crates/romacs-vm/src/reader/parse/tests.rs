@@ -338,3 +338,216 @@ fn a_string_reads_back_its_many_properties_in_order() {
     let circular = r##"(condition-case e (read "#(\"x\" 0 1 #1=(a 1 . #1#))") (error (car (cdr e))))"##;
     assert_eq!(evaluated(&mut vm, circular), r#""Reader cannot retain duplicate text property keys""#);
 }
+
+#[test]
+fn spellable_handles_shared_dags_depths_cycles_positions_and_source_rejection() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+
+    // Shared DAG reached at different depths (boundary 256: depth + height).
+    // Shared leaf `shared` has height 3: (((a))).
+    let a = vm.intern("a");
+    let l1 = vm.list_value(&[a]);
+    let l2 = vm.list_value(&[l1]);
+    let shared = vm.list_value(&[l2]);
+    let wrap = |vm: &mut Vm, mut v: Value, levels: usize| {
+        for _ in 0..levels {
+            v = vm.list_value(&[v]);
+        }
+        v
+    };
+    let quote = vm.intern("quote");
+    // Quote datum starts at depth 1: outer list is depth 1, its elements are depth 2.
+    // Wrapper of 251 levels puts `shared` at depth 2 + 251 = 253 => 253 + 3 = 256 (spellable).
+    // Wrapper of 252 levels puts `shared` at depth 2 + 252 = 254 => 254 + 3 = 257 (unspellable).
+    let ok_deep = wrap(&mut vm, shared, 251);
+    let ok_body = vm.list_value(&[shared, ok_deep]);
+    let ok_pair = vm.list_value(&[quote, ok_body]);
+    assert!(
+        matches!(vm.source_form(ok_pair, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::List(_))),
+        "shared DAG within depth 256 should remain spellable"
+    );
+    let too_deep = wrap(&mut vm, shared, 252);
+    let p1 = vm.list_value(&[shared, too_deep]);
+    let p2 = vm.list_value(&[too_deep, shared]);
+    for pair in [p1, p2] {
+        let quoted = vm.list_value(&[quote, pair]);
+        assert!(
+            matches!(vm.source_form(quoted, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Object(_))),
+            "shared DAG exceeding depth 256 on either branch must become Form::Object"
+        );
+    }
+
+    // Exponential shared DAG (depth 22 conses & vectors) resolves immediately as Form::Object
+    // without hanging or blowing up expanded Forms.
+    let mut cons_dag = vm.list_value(&[Value::TRUE, Value::TRUE]);
+    let mut vec_dag = vm.allocate_object(Object::Vector(vec![Value::TRUE, Value::TRUE]));
+    for _ in 0..22 {
+        cons_dag = vm.list_value(&[cons_dag, cons_dag]);
+        vec_dag = vm.allocate_object(Object::Vector(vec![vec_dag, vec_dag]));
+    }
+    let quoted_dag = vm.list_value(&[quote, cons_dag]);
+    assert!(matches!(vm.source_form(quoted_dag, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Object(_))));
+    assert!(matches!(vm.eval_datum_form(vec_dag).unwrap(), crate::Form::Object(_)));
+
+    // Unshared large flat list (> SPELLABLE_SHARED_NODES) must NOT be converted to Form::Object.
+    let mut flat = Value::NIL;
+    for i in 0..70_000_i64 {
+        flat = vm.alloc_cons(Value::integer(i).unwrap(), flat);
+    }
+    let quoted_flat = vm.list_value(&[quote, flat]);
+    assert!(
+        matches!(vm.source_form(quoted_flat, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::List(ref elts) if elts.len() == 70_000)),
+        "large unshared source list must keep Form::List spelling"
+    );
+
+    // Cyclic conses and vectors become Form::Object in both source quotes and eval vectors.
+    for src in [
+        "'#1=(a . #1#)",
+        "'#1=[#1#]",
+        "'#1=(a . [#1#])",
+        "'#1=[(a . #1#)]",
+        "'(a . #1=[#1#])",
+    ] {
+        let v = vm.read_source_raw(src).unwrap().unwrap().0;
+        assert!(
+            matches!(vm.source_form(v, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Object(_))),
+            "cyclic {src} should become Form::Object"
+        );
+    }
+    let cyc_vec = vm.read_source_raw("#1=[(a . #1#)]").unwrap().unwrap().0;
+    assert!(matches!(vm.eval_datum_form(cyc_vec).unwrap(), crate::Form::Object(_)));
+
+    // Positioned symbols in eval vectors, including nested inside backquote + quote + comma!
+    let sym = vm.intern("pos-sym");
+    let sympos = vm.make_symbol_with_pos(sym, Value::integer(7).unwrap());
+    let vec_pos = vm.allocate_object(Object::Vector(vec![sympos]));
+    assert!(matches!(vm.eval_datum_form(vec_pos).unwrap(), crate::Form::Object(_)));
+    let dotted_cell = vm.alloc_cons(a, sympos);
+    let dotted_pos = vm.allocate_object(Object::Vector(vec![dotted_cell]));
+    assert!(matches!(vm.eval_datum_form(dotted_pos).unwrap(), crate::Form::Object(_)));
+
+    // `` `',vec_pos ``: outer `(quote ...)` verifies Tree (positions=false), then `,` re-enters
+    // Eval(0), where `vec_pos` MUST still run positions=true and stay Form::Object.
+    let bq = vm.intern("`");
+    let comma = vm.intern(",");
+    let comma_expr = vm.list_value(&[comma, vec_pos]);
+    let quote_expr = vm.list_value(&[quote, comma_expr]);
+    let bq_quote_comma = vm.list_value(&[bq, quote_expr]);
+    let form = vm.eval_datum_form(bq_quote_comma).unwrap();
+    let crate::Form::List(outer) = form else { panic!("expected backquote list") };
+    let crate::Form::List(quoted_part) = &outer[1] else { panic!("expected quote list") };
+    let crate::Form::List(comma_part) = &quoted_part[1] else { panic!("expected comma list") };
+    assert!(matches!(comma_part[1], crate::Form::Object(_)), "positioned vector inside backquote/quote/comma must stay Form::Object");
+
+    // Source rejection: closures and positioned symbols (with flag off) inside quotes/vectors
+    // must still error with "source datum required" in Datum::Source.
+    let closure = vm.eval_source_raw("(lambda (x) x)").unwrap();
+    let closure_list = vm.list_value(&[closure]);
+    let quoted_closure = vm.list_value(&[quote, closure_list]);
+    assert!(vm.source_form(quoted_closure, 0).is_err(), "source_form must reject quoted closure");
+    let vec_closure = vm.allocate_object(Object::Vector(vec![closure]));
+    assert!(vm.source_form(vec_closure, 0).is_err(), "source_form must reject vector closure");
+    let sympos_list = vm.list_value(&[sympos]);
+    let quoted_sympos = vm.list_value(&[quote, sympos_list]);
+    assert!(vm.source_form(quoted_sympos, 0).is_err(), "source_form must reject positioned symbol when flag off");
+}
+
+#[test]
+fn reader_labels_preserve_nested_shadowing_errors_and_gc_barriers() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+
+    // Non-cons nested labels without internal backreferences, referenced later outside.
+    assert_eq!(
+        evaluated(&mut vm, r#"(let ((x (read "(#1=[1 #2=[2 #3=[3]]] #1# #2# #3#)")))
+            (list (eq (nth 0 x) (nth 1 x))
+                  (eq (aref (nth 0 x) 1) (nth 2 x))
+                  (eq (aref (aref (nth 0 x) 1) 1) (nth 3 x))))"#),
+        "(t t t)"
+    );
+
+    // Self-reference errors.
+    assert_eq!(
+        evaluated(&mut vm, r##"(condition-case e (read "#1=#1#") (invalid-read-syntax (car (cdr e))))"##),
+        r#""nonsensical self-reference""#
+    );
+    assert_eq!(
+        evaluated(&mut vm, r##"(condition-case e (read "#1=[#2=#2#]") (invalid-read-syntax (car (cdr e))))"##),
+        r#""nonsensical self-reference""#
+    );
+
+    // Duplicate / shadowed label numbers: outer open slot must STILL substitute even after
+    // an inner `#1=` overwrites `by_number[1]`.
+    assert_eq!(
+        evaluated(&mut vm, r##"(let ((v (read "#1=[#1# #1=[a]]")))
+            (list (eq (aref v 0) v) (equal (aref v 1) [a])))"##),
+        "(t t)"
+    );
+    assert_eq!(
+        evaluated(&mut vm, r#"(let* ((x (read "(#1=[#1=[#1#] #1#] #1#)"))
+                                      (outer (nth 0 x))
+                                      (inner (aref outer 0)))
+            (list (eq (aref inner 0) inner)
+                  (eq (aref outer 1) inner)
+                  (eq (nth 1 x) inner)
+                  (not (eq outer inner))))"#),
+        "(t t t t)"
+    );
+
+    // Aliased labels and nested cross-references across vectors, conses and records.
+    assert_eq!(
+        evaluated(&mut vm, r#"(let ((x (read "(#1=#2=[#1#] #1# #2#)")))
+            (list (eq (nth 0 x) (aref (nth 0 x) 0))
+                  (eq (nth 0 x) (nth 1 x))
+                  (eq (nth 0 x) (nth 2 x))))"#),
+        "(t t t)"
+    );
+    assert_eq!(
+        evaluated(&mut vm, r##"(let ((v (read "#1=[a (b . #1#) #s(tag #1# plain) #2=[#1#] #2#]")))
+            (list (eq (aref v 0) 'a)
+                  (eq (cdr (aref v 1)) v)
+                  (eq (aref (aref v 2) 1) v)
+                  (eq (aref (aref v 2) 2) 'plain)
+                  (eq (aref v 3) (aref v 4))
+                  (eq (aref (aref v 3) 0) v)))"##),
+        "(t t t t t t)"
+    );
+
+    // Force BOTH minor GC (old-to-young write barriers!) and moving GC during and after
+    // reading cyclic/shadowed `#N=` forms through a Lisp function stream.
+    let stream_expr = r#"(let* ((s "(#1=[a (b . #1#) #s(tag #1# plain) #2=[#1#] #2#] #1# #3=[#3# #3=[z]] #3#)")
+                                 (i 0)
+                                 (v (read (lambda (&optional c)
+                                            (if c (setq i (1- i))
+                                              (if (< i (length s)) (prog1 (aref s i) (setq i (1+ i))) nil))))))
+                            (setq r1-gc-keep v)
+                            (list (eq (nth 0 v) (nth 1 v))
+                                  (eq (cdr (aref (nth 0 v) 1)) (nth 0 v))
+                                  (eq (aref (aref (nth 0 v) 2) 1) (nth 0 v))
+                                  (eq (aref (aref (nth 0 v) 3) 0) (nth 0 v))
+                                  (eq (aref (nth 2 v) 0) (nth 2 v))
+                                  (eq (aref (nth 2 v) 1) (nth 3 v))))"#;
+    for (minor, moving) in [(true, false), (false, true), (true, true)] {
+        vm.set_gc_minor(minor);
+        vm.set_gc_moving(moving);
+        vm.set_gc_verify(true);
+        vm.set_gc_stress(1);
+        let res = evaluated(&mut vm, stream_expr);
+        vm.set_gc_stress(0);
+        // Trigger an explicit minor + full collection on the retained cyclic result.
+        let keep = vm.eval_source_raw("r1-gc-keep").unwrap();
+        let _ = vm.collect_minor(&[keep]);
+        let mut rooted = [keep];
+        vm.collect(&mut rooted);
+        vm.set_gc_verify(false);
+        assert_eq!(res, "(t t t t t t)", "minor={minor} moving={moving}");
+        assert_eq!(
+            evaluated(&mut vm, "(list (eq (cdr (aref (nth 0 r1-gc-keep) 1)) (nth 0 r1-gc-keep)) (eq (aref (aref (nth 0 r1-gc-keep) 2) 1) (nth 0 r1-gc-keep)) (eq (aref (nth 2 r1-gc-keep) 0) (nth 2 r1-gc-keep)))"),
+            "(t t t)",
+            "post-GC integrity failed for minor={minor} moving={moving}"
+        );
+    }
+    vm.set_gc_minor(false);
+    vm.set_gc_moving(false);
+}
