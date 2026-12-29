@@ -5298,7 +5298,8 @@ matching DATUM before creating a new reference."
                       org-html--numbered-math-environment-p))
     (list map-types predicate
           (and (boundp 'org-latex-math-environments-re)
-               (symbol-value 'org-latex-math-environments-re))))
+               (symbol-value 'org-latex-math-environments-re))
+          (not (null case-fold-search))))
    (t (list map-types predicate))))
 
 (defun org-export--ordinal-query-cached

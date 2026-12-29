@@ -245,7 +245,13 @@
                        '(:html-inline-image-rules (("file" . "\\.jpg\\'"))))))
             (should (string-match-p "Figure 1:" html))
             (should (string-match-p "Figure 2:" html))))
-      (setq org-link-parameters orig-params)))
+      (setq org-link-parameters orig-params)
+      (org-link-make-regexps)
+      (org-element-update-syntax))
+    ;; Verify derived link regexps and parser syntax were restored.
+    (let* ((pair (purify-e5--parse-export "[[e5img:example]]\n"))
+           (link (org-element-map (car pair) 'link #'identity (cdr pair) t)))
+      (should (equal (org-element-property :type link) "fuzzy"))))
   ;; In-place mutation of `:html-inline-image-rules' alist must also miss cache.
   (let* ((pair (purify-e5--parse-export "[[file:pic.png]]\n"))
          (tree (car pair))
@@ -257,6 +263,24 @@
     (should (= (org-export-get-ordinal img info nil #'org-html-standalone-image-p) 1))
     (setcdr (car rules) "\\.jpg\\'")
     (should-not (org-export-get-ordinal img info nil #'org-html-standalone-image-p))))
+
+(ert-deftest purify-e5-ox-math-ordinal-case-fold-search ()
+  "Math ordinal cache key respects `case-fold-search' across Equation/equation."
+  (let* ((doc (concat "\\begin{Equation}\nx = 1\n\\end{Equation}\n\n"
+                      "\\begin{equation}\ny = 2\n\\end{equation}\n"))
+         (pair (purify-e5--parse-export doc))
+         (tree (car pair))
+         (info (cdr pair))
+         (envs (org-element-map tree 'latex-environment #'identity info))
+         (e1 (nth 0 envs))
+         (e2 (nth 1 envs)))
+    (plist-put info :org-export--transcoding t)
+    (let ((case-fold-search nil))
+      (should-not (org-export-get-ordinal e1 info nil #'org-html--numbered-math-environment-p))
+      (should (= (org-export-get-ordinal e2 info nil #'org-html--numbered-math-environment-p) 1)))
+    (let ((case-fold-search t))
+      (should (= (org-export-get-ordinal e1 info nil #'org-html--numbered-math-environment-p) 1))
+      (should (= (org-export-get-ordinal e2 info nil #'org-html--numbered-math-environment-p) 2)))))
 
 (ert-deftest purify-e5-ox-ignore-list-interior-delq ()
   "Interior `delq' on `:ignore-list' invalidates radio, loc, and ordinal caches."
