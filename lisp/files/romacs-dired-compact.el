@@ -103,8 +103,9 @@ its month."
                 ((or (null year) (<= 0 age 186)) day) ; Half a year, as `ls' has it.
                 (t year)))
       (cond (year)
-            ((and (string-search name day)
-                  (= date (string-to-number (replace-regexp-in-string "[^0-9]" "" (string-replace name "" day)))))
+            ((let ((words (split-string day))) ; "1月" is no part of "11月".
+               (and (member name words)
+                    (= date (string-to-number (replace-regexp-in-string "[^0-9]" "" (string-join (remove name words)))))))
              time)
             (t day)))))
 

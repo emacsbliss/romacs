@@ -58,7 +58,10 @@
                                    file 85 (romacs-dired-compact--usual #o755) '(2026 12 29 "Dec")))))))))
   (pcase-dolist (`(,month . ,day) '(("Dec" . "Dec 29") ("Dez" . "29. Dez") ("12월" . "12월 29일") ("déc." . "29 déc.")))
     (should (equal (romacs-dired-compact--date day "11:06" nil `(2026 12 29 ,month)) "11:06"))
-    (should (equal (romacs-dired-compact--date day "11:06" nil `(2026 12 28 ,month)) day))))
+    (should (equal (romacs-dired-compact--date day "11:06" nil `(2026 12 28 ,month)) day)))
+  ;; A month in digits can end in another: neither is of the 12th.
+  (pcase-dolist (`(,month . ,day) '(("1月" . "11月  2") ("1월" . "11월  2일") ("2月" . "12月  2")))
+    (should (equal (romacs-dired-compact--date day "11:06" nil `(2027 1 12 ,month)) day))))
 
 (ert-deftest romacs-dired-compact-cuts-a-row-to-its-room ()
   "What is left of a row fits, and keeps what tells a name from the next."
