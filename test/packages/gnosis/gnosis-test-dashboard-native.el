@@ -261,6 +261,64 @@
     (gnosis-test-dashboard-native--drain)
     (gnosis-test-dashboard--assert-marks '(1 179))))
 
+(defun gnosis-test-dashboard-native--bulk-fixture ()
+  "Add targets spanning several pages and one outside the requested subset."
+  (cl-loop for id from 6 to 14
+           for group = (if (memq id '(8 9 10 11)) "other" "match")
+           do (gnosis-test--add-basic-thema
+               (format "Topic %d" id) "Answer" (list (format "old_%s%d" group id)) nil id)))
+
+(defun gnosis-test-dashboard-native--bulk-filter (filter)
+  "Apply FILTER through the dashboard key while only the first page is held."
+  (when filter
+    (cl-letf (((symbol-function 'romacs-list-read-filter)
+               (lambda (_before show) (funcall show filter))))
+      (call-interactively (key-binding (kbd "/")))))
+  (should (equal filter (romacs-list-rows-filter-text)))
+  (should-not (cdr (romacs-list-rows-held)))
+  (should-not gnosis-dashboard--selected-ids))
+
+(ert-deftest gnosis-dashboard-native-bulk-rename-pages ()
+  "Rename every matching tag across pages and leave excluded tags alone."
+  (dolist (filter '("match" nil))
+    (ert-info ((format "Filter %S" filter))
+      (gnosis-test-dashboard-native--with-view
+        (gnosis-test-dashboard-native--bulk-fixture)
+        (let ((romacs-list-rows-limit 2)
+              (answers (list "^old_" "new_")))
+          (gnosis-dashboard-output-tags (gnosis-get-tags-for-ids (number-sequence 6 13)))
+          (setq-local romacs-list-rows-slice 2)
+          (gnosis-test-dashboard-native--bulk-filter filter)
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers)))
+                    ((symbol-function 'y-or-n-p) #'always))
+            (call-interactively (key-binding (kbd "R"))))
+          (cl-loop for id from 6 to 14
+                   for other = (<= 8 id 11)
+                   for prefix = (if (or (= id 14) (and filter other)) "old" "new")
+                   do (should (equal (list (format "%s_%s%d" prefix (if other "other" "match") id))
+                                     (gnosis-get-tags-for-ids (list id))))))))))
+
+(ert-deftest gnosis-dashboard-native-bulk-link-pages ()
+  "Link matching themata across pages, including matches beyond a gap."
+  (dolist (filter '("match" nil))
+    (ert-info ((format "Filter %S" filter))
+      (gnosis-test-dashboard-native--with-view
+        (gnosis-test-dashboard-native--bulk-fixture)
+        (gnosis--insert-into 'nodes '(["topic" "topic.org" "Topic" "1" nil nil nil]))
+        (let ((romacs-list-rows-limit 2))
+          (gnosis-dashboard-output-themata (number-sequence 6 13))
+          (setq-local romacs-list-rows-slice 2)
+          (gnosis-test-dashboard-native--bulk-filter filter)
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Topic"))
+                    ((symbol-function 'gnosis-completing-read) (lambda (&rest _) "Topic"))
+                    ((symbol-function 'y-or-n-p) #'always))
+            (call-interactively (key-binding (kbd "b"))))
+          (should (equal (if filter '(6 7 12 13) (number-sequence 6 13))
+                         (mapcar #'car (gnosis-sqlite-select
+                                        gnosis-db "SELECT source FROM thema_links ORDER BY source"))))
+          (should (equal "[[id:topic][Topic]] 13" (gnosis-get 'keimenon 'themata '(= id 13))))
+          (should (equal "Topic 14" (gnosis-get 'keimenon 'themata '(= id 14)))))))))
+
 (ert-deftest gnosis-dashboard-native-failed-read-keeps-page ()
   "A locked query leaves the previous view usable and can be retried."
   (gnosis-test-dashboard-native--with-view

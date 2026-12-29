@@ -73,6 +73,57 @@ translate only IDs, never the keys used to move between pages."
                 (and (equal (car-safe stamp) (gnosis--today-int))
                      (romacs-rows-current-p sql (cdr stamp) read))))))
 
+(defun gnosis-dashboard--existing-themata (db ids)
+  "Keep the ordered IDS still in DB, independently of any display filter."
+  (if (or (null ids) (eq ids 'all)) ids
+    (mapcar #'car
+            (sqlite-select db "SELECT j.value FROM json_each(?) j
+                               CROSS JOIN themata t ON t.id = j.value
+                               JOIN scheduler_state s ON s.thema_id = t.id
+                               ORDER BY j.rowid"
+                           (list (gnosis-dashboard--json-ids ids))))))
+
+(defun gnosis-dashboard--matching-ids ()
+  "Read all IDs in the current order and filter without drawing more rows.
+Dashboard SQL sources are synchronous.  Even an empty filtered page
+can have a continuation key for the next group of candidates."
+  (let ((source (romacs-list-rows-source))
+        (view (romacs-list-rows-view))
+        (size (max 1 romacs-list-rows-slice))
+        (anchor 'first) stamp ids)
+    (while anchor
+      (let ((page (romacs-rows-ask source view anchor size #'ignore)))
+        (unless stamp (setq stamp (plist-get page :stamp)))
+        (unless (and (consp stamp) (equal stamp (plist-get page :stamp)))
+          (user-error "Dashboard changed while reading rows, refresh and retry"))
+        (dolist (row (plist-get page :rows))
+          (push (romacs-rows-id source row) ids))
+        (setq anchor (when (plist-get page :more)
+                       `(after nil . ,(plist-get page :last))))))
+    (unless (romacs-rows-current-p source stamp (float-time))
+      (user-error "Dashboard changed while reading rows, refresh and retry"))
+    (nreverse ids)))
+
+(defun gnosis-dashboard--target-ids (&optional all id)
+  "Return marked IDs matching the view, including those on unloaded pages.
+Without marks, return all matches if ALL, otherwise ID or the row at point.
+Refuse when the filter hides every mark.  Respect explicit narrowing."
+  (let ((marks gnosis-dashboard--selected-ids))
+    (or (cond
+         ((not (or all marks)) (ensure-list (or id (gnosis-dashboard--row-id))))
+         ;; Check an unfiltered selection without formatting the collection.
+         ((and marks (not (buffer-narrowed-p)) (not (romacs-list-rows-filter-text))
+               (romacs-list-rows-current-p))
+          (let ((members (symbol-value (nth 2 (gnosis-dashboard--view)))))
+            (if (eq members 'all)
+                (gnosis-dashboard--existing-themata gnosis-dashboard--database marks)
+              (gnosis-dashboard--keep marks members))))
+         (t
+          (let ((matches (if (buffer-narrowed-p) (gnosis-dashboard--shown-ids)
+                           (gnosis-dashboard--matching-ids))))
+            (if marks (gnosis-dashboard--keep marks matches) matches))))
+        (user-error "No visible rows selected"))))
+
 (defvar-local gnosis-dashboard--rows-source-function nil
   "Function of DB, requested IDs and marks returning (SOURCE IDS MARKS).")
 

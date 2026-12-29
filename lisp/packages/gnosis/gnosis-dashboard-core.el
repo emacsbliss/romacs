@@ -555,16 +555,6 @@ unmarked rows and the header."
   "The IDs drawn in the buffer, in display order, excluding hidden rows."
   (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)))
 
-(defun gnosis-dashboard--target-ids (&optional all id)
-  "The IDs a command acts on: the marked rows shown, else, with ALL, every
-row drawn (`gnosis-dashboard--shown-ids'), else ID or the row at point.  A
-marked row a filter hides is never acted on: with marks, but none
-shown, refuse."
-  (or (if gnosis-dashboard--selected-ids
-          (gnosis-dashboard--keep gnosis-dashboard--selected-ids (gnosis-dashboard--shown-ids))
-        (if all (gnosis-dashboard--shown-ids) (ensure-list (or id (gnosis-dashboard--row-id)))))
-      (user-error "No visible rows selected")))
-
 (defun gnosis-dashboard-mark-toggle ()
   "Toggle mark on the current item in the dashboard."
   (interactive)
