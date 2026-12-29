@@ -434,9 +434,12 @@ impl Vm {
         Ok(rows(reserved))
     }
 
-    /// The most pixels `max-mini-window-height` lets a mini-window on a frame
-    /// TOTAL pixels tall have: a line at least.
-    fn most_mini_height(&mut self, total: u32) -> Result<u32> {
+    /// The most pixels `max-mini-window-height` lets top-level frame ROOT's
+    /// mini-window have: a line at least.
+    fn most_mini_height(&mut self, root: Value) -> Result<u32> {
+        let native = self.top_geometry(root)?;
+        // A layer that hosts it stays inside the native window.
+        let total = if self.minibuffer_host(root).is_some() { native.host.1 } else { native.height };
         let line = self.window_state.line.max(1);
         let slot = self.known_slot(crate::known::Known::MaxMiniWindowHeight);
         let limit = self.variable_value(slot)?;
@@ -481,7 +484,7 @@ impl Vm {
         let spliced = self.splice_overlay_strings(mini, buffer, &text)?;
         let table = self.display_faces_for(mini, buffer)?;
         let [row, column] = self.default_cell(&table);
-        let most = self.most_mini_height(self.top_geometry(root)?.height)?;
+        let most = self.most_mini_height(root)?;
         let max_lines = (most / row).max(1);
         let starts = self.mini_row_starts(mini, buffer, (width, column), &spliced.text)?;
         let lines = starts.len();

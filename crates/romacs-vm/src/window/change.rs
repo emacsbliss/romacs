@@ -90,14 +90,17 @@ impl Windows<'_> {
                 None => (Value::NIL, Value::NIL),
             };
             let states = self.change_states(frame)?;
+            // A native window that clips its frame can change size alone.
+            let host = self.native_window(frame)?;
+            let resized = recorded.is_some_and(|entry| [3, 4].map(|n| self.change_nth(entry, n)) != host);
             let window_change = recorded.is_none() || !self.change_same(&states, old_states);
             let frame_selected_change = selected_frame_change && (frame == old_frame || frame == selected_frame);
             let frame_selected = self.vm.frame(frame).map_err(internal)?.selected;
             let selected_window_change = old_selected != frame_selected;
-            if !(window_change || frame_selected_change || selected_window_change) {
+            if !(window_change || resized || frame_selected_change || selected_window_change) {
                 continue;
             }
-            let (mut buffer_change, mut size_change, mut moved) = (false, false, false);
+            let (mut buffer_change, mut size_change, mut moved) = (false, resized, false);
             for state in &states {
                 let [window, buffer, ..] = *state;
                 let change = if window_change { self.window_change(state, old_states) } else { WindowChange::Unchanged };
@@ -118,8 +121,8 @@ impl Windows<'_> {
         Ok(self.vm.list_value(&plan))
     }
 
-    /// window.c `window_change_record`: each live frame's selected window and
-    /// its windows' states, then the selected window and frame.
+    /// window.c `window_change_record`: each live frame's selected window,
+    /// its windows' states and its native window's size, then the selected window and frame.
     pub(crate) fn window_change_record(&mut self) -> Out {
         let selected_frame = self.frame();
         let mut entries = vec![];
@@ -128,7 +131,8 @@ impl Windows<'_> {
             let states = self.change_states(frame)?;
             let states: Vec<Value> = states.iter().map(|state| self.vm.list_value(state)).collect();
             let states = self.vm.list_value(&states);
-            entries.push(self.vm.list_value(&[frame, selected, states]));
+            let [width, height] = self.native_window(frame)?;
+            entries.push(self.vm.list_value(&[frame, selected, states, width, height]));
         }
         let record = self.vm.list_value(&entries);
         let selected_window = self.vm.frame(selected_frame).map_err(internal)?.selected;
@@ -137,6 +141,13 @@ impl Windows<'_> {
             self.vm.set_var(slot, value);
         }
         Ok(Value::NIL)
+    }
+
+    /// Top-level FRAME's native window's width and height. A child frame's
+    /// never changes: its size is its own.
+    fn native_window(&self, frame: Value) -> std::result::Result<[Value; 2], Fault> {
+        let (width, height) = self.vm.frame(frame).map_err(internal)?.native.host;
+        Ok([Self::int(i64::from(width))?, Self::int(i64::from(height))?])
     }
 
     /// FRAME's live windows' states, in `window-list FRAME t` order from its
@@ -265,7 +276,7 @@ impl Vm {
     /// parameters, margins and fringes, whether their buffers show a mode or header
     /// line and where its pane header puts it, the frame's divider widths and
     /// pane header style, whether a window system is open, the faces' revision
-    /// the frame's line and column, the device scale). The numbers, then the objects,
+    /// the frame's line and column, the native window's size, the device scale). The numbers, then the objects,
     /// compared by `eq`: a collection that moves them leaves it as it was.
     fn window_change_signature(&mut self) -> Result<(Vec<u64>, Vec<Value>)> {
         let mut numbers = vec![self.display_state.face_revision, u64::from(self.window_state.line), u64::from(self.window_state.column),
@@ -274,7 +285,7 @@ impl Vm {
         let lines = [self.known_slot(Known::ModeLineFormat), self.known_slot(Known::HeaderLineFormat)];
         for frame in self.frames() {
             let Ok(f) = self.frame(frame) else { continue };
-            numbers.extend([u64::from(f.native.device_scale.to_bits()), u64::from(f.dividers[0]), u64::from(f.dividers[1]), f.pane_header.style as u64, f.pane_header.header_line as u64]);
+            numbers.extend([u64::from(f.native.host.0), u64::from(f.native.host.1), u64::from(f.native.device_scale.to_bits()), u64::from(f.dividers[0]), u64::from(f.dividers[1]), f.pane_header.style as u64, f.pane_header.header_line as u64]);
             objects.extend([frame, f.selected]);
             let mut pending = vec![f.root, f.minibuffer];
             while let Some(window) = pending.pop() {

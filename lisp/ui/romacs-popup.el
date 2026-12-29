@@ -53,9 +53,9 @@ fraction kept: its own gap is one."
                     (if viewer (float (frame-char-height root)) (frame-char-height root)))))))
 
 (defun romacs-popup-window-columns (kind window)
-  "The columns a KIND menu at WINDOW's bottom has for its text: the
-window's text area less the padding and `romacs-layer-margin' each side."
-  (pcase-let ((`(,left ,_ ,right ,_) (window-edges window t nil t)))
+  "The columns a KIND menu at WINDOW's bottom has for its text: what shows of
+the window's text area less the padding and `romacs-layer-margin' each side."
+  (pcase-let ((`(,left ,_ ,right ,_) (romacs-chrome-window-edges window)))
     (/ (- right left (* 2 (+ (romacs-popup--padding kind) romacs-layer-margin)))
        (frame-char-width (window-frame window)))))
 
@@ -196,7 +196,7 @@ its MESSAGE (shown once, here, while the hints show)."
                  (mapcar (lambda (e) (concat (propertize (car e) 'face 'romacs-popup-key) " "
                                              (propertize (cdr e) 'face 'romacs-popup-description)))
                          (romacs-popup--hint-entries map))
-                 (max 10 (1- (romacs-popup-window-columns 'hints window))) (min romacs-popup-hints-max-lines romacs-layer-max-lines) #'romacs-layer--toast-width))
+                 (max 10 (1- (romacs-popup-window-columns 'hints window))) (min romacs-popup-hints-max-lines romacs-layer-max-lines (cdr (romacs-popup-room 'hints))) #'romacs-layer--toast-width))
          (buffer (romacs-popup--hints-buffer))
          (message (gethash map romacs-popup--hint-maps)))
     (with-current-buffer buffer
@@ -593,15 +593,14 @@ Reserve two lines for the title and one column for continuation."
 
 (defun romacs-popup-show-prefix (kind prefix page pages text &rest show-args)
   "Show TEXT as PREFIX's PAGE of PAGES in a KIND popup, hooking auto-hide."
-  (let ((window (romacs-layer--toast-window))
-        (buffer (if (and (boundp 'which-key--buffer) (buffer-live-p which-key--buffer)) which-key--buffer
+  (let ((buffer (if (and (boundp 'which-key--buffer) (buffer-live-p which-key--buffer)) which-key--buffer
                   (setq which-key--buffer (get-buffer-create " *which-key*")))))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t)
         (erase-buffer) (insert text) (goto-char (point-min))))
     (setq romacs-popup--card (list (vconcat prefix) page pages)
-          romacs-popup--card-place (list window (window-edges window t nil t)))
+          romacs-popup--card-place (romacs-popup--hints-place))
     (apply #'romacs-popup-show kind buffer show-args)
     (romacs-popup--card-hooks t) t))
 

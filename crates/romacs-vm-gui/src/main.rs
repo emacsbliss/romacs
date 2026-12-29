@@ -154,14 +154,14 @@ fn run_non_command<T>(
     sender: &PaintSender,
     run: impl FnOnce(&mut Vm) -> Result<T, String>,
 ) -> Result<Option<Result<T, String>>, String> {
-    let Lent { live, width, height } = lent;
-    let (result, closed) = Lent { live, width, height }.run(host, |_| {
+    let Lent { live } = lent;
+    let (result, closed) = Lent { live }.run(host, |_| {
         vm.enter_non_command_busy();
         let result = run(vm);
         leave_evaluator_busy(vm, sender);
         result
     });
-    if closed && close_window(vm, host, Lent { live, width, height })? {
+    if closed && close_window(vm, host, Lent { live })? {
         return Ok(None);
     }
     Ok(Some(result))
@@ -179,8 +179,8 @@ fn service_unread_yield(
     previous: &Shown,
     sender: &PaintSender,
 ) -> Result<Option<exit::Exit>, String> {
-    let Lent { live, width, height } = lent;
-    let Some(serviced) = run_non_command(vm, host, Lent { live, width, height }, sender, |vm| {
+    let Lent { live } = lent;
+    let Some(serviced) = run_non_command(vm, host, Lent { live }, sender, |vm| {
         service_non_idle(vm, waits)
     })? else {
         return Ok(Some(exit::Exit::new("window-close", "", 0)));
@@ -588,12 +588,12 @@ fn run_surface_event(
     event: &InputEvent,
     (sender, trigger, previous): (&PaintSender, &mut trigger::Trigger, &Shown),
 ) -> Result<bool, String> {
-    let Lent { live, width, height } = lent;
+    let Lent { live } = lent;
     vm.enter_non_command_busy();
-    let (result, closed) = Lent { live, width, height }.run(host, |_| prompt::run_special(vm, event));
+    let (result, closed) = Lent { live }.run(host, |_| prompt::run_special(vm, event));
     leave_evaluator_busy(vm, sender);
     if let Err(error) = result { echo::show(vm, &error)?; }
-    if closed && close_window(vm, host, Lent { live, width, height })? { return Ok(true); }
+    if closed && close_window(vm, host, Lent { live })? { return Ok(true); }
     if matches!(event, InputEvent::KeyEdge(_) | InputEvent::SurfacePointer(_)) {
         if vm.echo_area_message_unshown() { echo::sync_current_message(vm)?; } // as after timers
         trigger.after_lisp(vm, false, live, previous, sender, host)?;
@@ -606,7 +606,7 @@ fn run_surface_event(
 /// lost its launch window has finished launching, and a question waits to show.
 fn close_window(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>, lent: Lent<'_>) -> Result<bool, String> {
     vm.acknowledge_terminal_close();
-    terminate(vm, host, Lent { live: &mut *lent.live, width: &mut *lent.width, height: &mut *lent.height })?;
+    terminate(vm, host, Lent { live: &mut *lent.live })?;
     // A server's window is a resource of the session: closing it ends the
     // session only when Lisp says so (lisp/session/romacs-server.el).
     let server = host.borrow().server.is_some();
@@ -642,16 +642,14 @@ fn terminate(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>
 /// The outer loop's presentation state, lent to the prompt host
 /// (prompt.rs) for every piece of Lisp the loop runs (a command, a timer, a
 /// background callback, a close), since any of them may read input mid-way:
-/// the presentation in flight and the frame's size. The keys queued ahead
+/// the presentation in flight. The keys queued ahead
 /// are not lent: the loop's one queue is the host's (`prompt::Shared`),
 /// where any read, inside a run or not, finds and leaves them. What the
-/// reads settled or saw (a resize, a close) comes back; a read that presented a prompt leaves the frame to repaint, even
+/// reads settled or saw (a close) comes back; a read that presented a prompt leaves the frame to repaint, even
 /// when the Lisp changed nothing else. A read that redisplays without the
 /// in-flight presentation waits for one the renderer has already passed.
 struct Lent<'a> {
     live: &'a mut presentation::Presentation,
-    width: &'a mut u32,
-    height: &'a mut u32,
 }
 
 impl Lent<'_> {
@@ -674,7 +672,6 @@ impl Lent<'_> {
         if shared.presentation != before { self.live.changed(); }
         if let Some(settled) = shared.settled.take() { self.live.completed(settled); }
         self.live.lent_back(shared.in_flight.take());
-        if let Some((w, h)) = shared.size.take() { (*self.width, *self.height) = (w, h); }
         (value, std::mem::take(&mut shared.closed))
     }
 }

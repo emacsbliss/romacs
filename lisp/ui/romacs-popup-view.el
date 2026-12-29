@@ -149,19 +149,18 @@ four frame lines free, while a drawer can take the whole frame."
               (- (frame-text-lines (romacs-chrome-root-frame)) (if (eq kind 'panel) 4 0))))))
 
 (defun romacs-popup--hints-place ()
-  "Where hints show now: the selected window (of the root frame, not the
-minibuffer) and its edges."
-  (let ((window (romacs-layer--toast-window)))
-    (list window (window-edges window t nil t))))
+  "Where hints show now: over the selected window (of the root frame, not the
+minibuffer), as `romacs-chrome-window-place' has it."
+  (romacs-chrome-window-place (romacs-layer--toast-window)))
 
 (defun romacs-popup--rect-meets (a b)
   "Whether rectangles A and B, (LEFT TOP RIGHT BOTTOM), overlap."
   (and a b (< (nth 0 a) (nth 2 b)) (< (nth 0 b) (nth 2 a)) (< (nth 1 a) (nth 3 b)) (< (nth 1 b) (nth 3 a))))
 
 (defun romacs-popup--card-bounds (window)
-  "Where WINDOW's card may go: its text area less 12 px each side, in the
-root frame's pixels, (LEFT TOP RIGHT BOTTOM)."
-  (pcase-let ((`(,left ,top ,right ,bottom) (window-edges window t nil t)))
+  "Where WINDOW's card may go: what shows of its text area less 12 px each
+side, in the root frame's pixels, (LEFT TOP RIGHT BOTTOM)."
+  (pcase-let ((`(,left ,top ,right ,bottom) (romacs-chrome-window-edges window)))
     (list (+ left 12) (+ top 12) (- right 12) (- bottom 12))))
 
 (defun romacs-popup-drawers (&optional root)

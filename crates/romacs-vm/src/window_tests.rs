@@ -682,7 +682,6 @@ fn g3a_geometry_and_layout_end_journal() {
     run(&mut vm, "(insert \"z\")");
     yes(&mut vm, refused);
     yes(&mut vm, "(= (window-end nil) 5)");
-    assert!(vm.set_frame_geometry(1, 1, 24, 12).is_err());
 }
 #[test]
 fn g3a_owned_frame_scene_from_window_tree() {

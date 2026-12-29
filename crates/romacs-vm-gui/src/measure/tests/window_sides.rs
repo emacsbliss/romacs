@@ -135,6 +135,26 @@ fn a_page_follows_the_default_face_with_no_resize() {
     assert_eq!(h.eval(SIZES), sizes, "as it was");
 }
 
+/// A smaller default face brings a frame its native window clips back to that
+/// window's size at the next redisplay, with no resize.
+#[test]
+fn a_smaller_face_gives_a_clipped_frame_its_window_back() {
+    let mut h = stacked();
+    let id = h.vm.selected_root_id();
+    let height: u32 = h.eval("(face-attribute 'default :height)").parse().unwrap();
+    shown(&mut h);
+    h.eval(&format!("(set-face-attribute 'default nil :height {})", height * 6));
+    shown(&mut h);
+    let (width, full) = (h.width, h.height);
+    h.height = 300;
+    h.vm.resize_root(id, width, h.height).unwrap();
+    shown(&mut h);
+    assert_eq!(h.vm.root_size(id), Some((width, full)), "clipped");
+    h.eval(&format!("(set-face-attribute 'default nil :height {height})"));
+    shown(&mut h);
+    assert_eq!(h.vm.root_size(id), Some((width, 300)));
+}
+
 /// A prompt a child frame hosts follows the default face too, larger and
 /// smaller, while it is read; the rows under it keep theirs.
 #[test]

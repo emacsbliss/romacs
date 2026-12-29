@@ -5,6 +5,7 @@ use crate::{data::Object, prim::Fault, Known, Result, Value, Vm, annotations, co
 
 mod affinity;
 mod redisplay;
+mod resize;
 pub(crate) use redisplay::{line_start, shown_bytes};
 mod config;
 mod change;
@@ -224,10 +225,11 @@ pub(super) struct WindowState {
     /// `FRAME_COLUMN_WIDTH`) the host measured for the default face.
     pub line: u32,
     pub column: u32,
-    /// The cell the host last measured, (LINE, COLUMN), and the face
-    /// revision it was measured at (`Vm::follow_default_face`).
+    /// The cell the default face last gave the frames, (LINE, COLUMN), and
+    /// the face revision last measured, None to measure it again
+    /// (`Vm::follow_default_face`).
     #[snapshot(fresh)]
-    pub measured: Option<(u64, (u32, u32))>,
+    pub measured: Option<(Option<u64>, (u32, u32))>,
     /// The last frame identity or stacking rank handed out (`frame.rs`).
     pub next_frame: u64,
 }

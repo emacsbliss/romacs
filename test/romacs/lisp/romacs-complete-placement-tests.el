@@ -184,7 +184,7 @@ whatever the number of candidates."
                                     ('panel (and (eq p 'child-frame-border-width) 8))
                                     (_ (funcall param f p)))))
                    ((symbol-function 'frame-parent) (lambda (&optional f) (if (eq f 'panel) root (funcall parent f))))
-                   ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) 'chrome-bottom)))
+                   ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) most-positive-fixnum)))
            ,@body)
        (delete-window input))))
 

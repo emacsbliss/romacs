@@ -1,7 +1,7 @@
 //! Native windows mirror live top-level Lisp frames. They share a GPU and command loop,
 //! but never wait for each other's window creation or presentation.
 use crate::fonts::residency;
-use crate::render::{Frame, Paints, Shown, Wait, frame, paint};
+use crate::render::{Frame, Paints, Shown, Wait, paint, selected_frame};
 use super::{PaintSender, Vm, diagnostic_line, diagnostics, next_presentation, presentation::Presentation, prompt};
 use romacs_display_runtime::paint_host::INITIAL_FRAME;
 use romacs_layout_input::FrameSnapshot;
@@ -225,19 +225,17 @@ fn warn_undrawn(undrawn: u64, waited: Duration) {
 /// Run change hooks once, as a parkable turn. They may change the set of
 /// frames, so reconcile it before taking the first snapshot of this batch.
 pub(super) fn prepare(vm: &mut Vm, waits: &mut romacs_vm_gui::turn_waits::TurnWaits,
-                      paints: Paints<'_>, live: &mut Presentation,
-                      size: (&mut u32, &mut u32)) -> Result<(), String> {
+                      paints: Paints<'_>, live: &mut Presentation) -> Result<(), String> {
     vm.redisplay_begin();
     vm.defer_parse()?;
     let id = waits.next_id();
     if let Some(wait) = vm.run_redisplay_turn(id)? { waits.park_lisp(id, wait); }
-    synchronize(vm, paints, live, size)
+    synchronize(vm, paints, live)
 }
 
 /// A selection change transfers an outstanding paint to its own window.
 /// The incoming frame may submit immediately even if the old one is hidden.
-pub(super) fn synchronize(vm: &mut Vm, paints: Paints<'_>, live: &mut Presentation,
-                          (view_width, view_height): (&mut u32, &mut u32)) -> Result<(), String> {
+pub(super) fn synchronize(vm: &mut Vm, paints: Paints<'_>, live: &mut Presentation) -> Result<(), String> {
     let Paints { host, sender, images, .. } = paints;
     if host.borrow_mut().poll_server() { live.changed(); }
     let results = std::mem::take(&mut host.borrow_mut().window_results);
@@ -265,9 +263,6 @@ pub(super) fn synchronize(vm: &mut Vm, paints: Paints<'_>, live: &mut Presentati
         }
         shared.title = crate::title::Title::default();
     }
-    if let Some(frame) = frames.iter().find(|f| f.id == selected) {
-        (*view_width, *view_height) = (frame.width, frame.height);
-    }
     shared.roots.retire(sender)
 }
 
@@ -283,14 +278,16 @@ pub(super) fn peers_changed(vm: &mut Vm, host: &RefCell<prompt::Shared>) -> bool
     vm.native_roots().iter().any(|r| r.visible && r.id != selected && stale(vm, host, r.id))
 }
 
-/// Lisp formatting a caption can delete the selected frame. In that case
-/// restart from the new selection before using any cached dimensions.
-pub(super) fn selected(vm: &mut Vm, paints: Paints<'_>, id: u64, width: u32, height: u32) -> Result<Option<Frame>, String> {
-    let current = |vm: &Vm| vm.selected_root_matches(id, width, height);
+/// Lisp formatting a caption can delete, leave or resize the selected
+/// frame ID. None then, and the caller restarts from the new selection.
+pub(super) fn selected(vm: &mut Vm, paints: Paints<'_>, id: u64) -> Result<Option<Frame>, String> {
+    let host = vm.host_size(id);
+    let current = |vm: &Vm| vm.selected_root_id() == id && vm.host_size(id) == host;
     if !current(vm) { return Ok(None); }
-    let next = frame(vm, width, height);
+    let Some((width, height)) = host else { return Ok(None) };
+    let snapshot = vm.frame_snapshot_once(width, height);
     if !current(vm) { return Ok(None); }
-    let next = next?;
+    let next = selected_frame(vm, snapshot?)?;
     crate::title::consider(vm, paints.sender, paints.host);
     Ok(current(vm).then_some(next))
 }
@@ -309,10 +306,11 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
         let current = !lost && !stale(vm, host, id);
         if vm.root_size(id).is_none() { continue; }
         if current && host.borrow_mut().roots.keep_peer(vm, id, None)? { continue; }
-        // Titles, tab captions and mode lines can delete their own frame.
+        // Titles, tab captions and mode lines can delete their own frame, and
+        // a title that waits reads its new size.
         crate::title::peer(vm, paints.sender, host, id);
-        if vm.root_size(id).is_none() { continue; }
-        let result = vm.frame_snapshot_of(id, root.width, root.height);
+        let Some((width, height)) = vm.host_size(id) else { continue };
+        let result = vm.frame_snapshot_of(id, width, height);
         if vm.root_size(id).is_none() { continue; }
         let snapshot = result?;
         let frame = Frame { snapshot: Rc::new(snapshot), selected: None };
@@ -350,8 +348,6 @@ pub(super) fn handles_window_event(event: &crate::InputEvent) -> bool {
 
 pub(super) fn window_event(
     vm: &mut Vm,
-    host: &Host,
-    engine: &RefCell<romacs_layout::LayoutEngine>,
     event: &crate::InputEvent,
     root: u64,
 ) -> Result<(), String> {
@@ -359,30 +355,19 @@ pub(super) fn window_event(
     if matches!(event, InputEvent::WindowFailed { .. }) {
         return vm.window_failed(root);
     }
-    let selected = vm.selected_root_id() == root;
-    if !selected && !vm.native_roots().iter().any(|r| r.id == root) { return Ok(()); }
+    if vm.host_size(root).is_none() { return Ok(()); }
     match *event {
         InputEvent::WindowFocus { focused, .. } => vm.focus_root(root, focused),
         InputEvent::WindowResize { width, height, scale_factor, .. } if width > 0 && height > 0 => {
             vm.set_root_scale(root, prompt::device_scale(scale_factor));
-            if selected {
-                if vm.root_size(root) != Some((width, height)) {
-                    {
-                        let mut shared = host.borrow_mut();
-                        shared.size = Some((width, height));
-                        if let Some(server) = shared.server.as_mut() { server.size = (width, height); }
-                    }
-                    let (lh, cw) = crate::measure::frame_cell(vm, engine)?;
-                    vm.set_frame_geometry(width, height, lh, cw)?;
-                }
-            } else {
-                vm.resize_root(root, width, height)?;
-            }
-            Ok(())
+            vm.resize_root(root, width, height)
         }
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod resize_tests;
 
 #[cfg(test)]
 mod tests {
@@ -435,7 +420,7 @@ mod tests {
         let (tx, ready) = crossbeam_channel::bounded(1);
         let server = prompt::ServerWindow {
             state: prompt::ServerState::Opening { root: INITIAL_FRAME, ready, watched: true },
-            size: (640, 480), title: "Romacs".into(),
+            title: "Romacs".into(),
         };
         let mut shared = prompt::Shared { server: Some(server), opening_id: 1, ..prompt::Shared::default() };
         tx.send(Err("rejected".into())).unwrap();
@@ -447,7 +432,7 @@ mod tests {
     #[test]
     fn cancelled_initial_window_replies_retire_without_activating_peer_tracking() {
         let mut shared = prompt::Shared {
-            server: Some(prompt::ServerWindow { state: prompt::ServerState::Hidden, size: (830, 590), title: "romacs".into() }),
+            server: Some(prompt::ServerWindow { state: prompt::ServerState::Hidden, title: "romacs".into() }),
             ..prompt::Shared::default()
         };
         let (old, cancelled) = crossbeam_channel::bounded(1);
