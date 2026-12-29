@@ -18234,6 +18234,11 @@ With a numeric prefix, show all headlines up to that level.
 (register-definition-prefixes "org-presentation-blocks" '("org-presentation-blocks-"))
 
 
+;;; Generated autoloads from ../org/org-presentation-rows.el
+
+(register-definition-prefixes "org-presentation-rows" '("org-presentation-rows-"))
+
+
 ;;; Generated autoloads from ../org/org-protocol.el
 
 (register-definition-prefixes "org-protocol" '("org-"))
@@ -19073,6 +19078,11 @@ Whether passwords are cached at all is controlled by `password-cache'.")
 
 (fn KEY)")
 (register-definition-prefixes "password-cache" '("password-"))
+
+
+;;; Generated autoloads from ../editing/path-fit.el
+
+(register-definition-prefixes "path-fit" '("path-fit-"))
 
 
 ;;; Generated autoloads from ../elisp/pcase.el
@@ -28635,11 +28645,6 @@ that is inserted into the command line before the filename.
 ;;; Generated autoloads from ../vc/vc-file-row.el
 
 (register-definition-prefixes "vc-file-row" '("vc-"))
-
-
-;;; Generated autoloads from ../vc/vc-fit.el
-
-(register-definition-prefixes "vc-fit" '("vc-fit-"))
 
 
 ;;; Generated autoloads from ../vc/git/vc-git.el

@@ -39,6 +39,15 @@ fn explicit_interactive_marker_preserves_slots_and_spec() {
     check("(progn (fset 'ignore (lambda (&rest _) nil)) (fset 'oclosure--fix-type (lambda (_ f) f)) (let ((value 7)) (let* ((f (oclosure--fix-type (ignore value) (lambda (n) (:documentation 'kind) (interactive \"p\") n))) (env (aref f 2))) (garbage-collect) (list (aref f 4) (car (car env)) (cdr (car env)) (funcall f 12) (interactive-form f)))))", "(kind value 7 12 (interactive \"p\"))");
 }
 
+/// `oclosure-lambda` binds each slot to a variable no form can spell. GNU
+/// compares the environment slot as it does the others.
+#[test]
+fn oclosures_of_equal_slots_are_equal() {
+    check("(progn (fset 'ignore (lambda (&rest _) nil)) (fset 'oclosure--fix-type (lambda (_ f) f)) (defmacro kept (value) (let ((name (make-symbol \"slot\"))) `(let ((,name ,value)) (oclosure--fix-type (ignore ,name) (lambda () (:documentation 'kind) 7))))) (fset 'make (lambda (value) (kept value))) (list (equal (make (list 97)) (make (list 97))) (equal (make (list 97)) (make (list 98))) (let ((table (make-hash-table :test 'equal))) (puthash (make \"a\") 'found table) (gethash (make \"a\") table))))", "(t nil found)");
+    // Where `equal` leaves a symbol's position out, `sxhash-equal` does.
+    check("(let* ((symbols-with-pos-enabled t) (kept (lambda (name) (make-interpreted-closure nil '(x) (list (cons name 1) t)))) (plain (funcall kept 'x)) (positioned (funcall kept (position-symbol 'x 1)))) (list (equal plain positioned) (= (sxhash-equal plain) (sxhash-equal positioned))))", "(t t)");
+}
+
 fn load_gnu_generic(vm: &mut Vm) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let paths = load_path(&root).iter().map(|path| format!("{:?}", path.to_str().unwrap())).collect::<Vec<_>>().join(" ");

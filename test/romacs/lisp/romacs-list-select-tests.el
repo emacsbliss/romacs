@@ -132,12 +132,14 @@
                   (should (= last (pos-bol)))))
               ;; One repeated until it fails has to end.
               (pcase-dolist (`(,key . ,end) `(("n" . end-of-buffer) ("p" . beginning-of-buffer)
+                                              ,@(mapcar (lambda (key) (cons key 'end-of-buffer)) (cddr view))
                                               ,@(when (derived-mode-p 'dired-mode)
-                                                  '((">" . end-of-buffer) ("<" . beginning-of-buffer) ("m" . end-of-buffer)))))
+                                                  '((">" . end-of-buffer) ("<" . beginning-of-buffer)))
+                                              ,@(when (cddr view) '(("DEL" . beginning-of-buffer)))))
                 (goto-char (point-max))
                 (forward-line -1)
                 (ert-info ((format "%s in a macro in %s" key major-mode))
-                  (should-error (execute-kbd-macro key 999) :type end)))
+                  (should-error (execute-kbd-macro (kbd key) 999) :type end)))
               (goto-char (point-min))
               ;; A region takes the last row in from the line after it.
               (let ((transient-mark-mode t))
@@ -146,5 +148,41 @@
                 (should (eobp))
                 (deactivate-mark)))
           (kill-buffer))))))
+
+(ert-deftest romacs-list-select-a-run-of-marks-takes-files-one-by-one ()
+  "In Dired `m' on a directory's last file went on to the next one's
+heading, where another marked all of that directory."
+  (ert-with-temp-directory dir
+    :suffix ""
+    (dolist (name '("a" "b" "c"))
+      (make-directory (expand-file-name name dir))
+      (write-region "" nil (expand-file-name (concat name "/1") dir) nil 'silent)
+      (write-region "" nil (expand-file-name (concat name "/2") dir) nil 'silent))
+    (save-window-excursion
+      (let ((marked (lambda () (mapcar (lambda (file) (file-relative-name file dir)) (dired-get-marked-files nil 'marked)))))
+        (with-current-buffer (dired dir "-lR")
+          (unwind-protect
+              (progn
+                (dired-goto-subdir (expand-file-name "b" dir))
+                (dired-hide-subdir 1)
+                (goto-char (point-min))
+                (dired-goto-file (expand-file-name "c" dir))
+                (dolist (files '(("c") ("c" "a/1") ("c" "a/1" "a/2") ("c" "a/1" "a/2" "c/1")
+                                 ("c" "a/1" "a/2" "c/1" "c/2") ("c" "a/1" "a/2" "c/1" "c/2")))
+                  (romacs-list-select-tests--press "m")
+                  (should (equal (funcall marked) files)))
+                (should (equal (dired-get-filename t) "c/2"))
+                (dired-unmark-all-marks)
+                (dired-goto-subdir (expand-file-name "a" dir))
+                (romacs-list-select-tests--press "m")
+                (should (equal (funcall marked) '("a/1" "a/2")))
+                ;; Up from the first file: no heading is marked, no directory unmarked.
+                (dired-goto-file (expand-file-name "a" dir))
+                (romacs-list-select-tests--press "d" -9)
+                (should-not (save-excursion (goto-char (point-min)) (re-search-forward "^D" nil t)))
+                (dotimes (_ 3) (romacs-list-select-tests--press "DEL"))
+                (should (equal (dired-get-filename t) "a"))
+                (should (equal (funcall marked) '("a/1" "a/2"))))
+            (kill-buffer)))))))
 
 ;;; romacs-list-select-tests.el ends here

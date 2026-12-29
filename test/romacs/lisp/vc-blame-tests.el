@@ -183,16 +183,16 @@ the buffer as it was once quit."
     (let* ((room 70)
            (widths (lambda () (seq-uniq (mapcar #'string-width (vc-blame-tests--headings))))))
       ;; Each measurement finds less room than the one before.
-      (cl-letf (((symbol-function 'vc-fit-columns) (lambda () (cl-decf room 4))))
-        (vc-fit-watch #'vc-blame--fit)
-        (vc-fit-draw #'ignore)
+      (cl-letf (((symbol-function 'romacs-fit-columns) (lambda () (cl-decf room 4))))
+        (romacs-fit-watch #'vc-blame--fit)
+        (romacs-fit-draw #'ignore)
         (vc-blame--came (mapcar (lambda (line) (list :id (format "%040d" line) :line line :count 1 :author "A" :time 0
                                                      :summary (make-string 90 ?s)))
                                 '(1 2 3)))
         (should (= (length (vc-blame-tests--headings)) 3))
         (should (= (length (funcall widths)) 1))
-        (vc-fit--again)
-        (should (equal (funcall widths) (list vc-fit--drawn)))))))
+        (romacs-fit--again)
+        (should (equal (funcall widths) (list romacs-fit--drawn)))))))
 
 (ert-deftest vc-blame-moves-between-stretches ()
   "Next and previous go to the stretches' first lines."
