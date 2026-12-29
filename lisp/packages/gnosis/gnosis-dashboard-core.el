@@ -555,6 +555,33 @@ unmarked rows and the header."
   "The IDs drawn in the buffer, in display order, excluding hidden rows."
   (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)))
 
+(defun gnosis-dashboard--matching-ids ()
+  "Read all IDs in the current order and filter without drawing more rows.
+Dashboard SQL sources are synchronous.  Even an empty filtered page
+can have a continuation key for the next group of candidates."
+  (let ((source (romacs-list-rows-source))
+        (view (romacs-list-rows-view))
+        (size (max 1 romacs-list-rows-slice))
+        (anchor 'first) stamp ids)
+    (while anchor
+      (let ((page (romacs-rows-ask source view anchor size #'ignore)))
+        (unless stamp (setq stamp (plist-get page :stamp)))
+        (unless (and (consp stamp) (equal stamp (plist-get page :stamp)))
+          (user-error "Dashboard changed while reading rows, refresh and retry"))
+        (dolist (row (plist-get page :rows))
+          (push (romacs-rows-id source row) ids))
+        (setq anchor (when (plist-get page :more)
+                       `(after nil . ,(plist-get page :last))))))
+    (unless (romacs-rows-current-p source stamp (float-time))
+      (user-error "Dashboard changed while reading rows, refresh and retry"))
+    (nreverse ids)))
+
+(defun gnosis-dashboard--view-ids ()
+  "All IDs matching the view, restricted to accessible rows when narrowed."
+  (if (and (derived-mode-p 'romacs-list-rows-mode) (not (buffer-narrowed-p)))
+      (gnosis-dashboard--matching-ids)
+    (gnosis-dashboard--shown-ids)))
+
 (defun gnosis-dashboard-mark-toggle ()
   "Toggle mark on the current item in the dashboard."
   (interactive)
@@ -603,11 +630,14 @@ unmarked rows and the header."
     (message "No entry at point")))
 
 (defun gnosis-dashboard-mark-all ()
-  "Mark every row shown and collect their IDs."
+  "Replace the selection with every matching row, respecting narrowing."
   (interactive)
   (gnosis-dashboard--check-rendering)
-  (setq gnosis-dashboard--selected-ids (gnosis-dashboard--shown-ids))
-  (gnosis-dashboard--project-marks (point-min) (point-max))
+  (setq gnosis-dashboard--selected-ids (gnosis-dashboard--view-ids))
+  ;; Clear highlights of previous marks outside the restriction too.
+  (save-restriction
+    (widen)
+    (gnosis-dashboard--project-marks (point-min) (point-max)))
   (message "Marked %d items" (length gnosis-dashboard--selected-ids)))
 
 (defun gnosis-dashboard-sort-count (entry1 entry2)
