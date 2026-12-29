@@ -220,15 +220,34 @@ its parent's last, else the first from someone other than itself."
 (defconst romacs-agent--renew-continuation "renew-continue"
   "The romacsOwn value of a turn that continues work after renewal.")
 
+(defconst romacs-agent--switch-report "switch-report"
+  "The romacsOwn value of a report after a cut, which does not resume work.")
+
+(defun romacs-agent--handover-next (state event &optional value)
+  "Fold EVENT into handover STATE, as in the host's Handover::after.
+An input's VALUE is its origin, an end's is whether it was cut short.
+Only an input replaces the decision. Losing an open turn counts as a
+cut even after a refusal."
+  (pcase event
+    ('input (and (equal value romacs-agent--switch-report) 'cut))
+    ('refusal (or state 'refused))
+    ('end (or state (and value 'cut)))
+    ('lost-run 'cut)))
+
+(defun romacs-agent--handover-record (session event &optional value)
+  "Record EVENT and VALUE for SESSION's next handover."
+  (setf (romacs-agent-handover session)
+        (romacs-agent--handover-next (romacs-agent-handover session) event value)))
+
 (defconst romacs-agent--limit-continue "limit-continue"
   "The romacsOwn value of the turn that goes on from a turn stopped at
 its usage limit, once it has moved or its limit has reset.")
 
 (defun romacs-agent--work-turn-p (own)
   "Whether a turn of OWN (`romacs-agent-own-turn') is work: its user's or
-a sender's (nil), or Romacs's own going on with work after a renewal or a
-usage limit.  Its end goes to a parent, and a full context renews at it."
-  (member own (list nil romacs-agent--renew-continuation romacs-agent--limit-continue)))
+a sender's (nil), or a continuation or report requested by Romacs.
+Its end goes to a parent, and a full context renews at it."
+  (member own (list nil romacs-agent--renew-continuation romacs-agent--switch-report romacs-agent--limit-continue)))
 
 (defun romacs-agent--turn-answers (own messages answering)
   "The id of the message a turn begun with MESSAGES answers: a limit's

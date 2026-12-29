@@ -309,9 +309,9 @@ kept, not as the line is written.")
   ;; A delegated session's turn ends its parent has not had, newest
   ;; first: (SEQ RESULT FAILED).
   ends
-  ;; The journal seq of its last turn's end, and whether that end failed
-  ;; (an error, or the harness exiting mid-turn).
-  (done-seq 0) failed
+  ;; The last end and failure. Handover follows the last input, even
+  ;; across turns the harness starts itself (nil, refused or cut).
+  (done-seq 0) failed handover
   ;; The journal's size when its last supervisor started.
   journal-start
   ;; What its views show, kept as its events arrive: the harness's permission

@@ -512,8 +512,8 @@ A refusal can arrive after completion.  Its new turn owns the prompt."
 (defun romacs-agent--codex-done (turn reply window &optional message)
   "Decode the end of TURN with REPLY from MESSAGE and context WINDOW."
   (let* ((status (gethash "status" turn))
-         (interrupted (equal status "interrupted"))
-         (error (gethash "error" turn))
+         (error (romacs-agent--value (gethash "error" turn)))
+         (interrupted (and (equal status "interrupted") (not error)))
          (info (and (hash-table-p error) (gethash "codexErrorInfo" error)))
          (reason (or (romacs-agent--codex-error turn) (and interrupted "Interrupted")))
          (ms (gethash "durationMs" turn)))
