@@ -383,7 +383,7 @@ Further mentions remain ordinary text."
                 (when fresh-prompt
                   (when-let* ((ids (romacs-agent--agy-existing-subagent-ids session)))
                     (list :existing-subagent-ids ids))))))
-     ((and method id) (list :state state))
+     ((and method id) (list :state state :cwd (romacs-agent-cwd session)))
      ((not method) (romacs-agent--agy-answer-context session state id line))
      ((equal method "session/update")
       (let ((params (gethash "params" line)))

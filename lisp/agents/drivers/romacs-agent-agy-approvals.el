@@ -190,7 +190,19 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
 
 ;;; Requests and replies
 
-(defun romacs-agent--agy-request-event (id request)
+(defun romacs-agent--agy-whole-command-p (params call cwd)
+  "Whether PARAMS asks for just the shell command in CALL in CWD."
+  (when (and (hash-table-p call) (equal (romacs-agent--agy-update-tool-name call) "run_command"))
+    (let* ((key (if (hash-table-p (gethash "args" call)) "args" "rawInput"))
+           (args (gethash key call)))
+      (and (hash-table-p args)
+           (romacs-agent-driver-whole-command-p
+            (gethash "CommandLine" args) (gethash "Cwd" args) cwd
+            (cons args '("CommandLine" "Cwd" "toolSummary" "description" "timeout"))
+            (list call key "toolCallId" "name" "title" "kind" "status")
+            (cons params '("sessionId" "toolCall" "options")))))))
+
+(defun romacs-agent--agy-request-event (id request &optional cwd)
   "Describe ACP server REQUEST under handle ID, or nil if unsupported."
   (pcase-let ((`(,_ ,method ,params . ,_) request))
     (cond
@@ -208,13 +220,14 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
       (let* ((tool-call (and (hash-table-p params) (gethash "toolCall" params)))
              (desc (and (hash-table-p tool-call) (romacs-agent--value (gethash "title" tool-call)))))
         (pcase-let ((`(,tool ,input) (if (hash-table-p tool-call) (romacs-agent--agy-tool tool-call) (list "Tool" nil))))
-          (list :type 'approval :request-id id :tool tool :input input :description desc)))))))
+          (list :type 'approval :request-id id :tool tool :input input :description desc
+                :whole-command (romacs-agent--agy-whole-command-p params tool-call cwd))))))))
 
-(defun romacs-agent--agy-asked (state id method params)
+(defun romacs-agent--agy-asked (state id method params cwd)
   "Decode ACP server request ID, METHOD with PARAMS under driver STATE."
   (let* ((wire (list id method params (plist-get state :prompt)))
          (handle (romacs-agent-driver-approval-id (plist-get state :run) id))
-         (event (romacs-agent--agy-request-event handle wire)))
+         (event (romacs-agent--agy-request-event handle wire cwd)))
     (if event
         (list (append event (list :approval-wire wire)))
       (list (list :type 'handshake

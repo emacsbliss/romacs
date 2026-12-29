@@ -42,7 +42,7 @@ said, or nil when that is none of them or not known."
 (defun romacs-agent-request-event (session id request)
   "Recover SESSION's approval event for its pending REQUEST with ID."
   (or (when-let* ((decode (romacs-agent--harness-get session :request-event)))
-        (funcall decode id request))
+        (funcall decode id request (romacs-agent-cwd session)))
       (list :type 'approval :request-id id)))
 
 (defvar romacs-agent--drivers nil
@@ -139,7 +139,7 @@ instances) is derived again when it changes.")
       :always for the rest of the session;
   :denial-reason   t when :respond sends MESSAGE with a denial;
       Romacs records the reason either way.
-  :request-event (ID REQUEST)   optional: recover the approval event
+  :request-event (ID REQUEST CWD)   optional: recover the approval event
       shown for a pending REQUEST in a new view;
   :reply-text (TEXT)   optional: pure projection of a finished reply,
       never of a delta.  Return nonoverlapping (START END MARKDOWN)

@@ -61,7 +61,7 @@ WIDTH columns wide."
         (dolist (command '("git status --short --branch --untracked-files=all"
                            "git status --short --branch --untracked-files=all\ngit diff\ngit log"))
           (romacs-agent--apply-approval-event
-           session (list :type 'approval :request-id command :user t :tool "Bash"
+           session (list :type 'approval :request-id command :user t :tool "Bash" :whole-command t
                          :input (romacs-mcp--object "command" command)))
           (romacs-agent--summary-stale "approval")
           (setq romacs-agent-board--listing nil)
@@ -170,6 +170,66 @@ WIDTH columns wide."
         (should (string-search "Edit /work/notes.txt" (cadr (romacs-agent-board-gallery-tests--lines row))))
         (should (string-search "Edit /work/notes.txt" (romacs-agent-board-card--ask row 55)))
         (should-not (romacs-agent-board--shown-approval))))))
+
+(defmacro romacs-agent-board-gallery-tests--requests (&rest body)
+  "Run BODY with `ask' receiving a wire request, `draw-ask' drawing it and `approve' acting on the row."
+  (declare (indent 0))
+  `(romacs-agent-board-gallery-tests--with
+     (let ((session (gethash "approval" romacs-agent--sessions)) (romacs-agent-approval-policy 'ask))
+       (cl-letf (((symbol-function 'romacs-agent-show) (lambda (&rest _) 'review))
+                 ((symbol-function 'romacs-agent-respond) (lambda (_ id allow &rest _) (and allow id))))
+         (cl-labels ((ask (harness wire)
+                       (setf (romacs-agent-harness session) harness (romacs-agent-driver session) nil)
+                       (let ((event (romacs-agent-request-event session "request" wire)))
+                         (romacs-agent--apply-approval-event session event)
+                         (romacs-agent--summary-stale "approval")
+                         (setq romacs-agent-board--listing nil)
+                         event))
+                     (draw-ask () (draw 120) (romacs-list-goto "approval"))
+                     (approve (harness wire)
+                       (ask harness wire) (draw-ask) (romacs-agent-board-approve))
+                     (agy-wire (name args)
+                       (let ((call (romacs-mcp--object "name" name "rawInput" args)))
+                         (list 1 "session/request_permission" (romacs-mcp--object "toolCall" call))))
+                     (claude-wire (command)
+                       (romacs-mcp--object "tool_name" "Bash" "input" (romacs-mcp--object "command" command))))
+           ,@body)))))
+
+(ert-deftest romacs-agent-board-keeps-foreign-command-directories-for-review ()
+  (romacs-agent-board-gallery-tests--requests
+    (let ((args (romacs-mcp--object "CommandLine" "make" "Cwd" "/elsewhere"))
+          (params (romacs-mcp--object "command" "make" "cwd" "/elsewhere")))
+      (pcase-dolist (`(,harness ,wire)
+                     `((agy ,(agy-wire "run_command" args))
+                       (codex (1 "item/commandExecution/requestApproval" ,params))))
+        (let ((event (ask harness wire)))
+          (draw-ask)
+          (should (eq (romacs-agent-board-approve) 'review))
+          (should (string-search "/elsewhere" (romacs-agent-log--ask-body event)))))
+      (puthash "Cwd" "/w/romacs" args)
+      (should (equal (approve 'agy (agy-wire "run_command" args)) "request"))
+      (puthash "Env" (romacs-mcp--object "FOO" "other") args)
+      (should (eq (approve 'agy (agy-wire "run_command" args)) 'review)))))
+
+(ert-deftest romacs-agent-board-live-approvals-use-the-session-directory ()
+  (romacs-agent-board-gallery-tests--requests
+    (let* ((args (romacs-mcp--object "command" "make" "cwd" "/w/romacs"))
+           (request (romacs-mcp--object "subtype" "can_use_tool" "tool_name" "Bash" "input" args "tool_use_id" "call"))
+           (call (romacs-mcp--object "name" "run_command" "args" (romacs-mcp--object "CommandLine" "make" "Cwd" "/w/romacs"))))
+      (pcase-dolist (`(,harness ,line)
+                     `((claude ,(romacs-mcp--object "type" "control_request" "request_id" "r" "request" request))
+                       (codex ,(romacs-mcp--object "id" 2 "method" "item/commandExecution/requestApproval" "params" args))
+                       (agy ,(romacs-mcp--object "id" 3 "method" "session/request_permission"
+                                                 "params" (romacs-mcp--object "toolCall" call)))))
+        (setf (romacs-agent-harness session) harness (romacs-agent-driver session) nil)
+        (let ((event (cl-find 'approval (romacs-agent--decode-driver-record session 'out line)
+                              :key (lambda (ev) (plist-get ev :type)))))
+          (should event)
+          (romacs-agent--apply-approval-event session event)
+          (romacs-agent--summary-stale "approval")
+          (setq romacs-agent-board--listing nil)
+          (draw-ask)
+          (should (equal (romacs-agent-board-approve) (plist-get event :request-id))))))))
 
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."

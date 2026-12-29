@@ -161,6 +161,9 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
          ;; Rename the known arguments without losing the others at approval.
          (remhash "CommandLine" input)
          (remhash "toolSummary" input)
+         (when-let* ((cwd (gethash "Cwd" args)))
+           (remhash "Cwd" input)
+           (puthash "cwd" cwd input))
          (puthash "command" (romacs-agent--value (gethash "CommandLine" args)) input)
          (puthash "description" (or (romacs-agent--value (gethash "toolSummary" args))
                                     (unless (gethash "command" input) (romacs-agent--value (gethash "title" update)))) input)

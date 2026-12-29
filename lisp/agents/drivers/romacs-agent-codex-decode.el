@@ -52,7 +52,7 @@
           ((not method)
            (romacs-agent--codex-answer state (plist-get context :model) (plist-get context :interrupted)
                                        id line (plist-get context :mode) context))
-          (id (romacs-agent--codex-asked state id method params))
+          (id (romacs-agent--codex-asked state id method params (plist-get context :cwd)))
           ((romacs-agent--codex-other-thread-p (plist-get context :thread) method params)
            (when-let* ((thread (gethash "threadId" params))
                        ((not (equal thread (plist-get context :candidate)))))
@@ -166,7 +166,7 @@ A success after turn end lacks evidence the steer reached the model."
                   (late (romacs-agent--unconfirmed-steers (list event))))
             (list (list :type 'handshake :state patch)))))
 
-(defun romacs-agent--codex-asked (state id method params)
+(defun romacs-agent--codex-asked (state id method params cwd)
   "The events of request ID, METHOD with PARAMS, Codex asks of Romacs:
 An approval or questions go to the user.  STATE holds the run and its
 owed lines."
@@ -175,7 +175,7 @@ owed lines."
          ;; Answers are journaled and shown.
          (secret (and (equal method "item/tool/requestUserInput")
                       (cl-some (lambda (q) (eq (gethash "isSecret" q) t)) (gethash "questions" params))))
-         (event (unless secret (romacs-agent--codex-request-event handle wire))))
+         (event (unless secret (romacs-agent--codex-request-event handle wire cwd))))
     (if event
         (append (when-let* ((turn (gethash "turnId" params))
                             ((stringp turn)) ((not (member turn (plist-get state :ended))))
@@ -211,19 +211,21 @@ own empty question as a tool approval under allow.  It gets no content."
           (or (romacs-agent--value (gethash "tool_params" meta)) (romacs-mcp--object))
           (format "%s — %s" server message))))
 
-(defun romacs-agent--codex-request-event (id request)
+(defun romacs-agent--codex-request-event (id request &optional cwd)
   "Describe Codex REQUEST with handle ID, or nil if unsupported."
   (pcase-let* ((`(,_ ,method ,params) request)
                (user (equal method "item/tool/requestUserInput"))
-               (`(,tool ,input ,description)
+               (`(,tool ,input ,description ,whole)
                 (pcase method
                   ("mcpServer/elicitation/request" (romacs-agent--codex-mcp-approval params))
                   ("item/commandExecution/requestApproval"
-                   ;; Strip the request envelope, keeping all command arguments for review.
-                   (let ((input (copy-hash-table params)))
-                     (dolist (key '("threadId" "turnId" "itemId" "approvalId" "reason" "commandActions" "availableDecisions"))
-                       (remhash key input))
-                     (list "Bash" input)))
+                   (let ((input (copy-hash-table params))
+                         (envelope '("threadId" "turnId" "itemId" "approvalId" "reason" "commandActions" "availableDecisions")))
+                     (dolist (key envelope) (remhash key input))
+                     (list "Bash" input nil
+                           (romacs-agent-driver-whole-command-p
+                            (gethash "command" params) (gethash "cwd" params) cwd
+                            (cons params (append '("command" "cwd" "description" "timeout") envelope))))))
                   ("item/fileChange/requestApproval"
                    (list "Edit" (romacs-mcp--object "grantRoot" (or (romacs-agent--value (gethash "grantRoot" params))
                                                                    :null))))
@@ -231,6 +233,7 @@ own empty question as a tool approval under allow.  It gets no content."
                   ("item/tool/requestUserInput" (list "Question" params)))))
     (when tool
       (list :type 'approval :request-id id :tool tool :input input
+            :whole-command whole
             :questions (and user (romacs-agent--codex-questions params))
             :user user :description (or description (romacs-agent--value (gethash "reason" params)))))))
 

@@ -76,6 +76,19 @@ Each step has text under KEY. NOTE describes the list."
 
 ;;; Approvals, owed lines, and modes
 
+(defun romacs-agent-driver-whole-command-p (command directory cwd &rest fields)
+  "Whether COMMAND alone describes the shell request in session directory CWD.
+DIRECTORY is the requested working directory.  Each of FIELDS is a wire
+object followed by the keys the driver knows add nothing to the command."
+  (and (stringp command) (not (string-blank-p command))
+       (or (memq directory '(nil :null))
+           (and (stringp directory) (stringp cwd)
+                (equal (file-name-as-directory directory) (file-name-as-directory cwd))))
+       (cl-loop for (object . keys) in fields
+                always (and (hash-table-p object)
+                            (cl-loop for key being the hash-keys of object using (hash-values value)
+                                     always (or (memq value '(nil :null)) (member key keys)))))))
+
 (defun romacs-agent-driver-approval-id (run wire)
   "Return the approval handle for WIRE request id in RUN."
   (format "%s:%s" (or run 0) wire))
