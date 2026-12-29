@@ -720,6 +720,28 @@ fn handover_keeps_the_last_turn_outcome_across_an_idle_restart() {
 }
 
 #[test]
+fn handover_follows_the_last_input_across_turns() {
+    // Fold the same input, refusal, end and lost-run sequences as Lisp.
+    let cases: Vec<(String, String, bool, Vec<Json>)> = serde_json::from_str(include_str!(
+        "../../../../test/romacs/lisp/romacs-agent-handover-resources/sequences.json"
+    )).unwrap();
+    let mut failures = Vec::new();
+    for (name, harness, cut, records) in cases {
+        let dir = temp_dir("handover-sequence");
+        let mut store = RingStore::open(&dir, None, 0, harness, "first".into()).unwrap();
+        for (seq, record) in (1..).zip(records) {
+            let kind = ["in", "out", "exit"].into_iter().find(|k| record.get(*k).is_some()).unwrap();
+            keep_one(&mut store, seq, kind, &record[kind]);
+        }
+        if read_json(&dir, "status.json")["lastTurnCut"] != cut || store.ack_json(1, true, "ring")["lastTurnCut"] != cut {
+            failures.push(name);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
 fn handover_remembers_an_unfinished_turn_when_the_host_died_before_writing_exit() {
     let dir = temp_dir("lost-host");
     let mut store = RingStore::open(&dir, None, 0, "claude".into(), "first".into()).unwrap();

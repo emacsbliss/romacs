@@ -37,7 +37,7 @@ Say briefly where things stand, then wait for the next message."
 
 (defun romacs-agent-switch-default-item (session)
   "The prompt and origin of SESSION's switch when nobody supplied a message."
-  (if (or (romacs-agent-last-turn-cut session)
+  (if (or (eq (romacs-agent-handover session) 'cut)
           (and (memq (romacs-agent-state session) '(ended detached)) (romacs-agent--run-cut-p session)))
       (romacs-agent-item romacs-agent-switch-after-cut :own romacs-agent--switch-report)
     (romacs-agent-item romacs-agent-switch-default :own romacs-agent--renew-continuation)))

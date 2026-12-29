@@ -309,9 +309,9 @@ kept, not as the line is written.")
   ;; A delegated session's turn ends its parent has not had, newest
   ;; first: (SEQ RESULT FAILED).
   ends
-  ;; Last end, failure, and whether the turn was cut short. Unlike
-  ;; interrupted, last-turn-cut includes a prompt the harness cancelled.
-  (done-seq 0) failed last-turn-cut
+  ;; The last end and failure. Handover follows the last input, even
+  ;; across turns the harness starts itself (nil, refused or cut).
+  (done-seq 0) failed handover
   ;; The journal's size when its last supervisor started.
   journal-start
   ;; What its views show, kept as its events arrive: the harness's permission

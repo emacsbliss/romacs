@@ -327,11 +327,11 @@
     (romacs-agent--apply-status session (romacs-mcp--object "doneSeq" 3 "turnSeq" 2 "failed" "Interrupted"))
     (should (equal (romacs-agent-switch-prompt session) romacs-agent-switch-default))
     (romacs-agent--apply-status session (romacs-mcp--object "doneSeq" 3 "turnSeq" 4 "attached" 1))
-    (should-not (romacs-agent-last-turn-cut session))
+    (should-not (eq (romacs-agent-handover session) 'cut))
     (romacs-agent--apply-status session (romacs-mcp--object "doneSeq" 3 "turnSeq" 4 "attached" 1 "lastTurnCut" t))
-    (should (romacs-agent-last-turn-cut session))
+    (should (eq (romacs-agent-handover session) 'cut))
     (romacs-agent--apply-status session (romacs-mcp--object "doneSeq" 3 "turnSeq" 4 "attached" 1 "lastTurnCut" :false))
-    (should-not (romacs-agent-last-turn-cut session))
+    (should-not (eq (romacs-agent-handover session) 'cut))
     (romacs-agent--apply-status session (romacs-mcp--object "doneSeq" 3 "turnSeq" 4 "state" "exited"))
     (should (equal (romacs-agent-switch-prompt session) romacs-agent-switch-after-cut))
     (should-not (romacs-agent-verdict--menu-next
@@ -342,6 +342,8 @@
       (should (romacs-agent-item-user copy))
       (should-not (equal (romacs-agent-item-own copy) "switch-report")))
     (romacs-agent--apply-event session '(:type done :seq 5))
+    (should (equal (romacs-agent-switch-prompt session) romacs-agent-switch-after-cut))
+    (romacs-agent--apply-event session (list :type 'input :text romacs-agent-switch-after-cut :seq 6))
     (should (equal (romacs-agent-switch-prompt session) romacs-agent-switch-default))))
 
 (ert-deftest romacs-agent-verdict-continuations ()
@@ -413,7 +415,7 @@
 (defun romacs-agent-verdict--roundtrip (row route dir)
   (let* ((harness (car row)) (file (expand-file-name "journal.jsonl" dir))
          (session (romacs-agent--make :id "v" :harness harness :dir dir :state 'idle :title-auto t
-                                      :last-turn-cut (eq route 'cut)))
+                                      :handover (and (eq route 'cut) 'cut)))
          (watch (romacs-agent-verdict--notice session 'unit))
          (item (pcase route
                  ('notice watch)

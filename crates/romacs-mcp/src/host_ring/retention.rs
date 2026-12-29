@@ -56,7 +56,7 @@ impl RingStore {
                 steer = Some((id.to_owned(), payload["params"]["clientUserMessageId"] == id));
             }
             user_input = is_input_turn_start(&payload) || is_steer;
-            if self.active_turn().is_none() && self.status.turn.is_open() {
+            if self.active_turn().is_none() && self.status.in_turn {
                 let uuid = payload.get("uuid").and_then(Json::as_str).map(ToOwned::to_owned);
                 self.begin_turn_ring(uuid);
             }
@@ -83,7 +83,7 @@ impl RingStore {
     }
 
     fn apply_out(&mut self, rec: &RingRecord<'_>) -> bool {
-        let (payload, settings) = output(rec.text, !self.status.turn.is_open());
+        let (payload, settings) = output(rec.text, !self.status.in_turn);
         for (slot, set) in self.settings.iter_mut().zip(settings) {
             if set {
                 *slot = Some(rec.into());
@@ -97,7 +97,7 @@ impl RingStore {
     }
 
     fn apply_out_payload(&mut self, rec: &RingRecord<'_>, payload: &Json) -> bool {
-        let idle = !self.status.turn.is_open();
+        let idle = !self.status.in_turn;
         let kind = payload.get("type").and_then(Json::as_str);
         self.own_thread.note_output(payload);
         // What a subagent asks waits on the session's user; its turns and
@@ -118,7 +118,7 @@ impl RingStore {
         };
         // A superseded reply is still part of the wire history, but it
         // cannot finish the active prompt.
-        if end && !self.status.turn.is_open() {
+        if end && !self.status.in_turn {
             if idle && self.active_turn().is_none() {
                 self.begin_turn_ring(None);
             }
@@ -156,13 +156,13 @@ impl RingStore {
             {
                 self.set_log_path(PathBuf::from(path));
             }
-        } else if !self.status.turn.is_open()
+        } else if !self.status.in_turn
             && let Some(turn) = self.finished_turn_mut()
             && turn.anchors.note_steer_reply(rec.seq, payload)
         {
             // Completion can race a steer. Its refusal owes the next turn a retry.
             push_entry(&mut turn.records, rec.into());
-        } else if !self.status.turn.is_open() && is_claude_task_event(kind, payload) {
+        } else if !self.status.in_turn && is_claude_task_event(kind, payload) {
             push_pending(&mut self.pending_tasks, rec);
         } else {
             self.push_turn(rec);
@@ -178,7 +178,7 @@ impl RingStore {
             if active.start_uuid.is_none() && codex_start.is_some() {
                 active.start_uuid = codex_start;
             }
-        } else if self.status.turn.is_open() {
+        } else if self.status.in_turn {
             self.begin_turn_ring(codex_start);
         }
         let Some(active) = self.active_turn_mut() else { return };

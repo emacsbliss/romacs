@@ -193,14 +193,18 @@ SENDER-FIELDS as for `romacs-agent--message-sender-of'."
     ("starting" 'starting) ("running" 'running) ("ask" 'waiting-approval)
     ("idle" 'idle) ("unstarted" 'unstarted) ("exited" 'ended)))
 
-(defun romacs-agent--status-cut (status done)
-  "Read the last turn's outcome in STATUS, nil if an older host omitted it.
-A turn past DONE in a dead host's file was cut even without a result.
-On attachment that same cursor names the turn still running."
-  (let ((turn (gethash "turnSeq" status)))
-    (if (and (integerp turn) (> turn done))
-        (if (gethash "attached" status) (or (gethash "lastTurnCut" status) :false) t)
-      (gethash "lastTurnCut" status))))
+(defun romacs-agent--status-handover (status done prior)
+  "Restore the handover decision from STATUS through DONE.
+A dead host lost any turn it left open. On attach the turn is still
+running, and a false cut flag cannot erase a refusal seen in replay.
+An older host omits the flag: keep PRIOR for the same end."
+  (let* ((turn (gethash "turnSeq" status))
+         (open (and (integerp turn) (> turn done)))
+         (cut (gethash "lastTurnCut" status)))
+    (cond ((and open (not (gethash "attached" status))) 'cut)
+          ((eq cut t) 'cut)
+          ((or open cut) (and (eq prior 'refused) prior))
+          (t prior))))
 
 (defun romacs-agent--record-exit (state status)
   "Release the steers held in STATE before the harness exits with STATUS."
