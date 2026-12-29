@@ -64,6 +64,11 @@ when the server may have the message.  Gone once either is sent again.")
   "Name of the mail to tag as replied after successful delivery.
 The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
 
+(defvar-local message-romacs-mail-unconfirmed nil
+  "What to say of a send of this draft that may have gone through, or nil.
+It holds, whatever a later send fails for, until the daemon says one went.
+Named as `message-romacs-mail-replied-id', to reach the send buffer too.")
+
 (defvar-local romacs-mail-send--sep-overlay nil
   "Overlay styling `mail-header-separator' as a subtle horizontal divider.")
 
@@ -115,44 +120,6 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
   'message-send-and-exit
   'message-kill-buffer
   'message-send-hook)
-
-;;; Pure account matching helpers
-
-(defun romacs-mail-send--header-addresses (header-values)
-  "Extract lowercase bare addresses from HEADER-VALUES."
-  (let ((addrs nil))
-    (dolist (val header-values)
-      (when (and (stringp val) (not (string-empty-p (string-trim val))))
-        (dolist (pair (mail-header-parse-addresses val))
-          (when (and (stringp (car pair)) (not (string-empty-p (car pair))))
-            (push (downcase (car pair)) addrs)))))
-    (nreverse addrs)))
-
-(defun romacs-mail-send--find-account (addrs accounts)
-  "Return the first entry in ACCOUNTS whose `:address' appears in ADDRS."
-  (cl-find-if (lambda (entry)
-                (let ((addr (plist-get (cdr entry) :address)))
-                  (and (stringp addr) (member (downcase addr) addrs))))
-              accounts))
-
-(defun romacs-mail-send--match-account (header-values accounts &optional fallback-values)
-  "Match an account in ACCOUNTS from HEADER-VALUES, FALLBACK-VALUES, or first."
-  (or (romacs-mail-send--find-account
-       (romacs-mail-send--header-addresses header-values) accounts)
-      (and fallback-values
-           (romacs-mail-send--find-account
-            (romacs-mail-send--header-addresses fallback-values) accounts))
-      (car accounts)))
-
-(defun romacs-mail-send--dont-reply-regexp (accounts)
-  "Return a `message-dont-reply-to-names' regexp covering all ACCOUNTS."
-  (let* ((addrs (delq nil (mapcar (lambda (e) (plist-get (cdr e) :address)) accounts)))
-         (own (and addrs (regexp-opt addrs))))
-    (cond
-     ((and own (stringp message-dont-reply-to-names))
-      (concat "\\(?:" message-dont-reply-to-names "\\)\\|\\(?:" own "\\)"))
-     (own own)
-     (t message-dont-reply-to-names))))
 
 ;;; Compose UI coherence
 
@@ -430,7 +397,7 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   (with-current-buffer orig-buf
     (save-restriction
       (mail-narrow-to-head)
-      (romacs-mail-send--match-account
+      (romacs-mail-address-account
        (list (mail-fetch-field "delivered-to" nil t)
              (mail-fetch-field "to" nil t)
              (mail-fetch-field "cc" nil t))
@@ -497,7 +464,8 @@ KIND is `compose', `reply', `reply-all', or `forward'."
   (setq-local desktop-locals-to-save
               (seq-union desktop-locals-to-save
                          '(message-send-mail-function romacs-mail-send--kind romacs-mail-send--failure
-                           message-romacs-mail-replied-id message-sent-message-via warm-restart-text-elsewhere)))
+                           message-romacs-mail-replied-id message-romacs-mail-unconfirmed
+                           message-sent-message-via warm-restart-text-elsewhere)))
   (save-excursion
     (save-restriction
       (message-narrow-to-headers)
@@ -541,7 +509,7 @@ YANK-ACTION, SEND-ACTIONS and RETURN-ACTION follow `compose-mail'."
 (defun romacs-mail-reply (msg &optional all)
   "Compose a reply to message hash table MSG using `message-reply'.
 When ALL is non-nil, compose a wide reply."
-  (let ((message-dont-reply-to-names (romacs-mail-send--dont-reply-regexp romacs-mail-accounts))
+  (let ((message-dont-reply-to-names (romacs-mail-address-dont-reply-regexp romacs-mail-accounts))
         (message-alter-recipients-function
          (apply-partially #'romacs-mail-address-reply message-alter-recipients-function)))
     (romacs-mail-send--answer
@@ -667,37 +635,60 @@ The draft is sent anew, so its first message is not to be resent."
 Only for when the daemon answered that it went: until then that still holds."
   (when (and (buffer-live-p draft) (buffer-local-value 'romacs-mail-send--failure draft))
     (with-current-buffer draft
-      (setq romacs-mail-send--failure nil)
+      (setq romacs-mail-send--failure nil
+            message-romacs-mail-unconfirmed nil)
       (romacs-mail-send--show-header))))
 
-(defun romacs-mail-send--failed (failed err)
-  "Reopen the draft of FAILED, a `romacs-mail-send--last-failed', saying ERR."
+(defconst romacs-mail-send--unconfirmed-short "May have been sent · check before sending again"
+  "What the header line of a draft says when a send of it may have gone.")
+
+(defun romacs-mail-send-draft-unconfirmed (draft unconfirmed)
+  "Have the buffer DRAFT, if it lives, say that its message may have been sent.
+UNCONFIRMED is what `romacs-mail-send-unconfirmed' said of that send.  Only
+`romacs-mail-send-draft-went' ends it."
+  (when (buffer-live-p draft)
+    (with-current-buffer draft
+      (setq message-romacs-mail-unconfirmed unconfirmed
+            romacs-mail-send--failure (cons romacs-mail-send--unconfirmed-short unconfirmed))
+      (romacs-mail-send--show-header))))
+
+(defun romacs-mail-send--failed (failed err &optional sent-from)
+  "Reopen the draft of FAILED, a `romacs-mail-send--last-failed', saying ERR.
+SENT-FROM is the buffer it was sent from, or nil.  That an earlier send of it
+may have gone through is said still: this one's failure does not unsend it."
   (let* ((reason (romacs-mail-error-text err))
-         (unconfirmed (romacs-mail-send-unconfirmed err))
+         (new (romacs-mail-send-unconfirmed err))
+         (earlier (or (plist-get failed :unconfirmed)
+                      (and (buffer-live-p sent-from)
+                           (buffer-local-value 'message-romacs-mail-unconfirmed sent-from))))
+         (unconfirmed (or new earlier))
+         (full (cond (new) (earlier (format "%s; sent again, it failed: %s" earlier reason)) (reason)))
          (replied-id (plist-get failed :replied-id)))
     ;; Opening the draft can wait, and another message fail meanwhile.
     (setq failed (cl-list* :unconfirmed unconfirmed :buffer nil failed)
           romacs-mail-send--last-failed failed)
+    (when new (romacs-mail-send-draft-unconfirmed sent-from new))
     (let ((inhibit-message t))
-      (message "%s" (or unconfirmed (concat "Send failed: " reason))))
+      (message "%s" (if unconfirmed full (concat "Send failed: " reason))))
     (romacs-mail--notify (if unconfirmed "May have been sent · draft kept" "Send failed · draft kept") 'error)
     (let ((buf (romacs-mail-send--reopen-draft
                 (plist-get failed :draft) (plist-get failed :spool)
-                (if unconfirmed "May have been sent · check before sending again"
-                  (romacs-mail-message-send-error reason))
-                (or unconfirmed reason))))
+                (if unconfirmed romacs-mail-send--unconfirmed-short (romacs-mail-message-send-error reason)) full)))
       (when buf
         (plist-put failed :buffer buf)
         (with-current-buffer buf
           ;; Message asks before it sends this one, and an agent may not.
           (when unconfirmed (push 'mail message-sent-message-via))
+          (setq message-romacs-mail-unconfirmed unconfirmed)
           (message-add-action #'romacs-mail-send-forget-failed 'send)
           (setq-local message-romacs-mail-replied-id replied-id))))))
 
-(defun romacs-mail-send--dispatch-spool (spool from draft-text &optional replied-id draft)
+(defun romacs-mail-send--dispatch-spool (spool from draft-text &optional replied-id draft unconfirmed)
   "Send spooled file SPOOL from FROM via daemon, reopening DRAFT-TEXT on failure.
 When REPLIED-ID is a nonempty name of a mail, tag it `replied' once sent.
-DRAFT is the buffer it is sent from, or nil (`romacs-mail-send-draft-went')."
+DRAFT is the buffer it is sent from, or nil (`romacs-mail-send-draft-went').
+UNCONFIRMED says that it may have gone before, or is nil
+\(`message-romacs-mail-unconfirmed')."
   (romacs-mail--notify "Sending...")
   (when (equal (plist-get romacs-mail-send--last-failed :spool) spool)
     (setq romacs-mail-send--last-failed nil))
@@ -706,7 +697,8 @@ DRAFT is the buffer it is sent from, or nil (`romacs-mail-send-draft-went')."
    (lambda (result err)
      (if err
          (romacs-mail-send--failed
-          (list :spool spool :from from :draft draft-text :replied-id replied-id) err)
+          (list :spool spool :from from :draft draft-text :replied-id replied-id :unconfirmed unconfirmed)
+          err draft)
        ;; First, as it may keep the only copy.
        (romacs-mail-send--notify-sent spool (gethash "sent_copy_error" result))
        (romacs-mail-send-draft-went draft)
@@ -748,7 +740,8 @@ Intended as `message-send-mail-function'; returns immediately without blocking."
          (draft message-romacs-mail-pending-draft)
          (spool (romacs-mail-send--spool-path)))
     (romacs-mail-send--write-spool mailbuf spool)
-    (romacs-mail-send--dispatch-spool spool from (cdr draft) replied-id (car draft))
+    (romacs-mail-send--dispatch-spool spool from (cdr draft) replied-id (car draft)
+                                      message-romacs-mail-unconfirmed)
     t))
 
 ;;;###autoload
@@ -761,11 +754,12 @@ Ask first when it may have gone.  Its reopened draft counts as sent."
          (from (plist-get failed :from))
          (draft (plist-get failed :draft))
          (replied-id (plist-get failed :replied-id))
+         (unconfirmed (plist-get failed :unconfirmed))
          (buffer (plist-get failed :buffer)))
     (unless (and (stringp spool) (file-readable-p spool))
       (user-error "No failed spooled message to resend"))
     ;; A marked draft is on its way, though it may still be signed.
-    (when (and (or (plist-get failed :unconfirmed)
+    (when (and (or unconfirmed
                    (and (buffer-live-p buffer)
                         (memq 'mail (buffer-local-value 'message-sent-message-via buffer))))
                (not (y-or-n-p "The mail may have been sent.  Send it again? ")))
@@ -775,7 +769,7 @@ Ask first when it may have gone.  Its reopened draft counts as sent."
       (user-error "Not sent again: it went, or another failed, meanwhile"))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer (push 'mail message-sent-message-via)))
-    (romacs-mail-send--dispatch-spool spool from draft replied-id buffer)))
+    (romacs-mail-send--dispatch-spool spool from draft replied-id buffer unconfirmed)))
 
 (defun romacs-mail-send-spool-buffer (buf)
   "Write RFC 5322 encoded BUF to a fresh outbox spool file and return its path."

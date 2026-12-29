@@ -354,6 +354,26 @@ Each time it is back as it was left: unmodified, under its name, sent."
     (romacs-mail-restart-tests--restart dir)
     (should (string-search "Save 50%% now" header-line-format))))
 
+(ert-deftest romacs-mail-restart-keeps-a-draft-in-doubt-when-a-retry-is-refused ()
+  (romacs-mail-restart-tests--with-drafts
+    (cl-letf (((symbol-function 'romacs-mail--notify) #'ignore)
+              ((symbol-function 'romacs-mail-send--spool-path) #'ignore)
+              ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
+              ((symbol-function 'romacs-mail-request)
+               (lambda (_method _params callback) (funcall callback nil (romacs-mail--error "unavailable" "gone"))))
+              ((symbol-function 'y-or-n-p) #'always)
+              (message-interactive nil) (message-confirm-send nil)
+              (romacs-mail-send--last-failed nil) (inhibit-message t))
+      (romacs-mail-restart-tests--compose "reader@example.org")
+      (romacs-mail-send--failed (list :draft (buffer-string)) (romacs-mail--error "unconfirmed" "No answer"))
+      (set-buffer (plist-get romacs-mail-send--last-failed :buffer))
+      (should-not (romacs-mail-restart-tests--restart dir))
+      (setq romacs-mail-send--last-failed nil)
+      (message-send)
+      (set-buffer (plist-get romacs-mail-send--last-failed :buffer))
+      (should (string-search "May have been sent" header-line-format))
+      (should (memq 'mail message-sent-message-via)))))
+
 (ert-deftest romacs-mail-draft-header-line-names-the-keys-bound-now ()
   "Also where it says that the draft was not sent, which no edit takes away."
   (romacs-mail-restart-tests--with-drafts

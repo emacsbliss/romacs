@@ -1101,6 +1101,53 @@ the one that took its number has its own.")
               (should (string-match-p "draft" (buffer-string))))
             (should (file-exists-p spool))))))))
 
+;; Defect: the draft of a second try, refused at once, tells of that one alone and
+;; goes again unasked, while the first may be with its reader.
+(ert-deftest romacs-mail-send-unanswered-stays-in-doubt-when-a-retry-is-refused ()
+  (dolist (retry '(resend reopened killed composed))
+    (let ((answers '("unconfirmed" "unavailable" "smtp" nil "smtp")) (asked 0)
+          (message-confirm-send nil) (message-kill-buffer-on-exit nil) (inhibit-message t))
+      (romacs-mail-tests--with-daemon
+          (lambda (method params id)
+            (if (not (equal method "send")) (romacs-mail-tests--default-handler method params id)
+              (if-let* ((kind (pop answers))) (romacs-agent-rpc-error id -32002 kind "why")
+                (romacs-agent-rpc-result id (romacs-agent-rpc-object "message_id" "<1@example.org>")))))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (cl-incf asked))))
+          (save-window-excursion
+            (romacs-mail-compose "a@example.org" "s")
+            (let ((composed (current-buffer)) (draft nil))
+              (cl-flet ((try ()
+                          (pcase retry
+                            ('resend (romacs-mail-resend))
+                            ;; It is gone when the answer comes.
+                            ('killed (let ((message-kill-buffer-on-exit t))
+                                       (with-current-buffer draft (message-send-and-exit))
+                                       (should-not (buffer-live-p draft))))
+                            (_ (with-current-buffer (if (eq retry 'composed) composed draft) (message-send)))))
+                        (failure ()
+                          (should (romacs-mail-tests--wait
+                                   (lambda () (not (memq (plist-get romacs-mail-send--last-failed :buffer) (list nil draft))))))
+                          (setq draft (plist-get romacs-mail-send--last-failed :buffer))
+                          (romacs-mail-tests--draft-failure draft)))
+                (message-send)
+                (should (equal (failure) "May have been sent"))
+                (dotimes (tried 2)
+                  (try)
+                  (should (= asked (1+ tried)))
+                  (should (equal (failure) "May have been sent"))
+                  (should (equal (caar fake-toasts) "May have been sent · draft kept"))
+                  (should-error (romacs-agent-mail--send (romacs-agent-rpc-object "draft" (buffer-name draft)))
+                                :type 'user-error))
+                (try)
+                (should (= asked 3))
+                (should (romacs-mail-tests--wait (lambda () (string-suffix-p "Sent" (caar fake-toasts)))))
+                (unless (eq retry 'killed)
+                  (should-not (romacs-mail-tests--draft-failure (if (eq retry 'composed) composed draft))))
+                ;; It went, so another try that is refused leaves no doubt.
+                (when (memq retry '(reopened composed))
+                  (try)
+                  (should (equal (failure) "Send failed: why")))))))))))
+
 ;; A request that never left has not been done.
 (ert-deftest romacs-mail-disconnect-tells-pending-from-queued ()
   (let* ((conn (romacs-mail--conn-make)) (kinds nil)
