@@ -80,7 +80,7 @@
             (kill-buffer other)))))))
 
 (ert-deftest gnosis-dashboard-hardening-restore-yields-to-point-motion ()
-  "Deferred selection restoration must not override subsequent user movement."
+  "Growing the table preserves the row and column chosen after restoring point."
   (gnosis-test-with-db
     (let ((ids (cl-loop for n below 3
                         collect (gnosis-test--add-basic-thema
@@ -148,7 +148,7 @@
       (should-not gnosis-dashboard--selected-ids))))
 
 (ert-deftest gnosis-dashboard-hardening-sorted-delete-during-append ()
-  "Deleting through the native binding settles pending rows in sort order."
+  "Deleting a sorted row keeps the next row selected as the table grows."
   (gnosis-test-with-db
     (let ((ids (mapcar (lambda (question)
                         (gnosis-test--add-basic-thema question "Answer"))

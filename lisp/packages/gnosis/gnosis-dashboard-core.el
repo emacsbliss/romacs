@@ -297,7 +297,7 @@ When non-nil, CURRENT-VALUES is a plist whose `:type' selects the view."
   (let ((current-values (or current-values gnosis-dashboard--current)))
     (pcase (plist-get current-values :type)
       ('themata
-       (if (derived-mode-p 'romacs-list-rows-mode)
+       (if (derived-mode-p 'gnosis-dashboard-themata-mode)
            (funcall revert-buffer-function nil t)
          (gnosis-dashboard-output-themata gnosis-dashboard-themata-current-ids)))
       ('tags
