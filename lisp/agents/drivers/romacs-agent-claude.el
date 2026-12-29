@@ -257,7 +257,7 @@ as LEADING when there is text before that invocation."
        ("control_cancel_request"
         (list :owed (plist-get (romacs-agent-driver-state session) :owed)
               :approval (and (gethash (gethash "request_id" line) (romacs-agent-approvals session)) t)))
-       ("control_request" (list :owed (plist-get (romacs-agent-driver-state session) :owed)))
+       ("control_request" (list :owed (plist-get (romacs-agent-driver-state session) :owed) :cwd (romacs-agent-cwd session)))
        ("control_response"
         (let ((id (gethash "request_id" (gethash "response" line))))
           (list :state (romacs-agent-driver-state session) :interrupted (romacs-agent-interrupted session)
@@ -568,6 +568,7 @@ name is longer than Claude Code keeps."
   :skills-probe #'romacs-agent--claude-skills-probe :skill-commands t
   :config-variable "CLAUDE_CONFIG_DIR" :config-default "~/.claude"
   :program-option 'romacs-agent-claude-program :arguments-option 'romacs-agent-claude-arguments
+  :slash-commands t
   :idle-compact-prompt "/compact"
   :mode-kind #'romacs-agent--claude-mode-kind
   :modes romacs-agent--claude-modes
@@ -578,6 +579,7 @@ name is longer than Claude Code keeps."
            "CLAUDE_CODE_SESSION_ATTENDED" "CLAUDE_CODE_SESSION_ID" "CLAUDE_EFFORT" "CLAUDE_PID")
   :lifetime 'persistent :forks #'romacs-agent--claude-forking
   :streamed-skip #'romacs-agent--claude-streamed-skip
+  :fork-needs-input-p #'romacs-agent--claude-head
   :conversation-files #'romacs-agent--claude-conversation-files
   :cwd-copies #'romacs-agent--claude-cwd-copies
   :rollback #'romacs-agent--claude-rollback
@@ -595,6 +597,8 @@ name is longer than Claude Code keeps."
   :held-messages #'romacs-agent--claude-held-messages
   :respond #'romacs-agent--claude-respond
   :denial-reason t
+  ;; Mode recovery is local even after the host has seen every reply.
+  :automatic-requests (lambda (owed) (cl-remove-if-not (lambda (step) (eq (car step) :line)) owed))
   :request-event #'romacs-agent--claude-request-event
   :decode #'romacs-agent--claude-decode
   :decode-context #'romacs-agent--claude-decode-context
@@ -607,10 +611,11 @@ name is longer than Claude Code keeps."
   :credentials-stamp #'romacs-agent--claude-credentials-stamp
   ;; A turn the harness's end cut short goes on (Claude Code's own switch),
   ;; unless resumed for a message (`romacs-agent--claude-started').
+  :resumes-turn t
   :resume-environment '("CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1")
   :native-id-p #'romacs-agent--uuid-p
   :log-path #'romacs-agent--claude-log-path
-  :history '(:find romacs-agent-claude-history--find :find-from romacs-agent-claude-history--find
+  :history '(:files native :find romacs-agent-claude-history--find :find-from romacs-agent-claude-history--find
              :keep romacs-agent-claude-history--keep
              :events romacs-agent-claude-history--events
              :page-records romacs-agent-claude-history--page-records))

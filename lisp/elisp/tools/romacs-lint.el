@@ -689,7 +689,7 @@ revision its struct layouts are held to."
           (and base (romacs-lint--layout-changes (car (romacs-lint-read base)) forms))
           (and (romacs-lint-modules-own-file-p file root)
                (append (romacs-lint--undocumented-findings forms text) (romacs-lint-modules-findings file forms root)
-                       (romacs-lint-own-findings forms text root)))
+                       (romacs-lint-own-findings forms text root file)))
           (unless (equal cookie "nil")
             (cl-loop for (line . form) in forms
                      append (romacs-lint--form-findings line form special declared own))))

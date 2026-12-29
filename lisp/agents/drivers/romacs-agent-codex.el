@@ -68,6 +68,30 @@ a thread is its startup's to say."
 
 ;;; Threads and turns
 
+(defun romacs-agent--codex-tail-answer (session records)
+  "Find a Codex reply outside RECORDS for the first main turn they close.
+Stop at that turn's start.  Another turn's reply must never stand in."
+  (when-let* ((id (cl-loop for rec in records for out = (gethash "out" rec)
+                           when (and (hash-table-p out) (equal (gethash "method" out) "turn/completed"))
+                           thereis (let* ((turn (map-nested-elt out '("params" "turn")))
+                                          (id (and (hash-table-p turn) (gethash "id" turn)))
+                                          (root (and id (gethash "rootTurnId" turn))))
+                                     (and (stringp id) (or (not (stringp root)) (equal root id)) id))))
+              (record (romacs-agent--journal-last
+                       session '("\"type\":\"agentMessage\"" "\"method\":\"turn/started\"")
+                       (lambda (rec)
+                         (let ((out (gethash "out" rec)))
+                           (when (hash-table-p out)
+                             (pcase (gethash "method" out)
+                               ("turn/started" (equal (map-nested-elt out '("params" "turn" "id")) id))
+                               ("item/completed"
+                                (and (equal (map-nested-elt out '("params" "turnId")) id)
+                                     (equal (map-nested-elt out '("params" "item" "type")) "agentMessage")
+                                     (not (romacs-agent--codex-delivery-p (map-nested-elt out '("params" "item"))))))))))))
+              ((< (gethash "seq" record) (gethash "seq" (car records))))
+              ((equal (map-nested-elt record '("out" "method")) "item/completed")))
+    record))
+
 (defun romacs-agent--codex-forking (session)
   "Whether SESSION, a fork, forks its source's thread again on its next
 run: its own is not named yet (Codex writes it when it forks)."
@@ -417,7 +441,7 @@ steers): each (TEXT IMAGES MESSAGES ARRIVALS), oldest first."
                             (gethash (romacs-agent-driver-approval-id (plist-get state :run) id)
                                      (romacs-agent-approvals session)))))
           ((gethash "type" line) (romacs-agent--codex-exec-context session line))
-          ((and method id) (list :state state))
+          ((and method id) (list :state state :cwd (romacs-agent-cwd session)))
           ((not method)
            (let ((options (romacs-agent-options session)))
              (list :state state :model (plist-get options :model) :mode (plist-get options :mode)
@@ -504,12 +528,14 @@ prefix. Giving it the future path now would start its cursor at zero."
   :scrub '("CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS" "CODEX_CI" "CODEX_SANDBOX_NETWORK_DISABLED"
            "CODEX_SESSION_ID" "CODEX_THREAD_ID" "CODEX_TOOL_CALL_ID" "CODEX_VERSION")
   :lifetime 'persistent :forks #'romacs-agent--codex-forking
+  :fork-needs-input-p (lambda (session) (not (romacs-agent-harness-session session)))
   :conversation-files #'romacs-agent--codex-conversation-files
   :rollback #'romacs-agent--codex-rollback
   :owed-turns #'romacs-agent--codex-owed-turns
   ;; A renewed conversation is a new thread, named once Codex starts it
   ;; (`romacs-agent--codex-thread').
   :renew #'ignore
+  :checkpoint-request #'romacs-agent-codex-maintenance
   :manual-renew-only t
   :credentials-stamp #'romacs-agent--codex-credentials-stamp
   :feedback #'romacs-agent--codex-feedback
@@ -534,9 +560,10 @@ prefix. Giving it the future path now would start its cursor at zero."
   :decode #'romacs-agent--codex-decode
   :decode-context #'romacs-agent--codex-decode-context
   :native-id-p #'romacs-agent--uuid-p
+  :tail-answer #'romacs-agent--codex-tail-answer
   :ring t
   :log-path #'romacs-agent--codex-log-path
-  :history '(:find romacs-agent-codex-history--find
+  :history '(:files native :find romacs-agent-codex-history--find
              :source-path romacs-agent-codex-history--source
              :plain-path romacs-agent-codex-history--plain
              :import-paths romacs-agent-codex-history--import-paths

@@ -694,6 +694,18 @@ fn published_motion_reads_no_long_line_after_paint() {
         for sample in ["ab", "αλφάβητο", "café界😀"] {
             check_published_motion(h, reads, twin, sample);
         }
+        // Decorations on an offscreen heading leave the paragraph's rows alone.
+        h.eval(r#"(progn (erase-buffer) (insert "heading\n" (apply #'concat (make-list 1000 "αλφα βητα ")) "\nend")
+            (goto-char 5000) (set-window-start nil (save-excursion (vertical-motion -4) (point))))"#);
+        for heading in [r#"(line-prefix "   ")"#, "(romacs-block (romacs-block :face highlight :pad 5))"] {
+            h.eval(&format!("(set-text-properties 1 4 '{heading})"));
+            h.paint();
+            reads.set(0);
+            twin.agrees(&h.eval("(save-excursion (list (vertical-motion 1) (point)))"), heading);
+            if !twin.is_twin() {
+                assert!(reads.get() <= 2, "{heading}: motion read {} bytes", reads.get());
+            }
+        }
         // The window starts in a long tail. A visit to the blank
         // line must not evict the paragraph we are about to re-enter.
         h.eval(r#"(progn (erase-buffer) (insert (make-string 6000 ?a) "\n\n" (make-string 12000 ?b))

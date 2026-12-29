@@ -693,17 +693,22 @@ text as it was written; END and FROM are bytes."
          (should (romacs-agent-test-import session))
          (should (equal (list native (romacs-agent-events-turns session)) '(2 2))))))))
 
-(ert-deftest romacs-agent-events-cold-codex-task-retains-last-answer ()
+(defun romacs-agent-events-tests--cold-codex-reply (switched)
+  "Load a long journal whose last page closes a turn without its reply."
   (require 'romacs-agent-codex)
   (romacs-agent-events-tests--with-session
    0
    (lambda (session journal)
      (let* ((dir (romacs-agent-dir session))
-            (manifest (expand-file-name "manifest.json" dir))
-            (seq 0)
+            (seq (if switched 3 1))
             (turn (romacs-mcp--object "id" "main" "status" "completed")))
-       (romacs-agent--write-json manifest (romacs-mcp--object "id" (romacs-agent-id session)
-                                                             "harness" "codex" "provider" "codex" "cwd" dir))
+       (romacs-agent--manifest-put session "harness" "codex" "provider" "codex")
+       (when switched
+         (romacs-agent--manifest-put session "startHarness" "claude")
+         (write-region
+          (concat (romacs-agent-events-tests--line 2 "note" (romacs-mcp--object "type" "renew" "harness" "codex"))
+                  (romacs-agent-events-tests--line 3 "note" (romacs-mcp--object "type" "run" "harness" "codex")))
+          nil journal t 'silent))
        (cl-flet ((line (method params)
                    (romacs-agent-events-tests--line (cl-incf seq) "out" (romacs-mcp--object "method" method "params" params))))
          (write-region
@@ -717,8 +722,14 @@ text as it was written; END and FROM are bytes."
                                                                                 "status" "completed")))
                   (line "thread/status/changed" (romacs-mcp--object))
                   (line "turn/completed" (romacs-mcp--object "turn" turn)))
-          nil journal nil 'silent))
+          nil journal t 'silent))
        (clrhash romacs-agent--sessions)
-       (should (equal (romacs-agent-reply (romacs-agent--load dir)) "done"))))))
+       (romacs-agent-reply (romacs-agent--load dir))))))
+
+(ert-deftest romacs-agent-events-cold-codex-task-retains-last-answer ()
+  (should (equal (romacs-agent-events-tests--cold-codex-reply nil) "done")))
+
+(ert-deftest romacs-agent-events-cold-switch-recovers-answer-before-tail ()
+  (should (equal (romacs-agent-events-tests--cold-codex-reply t) "done")))
 
 ;;; romacs-agent-events-tests.el ends here

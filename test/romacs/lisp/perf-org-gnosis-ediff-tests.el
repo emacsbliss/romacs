@@ -3,7 +3,7 @@
 ;;; Commentary:
 ;; Unit and parity tests covering algorithmic optimizations in:
 ;; - lisp/org/org-list.el, org-table.el, org-agenda.el
-;; - lisp/packages/gnosis/gnosis-dashboard-{table,core,themata}.el,
+;; - lisp/packages/gnosis/gnosis-dashboard-{rows,core,tags}.el,
 ;;   gnosis-export-import.el, gnosis-agent.el
 ;; - lisp/vc/ediff/ediff-diff.el
 ;; - lisp/terminal/eshell/em-cmpl.el, em-ls.el
@@ -19,9 +19,8 @@
 (require 'ediff-diff)
 (require 'em-cmpl)
 (require 'em-ls)
-(require 'gnosis-dashboard-table)
 (require 'gnosis-dashboard-core)
-(require 'gnosis-dashboard-themata)
+(require 'gnosis-dashboard-tags)
 (require 'gnosis-export-import)
 (require 'gnosis-agent)
 
@@ -216,49 +215,42 @@
 ;;; Gnosis Dashboard Table & Core
 
 (ert-deftest perf-gnosis-dashboard-replace-and-delete-many ()
-  "Test batch `gnosis-dashboard-table-replace-many' and `-delete-many'."
-  (with-temp-buffer
-    (gnosis-dashboard-themata-mode)
-    (setq tabulated-list-format [("Name" 16 t) ("Val" 8 t)]
-          tabulated-list-entries
-          (cl-loop for i from 1 to 10
-                   collect (list i (vector (format "Row %d" i) (number-to-string i)))))
-    (gnosis-dashboard-table-print)
-    (setq gnosis-dashboard--selected-ids '(2 5 8))
-    (gnosis-dashboard--project-marks (point-min) (point-max))
-    ;; Move cursor onto row 5 (middle of a replaced run) to verify cursor preservation.
-    (gnosis-dashboard-table-goto 5)
-    (let ((hook-calls 0)
-          (repl (make-hash-table :test 'equal)))
-      (add-hook 'gnosis-dashboard-table-after-insert-functions
-                (lambda (_b _e) (cl-incf hook-calls)) nil t)
-      (dolist (id '(4 5 6 8 999))
-        (puthash id (vector (format "Updated %d" id) "OK") repl))
-      (gnosis-dashboard-table-replace-many repl)
-      (should (= hook-calls 1))
-      (should (= 5 (tabulated-list-get-id)))
-      (should (equal "Updated 5" (aref (tabulated-list-get-entry) 0)))
-      ;; Marks on rows 2, 5, 8 remain intact.
-      (let (marked)
-        (save-excursion
-          (goto-char (point-min))
-          (while (not (eobp))
-            (when (seq-some (lambda (ov) (overlay-get ov 'gnosis-mark))
-                            (overlays-at (point)))
-              (push (tabulated-list-get-id) marked))
-            (forward-line 1)))
-        (should (equal (nreverse marked) '(2 5 8))))
-      ;; External setq invalidates cached selected hash table.
-      (setq gnosis-dashboard--selected-ids '(1 9))
-      (should (gethash 1 (gnosis-dashboard--selected-table)))
-      (should-not (gethash 5 (gnosis-dashboard--selected-table)))
-      ;; Delete contiguous + scattered + missing IDs.
-      (let ((del (make-hash-table :test 'equal)))
-        (dolist (id '(1 2 5 9 10 999)) (puthash id t del))
-        (gnosis-dashboard-table-delete-many del))
-      (should (equal '(3 4 6 7 8)
-                     (mapcar (lambda (row) (plist-get row :id))
-                             (romacs-list-shown-rows)))))))
+  "A count refresh keeps point and marks, and a bulk tag delete updates membership."
+  (let* ((gnosis-dir (make-temp-file "perf-tags-" t))
+         (gnosis-db nil)
+         (gnosis-dashboard-buffer-name " *perf-tags*")
+         (tags (cl-loop for i from 1 to 10 collect (format "row%02d" i))))
+    (unwind-protect
+        (save-window-excursion
+          (gnosis--ensure-db)
+          (gnosis-add-thema-fields "basic" "Q" '("H") '("A") "" tags 0 nil nil 101)
+          (gnosis-dashboard-output-tags)
+          (setq gnosis-dashboard--selected-ids '("row02" "row05" "row08"))
+          (gnosis-dashboard--project-marks (point-min) (point-max))
+          (gnosis-dashboard--goto-id "row05")
+          (gnosis-add-thema-fields "basic" "Q2" '("H") '("A") ""
+                                   '("row04" "row05" "row06" "row08") 0 nil nil 102)
+          (let ((calls 0))
+            (add-hook 'romacs-list-rows-after-insert-functions (lambda (_b _e) (cl-incf calls)) nil t)
+            (gnosis-dashboard-return)
+            (should (= calls 1)))
+          (should (equal "row05" (gnosis-dashboard--row-id)))
+          (should (equal "2" (aref (plist-get (romacs-list-row) :cells) 2)))
+          (save-excursion
+            (goto-char (point-min))
+            (should (equal '("row02" "row05" "row08")
+                           (cl-loop until (eobp)
+                                    when (seq-some (lambda (ov) (overlay-get ov 'gnosis-mark)) (overlays-at (point)))
+                                    collect (gnosis-dashboard--row-id) do (forward-line 1)))))
+          (setq gnosis-dashboard--selected-ids '("row01" "row09"))
+          (should (gethash "row01" (gnosis-dashboard--selected-table)))
+          (should-not (gethash "row05" (gnosis-dashboard--selected-table)))
+          (setq gnosis-dashboard--selected-ids '("row01" "row02" "row05" "row09" "row10" "missing"))
+          (cl-letf (((symbol-function 'y-or-n-p) #'always)) (gnosis-dashboard-delete-tag))
+          (should (equal '("row03" "row04" "row06" "row07" "row08") (gnosis-dashboard--shown-ids))))
+      (when-let* ((buffer (get-buffer gnosis-dashboard-buffer-name))) (kill-buffer buffer))
+      (when gnosis-db (sqlite-close gnosis-db))
+      (delete-directory gnosis-dir t))))
 
 ;;; Gnosis Export/Import & Agent
 
@@ -436,39 +428,6 @@
             (should (string-search ".hidden" out))
             (should (string-search "beta.txt" out))))
       (delete-directory root t))))
-
-(ert-deftest perf-gnosis-dashboard-table-duplicate-ids-bulk-ops ()
-  "Bulk delete and replace visit every displayed row even when IDs repeat."
-  (require 'gnosis-dashboard-table)
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Col" 10 nil)])
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((101 ["a"]) (102 ["b"]) (101 ["a2"]) (103 ["c"])))
-    (tabulated-list-print t)
-    ;; Replace 101 and 103: both 101 rows AND 103 must be updated.
-    (let ((reps (make-hash-table :test 'eql)))
-      (puthash 101 ["A"] reps)
-      (puthash 103 ["C"] reps)
-      (gnosis-dashboard-table-replace-many reps))
-    (let ((rows nil))
-      (goto-char (point-min))
-      (while (not (eobp))
-        (push (cons (tabulated-list-get-id) (aref (tabulated-list-get-entry) 0)) rows)
-        (forward-line 1))
-      (should (equal (nreverse rows) '((101 . "A") (102 . "b") (101 . "A") (103 . "C")))))
-    ;; Delete 101 and 103: both 101 rows AND 103 must be removed, leaving only 102.
-    (let ((ids (make-hash-table :test 'eql)))
-      (puthash 101 t ids)
-      (puthash 103 t ids)
-      (gnosis-dashboard-table-delete-many ids))
-    (let ((remaining nil))
-      (goto-char (point-min))
-      (while (not (eobp))
-        (push (tabulated-list-get-id) remaining)
-        (forward-line 1))
-      (should (equal (nreverse remaining) '(102))))))
 
 (provide 'perf-org-gnosis-ediff-tests)
 ;;; perf-org-gnosis-ediff-tests.el ends here

@@ -62,3 +62,44 @@ fn typing_after_application_quit_cannot_leave_discard_consent() {
     }
     assert_eq!(vm.eval_source("(buffer-string)").unwrap().display().unwrap(), "\"unsaveday\"");
 }
+
+/// A prompt hides the question and would take its answer as text, so a quit
+/// asked for inside one, by the user's own key or the platform, asks nothing:
+/// the prompt says that it must end first, and goes on.
+#[test]
+fn a_quit_inside_a_prompt_leaves_no_question_behind() {
+    use romacs_vm::CommandEvent::Named;
+    for quit in ["f9", "ns-power-off"] {
+        let mut vm = workspace();
+        vm.eval_source(r#"(setq buffer-file-name (expand-file-name "in-prompt" (getenv "HOME")) said nil)
+            (insert "unsaved")
+            (defun save-buffers-kill-emacs () (romacs-gui-application-quit))
+            (advice-add 'minibuffer-message :before (lambda (text &rest _) (push text said)))
+            (define-key minibuffer-local-map [f9] 'romacs-gui-quit)
+            (global-set-key "p" (lambda () (interactive) (setq answer (read-from-minibuffer "P: "))))"#).unwrap();
+        let keys = [key('p'), key('a'), Named(quit.into()), key('y'), Named("return".into())];
+        vm.set_host_input(Some(Box::new(Events(keys.into()))));
+        Presentation::default().host_command(&mut vm, None).unwrap();
+        let state = vm.eval_source("(list answer romacs-gui-pending romacs-gui-quit-requested said)").unwrap();
+        assert_eq!(state.display().unwrap(), "(\"ay\" nil nil (\"End this prompt, then quit\"))", "{quit}");
+    }
+}
+
+/// In a recursive edit no turn of the outer loop stands between the keys: the
+/// next command cancels the question there, so a later `y` answers nothing.
+#[test]
+fn another_key_in_a_recursive_edit_cancels_the_question() {
+    let mut vm = workspace();
+    vm.eval_source(r#"(setq buffer-file-name (expand-file-name "recursive" (getenv "HOME")))
+        (insert "unsaved")
+        (global-set-key [f9] 'romacs-gui-quit)
+        (global-set-key [f10] 'exit-recursive-edit)
+        (global-set-key "r" (lambda () (interactive) (recursive-edit)))
+        (add-hook 'post-command-hook (lambda () (push (consp romacs-gui-pending) asked)))
+        (setq asked nil)"#).unwrap();
+    let named = |name: &str| romacs_vm::CommandEvent::Named(name.into());
+    vm.set_host_input(Some(Box::new(Events([key('r'), named("f9"), key('z'), key('y'), named("f10")].into()))));
+    Presentation::default().host_command(&mut vm, None).unwrap();
+    let state = vm.eval_source("(list (buffer-string) (and (memq t asked) t) romacs-gui-pending romacs-gui-quit-requested)").unwrap();
+    assert_eq!(state.display().unwrap(), "(\"unsavedy\" t nil nil)");
+}

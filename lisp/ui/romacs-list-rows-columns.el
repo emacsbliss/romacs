@@ -29,6 +29,10 @@ With nil, return to the source's own order.  Show WINDOW's row first."
     (romacs-list-rows--set-view (plist-put (copy-sequence view) :order order)
                                 (romacs-list-rows--window-spots (or window t)) 'sort)))
 
+(defun romacs-list-rows-set-order (order)
+  "Show the current view from its first row in explicit source ORDER."
+  (romacs-list-rows--set-view (plist-put (copy-sequence (romacs-list-rows-view)) :order order) nil))
+
 (defun romacs-list-rows--current-column ()
   "The column containing point, including its padding and gap."
   (or (assoc (get-text-property (point) 'tabulated-list-column-name) romacs-list-rows-columns)
@@ -65,14 +69,15 @@ With -1 or a bare minus, restore the source's default order."
          (sorted (and order (seq-find (lambda (col) (equal (romacs-list-rows--sort-key col) (car order)))
                                      romacs-list-rows-columns)))
          (key (and sorted (cons (car sorted) (eq (cdr order) 'desc))))
+         (padding romacs-list-rows-padding)
          (columns (cl-mapcar
                    (pcase-lambda (column `[,_ ,width ,align ,_ ,options])
                      (list (car column) (or width (string-width (car column)))
                            (romacs-list-rows--sort-key column)
                            :pad-right (plist-get options :gap) :right-align (eq align 'right)))
-                   romacs-list-rows-columns printed)))
+                   romacs-list-rows-columns (if (> padding 0) (substring printed 1) printed))))
     (list "" 'header-line-indent
-          (tabulated-list-header-string (vconcat columns) 0 key romacs-list-rows--sort-button-map))))
+          (tabulated-list-header-string (vconcat columns) padding key romacs-list-rows--sort-button-map))))
 
 (defun romacs-list-rows-widen-current-column (&optional n)
   "Widen the column at point by N characters (default one).
@@ -82,7 +87,7 @@ A manually resized column keeps its new width."
          (i (cl-position column romacs-list-rows-columns))
          (requested (nth 2 column))
          (width (or (and (integerp requested) (min requested romacs-list-rows--widest))
-                    (aref (aref romacs-list-rows--printed i) 1)
+                    (aref (aref romacs-list-rows--printed (if (> romacs-list-rows-padding 0) (1+ i) i)) 1)
                     (string-width (buffer-substring
                                    (or (previous-single-property-change (1+ (point)) 'tabulated-list-column-name nil (pos-bol))
                                        (pos-bol))

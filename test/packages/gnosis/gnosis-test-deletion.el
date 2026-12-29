@@ -132,7 +132,7 @@
               (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
                 (call-interactively (key-binding (kbd "d"))))
               (should-not gnosis-dashboard--selected-ids)
-              (should (= (if marked 0 1) (length tabulated-list-entries)))
+              (should (= (if marked 0 1) (length (gnosis-dashboard--shown-ids))))
               (should (= (if marked 0 1) (length (gnosis-select 'id 'themata)))))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 

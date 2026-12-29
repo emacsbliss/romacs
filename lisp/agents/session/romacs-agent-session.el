@@ -220,9 +220,8 @@ Romacs is resuming THREAD.  Once started, the supervisor owns it."
                   "Session %s has no conversation to fork yet")
                 (romacs-agent-title session)))
   (when (or (romacs-agent-brief session)
-            (pcase (romacs-agent-harness session)
-              ('claude (romacs-agent--claude-head session))
-              ('codex (not (romacs-agent-harness-session session)))))
+            (when-let* ((needs-input (romacs-agent--harness-get session :fork-needs-input-p)))
+              (funcall needs-input session)))
     (user-error "Session %s needs a message before it can be forked" (romacs-agent-title session)))
   (let ((instance (romacs-agent--configured (romacs-agent-provider session))))
     ;; The harness finds the conversation in the directory it was kept in.

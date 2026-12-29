@@ -146,7 +146,7 @@ so on the user's state root a test would reach their real ones."
         (should (= (length lines) 2))
         (should (= (string-width (car lines)) (1- width)))
         (should (string-match-p "\\` +Port the theme +now\\'" (car lines)))
-        (should (string-match-p "\\` +claude · opus-5-6 +working\\'" (cadr lines)))))
+        (should (string-match-p "\\` +claude thinking *\\'" (cadr lines)))))
     ;; What it is about is on hover; over, how it ended: its reply's first line, plain.
     (setf (romacs-agent-reply (romacs-agent-get "b")) "\n**Done.** It is `in`.\nMore")
     (cl-flet ((hover (row) (get-text-property 0 'help-echo (romacs-agent-board-title row))))
@@ -382,7 +382,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
 
 (ert-deftest romacs-agent-board-keys-approve ()
   (romacs-agent-board-tests--with
-    (mk "tool" "tool" 'waiting-approval 10 :driver-state '(:asks ("r1") :ask-says ("r1" "Bash" . "make")))
+    (mk "tool" "tool" 'waiting-approval 10 :driver-state '(:asks ("r1") :ask-says ("r1" "Bash" "make" command)))
     (mk "ask" "ask" 'waiting-approval 20 :driver-state '(:asks ("q1") :questions ("q1")))
     (romacs-agent-board-tests--board
       (let ((answered nil))
@@ -405,14 +405,14 @@ Record each chat shown in `shown' as (SESSION ACTION)."
 ;; Defect: `a' allowing a call that came after the one the row shows.
 (ert-deftest romacs-agent-board-approves-the-very-call-its-row-shows ()
   (romacs-agent-board-tests--with
-    (let ((session (mk "p" "Parent" 'running 10)) (answered nil))
+    (let ((session (mk "p" "Parent" 'running 10)) (answered nil) (romacs-agent-approval-policy 'ask))
       (cl-flet ((ask (id command)
-                  (romacs-agent--apply-approval-event
-                   session (list :type 'approval :request-id id :user t :tool "Bash" :input (romacs-mcp--object "command" command)))
+                  (let ((wire (romacs-mcp--object "tool_name" "Bash" "input" (romacs-mcp--object "command" command))))
+                    (romacs-agent--apply-approval-event session (romacs-agent-request-event session id wire)))
                   (romacs-agent--summary-stale "p")))
         (ask "r1" "make\ninstall")
         (romacs-agent-board-tests--board
-          (should (string-match-p "make  +one" (buffer-string)))
+          (should (string-match-p "make · \\+1 line  +one" (buffer-string)))
           (ask "r2" "rm -r build")
           (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (_ id &rest _) (push id answered))))
             (romacs-agent-board-approve)
@@ -443,7 +443,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (_ id &rest _) (push id answered))))
           (romacs-agent-board-approve)
           (should-not answered)
-          (setf (romacs-agent-driver-state parent) '(:asks ("r") :ask-says ("r" "Bash" . "make install")))
+          (setf (romacs-agent-driver-state parent) '(:asks ("r") :ask-says ("r" "Bash" "make install" command)))
           (romacs-agent--summary-stale "p")
           (romacs-agent-board--redraw t)
           (should (string-search "make install" (buffer-string)))
@@ -506,7 +506,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
     (mk "rest" "rest" 'idle 10)
     (let ((solo (cl-find "solo" (rows) :key (lambda (r) (plist-get r :id)) :test #'equal))
           (rest (cl-find "rest" (rows) :key (lambda (r) (plist-get r :id)) :test #'equal)))
-      (should (equal (substring-no-properties (romacs-agent-board-doing solo)) "romacs_eval"))
+      (should (equal (romacs-agent-board-activity solo) '(nil "romacs_eval")))
       (should (equal (substring-no-properties (romacs-agent-board-time solo)) "1m"))
       ;; Its state's word stands for a mark, where marks are off.
       (should (equal (substring-no-properties (romacs-agent-board-doing rest)) "Idle"))
@@ -644,7 +644,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (let ((span (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                   (overlay-end romacs-list--selection-ov))))
         (should (string-search "Beta" span))
-        (should (string-search "opus-5-6" span))))))
+        (should (string-search "claude thinking" span))))))
 
 ;; Defects: a box lost while a drawer over the board has the keys, or left
 ;; twice as a key goes to the board alone.

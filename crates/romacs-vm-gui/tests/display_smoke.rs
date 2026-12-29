@@ -219,6 +219,34 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
     assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), "closed\nresumed\n");
 }
 
+/// What was typed at a prompt whose command waits, before the close and until
+/// that wait has ended, ends with it: a server that lives on inserts none of
+/// it in the buffer behind. Under `inhibit-quit` the wait outlives the close.
+#[test]
+fn closing_a_server_drops_what_was_typed_at_its_waiting_prompt() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let Some((display, wtype, _keyboard, mut child)) = asking_server(root, r#"(progn
+      (setq romacs-server-exit-with-last-frame nil)
+      (switch-to-buffer "unsaved.txt")
+      (define-key minibuffer-local-map [f7] (lambda () (interactive)
+        (write-region "" nil "waiting" nil 'silent)
+        (let ((inhibit-quit t)) (call-process "sleep" nil nil nil "3"))))
+      (global-set-key [f6] (lambda () (interactive) (read-from-minibuffer "Branch: ")))
+      (add-hook 'romacs-server-window-closed-hook (lambda ()
+        (run-at-time 0.5 nil (lambda ()
+          (write-region (format "%s %d" (with-current-buffer "unsaved.txt" (buffer-string)) (minibuffer-depth)) nil "left" nil 'silent)
+          (kill-emacs 0))))))"#) else { return };
+    typed(root, &display, &wtype, &["-k", "F6", "-s", "300", "-k", "F7"]);
+    let waiting = until_ready(&mut child, || root.join("waiting").exists());
+    typed(root, &display, &wtype, &["my-branch", "-M", "ctrl", "-k", "F12", "-m", "ctrl", "-s", "500", "late"]);
+    until_ready(&mut child, || false);
+    let _ = child.kill();
+    let status = child.wait().unwrap();
+    assert!(waiting && status.success(), "{}", editor_log(root));
+    assert_eq!(std::fs::read_to_string(root.join("left")).unwrap(), "unsaved 0");
+}
+
 /// A server with unsaved text whose last window C-F12 closes, so that it
 /// asks. It writes `focused` once its window has the keyboard, then runs FORM.
 fn asking_server(root: &Path, form: &str) -> Option<(DisplaySession, PathBuf, display_test::Keyboard, std::process::Child)> {

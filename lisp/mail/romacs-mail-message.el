@@ -51,13 +51,14 @@
 (defun romacs-mail-message-draft-titles (subject failure)
   "What a draft's header line says between its kind and its keys, widest first.
 That is SUBJECT, or nil; or, for one that was not sent, FAILURE, (SHORT . FULL):
-SHORT says why, and FULL, unless nil, where the mouse is."
+SHORT says what happened and then, after a colon or a dot, more of it, which
+goes when narrow.  FULL, unless nil, is said where the mouse is."
   (delete-dups
    (pcase failure
      (`(,short . ,full)
-      (mapcar (lambda (columns)
-                (propertize (romacs-mail-truncate-width short columns) 'face 'error 'help-echo (or full short)))
-              (list (string-width short) 56 30 12)))
+      (mapcar (lambda (text) (propertize text 'face 'error 'help-echo (or full short)))
+              (list short (romacs-mail-truncate-width short 56) (romacs-mail-truncate-width short 30)
+                    (car (split-string short ": \\| · ")))))
      ((guard subject)
       (mapcar (lambda (columns) (romacs-mail-message-subject-heading (romacs-mail-truncate-width subject columns))) '(56 30)))
      (_ (list (propertize "(no subject)" 'face 'romacs-mail-muted))))))
@@ -66,28 +67,28 @@ SHORT says why, and FULL, unless nil, where the mouse is."
   "The forms of a draft's header line, (LEAD . KEYS), widest first.
 What goes, in this order: the last of HINTS, the others but ENDS, the title by
 the forms TITLES has, LABEL and ICON, the words for the glyphs of ENDS, the
-dot between the keys, and the glyphs.  Alone an ICON says no kind, but one
-without a LABEL says something by itself: it goes after the words."
+dot between the keys, and the glyphs.  Without a LABEL the title says what
+happened: its last form and ICON stay, and in the end the keys go."
   (cl-flet ((keys (hints &optional separator) (romacs-key-hints hints 'romacs-mail-muted nil separator)))
     (let* ((commands (mapcar #'car ends))
            (lead (string-join (remove "" (list icon label)) " "))
-           (mark (if (string-empty-p label) icon ""))
-           (titled (mapcar (lambda (title)
-                             (concat lead (if (string-empty-p label) " " (propertize " · " 'face 'romacs-mail-muted)) title))
+           (happened (string-empty-p label))
+           (titled (mapcar (lambda (title) (concat lead (if happened " " (propertize " · " 'face 'romacs-mail-muted)) title))
                            titles)))
       `((,(car titled) . ,(keys hints)) (,(car titled) . ,(keys (butlast hints)))
         ,@(mapcar (lambda (lead) (cons lead (keys commands))) titled)
-        (,lead . ,(keys commands)) (,mark . ,(keys commands)) (,mark . ,(keys ends))
-        ("" . ,(keys ends)) ("" . ,(keys ends " "))
-        ("" . ,(string-join (remove "" (mapcar (lambda (command) (string-trim-right (keys (list (cons command ""))))) commands))
-                            (propertize "·" 'face 'romacs-mail-muted)))))))
+        ,@(if happened
+              (let ((said (car (last titled)))) `((,said . ,(keys ends)) (,said . ,(keys ends " ")) (,said . "")))
+            `((,lead . ,(keys commands)) ("" . ,(keys commands)) ("" . ,(keys ends)) ("" . ,(keys ends " "))
+              ("" . ,(string-join (remove "" (mapcar (lambda (command) (string-trim-right (keys (list (cons command ""))))) commands))
+                                  (propertize "·" 'face 'romacs-mail-muted)))))))))
 
 (defun romacs-mail-message-draft-header (icon label titles hints ends)
   "The header line of a draft: ICON and LABEL, \"\" for none, name its kind.
 Then come one of TITLES (`romacs-mail-message-draft-titles') and the keys of
-HINTS.  Those of ENDS, which end the draft, ((COMMAND . GLYPH) ...), are always
-there.  Its first character names the line for a narrower window
-\(`romacs-header-narrower'), and so does that one's."
+HINTS.  Those of ENDS, which end the draft, ((COMMAND . GLYPH) ...), go last,
+and only where LABEL is none.  Its first character names the line for a
+narrower window (`romacs-header-narrower'), and so does that one's."
   (let (line)
     (pcase-dolist (`(,lead . ,keys)
                    ;; Without a label or a title two are one.
@@ -95,7 +96,7 @@ there.  Its first character names the line for a narrower window
       ;; On one character: printed, each run of faces that had it would have all the narrower lines.
       (setq line (concat (propertize " " 'romacs-header-narrower line)
                          (romacs-key-hint-escape-percent
-                          (concat lead (if (string-empty-p lead) "" "  ") keys)))))))
+                          (concat lead (if (or (string-empty-p lead) (string-empty-p keys)) "" "  ") keys)))))))
 
 ;;; MIME and decoded bodies
 

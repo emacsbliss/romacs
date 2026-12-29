@@ -33,6 +33,7 @@
 (require 'gnosis-tags)
 (require 'gnosis-links)
 (require 'gnosis-dashboard-table)
+(require 'romacs-list-rows-columns)
 (require 'gnosis-nodes)
 (require 'gnosis-study)
 (require 'keymap-popup)
@@ -41,26 +42,20 @@
 (declare-function gnosis-dashboard-history "gnosis-dashboard" (&optional history))
 (declare-function gnosis-dashboard-output-themata "gnosis-dashboard-themata"
                   (thema-ids &optional restore-id))
-(declare-function gnosis-dashboard--output-themata "gnosis-dashboard-themata" (thema-ids))
 (declare-function gnosis-dashboard-output-tags "gnosis-dashboard-tags" (&optional tags))
 (declare-function gnosis-dashboard-output-nodes "gnosis-dashboard-nodes" (&optional node-ids))
-(declare-function gnosis-dashboard-nodes--data "gnosis-dashboard-nodes" (&optional node-ids))
 (declare-function gnosis-dashboard-output-weak "gnosis-dashboard-nodes" (&optional node-ids))
-(declare-function gnosis-dashboard--finish-render "gnosis-dashboard-themata"
-                  (&optional keep-generation))
+(declare-function gnosis-dashboard--rows-revert "gnosis-dashboard-rows" (buffer mode &rest args))
 
 (defconst gnosis-dashboard--views
-  '((themata gnosis-dashboard-themata-mode gnosis-dashboard-themata-current-ids
-             gnosis-dashboard--output-themata)
-    (tags gnosis-dashboard-tags-mode gnosis-dashboard-tags-current
-          gnosis-dashboard-tags--entries)
-    (nodes gnosis-dashboard-nodes-mode gnosis-dashboard-nodes-current-ids
-           gnosis-dashboard-nodes--data)
+  '((themata gnosis-dashboard-themata-mode gnosis-dashboard-themata-current-ids)
+    (tags gnosis-dashboard-tags-mode gnosis-dashboard-tags-current)
+    (nodes gnosis-dashboard-nodes-mode gnosis-dashboard-nodes-current-ids)
     (weak gnosis-dashboard-weak-mode gnosis-dashboard-weak-current-ids
           gnosis-dashboard-weak--entries))
   "Collection views: each (TYPE MODE IDS-VARIABLE ENTRIES-FUNCTION).
 IDS-VARIABLE holds the view's row IDs; ENTRIES-FUNCTION reads current
-table entries for a nonempty list of them.")
+table entries for a nonempty list of them in a non-paged view.")
 
 (defun gnosis-dashboard--view (&optional mode)
   "The collection view of MODE, by default the current major mode."
@@ -194,14 +189,12 @@ Refuse to reuse unrelated or file-visiting buffers with the same name."
             gnosis-dashboard--selected-set-source gnosis-dashboard--selected-ids)))
   gnosis-dashboard--selected-set)
 
-
-
 (defvar-local gnosis-dashboard--history nil
   "Stack of previous views owned by this dashboard buffer.")
 (put 'gnosis-dashboard--history 'permanent-local t)
 
 (defvar-local gnosis-dashboard-themata-current-ids nil
-  "Current thema IDs, including rows awaiting progressive rendering.")
+  "Ordered subset of thema IDs, or `all' for the entire database.")
 
 (defvar-local gnosis-dashboard-nodes-current-ids nil
   "Current list of node IDs being displayed.")
@@ -225,15 +218,8 @@ Refuse to reuse unrelated or file-visiting buffers with the same name."
 (defvar-local gnosis-dashboard--timer nil
   "Timer owned by the current dashboard view.")
 
-(defvar-local gnosis-dashboard--pending-entries nil
-  "Unrendered suffix of this view's collection: table entries, or, with
-`gnosis-dashboard--pending-build', the IDs they are made of when drawn.
-The rendered prefix is `tabulated-list-entries'.  Callbacks never retain
-mutable tails of that prefix.  Mutations settle this suffix first.")
-
-(defvar-local gnosis-dashboard--pending-build nil
-  "Function making table entries of a list of pending IDs, in their
-order, or nil when `gnosis-dashboard--pending-entries' holds entries.")
+(defvar-local gnosis-dashboard--render-guard nil
+  "Function checking this buffer still owns its dashboard rendering.")
 
 (defvar-local gnosis-dashboard--database nil
   "Database connection that produced the current view.")
@@ -251,9 +237,8 @@ order, or nil when `gnosis-dashboard--pending-entries' holds entries.")
                (or view (eq gnosis-dashboard--database gnosis-db)))
       (push (list :type (car snapshot)
                   :database gnosis-db
-                  :id (when (derived-mode-p 'tabulated-list-mode)
-                        (tabulated-list-get-id))
-                  :items (copy-sequence items))
+                  :id (gnosis-dashboard--row-id)
+                  :items (if (eq items 'all) items (copy-sequence items)))
             gnosis-dashboard--history))))
 
 (defun gnosis-dashboard--keep (ids kept)
@@ -262,14 +247,18 @@ order, or nil when `gnosis-dashboard--pending-entries' holds entries.")
     (dolist (id kept) (puthash id t set))
     (seq-filter (lambda (id) (gethash id set)) ids)))
 
+(defun gnosis-dashboard--row-id ()
+  "The displayed row at point, excluding footers and pending rows."
+  (if (derived-mode-p 'romacs-list-rows-mode)
+      (plist-get (romacs-list-row) :id)
+    (tabulated-list-get-id)))
+
 (defun gnosis-dashboard--goto-id (id)
   "Move point to dashboard row ID when it is present."
   (when id
-    (goto-char (point-min))
-    (while (and (not (eobp))
-                (not (equal (tabulated-list-get-id) id)))
-      (forward-line 1))
-    (equal (tabulated-list-get-id) id)))
+    (if (derived-mode-p 'romacs-list-rows-mode)
+        (romacs-list-rows-find id (list id) #'ignore)
+      (gnosis-dashboard-table-goto id))))
 
 (defun gnosis-dashboard--restore-view (view)
   "Restore dashboard VIEW from navigation history."
@@ -305,25 +294,34 @@ When non-nil, CURRENT-VALUES is a plist whose `:type' selects the view."
   (let ((current-values (or current-values gnosis-dashboard--current)))
     (pcase (plist-get current-values :type)
       ('themata
-       (gnosis-dashboard-output-themata
-        gnosis-dashboard-themata-current-ids))
+       (if (derived-mode-p 'gnosis-dashboard-themata-mode)
+           (funcall revert-buffer-function nil t)
+         (gnosis-dashboard-output-themata gnosis-dashboard-themata-current-ids)))
       ('tags
-       (gnosis-dashboard-output-tags))
+       (if (derived-mode-p 'gnosis-dashboard-tags-mode)
+           (funcall revert-buffer-function nil t)
+         (gnosis-dashboard-output-tags)))
+      ('nodes
+       (if (derived-mode-p 'gnosis-dashboard-nodes-mode)
+           (funcall revert-buffer-function nil t)
+         (gnosis-dashboard-output-nodes)))
       ('weak (gnosis-dashboard-output-weak))
       ('history
        (gnosis-dashboard-history)))))
+
+(defun gnosis-dashboard--owner-snapshot ()
+  "Identify the current view, even while its row source is being built."
+  (list (current-buffer) major-mode gnosis-dashboard--load-generation gnosis-dashboard--database))
 
 (defun gnosis-dashboard--command-owner (&optional owner)
   "Capture the current row command owner, or revalidate OWNER.
 An owner is (BUFFER MODE GENERATION DATABASE).  Refuse stale projections
 without opening a replacement database or changing the view."
-  (let ((owner (or owner
-                   (list (current-buffer) major-mode
-                         gnosis-dashboard--load-generation
-                         gnosis-dashboard--database))))
+  (let ((owner (or owner (gnosis-dashboard--owner-snapshot))))
     (unless (and (not buffer-file-name)
                  (eq (car owner) (current-buffer))
                  (gnosis-dashboard--view)
+                 (or (not (derived-mode-p 'romacs-list-rows-mode)) (romacs-list-rows-source))
                  (eq (nth 1 owner) major-mode)
                  (eql (nth 2 owner) gnosis-dashboard--load-generation)
                  (eq (nth 3 owner) gnosis-dashboard--database)
@@ -352,14 +350,14 @@ without opening a replacement database or changing the view."
   "U" ("Unmark all" gnosis-dashboard-unmark-all :stay-open t))
 
 (defun gnosis-dashboard--cancel-load (&optional keep-generation)
-  "Retire this view's timer and any unrendered entries.
+  "Retire this view's timer and pending work.
 KEEP-GENERATION preserves commands when only completing the same rendering."
+  (when (derived-mode-p 'romacs-list-rows-mode)
+    (romacs-list-rows-retire))
   (when (timerp gnosis-dashboard--timer)
     (cancel-timer gnosis-dashboard--timer))
   (setq gnosis-dashboard--timer nil
-        gnosis-dashboard--link-audit nil
-        gnosis-dashboard--pending-entries nil
-        gnosis-dashboard--pending-build nil)
+        gnosis-dashboard--link-audit nil)
   (unless keep-generation
     (cl-incf gnosis-dashboard--load-generation)))
 
@@ -385,16 +383,19 @@ keep the ordinary ungrouped table.  A row-printer check would be too late."
                          (not buffer-file-name))
               (user-error "Collection view changed; reopen it first"))
             nil))
-    (setq-local tabulated-list-groups check)
+    (setq-local gnosis-dashboard--render-guard check
+                tabulated-list-groups check)
     (add-function :before (local 'revert-buffer-function) check))
   (add-hook 'after-set-visited-file-name-hook
             #'gnosis-dashboard--retire-file-view nil t))
 
-(defun gnosis-dashboard--check-rendering ()
-  "Refuse native commands before they change a retired view's state."
-  (unless (functionp tabulated-list-groups)
+(defun gnosis-dashboard--check-rendering (&optional refreshing)
+  "Refuse commands on retired views.  REFRESHING may adopt a new database."
+  (unless (functionp gnosis-dashboard--render-guard)
     (user-error "Open a Gnosis collection first"))
-  (funcall tabulated-list-groups))
+  (funcall gnosis-dashboard--render-guard)
+  (when (and (not refreshing) (derived-mode-p 'romacs-list-rows-mode))
+    (gnosis-dashboard--command-owner)))
 
 (defun gnosis-dashboard--sort (&optional column)
   "Sort by native COLUMN, after checking the collection lifetime."
@@ -421,11 +422,9 @@ keep the ordinary ungrouped table.  A row-printer check would be too late."
   (gnosis-dashboard--widen-column (- count)))
 
 (defun gnosis-dashboard--filter ()
-  "Filter the rows as `tabulated-list-filter' does, once all are drawn.
-Rows still streaming in are drawn first, so the filter sees them all."
+  "Filter the native rows of this collection."
   (interactive)
   (gnosis-dashboard--check-rendering)
-  (gnosis-dashboard--finish-render t)
   (call-interactively #'tabulated-list-filter))
 
 (defun gnosis-dashboard--retire-file-view ()
@@ -460,8 +459,8 @@ once the fresh query succeeds, so canceled callbacks cannot append stale data."
              do (puthash entry rank tabulated-list--original-order))
     (set (nth 2 view) ids)))
 
-(defun gnosis-dashboard--common-setup ()
-  "Common buffer setup for all dashboard views."
+(defun gnosis-dashboard--own-view ()
+  "Claim this dashboard buffer and retire work from its previous view."
   (gnosis-dashboard--cancel-load)
   (setq gnosis-dashboard--buffer-owner 'dashboard)
   (setq gnosis-dashboard--database gnosis-db)
@@ -470,23 +469,40 @@ once the fresh query succeeds, so canceled callbacks cannot append stale data."
                     gnosis-dashboard--history))
   (add-hook 'change-major-mode-hook #'gnosis-dashboard--cancel-load nil t)
   (add-hook 'kill-buffer-hook #'gnosis-dashboard--cancel-load nil t)
-  ;; File association keeps the major mode but retires its former work.
-  (gnosis-dashboard--protect-rendering 'dashboard)
-  (add-hook 'tabulated-list-revert-hook
-            #'gnosis-dashboard--refresh-entries nil t)
   (when (fboundp 'keymap-popup-dismiss)
     (keymap-popup-dismiss))
-  (setq-local header-line-format nil)
-  (add-hook 'gnosis-dashboard-table-after-insert-functions
-            #'gnosis-dashboard--project-marks nil t)
-  (setq-local gnosis-center-content t)
+  (setq-local header-line-format nil
+              gnosis-center-content t
+              gnosis-dashboard--selected-ids nil
+              gnosis-dashboard--selected-set nil
+              gnosis-dashboard--selected-set-source nil)
+  (display-line-numbers-mode 0))
+
+(defun gnosis-dashboard--common-setup ()
+  "Set up a tabulated dashboard view."
+  (gnosis-dashboard--own-view)
+  (gnosis-dashboard--protect-rendering 'dashboard)
+  (add-hook 'tabulated-list-revert-hook #'gnosis-dashboard--refresh-entries nil t)
+  (add-hook 'gnosis-dashboard-table-after-insert-functions #'gnosis-dashboard--project-marks nil t)
   (setq tabulated-list-padding 2
         tabulated-list-entries nil
-	tabulated-list-sort-key nil
-	gnosis-dashboard--selected-ids nil
-	gnosis-dashboard--selected-set nil
-	gnosis-dashboard--selected-set-source nil)
-  (display-line-numbers-mode 0))
+        tabulated-list-sort-key nil))
+
+(defun gnosis-dashboard--rows-setup ()
+  "Set up a paged dashboard view and guard its retained commands."
+  (gnosis-dashboard--own-view)
+  (let ((buffer (current-buffer)) (mode major-mode))
+    (setq-local romacs-list-rows-padding 2
+                gnosis-dashboard--render-guard
+                (lambda ()
+                  (unless (and (eq buffer (current-buffer)) (eq mode major-mode)
+                               (eq gnosis-dashboard--buffer-owner 'dashboard)
+                               (not buffer-file-name))
+                    (user-error "Collection view changed; reopen it first")))
+                revert-buffer-function
+                (apply-partially #'gnosis-dashboard--rows-revert buffer mode)))
+  (add-hook 'after-set-visited-file-name-hook #'gnosis-dashboard--retire-file-view nil t)
+  (add-hook 'romacs-list-rows-after-insert-functions #'gnosis-dashboard--project-marks nil t))
 
 (defun gnosis-dashboard--row-end ()
   "Where the row at point ends, its newline included."
@@ -496,6 +512,7 @@ once the fresh query succeeds, so canceled callbacks cannot append stale data."
   "Put the marked band over BEG..END, under the row at point's highlight."
   (let ((overlay (make-overlay beg end)))
     (overlay-put overlay 'face 'gnosis-dashboard-mark)
+    (overlay-put overlay 'evaporate t)
     (overlay-put overlay 'priority -60)
     (overlay-put overlay 'romacs-list-marked t)
     (overlay-put overlay 'gnosis-mark t)))
@@ -504,8 +521,11 @@ once the fresh query succeeds, so canceled callbacks cannot append stale data."
   "Show `gnosis-dashboard-mark-glyph' over the padding's first column of
 the row at BOL, replacing one space so column 0 stays pixel-aligned with
 unmarked rows and the header."
-  (when (and (> tabulated-list-padding 0) (eq (char-after bol) ?\s))
+  (when (and (> (if (derived-mode-p 'romacs-list-rows-mode)
+                    romacs-list-rows-padding tabulated-list-padding) 0)
+             (eq (char-after bol) ?\s))
     (let ((overlay (make-overlay bol (1+ bol))))
+      (overlay-put overlay 'evaporate t)
       (overlay-put overlay 'display (propertize gnosis-dashboard-mark-glyph
                                                 'face 'gnosis-dashboard-mark-indicator))
       (overlay-put overlay 'gnosis-mark t))))
@@ -514,45 +534,61 @@ unmarked rows and the header."
   "Highlight the row at point without changing selection."
   (gnosis-dashboard--mark-band (line-beginning-position) (gnosis-dashboard--row-end))
   (gnosis-dashboard--mark-indicator (line-beginning-position))
-  (when (fboundp 'romacs-list--sync-cursor-face)
-    (romacs-list--sync-cursor-face)))
+  (romacs-list-sync-cursor-face))
 
 (defun gnosis-dashboard--project-marks (beg end)
   "Project selected IDs onto newly rendered rows between BEG and END."
   (remove-overlays beg end 'gnosis-mark t)
   (when gnosis-dashboard--selected-ids
-    (let ((selected (gnosis-dashboard--selected-table)))
+    (let ((selected (gnosis-dashboard--selected-table))
+          (property (if (derived-mode-p 'romacs-list-rows-mode)
+                        'romacs-list-id 'tabulated-list-id)))
+      ;; During insertion the list is still pending, so read the new text directly.
       (save-excursion
         (goto-char beg)
         (while (< (point) end)
-          (when (gethash (tabulated-list-get-id) selected)
+          (when (gethash (get-text-property (point) property) selected)
             (gnosis-dashboard--mark-row))
           (forward-line 1))))))
 
 (defun gnosis-dashboard--shown-ids ()
-  "The IDs of the rows drawn in the buffer, in order: those its filter
-shows (`tabulated-list-filter'), never one still streaming in
-\(`gnosis-dashboard--pending-entries'), which the user has not seen."
+  "The IDs drawn in the buffer, in display order, excluding hidden rows."
   (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)))
 
-(defun gnosis-dashboard--target-ids (&optional all)
-  "The IDs a command acts on: the marked rows shown, else, with ALL, every
-row drawn (`gnosis-dashboard--shown-ids'), else the row at point.  A
-marked row a filter hides is never acted on: with marks, but none
-shown, refuse."
-  (or (if gnosis-dashboard--selected-ids
-          (gnosis-dashboard--keep gnosis-dashboard--selected-ids (gnosis-dashboard--shown-ids))
-        (if all (gnosis-dashboard--shown-ids) (ensure-list (tabulated-list-get-id))))
-      (user-error "No visible themata selected")))
+(defun gnosis-dashboard--matching-ids ()
+  "Read all IDs in the current order and filter without drawing more rows.
+Dashboard SQL sources are synchronous.  Even an empty filtered page
+can have a continuation key for the next group of candidates."
+  (let ((source (romacs-list-rows-source))
+        (view (romacs-list-rows-view))
+        (size (max 1 romacs-list-rows-slice))
+        (anchor 'first) stamp ids)
+    (while anchor
+      (let ((page (romacs-rows-ask source view anchor size #'ignore)))
+        (unless stamp (setq stamp (plist-get page :stamp)))
+        (unless (and (consp stamp) (equal stamp (plist-get page :stamp)))
+          (user-error "Dashboard changed while reading rows, refresh and retry"))
+        (dolist (row (plist-get page :rows))
+          (push (romacs-rows-id source row) ids))
+        (setq anchor (when (plist-get page :more)
+                       `(after nil . ,(plist-get page :last))))))
+    (unless (romacs-rows-current-p source stamp (float-time))
+      (user-error "Dashboard changed while reading rows, refresh and retry"))
+    (nreverse ids)))
+
+(defun gnosis-dashboard--view-ids ()
+  "All IDs matching the view, restricted to accessible rows when narrowed."
+  (if (and (derived-mode-p 'romacs-list-rows-mode) (not (buffer-narrowed-p)))
+      (gnosis-dashboard--matching-ids)
+    (gnosis-dashboard--shown-ids)))
 
 (defun gnosis-dashboard-mark-toggle ()
-  "Toggle mark on the current item in the tabulated-list."
+  "Toggle mark on the current item in the dashboard."
   (interactive)
   (gnosis-dashboard--check-rendering)
   (let ((inhibit-read-only t)
-        (entry (tabulated-list-get-entry))
-	(id (tabulated-list-get-id)))
-    (if entry
+        (id (gnosis-dashboard--row-id)))
+    (if id
         (let ((beg (line-beginning-position))
               (end (gnosis-dashboard--row-end)))
           (if (gethash id (gnosis-dashboard--selected-table))
@@ -566,20 +602,23 @@ shown, refuse."
           (romacs-list-ensure-row))
       (message "No entry at point"))))
 
+(defun gnosis-dashboard--clear-marks ()
+  "Clear the selection and every visible mark."
+  (setq gnosis-dashboard--selected-ids nil)
+  (remove-overlays nil nil 'gnosis-mark t))
+
 (defun gnosis-dashboard-unmark-all ()
-  "Unmark all items in the tabulated-list."
+  "Unmark all items in the dashboard."
   (interactive)
   (gnosis-dashboard--check-rendering)
-  (let ((inhibit-read-only t))
-    (setq gnosis-dashboard--selected-ids nil)
-    (remove-overlays nil nil 'gnosis-mark t)
-    (message "All items unmarked")))
+  (gnosis-dashboard--clear-marks)
+  (message "All items unmarked"))
 
 (defun gnosis-dashboard-unmark ()
   "Remove the mark from the current row and advance one line."
   (interactive)
   (gnosis-dashboard--check-rendering)
-  (if-let* ((id (tabulated-list-get-id)))
+  (if-let* ((id (gnosis-dashboard--row-id)))
       (progn
         (when (gethash id (gnosis-dashboard--selected-table))
           (setq gnosis-dashboard--selected-ids
@@ -591,30 +630,22 @@ shown, refuse."
     (message "No entry at point")))
 
 (defun gnosis-dashboard-mark-all ()
-  "Mark every row shown and collect their IDs."
+  "Replace the selection with every matching row, respecting narrowing."
   (interactive)
   (gnosis-dashboard--check-rendering)
-  (when (derived-mode-p 'tabulated-list-mode)
-    (let ((inhibit-read-only t))
-      ;; Clear existing marks
-      (remove-overlays (point-min) (point-max) 'gnosis-mark t)
-      ;; One band over the whole buffer, a glyph in each row's gutter.
-      (gnosis-dashboard--mark-band (point-min) (point-max))
-      ;; Select the rows shown, not those a filter hides.
-      (setq gnosis-dashboard--selected-ids (gnosis-dashboard--shown-ids))
-      (save-excursion
-        (goto-char (point-min))
-        (while (not (eobp))
-          (when (tabulated-list-get-id) (gnosis-dashboard--mark-indicator (point)))
-          (forward-line 1)))
-      (message "Marked %d items" (length gnosis-dashboard--selected-ids)))))
-
+  (setq gnosis-dashboard--selected-ids (gnosis-dashboard--view-ids))
+  ;; Clear highlights of previous marks outside the restriction too.
+  (save-restriction
+    (widen)
+    (gnosis-dashboard--project-marks (point-min) (point-max)))
+  (message "Marked %d items" (length gnosis-dashboard--selected-ids)))
 
 (defun gnosis-dashboard-sort-count (entry1 entry2)
   "Sort function for numeric count columns.
 Compares ENTRY1 and ENTRY2 by converting string values to numbers."
   (let* ((col-name (car tabulated-list-sort-key))
-         (col-index (tabulated-list--column-number col-name)))
+         (col-index (seq-position tabulated-list-format col-name
+                                  (lambda (column name) (equal (car column) name)))))
     (< (string-to-number (aref (cadr entry1) col-index))
        (string-to-number (aref (cadr entry2) col-index)))))
 

@@ -366,6 +366,19 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_default_cell_is_remeasured_on_the_next_row() {
+        let mut vm = numbered_vm();
+        vm.eval_source("(internal-set-lisp-face-attribute 'header-line :height 200 (selected-frame))").unwrap();
+        let table = vm.display_faces().unwrap();
+        romacs_layout_input::cancel::with_probe(|| true, || {
+            assert_eq!(vm.band_column(&table, "header-line").unwrap(), 10);
+            assert_eq!(vm.default_row_height(&table), 20);
+        });
+        assert_eq!(vm.default_row_height(&table), 16);
+        assert_eq!(vm.band_column(&table, "header-line").unwrap(), 8);
+    }
+
+    #[test]
     fn cancelled_line_number_check_does_not_report_stale_reuse() {
         let mut vm = numbered_vm();
         vm.eval_source(r#"(progn

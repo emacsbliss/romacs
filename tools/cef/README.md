@@ -30,7 +30,7 @@ on it. Every run passes `--force-build`, so a retry, or a change to
 `ROMACS_CEF_GN_EXTRA`, regenerates the GN arguments and runs Ninja
 incrementally instead of being skipped.
 
-The pin is the CEF that `tools/install.sh` installs: branch `8127`, commit
+The full-codec build uses branch `8127`, commit
 `8900448` (CEF 158.0.7, Chromium 158.0.8127.108). To move it, pass
 `--branch`/`--checkout` and change the defaults in `build-cef.sh`.
 
@@ -87,11 +87,10 @@ To publish:
       --title 'CEF 158.0.7 (Chromium 158.0.8127.108), full codecs' \
       out/*.tar.xz out/SHA256SUMS
 
-Then bump `tools/install.sh`: set `default_cef_version` and `default_cef_url`
-(the release asset URL), and set `default_cef_sha256` from `SHA256SUMS`. The
-installer unpacks with `tar -xf`, so `.tar.xz` needs `xz` on the user's machine.
-The installer checks for `bzip2` only when the URL ends in `.bz2`; it should
-check for `xz` the same way when it moves to these archives.
+To install a full-codec archive, set `ROMACS_CEF_URL` to the release asset URL
+and `ROMACS_CEF_SHA256` to its digest from `SHA256SUMS` when running
+`tools/install.sh --with-cef`. Keep both overrides on subsequent updates.
+Without overrides the installer looks for the newest minimal build on Spotify.
 
 ## Widevine
 

@@ -1024,13 +1024,14 @@ specified via `proced-auto-update-interval'."
 (defun proced-do-mark (mark &optional count)
   "Mark the current (or next COUNT) processes using MARK."
   (or count (setq count 1))
-  (let ((backward (< count 0))
+  (let ((backward (< count 0)) (arg count) (start (pos-bol))
 	buffer-read-only)
     (setq count (1+ (if (<= 0 count) count
                       (min (1- (line-number-at-pos)) (abs count)))))
     (beginning-of-line)
     (while (not (or (zerop (setq count (1- count))) (eobp)))
       (proced-insert-mark mark backward))
+    (when (= start (point)) (romacs-list-stop arg))
     (unless backward (romacs-list-ensure-row))
     (proced-move-to-goal-column)))
 
