@@ -16,7 +16,7 @@
   "What EVENT asks as (TOOL TEXT KIND).
 KIND is `command' for a whole command or `target' for a path or URL."
   (let ((input (plist-get event :input)) (questions (plist-get event :questions)) (tool (plist-get event :tool)))
-    (cond (questions (list nil (car (split-string (or (car-safe (car questions)) "") "\n" t))))
+    (cond (questions (list nil (car (split-string (or (car-safe (car questions)) "") "\n" t)) nil))
           ((plist-get event :plan) nil)
           ((hash-table-p input)
            (cl-loop for key in '("command" "file_path" "path" "url" "query" "description")

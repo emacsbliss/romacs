@@ -208,6 +208,19 @@ WIDTH columns wide."
           (draw-ask)
           (should (equal (romacs-agent-board-approve) "request")))))))
 
+(ert-deftest romacs-agent-board-old-requests-leave-the-board-readable-and-open-chat ()
+  (romacs-agent-board-gallery-tests--requests
+    (dolist (old '(("r" "Bash" . "make") ("r" "Write" . "/b") ("r" nil . "Which?")))
+      (setf (romacs-agent-driver-state session) (list :asks '("r") :ask-says old))
+      (romacs-agent--summary-stale "approval")
+      (setq romacs-agent-board--listing nil)
+      (draw-ask)
+      (let ((row (romacs-list-row)))
+        (should-not (string-search (cddr old) (romacs-agent-board--ask row)))
+        (should-not (string-search (cddr old) (romacs-agent-board-card--ask row 55))))
+      (should (eq (romacs-agent-board-approve) 'review))
+      (should (romacs-list-goto "working")))))
+
 (ert-deftest romacs-agent-board-keeps-foreign-command-directories-for-review ()
   (romacs-agent-board-gallery-tests--requests
     (let ((args (romacs-mcp--object "CommandLine" "make" "Cwd" "/elsewhere"))

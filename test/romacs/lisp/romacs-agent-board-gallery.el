@@ -28,7 +28,7 @@
     ("approval" "Ship the regexp engine" waiting-approval 40 :driver-state (:asks ("r") :ask-says ("r" "Bash" "git push origin beta" command)))
     ("approval-long" ,romacs-agent-board-gallery-long waiting-approval 400 :cwd "/w/a-project-with-quite-a-long-name/"
      :driver-state (:asks ("r") :ask-says ("r" "Bash" "cargo test --workspace --all-features -- --nocapture --test-threads 4" command)))
-    ("question" "Library home screen" waiting-approval 4000 :driver-state (:asks ("q") :questions ("q") :ask-says ("q" nil "Icons or emojis on the cards?")))
+    ("question" "Library home screen" waiting-approval 4000 :driver-state (:asks ("q") :questions ("q") :ask-says ("q" nil "Icons or emojis on the cards?" nil)))
     ("plan" "Split the display process" idle 90 :seq 43 :done-seq 43 :plan-offer 43 :options (:plan t))
     ("failed" "Port the mail index" idle 700 :failed t :done-seq 3 :reply "API Error: 529 the service is overloaded")
     ("unstarted" "Try the new model" unstarted 90000)
