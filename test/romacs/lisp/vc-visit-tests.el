@@ -92,7 +92,9 @@ reverting a file, and does once a command asks; then saving stays current."
 one, and a file reached by a link to its directory, are not."
   (skip-unless (executable-find vc-git-program))
   (vc-visit-tests--with-repo dir
-    (let ((vc-follow-symlinks t))
+    (let ((vc-follow-symlinks t)
+          ;; A checked outer tree does not vouch for the one linked to.
+          (vc-dir-buffers (list (dired-noselect "../"))))
       (vc-visit-tests--git "init" "-q" "-b" "outer" "..")
       (make-symbolic-link (expand-file-name "file.txt") "../link.txt")
       (make-symbolic-link "file.txt" "inner.txt")
@@ -100,10 +102,9 @@ one, and a file reached by a link to its directory, are not."
       (pcase-dolist (`(,path ,visits) '(("../link.txt" "file.txt") ("inner.txt" "inner.txt")
                                         ("../name/file.txt" "../name/file.txt")))
         (with-current-buffer (let ((find-file-visit-truename nil)) (find-file-noselect (expand-file-name path)))
-          (vc-visit-refresh)
-          (should (equal (buffer-file-name) (expand-file-name visits dir))))
-        (dolist (buffer (buffer-list))
-          (when (buffer-file-name buffer) (kill-buffer buffer))))
+          (should (equal (buffer-file-name) (expand-file-name visits dir)))
+          (kill-buffer)))
+      (kill-buffer (car vc-dir-buffers))
       (should-not (file-exists-p (expand-file-name "../ran" dir))))))
 
 (ert-deftest vc-visit-directory-buffer-vouches-for-its-own-tree ()

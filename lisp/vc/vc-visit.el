@@ -72,13 +72,14 @@ FILE before, or when a VC Directory buffer shows FILE's own work tree."
              (format "%s work tree at %s, file not checked" name head)))))
   (force-mode-line-update))
 
-(defun vc-visit-follow-link (type refresh)
-  "When the current buffer visits a link into a work tree, act on
-`vc-follow-symlinks'.  TYPE is a function giving the backend of a file or
-nil.  After following call REFRESH in the real file's buffer; return t."
+(defun vc-visit--follow-link ()
+  "When the current buffer visits a link into another work tree, act on
+`vc-follow-symlinks'.  Return t after following, in the real file's buffer.
+A checked file does not vouch for the tree it links to, so ask no program."
   (when-let* ((truename (and buffer-file-truename (expand-file-name buffer-file-truename)))
               ((not (equal buffer-file-name truename)))
-              (backend (funcall type truename)))
+              (backend (car (vc-visit-work-tree truename)))
+              ((not (vc-visit--same-tree-p truename buffer-file-name))))
     (cond
      ((not vc-follow-symlinks)
       (message "Warning: symbolic link to %s-controlled source file" backend)
@@ -92,7 +93,7 @@ nil.  After following call REFRESH in the real file's buffer; return t."
           (yes-or-no-p (format "Symbolic link to %s-controlled source file; follow link? " backend)))
       (vc-follow-link)
       (message "Followed link to %s" buffer-file-name)
-      (funcall refresh)
+      (vc-visit-refresh)
       t)
      (t (message "Warning: editing through the link bypasses version control")
         nil))))
@@ -103,20 +104,15 @@ Check its state as `vc-refresh-state' does only when `vc-visit-checked-p',
 else show what is checked out where it lies, without running a program."
   (cond
    ((null buffer-file-name) (setq vc-mode nil))
+   ((vc-visit--follow-link))
    ((vc-visit-checked-p buffer-file-name) (vc-refresh-state))
    (t
     (setq vc-mode nil)
     (add-hook 'vc-mode-line-hook #'vc-mode-line nil t)
-    (unless (vc-visit-follow-link #'vc-visit--other-tree #'vc-visit-refresh)
-      (when-let* ((tree (vc-visit-work-tree buffer-file-name)))
-        (vc-visit--show (car tree) (cdr tree))
-        ;; Tracked or not: only the program could tell.
-        (unless vc-make-backup-files (setq-local backup-inhibited t)))))))
-
-(defun vc-visit--other-tree (file)
-  "The backend of FILE's work tree unless the current buffer's file is in it."
-  (unless (vc-visit--same-tree-p file buffer-file-name)
-    (car (vc-visit-work-tree file))))
+    (when-let* ((tree (vc-visit-work-tree buffer-file-name)))
+      (vc-visit--show (car tree) (cdr tree))
+      ;; Tracked or not: only the program could tell.
+      (unless vc-make-backup-files (setq-local backup-inhibited t))))))
 
 (defun vc-visit-checked (file visit)
   "Call VISIT, such as `find-file', on FILE for a VC command.

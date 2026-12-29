@@ -929,23 +929,22 @@ In the latter case, VC mode is deactivated for this buffer."
     (vc-file-clearprops buffer-file-name)
     ;; FIXME: Why use a hook?  Why pass it buffer-file-name?
     (add-hook 'vc-mode-line-hook #'vc-mode-line nil t)
-    (if-let* ((backend (with-demoted-errors "VC refresh error: %S"
-                         (vc-backend buffer-file-name))))
-        ;; When `auto-revert-handler' calls us then `default-directory'
-        ;; may be let-bound to something else for the purpose of some
-        ;; command that's currently doing some minibuffer prompting.
-        ;; Backend find-file-hook and mode-line-string functions should
-        ;; not need to be written so as to handle that possibility.
-        (let ((default-directory (buffer-local-toplevel-value 'default-directory))
-              (vc--visit-cache (list (expand-file-name buffer-file-name))))
-          ;; Let the backend setup any buffer-local things it needs.
-          (vc-call-backend backend 'find-file-hook)
-          ;; Compute the state and put it in the mode line.
-          (vc-mode-line buffer-file-name backend)
-          ;; Use this variable, not make-backup-files,
-          ;; because this is for things that depend on the file name.
-          (unless vc-make-backup-files (setq-local backup-inhibited t)))
-      (vc-visit-follow-link #'vc-backend #'vc-refresh-state))))
+    (when-let* ((backend (with-demoted-errors "VC refresh error: %S"
+                           (vc-backend buffer-file-name))))
+      ;; When `auto-revert-handler' calls us then `default-directory'
+      ;; may be let-bound to something else for the purpose of some
+      ;; command that's currently doing some minibuffer prompting.
+      ;; Backend find-file-hook and mode-line-string functions should
+      ;; not need to be written so as to handle that possibility.
+      (let ((default-directory (buffer-local-toplevel-value 'default-directory))
+            (vc--visit-cache (list (expand-file-name buffer-file-name))))
+        ;; Let the backend setup any buffer-local things it needs.
+        (vc-call-backend backend 'find-file-hook)
+        ;; Compute the state and put it in the mode line.
+        (vc-mode-line buffer-file-name backend)
+        ;; Use this variable, not make-backup-files,
+        ;; because this is for things that depend on the file name.
+        (unless vc-make-backup-files (setq-local backup-inhibited t))))))
 
 (define-obsolete-function-alias 'vc-find-file-hook #'vc-refresh-state "25.1")
 
