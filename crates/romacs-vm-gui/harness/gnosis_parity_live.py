@@ -173,7 +173,9 @@ def launch(engine, base, args):
 
 DASHBOARD = lisp_string('*Gnosis Dashboard*')
 DASHBOARD_RENDERED = (f'(and {BUFFER_IS(DASHBOARD)} (with-current-buffer {DASHBOARD}'
-                      ' (and (null gnosis-dashboard--timer) (null gnosis-dashboard--pending-entries))))')
+                      " (if (derived-mode-p 'romacs-list-rows-mode)"
+                      " (and (romacs-list-rows-drawn-p) (romacs-list-rows-held))"
+                      " (null gnosis-dashboard--timer))))")
 DASHBOARD_READY = (f'(and {DASHBOARD_RENDERED} (with-current-buffer {DASHBOARD} (save-excursion (goto-char (point-min))'
                    ' (and (search-forward "Review streak" nil t) (not (search-forward "Loading statistics" nil t))))))')
 

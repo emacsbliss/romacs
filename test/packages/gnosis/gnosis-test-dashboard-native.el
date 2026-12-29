@@ -4,7 +4,7 @@
 ;; Author: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Exercise native command dispatch, real progressive timers and retired views.
+;; Exercise native command dispatch, paged growth and retired views.
 
 ;;; Code:
 (require 'gnosis-test-helpers)
@@ -21,7 +21,6 @@
            (current-prefix-arg nil)
            (prefix-arg nil)
            (gnosis-dashboard-buffer-name " *Gnosis native test*")
-           (gnosis-dashboard-render-chunk-size 2)
            (gnosis-dashboard-timer-delay 0.01))
        (unwind-protect
            (save-window-excursion
@@ -35,11 +34,9 @@
              (kill-buffer buffer)))))))
 
 (defun gnosis-test-dashboard-native--drain ()
-  "Deliver real pending timers with a finite wait."
-  (cl-loop repeat 100 while gnosis-dashboard--pending-entries
-           do (accept-process-output nil 0.02))
-  (should-not gnosis-dashboard--pending-entries)
-  (should-not gnosis-dashboard--timer))
+  "Finish growing the current paged collection."
+  (should (romacs-list-rows-grow))
+  (should (cdr (romacs-list-rows-held))))
 
 (defun gnosis-test-dashboard-native--header-event ()
   "Return an event on the real native first-column header."
@@ -54,7 +51,7 @@
   (let* ((object (posn-object (event-start event)))
          (map (get-text-property (cdr object) 'keymap (car object)))
          (command (lookup-key map [header-line mouse-1])))
-    (should (eq command 'tabulated-list-col-sort))
+    (should (memq command '(tabulated-list-col-sort romacs-list-rows-col-sort)))
     (funcall (or (command-remapping command) command) event)))
 
 (ert-deftest gnosis-dashboard-native-retired-routes ()
@@ -70,14 +67,19 @@
         (let ((header (gnosis-test-dashboard-native--header-event))
               (revert revert-buffer-function)
               (commands (mapcar (lambda (key) (key-binding (kbd key)))
-                                (if (eq view 'nodes) '("}" "{") '("S" "}" "{")))))
+                                (pcase view
+                                  ('nodes '("}" "{"))
+                                  ('themata '("S" "}" "{" "/" "C-s"))
+                                  (_ '("S" "}" "{"))))))
           (gnosis-test-dashboard-file--draft)
           (pcase transition
             ('detach (set-visited-file-name nil t))
             ('mode (text-mode)))
-          (let ((before (gnosis-test-dashboard-file--snapshot))
-                (format (copy-tree tabulated-list-format t))
-                (sort-key (copy-tree tabulated-list-sort-key)))
+          (let* ((before (gnosis-test-dashboard-file--snapshot))
+                 (columns (if (eq view 'themata) 'romacs-list-rows-columns 'tabulated-list-format))
+                 (order (if (eq view 'themata) 'romacs-list-rows--view 'tabulated-list-sort-key))
+                 (format (copy-tree (symbol-value columns) t))
+                 (sort-key (copy-tree (symbol-value order))))
             (dolist (command commands)
               (let ((current-prefix-arg 0))
                 (should-error (call-interactively command) :type 'user-error)))
@@ -87,13 +89,15 @@
               (should-error (gnosis-test-dashboard-native--header-sort header)))
             (should-error (funcall revert nil t))
             (unless (eq transition 'mode)
-              (should-error (tabulated-list-print t) :type 'user-error))
+              (if (eq view 'themata)
+                  (should-not romacs-list-rows--source)
+                (should-error (tabulated-list-print t) :type 'user-error)))
             (accept-process-output nil 0.03)
             (should (equal-including-properties
                      (car before) (car (gnosis-test-dashboard-file--snapshot))))
             (should (equal before (gnosis-test-dashboard-file--snapshot)))
-            (should (equal format tabulated-list-format))
-            (should (equal sort-key tabulated-list-sort-key))))))))
+            (should (equal format (symbol-value columns)))
+            (should (equal sort-key (symbol-value order)))))))))
 
 (ert-deftest gnosis-dashboard-native-retired-node-sorts ()
   "Named sort keys, popups and retained commands preserve successor state."
@@ -146,30 +150,26 @@
                 (set-buffer-modified-p nil)))))))))
 
 (ert-deftest gnosis-dashboard-native-original-order ()
-  "Native original order survives partial sort, delivery, edit and deletion."
-  (dolist (early-restore '(nil t))
-    (gnosis-test-dashboard-native--with-view
-      (gnosis-dashboard-output-themata '(1 2 3 4 5))
-      (should (equal '(1 2) (gnosis-test-dashboard--visible-ids)))
-      (execute-kbd-macro (kbd "M"))
-      (gnosis-dashboard--goto-id 1)
-      (move-to-column 3)
-      (execute-kbd-macro (kbd "C-0 S C-0 S"))
-      (should gnosis-dashboard--pending-entries)
-      (when early-restore (execute-kbd-macro (kbd "C-- 1 S")))
-      (gnosis-test-dashboard-native--drain)
-      (execute-kbd-macro (kbd "C-- 1 S"))
-      (should (equal '(1 2 3 4 5) (gnosis-test-dashboard--visible-ids)))
-      (should (= 1 (tabulated-list-get-id)))
-      (gnosis-test-dashboard--assert-marks '(1 2))
-      (gnosis-update 'themata '(= keimenon "Updated") '(= id 3))
-      (gnosis-dashboard-update-entry 3)
-      (gnosis-delete-themata '(4))
-      (gnosis-dashboard--remove-entries '(4))
-      (execute-kbd-macro (kbd "S S C-- 1 S"))
-      (should (equal '(1 2 3 5) (gnosis-test-dashboard--visible-ids)))
-      (should (= 1 (tabulated-list-get-id)))
-      (gnosis-test-dashboard--assert-marks '(1 2)))))
+  "Unsort restores search order after duplicates, missing rows, edits and deletion."
+  (gnosis-test-dashboard-native--with-view
+    (cl-letf (((symbol-function 'gnosis-collect-thema-ids)
+               (lambda (&rest _) '(4 2 4 99 5 1 3 2))))
+      (gnosis-dashboard-search-thema "answer"))
+    (should (equal '(4 2 5 1 3) (gnosis-test-dashboard--visible-ids)))
+    (execute-kbd-macro (kbd "m m"))
+    (gnosis-dashboard--goto-id 4)
+    (execute-kbd-macro (kbd "C-0 S"))
+    (gnosis-test-dashboard-native--drain)
+    (should (equal '(2 4 5 3 1) (gnosis-test-dashboard--visible-ids)))
+    (gnosis-update 'themata '(= keimenon "Updated") '(= id 3))
+    (gnosis-dashboard-update-entry 3)
+    (gnosis-delete-themata '(1))
+    (gnosis-dashboard--remove-entries '(1))
+    (execute-kbd-macro (kbd "C-0 S C-- 1 S"))
+    (gnosis-test-dashboard-native--drain)
+    (should (equal '(4 2 5 3) (gnosis-test-dashboard--visible-ids)))
+    (should (= 4 (gnosis-dashboard--row-id)))
+    (gnosis-test-dashboard--assert-marks '(2 4))))
 
 (ert-deftest gnosis-dashboard-native-columns-and-refresh ()
   "Cold native sort, movement, header and width commands work on fast rows."
@@ -191,14 +191,14 @@
     (execute-kbd-macro (kbd "m"))
     (gnosis-dashboard--goto-id 5)
     (move-to-column 3)
-    (let ((width (cadr (aref tabulated-list-format 0))))
+    (let ((width (caddar romacs-list-rows-columns)))
       (execute-kbd-macro (kbd "}"))
-      (should (= (1+ width) (cadr (aref tabulated-list-format 0))))
+      (should (= (1+ width) (caddar romacs-list-rows-columns)))
       (execute-kbd-macro (kbd "{"))
-      (should (= width (cadr (aref tabulated-list-format 0)))))
+      (should (= width (caddar romacs-list-rows-columns))))
     (gnosis-test-dashboard-native--header-sort
      (gnosis-test-dashboard-native--header-event))
-    (should (= 5 (tabulated-list-get-id)))
+    (should (= 5 (gnosis-dashboard--row-id)))
     (gnosis-test-dashboard--assert-marks '(5))
     (execute-kbd-macro (kbd "g"))
     (gnosis-test-dashboard-native--drain)
@@ -224,44 +224,68 @@
       (should-error (gnosis-dashboard-history) :type 'user-error)
       (should (equal before (gnosis-test-dashboard-file--snapshot))))))
 
-;; romacs#105: a view's first paint reads one chunk, however many themata.
-
-(ert-deftest gnosis-dashboard-native-first-paint-reads-one-chunk ()
-  "Only the first chunk's rows are read before the view shows; the rest
-are read a chunk at a time as real timers append them, a gone thema
-leaving the view's IDs as its chunk is read."
+(ert-deftest gnosis-dashboard-native-first-paint-reads-one-page ()
+  "Opening all never asks for IDs.  Growth, sorting and filtering keep marks."
   (gnosis-test-dashboard-native--with-view
-    (let ((read nil))
-      (cl-letf* ((build (symbol-function 'gnosis-dashboard--output-themata))
-                 ((symbol-function 'gnosis-dashboard--output-themata)
-                  (lambda (ids) (push (length ids) read) (funcall build ids))))
-        (gnosis-dashboard-output-themata '(1 2 3 99 4 5))
-        (should (equal '(2) read))
-        (should (equal '(1 2) (mapcar #'car tabulated-list-entries)))
-        (should (equal '(3 99 4 5) gnosis-dashboard--pending-entries))
-        (gnosis-test-dashboard-native--drain)
-        (should (equal '(2 2 2) read))
-        (should (equal '(1 2 3 4 5) (mapcar #'car tabulated-list-entries)))
-        (should (equal '(1 2 3 4 5) gnosis-dashboard-themata-current-ids))))))
+    (cl-loop for id from 6 to 180 do
+             (gnosis-test--add-basic-thema (format "Item %03d" id) "Answer" nil nil id))
+    (cl-letf (((symbol-function 'gnosis-collect-thema-ids) (lambda (&rest _) (error "ID scan"))))
+      (gnosis-dashboard-view-all-themata))
+    (should (eq gnosis-dashboard-themata-current-ids 'all))
+    (should (< 0 (car (romacs-list-rows-held)) 180))
+    (gnosis-dashboard-mark-toggle)
+    (gnosis-test-dashboard-native--drain)
+    (should (equal (number-sequence 1 180) (gnosis-dashboard--shown-ids)))
+    (gnosis-dashboard--goto-id 179)
+    (gnosis-dashboard-mark-toggle)
+    (romacs-list-rows-sort 0)
+    (gnosis-test-dashboard-native--drain)
+    (gnosis-test-dashboard--assert-marks '(1 179))
+    (romacs-list-rows--filter "Item 179" nil)
+    (gnosis-test-dashboard-native--drain)
+    (should (equal '(179) (gnosis-dashboard--target-ids)))
+    (should (equal '(179) (gnosis-test-dashboard--marked-ids)))
+    (revert-buffer nil t)
+    (gnosis-test-dashboard-native--drain)
+    (should (equal '(179) (gnosis-dashboard--shown-ids)))
+    (should (equal '("Keimenon") (gnosis-test-dashboard--sort-key)))
+    (romacs-list-rows--filter "" nil)
+    (gnosis-test-dashboard-native--drain)
+    (gnosis-test-dashboard--assert-marks '(1 179))))
 
-(ert-deftest gnosis-dashboard-native-a-chunk-read-failing-stays-pending ()
-  "A chunk whose read fails, the database locked, keeps its IDs pending
-and in the view's, and is read again: its themata are not gone."
+(ert-deftest gnosis-dashboard-native-failed-read-keeps-page ()
+  "A locked query leaves the previous view usable and can be retried."
   (gnosis-test-dashboard-native--with-view
-    (let ((locked nil) (gnosis-dashboard-retry-delay 0.01))
-      (cl-letf* ((build (symbol-function 'gnosis-dashboard--output-themata))
-                 ((symbol-function 'gnosis-dashboard--output-themata)
-                  (lambda (ids) (if locked (signal 'sqlite-locked-error '("database is locked")) (funcall build ids)))))
-        (gnosis-dashboard-output-themata '(1 2 3 4 5))
-        (setq locked t)
-        (let ((inhibit-message t))
-          (gnosis-dashboard--append-chunk (current-buffer) gnosis-dashboard--load-generation nil (point)))
-        (should (equal '(3 4 5) gnosis-dashboard--pending-entries))
-        (should (equal '(1 2 3 4 5) gnosis-dashboard-themata-current-ids))
-        (should (timerp gnosis-dashboard--timer))
-        (setq locked nil)
-        (gnosis-test-dashboard-native--drain)
-        (should (equal '(1 2 3 4 5) (mapcar #'car tabulated-list-entries)))))))
+    (gnosis-dashboard-output-themata '(5 3 1))
+    (gnosis-dashboard-mark-toggle)
+    (let ((text (buffer-string)))
+      (cl-letf (((symbol-function 'sqlite-select)
+                 (lambda (&rest _) (signal 'sqlite-locked-error '("database is locked")))))
+        (should-error (gnosis-dashboard-view-all-themata) :type 'sqlite-error)
+        (should-error (romacs-list-rows-sort 0) :type 'sqlite-error))
+      (should (equal-including-properties text (buffer-string)))
+      (should (= 3 (gnosis-dashboard--row-id)))
+      (gnosis-test-dashboard--assert-marks '(5))
+      (romacs-list-rows-sort 0)
+      (gnosis-test-dashboard-native--drain)
+      (should (equal '(5 3 1) (gnosis-dashboard--shown-ids))))))
+
+(ert-deftest gnosis-dashboard-native-subset-growth ()
+  "Restore in the middle of ranked pages and keep removed IDs out on refresh."
+  (gnosis-test-dashboard-native--with-view
+    (cl-loop for id from 6 to 150 do
+             (gnosis-test--add-basic-thema (format "Item %03d" id) "Answer" nil nil id))
+    (let ((ids (reverse (number-sequence 1 150))))
+      (gnosis-dashboard-output-themata (append '(150 149 404) ids) 70)
+      (should (= (gnosis-dashboard--row-id) 70))
+      (gnosis-test-dashboard-native--drain)
+      (should (equal ids (gnosis-dashboard--shown-ids)))
+      (gnosis-delete-themata '(80))
+      (gnosis-dashboard--remove-entries '(80))
+      (gnosis-test--add-basic-thema "New item with reused ID" "Answer" nil nil 80)
+      (gnosis-dashboard-update-entry 80)
+      (gnosis-test-dashboard-native--drain)
+      (should (equal (remove 80 ids) (gnosis-dashboard--shown-ids))))))
 
 (provide 'gnosis-test-dashboard-native)
 ;;; gnosis-test-dashboard-native.el ends here

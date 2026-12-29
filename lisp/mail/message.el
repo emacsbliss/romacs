@@ -1914,6 +1914,9 @@ You must have the \"hashcash\" binary installed, see `hashcash-program'."
 
 (defvar message-inhibit-body-encoding nil)
 (defvar message-sending-message "Sending...")
+(defvar message-sent-message "Sending...done"
+  "What `message-send' says at its end, or nil to clear what it said.
+Nil is for a `message-send-mail-function' that tells later whether it went.")
 (defvar message-buffer-list nil)
 (defvar message-this-is-news nil)
 (defvar message-this-is-mail nil)
@@ -4445,7 +4448,7 @@ It should typically alter the sending method in some way or other."
       (message-do-fcc)
       (save-excursion
 	(run-hooks 'message-sent-hook))
-      (message "Sending...done")
+      (message message-sent-message)
       ;; Do ecomplete address snarfing.
       (when (and (message-mail-alias-type-p 'ecomplete)
 		 (not message-inhibit-ecomplete))

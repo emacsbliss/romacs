@@ -15,7 +15,7 @@
 (require 'romacs-list-select)
 (require 'vc-change-marks)
 (require 'vc-file-row)
-(require 'vc-fit)
+(require 'romacs-fit)
 (require 'vc-icon)
 
 ;;;; What names a row

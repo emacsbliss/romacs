@@ -221,7 +221,8 @@ new mode 100755
                                      (lambda (k) (vc-git-change-revisions root k)))))
         (should-not error)
         (should (equal (car names) "HEAD"))
-        (should (member "v1" names))))))
+        (should (eq (get-text-property 0 'vc-ref-kind (car (member "v1" names))) 'tag))
+        (should (eq (get-text-property 0 'vc-ref-kind (cadr names)) 'branch))))))
 
 (ert-deftest vc-git-change-counts-beside-a-name-that-begins-with-a-tab ()
   (vc-git-change-tests--with-repo

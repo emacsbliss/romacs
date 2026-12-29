@@ -372,19 +372,24 @@ Each row is a plist of :kind (`thread', `history' or `more'),
 ;;; Header
 
 (defun romacs-agent-board--summary (width rows)
-  "Count ROWS in Needs you, then other work, for WIDTH columns.
+  "Count ROWS in Needs you, then at work and held up, for WIDTH columns.
 Use the sections on screen even while a move is held."
-  (let ((needs 0) (working 0) (count romacs-agent-board--more-sessions))
+  (let ((needs 0) (working 0) (held 0) (count romacs-agent-board--more-sessions))
     (dolist (row rows)
       (cond ((eq (plist-get row :section) 'needs) (cl-incf needs))
-            ((memq (plist-get row :key) romacs-agent-ui--live-keys) (cl-incf working)))
+            ((eq (plist-get row :key) 'working) (cl-incf working))
+            ((memq (plist-get row :key) romacs-agent-board-held-keys) (cl-incf held)))
       (when (memq (plist-get row :kind) '(thread history)) (cl-incf count)))
     (let ((attention (when (or (> needs 0)
                                (and rows (>= width 48)
                                     (not (or romacs-agent-board--settled romacs-agent-board--words
                                              romacs-agent-board--project (romacs-agent-board--reading-p)))))
                        (romacs-agent-board--attention-text needs)))
-          (activity (cond ((> working 0) (propertize (format "%d working" working) 'face 'romacs-ui-card-note))
+          (activity (cond ((> (+ working held) 0)
+                           (propertize (string-join (delq nil (list (when (> working 0) (format "%d working" working))
+                                                                    (when (> held 0) (format "%d waiting" held))))
+                                                    " · ")
+                                       'face 'romacs-ui-card-note))
                           ((zerop needs) (propertize (romacs-counted count "session") 'face 'romacs-popup-also)))))
       (string-join (delq nil (list attention activity)) (propertize " · " 'face 'romacs-popup-also)))))
 

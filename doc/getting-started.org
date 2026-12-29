@@ -24,6 +24,13 @@ browser setup, append =-s -- --no-cef= after =bash=. To request it, use
 =-s -- --with-cef=. The installer can use Arch's =cef= package or download
 and verify a copy for your user.
 
+On Linux and macOS, the download uses Spotify’s newest minimal CEF build
+for your platform, including beta releases. The installer checks the
+archive against its SHA-256 digest. If it cannot look up the latest build,
+it keeps an installed runtime or uses CEF 160.1.0 for a new installation.
+To choose a specific archive, set =ROMACS_CEF_URL= and =ROMACS_CEF_SHA256=
+when running the installer.
+
 Start Romacs from your application menu or run =romacs=. If your shell
 can't find it, try =~/.local/bin/romacs= and add =~/.local/bin= to your
 =PATH=. To run Lisp without a display, use batch mode.
