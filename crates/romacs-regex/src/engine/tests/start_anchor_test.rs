@@ -193,7 +193,7 @@ fn line_anchor_literal_prefilter_matches_every_start_across_edge_cases() {
 }
 
 /// Unibyte line-anchored non-ASCII patterns agree on both unibyte and
-/// multibyte target texts.
+/// multibyte target texts, including raw bytes (`\xc1\xa9` for `0xe9`).
 #[test]
 fn line_anchor_literal_prefilter_handles_unibyte_patterns() {
     let mut text = b"\xe9x at zero\n".to_vec();
@@ -205,6 +205,30 @@ fn line_anchor_literal_prefilter_handles_unibyte_patterns() {
         pat.set_target_multibyte(target_mb);
         check_prefilter_vs_every(&pat, &text, &stops, &format!("unibyte mb={target_mb}"));
     }
+
+    // Raw byte 0xe9 is encoded as 0xc1 0xa9 in multibyte buffers; literal
+    // prefilters must stay disabled when pattern/target representations differ.
+    let mut raw_mb = vec![b'z'; 300];
+    raw_mb.extend_from_slice(b"\n\xc1\xa9x");
+    let mut pat = regex_compile_lisp(&EmacsStr::unibyte(b"^\xe9x"), false).unwrap();
+    pat.set_target_multibyte(true);
+    let len = raw_mb.len().cast_signed();
+    assert_eq!(find(&pat, &raw_mb, 0, len, &Standard, 0, false).unwrap().map(|(p, r)| (p, r.end[0])), Some((301, 304)));
+    assert_eq!(find(&pat, &raw_mb, raw_mb.len(), -len, &Standard, 0, false).unwrap().map(|(p, r)| (p, r.end[0])), Some((301, 304)));
+}
+
+/// Backward line-anchored prefilter with `width >= 3` preserves overlapping
+/// matches when the rightmost hit fails a trailing anchor.
+#[test]
+fn line_anchor_backward_wider_needle_keeps_overlapping_match() {
+    let mut text = vec![b'z'; 300];
+    text.extend_from_slice(b"\n\n\n\nx");
+    let pat = regex_compile("^\n\n$", false).unwrap();
+    let len = text.len().cast_signed();
+    let got = find(&pat, &text, text.len(), -len, &Standard, 0, false).unwrap();
+    let want = every_start(|| find(&pat, &text, text.len(), -len, &Standard, 0, false).unwrap());
+    assert_eq!(got.as_ref().map(|(p, r)| (*p, r.end[0])), Some((301, 303)));
+    assert_eq!(got, want);
 }
 
 /// Incomplete chunks (`more = true`) and `STARTS` stretch boundaries never let
