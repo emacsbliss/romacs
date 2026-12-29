@@ -352,13 +352,12 @@ window of a window-bearing POSITION is the frame's `romacs-layer-anchor'."
          (frame (romacs-layer--frame buffer root)))
     (modify-frame-parameters frame `(,@parameters (romacs-layer-anchor . ,(romacs-layer--position-window pos))))
     (let* ((border (or (frame-parameter frame 'child-frame-border-width) 0)) (most (or max-lines romacs-layer-max-lines))
-           (rows (and lines (min lines most)))
+           (rows (and lines (min lines most))) (spacing (romacs-layer--own-spacing frame))
            (room (when (pcase pos ('bottom (null lines)) (`(drawer ,_) (null columns)) (_ (not (and columns lines))))
-                   (romacs-layer--placement pos (or columns (frame-width root)) (or rows most) border root)))
+                   (romacs-layer--placement pos (or columns (frame-width root)) (or rows most) border root spacing)))
            (text (pcase room
-                   (`(,_ ,_ ,w ,h) (romacs-layer-text-size buffer (/ w (frame-char-width root)) (/ h (frame-char-height root)) root)))))
-      (pcase (romacs-layer--placement pos (or columns (car text)) (or rows (cdr text)) border root
-                                      (and (or rows text) (romacs-layer--own-spacing frame)))
+                   (`(,_ ,_ ,w ,h) (romacs-layer-text-size buffer (/ w (frame-char-width root)) (/ h (+ (frame-char-height root) spacing)) root)))))
+      (pcase (romacs-layer--placement pos (or columns (car text)) (or rows (cdr text)) border root spacing)
         ((and `(,_ ,_ ,_ ,_) placed)
          (pcase-let ((`(,left ,top ,width ,height) (apply #'romacs-layer--clamp (append placed (list border root)))))
            (set-frame-size frame width height t)

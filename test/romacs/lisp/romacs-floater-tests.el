@@ -409,7 +409,7 @@ Binds `size', `pos', `scanned' and `romacs-layer-show-functions'."
     (with-temp-buffer
       (insert "one\ntwo\nthree\nfour\n")
       (romacs-floater-tests--with-geometry
-        ;; `bottom' width follows frame: explicit :lines skips --text-size.
+        ;; `bottom' width follows frame: explicit :lines skips measuring.
         (should (eq (romacs-layer-show (current-buffer) :position 'bottom :lines 3) 'child))
         (should (= scanned 0))
         (should (equal size '(1964 72 t)))
@@ -424,12 +424,18 @@ Binds `size', `pos', `scanned' and `romacs-layer-show-functions'."
         (should (eq (romacs-layer-show (current-buffer) :position 'float :columns 30) 'child))
         (should (= scanned 3))
         (should (equal size '(300 96 t)))
+        ;; No more rows are read than fit with the spacing they have.
+        (let (asked)
+          (setq-local line-spacing 6)
+          (cl-letf (((symbol-function 'romacs-layer-text-size) (lambda (_buffer _columns lines &rest _) (setq asked lines) '(9 . 2))))
+            (romacs-layer-show (current-buffer) :position 'float :max-lines 100))
+          (should (= asked (/ (- 1200 24 (* 2 12)) (+ 24 6)))))
         ;; Direct placement accepts nil for frame-driven axis.
         (should (equal (romacs-layer--placement '(drawer left) 50 nil 12 'root) '(6 6 500 1170)))
         (should (equal (romacs-layer--placement 'bottom nil 3 12 'root) '(6 1104 1964 72)))))))
 
 (ert-deftest romacs-popup-drawer-display-buffer-skips-text-size ()
-  "The actual drawer path through `romacs-popup-drawer-display-buffer' skips `--text-size'."
+  "The actual drawer path through `romacs-popup-drawer-display-buffer' skips `romacs-layer-text-size'."
   (romacs-floater-tests--world (cons '(cw child nil nil) romacs-floater-tests--root)
       '((root nil t nil w1) (child root nil nil cw)) 'w1
     (with-temp-buffer
@@ -449,7 +455,7 @@ Binds `size', `pos', `scanned' and `romacs-layer-show-functions'."
             (should (equal pos '(6 6)))
             (should (equal keys-for (list buffer)))
             (should (equal (car win-params) '(cw mode-line-format none)))
-            ;; Right side with fractional width also skips --text-size.
+            ;; Right side with fractional width also skips measuring.
             (should (eq (romacs-popup-drawer-display-buffer buffer '((side . right) (window-width . 0.25))) 'cw))
             (should (= scanned 0))
             (should (equal size '(500 1170 t)))
