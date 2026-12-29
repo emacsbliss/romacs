@@ -36,6 +36,15 @@ the choice behind it, it is that item's prefix."
         (let ((unread-command-events (list click 'sub 'item)))
           (should (equal (read-key-sequence-vector nil) (vector click 'sub 'item))))))))
 
+(defun romacs-click-menu-tests--lines (text)
+  "TEXT's lines as painted, the stretch before a row's keys as spaces."
+  (mapcar (lambda (line)
+            (if-let* ((at (text-property-not-all 0 (length line) 'display nil line))
+                      (end (car-safe (plist-get (cdr-safe (get-text-property at 'display line)) :align-to))))
+                (concat (substring line 0 at) (make-string (- end (string-pixel-width (substring line 0 at))) ?\s) (substring line (1+ at)))
+              line))
+          (split-string text "\n")))
+
 (ert-deftest romacs-click-menu-shows-what-the-keymap-says ()
   (let ((map (make-sparse-keymap "Title")) (romacs-click-menu-glyphs '((on . "x") (submenu . ">"))) (state t))
     (dolist (entry `((end menu-item "--")
@@ -50,16 +59,30 @@ the choice behind it, it is that item's prefix."
       (define-key map (vector (car entry)) (cdr entry)))
     (dlet ((state state))
       (let ((rows (romacs-click-menu--rows map)))
-        (should (equal (split-string (substring-no-properties (car (romacs-click-menu--text rows 40))) "\n")
+        (should (equal (mapcar #'substring-no-properties (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 40))))
                        (list " Title      " " x On       " "   Off    Z "
                              (substring-no-properties (concat " " (romacs-ui-rule :width 10) " "))
                              "   More   > ")))
         ;; No row is wider than the room, and none loses its keys.
-        (dolist (line (split-string (car (romacs-click-menu--text rows 9)) "\n"))
+        (dolist (line (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 9))))
           (should (<= (string-width line) 9)))
         (should (equal (mapcar #'romacs-click-menu-row-path
                                (romacs-click-menu--keymap-rows (romacs-click-menu-row-content (car (last rows))) '(sub)))
                        '((sub deep))))))))
+
+;; A font can paint an emoji wider than its two columns: the menu cut the
+;; label's end off, and the keys stood askew.
+(ert-deftest romacs-click-menu-is-as-wide-as-its-rows-are-painted ()
+  (cl-letf* ((label "🎉🚀🐛 release") (rows (romacs-click-menu--rows `(keymap (a menu-item ,label ignore :keys "Z") (b menu-item "Plain" ignore :keys "Y"))))
+             ((symbol-function 'string-pixel-width)
+              (lambda (text &rest _) (+ (string-width text) (seq-count (lambda (char) (> char #xffff)) text)))))
+    (pcase-let* ((`(,text . ,width) (romacs-click-menu--text rows 40)) (lines (romacs-click-menu-tests--lines text)))
+      (should (string-search label (car lines)))
+      (should (equal (mapcar #'string-pixel-width lines) (list width width))))
+    ;; Without the room the label is cut, not its keys.
+    (let ((lines (romacs-click-menu-tests--lines (car (romacs-click-menu--text rows 14)))))
+      (should (equal (mapcar #'string-pixel-width lines) '(14 14)))
+      (should (string-match-p "🎉.*… +Z \\'" (car lines))))))
 
 (ert-deftest romacs-click-menu-shows-no-click-as-a-key ()
   "The fringe's name comes before its click."
