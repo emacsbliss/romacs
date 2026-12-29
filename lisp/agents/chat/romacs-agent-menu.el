@@ -361,9 +361,11 @@ it runs on, and what it switches to meanwhile."
     (list provider model
           (unless same
             (let* ((prompt (romacs-agent-switch-prompt session))
-                   (question (if (memq (romacs-agent-state session) '(running waiting-approval))
-                                 "Next message (Enter decides at turn end: report if cut short, otherwise continue): "
-                               (format "Next message (default %s): " prompt)))
+                   (question (cond ((memq (romacs-agent-state session) '(running waiting-approval))
+                                    "Next message (Enter: go on, or report if this turn is cut short): ")
+                                   ((eq prompt romacs-agent-switch-after-cut)
+                                    "Next message (Enter: report where things stand, then wait): ")
+                                   (t "Next message (Enter: go on where it left off): ")))
                    (next (read-from-minibuffer question nil nil nil nil prompt)))
               (unless (string-empty-p next) next)))
           effort)))
