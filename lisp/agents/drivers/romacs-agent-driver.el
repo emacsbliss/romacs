@@ -81,6 +81,13 @@ Each step has text under KEY. NOTE describes the list."
 DIRECTORY is the requested working directory.  Each of FIELDS is a wire
 object followed by the keys the driver knows add nothing to the command."
   (and (stringp command) (not (string-blank-p command))
+       ;; Format controls can reorder a line.  Separators and zero-width
+       ;; characters can make distinct commands read alike.
+       (cl-loop for char across command
+                always (or (<= ?\s char ?~)
+                           (and (> (char-width char) 0)
+                                (not (memq (get-char-code-property char 'general-category)
+                                           '(Cc Cf Cs Cn Co Mn Me Zs Zl Zp))))))
        (or (memq directory '(nil :null))
            (and (stringp directory) (stringp cwd)
                 (equal (file-name-as-directory directory) (file-name-as-directory cwd))))

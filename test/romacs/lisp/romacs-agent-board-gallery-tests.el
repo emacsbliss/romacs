@@ -256,6 +256,13 @@ WIDTH columns wide."
           (should (eq (approve harness wire) 'review))
           (should (string-search "execute make" (cadr (romacs-agent-board-gallery-tests--lines (romacs-list-row))))))))))
 
+(ert-deftest romacs-agent-board-reviews-commands-with-invisible-or-reordered-text ()
+  (romacs-agent-board-gallery-tests--requests
+    (should (equal (approve 'claude (claude-wire "echo καλημέρα")) "request"))
+    (dolist (char '(?\u202e ?\u2067 ?\u200b ?\u00a0 ?\u0085 ?\u2028 ?\u2029 ?\ufe0f ?\U000e0072))
+      (ert-info ((format "U+%04X" char))
+        (should (eq (approve 'claude (claude-wire (concat "echo a" (string char) "b"))) 'review))))))
+
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with
