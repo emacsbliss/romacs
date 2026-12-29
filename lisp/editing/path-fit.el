@@ -13,7 +13,7 @@
 ;;; Code:
 
 (require 'romacs-truncate)
-(require 'vc-fit)
+(require 'romacs-fit)
 
 (defun path-fit-text (path)
   "PATH, to be drawn cut in its middle where it ends a row too long."
@@ -31,7 +31,7 @@
 
 (defun path-fit--draw (start end)
   "Draw the rows between START and END as they show, for `jit-lock-mode'."
-  (let ((columns (vc-fit-columns)))
+  (let ((columns (romacs-fit-columns)))
     (save-excursion
       (goto-char start)
       (forward-line 0)
@@ -47,9 +47,9 @@
 (defun path-fit-setup ()
   "Fit the paths of `path-fit-text' in this buffer to its windows."
   (jit-lock-register #'path-fit--draw)
-  (vc-fit-watch (lambda (_columns) (jit-lock-refontify)))
+  (romacs-fit-watch (lambda (_columns) (jit-lock-refontify)))
   (add-hook 'visual-line-mode-hook #'jit-lock-refontify nil t)
-  (vc-fit-draw #'ignore)                ; Each row comes fitted as it shows.
+  (romacs-fit-draw #'ignore)                ; Each row comes fitted as it shows.
   (add-function :filter-return (local 'filter-buffer-substring-function) #'path-fit--copied))
 
 (provide 'path-fit)

@@ -159,17 +159,17 @@ where its text is edited or its details asked for.  The text is `ls's."
 done, and leave point where it went."
   (romacs-dired-compact-tests--with '("one" "two")
     (dired-goto-file (expand-file-name "one"))
-    (setq vc-fit--drawn 20)
+    (setq romacs-fit--drawn 20)
     (cl-letf (((symbol-function 'romacs--claim-text) (lambda () (dired-goto-file (expand-file-name "two")))))
-      (vc-fit--again))
+      (romacs-fit--again))
     (should (equal (dired-get-filename t) "two"))
-    (should (= vc-fit--drawn (vc-fit-columns)))))
+    (should (= romacs-fit--drawn (romacs-fit-columns)))))
 
 (ert-deftest romacs-dired-compact-fits-nothing-that-a-command-took-away ()
   (romacs-dired-compact-tests--with '("one")
-    (setq vc-fit--drawn 20)
-    (cl-letf (((symbol-function 'romacs--claim-text) (lambda () (vc-fit-watch nil))))
-      (vc-fit--again))))
+    (setq romacs-fit--drawn 20)
+    (cl-letf (((symbol-function 'romacs--claim-text) (lambda () (romacs-fit-watch nil))))
+      (romacs-fit--again))))
 
 (ert-deftest romacs-dired-compact-draws-a-name-of-two-lines ()
   (romacs-dired-compact-tests--with (list (concat (make-string 200 ?a) "\nb") "one")

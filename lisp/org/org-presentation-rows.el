@@ -17,7 +17,7 @@
 (require 'romacs-list-select)
 (require 'romacs-truncate)
 (require 'romacs-ui-card)
-(require 'vc-fit)
+(require 'romacs-fit)
 (require 'org-agenda)
 (require 'org-presentation-agenda)
 
@@ -412,7 +412,7 @@ A date in a format of the user's own stays."
     (save-match-data
       (goto-char start)
       (forward-line 0)
-      (let ((width (vc-fit-columns))
+      (let ((width (romacs-fit-columns))
             (org-presentation-rows--scale (if (= (romacs-ui-zoom) 0) 1 (/ (default-font-width) (float (frame-char-width))))))
         (while (< (point) end)
           (remove-overlays (point) (pos-eol) 'org-presentation-row t)
@@ -451,10 +451,10 @@ or show them as Org made them.  Org asks for a line again once it changed it."
       ;; Rows fit, but are measured before they are drawn.
       (when (org-presentation-rows--all-p) (setq-local truncate-lines t))
       (romacs-list-select-lines #'org-presentation-rows--at-point)
-      (vc-fit-watch (lambda (_) (jit-lock-refontify)))
+      (romacs-fit-watch (lambda (_) (jit-lock-refontify)))
       (add-hook 'change-major-mode-hook #'org-presentation-rows--remove nil t)
       (jit-lock-register #'org-presentation-rows--draw))
-    (vc-fit-draw #'ignore)
+    (romacs-fit-draw #'ignore)
     (jit-lock-refontify (point-min) (point-max))))
 
 (defun org-presentation-rows--remove ()
@@ -463,7 +463,7 @@ or show them as Org made them.  Org asks for a line again once it changed it."
     (setq org-presentation-rows--file-width nil)
     (jit-lock-unregister #'org-presentation-rows--draw)
     (remove-hook 'change-major-mode-hook #'org-presentation-rows--remove t)
-    (vc-fit-watch nil)
+    (romacs-fit-watch nil)
     (romacs-list-select-setup nil)
     (if org-startup-truncated (setq truncate-lines t) (kill-local-variable 'truncate-lines))
     (save-restriction

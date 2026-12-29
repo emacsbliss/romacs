@@ -12,7 +12,7 @@
 ;; comes before a name is hidden as that hides it, and its key shows it again.
 ;; The columns at the right are the string of an overlay on the name, and the
 ;; middle of a name too long is hidden by another.  Both are made as lines
-;; come to show, for the columns the windows have (vc-fit.el), so a directory
+;; come to show, for the columns the windows have (romacs-fit.el), so a directory
 ;; of any size costs the lines on the screen.
 ;;
 ;; A line whose format is not known shows as `ls' wrote it.
@@ -21,7 +21,7 @@
 
 (require 'cl-lib)
 (require 'romacs-truncate)
-(require 'vc-fit)
+(require 'romacs-fit)
 
 (defvar dired-hide-details-mode)
 (defvar dired-hide-details-preserved-columns)
@@ -272,7 +272,7 @@ the cost."
   "Draw the buffer's lines anew, as details are shown or hidden or Wdired has it."
   (when romacs-dired-compact--on
     (romacs-dired-compact-page (romacs-dired-compact-p))
-    (vc-fit-draw #'romacs-dired-compact--draw)))
+    (romacs-fit-draw #'romacs-dired-compact--draw)))
 
 (defun romacs-dired-compact--clear ()
   "Leave the text as `ls' wrote it, for another major mode."
@@ -291,7 +291,7 @@ nobody asked for its switches: `.' and `..' need no line, as a key goes up."
     (setq romacs-dired-compact--on t)
     (add-to-invisibility-spec 'romacs-dired-compact)
     (jit-lock-register #'romacs-dired-compact--fontify)
-    (vc-fit-watch #'romacs-dired-compact--draw)
+    (romacs-fit-watch #'romacs-dired-compact--draw)
     (add-hook 'change-major-mode-hook #'romacs-dired-compact--clear nil t)
     (if (local-variable-p 'dired-hide-details-mode)
         (dired-hide-details-update-invisibility-spec)

@@ -197,7 +197,7 @@ The line is the one whose Org text has TEXT."
         (org-habit-preceding-days 4) (org-habit-following-days 2) (org-habit-graph-column 30)
         (org-enforce-todo-dependencies t) (org-blocker-hook '(org-block-todo-from-children-or-siblings-or-parent)))
     (cl-letf (((symbol-function 'org-presentation-rows-tests--source) (lambda () source))
-              ((symbol-function 'vc-fit-columns) (lambda () columns)))
+              ((symbol-function 'romacs-fit-columns) (lambda () columns)))
       (unwind-protect
           (org-presentation-rows-tests--with-agenda t
             (push other org-agenda-files)

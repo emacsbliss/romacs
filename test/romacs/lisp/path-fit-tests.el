@@ -19,8 +19,8 @@
 
 (defun path-fit-tests--check (columns)
   "Check point's row, whose text ends with the path, as drawn in COLUMNS."
-  (cl-letf (((symbol-function 'vc-fit-columns) (lambda () columns)))
-    (vc-fit--again)
+  (cl-letf (((symbol-function 'romacs-fit-columns) (lambda () columns)))
+    (romacs-fit--again)
     (jit-lock-fontify-now)
     (let ((row (path-fit-tests--drawn)) (copied (filter-buffer-substring (pos-bol) (pos-eol))))
       (ert-info ((format "%s in %d: %s" major-mode columns row))
