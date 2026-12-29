@@ -341,7 +341,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
       (set-buffer (plist-get romacs-mail-send--last-failed :buffer)))
     (dotimes (_ 2)
       (should-not (romacs-mail-restart-tests--restart dir))
-      (let ((at (string-search "May have been sent" header-line-format)))
+      (let ((at (string-search "Maybe sent" header-line-format)))
         (should at)
         (should (string-search "No answer 50%" (get-text-property at 'help-echo header-line-format)))))
     (romacs-mail-send-draft-went (current-buffer))
@@ -371,7 +371,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
       (setq romacs-mail-send--last-failed nil)
       (message-send)
       (set-buffer (plist-get romacs-mail-send--last-failed :buffer))
-      (should (string-search "May have been sent" header-line-format))
+      (should (string-search "Maybe sent" header-line-format))
       (should (memq 'mail message-sent-message-via)))))
 
 (ert-deftest romacs-mail-draft-header-line-names-the-keys-bound-now ()

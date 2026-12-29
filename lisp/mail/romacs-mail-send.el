@@ -639,7 +639,7 @@ Only for when the daemon answered that it went: until then that still holds."
             message-romacs-mail-unconfirmed nil)
       (romacs-mail-send--show-header))))
 
-(defconst romacs-mail-send--unconfirmed-short "May have been sent · check before sending again"
+(defconst romacs-mail-send--unconfirmed-short "Maybe sent · check first"
   "What the header line of a draft says when a send of it may have gone.")
 
 (defun romacs-mail-send-draft-unconfirmed (draft unconfirmed)

@@ -777,7 +777,7 @@ the one that took its number has its own.")
   "Return what the header line of DRAFT says of its failure, or nil."
   (let ((header (buffer-local-value 'header-line-format draft)))
     (should (string-match-p "C-c C-c" header))
-    (and (string-match "Send failed: [^ ]+\\|May have been sent" header) (match-string-no-properties 0 header))))
+    (and (string-match "Send failed: [^ ]+\\|Maybe sent" header) (match-string-no-properties 0 header))))
 
 (ert-deftest romacs-mail-send-captures-pre-encode-draft-and-resends ()
   (let ((send-replies nil))
@@ -943,7 +943,7 @@ the one that took its number has its own.")
                 (funcall (cdar sent) nil (romacs-mail--error kind "why"))
                 (let* ((draft (plist-get romacs-mail-send--last-failed :buffer))
                        (unsure (equal kind "unconfirmed"))
-                       (failure (if unsure "May have been sent" "Send failed: why")))
+                       (failure (if unsure "Maybe sent" "Send failed: why")))
                   (should (buffer-live-p draft))
                   (should (equal (romacs-mail-tests--draft-failure draft) failure))
                   (pcase retry
@@ -1096,7 +1096,7 @@ the one that took its number has its own.")
             (should (romacs-mail-tests--wait (lambda () (get-buffer "*romacs-mail-failed-draft*"))))
             (should (equal (car fake-toasts) '("May have been sent · draft kept" . error)))
             (with-current-buffer "*romacs-mail-failed-draft*"
-              (should (string-match-p "May have been sent" header-line-format))
+              (should (string-match-p "Maybe sent" header-line-format))
               (should-not (string-match-p "Send failed" header-line-format))
               (should (string-match-p "draft" (buffer-string))))
             (should (file-exists-p spool))))))))
@@ -1130,11 +1130,11 @@ the one that took its number has its own.")
                           (setq draft (plist-get romacs-mail-send--last-failed :buffer))
                           (romacs-mail-tests--draft-failure draft)))
                 (message-send)
-                (should (equal (failure) "May have been sent"))
+                (should (equal (failure) "Maybe sent"))
                 (dotimes (tried 2)
                   (try)
                   (should (= asked (1+ tried)))
-                  (should (equal (failure) "May have been sent"))
+                  (should (equal (failure) "Maybe sent"))
                   (should (equal (caar fake-toasts) "May have been sent · draft kept"))
                   (should-error (romacs-agent-mail--send (romacs-agent-rpc-object "draft" (buffer-name draft)))
                                 :type 'user-error))
@@ -2033,12 +2033,13 @@ header line carries subject and hints without a redundant avatar letter."
 (defun romacs-mail-tests--draft-header-steps ()
   "Check what a narrower window drops from the header line of a reply to all.
 In turn: attach, the subject, the kind's icon and name, and the words.  Of a
-draft not sent why comes in place of the subject and kind, and its icon stays
-beside the words.  No icon is read as part of a key."
+draft not sent what happened comes in place of the subject and kind: only the
+detail goes, and then the keys.  No icon is read as part of a key."
   (pcase-dolist (`(,icon ,failed . ,parts)
                  '(("@" nil "attach" "ELPA submission" "Reply all" "discard")
                    ("" nil "attach" "ELPA submission" "Reply all" "discard")
-                   ("@" "Send failed: refused" "attach" "refused" "Send failed" "discard")))
+                   ("@" "Send failed: refused" "attach" "refused" "discard" "Send failed")
+                   ("@" "Maybe sent · check first" "attach" "check first" "discard" "Maybe sent")))
     (cl-letf* (((symbol-function 'romacs-mail-icon) (lambda (&rest _) icon))
                (draft (if failed (save-window-excursion (romacs-mail-send--reopen-draft (buffer-string) nil failed)) (current-buffer)))
                (forms (with-current-buffer draft
@@ -2050,11 +2051,12 @@ beside the words.  No icon is read as part of a key."
         (kill-buffer draft))
       (should (equal (delete-dups (cl-loop for form in forms
                                             collect (cl-loop for part in parts when (string-search part form) collect part)))
-                     (append (cl-maplist #'identity parts) '(nil))))
+                     (append (cl-maplist #'identity parts) (unless failed '(nil)))))
       (dolist (form forms)
-        (should (string-match-p "C-c C-c.*C-c C-k" form))
-        (should-not (string-match-p (if failed "@ ?C-c" "@ *C-c") form)))
-      (should (eq (and failed t) (and (cl-some (lambda (form) (string-match-p "@  C-c C-c send" form)) forms) t)))
+        (should-not (string-search "…" form))
+        (should-not (string-match-p "@ *C-c" form)))
+      (dolist (form (if failed (butlast forms) forms))
+        (should (string-match-p "C-c C-c.*C-c C-k" form)))
       ;; What a pane of 40 columns has beside the tab of a draft with changes.
       (should (<= (string-width (string-trim (car (last forms)))) 16)))))
 

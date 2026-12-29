@@ -1186,7 +1186,7 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
         (with-current-buffer draft (message-send)))
       (funcall (car sent) nil (romacs-mail--error "unavailable" "why"))
       (dolist (buffer (list draft (plist-get romacs-mail-send--last-failed :buffer)))
-        (should (string-search "May have been sent" (buffer-local-value 'header-line-format buffer)))
+        (should (string-search "Maybe sent" (buffer-local-value 'header-line-format buffer)))
         (should (memq 'mail (buffer-local-value 'message-sent-message-via buffer)))))))
 
 (ert-deftest romacs-agent-mail-send-frees-a-draft-it-could-not-encode ()
