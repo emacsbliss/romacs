@@ -161,9 +161,9 @@ BUFFER nil detaches the process.  Delete the process afterwards."
         returned)
     (unwind-protect
         (cl-letf (((symbol-function 'url-retrieve)
-                   (lambda (_url callback &rest _)
+                   (lambda (_url callback args &rest _)
                      (with-current-buffer first (setq-local url-redirect-buffer last))
-                     (with-current-buffer last (funcall callback (list :error failure)))
+                     (with-current-buffer last (apply callback (list :error failure) args))
                      (setq returned t)
                      first)))
           (let ((err (should-error (url-retrieve-synchronously "https://first.example"))))
@@ -173,5 +173,51 @@ BUFFER nil detaches the process.  Delete the process afterwards."
           (should-not (buffer-live-p last)))
       (kill-buffer first)
       (kill-buffer last))))
+
+(ert-deftest url-http-sync-waits-past-collected-redirect ()
+  "A later redirect can collect the first buffer before the final reply."
+  (with-temp-buffer
+    (let ((first (current-buffer))
+          (final (generate-new-buffer " *url-final*"))
+          (url-dead-buffer-list nil)
+          finish)
+      (unwind-protect
+          (cl-letf (((symbol-function 'url-retrieve)
+                     (lambda (_url callback args &rest _)
+                       (url-mark-buffer-as-dead first)
+                       (setq finish (lambda ()
+                                      (with-current-buffer final (apply callback nil args))))
+                       first))
+                    ((symbol-function 'accept-process-output)
+                     (lambda (&rest _)
+                       (if (buffer-live-p first)
+                           (url-gc-dead-buffers)
+                         (funcall finish)))))
+            (should (eq (url-retrieve-synchronously "https://first.example" t t 1)
+                        final)))
+        (kill-buffer final)))))
+
+(ert-deftest url-http-proxy-invalid-post ()
+  "A verified tunnel cannot deliver a request that failed to encode."
+  (with-temp-buffer
+    (url-http-sentinel-tests--with-process proc (current-buffer)
+      (let ((url-http-open-connections (make-hash-table :test #'equal))
+            calls)
+        (setq-local url-http-method "POST" url-http-data "private-λ"
+                    url-http-proxy (url-generic-parse-url "http://proxy.example")
+                    url-http-extra-headers nil url-http-referer nil
+                    url-http-extensions-header nil)
+        (cl-letf (((symbol-function 'gnutls-available-p) #'always)
+                  ((symbol-function 'gnutls-negotiate) (lambda (&rest _) proc))
+                  ((symbol-function 'nsm-verify-connection) (lambda (&rest _) proc)))
+          (url-http-sentinel-tests--connect
+           proc "https://origin.example/post" (lambda (status) (push status calls))))
+        (should (= (length calls) 1))
+        (let ((failure (plist-get (car calls) :error)))
+          (should (eq (cadr failure) 'request-failed))
+          (should (string-match-p "origin\\.example" (nth 2 failure)))
+          (should-not (string-match-p "private" (prin1-to-string failure))))
+        (should-not (process-live-p proc))
+        (should (zerop (hash-table-count url-http-open-connections)))))))
 
 ;;; url-http-sentinel-tests.el ends here
