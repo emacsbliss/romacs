@@ -141,6 +141,23 @@
                      ("multiline" . "child"))))
     (should (= (point) (point-min)))))
 
+(ert-deftest gnosis-test-org-collect-id-links-in-properties ()
+  "Links in a property belong to the node with it, and plain IDs are none."
+  (with-temp-buffer
+    (org-mode)
+    (insert ":PROPERTIES:\n:ID: root\n:SOURCE: [[id:book][B01]]\n:END:\n#+title: T\n"
+            "* Topic\n:PROPERTIES:\n:ID: topic\n:PARENT: id:plain\n"
+            ":MIXED: [[file:a.pdf][A]] id:plain <id:angle>\n"
+            ":STUDY_SOURCES: [[id:l1][L1]] pp. 1, 2; [[library:l2::page=3][L2]]\n:END:\n"
+            "[[id:body]]\n"
+            "** No ID\n:PROPERTIES:\n:SOURCE: [[id:inner]]\n:END:\n")
+    (let ((links '(("l1" . "topic") ("l2" . "topic") ("body" . "topic") ("inner" . "topic"))))
+      (should (equal (gnosis-org-collect-id-links) (cons '("book" . "root") links)))
+      (goto-char (point-min))
+      (search-forward "* Topic")
+      (org-narrow-to-subtree)
+      (should (equal (gnosis-org-collect-id-links) links)))))
+
 (ert-deftest gnosis-test-org-parse-buffer-refreshes-and-resets-todo-options ()
   "Reusable parse buffer honours per-file `#+TODO:' without leaking across files."
   (let* ((dir (make-temp-file "gnosis-org-todo-" t))

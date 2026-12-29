@@ -1294,7 +1294,9 @@ NEXT-PREFACE goes from one to the next, as `outline-next-preface' does."
            (lambda (from to) (outline-flag-region from to t)))))))
   (run-hooks 'outline-view-change-hook))
 
-(dolist (function '(outline-flag-region outline-next-preface))
+(dolist (function '(outline-flag-region outline-next-preface
+                    outline-map-region outline-next-heading
+                    outline-on-heading-p))
   (put function 'outline--shipped (symbol-function function)))
 
 (define-obsolete-function-alias
@@ -1352,6 +1354,110 @@ If non-nil, EVENT should be a mouse event."
 		       (progn (outline-end-of-heading) (point))
 		       nil))
 
+(put 'outline-show-heading 'outline--shipped
+     (symbol-function 'outline-show-heading))
+
+(defun outline--sublevels-plain-p (beg)
+  "Whether `outline-hide-sublevels' can fold from BEG with plain overlays."
+  (not (or outline-flag-region-function
+           outline-minor-mode-use-buttons
+           (not (outline--shipped-p 'outline-flag-region))
+           (not (outline--shipped-p 'outline-map-region))
+           (not (outline--shipped-p 'outline-show-heading))
+           (not (outline--shipped-p 'outline-next-heading))
+           (not (outline--shipped-p 'outline-on-heading-p))
+           (seq-some (lambda (o)
+                       (and (eq (overlay-get o 'invisible) 'outline)
+                            (or (< (overlay-start o) beg)
+                                (> (overlay-end o) (point-max)))))
+                     (overlays-in (point-min) (point-max))))))
+
+(defun outline--sublevels-headings ()
+  "Return `(HEADINGS . MODE)' for `outline-hide-sublevels', or nil."
+  (if outline-search-function
+      (unless (and (buffer-narrowed-p)
+                   (eq outline-search-function 'treesit-outline-search))
+        (when-let* ((list (outline--headings-function))
+                    (headings (save-excursion (funcall list)))
+                    ((not (eq headings t))))
+          (cons headings
+                (if (eq outline-search-function 'treesit-outline-search)
+                    'line 'regexp))))
+    (when (stringp outline-regexp)
+      (let ((regexp (concat "^\\(?:" outline-regexp "\\)"))
+            (plain t)
+            starts)
+        (goto-char (point-min))
+        (while (and (re-search-forward regexp nil t)
+                    (setq plain (<= (pos-bol) (match-beginning 0) (1- (point)))))
+          (push (match-beginning 0) starts))
+        (when (and plain starts)
+          (cons (nreverse starts) 'regexp))))))
+
+(defun outline--hide-sublevels-fast (levels)
+  "Single-pass fast path for `outline-hide-sublevels'.
+Return non-nil if handled, nil to fall back to the general path."
+  (when-let* ((spec (outline--sublevels-headings))
+              (headings (car spec))
+              (mode (cdr spec))
+              (beg (car headings))
+              ((outline--sublevels-plain-p beg)))
+    (let* ((end (progn (goto-char (point-max))
+                       (if (bolp) (1- (point)) (point))))
+           (regexp (and (eq mode 'regexp)
+                        (concat "^\\(?:" outline-regexp "\\)")))
+           (fold-start beg)
+           (min-pos beg))
+      (remove-overlays beg (point-max) 'invisible 'outline)
+      (dolist (pos headings)
+        (when (and (>= pos min-pos) (< pos end))
+          (goto-char pos)
+          (if regexp
+              (unless (looking-at regexp)
+                (set-match-data (list pos (pos-eol))))
+            (set-match-data (list pos (pos-eol))))
+          (when (<= (funcall outline-level) levels)
+            (let ((show-from
+                   (- (point)
+                      (if (bobp) 0
+                        (if (and outline-blank-line
+                                 (eq (char-before (1- (point))) ?\n))
+                            2 1))))
+                  (show-to (progn (outline-end-of-heading) (point))))
+              (when (< fold-start show-from)
+                (outline--make-fold fold-start show-from))
+              (setq fold-start (max fold-start show-to)
+                    min-pos (max (1+ pos) show-to))))))
+      (when (< fold-start end)
+        (outline--make-fold fold-start end))
+      t)))
+
+(defun outline--hide-sublevels-slow (levels)
+  "General path for `outline-hide-sublevels'."
+  (let* ((beg (progn
+                (goto-char (point-min))
+                ;; Skip the prelude, if any.
+                (unless (outline-on-heading-p t) (outline-next-heading))
+                (point)))
+         (end (progn
+                (goto-char (point-max))
+                ;; Keep empty last line, if available.
+                (if (bolp) (1- (point)) (point)))))
+    (if (< end beg)
+        (setq beg (prog1 end (setq end beg))))
+    ;; First hide everything.
+    (outline-flag-region beg end t)
+    ;; Then unhide the top level headers.
+    (outline-map-region
+     (lambda ()
+       (if (<= (funcall outline-level) levels)
+           (outline-show-heading)))
+     beg end)
+    ;; Finally unhide any trailing newline.
+    (goto-char (point-max))
+    (if (and (bolp) (not (bobp)) (outline-invisible-p (1- (point))))
+        (outline-flag-region (1- (point)) (point) nil))))
+
 (defun outline-hide-sublevels (levels)
   "Hide everything but the top LEVELS levels of headers, in whole buffer.
 This also unhides the top heading-less body, if any.
@@ -1372,30 +1478,9 @@ of the current heading, or to 1 if the current line is not a heading."
   (if (< levels 1)
       (error "Must keep at least one level of headers"))
   (save-excursion
-    (let* (outline-view-change-hook
-           (beg (progn
-                  (goto-char (point-min))
-                  ;; Skip the prelude, if any.
-                  (unless (outline-on-heading-p t) (outline-next-heading))
-                  (point)))
-           (end (progn
-                  (goto-char (point-max))
-                  ;; Keep empty last line, if available.
-                  (if (bolp) (1- (point)) (point)))))
-      (if (< end beg)
-	  (setq beg (prog1 end (setq end beg))))
-      ;; First hide everything.
-      (outline-flag-region beg end t)
-      ;; Then unhide the top level headers.
-      (outline-map-region
-       (lambda ()
-	 (if (<= (funcall outline-level) levels)
-	     (outline-show-heading)))
-       beg end)
-      ;; Finally unhide any trailing newline.
-      (goto-char (point-max))
-      (if (and (bolp) (not (bobp)) (outline-invisible-p (1- (point))))
-          (outline-flag-region (1- (point)) (point) nil))))
+    (let (outline-view-change-hook)
+      (unless (outline--hide-sublevels-fast levels)
+        (outline--hide-sublevels-slow levels))))
   (run-hooks 'outline-view-change-hook))
 
 (define-obsolete-function-alias 'hide-sublevels #'outline-hide-sublevels "25.1")

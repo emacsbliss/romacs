@@ -548,6 +548,7 @@ Uses +tag/-tag syntax: +foo adds tag foo, -bar removes tag bar."
 (defun gnosis-dashboard-themata-show-orphaned ()
   "Show themata with orphaned links (referencing deleted nodes)."
   (interactive nil gnosis-dashboard-themata-mode)
+  (gnosis-nodes-refresh)
   (let* ((orphaned-rows (gnosis--orphaned-links))
          (thema-ids (when orphaned-rows
                       (cl-remove-duplicates (mapcar #'car orphaned-rows)))))

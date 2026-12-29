@@ -44,7 +44,8 @@
 (defun gnosis-study-topic-candidates (&optional ids)
   "Return title-based completion candidates, optionally for IDS.
 Distinguish duplicate titles by source file, then by an occurrence number.
-Keep Org IDs in the values, not the labels."
+Keep Org IDs in the values, not the labels.  Without IDS, refresh the index."
+  (unless ids (gnosis-nodes-refresh))
   (let* ((rows (gnosis-select '[id title file] 'nodes))
          (counts (make-hash-table :test #'equal))
          (used (make-hash-table :test #'equal)))

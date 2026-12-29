@@ -97,17 +97,24 @@ Alist of NAME (string without leading `/') to a plist:
 (defun romacs-agent-complete--filter (rows trigger query)
   "Prefer prefixes in ROWS, then match QUERY in order for TRIGGER.
 Titles that hold QUERY only without its accents come last."
-  (if (or (eq trigger ?@) (string-empty-p query))
+  (if (or (eq trigger ?@) (string-empty-p query) (null rows))
       rows
-    (let ((matches (romacs-agent-complete-flex query (mapcar #'car rows)))
-          prefixes others folded)
+    (let* ((matches (romacs-agent-complete-flex query (mapcar #'car rows)))
+           (match-set (when matches
+                        (let ((table (make-hash-table :test #'equal :size (length matches))))
+                          (dolist (m matches) (puthash m t table))
+                          table)))
+           (is-issue (eq trigger ?#))
+           (query-down (and is-issue (downcase query)))
+           (query-folded (and is-issue (romacs-search-fold query)))
+           prefixes others folded)
       (dolist (row rows)
-        (let ((title (and (eq trigger ?#) (not (nth 2 row)) (cadr row))))
+        (let ((title (and is-issue (not (nth 2 row)) (cadr row))))
           (cond ((string-prefix-p query (substring (car row) 1) t) (push row prefixes))
-                ((or (member (car row) matches)
-                     (and title (string-search (downcase query) (downcase title))))
+                ((or (and match-set (gethash (car row) match-set))
+                     (and title (string-search query-down (downcase title))))
                  (push row others))
-                ((and title (string-search (romacs-search-fold query) (romacs-search-fold title)))
+                ((and title (string-search query-folded (romacs-search-fold title)))
                  (push row folded)))))
       (nconc (nreverse prefixes) (nreverse others) (nreverse folded)))))
 

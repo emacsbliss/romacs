@@ -158,6 +158,23 @@ state as new."
      (should (= (plist-get group :count) 2))
      (should (equal (plist-get group :backtrace) ["first" "c"])))))
 
+(ert-deftest romacs-usage-query-names-the-mode-of-a-backtrace ()
+  ;; The log keeps one backtrace for a command's error in any mode, so a
+  ;; mode with none of its own is told whose it reads.
+  (romacs-usage-query-test--logging
+   (romacs-usage-query-test--write
+    file
+    '(:kind "error" :command "c" :mode "org-mode" :error "(error . \"x\")" :t 1.0 :backtrace ["org" "c"])
+    '(:kind "error" :command "c" :mode "text-mode" :error "(error . \"x\")" :t 2.0)
+    '(:kind "error" :command "c" :mode "prog-mode" :error "(error . \"x\")" :t 3.0 :backtrace ["prog" "c"]))
+   (should (equal (sort (mapcar (lambda (group)
+                                  (list (plist-get group :mode) (plist-get group :backtraceMode) (plist-get group :backtrace)))
+                                (plist-get (romacs-usage-query) :errors))
+                        (lambda (a b) (string< (car a) (car b))))
+                  '(("org-mode" "org-mode" ["org" "c"])
+                    ("prog-mode" "prog-mode" ["prog" "c"])
+                    ("text-mode" "org-mode" ["org" "c"]))))))
+
 (ert-deftest romacs-usage-query-since-leaves-out-older-records ()
   ;; Records before SINCE are left out; one with no time is counted as
   ;; undated, not taken as recent.  A backtrace logged with a kind's first

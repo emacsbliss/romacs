@@ -371,10 +371,11 @@ to draw is no unit, so the first unit may come later), else nil; or with
 \=(error ERROR).  With EXPECT, the cursor (a table) the history already
 held was read under, a reply of another epoch or adapter is a reset: its
 units are not to be joined to that history."
-  (let ((units nil))
+  (let ((parts nil))
     (cl-labels ((part (result error)
                   (if error (funcall callback (list 'error error))
-                    (setq units (append units (append (gethash "units" result) nil)))
+                    (let ((page (append (gethash "units" result) nil)))
+                      (when page (push page parts)))
                     (if (stringp (gethash "more" result))
                         (romacs-agent-client-request client "agents/page"
                                                      (romacs-agent-rpc-object "more" (gethash "more" result)) #'part)
@@ -382,7 +383,7 @@ units are not to be joined to that history."
                              (reset (or (eq (gethash "reset" result) t)
                                         (and expect (not (and (equal (gethash "epoch" cursor) (gethash "epoch" expect))
                                                               (equal (gethash "adapter" cursor) (gethash "adapter" expect))))))))
-                        (funcall callback (list (and (not reset) units) cursor reset
+                        (funcall callback (list (and (not reset) (apply #'nconc (nreverse parts))) cursor reset
                                                 (and (integerp (gethash "from" result)) (gethash "from" result)))))))))
       (let ((request (copy-hash-table params)))
         (puthash "id" id request)
@@ -503,15 +504,20 @@ Only the current open of FOLLOW can publish either of them."
 MORE (`agents/page'), each page's under KEY: THEN called with them all,
 as a list, and nil once they are had, or with those had and the error
 of a page refused.  Read on, and told, only while CURRENT says so."
-  (let ((all (append items nil)))
+  (let* ((first (append items nil))
+         (parts (and first (list first))))
     (cl-labels ((next (more)
                   (when (funcall current)
-                    (if (not (stringp more)) (funcall then all nil)
+                    (if (not (stringp more))
+                        (funcall then (apply #'nconc (nreverse parts)) nil)
                       (romacs-agent-client-request
                        client "agents/page" (romacs-agent-rpc-object "more" more)
                        (lambda (result error)
-                         (if error (when (funcall current) (funcall then all error))
-                           (setq all (append all (append (gethash key result) nil)))
+                         (if error
+                             (when (funcall current)
+                               (funcall then (apply #'nconc (nreverse parts)) error))
+                           (let ((page (append (gethash key result) nil)))
+                             (when page (push page parts)))
                            (next (gethash "more" result)))))))))
       (next more))))
 

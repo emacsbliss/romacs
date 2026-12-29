@@ -29,7 +29,7 @@
 (require 'gnosis-dashboard-rows)
 (require 'gnosis-dashboard-themata)
 
-(declare-function gnosis-review-count-due "gnosis-review" ())
+(declare-function gnosis-review-count-due "gnosis-review" (&optional scope tags))
 (declare-function gnosis-review-resume "gnosis-review" ())
 (declare-function gnosis-review--session-target "gnosis-review" ())
 (declare-function gnosis-review-topic "gnosis-review"
@@ -63,6 +63,7 @@ When non-nil, sort in ascending order (smaller values first)."
 (defun gnosis-dashboard-view-all-nodes ()
   "Display all nodes and reset dashboard navigation history."
   (interactive)
+  (gnosis-nodes-refresh)
   (setq gnosis-dashboard--history nil)
   (gnosis-dashboard-output-nodes))
 
@@ -70,6 +71,7 @@ When non-nil, sort in ascending order (smaller values first)."
   "Display isolated nodes with all nodes as the previous view.
 Reset dashboard navigation history before opening these views."
   (interactive)
+  (gnosis-nodes-refresh)
   (setq gnosis-dashboard--history nil)
   (gnosis-dashboard-output-nodes)
   (gnosis-dashboard-nodes-show-isolated))
@@ -184,6 +186,7 @@ whatever its case and accents."
   (interactive "sSearch all nodes by title: ")
   (when (string-empty-p query)
     (user-error "Search query cannot be empty"))
+  (gnosis-nodes-refresh)
   (let* ((all-nodes (gnosis-select '[id title] 'nodes))
          (matching-ids (gnosis-dashboard-nodes--titled query all-nodes)))
     (gnosis-dashboard-nodes--show-results
@@ -214,6 +217,7 @@ Only searches within currently displayed nodes."
   (interactive "sSearch all nodes by content: ")
   (when (string-empty-p query)
     (user-error "Search query cannot be empty"))
+  (gnosis-nodes-refresh)
   (let ((matching-ids (gnosis-nodes-search-content query)))
     (gnosis-dashboard-nodes--show-results
      matching-ids (format "No nodes found matching '%s'" query))))
@@ -236,9 +240,11 @@ Only searches within currently displayed nodes."
 (defun gnosis-dashboard-nodes-search-by-tag (tag)
   "Search ALL nodes by TAG."
   (interactive
-   (list (completing-read "Search nodes by tag: "
-                          (gnosis-nodes--all-tags)
-                          nil t)))
+   (progn
+     (gnosis-nodes-refresh)
+     (list (completing-read "Search nodes by tag: "
+                            (gnosis-nodes--all-tags)
+                            nil t))))
   (when (string-empty-p tag)
     (user-error "Tag cannot be empty"))
   (let ((matching-ids (gnosis-nodes--nodes-by-tag tag)))
@@ -289,6 +295,7 @@ Only searches within currently displayed nodes."
   "Refresh the current nodes view."
   (interactive)
   (gnosis-dashboard--check-rendering t)
+  (gnosis-nodes-refresh)
   (gnosis-dashboard-return '(:type nodes)))
 
 (defun gnosis-dashboard-nodes--sort-by (column &optional ascending)

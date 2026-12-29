@@ -1269,6 +1269,30 @@ Any element of TREE which matches is changed to NEW (via a call to `setcar').
 
 (defvar cl--alist)
 
+(defun cl--alist-to-hash (alist test)
+  "Return a hash table with TEST mapping keys in ALIST to their first entry."
+  (let ((table (make-hash-table :test test :size (length alist))))
+    (while alist
+      (let* ((entry (car alist))
+             (key (car entry)))
+        (unless (gethash key table)
+          (puthash key (or entry '(nil)) table)))
+      (setq alist (cdr alist)))
+    table))
+
+(defun cl--sublis-hash-rec (table tree)
+  "Substitute entries from hash TABLE into TREE non-destructively."
+  (let ((entry (gethash tree table)))
+    (if entry
+        (cdr entry)
+      (if (consp tree)
+          (let ((a (cl--sublis-hash-rec table (car tree)))
+                (d (cl--sublis-hash-rec table (cdr tree))))
+            (if (and (eq a (car tree)) (eq d (cdr tree)))
+                tree
+              (cons a d)))
+        tree))))
+
 ;;;###autoload
 (defun cl-sublis (alist tree &rest cl-keys)
   "Perform substitutions indicated by ALIST in TREE (non-destructively).
@@ -1277,8 +1301,13 @@ Return a copy of TREE with all matching elements replaced.
 \n(fn ALIST TREE [KEYWORD VALUE]...)"
   (declare (important-return-value t))
   (cl--parsing-keywords (:test :test-not :key :if :if-not) ()
-    (let ((cl--alist alist))
-      (cl--sublis-rec tree))))
+    (let ((htest (and (not cl-if) (not cl-if-not)
+                      (length> alist 16)
+                      (cl--hashable-test cl-test cl-test-not cl-key))))
+      (if htest
+          (cl--sublis-hash-rec (cl--alist-to-hash alist htest) tree)
+        (let ((cl--alist alist))
+          (cl--sublis-rec tree))))))
 
 (defun cl--sublis-rec (tree)   ;Uses cl--alist cl-key/test*/if*.
   (let ((temp (cl--check-key tree))

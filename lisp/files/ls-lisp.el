@@ -512,7 +512,7 @@ Responds to the window width as ls should but may not!"
 	      file-alist (cdr file-alist)
 	      len (length file))
 	(if (> len colwid) (setq colwid len))))
-    (setq files (nreverse files)
+    (setq files (vconcat (nreverse files))
 	  colwid (+ 2 colwid)		; 2 character column gap
 	  fmt (format "%%-%ds" colwid)	; print format
 	  ncols (/ (window-width) colwid) ; no of columns
@@ -523,7 +523,7 @@ Responds to the window width as ls should but may not!"
       (while (< i collen)
 	(setq j i)
 	(while (< j nfiles)
-	  (insert (format fmt (nth j files)))
+	  (insert (format fmt (aref files j)))
 	  (setq j (+ j collen)))
 	;; FJW: This is completely unnecessary, but I don't like
 	;; trailing white space...

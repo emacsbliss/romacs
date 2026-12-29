@@ -95,7 +95,8 @@ Bind OWNER, OTHER and SOURCE filenames and preserve unrelated source data."
             (should-not (gnosis-select '* 'nodes '(in id ["owner" "removed"])))
             (should-not (gnosis-select '* 'journal))
             (should-not (gnosis-select '* 'node-tag '(in node-id ["owner" "removed"])))
-            (should-not (gnosis-select '* 'node-links '(in dest ["owner" "removed"])))
+            (should-not (gnosis-select '* 'node-links '(in source ["owner" "removed"])))
+            (should (gnosis-select '* 'node-links '(= dest "owner")))
             (should (equal bytes (gnosis-test-node-paths--bytes other)))
             (should (gnosis-select '* 'node-links '(= dest "other")))))))))
 

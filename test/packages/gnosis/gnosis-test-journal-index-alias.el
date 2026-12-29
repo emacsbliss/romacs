@@ -118,7 +118,7 @@ EXTERNAL puts the physical path outside the journal directory."
           (should (equal unrelated (gnosis-nodes-select '* 'journal)))
           (should (equal nodes (gnosis-nodes-select '* 'nodes)))
           (should (equal tags (gnosis-nodes-select '* 'node-tag)))
-          (should-not (gnosis-nodes-select '* 'node-links)))))))
+          (should (equal '(("note" "day")) (gnosis-nodes-select '* 'node-links))))))))
 
 (ert-deftest gnosis-test-journal-index-alias-save ()
   "Native save reconciles retained aliases in both directions and locations."
@@ -272,7 +272,7 @@ EXTERNAL puts the physical path outside the journal directory."
                       (gnosis-test-journal-index-alias--reopen)
                       (unless (eq failure 'changed)
                         (should (equal unrelated (gnosis-nodes-select '* 'journal)))
-                        (should-not (gnosis-nodes-select '* 'node-links)))
+                        (should (equal '(("note" "day")) (gnosis-nodes-select '* 'node-links))))
                       (should (equal (nth 1 before) (gnosis-nodes-select '* 'nodes)))
                       (should (equal (nth 2 before) (gnosis-nodes-select '* 'node-tag))))
                   (when (buffer-live-p owner)
@@ -334,7 +334,7 @@ EXTERNAL puts the physical path outside the journal directory."
             (should (equal unrelated (gnosis-nodes-select '* 'journal)))
             (should (equal (nth 1 before) (gnosis-nodes-select '* 'nodes)))
             (should (equal (nth 2 before) (gnosis-nodes-select '* 'node-tag)))
-            (should-not (gnosis-nodes-select '* 'node-links))))))))
+            (should (equal '(("note" "day")) (gnosis-nodes-select '* 'node-links)))))))))
 
 (ert-deftest gnosis-test-journal-index-alias-delete-owner-callback ()
   "A callback's replacement index cannot be erased by retained alias keys."
