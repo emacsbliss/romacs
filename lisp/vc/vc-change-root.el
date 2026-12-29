@@ -10,6 +10,7 @@
 
 (require 'vc)
 (require 'romacs-desktop-view)
+(require 'vc-ref-tag)
 
 (declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
 
@@ -40,7 +41,8 @@ backend names it: one starting with a tilde is no home directory."
 (defun vc-change-read-name (prompt root fn extract &optional default history)
   "Read a name with PROMPT, completing those that EXTRACT gives of the value
 backend FN calls back with for ROOT.  The prompt shows without waiting for
-them, and offers them once they come.  DEFAULT is for empty input, HISTORY
+them, and offers them once they come, a revision with the sign of its kind
+\(`vc-ref-tag-affixate').  DEFAULT is for empty input, HISTORY
 the variable names read are kept in."
   (let* ((names nil) (minibuffer nil)
          (stop (vc-call-backend (vc-responsible-backend root) fn root
@@ -50,15 +52,24 @@ the variable names read are kept in."
                                     (romacs-complete-refresh minibuffer))))))
     (unwind-protect
         (minibuffer-with-setup-hook (lambda () (setq minibuffer (current-buffer)))
-          (completing-read prompt (lambda (string predicate action) (complete-with-action action names string predicate))
+          (completing-read prompt
+                           (lambda (string predicate action)
+                             (if (eq action 'metadata) '(metadata (affixation-function . vc-ref-tag-affixate))
+                               (complete-with-action action names string predicate)))
                            nil nil nil history default))
       ;; Another prompt may have its buffer next, and stopping the call can answer it.
       (setq minibuffer nil)
       (vc-change-cancel stop))))
 
-(defun vc-change-read-revision (prompt root)
-  "Read a revision of ROOT with PROMPT, completing its names."
-  (vc-change-read-name prompt root 'change-revisions #'identity nil 'vc-change-revision-history))
+(defun vc-change--other-revisions (names)
+  "NAMES of revisions but the one that is checked out whatever it is."
+  (seq-remove (lambda (name) (eq (get-text-property 0 'vc-ref-kind name) 'head)) names))
+
+(defun vc-change-read-revision (prompt root &optional other)
+  "Read a revision of ROOT with PROMPT, completing its names.
+With OTHER, the name of the commit checked out is not offered."
+  (vc-change-read-name prompt root 'change-revisions (if other #'vc-change--other-revisions #'identity)
+                       nil 'vc-change-revision-history))
 
 (defun vc-change-check-root (root backend)
   "Signal why ROOT is no more the root of the BACKEND repository it was when

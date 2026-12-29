@@ -562,12 +562,14 @@ come from the backend as the prompt shows, hold it."
   (vc-ops-tests--with-repo
     (let* ((romacs-complete-map (copy-keymap romacs-complete-map)) (executing-kbd-macro t)
            (default-directory root) (answers nil) (seen nil)
-           (offered (lambda () (romacs-complete--update) (append romacs-complete--candidates nil))))
+           (named (lambda (name kind) (propertize name 'vc-ref-kind kind)))
+           (offered (lambda () (romacs-complete--update) (append romacs-complete--candidates nil))) signs)
       (define-key romacs-complete-map [f7]
         (lambda () (interactive)
           (push (funcall offered) seen)
-          (funcall (car answers) '("main" "topic") nil)
-          (push (funcall offered) seen)))
+          (funcall (car answers) (list (funcall named "HEAD" 'head) (funcall named "main" 'branch) (funcall named "v1.0.0" 'tag)) nil)
+          (push (funcall offered) seen)
+          (setq signs (mapcar #'cadr (romacs-complete--affixate (car seen))))))
       (define-key romacs-complete-map [f8]
         (lambda () (interactive)
           (funcall (cadr answers) '("stale") nil)
@@ -579,9 +581,11 @@ come from the backend as the prompt shows, hold it."
             (romacs-complete-mode 1)
             (dolist (keys '((f7 ?\C-g) (f8 ?\C-g)))
               (let ((unread-command-events (copy-sequence keys)))
-                (condition-case nil (vc-change-read-revision "Check out: " root) (quit nil)))))
+                (condition-case nil (call-interactively #'vc-ops-checkout) (quit nil)))))
         (romacs-complete-mode -1))
-      (should (equal (nreverse seen) '(nil ("main" "topic") nil))))))
+      ;; What is checked out is no place to go to.
+      (should (equal (nreverse seen) '(nil ("main" "v1.0.0") nil)))
+      (should (equal signs (list (vc-ref-tag-words 'branch "") (vc-ref-tag-words 'tag "")))))))
 
 (ert-deftest vc-ops-merge-and-rebase-ask-offering-the-branch-at-point ()
   (vc-ops-tests--with-repo
