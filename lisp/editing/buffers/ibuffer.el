@@ -48,6 +48,7 @@
   (require 'ibuf-macs)
   (require 'dired))
 
+(require 'path-fit)
 (require 'seq)
 
 ;; These come from ibuf-ext.el, which can not be require'd at compile time
@@ -1793,7 +1794,7 @@ If point is on a group name, this function operates on that group."
        (cond ((zerop total) "No files")
 	     ((= 1 total) "1 file")
 	     (t (format "%d files" total))))))
-  (ibuffer--abbreviate-file-name (or (ibuffer-buffer-file-name) "")))
+  (path-fit-text (ibuffer--abbreviate-file-name (or (ibuffer-buffer-file-name) ""))))
 
 (define-ibuffer-column filename-and-process
   (:name "Filename/Process"
@@ -1821,7 +1822,7 @@ If point is on a group name, this function operates on that group."
 			    'font-lock-face 'italic
                             'ibuffer-process proc)
 		(if (> (length filename) 0)
-		    (format " %s" filename)
+		    (concat " " filename)
 		  ""))
       filename)))
 
@@ -2700,12 +2701,15 @@ will be inserted before the group at point."
                   ,@state))
     ;; `ibuffer-update' puts this on header-line-format when needed.
     (setq ibuffer-header-line-format
-          `("" ,mode-name ,@state (:eval (ibuffer--filter-construct)))))
+          `("" header-line-indent
+            ,(propertize " " 'display '(space :align-to header-line-indent-width))
+            ,mode-name ,@state (:eval (ibuffer--filter-construct)))))
   (add-hook 'window-size-change-functions #'ibuffer--refit-filters nil t)
 
   (setq buffer-read-only t)
   (buffer-disable-undo)
   (setq truncate-lines ibuffer-truncate-lines)
+  (path-fit-setup)
   (romacs-list-select-lines #'ibuffer--row-name)
   ;; This makes things less ugly for users with a non-nil
   ;; `show-trailing-whitespace'.

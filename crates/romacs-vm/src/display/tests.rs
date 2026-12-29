@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
 
 #[test]
 fn idle_frame_snapshots_read_no_busy_badge_options_or_faces() {
@@ -173,26 +174,27 @@ fn busy_badge_can_target_a_command_before_its_first_park() {
     assert!(frame.windows.iter().any(|placed| placed.buffer_id == Some(id)));
 }
 
+struct Counting { calls: Arc<AtomicUsize>, fail_next: Arc<AtomicBool> }
+
+impl crate::LayoutHost for Counting {
+    fn measure(&mut self, input: &romacs_layout_input::MeasureInput, _: &dyn romacs_layout_input::Columns) -> std::result::Result<romacs_layout_input::Measured, String> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        if self.fail_next.swap(false, Ordering::Relaxed) { return Err("stopped".into()); }
+        let width = romacs_display_protocol::px::extent(input.faces[0].pixel_size).max(1);
+        Ok(romacs_layout_input::Measured {
+            glyphs: vec![(width, 20)],
+            face_heights: vec![20],
+            ascents: vec![16],
+            face_ascents: vec![16],
+            fallback: vec![false],
+        })
+    }
+    fn lay_out(&mut self, _: &romacs_layout_input::FrameSnapshot, _: &dyn romacs_layout_input::Columns) -> std::result::Result<Vec<crate::WindowEnd>, String> { Ok(vec![]) }
+    fn query(&mut self, _: &dyn romacs_layout_input::TextView, _: &romacs_layout_input::WindowCtx<'_>, _: &dyn romacs_layout_input::Columns, _: romacs_layout_input::Query) -> std::result::Result<romacs_layout_input::Reply, String> { unreachable!() }
+}
+
 #[test]
 fn scaled_band_column_is_cached_per_face_revision() {
-    use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
-    struct Counting { calls: Arc<AtomicUsize>, fail_next: Arc<AtomicBool> }
-    impl crate::LayoutHost for Counting {
-        fn measure(&mut self, input: &romacs_layout_input::MeasureInput, _: &dyn romacs_layout_input::Columns) -> std::result::Result<romacs_layout_input::Measured, String> {
-            self.calls.fetch_add(1, Ordering::Relaxed);
-            if self.fail_next.swap(false, Ordering::Relaxed) { return Err("stopped".into()); }
-            let width = romacs_display_protocol::px::extent(input.faces[0].pixel_size).max(1);
-            Ok(romacs_layout_input::Measured {
-                glyphs: vec![(width, 20)],
-                face_heights: vec![20],
-                ascents: vec![16],
-                face_ascents: vec![16],
-                fallback: vec![false],
-            })
-        }
-        fn lay_out(&mut self, _: &romacs_layout_input::FrameSnapshot, _: &dyn romacs_layout_input::Columns) -> std::result::Result<Vec<crate::WindowEnd>, String> { Ok(vec![]) }
-        fn query(&mut self, _: &dyn romacs_layout_input::TextView, _: &romacs_layout_input::WindowCtx<'_>, _: &dyn romacs_layout_input::Columns, _: romacs_layout_input::Query) -> std::result::Result<romacs_layout_input::Reply, String> { unreachable!() }
-    }
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -213,6 +215,13 @@ fn scaled_band_column_is_cached_per_face_revision() {
     assert_eq!(calls.load(Ordering::Relaxed), after_fail + 1);
     for _ in 0..3 { assert_eq!(vm.band_column(&table, "header-line").unwrap(), first); }
     assert_eq!(calls.load(Ordering::Relaxed), after_fail + 1, "cached scaled band column must not re-measure");
+    // A font order change invalidates measurements but retains the palette.
+    vm.eval_source("(internal-set-font-selection-order '(:weight :width :height :slant))").unwrap();
+    assert_eq!(vm.display_faces_for(window, buffer).unwrap().id(), table.id());
+    vm.default_cell(&table);
+    let after_default = calls.load(Ordering::Relaxed);
+    assert_eq!(vm.band_column(&table, "header-line").unwrap(), first);
+    assert_eq!(calls.load(Ordering::Relaxed), after_default + 1, "the retained table needs a fresh band width");
     vm.eval_source("(internal-set-lisp-face-attribute 'header-line :height 300 (selected-frame))").unwrap();
     let table = vm.display_faces_for(window, buffer).unwrap();
     let grown = vm.band_column(&table, "header-line").unwrap();

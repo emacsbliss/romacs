@@ -57,11 +57,12 @@
   ;; tail's alone (`romacs-agent--turns-partial').  What it says it works
   ;; on now (`romacs-agent-set-objective').  What its last request still
   ;; open asks, (ID TOOL . TEXT) (`romacs-agent--ask-says').  When its round
-  ;; began (romacs-agent-round.el).  These last: a peer's older layout
-  ;; lacks them.
+  ;; began (romacs-agent-round.el).  The call it is in or made last this
+  ;; turn, (STATE TEXT . SAID) (`romacs-agent-now').  These last: a peer's
+  ;; older layout lacks them.
   plan-offer-waits turns reply cancelled role worktree branch conversation
   requested-model wake-rule limited undelivered messages watches queued
-  turns-uncounted objective ask round-at)
+  turns-uncounted objective ask round-at call)
 
 ;; Expanded where it is called, as `romacs-agent-summary--make' would look
 ;; for each of its keywords at every call.

@@ -13,7 +13,7 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
   `lisp/ui/romacs-popup.el` (menus, hints, cards, drawers), `lisp/ui/romacs-popup-view.el`,
   `lisp/ui/romacs-input.el`; `lisp/ui/romacs-hover.el`, `lisp/ui/romacs-tip.el` (pointer help); `lisp/ui/romacs-primary.el`.
 - Buffer UI: `lisp/ui/romacs-key-hint.el`, `lisp/ui/romacs-list.el`, `lisp/ui/romacs-list-select.el` (the row
-  at point of any view), `lisp/ui/romacs-rows.el` (sources of rows), `lisp/ui/romacs-list-rows.el` (a list of one's),
+  at point of any view), `lisp/ui/romacs-fit.el` (text fitted to its windows), `lisp/ui/romacs-rows.el` (sources of rows), `lisp/ui/romacs-list-rows.el` (a list of one's),
   `lisp/ui/romacs-sections.el`, `lisp/ui/romacs-tree.el` (sections whose children come as they open),
   `lisp/ui/romacs-grid.el`, `lisp/ui/romacs-truncate.el`, `lisp/ui/romacs-quantity.el`, `lisp/ui/romacs-working.el`, `lisp/ui/romacs-film.el`, `lisp/ui/romacs-glow.el`.
 - In-buffer kit: `lisp/ui/romacs-ui.el`, its `-card`, `-faces` and `-showcase`. `lisp/ui/romacs-page.el`: a screen as sections of items, `lisp/ui/romacs-page-draw.el` how each is drawn; `lisp/ui/romacs-ui-field-read.el`: typing in its field.

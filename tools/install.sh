@@ -5,7 +5,7 @@
 #
 # Arguments, after `bash -s --' when piped:
 #
-#   --with-cef    install the CEF browser runtime if missing
+#   --with-cef    install or update the CEF browser runtime
 #   --with-mpv    Install libmpv for media playback via Homebrew (macOS)
 #   --no-mpv      Skip Homebrew media setup
 #   --no-cef      skip CEF browser runtime setup
@@ -72,8 +72,10 @@ cef_old=''
 work=''
 min_glibc=2.39
 
-# Every target pins the same CEF release, each by its own archive's checksum.
-default_cef_version='158.0.7+g8900448+chromium-158.0.8127.108'
+# A fresh install can still download CEF when the build index is unavailable.
+cef_host=https://cef-builds.spotifycdn.com
+cef_target=''
+default_cef_version='160.1.0+g2ac1e63+chromium-160.0.8195.19'
 default_cef_url=''
 default_cef_sha256=''
 
@@ -125,7 +127,7 @@ Usage: install.sh [OPTIONS]
 Install Romacs for the current user on x86_64 or aarch64 Linux or experimental Apple Silicon macOS.
 
 Options:
-  --with-cef    Install the CEF browser runtime if missing
+  --with-cef    Install or update the CEF browser runtime
   --with-mpv    Install libmpv for media playback via Homebrew (macOS)
   --no-mpv      Skip Homebrew media setup
   --no-cef      Skip CEF browser runtime setup
@@ -215,7 +217,7 @@ detect_distro() {
 }
 
 init_platform() {
-    local machine system cef_target
+    local machine system
     machine=$(uname -m)
     system=$(uname -s)
     # A translated shell can still remove a native Mac installation.
@@ -227,23 +229,23 @@ init_platform() {
             integration+=("$desktop_file" "$icon_file")
             if [ "$arch" = x86_64 ]; then
                 cef_target=linux64
-                default_cef_sha256=c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085
+                default_cef_sha256=e70a08e0416acc6167f7a3b81a9c0e03aa9619a3b4710e71c775f1c9dae1538e
             else
                 cef_target=linuxarm64
-                default_cef_sha256=db98ffce22dc76d5cadc4a5ca3df0b861a17515d597d05112c7966511352e405
+                default_cef_sha256=34e7a891ebf6f604f3ccf257da9548c182d2ed3564346145d6251fafb3c0b4da
             fi ;;
         Darwin/arm64)
             platform=macos
             arch=aarch64
             cef_target=macosarm64
-            default_cef_sha256=45a375d112040bd5b1aa38df1dedb6152b5bc44fd5cf5ee5fca85a3050aa7647 ;;
+            default_cef_sha256=bf29b6320d07589228901e4c9b3adba2aca88e4597fec37e461ebba10fb3ade7 ;;
         Darwin/*) die "Romacs requires Apple Silicon. On an M-series Mac, open Terminal without Rosetta and run the installer again." ;;
         Linux/*) die "releases are x86_64 and aarch64 only; this is $machine. See README.md to build from source." ;;
         *) die "no release for $system on $machine." ;;
     esac
     name=romacs-$arch-$platform
     prefix=$opt/$name
-    default_cef_url="https://cef-builds.spotifycdn.com/cef_binary_${default_cef_version//+/%2B}_${cef_target}_minimal.tar.bz2"
+    default_cef_url="$cef_host/cef_binary_${default_cef_version//+/%2B}_${cef_target}_beta_minimal.tar.xz"
 }
 
 check_platform() {
@@ -594,6 +596,39 @@ find_cef_runtime() {
     return 1
 }
 
+# Spotify lists builds by date, including backports. Match only complete
+# minimal archive names for this platform and compare the CEF version tuple.
+latest_cef_archive() {
+    curl -fsSL --proto '=https' --compressed --max-time 20 "$cef_host/index.json" |
+        LC_ALL=C awk -v target="$cef_target" -v RS='"' '
+        BEGIN {
+            version = "[0-9]+[.][0-9]+[.][0-9]+"
+            prefix = "^cef_binary_" version "[+]g[0-9a-f]+[+]chromium-" version "[.][0-9]+_"
+            pattern = prefix target "(_beta)?_minimal[.]tar[.](xz|bz2)$"
+        }
+        $0 ~ pattern {
+            split($0, v, /[_.+]/)
+            if (v[3] < 160) next
+            key = sprintf("v%08d%08d%08d%d", v[3], v[4], v[5], !/_beta_/)
+            if (key > best) { best = key; archive = $0 }
+        }
+        END { if (!archive) exit 1; print archive }'
+}
+
+resolve_cef() {
+    local archive url sha
+    [ -z "${ROMACS_CEF_URL:-}${ROMACS_CEF_SHA256:-}" ] || return 0
+    archive=$(latest_cef_archive) || return 1
+    url=$cef_host/${archive//+/%2B}
+    [ "$url" != "$default_cef_url" ] || return 0
+    sha=$(curl -fsSL --proto '=https' --max-time 10 "$url.sha256") || return 1
+    [[ $sha =~ ^[0-9a-fA-F]{64}$ ]] || return 1
+    default_cef_url=$url
+    default_cef_sha256=$sha
+    default_cef_version=${archive#cef_binary_}
+    default_cef_version=${default_cef_version%%_*}
+}
+
 cef_target_sha256() {
     printf '%s\n' "${ROMACS_CEF_SHA256:-$default_cef_sha256}"
 }
@@ -611,6 +646,10 @@ cef_needs_update() {
     [ "$dir" = "$cef_dir" ] || return 1
     marker=$dir/$cef_marker
     managed_cef || return 1
+    if ! resolve_cef; then
+        warn "couldn't determine the latest CEF build; keeping existing runtime at $dir."
+        return 1
+    fi
     current=$(tr -d '[:space:]' <"$marker" 2>/dev/null || true)
     target=$(cef_target_sha256)
     [ "$current" != "$target" ]
@@ -1037,33 +1076,35 @@ restore_cef() {
     fi
 }
 
-ensure_bzip2() {
-    local command
-    command -v bzip2 >/dev/null 2>&1 && return 0
-    warn "bzip2 is required to unpack the CEF archive."
-    command=$(install_command "$distro_family" bzip2)
+ensure_decompressor() {
+    local tool=$1 package=$1 command
+    command -v "$tool" >/dev/null 2>&1 && return 0
+    if [ "$tool" = xz ] && [ "$distro_family" = debian ]; then package=xz-utils; fi
+    warn "$tool is required to unpack the CEF archive."
+    command=$(install_command "$distro_family" "$package")
     if [ -z "$command" ]; then
-        warn "install bzip2 with your package manager and run again."
+        warn "install $package with your package manager and run again."
         return 1
     fi
-    if offer_install "$distro_family" bzip2 "$command" && command -v bzip2 >/dev/null 2>&1; then
-        ok "bzip2 installed"
+    if offer_install "$distro_family" "$package" "$command" && command -v "$tool" >/dev/null 2>&1; then
+        ok "$package installed"
         return 0
     fi
-    warn "install bzip2 and run again: $command"
+    warn "install $package and run again: $command"
     return 1
 }
 
-# Download, verify and place the pinned (or overridden) CEF runtime.
 install_cef_tarball() {
     local work_dir=$1 url sha256 archive
     url=${ROMACS_CEF_URL:-$default_cef_url}
     sha256=$(cef_target_sha256)
-    case $url in
-        *.bz2)
-            ensure_bzip2 || return 1
-            ;;
-    esac
+    # macOS bsdtar decompresses both formats itself.
+    if [ "$platform" = linux ]; then
+        case $url in
+            *.bz2) ensure_decompressor bzip2 || return 1 ;;
+            *.xz)  ensure_decompressor xz || return 1 ;;
+        esac
+    fi
     archive=$work_dir/cef-runtime.tar
     if [ -n "${ROMACS_CEF_URL:-}" ]; then
         say "Downloading CEF browser runtime"
@@ -1080,16 +1121,12 @@ install_cef_tarball() {
 setup_cef() {
     local work_dir=$1 mode=$2 found='' want_cef=0
     if found=$(find_cef_runtime); then
-        if ! cef_needs_update "$found"; then
+        if [ "$mode" = skip ] || ! cef_needs_update "$found"; then
             ok "CEF runtime found at $found"
             [ "$mode" = skip ] || check_cef_libraries
             return 0
         fi
         case $mode in
-            skip)
-                ok "CEF runtime found at $found"
-                return 0
-                ;;
             install)
                 want_cef=1
                 ;;
@@ -1151,6 +1188,7 @@ setup_cef() {
             warn "pacman could not install cef; falling back to user-local CEF runtime."
         fi
     fi
+    resolve_cef || warn "couldn't determine the latest CEF build; using $default_cef_version."
     if ! install_cef_tarball "$work_dir"; then
         warn "CEF was not installed; the built-in browser needs it."
         return 0
@@ -1207,13 +1245,8 @@ print_summary() {
         linux_summary
     fi
     if cef_found=$(find_cef_runtime); then
-        if cef_needs_update "$cef_found"; then
-            printf '    %sBrowser:%s  %s•%s CEF runtime at %s (update available)\n' \
-                "$c_bold" "$c_reset" "$c_cyan" "$c_reset" "$cef_found"
-        else
-            printf '    %sBrowser:%s  %s✓%s CEF runtime at %s\n' \
-                "$c_bold" "$c_reset" "$c_green" "$c_reset" "$cef_found"
-        fi
+        printf '    %sBrowser:%s  %s✓%s CEF runtime at %s\n' \
+            "$c_bold" "$c_reset" "$c_green" "$c_reset" "$cef_found"
     else
         printf '    %sBrowser:%s  %s•%s CEF runtime not installed yet\n' "$c_bold" "$c_reset" "$c_cyan" "$c_reset"
     fi

@@ -1471,73 +1471,82 @@ The return value of this function is the retrieval buffer."
 
 (defun url-https-proxy-connect (connection)
   (setq url-http-after-change-function #'url-https-proxy-after-change-function)
-  (process-send-string
-   connection
-   (format
-    (concat "CONNECT %s:%d HTTP/1.1\r\n"
-            "Host: %s\r\n"
-            (let ((proxy-auth (let ((url-basic-auth-storage
-                                     'url-http-proxy-basic-auth-storage))
-                                (url-get-authentication url-http-proxy nil
-                                                        'any nil))))
-              (and proxy-auth
-                   (concat "Proxy-Authorization: " proxy-auth "\r\n")))
-            "\r\n")
-    (puny-encode-domain (url-host url-current-object))
-    (or (url-port url-current-object)
-        url-https-default-port)
-    (puny-encode-domain (url-host url-current-object)))))
+  (let ((host (puny-encode-domain (url-host url-current-object)))
+        (port (or (url-port url-current-object) url-https-default-port))
+        (auth (let ((url-basic-auth-storage 'url-http-proxy-basic-auth-storage))
+                (url-get-authentication url-http-proxy nil 'any nil))))
+    (process-send-string
+     connection
+     (concat (format "CONNECT %s:%d HTTP/1.1\r\nHost: %s\r\n" host port host)
+             (and auth (concat "Proxy-Authorization: " auth "\r\n")) "\r\n"))))
+
+(defun url-https--send-request (proc buffer host port)
+  "Send BUFFER's request via PROC.  Return t, a URL error or nil if cancelled."
+  (let ((reason
+         (condition-case err
+             (cond
+              ((not (gnutls-available-p)) "GnuTLS unavailable")
+              ((not (gnutls-negotiate :process proc :hostname host :verify-error nil))
+               "negotiation failed")
+              ((not (nsm-verify-connection proc host port)) "certificate verification failed")
+              ((not (process-live-p proc)) "connection closed"))
+           (error (error-message-string err)))))
+    (when (buffer-live-p buffer)
+      (if reason
+          `(error tls-failed ,(format "TLS failure for %s:%d: %s" host port reason)
+                  :host ,host :service ,port)
+        ;; Constructor errors can contain the entire request, including credentials.
+        (condition-case nil
+            (with-current-buffer buffer
+              (process-send-string proc (url-http-create-request))
+              t)
+          (error `(error request-failed ,(format "HTTP request failed for %s:%d" host port)
+                         :host ,host :service ,port)))))))
+
+(defun url-https--start-tunnel ()
+  (let ((buffer (current-buffer)) (proc url-http-process)
+        (host (puny-encode-domain (url-host url-current-object)))
+        (port (url-port url-current-object)) result
+        (sync (and (eq url-callback-function #'url--sync-callback)
+                   (cadr url-callback-arguments))))
+    ;; NSM can prompt or delete PROC, running its sentinel immediately.
+    (set-process-sentinel proc #'ignore)
+    (set-process-filter proc t)
+    (erase-buffer)
+    (setq url-http-response-status nil url-http-response-version nil
+          url-http-end-of-headers nil)
+    (unwind-protect
+        (setq result (url-https--send-request proc buffer host port))
+      (unless (and (eq result t) (buffer-live-p buffer))
+        (when (process-live-p proc) (delete-process proc))
+        (when (and (null result) (buffer-live-p buffer)) (kill-buffer buffer))
+        (when (and sync (not (buffer-live-p buffer))) (url--sync-callback nil sync buffer))))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (if (eq result t)
+            (progn
+              (setq url-http-after-change-function #'url-http-wait-for-headers-change-function
+                    url-http-no-retry t)
+              (set-process-filter proc #'url-http-generic-filter)
+              (set-process-sentinel proc #'url-http-end-of-document-sentinel))
+          (setcar url-callback-arguments `(:error ,result ,@(car url-callback-arguments)))
+          (apply url-callback-function url-callback-arguments))))))
 
 (defun url-https-proxy-after-change-function (_st _nd _length)
-  (let* ((process-buffer (current-buffer))
-         (proc (get-buffer-process process-buffer)))
-    (goto-char (point-min))
-    (when (re-search-forward "^\r?\n" nil t)
-      (backward-char 1)
-      ;; Saw the end of the headers
-      (setq url-http-end-of-headers (set-marker (make-marker) (point)))
-      (url-http-parse-response)
-      (cond
-       ((null url-http-response-status)
-        ;; We got back a headerless malformed response from the
-        ;; server.
-        (url-http-activate-callback)
-        (error "Malformed response from proxy, fail!"))
-       ((= url-http-response-status 200)
-        (if (gnutls-available-p)
-            (condition-case e
-                (let ((tls-connection
-                       (gnutls-negotiate
-                        :process proc
-                        :hostname (puny-encode-domain (url-host url-current-object))
-                        :verify-error nil)))
-                  ;; check certificate validity
-                  (setq tls-connection
-                        (nsm-verify-connection
-                         tls-connection
-                         (puny-encode-domain (url-host url-current-object))
-                         (url-port url-current-object)))
-                  (with-current-buffer process-buffer (erase-buffer))
-                  (set-process-buffer tls-connection process-buffer)
-                  (setq url-http-after-change-function
-                        #'url-http-wait-for-headers-change-function)
-                  (set-process-filter tls-connection 'url-http-generic-filter)
-                  (process-send-string tls-connection
-                                       (url-http-create-request)))
-              (gnutls-error
-               (url-http-activate-callback)
-               (error "gnutls-error: %s" e))
-              (error
-               (url-http-activate-callback)
-               (error "Error: %s" e)))
-          (error "Error: gnutls support needed!")))
-       (t
-        (url-http-debug "error response: %d" url-http-response-status)
-        (url-http-activate-callback))))))
+  (goto-char (point-min))
+  (when (re-search-forward "^\r?\n" nil t)
+    (setq url-http-end-of-headers (copy-marker (1- (point))))
+    (url-http-parse-response)
+    (cond
+     ((null url-http-response-status)
+      (url-http-activate-callback)
+      (error "Malformed response from proxy, fail!"))
+     ((= url-http-response-status 200) (url-https--start-tunnel))
+     (t
+      (url-http-debug "error response: %d" url-http-response-status)
+      (url-http-activate-callback)))))
 
 (defun url-http-async-sentinel (proc why)
-  ;; We are performing an asynchronous connection, and a status change
-  ;; has occurred.
   (when (buffer-live-p (process-buffer proc))
     (with-current-buffer (process-buffer proc)
       (cond
@@ -1563,17 +1572,8 @@ The return value of this function is the retrieval buffer."
 		     (car url-callback-arguments)))
 	(url-http-activate-callback))))))
 
-;; Since Emacs 19/20 does not allow you to change the
-;; `after-change-functions' hook in the midst of running them, we fake
-;; an after change by hooking into the process filter and inserting
-;; the data ourselves.  This is slightly less efficient, but there
-;; were tons of weird ways the after-change code was biting us in the
-;; shorts.
-;; FIXME this can probably be simplified since the above is no longer true.
 (defun url-http-generic-filter (proc data)
-  ;; Sometimes we get a zero-length data chunk after the process has
-  ;; been changed to 'free', which means it has no buffer associated
-  ;; with it.  Do nothing if there is no buffer, or 0 length data.
+  ;; A freed process can deliver an empty chunk after losing its buffer.
   (let ((b (process-buffer proc)))
     (when (and (buffer-live-p b) (not (zerop (length data))))
       (with-current-buffer b

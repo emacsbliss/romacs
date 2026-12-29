@@ -26,6 +26,7 @@
 ;;; Code:
 
 (require 'romacs-browser)
+(require 'romacs-theme)
 
 (defcustom romacs-browser-hint-chars "asdfghjkl"
   "Characters hint labels are made of, in the order they are used."
@@ -34,12 +35,16 @@
 
 (defface romacs-browser-hint
   '((t :inherit highlight :weight bold))
-  "Face of a hint label over a page; its colours are the label's."
+  "Face of a hint label over a page; its colours are the label's.
+With no foreground, its own or inherited, a label is black or white,
+whichever reads better on its background."
   :group 'romacs-browser)
 
 (defface romacs-browser-hint-typed
   '((t :inherit shadow))
-  "Face of the part of a hint label already typed."
+  "Face of the part of a hint label already typed, which is underlined.
+A foreground of its own is used as it is; an inherited one is moved in
+lightness until it reads on the label's background."
   :group 'romacs-browser)
 
 (defconst romacs-browser--hint-world-script
@@ -90,7 +95,7 @@
         const span = document.createElement('span');
         span.style.cssText = style + `left:${x}px; top:${y}px; color:${colors.fg}; background:${colors.bg};`;
         const typed = document.createElement('span');
-        typed.style.cssText = `all:initial; font:inherit; color:${colors.typed};`;
+        typed.style.cssText = `all:initial; font:inherit; color:${colors.typed}; text-decoration:underline;`;
         const rest = document.createElement('span');
         rest.style.cssText = 'all:initial; font:inherit; color:inherit;';
         rest.textContent = label;
@@ -201,18 +206,29 @@ drops a character; a character of CHARS is added."
 
 ;;;; Drawing
 
-(defun romacs-browser--face-color (face attribute fallback)
-  "FACE's ATTRIBUTE colour as CSS #rrggbb, else FALLBACK."
-  (let* ((name (face-attribute face attribute nil t))
-         (rgb (and (stringp name) (color-name-to-rgb name))))
-    (if rgb (apply #'format "#%02x%02x%02x" (mapcar (lambda (c) (round (* 255 c))) rgb)) fallback)))
+(defun romacs-browser--hint-palette (fg bg typed inherited)
+  "The colours of hint labels on BG: (:fg C :bg C :typed C).
+FG is the label's foreground, black or white by contrast when nil.
+TYPED is the typed part's own foreground; when nil, INHERITED is used,
+moved in lightness until it reads on BG."
+  (list :fg (or fg (if (> (romacs-color-contrast "#ffffff" bg) (romacs-color-contrast "#000000" bg))
+                       "#ffffff" "#000000"))
+        :bg bg
+        :typed (or typed (romacs-color-legible inherited bg))))
+
+(defun romacs-browser--face-color (face attribute inherit)
+  "FACE's ATTRIBUTE colour as #rrggbb, or nil when it has none.
+Colours of the faces it inherits from count only when INHERIT."
+  (romacs-color-hex (face-attribute face attribute nil inherit)))
 
 (defun romacs-browser--hint-colors ()
-  "The hint labels' colours, from `romacs-browser-hint' and
-`romacs-browser-hint-typed': (:fg C :bg C :typed C)."
-  (list :fg (romacs-browser--face-color 'romacs-browser-hint :foreground "#000000")
-        :bg (romacs-browser--face-color 'romacs-browser-hint :background "#ffd75f")
-        :typed (romacs-browser--face-color 'romacs-browser-hint-typed :foreground "#808080")))
+  "The hint labels' colours (`romacs-browser--hint-palette'), from
+`romacs-browser-hint' and `romacs-browser-hint-typed'."
+  (romacs-browser--hint-palette
+   (romacs-browser--face-color 'romacs-browser-hint :foreground t)
+   (or (romacs-browser--face-color 'romacs-browser-hint :background t) "#ffd75f")
+   (romacs-browser--face-color 'romacs-browser-hint-typed :foreground nil)
+   (or (romacs-browser--face-color 'romacs-browser-hint-typed :foreground t) "#808080")))
 
 (defun romacs-browser--hint-draw (page elements labels)
   "Draw LABELS over ELEMENTS in PAGE, pairwise."

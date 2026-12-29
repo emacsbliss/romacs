@@ -81,6 +81,8 @@ and why."
         (cost (plist-get event :cost)))
     (list :seq (or (plist-get event :seq) 0) :turns (1+ (plist-get before :turns))
           :reply reply
+          :cut (and (plist-get event :interrupted) (not limit)
+                    (not (or (plist-get event :failure) (plist-get event :api-error))))
           :failed (and (plist-get event :error) (or (and (not limit) (not (plist-get event :interrupted)) (romacs-agent--failure-reason (plist-get event :reason))) t))
           :limited (when limit
                      (append (list :provider (plist-get before :provider)
@@ -167,11 +169,11 @@ THEN, when given, is called once written."
 (defun romacs-agent--record-echo (session input)
   "Remember that the supervisor journaled INPUT for SESSION."
   (cl-incf (romacs-agent-inputs session))
-  ;; A cold summary replays its last turns alone: request ids go on past
-  ;; the prompts it skipped, which this one's id is above.
-  (let ((request (and (hash-table-p input) (gethash "romacsRequest" input))))
-    (when (integerp request)
-      (setf (romacs-agent-inputs session) (max (romacs-agent-inputs session) request))))
+  (when-let* ((request (and (hash-table-p input) (gethash "romacsRequest" input))) ((integerp request)))
+    ;; A cold summary skips older prompts. Count past their request ids.
+    (setf (romacs-agent-inputs session) (max (romacs-agent-inputs session) request))
+    ;; A steer counts as input even if it is displayed after the result.
+    (romacs-agent--handover-record session 'input (gethash "romacsOwn" input)))
   (when (and (hash-table-p input) (eq (gethash "romacsBrief" input) t))
     (setf (romacs-agent-brief session) nil))
   ;; An interrupt written before a startup line is echoed does not clear it.
@@ -386,12 +388,6 @@ An automatic reply stays pending until the journal echoes it."
              (not (eql (gethash "attention" status 0) 0))
              (not (eql (gethash "asksBytes" status 0) 0))))))
 
-(defun romacs-agent--status-state (name)
-  "Map host status string NAME to a `romacs-agent' state symbol, or nil."
-  (pcase name
-    ("starting" 'starting) ("running" 'running) ("ask" 'waiting-approval)
-    ("idle" 'idle) ("unstarted" 'unstarted) ("exited" 'ended)))
-
 (defvar romacs-agent--turns-partial (make-hash-table :test #'eq :weakness 'key)
   "Sessions loaded from a partial tail, or made from a row that says none,
 whose turns are uncounted till `romacs-agent--turns-counted' says them.")
@@ -424,9 +420,12 @@ prompt a cold summary may not hold."
           (state (romacs-agent--status-state (gethash "state" status))))
       (when (and (not keep-seq) (integerp seq) (> seq (romacs-agent-seq session)))
         (setf (romacs-agent-seq session) seq))
-      (when (and (integerp done) (> done (romacs-agent-completed-seq session)))
-        (setf (romacs-agent-completed-seq session) done
-              (romacs-agent-done-seq session) done))
+      (when (and (integerp done) (>= done (romacs-agent-completed-seq session)))
+        (let ((new (> done (romacs-agent-completed-seq session))))
+          (setf (romacs-agent-handover session)
+                (romacs-agent--status-handover status done (unless new (romacs-agent-handover session))))
+          (when new
+            (setf (romacs-agent-completed-seq session) done (romacs-agent-done-seq session) done))))
       (when (and (not keep-seq) (integerp turns) (>= turns (romacs-agent-turns session)))
         (romacs-agent--turns-counted session turns))
       ;; An older host's says no count, and its ring holds its last turns alone.
@@ -571,6 +570,8 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
 
 (defun romacs-agent--apply-handshake (session patch)
   "Fold PATCH and reflect turns the harness starts without a local input."
+  (when (or (plist-get patch :api-error) (plist-get patch :refused))
+    (romacs-agent--handover-record session 'refusal))
   (romacs-agent--apply-driver-state session patch)
   (when (and (plist-get patch :turn-open) (eq (romacs-agent-state session) 'idle))
     (setf (romacs-agent-state session) 'running)))
@@ -596,13 +597,13 @@ REATTACH-EVENT)' for either, or nil.  Only a ring marks PROCESS and has a
         (romacs-agent--apply-handshake session '(:turn-open t)))
       (let ((done (romacs-agent-completed-seq session))
             (state (romacs-agent--apply-status session record)))
-        (when (and (eq state 'idle) (eq (romacs-agent-harness session) 'claude)
+        (when (and (eq state 'idle) (romacs-agent--harness-get session :resumes-turn)
                    (= done (romacs-agent-completed-seq session))
                    (eq (plist-get (romacs-agent-driver-state session) :turn-open) t))
           (setq state 'running))
-        ;; Older Claude hosts count automatic replies as user requests.
+        ;; Older hosts can count automatic replies as user requests.
         ;; Let the turn cursors decide when there is no approval to show.
-        (cons (unless (and (eq state 'waiting-approval) (eq (romacs-agent-harness session) 'claude)
+        (cons (unless (and (eq state 'waiting-approval) (romacs-agent--harness-get session :automatic-requests)
                            (zerop (hash-table-count (romacs-agent-approvals session))))
                 state)
               (and ring (list :type 'ring-reattach :host-seq (or (gethash "seq" record) 0))))))))

@@ -18,7 +18,7 @@
 (require 'vc-change)
 (require 'vc-ops)
 (require 'romacs-desktop-view)
-(require 'vc-fit)
+(require 'romacs-fit)
 (require 'vc-status-commit)
 (require 'vc-status-render)
 (require 'vc-status-worktrees)
@@ -180,7 +180,7 @@ what stands in them stay, and nothing is read."
 
 (defun vc-status--render ()
   "Lay the buffer out again from its status."
-  (vc-fit-draw #'vc-status--draw))
+  (romacs-fit-draw #'vc-status--draw))
 
 (defun vc-status--draw (width)
   "Lay the buffer out from its status, WIDTH columns wide."
@@ -270,7 +270,7 @@ its rows have come, else what shows."
           (wt (vc-status-worktrees-summary)))
       (cond
        ((not (or section (plist-get wt :shown) (plist-get wt :error))))
-       ((vc-status-worktrees-redraw section (vc-fit-columns)))
+       ((vc-status-worktrees-redraw section (romacs-fit-columns)))
        ((not vc-status--reading)
         (let ((state (vc-status--kept)) (goal vc-status--goal))
           (vc-status--render)
@@ -351,7 +351,7 @@ whether one is read then: a read that cannot start has stopped the last."
 within WIDTH columns, by default those the buffer has."
   (if (not (markerp vc-status--header-end)) (vc-status--render)
     (romacs-sections-replace-text 1 (1- vc-status--header-end)
-                                  (substring (vc-status--header (or width (vc-fit-columns))) 0 -1))
+                                  (substring (vc-status--header (or width (romacs-fit-columns))) 0 -1))
     (vc-status--show-header-line)))
 
 (defun vc-status-stop ()
@@ -712,7 +712,7 @@ a file's line, the full review dashboard, or toggle a section."
   (setq header-line-format nil vc-ops-revision-function #'vc-status--commit-at-point
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
-  (vc-fit-watch #'vc-status--fit)
+  (romacs-fit-watch #'vc-status--fit)
   (push (current-buffer) vc-status--buffers)
   (add-hook 'after-save-hook #'vc-status--saved)
   (vc-ops-refresh-when-shown #'vc-change-read-changed)

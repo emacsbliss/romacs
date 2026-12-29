@@ -273,6 +273,7 @@ wakes and events kept."
       (should (equal (gethash "result" (should (car (funcall poll)))) "Stopped by the user"))
       (funcall romacs-mcp-deferred-finish-function t))
     (romacs-agent-dead-host-tests--settle)
+    (should (equal (romacs-agent-switch-prompt session) romacs-agent-switch-after-cut))
     (should-not (romacs-agent--owed-p session))
     (let ((task (romacs-agent-tools--status-of (romacs-mcp--object "taskId" (romacs-agent-id session)))))
       (should (equal (gethash "status" task) "failed"))
@@ -292,6 +293,7 @@ wakes and events kept."
         (should (string-search "Stopped by the user" (car (romacs-agent-dead-host-tests--wakes run)))))
       (let ((again (romacs-agent-dead-host-tests--load run)))
         (romacs-agent-dead-host-tests--settle)
+        (should (equal (romacs-agent-switch-prompt again) romacs-agent-switch-after-cut))
         (should (equal (romacs-agent-reply again) "Stopped by the user"))
         (should (= (romacs-agent-done-seq again) (romacs-agent-done-seq session)))
         (should (= (romacs-agent-dead-host-tests--told run) count))))))
@@ -371,7 +373,9 @@ wakes and events kept."
            (when (eq case 'promised) (should (eq session resumed)))
            (should-not (romacs-agent-failed session))
            (should (= (romacs-agent-dead-host-tests--told run) (if (eq case 'race) 1 0)))
-           (when (eq case 'race) (should (equal (romacs-agent-reply session) "all done")))))))))
+           (when (eq case 'race)
+             (should (equal (romacs-agent-switch-prompt session) romacs-agent-switch-default))
+             (should (equal (romacs-agent-reply session) "all done")))))))))
 
 (ert-deftest romacs-agent-dead-host-killed-mid-turn-wakes-its-parent-once ()
   "A host killed in the middle of a turn, for each harness: its session
@@ -389,6 +393,7 @@ after it telling nobody again."
          (should (eq (romacs-agent-state session) 'ended))
          (should (romacs-agent-failed session))
          (should (romacs-agent-interrupted session))
+         (should (equal (romacs-agent-switch-prompt session) romacs-agent-switch-after-cut))
          (should (eq (romacs-agent-ui--state-key session) 'failed))
          (should (string-search "its supervisor died" (car (romacs-agent-dead-host-tests--wakes run))))
          (should (string-search "[failed" (car (romacs-agent-dead-host-tests--wakes run))))
@@ -396,7 +401,7 @@ after it telling nobody again."
            (should (string-search "its supervisor died" (buffer-string))))
          ;; Looked for again, then a restart.
          (romacs-agent--attach session 0)
-         (romacs-agent-dead-host-tests--load run)
+         (should (equal (romacs-agent-switch-prompt (romacs-agent-dead-host-tests--load run)) romacs-agent-switch-after-cut))
          (romacs-agent-dead-host-tests--settle)
          (should (= (romacs-agent-dead-host-tests--exits run) 1))
          (should (= (romacs-agent-dead-host-tests--told run) 1)))))))

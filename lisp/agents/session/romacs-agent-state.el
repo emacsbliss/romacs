@@ -223,6 +223,8 @@ separator says it (`romacs-agent-log--doing')."
     (when (plist-get transition :begins)
       (setf (romacs-agent-answering session) (plist-get transition :answering)
             (romacs-agent-own-turn session) own))
+    ;; Numbered requests count at their echo, even when displayed later.
+    (unless (plist-get event :request) (romacs-agent--handover-record session 'input own))
     (setf (romacs-agent-state session) 'running
           (romacs-agent-activity session) nil
           (romacs-agent-turn-start session) (plist-get event :time)
@@ -238,6 +240,7 @@ separator says it (`romacs-agent-log--doing')."
   "Apply COMPLETED to SESSION and keep its outcome for its parent, TOLD
 when its parent has it already."
   (let ((seq (plist-get completed :seq)))
+    (romacs-agent--handover-record session 'end (plist-get completed :cut))
     (setf (romacs-agent-state session) 'idle
           (romacs-agent-activity session) nil
           (romacs-agent-reply session) (plist-get completed :reply)
@@ -368,6 +371,7 @@ harness's, the one EVENT names when it does (`romacs-agent-switch-harness').
 Approvals belong to one run, even on a turn the harness started itself.
 A new run can be the first evidence that the earlier supervisor died."
   (when (or (plist-get event :resume-turn) (romacs-agent--run-cut-p session))
+    (romacs-agent--handover-record session 'lost-run)
     (setf (romacs-agent-interrupted session) t))
   (romacs-agent--clear-approvals session)
   (when (eq (romacs-agent-state session) 'waiting-approval)
@@ -418,6 +422,7 @@ A new run can be the first evidence that the earlier supervisor died."
   "End SESSION's run from EVENT and keep any failed turn for its parent."
   (let ((transition (romacs-agent--exit-transition session event))
         (cut (romacs-agent--ends-turn-p session event)))
+    (when (romacs-agent--run-cut-p session) (romacs-agent--handover-record session 'lost-run))
     (setf (romacs-agent-interrupted session) (plist-get transition :interrupted)
           (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
           (romacs-agent-startup-pending session) nil)

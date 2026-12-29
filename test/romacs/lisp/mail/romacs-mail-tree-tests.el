@@ -3,8 +3,25 @@
 
 (require 'ert)
 (require 'cl-lib)
+(require 'mail-utils)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-mail-tests))
+
+(ert-deftest romacs-mail-tree-filter-prompt-leaves-a-command-its-match ()
+  "A command that edits the text by what it matched goes on with that match."
+  (with-temp-buffer
+    (romacs-mail-tree-mode)
+    (let ((romacs-mail--conn nil) (romacs-mail-tree--filter-history nil))
+      (save-window-excursion
+        (set-window-buffer nil (current-buffer))
+        (romacs-mail-tree--take-reply (romacs-agent-rpc-object "thread" 7 "rows" (romacs-mail-tests--tree-rows)) t nil)
+        (minibuffer-with-setup-hook
+            (lambda ()
+              (insert "=?ISO-8859-1?Q?ann caf=E9?=") ; Words are split by a search.
+              (local-set-key [f6] (lambda () (interactive)
+                                    (mail-unquote-printable-region (minibuffer-prompt-end) (point-max) t))))
+          (execute-kbd-macro (kbd "/ <f6> RET")))
+        (should (equal (romacs-mail-tree--filter) "ann café"))))))
 
 (ert-deftest romacs-mail-tree-unread-below-a-fold ()
   "A hidden read and rollback update the outer visible fold, excluding its own mail."

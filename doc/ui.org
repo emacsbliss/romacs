@@ -377,8 +377,9 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   (90 ms), sinking 3 px from how it was last drawn, its animated marks
   frozen in it and below the layers that were above it, as a picture only:
   keys, the pointer and focus see it gone at once, and shown again it eases
-  in from where the fading picture was.  With reduced motion both are
-  instant.
+  in from where the fading picture was.  A layer shown in the place of one
+  hidden in the same update, each over the other's centre, swaps with it at
+  once.  With reduced motion all of it is instant.
 - Focus is logical: while a menu's command runs, the frame its key was
   typed in is the focused one (=romacs-floater-focused-frame=), so an input
   a help command hides through =romacs-input--follow= hands focus back to the
@@ -1357,9 +1358,18 @@ list's banner and the mail home.
     code has in chats and Markdown files (=romacs-ui-box-code=).  To have
     your own band instead, give =org-block= a background.
   - A checkbox replaces its unordered bullet.  Task states and tags appear
-    as chips.  Priority, progress and dates stay as text.  The agenda
-    highlights today and the current time.  Turning presentation off
-    preserves remote undo and columns.
+    as chips.  Priority, progress and dates stay as text.
+  - Each agenda entry is one line that fits its window: when it is, a mark
+    for its state (=org-presentation-rows-glyphs=), its heading, and at the
+    right edge its priority, tags and, in a wide window, file.  Only the look differs from
+    Org's.  The text and its properties, which commands and hooks read, are
+    as Org made them.  A view with a prefix format of your own in
+    =org-agenda-prefix-format= keeps that, and leaders or a keyword format of
+    your own turn the rows off.  =G= shows the hours of the day,
+    and =(setopt org-agenda-use-time-grid t)= has them always.
+    =(setopt org-agenda-show-outline-path t)= names the file and the headings
+    over an entry as you move to it.  To have
+    Org's own lines, put =(setopt org-presentation-rows nil)= in your init.
   - Tables fit each window.  A thin line separates the header from the
     body.  Lines between body rows stay visible too.  Type in a table to
     edit its source.  Leave the table to return to the formatted view.

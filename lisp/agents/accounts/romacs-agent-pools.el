@@ -44,9 +44,8 @@ With nil, turn reports, scheduled resumes and manual checks with
 (defun romacs-agent--waiting-for-scope-p (session provider)
   "Whether SESSION awaits evidence about PROVIDER's model quota."
   (and (member provider (plist-get (romacs-agent-limited session) :spent))
-       (if (eq (romacs-agent-harness session) 'agy)
-           (romacs-agent--agy-shared-quota-p (romacs-agent--limit-model session))
-         (romacs-agent--limit-model session))))
+       (funcall (or (romacs-agent--harness-get session :model-quota-p) #'identity)
+                (romacs-agent--limit-model session))))
 
 (defun romacs-agent--still-refused-p (session provider)
   "Whether PROVIDER refused SESSION below full and has yet to recover.
@@ -303,7 +302,7 @@ A fresh prompt never inherits an earlier turn's refusals."
 (defun romacs-agent--limit-model (session)
   "Model whose quota stopped SESSION, if known."
   (or (plist-get (romacs-agent-limited session) :model)
-      (and (eq (romacs-agent-harness session) 'agy)
+      (and (romacs-agent--harness-get session :model-quota-p)
            (or (romacs-agent-model session) (plist-get (romacs-agent-options session) :model)))))
 
 (defun romacs-agent--next-account (session &optional reset)
