@@ -176,12 +176,11 @@ its old run gone and its new one not begun."
           (should (equal (romacs-agent--turn-answers own nil "m1") "m1")))))))
 
 (ert-deftest romacs-agent-fallback-a-switch-cut-short-gives-the-parent-its-end ()
-  (dolist (cut (list (lambda (session) (romacs-agent-stop session))
-                     (lambda (session) (romacs-agent-settle session))
-                     ;; Its old run never went, or its new one never began.
-                     #'ignore))
+  ;; At once when stopped or settled; when its old run never went, or its new
+  ;; one never began, at the deadline.
+  (pcase-dolist (`(,cut . ,deadline) '((romacs-agent-stop . 60) (romacs-agent-settle . 60) (ignore . 1.5)))
     (romacs-agent-fallback-tests--with 'codex
-      (let ((romacs-agent-start-deadline 1.5))
+      (let ((romacs-agent-start-deadline deadline))
         (romacs-agent-fallback-tests--switch session)
         (should (gethash session romacs-agent--going-on))
         (let ((stopped (romacs-agent-done-seq session)))
