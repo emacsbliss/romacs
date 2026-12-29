@@ -6,6 +6,7 @@
 (require 'ert)
 (require 'romacs-agent-test-state)
 (require 'romacs-agent-board)
+(require 'romacs-agent-board-tests)
 
 (defun romacs-agent-board-now-tests--input (&rest pairs)
   (let ((table (make-hash-table :test #'equal)))
@@ -59,6 +60,8 @@
              ("Bash" ("read_paths" ["/w/a.el"]) "Read a.el")
              ("Bash" ("command" "cargo test") "cargo test")
              ("Grep" ("pattern" "defun" "path" "/w/") "Search defun")
+             ("Read" ("file_path" "/w/two\nlines.el") "Read two")
+             ("imageView" ("file_path" "/w/shot.png") "Read shot.png")
              ("mcp__romacs__romacs_wait_idle" ("instance" "1:2") "wait idle"))
            do (should (equal (romacs-agent-now-brief name (apply #'romacs-agent-board-now-tests--input input)) words)))
   (should (equal (romacs-agent-now-brief "Read" nil) "Read")))
@@ -82,6 +85,35 @@
       (should (< (+ left 12 (* 10 columns)) 810 (+ left 24 (* 10 columns)))))
     (should-not (romacs-agent-board-card--place '(900 880 10 25) '(left 6 40 590) 12))
     (should-not (romacs-agent-board-card--place '(1400 150 10 25) '(left 6 40 590) 12))))
+
+;; Defects: a request of a megabyte wrapped whole at each key and tick; one
+;; cut there with no sign that more follows.
+(ert-deftest romacs-agent-board-card-reads-no-more-than-it-shows ()
+  (let ((wrapped 0) (fill (symbol-function 'string-fill)))
+    (cl-letf (((symbol-function 'string-fill)
+               (lambda (text width) (cl-incf wrapped (length text)) (funcall fill text width))))
+      (let ((lines (split-string (romacs-agent-board-card--lines (string-join (make-list 40000 "git add a file") "\n") 40 6) "\n")))
+        (should (= (length lines) 6))
+        (should (string-suffix-p "…" (car (last lines))))
+        (should (< wrapped 2000))))
+    (should (equal (romacs-agent-board-card--lines "\n one\n\n\n\ntwo \n" 40 6) "one\n\ntwo"))))
+
+;; Defect: a refresh that fails breaks each key on the board, or comes back each second.
+(ert-deftest romacs-agent-board-card-goes-when-it-cannot-be-drawn ()
+  (let ((romacs-agent-board-card--timer nil) (inhibit-message t))
+    (cl-letf (((symbol-function 'romacs-agent-board-card--row) (lambda () (error "No such file"))))
+      (romacs-agent-board-card--at 60 1)
+      (romacs-agent-board-card--update)
+      (should-not romacs-agent-board-card--timer))))
+
+;; Defect: a thread just approved, still held in Needs you, says no more what it does.
+(ert-deftest romacs-agent-board-says-what-a-held-thread-does ()
+  (romacs-agent-board-tests--with
+    (mk "p" "Parent" 'running 10 :activity "Bash")
+    (romacs-agent-board-tests--board
+      (romacs-list-goto "p")
+      (let ((row (plist-put (copy-sequence (romacs-list-row)) :section 'needs)))
+        (should (string-match-p "claude Bash" (romacs-agent-board--thread-line row 60)))))))
 
 (provide 'romacs-agent-board-now-tests)
 ;;; romacs-agent-board-now-tests.el ends here

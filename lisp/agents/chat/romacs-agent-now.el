@@ -33,19 +33,22 @@
 no glyph, directory or payload, for a view with room for a few words."
   (let ((key (romacs-agent-rows-name name)))
     (cl-flet ((said (&rest keys) (cl-some (lambda (key) (romacs-agent-rows--said input key)) keys)))
-      (cond
-       ((not (hash-table-p input)) (romacs-agent-rows-name name t))
-       ((and (equal key "Read") (romacs-agent-rows--skill-name (said "file_path")))
-        (concat "Read skill " (romacs-agent-rows--skill-name (said "file_path"))))
-       ((or (equal key "Read") (and (equal key "Bash") (or (said "file_path") (romacs-agent-rows--get input "read_paths"))))
-        (romacs-agent-now--file "Read" input))
-       ((member key '("Edit" "MultiEdit")) (romacs-agent-now--file "Edit" input))
-       ((equal key "Write") (romacs-agent-now--file "Write" input))
-       ((said "pattern") (concat "Search " (romacs-first-line (said "pattern") 48)))
-       ((equal key "Bash") (romacs-first-line (romacs-agent-shell-title input) romacs-agent-rows--widest))
-       (t (let ((what (said "description" "title" "skill" "query" "url")))
-            (concat (string-replace "_" " " (string-remove-prefix "romacs_" (romacs-agent-rows-name name t)))
-                    (when what (concat " " (romacs-first-line what 48))))))))))
+      ;; A file's name may hold a newline.
+      (romacs-first-line
+       (cond
+        ((not (hash-table-p input)) (romacs-agent-rows-name name t))
+        ((and (equal key "Read") (romacs-agent-rows--skill-name (said "file_path")))
+         (concat "Read skill " (romacs-agent-rows--skill-name (said "file_path"))))
+        ((or (member key '("Read" "imageView")) (and (equal key "Bash") (or (said "file_path") (romacs-agent-rows--get input "read_paths"))))
+         (romacs-agent-now--file "Read" input))
+        ((member key '("Edit" "MultiEdit")) (romacs-agent-now--file "Edit" input))
+        ((equal key "Write") (romacs-agent-now--file "Write" input))
+        ((said "pattern") (concat "Search " (romacs-first-line (said "pattern") 48)))
+        ((equal key "Bash") (romacs-agent-shell-title input))
+        (t (let ((what (said "description" "title" "skill" "query" "url")))
+             (concat (string-replace "_" " " (string-remove-prefix "romacs_" (romacs-agent-rows-name name t)))
+                     (when what (concat " " (romacs-first-line what 48)))))))
+       romacs-agent-rows--widest))))
 
 ;;; The calls of a turn
 

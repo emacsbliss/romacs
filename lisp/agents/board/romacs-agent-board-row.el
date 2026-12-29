@@ -441,7 +441,9 @@ That shows only when it needs the user, but is what light on the row fills."
   (let ((tone (romacs-agent-board--tone row)))
     (romacs-ui-on-block
      (concat (romacs-agent-board--title-line row width) "\n"
-             (if (or tone (eq (plist-get row :section) 'needs))
+             ;; One at work again may stay in Needs you a while.
+             (if (or tone (and (eq (plist-get row :section) 'needs)
+                               (not (memq (plist-get row :key) romacs-agent-board-active-keys))))
                  (romacs-agent-board--handoff-line row width tone)
                (romacs-agent-board--note-line row width)))
      (romacs-agent-board--box row (if tone (romacs-ui-surface-face tone) 'default)))))

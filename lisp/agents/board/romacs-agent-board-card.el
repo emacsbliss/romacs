@@ -52,12 +52,15 @@ It shows beside the floating drawer alone, where the frame has room."
 ;;; What it says
 
 (defun romacs-agent-board-card--lines (text width most)
-  "TEXT in at most MOST lines of WIDTH columns, its own breaks kept."
-  (let* ((text (replace-regexp-in-string "\n\\(?:[ \t]*\n\\)+" "\n\n" (string-trim text)))
+  "TEXT in at most MOST lines of WIDTH columns, its own breaks kept.
+No more of a long TEXT is read than can fill them."
+  (let* ((from (or (string-match-p "[^ \t\r\n]" text) (length text)))
+         (to (min (length text) (+ from (* 4 most width)))) (cut (< to (length text)))
+         (text (replace-regexp-in-string "\n\\(?:[ \t]*\n\\)+" "\n\n" (string-trim-right (substring text from to))))
          (lines (cl-loop for line in (split-string text "\n")
                          append (split-string (string-fill (string-trim-right line) width) "\n")))
          (shown (take most lines)))
-    (when (nthcdr most lines)
+    (when (or cut (nthcdr most lines))
       (setq shown (append (butlast shown) (list (concat (romacs-truncate-head (car (last shown)) (1- width)) "…")))))
     (mapconcat (lambda (line) (romacs-truncate line width)) shown "\n")))
 
@@ -104,7 +107,8 @@ what it said if it failed; nil when ROW made none this turn."
               (call (romacs-agent-board-call (plist-get row :summary))))
     (let ((mark (romacs-agent-board--call-mark (car call))) (said (cddr call)))
       (romacs-agent-board-card--part
-       (if mark "Last call" "Now")
+       ;; Of another machine's only the name is known, not whether it runs.
+       (if (eq (car call) 'started) "Now" "Last call")
        (concat (propertize (romacs-agent-board-card--lines (cadr call) (- width 3) 3) 'face (if mark 'romacs-ui-card-note 'default))
                (when mark (propertize (concat " " mark) 'face 'romacs-ui-card-note))
                (when said (concat "\n" (romacs-agent-board-card--lines said width 2))))))))
@@ -201,6 +205,8 @@ pixels.  Nil when no card worth showing fits."
 ;;; Showing it
 
 (defvar romacs-agent-board-card--timer nil "What opens the card, then asks it again while it shows.")
+(defvar romacs-agent-board-card--made nil
+  "The text last made of a thread at rest, as ((SUMMARY KEY PLACE) . TEXT).")
 
 (defun romacs-agent-board-card--at (seconds &optional repeat)
   "Update the card in SECONDS, and each REPEAT after, instead of when it was to."
@@ -209,12 +215,13 @@ pixels.  Nil when no card worth showing fits."
         (and seconds (run-at-time seconds repeat #'romacs-agent-board-card--update))))
 
 (defun romacs-agent-board-card--shown-p ()
-  (romacs-popup-kind-p 'card romacs-agent-board-card--buffer))
+  "Whether the card shows, over whichever frame is selected."
+  (plist-get (romacs-floater-info romacs-agent-board-card--buffer) :visible))
 
 (defun romacs-agent-board-card-hide ()
   "Hide the card and forget what would open it."
   (romacs-agent-board-card--at nil)
-  (when (romacs-agent-board-card--shown-p) (romacs-popup-hide romacs-agent-board-card--buffer)))
+  (when (romacs-agent-board-card--shown-p) (romacs-floater-hide romacs-agent-board-card--buffer)))
 
 (defun romacs-agent-board-card--row ()
   "The thread at point in the board's drawer, as it is now, or nil when
@@ -250,27 +257,41 @@ the card has none to show or something else floats over the board."
                                                   (romacs-agent-board-card--height))))))))
 
 (defun romacs-agent-board-card--page (row place)
-  "The text of ROW's card at PLACE, clear of its edges."
-  (with-current-buffer romacs-agent-board--name
-    (replace-regexp-in-string
-     "^" (make-string romacs-agent-board-card--inset ?\s)
-     (romacs-agent-board-card-text row (- (nth 2 place) romacs-agent-board-card--inset 1) (nth 3 place)) t t)))
+  "The text of ROW's card at PLACE, clear of its edges.
+That of a thread at rest is kept while its summary is the same: why one
+failed may have to be read from its files."
+  (let ((of (and (not (romacs-agent-board-active-p row)) (list (plist-get row :summary) (plist-get row :key) place))))
+    (if (and of (eq (car of) (caar romacs-agent-board-card--made)) (equal (cdr of) (cdar romacs-agent-board-card--made)))
+        (cdr romacs-agent-board-card--made)
+      (let ((text (replace-regexp-in-string
+                   "^" (make-string romacs-agent-board-card--inset ?\s)
+                   (romacs-agent-board-card-text row (- (nth 2 place) romacs-agent-board-card--inset 1) (nth 3 place)) t t)))
+        (setq romacs-agent-board-card--made (and of (cons of text)))
+        text))))
 
-(defun romacs-agent-board-card--update ()
+(defun romacs-agent-board-card--refresh ()
   "Show the card of the thread at point now, or hide it when it has none."
   (let* ((row (romacs-agent-board-card--row))
          (place (and row (romacs-agent-board-card--room (romacs-agent-board-card--drawer)))))
     (if (not place) (romacs-agent-board-card-hide)
-      (romacs-agent-board-card--draw (romacs-agent-board-card--page row place) place)
+      (romacs-agent-board-card--draw
+       (with-current-buffer romacs-agent-board--name (romacs-agent-board-card--page row place)) place)
       ;; Repeating, as the list's ticker: one set anew each time never lets
       ;; `romacs_wait_idle' see the session at rest.
-      (unless (and romacs-agent-board-card--timer (timer--repeat-delay romacs-agent-board-card--timer))
+      (unless (and romacs-agent-board-card--timer (eql (timer--repeat-delay romacs-agent-board-card--timer) 1))
         (romacs-agent-board-card--at 1 1)))))
 
+(defun romacs-agent-board-card--update ()
+  "Refresh the card; one that cannot be drawn goes, and says why once."
+  (condition-case err (romacs-agent-board-card--refresh)
+    (error (romacs-agent-board-card-hide)
+           (message "The board's card: %s" (error-message-string err)))))
+
 (defun romacs-agent-board-card-follow ()
-  "Follow the board's point: at once while the card shows, else soon."
-  (cond ((romacs-agent-board-card--shown-p) (romacs-agent-board-card--update))
-        ((not (and romacs-agent-board-card (romacs-agent-board-card--drawer))) (romacs-agent-board-card-hide))
+  "Follow the board's point once this command is over: at once while the
+card shows, else when point has rested."
+  (cond ((not (and romacs-agent-board-card (romacs-agent-board-card--drawer))) (romacs-agent-board-card-hide))
+        ((romacs-agent-board-card--shown-p) (romacs-agent-board-card--at 0))
         (t (romacs-agent-board-card--at romacs-agent-board-card-delay))))
 
 (defun romacs-agent-board-card--floater-gone (_frame buffer)

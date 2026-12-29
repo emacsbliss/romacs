@@ -632,6 +632,7 @@ it, and how full the thread's context is."
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-board--know-stop nil t)
   (add-hook 'kill-buffer-hook #'romacs-agent-board--know-stop nil t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-board-card-hide nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-board--order-stop nil t)
   (add-hook 'kill-buffer-hook #'romacs-agent-board--order-stop nil t))
 
