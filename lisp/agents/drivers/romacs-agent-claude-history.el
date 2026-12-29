@@ -49,16 +49,6 @@ there, Claude Code resumes from that one and writes to it."
                    for file = (expand-file-name name project)
                    when (file-exists-p file) return file))))))
 
-(defun romacs-agent-claude-history--command (text)
-  "Read a complete slash command record from TEXT."
-  (let ((case-fold-search nil))
-    (when (string-match
-           (concat "\\`[ \t\n]*\\(?:<command-message>[^<]*</command-message>[ \t\n]*\\)?"
-                   "<command-name>\\(/[^<\n]+\\)</command-name>[ \t\n]*"
-                   "\\(?:<command-message>[^<]*</command-message>[ \t\n]*\\)?"
-                   "\\(?:<command-args>\\(\\(?:.\\|\n\\)*\\)</command-args>\\)?[ \t\n]*\\'") text)
-      (string-trim-right (concat (match-string 1 text) " " (match-string 2 text))))))
-
 (defun romacs-agent-claude-history--input (line text &optional command)
   "Begin a request or COMMAND from LINE with display TEXT.
 A merged input also needs the wire body without image labels for splitting."
@@ -74,13 +64,6 @@ A merged input also needs the wire body without image labels for splitting."
                   (when (string-match "\\`[ \t\n]*<pasted_content\\(?: [^>]*\\)?>" text)
                     (let ((body (substring text (match-end 0))))
                       (list :title (string-trim-right body "</pasted_content\\(?: [^>]*\\)?>[ \t\n]*"))))))))
-
-(defun romacs-agent-claude-history--arrivals (line text)
-  "Attach LINE's coordinates to complete notifications and incoming messages."
-  (unless (and (string-match-p "\\`[ \t\n]*<task-notification>" text)
-               (not (string-match-p "</task-notification>[ \t\n]*\\'" text)))
-    (romacs-agent-transcript-arrivals (romacs-agent--claude-incoming text) text (gethash "uuid" line)
-                                      (romacs-agent-transcript-time (gethash "timestamp" line)))))
 
 (defun romacs-agent-claude-history--interrupted-p (line content text)
   "A lone marker block can carry a promptId, as can a literal scalar prompt."
@@ -101,13 +84,18 @@ A merged input also needs the wire body without image labels for splitting."
                 (and (stringp field) (not (string-blank-p field)))))
             '("name" "from" "body")))
 
-(defun romacs-agent-claude-history--prompt (line text attributed &optional queued)
+(defun romacs-agent-claude-history--prompt (line text send &optional queued)
   "Read TEXT from LINE by recorded author, Claude origin, then legacy arrivals.
-Keep ATTRIBUTED text intact for the send-id join.  A QUEUED input
+Keep text attributed to SEND intact for the send-id join.  A QUEUED input
 steers the current turn instead of starting another."
-  (let ((kind (romacs-agent-claude-history--origin-kind line))
-        (case-fold-search nil))
+  (let* ((case-fold-search nil)
+         (kind (romacs-agent-claude-history--origin-kind line))
+         (attributed (romacs-agent-transcript-attributed-p send))
+         (wrapper (and text (or (not attributed) (plist-get send :slash))
+                       (romacs-agent--claude-wrapper text))))
     (cond
+     ((and (eq (car wrapper) 'command) (not queued))
+      (romacs-agent-claude-history--input line (cdr wrapper) t))
      ((and text (or attributed (equal kind "human") (equal (gethash "promptSource" line) "typed")))
       (if queued
           (list (list :type 'input :text text :uuid (gethash "uuid" line)
@@ -116,7 +104,12 @@ steers the current turn instead of starting another."
      ((and (equal kind "peer")
            (or (not queued) (romacs-agent-claude-history--complete-peer-p (gethash "origin" line))))
       (romacs-agent--claude-peer line (if queued "" (or text "")) t))
-     ((and text (not (string-empty-p text))) (romacs-agent-claude-history--arrivals line text)))))
+     ((eq (car wrapper) 'arrival)
+      (romacs-agent-transcript-arrivals (cdr wrapper) text (gethash "uuid" line)
+                                        (romacs-agent-transcript-time (gethash "timestamp" line))))
+     ((and (eq (car wrapper) 'output) (not queued) (not kind)
+           (not (gethash "promptSource" line)) (not (gethash "turnAttributionKey" line)))
+      (if (cdr wrapper) (list (list :type 'status :text (cdr wrapper))) 'empty)))))
 
 (defun romacs-agent-claude-history--queued (record requests)
   "Read a queued RECORD with the same author evidence as ordinary REQUESTS."
@@ -127,7 +120,7 @@ steers the current turn instead of starting another."
          (send (and requests (gethash id requests))))
     (puthash "uuid" id line)
     (puthash "timestamp" stamp line)
-    (or (romacs-agent-claude-history--prompt line text (romacs-agent-transcript-attributed-p send) t)
+    (or (romacs-agent-claude-history--prompt line text send t)
         (list (romacs-agent-transcript-unknown id text (romacs-agent-transcript-time stamp))))))
 
 (defun romacs-agent-claude-history--user (line turn &optional requests)
@@ -137,16 +130,12 @@ Return `empty' for a command with no output, nil for a missed record."
          (stamp (gethash "timestamp" line))
          (case-fold-search nil)
          (send (and requests (gethash (gethash "uuid" line) requests)))
-         (attributed (romacs-agent-transcript-attributed-p send))
          (text (romacs-agent-transcript-body content)))
     (cond
      ((and (vectorp content) (romacs-agent--claude-tool-result-p content))
       (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))
      ((and text (gethash "mergedSendUuids" line)) (romacs-agent-claude-history--input line text))
-     ((when-let* (text ((or (not attributed) (plist-get send :slash)))
-                  (command (romacs-agent-claude-history--command text)))
-        (romacs-agent-claude-history--input line command t)))
-     ((romacs-agent-claude-history--prompt line text attributed))
+     ((romacs-agent-claude-history--prompt line text send))
      ((or (not text) (string-empty-p text))
       (romacs-agent--unread 'claude "user")
       (list (list :type 'status :text "[No text]")))
@@ -155,13 +144,6 @@ Return `empty' for a command with no output, nil for a missed record."
      ((romacs-agent-claude-history--interrupted-p line content text)
       (list (list :type 'done :error t :interrupted t :reason text
                   :duration (romacs-agent-transcript-duration turn stamp))))
-     ;; Only the outer pair belongs to Claude.  The command may print tags itself.
-     ((and (not (gethash "promptSource" line))
-           (not (gethash "turnAttributionKey" line))
-           (string-match (concat "\\`<local-command-\\(stdout\\|stderr\\)>"
-                                 "\\(\\(?:.\\|\n\\)*\\)</local-command-\\1>\\'") text))
-      (let ((body (match-string 2 text)))
-        (if (string-blank-p body) 'empty (list (list :type 'status :text body)))))
      (t (romacs-agent-claude-history--input line text)))))
 
 (defun romacs-agent-claude-history--close-turn (events turn last provisional)

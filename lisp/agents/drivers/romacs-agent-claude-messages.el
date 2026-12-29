@@ -60,37 +60,45 @@ A live message without that origin needs the envelope at the start."
           (romacs-agent--attribute address)))
 
 (defun romacs-agent--claude-notification (text)
-  "TEXT, a user's turn Claude Code wrote itself, read as its notification
-of a background task (<task-notification>): (:from :state :text), or nil."
-  (when (and (stringp text) (string-match-p "\\`[ \t\n]*<task-notification>" text))
-    (let ((tag (lambda (name) (and (string-match (format "<%s>\\(\\(?:.\\|\n\\)*?\\)</%s>" name name) text)
-                                   (string-trim (match-string 1 text))))))
-      (list :from "background task" :state (funcall tag "status")
-            :text (or (funcall tag "summary") (funcall tag "result") "")
-            ;; RET shows all of it, its result too.
-            :full text))))
+  "Read the fields of a complete background task notification in TEXT."
+  (let ((tag (lambda (name) (and (string-match (format "<%s>\\(\\(?:.\\|\n\\)*?\\)</%s>" name name) text)
+                                 (string-trim (match-string 1 text))))))
+    (list :from "background task" :state (funcall tag "status")
+          :text (or (funcall tag "summary") (funcall tag "result") "")
+          ;; RET shows all of it, its result too.
+          :full text)))
 
-(defun romacs-agent--claude-incoming (text)
-  "TEXT, a user's turn nobody typed, as what came from elsewhere: Claude
-Code's notification, another session's message or a task's wakes
-\(`romacs-agent-incoming-of'), each a plist; nil for none."
-  (if-let* ((notification (romacs-agent--claude-notification text)))
-      (list notification)
-    (romacs-agent-incoming-of text)))
+(defun romacs-agent--claude-command (text)
+  "Read a complete slash command record from TEXT."
+  (let ((case-fold-search nil))
+    (when (string-match
+           (concat "\\`[ \t\n]*\\(?:<command-message>[^<]*</command-message>[ \t\n]*\\)?"
+                   "<command-name>\\(/[^<\n]+\\)</command-name>[ \t\n]*"
+                   "\\(?:<command-message>[^<]*</command-message>[ \t\n]*\\)?"
+                   "\\(?:<command-args>\\(\\(?:.\\|\n\\)*\\)</command-args>\\)?[ \t\n]*\\'") text)
+      (string-trim-right (concat (match-string 1 text) " " (match-string 2 text))))))
 
-(defun romacs-agent--claude-arrivals (text parent)
-  "Decode notifications and messages in TEXT from PARENT as arrivals."
-  (mapcar (lambda (incoming) (append (list :type 'arrival :parent parent) incoming))
-          (romacs-agent--claude-incoming text)))
-
-(defun romacs-agent--claude-injected (text parent)
-  "The events of TEXT, a turn nobody typed: what came from elsewhere, as
-`arrival' events, else a local command's output.  The compaction's own
-\"Compacted\" is already said by its row."
-  (or (romacs-agent--claude-arrivals text parent)
-      (let ((output (string-trim (replace-regexp-in-string "</?local-command-\\(?:stdout\\|stderr\\)>" "" text))))
-        (unless (member output '("" "Compacted"))
-          (list (list :type 'status :text output :parent parent))))))
+(defun romacs-agent--claude-wrapper (text)
+  "Read a complete wrapper in TEXT as (command . NAME), (output . BODY)
+or (arrival . NOTICES).  BODY is nil for a command without output.
+The caller decides if the record permits it."
+  ;; Live, isSynthetic after compact_boundary marks a summary and skills
+  ;; have previews.  On disk, isCompactSummary and isMeta decide instead.
+  (let* ((case-fold-search nil)
+         (command (romacs-agent--claude-command text)))
+    (cond
+     (command (cons 'command command))
+     ;; Only the outer pair belongs to Claude.  The command may print tags itself.
+     ((string-match (concat "\\`<local-command-\\(stdout\\|stderr\\)>"
+                            "\\(\\(?:.\\|\n\\)*\\)</local-command-\\1>\\'") text)
+      ;; Claude's fixed "Compacted" repeats the context compacted row.
+      ;; If Claude changes the wording, we show one extra row.
+      (let ((body (match-string 2 text)))
+        (cons 'output (unless (member (string-trim body) '("" "Compacted")) body))))
+     ((string-match-p "\\`[ \t\n]*<task-notification>" text)
+      (when (string-match-p "</task-notification>[ \t\n]*\\'" text)
+        (list 'arrival (romacs-agent--claude-notification text))))
+     (t (when-let* ((notes (romacs-agent-incoming-of text))) (cons 'arrival notes))))))
 
 (defconst romacs-agent--claude-subagent-tools '("Agent" "Task")
   "Claude Code tool names that spawn an internal subagent.")
@@ -207,23 +215,31 @@ its first paragraph, the whole of it in :full."
            (or (stringp content)
                (and (> (length content) 0) (hash-table-p (aref content 0)) (equal (gethash "type" (aref content 0)) "text")))
            (romacs-agent--claude-peer line (romacs-agent--text-of content))))
-     ((stringp content) (romacs-agent--claude-injected content parent))
-     ;; Text blocks of what came from elsewhere (no tool's result).
-     ((and (not (romacs-agent--claude-tool-result-p content))
-           (romacs-agent--claude-arrivals (romacs-agent--text-of content) parent)))
-     (t
-      (cl-loop for block across content
-               for btype = (romacs-agent--claude-block-type block t)
-               when (equal btype "tool_result")
-               collect (let* ((failed (eq (gethash "is_error" block) t))
-                              (raw (romacs-agent--text-of (gethash "content" block))))
-                         (list :type 'tool :state (if failed 'failed 'completed)
-                               :id (gethash "tool_use_id" block)
-                               :output (if failed (romacs-agent--claude-tool-error raw) raw)
-                               :parent parent))
-               when (equal btype "text")
-               collect (romacs-agent--claude-text-status (gethash "text" block) parent
-                                                         (eq (gethash "isSynthetic" line) t)))))))
+     (t (romacs-agent--claude-live-text content parent (eq (gethash "isSynthetic" line) t))))))
+
+(defun romacs-agent--claude-live-text (content parent &optional synthetic)
+  "Read live user CONTENT from PARENT, previewing long SYNTHETIC blocks."
+  (pcase (unless (and (vectorp content) (romacs-agent--claude-tool-result-p content))
+           (romacs-agent--claude-wrapper (romacs-agent--text-of content)))
+    ;; A live command echo has no turn of its own.
+    ((or `(command . ,body) `(output . ,body))
+     (when body (list (list :type 'status :text body :parent parent))))
+    (`(arrival . ,notes)
+     (mapcar (lambda (note) (append (list :type 'arrival :parent parent) note)) notes))
+    ((guard (stringp content))
+     (unless (string-blank-p content) (list (list :type 'status :text (string-trim content) :parent parent))))
+    (_
+     (cl-loop for block across content
+              for btype = (romacs-agent--claude-block-type block t)
+              when (equal btype "tool_result")
+              collect (let* ((failed (eq (gethash "is_error" block) t))
+                             (raw (romacs-agent--text-of (gethash "content" block))))
+                        (list :type 'tool :state (if failed 'failed 'completed)
+                              :id (gethash "tool_use_id" block)
+                              :output (if failed (romacs-agent--claude-tool-error raw) raw)
+                              :parent parent))
+              when (equal btype "text")
+              collect (romacs-agent--claude-text-status (gethash "text" block) parent synthetic)))))
 
 (provide 'romacs-agent-claude-messages)
 ;;; romacs-agent-claude-messages.el ends here

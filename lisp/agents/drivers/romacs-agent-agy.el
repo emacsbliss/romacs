@@ -411,6 +411,7 @@ Further mentions remain ordinary text."
   :plan #'romacs-agent--agy-plan
   :models-probe #'romacs-agent--agy-models-probe
   :skills-probe #'romacs-agent--agy-skills-probe :skill-commands t
+  :model-quota-p #'romacs-agent--agy-shared-quota-p
   :usage #'romacs-agent--agy-usage
   :credentials-stamp #'romacs-agent--agy-credentials-stamp
   :conversation-files #'romacs-agent--agy-conversation-files

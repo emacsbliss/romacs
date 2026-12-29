@@ -1941,7 +1941,7 @@ whether that is the chat's end."
                    (list :type 'input :text (concat "Delegated task 19a4803e-9e10-44f0-bf91-824484dcfb8c (lane x) [completed, 4 chars]:\n"
                                                    "done\n\nReply to this result with romacs_task_reply(messageId=\"m-x\", text=...)."))))
     ;; Claude Code's own notice of a background task.
-    (dolist (event (romacs-agent--claude-injected "<task-notification>\n<status>completed</status>\n<summary>Build done</summary>\n</task-notification>" nil))
+    (dolist (event (romacs-agent--claude-live-text "<task-notification>\n<status>completed</status>\n<summary>Build done</summary>\n</task-notification>" nil))
       (romacs-agent-log-draw session event))
     (let ((text (romacs-agent-log-tests--transcript)))
       (should (string-match-p "❯ do it" text))
@@ -2247,7 +2247,7 @@ none when dropped.")
   ;; Its parent call never drawn: a round of its own at the top level.
   (romacs-agent-log-tests--with
     (draw :type 'input :text "go" :request 1)
-    (dolist (event (romacs-agent--claude-injected "<task-notification>\n<status>completed</status>\n<summary>Build done</summary>\n</task-notification>" "missing-call"))
+    (dolist (event (romacs-agent--claude-live-text "<task-notification>\n<status>completed</status>\n<summary>Build done</summary>\n</task-notification>" "missing-call"))
       (romacs-agent-log-draw session event))
     (goto-char (point-min))
     (search-forward "background task")
@@ -2265,7 +2265,7 @@ none when dropped.")
   (romacs-agent-log-tests--with
     (draw :type 'tool :state 'started :id "a1" :name "Agent" :input (romacs-agent-log-tests--input "description" "sub"))
     (let ((romacs-agent-log-quote-lines 1))
-      (dolist (event (romacs-agent--claude-injected "<task-notification>\n<status>completed</status>\n<summary>one\ntwo\nthree</summary>\n</task-notification>" "a1"))
+      (dolist (event (romacs-agent--claude-live-text "<task-notification>\n<status>completed</status>\n<summary>one\ntwo\nthree</summary>\n</task-notification>" "a1"))
         (romacs-agent-log-draw session event)))
     (goto-char (point-min))
     (search-forward "shows all")
