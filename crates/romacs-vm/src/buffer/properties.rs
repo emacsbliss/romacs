@@ -671,6 +671,37 @@ impl Vm {
         Ok(())
     }
 
+    fn check_text_edit_runs(
+        &mut self,
+        object: Value,
+        range: Range<ByteOffset>,
+        policy: EditInhibit,
+    ) -> Result<(), Fault> {
+        let keys = self.conses().textget_keys(self.textget_variables().0, &[Key::READ_ONLY, Key::INHIBIT_READ_ONLY]);
+        if keys.is_none() && range.start >= range.end {
+            // Preserve `Runs::iter`'s containing-run yield when `range.start`
+            // lies strictly inside a physical run (`run.start < range.end`).
+            let plist = self.object_prop_runs(object)
+                .and_then(|runs| runs.at(range.start.0))
+                .filter(|(_, run)| run.start < range.end.0)
+                .map(|(set, _)| Place::store(Some(set), &self.store_pool).pairs());
+            if let Some(plist) = plist {
+                self.check_text_edit_run(object, &plist, policy)?;
+            }
+            return Ok(());
+        }
+        let mut at = range.start;
+        let mut plist = Vec::new();
+        while at < range.end {
+            let Some(next) = self.next_property_run(object, at, range.end, keys.as_deref(), &mut plist) else {
+                break;
+            };
+            self.check_text_edit_run(object, &plist, policy)?;
+            at = next;
+        }
+        Ok(())
+    }
+
     /// `check_text_property_edit' given `buffer-read-only', which the
     /// caller has read.
     pub(crate) fn check_text_edit(
@@ -696,7 +727,7 @@ impl Vm {
             EditInhibit::All
         };
         if matches!(policy, EditInhibit::All)
-            && (range.start >= range.end || self.read_only_resolution_infallible(object, range.clone()))
+            && self.read_only_resolution_infallible(object, range.clone())
         {
             return Ok(());
         }
@@ -706,17 +737,7 @@ impl Vm {
                 return Err(self.text_property_signal("buffer-read-only", &[object]));
             }
         }
-        let keys = self.conses().textget_keys(self.textget_variables().0, &[Key::READ_ONLY, Key::INHIBIT_READ_ONLY]);
-        let mut at = range.start;
-        let mut plist = Vec::new();
-        while at < range.end {
-            let Some(next) = self.next_property_run(object, at, range.end, keys.as_deref(), &mut plist) else {
-                break;
-            };
-            self.check_text_edit_run(object, &plist, policy)?;
-            at = next;
-        }
-        Ok(())
+        self.check_text_edit_runs(object, range, policy)
     }
 }
 
@@ -747,11 +768,29 @@ mod tests {
                 (let ((c (list 'alias-a)))
                   (setcdr c c)
                   (let ((char-property-alias-alist (list (cons 'read-only c)))
-                        (inhibit-read-only t))
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
                     (condition-case e (delete-region 1 5) (circular-list (car e))))))"#),
             "circular-list"
         );
-        // Circular outer alist must still signal when a run falls through to aliases.
+        // Empty range strictly inside a physical run must still signal on circular alias chain
+        // (matching `Runs::iter`'s containing-run yield), while a run-boundary empty range clears.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 1 5 'face 'bold)
+                (let ((c (list 'alias-a)))
+                  (setcdr c c)
+                  (let ((char-property-alias-alist (list (cons 'read-only c)))
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
+                    (list
+                      (condition-case e (romacs--line-events-check [2 2 2] 0 t) (circular-list (car e)))
+                      (romacs--line-events-check [1 1 1] 0 t)))))"#),
+            "(circular-list nil)"
+        );
+        // Circular outer alist must still signal when a run falls through to aliases
+        // (with modification-hooks inhibited so only `check_text_edit` can signal).
         assert_eq!(
             eval_str(&mut vm, r#"(with-temp-buffer
                 (insert "abcd")
@@ -759,7 +798,8 @@ mod tests {
                 (let ((a (list (cons 'other '(x)))))
                   (setcdr a a)
                   (let ((char-property-alias-alist a)
-                        (inhibit-read-only t))
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
                     (condition-case e (delete-region 1 5) (circular-list (car e))))))"#),
             "circular-list"
         );
@@ -769,7 +809,8 @@ mod tests {
                 (insert "abcd")
                 (put-text-property 2 3 'read-only t)
                 (let ((char-property-alias-alist (cons (cons 'other '(x)) 'bad-tail))
-                      (inhibit-read-only t))
+                      (inhibit-read-only t)
+                      (inhibit-modification-hooks t))
                   (condition-case e (delete-region 1 5) (wrong-type-argument (list (car e) (nth 1 e))))))"#),
             "(wrong-type-argument listp)"
         );
@@ -783,7 +824,8 @@ mod tests {
                 (let ((c (list 'alias-a)))
                   (setcdr c c)
                   (let ((char-property-alias-alist (list (cons 'read-only c)))
-                        (inhibit-read-only t))
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
                     (delete-region 1 5)
                     (buffer-string))))"#),
             "\"\""
@@ -794,7 +836,8 @@ mod tests {
     fn check_text_edit_preserves_category_errors_and_bypasses_when_safe() {
         let mut vm = Vm::new();
         vm.install_lisp_prelude().unwrap();
-        // Category inside range with circular overriding-plist-environment must still signal.
+        // Category inside range with circular overriding-plist-environment must still signal
+        // (with modification-hooks inhibited so `modification_hooks_in` cannot mask `check_text_edit`).
         assert_eq!(
             eval_str(&mut vm, r#"(with-temp-buffer
                 (insert "abcd")
@@ -802,7 +845,8 @@ mod tests {
                 (let ((env (list (cons 'other nil))))
                   (setcdr env env)
                   (let ((overriding-plist-environment env)
-                        (inhibit-read-only t))
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
                     (condition-case e (delete-region 1 5) (circular-list (car e))))))"#),
             "circular-list"
         );
@@ -815,7 +859,8 @@ mod tests {
                 (let ((env (list (cons 'other nil))))
                   (setcdr env env)
                   (let ((overriding-plist-environment env)
-                        (inhibit-read-only t))
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
                     (delete-region 1 3)
                     (buffer-string))))"#),
             "\"cd\""
