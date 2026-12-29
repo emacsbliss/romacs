@@ -269,6 +269,27 @@
             (compilation-filter p "\033[31m50%\rDone\r\n")
             (should (equal (buffer-substring-no-properties (point-min) (point-max))
                            "Done\n")))
+        (delete-process p))))
+  ;; Split-chunk CR with pending user input and change hook firing on property removal.
+  (with-temp-buffer
+    (comint-mode)
+    (let ((p (make-pipe-process :name "pe3-split" :buffer (current-buffer)
+                                :noquery t :sentinel #'ignore))
+          (comint-output-filter-functions nil)
+          (hook (lambda (beg end len)
+                  (when (and (= (- end beg) len) (> len 0)
+                             (not (get-text-property beg 'comint-must-overwrite)))
+                    (save-excursion (ansi-color-filter-region beg end))))))
+      (unwind-protect
+          (progn
+            (set-marker (process-mark p) (point-min))
+            (add-hook 'after-change-functions hook nil t)
+            (comint-output-filter p "\033[31m50%\r")
+            (insert "echo hello")
+            (comint-output-filter p "Done\n")
+            (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                           "Done\necho hello"))
+            (should (= (marker-position (process-mark p)) 6)))
         (delete-process p)))))
 
 (provide 'purify-e3-perf-tests)
