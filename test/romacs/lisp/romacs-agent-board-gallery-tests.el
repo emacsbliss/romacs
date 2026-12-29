@@ -111,6 +111,21 @@ WIDTH columns wide."
     (romacs-agent-board--show-view)
     (should (equal (plist-get (romacs-list-row) :id) "approval"))))
 
+(ert-deftest romacs-agent-board-gallery-refresh-does-not-reset-another-splits-selection ()
+  (romacs-agent-board-gallery-tests--with
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (draw 55)
+      (let ((right (split-window-right)))
+        (romacs-list-goto "working")
+        (set-window-point right (point))
+        (set-window-start right (point) t)
+        (end-of-buffer)
+        (revert-buffer)
+        (should (equal (plist-get (romacs-list-row) :id) "asker"))
+        (should (equal (romacs-agent-board--window-id right) "working"))
+        (should (= (window-start right) (window-point right)))))))
+
 (ert-deftest romacs-agent-board-gallery-reopens-past-a-heading ()
   "A drawer whose saved point was at the top opens on a full entry."
   (romacs-agent-board-gallery-tests--with
