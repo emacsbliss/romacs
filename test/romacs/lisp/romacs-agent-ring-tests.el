@@ -492,7 +492,7 @@ ran, or was imported, finds it in whichever project holds it."
                    "    print(json.dumps({'type':'stream_event','event':{'type':'content_block_delta','index':0,'delta':{'type':'text_delta','text':'live-head'}}}), flush=True)\n"))
           (setq proc (romacs-agent-ring-tests--start-host
                       host dir sock (list "--ring" "--log" log) (list "python3" script log)))
-          (romacs-agent-ring-tests--wait (lambda () (file-exists-p sock)) 5 "socket")
+          (romacs-agent-ring-tests--wait (lambda () (file-exists-p (expand-file-name "host.json" dir))) 5 "host.json")
           (let ((session (romacs-agent--load dir)))
             (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "attach")
             (should-not (file-exists-p (expand-file-name "journal.jsonl" dir)))
@@ -905,8 +905,7 @@ on: the reply is drawn as it comes, once, though that record is the last."
           (cl-some (lambda (record) (> (gethash "written" record 0) before))
                    (plist-get (romacs-agent--fetch-ring session) :records)))
         5 "prompt written")
-       (romacs-agent-ring-tests--action (plist-get ctx :control) "long-turn")
-       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "out-29a")) 5 "long turn")
+       (romacs-agent-ring-tests--hear-action ctx "long-turn" "out-29a")
        (funcall fn ctx)))))
 
 (ert-deftest romacs-agent-ring-long-turn-opens-on-its-last-records ()
@@ -953,10 +952,8 @@ the one drawn first."
 output lost of a call whose message made another that went on."
   (romacs-agent-ring-tests--with-long-turn
    (lambda (ctx)
-     (let ((session (plist-get ctx :session))
-           (reply (mapconcat (lambda (n) (format "w%03dx" n)) (number-sequence 0 199))))
-       (romacs-agent-ring-tests--action (plist-get ctx :control) "long-reply")
-       (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "two-out-b")) 5 "long reply")
+     (let ((reply (mapconcat (lambda (n) (format "w%03dx" n)) (number-sequence 0 199))))
+       (romacs-agent-ring-tests--hear-action ctx "long-reply" "two-out-b")
        (dolist (records '(1 2 5 40 150 201 202 203 204))
          (ert-info ((format "%d records a page" records))
            (let* ((chat (romacs-agent-ring-tests--open-with (plist-get ctx :id) records))
@@ -1192,7 +1189,7 @@ at once and the rest behind it."
   (romacs-agent-ring-tests--with-live
    nil
    (lambda (ctx)
-     (let* ((id (plist-get ctx :id)) (session (plist-get ctx :session)) (control (plist-get ctx :control))
+     (let* ((id (plist-get ctx :id)) (session (plist-get ctx :session))
             (romacs-agent-log-ring-records 40)
             (chat (progn (romacs-agent-ring-tests--send-prompt session "durable")
                          (romacs-agent-ring-tests--wait
@@ -1207,7 +1204,7 @@ at once and the rest behind it."
                   20))
        (should (equal (romacs-agent-ring-tests--said chat) (romacs-agent-ring-tests--whole id)))
        (should (< 0 (romacs-agent-ring-tests--missed
-                     session (lambda () (romacs-agent-ring-tests--action control "long-turn")))
+                     session (lambda () (romacs-agent-ring-tests--hear-action ctx "long-turn" "out-29a")))
                   80))
        (should-not (string-search "step-29." (romacs-agent-ring-tests--said chat)))
        (romacs-agent-ring-tests--wait (lambda () (not (buffer-local-value 'romacs-agent-log--awaited chat))) 10 "drawn")
@@ -1309,7 +1306,7 @@ too: many records, and those of a turn that ended and is logged now."
        (romacs-agent-ring-tests--send-prompt session "durable")
        (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "durable")) 5 "prompt")
        (setq chat (romacs-agent-ring-tests--open-late
-                   ctx (lambda () (romacs-agent-ring-tests--action control "long-turn"))))
+                   ctx (lambda () (romacs-agent-ring-tests--hear-action ctx "long-turn" "out-29a"))))
        (dolist (step '("step-00." "step-15." "step-29."))
          (should (= 1 (romacs-agent-ring-tests--count step (romacs-agent-ring-tests--chat-text chat)))))
        (kill-buffer chat)
@@ -1331,7 +1328,8 @@ has missed more than a page."
        (romacs-agent-ring-tests--page-all chat 40)
        (with-current-buffer chat
          (goto-char (point-min)) (search-forward "step-05.") (setq at (point)))
-       (romacs-agent-ring-tests--missed session (lambda () (romacs-agent-ring-tests--action (plist-get ctx :control) "long-reply")))
+       (romacs-agent-ring-tests--missed
+        session (lambda () (romacs-agent-ring-tests--hear-action ctx "long-reply" "two-out-b")))
        (romacs-agent-ring-tests--wait (lambda () (not (buffer-local-value 'romacs-agent-log--awaited chat))) 10 "drawn")
        (should (= at (with-current-buffer chat (point))))
        (dolist (once (list "step-05." "two-out-a" "two-out-b" (mapconcat (lambda (n) (format "w%03dx" n)) (number-sequence 0 199))))
@@ -1742,8 +1740,8 @@ replayed it, is offered once it was."
      (let ((session (plist-get ctx :session)) (control (plist-get ctx :control))
            (romacs-agent-log-ring-records 40) (romacs-agent-log-ring-wait 10))
        (romacs-agent-ring-tests--send-prompt session "ordinal")
-       (dolist (action '("ask" "long-turn")) (romacs-agent-ring-tests--action control action))
-       (romacs-agent-ring-tests--caught-up session)
+       (romacs-agent-ring-tests--action control "ask")
+       (romacs-agent-ring-tests--hear-action ctx "long-turn" "out-29a")
        (romacs-agent-ring-tests--drop session)
        (remhash (plist-get ctx :id) romacs-agent--sessions)
        (let* ((session (romacs-agent--load (plist-get ctx :dir))) (chat (romacs-agent-log-chat session)))
@@ -1759,8 +1757,7 @@ is still open once it is."
    (lambda (ctx)
      (let ((session (plist-get ctx :session)) (id (plist-get ctx :id)))
        (romacs-agent-ring-tests--send-prompt session "ordinal")
-       (romacs-agent-ring-tests--action (plist-get ctx :control) "ask")
-       (romacs-agent-ring-tests--caught-up session)
+       (romacs-agent-ring-tests--hear-action ctx "ask" "pending-question")
        (romacs-agent-ring-tests--drop session)
        (remhash id romacs-agent--sessions)
        (let* ((session (romacs-agent--load (plist-get ctx :dir))) (chat (romacs-agent-log-chat session))
@@ -1908,7 +1905,7 @@ and never when there is none."
             (should-not (member "--log" argv))
             (let ((default-directory cwd))
               (setq proc (apply #'start-process "romacs-long-slug-host" nil (car argv) (cdr argv)))))
-          (romacs-agent-ring-tests--wait (lambda () (file-exists-p sock)) 5 "socket")
+          (romacs-agent-ring-tests--wait (lambda () (file-exists-p (expand-file-name "host.json" dir))) 5 "host.json")
           (setq session (romacs-agent--load dir))
           (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "attach")
           (should-not (romacs-agent--ring-host-p session))
@@ -1984,7 +1981,6 @@ and never when there is none."
                     "{\"seq\":2,\"t\":1.0,\"in\":{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"old sentinel\"}}}\n"))
           ;; Start a non-ring host (no --ring flag): host.json has no "ring": true.
           (setq proc (romacs-agent-ring-tests--start-host host dir sock nil (list "cat")))
-          (romacs-agent-ring-tests--wait (lambda () (file-exists-p sock)) 5 "socket")
           (romacs-agent-ring-tests--wait (lambda () (file-exists-p (expand-file-name "host.json" dir))) 5 "host.json")
           (let ((parse (symbol-function 'romacs-agent--ring-reply)))
             (cl-letf (((symbol-function 'romacs-agent--ring-reply)
@@ -2277,7 +2273,7 @@ large unevidenced, tool/approval, split JSONL, and interrupted-stream turns.")
           (setq proc (romacs-agent-ring-tests--start-host
                       host dir sock (list "--ring" "--log" log)
                       (list "python3" script log control native)))
-          (romacs-agent-ring-tests--wait (lambda () (file-exists-p sock)) 5 "socket")
+          (romacs-agent-ring-tests--wait (lambda () (file-exists-p (expand-file-name "host.json" dir))) 5 "host.json")
           (let ((session (romacs-agent--load dir)))
             (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "attach")
             (setq chat (romacs-agent-ring-tests--board-open id))
