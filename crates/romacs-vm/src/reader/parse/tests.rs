@@ -684,3 +684,27 @@ fn reader_substitute_slot_object_write_barriers_survive_minor_gc() {
         );
     }
 }
+
+#[test]
+fn spellable_reopened_tail_and_nested_reopen_stay_linear() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    // Astra fa1cc51b: shared tail holding 4000 repeated cons cells must not
+    // rebuild the reopened membership set per memo hit.
+    assert_eq!(
+        evaluated(&mut vm, "(let* ((tail (make-list 4000 (list 'x))) \
+                                   (v (vector tail (cons 'a tail)))) \
+                              (length (aref (eval (list 'progn v)) 1)))"),
+        "4001",
+    );
+    // Opus 4cc0b27b: 120 nested levels reopening a finished tail above a 40k
+    // unvisited payload must not re-walk the payload at each level.
+    let mut a = vm.list_value(&vec![Value::TRUE; 40_000]);
+    for _ in 0..120 {
+        let x = vm.list_value(&[Value::TRUE]);
+        let l = vm.alloc_cons(Value::TRUE, x);
+        let r = vm.alloc_cons(a, x);
+        a = vm.list_value(&[l, r]);
+    }
+    assert!(vm.spellable(a, 1, false));
+}
