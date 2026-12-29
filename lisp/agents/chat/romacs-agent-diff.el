@@ -138,21 +138,22 @@ what git runs with it."
   "Take SESSION's snapshot now (`romacs-agent-diff--snapshot')."
   (let ((output (generate-new-buffer " *romacs-agent-checkpoint*")) (timer nil))
     (condition-case err
-        (let* ((index (make-temp-name (expand-file-name "checkpoint-index-" (romacs-agent-dir session))))
-               (project (expand-file-name (romacs-agent-cwd session)))
-               (process
-                (make-process
-                 :name "romacs-agent-checkpoint" :buffer output :noquery t :connection-type 'pipe
-                 :command (list "sh" "-c" romacs-agent-diff--script "sh" project index)
-                 :sentinel
-                 (lambda (process _)
-                   (unless (process-live-p process)
-                     (when timer (cancel-timer timer))
-                     (romacs-agent-diff--drop-index index)
-                     (romacs-agent-diff--finish session turn edge then output
-                                                (and (eq (process-status process) 'exit)
-                                                     (eq (process-exit-status process) 0))))))))
-          (setq timer (run-at-time romacs-agent-diff--deadline nil #'romacs-agent-diff--expire process project)))
+        (with-existing-directory
+          (let* ((index (make-temp-name (expand-file-name "checkpoint-index-" (romacs-agent-dir session))))
+                 (project (expand-file-name (romacs-agent-cwd session)))
+                 (process
+                  (make-process
+                   :name "romacs-agent-checkpoint" :buffer output :noquery t :connection-type 'pipe
+                   :command (list "sh" "-c" romacs-agent-diff--script "sh" project index)
+                   :sentinel
+                   (lambda (process _)
+                     (unless (process-live-p process)
+                       (when timer (cancel-timer timer))
+                       (romacs-agent-diff--drop-index index)
+                       (romacs-agent-diff--finish session turn edge then output
+                                                  (and (eq (process-status process) 'exit)
+                                                       (eq (process-exit-status process) 0))))))))
+            (setq timer (run-at-time romacs-agent-diff--deadline nil #'romacs-agent-diff--expire process project))))
       (error
        (message "romacs-agent checkpoint: %s" (error-message-string err))
        (run-at-time 0 nil #'romacs-agent-diff--finish session turn edge then output nil)))))
