@@ -27,6 +27,25 @@
   "The most characters of history a handoff's brief carries."
   :type 'natnum :group 'romacs-agent)
 
+(defconst romacs-agent-switch-default "Go on from where this thread left off."
+  "The usual prompt for a switch with no next request.")
+
+(defconst romacs-agent-switch-after-cut
+  "The last turn was stopped before it finished. Do not resume its work or run its commands again. \
+Say briefly where things stand, then wait for the next message."
+  "The default switch prompt after an interrupted turn.")
+
+(defun romacs-agent-switch-default-item (session)
+  "The prompt and origin of SESSION's switch when nobody supplied a message."
+  (if (or (eq (romacs-agent-handover session) 'cut)
+          (and (memq (romacs-agent-state session) '(ended detached)) (romacs-agent--run-cut-p session)))
+      (romacs-agent-item romacs-agent-switch-after-cut :own romacs-agent--switch-report)
+    (romacs-agent-item romacs-agent-switch-default :own romacs-agent--renew-continuation)))
+
+(defun romacs-agent-switch-prompt (session)
+  "What to ask on switching SESSION when nobody supplied a next message."
+  (romacs-agent-item-text (romacs-agent-switch-default-item session)))
+
 (defconst romacs-agent-handoff--head
   "Context handoff (%s): the conversation below happened in another agent session, \
 carried here so you can go on from it. Historical material is context, not a new request \

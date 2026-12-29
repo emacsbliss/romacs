@@ -512,8 +512,7 @@ mod tests {
         assert_eq!(end(&mut vm), painted);
     }
 
-    #[test]
-    fn skipped_peer_layout_cannot_publish_replacement_band_bindings() {
+    fn peer_with_band_buttons() -> (Vm, romacs_vm::NativeRoot) {
         let mut vm = Vm::new();
         vm.install_lisp_prelude().unwrap();
         vm.set_frame_geometry(800, 400, 20, 10).unwrap();
@@ -523,36 +522,55 @@ mod tests {
         vm.eval_source(r#"(set-buffer (window-buffer))
             (setq peer (frame-selected-window (romacs--create-frame '((height . 10)))))
             (with-current-buffer (get-buffer-create "A")
-              (insert "one") (setq mode-line-format (propertize "Z" 'help-echo 11))
+              (insert "one")
+              (setq mode-line-format (propertize "Z" 'help-echo "A"
+                    'local-map '(keymap (mode-line . (keymap (mouse-1 . click-a))))))
               (set-window-buffer peer (current-buffer)))
             (with-current-buffer (get-buffer-create "B")
-              (insert "two") (setq mode-line-format (propertize "Z" 'help-echo 22)))"#).unwrap();
+              (insert "two")
+              (setq mode-line-format (propertize "Z" 'help-echo "B"
+                    'local-map '(keymap (mode-line . (keymap (mouse-1 . click-b)))))))"#).unwrap();
         let root = vm.native_roots().into_iter().find(|r| r.id != vm.selected_root_id()).unwrap();
+        (vm, root)
+    }
+
+    #[test]
+    fn skipped_peer_layout_cannot_publish_replacement_band_bindings() {
+        use romacs_layout_input::cancel;
+        let (mut vm, root) = peer_with_band_buttons();
         let snapshot = |vm: &mut Vm| Rc::new(vm.frame_snapshot_of(root.id, root.width, root.height).unwrap());
-        let help = |vm: &mut Vm| vm.eval_source("(let ((p (romacs--window-line-string-at peer nil 2)))
-            (if p (get-text-property (cdr p) 'help-echo (car p)) 0))").unwrap().as_integer().unwrap();
+        let hit = |vm: &mut Vm| vm.eval_source("(let ((p (romacs--window-line-string-at peer nil 2)))
+            (and p (list (get-text-property (cdr p) 'help-echo (car p))
+                         (lookup-key (get-text-property (cdr p) 'local-map (car p)) [mode-line mouse-1]))))").unwrap().display().unwrap();
         let mut engine = romacs_layout::LayoutEngine::new().unwrap();
         let mut roots = Roots::default();
         roots.opened(root.id);
         let first = snapshot(&mut vm);
         let (_, ends) = engine.layout_frame(&first, 1, None).unwrap();
         vm.display_apply_layout(&ends).unwrap();
-        let ends = roots.prompt_peer(first, 1, ends, vec![], vm.display_acceptance().unwrap());
+        roots.prompt_peer(first, 1, ends, vec![], vm.display_acceptance().unwrap());
         let scene = roots.peer_scene(root.id);
-        assert_eq!(help(&mut vm), 11);
+        assert_eq!(hit(&mut vm), r#"("A" click-a)"#);
         assert!(!vm.peer_stale(&scene).unwrap());
 
         vm.eval_source(r#"(set-window-buffer peer (get-buffer "B"))"#).unwrap();
-        let next = snapshot(&mut vm);
-        let stale = vm.peer_stale(&scene).unwrap();
-        vm.display_apply_layout(&ends).unwrap();
-        assert_eq!((stale, help(&mut vm)), (true, 0));
+        let stopped = snapshot(&mut vm);
+        let result = cancel::with_probe(|| true, || engine.layout_frame(&stopped, 2, None));
+        assert_eq!(result.err().as_deref(), Some(cancel::STOPPED));
+        assert_eq!(hit(&mut vm), "nil");
+        // Even replaying A's ends cannot accept the interrupted publication.
+        assert!(roots.keep_peer(&mut vm, root.id, None).unwrap());
+        assert_eq!(hit(&mut vm), "nil");
+        assert!(vm.peer_stale(&scene).unwrap());
 
-        let (_, next_ends) = engine.layout_frame(&next, 2, None).unwrap();
+        let retry = Frame { snapshot: snapshot(&mut vm), selected: None };
+        assert!(!roots.keep_peer(&mut vm, root.id, Some(&retry)).unwrap());
+        let (_, next_ends) = engine.layout_frame(&retry.snapshot, 3, None).unwrap();
+        assert_eq!(hit(&mut vm), "nil");
         vm.display_apply_layout(&next_ends).unwrap();
-        assert_eq!(help(&mut vm), 22);
+        assert_eq!(hit(&mut vm), r#"("B" click-b)"#);
 
-        roots.prompt_peer(next, 2, next_ends, vec![], vm.display_acceptance().unwrap());
+        roots.prompt_peer(retry.snapshot, 3, next_ends, vec![], vm.display_acceptance().unwrap());
         let equal = Frame { snapshot: snapshot(&mut vm), selected: None };
         assert!(roots.keep_peer(&mut vm, root.id, Some(&equal)).unwrap());
         assert!(!vm.peer_stale(&roots.peer_scene(root.id)).unwrap());
