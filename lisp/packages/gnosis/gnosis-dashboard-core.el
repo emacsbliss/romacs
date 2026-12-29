@@ -260,7 +260,7 @@ Refuse to reuse unrelated or file-visiting buffers with the same name."
   "Move point to dashboard row ID when it is present."
   (when id
     (if (derived-mode-p 'romacs-list-rows-mode)
-        (romacs-list-rows-find id (list id))
+        (romacs-list-rows-find id (list id) #'ignore)
       (gnosis-dashboard-table-goto id))))
 
 (defun gnosis-dashboard--restore-view (view)
@@ -348,7 +348,7 @@ without opening a replacement database or changing the view."
   "Retire this view's timer and pending work.
 KEEP-GENERATION preserves commands when only completing the same rendering."
   (when (derived-mode-p 'romacs-list-rows-mode)
-    (romacs-list-rows--cancel))
+    (romacs-list-rows-retire))
   (when (timerp gnosis-dashboard--timer)
     (cancel-timer gnosis-dashboard--timer))
   (setq gnosis-dashboard--timer nil
@@ -426,11 +426,6 @@ keep the ordinary ungrouped table.  A row-printer check would be too late."
   "Retire collection authority after a visited filename change.
 Detaching the file must not revive the former database or selection."
   (gnosis-dashboard--cancel-load)
-  (when (derived-mode-p 'romacs-list-rows-mode)
-    (romacs-list-rows--leave)
-    (setq romacs-list-rows--source nil
-          romacs-list-rows--ends nil
-          romacs-list-rows--due nil))
   (setq gnosis-dashboard--buffer-owner nil
         gnosis-dashboard--database nil
         gnosis-dashboard--selected-ids nil
@@ -586,14 +581,17 @@ shown, refuse."
           (romacs-list-ensure-row))
       (message "No entry at point"))))
 
+(defun gnosis-dashboard--clear-marks ()
+  "Clear the selection and every visible mark."
+  (setq gnosis-dashboard--selected-ids nil)
+  (remove-overlays nil nil 'gnosis-mark t))
+
 (defun gnosis-dashboard-unmark-all ()
   "Unmark all items in the dashboard."
   (interactive)
   (gnosis-dashboard--check-rendering)
-  (let ((inhibit-read-only t))
-    (setq gnosis-dashboard--selected-ids nil)
-    (remove-overlays nil nil 'gnosis-mark t)
-    (message "All items unmarked")))
+  (gnosis-dashboard--clear-marks)
+  (message "All items unmarked"))
 
 (defun gnosis-dashboard-unmark ()
   "Remove the mark from the current row and advance one line."

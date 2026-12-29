@@ -69,6 +69,28 @@
           (should (equal before (gnosis-test-dashboard-owner--snapshot gnosis-db)))
           (set-buffer-modified-p nil))))))
 
+(ert-deftest gnosis-dashboard-file-pending-filter-cannot-dim-draft ()
+  "Neither a pending dim callback nor its overlay survives file association."
+  (gnosis-test-with-db
+    (dotimes (i 3)
+      (gnosis-test--add-basic-thema (number-to-string i) "Answer" nil nil (1+ i)))
+    (dolist (already-dim '(nil t))
+      (gnosis-test-dashboard--with-view
+        (let ((romacs-list-rows-limit 2) (romacs-rows--budget 0))
+          (gnosis-dashboard-view-all-themata)
+          (romacs-list-rows--filter "absent" nil)
+          (let ((timer romacs-list-rows--waiting))
+            (should (timerp timer))
+            (when already-dim (timer-event-handler timer))
+            (gnosis-test-dashboard-file--draft)
+            (set-buffer-modified-p nil)
+            (unless already-dim (timer-event-handler timer))
+            (should-not (romacs-list-rows-dim-p))
+            (should-not (romacs-list-pending-p))
+            (should-not (memq 'romacs-list-pending
+                              (mapcar (lambda (ov) (overlay-get ov 'face))
+                                      (overlays-in (point-min) (point-max)))))))))))
+
 (ert-deftest gnosis-dashboard-file-queued-render-preserves-draft ()
   "Sorted and unsorted retained sources cannot touch file drafts."
   (dolist (sorted '(nil t))

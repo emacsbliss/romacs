@@ -51,9 +51,8 @@ Retain marks if confirmation is declined or the operation fails."
                      (format "%s %d themata? " action (length ids))))
       (gnosis-dashboard--command-owner owner)
       (gnosis-toggle-suspend-themata ids suspend-value t)
+      (gnosis-dashboard--clear-marks)
       (gnosis-dashboard--update-entries ids)
-      (setq gnosis-dashboard--selected-ids nil)
-      (remove-overlays nil nil 'gnosis-mark t)
       (when (and (not current-prefix-arg) (> (length ids) 1))
         (message "Use %s to unsuspend."
                  (propertize "C-u s" 'face 'font-lock-constant-face))))))
@@ -66,8 +65,8 @@ Retain marks if confirmation is declined or the operation fails."
     (when (y-or-n-p (format "Delete %d themata?" (length ids)))
       (gnosis-dashboard--command-owner owner)
       (gnosis-delete-themata ids)
-      (gnosis-dashboard--remove-entries ids)
-      (setq gnosis-dashboard--selected-ids nil))))
+      (gnosis-dashboard--clear-marks)
+      (gnosis-dashboard--remove-entries ids))))
 
 (defun gnosis-dashboard-search-thema (&optional str)
   "Search for themata with STR."
@@ -171,16 +170,16 @@ With prefix arg, prompt for count.  Default 0 (never reviewed)."
   (gnosis-dashboard--rows-setup)
   (setq-local romacs-list-redraw-function #'gnosis-dashboard--themata-redraw))
 
-(defconst gnosis-dashboard--link-regexp "\\[\\[id:[^]]+\\]\\[\\(.*?\\)\\]\\]"
-  "An Org ID link, its description in group 1.")
+(defconst gnosis-dashboard--link-regexp "\\[\\[[^]]+\\]\\[\\(.*?\\)\\]\\]"
+  "An Org link, its description in group 1.")
 
 (defun gnosis-dashboard--text-cell (value)
-  "VALUE as one line of text, Org ID links shown by their description.
+  "VALUE as one line of text, Org links shown by their description.
 Newlines and tabs show as spaces."
   (let ((text (if (stringp value) value (format "%s" (or value "")))))
     (when (string-match-p "[\n\t]" text)
       (setq text (replace-regexp-in-string "[\n\t]" " " text t t)))
-    (if (string-search "[[id:" text)
+    (if (string-search "[[" text)
         (replace-regexp-in-string gnosis-dashboard--link-regexp "\\1" text)
       text)))
 
@@ -225,6 +224,31 @@ scheduled."
 
 (defconst gnosis-dashboard--themata-tags
   "(SELECT '(' || GROUP_CONCAT(tag, ' ') || ')' FROM thema_tag WHERE thema_id = t.id)")
+
+(defun gnosis-dashboard--text-order (column)
+  "SQL key for a serialized string or string list in COLUMN.
+Remove only the outer delimiters, keeping punctuation in the text.
+Each recursive step replaces one described link with its label, so
+the shortest result is the displayed text.  Only sorting uses this key."
+  (format
+   "(WITH RECURSIVE raw(v) AS (SELECT coalesce(%s, '')),
+      cell(s) AS (
+        SELECT CASE WHEN substr(v,1,2) = '(\"' THEN
+                      replace(substr(v,3,length(v)-4), '\" \"', ', ')
+                    WHEN substr(v,1,1) = '\"' THEN substr(v,2,length(v)-2)
+                    ELSE cast(v AS text) END FROM raw),
+      plain(s) AS (
+        SELECT replace(replace(s, char(92,34), char(34)), char(92,92), char(92)) FROM cell),
+      labels(s) AS (
+        SELECT replace(replace(s, char(10), ' '), char(9), ' ') FROM plain
+        UNION ALL
+        SELECT substr(s,1,instr(s,'[[')-1) ||
+               substr(s,instr(s,'][')+2,instr(s,']]')-instr(s,'][')-2) ||
+               substr(s,instr(s,']]')+2)
+          FROM labels WHERE instr(s,'[[') > 0
+                        AND instr(s,'][') > instr(s,'[[')+2
+                        AND instr(s,']]') >= instr(s,'][')+2)
+    SELECT s FROM labels ORDER BY length(s) LIMIT 1)" column))
 
 (defconst gnosis-dashboard--due-order
   "CASE WHEN s.suspended = 1 THEN 'Suspended' WHEN s.reps = 0 THEN 'New'
@@ -271,22 +295,32 @@ scheduled."
           ids (if (eq ids 'all) (gnosis-dashboard--existing-themata db marks)
                 (and marks (gnosis-dashboard--keep marks ids))))))
 
-(defun gnosis-dashboard--update-entries (ids)
-  "Re-read changed IDS, respecting the current order and filter."
+(defun gnosis-dashboard--update-entries (ids &optional spots)
+  "Re-read changed IDS, respecting the current order and filter at SPOTS."
   (gnosis-dashboard--check-rendering)
   (romacs-rows-changed romacs-list-rows--source ids)
+  (when spots
+    (romacs-list-rows-show romacs-list-rows--source (romacs-list-rows-view) spots))
   (romacs-list-rows--freshen t))
 
 (defun gnosis-dashboard--remove-entries (ids)
   "Remove deleted IDS from the requested subset and refresh the projection."
   (gnosis-dashboard--check-rendering)
-  (unless (eq gnosis-dashboard-themata-current-ids 'all)
-    (let ((gone (make-hash-table :test 'equal)))
+  (if (eq gnosis-dashboard-themata-current-ids 'all)
+      (gnosis-dashboard--update-entries ids)
+    (let ((gone (make-hash-table :test 'equal))
+          (order gnosis-dashboard-themata-current-ids)
+          (spots (unless (plist-get (romacs-list-rows-view) :order) (romacs-list-rows-spots))))
       (dolist (id ids) (puthash id t gone))
-      (setq gnosis-dashboard-themata-current-ids
-            (seq-remove (lambda (id) (gethash id gone)) gnosis-dashboard-themata-current-ids))))
-  ;; Removing an element changes the rank of every subsequent subset row.
-  (gnosis-dashboard--update-entries (and (eq gnosis-dashboard-themata-current-ids 'all) ids)))
+      ;; Ranks shift in the default order.  Anchor each affected window
+      ;; to its surviving successor before compacting the subset.
+      (dolist (spot (cdr spots))
+        (when (gethash (cadr spot) gone)
+          (when-let* ((next (seq-find (lambda (id) (not (gethash id gone)))
+                                      (cdr (member (cadr spot) order)))))
+            (setcar (cdr spot) next))))
+      (setq gnosis-dashboard-themata-current-ids (seq-remove (lambda (id) (gethash id gone)) order))
+      (gnosis-dashboard--update-entries nil spots))))
 
 (defun gnosis-dashboard-update-entry (id)
   "Update thema ID in the current themata view after `gnosis-save-hook'.
@@ -329,15 +363,15 @@ Tags and Hypothesis.  In smaller windows share what remains."
          (ans (if (< main 20) (max 1 (/ main 2)) (max 10 (/ (* main 45) 100))))
          (keim (max 1 (- main ans))))
     (delq nil
-          `(("Keimenon" 1 ,keim :gap ,gap :elide display :sort "trim(t.keimenon, char(34))")
+          `(("Keimenon" 1 ,keim :gap ,gap :elide display :sort ,(gnosis-dashboard--text-order "t.keimenon"))
             ,(when hyp
                `("Hypothesis" 2 ,hyp :gap ,gap :elide display :face gnosis-dashboard-hypothesis
-                 :sort "trim(t.hypothesis, '()' || char(34))"))
+                 :sort ,(gnosis-dashboard--text-order "t.hypothesis")))
             ("Answer" 3 ,ans :gap ,gap :elide display :face gnosis-dashboard-answer
-             :sort "trim(t.answer, '()' || char(34))")
+             :sort ,(gnosis-dashboard--text-order "t.answer"))
             ,(when tags
                `("Tags" 4 ,tags :gap ,gap :elide display :face gnosis-dashboard-tags
-                 :sort ,(concat "trim(" gnosis-dashboard--themata-tags ", '()' || char(34))")))
+                 :sort ,(gnosis-dashboard--text-order gnosis-dashboard--themata-tags)))
             ,(when type
                `("Type" 5 ,type :gap ,gap :elide display :face gnosis-dashboard-type
                  :sort "trim(t.type, char(34))"))
@@ -401,8 +435,7 @@ Select RESTORE-ID directly, even when it is beyond the first page."
                    (lambda () (gnosis-dashboard--command-owner owner)))))
     (when updated
       (gnosis-dashboard--update-entries updated)
-      (setq gnosis-dashboard--selected-ids nil)
-      (remove-overlays nil nil 'gnosis-mark t))))
+      (gnosis-dashboard--clear-marks))))
 
 (defun gnosis-dashboard-modify-tags ()
   "Add or remove tags on marked or displayed thema at point.
@@ -422,7 +455,7 @@ Uses +tag/-tag syntax: +foo adds tag foo, -bar removes tag bar."
     (when (or add-tags remove-tags)
       (gnosis-dashboard--command-owner owner)
       (gnosis-modify-thema-tags ids add-tags remove-tags)
-      (setq gnosis-dashboard--selected-ids nil)
+      (gnosis-dashboard--clear-marks)
       (gnosis-dashboard-return)
       (message "Modified tags on %d themata" (length ids)))))
 
