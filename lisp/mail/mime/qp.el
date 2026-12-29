@@ -98,11 +98,19 @@ raw bytes, and coding conversion should be done separately."
     (quoted-printable-decode-region (point-min) (point-max) coding-system)
     (buffer-string)))
 
+(defun quoted-printable--plain-width-p (beg end)
+  "Return non-nil when BEG..END has no width-altering properties or overlays."
+  (and (null (overlays-in beg end))
+       (not (text-property-not-all beg end 'invisible nil))
+       (not (text-property-not-all beg end 'display nil))
+       (not (text-property-not-all beg end 'category nil))))
+
 (defun quoted-printable--fold-region (ultra)
   "Fold lines in the narrowed buffer to 76 characters per RFC 2045.
 When ULTRA is non-nil, also encode leading \"From \" and \"-\"."
   (let ((tab-width 1)			; HTAB is one character.
-	(case-fold-search nil))
+	(case-fold-search nil)
+	(plain (quoted-printable--plain-width-p (point-min) (point-max))))
     (goto-char (point-min))
     (while (not (eobp))
       (let ((bol (point)))
@@ -114,20 +122,22 @@ When ULTRA is non-nil, also encode leading \"From \" and \"-\"."
 		((looking-at "-")
 		 (replace-match "=2D" nil t)
 		 (goto-char bol))))
-	;; Fold long lines in a single forward pass without rescanning EOL.
-	(let ((eol (line-end-position)))
-	  (while (> (- eol (point)) 76)
-	    (forward-char 75)		; 75 chars plus an "="
-	    (search-backward "=" (- (point) 2) t)
-	    (insert "=\n")
-	    (setq eol (+ eol 2)))
-	  (goto-char eol)
-	  (while (> (current-column) 76) ; tab-width must be 1.
-	    (beginning-of-line)
-	    (forward-char 75)
-	    (search-backward "=" (- (point) 2) t)
-	    (insert "=\n")
-	    (end-of-line))))
+	;; Fold long lines: single forward pass when display widths are plain.
+	(if plain
+	    (let ((eol (line-end-position)))
+	      (while (> (- eol (point)) 76)
+		(forward-char 75)	; 75 chars plus an "="
+		(search-backward "=" (- (point) 2) t)
+		(insert "=\n")
+		(setq eol (+ eol 2)))
+	      (goto-char eol))
+	  (end-of-line))
+	(while (> (current-column) 76)	; tab-width must be 1.
+	  (beginning-of-line)
+	  (forward-char 75)		; 75 chars plus an "="
+	  (search-backward "=" (- (point) 2) t)
+	  (insert "=\n")
+	  (end-of-line)))
       (forward-line))))
 
 (defun quoted-printable-encode-region (from to &optional fold class)

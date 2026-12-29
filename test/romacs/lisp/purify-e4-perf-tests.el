@@ -3,6 +3,7 @@
 
 (require 'ert)
 (require 'cl-lib)
+(require 'romacs-agent-test-state)
 (require 'eglot)
 (require 'qp)
 (require 'rfc2047)
@@ -145,6 +146,42 @@
   ;; Custom class preserving BS (\010) still honors current-column > 76 on short lines.
   (let ((encoded (purify-e4--qp-encode-string (concat (make-string 75 ?a) "\b") t "\010\040-\176")))
     (should (equal encoded (concat (make-string 75 ?a) "=\n\b")))))
+
+(ert-deftest purify-e4-qp-encode-width-reducing-properties-and-overlays ()
+  "Invisible/display text properties and overlays fall back to display-column folding."
+  ;; 77 chars with 1 invisible char -> 76 display columns -> must stay unbroken.
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (make-string 77 ?a))
+    (put-text-property 2 3 'invisible t)
+    (quoted-printable-encode-region (point-min) (point-max) t)
+    (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                   (make-string 77 ?a))))
+  ;; 77 chars with 1 empty display property -> 76 display columns -> must stay unbroken.
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (make-string 77 ?a))
+    (put-text-property 2 3 'display "")
+    (quoted-printable-encode-region (point-min) (point-max) t)
+    (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                   (make-string 77 ?a))))
+  ;; 77 chars with an invisible overlay -> 76 display columns -> must stay unbroken.
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (make-string 77 ?a))
+    (let ((ov (make-overlay 2 3)))
+      (overlay-put ov 'invisible t))
+    (quoted-printable-encode-region (point-min) (point-max) t)
+    (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                   (make-string 77 ?a))))
+  ;; 78 chars with 1 invisible char -> 77 display columns -> folds after char 75.
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (make-string 78 ?a))
+    (put-text-property 2 3 'invisible t)
+    (quoted-printable-encode-region (point-min) (point-max) t)
+    (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                   (concat (make-string 75 ?a) "=\naaa")))))
 
 ;;;; S9-6b: rfc2047.el rfc2047-decode-encoded-words
 
@@ -289,6 +326,9 @@
       (romacs-agent-client--pages client init-list "p1" "pending" #'always
                                   (lambda (all err) (setq got (list all err)))))
     (should (equal got '((a b c d e f) nil)))
+    ;; Mutating the returned list spine must not alias caller-owned init or final page lists.
+    (setcar (car got) 'mutated-head)
+    (setcar (last (car got)) 'mutated-tail)
     (should (equal init-list '(a b)))
     (should (equal page-list '(e f))))
   ;; Partial error returns items gathered so far plus error.
