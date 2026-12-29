@@ -191,7 +191,7 @@
       (should romacs-evil-views--active)
       (should (eq (key-binding "j") 'romacs-list-next))
       (should (eq (key-binding "k") 'romacs-list-previous))
-      (should (eq (key-binding "G") 'end-of-buffer))
+      (should (eq (key-binding "G") 'romacs-agent-board-last))
       (should (eq (key-binding "K") 'romacs-agent-board-stop))
       (should (eq (key-binding "g") 'revert-buffer))
       (should (eq (key-binding "a") 'romacs-agent-board-approve))
