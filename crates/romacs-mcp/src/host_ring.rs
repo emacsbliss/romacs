@@ -122,6 +122,32 @@ enum ClaudeInit {
     Seen,
 }
 
+/// The last turn outlives the host. A refusal within an open Claude
+/// turn takes precedence over an abort when its result arrives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TurnState {
+    Open,
+    OpenAfterRefusal,
+    // Reporting a cut leaves it in force until another input arrives.
+    Reporting,
+    Closed,
+    Cut,
+}
+
+impl TurnState {
+    fn is_open(self) -> bool {
+        matches!(self, Self::Open | Self::OpenAfterRefusal | Self::Reporting)
+    }
+
+    fn cut(self) -> bool {
+        matches!(self, Self::Reporting | Self::Cut)
+    }
+
+    fn closed(cut: bool) -> Self {
+        if cut { Self::Cut } else { Self::Closed }
+    }
+}
+
 /// Lifecycle state and unanswered requests shared by status and replay.
 /// Both journal and memory-only hosts publish it through the ring.
 pub struct StatusTracker {
@@ -134,7 +160,7 @@ pub struct StatusTracker {
     last_turn_seq: Option<u64>,
     done_seq: u64,
     turns: u64,
-    in_turn: bool,
+    turn: TurnState,
     init: ClaudeInit,
     active_prompt: Option<String>,
     superseded_prompts: VecDeque<String>,
@@ -152,6 +178,9 @@ impl StatusTracker {
     /// a `status.json` there kept, so a new run's never reuses one.
     pub fn new_unwritten(dir: &Path, base_seq: u64, request_floor: u64, harness: String, host_run: String) -> Self {
         let previous = read_json(dir, "status.json");
+        let done_seq = previous["doneSeq"].as_u64().unwrap_or(0);
+        // A killed supervisor leaves no exit record for its open turn.
+        let unfinished = previous["turnSeq"].as_u64().is_some_and(|seq| seq > done_seq);
         Self {
             dir: dir.to_path_buf(),
             harness,
@@ -160,9 +189,9 @@ impl StatusTracker {
             seq: base_seq,
             seq_reserved: base_seq.saturating_add(SEQ_RESERVE),
             last_turn_seq: None,
-            done_seq: previous["doneSeq"].as_u64().unwrap_or(0),
+            done_seq,
             turns: previous["turns"].as_u64().unwrap_or(0),
-            in_turn: false,
+            turn: TurnState::closed(unfinished || previous["lastTurnCut"] == true),
             init: ClaudeInit::Startup,
             active_prompt: None,
             superseded_prompts: VecDeque::new(),
@@ -192,7 +221,8 @@ impl StatusTracker {
         self.last_request = self.last_request.max(request);
         let resolved_ask = answer_id(payload).and_then(|id| self.resolve_ask(&id));
         dirty |= resolved_ask.is_some();
-        if payload.get("method").and_then(Json::as_str) == Some("session/prompt") {
+        let prompt = payload["method"] == "session/prompt";
+        if prompt {
             let id = payload.get("id").and_then(Json::as_str).map(ToOwned::to_owned);
             if let Some(old) = self.active_prompt.take()
                 && id.as_deref() != Some(old.as_str())
@@ -202,10 +232,16 @@ impl StatusTracker {
                 self.superseded_prompts.truncate(16);
             }
             self.active_prompt = id;
+        }
+        let input = is_input_turn_start(payload);
+        if prompt || (input && !self.turn.is_open()) {
             self.begin_turn(seq);
+            if payload["romacsOwn"] == "switch-report" {
+                self.turn = TurnState::Reporting;
+            }
             dirty = true;
-        } else if !self.in_turn && is_input_turn_start(payload) {
-            self.begin_turn(seq);
+        } else if self.turn == TurnState::Reporting && (input || payload["method"] == "turn/steer") {
+            self.turn = TurnState::Open;
             dirty = true;
         }
         (dirty, resolved_ask)
@@ -257,11 +293,14 @@ impl StatusTracker {
             self.plan_offer = Some(seq);
             dirty = true;
         }
-        if !self.in_turn
+        if !self.turn.is_open()
             && (method == Some("turn/started") || is_claude_turn_start(&self.harness, kind, payload, self.init != ClaudeInit::Startup))
         {
             self.begin_turn(seq);
             dirty = true;
+        }
+        if self.turn == TurnState::Open && self.harness == "claude" && classify::claude_refusal(payload) {
+            self.turn = TurnState::OpenAfterRefusal;
         }
         let resolved_ask = resolved_ask_id(method, payload).and_then(|id| self.resolve_ask(&id));
         dirty |= resolved_ask.is_some();
@@ -281,7 +320,7 @@ impl StatusTracker {
     }
 
     fn apply_out_handshake(&mut self, seq: u64, payload: &Json, handshake: Handshake) -> bool {
-        if handshake == Handshake::FirstInit || (handshake == Handshake::Reply && !self.in_turn) {
+        if handshake == Handshake::FirstInit || (handshake == Handshake::Reply && !self.turn.is_open()) {
             if handshake == Handshake::FirstInit { self.init = ClaudeInit::Seen; }
             if let Some(m) = handshake_model(payload) {
                 self.model = Some(m);
@@ -296,7 +335,7 @@ impl StatusTracker {
             self.model = Some(m);
             return false;
         }
-        if !self.in_turn
+        if !self.turn.is_open()
             && is_handshake_error(payload)
             && let Some(msg) = payload.get("error").and_then(rpc_error_message)
         {
@@ -314,7 +353,10 @@ impl StatusTracker {
             .and_then(|c| i32::try_from(c).ok());
         self.exit_code = code;
         self.state = HostState::Exited;
-        self.in_turn = false;
+        // Even after a refusal, losing the run before its final result cuts the turn short.
+        if self.turn.is_open() {
+            self.turn = TurnState::Cut;
+        }
         self.active_prompt = None;
         self.superseded_prompts.clear();
         self.asks.clear();
@@ -330,7 +372,7 @@ impl StatusTracker {
 
     fn begin_turn(&mut self, seq: u64) {
         self.last_turn_seq = Some(seq);
-        self.in_turn = true;
+        self.turn = TurnState::Open;
         self.failed = None;
         self.plan_offer = None;
         self.state = if self.attention.is_empty() { HostState::Running } else { HostState::Ask };
@@ -338,11 +380,12 @@ impl StatusTracker {
 
     fn finish_turn(&mut self, seq: u64, payload: &Json) {
         self.done_seq = seq;
+        let interrupted = self.turn != TurnState::OpenAfterRefusal && classify::turn_cut(payload);
+        self.turn = TurnState::closed(self.turn == TurnState::Reporting || interrupted);
         self.turns = self.turns.saturating_add(1);
         if let Some(reason) = result_error(payload) {
             self.failed = Some(reason);
         }
-        self.in_turn = false;
         self.init = ClaudeInit::Seen;
         self.state = if self.attention.is_empty() { HostState::Idle } else { HostState::Ask };
     }
@@ -360,7 +403,7 @@ impl StatusTracker {
 
     fn refresh_attention(&mut self) {
         if self.attention.is_empty() && self.state == HostState::Ask {
-            self.state = if self.in_turn { HostState::Running } else { HostState::Idle };
+            self.state = if self.turn.is_open() { HostState::Running } else { HostState::Idle };
         }
     }
 
@@ -377,6 +420,7 @@ impl StatusTracker {
             "seq": self.seq,
             "seqReserved": self.seq_reserved,
             "turnSeq": self.last_turn_seq,
+            "lastTurnCut": self.turn.cut(),
             "doneSeq": self.done_seq,
             "turns": self.turns,
             "attention": self.attention.len(),
@@ -512,6 +556,7 @@ impl RingStore {
             "asksBytes": status["asksBytes"],
             "doneSeq": self.status.done_seq,
             "turns": self.status.turns,
+            "lastTurnCut": status["lastTurnCut"],
             "lastRequest": self.status.last_request,
         });
         if !harness {

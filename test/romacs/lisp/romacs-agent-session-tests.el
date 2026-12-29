@@ -57,7 +57,7 @@
 
 (ert-deftest romacs-agent-session-brief-on-first-work-only ()
   (dolist (driver '(claude codex agy))
-    (dolist (own (list romacs-agent--limit-continue romacs-agent--renew-continuation nil))
+    (dolist (own (list romacs-agent--limit-continue romacs-agent--renew-continuation "switch-report" nil))
       (romacs-agent-session-tests--with driver
         (let ((romacs-agent-renew-summary 'selection) outcome)
           (setf (romacs-agent-limited session) '(:provider "spent"))
@@ -284,6 +284,33 @@
     (should-not launched)
     (romacs-agent-session-tests--send-once)
     (should (gethash "romacsBrief" (cdar written)))))
+
+(ert-deftest romacs-agent-session-switch-after-interrupt-reports-once ()
+  (romacs-agent-session-tests--with 'codex
+    (romacs-agent--raise session '(:type input :seq 4 :text "original task"))
+    (setf (romacs-agent-options session) '(:parent "lead"))
+    (let (launched)
+      (cl-letf (((symbol-function 'romacs-agent--launch) (lambda (&rest _) (setq launched t)))
+                ((symbol-function 'romacs-agent-tools--caller) (lambda () "lead"))
+                ((symbol-function 'romacs-agent-tools--known) (lambda (_) session))
+                ((symbol-function 'romacs-agent-tools--ack) (lambda (_) (romacs-mcp--object))))
+        (romacs-agent-tools--switch (romacs-mcp--object "taskId" (romacs-agent-id session) "provider" "claude"))
+        ;; Choose the prompt at the end of the turn, once we know it was cut.
+        (should (romacs-agent-renew-pending-switch session))
+        (romacs-agent--raise session '(:type done :seq 5 :error t :interrupted t))
+        (romacs-agent-session-tests--wait (lambda () launched))
+        (romacs-agent-session-tests--ran session)
+        (romacs-agent--dispatch session)
+        (should (length= written 1))
+        (let ((wire (romacs-agent--text-of (map-nested-elt (caar written) '("message" "content")))))
+          (should (string-search "original task" wire))
+          (should (string-suffix-p romacs-agent-switch-after-cut wire))
+          (let ((own (gethash "romacsOwn" (cdar written))))
+            (should (equal own "switch-report"))
+            (romacs-agent--raise session (list :type 'input :text wire :own own :seq 20
+                                               :request (gethash "romacsRequest" (cdar written))))
+            (romacs-agent--raise session '(:type done :text "Work stopped" :seq 21))
+            (should (equal (cadr (assq 21 (romacs-agent-ends session))) "Work stopped"))))))))
 
 (defun romacs-agent-session-tests--ask (driver)
   (if (eq driver 'codex) "untrusted readOnly user" "default"))

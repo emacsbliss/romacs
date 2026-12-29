@@ -304,7 +304,8 @@ cache, it reports none) or does not say."
 (defun romacs-agent--claude-result-events (line api-error refused model)
   "Decode result LINE for MODEL with the turn's API-ERROR code and REFUSED flag."
   (let* ((reason (gethash "terminal_reason" line))
-         (interrupted (and (equal (gethash "subtype" line) "error_during_execution")
+         (interrupted (and (not api-error) (not (romacs-agent--value (gethash "api_error" line)))
+                           (equal (gethash "subtype" line) "error_during_execution")
                            (stringp reason) (string-prefix-p "aborted_" reason))))
     (list (list :type 'done :cost (gethash "total_cost_usd" line)
                 :error (eq (gethash "is_error" line) t)

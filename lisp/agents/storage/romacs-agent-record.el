@@ -126,18 +126,20 @@ A Codex steer belongs to the turn that was already in progress."
          '(:rolled-back t :resume-at nil))
         ((romacs-agent--note-p record "renew")
          (let* ((note (gethash "note" record))
-                (prompt (gethash "continue" note)))
+                (prompt (gethash "continue" note))
+                (own (gethash "romacsOwn" note)))
            (list :rolled-back t :resume-at nil
                  :renew-kind (cond ((stringp (gethash "harness" note)) 'switch)
                                    ((equal (gethash "why" note) "clear") 'clear))
                  :renew-continuation (and (stringp prompt) prompt)
+                 :renew-own (and (stringp own) own)
                  :renew-user (eq (gethash "userContinue" note) t)
                  :renew-messages (when-let* ((sender (gethash "continueFrom" note)) ((hash-table-p sender)))
                                    (list (plist-put (romacs-agent--message-of sender nil) :text prompt)))
                  :checkpoint-ready (romacs-agent--value (gethash "checkpoint" note)))))
         ((romacs-agent--record-request record)
          (if (eq (gethash "romacsBrief" (gethash "in" record)) t)
-             '(:rolled-back nil :renew-kind nil :renew-continuation nil :renew-user nil :renew-messages nil)
+             '(:rolled-back nil :renew-kind nil :renew-continuation nil :renew-own nil :renew-user nil :renew-messages nil)
            '(:rolled-back nil :renew-kind nil)))))
 
 (defun romacs-agent--record-prompt (input kept)
@@ -184,6 +186,21 @@ SENDER-FIELDS as for `romacs-agent--message-sender-of'."
 (defun romacs-agent--unconfirmed-steers (events)
   "Keep EVENTS visible when a turn ends without confirming their intake."
   (mapcar (lambda (event) (append '(:unconfirmed t) event)) events))
+
+(defun romacs-agent--status-state (name)
+  "Map host status string NAME to a `romacs-agent' state symbol, or nil."
+  (pcase name
+    ("starting" 'starting) ("running" 'running) ("ask" 'waiting-approval)
+    ("idle" 'idle) ("unstarted" 'unstarted) ("exited" 'ended)))
+
+(defun romacs-agent--status-cut (status done)
+  "Read the last turn's outcome in STATUS, nil if an older host omitted it.
+A turn past DONE in a dead host's file was cut even without a result.
+On attachment that same cursor names the turn still running."
+  (let ((turn (gethash "turnSeq" status)))
+    (if (and (integerp turn) (> turn done))
+        (if (gethash "attached" status) (or (gethash "lastTurnCut" status) :false) t)
+      (gethash "lastTurnCut" status))))
 
 (defun romacs-agent--record-exit (state status)
   "Release the steers held in STATE before the harness exits with STATUS."
