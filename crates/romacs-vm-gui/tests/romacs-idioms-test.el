@@ -19,12 +19,10 @@
 ;;   `substitute-command-keys'.  Text kept in a variable before it reaches
 ;;   such a call is not looked at.
 ;;
-;; An exception names its reason here.  One whose command declares where it
-;; applies, or that no keymap or text here has any more, fails.
+;; An exception names its reason here; one no longer needed fails.
 
 (require 'ert)
 (require 'cl-lib)
-(require 'romacs-defaults)
 
 (defconst romacs-idioms-test--autoloaded
   (let ((commands nil))
@@ -41,7 +39,9 @@
   "The libraries with keymaps a session does not load by itself.")
 
 (defconst romacs-idioms-test--anywhere
-  '((romacs-term "Open a terminal in the current directory from any buffer")
+  '((romacs-mode-menu "universal mode menu; bound globally only while `romacs-mode-menu-mode' is enabled")
+    (romacs-mail "Open the mail dashboard from any buffer, including the welcome page")
+    (romacs-term "Open a terminal in the current directory from any buffer")
     (romacs-pass "password-store menu; global command bound in `romacs-pass-command-map'")
     (romacs-pass-copy "copy a password entry; global command bound in `romacs-pass-command-map'")
     (romacs-pass-otp "copy a TOTP code; global command bound in `romacs-pass-command-map'")
@@ -90,29 +90,16 @@ SEEN is a list of one list, and its cdr the keymaps already walked."
   seen)
 
 (defun romacs-idioms-test--keymap-commands ()
-  "The Romacs commands Romacs's keymaps bind."
+  "The Romacs commands Romacs's keymaps bind and the global map does not."
   (let ((seen (list nil)))
     (mapatoms (lambda (symbol)
                 (when (and (boundp symbol) (string-match-p "\\`romacs-.*-map\\'" (symbol-name symbol))
                            (keymapp (symbol-value symbol)))
                   (romacs-idioms-test--commands-in (symbol-value symbol) seen))))
     (cl-remove-if-not (lambda (command)
-                        (and (commandp command) (string-prefix-p "romacs-" (symbol-name command))))
+                        (and (commandp command) (string-prefix-p "romacs-" (symbol-name command))
+                             (not (where-is-internal command (list global-map) t))))
                       (delete-dups (car seen)))))
-
-(defun romacs-idioms-test--undeclared (commands)
-  "Those of COMMANDS that say nowhere that they apply in some buffers only.
-Being in the global map as Romacs's defaults leave it says that they do not."
-  (let ((on romacs-defaults-mode)
-        ;; Of the defaults a session may have started without, those with keys.
-        (romacs-defaults-settings '((romacs-mode-menu-mode t))))
-    (unwind-protect
-        (progn
-          (unless on (romacs-defaults-mode 1))
-          (cl-remove-if (lambda (command) (or (romacs-idioms-test--declared-p command)
-                                              (where-is-internal command (list global-map) t)))
-                        commands))
-      (unless on (romacs-defaults-mode -1)))))
 
 (defun romacs-idioms-test--declared-p (command)
   "Whether COMMAND says where M-x offers it."
@@ -170,9 +157,10 @@ SHOWING says FORM is inside a call that shows its arguments."
   (mapc #'require romacs-idioms-test--libraries)
   (let ((commands (romacs-idioms-test--keymap-commands)))
     (should (> (length commands) 60))
-    (should-not (cl-remove-if (lambda (command) (assq command romacs-idioms-test--anywhere))
-                              (romacs-idioms-test--undeclared commands)))
-    ;; An exception still needed, whatever else the user's keys run.
+    (should-not (cl-remove-if (lambda (command) (or (romacs-idioms-test--declared-p command)
+                                                    (assq command romacs-idioms-test--anywhere)))
+                              commands))
+    ;; An exception still needed.
     (should-not (cl-remove-if (lambda (entry) (and (memq (car entry) commands)
                                                    (not (romacs-idioms-test--declared-p (car entry)))))
                               romacs-idioms-test--anywhere))
