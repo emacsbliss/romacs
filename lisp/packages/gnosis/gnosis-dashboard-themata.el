@@ -26,14 +26,13 @@
 
 ;;; Code:
 
-(require 'gnosis-dashboard-core)
+(require 'gnosis-dashboard-rows)
 
 (defun gnosis-dashboard-edit-thema ()
   "Edit the thema at point in the current database-owned view."
   (interactive)
   (gnosis-dashboard--command-owner)
-  (let ((id (tabulated-list-get-id)))
-    (gnosis-edit-thema id)))
+  (gnosis-edit-thema (or (gnosis-dashboard--row-id) (user-error "No thema here"))))
 
 (defun gnosis-dashboard-suspend-thema ()
   "Suspend or unsuspend themata.
@@ -92,7 +91,8 @@ If IDS is not provided, use current themata being displayed."
     ;; Validate inputs
     (unless ids (user-error "No themata to filter"))
     (when (string-empty-p query) (user-error "Search query cannot be empty"))
-    (let ((filtered (gnosis-dashboard--keep ids (gnosis-collect-thema-ids :query query))))
+    (let* ((matches (gnosis-collect-thema-ids :query query))
+           (filtered (if (eq ids 'all) matches (gnosis-dashboard--keep ids matches))))
       (if filtered
           (progn
             ;; Save current position and IDs to history
@@ -126,7 +126,8 @@ With prefix arg, prompt for count.  Default 0 (never reviewed)."
     (unless gnosis-dashboard-themata-current-ids
       (user-error "No themata to filter"))
     (let ((filtered (gnosis-get-themata-by-reviews
-                     max-reviews gnosis-dashboard-themata-current-ids)))
+                     max-reviews (unless (eq gnosis-dashboard-themata-current-ids 'all)
+                                   gnosis-dashboard-themata-current-ids))))
       (if filtered
           (progn
             (gnosis-dashboard--push-current-view)
@@ -141,12 +142,12 @@ With prefix arg, prompt for count.  Default 0 (never reviewed)."
 
 (keymap-popup-define gnosis-dashboard-themata-mode-map
   "Themata"
-  :parent gnosis-dashboard-common-map
+  :parent gnosis-dashboard-rows-common-map
   :description (lambda ()
                  (format "Themata (%s)"
                          (propertize
-                          (number-to-string
-                           (length gnosis-dashboard-themata-current-ids))
+                          (if (eq gnosis-dashboard-themata-current-ids 'all) "All"
+                            (number-to-string (length gnosis-dashboard-themata-current-ids)))
                           'face 'font-lock-type-face)))
   :group "Navigate"
   "q" ("Back" gnosis-dashboard-themata-back)
@@ -163,11 +164,12 @@ With prefix arg, prompt for count.  Default 0 (never reviewed)."
   "t" ("Modify tags" gnosis-dashboard-modify-tags :stay-open t))
 
 (define-derived-mode gnosis-dashboard-themata-mode
-  tabulated-list-mode "Gnosis Themata"
+  romacs-list-rows-table-mode "Gnosis Themata"
   "Major mode for gnosis dashboard themata output."
   :keymap gnosis-dashboard-themata-mode-map
   :interactive nil
-  (gnosis-dashboard--common-setup))
+  (gnosis-dashboard--rows-setup)
+  (setq-local romacs-list-redraw-function #'gnosis-dashboard--themata-redraw))
 
 (defconst gnosis-dashboard--link-regexp "\\[\\[id:[^]]+\\]\\[\\(.*?\\)\\]\\]"
   "An Org ID link, its description in group 1.")
@@ -207,91 +209,84 @@ scheduled."
                    ((= due-day today) (propertize date 'face 'gnosis-dashboard-due))
                    (t (propertize date 'face 'gnosis-dashboard-scheduled)))))))
 
-(defun gnosis-dashboard--format-entry (row &optional today)
-  "Format database ROW as a table entry with single-line cells.
-ROW is (ID KEIMENON HYPOTHESIS ANSWER TAGS TYPE SUSPENDED DUE-DAY REPS);
-TODAY defaults to the logical day.  A suspended thema's row is dimmed,
-its Due cell set apart."
-  (pcase-let* ((`(,id ,keimenon ,hypothesis ,answer ,tags ,type ,suspended ,due ,reps) row)
+(defun gnosis-dashboard--themata-cells (fields today)
+  "Format the SQL FIELDS of a thema for the logical day TODAY."
+  (pcase-let* ((`(,keimenon ,hypothesis ,answer ,tags ,type ,suspended ,due ,reps)
+                (mapcar #'gnosis-sqlite--decode fields))
                (cells (list (gnosis-dashboard--text-cell keimenon)
                             (gnosis-dashboard--list-cell (ensure-list hypothesis))
                             (gnosis-dashboard--list-cell (ensure-list answer))
                             (gnosis-dashboard--list-cell (ensure-list tags))
                             (gnosis-dashboard--type-cell type))))
-    (list id (vconcat (if (eql suspended 1)
-                          (mapcar (lambda (cell) (propertize cell 'face 'gnosis-dashboard-dim))
-                                  cells)
-                        cells)
-                      (list (gnosis-dashboard--due-cell suspended due reps
-                                                        (or today (gnosis--today-int))))))))
+    (vconcat (if (eql suspended 1)
+                 (mapcar (lambda (cell) (propertize cell 'face 'gnosis-dashboard-dim)) cells)
+               cells)
+             (list (gnosis-dashboard--due-cell suspended due reps today)))))
 
-(defun gnosis-dashboard--output-themata (thema-ids)
-  "Read current rows for THEMA-IDS in their requested order.
-Formatting is independent of the database and the destination buffer.
-No rows survive refresh in a separate cache: core and study writes are
-therefore visible without dashboard-specific invalidation hooks."
-  (cl-assert (listp thema-ids))
-  (let ((entries (make-hash-table :test 'equal))
-        (today (gnosis--today-int)))
-    (dolist (row (gnosis-sqlite-select-batch
-                 (gnosis--ensure-db)
-                 "SELECT themata.id, themata.keimenon, themata.hypothesis, themata.answer, (SELECT '(' || GROUP_CONCAT(tag, ' ') || ')' FROM thema_tag WHERE thema_id = themata.id) AS tags, themata.type, scheduler_state.suspended, scheduler_state.due_day, scheduler_state.reps FROM themata JOIN scheduler_state ON themata.id = scheduler_state.thema_id WHERE themata.id IN (%s)"
-                 thema-ids))
-      (puthash (car row) (gnosis-dashboard--format-entry row today) entries))
-    (cl-loop for id in thema-ids
-             for entry = (gethash id entries)
-             when entry collect entry)))
+(defconst gnosis-dashboard--themata-tags
+  "(SELECT '(' || GROUP_CONCAT(tag, ' ') || ')' FROM thema_tag WHERE thema_id = t.id)")
+
+(defconst gnosis-dashboard--due-order
+  "CASE WHEN s.suspended = 1 THEN 'Suspended' WHEN s.reps = 0 THEN 'New'
+        WHEN s.due_day IS NULL THEN ''
+        ELSE printf('%04d-%02d-%02d', s.due_day/10000, s.due_day/100%100, s.due_day%100) END")
+
+(defun gnosis-dashboard--themata-query (db ids)
+  "Read DB in primary key order for `all', or in the supplied order of IDS."
+  (let* ((args (unless (eq ids 'all) (list (gnosis-dashboard--json-ids ids))))
+         (sql (romacs-rows-sql
+               db :id "t.id"
+               :from (concat (when args
+                               "(SELECT _sub.rowid AS _rank, _sub.value AS wanted
+                                   FROM json_each(?) _sub) CROSS JOIN ")
+                             "themata t JOIN scheduler_state s ON s.thema_id = t.id")
+               :where (and args "t.id = wanted")
+               :args args :order (and args '(("_rank" . asc)))
+               :columns (list "t.keimenon" "t.hypothesis" "t.answer" gnosis-dashboard--themata-tags
+                              "t.type" "s.suspended" "s.due_day" "s.reps"))))
+    ;; A removed ID may be reused.  Keep the bound subset in step with deletions.
+    (when args
+      (setf (romacs-rows-source-change sql)
+            (lambda (_changed)
+              (unless (eq ids gnosis-dashboard-themata-current-ids)
+                (setq ids gnosis-dashboard-themata-current-ids)
+                (setcar args (gnosis-dashboard--json-ids ids))))))
+    sql))
+
+(defun gnosis-dashboard--existing-themata (db ids)
+  "Keep the ordered IDS still in DB, independently of any display filter."
+  (if (or (null ids) (eq ids 'all)) ids
+    (mapcar #'car
+            (sqlite-select db "SELECT j.value FROM json_each(?) j
+                               CROSS JOIN themata t ON t.id = j.value
+                               JOIN scheduler_state s ON s.thema_id = t.id
+                               ORDER BY j.rowid"
+                           (list (gnosis-dashboard--json-ids ids))))))
+
+(defun gnosis-dashboard--themata-source (db ids marks)
+  "Refresh the requested IDS and MARKS in DB, retaining hidden marks."
+  (let* ((ids (gnosis-dashboard--existing-themata db ids))
+         (query (gnosis-dashboard--themata-query db ids)))
+    (list (gnosis-dashboard--sql-source query #'gnosis-dashboard--themata-cells)
+          ids (if (eq ids 'all) (gnosis-dashboard--existing-themata db marks)
+                (and marks (gnosis-dashboard--keep marks ids))))))
 
 (defun gnosis-dashboard--update-entries (ids)
-  "Re-fetch and update tabulated-list entries for IDS.
-Settle pending rendering, and print the table anew when a sort key or a
-filter is active, so the rows shown are those it sorts and keeps."
-  (when buffer-file-name
-    (user-error "Dashboard view now visits a file"))
-  (gnosis-dashboard--finish-render)
-  (let* ((new-entries (gnosis-dashboard--output-themata ids))
-         (update-map (make-hash-table :test 'equal)))
-    (dolist (entry new-entries)
-      (puthash (car entry) entry update-map))
-    (setq tabulated-list-entries
-          (mapcar (lambda (entry)
-                    (if-let* ((replacement (gethash (car entry) update-map)))
-                        (progn
-                          (when tabulated-list--original-order
-                            (puthash replacement
-                                     (gethash entry tabulated-list--original-order)
-                                     tabulated-list--original-order)
-                            (remhash entry tabulated-list--original-order))
-                          replacement)
-                      entry))
-                  tabulated-list-entries))
-    ;; A sort may move the rows, a filter hide or show them.
-    (if (or tabulated-list-sort-key tabulated-list--filter)
-        (gnosis-dashboard-table-print t)
-      (let ((cols-map (make-hash-table :test 'equal :size (length new-entries))))
-        (dolist (entry new-entries)
-          (puthash (car entry) (cadr entry) cols-map))
-        (gnosis-dashboard-table-replace-many cols-map)))))
+  "Re-read changed IDS, respecting the current order and filter."
+  (gnosis-dashboard--check-rendering)
+  (romacs-rows-changed romacs-list-rows--source ids)
+  (romacs-list-rows--freshen t))
 
 (defun gnosis-dashboard--remove-entries (ids)
-  "Remove IDS from the collection and its displayed rows.
-Settle pending rendering before deleting the affected lines."
-  (when buffer-file-name
-    (user-error "Dashboard view now visits a file"))
-  (gnosis-dashboard--finish-render)
-  (let ((id-set (make-hash-table :test 'equal)))
-    (dolist (id ids) (puthash id t id-set))
-    (setq tabulated-list-entries
-          (cl-remove-if (lambda (entry)
-                          (when (gethash (car entry) id-set)
-                            (when tabulated-list--original-order
-                              (remhash entry tabulated-list--original-order))
-                            t))
-                        tabulated-list-entries)
-          gnosis-dashboard-themata-current-ids
-          (cl-remove-if (lambda (id) (gethash id id-set))
-                        gnosis-dashboard-themata-current-ids))
-    (gnosis-dashboard-table-delete-many id-set)))
+  "Remove deleted IDS from the requested subset and refresh the projection."
+  (gnosis-dashboard--check-rendering)
+  (unless (eq gnosis-dashboard-themata-current-ids 'all)
+    (let ((gone (make-hash-table :test 'equal)))
+      (dolist (id ids) (puthash id t gone))
+      (setq gnosis-dashboard-themata-current-ids
+            (seq-remove (lambda (id) (gethash id gone)) gnosis-dashboard-themata-current-ids))))
+  ;; Removing an element changes the rank of every subsequent subset row.
+  (gnosis-dashboard--update-entries (and (eq gnosis-dashboard-themata-current-ids 'all) ids)))
 
 (defun gnosis-dashboard-update-entry (id)
   "Update thema ID in the current themata view after `gnosis-save-hook'.
@@ -302,14 +297,6 @@ Other views read fresh data when next opened."
     (gnosis-dashboard--update-entries (list id))))
 
 (add-hook 'gnosis-save-hook #'gnosis-dashboard-update-entry)
-
-(defcustom gnosis-dashboard-render-chunk-size 500
-  "Number of entries per chunk for progressive rendering.
-The first chunk is read and rendered immediately; remaining chunks are
-read and appended via timers so the UI stays responsive.  A view's first
-paint costs one chunk, however many themata it lists."
-  :type '(integer :tag "Entries (at least 1)")
-  :group 'gnosis)
 
 (defvar gnosis-dashboard-chunk-size 500
   "Obsolete cache-warming chunk size; rows are now read on demand.")
@@ -325,181 +312,76 @@ paint costs one chunk, however many themata it lists."
   #'gnosis-dashboard-return "0.10.6")
 
 (defun gnosis-dashboard--compute-column-format (width)
-  "Compute the themata column format vector for window WIDTH.
-Cap fixed-vocabulary metadata columns (`Hypothesis', `Type', `Tags') so
-they never waste space at wide widths, keep each column at a usable
-minimum (with 1 cell of right margin on `Due'), and split the remaining
-room between `Keimenon' and `Answer'."
-  (let* ((avail (- width 2 (* 5 2) 11))
-         (hyp (min 14 (max 10 (/ (* avail 15) 100))))
-         (type (min 7 (max 5 (/ (* avail 8) 100))))
-         (tags (min 22 (max 10 (/ (* avail 17) 100))))
-         (main (max 20 (- avail hyp type tags)))
-         (ans (max 10 (/ (* main 45) 100)))
-         (keim (- main ans)))
-    `[("Keimenon"   ,keim t :pad-right 2)
-      ("Hypothesis" ,hyp  t :pad-right 2 :face gnosis-dashboard-hypothesis)
-      ("Answer"     ,ans  t :pad-right 2 :face gnosis-dashboard-answer)
-      ("Tags"       ,tags t :pad-right 2 :face gnosis-dashboard-tags)
-      ("Type"       ,type t :pad-right 2 :face gnosis-dashboard-type)
-      ("Due"        11    t)]))
+  "Fit Themata into WIDTH, reserving the date before optional metadata.
+Allow ten columns each for question and answer before adding Type,
+Tags and Hypothesis.  In smaller windows share what remains."
+  (let* ((gap (if (< width 32) 1 2))
+         (room (- width 2 (* 2 gap)))
+         (due (max 1 (min 11 (- room 2))))
+         (avail (- room due))
+         (full (- avail (* 3 gap)))
+         ;; Type costs 5 + 2, then Tags and Hypothesis cost 10 + 2 each.
+         (spare (- avail 20))
+         (type (when (>= spare 7) (min 7 (max 5 (/ (* full 8) 100)))))
+         (tags (when (>= spare 19) (min 22 (max 10 (/ (* full 17) 100)))))
+         (hyp (when (>= spare 31) (min 14 (max 10 (/ (* full 15) 100)))))
+         (main (- avail (cl-loop for size in (list type tags hyp) when size sum (+ size gap))))
+         (ans (if (< main 20) (max 1 (/ main 2)) (max 10 (/ (* main 45) 100))))
+         (keim (max 1 (- main ans))))
+    (delq nil
+          `(("Keimenon" 1 ,keim :gap ,gap :elide display :sort "trim(t.keimenon, char(34))")
+            ,(when hyp
+               `("Hypothesis" 2 ,hyp :gap ,gap :elide display :face gnosis-dashboard-hypothesis
+                 :sort "trim(t.hypothesis, '()' || char(34))"))
+            ("Answer" 3 ,ans :gap ,gap :elide display :face gnosis-dashboard-answer
+             :sort "trim(t.answer, '()' || char(34))")
+            ,(when tags
+               `("Tags" 4 ,tags :gap ,gap :elide display :face gnosis-dashboard-tags
+                 :sort ,(concat "trim(" gnosis-dashboard--themata-tags ", '()' || char(34))")))
+            ,(when type
+               `("Type" 5 ,type :gap ,gap :elide display :face gnosis-dashboard-type
+                 :sort "trim(t.type, char(34))"))
+            ("Due" 6 ,due :sort ,gnosis-dashboard--due-order)))))
 
-(defun gnosis-dashboard--set-column-format ()
-  "Set `tabulated-list-format' based on current window width."
-  (setf tabulated-list-format
-        (gnosis-dashboard--compute-column-format (window-width))))
-
-
-(defun gnosis-dashboard--chunk-size ()
-  "Entries per progressive chunk, at least 1."
-  (max 1 gnosis-dashboard-render-chunk-size))
-
-(defun gnosis-dashboard--rank (entries)
-  "Rank ENTRIES after those ranked already, for native unsorting.
-Native sorting indexes entry objects in `tabulated-list--original-order';
-entries made as their chunk is read take the collection's next ranks."
-  (let ((order tabulated-list--original-order))
-    (dolist (entry entries) (puthash entry (hash-table-count order) order))))
-
-(defun gnosis-dashboard--drop-gone (ids entries)
-  "Drop from the view's IDs those of IDS no entry of ENTRIES was made of:
-their themata are gone."
-  (unless (= (length ids) (length entries))
-    (let ((made (make-hash-table :test 'equal)) (gone (make-hash-table :test 'equal)))
-      (dolist (entry entries) (puthash (car entry) t made))
-      (dolist (id ids) (unless (gethash id made) (puthash id t gone)))
-      (setq gnosis-dashboard-themata-current-ids
-            (seq-remove (lambda (id) (gethash id gone)) gnosis-dashboard-themata-current-ids)))))
-
-(defun gnosis-dashboard--take-pending (count)
-  "Take the next COUNT pending rows off the suffix as table entries, made
-now when it holds IDs (`gnosis-dashboard--pending-build'), and rank them."
-  (let* ((rows (seq-take gnosis-dashboard--pending-entries count))
-         (build gnosis-dashboard--pending-build)
-         (entries (if build (funcall build rows) rows)))
-    (setq gnosis-dashboard--pending-entries (nthcdr count gnosis-dashboard--pending-entries))
-    (when build (gnosis-dashboard--drop-gone rows entries))
-    (gnosis-dashboard--rank entries)
-    entries))
-
-(defun gnosis-dashboard--finish-render (&optional keep-generation)
-  "Settle the collection before a synchronous mutation or sort.
-Pending IDs are read now.  Honor the active sort key and retire queued
-callbacks even if already fired.  KEEP-GENERATION is non-nil for an
-append callback completing this rendering."
-  (unless buffer-file-name
-    (let ((pending (and gnosis-dashboard--pending-entries
-                        (gnosis-dashboard--take-pending (length gnosis-dashboard--pending-entries)))))
-      (gnosis-dashboard--cancel-load keep-generation)
-      (when pending
-        ;; Sorting must own both spines, not a retained prefix or borrowed suffix.
-        (setq tabulated-list-entries (append tabulated-list-entries pending nil))
-        (if tabulated-list-sort-key
-            (gnosis-dashboard-table-print t)
-          (gnosis-dashboard-table-append pending))))))
-
-(defun gnosis-dashboard--progressive-render (entries gen &optional restore-id ids build)
-  "Render ENTRIES in bounded chunks for generation GEN.
-With BUILD, ENTRIES are the first chunk, made already, and IDS the rest,
-made into entries by BUILD a chunk at a time as each is appended.
-When RESTORE-ID is non-nil, select it once rendered unless the user moves.
-Appending or settling chunks preserves inputs and pending snapshots.
-`tabulated-list-entries' is mutable Emacs-owned view state; copy it for
-snapshots that must survive native table commands."
-  (unless buffer-file-name
-    (let* ((size (gnosis-dashboard--chunk-size))
-           (first-chunk (if build entries (seq-take entries size))))
-      ;; Native sorting indexes entry objects: one rank table for the
-      ;; whole collection, each entry ranked as it is made.
-      (setq-local tabulated-list--original-order (make-hash-table :test 'eq))
-      (gnosis-dashboard--rank first-chunk)
-      (setq tabulated-list-entries first-chunk
-            gnosis-dashboard--pending-entries (if build ids (nthcdr size entries))
-            gnosis-dashboard--pending-build build)
-      (gnosis-dashboard-table-print)
-      (when (and restore-id (assoc restore-id first-chunk))
-        (gnosis-dashboard--goto-id restore-id)
-        (setq restore-id nil))
-      (when gnosis-dashboard--pending-entries
-        (gnosis-dashboard--next-chunk gen restore-id gnosis-dashboard-timer-delay)))))
-
-(defvar gnosis-dashboard-retry-delay 1.0
-  "Seconds before a chunk whose rows could not be read is read again.")
-
-(defun gnosis-dashboard--next-chunk (gen restore-id delay)
-  "Append the current buffer's next chunk for generation GEN in DELAY
-seconds, restoring RESTORE-ID unless point moves meanwhile."
-  (setq gnosis-dashboard--timer
-        (run-with-timer delay nil #'gnosis-dashboard--append-chunk
-                        (current-buffer) gen restore-id (point))))
-
-(defun gnosis-dashboard--append-chunk (buffer gen &optional restore-id expected-point)
-  "Append the next owned chunk to BUFFER for generation GEN.
-Restore RESTORE-ID only if point still equals EXPECTED-POINT.  A chunk
-whose rows could not be read, the database locked say, stays pending:
-its themata are not gone, and it is read again after
-`gnosis-dashboard-retry-delay'."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (when (and (not buffer-file-name)
-                 (eq major-mode 'gnosis-dashboard-themata-mode)
-                 (= gen gnosis-dashboard--load-generation)
-                 (eq gnosis-dashboard--database gnosis-db)
-                 gnosis-dashboard--pending-entries)
-        (unless (eql (point) expected-point) (setq restore-id nil))
-        (setq gnosis-dashboard--timer nil)
-        (condition-case err
-            ;; Native header sorting may have reordered the rendered prefix.
-            ;; Settle and sort the collection rather than append out of order.
-            (if tabulated-list-sort-key
-                (gnosis-dashboard--finish-render t)
-              (gnosis-dashboard--append-next gen restore-id))
-          (sqlite-error
-           (message "Gnosis: reading the dashboard's rows failed, trying again: %s"
-                    (error-message-string err))
-           (gnosis-dashboard--next-chunk gen restore-id gnosis-dashboard-retry-delay)))))))
-
-(defun gnosis-dashboard--append-next (gen restore-id)
-  "Append the next chunk of pending rows for generation GEN, and schedule
-the one after it; select RESTORE-ID once its row is in."
-  (let ((chunk (gnosis-dashboard--take-pending (gnosis-dashboard--chunk-size))))
-    (gnosis-dashboard-table-append chunk)
-    (setq tabulated-list-entries (append tabulated-list-entries chunk))
-    (when (and restore-id (assoc restore-id chunk))
-      (gnosis-dashboard--goto-id restore-id)
-      (setq restore-id nil))
-    (when gnosis-dashboard--pending-entries
-      (gnosis-dashboard--next-chunk gen restore-id gnosis-dashboard-timer-delay))))
+(defun gnosis-dashboard--themata-redraw (&optional asked)
+  "Refit columns on a width change and redraw, passing ASKED to the list.
+Keep manual widths on other redraws, including explicit refreshes."
+  (when romacs-list-rows--source
+    (let ((width (romacs-list-columns (current-buffer))))
+      (unless (eql width romacs-list-drawn-width)
+        (setq romacs-list-rows-columns (gnosis-dashboard--compute-column-format width))))
+    (romacs-list-rows-redraw asked)))
 
 (defun gnosis-dashboard-output-themata (thema-ids &optional restore-id)
-  "Display THEMA-IDS in the gnosis dashboard.
-Only the first chunk's rows are read before the view shows; the rest
-are read a chunk at a time as they are appended
-\(`gnosis-dashboard-render-chunk-size').  Its read fails before the
-previous view is touched.  When RESTORE-ID is non-nil, select that row
-once rendered."
-  (cl-assert (listp thema-ids) t "`thema-ids' must be a list of thema ids.")
-  (let* ((database (gnosis--ensure-db))
-         (size (gnosis-dashboard--chunk-size))
-         (head (seq-take thema-ids size))
-         (entries (gnosis-dashboard--output-themata head)))
+  "Display THEMA-IDS in first occurrence order, or `all' in ID order.
+Select RESTORE-ID directly, even when it is beyond the first page."
+  (cl-assert (or (listp thema-ids) (eq thema-ids 'all)))
+  (let* ((db (gnosis--ensure-db))
+         (ids (if (eq thema-ids 'all) 'all
+                (gnosis-dashboard--existing-themata db (gnosis-dashboard--dedupe-ids thema-ids))))
+         (query (gnosis-dashboard--themata-query db ids)))
+    ;; Fail a locked or invalid query before replacing the previous view.
+    (romacs-rows-ask query nil 'first 1 #'ignore)
     (pop-to-buffer-same-window (gnosis-dashboard--buffer))
-    (gnosis-dashboard-themata-mode)
-    (gnosis-dashboard--set-column-format)
-    (tabulated-list-init-header)
-    (setq gnosis-dashboard--current '(:type themata)
-          gnosis-dashboard-themata-current-ids thema-ids
-          gnosis-dashboard--database database)
-    (gnosis-dashboard--drop-gone head entries)
-    (gnosis-dashboard--progressive-render
-     entries gnosis-dashboard--load-generation restore-id
-     (nthcdr size thema-ids) #'gnosis-dashboard--output-themata)))
+    (delay-mode-hooks
+      (gnosis-dashboard-themata-mode)
+      (setq gnosis-dashboard--current '(:type themata)
+            gnosis-dashboard-themata-current-ids ids
+            gnosis-dashboard--database db
+            gnosis-dashboard--rows-source-function #'gnosis-dashboard--themata-source
+            romacs-list-rows-columns
+            (gnosis-dashboard--compute-column-format (romacs-list-columns (current-buffer))))
+      (romacs-list-rows-show
+       (gnosis-dashboard--sql-source query #'gnosis-dashboard--themata-cells)
+       nil (and restore-id (or (eq ids 'all) (member restore-id ids))
+                (list restore-id (list restore-id) 0 0))))
+    (run-mode-hooks)))
 
 (defun gnosis-dashboard-view-all-themata ()
   "Display all themata and reset dashboard navigation history."
   (interactive)
-  (setq gnosis-dashboard--history nil)
-  (gnosis-dashboard-output-themata (gnosis-collect-thema-ids)))
+  (gnosis-dashboard-output-themata 'all)
+  (setq gnosis-dashboard--history nil))
 
 (defun gnosis-dashboard-bulk-link ()
   "Bulk link string in marked or all displayed themata."
