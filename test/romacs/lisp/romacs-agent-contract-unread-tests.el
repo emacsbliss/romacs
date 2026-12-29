@@ -116,6 +116,48 @@
     (should (equal (romacs-agent-history-audit) '((agy "future_update" 1))))
     (should-not (or timers issues))))
 
+(ert-deftest romacs-agent-contract-unread-cold-audit ()
+  "A reader with only the final driver loaded still audits the first run."
+  (romacs-agent-unread--fixture
+    (setenv "XDG_STATE_HOME" dir)
+    (let ((session (expand-file-name (concat "romacs/agents/" id) dir)))
+      (make-directory session t)
+      (with-temp-file (expand-file-name "manifest.json" session)
+        (insert "{\"startHarness\":\"claude\",\"harness\":\"codex\"}"))
+      (with-temp-file (expand-file-name "journal.jsonl" session)
+        (insert "{\"out\":{\"type\":\"FutureRecord\"}}\n"
+                "{\"note\":{\"type\":\"run\",\"harness\":\"codex\"}}\n"
+                "{\"out\":{\"method\":\"future/event\",\"params\":{}}}\n")))
+    (with-temp-buffer
+      (should (zerop (call-process
+                      (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch"
+                      "-l" "romacs-agent-history-read" "-l" "romacs-agent-codex"
+                      "--eval" "(let ((romacs-agent-providers nil))
+                                  (prin1 (list (mapcar #'car romacs-agent--drivers)
+                                               (romacs-agent-history-audit))))")))
+      (pcase-let ((`(,before ,rows) (read (buffer-string))))
+        (should (equal before '(codex)))
+        (should (member '(claude "FutureRecord" 1) rows))
+        (should (member '(codex "future/event" 1) rows))))))
+
+(ert-deftest romacs-agent-contract-unread-missing-driver ()
+  "An unregistered name is counted without disclosing it or borrowing a decoder."
+  (romacs-agent-unread--fixture
+    (make-directory (expand-file-name id dir))
+    (with-temp-file (expand-file-name (concat id "/journal.jsonl") dir)
+      (insert "{\"out\":{\"type\":\"Before\"}}\n"
+              "{\"note\":{\"type\":\"run\",\"harness\":\"SECRET\"}}\n"
+              "{\"out\":{\"type\":\"Foreign\"}}\n"
+              "{\"note\":{\"type\":\"run\",\"harness\":\"codex\"}}\n"
+              "{\"out\":{\"method\":\"future/event\",\"params\":{}}}\n"))
+    (dolist (start '("SECRET" "claude"))
+      (with-temp-file (expand-file-name (concat id "/manifest.json") dir)
+        (insert "{\"startHarness\":\"" start "\",\"harness\":\"codex\"}"))
+      (let ((rows (romacs-agent-history-audit)))
+        (should (member (list 'unknown "harness" (if (equal start "claude") 1 2)) rows))
+        (should (member '(codex "future/event" 1) rows))
+        (should-not (string-match-p "SECRET\\|Foreign" (prin1-to-string rows)))))))
+
 (ert-deftest romacs-agent-contract-unread-mixed-journal ()
   (romacs-agent-unread--fixture
     (make-directory (expand-file-name id dir))
@@ -190,6 +232,19 @@
       (should (<= (hash-table-count romacs-agent--audit-counts) 200))
       (should (= (gethash '(claude "overflow") romacs-agent--audit-counts) 57))
       (should-not (or timers issues)))))
+
+(ert-deftest romacs-agent-contract-unread-bounded-with-missing-driver ()
+  (romacs-agent-unread--fixture
+    (make-directory (expand-file-name id dir))
+    (with-temp-file (expand-file-name (concat id "/manifest.json") dir)
+      (insert "{\"harness\":\"SECRET\"}"))
+    (with-temp-file (expand-file-name (concat id "/journal.jsonl") dir)
+      (insert "unfinished"))
+    (cl-letf (((symbol-function 'romacs-agent-history--walk)
+               (lambda (&rest _) (romacs-agent-unread--many-names))))
+      (let ((rows (romacs-agent-history-audit)))
+        (should (assq 'unknown rows))
+        (should (<= (length rows) 200))))))
 
 (ert-deftest romacs-agent-contract-unread-bounded-with-extra-driver ()
   (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
