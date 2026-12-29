@@ -221,10 +221,10 @@ separator says it (`romacs-agent-log--doing')."
     (when-let* ((messages (plist-get event :messages)))
       (romacs-agent--received session messages (plist-get transition :seq)))
     (when (plist-get transition :begins)
-      (setf (romacs-agent-last-turn-cut session) nil
-            (romacs-agent-answering session) (plist-get transition :answering)
+      (setf (romacs-agent-answering session) (plist-get transition :answering)
             (romacs-agent-own-turn session) own))
-    (setf (romacs-agent-state session) 'running
+    (setf (romacs-agent-last-turn-cut session) (equal own romacs-agent--switch-report)
+          (romacs-agent-state session) 'running
           (romacs-agent-activity session) nil
           (romacs-agent-turn-start session) (plist-get event :time)
           (romacs-agent-input-seq session) (plist-get transition :seq))
@@ -242,7 +242,9 @@ when its parent has it already."
     (setf (romacs-agent-state session) 'idle
           (romacs-agent-activity session) nil
           (romacs-agent-reply session) (plist-get completed :reply)
-          (romacs-agent-last-turn-cut session) (plist-get completed :cut)
+          (romacs-agent-last-turn-cut session)
+          (or (plist-get completed :cut)
+              (and (romacs-agent-last-turn-cut session) (equal (romacs-agent-own-turn session) romacs-agent--switch-report)))
           (romacs-agent-failed session) (plist-get completed :failed)
           (romacs-agent-limited session) (plist-get completed :limited)
           (romacs-agent-turns session) (plist-get completed :turns)
@@ -454,8 +456,7 @@ A new run can be the first evidence that the earlier supervisor died."
   "Apply a `renewed' EVENT to SESSION and discard the old turn."
   (when (or (romacs-agent-interrupted session) (romacs-agent--run-cut-p session))
     (romacs-agent--apply-driver-state session '(:turn-open nil))
-    (setf (romacs-agent-input-seq session) nil (romacs-agent-interrupted session) nil
-          (romacs-agent-last-turn-cut session) t))
+    (setf (romacs-agent-input-seq session) nil (romacs-agent-interrupted session) nil))
   (setf (romacs-agent-harness-session session) (plist-get event :to)
         ;; A cleared conversation has no brief to carry.
         (romacs-agent-brief session)

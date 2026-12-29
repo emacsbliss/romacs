@@ -57,7 +57,7 @@
 
 (ert-deftest romacs-agent-session-brief-on-first-work-only ()
   (dolist (driver '(claude codex agy))
-    (dolist (own (list romacs-agent--limit-continue romacs-agent--renew-continuation nil))
+    (dolist (own (list romacs-agent--limit-continue romacs-agent--renew-continuation "switch-report" nil))
       (romacs-agent-session-tests--with driver
         (let ((romacs-agent-renew-summary 'selection) outcome)
           (setf (romacs-agent-limited session) '(:provider "spent"))
@@ -306,7 +306,7 @@
           (should (string-search "original task" wire))
           (should (string-suffix-p romacs-agent-switch-after-cut wire))
           (let ((own (gethash "romacsOwn" (cdar written))))
-            (should (equal own romacs-agent--renew-continuation))
+            (should (equal own "switch-report"))
             (romacs-agent--raise session (list :type 'input :text wire :own own :seq 20
                                                :request (gethash "romacsRequest" (cdar written))))
             (romacs-agent--raise session '(:type done :text "Work stopped" :seq 21))

@@ -112,10 +112,11 @@ the turn it was sent into.  The driver decides when it can steer."
 (defun romacs-agent--renewal-item (session)
   "The fallback message of SESSION's automatic renewal, when it may go."
   (when-let* ((prompt (romacs-agent--pending-renewal-input session))
+              (state (romacs-agent-driver-state session))
               (item (romacs-agent-item
-                     prompt :kind 'next :own romacs-agent--renew-continuation
-                     :user (plist-get (romacs-agent-driver-state session) :renew-user)
-                     :messages (plist-get (romacs-agent-driver-state session) :renew-messages)
+                     prompt :kind 'next :own (or (plist-get state :renew-own) romacs-agent--renew-continuation)
+                     :user (plist-get state :renew-user)
+                     :messages (plist-get state :renew-messages)
                      :valid (lambda ()
                               (and (not (romacs-agent-queue session))
                                    (equal prompt (romacs-agent--pending-renewal-input session))))))

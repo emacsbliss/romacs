@@ -128,13 +128,19 @@ enum ClaudeInit {
 enum TurnState {
     Open,
     OpenAfterRefusal,
+    // Reporting a cut leaves it in force until another input arrives.
+    Reporting,
     Closed,
     Cut,
 }
 
 impl TurnState {
     fn is_open(self) -> bool {
-        matches!(self, Self::Open | Self::OpenAfterRefusal)
+        matches!(self, Self::Open | Self::OpenAfterRefusal | Self::Reporting)
+    }
+
+    fn cut(self) -> bool {
+        matches!(self, Self::Reporting | Self::Cut)
     }
 
     fn closed(cut: bool) -> Self {
@@ -215,7 +221,8 @@ impl StatusTracker {
         self.last_request = self.last_request.max(request);
         let resolved_ask = answer_id(payload).and_then(|id| self.resolve_ask(&id));
         dirty |= resolved_ask.is_some();
-        if payload.get("method").and_then(Json::as_str) == Some("session/prompt") {
+        let prompt = payload["method"] == "session/prompt";
+        if prompt {
             let id = payload.get("id").and_then(Json::as_str).map(ToOwned::to_owned);
             if let Some(old) = self.active_prompt.take()
                 && id.as_deref() != Some(old.as_str())
@@ -225,10 +232,16 @@ impl StatusTracker {
                 self.superseded_prompts.truncate(16);
             }
             self.active_prompt = id;
+        }
+        let input = is_input_turn_start(payload);
+        if prompt || (input && !self.turn.is_open()) {
             self.begin_turn(seq);
+            if payload["romacsOwn"] == "switch-report" {
+                self.turn = TurnState::Reporting;
+            }
             dirty = true;
-        } else if !self.turn.is_open() && is_input_turn_start(payload) {
-            self.begin_turn(seq);
+        } else if self.turn == TurnState::Reporting && (input || payload["method"] == "turn/steer") {
+            self.turn = TurnState::Open;
             dirty = true;
         }
         (dirty, resolved_ask)
@@ -367,7 +380,8 @@ impl StatusTracker {
 
     fn finish_turn(&mut self, seq: u64, payload: &Json) {
         self.done_seq = seq;
-        self.turn = TurnState::closed(self.turn != TurnState::OpenAfterRefusal && classify::turn_cut(payload));
+        let interrupted = self.turn != TurnState::OpenAfterRefusal && classify::turn_cut(payload);
+        self.turn = TurnState::closed(self.turn == TurnState::Reporting || interrupted);
         self.turns = self.turns.saturating_add(1);
         if let Some(reason) = result_error(payload) {
             self.failed = Some(reason);
@@ -406,7 +420,7 @@ impl StatusTracker {
             "seq": self.seq,
             "seqReserved": self.seq_reserved,
             "turnSeq": self.last_turn_seq,
-            "lastTurnCut": self.turn == TurnState::Cut,
+            "lastTurnCut": self.turn.cut(),
             "doneSeq": self.done_seq,
             "turns": self.turns,
             "attention": self.attention.len(),

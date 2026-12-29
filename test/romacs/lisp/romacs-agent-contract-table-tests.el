@@ -175,18 +175,19 @@ Saved lines are native records or the symbol journal for replay."
 
 (ert-deftest romacs-agent-contract-table-handover ()
   "The live driver and the restored host status must agree on the default prompt."
-  (pcase-dolist (`[,name ,cut ,outputs]
+  (pcase-dolist (`[,name ,cut ,records]
                  (with-temp-buffer
                    (insert-file-contents romacs-agent-table--ends-file)
                    (append (json-parse-buffer :false-object nil :null-object :null) nil)))
-    (ert-info ((json-serialize outputs))
+    (ert-info ((json-serialize records))
       (let* ((driver (intern name))
-             (done (1+ (length outputs)))
+             (done (length records))
              (session (romacs-agent--make :id "live" :harness driver :provider name))
              (restored (romacs-agent--make :id "restored" :harness driver :provider name))
              (romacs-agent-event-functions nil))
-        (dolist (record (romacs-agent-table--records session (cons 'ask (append outputs nil))))
-          (romacs-agent--record session record))
+        (cl-loop for record across records for seq from 1 do
+                 (puthash "seq" seq record)
+                 (romacs-agent--record session record))
         (should (= (romacs-agent-completed-seq session) done))
         (romacs-agent--apply-status restored (romacs-mcp--object "turnSeq" 1 "doneSeq" done "lastTurnCut" cut))
         (dolist (s (list session restored))

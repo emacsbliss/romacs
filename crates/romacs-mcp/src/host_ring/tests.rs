@@ -694,27 +694,27 @@ fn handover_keeps_the_last_turn_outcome_across_an_idle_restart() {
     let cases: Vec<(String, bool, Vec<Json>)> = serde_json::from_str(include_str!(
         "../../../../test/romacs/lisp/romacs-agent-handover-resources/ends.json"
     )).unwrap();
-    for (harness, cut, outputs) in cases {
+    for (harness, cut, records) in cases {
         let dir = temp_dir("handover");
-        let start = match harness.as_str() {
-            "agy" => json!({"method":"session/prompt","id":"session/prompt:1"}),
-            "codex" => json!({"method":"turn/start"}),
-            _ => json!({"type":"user"}),
-        };
         let mut store = RingStore::open(&dir, None, 0, harness.clone(), "first".into()).unwrap();
-        keep_one(&mut store, 1, "in", &start);
-        let mut seq = 1;
-        for out in &outputs {
+        let mut seq = 0;
+        for record in &records {
             seq += 1;
-            keep_one(&mut store, seq, "out", out);
+            let kind = if record.get("in").is_some() { "in" } else { "out" };
+            keep_one(&mut store, seq, kind, &record[kind]);
+            if kind == "in" {
+                assert_eq!(store.ack_json(1, true, "ring")["lastTurnCut"], record["in"]["romacsOwn"] == "switch-report");
+            }
         }
         let status = read_json(&dir, "status.json");
-        assert_eq!(status["doneSeq"], seq, "{outputs:?}");
-        assert_eq!(status["lastTurnCut"], cut, "{outputs:?}");
+        assert_eq!(status["doneSeq"], seq, "{records:?}");
+        assert_eq!(status["lastTurnCut"], cut, "{records:?}");
         let mut next = RingStore::open(&dir, None, seq, harness, "next".into()).unwrap();
-        assert_eq!(read_json(&dir, "status.json")["lastTurnCut"], cut, "{outputs:?}");
+        assert_eq!(read_json(&dir, "status.json")["lastTurnCut"], cut, "{records:?}");
+        let mut start = records[0]["in"].clone();
+        start.as_object_mut().unwrap().remove("romacsOwn");
         keep_one(&mut next, seq + 1, "in", &start);
-        assert_eq!(read_json(&dir, "status.json")["lastTurnCut"], false, "{outputs:?}");
+        assert_eq!(read_json(&dir, "status.json")["lastTurnCut"], false, "{records:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

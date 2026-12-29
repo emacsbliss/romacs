@@ -647,8 +647,8 @@ a digest of its identity, UUID-shaped."
 keeps across runs, including the renewal kind until its first request."
   (let ((old (romacs-agent-driver-state session)))
     (append state
-            (cl-loop for key in '(:rolled-back :resume-at :renew-block :renew-kind :renew-continuation :renew-user :renew-messages
-                                  :checkpoint-ready :checkpoint-record :checkpoint-attempt)
+            (cl-loop for key in '(:rolled-back :resume-at :renew-block :renew-kind :renew-continuation
+                                  :renew-own :renew-user :renew-messages :checkpoint-ready :checkpoint-record :checkpoint-attempt)
                      when (plist-member old key) append (list key (plist-get old key))))))
 
 (defun romacs-agent--steer-deferred-p (session)

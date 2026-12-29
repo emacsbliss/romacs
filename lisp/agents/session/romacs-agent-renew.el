@@ -257,7 +257,8 @@ RENEWED means the turns counted may all precede the last renewal."
 
 (defun romacs-agent-renew--target-fields (target)
   "TARGET (`romacs-agent-renew''s) as a renew note's fields."
-  (list "userContinue" (or (plist-get target :user) :false)
+  (list "romacsOwn" (or (plist-get target :own) :null)
+        "userContinue" (or (plist-get target :user) :false)
         "continueFrom" (if-let* ((sender (plist-get target :sender))) (romacs-agent--message-json sender) :null)
         "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
         "model" (or (plist-get target :model) :null) "effort" (or (plist-get target :effort) :null)))
@@ -342,9 +343,12 @@ an item with its sender or a Romacs prompt if no message waits.  With
 neither, use `romacs-agent-switch-prompt'.  THEN receives the outcome."
   (let* ((instance (or (if (symbolp provider) (romacs-agent-pool-pick provider) (romacs-agent--configured provider))
                        (user-error "No agent provider %s" provider)))
-         (item (if (consp next) next (romacs-agent-item (or next (romacs-agent-switch-prompt session))))))
+         (item (cond ((consp next) next)
+                     (next (romacs-agent-item next))
+                     (t (romacs-agent-switch-default-item session)))))
     (romacs-agent-renew session "switch" then (romacs-agent-item-text item)
                         (list :harness (plist-get instance :harness) :provider (plist-get instance :name)
+                              :own (romacs-agent-item-own item)
                               :user (romacs-agent-item-user item) :sender (car (romacs-agent-item-messages item))
                               :model model :effort effort))))
 

@@ -246,7 +246,8 @@
         (romacs-agent-queue-recovery-tests--report session)
         (when restart
           (romacs-agent--write-json (expand-file-name "status.json" dir)
-                                    (romacs-mcp--object "state" "exited" "seq" 7 "turnSeq" 5 "doneSeq" 6 "turns" 3))
+                                    (romacs-mcp--object "state" "exited" "seq" 7 "turnSeq" 5 "doneSeq" 6 "turns" 3
+                                                       "lastTurnCut" t))
           (clrhash romacs-agent--sessions)
           (setq session (romacs-agent--load dir)))
         (should-not (romacs-agent-brief-text session))
@@ -256,7 +257,19 @@
         (should (eq (car outcome) :done))
         (let ((brief (romacs-agent-brief-text session)))
           (should (length= (split-string brief "original request") 2))
-          (should (string-search "Work stopped" brief)))))))
+          (should (string-search "Work stopped" brief)))
+        (romacs-agent--note session (romacs-mcp--object "type" "run" "harness" "codex"))
+        (romacs-agent-test-attach session t)
+        (setf (romacs-agent-state session) 'idle)
+        (unwind-protect
+            (let (writes)
+              (cl-letf (((symbol-function 'romacs-agent--line)
+                         (lambda (_ wire _record) (push wire writes))))
+                (romacs-agent--dispatch session))
+              (should (length= writes 1))
+              (let ((text (romacs-agent--text-of (map-nested-elt (car writes) '("params" "input")))))
+                (should (string-suffix-p romacs-agent-switch-after-cut text))))
+          (delete-process (romacs-agent-connection session)))))))
 
 (ert-deftest romacs-agent-queue-switch-before-log-flush ()
   (romacs-agent-queue-recovery-tests--switch 'claude

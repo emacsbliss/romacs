@@ -168,11 +168,11 @@ THEN, when given, is called once written."
 (defun romacs-agent--record-echo (session input)
   "Remember that the supervisor journaled INPUT for SESSION."
   (cl-incf (romacs-agent-inputs session))
-  ;; A cold summary replays its last turns alone: request ids go on past
-  ;; the prompts it skipped, which this one's id is above.
-  (let ((request (and (hash-table-p input) (gethash "romacsRequest" input))))
-    (when (integerp request)
-      (setf (romacs-agent-inputs session) (max (romacs-agent-inputs session) request))))
+  (when-let* ((request (and (hash-table-p input) (gethash "romacsRequest" input))) ((integerp request)))
+    ;; A cold summary skips older prompts. Count past their request ids.
+    (setf (romacs-agent-inputs session) (max (romacs-agent-inputs session) request))
+    ;; A steer counts as input even if it is displayed after the result.
+    (setf (romacs-agent-last-turn-cut session) nil))
   (when (and (hash-table-p input) (eq (gethash "romacsBrief" input) t))
     (setf (romacs-agent-brief session) nil))
   ;; An interrupt written before a startup line is echoed does not clear it.

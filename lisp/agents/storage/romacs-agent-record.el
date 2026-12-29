@@ -126,18 +126,20 @@ A Codex steer belongs to the turn that was already in progress."
          '(:rolled-back t :resume-at nil))
         ((romacs-agent--note-p record "renew")
          (let* ((note (gethash "note" record))
-                (prompt (gethash "continue" note)))
+                (prompt (gethash "continue" note))
+                (own (gethash "romacsOwn" note)))
            (list :rolled-back t :resume-at nil
                  :renew-kind (cond ((stringp (gethash "harness" note)) 'switch)
                                    ((equal (gethash "why" note) "clear") 'clear))
                  :renew-continuation (and (stringp prompt) prompt)
+                 :renew-own (and (stringp own) own)
                  :renew-user (eq (gethash "userContinue" note) t)
                  :renew-messages (when-let* ((sender (gethash "continueFrom" note)) ((hash-table-p sender)))
                                    (list (plist-put (romacs-agent--message-of sender nil) :text prompt)))
                  :checkpoint-ready (romacs-agent--value (gethash "checkpoint" note)))))
         ((romacs-agent--record-request record)
          (if (eq (gethash "romacsBrief" (gethash "in" record)) t)
-             '(:rolled-back nil :renew-kind nil :renew-continuation nil :renew-user nil :renew-messages nil)
+             '(:rolled-back nil :renew-kind nil :renew-continuation nil :renew-own nil :renew-user nil :renew-messages nil)
            '(:rolled-back nil :renew-kind nil)))))
 
 (defun romacs-agent--record-prompt (input kept)
@@ -197,7 +199,7 @@ A turn past DONE in a dead host's file was cut even without a result.
 On attachment that same cursor names the turn still running."
   (let ((turn (gethash "turnSeq" status)))
     (if (and (integerp turn) (> turn done))
-        (if (gethash "attached" status) :false t)
+        (if (gethash "attached" status) (or (gethash "lastTurnCut" status) :false) t)
       (gethash "lastTurnCut" status))))
 
 (defun romacs-agent--record-exit (state status)
