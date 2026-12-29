@@ -1,0 +1,80 @@
+[
+  ["repeat limit", "claude", true, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1,"romacsOwn":"switch-report"}},
+    {"out":{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}},
+    {"out":{"type":"result","subtype":"error_during_execution","api_error":"usage_limit_reached","is_error":true}},
+    {"out":{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}},
+    {"out":{"type":"result","subtype":"error_during_execution","api_error":"usage_limit_reached","is_error":true}}
+  ]],
+  ["duplicate completion", "codex", true, [
+    {"in":{"method":"turn/start","id":"1","params":{"input":[{"type":"text","text":"Ask"}]},"romacsRequest":1,"romacsOwn":"switch-report"}},
+    {"out":{"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}}},
+    {"out":{"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}}}
+  ]],
+  ["late steer after report", "codex", false, [
+    {"in":{"method":"turn/start","id":"1","params":{"input":[{"type":"text","text":"Ask"}]},"romacsRequest":1,"romacsOwn":"switch-report"}},
+    {"out":{"method":"turn/completed","params":{"turn":{"id":"t","status":"completed"}}}},
+    {"in":{"method":"turn/steer","id":"2","params":{"input":[{"type":"text","text":"Ask"}],"clientUserMessageId":"2","expectedTurnId":"t"},"romacsRequest":2}}
+  ]],
+  ["late steer after interruption", "codex", false, [
+    {"in":{"method":"turn/start","id":"1","params":{"input":[{"type":"text","text":"Ask"}]},"romacsRequest":1}},
+    {"out":{"method":"turn/completed","params":{"turn":{"id":"t","status":"interrupted","error":null}}}},
+    {"in":{"method":"turn/steer","id":"2","params":{"input":[{"type":"text","text":"Ask"}],"clientUserMessageId":"2","expectedTurnId":"t"},"romacsRequest":2}}
+  ]],
+  ["refusal before steer", "claude", true, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
+    {"out":{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}},
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":2}},
+    {"out":{"type":"result","subtype":"error_during_execution","terminal_reason":"aborted_tools","is_error":true,"errors":["[ede_diagnostic] result_type=sample"]}}
+  ]],
+  ["API error before steer", "claude", true, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
+    {"out":{"type":"assistant","error":"authentication_failed","message":{"content":[]}}},
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":2}},
+    {"out":{"type":"result","subtype":"error_during_execution","terminal_reason":"aborted_tools","is_error":true,"errors":["[ede_diagnostic] result_type=sample"]}}
+  ]],
+  ["API error on the abort itself", "claude", false, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
+    {"out":{"type":"result","subtype":"error_during_execution","terminal_reason":"aborted_tools","is_error":true,"api_error":"server_error"}}
+  ]],
+  ["self-start after report", "claude", true, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1,"romacsOwn":"switch-report"}},
+    {"out":{"type":"result","subtype":"success","is_error":false}},
+    {"out":{"type":"system","subtype":"init","session_id":"same"}},
+    {"out":{"type":"result","subtype":"success","is_error":false}}
+  ]],
+  ["self-start after interruption", "claude", true, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
+    {"out":{"type":"result","subtype":"error_during_execution","terminal_reason":"aborted_tools","is_error":true,"errors":["[ede_diagnostic] result_type=sample"]}},
+    {"out":{"type":"system","subtype":"init","session_id":"same"}},
+    {"out":{"type":"result","subtype":"success","is_error":false}}
+  ]],
+  ["repeated end after refusal", "claude", false, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
+    {"out":{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}},
+    {"out":{"type":"result","subtype":"error_during_execution","terminal_reason":"aborted_tools","is_error":true,"errors":["[ede_diagnostic] result_type=sample"]}},
+    {"out":{"type":"result","subtype":"error_during_execution","terminal_reason":"aborted_tools","is_error":true,"errors":["[ede_diagnostic] result_type=sample"]}}
+  ]],
+  ["lost run after refusal", "claude", true, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
+    {"out":{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}},
+    {"exit":1}
+  ]],
+  ["lost run then completion", "claude", true, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
+    {"exit":1},
+    {"out":{"type":"result","subtype":"success","is_error":false}}
+  ]],
+  ["idle exit after success", "claude", false, [
+    {"in":{"type":"user","message":{"role":"user","content":"Ask"},"romacsRequest":1}},
+    {"out":{"type":"result","subtype":"success","is_error":false}},
+    {"exit":1}
+  ]],
+  ["rejected steer after interruption", "codex", false, [
+    {"in":{"id":"turn/start:1","method":"turn/start","params":{"input":[{"text":"Ask","type":"text"}],"threadId":"th"},"romacsRequest":1}},
+    {"out":{"method":"turn/started","params":{"threadId":"th","turn":{"id":"t"}}}},
+    {"out":{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"t","status":"interrupted"}}}},
+    {"in":{"id":"turn/steer:2","method":"turn/steer","params":{"clientUserMessageId":"turn/steer:2","expectedTurnId":"t","input":[{"text":"wait","type":"text"}],"threadId":"th"},"romacsRequest":2}},
+    {"out":{"error":{"message":"turn ended"},"id":"turn/steer:2"}}
+  ]]
+]

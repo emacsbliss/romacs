@@ -223,6 +223,22 @@ its parent's last, else the first from someone other than itself."
 (defconst romacs-agent--switch-report "switch-report"
   "The romacsOwn value of a report after a cut, which does not resume work.")
 
+(defun romacs-agent--handover-next (state event &optional value)
+  "Fold EVENT into handover STATE, as in the host's Handover::after.
+An input's VALUE is its origin, an end's is whether it was cut short.
+Only an input replaces the decision. Losing an open turn counts as a
+cut even after a refusal."
+  (pcase event
+    ('input (and (equal value romacs-agent--switch-report) 'cut))
+    ('refusal (or state 'refused))
+    ('end (or state (and value 'cut)))
+    ('lost-run 'cut)))
+
+(defun romacs-agent--handover-record (session event &optional value)
+  "Record EVENT and VALUE for SESSION's next handover."
+  (setf (romacs-agent-handover session)
+        (romacs-agent--handover-next (romacs-agent-handover session) event value)))
+
 (defconst romacs-agent--limit-continue "limit-continue"
   "The romacsOwn value of the turn that goes on from a turn stopped at
 its usage limit, once it has moved or its limit has reset.")

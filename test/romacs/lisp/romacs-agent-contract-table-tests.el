@@ -168,32 +168,81 @@ Saved lines are native records or the symbol journal for replay."
       (romacs-agent-table--check harness fact (or history want)
                                  (romacs-agent-table--history harness saved records)))))
 
-(defconst romacs-agent-table--ends-file
-  (expand-file-name "romacs-agent-handover-resources/ends.json"
-                    (file-name-directory (or load-file-name buffer-file-name)))
-  "The same turn ends that romacs-agent-host folds into status.json.")
+(defconst romacs-agent-table--handover-directory
+  (expand-file-name "romacs-agent-handover-resources" (file-name-directory (or load-file-name buffer-file-name))))
+
+(defun romacs-agent-table--cases (file)
+  "Read FILE, the same records that romacs-agent-host folds into status.json."
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name file romacs-agent-table--handover-directory))
+    (append (json-parse-buffer :false-object nil :null-object :null) nil)))
+
+(defun romacs-agent-table--fold (session records)
+  (cl-loop for record across records for seq from 1 do
+           (puthash "seq" seq record)
+           (romacs-agent--record session record)))
 
 (ert-deftest romacs-agent-contract-table-handover ()
   "The live driver and the restored host status must agree on the default prompt."
-  (pcase-dolist (`[,name ,cut ,records]
-                 (with-temp-buffer
-                   (insert-file-contents romacs-agent-table--ends-file)
-                   (append (json-parse-buffer :false-object nil :null-object :null) nil)))
+  (pcase-dolist (`[,name ,cut ,records] (romacs-agent-table--cases "ends.json"))
     (ert-info ((json-serialize records))
       (let* ((driver (intern name))
              (done (length records))
              (session (romacs-agent--make :id "live" :harness driver :provider name))
              (restored (romacs-agent--make :id "restored" :harness driver :provider name))
              (romacs-agent-event-functions nil))
-        (cl-loop for record across records for seq from 1 do
-                 (puthash "seq" seq record)
-                 (romacs-agent--record session record))
+        (romacs-agent-table--fold session records)
         (should (= (romacs-agent-completed-seq session) done))
         (romacs-agent--apply-status restored (romacs-mcp--object "turnSeq" 1 "doneSeq" done "lastTurnCut" cut))
         (dolist (s (list session restored))
           (let ((item (romacs-agent-verdict--switch-item s nil)))
             (should (equal (romacs-agent-item-text item)
                            (if cut romacs-agent-switch-after-cut romacs-agent-switch-default)))))))))
+
+(ert-deftest romacs-agent-contract-table-handover-sequences ()
+  "A cut survives until the next input, even across a harness's own turns."
+  (pcase-dolist (`[,name ,harness ,cut ,records] (romacs-agent-table--cases "sequences.json"))
+    (ert-info (name)
+      (let ((session (romacs-agent--make :id "live" :harness (intern harness) :provider harness))
+            (romacs-agent-event-functions nil))
+        (romacs-agent-table--fold session records)
+        (should (equal (romacs-agent-switch-prompt session)
+                       (if cut romacs-agent-switch-after-cut romacs-agent-switch-default)))))))
+
+(defun romacs-agent-table--aborted (session code)
+  "An API failure with CODE followed by a Claude abort carrying diagnostics."
+  (romacs-agent-table--records
+   session (list 'ask (romacs-mcp--object "type" "assistant" "error" code "message" (romacs-mcp--object "content" []))
+                 (romacs-mcp--object "type" "result" "subtype" "error_during_execution" "is_error" t
+                                     "terminal_reason" "aborted_tools" "errors" ["[ede_diagnostic] result_type=sample"]))))
+
+(ert-deftest romacs-agent-contract-table-attach-after-refusal ()
+  "The host reports a cut flag, but only replay says a refusal preceded the abort."
+  (let ((session (romacs-agent--make :id "live" :harness 'claude :provider "claude"))
+        (romacs-agent-event-functions nil))
+    (pcase-let ((`(,start ,refusal ,end) (romacs-agent-table--aborted session "server_error")))
+      (romacs-agent--record-from-disk session start)
+      (romacs-agent--record-from-disk session refusal)
+      (romacs-agent--apply-status session (romacs-mcp--object "attached" 1 "turnSeq" 1 "doneSeq" 0 "lastTurnCut" :false))
+      (romacs-agent--record session end)
+      (should (equal (romacs-agent-switch-prompt session) romacs-agent-switch-default)))))
+
+(ert-deftest romacs-agent-contract-table-claude-abort-after-api-error ()
+  "The API failure wins for switching. The result diagnostic is not a reply."
+  (let* ((session (romacs-agent--make :id "live" :harness 'claude :provider "claude"))
+         (records (romacs-agent-table--aborted session "authentication_failed"))
+         (live nil)
+         (romacs-agent-event-functions (list (lambda (_ event) (push (romacs-agent-reply-author 'claude event) live)))))
+    (dolist (record records) (romacs-agent--record session record))
+    (should (equal (romacs-agent-switch-prompt session) romacs-agent-switch-default))
+    (dolist (events (list (nreverse live) (romacs-agent-table--history 'claude 'journal records)))
+      (let ((chat (romacs-agent-verdict--chat 'claude events))
+            (turn (car (last (romacs-agent-task-read-items events "activity"))))
+            (item (car (last (romacs-agent-handoff-items events)))))
+        (should (string-search "Interrupted" chat))
+        (should-not (string-search "ede_diagnostic" chat))
+        (should (equal (plist-get turn :text) "Interrupted"))
+        (should (equal (plist-get item :text) "Error: Interrupted"))))))
 
 (ert-deftest romacs-agent-contract-table-claude-abort ()
   "Only the execution result's terminal reason identifies an interruption."

@@ -80,7 +80,7 @@ messages before it that are not taken yet (`romacs-agent--claude-sent')."
                     ;; Spoken to before any initialize: a run of before, ready as
                     ;; it is.  A refusal reported before it was another turn's.
                     (list :type 'handshake
-                          :state (append (list :spoken t :refused nil)
+                          :state (append (list :spoken t :refused nil :api-error nil)
                                          (and unnamed (romacs-agent--claude-naming text))
                                          (romacs-agent--claude-sent line text sent))))))
     ("control_request"
@@ -304,13 +304,12 @@ cache, it reports none) or does not say."
 (defun romacs-agent--claude-result-events (line api-error refused model)
   "Decode result LINE for MODEL with the turn's API-ERROR code and REFUSED flag."
   (let* ((reason (gethash "terminal_reason" line))
-         (interrupted (and (not api-error) (not (romacs-agent--value (gethash "api_error" line)))
-                           (equal (gethash "subtype" line) "error_during_execution")
+         (interrupted (and (equal (gethash "subtype" line) "error_during_execution")
                            (stringp reason) (string-prefix-p "aborted_" reason))))
     (list (list :type 'done :cost (gethash "total_cost_usd" line)
                 :error (eq (gethash "is_error" line) t)
                 :text (and (gethash "result" line) (romacs-agent--required-field line "result" 'claude))
-                :interrupted interrupted
+                :interrupted interrupted :api-error (romacs-agent--value (gethash "api_error" line))
                 ;; Its account's sign-in refused.
                 :failure (and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed")
                               'authentication)

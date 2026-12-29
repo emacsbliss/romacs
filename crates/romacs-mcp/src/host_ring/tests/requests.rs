@@ -35,7 +35,7 @@ fn agy_retires_only_the_ended_prompts_permissions() {
     assert_eq!(read_status(&dir)["attention"], 3);
     keep_one(&mut ring, 6, "out", &cancel("session/prompt:1"));
     assert_eq!(read_status(&dir)["attention"], 2);
-    assert!(ring.status.turn.is_open());
+    assert!(ring.status.in_turn);
     assert!(ring.status.asks.contains_key("second"));
     keep_one(&mut ring, 7, "out", &cancel("session/prompt:2"));
     assert_eq!(read_status(&dir)["attention"], 1);
