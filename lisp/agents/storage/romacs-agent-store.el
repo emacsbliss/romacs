@@ -155,6 +155,8 @@ uncounted (`romacs-agent--turns-partial') when ROW says none."
                          (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
                  (intern (or state "detached")) last cost input (or done 0) seen settled (and (eql failed 1) 'stored) mode used window
                  offer native created ended)))
+    (when (eq (romacs-agent-state session) 'cancelled)
+      (setf (romacs-agent-state session) 'ended (romacs-agent-cancelled session) t))
     (if turns (setf (romacs-agent-turns session) turns)
       (puthash session 0 romacs-agent--turns-partial))
     session))

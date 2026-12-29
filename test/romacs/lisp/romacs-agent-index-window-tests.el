@@ -14,6 +14,25 @@
 (require 'romacs-agent-board)
 (require 'romacs-agent-test-index)
 
+(ert-deftest romacs-agent-board-cancelled-root-does-not-return-to-needs-you-on-unload ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-test-index-with-no-sqlite
+      (let* ((cancelled (romacs-agent-test-index-seed root 1 harness 'ended :marker 'cancelled :status "ended" :seen 2))
+             (id (romacs-agent-id cancelled))
+             (read (romacs-agent-test-index-seed root 2 harness 'ended :marker 'stopped)))
+        (setf (romacs-agent-cancelled cancelled) t)
+        (romacs-agent-index-compare t)
+        (dolist (loaded '(t nil))
+          (if loaded (puthash id cancelled romacs-agent--sessions) (remhash id romacs-agent--sessions))
+          (with-temp-buffer
+            (romacs-agent-board-mode)
+            (romacs-agent-board--render (current-buffer) 60)
+            (should (equal (mapcar (lambda (row) (list (plist-get row :id) (plist-get row :section)))
+                                   romacs-agent-board--rows)
+                           (list (list (romacs-agent-id read) 'needs) (list id "/work/same"))))
+            (should (string-search "1 needs you" (substring-no-properties header-line-format)))))
+        (should (equal (caar (plist-get (romacs-agent-index-window 1) :rows)) (romacs-agent-id read)))))))
+
 (defun romacs-agent-index-window-tests--any (&rest values)
   "One of VALUES, by chance."
   (nth (random (length values)) values))
@@ -88,6 +107,7 @@ loaded, and those that wait on the user or a worker with all above them."
         (when (and (not (gethash id romacs-agent--sessions))
                    (or (gethash id romacs-agent-ui--unloaded-waiting)
                        (and (not (eql (romacs-agent-summary-settled-seq summary) -1))
+                            (not (romacs-agent-summary-cancelled summary))
                             (or (romacs-agent-summary-failed summary)
                                 (memq (romacs-agent-summary-state summary) '(starting running waiting-approval))))))
           (while (and id (not (member id climbed)) (not (gethash id romacs-agent--sessions)))
