@@ -190,6 +190,21 @@ fn a_resize_during_the_wait_resizes_and_waits_on() {
     assert_eq!((native.width, native.height), (1000, 700));
 }
 
+/// A read goes on through a window too small for the frame's windows, and
+/// they have their sizes back at the size before.
+#[test]
+fn a_resize_below_the_windows_least_keeps_the_read_and_their_sizes() {
+    let resize = |width, height| HostEvent::Resize { width, height, scale: 1.0 };
+    let key = |c| HostEvent::Key(CommandEvent::Character(c));
+    let mut vm = waiting(vec![resize(800, 600), key(120), resize(10, 30), key(121), resize(800, 600), key(122)]);
+    vm.eval_source("(progn (setq upper (selected-window)) (set-window-new-pixel upper 290) (setq lower (split-window-internal upper 290 nil 0.5)))").unwrap();
+    let edges = "(list (romacs--read-host-event) (window-pixel-height upper) (window-pixel-top lower) (window-pixel-height lower))";
+    let [before, clipped, after] = [(); 3].map(|()| shown(&mut vm, edges));
+    assert_eq!(before, "(120 290 290 290)");
+    assert_eq!(clipped, "(121 290 290 290)");
+    assert_eq!(after, "(122 290 290 290)");
+}
+
 /// A closed frame ends the wait with `quit`, its data telling it from a
 /// C-g's, and the host is back afterwards.
 #[test]

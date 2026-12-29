@@ -29,7 +29,7 @@ impl Vm {
         let native = self.ensure_windows().and_then(|()| self.show_peers()).and_then(|()| self.top_geometry(self.selected_top_frame()));
         let started = crate::host::monotonic();
         let (width, height) = match native {
-            Ok(native) => (native.width, native.height),
+            Ok(native) => native.host,
             Err(error) => return (started, Err(error)),
         };
         self.redisplay_begin();
@@ -37,7 +37,8 @@ impl Vm {
         (started, self.frame_snapshot(width, height))
     }
     /// Freeze every live leaf and the inactive minibuffer of the selected
-    /// frame's top-level frame, WIDTH by HEIGHT; no heap handles escape.
+    /// frame's top-level frame, its native window WIDTH by HEIGHT; no heap
+    /// handles escape.
     ///
     /// # Errors
     /// Returns an error if redisplay or conversion of the selected frame fails.
@@ -55,12 +56,13 @@ impl Vm {
             if self.selected_root_id() == frame || self.root_size(frame).is_some() { return result; }
             let survivor = self.frame(self.selected_top_frame())?;
             frame = survivor.id;
-            size = (survivor.native.width, survivor.native.height);
+            size = survivor.native.host;
             self.publish_input_wishes()?;
         }
     }
     /// Freeze every live leaf and the inactive minibuffer of the top-level
-    /// frame whose id is FRAME, WIDTH by HEIGHT. The frame is named by its
+    /// frame whose id is FRAME, its native window WIDTH by HEIGHT. The
+    /// snapshot has the size its windows took. The frame is named by its
     /// id, and found again after each step that runs Lisp. It paints in
     /// FRAME's own faces (`painting_frame`), whichever frame is selected.
     ///
@@ -82,6 +84,7 @@ impl Vm {
         }
         let mut echo_plate = None;
         let children = self.child_frame_snapshots(frame, &mut echo_plate);
+        let (width, height) = self.root_size(frame).ok_or("the frame is gone")?;
         // Child windows measured with their own sizes; the frame's stand.
         self.display_state.width = width;
         self.display_state.height = height;

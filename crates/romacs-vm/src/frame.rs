@@ -606,7 +606,7 @@ impl crate::window::Windows<'_> {
         let border = 2 * self.vm.host_border(frame);
         let tab_bar = self.vm.tab_bar_lines(frame) * line;
         let native = (width.max(2 * column) + left + right + border, height.max(2 * line) + tab_bar + border);
-        self.vm.set_top_frame_geometry(frame, native.0, native.1, line, column).map_err(internal)
+        self.vm.give_root_size(frame, native, CellSize { line, column }).map_err(internal)
     }
     /// Only a host managing its own top-level windows can hide or iconify them.
     pub(crate) fn set_top_frame_visibility(&mut self, frame: Value, state: FrameVisibility) -> std::result::Result<(), Fault> {

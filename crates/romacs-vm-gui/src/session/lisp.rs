@@ -10,15 +10,14 @@ pub(super) fn initialize(
     session: &super::Session<'_>,
     carry: Option<world::Carry>,
     store_problem: Option<&str>,
-    size: (u32, u32),
     window: &mut crate::launch::Window,
-) -> Result<Option<(u32, u32)>, String> {
+) -> Result<bool, String> {
     let options = session.options;
     // Only an interactive prompt can take the early window from the
     // loading screen before the server chooses its landing or first file.
     if options.server.name.is_some() {
         session.host.borrow_mut().server = Some(prompt::ServerWindow {
-            state: prompt::ServerState::Starting { frame: options.server.frame }, size, title: "romacs".into(),
+            state: prompt::ServerState::Starting { frame: options.server.frame }, title: "romacs".into(),
         });
     }
     let (started, font) = start(vm, carry)?;
@@ -33,7 +32,7 @@ pub(super) fn initialize(
             if let Some(server) = &mut host.server { server.state = prompt::ServerState::Starting { frame: false }; }
             startup::mark_phase("surface-closed");
         } else {
-            return Ok(None);
+            return Ok(false);
         }
     }
     if let Err(error) = echo::install(vm) { diagnostic_line(&format!("romacs: echo area: {error}")); }
@@ -54,12 +53,12 @@ pub(super) fn initialize(
     if options.init == cli::Init::User {
         user_init::configure(vm);
     }
-    if interrupted(vm, session) { return Ok(None); }
+    if interrupted(vm, session) { return Ok(false); }
     finish(vm, session.sender, &started, store_problem);
-    if interrupted(vm, session) { return Ok(None); }
+    if interrupted(vm, session) { return Ok(false); }
     report(&started);
-    let size = launch_size(vm, &mut session.host.borrow_mut(), &options.server, size);
-    geometry(vm, &session.engine, font.as_ref(), size).map(Some)
+    geometry(vm, &session.engine, font.as_ref())?;
+    Ok(true)
 }
 
 // A termination signal stops a startup read. Release its owner before
@@ -134,21 +133,9 @@ fn report(started: &startup::Started) {
     }
 }
 
-/// An init read may have consumed the server window's configure before
-/// the command loop could see it. Use the VM's size for the selected root,
-/// never dimensions borrowed from a prompt on a different frame.
-fn launch_size(vm: &Vm, host: &mut prompt::Shared, server: &cli::Server, requested: (u32, u32)) -> (u32, u32) {
-    let configured = server.frame && host.size.take().is_some();
-    let root = vm.selected_root_id();
-    if configured || root != romacs_display_runtime::paint_host::INITIAL_FRAME {
-        vm.root_size(root).unwrap_or(requested)
-    } else {
-        requested
-    }
-}
-
-fn geometry(vm: &mut Vm, engine: &RefCell<romacs_layout::LayoutEngine>, font: Option<&world::LaunchFont>,
-            size: (u32, u32)) -> Result<(u32, u32), String> {
+/// The selected root takes the default face's cell, at the size the VM has
+/// for it: an init read may have consumed its window's configure.
+fn geometry(vm: &mut Vm, engine: &RefCell<romacs_layout::LayoutEngine>, font: Option<&world::LaunchFont>) -> Result<(), String> {
     let face = vm.display_default_face()?;
     if let Some(font) = font {
         diagnostic_line(&format!("romacs: font family={} points={} pixels={}", face.family, font.points, face.pixel_size));
@@ -156,16 +143,15 @@ fn geometry(vm: &mut Vm, engine: &RefCell<romacs_layout::LayoutEngine>, font: Op
         diagnostic_line(&format!("romacs: font family={} pixels={}", face.family, face.pixel_size));
     }
     let (lh, cw) = engine.borrow_mut().frame_metrics(&face)?;
-    vm.set_frame_geometry(size.0, size.1, lh, cw)?;
-    Ok(size)
+    let (width, height) = vm.host_size(vm.selected_root_id()).ok_or("no frame is selected")?;
+    vm.set_frame_geometry(width, height, lh, cw)
 }
 
 /// A server listens before its first window, which a client asks for
 /// (lisp/session/romacs-server.el); one that cannot listen ends here.
-pub(super) fn listen(vm: &mut Vm, host: &RefCell<prompt::Shared>, server: &cli::Server, size: (u32, u32)) -> Result<(), String> {
+pub(super) fn listen(vm: &mut Vm, host: &RefCell<prompt::Shared>, server: &cli::Server) -> Result<(), String> {
     let Some(name) = &server.name else { return Ok(()) };
     if let Some(window) = &mut host.borrow_mut().server {
-        window.size = size;
         window.state = prompt::ServerState::Hidden;
     }
     vm.eval_source(&format!("(progn (require 'romacs-server) (romacs-server-start {}))", startup::lisp_string(name)))
@@ -194,20 +180,19 @@ fn startup_read_resize_belongs_to_its_root() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     let requested = (1280, 900);
-    let server = cli::Server { frame: true, ..cli::Server::default() };
-    let mut host = prompt::Shared::default();
+    let engine = RefCell::new(romacs_vm_gui::bundled_fonts::layout_engine().unwrap());
+    let launched = |vm: &mut Vm| {
+        geometry(vm, &engine, None).unwrap();
+        vm.host_size(vm.selected_root_id()).unwrap()
+    };
     vm.set_frame_geometry(requested.0, requested.1, 20, 10).unwrap();
     vm.set_host_input(Some(Box::new(Reader(Some(HostEvent::Resize { width: 480, height: 360, scale: 1.0 })))));
-    assert_eq!(launch_size(&vm, &mut host, &server, requested), requested);
+    assert_eq!(launched(&mut vm), requested);
     vm.eval_source("(read-event)").unwrap();
-    host.size = Some((480, 360));
-    assert_eq!(launch_size(&vm, &mut host, &server, requested), (480, 360));
-    assert_eq!(host.size, None);
+    assert_eq!(launched(&mut vm), (480, 360));
 
     vm.eval_source("(set-buffer (window-buffer)) (select-frame (romacs--create-frame nil))").unwrap();
     assert_ne!(vm.selected_root_id(), romacs_display_runtime::paint_host::INITIAL_FRAME);
     vm.set_frame_geometry(640, 400, 20, 10).unwrap();
-    host.size = Some((480, 360));
-    assert_eq!(launch_size(&vm, &mut host, &server, requested), (640, 400));
-    assert_eq!(host.size, None);
+    assert_eq!(launched(&mut vm), (640, 400));
 }

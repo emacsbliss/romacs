@@ -76,7 +76,7 @@ fn standalone_close_behind_input_wins_over_teardown() {
 fn starting_server() -> prompt::Shared {
     prompt::Shared {
         server: Some(prompt::ServerWindow {
-            state: prompt::ServerState::Starting { frame: true }, size: (640, 480), title: "romacs".into(),
+            state: prompt::ServerState::Starting { frame: true }, title: "romacs".into(),
         }),
         ..Default::default()
     }

@@ -135,7 +135,7 @@ mod tests {
         let (settled, ready) = (Rc::new(RefCell::new(0)), Rc::new(RefCell::new(0)));
         let (settle, reply) = (settled.clone(), ready.clone());
         let host = Rc::new(RefCell::new(Shared {
-            server: Some(ServerWindow { state: ServerState::Hidden, size: (640, 480), title: String::new() }),
+            server: Some(ServerWindow { state: ServerState::Hidden, title: String::new() }),
             launch: Some(Launch { focus: Box::new(|| None), reply: Box::new(move |_| { *reply.borrow_mut() += 1; Ok(()) }) }),
             after_paint: Some(Box::new(move || *settle.borrow_mut() += 1)),
             ..Shared::default()
@@ -143,8 +143,8 @@ mod tests {
         let mut vm = Vm::new();
         vm.install_lisp_prelude().unwrap();
         vm.eval_source("(defun romacs-server-window-closed () nil)").unwrap();
-        let (mut live, mut width, mut height) = (Presentation::default(), 640, 480);
-        assert!(!crate::close_window(&mut vm, &host, crate::Lent { live: &mut live, width: &mut width, height: &mut height }).unwrap());
+        let mut live = Presentation::default();
+        assert!(!crate::close_window(&mut vm, &host, crate::Lent { live: &mut live }).unwrap());
         assert_eq!((*settled.borrow(), *ready.borrow()), (1, 1));
     }
 
@@ -165,7 +165,7 @@ mod tests {
         let mut vm = Vm::new();
         vm.install_lisp_prelude().unwrap();
         vm.set_frame_geometry(640, 480, 20, 10).unwrap();
-        let server = ServerWindow { state: ServerState::Starting { frame: true }, size: (640, 480), title: String::new() };
+        let server = ServerWindow { state: ServerState::Starting { frame: true }, title: String::new() };
         let mut host = Shared { server: Some(server), ..Shared::default() };
         host.enqueue(InputEvent::WindowClose { emacs_frame_id: 1 });
         host.enqueue(InputEvent::WindowFocus { emacs_frame_id: 1, focused: false });

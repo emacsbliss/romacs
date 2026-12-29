@@ -5,7 +5,7 @@
 //! Operates strictly on plain IDs, dimensions and node snapshots — no VM,
 //! Lisp values, or GC.
 mod plan;
-pub use plan::{PlacedRect, PlanError, PlanNode, fit_extent, growth_shares, least_extent, plan_subtree_geometry};
+pub use plan::{CellRoom, PlacedRect, PlanError, PlanNode, cell_fits, fit_extent, growth_shares, least_extent, plan_subtree_geometry};
 
 /// Canonical character cell metrics (line height and column width in pixels).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -660,6 +660,21 @@ mod tests {
             (110, 120, 200, 200, "no layout to keep"),
         ] {
             assert_eq!(fit_extent(wanted, laid_out, least), fits, "{why}");
+        }
+    }
+
+    #[test]
+    fn a_cell_waits_for_room_in_a_frame_that_shows() {
+        let frame = |host, least| CellRoom { host: (800, host), laid_out: (800, 600), least: (100, least) };
+        for (showing, fits, why) in [
+            (&[frame(600, 600)][..], true, "it holds the least"),
+            (&[frame(600, 601)], false, "it does not"),
+            (&[frame(600, 200), frame(110, 900)], true, "the clipped one has no say"),
+            (&[frame(110, 200)], true, "a clipped one alone, at its layout"),
+            (&[frame(110, 900)], false, "nor does its layout hold it"),
+            (&[], true, "none shows"),
+        ] {
+            assert_eq!(cell_fits(showing), fits, "{why}");
         }
     }
 

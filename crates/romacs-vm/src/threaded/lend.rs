@@ -370,22 +370,14 @@ pub(crate) fn redisplay<'b, B: Plain, R: Plain>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'
 /// A frame resize: (FRAME, WIDTH, HEIGHT), as `resize` takes it.
 pub(crate) type Resize = (Option<u64>, u32, u32);
 /// The top-level frame whose id is FRAME (None, the selected frame's)
-/// resized to WIDTH and HEIGHT: its root window first, whose Lisp may
-/// collect, as a request; then the frame's geometry, at the line height and
-/// column width it had before. A frame gone meanwhile is left.
+/// resized to WIDTH and HEIGHT (`Vm::resize_root`), whose Lisp may collect, as
+/// a request. A frame gone meanwhile is left.
 pub(crate) fn resize<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, (frame, width, height): Resize) -> Result<()> {
     m.request(&EngineKey, gc, |vm| {
-        let cell = (vm.window_state.line, vm.window_state.column);
-        let frame = vm.ensure_windows().and_then(|()| match frame {
-            Some(id) => Ok(id),
-            None => Ok(vm.frame(vm.selected_top_frame())?.id),
-        });
-        // REENTRY(resize_root_window, clean): the size, line and column are plain, read before; the requester holds no Value
-        (cell, frame.and_then(|frame| vm.resize_root_window(frame, width, height).map(|()| frame)))
-    }, (width, height), |vm, (width, height), ((line, column), resized)| {
-        let Ok(root) = vm.frame_of_id(resized?) else { return Ok(()) };
-        vm.set_top_frame_geometry(root, width, height, line, column)
-    })
+        let frame = frame.unwrap_or_else(|| vm.selected_root_id());
+        // REENTRY(resize_root, clean): the id and size are plain; the requester holds no Value
+        (frame, vm.resize_root(frame, width, height))
+    }, (), |vm, (), (frame, resized)| if vm.root_size(frame).is_none() { Ok(()) } else { resized })
 }
 /// A writer whose Values are rooted: its watchers are free to collect.
 fn rooted_writer<T>(vm: &mut Vm, run: impl FnOnce(&mut Vm) -> T) -> T {

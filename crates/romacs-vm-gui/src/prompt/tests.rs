@@ -226,7 +226,7 @@ fn a_dismissed_launch_finishes_once_even_if_reopening_it_fails() {
     let settled = Count::default();
     let count = settled.clone();
     shared.after_paint = Some(Box::new(move || count.set(count.get() + 1)));
-    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (800, 600), title: String::new() });
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, title: String::new() });
     let input = crossbeam_channel::never();
     let (tx, rx) = crossbeam_channel::bounded(1);
     shared.open_server(1, rx);
@@ -321,7 +321,7 @@ fn queued_focus_loss_keeps_the_launcher_waiting_without_consuming_typeahead() {
 #[test]
 fn queued_gain_from_a_retired_window_cannot_release_its_replacement() {
     let (mut shared, replies, focus) = waiting_launcher();
-    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (800, 600), title: "romacs".into() });
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, title: "romacs".into() });
     let (send, ready) = crossbeam_channel::bounded(1);
     shared.open_server(1, ready);
     focus.set(Some(1));
@@ -371,7 +371,7 @@ fn server_init_shows_keyboard_prompts_but_not_incidental_timed_reads() {
     vm.set_frame_geometry(830, 590, 20, 10).unwrap();
     vm.eval_source(r#"(condition-case nil (read-string "") (end-of-file nil))"#).unwrap();
     let paints = Rc::new(RefCell::new(Vec::new()));
-    let server = Some(ServerWindow { state: ServerState::Hidden, size: (830, 590), title: "romacs".into() });
+    let server = Some(ServerWindow { state: ServerState::Hidden, title: "romacs".into() });
     vm.set_host_input(Some(Box::new(Reader {
         shared: Shared { server, ..Shared::default() }, paints: paints.clone(), keys: [97, 98, 99, 100, 13, 101, 102, 103, 104, 105, 106].into(),
     })));
@@ -396,12 +396,12 @@ fn server_init_shows_keyboard_prompts_but_not_incidental_timed_reads() {
 fn same_size_server_landing_cannot_reuse_a_startup_read_paint() {
     let (mut vm, started) = session((830, 590, 20, 10), "prompt");
     let mut shared = Shared {
-        server: Some(ServerWindow { state: ServerState::Starting { frame: true }, size: (830, 590), title: "romacs".into() }),
+        server: Some(ServerWindow { state: ServerState::Starting { frame: true }, title: "romacs".into() }),
         presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default()
     };
     assert!(!shared.can_paint());
     let scene = |vm: &mut romacs_vm::Vm| crate::render::Shown {
-        frame: crate::render::frame(vm, 830, 590).unwrap(),
+        frame: crate::render::frame(vm).unwrap(),
         ends: Rc::default(), presentation: 7, tab_bar: vec![],
     };
     crate::render::record_painted(&mut shared, scene(&mut vm));
@@ -422,7 +422,7 @@ fn same_size_server_landing_cannot_reuse_a_startup_read_paint() {
 #[test]
 fn a_server_can_lose_then_retry_a_delayed_window_without_claiming_ready() {
     let (mut shared, replies, focus) = waiting_launcher();
-    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (830, 590), title: "romacs".into() });
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, title: "romacs".into() });
     let (tx, rx) = crossbeam_channel::bounded(1);
     shared.open_server(1, rx);
     assert_eq!(shared.watch_opening(), Some(1));
@@ -452,7 +452,7 @@ fn a_server_can_lose_then_retry_a_delayed_window_without_claiming_ready() {
 #[test]
 fn an_abandoned_opening_does_not_leave_a_server_shown() {
     let (mut shared, replies, focus) = waiting_launcher();
-    shared.server = Some(ServerWindow { state: ServerState::Hidden, size: (800, 600), title: "romacs".into() });
+    shared.server = Some(ServerWindow { state: ServerState::Hidden, title: "romacs".into() });
     let (tx, rx) = crossbeam_channel::bounded(1);
     shared.open_server(1, rx);
     focus.set(Some(1));
@@ -620,15 +620,15 @@ fn focus_changes_reach_a_lisp_read() {
 #[test]
 fn the_loops_unchanged_frame_is_not_repainted() {
     let mut vm = editor(Boot::LOADUP.frame, "prompt");
-    let painted = crate::render::frame(&mut vm, 1200, 800).unwrap();
+    let painted = crate::render::frame(&mut vm).unwrap();
     let selected = painted.selected.unwrap();
     let mut shared = Shared { presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default() };
     crate::render::record_painted(&mut shared, crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 7, tab_bar: vec![] });
-    let again = crate::render::frame(&mut vm, 1200, 800).unwrap();
+    let again = crate::render::frame(&mut vm).unwrap();
     assert_eq!(shared.unchanged(&again.snapshot, selected), Some(vec![]));
     assert_eq!(shared.unchanged(&again.snapshot, selected + 1), None, "another selected window");
     vm.eval_source("(insert \"x\")").unwrap();
-    let changed = crate::render::frame(&mut vm, 1200, 800).unwrap();
+    let changed = crate::render::frame(&mut vm).unwrap();
     assert_eq!(shared.unchanged(&changed.snapshot, selected), None, "a changed frame");
     shared.presentation = 8;
     assert_eq!(shared.unchanged(&again.snapshot, selected), None, "a presentation since");
@@ -640,9 +640,9 @@ fn the_loops_unchanged_frame_is_not_repainted() {
 #[test]
 fn a_paint_with_none_selected_stays_on_screen() {
     let mut vm = editor(Boot::LOADUP.frame, "prompt");
-    let mut painted = crate::render::frame(&mut vm, 1200, 800).unwrap();
+    let mut painted = crate::render::frame(&mut vm).unwrap();
     let selected = painted.selected.take().unwrap();
-    let again = crate::render::frame(&mut vm, 1200, 800).unwrap();
+    let again = crate::render::frame(&mut vm).unwrap();
     let mut shared = Shared { presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default() };
     crate::render::record_painted(&mut shared, crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 7, tab_bar: vec![] });
     assert!(shared.on_screen().is_some_and(|frame| crate::render::frames_alike(frame, &again.snapshot)));
@@ -763,7 +763,7 @@ fn pointer_events_route_by_frame_and_exclude_child_overlays() {
         PointerAction as DisplayPointerAction, PointerPosition, PointerTarget, PositionedPointerInput,
     };
     let mut vm = editor((800, 600, 20, 10), "prompt");
-    let mut painted = crate::render::frame(&mut vm, 800, 600).unwrap();
+    let mut painted = crate::render::frame(&mut vm).unwrap();
     Rc::make_mut(&mut painted.snapshot).id = 2;
     let shared = RefCell::new(Shared::default());
     crate::render::record_painted(&mut shared.borrow_mut(), crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 1, tab_bar: vec![] });
@@ -800,7 +800,7 @@ fn a_release_ends_only_its_own_button() {
         PointerAction as Display, PointerPosition, PointerTarget, PositionedPointerInput,
     };
     let mut vm = editor((800, 600, 20, 10), "prompt");
-    let painted = crate::render::frame(&mut vm, 800, 600).unwrap();
+    let painted = crate::render::frame(&mut vm).unwrap();
     let root = painted.snapshot.id;
     let shared = RefCell::new(Shared::default());
     crate::render::record_painted(&mut shared.borrow_mut(), crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 1, tab_bar: vec![] });
@@ -835,14 +835,14 @@ fn pointer_follows_the_painted_root_including_on_a_server() {
     assert!(shared.window_shown());
     assert_eq!(pointer_at(&shared, Some((1, (10, 20)))), Some((10, 20)));
     assert_eq!(pointer_at(&shared, Some((2, (10, 20)))), None);
-    let mut painted = crate::render::frame(&mut vm, 800, 600).unwrap();
+    let mut painted = crate::render::frame(&mut vm).unwrap();
     Rc::make_mut(&mut painted.snapshot).id = 2;
     crate::render::record_painted(&mut shared, crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 1, tab_bar: vec![] });
     assert_eq!(pointer_at(&shared, Some((2, (30, 40)))), Some((30, 40)));
     assert_eq!(pointer_at(&shared, Some((1, (30, 40)))), None);
     assert_eq!(pointer_at(&shared, Some((0, (30, 40)))), None);
     assert_eq!(pointer_at(&shared, None), None);
-    shared.server = Some(ServerWindow { state: ServerState::Shown, size: (800, 600), title: "romacs".into() });
+    shared.server = Some(ServerWindow { state: ServerState::Shown, title: "romacs".into() });
     assert!(shared.window_shown());
     assert_eq!(shared.painted_id(), 2);
 }

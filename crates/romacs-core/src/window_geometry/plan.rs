@@ -67,6 +67,29 @@ pub const fn fit_extent(wanted: u32, laid_out: u32, least: u32) -> u32 {
     }
 }
 
+/// A frame that shows, as a new character cell finds it: its host's size, the
+/// one it is laid out at and the least it needs in that cell, each a width and
+/// a height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellRoom {
+    pub host: (u32, u32),
+    pub laid_out: (u32, u32),
+    pub least: (u32, u32),
+}
+
+impl CellRoom {
+    const fn clipped(self) -> bool { self.host.0 < self.laid_out.0 || self.host.1 < self.laid_out.1 }
+    const fn holds(self) -> bool { self.least.0 <= self.laid_out.0 && self.least.1 <= self.laid_out.1 }
+}
+
+/// Whether the frames that show, SHOWING, have room for a new character cell.
+/// One its host clips has none to speak for, and decides only among its like.
+#[must_use]
+pub fn cell_fits(showing: &[CellRoom]) -> bool {
+    let all_clipped = showing.iter().all(|frame| frame.clipped());
+    showing.iter().filter(|frame| all_clipped || !frame.clipped()).all(|frame| frame.holds())
+}
+
 /// Plan `node`'s subtree inside `rect`, distributing vertical mini-window
 /// growth `(now, wanted)` proportionally by children's `normal_lines`. A
 /// child whose share is below its least takes that from its neighbours.

@@ -3419,6 +3419,33 @@ resizes windows proportionally and never deletes any windows."
 	(window--resize-this-window
 	 window pixel-delta horizontal ignore t)))))
 
+;; `Vm::resize_root' (crates/romacs-vm/src/window/resize.rs) runs this.
+(defun window--fit-root-window (window delta horizontal)
+  "Prepare the tree of root WINDOW for a frame that grew by DELTA pixels.
+HORIZONTAL non-nil means the frame's width changed, else its height.
+
+Windows keep above `window-min-height' and `window-min-width' while the
+frame has the room, then above the safe minimum.  A window with a fixed or
+preserved size keeps it, unless all of WINDOW is fixed.  Return `clip' when
+such windows leave the frame no room to shrink, t when the new sizes are
+prepared, and nil to have the space divided by the windows' shares."
+  (let ((fit (lambda (ignore)
+               (when (window-sizable-p window delta horizontal ignore t)
+                 (window--resize-root-window window delta horizontal ignore t)
+                 t))))
+    (cond
+     ((funcall fit nil))
+     ((window-size-fixed-p window horizontal) (funcall fit t))
+     ((let ((window-min-height window-safe-min-height)
+            (window-min-width window-safe-min-width))
+        (funcall fit nil)))
+     (t (catch 'fixed
+          (walk-window-subtree
+           (lambda (sub)
+             (when (window-size-fixed-p sub horizontal) (throw 'fixed 'clip)))
+           window)
+          nil)))))
+
 (defun window--resize-root-window-vertically (window delta pixelwise)
   "Resize root window WINDOW vertically by DELTA lines.
 If DELTA is less than zero and we can't shrink WINDOW by DELTA

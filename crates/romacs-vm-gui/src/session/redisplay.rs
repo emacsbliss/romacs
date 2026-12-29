@@ -15,7 +15,7 @@ impl CommandLoop<'_> {
         let paints = self.session.paints();
         // A paint retired this pass lets the idle auto-save in, though a
         // repainting timer has already submitted the next.
-        roots::synchronize(vm, paints, &mut self.view.presentation, (&mut self.view.width, &mut self.view.height))?;
+        roots::synchronize(vm, paints, &mut self.view.presentation)?;
         let retired = roots::retire_selected(paints, &mut self.view.presentation, &self.previous);
         if retired { host.borrow_mut().first_paint(); }
         host.borrow_mut().question_drawn((self.view.presentation.in_flight().is_none(), self.view.presentation.pending()));
@@ -89,11 +89,11 @@ impl CommandLoop<'_> {
         let sender = self.session.sender;
         let paints = self.session.paints();
         let snapshot_start = Instant::now();
-        roots::prepare(vm, &mut self.waits, paints, &mut self.view.presentation, (&mut self.view.width, &mut self.view.height))?;
+        roots::prepare(vm, &mut self.waits, paints, &mut self.view.presentation)?;
         let root = vm.selected_root_id();
         roots::peers(vm, host, &self.session.engine, paints)?;
         let result = if host.borrow().roots.visible(root) {
-            let Some(next) = roots::selected(vm, paints, root, self.view.width, self.view.height)? else {
+            let Some(next) = roots::selected(vm, paints, root)? else {
                 vm.redisplay_done(snapshot_start.elapsed());
                 self.view.presentation.changed();
                 return Ok(false);

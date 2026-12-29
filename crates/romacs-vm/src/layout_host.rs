@@ -3,6 +3,7 @@
 //! text and faces, and the host answers with the geometry its own layout
 //! gives that input, presenting nothing. No Lisp runs in the host.
 use crate::{Value, Vm};
+use romacs_core::window_geometry::CellSize;
 use romacs_layout_input::{Columns, FrameSnapshot, MeasureInput, Measured, Query, Reply, TextView, WindowCtx, WindowEnd};
 
 /// The embedder's layout, asked synchronously. A host that lays out in
@@ -75,19 +76,20 @@ impl Vm {
 
     /// Measure the canonical character again where faces changed since the
     /// last redisplay: a default face of another size makes every column
-    /// another width, a page's among them, with no resize of the window.
+    /// another width, a page's among them, with no resize of the window. One
+    /// the windows have no room for is left until the faces or a native
+    /// window's size change.
     pub(crate) fn follow_default_face(&mut self) -> crate::Result<()> {
         let (revision, last) = (self.display_state.face_revision, self.window_state.measured);
-        if !self.ui.has_layout() || last.is_some_and(|(at, _)| at == revision) { return Ok(()); }
+        if !self.ui.has_layout() || last.is_some_and(|(at, _)| at == Some(revision)) { return Ok(()); }
         let face = self.display_default_face()?;
         // Unmeasured, its cell stays until the next redisplay asks again.
         let Ok(Some(Some(cell))) = self.layout_call(|host| host.frame_cell(&face)) else { return Ok(()) };
-        self.window_state.measured = Some((revision, cell));
-        // Too large for the windows there are, it leaves them as they stand.
-        if last.is_some_and(|(_, last)| last != cell) {
-            let (line, column) = cell;
-            let _ = self.set_canonical_cell(romacs_core::window_geometry::CellSize { line, column });
-        }
+        let taken = match last {
+            Some((_, last)) if last != cell && !self.set_canonical_cell(CellSize { line: cell.0, column: cell.1 })? => last,
+            _ => cell,
+        };
+        self.window_state.measured = Some((Some(revision), taken));
         Ok(())
     }
 

@@ -90,7 +90,9 @@ pub(super) fn changed_frame(vm: &mut Vm, shown: &Shown, next: Frame, presentatio
     Ok(None)
 }
 
-pub(super) fn frame(vm: &mut Vm, width: u32, height: u32) -> Result<Frame, String> {
+/// The selected frame's top-level frame, frozen for its native window.
+pub(super) fn frame(vm: &mut Vm) -> Result<Frame, String> {
+    let (width, height) = vm.host_size(vm.selected_root_id()).ok_or("no frame is selected")?;
     let snapshot = vm.frame_snapshot(width, height)?;
     snapshot_dump::dump(&snapshot);
     let selected = selected_window::id(vm, &snapshot)?;

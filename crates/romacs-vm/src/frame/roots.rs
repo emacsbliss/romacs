@@ -8,7 +8,7 @@ use crate::{Result, Value, Vm};
 pub struct NativeRoot {
     /// Its frame id (`frame-id`), 1 for the initial frame.
     pub id: u64,
-    /// Its native size in pixels.
+    /// Its native window's size in pixels.
     pub width: u32,
     pub height: u32,
     /// Whether it has a native window: shown or iconified.
@@ -30,12 +30,6 @@ impl Vm {
         self.frame(self.selected_top_frame()).map_or(1, |f| f.id)
     }
 
-    /// Match the selected root after a redisplay callback without walking the frame list.
-    pub fn selected_root_matches(&self, id: u64, width: u32, height: u32) -> bool {
-        self.frame(self.selected_top_frame()).is_ok_and(|f| f.live && f.id == id
-            && f.native.width == width && f.native.height == height)
-    }
-
     /// The bootstrap window is still the only native window Lisp wants.
     pub fn initial_root_only(&self) -> bool {
         let mut roots = self.frame_list().filter_map(|f| self.frame(f).ok())
@@ -43,10 +37,19 @@ impl Vm {
         roots.next().is_some_and(|f| f.id == 1 && f.visible && !f.iconified) && roots.next().is_none()
     }
 
-    /// The size of an existing native root. Queued events can outlive it.
+    /// The size an existing native root is painted at. Queued events can
+    /// outlive it.
     pub fn root_size(&self, id: u64) -> Option<(u32, u32)> {
+        self.live_root(id).map(|native| (native.width, native.height))
+    }
+
+    /// The size of an existing native root's window, which can be too small
+    /// for what it paints.
+    pub fn host_size(&self, id: u64) -> Option<(u32, u32)> { self.live_root(id).map(|native| native.host) }
+
+    fn live_root(&self, id: u64) -> Option<super::TopGeometry> {
         let root = self.frame(self.frame_of_id(id).ok()?).ok()?;
-        (root.live && root.parent == Value::NIL).then_some((root.native.width, root.native.height))
+        (root.live && root.parent == Value::NIL).then_some(root.native)
     }
 
     /// Only a close which could end the session takes priority over
@@ -69,8 +72,8 @@ impl Vm {
     pub fn native_roots(&mut self) -> Vec<NativeRoot> {
         self.top_frames().into_iter().filter_map(|f| self.frame(f).ok()).map(|f| NativeRoot {
             id: f.id,
-            width: f.native.width,
-            height: f.native.height,
+            width: f.native.host.0,
+            height: f.native.host.1,
             visible: f.visible || f.iconified,
             iconified: f.iconified,
         }).collect()

@@ -59,8 +59,6 @@ pub struct Shared {
     pub(super) discard: Option<Discard>,
     /// The quit question a close left, and whether it is on screen (close.rs).
     pub(super) question: Option<close::Question>,
-    /// Latest frame geometry seen by the prompt.
-    pub size: Option<(u32, u32)>,
     pub closed: bool,
     /// Under --trace-latency, the keys' records, which both loops write
     /// as keys settle (latency.rs).
@@ -88,10 +86,9 @@ pub struct Shared {
     pub event_frame: Option<u64>,
 }
 
-/// A server's window: whether one shows, and the size the next is made at.
+/// A server's window: whether one shows, and the title the next is made with.
 pub struct ServerWindow {
     pub state: ServerState,
-    pub size: (u32, u32),
     pub title: String,
 }
 
@@ -371,20 +368,17 @@ pub fn run_special(vm: &mut romacs_vm::Vm, event: &InputEvent) -> Result<(), Str
     }
 }
 
-/// What SHARED records of an event a prompt read: the frame closing, or its size.
+/// What SHARED records of an event a prompt read: the frame closing, or a held button.
 fn note(shared: &mut Shared, event: &HostEvent) {
     match *event {
         HostEvent::Closed => shared.closed = true,
-        HostEvent::Resize { width, height, .. } => {
-            if shared.event_frame.is_none_or(|id| id == shared.painted_id()) { shared.size = Some((width, height)); }
-        }
         HostEvent::DisplayLost => unreachable!("display loss ends the wait before input classification"),
         HostEvent::Key(CommandEvent::Pointer(ref event)) | HostEvent::NativeKey(CommandEvent::Pointer(ref event), _) => match event.action {
             PointerAction::Press(button) => shared.held.press(button),
             PointerAction::Release { button, .. } => shared.held.release(button),
             PointerAction::Move | PointerAction::Wheel { .. } => {}
         },
-        HostEvent::Focus(_) | HostEvent::WindowFailed | HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background
+        HostEvent::Resize { .. } | HostEvent::Focus(_) | HostEvent::WindowFailed | HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background
         | HostEvent::Process | HostEvent::Timeout
         | HostEvent::Model { .. } | HostEvent::Document { .. } | HostEvent::KeyEdge(_) | HostEvent::SurfacePointer(_) | HostEvent::SurfaceStreamEnded { .. } => {}
     }
@@ -641,12 +635,11 @@ impl HostInput for GuiHost {
         let result = match action {
             NativeWindow::Starting => return Some(starting && shown),
             _ if starting => return Some(shown),
-            NativeWindow::Show if shown => self.sender.raise(root),
+            NativeWindow::Show { .. } if shown => self.sender.raise(root),
             NativeWindow::Hide if !shown || shared.server.is_none() => return Some(shown),
             NativeWindow::Query => return Some(shown),
-            NativeWindow::Show => {
+            NativeWindow::Show { width, height } => {
                 let server = shared.server.as_ref()?;
-                let (width, height) = server.size;
                 self.sender.realize(root, width, height, server.title.clone())
                     .map(|ready| shared.open_server(root, ready))
             }
