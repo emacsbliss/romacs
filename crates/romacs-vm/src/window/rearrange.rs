@@ -1,6 +1,6 @@
 //! Rearranging the windows of a combination in one step. The whole new tree
 //! is read, checked and placed before any window changes, and no leaf dies.
-use romacs_core::window_geometry::{self, PlanNode, Rect, SplitAxis, recombine_normal_share};
+use romacs_core::window_geometry::{self, Rect, SplitAxis, recombine_normal_share};
 
 use super::{Out, WindowKind, Windows, internal};
 use crate::{Result, Value, Vm, data::{LispString, Object}, prim::Fault};
@@ -70,13 +70,13 @@ impl Vm {
 
     /// RECT cut along AXIS in proportion to WEIGHTS.
     fn divide(&self, axis: SplitAxis, rect: Rect, weights: &[u32]) -> Planned<Vec<Rect>> {
-        let node = |index, extent, children| PlanNode { index, width: extent, height: extent, axis, normal_lines: None, children };
-        let total = weights.iter().try_fold(0u32, |sum, &weight| sum.checked_add(weight)).ok_or("A layout's weights are too large")?;
-        let children = weights.iter().enumerate().map(|(i, &weight)| node(i + 1, weight, vec![])).collect();
-        let mut placed = Vec::with_capacity(weights.len() + 1);
-        window_geometry::plan_subtree_geometry(&node(0, total, children), rect, (0, 0), self.cell_size(), &mut placed)
-            .map_err(|_| Refused::Unfit)?;
-        Ok(placed[1..].iter().map(|place| place.rect).collect())
+        let cell = self.cell_size();
+        let mut at = rect.origin(axis);
+        window_geometry::divide_extent(rect.extent(axis), weights).ok_or("A layout's weights are too large")?.into_iter().map(|extent| {
+            let cut = if axis.is_horizontal() { Rect::new(at, rect.y, extent, rect.height) } else { Rect::new(rect.x, at, rect.width, extent) };
+            at += extent;
+            if cell.is_safe_window(cut.width, cut.height) { Ok(cut) } else { Err(Refused::Unfit) }
+        }).collect()
     }
 
     /// Where each window COMBINATION keeps goes, with those inside it.

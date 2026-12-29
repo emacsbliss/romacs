@@ -258,6 +258,27 @@
         (should (= (window-child-count (window-parent c)) 2))
         (should (eq (window-next-sibling d) c))))))
 
+;; Defect: sizes rounded down each time creep, until the first window of an uneven layout is gone.
+(ert-deftest window-layout-commands-settle-however-often-they-turn ()
+  (let* ((frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 81) (height . 25))))
+         (a (frame-selected-window frame))
+         (b (split-window a 41 'right))
+         (c (split-window b 7 'below))
+         (d (let ((window-combination-limit t)) (split-window c 17 'right)))
+         (e (split-window d 5 'below))
+         (edges (lambda () (mapcar #'window-pixel-edges (list a b c d e))))
+         (first (funcall edges)))
+    (unwind-protect
+        (pcase-dolist (`(,command . ,round) '((window-layout-transpose . 2) (window-layout-rotate-clockwise . 4)
+                                              (window-layout-rotate-anticlockwise . 4)))
+          (ert-info ((symbol-name command))
+            (cl-flet ((turn () (dotimes (_ round) (funcall command (window-main-window frame))) (funcall edges)))
+              (let ((settled (turn)))
+                (dotimes (_ 100) (should (equal (turn) settled)))
+                (seq-mapn (lambda (now before) (seq-mapn (lambda (x y) (should (<= (abs (- x y)) 3))) now before))
+                          settled first)))))
+      (delete-frame frame))))
+
 ;; Defect: a layout command works on the selected frame's windows instead of its argument's.
 (ert-deftest window-layout-commands-reach-an-unselected-frame ()
   (let* ((window (selected-window))
