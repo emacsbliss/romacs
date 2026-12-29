@@ -279,6 +279,22 @@
         (should stopped)
         (should (equal (buffer-string) before))))))
 
+(ert-deftest romacs-agent-compressed-read-empty-chat ()
+  "A metadata-only transcript and its optional import leave the same note."
+  (let (results)
+    (dolist (imported '(nil t))
+      (romacs-agent-compressed--with
+        (delete-file archive)
+        (with-temp-file plain (insert "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" id "\"}}\n"))
+        (setf (romacs-agent-dir session) root (romacs-agent-state session) 'ended)
+        (when imported
+          (setf (romacs-agent-imported session)
+                (list :harness 'codex :path plain :size (file-attribute-size (file-attributes plain)))))
+        (setq chat (romacs-agent-log-chat session))
+        (with-current-buffer chat
+          (push (how-many "· Codex history unavailable" (point-min) (point-max)) results))))
+    (should (equal results '(1 1)))))
+
 (ert-deftest romacs-agent-compressed-read-stale-cursor ()
   (romacs-agent-compressed--with
     (let* ((other "22222222-2222-4222-8222-222222222222")
@@ -298,6 +314,17 @@
                     (let ((reply (page seq)))
                       (should (eq (gethash "reset" reply) t))
                       (should (equal (gethash "units" reply) [])))))
+        ;; The file vanishes after measurement. Even if it returns before a
+        ;; retry of the same request, only a new opening replaces the gap.
+        (let ((before (earlier))
+              (open (symbol-function 'romacs-agent-history-log-open))
+              (moved (concat archive ".moved")))
+          (cl-letf (((symbol-function 'romacs-agent-history-log-open)
+                     (lambda (&rest args)
+                       (rename-file archive moved)
+                       (unwind-protect (apply open args) (rename-file moved archive)))))
+            (should (string-search "Gap in history" (json-serialize (page before)))))
+          (should (string-search "Gap in history" (json-serialize (page before)))))
         (let ((before (earlier)))
           (with-temp-file archive (insert "corrupt"))
           (should (string-search "Gap in history" (json-serialize (page before)))))

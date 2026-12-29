@@ -558,13 +558,12 @@ With SKIP-IMPORT, omit the import already reported as a gap."
                       (if more handle (cadr import))))))
         (unless keep (romacs-agent-history-close handle))))))
 
-(defun romacs-agent-log--fill-unavailable (session)
-  "Prepare SESSION's missing-history note when its driver declares one."
-  (when-let* (((not (romacs-agent-events-p session)))
-              ((not (and (romacs-agent-dir session)
-                         (file-exists-p (expand-file-name "journal.jsonl" (romacs-agent-dir session))))))
-              (note (romacs-agent-history-unavailable-note session)))
-    (list (lambda () (romacs-agent-log--note '(:journal t) note)))))
+(defun romacs-agent-log--unavailable-note (session)
+  "Prepare SESSION's fallback note before drawing can replace the chat."
+  (unless (or (romacs-agent-events-p session)
+              (and (romacs-agent-dir session)
+                   (file-exists-p (expand-file-name "journal.jsonl" (romacs-agent-dir session)))))
+    (romacs-agent-history-unavailable-note session)))
 
 (defun romacs-agent-log--prepare-records (session &optional skip-import)
   "Read SESSION's legacy records with their imported prefix unless SKIP-IMPORT."
@@ -581,11 +580,16 @@ With SKIP-IMPORT, omit the import already reported as a gap."
   "Prepare SESSION's local tail, with LIVE indicating a running host."
   (let* ((plan (unless live (romacs-agent-history-segment-plan session)))
          (paged (romacs-agent-history-paged-p (romacs-agent-harness session)))
+         (note (unless live (romacs-agent-log--unavailable-note session)))
          (page (or (and (not paged) (romacs-agent-log--fill-journal session))
                    (romacs-agent-log--prepare-plan session plan t)
-                   (and (not live) (romacs-agent-log--fill-unavailable session))
                    (romacs-agent-log--prepare-records session))))
-    (cons (lambda () (funcall (car page)) (romacs-agent-log--sync-asks session)) (cdr page))))
+    (cons (lambda ()
+            (funcall (car page))
+            (when (and note (not romacs-agent-log--from) (= (point-min) romacs-agent-log--end))
+              (romacs-agent-log--note '(:journal t) note))
+            (romacs-agent-log--sync-asks session))
+          (cdr page))))
 
 (cl-defmethod romacs-agent-log-source-fill ((_source romacs-agent-log-local-source) session)
   "Draw SESSION's last turns from its ring, harness logs, journal or older records."
