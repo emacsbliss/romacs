@@ -147,4 +147,33 @@
                 (deactivate-mark)))
           (kill-buffer))))))
 
+(ert-deftest romacs-list-select-a-run-of-marks-takes-files-one-by-one ()
+  "In Dired `m' on a directory's last file went on to the next one's
+heading, where another marked all of that directory."
+  (ert-with-temp-directory dir
+    :suffix ""
+    (dolist (name '("a" "b" "c"))
+      (make-directory (expand-file-name name dir))
+      (write-region "" nil (expand-file-name (concat name "/1") dir) nil 'silent)
+      (write-region "" nil (expand-file-name (concat name "/2") dir) nil 'silent))
+    (save-window-excursion
+      (let ((marked (lambda () (mapcar (lambda (file) (file-relative-name file dir)) (dired-get-marked-files nil 'marked)))))
+        (with-current-buffer (dired dir "-lR")
+          (unwind-protect
+              (progn
+                (dired-goto-subdir (expand-file-name "b" dir))
+                (dired-hide-subdir 1)
+                (goto-char (point-min))
+                (dired-goto-file (expand-file-name "c" dir))
+                (dolist (files '(("c") ("c" "a/1") ("c" "a/1" "a/2") ("c" "a/1" "a/2" "c/1")
+                                 ("c" "a/1" "a/2" "c/1" "c/2") ("c" "a/1" "a/2" "c/1" "c/2")))
+                  (romacs-list-select-tests--press "m")
+                  (should (equal (funcall marked) files)))
+                (should (equal (dired-get-filename t) "c/2"))
+                (dired-unmark-all-marks)
+                (dired-goto-subdir (expand-file-name "a" dir))
+                (romacs-list-select-tests--press "m")
+                (should (equal (funcall marked) '("a/1" "a/2"))))
+            (kill-buffer)))))))
+
 ;;; romacs-list-select-tests.el ends here

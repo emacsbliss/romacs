@@ -4843,6 +4843,24 @@ no ARGth marked file is found before this line."
 	    (insert dired-marker-char)))
       (forward-line 1))))
 
+(defun dired--seek-file (step)
+  "Go from this line on, by STEP lines, to the first that shows a file.
+Return nil where none does, at the end."
+  (forward-line 0)
+  (let (hidden)
+    (while (and (setq hidden (or (dired-between-files) (invisible-p (point))))
+                (zerop (forward-line step)) (not (eobp))))
+    (unless hidden (dired-move-to-filename))))
+
+(defun dired--settle-mark (start)
+  "Go on from START, the line a marking began in, to the next file.
+Another mark on a heading would mark its whole directory.  Past the last
+file go back to it, as the movement commands do.  A keyboard macro stays
+there, and fails at its next mark."
+  (cond ((dired--seek-file 1))
+        ((= start (point)) (romacs-list-stop 1))
+        ((and dired-movement-style (not executing-kbd-macro)) (dired--seek-file -1))))
+
 (defun dired-mark (arg &optional interactive)
   "Mark the file at point in the Dired buffer.
 If the region is active in Transient Mark mode, mark all files
@@ -4876,7 +4894,7 @@ this subdir."
     (save-excursion (dired-mark-subdir-files)))
    ;; Mark the current (or next ARG) files.
    (t
-    (let ((inhibit-read-only t) (start (point)))
+    (let ((inhibit-read-only t) (start (pos-bol)))
       (dired-repeat-over-lines
        (prefix-numeric-value arg)
        (lambda ()
@@ -4890,11 +4908,7 @@ this subdir."
                    (not (equal dired-marker-char dired-del-marker)))
            (delete-char 1)
            (insert dired-marker-char))))
-      ;; Past the last file, back to it, as the movement commands do.  A
-      ;; keyboard macro stays there, and fails at its next mark.
-      (when (and interactive (eobp))
-        (cond ((= start (point)) (romacs-list-stop (prefix-numeric-value arg)))
-              ((and dired-movement-style (not executing-kbd-macro)) (dired-previous-line 1))))))))
+      (when interactive (dired--settle-mark start))))))
 
 (defun dired-unmark (arg &optional interactive)
   "Unmark the file at point in the Dired buffer.
