@@ -477,8 +477,9 @@ pub(super) fn label(vm: &mut Vm, (): ()) -> usize {
 }
 /// `#N=` done: the object rooted at VALUE takes the place of the placeholder
 /// rooted at SLOT. A cons becomes the placeholder; anything else replaces it
-/// within itself (lread.c `substitute_object_recurse`).
-pub(super) fn labelled(vm: &mut Vm, (slot, value): (usize, usize)) -> Built {
+/// within itself (lread.c `substitute_object_recurse`) only when REFERENCED
+/// while open.
+pub(super) fn labelled(vm: &mut Vm, (slot, value, referenced): (usize, usize, bool)) -> Built {
     let (placeholder, object) = (vm.mutator.external_roots[slot], vm.mutator.external_roots[value]);
     if object == placeholder {
         return Err(syntax(vm, "nonsensical self-reference"));
@@ -492,7 +493,9 @@ pub(super) fn labelled(vm: &mut Vm, (slot, value): (usize, usize)) -> Built {
         Ok(slot)
     } else {
         vm.mutator.external_roots[slot] = object;
-        substitute(vm, object, placeholder);
+        if referenced {
+            substitute(vm, object, placeholder);
+        }
         Ok(value)
     }
 }
@@ -501,32 +504,47 @@ pub(super) fn reference(vm: &mut Vm, slot: usize) -> usize {
     let object = vm.mutator.external_roots[slot];
     keep(vm, object)
 }
+#[inline]
+fn may_contain_placeholder(v: Value) -> bool {
+    matches!(v.tag(), 0 | 3) && v != Value::NIL && !Vm::image_value(v)
+}
 /// lread.c `substitute_object_recurse`: replace PLACEHOLDER by OBJECT
-/// within OBJECT's conses, vectors and records, visiting each once.
+/// within OBJECT's conses, vectors and records, visiting each once and
+/// writing only fields that actually change.
 fn substitute(vm: &mut Vm, object: Value, placeholder: Value) {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = crate::HashSet::default();
     let mut pending = vec![object];
+    let mut hits = Vec::new();
     while let Some(v) = pending.pop() {
         if Vm::image_value(v) || !seen.insert(v.0) {
             continue;
         }
-        let mut fix = |x: &mut Value| {
-            if *x == placeholder {
-                *x = object;
-            } else {
-                pending.push(*x);
-            }
-        };
         if let Some(i) = v.index_if(3) {
-            let (mut car, mut cdr) = vm.conses[i];
-            fix(&mut car);
-            fix(&mut cdr);
-            vm.conses.set_car(i, car);
-            vm.conses.set_cdr(i, cdr);
+            let (car, cdr) = vm.conses[i];
+            if car == placeholder {
+                vm.conses.set_car(i, object);
+            } else if may_contain_placeholder(car) {
+                pending.push(car);
+            }
+            if cdr == placeholder {
+                vm.conses.set_cdr(i, object);
+            } else if may_contain_placeholder(cdr) {
+                pending.push(cdr);
+            }
         } else if let Some(i) = v.index_if(0).and_then(|i| i.checked_sub(1))
-            && let Some(Object::Vector(items) | Object::Record(items)) = vm.objects.get_entry_mut(i)
+            && let Some(Object::Vector(items) | Object::Record(items)) = vm.objects.get(i)
         {
-            items.iter_mut().for_each(fix);
+            hits.clear();
+            for (k, &item) in items.iter().enumerate() {
+                if item == placeholder {
+                    hits.push(k);
+                } else if may_contain_placeholder(item) {
+                    pending.push(item);
+                }
+            }
+            for &k in &hits {
+                let _ = vm.objects.update_element(i, k, object);
+            }
         }
     }
 }

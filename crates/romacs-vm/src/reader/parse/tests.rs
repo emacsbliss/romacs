@@ -338,3 +338,349 @@ fn a_string_reads_back_its_many_properties_in_order() {
     let circular = r##"(condition-case e (read "#(\"x\" 0 1 #1=(a 1 . #1#))") (error (car (cdr e))))"##;
     assert_eq!(evaluated(&mut vm, circular), r#""Reader cannot retain duplicate text property keys""#);
 }
+
+fn wrap_lists(vm: &mut Vm, mut v: Value, levels: usize) -> Value {
+    for _ in 0..levels {
+        v = vm.list_value(&[v]);
+    }
+    v
+}
+
+#[test]
+fn spellable_handles_shared_dags_and_depth_boundaries() {
+    let mut vm = Vm::new();
+    let a = vm.intern("a");
+    let shared = wrap_lists(&mut vm, a, 3);
+    let quote = vm.intern("quote");
+    // Quote datum starts at depth 1; elements of `ok_body` are at depth 2.
+    // 251 levels => depth 253 + height 3 = 256 (spellable); 252 => 257 (Object).
+    let ok_deep = wrap_lists(&mut vm, shared, 251);
+    let ok_body = vm.list_value(&[shared, ok_deep]);
+    let ok_pair = vm.list_value(&[quote, ok_body]);
+    assert!(matches!(vm.source_form(ok_pair, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::List(_))));
+    let too_deep = wrap_lists(&mut vm, shared, 252);
+    let p1 = vm.list_value(&[shared, too_deep]);
+    let p2 = vm.list_value(&[too_deep, shared]);
+    for pair in [p1, p2] {
+        let quoted = vm.list_value(&[quote, pair]);
+        assert!(matches!(vm.source_form(quoted, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Object(_))));
+    }
+    // O(V + E) memoization on 30-level shared DAGs.
+    let mut cons_dag = vm.list_value(&[Value::TRUE, Value::TRUE]);
+    let mut vec_dag = vm.allocate_object(Object::Vector(vec![Value::TRUE, Value::TRUE]));
+    for _ in 0..30 {
+        cons_dag = vm.list_value(&[cons_dag, cons_dag]);
+        vec_dag = vm.allocate_object(Object::Vector(vec![vec_dag, vec_dag]));
+    }
+    let deep_dag = wrap_lists(&mut vm, cons_dag, 230);
+    let quoted_deep = vm.list_value(&[quote, deep_dag]);
+    assert!(matches!(vm.source_form(quoted_deep, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Object(_))));
+    let sym = vm.intern("pos-sym");
+    let sympos = vm.make_symbol_with_pos(sym, Value::integer(7).unwrap());
+    let dag_with_sympos = vm.allocate_object(Object::Vector(vec![vec_dag, sympos]));
+    assert!(matches!(vm.eval_datum_form(dag_with_sympos).unwrap(), crate::Form::Object(_)));
+    let nested_q = vm.read_source_raw(&format!("{}x", "'".repeat(200))).unwrap().unwrap().0;
+    assert!(matches!(vm.source_form(nested_q, 0).unwrap(), crate::Form::List(_)));
+    let nested_v = vm.read_source_raw(&format!("{}x{}", "[".repeat(200), "]".repeat(200))).unwrap().unwrap().0;
+    assert!(matches!(vm.eval_datum_form(nested_v).unwrap(), crate::Form::Vector(_)));
+}
+
+#[test]
+fn spellable_handles_cycles_positions_and_source_rejection() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    for src in ["'#1=(a . #1#)", "'#1=[#1#]", "'#1=(a . [#1#])", "'#1=[(a . #1#)]", "'(a . #1=[#1#])"] {
+        let v = vm.read_source_raw(src).unwrap().unwrap().0;
+        assert!(matches!(vm.source_form(v, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Object(_))), "{src}");
+    }
+    let cyc_vec = vm.read_source_raw("#1=[(a . #1#)]").unwrap().unwrap().0;
+    assert!(matches!(vm.eval_datum_form(cyc_vec).unwrap(), crate::Form::Object(_)));
+    let a = vm.intern("a");
+    let quote = vm.intern("quote");
+    let sym = vm.intern("pos-sym");
+    let sympos = vm.make_symbol_with_pos(sym, Value::integer(7).unwrap());
+    let vec_pos = vm.allocate_object(Object::Vector(vec![sympos]));
+    assert!(matches!(vm.eval_datum_form(vec_pos).unwrap(), crate::Form::Object(_)));
+    let dotted_cell = vm.alloc_cons(a, sympos);
+    let dotted_pos = vm.allocate_object(Object::Vector(vec![dotted_cell]));
+    assert!(matches!(vm.eval_datum_form(dotted_pos).unwrap(), crate::Form::Object(_)));
+    // `` `',vec_pos ``: outer `(quote ...)` verifies Tree, then `,` re-enters Eval(0).
+    let bq = vm.intern("`");
+    let comma = vm.intern(",");
+    let comma_expr = vm.list_value(&[comma, vec_pos]);
+    let quote_expr = vm.list_value(&[quote, comma_expr]);
+    let bq_quote_comma = vm.list_value(&[bq, quote_expr]);
+    let crate::Form::List(outer) = vm.eval_datum_form(bq_quote_comma).unwrap() else { panic!("expected list") };
+    let crate::Form::List(quoted_part) = &outer[1] else { panic!("expected quote") };
+    let crate::Form::List(comma_part) = &quoted_part[1] else { panic!("expected comma") };
+    assert!(matches!(comma_part[1], crate::Form::Object(_)));
+    let closure = vm.eval_source_raw("(lambda (x) x)").unwrap();
+    let closure_list = vm.list_value(&[closure]);
+    let quoted_closure = vm.list_value(&[quote, closure_list]);
+    assert!(vm.source_form(quoted_closure, 0).is_err());
+    let vec_closure = vm.allocate_object(Object::Vector(vec![closure]));
+    assert!(vm.source_form(vec_closure, 0).is_err());
+    let sympos_list = vm.list_value(&[sympos]);
+    let quoted_sympos = vm.list_value(&[quote, sympos_list]);
+    assert!(vm.source_form(quoted_sympos, 0).is_err());
+}
+
+#[test]
+fn spellable_matches_base_on_shared_spines() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    assert_eq!(evaluated(&mut vm, "(let ((x '(#1=(a) . #1#))) (eq (car x) (cdr x)))"), "t");
+    assert_eq!(evaluated(&mut vm, "(let ((x '(#1=[a] . #1#))) (eq (car x) (cdr x)))"), "t");
+    assert_eq!(evaluated(&mut vm, "(let* ((s (list 'a)) (v (vector (cons s s))) (r (eval (list 'progn v)))) (eq r v))"), "t");
+    vm.eval_source_raw("(setq r1-c (list 1 2) r1-d (cons r1-c r1-c))").unwrap();
+    vm.eval_source_raw("(fset 'r1-q (cons 'macro (lambda () (list 'quote r1-d))))").unwrap();
+    assert_eq!(evaluated(&mut vm, "(let ((r (r1-q))) (list (eq (car r) (cdr r)) (eq r r1-d)))"), "(t t)");
+    // Indirect sharing: `inner = (list s)` is memoized before `outer = (cons inner s)`.
+    let s = vm.list_value(&[Value::TRUE]);
+    let inner = vm.list_value(&[s]);
+    let outer = vm.alloc_cons(inner, s);
+    let pair = vm.list_value(&[inner, outer]);
+    let quote = vm.intern("quote");
+    let quoted = vm.list_value(&[quote, pair]);
+    assert!(matches!(vm.source_form(quoted, 0).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Object(_))));
+    // 200-level `d = (cons d d)` is immediately unspellable via spine sharing, never O(2^200).
+    let start = std::time::Instant::now();
+    vm.eval_source_raw("(let ((d nil)) (dotimes (_ 200) (setq d (cons d d))) (setq r1-dd d))").unwrap();
+    vm.eval_source_raw("(fset 'r1-qdd (cons 'macro (lambda () (list 'quote r1-dd))))").unwrap();
+    assert_eq!(evaluated(&mut vm, "(consp (r1-qdd))"), "t");
+    assert!(start.elapsed() < std::time::Duration::from_secs(2), "200-level (cons d d) hung: {:?}", start.elapsed());
+}
+
+#[test]
+fn spellable_matches_base_on_dotted_vector_depths() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    let a = vm.intern("a");
+    let x = vm.intern("x");
+    let quote = vm.intern("quote");
+    let vec_x = vm.allocate_object(Object::Vector(vec![x]));
+    let dotted = vm.alloc_cons(a, vec_x);
+    let quoted_dotted = vm.list_value(&[quote, dotted]);
+    // At starting depth 254: `dotted` is at 255 and vector element `x` is at 256 (spellable).
+    assert!(matches!(vm.source_form(quoted_dotted, 254).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Dotted(..))));
+    assert!(matches!(vm.expansion_form(quoted_dotted, 254).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Dotted(..))));
+    // Eval vector wrapping 254 singleton lists around `(a . [x])`: outer stays Form::Vector,
+    // while inner dotted `[x]` at depth 256 re-verifies to Form::Object (preserving identity).
+    let wrapped = wrap_lists(&mut vm, dotted, 254);
+    let eval_vec = vm.allocate_object(Object::Vector(vec![wrapped]));
+    let form = vm.eval_datum_form(eval_vec).unwrap();
+    let crate::Form::Vector(ref outer) = form else { panic!("expected outer Form::Vector") };
+    let mut cursor = &outer[0];
+    for _ in 0..254 {
+        let crate::Form::List(items) = cursor else { panic!("expected wrapper list") };
+        cursor = &items[0];
+    }
+    assert!(matches!(cursor, crate::Form::Dotted(_, tail) if matches!(tail.as_ref(), crate::Form::Object(_))));
+    let eval_ident = r"(let* ((inner (vector 'x))
+                              (d (cons 'a inner))
+                              (i 0))
+                         (while (< i 253) (setq d (list d) i (1+ i)))
+                         (let* ((outer (vector d))
+                                (res (eval (list 'progn outer)))
+                                (cur (aref res 0))
+                                (j 0))
+                           (while (< j 253) (setq cur (car cur) j (1+ j)))
+                           (list (not (eq res outer)) (eq (cdr cur) inner))))";
+    assert_eq!(evaluated(&mut vm, eval_ident), "(t t)");
+    // Quoted `(t . [closure])` wrapped 254 deep still rejects in Datum::Source.
+    let closure = vm.eval_source_raw("(lambda (y) y)").unwrap();
+    let vec_cl = vm.allocate_object(Object::Vector(vec![closure]));
+    let dotted_cl = vm.alloc_cons(Value::TRUE, vec_cl);
+    let wrapped_cl = wrap_lists(&mut vm, dotted_cl, 254);
+    let quoted_cl = vm.list_value(&[quote, wrapped_cl]);
+    assert!(vm.source_form(quoted_cl, 0).is_err());
+    // Backquoted `(a . [(a . [... ,x])])` nested 127 deep expands `,x` to 42.
+    let bq_src = r"(let* ((d (list '\, 'x)) (i 0))
+        (while (< i 127) (setq d (cons 'a (vector d)) i (1+ i)))
+        (let ((v (car (cdr (eval (list 'let '((x 42)) (list '\` (list 'quote d))))))))
+          (while (consp v) (setq v (if (eq (car v) 'a) (aref (cdr v) 0) (car v)))) v))";
+    assert_eq!(evaluated(&mut vm, bq_src), "42");
+}
+
+#[test]
+fn spellable_preserves_backquote_expansion_and_non_aliasing_on_large_shared_datums() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    let eval_big = r"(let* ((big (make-list 40000 'k))
+                            (form (list '\` (list 'quote (list (list '\, 'x) big big))))
+                            (v (eval (list 'let '((x 42)) form))))
+                       (list (car v) (car (car (cdr v)))))";
+    assert_eq!(evaluated(&mut vm, eval_big), "(quote 42)");
+    let macro_big = r"(progn
+                        (fset 'r1-bq-big (cons 'macro (lambda ()
+                          (let ((big (make-list 40000 'k)))
+                            (list '\` (list 'quote (list (list '\, 'x) big big)))))))
+                        (let ((v (eval '(let ((x 42)) (r1-bq-big)))))
+                          (list (car v) (car (car (cdr v))))))";
+    assert_eq!(evaluated(&mut vm, macro_big), "(quote 42)");
+    let tiny_shared = r"(let* ((s (list 'a))
+                               (form (list '\` (list 'quote (cons (list '\, 'x) (cons s (cons s (make-list 70000 1)))))))
+                               (v (eval (list 'let '((x 42)) form))))
+                          (list (car v) (car (car (cdr v)))))";
+    assert_eq!(evaluated(&mut vm, tiny_shared), "(quote 42)");
+    let vec_no_alias = r"(let* ((big (make-list 40000 1))
+                                (v (vector big big))
+                                (r (eval (list 'progn v))))
+                           (aset r 0 'mutated)
+                           (list (eq (aref v 0) big) (not (eq r v))))";
+    assert_eq!(evaluated(&mut vm, vec_no_alias), "(t t)");
+    vm.eval_source_raw("(setq r1-big (make-list 40000 1))").unwrap();
+    vm.eval_source_raw("(fset 'r1-quote-big (cons 'macro (lambda () (list 'quote (list r1-big r1-big)))))").unwrap();
+    let macro_no_alias = r"(let ((r (r1-quote-big)))
+                             (setcar (car r) 'mutated)
+                             (list (eq (car r1-big) 1) (not (eq (car r) r1-big))))";
+    assert_eq!(evaluated(&mut vm, macro_no_alias), "(t t)");
+}
+
+#[test]
+fn reader_labels_preserve_nested_shadowing_and_errors() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    assert_eq!(
+        evaluated(&mut vm, r#"(let ((x (read "(#1=[1 #2=[2 #3=[3]]] #1# #2# #3#)")))
+            (list (eq (nth 0 x) (nth 1 x))
+                  (eq (aref (nth 0 x) 1) (nth 2 x))
+                  (eq (aref (aref (nth 0 x) 1) 1) (nth 3 x))))"#),
+        "(t t t)"
+    );
+    assert_eq!(
+        evaluated(&mut vm, r##"(condition-case e (read "#1=#1#") (invalid-read-syntax (car (cdr e))))"##),
+        r#""nonsensical self-reference""#
+    );
+    assert_eq!(
+        evaluated(&mut vm, r##"(condition-case e (read "#1=[#2=#2#]") (invalid-read-syntax (car (cdr e))))"##),
+        r#""nonsensical self-reference""#
+    );
+    assert_eq!(
+        evaluated(&mut vm, r##"(let ((v (read "#1=[#1# #1=[a]]")))
+            (list (eq (aref v 0) v) (equal (aref v 1) [a])))"##),
+        "(t t)"
+    );
+    assert_eq!(
+        evaluated(&mut vm, r#"(let* ((x (read "(#1=[#1=[#1#] #1#] #1#)"))
+                                      (outer (nth 0 x))
+                                      (inner (aref outer 0)))
+            (list (eq (aref inner 0) inner)
+                  (eq (aref outer 1) inner)
+                  (eq (nth 1 x) inner)
+                  (not (eq outer inner))))"#),
+        "(t t t t)"
+    );
+}
+
+#[test]
+fn reader_labels_preserve_aliases_records_and_moving_gc() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude_raw().unwrap();
+    assert_eq!(
+        evaluated(&mut vm, r#"(let ((x (read "(#1=#2=[#1#] #1# #2#)")))
+            (list (eq (nth 0 x) (aref (nth 0 x) 0))
+                  (eq (nth 0 x) (nth 1 x))
+                  (eq (nth 0 x) (nth 2 x))))"#),
+        "(t t t)"
+    );
+    assert_eq!(
+        evaluated(&mut vm, r##"(let ((v (read "#1=[a (b . #1#) #s(tag #1# plain) #2=[#1#] #2#]")))
+            (list (eq (aref v 0) 'a)
+                  (eq (cdr (aref v 1)) v)
+                  (eq (aref (aref v 2) 1) v)
+                  (eq (aref (aref v 2) 2) 'plain)
+                  (eq (aref v 3) (aref v 4))
+                  (eq (aref (aref v 3) 0) v)))"##),
+        "(t t t t t t)"
+    );
+    let stream_expr = r#"(let* ((s "(#1=[a (b . #1#) #s(tag #1# plain) #2=[#1#] #2#] #1# #3=[#3# #3=[z]] #3#)")
+                                 (i 0)
+                                 (v (read (lambda (&optional c)
+                                            (if c (setq i (1- i))
+                                              (if (< i (length s)) (prog1 (aref s i) (setq i (1+ i))) nil))))))
+                            (list (eq (nth 0 v) (nth 1 v))
+                                  (eq (cdr (aref (nth 0 v) 1)) (nth 0 v))
+                                  (eq (aref (aref (nth 0 v) 2) 1) (nth 0 v))
+                                  (eq (aref (aref (nth 0 v) 3) 0) (nth 0 v))
+                                  (eq (aref (nth 2 v) 0) (nth 2 v))
+                                  (eq (aref (nth 2 v) 1) (nth 3 v))))"#;
+    vm.set_gc_moving(true);
+    vm.set_gc_verify(true);
+    vm.set_gc_stress(1);
+    let res = evaluated(&mut vm, stream_expr);
+    vm.set_gc_stress(0);
+    vm.set_gc_verify(false);
+    vm.set_gc_moving(false);
+    assert_eq!(res, "(t t t t t t)");
+}
+
+/// Leaf GC write-barrier test for `substitute` cons stores (`set_car` and `set_cdr`):
+/// promotes ONLY the cons holder to old, substitutes a young vector into it, roots
+/// ONLY the old cons, and runs a real minor GC with GC verification on.
+#[test]
+fn reader_substitute_cons_write_barriers_survive_minor_gc() {
+    for in_car in [true, false] {
+        let mut vm = Vm::new();
+        vm.set_gc_minor(true);
+        vm.set_gc_verify(true);
+        let mark = vm.mutator.external_roots.len();
+        let slot = build::label(&mut vm, ());
+        let hole = vm.mutator.external_roots[slot];
+        let holder = if in_car { vm.alloc_cons(hole, Value::TRUE) } else { vm.alloc_cons(Value::TRUE, hole) };
+        vm.mutator.external_roots.push(holder);
+        assert!(vm.collect_minor(&[]), "minor GC must promote cons holder to old");
+        let holder = vm.mutator.external_roots[slot + 1];
+        let young_whole = vm.allocate_object(Object::Vector(vec![holder]));
+        vm.mutator.external_roots.push(young_whole);
+        build::labelled(&mut vm, (slot, slot + 2, true)).unwrap();
+        vm.mutator.external_roots.truncate(mark);
+        vm.mutator.external_roots.push(holder);
+        assert!(vm.collect_minor(&[]), "minor GC must trace young vector through old cons barrier");
+        let (car, cdr) = vm.cons_pair(holder).unwrap();
+        let target = if in_car { car } else { cdr };
+        assert!(
+            matches!(vm.object(target), Ok(Object::Vector(items)) if items.as_slice() == [holder]),
+            "cons barrier failed (in_car={in_car})"
+        );
+    }
+}
+
+/// Leaf GC write-barrier test for `substitute` vector and record stores (`update_element`):
+/// promotes ONLY the old vector or record holder, substitutes a young vector into it,
+/// roots ONLY that old holder, and runs a real minor GC with GC verification on.
+#[test]
+fn reader_substitute_slot_object_write_barriers_survive_minor_gc() {
+    for is_record in [false, true] {
+        let mut vm = Vm::new();
+        vm.set_gc_minor(true);
+        vm.set_gc_verify(true);
+        let mark = vm.mutator.external_roots.len();
+        let slot = build::label(&mut vm, ());
+        let hole = vm.mutator.external_roots[slot];
+        let holder = if is_record {
+            let tag = vm.intern("tag");
+            vm.allocate_record(vec![tag, hole]).unwrap()
+        } else {
+            vm.allocate_object(Object::Vector(vec![hole]))
+        };
+        vm.mutator.external_roots.push(holder);
+        assert!(vm.collect_minor(&[]), "minor GC must promote holder to old");
+        let holder = vm.mutator.external_roots[slot + 1];
+        let young_whole = vm.allocate_object(Object::Vector(vec![holder]));
+        vm.mutator.external_roots.push(young_whole);
+        build::labelled(&mut vm, (slot, slot + 2, true)).unwrap();
+        vm.mutator.external_roots.truncate(mark);
+        vm.mutator.external_roots.push(holder);
+        assert!(vm.collect_minor(&[]), "minor GC must trace young vector through old slot barrier");
+        let target = match vm.object(holder) {
+            Ok(Object::Record(items)) if is_record => items[1],
+            Ok(Object::Vector(items)) if !is_record => items[0],
+            _ => panic!("unexpected holder object"),
+        };
+        assert!(
+            matches!(vm.object(target), Ok(Object::Vector(items)) if items.as_slice() == [holder]),
+            "slot object barrier failed (is_record={is_record})"
+        );
+    }
+}

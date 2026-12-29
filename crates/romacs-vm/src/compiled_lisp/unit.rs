@@ -11,7 +11,7 @@
 //! `byte-compile-get-constant` coalesces a constant vector's.
 use super::codec::{Reader, Writer};
 use crate::data::Object;
-use crate::function_codec::{self, BodyRefs, CodeRefs, Ref, Symbols, read_ref, read_refs, write_ref};
+use crate::function_codec::{self, BodyRefs, Bucket, CodeRefs, ConstantPool, Ref, Symbols, read_ref, read_refs, write_ref};
 use crate::{Arc, Closure, Function, HashMap, Result, Value, Vm, data};
 
 /// The artifact's interned symbol names, shared by its units.
@@ -305,15 +305,11 @@ impl<'a> Encoder<'a> {
     }
     /// A constant of the function being encoded: an earlier constant of
     /// that function `equal-including-properties` to V when there is one.
-    fn constant(&mut self, consts: &mut Vec<Value>, v: Value) -> Result<Ref> {
+    fn constant(&mut self, consts: &mut ConstantPool, v: Value) -> Result<Ref> {
         // A char-table is mutable, and two equal ones stay two: by identity.
         if matches!(v.tag(), 0 | 3) && v != Value::NIL && !matches!(self.vm.object(v), Ok(Object::CharTable(_))) {
-            for &earlier in consts.iter() {
-                if earlier != v && self.vm.equal_including_properties(earlier, v).unwrap_or(false) {
-                    return self.value(earlier);
-                }
-            }
-            consts.push(v);
+            let representative = intern_constant(self.vm, consts, v);
+            return self.value(representative);
         }
         self.value(v)
     }
@@ -330,7 +326,7 @@ impl CodeRefs for Encoder<'_> {
     fn value(&mut self, v: Value) -> Result<Ref> {
         Encoder::value(self, v)
     }
-    fn constant(&mut self, consts: &mut Vec<Value>, v: Value) -> Result<Ref> {
+    fn constant(&mut self, consts: &mut ConstantPool, v: Value) -> Result<Ref> {
         Encoder::constant(self, consts, v)
     }
     fn name(&mut self, name: &str) -> usize {
@@ -342,6 +338,73 @@ impl CodeRefs for Encoder<'_> {
     }
     fn function(&mut self, id: usize) -> Result<usize> {
         Encoder::function(self, id)
+    }
+}
+
+const SMALL_CONSTANTS: usize = 8;
+
+/// Return the earliest constant in CONSTS `equal-including-properties` to V,
+/// or record and return V. Keeps a linear scan up to `SMALL_CONSTANTS`
+/// entries so small functions avoid hashing and table allocation.
+fn intern_constant(vm: &Vm, consts: &mut ConstantPool, v: Value) -> Value {
+    let same = |earlier: Value| earlier == v || vm.equal_including_properties(earlier, v).unwrap_or(false);
+    match consts {
+        ConstantPool::Small(entries) => {
+            if let Some(&earlier) = entries.iter().find(|&&e| same(e)) {
+                return earlier;
+            }
+            if entries.len() < SMALL_CONSTANTS {
+                entries.push(v);
+                return v;
+            }
+            let mut map: HashMap<u64, Bucket> = HashMap::default();
+            for existing in entries.drain(..).chain(std::iter::once(v)) {
+                if let Some(h) = vm.public_sxhash::<false>(existing) {
+                    map.entry(h)
+                        .and_modify(|b| push_bucket(b, existing))
+                        .or_insert(Bucket::One(existing));
+                }
+            }
+            *consts = ConstantPool::Hashed(map);
+            v
+        }
+        ConstantPool::Hashed(map) => {
+            let Some(h) = vm.public_sxhash::<false>(v) else { return v };
+            match map.entry(h) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(Bucket::One(v));
+                    v
+                }
+                std::collections::hash_map::Entry::Occupied(mut e) => find_or_push_bucket(e.get_mut(), v, same),
+            }
+        }
+    }
+}
+
+fn push_bucket(bucket: &mut Bucket, v: Value) {
+    match bucket {
+        Bucket::One(first) => *bucket = Bucket::Many(vec![*first, v]),
+        Bucket::Many(xs) => xs.push(v),
+    }
+}
+
+fn find_or_push_bucket(bucket: &mut Bucket, v: Value, same: impl Fn(Value) -> bool) -> Value {
+    match bucket {
+        Bucket::One(first) => {
+            let first = *first;
+            if same(first) {
+                return first;
+            }
+            *bucket = Bucket::Many(vec![first, v]);
+            v
+        }
+        Bucket::Many(xs) => {
+            if let Some(&earlier) = xs.iter().find(|&&x| same(x)) {
+                return earlier;
+            }
+            xs.push(v);
+            v
+        }
     }
 }
 

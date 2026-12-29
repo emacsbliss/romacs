@@ -131,23 +131,22 @@ impl Vm {
         Form::List(vec![Form::Sym("quote".into()), Form::Object(crate::handle::FormObject::new(self, value))])
     }
     fn datum_form(&self, value: Value, depth: usize, mode: Datum) -> Result<Form> {
+        self.datum_form_inner(value, depth, mode, Verified::None)
+    }
+
+    fn datum_form_inner(&self, value: Value, depth: usize, mode: Datum, verified: Verified) -> Result<Form> {
         // eval.c's SYMBOLP: a symbol with position is a variable or function
         // name while the flag is set, else an object evaluating to itself.
         let value = self.sympos_bare(value);
         // GNU's eval has no nesting limit of its own, only the C stack: a
         // macro's expansion may nest deeper than any source does.
-        if depth > 256 && !crate::eval_depth::native_stack_room() {
+        if depth > SPELLABLE_MAX_DEPTH && !crate::eval_depth::native_stack_room() {
             return Err("source nesting limit exceeded".into());
         }
         if value.tag() == 0 && value != Value::NIL {
             let object = self.object(value)?;
             let Object::Vector(items) = object else { return self.datum_literal(value, object, mode) };
-            // Self-evaluating, `eval' returns the vector itself, positions kept.
-            if mode == Datum::Eval(0) && !self.spellable(value, depth, &mut std::collections::HashSet::new(), true) {
-                return Ok(Form::Object(crate::handle::FormObject::new(self, value)));
-            }
-            let elements = items.iter().map(|v| self.datum_form(*v, depth + 1, mode));
-            return elements.collect::<Result<_>>().map(Form::Vector);
+            return self.datum_vector(value, items, depth, mode, verified);
         }
         if value.tag() != 3 {
             return self.datum_atom(value, mode);
@@ -156,11 +155,8 @@ impl Vm {
         if let Some(quoted) = self.eval_object_quote(value, head, mode) {
             return Ok(self.eval_quoted_form(quoted));
         }
-        if let Some(datum) = self.unspellable_quote(value, head, depth) {
-            return Ok(Form::List(vec![
-                self.datum_form(head, depth + 1, mode)?,
-                Form::Object(crate::handle::FormObject::new(self, datum)),
-            ]));
+        if verified == Verified::None && let Some(datum) = self.quote_datum(value, head) {
+            return self.datum_quote(head, datum, depth, mode);
         }
         let mut mode = self.datum_list_mode(head, mode);
         let mut values = vec![];
@@ -168,7 +164,7 @@ impl Vm {
         let mut walk = crate::tails::TailWalk::new(value);
         while tail.tag() == 3 {
             let (car, cdr) = self.cons_pair(tail)?;
-            values.push(self.datum_form(car, depth + 1, mode)?);
+            values.push(self.datum_form_inner(car, depth + 1, mode, verified)?);
             // `(a . ,x)' reads as (a \, x): what follows is the operand.
             if let Datum::Eval(level) = mode && level > 0 && values.len() > 1 && self.datum_comma(car) {
                 mode = Datum::Eval(level - 1);
@@ -179,9 +175,34 @@ impl Vm {
         if tail == Value::NIL {
             Ok(Form::List(values))
         } else {
-            let tail = self.datum_form(tail, depth + 1, mode)?;
+            // A dotted vector tail shifts element depth by +1 relative to `spellable`,
+            // so re-verify any non-nil tail at its own depth.
+            let tail = self.datum_form_inner(tail, depth + 1, mode, Verified::None)?;
             Ok(Form::Dotted(values, Box::new(tail)))
         }
+    }
+
+    fn datum_quote(&self, head: Value, datum: Value, depth: usize, mode: Datum) -> Result<Form> {
+        let head_form = self.datum_form_inner(head, depth + 1, mode, Verified::None)?;
+        let body_form = if self.spellable(datum, depth + 1, false) {
+            self.datum_form_inner(datum, depth + 1, mode, Verified::Tree)?
+        } else {
+            Form::Object(crate::handle::FormObject::new(self, datum))
+        };
+        Ok(Form::List(vec![head_form, body_form]))
+    }
+
+    fn datum_vector(&self, value: Value, items: &[Value], depth: usize, mode: Datum, verified: Verified) -> Result<Form> {
+        let child_verified = if mode == Datum::Eval(0) {
+            // Self-evaluating, `eval' returns the vector itself, positions kept.
+            if verified != Verified::TreeAndPositions && !self.spellable(value, depth, true) {
+                return Ok(Form::Object(crate::handle::FormObject::new(self, value)));
+            }
+            Verified::TreeAndPositions
+        } else {
+            verified
+        };
+        items.iter().map(|v| self.datum_form_inner(*v, depth + 1, mode, child_verified)).collect::<Result<_>>().map(Form::Vector)
     }
 
     fn datum_atom(&self, value: Value, mode: Datum) -> Result<Form> {
@@ -267,15 +288,14 @@ impl Vm {
         }
     }
 
-    /// A quote with no tree spelling, as for a cycle (`#1=(a . #1#)`).
-    fn unspellable_quote(&self, value: Value, head: Value, depth: usize) -> Option<Value> {
-        if let Ok((_, rest)) = self.cons_pair(value)
-            && let Some(slot) = head.index_if(7).and_then(|s| s.checked_sub(1))
-            && self.symbol_names[slot] == "quote"
+    /// A proper `(quote DATUM)` form whose head is the interned `quote` symbol.
+    fn quote_datum(&self, value: Value, head: Value) -> Option<Value> {
+        let (_, rest) = self.cons_pair(value).ok()?;
+        let slot = head.index_if(7)?.checked_sub(1)?;
+        if self.symbol_names[slot] == "quote"
             && self.slots.identity(slot).is_none()
             && !self.reclaimable(slot)
             && let Ok((datum, Value::NIL)) = self.cons_pair(rest)
-            && !self.spellable(datum, depth + 1, &mut std::collections::HashSet::new(), false)
         {
             Some(datum)
         } else {
@@ -285,37 +305,136 @@ impl Vm {
 
     /// Whether VALUE has a tree spelling for `datum_form`: no cons or vector
     /// within it contains itself, nesting stays in its limit and, with
-    /// POSITIONS, it holds no symbol with position. OPEN holds those enclosing VALUE.
-    fn spellable(&self, value: Value, depth: usize, open: &mut std::collections::HashSet<u64>, positions: bool) -> bool {
-        if depth > 256 || positions && self.symbol_with_pos(value).is_some() {
-            return false;
-        }
-        let mut entered = vec![];
-        let spelled = 'check: {
-            let mut children = vec![];
-            let mut tail = value;
-            while tail.tag() == 3 {
-                if !open.insert(tail.0) {
-                    break 'check false;
-                }
-                entered.push(tail.0);
-                let Ok((car, cdr)) = self.cons_pair(tail) else { break };
-                children.push(car);
-                tail = cdr;
-            }
-            if let Some(Object::Vector(items)) = self.object_if(tail) {
-                if !open.insert(tail.0) {
-                    break 'check false;
-                }
-                entered.push(tail.0);
-                children.extend_from_slice(items);
-            } else if tail != value { children.push(tail); }
-            children.iter().all(|&child| self.spellable(child, depth + 1, open, positions))
+    /// POSITIONS, it holds no symbol with position.
+    fn spellable(&self, value: Value, depth: usize, positions: bool) -> bool {
+        let mut state = SpellState {
+            nodes: crate::HashMap::default(),
+            positions,
         };
-        for key in entered {
-            open.remove(&key);
+        self.spell_node(value, depth, &mut state).is_some()
+    }
+
+    fn spell_node(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<u16> {
+        if depth > SPELLABLE_MAX_DEPTH || (state.positions && self.symbol_with_pos(value).is_some()) {
+            return None;
         }
-        spelled
+        if value.tag() == 3 {
+            return self.spell_cons(value, depth, state);
+        }
+        if let Some(Object::Vector(items)) = self.object_if(value) {
+            return self.spell_vector(value, items, depth, state);
+        }
+        Some(0)
+    }
+
+    fn spell_vector(&self, value: Value, items: &[Value], depth: usize, state: &mut SpellState) -> Option<u16> {
+        if let Some(&entry) = state.nodes.get(&value.0) {
+            return (entry != SPELL_OPEN && depth + usize::from(entry) <= SPELLABLE_MAX_DEPTH).then_some(entry);
+        }
+        state.nodes.insert(value.0, SPELL_OPEN);
+        let mut height = 0u16;
+        for &item in items {
+            let child = self.spell_node(item, depth + 1, state)?;
+            height = height.max(child + 1);
+        }
+        state.nodes.insert(value.0, height);
+        Some(height)
+    }
+
+    fn spell_cons(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<u16> {
+        if let Some(&entry) = state.nodes.get(&value.0) {
+            return (entry != SPELL_OPEN && depth + usize::from(entry) <= SPELLABLE_MAX_DEPTH).then_some(entry);
+        }
+        let mut spine = Vec::new();
+        let mut cars = Vec::new();
+        let mut already_memo = crate::HashSet::default();
+        let mut tail = value;
+        while tail.tag() == 3 {
+            let prev = state.nodes.insert(tail.0, SPELL_OPEN);
+            if prev.is_some_and(|h| h == SPELL_OPEN || depth + usize::from(h) > SPELLABLE_MAX_DEPTH) {
+                return None;
+            }
+            if prev.is_some() {
+                already_memo.insert(tail.0);
+            }
+            spine.push(tail.0);
+            let Ok((car, cdr)) = self.cons_pair(tail) else { break };
+            cars.push(car);
+            tail = cdr;
+        }
+        let tail_vec = if let Some(Object::Vector(items)) = self.object_if(tail) {
+            let prev = state.nodes.insert(tail.0, SPELL_OPEN);
+            if prev.is_some_and(|h| h == SPELL_OPEN || depth + usize::from(h) > SPELLABLE_MAX_DEPTH) {
+                return None;
+            }
+            if prev.is_some() {
+                already_memo.insert(tail.0);
+            }
+            Some((tail.0, items.as_slice()))
+        } else {
+            None
+        };
+        if !already_memo.is_empty() {
+            let tail_roots = tail_vec.map_or_else(
+                || if tail == value { &[] } else { std::slice::from_ref(&tail) },
+                |(_, items)| items,
+            );
+            if self.reaches_any(&cars, &already_memo) || self.reaches_any(tail_roots, &already_memo) {
+                return None;
+            }
+        }
+        let parts = ConsSpine { spine, cars, tail, tail_vec };
+        self.finish_spell_cons(value, depth, state, &parts)
+    }
+
+    fn finish_spell_cons(&self, value: Value, depth: usize, state: &mut SpellState, parts: &ConsSpine<'_>) -> Option<u16> {
+        let mut car_heights = Vec::with_capacity(parts.cars.len());
+        for &car in &parts.cars {
+            car_heights.push(self.spell_node(car, depth + 1, state)?);
+        }
+        let mut height = if let Some((vec_key, items)) = parts.tail_vec {
+            let mut vec_h = 0u16;
+            for &item in items {
+                vec_h = vec_h.max(self.spell_node(item, depth + 1, state)? + 1);
+            }
+            state.nodes.insert(vec_key, vec_h);
+            vec_h
+        } else if parts.tail != value {
+            self.spell_node(parts.tail, depth + 1, state)? + 1
+        } else {
+            0
+        };
+        if let Some(&broken) = parts.spine.get(car_heights.len()) {
+            state.nodes.insert(broken, 0);
+        }
+        for (&key, &car_h) in parts.spine[..car_heights.len()].iter().rev().zip(car_heights.iter().rev()) {
+            height = height.max(car_h + 1);
+            state.nodes.insert(key, height);
+        }
+        Some(height)
+    }
+
+    /// Whether any root in ROOTS can reach a cons or vector key in TARGETS.
+    fn reaches_any(&self, roots: &[Value], targets: &crate::HashSet<u64>) -> bool {
+        let mut visited = crate::HashSet::default();
+        let mut pending: Vec<Value> = roots.to_vec();
+        while let Some(v) = pending.pop() {
+            if targets.contains(&v.0) {
+                return true;
+            }
+            if !visited.insert(v.0) {
+                continue;
+            }
+            if v.tag() == 3 {
+                if let Ok((car, cdr)) = self.cons_pair(v) {
+                    pending.push(car);
+                    pending.push(cdr);
+                }
+            } else if let Some(Object::Vector(items)) = self.object_if(v) {
+                pending.extend_from_slice(items);
+            }
+        }
+        false
     }
     /// Compile source as one progn for readable IR inspection, without executing.
     /// Source-file eval still executes top-level forms sequentially.
@@ -388,9 +507,34 @@ impl Vm {
     }
 }
 
+const SPELLABLE_MAX_DEPTH: usize = 256;
+const SPELL_OPEN: u16 = u16::MAX;
+
 /// What a datum becomes source for: compiler source, a macro expansion
 /// (objects with no spelling carried as themselves) or `eval`'s datum
 /// (quoted structure carried as itself too, outside backquote templates;
 /// the level is the backquote nesting).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Datum { Source, Expansion, Eval(u32) }
+
+/// Subtree spellability already established by an enclosing `spellable` pass.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verified {
+    None,
+    Tree,
+    TreeAndPositions,
+}
+
+struct SpellState {
+    /// `SPELL_OPEN` while on the active DFS stack; finished nodes hold their
+    /// max subtree height (`<= SPELLABLE_MAX_DEPTH`).
+    nodes: crate::HashMap<u64, u16>,
+    positions: bool,
+}
+
+struct ConsSpine<'a> {
+    spine: Vec<u64>,
+    cars: Vec<Value>,
+    tail: Value,
+    tail_vec: Option<(u64, &'a [Value])>,
+}
