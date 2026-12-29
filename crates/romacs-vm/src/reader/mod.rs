@@ -175,7 +175,9 @@ impl Vm {
         if tail == Value::NIL {
             Ok(Form::List(values))
         } else {
-            let tail = self.datum_form_inner(tail, depth + 1, mode, verified)?;
+            // A dotted vector tail shifts element depth by +1 relative to `spellable`,
+            // so re-verify any non-nil tail at its own depth.
+            let tail = self.datum_form_inner(tail, depth + 1, mode, Verified::None)?;
             Ok(Form::Dotted(values, Box::new(tail)))
         }
     }

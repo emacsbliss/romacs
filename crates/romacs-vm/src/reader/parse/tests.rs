@@ -464,10 +464,29 @@ fn spellable_matches_base_on_dotted_vector_depths() {
     // At starting depth 254: `dotted` is at 255 and vector element `x` is at 256 (spellable).
     assert!(matches!(vm.source_form(quoted_dotted, 254).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Dotted(..))));
     assert!(matches!(vm.expansion_form(quoted_dotted, 254).unwrap(), crate::Form::List(ref items) if matches!(items[1], crate::Form::Dotted(..))));
-    // Eval vector wrapping 254 singleton lists around `(a . [x])` stays Form::Vector.
+    // Eval vector wrapping 254 singleton lists around `(a . [x])`: outer stays Form::Vector,
+    // while inner dotted `[x]` at depth 256 re-verifies to Form::Object (preserving identity).
     let wrapped = wrap_lists(&mut vm, dotted, 254);
     let eval_vec = vm.allocate_object(Object::Vector(vec![wrapped]));
-    assert!(matches!(vm.eval_datum_form(eval_vec).unwrap(), crate::Form::Vector(_)));
+    let form = vm.eval_datum_form(eval_vec).unwrap();
+    let crate::Form::Vector(ref outer) = form else { panic!("expected outer Form::Vector") };
+    let mut cursor = &outer[0];
+    for _ in 0..254 {
+        let crate::Form::List(items) = cursor else { panic!("expected wrapper list") };
+        cursor = &items[0];
+    }
+    assert!(matches!(cursor, crate::Form::Dotted(_, tail) if matches!(tail.as_ref(), crate::Form::Object(_))));
+    let eval_ident = r"(let* ((inner (vector 'x))
+                              (d (cons 'a inner))
+                              (i 0))
+                         (while (< i 253) (setq d (list d) i (1+ i)))
+                         (let* ((outer (vector d))
+                                (res (eval (list 'progn outer)))
+                                (cur (aref res 0))
+                                (j 0))
+                           (while (< j 253) (setq cur (car cur) j (1+ j)))
+                           (list (not (eq res outer)) (eq (cdr cur) inner))))";
+    assert_eq!(evaluated(&mut vm, eval_ident), "(t t)");
     // Quoted `(t . [closure])` wrapped 254 deep still rejects in Datum::Source.
     let closure = vm.eval_source_raw("(lambda (y) y)").unwrap();
     let vec_cl = vm.allocate_object(Object::Vector(vec![closure]));
