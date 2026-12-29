@@ -171,6 +171,9 @@ The line is the one whose Org text has TEXT."
     ("Under" "* TODO Parent :old:\nSCHEDULED: <@0>\n** TODO Under :own:\nSCHEDULED: <@0>" "○ Under own post")
     ("Exercise" "* TODO [[https://example.org][Exercise]] daily :health:\nSCHEDULED: <@-1 .+2d>\n:PROPERTIES:\n:STYLE: habit\n:END:"
      "○ Exercise daily ! health post")
+    ("Jog" "* TODO [#A] Jog :refreshing:\nSCHEDULED: <@0 .+2d>\n:PROPERTIES:\n:STYLE: habit\n:END:"
+     "○ Jog ! #A refreshing post")
+    ("Twice" "* TODO Twice :own: :own:\nSCHEDULED: <@0>" "○ Twice :own: own post")
     ("Bob" "* TODO Names\n%%(diary-date t t t) Bob :50% at 9:15 :tag" "9:15 ◇ Bob :50% at :tag post")
     ("Plain" "* TODO Top :old:\n** [#B] .Plain\n<@0>" "◇ .Plain #B post")
     ("Lengthy" "* TODO Lengthy words on all there is to say of the room, twice over\nSCHEDULED: <@0>"
@@ -188,7 +191,7 @@ The line is the one whose Org text has TEXT."
 
 (ert-deftest org-presentation-rows-draw-what-org-says ()
   "A row says what Org's line does, by the entry's own keywords, priorities and tags."
-  (let ((other (make-temp-file "rows" nil ".org" "#+todo: REVIEW | MERGED\n* REVIEW Other file\n")) (columns 120)
+  (let ((other (make-temp-file "rows" nil ".org" "#+category: other\n#+todo: REVIEW todo | TODO\n* REVIEW Other file\n* TODO Shipped\n")) (columns 120)
         (source (org-presentation-rows-tests--source-of org-presentation-rows-tests--entries))
         (org-agenda-skip-deadline-if-done nil) (org-agenda-include-inactive-timestamps t) (org-tags-match-list-sublevels 'indented)
         (org-habit-preceding-days 4) (org-habit-following-days 2) (org-habit-graph-column 30)
@@ -207,10 +210,12 @@ The line is the one whose Org text has TEXT."
             (mapc #'delete-overlay (overlays-in (point-min) (point-max)))
             (org-agenda-dim-blocked-tasks)
             (should (org-presentation-rows-tests--dim-p))
-            (org-presentation-rows-tests--moves (lambda (width) (setq columns width)))
+            (org-presentation-rows-tests--moves (lambda (width) (setq columns width) (jit-lock-refontify)))
+            (org-presentation-rows-tests--habits (lambda (width) (setq columns width) (jit-lock-refontify)))
             (org-tags-view nil "old")
             (let ((rows '(("Parent" "○ Parent old post") ("Under" "○ Under own post") ("Plain" "◇ .Plain #B post"))))
               (should (equal (org-presentation-rows-tests--rows rows) rows)))
+            (org-presentation-rows-tests--search)
             (fundamental-mode)
             (should-not (seq-filter (lambda (overlay) (overlay-get overlay 'org-presentation-row)) (overlays-in (point-min) (point-max)))))
         (when-let* ((buffer (get-file-buffer other))) (kill-buffer buffer))
@@ -227,9 +232,39 @@ Its row has the title and the date, both cut where FIT makes it narrow."
       (org-agenda-date-later 1)
       (should (equal (row) (format "○ %s => %s" title day)))
       (funcall fit 42)
-      (jit-lock-refontify)
       (should (equal (row) (format "○ Lengthy wor… => %s …" (substring day 0 10))))
+      ;; Org puts the date over all of a line in a pane too narrow for it.
+      (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) 20))) (org-agenda-date-later 1))
+      (should (equal (row) (format "○ Lengthy wor… => %s …" (substring (org-presentation-rows-tests--day 2) 0 10))))
       (funcall fit 120))))
+
+(defun org-presentation-rows-tests--search ()
+  "Search from a buffer without keywords, in files that have their own."
+  (with-temp-buffer
+    (let ((org-agenda-remove-tags t)) (org-search-view nil "{\\(Oth\\|Ship\\|Soo\\|Twi\\)[a-z]}")))
+  (let ((org-agenda-remove-tags t)
+        (rows '(("Soon" "● Soon post") ("Twice" "○ Twice :own: post") ("Other" "○ Other file other") ("Shipped" "✓ Shipped other"))))
+    (should (equal (org-presentation-rows-tests--rows rows) rows))))
+
+(defun org-presentation-rows-tests--graph-at (text)
+  "Where the graph in the row of the habit with TEXT starts."
+  (org-presentation-rows-tests--drawn)
+  (goto-char (point-min))
+  (search-forward text)
+  (cl-loop for overlay in (overlays-in (pos-bol) (pos-eol)) for drawn = (overlay-get overlay 'before-string)
+           for blank = (and drawn (text-property-not-all 0 (length drawn) 'display nil drawn))
+           when blank return (get-text-property blank 'display drawn)))
+
+(defun org-presentation-rows-tests--habits (fit)
+  "The graphs of habits are in one column, whatever comes after them.
+Where FIT makes the rows narrow only the tags go."
+  (cl-flet ((in-one-column-p () (equal (org-presentation-rows-tests--graph-at "Exercise") (org-presentation-rows-tests--graph-at "Jog"))))
+    (should (in-one-column-p))
+    (funcall fit 42)
+    (let ((rows '(("Exercise" "○ Exercise daily !") ("Jog" "○ Jog ! #A"))))
+      (should (equal (org-presentation-rows-tests--rows rows) rows)))
+    (should (in-one-column-p))
+    (funcall fit 120)))
 
 (provide 'org-presentation-rows-tests)
 ;;; org-presentation-rows-tests.el ends here
