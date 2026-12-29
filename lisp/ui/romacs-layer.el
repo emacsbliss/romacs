@@ -473,12 +473,15 @@ window's toasts stack in the frame's corner."
   "Where toasts stack, in the root frame's native pixels: (LEFT TOP RIGHT
 BOTTOM COLUMNS), COLUMNS the most a toast's text is wide.  For `window'
 \(`romacs-layer-toast-position') the selected window's text and the room right
-of its page, else the frame's area between its chrome, as for a window too
-narrow for `romacs-layer-toast-min-columns' with their padding and margin."
+of its page, else the frame's area between its chrome, as for a window that
+shows too little of itself for `romacs-layer-toast-min-columns' or
+`romacs-layer-toast-lines' with their padding and margin."
   (let* ((root (romacs-chrome-root-frame))
          (cw (frame-char-width root))
          (window (and (eq romacs-layer-toast-position 'window) (romacs-layer--toast-window)))
          (edge (- (frame-native-width root) (frame-internal-border-width root)))
+         (floor (romacs-chrome-bottom root))
+         (tallest (+ 12 (* 2 romacs-layer--toast-padding) (* (max 1 romacs-layer-toast-lines) (frame-char-height root))))
          ;; The columns a toast PIXELS wide holds for its text: less the
          ;; glass padding either side and the column a window's last keeps
          ;; for its continuation glyph.
@@ -487,10 +490,11 @@ narrow for `romacs-layer-toast-min-columns' with their padding and margin."
     (or (and (window-live-p window)
              (pcase-let* ((`(,left ,top ,end ,bottom) (window-edges window t nil t))
                           (right (min edge (+ end (nth 2 (window-measure-room window t)))))
+                          (bottom (min bottom floor))
                           (room (funcall columns (- right left 24))))
-               (and (>= room romacs-layer-toast-min-columns)
-                    (list left top right (min bottom (romacs-chrome-bottom root)) (min widest room)))))
-        (list 0 (romacs-chrome-top root) edge (romacs-chrome-bottom root)
+               (and (>= room romacs-layer-toast-min-columns) (>= (- bottom top) tallest)
+                    (list left top right bottom (min widest room)))))
+        (list 0 (romacs-chrome-top root) edge floor
               (min widest (funcall columns (- (frame-native-width root) 24)))))))
 
 (defun romacs-layer--toast-follow (frame)
@@ -508,7 +512,8 @@ size, a place), when FRAME is the root frame and where they go moved."
 (defun romacs-layer--toast-stack ()
   "Place the shown toasts from the top right of `romacs-layer--toast-area'
 downward, the question then the newest on top; a toast that would pass
-its bottom waits hidden, but the question shows past it."
+its bottom waits hidden, but the question shows past it, within the native
+window."
   (pcase-let* ((root (romacs-chrome-root-frame))
                (cw (frame-char-width root)) (ch (frame-char-height root))
                ((and area `(,_ ,area-top ,right ,bottom ,most)) (romacs-layer--toast-area))
@@ -539,6 +544,8 @@ its bottom waits hidden, but the question shows past it."
             (when (and (< x (+ hx (frame-pixel-width host))) (< hx (+ x width (* 2 border)))
                        (< top (+ hy (frame-pixel-height host))) (< hy (+ top height (* 2 border))))
               (setq top (+ hy (frame-pixel-height host) gap)))))
+        (when (romacs-layer--question-p toast)
+          (setq top (nth 1 (romacs-layer--clamp 0 top width height border root))))
         (set-frame-position frame (- right width (* 2 border) margin) top)
         (if (and (> (+ top height (* 2 border)) bottom) (not (romacs-layer--question-p toast)))
             (when (frame-visible-p frame) (make-frame-invisible frame))

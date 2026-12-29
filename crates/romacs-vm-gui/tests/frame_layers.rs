@@ -239,17 +239,30 @@ fn what_floats_over_clipped_windows_stays_in_the_native_window() {
                 (minibuffer-with-setup-hook
                     (:append (lambda () (run-hooks 'post-command-hook) (throw 'placed (floats))))
                   (completing-read "M-x " '("one" "two"))))))"#.replace("FILE", &format!("{:?}", concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))).as_str()).unwrap();
-        for (width, height) in [(280, 650), (240, 650), (240, 200)] {
-            vm.eval_source(r#"(romacs-layer-toast "a message")"#).unwrap();
-            resized(vm, width, height);
-            assert_eq!(vm.root_size(root).unwrap().0, 1200, "its width is clipped");
-            for (what, form) in [("a toast", "(floats)"), ("a prompt", "(prompted)"),
-                                 ("the attachment viewer", "(viewed)"), ("a drawer", "(shown 'drawer)"), ("which-key's page", "(keyed)"),
-                                 ("a layer in the middle", "(progn (romacs-layer-show \"wide\" :position 'center :columns 10 :lines 2) (floats))"),
-                                 ("one at the bottom", "(progn (romacs-layer-show \"wide\" :position 'bottom :lines 2) (prog1 (floats) (romacs-layer-hide \"wide\")))")] {
-                let floats = printed(vm, &format!("(let ((floats {form})) (list (length floats) (outside {width} {height} floats) floats))"));
-                // A prompt puts the toast away (`romacs-complete'), so each shows alone.
-                assert!(floats.starts_with("(1 nil "), "{what} at {width}x{height}: {floats}");
+        // Its message shows at the host's next pass, which this has none of.
+        vm.eval_source("(defun asked ()
+            (cl-letf (((symbol-function 'romacs-gui-echo) #'romacs-complete--message))
+              (romacs-layer-toast-clear)
+              (romacs-gui-confirm-quit)
+              (prog1 (floats) (romacs-gui-answer-no))))").unwrap();
+        let below = r#"(progn (delete-other-windows) (setq window-size-fixed nil) (select-window (split-window nil -500 'below t))
+            (switch-to-buffer (generate-new-buffer "tall")) (setq window-size-fixed 'height))"#;
+        for (windows, sizes, laid_out) in [("nil", vec![(280, 650), (240, 650), (240, 200)], [true, false]), (below, vec![(1200, 400), (1200, 200)], [false, true])] {
+            resized(vm, 1200, 900);
+            vm.eval_source(windows).unwrap();
+            for (width, height) in sizes {
+                vm.eval_source(r#"(romacs-layer-toast "a message")"#).unwrap();
+                resized(vm, width, height);
+                let (wide, high) = vm.root_size(root).unwrap();
+                assert_eq!([wide > width, high > height], laid_out, "the axis it is clipped along");
+                for (what, form) in [("a toast", "(floats)"), ("the question to quit", "(asked)"), ("a prompt", "(prompted)"),
+                                     ("the attachment viewer", "(viewed)"), ("a drawer", "(shown 'drawer)"), ("which-key's page", "(keyed)"),
+                                     ("a layer in the middle", "(progn (romacs-layer-show \"wide\" :position 'center :columns 10 :lines 2) (floats))"),
+                                     ("one at the bottom", "(progn (romacs-layer-show \"wide\" :position 'bottom :lines 2) (prog1 (floats) (romacs-layer-hide \"wide\")))")] {
+                    let floats = printed(vm, &format!("(let ((floats {form})) (list (length floats) (outside {width} {height} floats) floats))"));
+                    // A question and a prompt put the toast away, so each shows alone.
+                    assert!(floats.starts_with("(1 nil "), "{what} at {width}x{height}: {floats}");
+                }
             }
         }
     });
