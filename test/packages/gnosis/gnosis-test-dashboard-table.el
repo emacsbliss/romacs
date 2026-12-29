@@ -232,6 +232,42 @@ than `char-width' (U+2026 in some fonts) never shifts the next column."
              collect (gnosis-dashboard--row-id)
              do (forward-line 1))))
 
+(ert-deftest gnosis-test-dashboard-table-delete-descending-subset ()
+  "Deleting the current row keeps its successor even when ranks shift."
+  (gnosis-test-dashboard-table--with-themata 3
+    (gnosis-dashboard-output-themata '(3 2 1))
+    (should (= 3 (gnosis-dashboard--row-id)))
+    (romacs-list-rows-grow)
+    (let ((other (split-window-right)))
+      (set-window-point other (pos-bol 3))
+      (cl-letf (((symbol-function 'y-or-n-p) #'always))
+        (gnosis-dashboard-delete))
+      (should (= 2 (gnosis-dashboard--row-id)))
+      (should (= 1 (get-text-property (window-point other) 'romacs-list-id))))
+    (should (equal '(2 1) gnosis-dashboard-themata-current-ids))))
+
+(ert-deftest gnosis-test-dashboard-table-delete-clears-returning-mark ()
+  "A hidden mark cannot reappear after deleting the last page's selection."
+  (let ((romacs-list-rows-limit 2))
+    (gnosis-test-dashboard-table--with-themata 3
+      (gnosis-dashboard-mark-toggle)
+      (romacs-list-rows-last)
+      (gnosis-dashboard-mark-toggle)
+      (should (equal '(3) (gnosis-dashboard--target-ids)))
+      (cl-letf (((symbol-function 'y-or-n-p) #'always))
+        (gnosis-dashboard-delete))
+      (should (memq 1 (gnosis-dashboard--shown-ids)))
+      (should-not (gnosis-test-dashboard-table--marked))
+      (should (equal (list (gnosis-dashboard--row-id)) (gnosis-dashboard--target-ids))))))
+
+(ert-deftest gnosis-test-dashboard-table-gone-stays-on-page ()
+  "Looking for a missing ID leaves the current page and row alone."
+  (let ((romacs-list-rows-limit 2))
+    (gnosis-test-dashboard-table--with-themata 4
+      (romacs-list-rows-last)
+      (gnosis-dashboard--goto-id 99)
+      (should (= 4 (gnosis-dashboard--row-id))))))
+
 (ert-deftest gnosis-test-dashboard-table-mark-face ()
   "A mark has a face of its own over its whole line, not the row at point's."
   (should (eq 'romacs-ui-row-marked (face-attribute 'gnosis-dashboard-mark :inherit)))

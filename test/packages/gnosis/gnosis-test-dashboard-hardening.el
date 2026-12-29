@@ -147,6 +147,28 @@
       (should (= 6 (current-column)))
       (should-not gnosis-dashboard--selected-ids))))
 
+(ert-deftest gnosis-dashboard-hardening-sort-link-labels ()
+  "SQL text order follows displayed link labels, including in list cells."
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "Bravo" "[[id:abc-123][Alpha]]" nil nil 1)
+    (gnosis-test--add-basic-thema "[[id:abc-123][Alpha]]" "Bravo" nil nil 2)
+    (gnosis-test--add-basic-thema "A[[id:b][l]][[https://example.org][pha]] 2" "(Zulu)" nil nil 3)
+    (gnosis-test--add-basic-thema "\"Quoted\"" "Charlie" nil nil 4)
+    (gnosis-test-dashboard--with-view
+      (let ((romacs-list-rows-limit 2))
+        (gnosis-dashboard-view-all-themata)
+        (romacs-list-rows-sort 0)
+        (romacs-list-rows-first)
+        (should (equal '(4 2) (gnosis-dashboard--shown-ids))))
+      (romacs-list-rows-grow)
+      (should (equal '(4 2 3 1) (gnosis-dashboard--shown-ids)))
+      (gnosis-dashboard--goto-id 3)
+      (should (equal "Alpha 2" (gnosis-test-dashboard--cell 0)))
+      (romacs-list-rows-sort 2)
+      (should (equal '(3 1 2 4) (gnosis-dashboard--shown-ids)))
+      (romacs-list-rows-sort 2)
+      (should (equal '(4 2 1 3) (gnosis-dashboard--shown-ids))))))
+
 (ert-deftest gnosis-dashboard-hardening-sorted-delete-during-append ()
   "Deleting a sorted row keeps the next row selected as the table grows."
   (gnosis-test-with-db
