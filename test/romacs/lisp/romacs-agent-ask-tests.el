@@ -372,9 +372,10 @@
             (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame)
                       ((symbol-function 'frame-text-lines) (lambda (&rest _) 50))
                       ((symbol-function 'frame-char-height) (lambda (&rest _) 25))
-                      ((symbol-function 'window-text-pixel-size)
-                       (lambda (window &rest _)
-                         (should (eq (window-buffer window) layer))
+                      ((symbol-function 'buffer-text-pixel-size)
+                       (lambda (buffer window &rest _)
+                         (should (eq (window-buffer window) buffer))
+                         (should (eq buffer layer))
                          (cons 300 (car heights))))
                       ((symbol-function 'romacs-popup-show)
                        (lambda (kind buffer &rest args)
@@ -401,28 +402,25 @@
   ;; Even tall text is capped at the frame's 50 lines less six.
   (romacs-agent-ask-tests--refit '(1200 1233 1266 1233) '(44 44 44 44)))
 
-(ert-deftest romacs-agent-ask-size-wraps-long-text ()
-  ;; As wide as its longest line, at most the room it has; as tall as
-  ;; its lines wrapped there.
-  (should (equal (romacs-agent-ask-size "abc\nde\n" 40) '(5 . 2)))
-  (should (equal (romacs-agent-ask-size (concat (make-string 90 ?x) "\nshort\n") 40) '(40 . 4)))
-  ;; At words: five 41-column words in 80 columns take five rows.
-  (should (equal (romacs-agent-ask-size (string-join (make-list 5 (make-string 41 ?w)) " ") 80) '(80 . 5)))
-  ;; An option's indent counts, and a row's last column is the wrap's.
-  (should (= (romacs-agent-ask--rows-of (concat " 1 ○ " (string-join (make-list 15 "word") " ")) 80) 1))
-  (should (= (romacs-agent-ask--rows-of (concat "    " (make-string 76 ?x)) 80) 2))
-  (should (= (romacs-agent-ask--rows-of "abcd efgh" 9) 2))
-  ;; Two spaces before a note are two columns.
-  (should (= (romacs-agent-ask--rows-of (concat " 1 ○ " (make-string 69 ?x) "  note") 80) 2)))
+(ert-deftest romacs-agent-ask-selection-counts-wrapped-rows ()
+  "The box of the row the keys act on lies below every row painted above it."
+  (romacs-agent-ask-tests--with-chat session
+    (puthash "q" t (romacs-agent-approvals session))
+    (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame) (romacs-layer-glass nil))
+      (let ((layer (romacs-agent-ask-open session "q" `(("Pick?" :options (,(string-join (make-list 40 "word") " ") "two"))))))
+        (unwind-protect
+            (with-current-buffer layer
+              (romacs-agent-ask--show layer)
+              (let* ((frame (romacs-layer--frame-of layer)) (row (lambda () (frame-parameter frame 'romacs-layer-selection)))
+                     (first (funcall row)) (columns (window-max-chars-per-line (frame-root-window frame))))
+                ;; Title, a blank line, the question.
+                (should (= first 3))
+                (romacs-agent-ask-next)
+                ;; " 1 ○ " and 40 words of five columns, on rows COLUMNS wide.
+                (should (= (- (funcall row) first) (ceiling 205.0 columns)))))
+          (romacs-agent-ask-close-all session))))))
 
-(ert-deftest romacs-agent-ask-band-and-place ()
-  ;; The band's row: the wrapped rows above the line.
-  (let ((text "title\n\nlong long long\n 1 x\n"))
-    (should (= (romacs-agent-ask-row-at text 1 80) 0))
-    (should (= (romacs-agent-ask-row-at text 7 80) 1))
-    (should (= (romacs-agent-ask-row-at text 23 80) 3))
-    ;; Wrapped narrow, the long line takes three rows.
-    (should (= (romacs-agent-ask-row-at text 23 7) 5)))
+(ert-deftest romacs-agent-ask-place-keeps-the-row-clear ()
   ;; Below the question's row when it fits, else above; nowhere in
   ;; particular when the row is not in view.
   (should (equal (romacs-agent-ask-place 100 20 200 900) '(140 . 760)))
