@@ -309,9 +309,21 @@ impl Vm {
     fn spellable(&self, value: Value, depth: usize, positions: bool) -> bool {
         let mut state = SpellState {
             nodes: crate::HashMap::default(),
+            reopened: Vec::new(),
             positions,
         };
         self.spell_node(value, depth, &mut state).is_some()
+    }
+
+    fn spell_cached(&self, value: Value, depth: usize, state: &SpellState) -> Option<Option<u16>> {
+        let &entry = state.nodes.get(&value.0)?;
+        if entry == SPELL_OPEN || depth + usize::from(entry) > SPELLABLE_MAX_DEPTH {
+            return Some(None);
+        }
+        if !state.reopened.is_empty() && self.reaches_reopened(value, &state.reopened) {
+            return Some(None);
+        }
+        Some(Some(entry))
     }
 
     fn spell_node(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<u16> {
@@ -328,8 +340,8 @@ impl Vm {
     }
 
     fn spell_vector(&self, value: Value, items: &[Value], depth: usize, state: &mut SpellState) -> Option<u16> {
-        if let Some(&entry) = state.nodes.get(&value.0) {
-            return (entry != SPELL_OPEN && depth + usize::from(entry) <= SPELLABLE_MAX_DEPTH).then_some(entry);
+        if let Some(cached) = self.spell_cached(value, depth, state) {
+            return cached;
         }
         state.nodes.insert(value.0, SPELL_OPEN);
         let mut height = 0u16;
@@ -342,12 +354,12 @@ impl Vm {
     }
 
     fn spell_cons(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<u16> {
-        if let Some(&entry) = state.nodes.get(&value.0) {
-            return (entry != SPELL_OPEN && depth + usize::from(entry) <= SPELLABLE_MAX_DEPTH).then_some(entry);
+        if let Some(cached) = self.spell_cached(value, depth, state) {
+            return cached;
         }
+        let reopened_mark = state.reopened.len();
         let mut spine = Vec::new();
         let mut cars = Vec::new();
-        let mut already_memo = crate::HashSet::default();
         let mut tail = value;
         while tail.tag() == 3 {
             let prev = state.nodes.insert(tail.0, SPELL_OPEN);
@@ -355,7 +367,7 @@ impl Vm {
                 return None;
             }
             if prev.is_some() {
-                already_memo.insert(tail.0);
+                state.reopened.push(tail.0);
             }
             spine.push(tail.0);
             let Ok((car, cdr)) = self.cons_pair(tail) else { break };
@@ -368,23 +380,16 @@ impl Vm {
                 return None;
             }
             if prev.is_some() {
-                already_memo.insert(tail.0);
+                state.reopened.push(tail.0);
             }
             Some((tail.0, items.as_slice()))
         } else {
             None
         };
-        if !already_memo.is_empty() {
-            let tail_roots = tail_vec.map_or_else(
-                || if tail == value { &[] } else { std::slice::from_ref(&tail) },
-                |(_, items)| items,
-            );
-            if self.reaches_any(&cars, &already_memo) || self.reaches_any(tail_roots, &already_memo) {
-                return None;
-            }
-        }
         let parts = ConsSpine { spine, cars, tail, tail_vec };
-        self.finish_spell_cons(value, depth, state, &parts)
+        let height = self.finish_spell_cons(value, depth, state, &parts)?;
+        state.reopened.truncate(reopened_mark);
+        Some(height)
     }
 
     fn finish_spell_cons(&self, value: Value, depth: usize, state: &mut SpellState, parts: &ConsSpine<'_>) -> Option<u16> {
@@ -414,12 +419,14 @@ impl Vm {
         Some(height)
     }
 
-    /// Whether any root in ROOTS can reach a cons or vector key in TARGETS.
-    fn reaches_any(&self, roots: &[Value], targets: &crate::HashSet<u64>) -> bool {
+    /// Whether memoized ROOT can reach any currently reopened spine key in TARGETS.
+    fn reaches_reopened(&self, root: Value, targets: &[u64]) -> bool {
+        let set = (targets.len() > 8).then(|| targets.iter().copied().collect::<crate::HashSet<_>>());
+        let hit = |k: u64| set.as_ref().map_or_else(|| targets.contains(&k), |s| s.contains(&k));
         let mut visited = crate::HashSet::default();
-        let mut pending: Vec<Value> = roots.to_vec();
+        let mut pending = vec![root];
         while let Some(v) = pending.pop() {
-            if targets.contains(&v.0) {
+            if hit(v.0) {
                 return true;
             }
             if !visited.insert(v.0) {
@@ -529,6 +536,8 @@ struct SpellState {
     /// `SPELL_OPEN` while on the active DFS stack; finished nodes hold their
     /// max subtree height (`<= SPELLABLE_MAX_DEPTH`).
     nodes: crate::HashMap<u64, u16>,
+    /// Currently open spine/tail keys that were previously finished in `nodes`.
+    reopened: Vec<u64>,
     positions: bool,
 }
 
