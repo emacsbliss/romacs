@@ -251,7 +251,8 @@ as LEADING when there is text before that invocation."
        ("command_lifecycle" (list :sent (plist-get (romacs-agent-driver-state session) :sent)))
        ("result" (let ((state (romacs-agent-driver-state session)))
                    (list :model (romacs-agent-model session)
-                         :api-error (plist-get state :api-error) :refused (plist-get state :refused))))
+                         :api-error (plist-get state :api-error) :refused (plist-get state :refused)
+                         :cyber (plist-get state :cyber))))
        ("assistant"
         (list :streamed (gethash (gethash "id" (gethash "message" line)) (romacs-agent-streamed session))))
        ("control_cancel_request"

@@ -466,7 +466,10 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
   (pcase method
     ("serverRequest/resolved"
      (when-let* ((id (plist-get context :resolved))) (list (list :type 'answered :request-id id :how 'harness))))
-    ("model/rerouted" (list (list :type 'status :text (format "Model rerouted to %s" (gethash "toModel" params)))))
+    ("model/rerouted"
+     (let ((from (gethash "fromModel" params)) (to (gethash "toModel" params)))
+       (list (list :type 'status :switched (cons from to)
+                   :text (format "Codex switched the model from %s to %s: %s" from to (gethash "reason" params))))))
     ("mcpServer/startupStatus/updated"
      (when (equal (gethash "status" params) "failed")
        (let ((why (or (romacs-agent--value (gethash "error" params))
@@ -534,7 +537,7 @@ A refusal can arrive after completion.  Its new turn owns the prompt."
     (list :type 'done :native-turn (gethash "id" turn) :message (and reply message) :text reply :error (not (equal status "completed"))
           :interrupted interrupted :reason reason :duration (and (numberp ms) (/ ms 1000.0))
           :limit (equal info "usageLimitExceeded")
-          :failure (and (equal info "unauthorized") 'authentication)
+          :failure (pcase info ("unauthorized" 'authentication) ("cyberPolicy" 'cyber))
           :context-window window)))
 
 (defun romacs-agent--codex-goal-events (method params)

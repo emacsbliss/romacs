@@ -66,9 +66,18 @@ runs them here, unlike an intermediate refusal that will be retried."
   "Whether SESSION's `owed' mark says it has a turn end to give its parent."
   (file-exists-p (expand-file-name (format "%s.owed" (romacs-agent-id session)) (romacs-agent--marks-dir))))
 
+(defvar romacs-agent--going-on (make-hash-table :test #'eq :weakness 'key)
+  "Sessions whose stopped turn goes on under another harness, until a turn
+of it begins (`romacs-agent-fallback--wait'), each to a plist: :first,
+the stopped turn's end; :seq, the last end before the new harness's;
+:from, what ran it; :item, its continuation until
+queued; :timer, which gives up.")
+
 (defun romacs-agent--partial-ends-p (session)
-  "Whether SESSION still lacks the evidence to report its result."
-  (or (gethash session romacs-agent--ends-partial) (romacs-agent--recovering-ends-p session)))
+  "Whether SESSION still lacks the evidence to report its result: it is
+read back, or its stopped turn goes on elsewhere."
+  (or (gethash session romacs-agent--ends-partial) (romacs-agent--recovering-ends-p session)
+      (and (gethash session romacs-agent--going-on) t)))
 
 (defun romacs-agent--ends-unknown-p (session)
   "Whether SESSION's turn ends are not all known yet: still replayed
