@@ -38,8 +38,8 @@ fn resized(vm: &mut Vm, root: u64, (width, height): (u32, u32)) {
     vm.frame_snapshot_of(root, width, height).unwrap();
 }
 
-/// What `(probe)` says of the frame under test: its size, and each window's
-/// edges and room beside its text.
+/// What `(probe)` says of the frame under test: what its windows take, and
+/// each one's edges and room beside its text.
 fn probe(vm: &mut Vm) -> String {
     vm.eval_source("(prin1-to-string (probe))").unwrap().display().unwrap()
 }
@@ -48,7 +48,8 @@ fn holds(vm: &mut Vm, form: &str) -> bool { !vm.eval_source(form).unwrap().is_ni
 
 const PROBE: &str = "(progn (defvar tested (selected-frame))
   (defun probe ()
-    (list (frame-pixel-width tested) (frame-pixel-height tested)
+    (list (window-pixel-width (frame-root-window tested))
+          (+ (window-pixel-height (frame-root-window tested)) (window-pixel-height (minibuffer-window tested)))
           (mapcar (lambda (w) (list (window-pixel-edges w) (romacs--window-room w t))) (window-list tested t))))
   (defun roomy ()
     (let ((ok t))

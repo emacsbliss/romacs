@@ -361,12 +361,14 @@ bar and the headers of the panes at the top, inside the internal border."
   "Where a layer of FRAME (default the root frame) anchored at its bottom
 ends, in the native pixels child frames are placed in: the bottom of the
 root window, the top of the minibuffer line or, with no line, the frame's
-bottom inside its internal border; or the top of the layer hosting the
+bottom inside its internal border; the native window's bottom, where that
+clips the root window; or the top of the layer hosting the
 minibuffer, unless it is EXCEPT, where that layer reaches below it.  That
 layer is a child frame (`romacs--minibuffer-host'), which the root
 window's edges know nothing of."
   (let* ((root (or frame (romacs-chrome-root-frame)))
-         (bottom (nth 3 (window-edges (frame-root-window root) nil nil t)))
+         (bottom (min (nth 3 (window-edges (frame-root-window root) nil nil t))
+                      (- (frame-native-height root) (frame-internal-border-width root))))
          (host (romacs--minibuffer-host root)))
     (when (and host (not (eq host except)) (eq (frame-parent host) root) (frame-visible-p host))
       (let ((top (cdr (frame-position host))))

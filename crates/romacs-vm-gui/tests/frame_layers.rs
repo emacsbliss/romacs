@@ -143,6 +143,45 @@ fn directional_lookup_finds_the_active_hosted_minibuffer_on_another_frame() {
     });
 }
 
+/// What floats over windows its native window clips shows whole: a prompt,
+/// layers, and a toast that was there before, also when nothing but the
+/// native window changed.
+#[test]
+fn what_floats_over_clipped_windows_stays_in_the_native_window() {
+    on_loadup(|vm| {
+        let root = vm.selected_root_id();
+        let resized = |vm: &mut Vm, width, height| {
+            vm.resize_root(root, width, height).unwrap();
+            vm.frame_snapshot(width, height).unwrap();
+        };
+        resized(vm, 1200, 900);
+        vm.eval_source(r#"(progn (select-window (split-window nil -520 'right t))
+            (switch-to-buffer (generate-new-buffer "wide")) (setq window-size-fixed t)
+            (defun floats ()
+              (delq nil (mapcar (lambda (f) (and (frame-parent f) (frame-visible-p f)
+                                                 (list (car (frame-position f)) (cdr (frame-position f)) (frame-pixel-width f) (frame-pixel-height f))))
+                                (frame-list))))
+            (defun outside (width height floats)
+              (delq nil (mapcar (lambda (f) (and (or (> 0 (car f)) (> 0 (cadr f)) (> (+ (car f) (nth 2 f)) width) (> (+ (cadr f) (nth 3 f)) height)) f)) floats)))
+            (defun prompted ()
+              (catch 'placed
+                (minibuffer-with-setup-hook
+                    (:append (lambda () (run-hooks 'post-command-hook) (throw 'placed (floats))))
+                  (completing-read "M-x " '("one" "two"))))))"#).unwrap();
+        for (width, height) in [(280, 650), (240, 650), (240, 200)] {
+            vm.eval_source(r#"(romacs-layer-toast "a message")"#).unwrap();
+            resized(vm, width, height);
+            assert_eq!(vm.root_size(root).unwrap().0, 1200, "its width is clipped");
+            for (what, form) in [("a toast", "(floats)"), ("a prompt", "(prompted)"),
+                                 ("a layer in the middle", "(progn (romacs-layer-show \"wide\" :position 'center :columns 10 :lines 2) (floats))"),
+                                 ("one at the bottom", "(progn (romacs-layer-show \"wide\" :position 'bottom :lines 2) (prog1 (floats) (romacs-layer-hide \"wide\")))")] {
+                let floats = printed(vm, &format!("(let ((floats {form})) (list (length floats) (outside {width} {height} floats) floats))"));
+                assert!(floats.contains(" nil (") && !floats.starts_with("(0"), "{what} at {width}x{height}: {floats}");
+            }
+        }
+    });
+}
+
 /// A display of top-level frames whose keyboard types KEYS, one command's
 /// at a time (`Vm::host_command`).
 struct Typed(std::collections::VecDeque<HostEvent>);

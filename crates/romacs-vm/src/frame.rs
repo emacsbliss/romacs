@@ -442,10 +442,11 @@ impl Vm {
     pub(super) fn child_geometry(&self, frame: Value) -> Result<ChildGeometry> {
         Ok(self.frame(frame)?.child_geometry(self.frame_fringes(frame)?))
     }
-    /// FRAME's native size in pixels.
+    /// FRAME's native size in pixels: a top-level frame's native window's,
+    /// which clips windows too large for it. Those say their own size.
     pub(super) fn frame_native(&self, frame: Value) -> Result<(u32, u32)> {
         let f = self.frame(frame)?;
-        Ok(if f.parent == Value::NIL { (f.native.width, f.native.height) } else { (f.width, f.height) })
+        Ok(if f.parent == Value::NIL { f.native.host } else { (f.width, f.height) })
     }
     /// Select FRAME and its selected window (frame.c `do_switch_frame`).
     pub(super) fn select_frame_value(&mut self, frame: Value, record: bool) -> Result<()> {

@@ -478,6 +478,7 @@ narrow for `romacs-layer-toast-min-columns' with their padding and margin."
   (let* ((root (romacs-chrome-root-frame))
          (cw (frame-char-width root))
          (window (and (eq romacs-layer-toast-position 'window) (romacs-layer--toast-window)))
+         (edge (- (frame-native-width root) (frame-internal-border-width root)))
          ;; The columns a toast PIXELS wide holds for its text: less the
          ;; glass padding either side and the column a window's last keeps
          ;; for its continuation glyph.
@@ -485,12 +486,11 @@ narrow for `romacs-layer-toast-min-columns' with their padding and margin."
          (widest (funcall columns romacs-layer-toast-width)))
     (or (and (window-live-p window)
              (pcase-let* ((`(,left ,top ,end ,bottom) (window-edges window t nil t))
-                          (right (+ end (nth 2 (window-measure-room window t))))
+                          (right (min edge (+ end (nth 2 (window-measure-room window t)))))
                           (room (funcall columns (- right left 24))))
                (and (>= room romacs-layer-toast-min-columns)
                     (list left top right (min bottom (romacs-chrome-bottom root)) (min widest room)))))
-        (list 0 (romacs-chrome-top root) (- (frame-native-width root) (frame-internal-border-width root))
-              (romacs-chrome-bottom root)
+        (list 0 (romacs-chrome-top root) edge (romacs-chrome-bottom root)
               (min widest (funcall columns (- (frame-native-width root) 24)))))))
 
 (defun romacs-layer--toast-follow (frame)

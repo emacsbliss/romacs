@@ -2353,13 +2353,10 @@ Return nil if no suitable window can be found."
 	      (if hor
 		  (+ (or (cdr posn-cons) 1) (window-pixel-top window))
 		(+ (or (car posn-cons) 1) (window-pixel-left window)))))))
-	 (best-edge
-	  (cond
-	   ((eq direction 'below) (frame-pixel-height frame))
-	   ((eq direction 'right) (frame-pixel-width frame))
-	   (t -1)))
+	 ;; Not the frame's size: its native window can clip its windows.
+	 (best-edge (if (memq direction '(below right)) most-positive-fixnum -1))
 	 (best-edge-2 best-edge)
-	 (best-diff-2 (if hor (frame-pixel-height frame) (frame-pixel-width frame)))
+	 (best-diff-2 most-positive-fixnum)
 	 best best-2 best-diff-2-new)
     (walk-window-tree
      (lambda (w)
