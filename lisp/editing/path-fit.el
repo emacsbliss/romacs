@@ -7,6 +7,8 @@
 ;; and calls `path-fit-setup' in its mode.  A path that passes the window's
 ;; side is then drawn with an ellipsis for its middle, so that the file's own
 ;; name shows.  The text stays whole for motion, search, sorting and copying.
+;; Where lines wrap, paths are drawn whole: at once with `visual-line-mode', and
+;; after `toggle-truncate-lines', which tells no one, once the list is reverted.
 
 ;;; Code:
 
@@ -46,6 +48,7 @@
   "Fit the paths of `path-fit-text' in this buffer to its windows."
   (jit-lock-register #'path-fit--draw)
   (vc-fit-watch (lambda (_columns) (jit-lock-refontify)))
+  (add-hook 'visual-line-mode-hook #'jit-lock-refontify nil t)
   (vc-fit-draw #'ignore)                ; Each row comes fitted as it shows.
   (add-function :filter-return (local 'filter-buffer-substring-function) #'path-fit--copied))
 

@@ -53,7 +53,16 @@
                 (progn
                   (dolist (columns '(200 80 70 200 75)) (path-fit-tests--check columns))
                   (funcall (cdr view))
-                  (path-fit-tests--check 75))
+                  (path-fit-tests--check 75)
+                  ;; Where lines wrap it is drawn whole.
+                  (dolist (wrap (list #'visual-line-mode (lambda () (toggle-truncate-lines -1) (revert-buffer))))
+                    (setq truncate-lines t)
+                    (path-fit-tests--check 200)
+                    (path-fit-tests--check 75)
+                    (funcall wrap)
+                    (jit-lock-fontify-now)
+                    (should (string-suffix-p path-fit-tests--path (path-fit-tests--drawn)))
+                    (visual-line-mode -1)))
               (kill-buffer))))
       (with-current-buffer file (setq buffer-file-name nil) (set-buffer-modified-p nil))
       (kill-buffer file))))
