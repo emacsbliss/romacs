@@ -19075,6 +19075,11 @@ Whether passwords are cached at all is controlled by `password-cache'.")
 (register-definition-prefixes "password-cache" '("password-"))
 
 
+;;; Generated autoloads from ../editing/path-fit.el
+
+(register-definition-prefixes "path-fit" '("path-fit-"))
+
+
 ;;; Generated autoloads from ../elisp/pcase.el
 
 (autoload 'pcase "pcase"

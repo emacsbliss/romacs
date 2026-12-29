@@ -132,12 +132,14 @@
                   (should (= last (pos-bol)))))
               ;; One repeated until it fails has to end.
               (pcase-dolist (`(,key . ,end) `(("n" . end-of-buffer) ("p" . beginning-of-buffer)
-                                              ,@(when (derived-mode-p 'dired-mode)
-                                                  '((">" . end-of-buffer) ("<" . beginning-of-buffer) ("m" . end-of-buffer)))))
+                                              ,@(mapcar (lambda (key) (cons key 'end-of-buffer)) (cddr view))
+                                              ,@(cond ((derived-mode-p 'dired-mode)
+                                                       '((">" . end-of-buffer) ("<" . beginning-of-buffer)))
+                                                      ((cddr view) '(("DEL" . beginning-of-buffer))))))
                 (goto-char (point-max))
                 (forward-line -1)
                 (ert-info ((format "%s in a macro in %s" key major-mode))
-                  (should-error (execute-kbd-macro key 999) :type end)))
+                  (should-error (execute-kbd-macro (kbd key) 999) :type end)))
               (goto-char (point-min))
               ;; A region takes the last row in from the line after it.
               (let ((transient-mark-mode t))
