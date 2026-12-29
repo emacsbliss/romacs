@@ -205,7 +205,8 @@ impl Vm {
             let from = if lines < 0 { self.visible_line_start(window, buffer, from)? } else { from };
             let to = self.visible_line_end(window, buffer, to, zv)?;
             let shown = self.shown_query_span(window, buffer, from..to, Some(pt))?;
-            let anchor = (lines >= 0 && from > shown.range.start).then(|| shown.display_byte(from));
+            // Going up, a displayed newline can put the source line's head mid-row.
+            let anchor = (anchor > shown.range.start && (lines >= 0 || anchor > line)).then(|| shown.display_byte(anchor));
             let strings = if origin == Origin::Strings { shown.strings_at(pt) } else { None };
             let from_byte = strings.map_or(shown.point_byte, |at| at[usize::from(lines > 0)]);
             let q = Query::Rows { from: from_byte, n: lines, anchor, row_start };

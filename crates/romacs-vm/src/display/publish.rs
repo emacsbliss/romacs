@@ -357,6 +357,9 @@ impl Vm {
             let changed = !previous.lays_out_like(&snapshot) || previous.cursor_off != snapshot.cursor_off;
             if changed {
                 self.display_state.version += 1;
+            } else if let Some(new) = Arc::get_mut(&mut snapshot) {
+                // Layout keeps the frame. Keep the equal text its cached rows identify.
+                new.text = previous.text.clone();
             }
         } else {
             // A window's first publication is itself a change.

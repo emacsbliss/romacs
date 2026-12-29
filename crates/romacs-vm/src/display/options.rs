@@ -439,7 +439,7 @@ impl Vm {
         let Some(old) = state.previous.get(&id) else { return Ok(None) };
         if old.text.utf8.len() < romacs_layout_input::Publication::MIN || old.wrap == romacs_layout_input::LineWrap::Truncate
             || !pos.checked_sub(state.base(id)).is_some_and(|at| long_line_at(old.text.utf8.as_bytes(), at))
-            || state.segments(id).is_some() || !old.blocks.is_empty() || !old.strips.is_empty()
+            || state.segments(id).is_some() || !old.blocks.is_empty() || !old.strips.is_empty() || !old.prefixes.is_empty()
             || state.shown.get(&id).is_none_or(|s| s.region.is_some() || s.table != table.id()) {
             return Ok(None);
         }
@@ -611,7 +611,11 @@ impl Vm {
         if !self.ui.has_layout() { return frame; }
         let revision = self.display_state.face_revision;
         if let Some(cell) = self.face_table(table).cell.get() && cell.revision == revision { return cell.default; }
-        let cell = self.try_face_cell(self.face_table(table).face(FaceHandle(0)), frame).unwrap_or(frame);
+        let Some(cell) = self.try_face_cell(self.face_table(table).face(FaceHandle(0)), frame) else {
+            // Band and digit widths from an older revision no longer apply either.
+            self.face_table(table).cell.set(None);
+            return frame;
+        };
         self.face_table(table).cell.set(Some(super::faces::Cells { revision, default: cell, digit: None, bands: [None; 4] }));
         cell
     }

@@ -8,6 +8,30 @@ fn text_rows(paint: &Paint) -> Vec<String> {
 }
 
 #[test]
+fn a_visible_heading_prefix_does_not_force_a_second_paragraph_layout() {
+    use romacs_display_protocol::call_count::of;
+    let mut h = hosted();
+    let reads = scaling::count_view(&mut h.vm, h.engine.clone(), true);
+    h.eval(r#"(progn (delete-other-windows) (erase-buffer)
+        (setq noninteractive nil truncate-lines nil word-wrap t)
+        (setq-local face-remapping-alist '((default :height 0.5)))
+        (insert "heading\nplain\n" (apply #'concat (make-list 1500 "αλφα βητα ")) "\nend")
+        (put-text-property 1 4 'line-prefix "   "))"#);
+    // At most one read of the 27,000-byte paragraph when the prefix is visible.
+    for (start, limit) in [(5000, 2), (1, 27_002)] {
+        h.eval(&format!("(progn (goto-char {}) (set-window-start nil {start}))", start + 300));
+        h.paint();
+        assert_eq!(h.eval("(window-start)"), start.to_string());
+        let (queries, bytes) = (of("layout.query"), of("layout.shown-bytes"));
+        reads.set(0);
+        assert_eq!(h.eval("(vertical-motion 1)"), "1");
+        let cost = (of("layout.query") - queries, of("layout.shown-bytes") - bytes);
+        assert_eq!(cost, (1, 0), "window start {start}");
+        assert!(reads.get() <= limit, "window start {start}: read {} bytes", reads.get());
+    }
+}
+
+#[test]
 fn prefix_properties_override_variables_and_follow_edits() {
     let mut h = hosted();
     h.eval(r#"(progn (erase-buffer) (set (make-local-variable 'line-prefix) ": ")
