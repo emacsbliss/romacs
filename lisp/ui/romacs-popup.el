@@ -39,11 +39,12 @@
 \(COLUMNS . ROWS): the frame's text area below its top chrome and above
 `romacs-chrome-bottom', less the kind's padding each side and
 `romacs-layer-margin' (above it `romacs-layer-float-gap'), in the
-frame's columns and lines."
+frame's columns and lines.  A `viewer' has the columns `center' grants."
   (let* ((root (romacs-chrome-root-frame))
          (padding (romacs-popup--padding kind))
-         (inset (* 2 (+ padding romacs-layer-margin))))
-    (cons (max 1 (/ (- (frame-text-width root) inset) (frame-char-width root)))
+         (width (if (eq kind 'viewer) (nth 2 (romacs-layer--placement 'center (frame-width root) 1 padding root))
+                  (- (frame-text-width root) (* 2 (+ padding romacs-layer-margin))))))
+    (cons (max 1 (/ width (frame-char-width root)))
           (max 1 (/ (- (romacs-chrome-bottom root) (romacs-chrome-top root)
                        (* 2 padding) romacs-layer-margin (romacs-layer-float-gap root))
                     (frame-char-height root))))))
@@ -770,7 +771,7 @@ is `left' (default) or `right', `window-width' is a column count or
 fraction of the frame's width (default 56, clamped to the frame), and
 non-nil `footer' keeps BUFFER's `mode-line-format' pinned at the bottom
 as a glass footer (otherwise hidden).  Return its window, or nil."
-  (romacs-popup--style-drawer-bands buffer)
+  (romacs-popup-style-bands buffer)
   (let* ((side (or (alist-get 'side alist) 'left)) (width (or (alist-get 'window-width alist) 56))
          (columns (romacs-popup--drawer-columns (romacs-chrome-root-frame) width)))
     (when-let* ((frame (romacs-popup-show 'drawer buffer :anchor side :columns columns)))

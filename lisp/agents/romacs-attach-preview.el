@@ -150,20 +150,33 @@ out before and after it."
                               (plist-get item :path))
                       'face 'romacs-popup-dim)))
 
-(defun romacs-attach--view-keys (image playable)
-  "Describe the viewer's keys for IMAGE and PLAYABLE content."
-  (romacs-key-hint
-   (concat "\\<romacs-attach-view-map>\\[romacs-attach-view-next]/\\[romacs-attach-view-previous] next · "
-           (when playable "\\[romacs-attach-view-play] play/pause · ")
-           (when image "\\[romacs-attach-view-zoom-in]/\\[romacs-attach-view-zoom-out] zoom · ")
-           "\\[romacs-attach-view-open] open · \\[romacs-attach-view-copy-path] copy path · \\[romacs-attach-view-quit] close")
-   'romacs-popup-dim))
+;; Its keys are its footer, pinned below what it shows as a drawer's are: a text
+;; or an image too large for the viewer is clipped above them.
+(defun romacs-attach--view-footer (&optional columns)
+  "What the viewer's keys do, the ones that fit whole in COLUMNS when given,
+those needed most first; after an ellipsis when its text goes on below."
+  (let ((more (if (plist-get romacs-attach--view :more) (propertize "… " 'face 'romacs-popup-dim) "")))
+    (concat more
+            (romacs-key-hints
+             `((romacs-attach-view-quit . "close") ((romacs-attach-view-next romacs-attach-view-previous) . "next")
+               ,@(when (plist-get romacs-attach--view :playable) '((romacs-attach-view-play . "play/pause")))
+               ,@(when (plist-get romacs-attach--view :image)
+                   '(((romacs-attach-view-zoom-in romacs-attach-view-zoom-out) . "zoom")))
+               (romacs-attach-view-open . "open") (romacs-attach-view-copy-path . "copy path"))
+             'romacs-popup-dim (and columns (- columns (string-width more)))))))
 
 (defun romacs-attach--fit (pixels width height zoom)
   "PIXELS (W . H) fitted inside WIDTH by HEIGHT, never enlarged, then
 scaled by ZOOM."
   (let ((scale (* zoom (min 1.0 (/ (float width) (car pixels)) (/ (float height) (cdr pixels))))))
     (cons (max 1 (round (* scale (car pixels)))) (max 1 (round (* scale (cdr pixels)))))))
+
+(defun romacs-attach--title (item columns)
+  "ITEM's name and size on one line of COLUMNS: an image's room is below one."
+  (let ((size (concat "  " (romacs-attach--item-size item))))
+    (concat (propertize (romacs-truncate-middle (plist-get item :name) (max 1 (- columns (string-width size) 1)))
+                        'face 'romacs-popup-title)
+            (propertize size 'face 'romacs-popup-dim))))
 
 (defun romacs-attach-render (thing width height &optional zoom)
   "Fill the viewer's buffer with THING (an item or a local file) for a box
@@ -178,8 +191,7 @@ first `romacs-attach-view-text-bytes' of a text file, or a card."
             (path (plist-get item :path)))
         (romacs-media-preview-clear)
         (erase-buffer)
-        (insert (propertize (plist-get item :name) 'face 'romacs-popup-title) "  "
-                (propertize (romacs-attach--item-size item) 'face 'romacs-popup-dim) "\n")
+        (insert (romacs-attach--title item (/ width (frame-char-width (romacs-chrome-root-frame)))) "\n")
         (cond
          (pixels
           (romacs-media-preview-image
@@ -193,19 +205,20 @@ first `romacs-attach-view-text-bytes' of a text file, or a card."
         (when romacs-attach--view
           (plist-put romacs-attach--view :image pixels)
           (plist-put romacs-attach--view :playable (romacs-media-preview-playable-p)))
-        ;; The keys have a line of their own, also under a file that ends in none.
-        (unless (bolp) (insert "\n"))
-        (insert (romacs-attach--view-keys pixels (romacs-media-preview-playable-p)))
-        (setq-local mode-line-format nil cursor-type nil)
+        ;; The footer's hints are of the buffer's own keys, and the viewer's are
+        ;; a transient map, for it is never selected.
+        (use-local-map romacs-attach-view-map)
+        (setq-local mode-line-format '((:eval (romacs-attach--view-footer (window-width)))) cursor-type nil)
+        (romacs-popup-style-bands buffer)
         (setq buffer-read-only t)
         (goto-char (point-min))))
     buffer))
 
 (defun romacs-attach--view-box ()
-  "The viewer's image box: 90% of the frame's width, 85% of its height
-less the title and key rows."
-  (let ((root (romacs-chrome-root-frame)))
-    (cons (max 16 (round (* 0.9 (frame-pixel-width root))))
+  "The viewer's image box: 90% of the frame's width, or what a viewer has
+there, and 85% of its height less the title and key rows."
+  (let* ((root (romacs-chrome-root-frame)) (room (* (car (romacs-popup-room 'viewer)) (frame-char-width root))))
+    (cons (max 16 (min room (round (* 0.9 (frame-pixel-width root)))))
           (max 16 (- (round (* 0.85 (frame-pixel-height root))) (* 2 (frame-char-height root)))))))
 
 (defun romacs-attach--view-control (command)
@@ -213,47 +226,29 @@ less the title and key rows."
   (when (plist-get romacs-attach--view (if (eq command 'romacs-attach-view-play) :playable :image))
     command))
 
-(defun romacs-attach--view-cut (window rows)
-  "Cut the viewer's text in WINDOW, ROWS lines high, at the last painted
-row that leaves a line for a dim ellipsis and one for the keys, its last."
-  (with-selected-window window
-    (let* ((inhibit-read-only t) (keys (progn (goto-char (point-max)) (pos-bol)))
-           (room (/ (* (window-body-height window t) (- rows 2)) rows)))
-      ;; By height: a row of another script's font can be taller than a line.
-      (goto-char (posn-point (posn-at-x-y 0 room window)))
-      (vertical-motion 0)
-      (delete-region (point) keys)
-      (unless (bolp) (insert "\n"))
-      (insert (propertize "…" 'face 'romacs-popup-dim) "\n")
-      (goto-char (point-min)))))
-
-(defun romacs-attach--view-text (buffer box)
-  "Show BUFFER's text in the viewer, as large as it is painted, at most as
-large as an image fitted in BOX; it cannot scroll, so a taller one is cut."
-  (let* ((columns (max 1 (/ (car box) (frame-char-width)))) (rows (+ 2 (/ (cdr box) (frame-char-height))))
-         (size (romacs-layer-text-size buffer columns (1+ rows))))
-    (when (> (cdr size) rows)
-      ;; Rows are painted in a window as wide as they will be.
-      (romacs-attach--view-cut
-       (frame-root-window (romacs-popup-show 'viewer buffer :columns columns :lines rows :max-lines rows)) rows)
-      (setq size (cons (car (romacs-layer-text-size buffer columns rows)) rows)))
-    (romacs-popup-show 'viewer buffer :columns (car size) :lines (cdr size) :max-lines rows)))
+(defun romacs-attach--view-size (item box buffer)
+  "The (COLUMNS . LINES) ITEM and its title take in BUFFER, an image or a
+player fitted in BOX.  A text that goes on below BOX is a line taller."
+  (let* ((root (romacs-chrome-root-frame)) (cw (frame-char-width root)) (ch (frame-char-height root))
+         (pixels (plist-get item :pixels))
+         (fitted (cond (pixels (romacs-attach--fit pixels (car box) (cdr box) (plist-get romacs-attach--view :zoom)))
+                       ((romacs-media-preview-file-p (plist-get item :path)) box))))
+    (if fitted (cons (max (ceiling (car fitted) cw) (1+ (string-width (romacs-attach--title item (/ (car box) cw)))))
+                     (1+ (ceiling (cdr fitted) ch)))
+      (romacs-layer-text-size buffer (/ (car box) cw) (+ 2 (ceiling (cdr box) ch))))))
 
 (defun romacs-attach--view-show ()
   "Render and show the viewer's current thing."
   (let* ((box (romacs-attach--view-box))
-         (zoom (plist-get romacs-attach--view :zoom))
          (item (romacs-attach--thing (plist-get romacs-attach--view :thing)))
-         (buffer (romacs-attach-render item (car box) (cdr box) zoom))
-         (pixels (plist-get item :pixels))
-         (playable (romacs-media-preview-playable-p buffer))
-         (fitted (cond (pixels (romacs-attach--fit pixels (car box) (cdr box) zoom))
-                       ((romacs-media-preview-file-p (plist-get item :path)) box))))
-    (if (not fitted) (romacs-attach--view-text buffer box)
-      (romacs-popup-show 'viewer buffer
-                         :columns (max (1+ (string-width (romacs-attach--view-keys pixels playable)))
-                                       (ceiling (car fitted) (frame-char-width)))
-                         :lines (+ 2 (ceiling (cdr fitted) (frame-char-height)))))))
+         (buffer (romacs-attach-render item (car box) (cdr box) (plist-get romacs-attach--view :zoom)))
+         (size (romacs-attach--view-size item box buffer))
+         (most (1+ (ceiling (cdr box) (frame-char-height (romacs-chrome-root-frame)))))
+         (more (and (not (plist-get item :pixels)) (> (cdr size) most))))
+    (plist-put romacs-attach--view :more more)
+    (romacs-popup-show 'viewer buffer
+                       :columns (max (car size) (with-current-buffer buffer (string-width (romacs-attach--view-footer))))
+                       :lines (1+ (if more most (cdr size))))))
 
 (defun romacs-attach-view-next (n)
   "Show the sibling N after the viewed one."

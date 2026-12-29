@@ -46,7 +46,7 @@ theme's dim text, made legible on the menu's glass (`romacs-popup-legible').")
   "A drawer's fixed top header band, seamless with its glass surface.")
 
 (defface romacs-popup-drawer-footer '((t :inherit romacs-popup :box nil))
-  "A drawer's pinned bottom footer band, separated by a hairline overline.")
+  "A drawer's or viewer's pinned bottom band, separated by a hairline overline.")
 
 (defconst romacs-popup-key-contrast 4.5
   "The contrast a menu's text keeps on its glass, WCAG AA for text.")
@@ -90,8 +90,8 @@ A grey accent falls back to the link colour, then the default text."
     (mode-line-inactive romacs-popup-drawer-footer))
   "Face remappings so a drawer's header and footer bands match its glass.")
 
-(defun romacs-popup--style-drawer-bands (buffer)
-  "Remap BUFFER's header-line and mode-line faces to match drawer glass."
+(defun romacs-popup-style-bands (buffer)
+  "Remap BUFFER's header-line and mode-line faces to match its popup's glass."
   (when (and (display-graphic-p)
              (not (plist-get (cdar (get 'romacs-popup-drawer-footer 'face-defface-spec)) :overline)))
     (romacs-popup--key-spec))

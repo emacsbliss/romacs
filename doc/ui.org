@@ -279,7 +279,7 @@ uniform introspection (=romacs-layers=, =romacs-floater-info=):
 | =cursor=  | Short inline chip after point (=romacs-eval-chip=) | =(at WINDOW POS)=               | 6 / 4 px     | No                                   |
 | =hints=   | Transient-map keys or search matches             | =(window-bottom WINDOW)=        | 8 / 10 px    | No                                   |
 | =card=    | Content-sized anchored card (prefix card, cal)   | Explicit pixel corner/anchor  | 8 / 12 px    | No (optional =take-keys=)              |
-| =viewer=  | Centred media or file preview (=romacs-attach=)    | Centred on root frame         | 10 / 12 px   | No (=take-keys=)                       |
+| =viewer=  | Centred preview, keys as footer (=romacs-attach=)  | Centred on root frame         | 10 / 12 px   | No (=take-keys=)                       |
 | =drawer=  | Full-height docked side panel                    | =(drawer left|right)=           | 10 / 12 px   | No (=take-keys=)                       |
 | =input=   | Window-anchored text prompt or composer (+ pill) | =(window-bottom-center WINDOW)= | 12 / 14 (8)  | Yes when open; no when collapsed pill |
 
