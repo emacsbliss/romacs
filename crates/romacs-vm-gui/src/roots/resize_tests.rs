@@ -206,6 +206,9 @@ fn a_window_s_wrong_parameter_fails_no_redisplay() {
         resized(&mut vm, root, (1000, 800));
         resized(&mut vm, root, (1000, 210));
         assert_eq!(vm.eval_source("asked").unwrap().as_integer(), Ok(3), "{wrong}: back at the size it failed at");
+        vm.eval_source("(progn (with-current-buffer \"fixed\" (setq window-size-fixed nil)) (window-layout-transpose (frame-root-window tested)))").unwrap();
+        drawn(&mut vm, root);
+        assert_eq!(vm.eval_source("asked").unwrap().as_integer(), Ok(4), "{wrong}: its windows combine the other way");
     }
 }
 

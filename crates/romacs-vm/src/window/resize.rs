@@ -41,7 +41,8 @@ enum Along {
 /// anything, and window.el says what it makes of it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Facts {
-    /// The native window, the layout, the cell and which windows there are.
+    /// The native window, the layout, the cell, and which windows there are
+    /// and along which axis they combine.
     frame: u64,
     /// Where these are.
     edges: u64,
@@ -243,7 +244,7 @@ impl Vm {
         let mut windows = vec![self.frame(root)?.root];
         while let Some(v) = windows.pop() {
             let w = self.window(v)?;
-            w.id.hash(&mut frame);
+            (w.id, w.horizontal()).hash(&mut frame);
             [w.x, w.y, w.width, w.height].hash(&mut edges);
             windows.extend(&w.children);
         }
