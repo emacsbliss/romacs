@@ -186,6 +186,24 @@ its journal holds, though that begins past record 1; Claude's come before."
       (delete-directory root t))
     (should-not mismatches)))
 
+(ert-deftest romacs-agent-switched-remote-overlap ()
+  "A late journal can start inside a readable older log."
+  (let ((root (make-temp-file "overlap" t))
+        (file-name-handler-alist nil) ; Write the broken archive literally.
+        (romacs-agent--audit-counts (make-hash-table :test #'equal)))
+    (unwind-protect
+        (let ((session (romacs-agent-switched-tests--runs root 'codex "3" 'gone)))
+          (setf (romacs-agent-dir session) root (romacs-agent-seq session) 2)
+          (with-temp-file (expand-file-name "3.zst" root) (insert "corrupt"))
+          (with-temp-file (expand-file-name "journal.jsonl" root)
+            (insert "{\"seq\":2,\"in\":{\"method\":\"turn/start\",\"romacsRequest\":2,"
+                    "\"params\":{\"input\":[{\"type\":\"text\",\"text\":\"Turn 2\"}]}}}\n"))
+          (cl-letf (((symbol-function 'romacs-agent-history--find-from)
+                     (lambda (_h _dir id _cwd) (expand-file-name id root))))
+            (should (equal (romacs-agent-switched-tests--rows (romacs-agent-switched-tests--remote session 2))
+                           '("Turn 1" "Turn 2" "Gap in history")))))
+      (delete-directory root t))))
+
 (ert-deftest romacs-agent-switched-import-before-first-turn ()
   "Until a new log has turns, the imported conversation is still visible."
   (let ((root (make-temp-file "import" t))

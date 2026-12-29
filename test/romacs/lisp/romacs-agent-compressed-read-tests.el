@@ -111,6 +111,8 @@
                    '((codex agy live ("Turn 1" "Turn 2"))
                      (codex agy notes ("Turn 1"))
                      (codex codex empty ("Turn 1" "Turn 2" "Turn 3"))
+                     (codex codex split-gone ("Turn 1"))
+                     (codex codex split-bad ("Turn 1" "Gap in history"))
                      (codex codex gone ("Turn 1" "Turn 2" "Turn 3"))
                      (codex codex broken ("Turn 1" "Turn 2" "Turn 3" "Gap in history"))
                      (claude codex empty ("Turn 1"))
@@ -122,11 +124,16 @@
           (setf (romacs-agent-dir session) root (romacs-agent-harness session) last
                 (romacs-agent-seq session) 9 (romacs-agent-state session) (if live 'running 'ended))
           (romacs-agent--set-segments session (list (list :harness first :id older :config-dir root)))
+          (when (memq state '(split-gone split-bad))
+            (let ((middle "33333333-3333-4333-8333-333333333333"))
+              (romacs-agent--record-segment session first root middle)
+              (when (eq state 'split-bad)
+                (with-temp-file (string-replace id middle archive) (insert "corrupt")))))
           (romacs-agent--record-segment session last root id)
           (romacs-agent-compressed-read--sources root (string-replace id older plain) older first live state)
           (delete-file archive)
           (pcase state
-            ('empty (with-temp-file plain))
+            ((or 'empty 'split-gone 'split-bad) (with-temp-file plain))
             ('broken (with-temp-file archive (insert "corrupt"))))
           (cl-letf (((symbol-function 'romacs-agent--live-host-p) (lambda (_) live))
                     ((symbol-function 'romacs-agent--ring-host-p) #'ignore))
@@ -135,7 +142,7 @@
               (cl-loop repeat 8 while romacs-agent-log--from do (romacs-agent-log-earlier))
               (let ((actual (romacs-agent-compressed-read--order (buffer-string)))
                     (count (gethash '(codex "unreadable") romacs-agent--audit-counts 0)))
-                (unless (and (equal expected actual) (= count (if (eq state 'broken) 1 0)))
+                (unless (and (equal expected actual) (= count (if (memq state '(broken split-bad)) 1 0)))
                   (push (list first last state actual count) wrong))))))))
     (should-not wrong)))
 
@@ -162,6 +169,23 @@
               (if (eq first 'claude)
                   "{\"seq\":2,\"in\":{\"type\":\"user\",\"romacsRequest\":1,\"message\":{\"role\":\"user\",\"content\":\"Turn 1\"}}}\n"
                 (string-replace "Turn 2" "Turn 1" (romacs-agent-compressed-read--turn 2)))))))
+
+(ert-deftest romacs-agent-compressed-read-switched-to-agy ()
+  "An ended session still has its SQLite turns when no log gives a page."
+  (romacs-agent-test-with-store
+    (romacs-agent-compressed--with
+      (delete-file archive)
+      (with-temp-file plain)
+      (setf (romacs-agent-dir session) root (romacs-agent-state session) 'ended
+            (romacs-agent-harness session) 'agy (romacs-agent-harness-session session) "new")
+      (romacs-agent--record-segment session 'agy root "new")
+      (with-temp-file (expand-file-name "manifest.json" root)
+        (insert "{\"startHarness\":\"codex\"}"))
+      (romacs-agent-test-old-records
+       session (list "{\"seq\":1,\"note\":{\"type\":\"run\",\"harness\":\"codex\"}}"
+                     (romacs-agent-compressed-read--turn 2)))
+      (setq chat (romacs-agent-log-chat session))
+      (with-current-buffer chat (should (string-search "Turn 2" (buffer-string)))))))
 
 (ert-deftest romacs-agent-compressed-read-import-prefix ()
   "A restored plain log can have more turns than its imported prefix."
@@ -203,6 +227,8 @@
                    (text (pcase reader
                            ('chat (let ((romacs-agent-log--journal-budget '(1 65 65)))
                                     (setq chat (romacs-agent-log-chat session))
+                                    ;; Reloading the manifest rebuilds the same import.
+                                    (setf (romacs-agent-imported session) (copy-sequence (romacs-agent-imported session)))
                                     (with-current-buffer chat
                                       (cl-loop repeat 5 while romacs-agent-log--from do (romacs-agent-log-earlier))
                                       (buffer-string))))

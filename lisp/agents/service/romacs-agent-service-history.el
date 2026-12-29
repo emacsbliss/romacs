@@ -563,9 +563,9 @@ Returns either a JSON-RPC reply hash-table or an async responder function."
                     (let ((runs (romacs-agent-service-history--indexed-runs
                                  (romacs-agent-history-segment-plan session))))
                       (setq ops (cl-list* :runs runs ops))
-                      ;; A gap reserves its cursor but supplies no turns.
+                      ;; A partial journal can overlap any readable run.
                       (or (null runs)
-                          (and (romacs-agent-history-gap-p (plist-get (car (last runs)) :gap))
+                          (and (cl-every (lambda (run) (plist-get run :gap)) runs)
                                (<= (or (romacs-agent-events--first-seq journal) most-positive-fixnum) upto)))))))
       (romacs-agent-service-history--journal rpc ops session journal upto after turns records epoch))
      (t
