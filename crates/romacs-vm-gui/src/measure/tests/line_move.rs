@@ -51,6 +51,15 @@ fn visual_motion_steps_screen_rows() {
     assert_eq!(line_move(&mut h, 2, "nil", false), format!("(t {rows})"));
 }
 #[test]
+fn upward_motion_crosses_a_newline_displayed_as_a_space() {
+    let mut h = with_text(r#"(delete-other-windows)
+        (insert "first line\nfoo foo foo" (propertize "\n" 'display " ") (make-string 900 ?x) "\nlast")"#, 100);
+    let paint = h.paint();
+    assert_eq!(paint.row(paint.cursor.unwrap().1).0, 2);
+    assert_eq!(h.eval("(progn (vertical-motion -1) (point))"), "12");
+}
+
+#[test]
 fn previous_line_returns_to_the_first_visible_row_after_widening() {
     let mut h = with_text(r#"(insert (propertize "link" 'display "L") (make-string 200 ?x))"#, 15);
     h.eval("(narrow-to-region (point) (point-max))");
