@@ -76,7 +76,8 @@
 (ert-deftest romacs-agent-diff-a-turn-s-change ()
   (romacs-agent-diff-tests--with
     (let ((status (romacs-agent-diff-tests--git repo "status" "--porcelain")))
-      (romacs-agent-diff--on-input session 7)
+      (let ((default-directory (expand-file-name "moved/" dir)))
+        (romacs-agent-diff--on-input session 7))
       (romacs-agent-diff--on-event session '(:type input :seq 40 :request 7))
       (romacs-agent-diff-tests--wait session 1)
       ;; The turn edits a tracked file and makes a new one.

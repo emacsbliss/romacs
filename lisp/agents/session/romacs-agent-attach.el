@@ -639,9 +639,8 @@ a host is on its way: it takes them as it attaches."
 test puts in its place one that writes the held notes and echoes them.")
 
 (defun romacs-agent--launch-notes (session)
-  "Start a notes-only host for SESSION, asynchronously, and attach to it:
-it journals the notes held for SESSION, numbered on from its last seq,
-and ends as this server lets go."
+  "Start and attach to a host that journals SESSION's held notes from its
+last seq and ends when this server lets go."
   (let* ((id (romacs-agent-id session))
          (command (append (list (romacs-agent--program "romacs-agent-host") "--dir" (romacs-agent-dir session)
                                 "--socket" (romacs-agent-host-socket session))
@@ -649,11 +648,12 @@ and ends as this server lets go."
                           (list "--notes-only"))))
     (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
     (puthash id t romacs-agent--note-hosts)
-    (if (eq system-type 'darwin)
-        (apply #'call-process (car command) nil 0 nil (cdr command))
-      (make-process :name (format "romacs-agent-notes-%s" (romacs-agent--key id)) :noquery t
-                    :connection-type 'pipe :buffer nil :command (cons "setsid" (cons "--fork" command))
-                    :sentinel #'ignore))
+    (with-existing-directory
+      (if (eq system-type 'darwin)
+          (apply #'call-process (car command) nil 0 nil (cdr command))
+        (make-process :name (format "romacs-agent-notes-%s" (romacs-agent--key id)) :noquery t
+                      :connection-type 'pipe :buffer nil :command (cons "setsid" (cons "--fork" command))
+                      :sentinel #'ignore)))
     (romacs-agent--notes-connect session romacs-agent--launch-tries)))
 
 (defun romacs-agent--notes-connect (session tries)

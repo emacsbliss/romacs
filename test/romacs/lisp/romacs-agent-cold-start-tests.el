@@ -18,6 +18,7 @@
 (require 'json)
 (require 'romacs-agent)
 (require 'romacs-agent-kept)
+(require 'romacs-agent-renew)
 (require 'romacs-agent-fold)
 (require 'romacs-agent-log)
 (require 'romacs-agent-ui)
@@ -205,6 +206,47 @@ gone, a write already under way is let finish."
       (while (condition-case nil (progn (delete-directory dir t) nil)
                (file-error (> (cl-decf tries) 0)))
         (accept-process-output nil 0.05)))))
+
+(defconst romacs-agent-cold-tests--claude
+  "#!/usr/bin/env python3
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg['type'] == 'control_request':
+        reply = dict(subtype='success', request_id=msg['request_id'], response={})
+        print(json.dumps(dict(type='control_response', response=reply)), flush=True)
+    elif 'First request' in line:
+        open('received', 'w').close()
+        break
+"
+  "A Claude stub that marks where it received the original request.")
+
+(ert-deftest romacs-agent-cold-switch-from-a-moved-project ()
+  "The notes host that records the move can start from a chat still in the old directory."
+  (romacs-agent-cold-tests--with ()
+    (let* ((project (expand-file-name "project" root))
+           (default-directory (file-name-as-directory project))
+           (stub (expand-file-name "claude" root))
+           (received (expand-file-name "received" root))
+           (romacs-agent-providers `(("agy") ("claude" :program ,stub))))
+      (make-directory project)
+      (setf (romacs-agent-cwd session) project)
+      (with-temp-file stub
+        (insert romacs-agent-cold-tests--claude))
+      (set-file-modes stub #o700)
+      (romacs-agent-cold-tests--turns session '("First request"))
+      (rename-file project (expand-file-name "moved" root))
+      ;; Read the worker's history here in batch. Keep both hosts private.
+      (cl-letf (((symbol-function 'romacs-agent-renew--read-worker)
+                 (lambda (s then _fail)
+                   (apply then (romacs-agent-renew--history (romacs-agent-dir s) (romacs-agent--journal-end s)))))
+                ((symbol-function 'romacs-agent--launch-unit) #'ignore))
+        (unwind-protect
+            (progn
+              (romacs-agent-switch-harness session "claude")
+              (romacs-agent-cold-tests--wait (lambda () (file-exists-p received)) 10 "brief in new directory")
+              (should (equal (file-truename root) (romacs-agent-cwd session))))
+          (romacs-agent-stop session))))))
 
 (ert-deftest romacs-agent-cold-attach-to-a-journal-host-replays-its-summary ()
   "A first attach to a live journal host asks from 0 and is replayed its
