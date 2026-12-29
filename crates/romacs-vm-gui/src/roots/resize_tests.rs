@@ -130,7 +130,7 @@ fn a_resize_during_another_stands() {
     let root = arranged(&mut vm, "nil");
     resized(&mut vm, root, (1000, 900));
     vm.eval_source("(progn (fixed-below 300) (setq resize-mini-windows nil)
-        (advice-add 'window--fit-root-window :before (lambda (&rest _) (when reads (setq reads nil) (setq read (read-event nil nil 5))))))").unwrap();
+        (advice-add 'window--fit-root-window :before (lambda (&rest _) (when reads (setq reads nil) (setq read (read-event nil nil 0.1))))))").unwrap();
     for grown in [0, 60] {
         vm.eval_source(&format!("(progn (window--resize-mini-window (minibuffer-window) {grown}) (setq reads t))")).unwrap();
         let before = probe(&mut vm);
