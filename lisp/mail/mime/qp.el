@@ -98,6 +98,38 @@ raw bytes, and coding conversion should be done separately."
     (quoted-printable-decode-region (point-min) (point-max) coding-system)
     (buffer-string)))
 
+(defun quoted-printable--fold-region (ultra)
+  "Fold lines in the narrowed buffer to 76 characters per RFC 2045.
+When ULTRA is non-nil, also encode leading \"From \" and \"-\"."
+  (let ((tab-width 1)			; HTAB is one character.
+	(case-fold-search nil))
+    (goto-char (point-min))
+    (while (not (eobp))
+      (let ((bol (point)))
+	;; In ultra-safe mode, encode "From " at the beginning of a line.
+	(when ultra
+	  (cond ((looking-at "From ")
+		 (replace-match "From=20" nil t)
+		 (goto-char bol))
+		((looking-at "-")
+		 (replace-match "=2D" nil t)
+		 (goto-char bol))))
+	;; Fold long lines in a single forward pass without rescanning EOL.
+	(let ((eol (line-end-position)))
+	  (while (> (- eol (point)) 76)
+	    (forward-char 75)		; 75 chars plus an "="
+	    (search-backward "=" (- (point) 2) t)
+	    (insert "=\n")
+	    (setq eol (+ eol 2)))
+	  (goto-char eol)
+	  (while (> (current-column) 76) ; tab-width must be 1.
+	    (beginning-of-line)
+	    (forward-char 75)
+	    (search-backward "=" (- (point) 2) t)
+	    (insert "=\n")
+	    (end-of-line))))
+      (forward-line))))
+
 (defun quoted-printable-encode-region (from to &optional fold class)
   "Quoted-printable encode the region between FROM and TO per RFC 2045.
 
@@ -140,26 +172,7 @@ encode lines starting with \"From\"."
 	     (and (boundp 'mm-use-ultra-safe-encoding)
 		  mm-use-ultra-safe-encoding)))
 	(when (or fold ultra)
-	  (let ((tab-width 1)		; HTAB is one character.
-		(case-fold-search nil))
-	    (goto-char (point-min))
-	    (while (not (eobp))
-	      ;; In ultra-safe mode, encode "From " at the beginning
-	      ;; of a line.
-	      (when ultra
-		(if (looking-at "From ")
-		    (replace-match "From=20" nil t)
-		  (if (looking-at "-")
-		      (replace-match "=2D" nil t))))
-	      (end-of-line)
-	      ;; Fold long lines.
-	      (while (> (current-column) 76) ; tab-width must be 1.
-		(beginning-of-line)
-		(forward-char 75)	; 75 chars plus an "="
-		(search-backward "=" (- (point) 2) t)
-		(insert "=\n")
-		(end-of-line))
-	      (forward-line))))))))
+	  (quoted-printable--fold-region ultra))))))
 
 (defun quoted-printable-encode-string (string)
   "Encode the STRING as quoted-printable and return the result."

@@ -2101,19 +2101,38 @@ return value is fed through the corresponding inverse function
 
 (defun eglot-utf-8-linepos ()
   "Calculate number of UTF-8 bytes from line beginning."
-  (length (encode-coding-region (eglot--bol) (point) 'utf-8-unix t)))
+  (let ((bol (eglot--bol))
+        (pt (point)))
+    (if (and enable-multibyte-characters
+             (<= bol pt)
+             (= (- (position-bytes pt) (position-bytes bol)) (- pt bol)))
+        (- pt bol)
+      (length (encode-coding-region bol pt 'utf-8-unix t)))))
 
 (defun eglot-utf-16-linepos (&optional lbp)
   "Calculate number of UTF-16 code units from position given by LBP.
 LBP defaults to `eglot--bol'."
-  (/ (- (length (encode-coding-region (or lbp (eglot--bol))
-                                      ;; FIXME: How could `point' ever be
-                                      ;; larger than `point-max' (sounds like
-                                      ;; a bug in Emacs).
-                                      ;; Fix github#860
-                                      (min (point) (point-max)) 'utf-16 t))
-        2)
-     2))
+  (let ((start (or lbp (eglot--bol)))
+        ;; FIXME: How could `point' ever be
+        ;; larger than `point-max' (sounds like
+        ;; a bug in Emacs).
+        ;; Fix github#860
+        (end (min (point) (point-max))))
+    (or (when (and enable-multibyte-characters
+                   (or (null lbp)
+                       (and (integer-or-marker-p start)
+                            (or (integerp start)
+                                (eq (marker-buffer start) (current-buffer)))
+                            (<= (point-min) start)))
+                   (<= start end))
+          (let ((len (- end start))
+                (b-start (position-bytes start))
+                (b-end (position-bytes end)))
+            (when (and b-start b-end (= (- b-end b-start) len))
+              len)))
+        (/ (- (length (encode-coding-region start end 'utf-16 t))
+              2)
+           2))))
 
 (defun eglot-utf-32-linepos ()
   "Calculate number of Unicode codepoints from line beginning."

@@ -939,51 +939,71 @@ only be used for decoding, not for encoding."
 
 (autoload 'quoted-printable-decode-string "qp")
 
+(defun rfc2047--decode-word-bytes (word)
+  "Decode transfer encoding of WORD, returning raw bytes or nil on error."
+  (condition-case code
+      (cond ((char-equal ?B (nth 1 word))
+	     (base64-decode-string (rfc2047-pad-base64 (nth 2 word))))
+	    ((char-equal ?Q (nth 1 word))
+	     (quoted-printable-decode-string
+	      (subst-char-in-string ?_ ?  (nth 2 word) t))))
+    (error
+     (message "%s" (error-message-string code))
+     nil)))
+
+(defun rfc2047--join-decoded-words (rest)
+  "Decode reversed charset-grouped chunks REST and assemble into a string."
+  (let (parts has-right right-first)
+    (while rest
+      (let* ((item (car rest))
+	     (cs (car item))
+	     (raw (if cs
+		      (let ((chunks (cdr item)))
+			(if (cdr chunks)
+			    (apply #'concat (nreverse chunks))
+			  (car chunks)))
+		    (cdr item)))
+	     (decoded (and cs
+			   (condition-case code
+			       (decode-coding-string raw cs)
+			     (error
+			      (message "%s" (error-message-string code))
+			      nil)))))
+	(if decoded
+	    (progn
+	      (push decoded parts)
+	      (unless (string-empty-p decoded)
+		(setq right-first (aref decoded 0))))
+	  (let ((trail (and has-right (not (eq right-first ?\s)))))
+	    (when trail (push " " parts))
+	    (push raw parts)
+	    (when (cdr rest) (push " " parts))
+	    (setq right-first
+		  (cond ((cdr rest) ?\s)
+			((and (stringp raw) (not (string-empty-p raw)))
+			 (aref raw 0))
+			(trail ?\s)
+			(t right-first)))))
+	(setq has-right t
+	      rest (cdr rest))))
+    (and parts (apply #'concat parts))))
+
 (defun rfc2047-decode-encoded-words (words)
   "Decode successive encoded-words in WORDS and return a decoded string.
 Each element of WORDS looks like (CHARSET ENCODING ENCODED-TEXT
 ENCODED-WORD)."
   (let (cs text rest)
     (dolist (word words)
-      (if (and (setq cs (rfc2047-charset-to-coding-system
-			 (car word) t))
-	       (condition-case code
-		   (cond ((char-equal ?B (nth 1 word))
-			  (setq text (base64-decode-string
-				      (rfc2047-pad-base64 (nth 2 word)))))
-			 ((char-equal ?Q (nth 1 word))
-			  (setq text (quoted-printable-decode-string
-				      (subst-char-in-string
-				       ?_ ?  (nth 2 word) t)))))
-		 (error
-		  (message "%s" (error-message-string code))
-		  nil)))
+      (if (and (setq cs (rfc2047-charset-to-coding-system (car word) t))
+	       (setq text (rfc2047--decode-word-bytes word)))
 	  (if (and rfc2047-allow-incomplete-encoded-text
 		   (eq cs (caar rest)))
-	      ;; Concatenate text of which the charset is the same.
-	      (setcdr (car rest) (concat (cdar rest) text))
-	    (push (cons cs text) rest))
+	      ;; Accumulate chunks of the same charset to decode together.
+	      (push text (cdar rest))
+	    (push (cons cs (list text)) rest))
 	;; Don't decode encoded-word.
 	(push (cons nil (nth 3 word)) rest)))
-    (setq words nil)
-    (while rest
-      ;; FIXME: This looks O(N²).  Can we make it more efficient
-      ;; with something like mapconcat?
-      (setq words (concat
-		   (or (and (setq cs (caar rest))
-			    (condition-case code
-				(decode-coding-string (cdar rest) cs)
-			      (error
-			       (message "%s" (error-message-string code))
-			       nil)))
-		       (concat (when (cdr rest) " ")
-			       (cdar rest)
-			       (when (and words
-					  (not (eq (string-to-char words) ? )))
-				 " ")))
-		   words)
-	    rest (cdr rest)))
-    words))
+    (rfc2047--join-decoded-words rest)))
 
 ;; Fixme: This should decode in place, not cons intermediate strings.
 ;; Also check whether it needs to worry about delimiting fields like
