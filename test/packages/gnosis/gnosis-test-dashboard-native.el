@@ -278,6 +278,57 @@
   (should-not (cdr (romacs-list-rows-held)))
   (should-not gnosis-dashboard--selected-ids))
 
+(ert-deftest gnosis-dashboard-native-mark-all-pages ()
+  "M replaces an existing mark with every match, and suspend acts on that set."
+  (dolist (filter '("match" nil))
+    (ert-info ((format "Filter %S" filter))
+      (gnosis-test-dashboard-native--with-view
+        (gnosis-test-dashboard-native--bulk-fixture)
+        (let ((romacs-list-rows-limit 2)
+              (expected (if filter '(6 7 12 13) (number-sequence 6 13))))
+          (gnosis-dashboard-output-themata (number-sequence 6 13))
+          (setq-local romacs-list-rows-slice 2)
+          (gnosis-test-dashboard-native--bulk-filter filter)
+          (call-interactively (key-binding (kbd "m")))
+          (should (equal '(6) gnosis-dashboard--selected-ids))
+          (call-interactively (key-binding (kbd "M")))
+          (should (equal expected gnosis-dashboard--selected-ids))
+          (should (equal '(6 7) (gnosis-dashboard--shown-ids)))
+          (should (equal '(6 7) (gnosis-test-dashboard--marked-ids)))
+          (romacs-list-rows-last)
+          (should (equal '(12 13) (gnosis-test-dashboard--marked-ids)))
+          (cl-letf (((symbol-function 'y-or-n-p) #'always))
+            (call-interactively (key-binding (kbd "s"))))
+          (should (equal expected
+                         (seq-filter #'gnosis-suspended-p (number-sequence 1 14))))
+          (should-not gnosis-dashboard--selected-ids))))))
+
+(ert-deftest gnosis-dashboard-native-mark-new-tag-after-sort ()
+  "A tag first seen on a sort can be deleted alone or with an older mark."
+  (dolist (mixed '(t nil))
+    (gnosis-test-with-db
+      (gnosis-test--add-basic-thema "A" "Answer" '("Alpha") nil 1)
+      (gnosis-test--add-basic-thema "B" "Answer" '("Bravo") nil 2)
+      (gnosis-test-dashboard--with-view
+        (gnosis-dashboard-output-tags)
+        (should (equal '("Alpha" "Bravo") (gnosis-dashboard--shown-ids)))
+        (gnosis-test--add-basic-thema "C" "Answer" '("Charlie") nil 3)
+        (romacs-list-rows-sort 0)
+        (should (romacs-list-rows-current-p))
+        (should (equal '("Alpha" "Bravo" "Charlie") (gnosis-dashboard--shown-ids)))
+        (when mixed
+          (gnosis-dashboard--goto-id "Alpha")
+          (call-interactively (key-binding (kbd "m"))))
+        (gnosis-dashboard--goto-id "Charlie")
+        (call-interactively (key-binding (kbd "m")))
+        (should (equal (if mixed '("Charlie" "Alpha") '("Charlie"))
+                       gnosis-dashboard--selected-ids))
+        (cl-letf (((symbol-function 'y-or-n-p) #'always))
+          (call-interactively (key-binding (kbd "d"))))
+        (should-not (gnosis-get-tags-for-ids '(3)))
+        (should (equal (unless mixed '("Alpha")) (gnosis-get-tags-for-ids '(1))))
+        (should (equal '("Bravo") (gnosis-get-tags-for-ids '(2))))))))
+
 (ert-deftest gnosis-dashboard-native-bulk-rename-pages ()
   "Rename every matching tag across pages and leave excluded tags alone."
   (dolist (filter '("match" nil))

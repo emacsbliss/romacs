@@ -32,6 +32,20 @@
   (should (equal (sort (copy-sequence ids) #'<)
                  (sort (gnosis-test-dashboard--marked-ids) #'<))))
 
+(ert-deftest gnosis-dashboard-marks-narrowed-all ()
+  "M respects narrowing and leaves no stale highlight after widening."
+  (gnosis-test-with-db
+    (dolist (id '(1 2 3))
+      (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (call-interactively (key-binding (kbd "m")))
+      (save-restriction
+        (narrow-to-region (pos-bol) (pos-bol 2))
+        (call-interactively (key-binding (kbd "M")))
+        (gnosis-test-dashboard--assert-marks '(2)))
+      (gnosis-test-dashboard--assert-marks '(2)))))
+
 (ert-deftest gnosis-dashboard-marks-sort-and-append ()
   "Native and fast sorting preserve one, multiple, or all visible marks."
   (gnosis-test-with-db

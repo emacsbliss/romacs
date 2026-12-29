@@ -83,27 +83,6 @@ translate only IDs, never the keys used to move between pages."
                                ORDER BY j.rowid"
                            (list (gnosis-dashboard--json-ids ids))))))
 
-(defun gnosis-dashboard--matching-ids ()
-  "Read all IDs in the current order and filter without drawing more rows.
-Dashboard SQL sources are synchronous.  Even an empty filtered page
-can have a continuation key for the next group of candidates."
-  (let ((source (romacs-list-rows-source))
-        (view (romacs-list-rows-view))
-        (size (max 1 romacs-list-rows-slice))
-        (anchor 'first) stamp ids)
-    (while anchor
-      (let ((page (romacs-rows-ask source view anchor size #'ignore)))
-        (unless stamp (setq stamp (plist-get page :stamp)))
-        (unless (and (consp stamp) (equal stamp (plist-get page :stamp)))
-          (user-error "Dashboard changed while reading rows, refresh and retry"))
-        (dolist (row (plist-get page :rows))
-          (push (romacs-rows-id source row) ids))
-        (setq anchor (when (plist-get page :more)
-                       `(after nil . ,(plist-get page :last))))))
-    (unless (romacs-rows-current-p source stamp (float-time))
-      (user-error "Dashboard changed while reading rows, refresh and retry"))
-    (nreverse ids)))
-
 (defun gnosis-dashboard--target-ids (&optional all id)
   "Return marked IDs matching the view, including those on unloaded pages.
 Without marks, return all matches if ALL, otherwise ID or the row at point.
@@ -111,17 +90,16 @@ Refuse when the filter hides every mark.  Respect explicit narrowing."
   (let ((marks gnosis-dashboard--selected-ids))
     (or (cond
          ((not (or all marks)) (ensure-list (or id (gnosis-dashboard--row-id))))
-         ;; Check an unfiltered selection without formatting the collection.
-         ((and marks (not (buffer-narrowed-p)) (not (romacs-list-rows-filter-text))
-               (romacs-list-rows-current-p))
-          (let ((members (symbol-value (nth 2 (gnosis-dashboard--view)))))
-            (if (eq members 'all)
-                (gnosis-dashboard--existing-themata gnosis-dashboard--database marks)
-              (gnosis-dashboard--keep marks members))))
-         (t
-          (let ((matches (if (buffer-narrowed-p) (gnosis-dashboard--shown-ids)
-                           (gnosis-dashboard--matching-ids))))
-            (if marks (gnosis-dashboard--keep marks matches) matches))))
+         ;; Themata have a fixed subset or all IDs.  Check only the marked
+         ;; IDs in SQL.  Count views can acquire new members on every draw.
+         ((and marks (eq major-mode 'gnosis-dashboard-themata-mode)
+               (not (buffer-narrowed-p)) (not (romacs-list-rows-filter-text)))
+          (let ((subset gnosis-dashboard-themata-current-ids))
+            (gnosis-dashboard--existing-themata
+             gnosis-dashboard--database
+             (if (eq subset 'all) marks (gnosis-dashboard--keep marks subset)))))
+         (marks (gnosis-dashboard--keep marks (gnosis-dashboard--view-ids)))
+         (t (gnosis-dashboard--view-ids)))
         (user-error "No visible rows selected"))))
 
 (defvar-local gnosis-dashboard--rows-source-function nil
