@@ -285,7 +285,8 @@ shown in its window: the gap above the footer's rule stays free of it."
          (size (romacs-attach--view-size item box buffer))
          (ch (frame-char-height (romacs-chrome-root-frame))) (most (1+ (/ (cdr box) ch)))
          (more (and (not (plist-get item :pixels)) (> (cdr size) most))))
-    (plist-put romacs-attach--view :more more)
+    ;; A card is whole but for its path: there is no more of it to read.
+    (plist-put romacs-attach--view :more (and more (string-prefix-p "text/" (plist-get item :mime))))
     (romacs-popup-show 'viewer buffer
                        :columns (max (car size) (with-current-buffer buffer (string-width (romacs-attach--view-hints))))
                        :lines (+ (min most (cdr size)) romacs-attach--view-gap 1))

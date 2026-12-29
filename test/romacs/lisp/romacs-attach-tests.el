@@ -77,7 +77,18 @@
         (should (string-prefix-p "b  12 B" (buffer-string)))
         (romacs-attach-view-next 1)
         (should (string-prefix-p "c  12 B" (buffer-string)))
-        (should (equal reads '("c" "b"))))))
+        (should (equal reads '("c" "b")))
+        ;; A card cut short is no text to read on.
+        (cl-letf (((symbol-function 'romacs-layer-text-size) (lambda (&rest _) '(12 . 99))))
+          (romacs-attach-view-next 1))
+        (should (string-search "o open" (romacs-attach--view-footer 80))))))
+  ;; In a tiny frame, 114 pixels are the title, two lines, the gap and the footer.
+  (cl-letf (((symbol-function 'frame-char-height) (lambda (&rest _) 25))
+            ((symbol-function 'frame-pixel-height) (lambda (&rest _) 150))
+            ((symbol-function 'frame-native-height) (lambda (&rest _) 150))
+            ((symbol-function 'romacs-chrome-top) (lambda (&rest _) 6))
+            ((symbol-function 'romacs-popup--padding) (lambda (&rest _) 12)))
+    (should (= (cdr (romacs-attach--view-box)) 50)))
   ;; A narrow title gives up the bytes, then the dimensions, then the name.
   (let ((image '(:name "a-wide-map.png" :pixels (2160 . 544) :bytes 12)))
     (should (equal (mapcar (lambda (columns) (substring-no-properties (romacs-attach--title image columns))) '(32 31 25 24 14))
