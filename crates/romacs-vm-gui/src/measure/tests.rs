@@ -15,6 +15,7 @@ mod chat_end;
 mod drag;
 mod elements;
 mod fontification;
+mod layers;
 mod line_move;
 mod motion;
 mod pages;

@@ -71,12 +71,28 @@
                  (lambda (path)
                    (push path reads)
                    (list :name path :path path :mime "application/pdf" :bytes 12)))
+                ((symbol-function 'romacs-layer-text-size) (lambda (&rest _) '(12 . 3)))
                 ((symbol-function 'romacs-popup-show) #'ignore))
         (romacs-attach-view-next 1)
         (should (string-prefix-p "b  12 B" (buffer-string)))
         (romacs-attach-view-next 1)
         (should (string-prefix-p "c  12 B" (buffer-string)))
-        (should (equal reads '("c" "b")))))))
+        (should (equal reads '("c" "b")))
+        ;; A card cut short is no text to read on.
+        (cl-letf (((symbol-function 'romacs-layer-text-size) (lambda (&rest _) '(12 . 99))))
+          (romacs-attach-view-next 1))
+        (should (string-search "o open" (romacs-attach--view-footer 80))))))
+  ;; In a tiny frame, 114 pixels are the title, two lines, the gap and the footer.
+  (cl-letf (((symbol-function 'frame-char-height) (lambda (&rest _) 25))
+            ((symbol-function 'frame-pixel-height) (lambda (&rest _) 150))
+            ((symbol-function 'frame-native-height) (lambda (&rest _) 150))
+            ((symbol-function 'romacs-chrome-top) (lambda (&rest _) 6))
+            ((symbol-function 'romacs-popup--padding) (lambda (&rest _) 12)))
+    (should (= (cdr (romacs-attach--view-box)) 50)))
+  ;; A narrow title gives up the bytes, then the dimensions, then the name.
+  (let ((image '(:name "a-wide-map.png" :pixels (2160 . 544) :bytes 12)))
+    (should (equal (mapcar (lambda (columns) (substring-no-properties (romacs-attach--title image columns))) '(32 31 25 24 14))
+                   '("a-wide-map.png  2160×544 · 12 B" "a-wide-map.png  2160×544" "a-wide-map.png  2160×544" "a-wide-map.png" "a-wi…-map.png")))))
 
 (ert-deftest romacs-attach-view-video-starts-on-demand-and-releases-on-switch ()
   (require 'romacs-media)
@@ -108,8 +124,15 @@
   (let ((map romacs-attach-view-map)
         (romacs-attach--view (list :image nil :playable nil)))
     (should-not (keymap-lookup map "+"))
-    (should-not (string-search "zoom" (romacs-attach--view-keys nil nil)))
-    (should-not (string-search "play/pause" (romacs-attach--view-keys nil nil)))
+    (with-temp-buffer
+      (use-local-map map)
+      (should (equal (substring-no-properties (romacs-attach--view-footer 80)) "q close  n next  p prev  o open  w copy path"))
+      ;; The way out is the last to go where the viewer is narrow.
+      (should (equal (substring-no-properties (romacs-attach--view-footer 12)) "q close"))
+      ;; A text that goes on below says how to read it all, first after that.
+      (setq romacs-attach--view (list :more t))
+      (should (equal (substring-no-properties (romacs-attach--view-footer 80)) "q close  o read all  n next  p prev  w copy path"))
+      (should (equal (substring-no-properties (romacs-attach--view-footer 20)) "q close  o read all")))
     (setq romacs-attach--view '(:image t))
     (should-not (keymap-lookup map "SPC"))
     (should (eq (keymap-lookup map "+") 'romacs-attach-view-zoom-in))

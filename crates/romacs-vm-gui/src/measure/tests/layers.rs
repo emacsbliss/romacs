@@ -1,0 +1,74 @@
+//! Romacs's layers (lisp/ui/romacs-layer.el) are as large as their text is
+//! painted: a size measured is held against the window shown at it.
+use super::*;
+
+/// A line as long as the layer is wide wraps, for its wrap mark's cell:
+/// measured over the whole width, its last row was not counted.
+#[test]
+fn a_layer_of_its_texts_size_paints_all_of_it() {
+    let mut h = windowed();
+    h.eval("(progn (require 'romacs-layer) (fset 'make-frame #'romacs--create-frame)
+        (setq buf (get-buffer-create \" *layer-probe*\"))
+        (with-current-buffer buf (romacs-layer-wrap-words) (setq mode-line-format nil))
+        (defun shown (length)
+          (with-current-buffer buf (erase-buffer) (insert (make-string length ?x) \"\nend\"))
+          (let* ((size (romacs-layer-text-size buf 40 12))
+                 (window (frame-root-window (romacs-layer-show buf :position 'center :columns (car size) :lines (cdr size)))))
+            (list size (= (cdr (window-text-pixel-size window)) (window-body-height window t))))))");
+    assert_eq!(h.eval("(mapcar #'shown '(38 39 40 78 79))"), "(((39 . 2) t) ((40 . 2) t) ((40 . 3) t) ((40 . 3) t) ((40 . 4) t))");
+}
+
+/// The keys were the last line of what the viewer shows. A frame half a
+/// screen wide or less grants it less than was measured, and an image zoomed
+/// is larger than it: either pushed them out of view.
+#[test]
+fn a_viewer_keeps_its_keys_however_narrow_or_zoomed_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (text, image) = (dir.path().join("words.txt"), dir.path().join("small-image-with-a-long-name-".repeat(3) + ".png"));
+    std::fs::write(&text, "some words and longer ones to be wrapped ".repeat(17) + "\n").unwrap();
+    // Emoji are painted wider than their columns.
+    let emoji = dir.path().join("🎉".repeat(12) + ".png");
+    for image in [&image, &emoji] {
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/harness/fixtures/images/plain.png"), image).unwrap();
+    }
+    for width in [450, 800] {
+        let mut h = hosted_with(Some((width, 700)));
+        h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+        assert!(h.vm.open_display());
+        h.eval("(progn (require 'romacs-attach) (fset 'make-frame #'romacs--create-frame)
+            (defun shown (file zoom)
+              (setq romacs-attach--view (list :thing file :siblings nil :context nil :zoom zoom))
+              (romacs-attach--view-show)
+              (let ((w (get-buffer-window romacs-attach--view-buffer t)))
+                ;; Its footer's words, whether that is a line in the frame, and all else above it.
+                (list (string-search \"q close\" (with-selected-window w (format-mode-line mode-line-format)))
+                      (and (>= (window-mode-line-height w) (frame-char-height))
+                           (<= (+ (cdr (frame-position (window-frame w))) (frame-pixel-height (window-frame w))) (frame-pixel-height)))
+                      (>= (window-body-height w t) (cdr (window-text-pixel-size w)))))))");
+        let shown = h.eval(&format!("(list (shown {text:?} 1.0) (shown {image:?} 1.0) (shown \"{}\" 1.0) (seq-take (shown {image:?} 400.0) 2))", emoji.display()));
+        assert_eq!(shown, "((0 t t) (0 t t) (0 t t) (0 t))", "{width}");
+    }
+}
+
+/// A menu had one line a row: rows in a taller font or script hid its last
+/// ones, and one cut by its room had its mark on a row that was not shown.
+#[test]
+fn a_menu_of_tall_rows_shows_its_last_one_or_marks_where_it_is_cut() {
+    let mut h = windowed();
+    h.eval("(progn (require 'romacs-click-menu) (fset 'make-frame #'romacs--create-frame)
+        (set-face-attribute 'romacs-popup-description nil :height 1.5)
+        (defun shown (count)
+          (with-current-buffer (get-buffer-create \" *menu-probe*\")
+            (romacs-click-menu-mode)
+            (setq romacs-click-menu--place '(0 . 0))
+            (let* ((w (frame-root-window (romacs-click-menu--show
+                                          (mapcar (lambda (i) (romacs-click-menu--row :kind 'item :label (format \"Item %d\" i)))
+                                                  (number-sequence 1 count)))))
+                   (mark (seq-some (lambda (o) (and (overlay-get o 'romacs-click-menu-edge) (overlay-end o)))
+                                   (overlays-in (point-min) (point-max))))
+                   (end (or mark (point-max))))
+              (list (and mark t) (>= (window-body-height w t) (cdr (window-text-pixel-size w (point-min) end)))
+                    ;; No row more would have been shown whole.
+                    (or (null mark) (< (window-body-height w t) (cdr (window-text-pixel-size w (point-min) (+ end 2))))))))))");
+    assert_eq!(h.eval("(mapcar #'shown '(4 40))"), "((nil t t) (t t t))");
+}

@@ -68,6 +68,8 @@ fn layers_follow_the_selected_top_level_frame() {
                   buf (get-buffer-create \" *layer-probe*\")
                   L1 (romacs-layer--frame buf)))").unwrap();
         assert_eq!(printed(vm, "(list (eq (frame-parent L1) F) (eq (romacs-layer--frame buf) L1))"), "(t t)");
+        // Asked only for its size over the other, it stays where it is.
+        assert_eq!(printed(vm, "(progn (make-frame-visible L1) (romacs-layer-text-size buf 40 5 G) (and (frame-live-p L1) (frame-visible-p L1) t))"), "t");
         assert_eq!(printed(vm, "(progn (select-frame G) (setq L2 (romacs-layer--frame buf)) (list (eq (frame-parent L2) G) (frame-live-p L1)))"),
                    "(t nil)");
         assert_eq!(printed(vm, "(progn (select-frame F) (setq C1 (romacs-complete--frame))

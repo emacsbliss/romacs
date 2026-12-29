@@ -47,6 +47,19 @@ shorter STRING to WIDTH."
     (if padding (concat cut (make-string (max 0 (- width (string-width cut))) padding)) cut)))
 
 ;;;###autoload
+(defun romacs-truncate-painted (cut columns pixels)
+  "The longest text CUT makes in at most COLUMNS that is painted in PIXELS.
+CUT is called with a number of columns.  By halving: columns say little of
+an emoji's pixels, and nothing of a display space's."
+  (let ((least 0) (try columns) (best ""))
+    (while (> try least)
+      (let ((text (funcall cut try)))
+        (if (<= (string-pixel-width text) pixels) (setq least try best text)
+          (setq columns (1- try))))
+      (setq try (/ (+ least columns 1) 2)))
+    best))
+
+;;;###autoload
 (defun romacs-truncate-start (string width)
   "The end of STRING in at most WIDTH columns, a cut one starting with an
 ellipsis when WIDTH leaves room for more than that."

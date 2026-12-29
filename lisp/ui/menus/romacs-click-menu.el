@@ -21,6 +21,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-popup)
 (require 'romacs-menu)
+(require 'romacs-truncate)
 (require 'romacs-ui)
 
 (defvar romacs--kbd-macro-events)
@@ -166,42 +167,63 @@ nobody can choose, or a rule, \"--\" or nil."
     (_ (propertize (or (romacs-click-menu-row-keys row) "")
                    'face (if (romacs-click-menu-row-enabled row) 'romacs-popup-also 'romacs-click-menu-disabled)))))
 
-(defun romacs-click-menu--line (row marks width)
-  "ROW as a line WIDTH columns wide: where MARKS, with room for its state."
-  (let* ((head (concat " " (romacs-click-menu--mark row marks) (romacs-click-menu-row-label row)))
-         (tail (romacs-click-menu--tail row))
-         (line (truncate-string-to-width head (- width (string-width tail) 2) nil ?\s "…")))
-    (concat (propertize line 'face (if (romacs-click-menu-row-enabled row) 'romacs-popup-description
-                                     'romacs-click-menu-disabled))
-            " " tail " ")))
+(defun romacs-click-menu--head (row marks)
+  "ROW's own words, after a margin and, where MARKS, its state."
+  (propertize (concat " " (romacs-click-menu--mark row marks) (romacs-click-menu-row-label row))
+              'face (cond ((eq (romacs-click-menu-row-kind row) 'title) 'romacs-popup-title)
+                          ((romacs-click-menu-row-enabled row) 'romacs-popup-description)
+                          (t 'romacs-click-menu-disabled))))
 
-(defun romacs-click-menu--width (rows marks most)
-  "The columns ROWS take, with MARKS as `romacs-click-menu--line', up to MOST."
+(defun romacs-click-menu--measured (row marks)
+  "ROW and its two texts as painted, (ROW HEAD PIXELS TAIL PIXELS), with
+MARKS as `romacs-click-menu--head'; a rule has none."
+  (if (eq (romacs-click-menu-row-kind row) 'rule) (list row)
+    (let ((head (romacs-click-menu--head row (and marks (not (eq (romacs-click-menu-row-kind row) 'title)))))
+          (tail (romacs-click-menu--tail row)))
+      (list row head (string-pixel-width head) tail (if (string-empty-p tail) 0 (string-pixel-width tail))))))
+
+(defun romacs-click-menu--cut (text pixels cell)
+  "TEXT, painted wider than PIXELS, cut to them with an ellipsis in its face.
+CELL is a column's pixels."
+  (let ((face (get-text-property 0 'face text)))
+    (romacs-truncate-painted (lambda (columns) (propertize (romacs-truncate text columns) 'face face))
+                             (min (/ pixels cell) (1- (string-width text))) pixels)))
+
+(defun romacs-click-menu--line (measured width cell)
+  "MEASURED, a row's (HEAD PIXELS TAIL PIXELS), as a line of WIDTH columns
+of CELL pixels."
+  (pcase-let* ((`(,head ,head-pixels ,tail ,tail-pixels) measured) (edge (* (1- width) cell)))
+    (when (> tail-pixels edge)
+      (setq tail (romacs-click-menu--cut tail edge cell) tail-pixels (string-pixel-width tail)))
+    (let* ((at (- edge tail-pixels)) (room (- at cell)))
+      (concat (if (<= head-pixels room) head (romacs-click-menu--cut head room cell))
+              (propertize " " 'face (get-text-property 0 'face head) 'display `(space :align-to (,at))) tail " "))))
+
+(defun romacs-click-menu--width (measured most cell)
+  "The columns of CELL pixels the MEASURED rows take, up to MOST."
   (let ((widest 0))
-    (dolist (row rows (min most widest))
-      (unless (eq (romacs-click-menu-row-kind row) 'rule)
-        (let ((tail (string-width (romacs-click-menu--tail row))))
-          (setq widest (max widest (+ (string-width (romacs-click-menu--mark row marks))
-                                      (string-width (romacs-click-menu-row-label row))
-                                      ;; A margin each side, and three before its keys.
-                                      (if (zerop tail) 3 (+ tail 5))))))))))
+    (pcase-dolist (`(,_row ,head ,head-pixels ,_tail ,tail-pixels) measured)
+      (when head
+        ;; A margin at its right, and three before its keys.
+        (setq widest (max widest (+ head-pixels tail-pixels (* cell (if (zerop tail-pixels) 2 4)))))))
+    (min most (ceiling widest cell))))
 
 (defun romacs-click-menu--text (rows most)
   "ROWS as the menu's text, at most MOST columns wide, and its width.
 Each line is that wide and ends in a blank, `romacs-click-menu--edge''s."
   (let* ((marks (seq-some #'romacs-click-menu-row-on rows))
-         (width (romacs-click-menu--width rows marks most)))
+         (cell (frame-char-width (romacs-chrome-root-frame)))
+         ;; Each row is measured once: a menu can have hundreds.
+         (measured (mapcar (lambda (row) (romacs-click-menu--measured row marks)) rows))
+         (width (romacs-click-menu--width measured most cell)))
     (cons (mapconcat
-           (lambda (row)
-             (pcase (romacs-click-menu-row-kind row)
-               ('rule (concat " " (romacs-ui-rule :width (- width 2)) " "))
-               ('title (propertize (concat " " (truncate-string-to-width (romacs-click-menu-row-label row) (- width 2) nil ?\s "…") " ")
-                                   'face 'romacs-popup-title))
-               (_ (let ((line (romacs-click-menu--line row marks width)))
-                    (if (not (romacs-click-menu-row-enabled row)) line
-                      (propertize line 'romacs-click-menu-row row 'mouse-face 'highlight
-                                  'help-echo (romacs-click-menu-row-help row)))))))
-           rows "\n")
+           (pcase-lambda (`(,row . ,texts))
+             (if (null texts) (concat " " (romacs-ui-rule :width (- width 2)) " ")
+               (let ((line (romacs-click-menu--line texts width cell)))
+                 (if (or (eq (romacs-click-menu-row-kind row) 'title) (not (romacs-click-menu-row-enabled row))) line
+                   (propertize line 'romacs-click-menu-row row 'mouse-face 'highlight
+                               'help-echo (romacs-click-menu-row-help row))))))
+           measured "\n")
           width)))
 
 ;;;; The menu shown
@@ -210,7 +232,8 @@ Each line is that wide and ends in a blank, `romacs-click-menu--edge''s."
 (defvar-local romacs-click-menu--origin nil
   "The window and buffer the menu was asked for in, (WINDOW . BUFFER): what
 its items ask about the buffer, they ask of that one.")
-(defvar-local romacs-click-menu--above nil "The menus this submenu is in, innermost first: (ROWS . POINT).")
+(defvar-local romacs-click-menu--above nil
+  "The menus this submenu is in, innermost first: (ROWS . ROW), the row opened.")
 (defvar-local romacs-click-menu--now nil "The rows shown.")
 (defvar-local romacs-click-menu--choice nil "What was chosen, (CONTENT), or nil.")
 (defvar-local romacs-click-menu--selection nil "The overlay on the row the keys act on.")
@@ -268,7 +291,12 @@ A `window-scroll-functions' hook."
     (remove-overlays (point-min) (point-max) 'romacs-click-menu-edge t)
     (goto-char start)
     (unless (bobp) (romacs-click-menu--edge 'above))
+    ;; By height: a row can be taller than a line, never lower.
     (forward-line (1- (window-body-height window)))
+    (goto-char (pos-bol))
+    (while (and (> (point) start)
+                (> (cdr (window-text-pixel-size window start (pos-eol))) (window-body-height window t)))
+      (forward-line -1))
     ;; A single row has room for one mark.
     (unless (or (= (pos-eol) (point-max)) (and (= (point) start) (> start (point-min))))
       (romacs-click-menu--edge 'below))))
@@ -283,31 +311,39 @@ right of it, above it when there is no room below, whole in the frame."
                 ((>= (- (cdr place) height) top) (- (cdr place) height))
                 (t (max top (- bottom height)))))))
 
-(defun romacs-click-menu--show (rows &optional point)
-  "Show ROWS in the menu's buffer, current, with point at POINT or on the
-first row one can choose.  Its frame, or nil."
-  (let* ((root (romacs-chrome-root-frame)) (room (romacs-popup-room 'palette))
-         (lines (min (length rows) (cdr room)))
-         ;; A row's last column would be the continuation glyph's.  Where rows
-         ;; are cut off, their mark (`romacs-click-menu--edge') has one too.
-         (spare (if (< lines (length rows)) 2 1))
-         (text (romacs-click-menu--text rows (- (car room) spare)))
-         (columns (+ (cdr text) spare))
-         (edges (* 2 (plist-get (alist-get 'palette romacs-popup-look) :padding)))
-         (inhibit-read-only t))
-    (setq romacs-click-menu--now rows)
-    (use-local-map (romacs-click-menu--map rows))
+(defun romacs-click-menu--draw (rows row room spare)
+  "Fill the buffer with ROWS, SPARE columns narrower than ROOM at most.
+ROW is selected, or the first one can choose.
+Its (COLUMNS . LINES) as painted, a line more than ROOM's when it is cut."
+  (let ((text (romacs-click-menu--text rows (- (car room) spare))) (inhibit-read-only t))
     (erase-buffer)
     (insert (car text))
-    (goto-char (or point (point-min)))
+    (goto-char (or (and row (text-property-any (point-min) (point-max) 'romacs-click-menu-row row)) (point-min)))
     (unless (romacs-click-menu--here) (romacs-click-menu--step 1))
+    ;; Before it is measured: its face may be taller.
     (romacs-click-menu--follow)
+    (cons (cdr text) (cdr (romacs-layer-text-size (current-buffer) (cdr text) (1+ (cdr room)))))))
+
+(defun romacs-click-menu--show (rows &optional row)
+  "Show ROWS in the menu's buffer, current, with ROW selected or the first
+one can choose.  Its frame, or nil."
+  (let* ((root (romacs-chrome-root-frame)) (room (romacs-popup-room 'palette))
+         (size (romacs-click-menu--draw rows row room 1)) (lines (min (cdr size) (cdr room)))
+         ;; A row's last column would be the continuation glyph's.  Where rows
+         ;; are cut off, their mark (`romacs-click-menu--edge') has one too.
+         (spare (if (< lines (cdr size)) 2 1))
+         (columns (+ spare (car (if (> (+ (car size) spare) (car room)) (romacs-click-menu--draw rows row room spare) size))))
+         (edges (* 2 (plist-get (alist-get 'palette romacs-popup-look) :padding))))
+    (setq romacs-click-menu--now rows)
+    (use-local-map (romacs-click-menu--map rows))
     (when-let* ((frame (romacs-popup-show
                         'palette (current-buffer) :columns columns :lines lines :max-lines lines
                         :anchor (romacs-click-menu--at romacs-click-menu--place
                                                        (+ edges (* columns (frame-char-width root)))
                                                        (+ edges (* lines (frame-char-height root))))))
                 (window (get-buffer-window (current-buffer) frame)))
+      ;; It has a point of its own, from when it was made or last selected.
+      (set-window-point window (point))
       ;; Its text is new, its start may not be.
       (romacs-click-menu--edges window (window-start window))
       frame)))
@@ -342,7 +378,7 @@ first row one can choose.  Its frame, or nil."
               (back (concat (alist-get 'back romacs-click-menu-glyphs "") " " (romacs-click-menu-row-label row))))
     (if-let* ((rows (romacs-click-menu--below row romacs-click-menu--origin)))
         (progn
-          (push (cons romacs-click-menu--now (point)) romacs-click-menu--above)
+          (push (cons romacs-click-menu--now row) romacs-click-menu--above)
           (romacs-click-menu--show `(,(romacs-click-menu--row :kind 'back :label back)
                                      ,(romacs-click-menu--row :kind 'rule) ,@(cdr rows)))
           ;; Off the way back, which comes first.
