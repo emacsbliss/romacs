@@ -150,8 +150,11 @@ its old run gone and its new one not begun."
         ;; is owed still, for a restart to find.
         (should (equal (romacs-agent-fallback-tests--status session) "running"))
         (romacs-agent-fallback-tests--until (lambda () (= relaunched 1)))
-        (setf (romacs-agent-state session) 'detached)
-        (romacs-agent--summary-stale (romacs-agent-id session))
+        ;; Its old run goes, as the relaunch stops it.
+        (should (eq (romacs-agent-state session) 'idle))
+        (romacs-agent--raise session (list :type 'exit :status "terminated" :time (float-time)
+                                           :seq (cl-incf (romacs-agent-seq session))))
+        (romacs-agent--connection-closed session)
         (accept-process-output nil 0.7)
         (should (equal (romacs-agent-fallback-tests--status session) "running"))
         (should-not told)
