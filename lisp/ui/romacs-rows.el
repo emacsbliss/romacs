@@ -352,10 +352,9 @@ one that kept changing has a stamp of its own."
 
 (defun romacs-rows--sql-key (db from id where args order row-id)
   "The KEY in ORDER of the row of FROM whose ID is ROW-ID now, or nil."
-  (car (sqlite-select db (concat "select " (mapconcat #'car order ", ") " from " from " where " id " = ?"
-                                 (and where (concat " and (" where ")")))
-                      ;; WHERE's values come after the id's.
-                      (cons row-id args))))
+  (car (sqlite-select db (concat "select " (mapconcat #'car order ", ") " from " from " where "
+                                 (and where (concat "(" where ") and ")) id " = ?")
+                      (append args (list row-id)))))
 
 (cl-defun romacs-rows-sql (db &key from columns (id "id") order where args)
   "A source over the rows of FROM in the SQLite database DB: each a list of
