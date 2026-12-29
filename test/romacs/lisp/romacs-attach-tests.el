@@ -153,7 +153,13 @@
           ;; A batch frame has a pixel a cell: a border of one.
           (romacs-layer-glass nil) (romacs-attach--view nil))
       (unwind-protect
-          (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame))
+          (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame)
+                    ;; Batch finds no text at a pixel; its rows are one high.
+                    ((symbol-function 'posn-at-x-y)
+                     (lambda (_x y window)
+                       (goto-char (point-min))
+                       (vertical-motion y)
+                       (list window (point)))))
             (setq romacs-attach--view (list :thing file :siblings (list file) :context nil :zoom 1.0))
             (romacs-attach--view-show)
             (let* ((window (get-buffer-window romacs-attach--view-buffer t))

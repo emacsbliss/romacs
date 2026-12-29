@@ -214,12 +214,14 @@ less the title and key rows."
     command))
 
 (defun romacs-attach--view-cut (window rows)
-  "Cut the viewer's text in WINDOW to ROWS painted rows, a dim ellipsis
-and its keys, the last line, the last two."
+  "Cut the viewer's text in WINDOW, ROWS lines high, at the last painted
+row that leaves a line for a dim ellipsis and one for the keys, its last."
   (with-selected-window window
-    (let ((inhibit-read-only t) (keys (progn (goto-char (point-max)) (pos-bol))))
-      (goto-char (point-min))
-      (vertical-motion (- rows 2))
+    (let* ((inhibit-read-only t) (keys (progn (goto-char (point-max)) (pos-bol)))
+           (room (/ (* (window-body-height window t) (- rows 2)) rows)))
+      ;; By height: a row of another script's font can be taller than a line.
+      (goto-char (posn-point (posn-at-x-y 0 room window)))
+      (vertical-motion 0)
       (delete-region (point) keys)
       (unless (bolp) (insert "\n"))
       (insert (propertize "…" 'face 'romacs-popup-dim) "\n")
@@ -231,10 +233,10 @@ large as an image fitted in BOX; it cannot scroll, so a taller one is cut."
   (let* ((columns (max 1 (/ (car box) (frame-char-width)))) (rows (+ 2 (/ (cdr box) (frame-char-height))))
          (size (romacs-layer-text-size buffer columns (1+ rows))))
     (when (> (cdr size) rows)
-      ;; Rows are counted in a window as wide as they will be.
+      ;; Rows are painted in a window as wide as they will be.
       (romacs-attach--view-cut
        (frame-root-window (romacs-popup-show 'viewer buffer :columns columns :lines rows :max-lines rows)) rows)
-      (setq size (romacs-layer-text-size buffer columns rows)))
+      (setq size (cons (car (romacs-layer-text-size buffer columns rows)) rows)))
     (romacs-popup-show 'viewer buffer :columns (car size) :lines (cdr size) :max-lines rows)))
 
 (defun romacs-attach--view-show ()
