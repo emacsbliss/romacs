@@ -568,21 +568,27 @@
                   (should (member "purify-e1-help-late-fn"
                                   (mapcar #'substring-no-properties matches))))
               (fmakunbound late)))
-          ;; Invalidation 2: `romacs-help-index' arrival and exact order with index
-          (let ((idx (make-hash-table :test 'equal)))
-            (puthash "purify-e1-indexed-tie-a" '((function . "pe1-fake-lib")) idx)
-            (puthash "purify-e1-indexed-tie-b" '((function . "pe1-fake-lib")) idx)
-            (let ((romacs-help-index idx))
-              (let* ((snap-idx (car (romacs-completion--snapshot-candidates
-                                     "" #'help--symbol-completion-table pred)))
-                     (all-idx (all-completions "" #'help--symbol-completion-table pred))
-                     (matches (romacs-fzf-all-completions
-                               "purify-e1-indexed-tie-" #'help--symbol-completion-table pred 22))
-                     (baseline (romacs-fzf-all-completions
-                                "purify-e1-indexed-tie-" all-idx nil 22)))
-                (should (equal snap-idx all-idx))
-                (should (equal (mapcar #'substring-no-properties matches)
-                               (mapcar #'substring-no-properties baseline))))))
+          ;; Invalidation 2: warm cache before index arrival, then verify indexed names appear
+          (let ((pre-idx (car (romacs-completion--snapshot-candidates
+                               "" #'help--symbol-completion-table pred))))
+            (should-not (member "purify-e1-indexed-tie-a" pre-idx))
+            (should-not (member "purify-e1-indexed-tie-b" pre-idx))
+            (let ((idx (make-hash-table :test 'equal)))
+              (puthash "purify-e1-indexed-tie-a" '((function . "pe1-fake-lib")) idx)
+              (puthash "purify-e1-indexed-tie-b" '((function . "pe1-fake-lib")) idx)
+              (let ((romacs-help-index idx))
+                (let* ((snap-idx (car (romacs-completion--snapshot-candidates
+                                       "" #'help--symbol-completion-table pred)))
+                       (all-idx (all-completions "" #'help--symbol-completion-table pred))
+                       (matches (romacs-fzf-all-completions
+                                 "purify-e1-indexed-tie-" #'help--symbol-completion-table pred 22))
+                       (baseline (romacs-fzf-all-completions
+                                  "purify-e1-indexed-tie-" all-idx nil 22)))
+                  (should (member "purify-e1-indexed-tie-a" snap-idx))
+                  (should (member "purify-e1-indexed-tie-b" snap-idx))
+                  (should (equal snap-idx all-idx))
+                  (should (equal (mapcar #'substring-no-properties matches)
+                                 (mapcar #'substring-no-properties baseline)))))))
           ;; Invalidation 3: warm cache with index restored, then mutate ONLY `load-history'
           (let* ((warm (romacs-completion--snapshot-candidates
                         "" #'help--symbol-completion-table pred))
@@ -630,6 +636,40 @@
                      (lambda (lib &rest _) (setq loaded lib) t)))
             (romacs-help--load-chosen "purify-e1-autoloaded-sym" #'fboundp)
             (should (equal loaded "pe1-target-lib"))))))))
+
+(ert-deftest purify-e1-help-completion-advised-table-bypasses-snapshot ()
+  "Advising `help--symbol-completion-table' disables the FZF snapshot fast path."
+  (let ((advisor (lambda (orig str pred action)
+                   (let ((items (funcall orig str pred action)))
+                     (if (eq action t)
+                         (seq-remove (lambda (s) (string-search "--" s)) items)
+                       items)))))
+    (advice-add 'help--symbol-completion-table :around advisor)
+    (unwind-protect
+        (let ((romacs-help-index nil)
+              (completion-styles '(fzf))
+              (completion-category-defaults nil)
+              (completion-category-overrides nil))
+          (should-not (romacs-help--snapshot #'fboundp))
+          (should-not (completion-all-completions
+                       "help--symbol-completion-table"
+                       #'help--symbol-completion-table #'fboundp 29)))
+      (advice-remove 'help--symbol-completion-table advisor))))
+
+(ert-deftest purify-e1-romacs-help-described-filter-mutates-shadow ()
+  "Dynamic menu filter in the described map invalidates cached shadow boundaries."
+  (let* ((ct (make-char-table 'keymap))
+         (km (list 'keymap ct))
+         (sh (make-sparse-keymap))
+         (describe-bindings-check-shadowing-in-ranges t)
+         (filter (lambda (cmd) (define-key sh "c" 'forward-char) cmd)))
+    (set-char-table-range ct '(97 . 102) (list 'menu-item "Test" 'backward-char :filter filter))
+    (with-temp-buffer
+      (help--describe-vector ct nil (lambda (d) (insert (format "%S\n" d))) nil (list sh) km t)
+      (let ((out (buffer-substring-no-properties (point-min) (point-max))))
+        (should (string-match-p "a \\.\\. b" out))
+        (should (string-match-p "c.*currently shadowed by .forward-char." out))
+        (should (string-match-p "d \\.\\. f" out))))))
 
 (provide 'purify-e1-perf-tests)
 ;;; purify-e1-perf-tests.el ends here

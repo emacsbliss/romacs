@@ -151,6 +151,12 @@ loaded; an exact name is asked of PRED as it is now."
    ((eq (car-safe action) 'boundaries) nil)
    (t (complete-with-action action (romacs-help--list pred) string nil))))
 
+(defvar romacs-help--table-fn nil
+  "Unadvised function cell of `help--symbol-completion-table'.")
+(setq romacs-help--table-fn
+      (let ((fn (symbol-function 'help--symbol-completion-table)))
+        (and (not (advice--p fn)) fn)))
+
 (defun romacs-help--load-chosen (name pred)
   "Load the library defining NAME as a kind PRED accepts, when only the
 index knows it so: NAME as a symbol does not satisfy PRED yet."
@@ -172,7 +178,10 @@ help prompt returns, not as it quits."
 
 (defun romacs-help--snapshot (pred)
   "Return help's read-only candidate list for PRED, or nil when ineligible."
-  (when (and (null completion-regexp-list)
+  (when (and romacs-help--table-fn
+             (eq (symbol-function 'help--symbol-completion-table)
+                 romacs-help--table-fn)
+             (null completion-regexp-list)
              (or (null pred) (functionp pred)))
     (list (cdr (romacs-help--entry pred)))))
 

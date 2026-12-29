@@ -351,7 +351,11 @@ definition and DESCRIBER (keymap.c describe_vector)."
          (prefix (and keymap-p prefix))
          (shadow-boundaries (and (char-table-p vector)
                                  describe-bindings-check-shadowing-in-ranges
-                                 (romacs-help--shadow-boundaries shadow)))
+                                 (if (null shadow)
+                                     []
+                                   (and (romacs-help--shadow-boundaries
+                                         (or entire-map (list 'keymap vector)))
+                                        (romacs-help--shadow-boundaries shadow)))))
          (state (list vector prefix describer element partial shadow entire-map keymap-p mention-shadow
                       elt-prefix (list t) shadow-boundaries)))
     (if (char-table-p vector)

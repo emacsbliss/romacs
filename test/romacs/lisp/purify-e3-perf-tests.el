@@ -250,5 +250,26 @@
       (eshell-expand-history-references beg (point-max))
       (should (equal (buffer-string) "echo hi")))))
 
+(ert-deftest purify-e3-comint-carriage-motion-survives-change-hook ()
+  "Pending CR marker tracks buffer edits made by `after-change-functions'."
+  (require 'compile)
+  (require 'ansi-color)
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((p (make-pipe-process :name "pe3-progress" :buffer (current-buffer) :noquery t))
+          (hook (lambda (beg _end _len)
+                  (when (eq (char-after beg) ?\n)
+                    (save-excursion
+                      (goto-char beg)
+                      (ansi-color-filter-region (line-beginning-position) beg))))))
+      (unwind-protect
+          (progn
+            (set-marker (process-mark p) (point-min))
+            (add-hook 'after-change-functions hook nil t)
+            (compilation-filter p "\033[31m50%\rDone\r\n")
+            (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                           "Done\n")))
+        (delete-process p)))))
+
 (provide 'purify-e3-perf-tests)
 ;;; purify-e3-perf-tests.el ends here

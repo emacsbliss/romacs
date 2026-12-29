@@ -2134,36 +2134,40 @@ Freezes the `font-lock-face' text property in place."
     ;; (this) prompt.
     (setq comint-last-prompt nil)))
 
-(defun comint--apply-carriage-motion (lbeg delete-end)
+(defun comint--apply-carriage-motion (lbeg pending)
   "Process BS, LF, and CR from point to `point-max' in a narrowed buffer.
-LBEG is the current line start and DELETE-END is the pending CR position or nil."
-  (let (ch)
-    (while (and (skip-chars-forward "^\b\n\r") (not (eobp)))
-      (setq ch (following-char))
-      (cond ((= ch ?\b) ; CH = BS
-             (delete-char 1)
-             (when (> (point) lbeg)
-               (delete-char -1)
-               (when (and delete-end (< (point) delete-end))
-                 (setq delete-end (point)))))
-            ((= ch ?\n) ; CH = LF
-             (when delete-end
-               (when (< delete-end (point))
-                 (delete-region lbeg delete-end))
-               (setq delete-end nil))
-             (forward-char 1)
-             (setq lbeg (point)))
-            (t ; CH = CR
-             (delete-char 1)
-             (if delete-end
-                 (when (< delete-end (point))
-                   (delete-region lbeg delete-end)
-                   (setq delete-end (point)))
-               (setq delete-end (point))))))
-    (when delete-end
-      (if (< delete-end (point))
-          (delete-region lbeg delete-end)
-        (put-text-property lbeg delete-end 'comint-must-overwrite t)))))
+LBEG is the current line start and PENDING is an initial CR position or nil."
+  (let ((delete-end (make-marker))
+        ch)
+    (unwind-protect
+        (progn
+          (when pending
+            (set-marker delete-end pending))
+          (while (and (skip-chars-forward "^\b\n\r") (not (eobp)))
+            (setq ch (following-char))
+            (cond ((= ch ?\b) ; CH = BS
+                   (delete-char 1)
+                   (when (> (point) lbeg)
+                     (delete-char -1)))
+                  ((= ch ?\n) ; CH = LF
+                   (when (marker-position delete-end)
+                     (when (< delete-end (point))
+                       (delete-region lbeg delete-end))
+                     (set-marker delete-end nil))
+                   (forward-char 1)
+                   (setq lbeg (point)))
+                  (t ; CH = CR
+                   (delete-char 1)
+                   (if (marker-position delete-end)
+                       (when (< delete-end (point))
+                         (delete-region lbeg delete-end)
+                         (set-marker delete-end (point)))
+                     (set-marker delete-end (point))))))
+          (when (marker-position delete-end)
+            (if (< delete-end (point))
+                (delete-region lbeg delete-end)
+              (put-text-property lbeg delete-end 'comint-must-overwrite t))))
+      (set-marker delete-end nil))))
 
 (defun comint-carriage-motion (start end)
   "Interpret carriage control characters in the region from START to END.
@@ -2183,12 +2187,11 @@ Make backspaces delete the previous character."
                       (= (point) end)))
           (widen)
         (let ((lbeg (line-beginning-position))
-              delete-end)
-          (when pending
-            (setq delete-end (point))
+              (pending-pos (when pending (point))))
+          (when pending-pos
             (remove-text-properties lbeg start '(comint-must-overwrite nil)))
           (narrow-to-region lbeg end)
-          (comint--apply-carriage-motion lbeg delete-end)
+          (comint--apply-carriage-motion lbeg pending-pos)
           (widen))))))
 
 (defconst comint--prompt-faces '(comint-highlight-prompt)
