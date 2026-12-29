@@ -265,6 +265,10 @@ fn what_floats_over_clipped_windows_stays_in_the_native_window() {
                 }
             }
         }
+        // Where a toast goes, the question alone ends just past this edge.
+        resized(vm, 1200, 100);
+        let floats = printed(vm, "(let ((floats (asked))) (list (length floats) (outside 1200 100 floats) floats))");
+        assert!(floats.starts_with("(1 nil "), "the question to quit at 1200x100: {floats}");
         what_was_shown_follows_the_native_window(vm, &resized, below);
     });
 }
