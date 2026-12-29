@@ -1148,6 +1148,16 @@ the one that took its number has its own.")
                   (try)
                   (should (equal (failure) "Send failed: why")))))))))))
 
+(ert-deftest romacs-mail-send-says-nothing-is-done-before-the-daemon-does ()
+  (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool) #'ignore)
+            ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
+            (message-confirm-send nil) (from (with-current-buffer (messages-buffer) (point-max))))
+    (save-window-excursion
+      (romacs-mail-compose "a@example.org" "s" '(("From" . "me@example.org")))
+      (message-send)
+      (should-not (string-search "done" (with-current-buffer (messages-buffer) (buffer-substring from (point-max)))))
+      (kill-buffer))))
+
 ;; A request that never left has not been done.
 (ert-deftest romacs-mail-disconnect-tells-pending-from-queued ()
   (let* ((conn (romacs-mail--conn-make)) (kinds nil)

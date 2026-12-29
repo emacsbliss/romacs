@@ -424,6 +424,7 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
       (progn
         (setq-local message-send-mail-function #'romacs-mail-send-it
                     message-fcc-handler-function #'ignore
+                    message-sent-message nil ; Only the daemon's answer says so.
                     gnus-message-archive-group nil)
         (add-hook 'message-send-hook #'romacs-mail-send--capture-draft -90 t)
         (add-hook 'message-sent-hook #'romacs-mail-send--note-sent nil t))
@@ -433,6 +434,7 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
       (kill-local-variable 'message-send-mail-function))
     (when (eq message-fcc-handler-function #'ignore)
       (kill-local-variable 'message-fcc-handler-function))
+    (kill-local-variable 'message-sent-message)
     (unless gnus-message-archive-group
       (kill-local-variable 'gnus-message-archive-group))))
 
