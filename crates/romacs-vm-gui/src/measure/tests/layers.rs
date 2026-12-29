@@ -50,6 +50,32 @@ fn a_viewer_keeps_its_keys_however_narrow_or_zoomed_it_is() {
     }
 }
 
+/// which-key counts lines. Its panel cut the last ones of a taller script or
+/// key face, and in a low frame no page was short enough to show them.
+#[test]
+fn a_which_key_page_shows_all_of_its_keys() {
+    let mut h = hosted_with(Some((1100, 400)));
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    h.eval("(progn (require 'romacs-popup) (require 'which-key) (fset 'make-frame #'romacs--create-frame)
+        (setq which-key-popup-type 'custom which-key-custom-show-popup-function #'romacs-popup-which-key-show
+              which-key-custom-hide-popup-function #'romacs-popup-which-key-hide
+              which-key-custom-popup-max-dimensions-function #'romacs-popup-which-key-max-dimensions)
+        (defun shown (count name)
+          (let ((map (make-sparse-keymap)) (keys 0) (whole t))
+            (dotimes (i count) (define-key map (vector (+ ?a i)) (cons (format name i) #'ignore)))
+            (which-key--create-buffer-and-show nil map nil \"keys\")
+            (dotimes (page (which-key--pages-num-pages which-key--pages-obj))
+              (when (> page 0) (which-key--show-page 1))
+              (let ((w (frame-root-window (romacs-layer--frame-of which-key--buffer))))
+                (setq keys (+ keys (car (which-key--pages-keys/page which-key--pages-obj)))
+                      whole (and whole (>= (window-body-height w t) (cdr (window-text-pixel-size w)))))))
+            (which-key--hide-popup)
+            (list keys whole))))");
+    let shown = h.eval("(list (shown 24 \"打开文件 %d\") (progn (set-face-attribute 'which-key-key-face nil :height 1.25) (shown 90 \"command %d\")))");
+    assert_eq!(shown, "((24 t) (90 t))");
+}
+
 /// A menu had one line a row: rows in a taller font or script hid its last
 /// ones, and one cut by its room had its mark on a row that was not shown.
 #[test]

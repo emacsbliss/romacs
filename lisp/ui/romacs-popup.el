@@ -701,8 +701,10 @@ macro plays, or one of which-key's explicit panels shows."
 
 (defun romacs-popup-which-key-show (dimensions)
   "Show which-key's buffer as a `panel' menu as wide as its text;
-DIMENSIONS is (LINES . COLUMNS)."
-  (romacs-popup-show 'panel which-key--buffer :lines (car dimensions)))
+DIMENSIONS is (LINES . COLUMNS), of lines that may be painted taller."
+  (pcase-let ((`(,columns . ,rows) (romacs-popup-room 'panel)))
+    (romacs-popup-show 'panel which-key--buffer
+                       :lines (max (car dimensions) (cdr (romacs-layer-text-size which-key--buffer columns rows))))))
 
 (defun romacs-popup-which-key-hide ()
   "Hide which-key's panel or card: which-key is done with the prefix."
@@ -718,8 +720,11 @@ DIMENSIONS is (LINES . COLUMNS)."
     (romacs-popup-hide buffer)))
 
 (defun romacs-popup-which-key-max-dimensions (_selected-window-width)
-  "The most which-key's panel shows, as (LINES . COLUMNS)."
-  (cons romacs-layer-max-lines (romacs-popup-panel-columns)))
+  "The most which-key's panel shows, as (LINES . COLUMNS).
+Its lines are as high as its faces."
+  (let ((room (* (cdr (romacs-popup-room 'panel)) (frame-char-height (romacs-chrome-root-frame)))))
+    (cons (max 1 (min romacs-layer-max-lines (/ room (romacs-popup--faces-height romacs-popup--which-key-faces))))
+          (romacs-popup-panel-columns))))
 
 ;;;; Menus that take keys (romacs-floater.el)
 ;;

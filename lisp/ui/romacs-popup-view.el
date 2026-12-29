@@ -111,6 +111,18 @@ A grey accent falls back to the link colour, then the default text."
 
 ;;;; Placement
 
+(defconst romacs-popup--which-key-faces
+  '( which-key-key-face which-key-separator-face which-key-note-face which-key-special-key-face
+     which-key-command-description-face which-key-local-map-description-face
+     which-key-highlighted-command-face which-key-group-description-face which-key-docstring-face)
+  "The faces a row of which-key's is in.")
+
+(defun romacs-popup--faces-height (faces)
+  "The pixels a line of text in all of FACES is high."
+  (with-temp-buffer
+    (dolist (face faces) (insert (propertize "x" 'face face)))
+    (cdr (buffer-text-pixel-size nil nil t))))
+
 (defun romacs-popup--position (kind anchor)
   "Translate KIND and ANCHOR into a layer position."
   (pcase kind
