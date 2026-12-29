@@ -145,21 +145,13 @@ impl Vm {
         })
     }
 
-    /// GNU compares the slots as they stand now. A caller may have changed
-    /// the body, interactive modes or an environment binding. Two kept
-    /// environments compare here whole, a binding no form can spell too (an
-    /// oclosure has those); any other's values in `equal_closures`.
-    fn same_closure_body(&self, left: &Closure, right: &Closure, depth: usize, walk: &mut Walk) -> Hashed<bool> {
-        match (left.metadata.is_empty(), right.metadata.is_empty()) {
-            (true, true) => {
-                // Compiled bodies compare by function identity or their source keys.
-                let key = |c: &Closure| self.functions.get(c.function).and_then(|f| f.key);
-                Ok(left.function == right.function || matches!((key(left), key(right)), (Some(a), Some(b)) if a == b))
-            }
-            (false, true) => Ok(self.matches_compiled_closure(left, right)),
-            (true, false) => Ok(self.matches_compiled_closure(right, left)),
-            (false, false) => same_slots(&left.metadata, &right.metadata, |a, b| self.equal_at(a, b, depth + 1, walk)),
-        }
+    /// Whether two closures, one of them compiled at least, have one body.
+    fn same_compiled_body(&self, left: &Closure, right: &Closure) -> bool {
+        if !left.metadata.is_empty() { return self.matches_compiled_closure(left, right); }
+        if !right.metadata.is_empty() { return self.matches_compiled_closure(right, left); }
+        // By function identity or their source keys.
+        let key = |c: &Closure| self.functions.get(c.function).and_then(|f| f.key);
+        left.function == right.function || matches!((key(left), key(right)), (Some(a), Some(b)) if a == b)
     }
 
     /// A compiled closure exposes no body. Compare its source key against
@@ -173,13 +165,19 @@ impl Vm {
         env == Value::NIL || marked == compiled.captures.is_empty()
     }
 
-    /// A closure's docstring is a slot of its own. Read bindings from
-    /// the current environment when retained, otherwise from capture cells.
+    /// GNU compares the slots as they stand now. A caller may have changed
+    /// the body, interactive modes or an environment binding. Two closures
+    /// that keep theirs compare by them alone, a binding no form can spell
+    /// too (an oclosure has those). Otherwise a docstring is a slot of its
+    /// own, and bindings are read from the current environment when
+    /// retained, else from capture cells.
     fn equal_closures(&self, left: &Closure, right: &Closure, depth: usize, walk: &mut Walk) -> Hashed<bool> {
-        if !self.same_closure_body(left, right, depth, walk)? { return Ok(false); }
+        if !left.metadata.is_empty() && !right.metadata.is_empty() {
+            return same_slots(&left.metadata, &right.metadata, |a, b| self.equal_at(a, b, depth + 1, walk));
+        }
+        if !self.same_compiled_body(left, right) { return Ok(false); }
         let document = |closure: &Closure| closure.metadata.get(4).copied().unwrap_or(closure.document);
         if !self.equal_at(document(left), document(right), depth + 1, walk)? { return Ok(false); }
-        if !left.metadata.is_empty() && !right.metadata.is_empty() { return Ok(true); }
         let bindings = |closure: &Closure| match closure.metadata.get(2) {
             Some(&env) => crate::closure_key::environment_values(self, env),
             None => Some(closure.captures.iter().map(|&v| {

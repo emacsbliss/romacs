@@ -293,9 +293,10 @@ fn value(vm: &Vm, canon: &mut Canon, item: Value, depth: usize) -> Option<()> {
 }
 
 /// ITEM's name when it is a symbol of the standard obarray: one the reader
-/// returns for that name, as a form names it.
+/// returns for that name, as a form names it, its position left out where
+/// `equal` leaves it out: what is `equal` has to hash alike.
 fn interned_name(vm: &Vm, item: Value) -> Option<&str> {
-    let slot = item.index_if(7)?.checked_sub(1)?;
+    let slot = vm.sympos_bare(item).index_if(7)?.checked_sub(1)?;
     let name = vm.symbol_names.get(slot)?;
     (vm.names.get(name.as_str()) == Some(&slot)).then_some(name.as_str())
 }

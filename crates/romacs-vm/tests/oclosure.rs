@@ -44,6 +44,8 @@ fn explicit_interactive_marker_preserves_slots_and_spec() {
 #[test]
 fn oclosures_of_equal_slots_are_equal() {
     check("(progn (fset 'ignore (lambda (&rest _) nil)) (fset 'oclosure--fix-type (lambda (_ f) f)) (defmacro kept (value) (let ((name (make-symbol \"slot\"))) `(let ((,name ,value)) (oclosure--fix-type (ignore ,name) (lambda () (:documentation 'kind) 7))))) (fset 'make (lambda (value) (kept value))) (list (equal (make (list 97)) (make (list 97))) (equal (make (list 97)) (make (list 98))) (let ((table (make-hash-table :test 'equal))) (puthash (make \"a\") 'found table) (gethash (make \"a\") table))))", "(t nil found)");
+    // Where `equal` leaves a symbol's position out, `sxhash-equal` does.
+    check("(let* ((symbols-with-pos-enabled t) (kept (lambda (name) (make-interpreted-closure nil '(x) (list (cons name 1) t)))) (plain (funcall kept 'x)) (positioned (funcall kept (position-symbol 'x 1)))) (list (equal plain positioned) (= (sxhash-equal plain) (sxhash-equal positioned))))", "(t t)");
 }
 
 fn load_gnu_generic(vm: &mut Vm) {
