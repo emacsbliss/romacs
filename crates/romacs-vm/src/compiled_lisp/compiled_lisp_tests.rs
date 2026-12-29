@@ -730,7 +730,7 @@ fn compiled_unit_round_trips_cyclic_shared_dag() {
 #[test]
 fn compiled_unit_bounds_hashing_for_shared_record_constants() {
     let mut vm = Vm::new();
-    let payload = vm.allocate_object(crate::data::Object::String(
+    let payload = vm.allocate_object(crate::data::string_object(
         crate::data::LispString::from_ascii(vec![b'x'; 8192], true),
     ));
     let inner = vm.allocate_object(crate::data::Object::Vector(vec![payload; 7]));
