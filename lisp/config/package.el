@@ -3836,7 +3836,7 @@ The current package is the package at point."
   "Back up one line and clear any marks on that line's package."
   (interactive nil package-menu-mode)
   (package--ensure-package-menu-mode)
-  (forward-line -1)
+  (unless (zerop (forward-line -1)) (romacs-list-stop -1))
   (save-excursion (package-menu--put-mark " ")))
 
 (defun package-menu-mark-obsolete-for-deletion ()

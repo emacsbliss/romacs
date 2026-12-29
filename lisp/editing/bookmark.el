@@ -2424,7 +2424,7 @@ Optional BACKUP means move up."
 (defun bookmark-bmenu-backup-unmark ()
   "Move up and cancel all requested operations on bookmark on line above."
   (interactive nil bookmark-bmenu-mode)
-  (forward-line -1)
+  (unless (zerop (forward-line -1)) (romacs-list-stop -1))
   (bookmark-bmenu-ensure-position)
   (tabulated-list-put-tag " "))
 
