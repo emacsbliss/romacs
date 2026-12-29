@@ -98,6 +98,16 @@ the choice behind it, it is that item's prefix."
     (should (string-suffix-p "C-x C-long… " text))
     (should (equal (get-text-property (text-property-not-all 0 (length text) 'display nil text) 'display text) '(space :align-to (0))))))
 
+;; One column was dropped a measurement, from as many as the room has: 150 of
+;; them for a short label with a wide display space.
+(ert-deftest romacs-click-menu-cuts-a-label-to-the-longest-that-fits ()
+  (let* ((calls 0) (painted (symbol-function 'string-pixel-width)))
+    (cl-letf (((symbol-function 'string-pixel-width) (lambda (&rest args) (cl-incf calls) (apply painted args))))
+      (should (equal (romacs-click-menu--cut (concat "Short label" (propertize " " 'display '(space :width (200)))) 150 1)
+                     "Short labe…"))
+      (should (= (string-width (romacs-click-menu--cut (make-string 200 ?🎉) 61 1)) 61))
+      (should (< calls 8)))))
+
 (ert-deftest romacs-click-menu-shows-no-click-as-a-key ()
   "The fringe's name comes before its click."
   (cl-letf (((symbol-function 'romacs-click-menu-tests--act) (lambda () (interactive))))
