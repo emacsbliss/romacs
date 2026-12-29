@@ -44,6 +44,25 @@ struct IsoContext {
     inhibit_ied: bool,
 }
 
+/// Compact per-byte slot encoding for `detect_charset` (512 bytes on stack):
+/// 0 = unknown, 1 = reject, 2 = 1-byte accept, `3 + i` = `spans[i]`.
+const SLOT_UNKNOWN: u16 = 0;
+const SLOT_REJECT: u16 = 1;
+const SLOT_ACCEPT1: u16 = 2;
+const SLOT_MULTI_BASE: u16 = 3;
+
+struct CharsetDetectCache {
+    slots: [u16; 256],
+    spans: Vec<(usize, usize)>,
+    entries: Vec<(usize, [u8; 8])>,
+}
+
+impl CharsetDetectCache {
+    fn new() -> Self {
+        Self { slots: [SLOT_UNKNOWN; 256], spans: Vec::new(), entries: Vec::new() }
+    }
+}
+
 /// coding.c `coding_detection_info`.
 #[derive(Default)]
 struct DetectInfo { checked: u32, found: u32, rejected: u32 }
@@ -389,6 +408,38 @@ impl Leaf<'_> {
         Ok(IsoContext { systems: found, iso: self.vm.charsets.iso.clone(), latin_extra, inhibit_ied })
     }
 
+    fn probe_detect_slot(
+        &mut self,
+        valids: Value,
+        table: Option<Value>,
+        check_latin_extra: bool,
+        c: u8,
+        cache: &mut CharsetDetectCache,
+    ) -> R<u16> {
+        let entry = self.vector_get(valids, Value::expect_fixnum(c))?;
+        if entry == Value::NIL { return Ok(SLOT_REJECT); }
+        if (0x80..0xA0).contains(&c) && check_latin_extra {
+            let extra = match table { Some(t) => self.vector_get(t, Value::expect_fixnum(c))?, None => Value::NIL };
+            if extra == Value::NIL { return Ok(SLOT_REJECT); }
+        }
+        let start = cache.entries.len();
+        for id in self.coding_valid_charsets(entry)? {
+            let codes = self.charset_record_of(id).codes;
+            let dim = usize::from(codes.dimension);
+            if dim == 0 { continue; }
+            if dim == 1 && cache.entries.len() == start {
+                return Ok(SLOT_ACCEPT1);
+            }
+            cache.entries.push((dim, codes.bytes));
+        }
+        if cache.entries.len() == start {
+            return Ok(SLOT_REJECT);
+        }
+        let idx = u16::try_from(cache.spans.len()).map_err(|_| Fault::Error("charset detect cache overflow".into()))?;
+        cache.spans.push((start, cache.entries.len()));
+        Ok(SLOT_MULTI_BASE + idx)
+    }
+
     /// coding.c `detect_coding_charset` over BYTES for SYSTEM, the system set
     /// up for the charset category: every code must start at a byte its
     /// charset-valids entry accepts and fit the code space of one of the
@@ -406,42 +457,43 @@ impl Leaf<'_> {
         let mut at = if self.vector_get(attrs, Value::expect_fixnum(5))? == Value::NIL { 0 } else { head_ascii };
         let mut found = false;
         let mut next = at + CHUNK;
-        let accepted = 'codes: loop {
+        let mut cache = CharsetDetectCache::new();
+        let accepted = loop {
             if !pass.goes_on(at, &mut next) { return Ok(false) }
             let Some(&c) = bytes.get(at) else { break true };
             at += 1;
-            let entry = self.vector_get(valids, Value::expect_fixnum(c))?;
-            if entry == Value::NIL { break false }
-            if c >= 0x80 {
-                if c < 0xA0 && check_latin_extra {
-                    let extra = match table { Some(table) => self.vector_get(table, Value::expect_fixnum(c))?, None => Value::NIL };
-                    if extra == Value::NIL { break false }
-                }
-                found = true;
+            let mut slot = cache.slots[usize::from(c)];
+            if slot == SLOT_UNKNOWN {
+                slot = self.probe_detect_slot(valids, table, check_latin_extra, c, &mut cache)?;
+                cache.slots[usize::from(c)] = slot;
             }
-            // A charset id, or a list of them, smallest dimension first.
-            // IDX carries across the list: a later charset continues after
-            // the bytes an earlier one consumed, as GNU's loop does.
-            let mut idx = 1;
-            for id in self.coding_valid_charsets(entry)? {
-                let codes = self.charset_record_of(id).codes;
-                let dim = usize::from(codes.dimension);
-                while idx < dim {
-                    // too_short
-                    let Some(&c) = bytes.get(at) else { break 'codes false };
-                    at += 1;
-                    let byte = (dim - 1 - idx) * 2;
-                    if !(codes.bytes[byte]..=codes.bytes[byte + 1]).contains(&c) { break }
-                    idx += 1;
-                }
-                if idx == dim { continue 'codes }
+            if slot == SLOT_REJECT { break false }
+            if c >= 0x80 { found = true; }
+            if slot >= SLOT_MULTI_BASE {
+                let (s, e) = cache.spans[usize::from(slot - SLOT_MULTI_BASE)];
+                if !match_detect_multi(&cache.entries[s..e], bytes, &mut at) { break false }
             }
-            break false
         };
         let bit = 1 << CATEGORY_CHARSET;
         if accepted { info.found |= if found { bit } else { 0 }; } else { info.rejected |= bit; }
         Ok(accepted)
     }
+}
+
+/// Advance AT across multi-byte charsets, carrying IDX across the list as GNU does.
+fn match_detect_multi(charsets: &[(usize, [u8; 8])], bytes: &[u8], at: &mut usize) -> bool {
+    let mut idx = 1usize;
+    for &(dim, code_bytes) in charsets {
+        while idx < dim {
+            let Some(&b) = bytes.get(*at) else { return false };
+            *at += 1;
+            let byte = (dim - 1 - idx) * 2;
+            if !(code_bytes[byte]..=code_bytes[byte + 1]).contains(&b) { break }
+            idx += 1;
+        }
+        if idx == dim { return true }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -483,5 +535,45 @@ mod tests {
         check("emacs-mule", &mut |info, pass| detect_emacs_mule(&bytes, 0, &mule_bytes, info, pass));
         check("emacs-mule composite", &mut |info, pass| detect_emacs_mule(&composite, 0, &mule_bytes, info, pass));
         check("charset", &mut |info, pass| matches!(leaf.detect_charset(system, &bytes, 0, info, pass), Ok(true)));
+    }
+
+    #[test]
+    fn detect_charset_lazy_cache_preserves_malformed_unused_fallback_latin_extra_and_eof() {
+        let mut vm = crate::Vm::new();
+        vm.eval_source("(progn
+            (define-charset-internal 'r4-dim2 2 [64 90 160 170 0 0 0 0] 41024 43610 nil nil nil nil nil nil 1000 nil nil nil nil nil)
+            (define-charset-internal 'r4-dim3 3 [48 57 97 122 160 170 0 0] nil nil nil nil nil nil nil nil 2000 nil nil nil nil nil)
+            (define-coding-system-internal 'r4-multi ?M 'charset '(ascii r4-dim2 r4-dim3) t nil nil nil nil ?? nil nil 'unix)
+            (define-charset-internal 'r4-lat1 1 [128 255 0 0 0 0 0 0] 128 255 nil nil nil nil nil nil 128 nil nil nil nil nil)
+            (define-coding-system-internal 'iso-8859-r4 ?L 'charset '(ascii r4-lat1) t nil nil nil nil ?? nil nil 'unix))").unwrap();
+        let mut leaf = Leaf::new(&mut vm);
+        let multi = leaf.intern("r4-multi");
+        let latin = leaf.intern("iso-8859-r4");
+        let bogus = leaf.intern("bogus-unused");
+        let Ok(spec) = leaf.coding_required(multi) else { panic!("spec") };
+        let Ok(attrs) = leaf.vector_get(spec, Value::expect_fixnum(0)) else { panic!("attrs") };
+        let Ok(valids) = leaf.vector_get(attrs, Value::expect_fixnum(16)) else { panic!("valids") };
+        assert!(leaf.vector_set(valids, Value::expect_fixnum(255), bogus).is_ok());
+        let pass = &mut Pass::new(NativeStop::never());
+        // Unused malformed slot 255 never errors; dim2 fails byte 2 (0x20), dim3 consumes byte 3 ('a') + byte 4 ('0')?
+        // Wait: dim2 fails on 0x20 (idx stays 1), then dim3 checks idx=1 against 'a' (97..122) and idx=2 against '0' (48..57)!
+        let mut info = DetectInfo::default();
+        assert!(matches!(leaf.detect_charset(multi, &[160, 65, 160, 0x20, b'a', b'0', 160, 65], 0, &mut info, pass), Ok(true)));
+        assert_ne!(info.found & (1 << CATEGORY_CHARSET), 0);
+        // Malformed slot 255 DOES error when actually encountered!
+        let mut info_err = DetectInfo::default();
+        assert!(leaf.detect_charset(multi, &[255], 0, &mut info_err, pass).is_err());
+        // Truncated multi-byte sequence at EOF rejects.
+        let mut info_eof = DetectInfo::default();
+        assert!(matches!(leaf.detect_charset(multi, &[160], 0, &mut info_eof, pass), Ok(false)));
+        assert_ne!(info_eof.rejected & (1 << CATEGORY_CHARSET), 0);
+        // C1 byte 0x85 rejected for iso-8859-r4 without latin-extra-code-table, accepted with it.
+        let mut info_c1 = DetectInfo::default();
+        assert!(matches!(leaf.detect_charset(latin, &[0x85], 0, &mut info_c1, pass), Ok(false)));
+        vm.eval_source("(progn (setq latin-extra-code-table (make-vector 256 nil)) (aset latin-extra-code-table #x85 t))").unwrap();
+        let mut leaf = Leaf::new(&mut vm);
+        let mut info_c1_ok = DetectInfo::default();
+        assert!(matches!(leaf.detect_charset(latin, &[0x85, 0x85], 0, &mut info_c1_ok, pass), Ok(true)));
+        assert_ne!(info_c1_ok.found & (1 << CATEGORY_CHARSET), 0);
     }
 }

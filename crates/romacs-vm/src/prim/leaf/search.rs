@@ -1,9 +1,25 @@
 //! GNU search.c:2344 replace-match: the string replacement, and the buffer
 //! replacement up to `replace_range` (prims/search.rs).
 use super::{Fault, Leaf, Value, data};
+use crate::quit::{KERNEL_CHUNK, Steps};
 use crate::regexp::{register_position, register_value};
 
-type Piece = (Value, usize, usize);
+#[derive(Clone, Copy)]
+enum Part {
+    /// Already-resolved byte range `a..b` in a string.
+    Bytes(Value, usize, usize),
+    /// Match group `index` (1..=9) with character range `a..b` in `string`.
+    Group(Value, u8, usize, usize),
+}
+
+impl Part {
+    fn value(self) -> Value {
+        match self { Self::Bytes(v, ..) | Self::Group(v, ..) => v }
+    }
+    fn non_empty(self) -> bool {
+        match self { Self::Bytes(_, a, b) | Self::Group(_, _, a, b) => a < b }
+    }
+}
 
 const INVALID_BACKSLASH: &str = "Invalid use of `\\' in replacement text";
 
@@ -185,113 +201,230 @@ impl Leaf<'_> {
     /// `Freplace_match` on STRING: the string of the pieces around the match
     /// and of NEWTEXT, read in place and copied once.
     pub fn replace_match(&mut self, newtext: Value, fixedcase: Value, literal: Value, string: Value, subexp: Value) -> std::result::Result<Value, Fault> {
+        self.quittable(|cx| cx.replace_match_inner(newtext, fixedcase, literal, string, subexp))
+    }
+
+    fn replace_match_inner(&mut self, newtext: Value, fixedcase: Value, literal: Value, string: Value, subexp: Value) -> std::result::Result<Value, Fault> {
         let (_, start, end) = self.replace_match_group(newtext, string, subexp)?;
-        let (source_chars, source_multibyte) = self.string_shape(string)?;
-        if start > end || end > source_chars {
-            return Err(invalid_match_range(start, end));
-        }
-        let (new_chars, new_multibyte) = self.string_shape(newtext)?;
+        let (sb, eb) = self.string_char_byte_range(string, start, end)?;
+        let (source_bytes, source_multibyte) = {
+            let v = self.vm.str_view(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
+            (v.bytes.len(), v.multibyte)
+        };
+        let (new_chars, new_bytes, new_multibyte, has_backslash) = {
+            let v = self.vm.str_view(newtext).ok_or_else(|| Fault::Wrong("stringp", newtext))?;
+            (v.chars, v.bytes.len(), v.multibyte, literal == Value::NIL && memchr::memchr(b'\\', v.bytes).is_some())
+        };
         let case_action = if fixedcase == Value::NIL && new_chars != 0 {
             let matched: Vec<u32> = self.string_view_from(string, start)?.chars().take(end - start).collect();
             self.replace_case_action(&matched, source_multibyte)?
         } else { 0 };
-        let literal = literal != Value::NIL || !self.string_view_from(newtext, 0)?.bytes.contains(&b'\\');
+        let literal = !has_backslash;
         if literal && case_action == 0 {
-            let pieces = [(string, 0, start), (newtext, 0, new_chars), (string, end, source_chars)];
-            return self.join_replacement_parts(&pieces, source_multibyte || new_multibyte);
+            let parts = [Part::Bytes(string, 0, sb), Part::Bytes(newtext, 0, new_bytes), Part::Bytes(string, eb, source_bytes)];
+            return self.join_replacement_parts(&parts, source_multibyte || new_multibyte);
         }
-        let mut pieces = vec![(string, 0, start)];
-        if literal {
-            pieces.push((newtext, 0, new_chars));
+        let mut parts = vec![Part::Bytes(string, 0, sb)];
+        let used_newtext = if literal {
+            parts.push(Part::Bytes(newtext, 0, new_bytes));
+            true
         } else {
-            let view = self.string_view_from(newtext, 0)?;
-            string_substitutions(view, newtext, (string, start, end), &self.vm.mutator.regexp.groups, &mut pieces)
-                .map_err(|message| self.formatted_error(message))?;
-        }
-        let multibyte = source_multibyte || (new_multibyte && (literal || pieces.iter().any(|&(v, a, b)| v == newtext && a < b)));
+            self.string_substitutions(newtext, Part::Bytes(string, sb, eb), &mut parts)?
+        };
+        let multibyte = source_multibyte || (new_multibyte && (literal || used_newtext));
         if case_action != 0 {
             let mut middle_multibyte = false;
-            for &(value, a, b) in &pieces[1..] {
-                middle_multibyte |= a < b && self.string_shape(value)?.1;
+            for &part in &parts[1..] {
+                middle_multibyte |= part.non_empty() && self.string_shape(part.value())?.1;
             }
-            let middle = self.join_replacement_parts(&pieces[1..], middle_multibyte)?;
+            let middle = self.join_replacement_parts(&parts[1..], middle_multibyte)?;
             let middle = if case_action == 1 { self.case_convert(middle, false)? }
                 else { crate::prim::prims::capitalize::capitalized(self, middle, true)? };
-            pieces.truncate(1);
-            pieces.push((middle, 0, self.string_shape(middle)?.0));
+            let middle_bytes = self.vm.str_view(middle).ok_or_else(|| Fault::Wrong("stringp", middle))?.bytes.len();
+            parts.truncate(1);
+            parts.push(Part::Bytes(middle, 0, middle_bytes));
         }
-        pieces.push((string, end, source_chars));
-        self.join_replacement_parts(&pieces, multibyte)
+        parts.push(Part::Bytes(string, eb, source_bytes));
+        self.join_replacement_parts(&parts, multibyte)
     }
 
-    /// The string of PIECES, each a string's characters A..B, with their
-    /// text properties: read in place, one allocation.
-    fn join_replacement_parts(&mut self, pieces: &[Piece], multibyte: bool) -> std::result::Result<Value, Fault> {
-        let mut output = data::LispString::from_bytes(Vec::new(), multibyte);
-        let vm = &*self.vm;
-        // Room for each piece's whole string: no regrowth as they join.
-        let room = pieces.iter().map(|&(value, _, _)| vm.str_view(value).map_or(0, |view| view.bytes.len())).sum();
-        let mut assembled = data::StrBytes::with_capacity(room);
-        for &(value, a, b) in pieces {
-            let view = vm.str_view(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
-            if a > b || b > view.chars {
-                return Err(invalid_match_range(a, b));
+    fn string_char_byte_range(&self, value: Value, a: usize, b: usize) -> std::result::Result<(usize, usize), Fault> {
+        let view = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
+        if a > b || b > view.chars {
+            return Err(invalid_match_range(a, b));
+        }
+        if !view.multibyte || view.bytes.len() == view.chars {
+            return Ok((a, b));
+        }
+        let len = view.bytes.len();
+        let ba = len - self.vm.str_view_from(value, a).ok_or_else(|| Fault::Wrong("stringp", value))?.bytes.len();
+        let bb = len - self.vm.str_view_from(value, b).ok_or_else(|| Fault::Wrong("stringp", value))?.bytes.len();
+        Ok((ba, bb))
+    }
+
+    fn resolve_part(&self, part: Part, groups: &mut [Option<(usize, usize)>; 10]) -> std::result::Result<(Value, usize, usize), Fault> {
+        match part {
+            Part::Bytes(v, ba, bb) => Ok((v, ba, bb)),
+            Part::Group(v, idx, ca, cb) => {
+                let slot = &mut groups[usize::from(idx)];
+                let (ba, bb) = if let Some(range) = *slot {
+                    range
+                } else {
+                    let range = self.string_char_byte_range(v, ca, cb)?;
+                    *slot = Some(range);
+                    range
+                };
+                Ok((v, ba, bb))
             }
-            // Bytes and characters agree in a unibyte or an ASCII string.
-            let byte = |count: usize| {
-                if !view.multibyte || view.bytes.len() == view.chars { return count; }
-                let mut at = 0;
-                for _ in 0..count { at += crate::lstring::string_char(&view.bytes[at..]).1; }
-                at
-            };
-            let range = byte(a)..byte(b);
-            let bytes = &view.bytes[range.clone()];
+        }
+    }
+
+    fn append_part_bytes(&mut self, value: Value, ba: usize, bb: usize, assembled: &mut data::StrBytes) -> std::result::Result<(), Fault> {
+        let mut at = ba;
+        while at < bb {
+            let end = bb.min(at + KERNEL_CHUNK);
+            let view = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
+            assembled.extend_from_slice(&view.bytes[at..end]);
+            at = end;
+            if at < bb { self.native_poll()?; }
+        }
+        Ok(())
+    }
+
+    /// The string of PARTS, each a resolved byte slice or cached match group,
+    /// with their text properties: exact checked allocation, polled on long joins.
+    fn join_replacement_parts(&mut self, parts: &[Part], multibyte: bool) -> std::result::Result<Value, Fault> {
+        let mut group_bytes = [None; 10];
+        let mut total = 0usize;
+        let mut steps = Steps::default();
+        for &part in parts {
+            if steps.tick() { self.native_poll()?; }
+            let (value, ba, bb) = self.resolve_part(part, &mut group_bytes)?;
+            let view = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
+            let bytes = &view.bytes[ba..bb];
             if multibyte && !view.multibyte && !bytes.is_ascii() {
                 return Err(Fault::Error("replace-match: mixed unibyte non-ASCII replacement is not implemented".into()));
             }
-            if let Some(data::Object::String(s) | data::Object::RawString(s)) = vm.object_if(value)
-                && !s.properties.is_empty() {
-                output.properties.append_at(assembled.len(), &s.properties.slice(range.clone()));
-            }
-            assembled.extend_from_slice(bytes);
+            total = total.checked_add(bytes.len()).ok_or_else(|| Fault::Error("Memory exhausted".into()))?;
         }
-        let properties = output.properties;
+        let mut assembled = if total <= data::INLINE_BYTES {
+            data::StrBytes::new()
+        } else {
+            let mut vec = Vec::new();
+            vec.try_reserve_exact(total).map_err(|_| Fault::Error("Memory exhausted".into()))?;
+            data::StrBytes::Heap(vec)
+        };
+        let mut properties = data::StringProperties::default();
+        for &part in parts {
+            if steps.tick() { self.native_poll()?; }
+            let (value, ba, bb) = self.resolve_part(part, &mut group_bytes)?;
+            if ba < bb
+                && let Some(data::Object::String(s) | data::Object::RawString(s)) = self.vm.object_if(value)
+                && !s.properties.is_empty()
+            {
+                properties.append_at(assembled.len(), &s.properties.slice(ba..bb));
+            }
+            if bb - ba > KERNEL_CHUNK {
+                self.append_part_bytes(value, ba, bb, &mut assembled)?;
+            } else if ba < bb {
+                let view = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("stringp", value))?;
+                assembled.extend_from_slice(&view.bytes[ba..bb]);
+            }
+        }
         let mut output = data::LispString::from_bytes(assembled, multibyte);
         let len = output.bytes().len();
         output.properties = properties.into_for_len(len);
         let object = self.vm.string_object(output);
         Ok(self.vm.allocate_object(object))
     }
+
+    /// Resolve backreferences in NEWTEXT using byte-level `memchr` scanning.
+    /// Returns whether any non-empty literal slice of NEWTEXT was emitted.
+    fn string_substitutions(&mut self, newtext: Value, matched: Part, parts: &mut Vec<Part>) -> std::result::Result<bool, Fault> {
+        let (mut last, mut scan, mut used) = (0usize, 0usize, false);
+        let mut steps = Steps::default();
+        loop {
+            if steps.tick() { self.native_poll()?; }
+            let bytes = self.vm.str_view(newtext).ok_or_else(|| Fault::Wrong("stringp", newtext))?.bytes;
+            let Some(rel) = memchr::memchr(b'\\', &bytes[scan..]) else {
+                if last < bytes.len() {
+                    parts.push(Part::Bytes(newtext, last, bytes.len()));
+                    used = true;
+                }
+                return Ok(used);
+            };
+            let escape = scan + rel;
+            let Some(&next) = bytes.get(escape + 1) else { return Err(self.formatted_error(INVALID_BACKSLASH)); };
+            match next {
+                b'?' => { scan = escape + 2; continue; }
+                b'\\' => { parts.push(Part::Bytes(newtext, last, escape + 1)); used = true; }
+                b'&' => {
+                    if last < escape { parts.push(Part::Bytes(newtext, last, escape)); used = true; }
+                    parts.push(matched);
+                }
+                b'1'..=b'9' => {
+                    if last < escape { parts.push(Part::Bytes(newtext, last, escape)); used = true; }
+                    let idx = next - b'0';
+                    if let Some(&(start, end)) = self.vm.mutator.regexp.groups.get(usize::from(idx)).and_then(Option::as_ref) {
+                        parts.push(Part::Group(matched.value(), idx, start, end));
+                    }
+                }
+                _ => return Err(self.formatted_error(INVALID_BACKSLASH)),
+            }
+            last = escape + 2;
+            scan = escape + 2;
+        }
+    }
 }
 
-/// Resolve backreferences while the source and match registers are borrowed.
-/// In string replacements `\?` stays literal and absent groups expand to "".
-fn string_substitutions(
-    view: crate::lstring::StrView<'_>, newtext: Value, matched: Piece,
-    groups: &[Option<(usize, usize)>], pieces: &mut Vec<Piece>,
-) -> Result<(), &'static str> {
-    let mut chars = view.chars().enumerate();
-    let mut last = 0;
-    while let Some((escape, code)) = chars.next() {
-        if code != u32::from(b'\\') { continue; }
-        let (at, code) = chars.next().ok_or(INVALID_BACKSLASH)?;
-        match char::from_u32(code) {
-            Some('?') => continue,
-            Some('\\') => pieces.push((newtext, last, at)),
-            Some('&') => {
-                pieces.push((newtext, last, escape));
-                pieces.push(matched);
-            }
-            Some(digit @ '1'..='9') => {
-                pieces.push((newtext, last, escape));
-                if let Some(&(start, end)) = groups.get(digit as usize - '0' as usize).and_then(Option::as_ref) {
-                    pieces.push((matched.0, start, end));
-                }
-            }
-            _ => return Err(INVALID_BACKSLASH),
-        }
-        last = at + 1;
+#[cfg(test)]
+mod replace_match_tests {
+    use super::{Fault, Leaf};
+    use crate::{QuitSignal, Value, Vm, data};
+
+    #[test]
+    fn replace_match_exact_sizing_backrefs_props_case_errors_and_quit() {
+        let mut vm = Vm::new();
+        // Repeated out-of-order captures, unmatched group, \?, \\, and multibyte properties.
+        let out = vm.eval_source_raw(
+            r#"(let ((s (copy-sequence "aéλΩz")) (r (copy-sequence "\\3-\\1-\\9-\\2-\\1-\\\\-\\?")))
+                 (put-text-property 1 2 'p 'e s)
+                 (put-text-property 2 3 'p 'l s)
+                 (put-text-property 3 4 'p 'o s)
+                 (string-match "\\(é\\)\\(λ\\)\\(Ω\\)" s)
+                 (let ((res (replace-match r t nil s)))
+                   (list (substring-no-properties res)
+                         (get-text-property 1 'p res)
+                         (get-text-property 3 'p res)
+                         (get-text-property 6 'p res))))"#,
+        ).unwrap();
+        assert_eq!(vm.display(out).unwrap(), "(\"aΩ-é--λ-é-\\\\-\\\\?z\" o e l)");
+        // Checked exact sizing: 20KB multibyte string with 2000 \& backrefs must not over-allocate.
+        let big = vm.eval_source_raw(
+            r#"(let ((s (make-string 10000 ?é)) (r (apply #'concat (make-list 2000 "\\&"))))
+                 (string-match "é" s 5000)
+                 (replace-match r t nil s))"#,
+        ).unwrap();
+        let data::Object::String(bs) = vm.object(big).unwrap() else { panic!("expected String") };
+        assert_eq!(bs.bytes().len(), 23_998);
+        assert!(bs.storage_bytes(true) < 32_768, "over-allocated: {}", bs.storage_bytes(true));
+        // Mixed-unibyte non-ASCII error, invalid backslash, and case expansion.
+        let errs = vm.eval_source_raw(
+            r#"(list
+                 (progn (string-match "a" "éa") (condition-case e (replace-match (unibyte-string 233) t t "éa") (error (car e))))
+                 (progn (string-match "a" "a") (condition-case e (replace-match "\\" t nil "a") (error (car e))))
+                 (progn (string-match "XX" "XX") (replace-match "ßﬃ" nil t "XX")))"#,
+        ).unwrap();
+        assert_eq!(vm.display(errs).unwrap(), "(error error \"SSFFI\")");
+        // Quit polling interrupts huge backreference expansion.
+        let signal = std::sync::Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let src = vm.eval_source_raw(r#"(progn (string-match "a" "ab") "ab")"#).unwrap();
+        let rep = vm.eval_source_raw(r#"(apply #'concat (make-list 20000 "\\&"))"#).unwrap();
+        let quit = vm.eval_source_raw("'quit").unwrap();
+        assert!(signal.interrupt());
+        let outcome = Leaf::new(&mut vm).replace_match(rep, Value::TRUE, Value::NIL, src, Value::NIL);
+        assert!(matches!(outcome, Err(Fault::Signal(cond, _)) if cond == quit));
     }
-    pieces.push((newtext, last, view.chars));
-    Ok(())
 }

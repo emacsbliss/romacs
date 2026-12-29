@@ -343,21 +343,86 @@ impl Leaf<'_> {
     }
 }
 
-/// Retain property stamps and ordering. Each resize moves the next old
-/// character to its new offset, even when the total byte length is unchanged.
+/// Rebuild property runs in one linear pass over characters and runs,
+/// preserving character-start properties, stamp order and interval flags.
 fn filled_properties(old: &mut data::LispString, width: usize) -> data::StringProperties {
-    let mut properties = std::mem::take(&mut old.properties);
-    if old.is_multibyte() && !properties.is_empty() {
-        let mut bytes = old.bytes();
-        let mut at = 0;
-        while !bytes.is_empty() {
-            let (_, previous) = crate::lstring::string_char(bytes);
-            if previous != width {
-                properties.resize_character(at..at + previous, width);
-            }
-            bytes = &bytes[previous..];
-            at += width;
-        }
+    let properties = std::mem::take(&mut old.properties);
+    if !old.is_multibyte() || properties.is_empty() || (old.is_ascii() && width == 1) {
+        return properties;
     }
-    properties
+    let uninterned = properties.has_uninterned_key();
+    let bytes = old.bytes();
+    let mut runs = properties.runs().runs();
+    let empty = romacs_store::PropSet::default();
+    let mut current = (0usize, &empty);
+    let mut rebuilt = Vec::with_capacity(properties.runs().count());
+    let mut at = 0usize;
+    while at < bytes.len() {
+        while current.0 <= at {
+            current = runs.next().map_or((usize::MAX, &empty), |(len, set)| (current.0 + len, set));
+        }
+        let mut span = 0usize;
+        while at < bytes.len() && at < current.0 {
+            at += crate::lstring::string_char(&bytes[at..]).1;
+            span += width;
+        }
+        rebuilt.push((span, current.1.clone()));
+    }
+    drop(runs);
+    let rebuilt = romacs_store::Runs::from_runs(rebuilt);
+    if rebuilt.props_is_empty() {
+        let mut cleared = properties;
+        cleared.set_props(bytes.len(), 0..bytes.len(), empty, uninterned);
+        return cleared;
+    }
+    data::StringProperties::from_runs(rebuilt, uninterned)
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use crate::{Value, Vm, data};
+
+    #[test]
+    fn fillarray_preserves_properties_uninterned_flags_identity_and_invalidation() {
+        let mut vm = Vm::new();
+        let out = vm.eval_source_raw(
+            r#"(let* ((s (copy-sequence "a€b€c€"))
+                      (k (make-symbol "u"))
+                      (alias s))
+                 (put-text-property 0 1 k 'p0 s)
+                 (put-text-property 1 2 k 'p1 s)
+                 (put-text-property 2 4 k 'p2 s)
+                 (put-text-property 4 6 k 'p3 s)
+                 (let ((res (fillarray s ?é)))
+                   (list (eq res alias)
+                         (equal res "éééééé")
+                         (get-text-property 0 k res)
+                         (get-text-property 1 k res)
+                         (get-text-property 2 k res)
+                         (get-text-property 3 k res)
+                         (get-text-property 4 k res)
+                         (get-text-property 5 k res))))"#,
+        ).unwrap();
+        assert_eq!(vm.display(out).unwrap(), "(t t p0 p1 p2 p2 p3 p3)");
+        let val = vm.eval_source_raw(
+            r#"(let ((s (copy-sequence "a€")) (k (make-symbol "u")))
+                 (put-text-property 1 2 k 1 s) (fillarray s ?é) s)"#,
+        ).unwrap();
+        let data::Object::String(s) = vm.object(val).unwrap() else { panic!("expected String") };
+        assert!(s.properties.has_uninterned_key());
+        assert!(s.properties.has_intervals());
+        let cleared = vm.eval_source_raw(
+            r#"(let ((s (copy-sequence "a€")))
+                 (put-text-property 0 2 'a 1 s)
+                 (remove-text-properties 0 2 '(a nil) s)
+                 (fillarray s ?é) s)"#,
+        ).unwrap();
+        let data::Object::String(c) = vm.object(cleared).unwrap() else { panic!("expected String") };
+        assert!(c.properties.has_intervals());
+        let err = vm.eval_source_raw(
+            r#"(condition-case e (fillarray (copy-sequence "a€") ?a) (error (car e)))"#,
+        ).unwrap();
+        assert_eq!(vm.display(err).unwrap(), "error");
+        let _ = Value::NIL;
+    }
 }
