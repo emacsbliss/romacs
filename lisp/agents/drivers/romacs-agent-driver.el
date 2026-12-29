@@ -76,6 +76,29 @@ Each step has text under KEY. NOTE describes the list."
 
 ;;; Approvals, owed lines, and modes
 
+(defun romacs-agent-driver-whole-command-p (command directory cwd &rest fields)
+  "Whether COMMAND alone describes the shell request in session directory CWD.
+DIRECTORY is the requested working directory.  Each of FIELDS is a wire
+object followed by the keys the driver knows add nothing to the command."
+  (and (stringp command) (not (string-blank-p command))
+       ;; Format controls can reorder a line.  Separators and zero-width
+       ;; characters can make distinct commands read alike.
+       (cl-loop for char across command
+                always (or (<= ?\s char ?~)
+                           (and (> (char-width char) 0)
+                                (not (memq (get-char-code-property char 'bidi-class) '(R AL AN)))
+                                ;; Hangul fillers and blank Braille can occupy visible columns.
+                                (not (memq char '(#x115f #x1160 #x3164 #xffa0 #x2800)))
+                                (not (memq (get-char-code-property char 'general-category)
+                                           '(Cc Cf Cs Cn Co Mn Me Zs Zl Zp))))))
+       (or (memq directory '(nil :null))
+           (and (stringp directory) (stringp cwd)
+                (equal (file-name-as-directory directory) (file-name-as-directory cwd))))
+       (cl-loop for (object . keys) in fields
+                always (and (hash-table-p object)
+                            (cl-loop for key being the hash-keys of object using (hash-values value)
+                                     always (or (memq value '(nil :null)) (member key keys)))))))
+
 (defun romacs-agent-driver-approval-id (run wire)
   "Return the approval handle for WIRE request id in RUN."
   (format "%s:%s" (or run 0) wire))

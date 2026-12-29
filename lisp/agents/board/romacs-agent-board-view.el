@@ -540,10 +540,15 @@ to the row ID, while point is still on the row AT, nil for none.")
                     (if font (aref (font-info font frame) 3) header))))
       (<= (cdr (window-text-pixel-size window start (1- end) nil (1+ room) 'mode-line)) room))))
 
+(defun romacs-agent-board--top (window)
+  "Show the board from its first pixel in WINDOW."
+  (set-window-start window (point-min) t)
+  (set-window-vscroll window 0 t))
+
 (defun romacs-agent-board--show-entry (window)
   "Keep WINDOW's entry in view, preferring the top of the list if it must scroll."
   (unless (romacs-agent-board--fits-p window)
-    (set-window-start window (point-min) t)
+    (romacs-agent-board--top window)
     (unless (romacs-agent-board--fits-p window)
       (set-window-start window (window-point window) t))))
 
@@ -572,9 +577,19 @@ left point on, unless the user moves off it.  With nil, give up."
 
 (defun romacs-agent-board--paint (buffer rows width reuse)
   "Render ROWS in BUFFER at WIDTH with REUSE, guarding displaced selections."
-  (let ((before (mapcar (lambda (win) (cons win (romacs-agent-board--window-id win)))
-                        (romacs-list-windows buffer))))
+  (let* ((before (mapcar (lambda (win) (cons win (romacs-agent-board--window-id win)))
+                         (romacs-list-windows buffer)))
+         (empty (cl-loop for (win . id) in before unless id collect win))
+         (unplaced (not (romacs-list-row))))
     (romacs-list-render buffer rows width reuse)
+    (when-let* (((or empty unplaced))
+                (first (romacs-agent-board--first-thread))
+                (at (save-excursion (romacs-list-goto first))))
+      (when unplaced (goto-char at))
+      (dolist (window empty)
+        (set-window-point window at)
+        (romacs-agent-board--show-entry window))
+      (romacs-list-highlight))
     (setq romacs-agent-board--lost
           (cl-loop for (win . old) in before
                    for entry = (assq win romacs-agent-board--lost)
@@ -612,7 +627,7 @@ On REFRESH keep unchanged rows of the same source and layout."
                    (and romacs-agent-board--order (eq source romacs-agent-board--drawn-source) romacs-agent-board--states))
                   (list source romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project)))
            (width (or columns (romacs-list-columns buffer)))
-           (at (romacs-agent-board--row-id)) (on-row (romacs-list-row))
+           (at (romacs-agent-board--row-id))
            (reuse (and refresh (eq source romacs-agent-board--drawn-source)
                        (equal-including-properties (romacs-agent-board--look) romacs-agent-board--drawn-look))))
       (setq romacs-agent-board--drawn-source 'drawing
@@ -621,8 +636,6 @@ On REFRESH keep unchanged rows of the same source and layout."
                  (cl-some #'romacs-agent-board--looks-finished-p rows))
             romacs-agent-board--footer-cache nil)
       (romacs-agent-board--paint buffer (romacs-agent-board--shown-rows rows at) width reuse)
-      ;; Opened, it is on a thread, ready to open, not on a heading.
-      (unless on-row (when-let* ((first (romacs-agent-board--first-thread))) (romacs-agent-board--return first)))
       (when romacs-agent-board--wanted (romacs-agent-board--await (and (equal at (car romacs-agent-board--wanted)) at)))
       ;; Another turn may have held the board, a filter being typed, and the
       ;; draw have waited for it: these ROWS are then of the view before.
@@ -660,7 +673,7 @@ way to its row."
     (when top
       (dolist (window top)
         (set-window-point window (point-min))
-        (set-window-start window (point-min) t))
+        (romacs-agent-board--top window))
       ;; Another window's place is not the selected one's.
       (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
         (goto-char (point-min)))

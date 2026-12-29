@@ -12,7 +12,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-agent-core)
-(require 'romacs-agent-drivers)
+(require 'romacs-agent-driver)
 (require 'romacs-agent-record)
 (require 'romacs-agent-usage)
 (require 'romacs-agent-claude-messages)
@@ -126,7 +126,7 @@ messages before it that are not taken yet (`romacs-agent--claude-sent')."
                (romacs-agent--claude-cancel (gethash "request_id" line) context))
               ("control_request"
                (romacs-agent--claude-control-request (plist-get context :owed)
-                                                   (gethash "request_id" line) (gethash "request" line)))
+                                                   (gethash "request_id" line) (gethash "request" line) (plist-get context :cwd)))
               ("control_response"
                (romacs-agent--claude-control-response (gethash "response" line) (plist-get context :state)
                                                       (plist-get context :selection) (plist-get context :approval)
@@ -339,12 +339,20 @@ cache, it reports none) or does not say."
                            :notes (cl-remove-if-not #'cdr options)
                            :multi (eq (gethash "multiSelect" q) t)))))
 
-(defun romacs-agent--claude-request-event (id request)
+(defun romacs-agent--claude-request-event (id request &optional cwd)
   "The approval event for REQUEST ID from Claude Code."
   (when (hash-table-p request)
     (let ((tool (gethash "tool_name" request))
           (input (gethash "input" request)))
       (list :type 'approval :request-id id :tool tool :input input
+            :whole-command
+            (and (equal tool "Bash") (hash-table-p input)
+                 (romacs-agent-driver-whole-command-p
+                  (gethash "command" input) (gethash "cwd" input) cwd
+                  (cons input '("command" "cwd" "description" "timeout"))
+                  (cons request '("subtype" "tool_name" "input" "tool_use_id" "description" "display_name"
+                                  "permission_suggestions" "suppress_always_allow_rule" "classifier_approvable"
+                                  "decision_reason" "decision_reason_type" "decision_reason_code"))))
             :once-only (eq (gethash "suppress_always_allow_rule" request) t)
             :description (gethash "description" request) :plan (equal tool "ExitPlanMode")
             :questions (and (equal tool "AskUserQuestion") (romacs-agent--claude-questions input))))))
@@ -357,7 +365,7 @@ cache, it reports none) or does not say."
           ((cl-find id owed :key #'cadr :test #'equal)
            (list (list :type 'handshake :state (list :owed (cl-remove id owed :key #'cadr :test #'equal))))))))
 
-(defun romacs-agent--claude-control-request (owed id request)
+(defun romacs-agent--claude-control-request (owed id request cwd)
   "Decode Claude Code's control REQUEST with ID and the currently OWED lines."
   (pcase (gethash "subtype" request)
     ("elicitation"
@@ -366,7 +374,7 @@ cache, it reports none) or does not say."
      (list (list :type 'handshake
                  :state (list :owed (append owed (list (list :hook id request)))))))
     ("can_use_tool"
-     (let* ((event (romacs-agent--claude-request-event id request))
+     (let* ((event (romacs-agent--claude-request-event id request cwd))
             (input (plist-get event :input))
             (plan (and (plist-get event :plan) (hash-table-p input)
                        (romacs-agent--value (gethash "plan" input)))))

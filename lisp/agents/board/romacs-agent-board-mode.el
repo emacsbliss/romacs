@@ -137,7 +137,7 @@ all transcripts.  A project's heading folds it, or shows it again."
              (user-error "That thread is gone: the board is drawn again"))))
 
 (defun romacs-agent-board--shown-approval ()
-  "Request id on the detail line at point, only for a complete preview."
+  "Request on the detail line at point, only for a complete preview."
   (when-let* ((bounds (romacs-list-row-bounds)))
     (save-excursion
       (goto-char (car bounds))
@@ -154,7 +154,8 @@ Questions and calls that arrived since the row was drawn open there too."
          (asks (romacs-agent-asks session))
          (tool (car (seq-difference asks (romacs-agent-questions session))))
          (shown (romacs-agent-board--shown-approval)))
-    (cond ((and tool (eq key 'approval) (equal shown tool))
+    (cond ((and tool (eq key 'approval) (equal (car shown) tool)
+                (equal shown (plist-get (romacs-agent-driver-state session) :ask-says)))
            (romacs-agent-respond session tool t nil 'user))
           ((or asks (eq key 'question)) (romacs-agent-board--show-chat session))
           (t (user-error "%s waits on no approval" (romacs-agent-title session))))))
@@ -364,6 +365,20 @@ A parent:ID term matches threads directly delegated by session ID."
   "Leave point on an entry when a change of view exposes a heading."
   (when (romacs-agent-board--heading-p (romacs-list-row)) (romacs-list-next)))
 
+(defun romacs-agent-board-first ()
+  "Move to the first entry on the board."
+  (interactive nil romacs-agent-board-mode)
+  (unless (region-active-p) (push-mark))
+  (goto-char (point-min))
+  (romacs-agent-board--skip-heading))
+
+(defun romacs-agent-board-last ()
+  "Move to the last entry on the board."
+  (interactive nil romacs-agent-board-mode)
+  (unless (region-active-p) (push-mark))
+  (goto-char (point-max))
+  (romacs-list-previous))
+
 (defun romacs-agent-board-toggle-fold ()
   "Fold this item's project, or show it again; on the row of the finished
 threads it folds, show those, or fewer again."
@@ -420,7 +435,7 @@ or to the heading of a folded one."
   (goto-char (point-min))
   (romacs-agent-board--skip-heading)
   (dolist (win (romacs-list-windows (current-buffer)))
-    (set-window-start win (point-min) t))
+    (romacs-agent-board--top win))
   (romacs-list-highlight))
 
 (defun romacs-agent-board-history ()
@@ -570,6 +585,8 @@ it, and how full the thread's context is."
 (defvar-keymap romacs-agent-board-mode-map
   :doc "Keys of the agent board, besides `special-mode''s."
   :parent romacs-list-mode-map
+  "<remap> <beginning-of-buffer>" #'romacs-agent-board-first
+  "<remap> <end-of-buffer>" #'romacs-agent-board-last
   "RET" #'romacs-agent-board-open "c" #'romacs-agent-board-new
   "w" #'romacs-agent-board-open-worker
   "a" #'romacs-agent-board-approve "A" #'romacs-agent-board-adopt
@@ -702,7 +719,7 @@ those recorded by others that want it."
         (romacs-agent-board--start-over)
         (romacs-agent-board--render buffer nil t)
         (when window
-          (set-window-start window (point-min) t)
+          (romacs-agent-board--top window)
           (unless (and (not (assq window romacs-agent-board--lost))
                        (romacs-agent-board--stop-p (get-text-property (window-point window) 'romacs-list-row))
                        (romacs-agent-board--fits-p window))

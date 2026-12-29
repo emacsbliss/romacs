@@ -36,6 +36,7 @@ pub enum SessionState {
     WaitingApproval,
     Idle,
     Ended,
+    Cancelled,
     Detached,
 }
 
@@ -63,6 +64,7 @@ impl SessionState {
             Self::WaitingApproval => "waiting-approval",
             Self::Idle => "idle",
             Self::Ended => "ended",
+            Self::Cancelled => "cancelled",
             Self::Detached => "detached",
         }
     }
@@ -234,15 +236,16 @@ impl SessionRow {
 
     /// Whether its user is to see it wherever it is listed.
     pub(crate) fn wants_attention(&self) -> bool {
-        self.settled_seq != Some(-1) && (self.failed || self.active())
+        self.state != SessionState::Cancelled && self.settled_seq != Some(-1) && (self.failed || self.active())
     }
 
     /// Whether nothing is left to see to, under a parent where nothing is
     /// when SETTLED: what ended well is settled with it, its end once given.
     /// One settled through its last turn alone may have more to say since.
     pub(crate) fn done(&self, settled: bool) -> bool {
-        let ended = settled && !self.owed && matches!(self.state, SessionState::Idle | SessionState::Ended);
-        self.settled_seq == Some(-1) || (!self.failed && !self.active() && (self.settled() || ended))
+        let ended = settled && !self.owed && !self.failed
+            && matches!(self.state, SessionState::Idle | SessionState::Ended | SessionState::Cancelled);
+        !self.wants_attention() && (self.settled() || ended)
     }
 }
 
@@ -306,29 +309,20 @@ fn status_matches(manifest: &Json, status: &Json, host: &Json) -> bool {
 }
 
 /// What the marker files of a session say of its host, whatever its status does.
-#[derive(Clone, Copy)]
-enum Marker {
-    /// Cancelled or stopped by its user.
-    Over,
-    /// Its idle host was reaped: the session goes on with the next.
-    Reaped,
-}
-
-fn read_marker(root_fd: &OwnedFd, id: &str, rel: &mut String, buf: &mut Vec<u8>) -> Option<Marker> {
+fn read_marker(root_fd: &OwnedFd, id: &str, rel: &mut String, buf: &mut Vec<u8>) -> Option<SessionState> {
     if statx_exists(root_fd, rel_path(rel, id, "/cancelled")) {
-        return Some(Marker::Over);
+        return Some(SessionState::Cancelled);
     }
     let path = rel_path(rel, id, "/stopped");
     statx_exists(root_fd, path).then(|| {
-        if read_bytes_at(root_fd, path, buf) && buf.as_slice() == b"reaped" { Marker::Reaped } else { Marker::Over }
+        if read_bytes_at(root_fd, path, buf) && buf.as_slice() == b"reaped" { SessionState::Idle } else { SessionState::Ended }
     })
 }
 
 /// A session's state: its marker's, else its valid STATUS's, else by whether it was USED.
-fn state_of(marker: Option<Marker>, status: Option<&Json>, used: bool) -> SessionState {
+fn state_of(marker: Option<SessionState>, status: Option<&Json>, used: bool) -> SessionState {
     match (marker, status) {
-        (Some(Marker::Over), _) => SessionState::Ended,
-        (Some(Marker::Reaped), _) => SessionState::Idle,
+        (Some(state), _) => state,
         (None, Some(status)) => status.get("state").and_then(Json::as_str).map_or(SessionState::Detached, SessionState::of_host),
         (None, None) => if used { SessionState::Idle } else { SessionState::Unstarted },
     }

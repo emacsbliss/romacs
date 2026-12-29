@@ -25,10 +25,10 @@
 
 (defconst romacs-agent-board-gallery-threads
   `(;; What needs the user.
-    ("approval" "Ship the regexp engine" waiting-approval 40 :driver-state (:asks ("r") :ask-says ("r" "Bash" . "git push origin beta")))
+    ("approval" "Ship the regexp engine" waiting-approval 40 :driver-state (:asks ("r") :ask-says ("r" "Bash" "git push origin beta" command)))
     ("approval-long" ,romacs-agent-board-gallery-long waiting-approval 400 :cwd "/w/a-project-with-quite-a-long-name/"
-     :driver-state (:asks ("r") :ask-says ("r" "Bash" . "cargo test --workspace --all-features -- --nocapture --test-threads 4")))
-    ("question" "Library home screen" waiting-approval 4000 :driver-state (:asks ("q") :questions ("q") :ask-says ("q" nil . "Icons or emojis on the cards?")))
+     :driver-state (:asks ("r") :ask-says ("r" "Bash" "cargo test --workspace --all-features -- --nocapture --test-threads 4" command)))
+    ("question" "Library home screen" waiting-approval 4000 :driver-state (:asks ("q") :questions ("q") :ask-says ("q" nil "Icons or emojis on the cards?" nil)))
     ("plan" "Split the display process" idle 90 :seq 43 :done-seq 43 :plan-offer 43 :options (:plan t))
     ("failed" "Port the mail index" idle 700 :failed t :done-seq 3 :reply "API Error: 529 the service is overloaded")
     ("unstarted" "Try the new model" unstarted 90000)
@@ -66,7 +66,7 @@
     ("w2" "Two" running 5 :options (:parent "lead"))
     ("w3" "Three" running 5 :options (:parent "lead-tool"))
     ("asker" "Asks through its worker" running 5 :turn-start 700 :cwd "/w/gnosis/")
-    ("w4" "Index the shelves" waiting-approval 5 :cwd "/w/gnosis/" :options (:parent "asker") :driver-state (:asks ("r") :ask-says ("r" "Write" . "shelf.el"))))
+    ("w4" "Index the shelves" waiting-approval 5 :cwd "/w/gnosis/" :options (:parent "asker") :driver-state (:asks ("r") :ask-says ("r" "Write" "shelf.el" target))))
   "Every entry as (ID TITLE STATE AGE . FIELDS), as `romacs-agent--make'
 takes them but a :turn-start, in seconds ago, and a :watch, a unit.")
 

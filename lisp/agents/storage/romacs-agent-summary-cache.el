@@ -56,7 +56,7 @@
   ;; (`romacs-agent-sent-queued').  Whether its turns are its records'
   ;; tail's alone (`romacs-agent--turns-partial').  What it says it works
   ;; on now (`romacs-agent-set-objective').  What its last request still
-  ;; open asks, (ID TOOL . TEXT) (`romacs-agent--ask-says').  When its round
+  ;; open asks, (ID TOOL TEXT KIND) (`romacs-agent--ask-says').  When its round
   ;; began (romacs-agent-round.el).  The call it is in or made last this
   ;; turn, (STATE TEXT . SAID) (`romacs-agent-now').  These last: a peer's
   ;; older layout lacks them.

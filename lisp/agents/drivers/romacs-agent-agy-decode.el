@@ -520,7 +520,7 @@ message with words, as Codex's: `:reply-msg', else an open message (live load)."
         (params (gethash "params" line))
         (state (plist-get context :state)))
     (cond
-     ((and method id) (romacs-agent--agy-asked state id method params))
+     ((and method id) (romacs-agent--agy-asked state id method params (plist-get context :cwd)))
      ((equal method "session/update")
       (when-let* ((update (and (hash-table-p params) (gethash "update" params)))
                   ((hash-table-p update)))
