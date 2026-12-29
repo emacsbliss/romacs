@@ -419,7 +419,7 @@ or to the heading of a folded one."
   (goto-char (point-min))
   (romacs-agent-board--skip-heading)
   (dolist (win (romacs-list-windows (current-buffer)))
-    (set-window-start win (point-min) t))
+    (romacs-agent-board--top win))
   (romacs-list-highlight))
 
 (defun romacs-agent-board-history ()
@@ -699,7 +699,7 @@ those recorded by others that want it."
         (romacs-agent-board--start-over)
         (romacs-agent-board--render buffer nil t)
         (when window
-          (set-window-start window (point-min) t)
+          (romacs-agent-board--top window)
           (unless (and (not (assq window romacs-agent-board--lost))
                        (romacs-agent-board--stop-p (get-text-property (window-point window) 'romacs-list-row))
                        (romacs-agent-board--fits-p window))

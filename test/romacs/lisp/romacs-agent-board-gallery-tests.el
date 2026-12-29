@@ -126,6 +126,20 @@ WIDTH columns wide."
         (should (equal (romacs-agent-board--window-id right) "working"))
         (should (= (window-start right) (window-point right)))))))
 
+(ert-deftest romacs-agent-board-gallery-reopening-does-not-clip-the-heading ()
+  (romacs-agent-board-gallery-tests--with
+    (save-window-excursion
+      (let ((romacs-agent-board--name (buffer-name))
+            (romacs-agent-board-display 'window))
+        (switch-to-buffer (current-buffer))
+        (romacs-agents)
+        (set-window-vscroll nil 28 t)
+        (revert-buffer)
+        (should (= (window-vscroll nil t) 28))
+        (romacs-agents)
+        (should (= (window-start) (point-min)))
+        (should (zerop (window-vscroll nil t)))))))
+
 (ert-deftest romacs-agent-board-gallery-reopens-past-a-heading ()
   "A drawer whose saved point was at the top opens on a full entry."
   (romacs-agent-board-gallery-tests--with
