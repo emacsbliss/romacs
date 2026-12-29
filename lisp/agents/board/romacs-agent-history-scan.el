@@ -105,6 +105,10 @@ session run in CWD: its `:find-from', or its `:find' without one."
     (cond (near (funcall near dir id cwd))
           (find (funcall find dir id)))))
 
+(defun romacs-agent-history--native-scan-p (harness)
+  "Whether the VM scans and identifies HARNESS's transcripts."
+  (eq (romacs-agent-history--get harness :files) 'native))
+
 (defun romacs-agent-history--places ()
   "The directories holding history, once per harness: (DIR HARNESS PROVIDER
 CONFIG-DIR), every instance's own and its harness's default (under the
@@ -115,8 +119,7 @@ first instance of that harness, run with the default directory)."
              (default (romacs-agent--home harness nil))
              (config-dir (romacs-agent--config-dir provider)))
         (when (and (plist-get provider :enabled)
-                   (or (memq harness '(claude codex))
-                       (romacs-agent-history--get harness :files)))
+                   (romacs-agent-history--get harness :files))
           (push (list (or config-dir default) harness (plist-get provider :name) config-dir) places)
           (push (list default harness (plist-get provider :name) nil) places))))
     (let ((seen (make-hash-table :test #'equal)))
@@ -167,7 +170,7 @@ A file the harness cannot decode is listed without resume and retried next scan.
   (let ((cached (gethash path romacs-agent-history--descriptions)))
     (if (and cached (eql (car cached) size) (equal (cadr cached) mtime)) (cdddr cached)
       (condition-case nil
-          (if (memq harness '(claude codex))
+          (if (romacs-agent-history--native-scan-p harness)
               (let* ((home (cons harness (or config-dir (plist-get head :config-dir))))
                      (description (romacs-agent-history--native-desc
                                    harness path size mtime
@@ -306,7 +309,7 @@ ran it: its first prompt is then T3's preamble."
         (native nil)
         (custom nil))
     (dolist (place (romacs-agent-history--places))
-      (if (memq (cadr place) '(claude codex)) (push place native) (push place custom)))
+      (if (romacs-agent-history--native-scan-p (cadr place)) (push place native) (push place custom)))
     (nconc (romacs-agent-history--scan-native (nreverse native) from-t3 stores reader)
            (romacs-agent-history--scan-custom (nreverse custom) from-t3 stores))))
 
@@ -347,7 +350,7 @@ resumable transcript matches."
           (when (or (null desc) (eq (plist-get desc :reason) 'unreadable))
             (user-error "Compressed history unavailable, try opening it again"))
           (setq desc (plist-put (copy-sequence desc) :path path)))
-        (when (or (not (memq harness '(claude codex))) (equal (plist-get desc :id) id))
+        (when (or (not (romacs-agent-history--native-scan-p harness)) (equal (plist-get desc :id) id))
           (append (list :harness harness :id id :config-dir config-dir) desc))))))
 
 (defun romacs-agent-history--loaded ()

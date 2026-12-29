@@ -597,13 +597,13 @@ REATTACH-EVENT)' for either, or nil.  Only a ring marks PROCESS and has a
         (romacs-agent--apply-handshake session '(:turn-open t)))
       (let ((done (romacs-agent-completed-seq session))
             (state (romacs-agent--apply-status session record)))
-        (when (and (eq state 'idle) (eq (romacs-agent-harness session) 'claude)
+        (when (and (eq state 'idle) (romacs-agent--harness-get session :resumes-turn)
                    (= done (romacs-agent-completed-seq session))
                    (eq (plist-get (romacs-agent-driver-state session) :turn-open) t))
           (setq state 'running))
-        ;; Older Claude hosts count automatic replies as user requests.
+        ;; Older hosts can count automatic replies as user requests.
         ;; Let the turn cursors decide when there is no approval to show.
-        (cons (unless (and (eq state 'waiting-approval) (eq (romacs-agent-harness session) 'claude)
+        (cons (unless (and (eq state 'waiting-approval) (romacs-agent--harness-get session :automatic-requests)
                            (zerop (hash-table-count (romacs-agent-approvals session))))
                 state)
               (and ring (list :type 'ring-reattach :host-seq (or (gethash "seq" record) 0))))))))

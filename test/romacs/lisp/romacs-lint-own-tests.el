@@ -33,6 +33,44 @@ They are the Lisp of a tree of their own, each below a first line."
                                                 (format "%d %s: %s" line level (car (split-string text "; fix: ")))))))
       (delete-directory root t))))
 
+(ert-deftest romacs-lint-own-tests-harness-name ()
+  (let* ((bad "(defun romacs-demo-route (h) (eq h 'codex))")
+         (hits (romacs-lint-own-tests--said
+                "tests a harness name"
+                (list "lisp/agents/session/romacs-demo.el" bad
+                      "(defconst romacs-demo-icons '((claude . star) (agy . sun)))"
+                      "(defun romacs-demo-data () '(eq h 'claude))"
+                      "(defun romacs-demo-model (m) (equal m \"claude\"))"
+                      "(defun romacs-demo-match (h) (pcase h ((or 'agy 'claude) t)))"
+                      ";; SMELL(harness-name): a legacy display label"
+                      "(defun romacs-demo-label (h) (equal 'agy h))"
+                      ";; SMELL(harness-name):"
+                      "(defun romacs-demo-other (h) (eql 'claude h))")
+                '("lisp/agents/drivers/romacs-agent-drivers.el"
+                  "(defun romacs-demo-list (h) (memq h '(claude codex agy)))")
+                (list "lisp/agents/drivers/romacs-agent-claude.el" bad)
+                (list "lisp/ui/romacs-demo-ui.el" bad))))
+    (should (equal (sort (mapcar #'car hits) :lessp #'string<)
+                   '("romacs-agent-drivers" "romacs-demo" "romacs-demo" "romacs-demo")))
+    (dolist (name '("route" "match" "other" "list"))
+      (should (cl-some (lambda (hit) (string-search (concat "romacs-demo-" name) (cadr hit))) hits)))))
+
+(ert-deftest romacs-lint-own-tests-harness-patterns ()
+  (dolist (test '("(pcase h (`(codex . ,_) t))" "(pcase h (`(,_ . agy) t))"
+                  "(pcase h ((and 'codex (guard h)) t))"
+                  "(memq h (list 'codex 'claude))" "`(data ,(eq h 'codex))"))
+    (ert-info (test)
+      (should (romacs-lint-own-tests--said
+               "tests a harness name"
+               (list "lisp/agents/romacs-demo.el" (format "(defun romacs-demo-route (h) %s)" test)))))))
+
+(ert-deftest romacs-lint-own-tests-harness-template ()
+  (should-not (romacs-lint-own-tests--said
+               "tests a harness name"
+               '("lisp/agents/romacs-demo.el"
+                 "(defun romacs-demo-data (x) `(,x (eq h 'claude)))"
+                 "(defun romacs-demo-bind (h) (pcase h (`(,_ . ,codex) codex)))"))))
+
 (ert-deftest romacs-lint-own-tests-git-repository ()
   (let* ((bad "(defun git-test--bad (root) (process-lines \"git\" \"-C\" root \"status\"))")
          (found (romacs-lint-own-tests--said
