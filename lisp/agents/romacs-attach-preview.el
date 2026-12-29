@@ -159,23 +159,22 @@ out before and after it."
 ;; or an image too large for the viewer is clipped above them.
 (defun romacs-attach--view-hints (&optional columns)
   "What the viewer's keys do, the ones that fit whole in COLUMNS when given.
-Those needed most come first."
+Those needed most come first: to open a text that goes on below is to read
+the rest of it."
   (romacs-key-hints
-   `((romacs-attach-view-quit . "close") (romacs-attach-view-next . "next") (romacs-attach-view-previous . "prev")
+   `((romacs-attach-view-quit . "close")
+     ,@(when (plist-get romacs-attach--view :more) '((romacs-attach-view-open . "read all")))
+     (romacs-attach-view-next . "next") (romacs-attach-view-previous . "prev")
      ,@(when (plist-get romacs-attach--view :playable) '((romacs-attach-view-play . "play/pause")))
      ,@(when (plist-get romacs-attach--view :image)
          '(((romacs-attach-view-zoom-in romacs-attach-view-zoom-out) . "zoom")))
-     (romacs-attach-view-open . "open") (romacs-attach-view-copy-path . "copy path"))
+     ,@(unless (plist-get romacs-attach--view :more) '((romacs-attach-view-open . "open")))
+     (romacs-attach-view-copy-path . "copy path"))
    'romacs-popup-also columns "  "))
 
 (defun romacs-attach--view-footer (columns)
-  "The viewer's keys as its mode line of COLUMNS.
-At its right end an ellipsis when its text goes on below."
-  (romacs-key-hint-escape-percent
-   (if (plist-get romacs-attach--view :more)
-       (concat (romacs-attach--view-hints (- columns 2)) (propertize " " 'display '(space :align-to (- right 1)))
-               (propertize "…" 'face 'romacs-popup-also))
-     (romacs-attach--view-hints columns))))
+  "The viewer's keys as its mode line of COLUMNS."
+  (romacs-key-hint-escape-percent (romacs-attach--view-hints columns)))
 
 (defun romacs-attach--fit (pixels width height zoom)
   "PIXELS (W . H) fitted inside WIDTH by HEIGHT, never enlarged, then
@@ -288,7 +287,7 @@ shown in its window: the gap above the footer's rule stays free of it."
          (more (and (not (plist-get item :pixels)) (> (cdr size) most))))
     (plist-put romacs-attach--view :more more)
     (romacs-popup-show 'viewer buffer
-                       :columns (max (car size) (+ (if more 2 0) (with-current-buffer buffer (string-width (romacs-attach--view-hints)))))
+                       :columns (max (car size) (with-current-buffer buffer (string-width (romacs-attach--view-hints))))
                        :lines (+ (min most (cdr size)) romacs-attach--view-gap 1))
     (when more (romacs-attach--view-cut buffer (* most ch)))))
 

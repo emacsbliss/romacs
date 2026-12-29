@@ -117,7 +117,11 @@
       (use-local-map map)
       (should (equal (substring-no-properties (romacs-attach--view-footer 80)) "q close  n next  p prev  o open  w copy path"))
       ;; The way out is the last to go where the viewer is narrow.
-      (should (equal (substring-no-properties (romacs-attach--view-footer 12)) "q close")))
+      (should (equal (substring-no-properties (romacs-attach--view-footer 12)) "q close"))
+      ;; A text that goes on below says how to read it all, first after that.
+      (setq romacs-attach--view (list :more t))
+      (should (equal (substring-no-properties (romacs-attach--view-footer 80)) "q close  o read all  n next  p prev  w copy path"))
+      (should (equal (substring-no-properties (romacs-attach--view-footer 20)) "q close  o read all")))
     (setq romacs-attach--view '(:image t))
     (should-not (keymap-lookup map "SPC"))
     (should (eq (keymap-lookup map "+") 'romacs-attach-view-zoom-in))
