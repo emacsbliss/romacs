@@ -35,11 +35,15 @@ error stops is called for again."
     (setq vc-fit--drawn 'unfinished)
     (prog1 (funcall function columns) (setq vc-fit--drawn columns))))
 
+(defun vc-fit--due-p ()
+  "Whether a window shows the buffer's text in other columns than it fits."
+  (and vc-fit--function vc-fit--drawn (not (eql vc-fit--drawn (vc-fit-columns)))))
+
 (defun vc-fit--again ()
   "Fit the buffer's text again if a window shows it in other columns: all of
-it, what a narrowing leaves out too."
-  (when (and vc-fit--function vc-fit--drawn (not (eql vc-fit--drawn (vc-fit-columns))))
-    (romacs--claim-text) ; A command waiting in it goes on first, and leaves its point there.
+it, what a narrowing leaves out too.  A command waiting in the buffer goes on
+first: it leaves point where it wants it, and may leave nothing to fit."
+  (when (and (vc-fit--due-p) (progn (romacs--claim-text) (vc-fit--due-p)))
     (save-restriction
       (widen)
       (vc-fit-draw vc-fit--function))))
