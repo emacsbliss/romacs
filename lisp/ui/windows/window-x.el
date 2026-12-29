@@ -29,53 +29,93 @@
 
 ;;; Code:
 
-(defun window-tree-normal-sizes (window &optional next)
-  "Return normal sizes of all windows rooted at WINDOW.
-The return value is a list of the form (SPLIT-TYPE PARENT-WIN
-PARENT-WIN-HEIGHT PARENT-WIN-WIDTH . WS), where SPLIT-TYPE is non-nil if
-PARENT-WIN is split horizontally; PARENT-WIN is the internal window;
-PARENT-WIN-HEIGHT and PARENT-WIN-WIDTH are the normal heights of
-PARENT-WIN; and WS is a list of lists the form (WINDOW HEIGHT WIDTH)
-where HEIGHT and WIDTH are the normal height and width of the window.
+;; A layout is what `romacs--rearrange-window-tree' takes: a window, moved as
+;; it is, or (AXIS (PIXELS . LAYOUT) ...), a combination along AXIS.
 
-\(fn WINDOW)"
-  (let (list)
-    (while window
-      (setq list
-	    (cons
-	     (cond
-	      ((window-top-child window)
-	       (append
-		(list t window
-		      (window-normal-size window nil)
-		      (window-normal-size window t))
-		(window-tree-normal-sizes (window-top-child window) t)))
-	      ((window-left-child window)
-	       (append
-		(list nil window
-			 (window-normal-size window nil)
-			 (window-normal-size window t))
-		(window-tree-normal-sizes (window-left-child window) t)))
-	      (t (list window
-		       (window-normal-size window nil)
-		       (window-normal-size window t))))
-	     list))
-      (setq window (when next (window-next-sibling window))))
-    (nreverse list)))
+(defun window--layout (window)
+  "Return the layout of WINDOW, an atomic window group as one window."
+  (let ((child (window-child window)))
+    (if (or (not child) (window-parameter window 'window-atom))
+        window
+      (let ((horizontal (window-combined-p child t))
+            children)
+        (while child
+          (push (cons (if horizontal (window-pixel-width child) (window-pixel-height child))
+                      (window--layout child))
+                children)
+          (setq child (window-next-sibling child)))
+        (cons (if horizontal 'horizontal 'vertical) (nreverse children))))))
 
-(defsubst window--rotate-interactive-arg ()
+(defun window--layout-turn (layout transpose &rest reversed)
+  "Return LAYOUT with its combinations along the axes REVERSED in reverse order.
+With TRANSPOSE non-nil, also change the axis of every combination."
+  (if (windowp layout)
+      layout
+    (pcase-let* ((`(,axis . ,children) layout)
+                 (turned (mapcar (pcase-lambda (`(,pixels . ,child))
+                                   (cons pixels (apply #'window--layout-turn child transpose reversed)))
+                                 children)))
+      (cons (if transpose (if (eq axis 'horizontal) 'vertical 'horizontal) axis)
+            (if (memq axis reversed) (nreverse turned) turned)))))
+
+(defun window--layout-replace (layout places)
+  "Return LAYOUT with each window replaced by its associate in PLACES."
+  (if (windowp layout)
+      (alist-get layout places)
+    (cons (car layout)
+          (mapcar (pcase-lambda (`(,pixels . ,child))
+                    (cons pixels (window--layout-replace child places)))
+                  (cdr layout)))))
+
+(defun window--rotate-interactive-arg ()
   "Return interactive window argument for window rotation commands."
   (if current-prefix-arg (window-parent) (window-main-window)))
 
 (defcustom transpose-dedicated-windows nil
   "Whether dedicated windows may be transposed.
-If this is nil, functions for transposing, flipping or rotating the
-window layout and functions for rotating windows will report an error
-when they encounter a dedicated window.  If this is t, they handle
-dedicated windows like non-dedicated ones."
+If this is nil, functions for transposing or rotating the window layout
+and functions for rotating windows will report an error when they
+encounter a dedicated window.  If this is t, they handle dedicated
+windows like non-dedicated ones.  Flipping the layout keeps the size of
+every window and always moves dedicated ones."
   :type 'boolean
   :version "31.1"
   :group 'windows)
+
+(defun window--layout-root (window &optional resize)
+  "Return WINDOW, by default the main window, if its layout can be changed.
+Signal an error unless it is a combination in the main window area.  With
+RESIZE non-nil also signal an error if it holds an atomic, fixed-size or
+dedicated window, whose size has to stay."
+  (let ((window (window-normalize-window (or window (window-main-window))))
+        windows)
+    (when (window-live-p window)
+      (user-error "No other windows to rearrange"))
+    (when (window-atom-root window)
+      (user-error "Windows of an atomic group move only together"))
+    (walk-window-subtree
+     (lambda (child)
+       (when (window-parameter child 'window-side)
+         (user-error "Side windows keep their places"))
+       (when (window-live-p child) (push child windows)))
+     window t)
+    (when resize
+      (cond
+       ((seq-some #'window-atom-root windows)
+        (user-error "An atomic window group cannot be turned or resized"))
+       ((seq-some #'window-fixed-size-p windows)
+        (user-error "A fixed-size window cannot be turned or resized"))
+       ((and (not transpose-dedicated-windows) (seq-some #'window-dedicated-p windows))
+        (user-error "A dedicated window stays while `transpose-dedicated-windows' is nil"))))
+    window))
+
+(defun window--rearrange (window resize transpose &rest reversed)
+  "Turn the layout of WINDOW, by default the main window.
+RESIZE is as in `window--layout-root', TRANSPOSE and REVERSED as in
+`window--layout-turn'."
+  (let ((root (window--layout-root window resize)))
+    (romacs--rearrange-window-tree
+     root (apply #'window--layout-turn (window--layout root) transpose reversed))))
 
 ;;;###autoload
 (defun window-layout-rotate-clockwise (&optional window)
@@ -94,7 +134,7 @@ WINDOW are of fixed size or atomic.  Also signal an error if
 `transpose-dedicated-windows' is nil and a descendant window is
 dedicated."
   (interactive (list (window--rotate-interactive-arg)))
-  (window--transpose (or window (window-main-window)) '(left . below) nil))
+  (window--rearrange window t t 'vertical))
 
 ;;;###autoload
 (defun window-layout-rotate-anticlockwise (&optional window)
@@ -114,7 +154,7 @@ descendants is of fixed size or atomic.  Also signal an error if
 `transpose-dedicated-windows' is nil and a descendant window is
 dedicated."
   (interactive (list (window--rotate-interactive-arg)))
-  (window--transpose (or window (window-main-window)) '(right . above) nil))
+  (window--rearrange window t t 'horizontal))
 
 ;;;###autoload
 (defun window-layout-flip-leftright (&optional window)
@@ -126,12 +166,11 @@ parent.
 
 Recursively flip the layout of WINDOW's child windows so that a child
 window on the right becomes a child window on the left and vice-versa.
-Signal an error if WINDOW is not a parent window or one of WINDOW's
-descendants is of fixed size or atomic.  Also signal an error if
-`transpose-dedicated-windows' is nil and a descendant window is
-dedicated."
+Every window keeps its size, and an atomic window group moves as one.
+Signal an error if WINDOW is not a parent window, is part of an atomic
+window or has side windows."
   (interactive (list (window--rotate-interactive-arg)))
-  (window--transpose (or window (window-main-window)) '(below . left) t))
+  (window--rearrange window nil nil 'horizontal))
 
 ;;;###autoload
 (defun window-layout-flip-topdown (&optional window)
@@ -142,12 +181,11 @@ the layout of the child windows of the selected window's parent.
 
 Recursively flip the layout of WINDOW's child windows so that a child
 window on the top becomes a child window on the bottom and vice-versa.
-Signal an error if WINDOW is not a parent window or one of WINDOW's
-descendants is of fixed size or atomic.  Also signal an error if
-`transpose-dedicated-windows' is nil and a descendant window is
-dedicated."
+Every window keeps its size, and an atomic window group moves as one.
+Signal an error if WINDOW is not a parent window, is part of an atomic
+window or has side windows."
   (interactive (list (window--rotate-interactive-arg)))
-  (window--transpose (or window (window-main-window)) '(above . right) t))
+  (window--rearrange window nil nil 'vertical))
 
 ;;;###autoload
 (defun window-layout-transpose (&optional window)
@@ -162,7 +200,7 @@ WINDOW is not a parent window or one of WINDOW's descendants is of fixed
 size or atomic.  Also signal an error if `transpose-dedicated-windows'
 is nil and a descendant window is dedicated."
   (interactive (list (window--rotate-interactive-arg)))
-  (window--transpose (or window (window-main-window)) '(right . below) nil))
+  (window--rearrange window t t))
 
 (defcustom rotate-windows-change-selected t
   "Whether rotating windows will change the selected window.
@@ -200,50 +238,18 @@ appear on the top and a window on the right appear on the left (or
 vice-versa), consider running `window-layout-flip-leftright' and
 `window-layout-flip-topdown' instead."
   (interactive (list (window--rotate-interactive-arg)))
-  ;; Rebuilding the tree needs split-window to revive deleted windows.
-  (user-error "Romacs cannot yet rearrange window layouts")
-  (setq window (or window (window-main-window)))
-  (when (window-live-p window)
-    (user-error "No windows to rotate"))
-  (let* ((frame (window-frame window))
-	 (selected-window (frame-selected-window window))
-         (x-y (and rotate-windows-change-selected
-                   (cons (1+ (window-pixel-left selected-window))
-                         (1+ (window-pixel-top selected-window)))))
-	 (win-tree (car (window-tree-normal-sizes window)))
-	 (winls (or
-                 (seq-filter
-                  (lambda (win)
-                    (window-live-p win))
-                  (flatten-list win-tree))))
-	 (rotated-ls (if reverse
-			 (append (cdr winls) (list (car winls)))
-		       (append (last winls) winls)))
-	 (first-window (car rotated-ls))
-	 (new-win-tree
-          ;; Recursively process `win-tree' and construct a new tree
-          ;; with the same shape and rotated windows at the leaves.
-          (named-let rec ((tree win-tree))
-            (cond
-             ((consp tree) (cons (rec (car tree)) (rec (cdr tree))))
-             ((window-live-p tree)
-              (pop rotated-ls))
-             (t tree)))))
-    (when (or (seq-some #'window-atom-root winls)
-	      (seq-some #'window-fixed-size-p winls)
-              (and (not transpose-dedicated-windows)
-                   (seq-some #'window-dedicated-p winls)))
-      (user-error "Cannot rotate windows due to dedicated, fixed size or atomic window"))
-    (delete-other-windows-internal first-window window)
-    (window--transpose-1 new-win-tree first-window '(below . right) t nil)
-    (when x-y
-      ;; Try to select the window at the position previously occupied by
-      ;; the selected window.
-      (let ((window-at-x-y (window-at-x-y (car x-y) (cdr x-y) frame t)))
-        (when window-at-x-y
-          (setq selected-window window-at-x-y))))
-
-    (set-frame-selected-window frame selected-window)))
+  (let* ((root (window--layout-root window t))
+         (frame (window-frame root))
+         (layout (window--layout root))
+         (windows (seq-filter #'windowp (flatten-tree layout)))
+         (rotated (if reverse
+                      (append (cdr windows) (list (car windows)))
+                    (append (last windows) (butlast windows))))
+         (places (seq-mapn #'cons windows rotated))
+         (selected (and rotate-windows-change-selected
+                        (alist-get (frame-selected-window frame) places))))
+    (romacs--rearrange-window-tree root (window--layout-replace layout places))
+    (when selected (set-frame-selected-window frame selected))))
 
 ;;;###autoload
 (defun rotate-windows-back (&optional window)
@@ -270,125 +276,6 @@ want to rotate a layout backwards twice in a row, consider running
 instead."
   (interactive (list (window--rotate-interactive-arg)))
   (rotate-windows window t))
-
-(defun window--transpose (window conf no-resize)
-  "Rearrange windows under WINDOW recursively.
-CONF should be a cons cell (HORIZONTAL-SPLIT . VERTICAL-SPLIT) where
-HORIZONTAL-SPLIT will be used as the third argument of `split-window'
-when splitting a window that was previously horizontally split, and
-VERTICAL-SPLIT as third argument of `split-window' for a window that was
-previously vertically split.  If NO-RESIZE is nil, the SIDE argument of
-the window-split is converted from vertical to horizontal or vice versa,
-with the same proportion of the total split."
-  ;; Rebuilding the tree needs split-window to revive deleted windows.
-  (user-error "Romacs cannot yet rearrange window layouts")
-  (when (or (not window) (window-live-p window))
-    (user-error "No windows to transpose"))
-  (let* ((frame (window-frame window))
-	 (first-window window)
-	 (selected-window (frame-selected-window window))
-	 (win-tree (car (window-tree-normal-sizes window)))
-	 (win-list (seq-filter #'window-live-p (flatten-list win-tree)))
-	 (atom-windows (seq-keep #'window-atom-root win-list)))
-    (unless (and (not (eq (car atom-windows) window))
-	         (or no-resize
-		     (and (not atom-windows)
-		          (not (seq-some #'window-fixed-size-p win-list))
-                          (or transpose-dedicated-windows
-                              (not (seq-some #'window-dedicated-p win-list))))))
-      (user-error "Cannot transpose windows due to dedicated, fixed size or atomic window"))
-    (delete-dups atom-windows)
-    (while (not (window-live-p first-window))
-      (setq first-window (window-child first-window)))
-    (delete-other-windows-internal first-window window)
-    (window--transpose-1 win-tree first-window conf no-resize atom-windows)
-    ;; Go back to previously selected window.
-    (set-frame-selected-window frame selected-window)
-    (mapc #'window-make-atom atom-windows)))
-
-(defun window--transpose-1 (subtree cwin conf no-resize atom-windows)
-  "Subroutine of `window--transpose'.
-SUBTREE must be in the format of the result of
-`window-tree-normal-sizes'.  CWIN is the current window through which
-the window splits are made.  ATOM-WINDOWS is a list of internal atom
-windows.  The CONF and NO-RESIZE arguments are the same as the
-ones in `window--transpose'."
-  ;; `flen' is max size the window could be converted to the opposite
-  ;; of the given split type.
-  (let ((parent-window-is-set t)
-        ;; Make sure combination resizing is turned off (Bug#81406).
-        window-combination-resize
-        (flen (if (xor no-resize (car subtree))
-		  (float (window-pixel-width cwin))
-		(float (window-pixel-height cwin)))))
-    (mapc
-     (pcase-lambda (`(,window . ,size))
-       (prog1
-	   (let* ((split-size (- (round (* flen size))))
-		  (split-type
-		   (funcall (if (car subtree) #'car #'cdr) conf))
-		  (return-win
-		   (if (listp window)
-		       ;; `window' is a window subtree.
-		       ;; `first-child' is a live window that is an descended of window
-		       (let* ((first-child window)
-			      ;; If the window being split is atomic
-			      (is-atom
-			       ;; cadr will return the internal parent window
-			       (memq (cadr first-child) atom-windows)))
-			 ;; (caar (cddddr first-child)) is the first window in the
-			 ;; list if there is a live window.
-			 (while (not (windowp (caar (cddddr first-child))))
-			   (setq first-child (car (cddddr first-child))))
-			 (window--transpose-1
-			  window
-			  (let ((window-combination-limit parent-window-is-set))
-			    (split-window
-			     cwin
-			     split-size
-			     split-type
-			     t
-			     (if window-combination-limit
-				 (cons (caar (cddddr first-child)) (cadr subtree))
-			       (caar (cddddr first-child)))))
-			  (if is-atom '(nil . t) conf)
-			  no-resize
-			  atom-windows))
-		     ;; `window' is a window.
-		     (split-window
-		      cwin
-		      split-size
-		      split-type t
-		      ;; We need to set parent window if it hasn't been set
-		      ;; already.
-		      (if parent-window-is-set
-			  (cons window (cadr subtree))
-			window)))))
-	     (when (eq window-combination-limit t)
-	       (set-window-combination-limit (cadr subtree) nil))
-	     return-win)
-	 (setq parent-window-is-set nil)))
-     (mapcar
-      (lambda (e)
-	(pcase-let* ((`(,window . ,window-size-info)
-		      (if (windowp (car e))
-			  (cons (car e) e)
-			(cons e (cdr e)))))
-	  (cons window
-		;; The respective size of the window.
-		(if (car subtree)
-		    (cadr window-size-info)
-		  (caddr window-size-info)))))
-      ;; We need to ignore first 5 elements of window list, we ignore
-      ;; window split type, sizes and the first window (it's
-      ;; implicitly created).  We just have a list of windows.
-      (nreverse (cdr (cddddr subtree)))))
-    ;; (caar (cddddr subtree)) is the first child window of subtree.
-    (unless (windowp (caar (cddddr subtree)))
-      (let ((is-atom (memq (cadr (cadr (cddddr subtree))) atom-windows)))
-	(window--transpose-1 (car (cddddr subtree)) cwin
-                             (if is-atom '(nil . t) conf)
-			     no-resize atom-windows)))))
 
 ;;;###autoload
 (defun merge-frames (&optional frame1 frame2 vertical)

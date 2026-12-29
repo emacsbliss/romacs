@@ -30410,10 +30410,9 @@ parent.
 
 Recursively flip the layout of WINDOW's child windows so that a child
 window on the right becomes a child window on the left and vice-versa.
-Signal an error if WINDOW is not a parent window or one of WINDOW's
-descendants is of fixed size or atomic.  Also signal an error if
-`transpose-dedicated-windows' is nil and a descendant window is
-dedicated.
+Every window keeps its size, and an atomic window group moves as one.
+Signal an error if WINDOW is not a parent window, is part of an atomic
+window or has side windows.
 
 (fn &optional WINDOW)" t)
 (autoload 'window-layout-flip-topdown "window-x"
@@ -30424,10 +30423,9 @@ the layout of the child windows of the selected window's parent.
 
 Recursively flip the layout of WINDOW's child windows so that a child
 window on the top becomes a child window on the bottom and vice-versa.
-Signal an error if WINDOW is not a parent window or one of WINDOW's
-descendants is of fixed size or atomic.  Also signal an error if
-`transpose-dedicated-windows' is nil and a descendant window is
-dedicated.
+Every window keeps its size, and an atomic window group moves as one.
+Signal an error if WINDOW is not a parent window, is part of an atomic
+window or has side windows.
 
 (fn &optional WINDOW)" t)
 (autoload 'window-layout-transpose "window-x"
@@ -30533,7 +30531,7 @@ window is live or does not have more child windows than specified by the
 absolute value of ARG.  Return the new frame.
 
 (fn &optional FRAME ARG)" t)
-(register-definition-prefixes "window-x" '("rotate-windows-change-selected" "transpose-dedicated-windows" "window-"))
+(register-definition-prefixes "window-x" '("rotate-windows-change-selected" "transpose-dedicated-windows" "window--"))
 
 
 ;;; Generated autoloads from ../ui/windows/winner.el
