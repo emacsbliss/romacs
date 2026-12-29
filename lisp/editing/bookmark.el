@@ -2212,12 +2212,20 @@ If the annotation does not exist, do nothing."
     (setq buffer-read-only t)))
 
 
+(defun bookmark-bmenu--mark-row (tag step)
+  "Put TAG on this line's bookmark, then move by STEP, 1 or -1 lines.
+A keyboard macro that repeats it ends where there is no other bookmark."
+  (when (and (> step 0) (eobp)) (romacs-list-stop step))
+  (bookmark-bmenu-ensure-position)
+  (tabulated-list-put-tag tag)
+  (unless (zerop (forward-line step)) (romacs-list-stop step))
+  (romacs-list-ensure-row))
+
+
 (defun bookmark-bmenu-mark ()
   "Mark bookmark on this line to be displayed by \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-select]."
   (interactive nil bookmark-bmenu-mode)
-  (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag ">" t)
-  (bookmark-bmenu-ensure-position))
+  (bookmark-bmenu--mark-row ">" 1))
 
 
 (defun bookmark-bmenu-mark-all ()
@@ -2396,10 +2404,7 @@ Optional BACKUP means move up."
   ;; any flags to reset according to circumstances?  How about a
   ;; flag indicating whether this bookmark is being visited?
   ;; well, we don't have this now, so maybe later.
-  (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag " ")
-  (forward-line (if backup -1 1))
-  (bookmark-bmenu-ensure-position))
+  (bookmark-bmenu--mark-row " " (if backup -1 1)))
 
 
 (defun bookmark-bmenu-backup-unmark ()
@@ -2424,18 +2429,14 @@ Optional BACKUP means move up."
   "Mark bookmark on this line to be deleted.
 To carry out the deletions that you've marked, use \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-execute-deletions]."
   (interactive nil bookmark-bmenu-mode)
-  (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag "D" t)
-  (bookmark-bmenu-ensure-position))
+  (bookmark-bmenu--mark-row "D" 1))
 
 
 (defun bookmark-bmenu-delete-backwards ()
   "Mark bookmark on this line to be deleted, then move up one line.
 To carry out the deletions that you've marked, use \\<bookmark-bmenu-mode-map>\\[bookmark-bmenu-execute-deletions]."
   (interactive nil bookmark-bmenu-mode)
-  (bookmark-bmenu-ensure-position)
-  (tabulated-list-put-tag "D")
-  (forward-line -1))
+  (bookmark-bmenu--mark-row "D" -1))
 
 
 (defun bookmark-bmenu-delete-all ()

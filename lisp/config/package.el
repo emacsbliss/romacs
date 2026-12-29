@@ -3803,35 +3803,34 @@ package(s); this is always nil in interactive invocations."
         (describe-package pkg-desc)
       (user-error "No package here"))))
 
+(defun package-menu--mark-row (mark &optional statuses)
+  "Put MARK on this line's package, unless STATUSES lack its own, and go on.
+A keyboard macro that repeats it ends where there is no package left."
+  (package--ensure-package-menu-mode)
+  (when (eobp) (romacs-list-stop 1))
+  (if (or (null statuses) (member (package-menu-get-status) statuses))
+      (package-menu--put-mark mark)
+    (forward-line))
+  (romacs-list-ensure-row))
+
 ;; fixme numeric argument
 (defun package-menu-mark-delete (&optional _num)
   "Mark the current package for deletion and move to the next line.
 The current package is the package at point."
   (interactive "p" package-menu-mode)
-  (package--ensure-package-menu-mode)
-  (if (member (package-menu-get-status)
-              '("installed" "source" "dependency" "obsolete" "unsigned"))
-      (package-menu--put-mark "D")
-    (forward-line))
-  (romacs-list-ensure-row))
+  (package-menu--mark-row "D" '("installed" "source" "dependency" "obsolete" "unsigned")))
 
 (defun package-menu-mark-install (&optional _num)
   "Mark the current package for installation and move to the next line.
 The current package is the package at point."
   (interactive "p" package-menu-mode)
-  (package--ensure-package-menu-mode)
-  (if (member (package-menu-get-status) '("available" "avail-obso" "new" "dependency"))
-      (package-menu--put-mark "I")
-    (forward-line))
-  (romacs-list-ensure-row))
+  (package-menu--mark-row "I" '("available" "avail-obso" "new" "dependency")))
 
 (defun package-menu-mark-unmark (&optional _num)
   "Clear any marks on the current package and move to the next line.
 The current package is the package at point."
   (interactive "p" package-menu-mode)
-  (package--ensure-package-menu-mode)
-  (package-menu--put-mark " ")
-  (romacs-list-ensure-row))
+  (package-menu--mark-row " "))
 
 (defun package-menu-backup-unmark ()
   "Back up one line and clear any marks on that line's package."

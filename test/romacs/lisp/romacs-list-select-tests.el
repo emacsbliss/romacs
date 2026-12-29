@@ -132,8 +132,9 @@
                   (should (= last (pos-bol)))))
               ;; One repeated until it fails has to end.
               (pcase-dolist (`(,key . ,end) `(("n" . end-of-buffer) ("p" . beginning-of-buffer)
+                                              ,@(mapcar (lambda (key) (cons key 'end-of-buffer)) (cddr view))
                                               ,@(when (derived-mode-p 'dired-mode)
-                                                  '((">" . end-of-buffer) ("<" . beginning-of-buffer) ("m" . end-of-buffer)))))
+                                                  '((">" . end-of-buffer) ("<" . beginning-of-buffer)))))
                 (goto-char (point-max))
                 (forward-line -1)
                 (ert-info ((format "%s in a macro in %s" key major-mode))
