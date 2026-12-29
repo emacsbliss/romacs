@@ -160,22 +160,60 @@ fn a_fixed_window_has_its_height_back_under_a_tall_mini_window() {
     assert!(holds(&mut vm, "(fixed-kept)"), "{}", probe(&mut vm));
 }
 
-/// window.el says once that a frame is clipped, whatever is typed in it, and
-/// is asked again as its windows no longer have to keep their size. What
-/// changes while it is clipped is told once.
+/// A clipped frame has its native window's size at the redisplay after its
+/// windows fit it, whatever made them fit.
 #[test]
-fn a_clipped_frame_is_fit_again_only_once_its_windows_changed() {
+fn a_clipped_frame_is_fit_once_its_windows_do() {
+    let mut vm = session();
+    let min_margins = "(let ((window (split-window nil -300 'right t)))
+        (set-window-parameter (selected-window) 'min-margins (setq margins (cons 20 20)))
+        (set-window-buffer window (get-buffer-create \"kept\"))
+        (with-current-buffer \"kept\" (setq window-size-fixed 'width)))";
+    for (windows, small, fits) in [
+        (min_margins, (500, 800), "(progn (setcar margins 0) (setcdr margins 0))"),
+        ("(fixed-below 300)", (1000, 200), "(with-current-buffer \"fixed\" (setq window-size-fixed nil))"),
+    ] {
+        let root = arranged(&mut vm, windows);
+        resized(&mut vm, root, (1000, 800));
+        resized(&mut vm, root, small);
+        assert_eq!(vm.root_size(root), Some((1000, 800)), "{windows}: {}", probe(&mut vm));
+        vm.eval_source(fits).unwrap();
+        drawn(&mut vm, root);
+        assert_eq!(vm.root_size(root), Some(small), "{fits}: {}", probe(&mut vm));
+    }
+}
+
+/// What Lisp sets on a window fails no redisplay, however wrong. window.el
+/// says so once, and is asked again at another size.
+#[test]
+fn a_window_s_wrong_parameter_fails_no_redisplay() {
+    let mut vm = session();
+    vm.eval_source("(advice-add 'window--fit-root-window :before (lambda (&rest _) (setq asked (1+ asked))))").unwrap();
+    for wrong in ["t", "(cons (window-buffer fixed) 5)"] {
+        vm.eval_source("(setq asked 0)").unwrap();
+        let root = arranged(&mut vm, "nil");
+        resized(&mut vm, root, (1000, 800));
+        vm.eval_source(&format!("(progn (fixed-below 300) (set-window-parameter fixed 'window-preserved-size {wrong}) (setq asked 0))")).unwrap();
+        resized(&mut vm, root, (1000, 200));
+        for _ in 0..3 {
+            vm.eval_source("(insert \"text\\n\")").unwrap();
+            drawn(&mut vm, root);
+        }
+        assert!(holds(&mut vm, "(string-prefix-p \"Error resizing the windows: (wrong-type-argument\" (current-message))"), "{wrong}");
+        assert_eq!((vm.root_size(root), vm.eval_source("asked").unwrap().as_integer()), (Some((1000, 800)), Ok(1)), "{wrong}");
+        resized(&mut vm, root, (1000, 210));
+        assert_eq!(vm.eval_source("asked").unwrap().as_integer(), Ok(2), "{wrong}");
+    }
+}
+
+/// What changes while a frame is clipped is told once.
+#[test]
+fn what_changes_in_a_clipped_frame_is_told_once() {
     let mut vm = session();
     let root = arranged(&mut vm, "nil");
     resized(&mut vm, root, (1000, 800));
-    vm.eval_source("(progn (fixed-below 300) (setq asked 0)
-        (advice-add 'window--fit-root-window :before (lambda (&rest _) (setq asked (1+ asked)))))").unwrap();
+    vm.eval_source("(fixed-below 300)").unwrap();
     resized(&mut vm, root, (1000, 200));
-    for _ in 0..20 {
-        vm.eval_source("(insert \"text\\n\")").unwrap();
-        drawn(&mut vm, root);
-    }
-    assert_eq!(vm.eval_source("asked").unwrap().as_integer(), Ok(1));
     assert_eq!(vm.root_size(root), Some((1000, 800)));
     // Its native window changes as its windows change places: each hook is
     // run once for both, and for either alone.
@@ -190,7 +228,4 @@ fn a_clipped_frame_is_fit_again_only_once_its_windows_changed() {
         assert_eq!(told, format!("\"({hooks} {hooks} {})\"", if hooks == 4 { "t" } else { "nil" }), "{height}, flipped: {flips}");
         assert_eq!(vm.root_size(root), Some((1000, 800)));
     }
-    vm.eval_source("(with-current-buffer \"fixed\" (setq window-size-fixed nil))").unwrap();
-    drawn(&mut vm, root);
-    assert_eq!(vm.root_size(root), Some((1000, 170)));
 }

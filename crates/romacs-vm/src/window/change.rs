@@ -278,7 +278,7 @@ impl Vm {
     /// pane header style, whether a window system is open, the faces' revision
     /// the frame's line and column, the native window's size, the device scale). The numbers, then the objects,
     /// compared by `eq`: a collection that moves them leaves it as it was.
-    pub(super) fn window_change_signature(&mut self) -> Result<(Vec<u64>, Vec<Value>)> {
+    fn window_change_signature(&mut self) -> Result<(Vec<u64>, Vec<Value>)> {
         let mut numbers = vec![self.display_state.face_revision, u64::from(self.window_state.line), u64::from(self.window_state.column),
                                u64::from(self.ui.window_system_open())];
         let mut objects = vec![self.frame_value_peek()];

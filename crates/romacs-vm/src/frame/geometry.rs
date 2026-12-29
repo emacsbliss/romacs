@@ -57,9 +57,9 @@ pub(crate) struct TopGeometry {
     /// The size its windows are laid out and painted at (`window/resize.rs`).
     pub width: u32,
     pub height: u32,
-    /// What window.el's last answer rested on, while the host clips it for good.
+    /// The native facts window.el last failed to resize its windows on.
     #[snapshot(fresh)]
-    pub answered: Option<u64>,
+    pub failed: Option<u64>,
     /// What its mini-window grew to, whoever hosts it.
     pub mini: MiniHeight,
     /// The pixels the last layout left below the root windows for the
@@ -76,7 +76,7 @@ impl TopGeometry {
 }
 impl Default for TopGeometry {
     fn default() -> Self {
-        Self { device_scale: 1.0, host: (640, 480), width: 640, height: 480, answered: None, mini: MiniHeight::LINE, mini_reserved: 0, text_area: [640, 480], header_height: 0 }
+        Self { device_scale: 1.0, host: (640, 480), width: 640, height: 480, failed: None, mini: MiniHeight::LINE, mini_reserved: 0, text_area: [640, 480], header_height: 0 }
     }
 }
 

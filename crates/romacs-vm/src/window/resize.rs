@@ -9,11 +9,11 @@ use romacs_core::window_geometry::{self, CellRoom, CellSize, Rect, SplitAxis, To
 use crate::{Result, Value, Vm, frame::MiniHeight};
 
 /// window.el's part of a resize: whether it left the root window's tree
-/// prepared, and `clip` where windows that keep their size leave no room, or
-/// it failed.
+/// prepared, `clip` where windows that keep their size leave no room, and
+/// `failed` once it said that it did.
 const FIT: &str = "(lambda (root delta horizontal) (and (fboundp 'window--fit-root-window)
     (condition-case err (window--fit-root-window root delta horizontal)
-      (error (message \"Error resizing the windows: %S\" err) 'clip))))";
+      (error (message \"Error resizing the windows: %S\" err) 'failed))))";
 
 /// What window.el made of a tree's new extent along an axis.
 enum Fit {
@@ -21,8 +21,30 @@ enum Fit {
     Prepared,
     /// The windows divide it by their shares.
     Shares,
-    /// They keep what they have: some keep their size, or it failed or was quit.
+    /// They keep what they have: some keep their size, or it was quit.
     Keep,
+    /// They keep what they have, and it said why it failed.
+    Failed,
+}
+
+/// How a resize along an axis went.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Along {
+    Done,
+    /// window.el failed, so the windows keep what they have.
+    Failed,
+    /// Its Lisp changed what this rests on, so nothing was done.
+    Overtaken,
+}
+
+/// The native facts a resize rests on. Lisp's data is none of them: it can be
+/// anything, and window.el says what it makes of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Facts {
+    /// The native window, the layout, the cell and which windows there are.
+    frame: u64,
+    /// Where these are.
+    edges: u64,
 }
 
 impl Vm {
@@ -47,8 +69,9 @@ impl Vm {
 
     /// The native window of the top-level frame whose id is ID is WIDTH by
     /// HEIGHT, whichever frame is selected. window.el resizes its windows,
-    /// which keeps the size of those that have one of their own. A clipped
-    /// frame asks it again once something its answer rests on changed.
+    /// which keeps the size of those that have one of their own. It is asked
+    /// at each redisplay of a clipped frame, whose windows may fit by now.
+    /// After an error, which it reports, only once the native facts changed.
     ///
     /// # Errors
     /// Returns an error for an unknown or child frame, or one deleted by the
@@ -60,14 +83,13 @@ impl Vm {
         if before != host && let Some((revision, _)) = &mut self.window_state.measured { *revision = None; }
         let native = self.top_geometry(root)?;
         if native.laid_out() == host { return self.lay_out_root(root, host, self.cell()); }
-        if native.answered.is_some() && native.answered == Some(self.fit_stamp(root)?) { return Ok(()); }
+        if native.failed.is_some() && native.failed == Some(self.facts(root)?.frame) { return Ok(()); }
         let mini = self.shrink_mini(root)?;
         // REENTRY(fit_root, clean): the sizes are plain; the frame is found again by its id after it
-        let settled = self.fit_root(id, host);
+        let failed = self.fit_root(id, host);
         let root = self.frame_of_id(id)?;
         if let Some(mini) = mini { self.regrow_mini(root, mini)?; }
-        let clipped = self.top_geometry(root)?.laid_out() != host;
-        self.top_geometry_mut(root)?.answered = if settled? && clipped { Some(self.fit_stamp(root)?) } else { None };
+        self.top_geometry_mut(root)?.failed = if failed? { Some(self.facts(root)?.frame) } else { None };
         Ok(())
     }
 
@@ -141,25 +163,27 @@ impl Vm {
     }
 
     /// Lay the frame whose id is ID out for its native window, HOST, one axis
-    /// after the other. False if Lisp kept changing what this rests on. A
-    /// native window that changed meanwhile was laid out for as it did.
+    /// after the other, and whether window.el failed. It gives up if Lisp
+    /// keeps changing what this rests on. A native window that changed
+    /// meanwhile was laid out for as it did.
     fn fit_root(&mut self, id: u64, host: (u32, u32)) -> Result<bool> {
+        let mut failed = false;
         for horizontal in [true, false] {
             // REENTRY(fit_root_along, clean): the id and axis are plain
-            let mut settled = self.fit_root_along(id, horizontal)?;
-            if !settled && self.host_size(id) == Some(host) {
+            let mut went = self.fit_root_along(id, horizontal)?;
+            if went == Along::Overtaken && self.host_size(id) == Some(host) {
                 // REENTRY(fit_root_along, clean): the id and axis are plain
-                settled = self.fit_root_along(id, horizontal)?;
+                went = self.fit_root_along(id, horizontal)?;
             }
-            if !settled { return Ok(false); }
+            if went == Along::Overtaken { return Ok(false); }
+            failed |= went == Along::Failed;
         }
-        Ok(true)
+        Ok(failed)
     }
 
     /// Lay the frame whose id is ID out at its native window's extent along
-    /// one axis, or as near as its windows fit. False, with nothing done, if
-    /// the Lisp this runs changed what it had read.
-    fn fit_root_along(&mut self, id: u64, horizontal: bool) -> Result<bool> {
+    /// one axis, or as near as its windows fit.
+    fn fit_root_along(&mut self, id: u64, horizontal: bool) -> Result<Along> {
         let (root, cell) = (self.frame_of_id(id)?, self.cell());
         let native = self.top_geometry(root)?;
         let laid = native.laid_out();
@@ -168,21 +192,23 @@ impl Vm {
         let extent = self.root_window_rect(root, size, cell)?.extent(SplitAxis::from_horizontal(horizontal));
         let tree = self.frame(root)?.root;
         let w = self.window(tree)?;
+        let mut went = Along::Done;
         let (delta, edge) = (i64::from(extent) - i64::from(w.extent(horizontal)), w.origin(horizontal));
         if delta != 0 && !w.live() {
-            let read = self.fit_stamp(root)?;
+            let read = self.facts(root)?;
             // REENTRY(ask_fit, clean): what this keeps is plain; the frame and its tree are found again by the id after it
             let fit = self.ask_fit(tree, delta, horizontal)?;
             let root = self.frame_of_id(id)?;
-            if self.fit_stamp(root)? != read { return Ok(false); }
+            if self.facts(root)? != read { return Ok(Along::Overtaken); }
             match fit {
                 Fit::Prepared => { self.apply_prepared_size(self.frame(root)?.root, horizontal, extent, edge)?; }
                 Fit::Shares => {}
                 Fit::Keep => size = laid,
+                Fit::Failed => (size, went) = (laid, Along::Failed),
             }
         }
         self.lay_out_root(self.frame_of_id(id)?, size, cell)?;
-        Ok(true)
+        Ok(went)
     }
 
     /// What window.el makes of DELTA more pixels for TREE along an axis. Its
@@ -191,9 +217,11 @@ impl Vm {
         let arguments = [tree, Value::integer(delta)?, Value::from_bool(horizontal)];
         // REENTRY(call_prepared_source_raw, clean): its arguments are rooted by the call; its answer is a symbol
         let (answer, _) = self.host_lisp(|vm| vm.call_prepared_source_raw(FIT, &arguments));
+        let failed = self.intern("failed");
         Ok(match answer {
             Ok(Value::NIL) => Fit::Shares,
             Ok(Value::TRUE) => Fit::Prepared,
+            Ok(answer) if answer == failed => Fit::Failed,
             _ => Fit::Keep,
         })
     }
@@ -206,27 +234,20 @@ impl Vm {
         Ok(window_geometry::plan_top_frame_bands(chrome).root_rect)
     }
 
-    /// What window.el's answer for ROOT rests on, as one number: its native
-    /// window, its layout, what every window's body depends on, and which
-    /// windows keep their size.
-    fn fit_stamp(&mut self, root: Value) -> Result<u64> {
+    /// The native facts a resize of ROOT rests on.
+    fn facts(&self, root: Value) -> Result<Facts> {
         let native = self.top_geometry(root)?;
-        let mut stamp = DefaultHasher::new();
-        (native.host, native.laid_out(), self.host_border(root), self.tab_bar_lines(root)).hash(&mut stamp);
-        self.window_change_signature()?.0.hash(&mut stamp);
-        let (fixed, preserved) = (self.slot("window-size-fixed"), self.intern("window-preserved-size"));
+        let (mut frame, mut edges) = (DefaultHasher::new(), DefaultHasher::new());
+        let cell = self.cell();
+        (native.host, native.laid_out(), cell.line, cell.column, self.host_border(root), self.tab_bar_lines(root)).hash(&mut frame);
         let mut windows = vec![self.frame(root)?.root];
         while let Some(v) = windows.pop() {
             let w = self.window(v)?;
-            w.id.hash(&mut stamp);
+            w.id.hash(&mut frame);
+            [w.x, w.y, w.width, w.height].hash(&mut edges);
             windows.extend(&w.children);
-            let buffer = w.buffer;
-            let kept = w.parameters.iter().find_map(|&(name, value)| (name == preserved).then_some(value));
-            if buffer != Value::NIL { self.value_in_buffer(fixed, buffer)?.0.hash(&mut stamp); }
-            // (BUFFER WIDTH HEIGHT), for that buffer alone.
-            for value in self.list_values(kept.unwrap_or(Value::NIL))? { (value == buffer, value.integer_value()).hash(&mut stamp); }
         }
-        Ok(stamp.finish())
+        Ok(Facts { frame: frame.finish(), edges: edges.finish() })
     }
 }
 

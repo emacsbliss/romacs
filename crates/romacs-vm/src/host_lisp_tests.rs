@@ -69,19 +69,24 @@ fn a_quit_no_key_asked_for_ends_no_call_as_stuck() {
 }
 
 /// A C-g that ends window.el's part of a resize leaves the windows as they
-/// were, and still quits the command it was typed in.
+/// were, and still quits the command it was typed in. The next redisplay asks
+/// window.el again.
 #[test]
-fn a_resize_that_is_quit_keeps_the_layout() {
+fn a_resize_that_is_quit_keeps_the_layout_until_the_next() {
     for command in [true, false] {
         let mut host = Host::new();
         host.vm.set_frame_geometry(800, 600, 20, 10).unwrap();
         host.vm.eval_source_raw("(progn (set-window-new-pixel (selected-window) 300)
-            (split-window-internal (selected-window) 280 nil 0.5) (defun window--fit-root-window (&rest _) (run-away)))").unwrap();
+            (split-window-internal (selected-window) 280 nil 0.5) (setq asked nil)
+            (defun window--fit-root-window (&rest _) (unless asked (setq asked t) (run-away))))").unwrap();
         let id = host.vm.selected_root_id();
         if command { host.vm.mutator.quit.set_busy_state(crate::quit::BusyState::Command); }
         host.pressed(if command { 1 } else { 2 }, |vm| vm.resize_root(id, 800, 400)).unwrap();
         assert_eq!((host.vm.root_size(id), host.vm.host_size(id)), (Some((800, 600)), Some((800, 400))), "command {command}");
         assert_eq!(host.vm.quit_waits(), command);
+        host.vm.set_quit_variable("quit-flag", Value::NIL);
+        host.vm.resize_root(id, 800, 400).unwrap();
+        assert_eq!(host.vm.root_size(id), Some((800, 400)), "command {command}");
     }
 }
 
