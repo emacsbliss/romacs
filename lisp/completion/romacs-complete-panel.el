@@ -553,12 +553,11 @@ With RESIZE, let the visible minibuffer wrap before recording its height."
 (defun romacs-complete--mode-line-top (root)
   "The top of the mode line of the window the minibuffer was entered
 from, or the ROOT window a layer it was in is anchored to, in ROOT's
-native pixels; or where a layer anchored at ROOT's bottom ends without
-one (`romacs-chrome-bottom', the panel itself excepted)."
+native pixels, or where the native window clips that; or where a layer
+anchored at ROOT's bottom ends without one (`romacs-chrome-bottom', the panel
+itself excepted)."
   (let ((window (romacs-layer-anchored-window (minibuffer-selected-window) root)))
-    (if window
-        (- (nth 3 (window-edges window nil nil t)) (window-mode-line-height window)
-           (window-bottom-divider-width window))
+    (if window (nth 3 (romacs-chrome-window-edges window romacs-complete--layer))
       (romacs-chrome-bottom root romacs-complete--layer))))
 
 (defun romacs-complete--panel-top (root tallest ch)

@@ -204,8 +204,8 @@ pub enum NativeWindow {
     Starting,
     /// Whether the window shows.
     Query,
-    /// Show it, made anew when it was closed, and ask for the focus.
-    Show,
+    /// Show it, made anew at this size when it was closed, and ask for the focus.
+    Show { width: u32, height: u32 },
     /// Close it and keep the session.
     Hide,
 }

@@ -442,10 +442,11 @@ impl Vm {
     pub(super) fn child_geometry(&self, frame: Value) -> Result<ChildGeometry> {
         Ok(self.frame(frame)?.child_geometry(self.frame_fringes(frame)?))
     }
-    /// FRAME's native size in pixels.
+    /// FRAME's native size in pixels: a top-level frame's native window's,
+    /// which clips windows too large for it. Those say their own size.
     pub(super) fn frame_native(&self, frame: Value) -> Result<(u32, u32)> {
         let f = self.frame(frame)?;
-        Ok(if f.parent == Value::NIL { (f.native.width, f.native.height) } else { (f.width, f.height) })
+        Ok(if f.parent == Value::NIL { f.native.host } else { (f.width, f.height) })
     }
     /// Select FRAME and its selected window (frame.c `do_switch_frame`).
     pub(super) fn select_frame_value(&mut self, frame: Value, record: bool) -> Result<()> {
@@ -606,7 +607,7 @@ impl crate::window::Windows<'_> {
         let border = 2 * self.vm.host_border(frame);
         let tab_bar = self.vm.tab_bar_lines(frame) * line;
         let native = (width.max(2 * column) + left + right + border, height.max(2 * line) + tab_bar + border);
-        self.vm.set_top_frame_geometry(frame, native.0, native.1, line, column).map_err(internal)
+        self.vm.give_root_size(frame, native, CellSize { line, column }).map_err(internal)
     }
     /// Only a host managing its own top-level windows can hide or iconify them.
     pub(crate) fn set_top_frame_visibility(&mut self, frame: Value, state: FrameVisibility) -> std::result::Result<(), Fault> {

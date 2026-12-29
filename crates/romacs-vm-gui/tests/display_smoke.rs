@@ -687,6 +687,68 @@ fn wayland_loss_during_sigterm_finishes_the_same_hook() {
     assert_eq!(std::fs::read_to_string(root.join("saved")).unwrap(), "old\nnew text\n");
 }
 
+/// Timers go on while the window is too small for the windows in it, and
+/// they have their sizes back once it grows.
+#[test]
+fn a_window_too_small_for_its_windows_leaves_the_session_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
+    let mut child = launch(root, &display, false).args(["--eval", r#"(progn
+      (delete-other-windows)
+      (let ((window-min-height 1)) (dotimes (_ 3) (split-window) (balance-windows)))
+      (run-at-time 0 0.05 (lambda ()
+        (write-region (format "%s %s" (frame-pixel-width) (mapcar #'window-pixel-height (window-list))) nil "next" nil 'silent)
+        (rename-file "next" "windows" t))))"#]).spawn().unwrap();
+    let state = || std::fs::read_to_string(root.join("windows")).unwrap_or_default();
+    assert!(until_ready(&mut child, || state().starts_with("640 ")), "{}", editor_log(root));
+    let before = state();
+    let (name, authority) = display_test::x11_display_and_authority(&display);
+    let (x, screen) = display_test::connect_x11(name, &authority).unwrap();
+    let window = display_test::find_viewable_window(&x, screen, 640).unwrap();
+    let mut reaches = |width: u32, height: u32| {
+        x.configure_window(window, &ConfigureWindowAux::new().width(width).height(height)).unwrap().check().unwrap();
+        let wanted = before.replace("640 ", &format!("{width} "));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        until_ready(&mut child, || state() == wanted || Instant::now() > deadline);
+        (state(), wanted)
+    };
+    let results = [reaches(300, 110), reaches(640, 480)];
+    child.kill().unwrap();
+    child.wait().unwrap();
+    for (seen, wanted) in results { assert_eq!(seen, wanted, "{}", editor_log(root)); }
+}
+
+/// Captions that put a new frame in the place of the old at each redisplay send
+/// the loop a window's events each time. Its timers do not wait for the last.
+#[test]
+fn frames_replaced_at_each_redisplay_leave_timers_their_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
+    let mut child = launch(root, &display, false).args(["--eval", r#"(progn
+      (setq swaps 0)
+      (defun replace-frame ()
+        (when (= swaps 0)
+          (run-at-time 0 nil (lambda () (write-region (number-to-string swaps) nil "at-timer" nil 'silent))))
+        (when (< swaps 40)
+          (setq swaps (1+ swaps))
+          (let ((old (selected-frame)) (new (romacs--create-frame '((tab-bar-lines . 1)))))
+            (select-frame new)
+            (set-frame-parameter new 'tab-bar-lines 1)
+            (delete-frame old t)))
+        "tabs")
+      (run-at-time 1 nil (lambda ()
+        (fset 'romacs--tab-bar-string #'replace-frame)
+        (set-frame-parameter nil 'tab-bar-lines 1)
+        (force-window-update))))"#]).spawn().unwrap();
+    let seen = || std::fs::read_to_string(root.join("at-timer")).ok().and_then(|text| text.parse::<u32>().ok());
+    assert!(until_ready(&mut child, || seen().is_some()), "{}", editor_log(root));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(seen().unwrap() < 20, "the timer waited for {} frames", seen().unwrap());
+}
+
 #[test]
 fn wayland_loss_ends_sigterm_confirmation() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();

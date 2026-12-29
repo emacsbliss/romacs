@@ -151,7 +151,8 @@
         (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame)
                   ;; Batch supports only one top-level frame.  Use OTHER as the second root.
                   ((symbol-function 'romacs-chrome-root-frame)
-                   (lambda (&optional f) (or (and f (frame-parent f)) (selected-frame)))))
+                   (lambda (&optional f)
+                     (or (and f (frame-parent (if (window-live-p f) (window-frame f) f))) (selected-frame)))))
           (romacs-layer-notify "Failed" 'error)
           (with-selected-frame other
             (run-hook-with-args 'window-selection-change-functions other)

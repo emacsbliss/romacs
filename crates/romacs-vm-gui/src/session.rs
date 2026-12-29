@@ -13,6 +13,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, time::Instant};
 mod events;
 mod lisp;
 mod redisplay;
+mod retry;
 mod transport;
 
 /// Stable across passes and shared with Lisp's nested reads.
@@ -27,13 +28,11 @@ struct Session<'a> {
 
 struct View {
     presentation: presentation::Presentation,
-    width: u32,
-    height: u32,
 }
 
 impl View {
     fn lend(&mut self) -> Lent<'_> {
-        Lent { live: &mut self.presentation, width: &mut self.width, height: &mut self.height }
+        Lent { live: &mut self.presentation }
     }
 }
 
@@ -42,6 +41,7 @@ struct CommandLoop<'a> {
     view: View,
     previous: Shown,
     trigger: trigger::Trigger,
+    retries: retry::Retries,
     waits: TurnWaits,
     hover: crate::hover::Hover,
     finger: romacs_vm_gui::finger::Finger,
@@ -59,24 +59,23 @@ pub(super) fn evaluate(
     let (vm, carry) = world::initialize_vm(restored, isolate_world, evaluator.quit.as_ref().map(|hook| hook.signal.clone()))?;
     let mut vm = romacs_vm::SessionVm::new(vm);
     let session = Session::install(&mut vm, sender, host, options, &evaluator.display, evaluator.size)?;
-    let size = if options.live {
-        lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), evaluator.size, &mut evaluator.early_window)
+    let opened = if options.live {
+        lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), &mut evaluator.early_window)
     } else {
         vm.eval_source(SCENE)?;
-        Ok(Some(evaluator.size))
+        Ok(true)
     };
     // User init can edit files and read from the display before the
     // listener starts. Its errors need the same recovery decision.
-    let result = size.and_then(|size| {
-        let Some(size) = size else {
-            let (width, height) = evaluator.size;
-            let mut view = View { width, height, presentation: presentation::Presentation::default() };
+    let result = opened.and_then(|opened| {
+        if !opened {
+            let mut view = View { presentation: presentation::Presentation::default() };
             crate::terminate(&mut vm, host, view.lend())?;
             return Ok(exit::Exit::new("window-closed-during-startup", "", 0));
-        };
-        lisp::listen(&mut vm, host, &options.server, size)?;
+        }
+        lisp::listen(&mut vm, host, &options.server)?;
         let launch_closed = matches!(evaluator.early_window, launch::Window::Closed);
-        let commands = session.first_frame(&mut vm, size, &mut evaluator.early_window, writable)?;
+        let commands = session.first_frame(&mut vm, &mut evaluator.early_window, writable)?;
         if let Some(hook) = &evaluator.quit { hook.enter_command_loop(); }
         commands.run(&mut vm, launch_closed)
     });
@@ -138,13 +137,12 @@ impl<'a> Session<'a> {
 
     fn last_presentation(&self) -> u64 { self.host.borrow().presentation }
 
-    fn first_frame(self, vm: &mut Vm, (mut width, mut height): (u32, u32), early_window: &mut launch::Window,
+    fn first_frame(self, vm: &mut Vm, early_window: &mut launch::Window,
                    writable: Option<romacs_vm::world::store::World>) -> Result<CommandLoop<'a>, String> {
         let live = self.options.live;
         let host = self.host;
         let mut live_presentation = presentation::Presentation::default();
-        let initial = frame(vm, width, height)?;
-        (width, height) = (initial.snapshot.width, initial.snapshot.height);
+        let initial = frame(vm)?;
         startup::mark_phase("initial-frame");
         let mut paint_timings = None;
         host.borrow_mut().trace = tracing().then(latency::Trace::default);
@@ -164,7 +162,7 @@ impl<'a> Session<'a> {
         // which a restart keeps until its layout is (prompt/discard.rs).
         if !host.borrow().screen_waits() { host.borrow_mut().end_loading(); }
         let paints = self.paints();
-        if live { roots::synchronize(vm, paints, &mut live_presentation, (&mut width, &mut height))?; }
+        if live { roots::synchronize(vm, paints, &mut live_presentation)?; }
         let shown = host.borrow().can_paint() && host.borrow().roots.visible(initial.snapshot.id);
         let previous = if shown {
             paint(&mut self.engine.borrow_mut(), vm, paints, self.last_presentation(), initial, if live { Wait::No } else { Wait::Rendered }, &mut paint_timings)?
@@ -178,11 +176,11 @@ impl<'a> Session<'a> {
         // A windowless daemon listens immediately. The oracle transport
         // has already waited for presentation activation.
         host.borrow_mut().on_launch(framed.then_some(self.sender), (live || writable.is_some()).then_some(move || world::settle(writable)))?;
-        let view = View { presentation: live_presentation, width, height };
+        let view = View { presentation: live_presentation };
         // A live command's wait parks its turn. The loop resumes it when
         // the wait ends, while other buffers stay live.
         if live { vm.set_host_parking(true); }
-        Ok(CommandLoop { session: self, view, previous, trigger, waits: TurnWaits::default(), hover: crate::hover::Hover::default(),
+        Ok(CommandLoop { session: self, view, previous, trigger, retries: retry::Retries::default(), waits: TurnWaits::default(), hover: crate::hover::Hover::default(),
             finger: romacs_vm_gui::finger::Finger::default(), paint_timings })
     }
 }

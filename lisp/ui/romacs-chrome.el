@@ -361,18 +361,37 @@ bar and the headers of the panes at the top, inside the internal border."
   "Where a layer of FRAME (default the root frame) anchored at its bottom
 ends, in the native pixels child frames are placed in: the bottom of the
 root window, the top of the minibuffer line or, with no line, the frame's
-bottom inside its internal border; or the top of the layer hosting the
+bottom inside its internal border; the native window's bottom, where that
+clips the root window; or the top of the layer hosting the
 minibuffer, unless it is EXCEPT, where that layer reaches below it.  That
 layer is a child frame (`romacs--minibuffer-host'), which the root
 window's edges know nothing of."
   (let* ((root (or frame (romacs-chrome-root-frame)))
-         (bottom (nth 3 (window-edges (frame-root-window root) nil nil t)))
+         (bottom (min (nth 3 (window-edges (frame-root-window root) nil nil t))
+                      (- (frame-native-height root) (frame-internal-border-width root))))
          (host (romacs--minibuffer-host root)))
     (when (and host (not (eq host except)) (eq (frame-parent host) root) (frame-visible-p host))
       (let ((top (cdr (frame-position host))))
         (when (> (+ top (frame-pixel-height host)) bottom)
           (setq bottom (min bottom top)))))
     bottom))
+
+(defun romacs-chrome-window-edges (window &optional except)
+  "The edges of the part of WINDOW's text area that shows, as `window-edges'
+gives them in the native pixels child frames are placed in: they end where the
+native window clips the frame, inside its internal border, and at
+`romacs-chrome-bottom', EXCEPT as there.  A window wholly clipped has its
+right or bottom edge before its left or top one."
+  (pcase-let ((`(,left ,top ,right ,bottom) (window-edges window t nil t)) (root (romacs-chrome-root-frame window)))
+    (list left top (min right (- (frame-native-width root) (frame-internal-border-width root)))
+          (min bottom (romacs-chrome-bottom root except)))))
+
+(defun romacs-chrome-window-place (window)
+  "What decides where a layer over WINDOW goes, for `equal' to tell whether it
+moved: WINDOW, what shows of it, and the native size, which the layer is kept
+inside and which can change alone."
+  (let ((root (romacs-chrome-root-frame window)))
+    (list window (romacs-chrome-window-edges window) (frame-native-width root) (frame-native-height root))))
 
 (defun romacs-chrome-state (&optional frame)
   "The chrome FRAME (default the root frame) shows, as a plist."
