@@ -186,6 +186,7 @@ Lisp caller's string can hold) goes to no harness and no store."
                          ("renew-note" "handoff note")
                          ("switch-report" "reports after interruption")
                          ("limit-continue" "continues after the usage limit")
+                         ("fallback-continue" "continues on another model")
                          (_ "continues after renewal")))
         (unless (next-single-property-change 0 'romacs-agent-notice text)
           (get-text-property 0 'romacs-agent-notice text))))))

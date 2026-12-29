@@ -80,7 +80,7 @@ messages before it that are not taken yet (`romacs-agent--claude-sent')."
                     ;; Spoken to before any initialize: a run of before, ready as
                     ;; it is.  A refusal reported before it was another turn's.
                     (list :type 'handshake
-                          :state (append (list :spoken t :refused nil :api-error nil)
+                          :state (append (list :spoken t :refused nil :api-error nil :cyber nil)
                                          (and unnamed (romacs-agent--claude-naming text))
                                          (romacs-agent--claude-sent line text sent))))))
     ("control_request"
@@ -119,9 +119,10 @@ messages before it that are not taken yet (`romacs-agent--claude-sent')."
               ("user" (romacs-agent--claude-user-events line parent compacting))
               ("result"
                ;; A replay may lack the user line. A result proves work even before launch is ready.
-               (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil))
+               (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil :cyber nil))
                      (romacs-agent--claude-result-events line (plist-get context :api-error)
-                                                         (plist-get context :refused) (plist-get context :model))))
+                                                         (plist-get context :refused) (plist-get context :model)
+                                                         (plist-get context :cyber))))
               ("control_cancel_request"
                (romacs-agent--claude-cancel (gethash "request_id" line) context))
               ("control_request"
@@ -217,6 +218,19 @@ subagent's: no event."
             (when (numberp delay) (format " in %s ms" delay))
             (when (numberp reset) (format-time-string " · usage limit resets %F %T UTC" reset t)))))
 
+(defun romacs-agent--claude-refusal (line)
+  "Decode LINE, a turn a safety filter refused: retried by Claude Code on
+another model, or stopped.  A subagent's is not the session's."
+  (unless (romacs-agent--value (gethash "parent_tool_use_id" line))
+    (let ((from (gethash "original_model" line)) (to (gethash "fallback_model" line))
+          (category (romacs-agent--value (gethash "api_refusal_category" line))))
+      (if (equal (gethash "subtype" line) "model_refusal_fallback")
+          (list (list :type 'status :switched (cons from to)
+                      :text (format "Claude Code switched the model from %s to %s: a safety filter refused the turn%s"
+                                    from to (if category (format " (%s)" category) ""))))
+        (when (equal category "cyber")
+          (list (list :type 'handshake :state '(:cyber t))))))))
+
 (defun romacs-agent--claude-system-events (line)
   "Decode a Claude Code system LINE."
   (pcase (gethash "subtype" line)
@@ -230,6 +244,7 @@ subagent's: no event."
     ("status" (append (and (stringp (gethash "permissionMode" line))
                            (list (list :type 'mode :permission-mode (gethash "permissionMode" line))))
                       (romacs-agent--claude-status line)))
+    ((or "model_refusal_fallback" "model_refusal_no_fallback") (romacs-agent--claude-refusal line))
     ((or "task_started" "task_progress" "task_notification" "task_updated") (romacs-agent--claude-task line))
     (_ nil)))
 
@@ -301,24 +316,28 @@ cache, it reports none) or does not say."
                usage)
       (or exact (and (length= matches 1) (car matches)) largest))))
 
-(defun romacs-agent--claude-result-events (line api-error refused model)
-  "Decode result LINE for MODEL with the turn's API-ERROR code and REFUSED flag."
+(defun romacs-agent--claude-result-events (line api-error refused model &optional cyber)
+  "Decode result LINE for MODEL with the turn's API-ERROR code and REFUSED flag.
+CYBER: a cybersecurity filter stopped the turn, whatever LINE calls it."
   (let* ((reason (gethash "terminal_reason" line))
          (interrupted (and (equal (gethash "subtype" line) "error_during_execution")
                            (stringp reason) (string-prefix-p "aborted_" reason))))
     (list (list :type 'done :cost (gethash "total_cost_usd" line)
-                :error (eq (gethash "is_error" line) t)
+                :error (or cyber (eq (gethash "is_error" line) t))
                 :text (and (gethash "result" line) (romacs-agent--required-field line "result" 'claude))
                 :interrupted interrupted :api-error (romacs-agent--value (gethash "api_error" line))
                 ;; Its account's sign-in refused.
-                :failure (and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed")
-                              'authentication)
+                :failure (cond (cyber 'cyber)
+                               ((and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed"))
+                                'authentication))
                 ;; A model can exhaust its credits alone. Compaction may
                 ;; report only the account's refusal, without an API error.
                 :limit (pcase (romacs-agent--value (gethash "api_error" line))
                          ("usage_limit_reached" t) ("model_requires_usage_credits" 'model)
                          ('nil (and refused (not api-error) t)))
-                :reason (if interrupted "Interrupted" (romacs-agent--claude-reason line api-error))
+                :reason (cond (interrupted "Interrupted")
+                              ((romacs-agent--claude-reason line api-error))
+                              (cyber "A cybersecurity filter stopped this turn"))
                 :duration (let ((ms (gethash "duration_ms" line))) (and (numberp ms) (/ ms 1000.0)))
                 :context-window (romacs-agent--claude-context-window (gethash "modelUsage" line) model)))))
 

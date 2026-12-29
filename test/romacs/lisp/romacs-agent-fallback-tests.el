@@ -1,0 +1,176 @@
+;;; romacs-agent-fallback-tests.el --- Going on past a cybersecurity filter -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+(require 'ert)
+(require 'cl-lib)
+(require 'romacs-agent-renew-tests)
+(require 'romacs-agent-agy)
+
+(defun romacs-agent-fallback-tests--codex (method &rest params)
+  (list 'out (romacs-mcp--object "method" method "params" (apply #'romacs-mcp--object "threadId" "th" params))))
+
+(defun romacs-agent-fallback-tests--codex-stop (info)
+  "Codex's end of a turn refused for INFO, as its app-server 0.180 writes it."
+  (romacs-agent-fallback-tests--codex
+   "turn/completed"
+   "turn" (romacs-mcp--object
+           "id" "t1" "status" "failed" "durationMs" 125006
+           "error" (romacs-mcp--object
+                    "additionalDetails" :null "codexErrorInfo" info "misalignment" :null
+                    "message" "This content was flagged for possible cybersecurity risk."))))
+
+(defconst romacs-agent-fallback-tests--claude-result
+  (list 'out (romacs-mcp--object "type" "result" "subtype" "success" "is_error" :false "result" ""))
+  "A result line that says nothing of the refusal before it.")
+
+(defun romacs-agent-fallback-tests--claude (subtype &rest fields)
+  (list 'out (apply #'romacs-mcp--object "type" "system" "subtype" subtype "original_model" "a" fields)))
+
+(defun romacs-agent-fallback-tests--events (session lines)
+  "The events of LINES, each (DIRECTION OBJECT), folded into SESSION."
+  (let* ((events nil)
+         (romacs-agent-event-functions (list (lambda (_ event) (push event events)))))
+    (pcase-dolist (`(,direction ,object) lines)
+      (romacs-agent--record session (romacs-mcp--object "seq" (1+ (romacs-agent-seq session)) "t" 1.0
+                                                        (symbol-name direction) object)))
+    (nreverse events)))
+
+(defun romacs-agent-fallback-tests--of (type events)
+  (cl-find type events :key (lambda (event) (plist-get event :type))))
+
+(defun romacs-agent-fallback-tests--codex-journal (session)
+  "Give SESSION the records of a Codex turn that said something."
+  (romacs-agent-renew-tests--journal
+   session
+   (romacs-mcp--object "in" (romacs-mcp--object
+                             "id" "turn/start:3" "method" "turn/start" "romacsRequest" 3
+                             "params" (romacs-mcp--object "threadId" "th" "input" (vector (romacs-mcp--object "type" "text" "text" "review it")))))
+   (romacs-mcp--object "out" (cadr (romacs-agent-fallback-tests--codex
+                                    "item/completed" "turnId" "t0"
+                                    "item" (romacs-mcp--object "type" "agentMessage" "id" "i" "text" "half reviewed"))))))
+
+(defmacro romacs-agent-fallback-tests--with (harness &rest body)
+  "BODY with `session', a live task of HARNESS answering message m1 of
+its running parent, its stop events delivered, a claude, a codex and an agy
+instance beside it; `told' has what its parent is told."
+  (declare (indent 1))
+  `(romacs-agent-renew-tests--with ,harness
+     (let* ((romacs-agent-providers (mapcar (lambda (name) (let ((dir (expand-file-name name root)))
+                                                             (make-directory dir t)
+                                                             (cons name dir)))
+                                            '("claude" "codex" "agy")))
+            (romacs-agent--room (make-hash-table :test #'equal)) (romacs-agent--room-loaded t)
+            (romacs-agent-tools--pending (make-hash-table :test #'equal))
+            (parent (romacs-agent--make :id "lead" :harness 'claude :state 'running :caught-up t))
+            (told nil))
+       (puthash "lead" parent romacs-agent--sessions)
+       (puthash (romacs-agent-id session) session romacs-agent--sessions)
+       (setf (romacs-agent-options session) (list :parent "lead" :wake "end" :model "first")
+             (romacs-agent-model session) "first"
+             (romacs-agent-caught-up session) t
+             (romacs-agent-harness-session session) "th"
+             (romacs-agent-answering session) "m1")
+       (when (eq (romacs-agent-harness session) 'codex) (romacs-agent-fallback-tests--codex-journal session))
+       (romacs-agent--manifest session nil)
+       (cl-letf (((symbol-function 'romacs-agent-tools--deliver)
+                  (lambda (to text &rest _) (push (cons (romacs-agent-id to) text) told))))
+         ,@body))))
+
+(defun romacs-agent-fallback-tests--stop (session)
+  "End SESSION's turn at a cybersecurity filter."
+  (romacs-agent--raise session (list :type 'done :error t :failure 'cyber :reason "flagged"
+                                     :seq (cl-incf (romacs-agent-seq session)))))
+
+(defun romacs-agent-fallback-tests--until (done)
+  (let ((end (+ (float-time) 4)))
+    (while (and (not (funcall done)) (< (float-time) end)) (accept-process-output nil 0.05))
+    (should (funcall done))))
+
+(defun romacs-agent-fallback-tests--status (session)
+  (romacs-agent-tools--status (romacs-agent-summary (romacs-agent-id session))))
+
+(ert-deftest romacs-agent-fallback-each-harness-says-a-filter-stopped-it ()
+  (cl-flet ((failure (harness &rest lines)
+              (let ((session (romacs-agent--make :id "s" :harness harness :state 'running :seq 0 :harness-session "th"
+                                                 :driver-state (and (eq harness 'codex) (list :turn "t1")))))
+                (let ((done (romacs-agent-fallback-tests--of 'done (romacs-agent-fallback-tests--events session lines))))
+                  (should done)
+                  (list (plist-get done :failure) (and (plist-get done :error) t))))))
+    (should (equal (failure 'codex (romacs-agent-fallback-tests--codex-stop "cyberPolicy")) '(cyber t)))
+    ;; Another policy's stop is no false alarm to go round.
+    (should (equal (failure 'codex (romacs-agent-fallback-tests--codex-stop "misalignmentPolicyViolation")) '(nil t)))
+    (should (equal (failure 'claude (romacs-agent-fallback-tests--claude "model_refusal_no_fallback" "api_refusal_category" "cyber")
+                            romacs-agent-fallback-tests--claude-result)
+                   '(cyber t)))
+    ;; A subagent's refusal is not its session's.
+    (should (equal (failure 'claude (romacs-agent-fallback-tests--claude "model_refusal_no_fallback" "api_refusal_category" "cyber"
+                                                                         "parent_tool_use_id" "tool")
+                            romacs-agent-fallback-tests--claude-result)
+                   '(nil nil)))
+    ;; Antigravity names no filter: its failure stays an ordinary one.
+    (should (plist-get (romacs-agent--agy-parse-error-step "Error 400, Message: blocked, Status: INVALID_ARGUMENT") :error))))
+
+(ert-deftest romacs-agent-fallback-a-stopped-task-goes-on-elsewhere ()
+  (dolist (case '((codex claude "claude-opus-5-6") (claude agy "gemini-4-neon")))
+    (pcase-let ((`(,from ,to ,model) case))
+      (romacs-agent-fallback-tests--with from
+        ;; Codex's turn is stopped with agy out of room, so the next is taken.
+        (when (eq from 'codex)
+          (puthash "agy" (list :status 'rejected :resets (+ (float-time) 600)) romacs-agent--room))
+        (romacs-agent-fallback-tests--stop session)
+        ;; Meanwhile neither a wait nor a list finds it failed.
+        (should (equal (romacs-agent-fallback-tests--status session) "running"))
+        (romacs-agent-fallback-tests--until (lambda () (and (= relaunched 1) told)))
+        (should (eq (romacs-agent-harness session) to))
+        (should (equal (plist-get (romacs-agent-options session) :model) model))
+        (should (string-match-p (if (eq from 'codex) "half reviewed" "its tests pass") (romacs-agent-brief-text session)))
+        ;; Its parent has one message, of the switch, and no failed end.
+        (accept-process-output nil 0.7)
+        (should (= (length told) 1))
+        (should (equal (caar told) "lead"))
+        (should (string-match-p (format "\\[model switched\\].*\n.*with first on %s.* goes on with %s on %s" from model to) (cdar told)))
+        (should-not (gethash "lead" romacs-agent-tools--pending))
+        (should-not (romacs-agent-tools--any-wanted-p session))
+        ;; The turn that goes on is work, and answers what the stopped one did.
+        (let ((own (gethash "romacsOwn" (car (romacs-agent-renew-tests--notes session)))))
+          (should (romacs-agent--work-turn-p own))
+          (should (equal (romacs-agent--turn-answers own nil "m1") "m1")))))))
+
+(ert-deftest romacs-agent-fallback-a-switch-that-fails-gives-the-parent-its-end ()
+  (romacs-agent-fallback-tests--with 'codex
+    (cl-letf (((symbol-function 'romacs-agent-renew--journal) (lambda (&rest _) (error "Disk full"))))
+      (romacs-agent-fallback-tests--stop session)
+      (romacs-agent-fallback-tests--until (lambda () (gethash "lead" romacs-agent-tools--pending))))
+    (should (eq (romacs-agent-harness session) 'codex))
+    (should (equal (romacs-agent-fallback-tests--status session) "failed"))
+    (should (= (length (gethash "lead" romacs-agent-tools--pending)) 1))))
+
+(ert-deftest romacs-agent-fallback-stops-when-none-is-left ()
+  (let ((chain '((agy agy . "n") (claude claude . "o"))))
+    (should (equal (mapcar #'car (romacs-agent-fallback--rest chain 'codex nil)) '(agy claude)))
+    (should (equal (mapcar #'car (romacs-agent-fallback--rest chain 'agy t)) '(claude)))
+    (should-not (romacs-agent-fallback--rest chain 'claude t))
+    ;; A chain that names every harness ends too.
+    (should-not (romacs-agent-fallback--rest (append chain '((codex codex))) 'codex t)))
+  (romacs-agent-fallback-tests--with 'claude
+    (setf (romacs-agent-own-turn session) romacs-agent--fallback-continue)
+    (romacs-agent-fallback-tests--stop session)
+    (romacs-agent-fallback-tests--until (lambda () (gethash "lead" romacs-agent-tools--pending)))
+    (should (eq (romacs-agent-harness session) 'claude))
+    (should-not told)))
+
+(ert-deftest romacs-agent-fallback-a-harness-s-own-switch-is-told-once ()
+  (dolist (case (list (list 'codex (romacs-agent-fallback-tests--codex "model/rerouted" "turnId" "t1" "fromModel" "a" "toModel" "b"
+                                                                       "reason" "highRiskCyberActivity"))
+                      (list 'claude (romacs-agent-fallback-tests--claude "model_refusal_fallback" "fallback_model" "b"
+                                                                         "api_refusal_category" "cyber"))))
+    (pcase-let ((`(,harness ,line) case))
+      (romacs-agent-fallback-tests--with harness
+        (dolist (event (append (romacs-agent-fallback-tests--events session (list line))
+                               (romacs-agent-fallback-tests--events session (list line))))
+          (romacs-agent-fallback--on-event session event))
+        (should (= (length told) 1))
+        (should (string-match-p "switched the model from a to b" (cdar told)))))))
+
+(provide 'romacs-agent-fallback-tests)
+;;; romacs-agent-fallback-tests.el ends here

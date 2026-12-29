@@ -226,6 +226,10 @@ For a WAKE blocked on buffered records, check again after the last slice."
 \(`romacs-agent-tools--hand-on').  A restart loses none: the end stays
 unanswered and its `owed' mark loads it, handed on anew.")
 
+(defvar romacs-agent--going-on (make-hash-table :test #'eq :weakness 'key)
+  "Sessions whose stopped turn goes on under another harness, until its
+next turn begins: idle meanwhile, but at work.")
+
 (declare-function romacs-agent--summary-stale "romacs-agent-summary-cache" (id))
 
 (defvar romacs-agent-worker-rows-functions nil
