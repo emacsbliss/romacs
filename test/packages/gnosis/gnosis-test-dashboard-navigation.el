@@ -147,6 +147,7 @@
 (ert-deftest gnosis-dashboard-navigation-bulk-link-distinct-nodes ()
   "Every duplicate and literal disambiguation title links to its exact ID."
   (gnosis-test-dashboard-owner--with-databases
+    (ignore successor-db successor-dir)
     (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir)))
       (gnosis-test-dashboard-navigation--node "n1" "Same")
       (gnosis-test-dashboard-navigation--node "n2" "Same")
@@ -188,6 +189,7 @@
 (ert-deftest gnosis-dashboard-navigation-unmark-idempotent ()
   "Native u only removes marks; m toggles, and both advance in each collection."
   (gnosis-test-dashboard-owner--with-databases
+    (ignore successor-db successor-dir)
     (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir)))
       (gnosis-test-dashboard-navigation--node "n1" "One")
       (gnosis-test-dashboard-navigation--node "n2" "Two")
@@ -197,10 +199,10 @@
           ('tags (gnosis-dashboard-output-tags))
           ('nodes (gnosis-dashboard-output-nodes)))
         (goto-char (point-min))
-        (let ((first (tabulated-list-get-id)))
+        (let ((first (gnosis-dashboard--row-id)))
           (call-interactively (local-key-binding (kbd "u")))
           (should-not gnosis-dashboard--selected-ids)
-          (should-not (equal first (tabulated-list-get-id)))
+          (should-not (equal first (gnosis-dashboard--row-id)))
           (gnosis-dashboard--goto-id first)
           (call-interactively (local-key-binding (kbd "m")))
           (should (equal (list first) gnosis-dashboard--selected-ids))
@@ -214,7 +216,7 @@
               (gnosis-dashboard--goto-id first)
               (call-interactively (local-key-binding (kbd "u")))
               (should (equal remaining gnosis-dashboard--selected-ids))
-              (should-not (equal first (tabulated-list-get-id)))
+              (should-not (equal first (gnosis-dashboard--row-id)))
               (save-excursion
                 (gnosis-dashboard--goto-id first)
                 (should-not (seq-some (lambda (ov) (overlay-get ov 'gnosis-mark))
@@ -223,6 +225,7 @@
 (ert-deftest gnosis-dashboard-navigation-delete-tag-membership ()
   "Delete then filter/back never resurrects missing tags or their popup count."
   (gnosis-test-dashboard-owner--with-databases
+    (ignore successor-db successor-dir)
     (gnosis-dashboard-output-tags '("tag" "TAG"))
     (let ((case-fold-search nil)) (gnosis-dashboard-filter-tags "^tag$"))
     (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
@@ -316,6 +319,7 @@
 (ert-deftest gnosis-dashboard-navigation-results-characterization ()
   "Result commands push once, restore IDs, and leave empty views unchanged."
   (gnosis-test-dashboard-owner--with-databases
+    (ignore successor-db successor-dir)
     (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir)))
       (gnosis-test-dashboard-navigation--node "n1" "One" "n2")
       (gnosis-test-dashboard-navigation--node "n2" "Two")
@@ -349,14 +353,14 @@
                     (call-interactively (car case))))
               (execute-kbd-macro (kbd (nth 4 case))))
             (should (eq buffer (current-buffer)))
-            (should (equal (sort (mapcar #'car tabulated-list-entries)
+            (should (equal (sort (gnosis-dashboard--shown-ids)
                                  (lambda (a b) (string< (format "%s" a) (format "%s" b))))
                            (nth 3 case)))
             (should (= 1 (length gnosis-dashboard--history)))
             (if noninteractive
                 (call-interactively (key-binding (kbd "q")))
               (execute-kbd-macro (kbd "q")))
-            (should (equal (nth 1 case) (tabulated-list-get-id)))
+            (should (equal (nth 1 case) (gnosis-dashboard--row-id)))
             (should-not gnosis-dashboard--history))))
       ;; Empty membership is real: every node is connected, the only linked
       ;; thema is suspended, and a literal percent query matches no node.
