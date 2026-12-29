@@ -362,17 +362,15 @@ only in the active region if `dired-mark-region' is non-nil."
        dir1 nil
        (lambda ()
          (dired-mark-if
-          (and (not (dired--hidden-p))
-               (let ((f (dired-get-filename nil t)))
-                 (and f (gethash f file-set1))))
+          (let ((f (dired-get-filename nil t)))
+            (and f (gethash f file-set1)))
           nil)))
       (dired-fun-in-all-buffers
        dir2 nil
        (lambda ()
          (dired-mark-if
-          (and (not (dired--hidden-p))
-               (let ((f (dired-get-filename nil t)))
-                 (and f (gethash f file-set2))))
+          (let ((f (dired-get-filename nil t)))
+            (and f (gethash f file-set2)))
           nil))))
     (message "Marked in dir1: %s, in dir2: %s"
              (format-message (ngettext "%d file" "%d files" (length file-list1))

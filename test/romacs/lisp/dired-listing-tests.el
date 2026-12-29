@@ -3,6 +3,7 @@
 (require 'cl-lib)
 (require 'dired)
 (require 'ert)
+(require 'ert-x)
 
 (defun dired-listing-tests--snapshot (dir switches &optional inherited)
   (let ((dired-free-space nil)
@@ -275,5 +276,98 @@
             (should (dired-goto-file new))
             (kill-buffer)))
       (delete-directory dir t))))
+
+;;;; A hidden subdirectory
+
+(defun dired-listing-tests--marks (start command)
+  "Call COMMAND from START in a listing of a, a hidden b and c, five files each.
+Return where point is left and what is marked, as (LINE . MARKS).
+A mark, or point, on a line that does not show is an error."
+  (ert-with-temp-directory root
+    :suffix ""
+    (dolist (sub '("a" "b" "c"))
+      (make-directory (expand-file-name (concat sub "/2dir") root) t)
+      (dolist (file '("1~" "#0#" "5"))
+        (write-region "" nil (expand-file-name (concat sub "/" file) root) nil 'silent))
+      (set-file-modes (expand-file-name (concat sub "/5") root) #o755)
+      (make-symbolic-link "5" (expand-file-name (concat sub "/4link") root)))
+    (save-window-excursion
+      (let ((buffer (dired root "-Al")) (transient-mark-mode t) (inhibit-message t))
+        (unwind-protect
+            (progn
+              (dolist (sub '("a" "b" "c")) (dired-insert-subdir (expand-file-name sub root)))
+              (dired-goto-subdir (expand-file-name "b" root))
+              (dired-hide-subdir 1)
+              (if start (dired-goto-file (expand-file-name start root)) (goto-char (point-min)))
+              (funcall command)
+              (should-not (dired--line-hidden-p))
+              (cons (dired-get-filename t t)
+                    (save-excursion
+                      (goto-char (point-min))
+                      (cl-loop while (re-search-forward dired-re-mark nil t)
+                               do (should-not (dired--line-hidden-p))
+                               collect (concat (match-string 0) (dired-get-filename t t))))))
+          (kill-buffer buffer))))))
+
+(ert-deftest dired-no-key-marks-or-goes-to-a-line-that-does-not-show ()
+  "A file of a hidden subdirectory could be flagged for deletion unseen."
+  (cl-flet ((keys (command &rest args) (lambda () (apply command args))))
+    (pcase-dolist
+        (`(,command ,start . ,expected)
+         `((,(keys #'dired-mark nil t) "a/5" "c/#0#" "*a/5")
+           (,(keys #'dired-mark 2 t) "a/5" "c/1~" "*a/5" "*c/#0#")
+           (,(keys #'dired-flag-file-deletion 2 t) "a/5" "c/1~" "Da/5" "Dc/#0#")
+           (,(keys #'dired-mark -2 t) "c/1~" "a/5" "*a/5" "*c/#0#")
+           (,(lambda ()
+               (dired-toggle-marks)
+               (dired-goto-file (expand-file-name "c/1~"))
+               (dired-unmark 2 t)
+               (dired-unmark-backward 1))
+            nil "c/2dir" "*a" "*b" "*c" "*a/#0#" "*a/1~" "*a/2dir" "*a/4link" "*a/5" "*c/#0#" "*c/4link" "*c/5")
+           (,(lambda () (dired-mark 1 t) (dired-goto-file (expand-file-name "c/#0#")) (dired-unmark-backward 1)) "a/5" "a/5")
+           (,(lambda () (push-mark (pos-bol) t t) (dired-goto-file (expand-file-name "c/1~")) (dired-mark nil t))
+            "a/5" "c/1~" "*a/5" "*c/#0#")
+           (,#'dired-flag-backup-files nil nil "Da/1~" "Dc/1~")
+           (,#'dired-flag-auto-save-files nil nil "Da/#0#" "Dc/#0#")
+           (,(keys #'dired-flag-files-regexp "5") nil nil "Da/5" "Dc/5")
+           (,(keys #'dired-mark-files-regexp "5") nil nil "*a/5" "*c/5")
+           (,(keys #'dired-mark-directories nil) nil nil "*a" "*b" "*c" "*a/2dir" "*c/2dir")
+           (,(keys #'dired-mark-symlinks nil) nil nil "*a/4link" "*c/4link")
+           (,(keys #'dired-mark-executables nil) nil nil "*a/5" "*c/5")
+           (,(lambda () (dired-goto-subdir (expand-file-name "b")) (dired-mark nil t)) nil nil)
+           (,(lambda () (should (equal (length (dired-map-over-marks (dired-get-filename) 2)) 2))) "a/5" "c/1~")
+           (,(keys #'dired-next-dirline 1) "a/2dir" "c/2dir")
+           (,(keys #'dired-prev-dirline 1) "c/2dir" "a/2dir")))
+      (ert-info ((format "%S from %s" command start))
+        (should (equal (dired-listing-tests--marks start command) expected))))))
+
+(ert-deftest dired-hidden-marks-are-passed-by-and-all-taken-away ()
+  (should (equal (dired-listing-tests--marks
+                  nil (lambda ()
+                        (let ((toggle (lambda () (dired-goto-subdir (expand-file-name "b")) (dired-hide-subdir 1))))
+                          (funcall toggle)
+                          (dolist (file '("b/5" "c/5")) (dired-goto-file (expand-file-name file)) (dired-mark 1))
+                          (funcall toggle)
+                          (dired-goto-file (expand-file-name "a/5"))
+                          (dired-next-marked-file 1)
+                          (dired-unmark-all-marks)
+                          (should-not (save-excursion (goto-char (point-min)) (re-search-forward dired-re-mark nil t))))))
+                 '("c/5"))))
+
+(ert-deftest dired-unmarking-backward-never-ends-on-the-heading ()
+  (dolist (dired-movement-style '(nil bounded-files))
+    (should (equal (dired-listing-tests--marks "a" (lambda () (dotimes (_ 2) (dired-unmark-backward 1)))) '("a")))))
+
+(ert-deftest dired-parent-in-heading-is-the-whole-name ()
+  (ert-with-temp-directory root
+    :suffix ""
+    (let ((empty (expand-file-name "a:b/empty/" root)))
+      (make-directory empty t)
+      (dolist (dired-hide-details-hide-absolute-location '(nil t))
+        (with-current-buffer (dired-noselect empty)
+          (unwind-protect
+              (if dired-hide-details-hide-absolute-location (should-not (invisible-p (point)))
+                (should (looking-at-p "a:b/empty:")))
+            (kill-buffer)))))))
 
 ;;; dired-listing-tests.el ends here
