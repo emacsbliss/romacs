@@ -25,7 +25,7 @@
              dir)
     :body (romacs-list-rows-sort 0)
     :cleanup (unwind-protect
-                 (unless (= n (car (funcall (romacs-rows-source-nth romacs-list-rows--source)
+                 (unless (= n (car (funcall (romacs-rows-source-nth (romacs-list-rows-source))
                                             (romacs-list-rows-view) 1)))
                    (error "First row should have label Node 00000"))
                (funcall (plist-get paint :cleanup) n it))))

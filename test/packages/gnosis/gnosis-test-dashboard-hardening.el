@@ -66,6 +66,34 @@
     (should (eq 'right (plist-get (nthcdr 3 column) :align)))
     (should (>= (nth 2 column) (+ 3 (length name))))))
 
+(ert-deftest gnosis-dashboard-count-manual-width ()
+  "Manual edits keep their widths across sorts while other counts still fit."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--counts-fixture)
+    (gnosis-test-dashboard--with-view
+      (let ((width 34))
+        (cl-letf (((symbol-function 'romacs-list-columns) (lambda (_buffer) width)))
+          (gnosis-dashboard-output-nodes)
+          (move-to-column 3)
+          (call-interactively (key-binding (kbd "{")))
+          (should (= 4 (caddar romacs-list-rows-columns)))
+          (romacs-list-rows-sort 1)
+          (should (= 4 (caddar romacs-list-rows-columns)))
+          (gnosis-test-dashboard--count-arrow "Links" ?▼)
+          (setq width 120)
+          (funcall romacs-list-fit-function)
+          (let ((wide (caddar romacs-list-rows-columns)))
+            (should (> wide 5))
+            (move-to-column 3)
+            (call-interactively (key-binding (kbd "}")))
+            (romacs-list-rows-sort 2)
+            (should (= (1+ wide) (caddar romacs-list-rows-columns)))
+            (gnosis-test-dashboard--count-arrow "Backlinks" ?▼))
+          (setq width 34)
+          (funcall romacs-list-fit-function)
+          (should (= 5 (caddar romacs-list-rows-columns)))
+          (gnosis-test-dashboard--count-arrow "Backlinks" ?▼))))))
+
 (ert-deftest gnosis-dashboard-count-sort-arrows ()
   "Show count sort arrows after opening, sorting and narrowing a table."
   (gnosis-test-with-db
@@ -430,6 +458,29 @@
       (gnosis-test-dashboard--delete-pair 5 4)
       (should (equal '(1 2 3) (gnosis-dashboard--shown-ids)))
       (should (= 2 (gnosis-dashboard--row-id))))))
+
+(ert-deftest gnosis-dashboard-hardening-rank-format-quit ()
+  "An interrupted page leaves the displayed ranks usable for multi-delete."
+  (dolist (stage '(gnosis-dashboard--themata-cells romacs-insert-rows))
+    (ert-info ((symbol-name stage))
+      (gnosis-test-with-db
+        (gnosis-test-dashboard--rank-fixture)
+        (gnosis-test-dashboard--with-view
+          (gnosis-dashboard-view-all-themata)
+          (romacs-list-rows-sort 2)
+          (gnosis-dashboard--goto-id 4)
+          (let ((cache gnosis-dashboard--rank-cache)
+                (pos (point)) (text (buffer-string)))
+            (should cache)
+            (cl-letf (((symbol-function stage) (lambda (&rest _) (signal 'quit nil))))
+              (should (eq 'quit (condition-case nil (romacs-list-rows-sort 0) (quit 'quit)))))
+            (should (= pos (point)))
+            (should (equal-including-properties text (buffer-string)))
+            (should (equal '("Answer") (gnosis-test-dashboard--sort-key)))
+            (should (eq cache gnosis-dashboard--rank-cache)))
+          (gnosis-test-dashboard--delete-pair 5 4)
+          (should (equal '(1 2 3) (gnosis-dashboard--shown-ids)))
+          (should (= 2 (gnosis-dashboard--row-id))))))))
 
 (ert-deftest gnosis-dashboard-hardening-rank-quit ()
   "Quitting during key generation preserves the old page and permits a retry."

@@ -168,7 +168,9 @@ With prefix arg, prompt for count.  Default 0 (never reviewed)."
   :keymap gnosis-dashboard-themata-mode-map
   :interactive nil
   (gnosis-dashboard--rows-setup)
-  (gnosis-dashboard--fit-rows #'gnosis-dashboard--compute-column-format))
+  (gnosis-dashboard--fit-rows #'gnosis-dashboard--compute-column-format)
+  (add-hook 'romacs-list-rows-after-install-functions #'gnosis-dashboard--install-ranks nil t)
+  (add-hook 'romacs-list-rows-cut-hook #'gnosis-dashboard--discard-ranks nil t))
 
 (defconst gnosis-dashboard--link-regexp "\\[\\[[^]]+\\]\\[\\(.*?\\)\\]\\]"
   "An Org link, its description in group 1.")
@@ -262,6 +264,22 @@ scheduled."
   "Last (DB SUBSET ORDER STAMP ROWS SOURCE) for a text sort.
 SUBSET is immutable.  A different list means a different request.")
 
+(defvar-local gnosis-dashboard--pending-ranks nil
+  "Ranks shared by reads for a page that has not been installed yet.")
+
+(defun gnosis-dashboard--discard-ranks ()
+  "Discard a candidate order without changing the displayed deletion anchors."
+  (setq gnosis-dashboard--pending-ranks nil))
+
+(defun gnosis-dashboard--install-ranks (stamp)
+  "Publish the ranks matching the installed view and its day and SQL STAMP."
+  (let ((cache gnosis-dashboard--pending-ranks))
+    (when (and cache (eq gnosis-dashboard--database (car cache))
+               (equal (car (plist-get (romacs-list-rows-view) :order)) (nth 2 cache))
+               (equal (cdr-safe stamp) (nth 3 cache)))
+      (setq gnosis-dashboard--rank-cache cache))
+    (gnosis-dashboard--discard-ranks)))
+
 (defun gnosis-dashboard--sorted-ids (db ids order)
   "Read just the IDs and ORDER's field from DB for IDS, breaking ties by ID."
   (pcase-let* ((`(,_ ,column ,cell) (assq (car order) gnosis-dashboard--text-columns))
@@ -280,13 +298,13 @@ SUBSET is immutable.  A different list means a different request.")
 
 (defun gnosis-dashboard--ranks (db ids order)
   "Return the current text sort cache for DB, IDS and ORDER."
-  (let ((stamp (romacs-rows-sql-stamp db))
-        (cache gnosis-dashboard--rank-cache))
-    (if (and (eq db (car cache)) (eq ids (nth 1 cache))
-             (equal order (nth 2 cache)) (equal stamp (nth 3 cache)))
-        cache
-      (let ((rows (gnosis-dashboard--sorted-ids db ids order)))
-        (list db ids order stamp rows (romacs-rows-sequence rows))))))
+  (let ((stamp (romacs-rows-sql-stamp db)))
+    (or (seq-find (lambda (cache)
+                    (and (eq db (car cache)) (eq ids (nth 1 cache))
+                         (equal order (nth 2 cache)) (equal stamp (nth 3 cache))))
+                  (list gnosis-dashboard--rank-cache gnosis-dashboard--pending-ranks))
+        (let ((rows (gnosis-dashboard--sorted-ids db ids order)))
+          (list db ids order stamp rows (romacs-rows-sequence rows))))))
 
 (defun gnosis-dashboard--rank-page (db ids order anchor n)
   "Fetch N rows of IDS in text ORDER at ANCHOR from DB.
@@ -307,8 +325,7 @@ so even a filtered page can resume from its last examined row."
       (user-error "Themata changed while sorting, refresh the dashboard"))
     (plist-put page :less (plist-get span :less))
     (plist-put page :more (plist-get span :more))
-    ;; A failed sort leaves the old page and its deletion anchors in use.
-    (setq gnosis-dashboard--rank-cache cache)
+    (setq gnosis-dashboard--pending-ranks cache)
     page))
 
 (defun gnosis-dashboard--themata-orders (db ids)
@@ -336,6 +353,7 @@ so even a filtered page can resume from its last examined row."
           (lambda (changed)
             (setq ids gnosis-dashboard-themata-current-ids
                   gnosis-dashboard--rank-cache nil)
+            (gnosis-dashboard--discard-ranks)
             (when change (funcall change changed))))
     sql))
 

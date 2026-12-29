@@ -12,9 +12,9 @@
   (scaling-probe gnosis-dashboard-sorted-page :n 5000 :k 10 :slope 20
     :setup (let ((dir (funcall (plist-get sort-probe :setup) n)))
              (funcall (plist-get sort-probe :body) n dir)
-             (list dir (cons 'after (funcall (romacs-rows-source-nth romacs-list-rows--source)
+             (list dir (cons 'after (funcall (romacs-rows-source-nth (romacs-list-rows-source))
                                              (romacs-list-rows-view) (/ n 2)))))
-    :body (let* ((page (romacs-rows-ask romacs-list-rows--source (romacs-list-rows-view)
+    :body (let* ((page (romacs-rows-ask (romacs-list-rows-source) (romacs-list-rows-view)
                                         (cadr it) 60 #'ignore))
                  (rows (plist-get page :rows)))
             (unless (and (= 60 (length rows))
