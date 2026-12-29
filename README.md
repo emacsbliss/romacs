@@ -80,7 +80,7 @@ Apple Silicon only. See the
 ### Windows
 
 See [romacs-windows](https://github.com/fatfingererr/romacs-windows),
-a downstream port by @fatfingererr.
+a downstream port by @fatfingererr
 
 ## Romacs 101
 
