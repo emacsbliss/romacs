@@ -5,7 +5,7 @@
 //! Operates strictly on plain IDs, dimensions and node snapshots — no VM,
 //! Lisp values, or GC.
 mod plan;
-pub use plan::{CellRoom, PlacedRect, PlanError, PlanNode, cell_fits, fit_extent, growth_shares, least_extent, plan_subtree_geometry};
+pub use plan::{CellRoom, PlacedRect, PlanError, PlanNode, cell_fits, divide_extent, fit_extent, growth_shares, least_extent, plan_subtree_geometry};
 
 /// Canonical character cell metrics (line height and column width in pixels).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,12 @@ impl CellSize {
             SplitAxis::Horizontal => 2 * self.column,
             SplitAxis::Vertical => self.line,
         }
+    }
+
+    /// Whether a window rectangle of `width` x `height` satisfies the safe minimum.
+    #[must_use]
+    pub const fn is_safe_window(self, width: u32, height: u32) -> bool {
+        width >= self.min_window_extent(SplitAxis::Horizontal) && height >= self.min_window_extent(SplitAxis::Vertical)
     }
 
     /// Canonical cell unit along `axis`.

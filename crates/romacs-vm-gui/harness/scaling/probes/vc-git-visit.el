@@ -30,6 +30,7 @@
            (list dir home nil))
   :body (let* ((dir (nth 0 it))
                (vc-handled-backends '(Git))
+               (vc-check-on-visit t)
                (spawns 0)
                (orig (symbol-function #'process-file))
                (bufs nil))

@@ -16,6 +16,7 @@
           (home (file-name-as-directory (make-temp-file "vc-git-visit-home-" t)))
           (default-directory ,dir)
           (vc-handled-backends '(Git))
+          (vc-check-on-visit t)
           (process-environment
            (append (list (concat "HOME=" (directory-file-name home))
                          "GIT_CONFIG_GLOBAL=/dev/null"

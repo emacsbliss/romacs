@@ -161,7 +161,8 @@ fn a_fixed_window_has_its_height_back_under_a_tall_mini_window() {
 }
 
 /// window.el says once that a frame is clipped, whatever is typed in it, and
-/// is asked again as its windows no longer have to keep their size.
+/// is asked again as its windows no longer have to keep their size. What
+/// changes while it is clipped is told once.
 #[test]
 fn a_clipped_frame_is_fit_again_only_once_its_windows_changed() {
     let mut vm = session();
@@ -176,7 +177,20 @@ fn a_clipped_frame_is_fit_again_only_once_its_windows_changed() {
     }
     assert_eq!(vm.eval_source("asked").unwrap().as_integer(), Ok(1));
     assert_eq!(vm.root_size(root), Some((1000, 800)));
+    // Its native window changes as its windows change places: each hook is
+    // run once for both, and for either alone.
+    vm.eval_source("(progn (require 'window-x) (setq told nil)
+        (dolist (hook '(window-size-change-functions window-state-change-functions window-configuration-change-hook window-state-change-hook))
+          (set-default hook (list (lambda (&rest _) (push hook told)))))
+        (romacs--run-window-change-functions))").unwrap();
+    for (height, flips, hooks) in [(180, true, 4), (170, false, 4), (170, true, 3), (170, false, 0)] {
+        vm.eval_source(&format!("(progn (setq told nil) (when {} (window-layout-flip-topdown (frame-root-window tested))))", if flips { "t" } else { "nil" })).unwrap();
+        resized(&mut vm, root, (1000, height));
+        let told = vm.eval_source("(prin1-to-string (progn (romacs--run-window-change-functions) (list (length told) (length (delete-dups (copy-sequence told))) (and (memq 'window-size-change-functions told) t))))").unwrap().display().unwrap();
+        assert_eq!(told, format!("\"({hooks} {hooks} {})\"", if hooks == 4 { "t" } else { "nil" }), "{height}, flipped: {flips}");
+        assert_eq!(vm.root_size(root), Some((1000, 800)));
+    }
     vm.eval_source("(with-current-buffer \"fixed\" (setq window-size-fixed nil))").unwrap();
     drawn(&mut vm, root);
-    assert_eq!(vm.root_size(root), Some((1000, 200)));
+    assert_eq!(vm.root_size(root), Some((1000, 170)));
 }

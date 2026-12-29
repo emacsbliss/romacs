@@ -8,7 +8,7 @@
 
 ;; GNU window.c's run_window_change_functions, which redisplay_internal
 ;; runs before each redisplay: what changed since the last run in each
-;; frame's windows (buffers, sizes, the selected window and frame) runs
+;; frame's windows (buffers, sizes, places, the selected window and frame) runs
 ;; `window-buffer-change-functions', `window-size-change-functions',
 ;; `window-selection-change-functions' and `window-state-change-functions',
 ;; buffer-locally with the window and then by default with the frame, then
@@ -26,11 +26,12 @@
 ;;; Code:
 
 (defvar romacs--window-change-record nil
-  "Per live frame, (FRAME OLD-SELECTED-WINDOW WINDOW-STATES), as
-window_change_record left them; each window state (WINDOW BUFFER
+  "Per live frame, (FRAME OLD-SELECTED-WINDOW WINDOW-STATES WIDTH HEIGHT),
+its native window's size last, as window_change_record left them; each window state (WINDOW BUFFER
 PIXEL-WIDTH PIXEL-HEIGHT BODY-PIXEL-WIDTH BODY-PIXEL-HEIGHT SCALE-BITS
-NUMBER-PIXELS).  A new device scale or a wider strip for line numbers
-is a size change even when the text stays the same width.")
+NUMBER-PIXELS PIXEL-LEFT PIXEL-TOP).  A new device scale or a wider
+strip for line numbers is a size change even when the text stays the
+same width.")
 
 (defvar romacs-device-scale-change-functions nil
   "Functions called with FRAME, OLD-SCALE and NEW-SCALE when the
@@ -137,8 +138,8 @@ window system has a device scale."
   "Make PLAN's calls, those `romacs--window-change-plan' found due, in
 order: a window's (local SYMBOL BUFFER WINDOW CHECK-LIVE) runs BUFFER's
 own SYMBOL functions with WINDOW, while it lives when CHECK-LIVE; a
-frame's (frame FRAME BUFFER SIZE SELECTION DELETED) its default ones
-for what changed.  Then `window-state-change-hook', when a frame's state
+frame's (frame FRAME BUFFER SIZE SELECTION DELETED MOVED) its default
+ones for what changed.  Then `window-state-change-hook', when a frame's state
 changed, and `romacs-device-scale-change-functions', when the scale did:
 a new scale is a size change in the plan, so only a size change looks."
   (let ((inhibit-redisplay t)
@@ -158,12 +159,14 @@ a new scale is a size change in the plan, so only a size change looks."
       (romacs--window-change-call #'run-hooks 'window-state-change-hook))
     (when size-change (romacs--device-scale-change))))
 
-(defun romacs--window-change-frame (frame buffer-change size-change selection-change deleted)
+(defun romacs--window-change-frame (frame buffer-change size-change selection-change deleted moved)
   "FRAME's default window change functions for what changed in its
-windows (BUFFER-CHANGE, SIZE-CHANGE, SELECTION-CHANGE, DELETED windows),
-then its `window-configuration-change-hook' when a window changed size
-or went; non-nil when `window-state-change-hook' is due."
-  (let ((state (or selection-change buffer-change deleted size-change)))
+windows (BUFFER-CHANGE, SIZE-CHANGE, SELECTION-CHANGE, DELETED windows,
+windows only MOVED), then its `window-configuration-change-hook' when a
+window changed size, moved or went; non-nil when
+`window-state-change-hook' is due.  A window that only moved has no size
+change: `window-state-change-functions' tell of it."
+  (let ((state (or selection-change buffer-change deleted size-change moved)))
     (when (or buffer-change deleted)
       (romacs--window-change-globally 'window-buffer-change-functions frame)
       (romacs--window-left frame))
@@ -173,7 +176,7 @@ or went; non-nil when `window-state-change-hook' is due."
       (romacs--window-change-globally 'window-selection-change-functions frame))
     (when state
       (romacs--window-change-globally 'window-state-change-functions frame))
-    (when (or size-change deleted)
+    (when (or size-change deleted moved)
       (romacs--run-window-configuration-change-hook frame))
     state))
 

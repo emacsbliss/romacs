@@ -1016,7 +1016,7 @@ This is an internal function used by Auto-Revert Mode."
     ;; want to reset the mode for VC, so we do it manually.
     (when (and (not auto-revert-tail-mode) (or revert auto-revert-check-vc-info))
       (let ((revert-buffer-in-progress t))
-        (vc-refresh-state)))))
+        (if auto-revert-check-vc-info (vc-refresh-state) (vc-visit-refresh))))))
 
 (defun auto-revert-tail-handler (size)
   (let ((modified (buffer-modified-p))

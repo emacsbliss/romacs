@@ -645,27 +645,20 @@ or nil once the echo area is cleared.")
 (defvar romacs--startup-read-prompt nil
   "During an initial keyboard read, its (ECHO . BUFFER) or nil.")
 
-(defun romacs-complete--fit-read (buffer root columns)
-  "Center BUFFER in ROOT and fit its wrapped rows at up to COLUMNS."
-  ;; Centered layers clamp their width to the root.  Measure the text
-  ;; only after placement so wrapping uses the actual child window.
-  (let* ((frame (romacs-layer-show buffer :root root :position 'center :columns columns
-                                   :parameters (romacs-layer-glass-parameters romacs-layer-glass)))
-         (height (cdr (window-text-pixel-size (frame-root-window frame))))
-         (rows (ceiling height (frame-char-height frame))))
-    (when (> rows (frame-height frame))
-      (romacs-layer-show buffer :root root :position 'center :columns columns :lines rows))))
+(defun romacs-complete--fit-read (buffer root)
+  "Center BUFFER in ROOT, as large as its text wrapped there."
+  (romacs-layer-show buffer :root root :position 'center
+                     :parameters (romacs-layer-glass-parameters romacs-layer-glass)))
 
 (defun romacs-complete--show-read (text)
   "Keep TEXT visible for the read even when notifications replace each other."
   (unless (buffer-live-p (cdr romacs--startup-read-prompt))
     (let* ((buffer (generate-new-buffer " *romacs-startup-prompt*"))
            (root (romacs-chrome-root-frame))
-           (columns (1+ (string-width text)))
            ;; A configure can arrive before input or during a nested read.
            (follow (lambda (frame)
                      (when (eq frame root)
-                       (romacs-complete--fit-read buffer root columns)))))
+                       (romacs-complete--fit-read buffer root)))))
       (setcdr romacs--startup-read-prompt buffer)
       (with-current-buffer buffer
         (setq-local mode-line-format nil header-line-format nil cursor-type nil)
@@ -675,7 +668,7 @@ or nil once the echo area is cleared.")
         (add-hook 'window-size-change-functions follow)
         (add-hook 'kill-buffer-hook
                   (lambda () (remove-hook 'window-size-change-functions follow)) nil t))
-      (romacs-complete--fit-read buffer root columns))))
+      (romacs-complete--fit-read buffer root))))
 
 (defun romacs-complete--read-ended (_symbol _value operation _where)
   "Release this read's buffer and child frame when OPERATION unbinds it."
@@ -742,7 +735,7 @@ Fido, Icomplete and Vertico off.  Enabling Vertico turns this mode off."
     (add-hook 'vertico-mode-hook #'romacs-complete--yield-to-vertico)
     (add-hook 'minibuffer-setup-hook #'romacs-complete--minibuffer-setup)
     (add-hook 'minibuffer-exit-hook #'romacs-complete--minibuffer-exit)
-    (add-hook 'window-size-change-functions #'romacs-complete--preview-resize)
+    (add-hook 'window-configuration-change-hook #'romacs-complete--preview-resize)
     (add-hook 'romacs-echo-area-functions #'romacs-complete--message)
     (advice-add 'romacs--cmd-error :before #'romacs-layer--note-command-error)
     (advice-add 'undefined :before #'romacs-layer--note-undefined)
@@ -755,7 +748,7 @@ Fido, Icomplete and Vertico off.  Enabling Vertico turns this mode off."
     (remove-hook 'after-make-frame-functions #'romacs-complete--host)
     (remove-hook 'minibuffer-setup-hook #'romacs-complete--minibuffer-setup)
     (remove-hook 'minibuffer-exit-hook #'romacs-complete--minibuffer-exit)
-    (remove-hook 'window-size-change-functions #'romacs-complete--preview-resize)
+    (remove-hook 'window-configuration-change-hook #'romacs-complete--preview-resize)
     (remove-hook 'romacs-echo-area-functions #'romacs-complete--message)
     (advice-remove 'romacs--cmd-error #'romacs-layer--note-command-error)
     (advice-remove 'undefined #'romacs-layer--note-undefined)

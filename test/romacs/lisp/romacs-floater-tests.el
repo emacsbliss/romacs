@@ -358,13 +358,18 @@ Binds `size', `pos', `scanned' and `romacs-layer-show-functions'."
                 ((symbol-function 'set-frame-position) (lambda (_f x y) (setq pos (list x y))))
                 ((symbol-function 'set-window-start) #'ignore)
                 ((symbol-function 'make-frame-visible) (lambda (f) (setf (nth 2 (assq f fs)) t)))
-                (orig-text-size (symbol-function 'romacs-layer--text-size))
-                ((symbol-function 'romacs-layer--text-size)
-                 (lambda (buf) (setq scanned (1+ scanned)) (funcall orig-text-size buf))))
+                ;; Ten pixels a character and 24 a line, as the frames say.
+                ((symbol-function 'buffer-text-pixel-size)
+                 (lambda (buffer _window x-limit y-limit)
+                   (let ((lines (split-string (string-trim-right (with-current-buffer buffer (buffer-string))) "\n")))
+                     (cons (min x-limit (* 10 (apply #'max (mapcar #'string-width lines)))) (min y-limit (* 24 (length lines)))))))
+                (orig-text-size (symbol-function 'romacs-layer-text-size))
+                ((symbol-function 'romacs-layer-text-size)
+                 (lambda (&rest args) (setq scanned (1+ scanned)) (apply orig-text-size args))))
        ,@body)))
 
 (ert-deftest romacs-layer-drawer-explicit-columns-skips-text-size ()
-  "A drawer with explicit `:columns' never calls `romacs-layer--text-size'."
+  "A drawer with explicit `:columns' never calls `romacs-layer-text-size'."
   (romacs-floater-tests--world (cons '(cw child nil nil) romacs-floater-tests--root)
       '((root nil t nil w1) (child root nil ((child-frame-border-width . 12)) cw)) 'w1
     (with-temp-buffer
@@ -388,13 +393,14 @@ Binds `size', `pos', `scanned' and `romacs-layer-show-functions'."
       (romacs-floater-tests--with-geometry
         (should (eq (romacs-layer-show (current-buffer) :position '(drawer left)) 'child))
         (should (= scanned 1))
-        (should (equal size '(250 1170 t)))
+        ;; The text's 25 columns and the wrap mark's.
+        (should (equal size '(260 1170 t)))
         (should (equal pos '(6 6)))
         ;; Explicit :lines without :columns still measures width.
         (should (eq (romacs-layer-show (current-buffer) :position '(drawer right) :lines 3) 'child))
         (should (= scanned 2))
-        (should (equal size '(250 1170 t)))
-        (should (equal pos '(1720 6)))))))
+        (should (equal size '(260 1170 t)))
+        (should (equal pos '(1710 6)))))))
 
 (ert-deftest romacs-layer-placement-aware-sizing-preserves-other-placements ()
   "Other placements keep measuring any omitted dimension they use."
@@ -403,7 +409,7 @@ Binds `size', `pos', `scanned' and `romacs-layer-show-functions'."
     (with-temp-buffer
       (insert "one\ntwo\nthree\nfour\n")
       (romacs-floater-tests--with-geometry
-        ;; `bottom' width follows frame: explicit :lines skips --text-size.
+        ;; `bottom' width follows frame: explicit :lines skips measuring.
         (should (eq (romacs-layer-show (current-buffer) :position 'bottom :lines 3) 'child))
         (should (= scanned 0))
         (should (equal size '(1964 72 t)))
@@ -418,12 +424,18 @@ Binds `size', `pos', `scanned' and `romacs-layer-show-functions'."
         (should (eq (romacs-layer-show (current-buffer) :position 'float :columns 30) 'child))
         (should (= scanned 3))
         (should (equal size '(300 96 t)))
+        ;; No more rows are read than fit with the spacing they have.
+        (let (asked)
+          (setq-local line-spacing 6)
+          (cl-letf (((symbol-function 'romacs-layer-text-size) (lambda (_buffer _columns lines &rest _) (setq asked lines) '(9 . 2))))
+            (romacs-layer-show (current-buffer) :position 'float :max-lines 100))
+          (should (= asked (/ (- 1200 24 (* 2 12)) (+ 24 6)))))
         ;; Direct placement accepts nil for frame-driven axis.
         (should (equal (romacs-layer--placement '(drawer left) 50 nil 12 'root) '(6 6 500 1170)))
         (should (equal (romacs-layer--placement 'bottom nil 3 12 'root) '(6 1104 1964 72)))))))
 
 (ert-deftest romacs-popup-drawer-display-buffer-skips-text-size ()
-  "The actual drawer path through `romacs-popup-drawer-display-buffer' skips `--text-size'."
+  "The actual drawer path through `romacs-popup-drawer-display-buffer' skips `romacs-layer-text-size'."
   (romacs-floater-tests--world (cons '(cw child nil nil) romacs-floater-tests--root)
       '((root nil t nil w1) (child root nil nil cw)) 'w1
     (with-temp-buffer
@@ -443,11 +455,28 @@ Binds `size', `pos', `scanned' and `romacs-layer-show-functions'."
             (should (equal pos '(6 6)))
             (should (equal keys-for (list buffer)))
             (should (equal (car win-params) '(cw mode-line-format none)))
-            ;; Right side with fractional width also skips --text-size.
+            ;; Right side with fractional width also skips measuring.
             (should (eq (romacs-popup-drawer-display-buffer buffer '((side . right) (window-width . 0.25))) 'cw))
             (should (= scanned 0))
             (should (equal size '(500 1170 t)))
             (should (equal pos '(1470 6)))))))))
+
+(ert-deftest romacs-layer-text-size-is-the-text-as-the-layer-wraps-it ()
+  "As wide as the longest line and the wrap mark's cell, at most the room; as
+tall as the lines are wrapped there, at most the rows asked for."
+  (with-temp-buffer
+    (romacs-layer-wrap-words)
+    (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame))
+      (cl-flet ((size (text columns &optional (lines 12))
+                  (erase-buffer) (insert text)
+                  (romacs-layer-text-size (current-buffer) columns lines)))
+        (should (equal (size "" 40) '(1 . 1)))
+        (should (equal (size "abc\nde\n" 40) '(4 . 2)))
+        (should (equal (size (concat (make-string 90 ?x) "\nshort\n") 40) '(40 . 4)))
+        ;; At words: five 41-column words in 80 columns take five rows, no wider.
+        (should (equal (size (string-join (make-list 5 (make-string 41 ?w)) " ") 80) '(43 . 5)))
+        ;; What the layer cannot show does not size it.
+        (should (equal (size (concat "abc\nde\nf\n" (make-string 30 ?x)) 40 3) '(4 . 3)))))))
 
 (provide 'romacs-floater-tests)
 ;;; romacs-floater-tests.el ends here

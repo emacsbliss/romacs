@@ -40,6 +40,8 @@ display a window of this frame shows the menu."
     (unwind-protect
         (cl-letf (((symbol-function 'display-graphic-p) #'always)
                   ((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 20)))
+                  ((symbol-function 'romacs-layer-text-size)
+                   (lambda (buffer &rest _) (cons 40 (with-current-buffer buffer (count-lines (point-min) (point-max))))))
                   ((symbol-function 'romacs-popup-hide) (lambda (&rest _) (ignore-errors (delete-window window))))
                   ((symbol-function 'romacs-popup-show)
                    (lambda (_ buffer &rest _)

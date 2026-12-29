@@ -57,12 +57,14 @@ visited file is checked against it before that."
   (add-hook 'kill-buffer-hook #'romacs-media-preview-clear nil t)
   (add-hook 'change-major-mode-hook #'romacs-media-preview-clear nil t))
 
-(defun romacs-media-preview-image (image)
-  "Insert IMAGE as a still, allowing playback of GIFs on request."
+(defun romacs-media-preview-image (image &optional slice)
+  "Insert IMAGE as a still, allowing playback of GIFs on request.
+SLICE is the part of it to show, as `insert-image' takes it."
   (let ((start (point)))
-    (insert-image image " ")
+    (insert-image image " " nil slice)
     (when (eq (plist-get (cdr image) :type) 'gif)
-      (romacs-media-preview--own (get-text-property start 'display)))))
+      (let ((shown (get-text-property start 'display)))
+        (romacs-media-preview--own (if slice (cadr shown) shown))))))
 
 (defun romacs-media-preview-insert (file width height hint)
   "Insert a player for FILE fitting WIDTH by HEIGHT pixels with HINT."

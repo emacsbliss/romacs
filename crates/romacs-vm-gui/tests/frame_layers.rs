@@ -68,6 +68,10 @@ fn layers_follow_the_selected_top_level_frame() {
                   buf (get-buffer-create \" *layer-probe*\")
                   L1 (romacs-layer--frame buf)))").unwrap();
         assert_eq!(printed(vm, "(list (eq (frame-parent L1) F) (eq (romacs-layer--frame buf) L1))"), "(t t)");
+        // Asked only for its size over the other, it stays where it is.
+        assert_eq!(printed(vm, "(progn (make-frame-visible L1) (romacs-layer-text-size buf 40 5 G) (and (frame-live-p L1) (frame-visible-p L1) t))"), "t");
+        // Hidden there, it is measured in the fonts of the one it is for.
+        assert_eq!(printed(vm, "(progn (make-frame-invisible L1) (romacs-layer-text-size (buffer-name buf) 40 5 G) (eq (frame-parent (gethash buf romacs-layer--frames)) G))"), "t");
         assert_eq!(printed(vm, "(progn (select-frame G) (setq L2 (romacs-layer--frame buf)) (list (eq (frame-parent L2) G) (frame-live-p L1)))"),
                    "(t nil)");
         assert_eq!(printed(vm, "(progn (select-frame F) (setq C1 (romacs-complete--frame))
@@ -88,6 +92,54 @@ fn layers_follow_the_selected_top_level_frame() {
         assert_eq!(printed(vm, "(progn (romacs-complete-mode -1)
             (list (frame-live-p C1) (frame-live-p C2)
                   (romacs--minibuffer-host F) (romacs--minibuffer-host G)))"), "(nil nil nil nil)");
+    });
+}
+
+/// What a field says beside its input has the room of its own minibuffer's
+/// window, whichever frame changed or is selected: a toast that comes leaves
+/// the hint as long, a split of another top-level frame leaves the note where
+/// it is, as does a count that comes while that one is selected. A panel that
+/// alone got another width has it drawn for that.
+#[test]
+fn a_field_is_drawn_for_its_own_window_whichever_frame_changed() {
+    on_loadup(|vm| {
+        vm.eval_source("(progn (require 'romacs-complete) (require 'romacs-ui-field-read)
+            ;; This display has no fonts to measure, and nothing is read.
+            (fset 'default-font-width #'frame-char-width)
+            (fset 'minibuffer-prompt (lambda () \"> \"))
+            (setq F (selected-frame) G (make-frame '((name . \"two\") (width . 60))) C (romacs-complete--frame) M (minibuffer-window))
+            (set-frame-size C 900 40 t)
+            (set-window-buffer M (get-buffer-create \" *field-probe*\"))
+            (defun said ()
+              (with-current-buffer (window-buffer M)
+                (list (mapcar (lambda (o) (overlay-get o 'after-string)) romacs-ui-field--overlays)
+                      (and romacs-ui-field--note (overlay-get romacs-ui-field--note 'after-string)))))
+            (defun told (change)
+              (romacs--run-window-change-functions)
+              (setq runs 0)
+              (eval change t)
+              (romacs--run-window-change-functions)
+              (said))
+            (add-hook 'window-configuration-change-hook (lambda () (setq runs (1+ runs))))
+            (with-current-buffer (window-buffer M)
+              (setq romacs-ui-field--window M
+                    romacs-ui-field--how (list :hint (lambda () (format \"room %d\" (romacs-ui-field-room)))
+                                               :note (lambda () '(\"30 results\" . 20))))
+              (romacs-ui-field--refit (selected-window))
+              (romacs-ui-field--draw))
+            (setq S (told nil)))").unwrap();
+        assert_eq!(printed(vm, "(list (stringp (caar S)) (stringp (cadr S)))"), "(t t)");
+        // A toast's frame, a split of G, a count while G is selected.
+        assert_eq!(printed(vm, "(let ((same (lambda (now) (and (equal-including-properties S now) (eq (selected-frame) F)
+                                                    (eq (selected-window) (frame-first-window F))))))
+            (list (funcall same (told '(make-frame `((parent-frame . ,F) (minibuffer . ,M) (width . 5) (height . 1)))))
+                  (funcall same (told '(split-window (frame-root-window G))))
+                  (funcall same (progn (with-selected-frame G (with-current-buffer (window-buffer M) (romacs-ui-field-draw-note))) (said)))))"),
+            "(t t t)");
+        // The hook ran for the split, and drawing in it is no change of its own.
+        assert_eq!(printed(vm, "(list (progn (told '(split-window (frame-root-window G))) runs) (progn (told nil) runs))"), "(1 0)");
+        assert_eq!(printed(vm, "(let ((now (told '(set-frame-size C 700 40 t))))
+            (list (substring-no-properties (caar now)) (stringp (cadr now)) (equal-including-properties (cadr S) (cadr now))))"), "(\"room 64\" t nil)");
     });
 }
 
@@ -163,20 +215,41 @@ fn what_floats_over_clipped_windows_stays_in_the_native_window() {
                                 (frame-list))))
             (defun outside (width height floats)
               (delq nil (mapcar (lambda (f) (and (or (> 0 (car f)) (> 0 (cadr f)) (> (+ (car f) (nth 2 f)) width) (> (+ (cadr f) (nth 3 f)) height)) f)) floats)))
+            (require 'romacs-attach)
+            (require 'which-key)
+            (defun shown (kind)
+              (let ((buffer (get-buffer-create "popup")))
+                (with-current-buffer buffer (erase-buffer) (dotimes (_ 60) (insert (make-string 100 ?x) "\n")))
+                (romacs-popup-show kind buffer)
+                (prog1 (floats) (romacs-popup-hide buffer))))
+            (defun viewed ()
+              (setq romacs-attach--view (list :thing FILE :siblings nil :context nil :zoom 1.0))
+              (romacs-attach--view-show)
+              (prog1 (floats) (romacs-popup-hide romacs-attach--view-buffer)))
+            (defun keyed ()
+              (let ((map (make-sparse-keymap)) (which-key-popup-type 'custom)
+                    (which-key-custom-show-popup-function #'romacs-popup-which-key-show)
+                    (which-key-custom-hide-popup-function #'romacs-popup-which-key-hide)
+                    (which-key-custom-popup-max-dimensions-function #'romacs-popup-which-key-max-dimensions))
+                (dotimes (i 60) (define-key map (vector (+ ?A i)) (cons (format "a long command %d" i) #'ignore)))
+                (which-key--create-buffer-and-show nil map nil "keys")
+                (prog1 (floats) (which-key--hide-popup))))
             (defun prompted ()
               (catch 'placed
                 (minibuffer-with-setup-hook
                     (:append (lambda () (run-hooks 'post-command-hook) (throw 'placed (floats))))
-                  (completing-read "M-x " '("one" "two"))))))"#).unwrap();
+                  (completing-read "M-x " '("one" "two"))))))"#.replace("FILE", &format!("{:?}", concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs"))).as_str()).unwrap();
         for (width, height) in [(280, 650), (240, 650), (240, 200)] {
             vm.eval_source(r#"(romacs-layer-toast "a message")"#).unwrap();
             resized(vm, width, height);
             assert_eq!(vm.root_size(root).unwrap().0, 1200, "its width is clipped");
             for (what, form) in [("a toast", "(floats)"), ("a prompt", "(prompted)"),
+                                 ("the attachment viewer", "(viewed)"), ("a drawer", "(shown 'drawer)"), ("which-key's page", "(keyed)"),
                                  ("a layer in the middle", "(progn (romacs-layer-show \"wide\" :position 'center :columns 10 :lines 2) (floats))"),
                                  ("one at the bottom", "(progn (romacs-layer-show \"wide\" :position 'bottom :lines 2) (prog1 (floats) (romacs-layer-hide \"wide\")))")] {
                 let floats = printed(vm, &format!("(let ((floats {form})) (list (length floats) (outside {width} {height} floats) floats))"));
-                assert!(floats.contains(" nil (") && !floats.starts_with("(0"), "{what} at {width}x{height}: {floats}");
+                // A prompt puts the toast away (`romacs-complete'), so each shows alone.
+                assert!(floats.starts_with("(1 nil "), "{what} at {width}x{height}: {floats}");
             }
         }
     });

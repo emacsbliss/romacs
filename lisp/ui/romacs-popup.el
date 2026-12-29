@@ -21,7 +21,7 @@
 (require 'romacs-grid)
 (require 'romacs-popup-view)
 
-(add-hook 'romacs-chrome-faces-functions #'romacs-popup--key-spec)
+(add-hook 'romacs-chrome-faces-functions #'romacs-popup--key-spec 10) ; once the rules have their colour
 
 ;;;; Menu geometry
 
@@ -39,14 +39,18 @@
 \(COLUMNS . ROWS): the frame's text area below its top chrome and above
 `romacs-chrome-bottom', less the kind's padding each side and
 `romacs-layer-margin' (above it `romacs-layer-float-gap'), in the
-frame's columns and lines."
+frame's columns and lines.  A `viewer' has the columns `center' grants, and
+the rows it leaves below the top chrome with as much free at the bottom, a
+fraction kept: its own gap is one."
   (let* ((root (romacs-chrome-root-frame))
-         (padding (romacs-popup--padding kind))
-         (inset (* 2 (+ padding romacs-layer-margin))))
-    (cons (max 1 (/ (- (frame-text-width root) inset) (frame-char-width root)))
-          (max 1 (/ (- (romacs-chrome-bottom root) (romacs-chrome-top root)
-                       (* 2 padding) romacs-layer-margin (romacs-layer-float-gap root))
-                    (frame-char-height root))))))
+         (padding (romacs-popup--padding kind)) (top (romacs-chrome-top root)) (viewer (eq kind 'viewer))
+         (width (if viewer (nth 2 (romacs-layer--placement 'center (frame-width root) 1 padding root))
+                  (- (frame-text-width root) (* 2 (+ padding romacs-layer-margin))))))
+    (cons (max 1 (/ width (frame-char-width root)))
+          (max 1 (/ (- (if viewer (- (frame-native-height root) top)
+                         (- (romacs-chrome-bottom root) romacs-layer-margin (romacs-layer-float-gap root)))
+                       top (* 2 padding))
+                    (if viewer (float (frame-char-height root)) (frame-char-height root)))))))
 
 (defun romacs-popup-window-columns (kind window)
   "The columns a KIND menu at WINDOW's bottom has for its text: the
@@ -59,15 +63,6 @@ window's text area less the padding and `romacs-layer-margin' each side."
   "The columns a `panel' menu's text can fill (`romacs-popup-room'),
 less the one a fringe-less window keeps for its continuation glyph."
   (max 1 (1- (car (romacs-popup-room 'panel)))))
-
-(defun romacs-popup-measure-lines (buffer columns max-lines)
-  "Size BUFFER's layer to COLUMNS and measure its rows, up to MAX-LINES.
-The last column is reserved for the continuation glyph."
-  (let* ((root (romacs-chrome-root-frame))
-         (frame (romacs-layer--frame buffer root)))
-    (set-frame-size frame (* columns (frame-char-width root)) (frame-text-height frame) t)
-    (let ((romacs-layer-toast-lines max-lines))
-      (romacs-layer--toast-lines frame (with-current-buffer buffer (buffer-string)) (max 1 (1- columns))))))
 
 ;;;; Showing and dismissing menus
 
@@ -223,14 +218,14 @@ its MESSAGE (shown once, here, while the hints show)."
   (romacs-popup-hide (romacs-popup--hints-buffer)))
 
 (defun romacs-popup--hints-follow (frame)
-  "After a change to FRAME's windows (the selection, a size), reconcile
-the shown hints when FRAME is the root frame."
+  "After a change to FRAME's windows (the selection, a size, a place),
+reconcile the shown hints when FRAME is the root frame."
   (when (and romacs-popup--hints-shown (eq frame (romacs-chrome-root-frame)))
     (romacs-popup--hints-schedule)))
 
 (defun romacs-popup--hints-follow-hooks (on)
   "Follow window changes while hints show (ON), else not."
-  (dolist (hook '(window-selection-change-functions window-size-change-functions))
+  (dolist (hook '(window-selection-change-functions window-state-change-functions))
     (if on (add-hook hook #'romacs-popup--hints-follow) (remove-hook hook #'romacs-popup--hints-follow))))
 
 (defun romacs-popup--hints-cancel ()
@@ -653,11 +648,11 @@ it shows (ON), else not."
   (if on
       (progn (add-hook 'romacs--key-read-functions #'romacs-popup--card-hide)
              (add-hook 'window-selection-change-functions #'romacs-popup--card-follow)
-             (add-hook 'window-size-change-functions #'romacs-popup--card-follow)
+             (add-hook 'window-state-change-functions #'romacs-popup--card-follow)
              (add-function :after after-focus-change-function #'romacs-popup--card-hide))
     (remove-hook 'romacs--key-read-functions #'romacs-popup--card-hide)
     (remove-hook 'window-selection-change-functions #'romacs-popup--card-follow)
-    (remove-hook 'window-size-change-functions #'romacs-popup--card-follow)
+    (remove-hook 'window-state-change-functions #'romacs-popup--card-follow)
     (remove-function after-focus-change-function #'romacs-popup--card-hide)))
 
 (defun romacs-popup--card-record (prefix title)
@@ -705,11 +700,11 @@ macro plays, or one of which-key's explicit panels shows."
 ;;;; which-key's `custom' popup type (which-key.el `which-key-custom-*')
 
 (defun romacs-popup-which-key-show (dimensions)
-  "Show which-key's buffer as a `panel' menu as wide as its text, with
-the column a fringe-less window keeps for its continuation glyph;
-DIMENSIONS is (LINES . COLUMNS)."
-  (romacs-popup-show 'panel which-key--buffer :lines (car dimensions)
-                     :columns (1+ (car (romacs-layer--text-size which-key--buffer)))))
+  "Show which-key's buffer as a `panel' menu as wide as its text;
+DIMENSIONS is (LINES . COLUMNS), of lines that may be painted taller."
+  (pcase-let* ((`(,room . ,rows) (romacs-popup-room 'panel))
+               (`(,columns . ,lines) (romacs-layer-text-size which-key--buffer room rows)))
+    (romacs-popup-show 'panel which-key--buffer :columns columns :lines (max (car dimensions) lines))))
 
 (defun romacs-popup-which-key-hide ()
   "Hide which-key's panel or card: which-key is done with the prefix."
@@ -725,8 +720,12 @@ DIMENSIONS is (LINES . COLUMNS)."
     (romacs-popup-hide buffer)))
 
 (defun romacs-popup-which-key-max-dimensions (_selected-window-width)
-  "The most which-key's panel shows, as (LINES . COLUMNS)."
-  (cons romacs-layer-max-lines (romacs-popup-panel-columns)))
+  "The most which-key's panel shows, as (LINES . COLUMNS).
+They are as large as its faces, a column no narrower than the frame's."
+  (pcase-let* ((root (romacs-chrome-root-frame)) (cw (frame-char-width root))
+               (`(,width . ,height) (romacs-popup--faces-cell romacs-popup--which-key-faces)))
+    (cons (max 1 (min romacs-layer-max-lines (/ (* (cdr (romacs-popup-room 'panel)) (frame-char-height root)) height)))
+          (max 1 (/ (* (romacs-popup-panel-columns) cw) (max width cw))))))
 
 ;;;; Menus that take keys (romacs-floater.el)
 ;;
@@ -781,7 +780,7 @@ is `left' (default) or `right', `window-width' is a column count or
 fraction of the frame's width (default 56, clamped to the frame), and
 non-nil `footer' keeps BUFFER's `mode-line-format' pinned at the bottom
 as a glass footer (otherwise hidden).  Return its window, or nil."
-  (romacs-popup--style-drawer-bands buffer)
+  (romacs-popup-style-bands buffer)
   (let* ((side (or (alist-get 'side alist) 'left)) (width (or (alist-get 'window-width alist) 56))
          (columns (romacs-popup--drawer-columns (romacs-chrome-root-frame) width)))
     (when-let* ((frame (romacs-popup-show 'drawer buffer :anchor side :columns columns)))
