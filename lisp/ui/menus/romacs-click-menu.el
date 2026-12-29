@@ -232,7 +232,8 @@ Each line is that wide and ends in a blank, `romacs-click-menu--edge''s."
 (defvar-local romacs-click-menu--origin nil
   "The window and buffer the menu was asked for in, (WINDOW . BUFFER): what
 its items ask about the buffer, they ask of that one.")
-(defvar-local romacs-click-menu--above nil "The menus this submenu is in, innermost first: (ROWS . POINT).")
+(defvar-local romacs-click-menu--above nil
+  "The menus this submenu is in, innermost first: (ROWS . ROW), the row opened.")
 (defvar-local romacs-click-menu--now nil "The rows shown.")
 (defvar-local romacs-click-menu--choice nil "What was chosen, (CONTENT), or nil.")
 (defvar-local romacs-click-menu--selection nil "The overlay on the row the keys act on.")
@@ -310,36 +311,38 @@ right of it, above it when there is no room below, whole in the frame."
                 ((>= (- (cdr place) height) top) (- (cdr place) height))
                 (t (max top (- bottom height)))))))
 
-(defun romacs-click-menu--draw (rows room spare)
+(defun romacs-click-menu--draw (rows row room spare)
   "Fill the buffer with ROWS, SPARE columns narrower than ROOM at most.
+ROW is selected, or the first one can choose.
 Its (COLUMNS . LINES) as painted, a line more than ROOM's when it is cut."
   (let ((text (romacs-click-menu--text rows (- (car room) spare))) (inhibit-read-only t))
     (erase-buffer)
     (insert (car text))
+    (goto-char (or (and row (text-property-any (point-min) (point-max) 'romacs-click-menu-row row)) (point-min)))
+    (unless (romacs-click-menu--here) (romacs-click-menu--step 1))
+    ;; Before it is measured: its face may be taller.
+    (romacs-click-menu--follow)
     (cons (cdr text) (cdr (romacs-layer-text-size (current-buffer) (cdr text) (1+ (cdr room)))))))
 
-(defun romacs-click-menu--show (rows &optional point)
-  "Show ROWS in the menu's buffer, current, with point at POINT or on the
-first row one can choose.  Its frame, or nil."
+(defun romacs-click-menu--show (rows &optional row)
+  "Show ROWS in the menu's buffer, current, with ROW selected or the first
+one can choose.  Its frame, or nil."
   (let* ((root (romacs-chrome-root-frame)) (room (romacs-popup-room 'palette))
-         (size (romacs-click-menu--draw rows room 1)) (lines (min (cdr size) (cdr room)))
+         (size (romacs-click-menu--draw rows row room 1)) (lines (min (cdr size) (cdr room)))
          ;; A row's last column would be the continuation glyph's.  Where rows
          ;; are cut off, their mark (`romacs-click-menu--edge') has one too.
          (spare (if (< lines (cdr size)) 2 1))
-         (columns (+ spare (car (if (> (+ (car size) spare) (car room)) (romacs-click-menu--draw rows room spare) size))))
+         (columns (+ spare (car (if (> (+ (car size) spare) (car room)) (romacs-click-menu--draw rows row room spare) size))))
          (edges (* 2 (plist-get (alist-get 'palette romacs-popup-look) :padding))))
     (setq romacs-click-menu--now rows)
     (use-local-map (romacs-click-menu--map rows))
-    (goto-char (or point (point-min)))
-    (unless (romacs-click-menu--here) (romacs-click-menu--step 1))
-    (romacs-click-menu--follow)
     (when-let* ((frame (romacs-popup-show
                         'palette (current-buffer) :columns columns :lines lines :max-lines lines
                         :anchor (romacs-click-menu--at romacs-click-menu--place
                                                        (+ edges (* columns (frame-char-width root)))
                                                        (+ edges (* lines (frame-char-height root))))))
                 (window (get-buffer-window (current-buffer) frame)))
-      ;; It was made to measure the text, before point was on a row.
+      ;; It has a point of its own, from when it was made or last selected.
       (set-window-point window (point))
       ;; Its text is new, its start may not be.
       (romacs-click-menu--edges window (window-start window))
@@ -375,7 +378,7 @@ first row one can choose.  Its frame, or nil."
               (back (concat (alist-get 'back romacs-click-menu-glyphs "") " " (romacs-click-menu-row-label row))))
     (if-let* ((rows (romacs-click-menu--below row romacs-click-menu--origin)))
         (progn
-          (push (cons romacs-click-menu--now (point)) romacs-click-menu--above)
+          (push (cons romacs-click-menu--now row) romacs-click-menu--above)
           (romacs-click-menu--show `(,(romacs-click-menu--row :kind 'back :label back)
                                      ,(romacs-click-menu--row :kind 'rule) ,@(cdr rows)))
           ;; Off the way back, which comes first.

@@ -148,12 +148,15 @@ the choice behind it, it is that item's prefix."
                 (let (columns (label (make-string 16 ?a)))
                   (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(20 . 5)))
                             ((symbol-function 'romacs-layer-text-size)
-                             (lambda (_buffer width lines) (cons width (min lines (count-lines (point-min) (point-max))))))
+                             (lambda (_buffer width lines)
+                               ;; The selected row's face is a line taller.
+                               (cons width (min lines (+ (count-lines (point-min) (point-max))
+                                                         (length (overlays-in (point-min) (point-max))))))))
                             ((symbol-function 'romacs-popup-show) (lambda (&rest args) (setq columns (plist-get (cddr args) :columns)) nil)))
                     (romacs-click-menu--show (mapcar (lambda (_) (romacs-click-menu--row :kind 'item :label label)) (number-sequence 1 count))))
                   (list columns (and (string-search label (buffer-string)) t))))))
-    (should (equal (shown 5) '(20 t)))
-    (should (equal (shown 6) '(20 nil)))))
+    (should (equal (shown 4) '(20 t)))
+    (should (equal (shown 5) '(20 nil)))))
 
 (ert-deftest romacs-click-menu-stays-whole-in-the-frame ()
   (cl-letf (((symbol-function 'frame-pixel-width) (lambda (&rest _) 1000))
