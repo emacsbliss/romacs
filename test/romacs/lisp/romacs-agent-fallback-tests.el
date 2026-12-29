@@ -186,7 +186,25 @@ its old run gone and its new one not begun."
         (let ((stopped (romacs-agent-done-seq session)))
           (funcall cut session)
           (romacs-agent-fallback-tests--given-back session stopped))
-        (should-not told)))))
+        (should-not told)
+        ;; Its parent told it failed, a late start does not go on with it.
+        (when (eq cut 'ignore) (should-not (plist-get (romacs-agent-driver-state session) :renew-continuation)))))))
+
+(ert-deftest romacs-agent-fallback-a-new-harness-that-dies-is-one-failure ()
+  (dolist (event '((:type exit :status "the harness exited (1)") (:type unstarted :text "no such program")))
+    (romacs-agent-fallback-tests--with 'codex
+      (romacs-agent-fallback-tests--switch session)
+      (when (eq (plist-get event :type) 'exit)
+        (romacs-agent--raise session (list :type 'run :seq (cl-incf (romacs-agent-seq session)))))
+      (romacs-agent--raise session (append event (list :seq (cl-incf (romacs-agent-seq session)))))
+      (romacs-agent-fallback-tests--given-back session (romacs-agent-seq session)))))
+
+(ert-deftest romacs-agent-fallback-a-coordinator-s-older-end-stays-held ()
+  (romacs-agent-fallback-tests--with 'codex
+    (puthash session (list (romacs-agent-done-seq session) "interim" nil "m1") romacs-agent-tools--held)
+    (romacs-agent-fallback-tests--switch session)
+    (romacs-agent-tools--release-held session)
+    (should-not (gethash "lead" romacs-agent-tools--pending))))
 
 (ert-deftest romacs-agent-fallback-a-restart-keeps-a-switch-under-way ()
   (romacs-agent-fallback-tests--with 'codex

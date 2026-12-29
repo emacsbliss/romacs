@@ -88,17 +88,23 @@ AGAIN: its turn was itself a fallback's, so only those after its own."
     entry))
 
 (defun romacs-agent-fallback--given-up (session)
-  "SESSION does not go on: its parent has its stopped turn's end."
-  (when (romacs-agent-fallback--released session)
+  "SESSION does not go on: its parent has its stopped turn's end, or the
+newer one that its new harness, gone before a turn, left in its place."
+  (when-let* ((entry (romacs-agent-fallback--released session)))
     (dolist (item (cl-remove romacs-agent--fallback-continue (romacs-agent-queue session)
                              :key #'romacs-agent-item-own :test-not #'equal))
       (romacs-agent--dequeue session item))
-    (when (plist-get (romacs-agent-options session) :parent) (romacs-agent-tools--wake session))
+    (when (plist-get (romacs-agent-options session) :parent)
+      (when (> (or (caar (romacs-agent-ends session)) 0) (plist-get entry :seq))
+        (romacs-agent-tools--answer session (plist-get entry :seq)))
+      (romacs-agent-tools--wake session))
     (romacs-agent--changed session)))
 
 (defun romacs-agent-fallback--failed (session why)
-  "SESSION's switch from its stopped turn failed for WHY."
+  "SESSION's switch from its stopped turn failed for WHY.  Its parent, told
+so, may give the work to another: a late start does not go on with it."
   (when (gethash session romacs-agent--going-on)
+    (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :renew-continuation nil))
     (romacs-agent-fallback--given-up session)
     (romacs-agent--raise session (list :type 'error :text (format "Not switched to another model: %s" why)))))
 
@@ -153,11 +159,13 @@ its switch: its stopped turn is held as it was."
 
 (defun romacs-agent-fallback--follow (session entry event)
   "SESSION goes on as ENTRY says: EVENT may begin its turn, or stop that."
-  (cond ((or (eq (plist-get event :type) 'unstarted) (not (romacs-agent--limit-allowed-p session)))
-         (romacs-agent-fallback--given-up session))
+  (cond ((not (romacs-agent--limit-allowed-p session)) (romacs-agent-fallback--given-up session))
         ((eq (plist-get event :type) 'renewed) (romacs-agent-fallback--journaled session entry))
         ((and (not (plist-get entry :item)) (> (or (romacs-agent-input-seq session) 0) (plist-get entry :seq)))
-         (romacs-agent-fallback--taken session))))
+         (romacs-agent-fallback--taken session))
+        ;; Its new run never started, or ended with no turn begun.
+        ((or (eq (plist-get event :type) 'unstarted) (> (romacs-agent-done-seq session) (plist-get entry :seq)))
+         (romacs-agent-fallback--given-up session))))
 
 (defun romacs-agent-fallback--stopped (session)
   "SESSION's live turn was stopped by a cybersecurity filter: go on elsewhere.
