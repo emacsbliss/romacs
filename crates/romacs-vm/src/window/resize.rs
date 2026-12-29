@@ -82,7 +82,10 @@ impl Vm {
         // A default face refused for want of room may have it now.
         if before != host && let Some((revision, _)) = &mut self.window_state.measured { *revision = None; }
         let native = self.top_geometry(root)?;
-        if native.laid_out() == host { return self.lay_out_root(root, host, self.cell()); }
+        if native.laid_out() == host {
+            self.top_geometry_mut(root)?.failed = None;
+            return self.lay_out_root(root, host, self.cell());
+        }
         if native.failed.is_some() && native.failed == Some(self.facts(root)?.frame) { return Ok(()); }
         let mini = self.shrink_mini(root)?;
         // REENTRY(fit_root, clean): the sizes are plain; the frame is found again by its id after it

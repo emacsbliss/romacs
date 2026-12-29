@@ -184,7 +184,7 @@ fn a_clipped_frame_is_fit_once_its_windows_do() {
 }
 
 /// What Lisp sets on a window fails no redisplay, however wrong. window.el
-/// says so once, and is asked again at another size.
+/// says so once, and is asked again at another size, and back at this one.
 #[test]
 fn a_window_s_wrong_parameter_fails_no_redisplay() {
     let mut vm = session();
@@ -203,6 +203,9 @@ fn a_window_s_wrong_parameter_fails_no_redisplay() {
         assert_eq!((vm.root_size(root), vm.eval_source("asked").unwrap().as_integer()), (Some((1000, 800)), Ok(1)), "{wrong}");
         resized(&mut vm, root, (1000, 210));
         assert_eq!(vm.eval_source("asked").unwrap().as_integer(), Ok(2), "{wrong}");
+        resized(&mut vm, root, (1000, 800));
+        resized(&mut vm, root, (1000, 210));
+        assert_eq!(vm.eval_source("asked").unwrap().as_integer(), Ok(3), "{wrong}: back at the size it failed at");
     }
 }
 
