@@ -48,7 +48,8 @@ pub trait Masked {
 
 /// Monoidal seam-difference mask between two values of [`Runs`].
 ///
-/// Any key bit where `self` and `other` differ must be set in `diff_mask`.
+/// Any key bit where `self` and `other` differ must be set in `diff_mask`, so
+/// `diff_mask == 0` implies `self == other`.
 pub trait DiffMasked: Masked + Clone {
     fn diff_mask(&self, other: &Self) -> u64;
 
@@ -520,24 +521,84 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
     /// `intervals_equal` walk skips it.
     #[must_use]
     pub fn next_change(&self, at: usize, limit: usize) -> usize {
-        let Some((value, run)) = self.at(at) else { return limit };
-        let mut end = run.end;
-        while end < limit && let Some((next, run)) = self.at(end) && next == value {
-            end = run.end;
+        self.next_change_counted(at, limit).0
+    }
+
+    fn next_change_counted(&self, at: usize, limit: usize) -> (usize, usize) {
+        let len = self.len();
+        if at >= limit || at >= len {
+            return (limit, 0);
         }
-        end.min(limit)
+        let stop = limit.min(len);
+        if self.summary_changed_mask() == 0 {
+            return (stop, 0);
+        }
+        let Some(((value, run), next)) = self.at_with_next(at) else {
+            return (limit, 0);
+        };
+        if run.end >= stop {
+            return (stop, 0);
+        }
+        let Some((next_val, next_run)) = next else {
+            return (stop, 0);
+        };
+        if next_val != value {
+            return (next_run.start, 0);
+        }
+        if next_run.end >= stop {
+            return (stop, 0);
+        }
+        let (hit, visits) = self.find_byte_counted(
+            Dir::Forward,
+            next_run.end..stop,
+            |s| classify_value_unlike(s, value),
+            |v| v != value,
+        );
+        (hit.unwrap_or(stop), visits)
     }
 
     /// The last change of value before AT and after LIMIT, else LIMIT
     /// (`next_change` backwards).
     #[must_use]
     pub fn previous_change(&self, at: usize, limit: usize) -> usize {
-        let Some((value, run)) = at.checked_sub(1).and_then(|before| self.at(before)) else { return limit };
-        let mut start = run.start;
-        while start > limit && let Some((prev, run)) = self.at(start - 1) && prev == value {
-            start = run.start;
+        self.previous_change_counted(at, limit).0
+    }
+
+    fn previous_change_counted(&self, at: usize, limit: usize) -> (usize, usize) {
+        if at <= limit || at > self.len() || self.summary_changed_mask() == 0 {
+            return (limit, 0);
         }
-        start.max(limit)
+        let Some((value, run)) = self.at(at - 1) else {
+            return (limit, 0);
+        };
+        if run.start <= limit {
+            return (limit, 0);
+        }
+        let (hit, visits) = self.find_byte_counted(
+            Dir::Backward,
+            limit..run.start,
+            |s| classify_value_unlike(s, value),
+            |v| v != value,
+        );
+        (hit.unwrap_or(limit), visits)
+    }
+}
+
+/// Classify a subtree when searching for any run whose value differs from VALUE.
+/// A zero `changed_mask` proves every run in the subtree equals `sample` under
+/// `PartialEq`, regardless of plist order (`same_order`).
+fn classify_value_unlike<V: PartialEq>(
+    (summary, sample): (&RunSummary, &V),
+    value: &V,
+) -> SubtreeDecision {
+    if summary.changed_mask == 0 {
+        if sample == value {
+            SubtreeDecision::Skip
+        } else {
+            SubtreeDecision::AllMatch
+        }
+    } else {
+        SubtreeDecision::Descend
     }
 }
 
@@ -655,5 +716,174 @@ mod tests {
         let depth = runs.tree.depth();
         let count = runs.count();
         assert!(depth <= 6 * count.ilog2() as usize, "depth {depth} for {count} runs");
+    }
+
+    fn oracle_next_change<V: PartialEq + DiffMasked + Default>(runs: &Runs<V>, at: usize, limit: usize) -> usize {
+        let mut pos = 0usize;
+        let mut flat = Vec::new();
+        for (len, v) in runs.runs() {
+            flat.push((pos..pos + len, v));
+            pos += len;
+        }
+        let Some(idx) = flat.iter().position(|(r, _)| at >= r.start && at < r.end) else {
+            return limit;
+        };
+        let value = flat[idx].1;
+        let mut end = flat[idx].0.end;
+        let mut j = idx + 1;
+        while end < limit && j < flat.len() && flat[j].1 == value {
+            end = flat[j].0.end;
+            j += 1;
+        }
+        end.min(limit)
+    }
+
+    fn oracle_previous_change<V: PartialEq + DiffMasked + Default>(runs: &Runs<V>, at: usize, limit: usize) -> usize {
+        let Some(before) = at.checked_sub(1) else {
+            return limit;
+        };
+        let mut pos = 0usize;
+        let mut flat = Vec::new();
+        for (len, v) in runs.runs() {
+            flat.push((pos..pos + len, v));
+            pos += len;
+        }
+        let Some(idx) = flat.iter().position(|(r, _)| before >= r.start && before < r.end) else {
+            return limit;
+        };
+        let value = flat[idx].1;
+        let mut start = flat[idx].0.start;
+        let mut j = idx;
+        while start > limit && j > 0 && flat[j - 1].1 == value {
+            j -= 1;
+            start = flat[j].0.start;
+        }
+        start.max(limit)
+    }
+
+    #[test]
+    fn next_and_previous_change_match_linear_oracle_across_random_edits_and_permutations() {
+        use crate::props::{Key, PropSet, Typed, key_bit, tests::V};
+        let h1 = Key(32);
+        let h2 = (33..1024).map(Key).find(|&k| key_bit(k) == key_bit(h1)).expect("hash collision");
+        let make = |pairs: &[(Key, u32)]| {
+            pairs.iter().rev().fold(PropSet::default(), |s, &(k, v)| s.put(k, &V::N(v), &Typed::None))
+        };
+        let palette = [
+            PropSet::default(),
+            make(&[(Key(1), 1), (Key(2), 2)]),
+            make(&[(Key(2), 2), (Key(1), 1)]),
+            make(&[(Key(1), 1), (Key(2), 3)]),
+            make(&[(h1, 1)]),
+            make(&[(h2, 1)]),
+            make(&[(h1, 1), (h2, 2)]),
+            make(&[(h2, 2), (h1, 1)]),
+            make(&[(h1, 1), (h2, 9)]),
+            make(&[(Key(1), 1), (h1, 1), (h2, 2)]),
+            make(&[(h2, 2), (Key(1), 1), (h1, 1)]),
+        ];
+        let mut seed = 0xD1B5_4A32_D192_ED03_u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(seed >> 32).expect("32 bits") % n
+        };
+        let check_all = |runs: &Runs<PropSet<V>>, next: &mut dyn FnMut(usize) -> usize| {
+            let len = runs.len();
+            let mut positions = vec![0, 1, len.saturating_sub(1), len, len + 1, len + 5];
+            let mut limits = vec![0, 1, len.saturating_sub(1), len, len + 1, usize::MAX];
+            for _ in 0..8 {
+                positions.push(next(len + 3));
+                limits.push(next(len + 3));
+            }
+            for &at in &positions {
+                for &limit in &limits {
+                    assert_eq!(runs.next_change(at, limit), oracle_next_change(runs, at, limit), "next at={at} limit={limit} len={len}");
+                    assert_eq!(runs.previous_change(at, limit), oracle_previous_change(runs, at, limit), "prev at={at} limit={limit} len={len}");
+                }
+            }
+        };
+
+        let mut runs = Runs::<PropSet<V>>::default();
+        check_all(&runs, &mut next);
+        for step in 0..300 {
+            let len = runs.len();
+            match next(5) {
+                0 => {
+                    let at = next(len + 1);
+                    let n = 1 + next(6);
+                    let val = palette[next(palette.len())].clone();
+                    runs.insert(at, n, val);
+                }
+                1 if len > 0 => {
+                    let a = next(len);
+                    let b = a + 1 + next(len - a);
+                    let _ = runs.remove(a..b);
+                }
+                2 if len > 0 => {
+                    let a = next(len);
+                    let b = a + 1 + next(len - a);
+                    let val = palette[next(palette.len())].clone();
+                    runs.map(a..b, |_, _| val.clone());
+                }
+                3 => {
+                    let a = next(len + 1);
+                    let b = a + next(len + 1 - a);
+                    let pieces = (0..=next(4)).map(|_| (1 + next(4), palette[next(palette.len())].clone()));
+                    runs.splice(a..b, Runs::from_runs(pieces));
+                }
+                _ => {
+                    let val = palette[next(palette.len())].clone();
+                    runs.join(Runs::new(1 + next(5), val));
+                }
+            }
+            if step % 6 == 0 {
+                check_all(&runs, &mut next);
+            }
+        }
+        check_all(&runs, &mut next);
+    }
+
+    #[test]
+    fn change_queries_skip_order_permuted_runs_in_logarithmic_visits() {
+        use crate::props::{Key, PropSet, Typed, key_bit, tests::V};
+        let h1 = Key(32);
+        let h2 = (33..1024).map(Key).find(|&k| key_bit(k) == key_bit(h1)).expect("hash collision");
+        let make = |pairs: &[(Key, u32)]| {
+            pairs.iter().rev().fold(PropSet::default(), |s, &(k, v)| s.put(k, &V::N(v), &Typed::None))
+        };
+        let ab = make(&[(Key(1), 1), (h1, 2), (h2, 3)]);
+        let ba = make(&[(h2, 3), (Key(1), 1), (h1, 2)]);
+        let diff_colliding = make(&[(Key(1), 1), (h1, 2), (h2, 9)]);
+        assert_eq!(ab, ba);
+        assert!(!ab.same_order(&ba));
+
+        // All 50k runs equal (reordered): O(1) zero-visit fast return, including clipped & oversized limits.
+        let uniform = Runs::from_runs((0..50_000).map(|i| (2, if i % 2 == 0 { ab.clone() } else { ba.clone() })));
+        assert_eq!(uniform.count(), 50_000);
+        assert_eq!(uniform.next_change_counted(0, 100_000), (100_000, 0));
+        assert_eq!(uniform.next_change_counted(0, usize::MAX), (100_000, 0));
+        assert_eq!(uniform.next_change_counted(100_000, usize::MAX), (usize::MAX, 0));
+        assert_eq!(uniform.previous_change_counted(100_000, 0), (0, 0));
+        assert_eq!(uniform.previous_change_counted(50_000, 123), (123, 0));
+
+        // Distant real change on a colliding hashed key at both ends of 50k permuted runs.
+        let mut bounded = Vec::with_capacity(50_002);
+        bounded.push((2, diff_colliding.clone()));
+        for i in 0..50_000 {
+            bounded.push((2, if i % 2 == 0 { ab.clone() } else { ba.clone() }));
+        }
+        bounded.push((2, diff_colliding));
+        let runs = Runs::from_runs(bounded);
+        assert_eq!(runs.count(), 50_002);
+
+        // Adjacent change hits in 0 subtree visits via at_with_next.
+        assert_eq!(runs.next_change_counted(0, runs.len()), (2, 0));
+        let (fwd, fwd_visits) = runs.next_change_counted(2, runs.len());
+        assert_eq!(fwd, runs.len() - 2);
+        assert!(fwd_visits < 120, "expected O(log R) visits, got {fwd_visits}");
+
+        let (bwd, bwd_visits) = runs.previous_change_counted(runs.len() - 2, 0);
+        assert_eq!(bwd, 2);
+        assert!(bwd_visits < 120, "expected O(log R) visits, got {bwd_visits}");
     }
 }

@@ -599,6 +599,109 @@ impl Vm {
         self.check_text_edit(object, range, read_only)
     }
 
+    /// Whether `text_property_in` for `read-only` and `inhibit-read-only` is
+    /// guaranteed error-free across RANGE of OBJECT: no `category` property
+    /// appears in RANGE, and `char-property-alias-alist` has no malformed or
+    /// circular list on either key's lookup path.
+    fn read_only_resolution_infallible(&self, object: Value, range: Range<ByteOffset>) -> bool {
+        let has_category = self.object_prop_runs(object).is_some_and(|runs| {
+            let key = crate::store_val::store_key(Key::CATEGORY);
+            runs.has_prop_key(key)
+                && runs
+                    .prop_unlike_by(romacs_store::Dir::Forward, range.start.0..range.end.0, key, |p| p.is_none())
+                    .is_some()
+        });
+        if has_category {
+            return false;
+        }
+        let aliases = self.textget_variables().0;
+        if aliases == Value::NIL {
+            return true;
+        }
+        let conses = self.conses();
+        conses.visit_text_aliases(aliases, Key::READ_ONLY, |_| None).is_ok()
+            && conses.visit_text_aliases(aliases, Key::INHIBIT_READ_ONLY, |_| None).is_ok()
+    }
+
+    /// Populate PLIST with the deciding properties at AT and return the next
+    /// run boundary within END, or None when no run exists at AT.
+    fn next_property_run(
+        &self,
+        object: Value,
+        at: ByteOffset,
+        end: ByteOffset,
+        keys: Option<&[Key]>,
+        plist: &mut Vec<(Key, Value)>,
+    ) -> Option<ByteOffset> {
+        let runs = self.object_prop_runs(object)?;
+        plist.clear();
+        if let Some(keys) = keys {
+            let place = Place::at(Some(runs), &self.store_pool, at);
+            plist.extend(keys.iter().filter_map(|&k| place.property(k).map(|v| (k, v))));
+            Some(key_boundary(runs, romacs_store::Dir::Forward, at, end, Some(keys)))
+        } else {
+            let (set, run) = runs.at(at.0)?;
+            plist.extend(Place::store(Some(set), &self.store_pool).iter());
+            Some(ByteOffset(run.end.min(end.0)))
+        }
+    }
+
+    fn check_text_edit_run(
+        &mut self,
+        object: Value,
+        plist: &[(Key, Value)],
+        policy: EditInhibit,
+    ) -> Result<(), Fault> {
+        let value = self.text_property_in(plist, Key::READ_ONLY)?;
+        let inhibit_prop = self.text_property_in(plist, Key::INHIBIT_READ_ONLY)? != Value::NIL;
+        let express = inhibit_prop
+            || match policy {
+                EditInhibit::Selective(list) if value != Value::NIL => {
+                    self.conses().find_in_list(list, |item| item == value)?.is_some()
+                }
+                _ => false,
+            };
+        if value != Value::NIL && !matches!(policy, EditInhibit::All) && !express {
+            let data = if self.str_view(value).is_some() { vec![value] } else { vec![] };
+            return Err(self.text_property_signal("text-read-only", &data));
+        }
+        if matches!(policy, EditInhibit::None { buffer_read_only: true }) && !express {
+            return Err(self.text_property_signal("buffer-read-only", &[object]));
+        }
+        Ok(())
+    }
+
+    fn check_text_edit_runs(
+        &mut self,
+        object: Value,
+        range: Range<ByteOffset>,
+        policy: EditInhibit,
+    ) -> Result<(), Fault> {
+        let keys = self.conses().textget_keys(self.textget_variables().0, &[Key::READ_ONLY, Key::INHIBIT_READ_ONLY]);
+        if keys.is_none() && range.start >= range.end {
+            // Preserve `Runs::iter`'s containing-run yield when `range.start`
+            // lies strictly inside a physical run (`run.start < range.end`).
+            let plist = self.object_prop_runs(object)
+                .and_then(|runs| runs.at(range.start.0))
+                .filter(|(_, run)| run.start < range.end.0)
+                .map(|(set, _)| Place::store(Some(set), &self.store_pool).pairs());
+            if let Some(plist) = plist {
+                self.check_text_edit_run(object, &plist, policy)?;
+            }
+            return Ok(());
+        }
+        let mut at = range.start;
+        let mut plist = Vec::new();
+        while at < range.end {
+            let Some(next) = self.next_property_run(object, at, range.end, keys.as_deref(), &mut plist) else {
+                break;
+            };
+            self.check_text_edit_run(object, &plist, policy)?;
+            at = next;
+        }
+        Ok(())
+    }
+
     /// `check_text_property_edit' given `buffer-read-only', which the
     /// caller has read.
     pub(crate) fn check_text_edit(
@@ -612,36 +715,225 @@ impl Vm {
         if nowhere && read_only == Value::NIL { return Ok(()); }
         let slot = self.known_slot(Known::InhibitReadOnly);
         let inhibit = self.change_value(slot)?;
-        let read_only = read_only != Value::NIL && inhibit == Value::NIL;
+        let buffer_read_only = read_only != Value::NIL && inhibit == Value::NIL;
         if nowhere {
-            return if read_only { Err(self.text_property_signal("buffer-read-only", &[object])) } else { Ok(()) };
+            return if buffer_read_only { Err(self.text_property_signal("buffer-read-only", &[object])) } else { Ok(()) };
         }
-        let runs = self.property_runs(object, range.clone(), &[Key::READ_ONLY, Key::INHIBIT_READ_ONLY]);
-        let first = self.char_properties(object, range.start);
-        if read_only && self.text_property_in(&first, Key::INHIBIT_READ_ONLY)? == Value::NIL {
-            return Err(self.text_property_signal("buffer-read-only", &[object]));
+        let policy = if inhibit == Value::NIL {
+            EditInhibit::None { buffer_read_only }
+        } else if self.cons_pair(inhibit).is_ok() {
+            EditInhibit::Selective(inhibit)
+        } else {
+            EditInhibit::All
+        };
+        if matches!(policy, EditInhibit::All)
+            && self.read_only_resolution_infallible(object, range.clone())
+        {
+            return Ok(());
         }
-        let selective = self.cons_pair(inhibit).is_ok();
-        let ignore = inhibit != Value::NIL && !selective;
-        for (_, plist) in &runs {
-            let value = self.text_property_in(plist, Key::READ_ONLY)?;
-            let express = self.text_property_in(plist, Key::INHIBIT_READ_ONLY)?
-                != Value::NIL
-                || (value != Value::NIL
-                    && selective
-                    && self.conses().find_in_list(inhibit, |item| item == value)?.is_some());
-            if value != Value::NIL && !ignore && !express {
-                let data = if self.str_view(value).is_some() {
-                    vec![value]
-                } else {
-                    vec![]
-                };
-                return Err(self.text_property_signal("text-read-only", &data));
-            }
-            if read_only && !express {
+        if buffer_read_only {
+            let first = self.char_properties(object, range.start);
+            if self.text_property_in(&first, Key::INHIBIT_READ_ONLY)? == Value::NIL {
                 return Err(self.text_property_signal("buffer-read-only", &[object]));
             }
         }
-        Ok(())
+        self.check_text_edit_runs(object, range, policy)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum EditInhibit {
+    None { buffer_read_only: bool },
+    Selective(Value),
+    All,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Vm;
+
+    fn eval_str(vm: &mut Vm, src: &str) -> String {
+        vm.eval_source(src).unwrap().display().unwrap()
+    }
+
+    #[test]
+    fn check_text_edit_preserves_malformed_alias_errors_under_inhibit_read_only_t() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        // Circular alias chain for `read-only` must still signal when a run lacks direct `read-only`.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 2 3 'read-only t)
+                (let ((c (list 'alias-a)))
+                  (setcdr c c)
+                  (let ((char-property-alias-alist (list (cons 'read-only c)))
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
+                    (condition-case e (delete-region 1 5) (circular-list (car e))))))"#),
+            "circular-list"
+        );
+        // Empty range strictly inside a physical run must still signal on circular alias chain
+        // (matching `Runs::iter`'s containing-run yield), while a run-boundary empty range clears.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 1 5 'face 'bold)
+                (let ((c (list 'alias-a)))
+                  (setcdr c c)
+                  (let ((char-property-alias-alist (list (cons 'read-only c)))
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
+                    (list
+                      (condition-case e (romacs--line-events-check [2 2 2] 0 t) (circular-list (car e)))
+                      (romacs--line-events-check [1 1 1] 0 t)))))"#),
+            "(circular-list nil)"
+        );
+        // Circular outer alist must still signal when a run falls through to aliases
+        // (with modification-hooks inhibited so only `check_text_edit` can signal).
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 2 3 'read-only t)
+                (let ((a (list (cons 'other '(x)))))
+                  (setcdr a a)
+                  (let ((char-property-alias-alist a)
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
+                    (condition-case e (delete-region 1 5) (circular-list (car e))))))"#),
+            "circular-list"
+        );
+        // Improper dotted outer alist must still signal wrong-type-argument listp.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 2 3 'read-only t)
+                (let ((char-property-alias-alist (cons (cons 'other '(x)) 'bad-tail))
+                      (inhibit-read-only t)
+                      (inhibit-modification-hooks t))
+                  (condition-case e (delete-region 1 5) (wrong-type-argument (list (car e) (nth 1 e))))))"#),
+            "(wrong-type-argument listp)"
+        );
+        // When every character in range has both direct `read-only` and direct `inhibit-read-only`,
+        // lookup short-circuits before hitting the circular alias chain.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 1 5 'inhibit-read-only t)
+                (put-text-property 1 5 'read-only t)
+                (let ((c (list 'alias-a)))
+                  (setcdr c c)
+                  (let ((char-property-alias-alist (list (cons 'read-only c)))
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
+                    (delete-region 1 5)
+                    (buffer-string))))"#),
+            "\"\""
+        );
+    }
+
+    #[test]
+    fn check_text_edit_preserves_category_errors_and_bypasses_when_safe() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        // Category inside range with circular overriding-plist-environment must still signal
+        // (with modification-hooks inhibited so `modification_hooks_in` cannot mask `check_text_edit`).
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 2 3 'category 'cat-a)
+                (let ((env (list (cons 'other nil))))
+                  (setcdr env env)
+                  (let ((overriding-plist-environment env)
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
+                    (condition-case e (delete-region 1 5) (circular-list (car e))))))"#),
+            "circular-list"
+        );
+        // Category strictly outside range does not prevent inhibit-read-only t deletion.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 1 3 'read-only t)
+                (put-text-property 4 5 'category 'cat-a)
+                (let ((env (list (cons 'other nil))))
+                  (setcdr env env)
+                  (let ((overriding-plist-environment env)
+                        (inhibit-read-only t)
+                        (inhibit-modification-hooks t))
+                    (delete-region 1 3)
+                    (buffer-string))))"#),
+            "\"cd\""
+        );
+    }
+
+    #[test]
+    fn check_text_edit_preserves_selective_first_char_default_and_earliest_payload() {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        // Selective list allows matching read-only value and refuses earliest non-matching with exact payload.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcdef")
+                (put-text-property 1 3 'read-only 'ok)
+                (put-text-property 3 5 'read-only "first-msg")
+                (put-text-property 5 7 'read-only "second-msg")
+                (let ((inhibit-read-only '(ok)))
+                  (list
+                    (condition-case e (delete-region 1 7) (text-read-only e))
+                    (progn (delete-region 1 3) (buffer-string)))))"#),
+            "((text-read-only \"first-msg\") \"cdef\")"
+        );
+        // First-character inhibit-read-only check under buffer-read-only t, and later run failure.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcdef")
+                (put-text-property 1 4 'inhibit-read-only t)
+                (setq buffer-read-only t)
+                (list
+                  (condition-case e (delete-region 1 6) (buffer-read-only (car e)))
+                  (condition-case e (delete-region 5 6) (buffer-read-only (car e)))
+                  (progn (delete-region 1 4) (buffer-string))))"#),
+            "(buffer-read-only buffer-read-only \"def\")"
+        );
+        // Empty range still checks `first` when buffer-read-only is t.
+        vm.eval_source(r#"(progn
+            (set-buffer (get-buffer-create "*ro-empty*"))
+            (erase-buffer)
+            (insert "abcd")
+            (put-text-property 1 2 'inhibit-read-only t)
+            (setq buffer-read-only t))"#).unwrap();
+        let buf = vm.buffer_cell();
+        assert!(vm.check_text_edit(buf, crate::coordinates::ByteOffset(0)..crate::coordinates::ByteOffset(0), crate::Value::TRUE).is_ok());
+        assert!(vm.check_text_edit(buf, crate::coordinates::ByteOffset(2)..crate::coordinates::ByteOffset(2), crate::Value::TRUE).is_err());
+        // default-text-properties read-only is enforced without inhibition and allowed under inhibit-read-only t.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 1 2 'face 'bold)
+                (let ((default-text-properties '(read-only "from-default")))
+                  (list
+                    (condition-case e (delete-region 1 3) (text-read-only e))
+                    (let ((inhibit-read-only t)) (delete-region 1 3) (buffer-string)))))"#),
+            "((text-read-only \"from-default\") \"cd\")"
+        );
+        // Malformed selective inhibit-read-only list still signals when a non-matching read-only run is reached.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put-text-property 1 3 'read-only 'other)
+                (let ((inhibit-read-only (cons 'ok 'bad-tail)))
+                  (condition-case e (delete-region 1 3) (wrong-type-argument (list (car e) (nth 1 e))))))"#),
+            "(wrong-type-argument listp)"
+        );
+        // Category providing read-only string payload refuses with that payload.
+        assert_eq!(
+            eval_str(&mut vm, r#"(with-temp-buffer
+                (insert "abcd")
+                (put 'ro-cat 'read-only "cat-msg")
+                (put-text-property 2 4 'category 'ro-cat)
+                (condition-case e (delete-region 1 5) (text-read-only e)))"#),
+            "(text-read-only \"cat-msg\")"
+        );
     }
 }
