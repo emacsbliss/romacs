@@ -59,7 +59,7 @@ pub(super) fn draw(h: &mut Harness, picture: Option<&mut GlyphPicture>, frame: &
     let clip = RootSurfaceRect::new(look.x, 4.0, look.width, 40.0).unwrap();
     let counts = || [cost::CHILD_REPLAYS, cost::GLYPHS_WALKED, cost::BYTES_UPLOADED].map(call_count::of);
     let before = counts();
-    h.renderer.render_child_frame_prepared(&h.view, prepared, look.x, 4.0, clip, (&mut h.atlas, picture), look.cursor, look.radius, false, 0, 0.0, 0.0);
+    h.renderer.render_child_frame_prepared(&h.view, prepared, look.x, 4.0, clip, (&mut h.atlas, picture), look.cursor, look.radius);
     let after = counts();
     drop(lease);
     (read_back(h), [0, 1, 2].map(|at| after[at] - before[at]))
@@ -149,14 +149,14 @@ fn a_child_replayed_and_walked_in_one_submission_draws_each_its_own() {
     for (frame, (_, view)) in &targets {
         let clip = RootSurfaceRect::new(0.0, 0.0, 60.0, 40.0).unwrap();
         let prepared = PreparedChildFrame::new(frame, 1.0, SnapshotSize::new(W, H).unwrap(), None).unwrap();
-        h.renderer.render_child_frame_prepared(view, prepared, 0.0, 0.0, clip, (&mut h.atlas, Some(&mut picture)), false, 0.0, false, 0, 0.0, 0.0);
+        h.renderer.render_child_frame_prepared(view, prepared, 0.0, 0.0, clip, (&mut h.atlas, Some(&mut picture)), false, 0.0);
     }
     h.renderer.finish_frame_submission();
     for (at, (frame, (texture, _))) in targets.iter().enumerate() {
         let drawn = read_tex(&h.renderer, texture);
         let (alone, view) = make_tex(&h.renderer, "alone");
         let clip = RootSurfaceRect::new(0.0, 0.0, 60.0, 40.0).unwrap();
-        h.renderer.render_child_frame(&view, frame, 0.0, 0.0, clip, &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, 1.0).unwrap();
+        h.renderer.render_child_frame(&view, frame, 0.0, 0.0, clip, &mut h.atlas, W, H, false, 0.0, 1.0).unwrap();
         assert!(drawn == read_tex(&h.renderer, &alone), "child {at} of the submission draws its own text");
     }
 }
@@ -186,7 +186,7 @@ fn stack(h: &mut Harness, pictures: &mut [GlyphPicture], together: bool) -> (Vec
         let clip = RootSurfaceRect::new(x, 0.0, 11.0, 40.0).unwrap();
         let prepared = PreparedChildFrame::new(&panel, 1.0, size, None).unwrap();
         h.renderer.render_child_frame_prepared(&h.view, prepared, x, 0.0, clip,
-            (&mut h.atlas, Some(picture)), false, 0.0, false, 0, 0.0, 0.0);
+            (&mut h.atlas, Some(picture)), false, 0.0);
     }
     if together { h.renderer.finish_frame_submission(); }
     let counts = [

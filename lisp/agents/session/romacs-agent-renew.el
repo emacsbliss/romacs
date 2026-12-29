@@ -225,14 +225,15 @@ RENEWED means the turns counted may all precede the last renewal."
            (switch (plist-get target :harness))
            (from (progn (unless switch (romacs-agent-renew--check-obstacle session))
                         (romacs-agent--native-id session)))
-           (brief (if (plist-get target :clear) ""
-                    (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0)
-                               (not (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'clear)))
-                      (user-error "No transcript or summary for renewal. The conversation is unchanged"))
-                    (romacs-agent-handoff-brief
-                     (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
-                       items)
-                     from "" nil romacs-agent-renew--head)))
+           (history (if (plist-get target :clear) ""
+                      (when (and (not renewed) (null note) (null items) (> (romacs-agent-turns session) 0)
+                                 (not (eq (plist-get (romacs-agent-driver-state session) :renew-kind) 'clear)))
+                        (user-error "No transcript or summary for renewal. The conversation is unchanged"))
+                      (romacs-agent-handoff-history
+                       (if note (cons (list :role 'context :text (concat romacs-agent-renew--note-head note)) items)
+                         items))))
+           (brief (if (string-empty-p history) ""
+                    (romacs-agent--frame-history (format romacs-agent-renew--head from) history)))
            (native (funcall (if switch (plist-get (romacs-agent--driver-of switch) :renew)
                               (romacs-agent--harness-get session :renew))
                             session)))
@@ -246,7 +247,8 @@ RENEWED means the turns counted may all precede the last renewal."
            (romacs-agent-renew--release session token)
            (funcall (romacs-agent-renewal-then token) result))))
       (romacs-agent--note session (apply #'romacs-mcp--object "type" "renew" "from" from "to" (or native :null)
-                                         "why" (or (romacs-agent-renewal-why token) :null) "brief" brief "summary" source
+                                         "why" (or (romacs-agent-renewal-why token) :null) "summary" source
+                                         "brief" brief "handoff" history
                                          "continue" (or (romacs-agent-renewal-continuation token) :null)
                                          "context" (or (romacs-agent-context-used session) :null)
                                          (and switch (romacs-agent-renew--target-fields target)))))))
@@ -255,7 +257,10 @@ RENEWED means the turns counted may all precede the last renewal."
 
 (defun romacs-agent-renew--target-fields (target)
   "TARGET (`romacs-agent-renew''s) as a renew note's fields."
-  (list "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
+  (list "romacsOwn" (or (plist-get target :own) :null)
+        "userContinue" (or (plist-get target :user) :false)
+        "continueFrom" (if-let* ((sender (plist-get target :sender))) (romacs-agent--message-json sender) :null)
+        "harness" (symbol-name (plist-get target :harness)) "provider" (plist-get target :provider)
         "model" (or (plist-get target :model) :null) "effort" (or (plist-get target :effort) :null)))
 
 (defun romacs-agent-renew--pending-target (session)
@@ -330,24 +335,34 @@ run's note says so to every replay (`romacs-agent--run-note')."
 (setq romacs-agent--resume-target-function #'romacs-agent-renew--resume-target)
 
 (defun romacs-agent-switch-harness (session provider &optional model effort next then)
-  "Go on with SESSION under instance PROVIDER of another harness (a
-harness's symbol: the account its pool draws on,
-`romacs-agent-pool-pick'), on MODEL at EFFORT (nil: the harness's own):
-the same session, its id, chat,
-task, parent and records, in a new conversation of that harness briefed
-on this one (`romacs-agent-renew').  NEXT is its next prompt if no
-message waits; THEN is told the outcome as `romacs-agent-renew' says."
+  "Continue SESSION in a new conversation under PROVIDER on MODEL at EFFORT.
+A harness symbol selects its pool (`romacs-agent-pool-pick').  Nil model
+or effort uses its default.  Keep the id, chat, task, parent and records.
+Brief the new conversation on this one (`romacs-agent-renew').  NEXT is
+an item with its sender or a Romacs prompt if no message waits.  With
+neither, use `romacs-agent-switch-prompt'.  THEN receives the outcome."
   (let* ((instance (or (if (symbolp provider) (romacs-agent-pool-pick provider) (romacs-agent--configured provider))
                        (user-error "No agent provider %s" provider)))
-         (provider (plist-get instance :name)))
-    (romacs-agent-renew session "switch" then (or next "Go on from where this thread left off.")
-                        (list :harness (plist-get instance :harness) :provider provider
+         (item (cond ((consp next) next)
+                     (next (romacs-agent-item next))
+                     (t (romacs-agent-switch-default-item session)))))
+    (romacs-agent-renew session "switch" then (romacs-agent-item-text item)
+                        (list :harness (plist-get instance :harness) :provider (plist-get instance :name)
+                              :own (romacs-agent-item-own item)
+                              :user (romacs-agent-item-user item) :sender (car (romacs-agent-item-messages item))
                               :model model :effort effort))))
 
 (defun romacs-agent-renew--read (session then fail)
   "Call THEN with SESSION's compaction summary, brief items and whether a
 prior renewal was found.  Call FAIL with why if the read failed.
-A worker VM reads the records to where they end now."
+Clearing carries nothing forward and needs no transcript."
+  (let ((token (romacs-agent-renew--holder session)))
+    (if (and token (plist-get (romacs-agent-renewal-target token) :clear))
+        (funcall then nil nil)
+      (romacs-agent-renew--read-worker session then fail))))
+
+(defun romacs-agent-renew--read-worker (session then fail)
+  "Read SESSION through its current end in a worker and call THEN or FAIL."
   (let ((future (condition-case err
                     (isolate-spawn 'romacs-agent-renew--thread (romacs-agent-dir session) (romacs-agent--journal-end session)
                                    :name "romacs-agent renew"
@@ -365,13 +380,30 @@ A worker VM reads the records to where they end now."
        (lambda (done)
          ;; Its own worker, done with: let go, answered or not.
          (when-let* ((worker (ignore-errors (isolate-future-isolate done)))) (ignore-errors (isolate-retire worker)))
-         (pcase (condition-case err (cons 'read (isolate-await done))
-                  (error (cons 'failed (error-message-string err))))
-           (`(read ,summary ,items ,renewed) (funcall then summary items renewed))
-           (`(failed . ,why) (funcall fail why))
-           (other (funcall fail (format "the worker answered %S" other)))))))))
+         (let ((answer (condition-case err (isolate-await done)
+                         (error (list :failed (error-message-string err))))))
+           (when (eq (car-safe answer) :unread)
+             (dolist (entry (cadr answer))
+               (romacs-agent--unread (car entry) "unreadable" (cdr entry)))
+             (setq answer (cddr answer)))
+           (pcase answer
+             (`(:failed ,why) (funcall fail why))
+             (`(,summary ,items ,renewed) (funcall then summary items renewed))
+             (other (funcall fail (format "the worker answered %S" other))))))))))
 
 (defun romacs-agent-renew--thread (dir end)
+  "Read DIR through END and return any unread segments for the main VM."
+  (let* ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+         (result (condition-case err (romacs-agent-renew--history dir end)
+                   ((romacs-agent-history-unreadable file-error)
+                    (list :failed (concat (error-message-string err) ". The conversation is unchanged")))))
+         failures)
+    (maphash (lambda (key count)
+               (when (equal (cadr key) "unreadable") (push (cons (car key) count) failures)))
+             romacs-agent--audit-counts)
+    (if failures (cons :unread (cons failures result)) result)))
+
+(defun romacs-agent-renew--history (dir end)
   "In a worker VM, return (SUMMARY ITEMS RENEWED) through DIR's END."
   (let* ((load-path load-path)
          (romacs-agent--sessions (make-hash-table :test #'equal))

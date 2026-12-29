@@ -169,7 +169,7 @@ wrap_load_handler! {
             let main = frame.is_main() != 0;
             let url = CefString::from(&frame.url()).to_string();
             if main && is_blank(self.page, &url) { return }
-            if let Some(frames) = &self.frames { frames.start(frame); }
+            if let Some(frames) = &self.frames { frames.start(frame, main, &url); }
             if !main { return }
             let host = host_of_url(&url).unwrap_or_default();
             let document = state::with(|helper| {
@@ -315,13 +315,14 @@ wrap_request_handler! {
                 return None;
             }
             let initiator = request_initiator.map(ToString::to_string).unwrap_or_default();
+            let capture = frame.and_then(|frame| self.frames.as_ref()?.capture(frame, &initiator));
             Some(adblock_cef::resource_handler(
                 self.page,
                 Arc::clone(&self.blocker),
                 Arc::clone(&self.page_host),
                 Arc::clone(&self.blocked_count),
                 initiator,
-                frame.and_then(|frame| self.frames.as_ref()?.capture(frame)),
+                capture,
             ))
         }
         /// HTTP credentials, asked of the session (`dialogs.rs`).

@@ -107,29 +107,24 @@ before its journal's page.")
 `romacs--harness-log-fill' takes it, `romacs-agent-history-view-bytes' of it."
   (list most-positive-fixnum romacs-agent-history-view-bytes romacs-agent-history-view-bytes))
 
-(defun romacs-agent-task-read--plan-events (plan)
+(defun romacs-agent-task-read--plan-events (plan &optional session)
   "The events of segment PLAN's newest run when it is a harness log, its
 end read within `romacs-agent-task-read--budget', to where its harness
 has written it: (EVENTS . CUT), CUT whether history before them was left
 unread (the run's start, or runs before it); nil when the newest
-segment's is no log to read (missing, empty, its harness keeps none) or
-shows nothing yet: an older one is never taken for the current."
+segment has no named log or shows nothing yet. Return a failure or
+`gone' unchanged so a gap cannot hide a turn in another source."
   (when-let* ((run (car (last plan)))
               ((eq (plist-get run :kind) 'paged))
-              ;; Adjacent logs of one harness are one run: its newest is
-              ;; the newest segment's.
-              (newest (car (last (plist-get run :paths))))
-              (file (if (consp newest) (car newest) newest))
-              (attrs (file-attributes file))
-              ((< 0 (file-attribute-size attrs)))
-              (read (condition-case nil
-                        (romacs-agent-history-open-run run (romacs-agent-task-read--budget))
-                      (error nil))))
-    (when (cdr read) (romacs-agent-history-close (cdr read)))
-    (when-let* ((harness (plist-get run :harness))
-                (events (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read))))
-      (let ((source (format "%s:%s:%s" file (file-attribute-device-number attrs) (file-attribute-inode-number attrs))))
-        (cons (cons (append (list :source source) (car events)) (cdr events))
+              (harness (plist-get run :harness))
+              (read (or (romacs-agent-history-open-run run :budget (romacs-agent-task-read--budget)
+                                                       :session session :current t)
+                        'gone)))
+    (if (romacs-agent-history-gap-p read)
+        read
+      (when (cdr read) (romacs-agent-history-close (cdr read)))
+      (when (car read)
+        (cons (mapcar (lambda (e) (romacs-agent-reply-author harness e)) (car read))
               (or (and (cdr read) t) (not (eq run (car plan)))))))))
 
 (defun romacs-agent-task-read--run-harness (record)
@@ -248,12 +243,14 @@ has written it, live or not: what is read of it stays as it is as it
 grows.  Else, live, its ring host's snapshot; else its journal's end,
 with an old chat's SQLite records before it; else none.  Read from
 those, history in older segments is left out, and said to be."
-  (let ((plan (romacs-agent-history-segment-plan session)))
-    (or (and plan (romacs-agent-task-read--plan-events plan))
-        (let ((read (or (and (romacs-agent--live-host-p session) (romacs-agent-task-read--ring-events session))
-                        (romacs-agent-task-read--kept-events session)
-                        (list nil))))
-          (cons (car read) (or (cdr read) (and plan t)))))))
+  (let* ((plan (romacs-agent-history-segment-plan session))
+         (log (and plan (romacs-agent-task-read--plan-events plan session))))
+    (if (and log (not (romacs-agent-history-gap-p log)))
+        log
+      (let ((read (or (and (romacs-agent--live-host-p session) (romacs-agent-task-read--ring-events session))
+                      (romacs-agent-task-read--kept-events session))))
+        (cons (append (car (romacs-agent-history-gap log 'gap)) (car read))
+              (or (cdr read) (and (or log (cdr plan)) t)))))))
 
 ;;; Items: events as T3 Code's timeline items
 
@@ -308,7 +305,7 @@ onto FOLD's items; return it."
                      (mapcar #'romacs-agent-handoff-sender messages)
                    (mapcar (lambda (item) (romacs-agent-task-read--from (plist-get item :from)))
                            (or (plist-get event :arrivals) (list event))))))
-    (romacs-agent-task-read--push fold "message" event :status "completed" :text (or (plist-get event :full) (plist-get event :text))
+    (romacs-agent-task-read--push fold "message" event :status "completed" :text (or (plist-get event :full) (romacs-agent-transcript-input-text event))
                                   :title (concat "From " (string-join (delete-dups senders) ", ")))))
 
 (defun romacs-agent-task-read--input (fold event)
@@ -316,9 +313,8 @@ onto FOLD's items; return it."
   (if (or (plist-get event :messages) (plist-get event :arrivals))
       (romacs-agent-task-read--arrival fold event)
     (let ((command (plist-get event :command)))
-      (when (or (not command) (romacs-agent-task-read--fold-activity fold))
-        (romacs-agent-task-read--push fold (if command "notice" "user") event :status "completed"
-                                      :title (and command "Command") :text (plist-get event :text))))))
+      (romacs-agent-task-read--push fold (if command "notice" "user") event :status "completed"
+                                    :title (and command "Command") :text (romacs-agent-transcript-input-text event)))))
 
 (defun romacs-agent-task-read--tool (fold event)
   "Fold tool EVENT into FOLD: a call started is an item, running; its end
@@ -386,6 +382,7 @@ view, so is the end, failed or interrupted as it says."
       ('delta (when (and top (stringp (plist-get event :text)))
                 (unless (romacs-agent-task-read--fold-stream fold) (setf (romacs-agent-task-read--fold-start fold) event))
                 (push (plist-get event :text) (romacs-agent-task-read--fold-stream fold))))
+      ('gap (romacs-agent-task-read--notice fold event))
       ('message-end (when top (romacs-agent-task-read--flush fold "completed" event)))
       ('done (romacs-agent-task-read--done fold event))
       ('tool (when (and activity top) (romacs-agent-task-read--flush fold "completed")
@@ -422,10 +419,10 @@ reader ends a turn where the log ends, :provisional, though it may go on
       events)))
 
 (defun romacs-agent-task-read-items (events view)
-  "EVENTS, a history's in order, as items in VIEW, \"messages\" (the
-user's prompts, messages from other sessions, wakes and the assistant's
-messages) or \"activity\" (those with tool calls, turn ends and
-notices): chronological plists of :id :type :status :title :text :time.
+  "Read EVENTS in order as items in VIEW.
+\"messages\" includes prompts, command notices, messages from other sessions,
+wakes, history gaps and assistant messages.  \"activity\" adds tool calls,
+turn ends and other notices.  Items have :id :type :status :title :text :time.
 A message still streaming at the end is an item, its status streaming;
 a turn end only its harness's next event confirms is none yet."
   (let ((fold (romacs-agent-task-read--fold-make :activity (equal view "activity"))))

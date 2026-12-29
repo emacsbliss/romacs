@@ -28518,7 +28518,7 @@ shown as it is; `vc-change-refresh' lists its files again.
 (fn ROOT BASE TARGET &optional TITLE)")
 (autoload 'vc-change-show-revision "vc-change"
 "Show what REVISION changed from its first parent, the view called TITLE
-(by default REVISION and its short id).
+(by default REVISION and its short id, once if that is all REVISION is).
 Interactively, the revision at point in a log, else one read.
 
 (fn REVISION &optional TITLE)" t)
@@ -28538,7 +28538,7 @@ Interactively, the revision at point in a log, else one read.
 
 ;;; Generated autoloads from ../vc/vc-change-marks.el
 
-(register-definition-prefixes "vc-change-marks" '("vc-change-marks-"))
+(register-definition-prefixes "vc-change-marks" '("vc-change-"))
 
 
 ;;; Generated autoloads from ../vc/vc-change-patch.el
@@ -28549,6 +28549,11 @@ Interactively, the revision at point in a log, else one read.
 ;;; Generated autoloads from ../vc/vc-change-root.el
 
 (register-definition-prefixes "vc-change-root" '("vc-change-"))
+
+
+;;; Generated autoloads from ../vc/vc-change-rows.el
+
+(register-definition-prefixes "vc-change-rows" '("vc-change-"))
 
 
 ;;; Generated autoloads from ../vc/vc-change-syntax.el
@@ -28630,6 +28635,11 @@ that is inserted into the command line before the filename.
 ;;; Generated autoloads from ../vc/vc-file-row.el
 
 (register-definition-prefixes "vc-file-row" '("vc-"))
+
+
+;;; Generated autoloads from ../vc/vc-fit.el
+
+(register-definition-prefixes "vc-fit" '("vc-fit-"))
 
 
 ;;; Generated autoloads from ../vc/git/vc-git.el

@@ -164,17 +164,20 @@ elisp byte-compiler."
 	     (string-match ibuffer-compressed-file-name-regexp
 			   buffer-file-name))
 	font-lock-doc-face)
-    (20 (string-match "^\\*" (buffer-name)) font-lock-keyword-face)
+    ;; An ordinary name, though read-only: a theme may draw code's faces
+    ;; in its error red.
+    (20 (string-match "^\\*" (buffer-name)) bold)
     (25 (ibuffer-hidden-buffer-p) italic)
     (30 (memq major-mode ibuffer-help-buffer-modes) font-lock-comment-face)
-    (35 (derived-mode-p 'dired-mode) font-lock-function-name-face)
+    (35 (derived-mode-p 'dired-mode) bold)
     (40 (and (boundp 'emacs-lock-mode) emacs-lock-mode) ibuffer-locked-buffer))
   "An alist describing how to fontify buffers.
 Each element should be of the form (PRIORITY FORM FACE), where
 PRIORITY is an integer, FORM is an arbitrary form to evaluate in the
 buffer, and FACE is the face (a symbol) to use for fontification.
 If the FORM evaluates to non-nil, then FACE will be put on the buffer
-name.  The element with the highest PRIORITY takes precedence.
+name, else `bold'.  The element with the highest PRIORITY takes
+precedence.
 
 If you change this variable, you must kill the Ibuffer buffer and
 recreate it for the change to take effect."
@@ -304,10 +307,11 @@ This variable takes precedence over filtering, and even
 in completion lists of the `ibuffer-jump-to-buffer' command."
   :type 'boolean)
 
-(defcustom ibuffer-use-header-line t
+(defcustom ibuffer-use-header-line 'title
   "If non-nil, display a header line.
 If the variable's value is t, the header line displays the current
-filters.  For the value `title', display the column titles."
+filters.  For the value `title', display the column titles, and the
+filters beside them or, without room, beside the sorting mode."
   :type '(choice boolean (const :tag "Column titles" :value title)))
 
 (defcustom ibuffer-default-directory nil
@@ -910,43 +914,47 @@ width and the longest string in LIST."
       (if (= eventpt (point))
 	  (goto-char origpt)))))
 
+(defun ibuffer--line-has-p (props)
+  "Whether the text at point has any of the text properties PROPS."
+  (seq-some (lambda (prop) (get-text-property (point) prop)) props))
+
 (defun ibuffer-skip-properties (props direction)
-  (while (and (not (eobp))
-	      (let ((hit nil))
-		(dolist (prop props hit)
-		  (when (get-text-property (point) prop)
-		    (setq hit t)))))
-    (forward-line direction)
-    (beginning-of-line)))
+  "Move by lines in DIRECTION, 1 or -1, past those with any of PROPS.
+Stop at the first or last line even if it has one."
+  (let ((from nil))
+    (while (and (not (eobp)) (not (eql from (point))) (ibuffer--line-has-p props))
+      (setq from (point))
+      (forward-line direction)
+      (beginning-of-line))))
 
 (defun ibuffer-customize ()
   "Begin customizing Ibuffer interactively."
   (interactive)
   (customize-group 'ibuffer))
 
+(defun ibuffer--previous-line (props)
+  "Move to the nearest line above without any of PROPS, and return non-nil.
+Without one, return nil and leave point where it is."
+  (let ((start (point)))
+    (forward-line -1)
+    (ibuffer-skip-properties props -1)
+    (or (and (< (point) start) (not (ibuffer--line-has-p props)))
+        (progn (goto-char start) nil))))
+
 (defun ibuffer-backward-line (&optional arg skip-group-names)
   "Move backwards ARG lines, wrapping around the list if necessary."
   (interactive "P")
   (or arg (setq arg 1))
   (beginning-of-line)
-  (while (> arg 0)
-    (forward-line -1)
-    (when (and ibuffer-movement-cycle
-	       (or (get-text-property (point) 'ibuffer-title)
-		   (and skip-group-names
-			(get-text-property (point)
-					   'ibuffer-filter-group-name))))
-      (goto-char (point-max))
-      (beginning-of-line))
-    (ibuffer-skip-properties (append '(ibuffer-summary)
-				     (when skip-group-names
-				       '(ibuffer-filter-group-name)))
-			     -1)
-    ;; Handle the special case of no buffers.
-    (when (get-text-property (point) 'ibuffer-title)
-      (forward-line 1)
-      (setq arg 1))
-    (decf arg)))
+  (let ((props `(ibuffer-title ibuffer-summary ,@(and skip-group-names '(ibuffer-filter-group-name))))
+        (start nil))
+    (while (> arg 0)
+      (setq start (point))
+      (unless (or (ibuffer--previous-line props)
+                  (and ibuffer-movement-cycle
+                       (progn (goto-char (point-max)) (ibuffer--previous-line props))))
+        (goto-char start))
+      (decf arg))))
 
 (defun ibuffer-forward-line (&optional arg skip-group-names)
   "Move forward ARG lines, wrapping around the list if necessary."
@@ -1673,13 +1681,11 @@ If point is on a group name, this function operates on that group."
 			    ibuffer-filter-format-alist))
 		   (and ibuffer-filter-format-alist
 			(null ibuffer-compiled-filter-formats))))
-      (message "Formats have changed, recompiling...")
       (ibuffer-recompile-formats)
       (setq ibuffer-cached-formats ibuffer-formats
 	    ibuffer-cached-eliding-string ibuffer-eliding-string)
       (when ext-loaded
-	(setq ibuffer-cached-filter-formats ibuffer-filter-format-alist))
-      (message "Formats have changed, recompiling...done"))))
+	(setq ibuffer-cached-filter-formats ibuffer-filter-format-alist)))))
 
 (defvar ibuffer-inline-columns nil)
 
@@ -1834,7 +1840,7 @@ If point is on a group name, this function operates on that group."
 	 ibuffer-deletion-face)
 	(t
 	 (let ((level -1)
-	       result)
+	       (result 'bold))
 	   (dolist (e ibuffer-fontification-alist result)
 	     (when (and (> (car e) level)
 			(with-current-buffer buf
@@ -2128,17 +2134,26 @@ BUF defaults to the current buffer."
                                    align)
           summary)))))
 
+(defvar-local ibuffer--titles-width nil
+  "The columns the titles take in the header line, nil where the text has them.")
+
+(defun ibuffer--put-titles-in-header (titles)
+  "Show TITLES, strings, in the header line, the active filters after them."
+  (setq ibuffer--titles-width (apply #'+ (mapcar #'string-width titles))
+        header-line-format
+        `("" header-line-indent
+          ,(propertize " " 'display '(space :align-to header-line-indent-width))
+          ,@titles
+          (:eval (when (ibuffer--header-lists-filters-p) (ibuffer--filter-construct))))))
+
 (defun ibuffer-update-title-and-summary (format)
   (ibuffer-assert-ibuffer-mode)
   ;; Don't do funky font-lock stuff here
   (let ((inhibit-modification-hooks t))
     ;; Insert the title names.
     (if (eq ibuffer-use-header-line 'title)
-        (setq header-line-format
-              `("" header-line-indent
-                ,(propertize " " 'display
-                             '(space :align-to header-line-indent-width))
-                ,@(mapcar (lambda (e) (ibuffer--format-title e t)) format)))
+        (ibuffer--put-titles-in-header (mapcar (lambda (e) (ibuffer--format-title e t)) format))
+      (setq ibuffer--titles-width nil)
       (if (get-text-property (point-min) 'ibuffer-title)
 	  (delete-region (point-min)
 		         (next-single-property-change
@@ -2192,16 +2207,11 @@ If optional arg SILENT is non-nil, do not display progress messages."
   (ibuffer-forward-line 0)
   (unless silent
     (message "Redisplaying current buffer list..."))
-  (let ((blist (ibuffer-current-state-list)))
-    (when (and (null blist)
-	       (featurep 'ibuf-ext)
-	       (or ibuffer-filtering-qualifiers ibuffer-hidden-filter-groups))
-      (message "No buffers! (note: filtering in effect)"))
-    (ibuffer-redisplay-engine blist t)
-    (unless silent
-      (message "Redisplaying current buffer list...done"))
-    (ibuffer-forward-line 0)
-    (romacs-list-highlight)))
+  (ibuffer-redisplay-engine (ibuffer-current-state-list) t)
+  (unless silent
+    (message "Redisplaying current buffer list...done"))
+  (ibuffer-forward-line 0)
+  (romacs-list-highlight))
 
 (defun ibuffer-update (arg &optional silent)
   "Regenerate the list of all buffers.
@@ -2227,10 +2237,6 @@ If optional arg SILENT is non-nil, do not display progress messages."
 		   (cadr bufs))
 		 (ibuffer-current-buffers-with-marks bufs)
 		 ibuffer-display-maybe-show-predicates)))
-    (and (null blist)
-	 (featurep 'ibuf-ext)
-	 ibuffer-filtering-qualifiers
-	 (message "No buffers! (note: filtering in effect)"))
     (unless silent
       (message "Updating buffer list..."))
     (ibuffer-redisplay-engine blist arg)
@@ -2437,27 +2443,14 @@ FORMATS is the value to use for `ibuffer-formats'.
 	  (setq ibuffer-filter-groups filter-groups))
 	(when formats
 	  (setq-local ibuffer-formats formats))
-	(ibuffer-update nil)
+	(ibuffer-update nil t)
 	;; Skip the group name by default.
 	(ibuffer-forward-line 0 t)
 	(unwind-protect
 	    (progn
 	      (setq buffer-read-only nil)
 	      (run-hooks 'ibuffer-hook))
-	  (setq buffer-read-only t))
-	(unless ibuffer-expert
-          (message (substitute-command-keys
-                    (concat "Commands: \\[ibuffer-mark-forward], "
-                            "\\[ibuffer-unmark-forward], "
-                            "\\[ibuffer-toggle-marks], "
-                            "\\[ibuffer-visit-buffer], "
-                            "\\[ibuffer-update], "
-                            "\\[ibuffer-do-kill-lines], "
-                            "\\[ibuffer-do-save], "
-                            "\\[ibuffer-do-delete], "
-                            "\\[ibuffer-do-query-replace]; "
-                            "\\[quit-window] to quit; "
-                            "\\[describe-mode] for help"))))))))
+	  (setq buffer-read-only t))))))
 
 ;;;###autoload
 (defun ibuffer-jump (&optional other-window)
@@ -2467,6 +2460,34 @@ If optional arg OTHER-WINDOW is non-nil, then use another window."
   (let ((name (buffer-name)))
     (ibuffer other-window)
     (ignore-errors (ibuffer-jump-to-buffer name))))
+
+(defun ibuffer--filter-text ()
+  "The active filters, as a header shows them."
+  (if (functionp 'ibuffer-format-qualifier)
+      (mapconcat #'ibuffer-format-qualifier ibuffer-filtering-qualifiers "")
+    ""))
+
+(defun ibuffer--filter-construct ()
+  "A mode-line construct that shows `ibuffer--filter-text' as it is."
+  (string-replace "%" "%%" (ibuffer--filter-text)))
+
+(defun ibuffer--header-lists-filters-p ()
+  "Whether the header line of the selected window shows the filters.
+Beside the column titles they do where they fit whole."
+  (if ibuffer--titles-width
+      (<= (+ ibuffer--titles-width (string-width (ibuffer--filter-text))) (window-width))
+    header-line-format))
+
+(defun ibuffer--refit-filters (window)
+  "Place the filters anew in WINDOW, whose size changed.
+The pane header keeps a text until its buffer asks for another."
+  (with-current-buffer (window-buffer window) (force-mode-line-update)))
+
+(defun ibuffer--row-name ()
+  "What names the row at point, a buffer's or a filter group's, or nil."
+  (if-let* ((group (get-text-property (point) 'ibuffer-filter-group-name)))
+      (cons 'group group)
+    (when-let* ((buffer (ibuffer-current-buffer))) (or (buffer-name buffer) buffer))))
 
 (put 'ibuffer-mode 'mode-class 'special)
 (define-derived-mode ibuffer-mode special-mode "IBuffer"
@@ -2667,32 +2688,27 @@ filter groups are displayed in this order of precedence.
 You may rearrange filter groups by using the usual pair
 \\[ibuffer-kill-line] and \\[ibuffer-yank].  Yanked groups
 will be inserted before the group at point."
-  ;; Include state info next to the mode name.
-  (setq-local mode-line-process
-        '(" by "
-          (ibuffer-sorting-mode (:eval (symbol-name ibuffer-sorting-mode))
-                                "view time")
-          (ibuffer-sorting-reversep " [rev]")
-          (ibuffer-auto-mode " (Auto)")
-          ;; Only list the filters if they're not already in the header-line.
-          (header-line-format
-           ""
-           (:eval (if (functionp 'ibuffer-format-qualifier)
-                      (mapconcat 'ibuffer-format-qualifier
-                                 ibuffer-filtering-qualifiers ""))))))
-  ;; `ibuffer-update' puts this on header-line-format when needed.
-  (setq ibuffer-header-line-format
-        ;; Display the part that won't be in the mode-line.
-        `("" ,mode-name
-          ,@(mapcar (lambda (elem)
-                      (if (eq (car-safe elem) 'header-line-format)
-                          (nth 2 elem) elem))
-                    mode-line-process)))
+  (let ((state '(" by "
+                 (ibuffer-sorting-mode (:eval (symbol-name ibuffer-sorting-mode))
+                                       "view time")
+                 (ibuffer-sorting-reversep " [rev]")
+                 (ibuffer-auto-mode " (Auto)"))))
+    ;; Include state info next to the mode name, after the filters unless
+    ;; the header line lists them: the pane header cuts what is long.
+    (setq-local mode-line-process
+                `("" (:eval (unless (ibuffer--header-lists-filters-p) (ibuffer--filter-construct)))
+                  ,@state))
+    ;; `ibuffer-update' puts this on header-line-format when needed.
+    (setq ibuffer-header-line-format
+          `("" header-line-indent
+            ,(propertize " " 'display '(space :align-to header-line-indent-width))
+            ,mode-name ,@state (:eval (ibuffer--filter-construct)))))
+  (add-hook 'window-size-change-functions #'ibuffer--refit-filters nil t)
 
   (setq buffer-read-only t)
   (buffer-disable-undo)
   (setq truncate-lines ibuffer-truncate-lines)
-  (romacs-list-select-lines (lambda () (when-let* ((buffer (ibuffer-current-buffer))) (or (buffer-name buffer) buffer))))
+  (romacs-list-select-lines #'ibuffer--row-name)
   ;; This makes things less ugly for users with a non-nil
   ;; `show-trailing-whitespace'.
   (setq show-trailing-whitespace nil)

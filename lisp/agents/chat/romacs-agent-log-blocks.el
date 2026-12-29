@@ -605,6 +605,11 @@ does next.  One call follows another closely."
         (setf (alist-get id romacs-agent-log--early nil t #'equal) nil)
         (romacs-agent-log--live (romacs-agent-log--block id) early)))))
 
+(defun romacs-agent-log--block-subagent (block)
+  "Normalized subagent metadata retained for open call BLOCK, or nil."
+  (and block romacs-agent-log--subagents
+       (gethash (romacs-agent-log-call-id block) romacs-agent-log--subagents)))
+
 (defun romacs-agent-log--goes-on-p (block)
   "Whether BLOCK's call stays open as it ends: work its harness runs under
 it (a subagent, a command in the background) goes on."

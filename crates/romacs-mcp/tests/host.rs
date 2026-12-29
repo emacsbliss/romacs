@@ -194,8 +194,7 @@ fn check_rejected_steer(completed_first: bool) {
     assert!(records.iter().any(|r| r["out"] == refusal));
 }
 
-#[test]
-fn exit_drains_the_reply_behind_a_stalled_attachment() {
+fn stalled_attachment(name: &str) -> (Host, BufReader<UnixStream>) {
     // The first output fills the editor socket. Send the last batch only once
     // the editor sees the first bytes, then exit without waiting for it.
     let script = r#"
@@ -208,15 +207,44 @@ print('"' + 'x' * 2097152 + '"', flush=True)
 gate.recv(1)
 print('{}\n' * 2000 + '{"type":"result","result":"finished"}', flush=True)
 "#;
-    let mut host = Host::with_args("drain", &["--", "python3", "-c", script]);
+    let mut host = Host::with_args(name, &["--", "python3", "-c", script]);
     let mut peer = host.connect();
     assert!(receive(&mut peer)["attached"].is_number());
     writeln!(peer.get_mut(), "{}", json!({"write":"{}"})).unwrap();
     assert!(receive(&mut peer).get("in").is_some());
     assert!(receive(&mut peer).get("written").is_some());
     assert!(!peer.fill_buf().unwrap().is_empty());
+    (host, peer)
+}
+
+fn release_harness(host: &Host) {
     let signal = std::os::unix::net::UnixDatagram::unbound().unwrap();
     signal.send_to(b"x", host.root.join("gate")).unwrap();
+}
+
+#[test]
+fn lock_lives_only_as_long_as_the_host() {
+    let (mut host, _peer) = stalled_attachment("lock");
+    let writer = fs::File::options()
+        .write(true)
+        .open(host.root.join("session/host.lock"))
+        .unwrap();
+    assert!(matches!(
+        writer.try_lock(),
+        Err(fs::TryLockError::WouldBlock)
+    ));
+    host.child.kill().unwrap();
+    host.child.wait().unwrap();
+    let acquired = writer.try_lock();
+    // Only the harness owns the receiving socket. It was still alive at try_lock.
+    release_harness(&host);
+    acquired.expect("the harness inherited the host lock");
+}
+
+#[test]
+fn exit_drains_the_reply_behind_a_stalled_attachment() {
+    let (mut host, _peer) = stalled_attachment("drain");
+    release_harness(&host);
     assert!(host.child.wait().unwrap().success());
     let journal = fs::read_to_string(host.root.join("session/journal.jsonl")).unwrap();
     assert!(journal.lines().next_back().unwrap().contains("\"exit\":0"));

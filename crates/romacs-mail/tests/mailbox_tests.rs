@@ -6,7 +6,7 @@ use romacs_mail::model::MailConfig;
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 
-fn indexed(tmp: &Path, raw: &str) -> (PathBuf, PathBuf, MailConfig, Connection) {
+fn delivered(tmp: &Path, raw: &str) -> (PathBuf, PathBuf, MailConfig) {
     let db = tmp.join("index.sqlite");
     let root = tmp.join("Mail");
     let cur = root.join("Inbox/cur");
@@ -14,6 +14,11 @@ fn indexed(tmp: &Path, raw: &str) -> (PathBuf, PathBuf, MailConfig, Connection) 
     let config = MailConfig { root: root.to_string_lossy().into_owned(), ..MailConfig::default() };
     let path = cur.join("one:2,S");
     std::fs::write(&path, raw).expect("write");
+    (db, path, config)
+}
+
+fn indexed(tmp: &Path, raw: &str) -> (PathBuf, PathBuf, MailConfig, Connection) {
+    let (db, path, config) = delivered(tmp, raw);
     let mut conn = open_writer(&db).expect("open");
     index_maildir(&mut conn, &config, |_, _| {}).expect("bulk");
     (db, path, config, conn)
@@ -270,10 +275,14 @@ fn deleting_all_copies_in_one_scan_leaves_no_retry() {
 fn the_next_delivery_can_have_the_same_directory_timestamp() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let raw = "Message-ID: <one@x>\nFrom: a@x\nTo: bob@host.org\n\nred";
-    let (_, first, config, mut conn) = indexed(tmp.path(), raw);
+    let (db, first, config) = delivered(tmp.path(), raw);
     let cur = first.parent().expect("cur");
     let dir = std::fs::File::open(cur).expect("open directory");
-    let tick = dir.metadata().expect("stat").modified().expect("timestamp");
+    // Ahead of the clock, so a slow test never outlives the tick.
+    let tick = std::time::SystemTime::now() + std::time::Duration::from_hours(1);
+    dir.set_modified(tick).expect("tick");
+    let mut conn = open_writer(&db).expect("open");
+    index_maildir(&mut conn, &config, |_, _| {}).expect("bulk");
     std::fs::write(cur.join("two:2,S"), raw.replace("one", "two")).expect("deliver");
     dir.set_modified(tick).expect("same tick");
     index_maildir(&mut conn, &config, |_, _| {}).expect("delivery");

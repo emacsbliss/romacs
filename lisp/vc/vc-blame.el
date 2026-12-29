@@ -21,6 +21,7 @@
 (require 'cl-lib)
 (require 'hl-line)
 (require 'vc-change)
+(require 'vc-fit)
 (require 'vc-request)
 (require 'romacs-key-hint)
 (require 'romacs-truncate)
@@ -50,10 +51,10 @@
 (defface vc-blame-stripe '((t :inherit hl-line :extend t))
   "Every other stretch of lines from one commit: only a background.")
 
-(defface vc-blame-hot '((t :inherit (bold warning)))
+(defface vc-blame-hot '((t :inherit (bold romacs-layer-glow)))
   "A blame heading's bar and age, for a commit of the last week.")
 
-(defface vc-blame-warm '((t :inherit warning))
+(defface vc-blame-warm '((t :inherit romacs-layer-glow))
   "A blame heading's bar and age, for a commit of the last two months.")
 
 (defface vc-blame-cool '((t :inherit font-lock-comment-face))
@@ -85,9 +86,10 @@
     (cond ((< days 7) 'vc-blame-hot) ((< days 60) 'vc-blame-warm) ((< days 365) 'vc-blame-cool)
           (t 'vc-blame-cold))))
 
-(defun vc-blame-heading (chunk now)
+(defun vc-blame-heading (chunk now &optional width)
   "CHUNK's heading line, read at NOW (seconds): the heat bar, short id,
-author, age and summary, on the heading's background."
+author, age and summary, on the heading's background, cut to WIDTH columns
+\(nil: any): wrapped, it would take the line numbers of the lines below."
   (let* ((id (plist-get chunk :id))
          (time (plist-get chunk :time))
          (heat (if id (vc-blame-heat time now) 'vc-blame-hot))
@@ -99,8 +101,8 @@ author, age and summary, on the heading's background."
                                                     'face 'vc-blame-author)
                                    " " (propertize (string-pad (romacs-age time now) 4 nil t) 'face heat)
                                    "  " (propertize (or (plist-get chunk :summary) "") 'face 'vc-blame-summary))
-                         "")
-                       "\n")))
+                         "")))
+         (line (concat (if width (romacs-truncate line width) line) "\n")))
     ;; Whatever the heading leaves unspecified comes from `default', never
     ;; from the buffer text the heading shows over.
     (add-face-text-property 0 (length line) 'vc-blame-heading t line)
@@ -128,9 +130,22 @@ author, age and summary, on the heading's background."
                         (equal (plist-get (car (overlay-get overlay 'vc-blame)) :id) id)))
                  (overlays-at position))))
 
-(defun vc-blame--place (chunk start end now)
-  "Show CHUNK over START..END, read at NOW: one heading over it and the
-stretches of the same commit just before and after it."
+(defun vc-blame--heading-of (chunk now width)
+  "CHUNK's heading read at NOW, one a commit, cut to WIDTH columns."
+  (with-memoization (gethash (plist-get chunk :id) vc-blame--headings)
+    (vc-blame-heading chunk now width)))
+
+(defun vc-blame--fit (width)
+  "Cut the headings anew to WIDTH columns."
+  (clrhash vc-blame--headings)
+  (let ((now (float-time)))
+    (dolist (overlay (seq-filter #'overlay-buffer vc-blame--overlays)) ; Not those joined to another.
+      (overlay-put overlay 'before-string
+                   (vc-blame--heading-of (car (overlay-get overlay 'vc-blame)) now width)))))
+
+(defun vc-blame--place (chunk start end now width)
+  "Show CHUNK over START..END, read at NOW: one heading, of WIDTH columns,
+over it and the stretches of the same commit just before and after it."
   (let* ((id (plist-get chunk :id))
          (before (vc-blame--neighbour (1- start) id #'overlay-end start))
          (after (vc-blame--neighbour end id #'overlay-start end)))
@@ -145,18 +160,19 @@ stretches of the same commit just before and after it."
            (move-overlay after start (overlay-end after)))
           (t (let ((overlay (make-overlay start end nil t nil)))
                (overlay-put overlay 'vc-blame (list chunk))
-               (overlay-put overlay 'before-string
-                            (with-memoization (gethash id vc-blame--headings) (vc-blame-heading chunk now)))
+               (overlay-put overlay 'before-string (vc-blame--heading-of chunk now width))
                (push overlay vc-blame--overlays))))))
 
 (defun vc-blame--came (chunks)
   "CHUNKS of the blame came: show each over its lines."
-  (let ((starts vc-blame--starts) (now (float-time)) (last (1- (length vc-blame--starts))))
+  (let ((starts vc-blame--starts) (now (float-time)) (width (vc-fit-columns))
+        (last (1- (length vc-blame--starts))))
     (unless (cadr vc-blame--times) (setcar (cdr vc-blame--times) (float-time)))
     (dolist (chunk chunks)
       (let ((from (1- (plist-get chunk :line))))
         (when (< from last)
-          (vc-blame--place chunk (aref starts from) (aref starts (min last (+ from (plist-get chunk :count)))) now))))))
+          (vc-blame--place chunk (aref starts from) (aref starts (min last (+ from (plist-get chunk :count))))
+                           now width))))))
 
 (defun vc-blame--stripe ()
   "Lay every other stretch, in the buffer's order, on its background."
@@ -225,6 +241,8 @@ buffer's revision."
         (add-hook 'before-revert-hook #'vc-blame--off nil t)
         (add-hook 'before-change-functions #'vc-blame--changed nil t)
         (add-hook 'read-only-mode-hook #'vc-blame--writable nil t)
+        (vc-fit-watch #'vc-blame--fit)
+        (vc-fit-draw #'ignore)          ; No heading yet: each comes fitted.
         (vc-blame--start))
     (t (vc-blame--off)
        (signal (car err) (cdr err)))))
@@ -251,7 +269,8 @@ writable."
   (vc-blame--stop-blame)
   (mapc #'delete-overlay vc-blame--overlays)
   (setq vc-blame--overlays nil vc-blame--starts nil)
-  (when vc-blame--kept
+  (when vc-blame--kept                  ; Else it never began: the fitting is another's.
+    (vc-fit-watch nil)
     (pcase-let ((`(,read-only ,header) vc-blame--kept))
       (setq buffer-read-only read-only header-line-format header vc-blame--kept nil)))
   (remove-hook 'kill-buffer-hook #'vc-blame--stop-blame t)
@@ -354,15 +373,15 @@ blame: quitting it, or reading another, drops the read."
   "The commands the header hints at.")
 
 (defun vc-blame--header ()
-  "The header line: what is blamed, how it goes, and the keys."
-  (let ((title (concat " " (propertize (concat (string-replace "%" "%%" (or vc-blame--file ""))
-                                               (if vc-blame--revision (concat " @ " (vc-change-short vc-blame--revision)) ""))
-                                       'face 'vc-change-title)
-                       (cond ((null vc-blame--state) (propertize "  blaming..." 'face 'shadow))
-                             ((stringp vc-blame--state) (propertize "  failed" 'face 'error))
-                             (t ""))
-                       "   ")))
-    (romacs-key-hints-after title vc-blame--hints 'shadow)))
+  "The header line: the revision blamed, how it goes, the keys, then the
+file: a narrow pane drops the last parts first, and names the file itself."
+  (let ((state (concat " " (if vc-blame--revision
+                               (propertize (concat "@ " (vc-change-short vc-blame--revision) "   ") 'face 'vc-change-title) "")
+                       (cond ((null vc-blame--state) (propertize "blaming...   " 'face 'shadow))
+                             ((stringp vc-blame--state) (propertize "failed   " 'face 'error))
+                             (t "")))))
+    (concat (romacs-key-hints-after state vc-blame--hints 'shadow) "   "
+            (propertize (string-replace "%" "%%" (or vc-blame--file "")) 'face 'vc-change-title))))
 
 (defvar-keymap vc-blame-mode-map
   :doc "Keys of a buffer showing its blame."

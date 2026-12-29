@@ -24,6 +24,7 @@ pub(crate) struct AgentLogs {
     /// The last handle given, 0 before the first.
     last: i64,
     open: HashMap<i64, Transcript>,
+    walks: HashMap<i64, transcripts::Walk>,
     /// Exclusive `owner.lock` handles held by this process, keyed by state root.
     owner_locks: HashMap<PathBuf, std::fs::File>,
     /// The looks at the store turns' waits park on, given up with the VM.
@@ -38,9 +39,24 @@ pub(crate) struct AgentLogs {
 impl Default for AgentLogs {
     fn default() -> Self {
         Self {
-            last: 0, open: HashMap::new(), owner_locks: HashMap::new(), scans: crate::worker_jobs::JobTickets::default(),
+            last: 0, open: HashMap::new(), walks: HashMap::new(),
+            owner_locks: HashMap::new(), scans: crate::worker_jobs::JobTickets::default(),
             store: rows::index::Store::new(store::SYSTEM), romacs_indices: RomacsIndexCache::default(),
         }
+    }
+}
+
+impl AgentLogs {
+    fn handle(&mut self) -> Result<(i64, Value)> {
+        let handle = match self.last {
+            0 => crate::host::clock().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| {
+                i64::try_from(since.as_micros()).unwrap_or(0)
+            }),
+            last => last,
+        } + 1;
+        let value = Value::integer(handle).map_err(Fault::Error)?;
+        self.last = handle;
+        Ok((handle, value))
     }
 }
 
@@ -50,7 +66,8 @@ pub(crate) enum Scanned {
     Ids(std::io::Result<Vec<String>>),
     /// The store was read: its question is asked again.
     Store(store::Ask),
-    Transcripts(Vec<ScannedTranscript>),
+    Transcripts(transcripts::Walk, Vec<ScannedTranscript>),
+    Head(transcripts::HeadResult),
     /// The turns a journal saw end.
     Turns(std::io::Result<u64>),
     Failed,
@@ -66,7 +83,11 @@ impl super::job_wait::Parked for Scanned {
     fn finish(self, cx: &mut Leaf<'_>, args: &[Value]) -> Next {
         match self {
             Scanned::Ids(ids) => Ok(Step::Done(cx.agent_ids_list(&ids.map_err(|error| store::failed(&error))?))),
-            Scanned::Transcripts(found) => cx.agent_transcripts_list(&found).map(Step::Done),
+            Scanned::Head(head) => {
+                let fields = cx.transcript_head(&head)?;
+                Ok(Step::Done(cx.plist(&fields)))
+            }
+            Scanned::Transcripts(walk, found) => cx.agent_transcripts_list(walk, &found).map(Step::Done),
             Scanned::Store(ask) => cx.agent_answer(ask, args[0], store::Wait::Park),
             Scanned::Turns(turns) => number(turns.map_err(|error| journal_failed(&error))?).map(Step::Done),
             Scanned::Failed => Err(Fault::Error("Agent rows: the scan failed".into())),
@@ -137,17 +158,10 @@ impl Leaf<'_> {
             }
         };
         let logs = self.agent_log_logs(logs)?;
-        let handle = match self.vm.agent_logs.last {
-            0 => crate::host::clock().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| {
-                i64::try_from(since.as_micros()).unwrap_or(0)
-            }),
-            last => last,
-        } + 1;
-        let value = Value::integer(handle).map_err(Fault::Error)?;
+        let (handle, value) = self.vm.agent_logs.handle()?;
         let token = u64::try_from(handle).map_err(|_| Fault::Error("Agent log handles are spent".into()))?;
         match Transcript::open_with(&logs, token, format) {
             Ok((transcript, Some(_))) => {
-                self.vm.agent_logs.last = handle;
                 self.vm.agent_logs.open.insert(handle, transcript);
                 Ok(value)
             }
@@ -175,6 +189,7 @@ impl Leaf<'_> {
     /// Close HANDLE's transcript.
     pub(crate) fn agent_log_close(&mut self, handle: i64) {
         self.vm.agent_logs.open.remove(&handle);
+        self.vm.agent_logs.walks.remove(&handle);
     }
 
     /// The turns the `journal.jsonl` at PATH saw end up to seq UPTO, counted
@@ -234,7 +249,14 @@ impl Leaf<'_> {
             Some((seg, off)) => self.vm.list_value(&[Value::NIL, number(seg as u64)?, number(off)?]),
             None => Value::NIL,
         };
+        let mut unread = Value::NIL;
+        for (name, count) in page.unread {
+            let name = self.string(&name);
+            let pair = self.cons(name, number(count as u64)?);
+            unread = self.cons(pair, unread);
+        }
         let fields = [
+            (":unread", unread),
             (":before", before),
             (":items", items),
             (":hole", Value::from_bool(more)),
@@ -367,44 +389,53 @@ impl Leaf<'_> {
     }
 
     /// Incrementally describe one Claude/Codex transcript file up to 1 MiB.
-    pub(crate) fn agent_transcript_describe(&mut self, path: Value, size: i64, harness: Value, start: Value) -> Out {
+    pub(crate) fn agent_transcript_describe(&mut self, path: Value, size: i64, harness: Value, start: Value) -> Next {
         gated()?;
         let path = self.file_name_path(path)?;
         let size = u64::try_from(size.max(0)).unwrap_or(0);
         let start = if start == Value::NIL { 0 } else {
             start.as_integer().ok().and_then(|n| u64::try_from(n).ok()).ok_or_else(|| Fault::Wrong("natnump", start))?
         };
-        let head = transcripts::describe_file(&path, size, self.parse_transcript_harness(harness)?, start);
-        let fields = self.transcript_head(&head)?;
-        Ok(self.plist(&fields))
+        let harness = self.parse_transcript_harness(harness)?;
+        let ticket = transcript_scans()?.start(
+            move |_| Scanned::Head(transcripts::describe_file(&path, size, harness, start)), || Scanned::Failed);
+        self.job_park(ticket.map_err(|error| Fault::Error(format!("Agent transcripts: {error}")))?, &[])
     }
 
-    fn transcript_head(&mut self, head: &transcripts::HeadResult) -> Result<[(&'static str, Value); 6]> {
+    fn transcript_head(&mut self, head: &transcripts::HeadResult) -> Result<[(&'static str, Value); 7]> {
+        let mut following = Value::NIL;
+        let end = if let Some(records) = &head.following {
+            for record in records.iter().rev() {
+                let text = self.string(record);
+                following = self.cons(text, following);
+            }
+            Value::NIL
+        } else { number(head.end)? };
         Ok([
             (":id", self.opt_str(head.id.as_deref())),
             (":cwd", self.opt_str(head.cwd.as_deref())),
-            (":record", self.opt_str(head.record.as_deref())), (":end", number(head.end)?),
+            (":record", self.opt_str(head.record.as_deref())), (":end", end), (":following", following),
             (":scanned", number(head.scanned)?),
             (":reason", head.reason.map_or(Value::NIL, |name| self.intern(name))),
         ])
     }
 
-    fn decode_transcript_places(&self, places: Value) -> Result<Vec<TranscriptPlace>> {
-        let items = self.vm.list_values(places).map_err(|_| Fault::Wrong("listp", places))?;
-        let mut out = Vec::with_capacity(items.len());
-        for entry in items {
-            let parts = self.vm.list_values(entry).map_err(|_| Fault::Wrong("listp", entry))?;
-            if parts.len() < 4 {
-                return Err(Fault::Error("Transcript place must be (DIR HARNESS PROVIDER CONFIG-DIR)".into()));
-            }
-            out.push(TranscriptPlace {
-                dir: self.file_name_path(parts[0])?,
-                harness: self.parse_transcript_harness(parts[1])?,
-                provider: self.string_text(parts[2])?,
-                config_dir: self.agent_rows_opt_str(parts[3])?,
-            });
-        }
-        Ok(out)
+    fn transcript_place(&self, entry: Value) -> Result<TranscriptPlace> {
+        let parts = self.vm.list_values(entry).map_err(|_| Fault::Wrong("listp", entry))?;
+        let [dir, harness, provider, config, options @ ..] = &parts[..] else {
+            return Err(Fault::Error("Transcript place must be (DIR HARNESS PROVIDER CONFIG-DIR [ARCHIVES])".into()));
+        };
+        Ok(TranscriptPlace {
+            dir: self.file_name_path(*dir)?,
+            harness: self.parse_transcript_harness(*harness)?,
+            provider: self.string_text(*provider)?,
+            config_dir: self.agent_rows_opt_str(*config)?,
+            rollouts: match options.first().copied().unwrap_or(Value::NIL) {
+                v if v == Value::NIL => transcripts::Rollouts::Plain,
+                mode if self.symbol_name_ref(mode).ok() == Some("audit") => transcripts::Rollouts::Audit,
+                _ => transcripts::Rollouts::Sessions,
+            },
+        })
     }
 
     fn decode_transcript_cache(&self, cache: Value) -> Result<HashMap<String, (u64, f64)>> {
@@ -436,24 +467,41 @@ impl Leaf<'_> {
         Ok(self.plist(&fields))
     }
 
-    /// Scan configured Claude/Codex transcript places up to LIMIT newest per
-    /// place, on a worker while the turn waits.
-    pub(crate) fn agent_transcripts_scan(&mut self, places: Value, limit: i64, cache: Value) -> Next {
+    /// Take ownership while parked, so quitting a worker also drops the walk.
+    pub(crate) fn agent_transcripts_scan(&mut self, source: Value, limit: i64, cache: Value) -> Next {
         gated()?;
-        let places = self.decode_transcript_places(places)?;
-        let limit = usize::try_from(limit.max(0)).unwrap_or(0);
-        let cache = self.decode_transcript_cache(cache)?;
-        let ticket = transcript_scans()?.start(
-            move |stop| Scanned::Transcripts(transcripts::scan_transcripts(&places, limit, &cache, stop)), || Scanned::Failed);
+        let limit = usize::try_from(limit).unwrap_or(0);
+        let ticket = if let Ok(handle) = source.as_integer() {
+            let mut walk = self.vm.agent_logs.walks.remove(&handle)
+                .ok_or_else(|| Fault::Error("Closed transcript walk".into()))?;
+            transcript_scans()?.start(move |stop| {
+                let items = walk.batch(limit, stop);
+                Scanned::Transcripts(walk, items)
+            }, || Scanned::Failed)
+        } else {
+            let place = self.transcript_place(source)?;
+            let known = self.decode_transcript_cache(cache)?;
+            transcript_scans()?.start(move |stop| {
+                let mut walk = transcripts::Walk::rank(place, &known, stop);
+                let items = walk.batch(limit, stop);
+                Scanned::Transcripts(walk, items)
+            }, || Scanned::Failed)
+        };
         self.job_park(ticket.map_err(|error| Fault::Error(format!("Agent transcripts: {error}")))?, &[])
     }
 
-    fn agent_transcripts_list(&mut self, items: &[ScannedTranscript]) -> Out {
+    fn agent_transcripts_list(&mut self, walk: transcripts::Walk, items: &[ScannedTranscript]) -> Out {
         let mut out = Vec::with_capacity(items.len());
         for item in items {
             out.push(self.encode_scanned_transcript(item)?);
         }
-        Ok(self.vm.list_value(&out))
+        let results = self.vm.list_value(&out);
+        let next = if walk.more() {
+            let (handle, value) = self.vm.agent_logs.handle()?;
+            self.vm.agent_logs.walks.insert(handle, walk);
+            value
+        } else { Value::NIL };
+        Ok(self.cons(next, results))
     }
 
     /// Incrementally look up `UUIDS` (nil for all) in session `romacs.jsonl` at `PATH`.

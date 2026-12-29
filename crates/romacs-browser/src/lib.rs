@@ -23,5 +23,6 @@ pub mod hold;
 pub mod loads;
 pub mod pace;
 pub mod permissions;
+pub mod video;
 pub mod view;
 pub mod widevine;

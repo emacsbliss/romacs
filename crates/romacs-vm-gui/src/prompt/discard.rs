@@ -58,7 +58,7 @@ pub(crate) struct Discard {
 /// When EVENT was typed; now for one no platform key made.
 pub(super) fn typed_at(event: &InputEvent) -> EventTime {
     match event {
-        InputEvent::Tracked { delivery, .. } => delivery.ingress().unwrap_or_else(observe_platform_now),
+        InputEvent::Tracked { delivery, .. } => delivery.typed().unwrap_or_else(observe_platform_now),
         _ => observe_platform_now(),
     }
 }

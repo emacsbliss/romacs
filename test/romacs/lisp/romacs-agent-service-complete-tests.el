@@ -188,7 +188,7 @@
         (should-not (member "/compact" (commands))))
       (puthash "a" session romacs-agent--sessions)
       (should (member "/compact" (commands)))
-      (setf (romacs-agent-brief session) "pending handoff")
+      (setf (romacs-agent-brief session) '(:brief "pending handoff"))
       (should-not (member "/compact" (commands))))))
 
 (provide 'romacs-agent-service-complete-tests)

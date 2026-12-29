@@ -172,24 +172,55 @@ SECTION stays on that line."
             (let ((end (romacs-section-end section)))
               (if (windowp where) (set-window-point where end) (goto-char end)))))))))
 
-(defun romacs-sections-set-heading (section heading)
-  "Make HEADING SECTION's heading line in place, keeping its body.
-Point on the old line keeps its column there, as far as HEADING reaches."
+(defun romacs-sections--places (start end)
+  "What stands between START and END, both included: functions that, called
+with a position, put it there, each as (FUNCTION LINE . COLUMN) from START."
+  (let ((places nil))
+    (cl-flet ((place (position function)
+                (when (and position (<= start position end))
+                  (save-excursion
+                    (goto-char position)
+                    (let ((bol (max start (pos-bol))))
+                      (push (cons function (cons (count-lines start bol) (- position bol))) places))))))
+      (dolist (window (get-buffer-window-list nil nil t))
+        (place (window-start window) (lambda (position) (set-window-start window position t)))
+        (place (window-point window) (lambda (position) (set-window-point window position))))
+      (place (marker-position (mark-marker)) (lambda (position) (set-marker (mark-marker) position)))
+      (place (point) #'goto-char))
+    places))
+
+(defun romacs-sections-replace-text (start end text)
+  "Make TEXT what the buffer has between START and END, in the same section
+and, where it is one, the same tile.
+Point, the mark and what each window shows there keep their line and column,
+as far as TEXT reaches: a line's end is not in it, or a place at its start
+could end on the line after.  A TEXT already there is left alone."
   (save-restriction
     (widen)
     (let* ((inhibit-read-only t)
-           (start (romacs-section-start section))
-           (column (and (romacs-sections-heading-p section) (- (point) start)))
-           (invisible (get-text-property start 'invisible)))
-      (save-excursion
-        (goto-char start)
-        (let ((end (line-end-position)))
-          (goto-char end)
-          (insert heading)
-          (delete-region start end)
-          (add-text-properties start (+ start (length heading))
-                               `(romacs-section ,section ,@(and invisible `(invisible ,invisible))))))
-      (when column (goto-char (+ start (min column (length heading))))))))
+           (kept (cl-loop for name in '(romacs-section invisible romacs-tiles)
+                          for value = (get-text-property start name)
+                          when value nconc (list name value)))
+           (text (if kept (apply #'propertize text kept) text))
+           (old (buffer-substring start end)))
+      (remove-list-of-text-properties 0 (length old) '(fontified) old)
+      (unless (equal-including-properties old text)
+        (let ((places (romacs-sections--places start end)) (inhibit-quit t))
+          (save-excursion
+            (goto-char end)
+            (insert text)
+            (delete-region start end))
+          (pcase-dolist (`(,function ,line . ,column) places)
+            (funcall function (save-excursion
+                                (goto-char start)
+                                (forward-line line)
+                                (min (+ (point) column) (pos-eol) (+ start (length text)))))))))))
+
+(defun romacs-sections-set-heading (section heading)
+  "Make HEADING SECTION's heading line in place, keeping its body.
+What stands on the old line keeps its column there, as far as HEADING reaches."
+  (let ((start (marker-position (romacs-section-start section))))
+    (romacs-sections-replace-text start (save-restriction (widen) (save-excursion (goto-char start) (pos-eol))) heading)))
 
 (defun romacs-sections--redraw (section)
   "Draw SECTION's heading again for its fold state, when it has a function."

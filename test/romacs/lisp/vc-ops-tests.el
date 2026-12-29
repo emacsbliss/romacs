@@ -556,6 +556,33 @@ come from the backend as the prompt shows, hold it."
       (should-not (vc-ops-tests--do t #'call-interactively #'vc-ops-stash-pop)))
     (should (equal (vc-ops-tests--read root "a.txt") "stashed\n"))))
 
+(ert-deftest vc-ops-an-open-prompt-shows-the-names-once-they-come ()
+  "Without a key, and one left before they come never shows them to the next."
+  (require 'romacs-complete)
+  (vc-ops-tests--with-repo
+    (let* ((romacs-complete-map (copy-keymap romacs-complete-map)) (executing-kbd-macro t)
+           (default-directory root) (answers nil) (seen nil)
+           (offered (lambda () (romacs-complete--update) (append romacs-complete--candidates nil))))
+      (define-key romacs-complete-map [f7]
+        (lambda () (interactive)
+          (push (funcall offered) seen)
+          (funcall (car answers) '("main" "topic") nil)
+          (push (funcall offered) seen)))
+      (define-key romacs-complete-map [f8]
+        (lambda () (interactive)
+          (funcall (cadr answers) '("stale") nil)
+          (push (funcall offered) seen)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame)
+                    ((symbol-function 'vc-git-change-revisions)
+                     (lambda (_root callback) (push callback answers) #'ignore)))
+            (romacs-complete-mode 1)
+            (dolist (keys '((f7 ?\C-g) (f8 ?\C-g)))
+              (let ((unread-command-events (copy-sequence keys)))
+                (condition-case nil (vc-change-read-revision "Check out: " root) (quit nil)))))
+        (romacs-complete-mode -1))
+      (should (equal (nreverse seen) '(nil ("main" "topic") nil))))))
+
 (ert-deftest vc-ops-merge-and-rebase-ask-offering-the-branch-at-point ()
   (vc-ops-tests--with-repo
     (with-temp-buffer

@@ -32,7 +32,7 @@
     (unwind-protect
         (while more
           (let* ((page (romacs--harness-log-fill handle direction 40 bytes 4194304))
-                 (events (romacs-agent-codex-history--page-events (plist-get page :items) nil nil))
+                 (events (romacs-agent-history-decode-page 'codex (plist-get page :items)))
                  (batch (cl-loop for ev in events for type = (plist-get ev :type)
                                  when (memq type '(delta status compacted))
                                  collect (list type (plist-get ev :text) (plist-get ev :at)))))

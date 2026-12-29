@@ -186,7 +186,7 @@ fn a_rounded_layers_ink_past_the_text_area_blends_over_its_padding() {
     child.layer.outline = Some(Color::RED);
     h.renderer.render_child_frame(&h.view, &child, 0.0, 0.0,
         romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, SIZE.0, SIZE.1).unwrap(),
-        &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, 1.0).expect("child picture admitted");
+        &mut h.atlas, W, H, false, 0.0, 1.0).expect("child picture admitted");
     assert_eq!(highlight_seen(&read_back(&h)), (false, true, true));
 }
 
@@ -218,7 +218,7 @@ fn glass(h: &mut Harness, inked: bool) -> Vec<u8> {
     }
     h.renderer.render_child_frame(&h.view, &child, 0.0, 0.0,
         romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, SIZE.0, SIZE.1).unwrap(),
-        &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, 1.0).expect("child picture admitted");
+        &mut h.atlas, W, H, false, 0.0, 1.0).expect("child picture admitted");
     read_back(h)
 }
 
@@ -271,7 +271,7 @@ fn filled_layer(h: &mut Harness, filled: bool, (alpha, background_alpha): (f32, 
     }
     h.renderer.render_child_frame(&h.view, &child, 0.0, 0.0,
         romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, SIZE.0, SIZE.1).unwrap(),
-        &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, alpha).expect("child picture admitted");
+        &mut h.atlas, W, H, false, 0.0, alpha).expect("child picture admitted");
     read_back(h)
 }
 
@@ -332,7 +332,7 @@ fn a_rounded_clip_leaves_an_images_pixels_exact() {
         clear(&mut h, Color::BLACK);
         h.renderer.render_child_frame(&h.view, &child, 0.0, 0.0,
             romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, SIZE.0, SIZE.1).unwrap(),
-            &mut h.atlas, W, H, false, radius, false, 0, 0.0, 0.0, 1.0).expect("child picture admitted");
+            &mut h.atlas, W, H, false, radius, 1.0).expect("child picture admitted");
         let pixels = read_back(&h);
         drawn.push((16..48).flat_map(|y| (32..64).map(move |x| (x, y))).map(|(x, y)| px(&pixels, x, y)).collect::<Vec<_>>());
     }
@@ -395,7 +395,7 @@ fn outlined_layer((size, radius, scale): ((f32, f32), f32, f32), filled: bool) -
     }
     h.renderer.render_child_frame(&h.view, &child, 0.0, 0.0,
         romacs_display_protocol::RootSurfaceRect::new(0.0, 0.0, SIZE.0 / scale, SIZE.1 / scale).unwrap(),
-        &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, 1.0).expect("child picture admitted");
+        &mut h.atlas, W, H, false, 0.0, 1.0).expect("child picture admitted");
     Some(read_back(&h))
 }
 
@@ -569,6 +569,6 @@ fn grounded_layer(h: &mut Harness, below: f32, beside: [f32; 2], outlined: bool)
     child.layer.ground = Some(romacs_display_protocol::Ground { below, beside, outlined, color: Color::GREEN });
     h.renderer.render_child_frame(&h.view, &child, 10.0, 10.0,
         romacs_display_protocol::RootSurfaceRect::new(10.0, 10.0, 60.0, 30.0).unwrap(),
-        &mut h.atlas, W, H, false, 0.0, false, 0, 0.0, 0.0, 1.0).expect("child picture admitted");
+        &mut h.atlas, W, H, false, 0.0, 1.0).expect("child picture admitted");
     read_back(h)
 }

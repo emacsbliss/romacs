@@ -126,15 +126,20 @@ A Codex steer belongs to the turn that was already in progress."
          '(:rolled-back t :resume-at nil))
         ((romacs-agent--note-p record "renew")
          (let* ((note (gethash "note" record))
-                (prompt (gethash "continue" note)))
+                (prompt (gethash "continue" note))
+                (own (gethash "romacsOwn" note)))
            (list :rolled-back t :resume-at nil
                  :renew-kind (cond ((stringp (gethash "harness" note)) 'switch)
                                    ((equal (gethash "why" note) "clear") 'clear))
                  :renew-continuation (and (stringp prompt) prompt)
+                 :renew-own (and (stringp own) own)
+                 :renew-user (eq (gethash "userContinue" note) t)
+                 :renew-messages (when-let* ((sender (gethash "continueFrom" note)) ((hash-table-p sender)))
+                                   (list (plist-put (romacs-agent--message-of sender nil) :text prompt)))
                  :checkpoint-ready (romacs-agent--value (gethash "checkpoint" note)))))
         ((romacs-agent--record-request record)
          (if (eq (gethash "romacsBrief" (gethash "in" record)) t)
-             '(:rolled-back nil :renew-kind nil :renew-continuation nil)
+             '(:rolled-back nil :renew-kind nil :renew-continuation nil :renew-own nil :renew-user nil :renew-messages nil)
            '(:rolled-back nil :renew-kind nil)))))
 
 (defun romacs-agent--record-prompt (input kept)
@@ -144,6 +149,14 @@ A Codex steer belongs to the turn that was already in progress."
     (append (list :type 'input :text (if incoming (plist-get incoming :text) prompt)
                   :images (append (gethash "images" input) nil))
             (and incoming (list :messages (plist-get incoming :messages))))))
+
+(defun romacs-agent--record-arrival (notice)
+  "Decode a stored NOTICE, including the parent of an opening order."
+  (when (hash-table-p notice)
+    (let ((parent (gethash "delegator" notice)))
+      (list (append (list :from (gethash "from" notice) :state (gethash "state" notice)
+                          :text (gethash "text" notice))
+                    (when (stringp parent) (list :delegator parent)))))))
 
 (defun romacs-agent--record-input-context (input steer sender-fields)
   "The decoded context for INPUT's request, messages, or uuid, when present.
@@ -159,16 +172,40 @@ SENDER-FIELDS as for `romacs-agent--message-sender-of'."
               (when-let* ((brief (gethash "romacsHandoff" input)) ((stringp brief))) (list :handoff brief))
               (and (stringp queued) (list :queued queued))
               (and (stringp uuid) (list :uuid uuid))
-              (and notice (list :arrivals (when (hash-table-p notice)
-                                            (list (list :from (gethash "from" notice) :state (gethash "state" notice)
-                                                        :text (gethash "text" notice))))))
+              (and notice (list :arrivals (romacs-agent--record-arrival notice)))
               (and messages (list :messages messages))
               (and own (list :own own))
               (and steer (list :steer t))))))
 
+(defun romacs-agent--record-notice (event)
+  "Keep the complete prompt behind EVENT's shorter notice."
+  (if-let* ((notice (car (plist-get event :arrivals))))
+      (plist-put (copy-sequence event) :arrivals (list (cl-list* :full (plist-get event :text) notice)))
+    event))
+
 (defun romacs-agent--unconfirmed-steers (events)
   "Keep EVENTS visible when a turn ends without confirming their intake."
   (mapcar (lambda (event) (append '(:unconfirmed t) event)) events))
+
+(defun romacs-agent--status-state (name)
+  "Map host status string NAME to a `romacs-agent' state symbol, or nil."
+  (pcase name
+    ("starting" 'starting) ("running" 'running) ("ask" 'waiting-approval)
+    ("idle" 'idle) ("unstarted" 'unstarted) ("exited" 'ended)))
+
+(defun romacs-agent--status-handover (status done prior)
+  "Restore the handover decision from STATUS through DONE.
+A dead host lost any turn it left open. On attach the turn is still
+running, and a false cut flag cannot erase a refusal seen in replay.
+An older host omits the flag: keep PRIOR for the same end."
+  (let* ((turn (gethash "turnSeq" status))
+         (open (and (integerp turn) (> turn done)))
+         ;; The file reader decodes JSON false as nil.
+         (cut (gethash "lastTurnCut" status :absent)))
+    (cond ((and open (not (gethash "attached" status))) 'cut)
+          ((eq cut t) 'cut)
+          ((and (not open) (eq cut :absent)) prior)
+          ((eq prior 'refused) prior))))
 
 (defun romacs-agent--record-exit (state status)
   "Release the steers held in STATE before the harness exits with STATUS."
@@ -214,12 +251,21 @@ NOTES-ONLY is non-nil when the connection was opened for a notes host."
                (t 'attached)))
         (t 'journal)))
 
+(defun romacs-agent--frame-history (heading history)
+  "Put HEADING before HISTORY and separate it from the next prompt."
+  (concat heading "\n\n" history "\n\n---\n\n"))
+
 (defun romacs-agent--record-renewal (note)
-  "Decode a renewal NOTE, including the selection when changing harness."
-  (let ((harness (gethash "harness" note)))
+  "Decode a renewal NOTE.  A legacy brief is its own complete history."
+  (let* ((harness (gethash "harness" note))
+         (frame (gethash "brief" note))
+         (brief (and (stringp frame) (not (string-empty-p frame)) frame))
+         (history (gethash "handoff" note)))
     (append (list :type 'renewed :why (romacs-agent--value (gethash "why" note))
                   :from (romacs-agent--value (gethash "from" note))
-                  :to (romacs-agent--value (gethash "to" note)) :brief (gethash "brief" note)
+                  :to (romacs-agent--value (gethash "to" note))
+                  :brief brief :handoff (if (and brief (stringp history) (not (string-empty-p history)))
+                                            history brief)
                   :provider (romacs-agent--value (gethash "provider" note))
                   :switch (stringp harness))
             (and (stringp harness) (list :harness harness :selection (romacs-agent--selection-of note))))))

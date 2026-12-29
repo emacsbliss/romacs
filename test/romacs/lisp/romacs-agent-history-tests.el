@@ -53,8 +53,8 @@
     (should (equal kept (list (cadr objects))))
     (should (equal (romacs-agent-codex-history--events kept)
                    '((:type thinking :text "First\n\nSecond") (:type message-end))))
-    (should (equal (romacs-agent-codex-history--page-events
-                    (list (list 'line 1 32 line) (list 'line 1 500 empty)) t t)
+    (should (equal (romacs-agent-history-decode-page
+                    'codex (list (list 'line 1 32 line) (list 'line 1 500 empty)) :above t :below t)
                    '((:type thinking :text "First\n\nSecond" :at (1 . 32))
                      (:type message-end :at (1 . 32)))))))
 
@@ -268,7 +268,7 @@ line going on from the one before."
             (push (car read) pages)
             (setq handle (cdr read))
             (while handle
-              (let ((page (romacs-agent-history-page 'claude handle budget t)))
+              (let ((page (romacs-agent-history-page 'claude handle :budget budget :below t)))
                 (push (car page) pages)
                 (unless (cdr page) (romacs--harness-log-close handle) (setq handle nil)))))
           (should (> (length pages) 5))
@@ -312,10 +312,11 @@ line going on from the one before."
                       ((symbol-function 'romacs-agent-log--sync-asks) #'ignore)
                       ((symbol-function 'romacs-agent-log--replay)
                        (lambda (s &rest _)
-                         (dolist (event '((:type input :text "resumed ask" :request 1)
+                         (lambda ()
+                           (dolist (event '((:type input :text "resumed ask" :request 1)
                                           (:type delta :text "resumed answer" :message "n1")
                                           (:type message-end :message "n1") (:type done)))
-                           (romacs-agent-log-draw s event)))))
+                             (romacs-agent-log-draw s event))))))
               (romacs-agent-log-source-fill romacs-agent-log-local session))
             (should (eq romacs-agent-log--from 'transcript))
             (let* ((text (buffer-substring-no-properties (point-min) romacs-agent-log--end))
@@ -360,12 +361,15 @@ line going on from the one before."
             (cl-letf (((symbol-function 'romacs-agent-tail-start) (lambda (_s _turns _records &optional end) (if end nil 5)))
                       ((symbol-function 'romacs-agent-log--sync-asks) #'ignore)
                       ((symbol-function 'romacs-agent-log--replay)
-                       (lambda (s from _end)
-                         (let ((n (if from 2 1)))
-                           (dolist (event `((:type input :text ,(format "record ask %d" n) :request ,n)
-                                            (:type delta :text ,(format "record answer %d" n) :message ,(format "n%d" n))
-                                            (:type message-end :message ,(format "n%d" n)) (:type done)))
-                             (romacs-agent-log-draw s event))))))
+                       (lambda (s from _end &optional defer)
+                         (let* ((n (if from 2 1))
+                                (draw (lambda ()
+                                        (romacs-agent-log-draw s (list :type 'input :text (format "record ask %d" n) :request n))
+                                        (romacs-agent-log-draw s (list :type 'delta :text (format "record answer %d" n)
+                                                                       :message (format "n%d" n)))
+                                        (romacs-agent-log-draw s (list :type 'message-end :message (format "n%d" n)))
+                                        (romacs-agent-log-draw s '(:type done)))))
+                           (if defer draw (funcall draw))))))
               (romacs-agent-log-source-fill romacs-agent-log-local session)
               (should (eql romacs-agent-log--from 5))
               (should-not (string-search "filler" (buffer-string)))
@@ -462,7 +466,7 @@ replacement prompt branching from the first."
             (setq handle (cdr read) events (car read)))
           (let ((more handle))
             (while more
-              (let ((page (romacs-agent-history-page 'claude handle budget t)))
+              (let ((page (romacs-agent-history-page 'claude handle :budget budget :below t)))
                 (setq more (cdr page) events (append (car page) events)))))
           (let ((tools (seq-filter (lambda (event) (eq (plist-get event :type) 'tool)) events)))
             (should (equal (mapcar (lambda (e) (plist-get e :state)) tools) '(started completed))))
@@ -614,7 +618,7 @@ replacement prompt branching from the first."
           (cl-letf (((symbol-function 'romacs--harness-log-open)
                      (lambda (logs &optional harness) (cl-incf opens) (funcall open logs harness))))
             (save-window-excursion
-              (cl-letf (((symbol-function 'romacs-agent-claude-history--page-events)
+              (cl-letf (((symbol-function 'romacs-agent-claude-history--page-records)
                          (lambda (&rest _)
                            (setq quit-flag t)
                            (romacs--maybe-quit))))
@@ -635,12 +639,12 @@ replacement prompt branching from the first."
       (delete-file file))))
 
 (defun romacs-agent-history-tests--paged-logs (session)
-  "SESSION's segment logs as (HARNESS . PATHS) when its plan is one paged
-harness, else nil."
+  "Return (HARNESS . PATHS) for a single paged harness in SESSION."
   (when-let* ((plan (romacs-agent-history-segment-plan session))
-              ((= (length plan) 1))
-              ((eq (plist-get (car plan) :kind) 'paged)))
-    (cons (plist-get (car plan) :harness) (plist-get (car plan) :paths))))
+              (harness (plist-get (car plan) :harness)))
+    (cl-loop for run in plan
+             unless (and (eq (plist-get run :harness) harness) (eq (plist-get run :kind) 'paged)) return nil
+             append (plist-get run :paths) into paths finally return (cons harness paths))))
 
 (ert-deftest romacs-agent-history-segments-write-append-and-derive ()
   ;; Launches write `segments' oldest first into manifest.json, updates append
@@ -794,7 +798,7 @@ harness, else nil."
                 (set-marker-insertion-type romacs-agent-log--end t)
                 (cl-letf (((symbol-function 'romacs-agent--live-host-p) (lambda (_) t))
                           ((symbol-function 'romacs-agent-tail-start) (lambda (&rest _) nil))
-                          ((symbol-function 'romacs-agent-log--replay) (lambda (&rest _) (setq replayed t)))
+                          ((symbol-function 'romacs-agent-log--replay) (lambda (&rest _) (lambda () (setq replayed t))))
                           ((symbol-function 'romacs-agent-log--sync-asks) #'ignore))
                   (romacs-agent-log-source-fill romacs-agent-log-local session))
                 (should replayed)))))
@@ -1367,8 +1371,8 @@ harness, else nil."
                                    :test #'equal)))
         (cl-letf (((symbol-function 'romacs--agent-romacs-lookup) (lambda (&rest _) (signal 'quit nil))))
           (should (eq (condition-case nil
-                          (romacs-agent-history-enrich-session-page
-                           (romacs-agent-get sid) (list (list :type 'input :uuid "u1" :text "hi")))
+                          (romacs-agent-history-decode-page
+                           'claude '((line 0 0 "{\"type\":\"user\",\"uuid\":\"u1\"}")) :session (romacs-agent-get sid))
                         (quit 'quit))
                       'quit)))))))
 
@@ -1397,7 +1401,7 @@ harness, else nil."
           (romacs-agent-respond session "perm-9" nil "user denied reason" 'user))
         (let ((index (romacs-agent-history-romacs-index session)))
           (should index)
-          (should (equal (gethash wire-uuid (car index)) 1))
+          (should (equal (plist-get (gethash wire-uuid (car index)) :request) 1))
           (let ((ans (gethash wire-uuid (cdr index))))
             (should (= (car ans) 1))
             (should (equal (plist-get (cadr ans) :reason) "user denied reason"))))))))
@@ -1577,10 +1581,10 @@ chat opens and it resumes with that."
         (let ((session (romacs-agent--make :id "s" :harness 'history-test :harness-session "custom" :cwd "/tmp")))
           (romacs-agent-define-harness 'history-test :config-default "/tmp"
                                        :history (list :find (lambda (_dir id) (and (equal id "custom") file))
-                                                      :page-events #'ignore))
+                                                      :page-records #'ignore))
           (should (equal (plist-get (romacs-agent-history--resolve-segment session '(:harness history-test :id "custom"))
-                                    :path)
-                         file))
+                                    :paths)
+                         (list file)))
           (should (romacs-agent--conversation-p session)))
       (delete-file file))))
 
@@ -1706,10 +1710,9 @@ chat opens and it resumes with that."
             (should (= (plist-get warm :scanned) 0))
             (should (equal (cdr (assoc "u2000" (plist-get warm :requests))) 2000))
             ;; Page enrichment attaches exact request and answer without full-file Elisp parse.
-            (let* ((raw (list (list :type 'input :uuid "u2000" :text "hi")
-                              (list :type 'done)))
-                   (enriched (romacs-agent-history-enrich-session-page session raw)))
-              (should (equal (plist-get (car enriched) :request) 2000))
+            (let* ((line (json-serialize '(:type "user" :uuid "u2000" :message (:content "hi"))))
+                   (enriched (romacs-agent-history-decode-page 'claude (list (list 'line 0 0 line)) :session session)))
+              (should (equal (plist-get (romacs-agent-history--request enriched) :request) 2000))
               (should (cl-some (lambda (e) (equal (plist-get e :reason) "deny 2000")) enriched)))
             ;; Absent UUID scans once to byte 0, then zero bytes on repeat.
             (let ((miss1 (romacs--agent-romacs-lookup rlog '("missing-1") 20))

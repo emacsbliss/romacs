@@ -94,7 +94,7 @@
         (setf (romacs-agent-reply session) "pending\nmarker")
         (dotimes (_ 2) (romacs-agent-cooperative-test--fold session (seq-take records cut)))
         (should (equal (romacs-agent-harness-session session) (if (< cut 6) "source" "new")))
-        (should-not (romacs-agent-brief session))
+        (should-not (romacs-agent-brief-text session))
         (should (equal (plist-get (romacs-agent-driver-state session) :renew-continuation)
                        (and (<= 4 cut 6) "go on")))))))
 
@@ -184,7 +184,7 @@
           (should (romacs-agent--held-p session))
           (romacs-agent-cooperative-test--feed session "note" note)
           (should (equal finished "new"))
-          (should-not (romacs-agent-brief session))
+          (should-not (romacs-agent-brief-text session))
           (should (romacs-agent--pending-renewal-input session)))
       (delete-directory dir t)
       (delete-file path))))

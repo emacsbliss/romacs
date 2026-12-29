@@ -16,11 +16,17 @@
 
 (defvar vc-change-syntax)
 (defvar vc-change-refine)
-(defvar vc-change--refined) ; Hunk to `queued', a resume marker, or t.
-(defvar vc-change--refine-timer)
-(defvar vc-change--refine-queue)
 
 (declare-function vc-change-file-section "vc-change" (&optional section))
+
+(defvar-local vc-change--refined nil "Each hunk seen: `queued', a marker to resume at, or t once refined.")
+(defvar-local vc-change--refine-timer nil "The idle timer refining the queued hunks.")
+(defvar-local vc-change--refine-queue nil
+  "Hunks waiting to be refined, and slices of their code to color, oldest last.")
+
+(defun vc-change-forget-refined ()
+  "Forget which hunks were refined or wait to be: their sections go."
+  (setq vc-change--refine-queue nil vc-change--refined (make-hash-table :test #'eq :weakness 'key)))
 
 (defun vc-change--line-face (char)
   "The face of a patch line starting with CHAR."

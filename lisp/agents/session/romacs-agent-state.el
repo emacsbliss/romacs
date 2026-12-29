@@ -17,6 +17,7 @@
 (require 'romacs-agent-room)
 (require 'romacs-agent-round)
 (require 'romacs-agent-transport)
+(require 'romacs-agent-transcript)
 (require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-incoming)
@@ -222,19 +223,24 @@ separator says it (`romacs-agent-log--doing')."
     (when (plist-get transition :begins)
       (setf (romacs-agent-answering session) (plist-get transition :answering)
             (romacs-agent-own-turn session) own))
+    ;; Numbered requests count at their echo, even when displayed later.
+    (unless (plist-get event :request) (romacs-agent--handover-record session 'input own))
     (setf (romacs-agent-state session) 'running
           (romacs-agent-activity session) nil
           (romacs-agent-turn-start session) (plist-get event :time)
           (romacs-agent-input-seq session) (plist-get transition :seq))
     (unless own
-      (setf (romacs-agent-brief session) nil (romacs-agent-plan-offer session) nil)
-      (when (eq (romacs-agent-title-auto session) t)
-        (romacs-agent--title-from session (plist-get event :text))))))
+      (setf (romacs-agent-brief session) nil (romacs-agent-plan-offer session) nil))
+    (when-let* (((eq (romacs-agent-title-auto session) t)) ((romacs-agent-transcript-request-p event))
+                (title (romacs-agent-transcript-title event)))
+      (setf (romacs-agent-title session) title (romacs-agent-title-auto session) 'prompt)
+      (romacs-agent--manifest-soon session))))
 
 (defun romacs-agent--apply-completed-turn (session completed &optional told)
   "Apply COMPLETED to SESSION and keep its outcome for its parent, TOLD
 when its parent has it already."
   (let ((seq (plist-get completed :seq)))
+    (romacs-agent--handover-record session 'end (plist-get completed :cut))
     (setf (romacs-agent-state session) 'idle
           (romacs-agent-activity session) nil
           (romacs-agent-reply session) (plist-get completed :reply)
@@ -365,6 +371,7 @@ harness's, the one EVENT names when it does (`romacs-agent-switch-harness').
 Approvals belong to one run, even on a turn the harness started itself.
 A new run can be the first evidence that the earlier supervisor died."
   (when (or (plist-get event :resume-turn) (romacs-agent--run-cut-p session))
+    (romacs-agent--handover-record session 'lost-run)
     (setf (romacs-agent-interrupted session) t))
   (romacs-agent--clear-approvals session)
   (when (eq (romacs-agent-state session) 'waiting-approval)
@@ -415,6 +422,7 @@ A new run can be the first evidence that the earlier supervisor died."
   "End SESSION's run from EVENT and keep any failed turn for its parent."
   (let ((transition (romacs-agent--exit-transition session event))
         (cut (romacs-agent--ends-turn-p session event)))
+    (when (romacs-agent--run-cut-p session) (romacs-agent--handover-record session 'lost-run))
     (setf (romacs-agent-interrupted session) (plist-get transition :interrupted)
           (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
           (romacs-agent-startup-pending session) nil)
@@ -450,8 +458,9 @@ A new run can be the first evidence that the earlier supervisor died."
     (setf (romacs-agent-input-seq session) nil (romacs-agent-interrupted session) nil))
   (setf (romacs-agent-harness-session session) (plist-get event :to)
         ;; A cleared conversation has no brief to carry.
-        (romacs-agent-brief session) (let ((brief (plist-get event :brief)))
-                                       (and (stringp brief) (not (string-empty-p brief)) brief))
+        (romacs-agent-brief session)
+        (when-let* ((brief (plist-get event :brief)) ((stringp brief)) ((not (string-empty-p brief))))
+          (list :brief brief :handoff (or (plist-get event :handoff) brief)))
         (romacs-agent-renewing session)
         (if-let* ((harness (plist-get event :harness)))
             (append (list :harness harness) (plist-get event :selection))
@@ -512,9 +521,6 @@ A missed steer retried by the driver has no new queue request."
           ((or 'exit 'unstarted 'renewed 'reparented 'rolled-back) t))
     (remhash session romacs-agent--contacts)))
 
-(defvar romacs-agent--journal-replay nil
-  "Session reading missing records off disk, even after an earlier attach.")
-
 (defvar romacs-agent--deferred-state nil
   "While delivering a held event, its (EVENT KEY LIVE) at the time raised.")
 
@@ -574,14 +580,6 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
 
 (setq romacs-agent--stop-event-function #'romacs-agent--raise)
 
-(defun romacs-agent--title-from (session text)
-  "Name SESSION, whose title was generated, after its first prompt TEXT."
-  (let ((line (romacs-agent--task-line text)))
-    (unless (string-empty-p line)
-      (setf (romacs-agent-title session) (truncate-string-to-width line 60 nil nil t)
-            (romacs-agent-title-auto session) 'prompt)
-      (romacs-agent--manifest-soon session))))
-
 (defun romacs-agent--apply-title-event (session event)
   "Apply a harness-supplied title in EVENT when SESSION's title is automatic."
   (when (romacs-agent-title-auto session)
@@ -632,9 +630,8 @@ caught up with counts as seen, not news."
 (defun romacs-agent--apply-record-event (session event &optional next)
   "Apply EVENT to SESSION.  NEXT gives a delta its parent."
   (pcase (plist-get event :type)
-    ('input (if-let* ((notice (car (plist-get event :arrivals))))
-                (plist-put event :arrivals (list (cl-list* :full (plist-get event :text) notice)))
-              (if (plist-member event :arrivals) event (romacs-agent--journal-input event))))
+    ('input (if (plist-member event :arrivals) (romacs-agent--record-notice event)
+              (romacs-agent--journal-input event)))
     ('record-state (romacs-agent--apply-record-state session (plist-get event :state) (plist-get next :parent)) nil)
     ('stopped (romacs-agent--stop-note session (plist-get event :turn)))
     ('record-status (list :type 'status :text (romacs-agent--format-record-status event)))

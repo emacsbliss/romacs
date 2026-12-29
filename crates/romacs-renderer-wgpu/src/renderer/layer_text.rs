@@ -138,6 +138,7 @@ impl WgpuRenderer {
             let want_overlay = pass == 1;
             // === Step 3: buffer media, then overlay backgrounds before overlay text ===
             if want_overlay {
+                uploads.panes.dim_under_media(ctx);
                 self.draw_buffer_media(ctx, &layers.media);
                 self.draw_overlay_background_layer(ctx, uploads.box_fills[1].as_ref(), uploads.overlay_backgrounds.as_ref());
             }

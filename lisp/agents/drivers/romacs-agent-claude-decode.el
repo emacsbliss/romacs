@@ -80,7 +80,7 @@ messages before it that are not taken yet (`romacs-agent--claude-sent')."
                     ;; Spoken to before any initialize: a run of before, ready as
                     ;; it is.  A refusal reported before it was another turn's.
                     (list :type 'handshake
-                          :state (append (list :spoken t :refused nil)
+                          :state (append (list :spoken t :refused nil :api-error nil)
                                          (and unnamed (romacs-agent--claude-naming text))
                                          (romacs-agent--claude-sent line text sent))))))
     ("control_request"
@@ -248,18 +248,20 @@ cache, it reports none) or does not say."
 (defun romacs-agent--claude-stream-events (line parent id)
   "Decode streamed Claude Code LINE from PARENT with prior message ID."
   (let ((event (gethash "event" line)))
-    (pcase (and event (gethash "type" event))
+    (pcase (romacs-agent--string-field event "type")
       ("message_start"
-       (let ((message (gethash "message" event)))
-         (cons (list :type 'record-state :state (list :message (gethash "id" message)))
+       (when-let* ((message (gethash "message" event)) ((hash-table-p message)))
+         (cons (list :type 'record-state :state (list :message (romacs-agent--string-field message "id")))
                (unless parent
                  (list (list :type 'cache :ttl (romacs-agent--claude-cache-ttl (gethash "usage" message))))))))
       ("content_block_delta"
-       (let ((delta (gethash "delta" event)))
+       (let ((delta (romacs-agent--required-field event "delta" 'claude #'hash-table-p)))
          (cons (list :type 'record-state :state (list :streamed id))
-               (pcase (gethash "type" delta)
-                 ("text_delta" (list (list :type 'delta :text (gethash "text" delta) :parent parent :message id)))
-                 ("thinking_delta" (list (list :type 'thinking :text (gethash "thinking" delta) :parent parent))))))))))
+               (pcase (romacs-agent--string-field delta "type")
+                 ("text_delta" (when-let* ((text (romacs-agent--required-field delta "text" 'claude)))
+                                 (list (list :type 'delta :text text :parent parent :message id))))
+                 ("thinking_delta" (when-let* ((text (romacs-agent--required-field delta "thinking" 'claude)))
+                                     (list (list :type 'thinking :text text :parent parent)))))))))))
 
 (defun romacs-agent--claude-assistant-events (line parent streamed)
   "Decode PARENT's LINE given STREAMED, keeping error codes until turn end."
@@ -305,8 +307,9 @@ cache, it reports none) or does not say."
          (interrupted (and (equal (gethash "subtype" line) "error_during_execution")
                            (stringp reason) (string-prefix-p "aborted_" reason))))
     (list (list :type 'done :cost (gethash "total_cost_usd" line)
-                :error (eq (gethash "is_error" line) t) :text (gethash "result" line)
-                :interrupted interrupted
+                :error (eq (gethash "is_error" line) t)
+                :text (and (gethash "result" line) (romacs-agent--required-field line "result" 'claude))
+                :interrupted interrupted :api-error (romacs-agent--value (gethash "api_error" line))
                 ;; Its account's sign-in refused.
                 :failure (and (eq (gethash "is_error" line) t) (equal api-error "authentication_failed")
                               'authentication)

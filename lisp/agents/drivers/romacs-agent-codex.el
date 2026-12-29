@@ -186,6 +186,8 @@ summarized in detail."
          (options (romacs-agent-options session))
          (model (plist-get options :model))
          (effort (plist-get options :effort)))
+    (when (bound-and-true-p romacs-agent--message-uuid)
+      (puthash "clientUserMessageId" romacs-agent--message-uuid params))
     (when model (puthash "model" model params))
     (when effort (puthash "effort" effort params))
     (when-let* ((mode (plist-get options :mode)))
@@ -215,7 +217,8 @@ summarized in detail."
     (if turn
         (let* ((params (romacs-mcp--object "threadId" (romacs-agent-harness-session session)
                                           "expectedTurnId" turn "input" items))
-               (line (romacs-agent-driver-rpc-request "turn/steer" id params)))
+               (key (or (bound-and-true-p romacs-agent--message-uuid) id))
+               (line (romacs-agent-driver-rpc-request "turn/steer" key params)))
           (puthash "clientUserMessageId" (gethash "id" line) params)
           line)
       (romacs-agent--codex-turn session id items))))
@@ -478,10 +481,14 @@ thread: its rollout, wherever its day put it, compressed or not."
             (romacs-agent-codex-history--files home thread))))
 
 (defun romacs-agent--codex-log-path (session)
-  "Existing Codex rollout JSONL path for SESSION, or nil for a fresh thread."
+  "Existing plain rollout for SESSION, or nil until Codex announces it.
+On resume from an archive the supervisor needs the size of the restored
+prefix. Giving it the future path now would start its cursor at zero."
   (when-let* ((thread (romacs-agent-harness-session session))
-              (home (romacs-agent--home 'codex (romacs-agent-config-dir session))))
-    (romacs-agent-codex-history--find home thread)))
+              (home (romacs-agent--home 'codex (romacs-agent-config-dir session)))
+              (source (romacs-agent-codex-history--find home thread))
+              (plain (romacs-agent-codex-history--plain source)))
+    (and (file-regular-p plain) plain)))
 
 (romacs-agent-define-harness 'codex
   :display "Codex" :icon 'codex :t3-driver "codex"
@@ -530,9 +537,13 @@ thread: its rollout, wherever its day put it, compressed or not."
   :ring t
   :log-path #'romacs-agent--codex-log-path
   :history '(:find romacs-agent-codex-history--find
+             :source-path romacs-agent-codex-history--source
+             :plain-path romacs-agent-codex-history--plain
+             :import-paths romacs-agent-codex-history--import-paths
+             :read-path romacs-agent-codex-history--read-path
              :keep romacs-agent-codex-history--keep
              :events romacs-agent-codex-history--events
-             :page-events romacs-agent-codex-history--page-events
+             :page-records romacs-agent-codex-history--page-records
              :unavailable-note "Codex history unavailable"))
 
 (provide 'romacs-agent-codex)

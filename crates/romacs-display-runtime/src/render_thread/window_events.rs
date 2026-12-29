@@ -49,7 +49,7 @@ impl RenderApp {
     }
 
     /// A key press the platform delivered AT: its repeat timing told, and
-    /// the instant returned, the key's ingress (`InputDelivery::ingress`).
+    /// the instant returned, when its keys were typed (`InputDelivery::typed`).
     fn key_press(&mut self, window: WindowId, key: PhysicalKey, repeat: bool, at: EventTime) -> EventTime {
         if let Some(after) = self.key_repeats.pressed(window, key, repeat, at) {
             self.comms.tell(crate::thread_comm::Fact::KeyRepeatTiming(crate::input_bridge::RepeatTiming::Repeat(after)));
@@ -419,21 +419,21 @@ impl RenderApp {
         self.send_key_edge(physical, pressed, event.repeat);
         if self.key_is_the_systems(&event.logical_key) { return; }
         if pressed && !self.key_repeats.admit(window, physical, event.repeat) { return; }
-        let mut ingress = pressed.then(|| self.key_press(window, physical, event.repeat, arrival.at));
+        let typed = pressed.then(|| self.key_press(window, physical, event.repeat, arrival.at));
         let composing = self.frame_windows.get_by_winit(window).is_some_and(|ws| ws.render.has_ime_preedit());
         let latin = if pressed && !composing { latin_letter(event) } else { None };
         let change = KeyChange { logical: &event.logical_key, text: event.text.as_deref(), pressed, latin };
         let held = Held { ordinary: self.modifiers_for(EventKind::Ordinary), function: self.modifiers_for(EventKind::Function) };
         let action = key_action(change, held, composing);
         tracing::debug!("KeyboardInput: {physical:?} {change:?} {held:x?}: {action:?}");
-        // One platform event can deliver several characters. Only the first
-        // key carries the time the platform delivered them.
+        // One platform event can deliver several characters, all typed then.
         let emacs_frame_id = self.emacs_frame_for_window_event(window);
+        let mut follows = false;
         let mut send = |app: &mut Self, key, modifiers| {
-            if ingress.is_some() && let Some(ws) = app.frame_windows.get_by_winit_mut(window) {
+            if pressed && let Some(ws) = app.frame_windows.get_by_winit_mut(window) {
                 ws.set_mouse_hidden_for_typing(true);
             }
-            let delivery = InputDelivery::with_ingress(ingress.take()).with_repeat(event.repeat);
+            let delivery = InputDelivery::with_ingress(typed).following(std::mem::replace(&mut follows, true)).with_repeat(event.repeat);
             app.send_native_key(window, physical, InputEvent::Key { key, modifiers, pressed, emacs_frame_id }, delivery, arrival.generation);
         };
         match action {
