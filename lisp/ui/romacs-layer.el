@@ -495,15 +495,15 @@ narrow for `romacs-layer-toast-min-columns' with their padding and margin."
 
 (defun romacs-layer--toast-follow (frame)
   "Restack the toasts after a change to FRAME's windows (the selection, a
-size), when FRAME is the root frame and where they go moved."
+size, a place), when FRAME is the root frame and where they go moved."
   (when (and romacs-layer--toasts (eq frame (romacs-chrome-root-frame))
              (not (equal romacs-layer--toast-placed (cons frame (cons (romacs-layer--toast-area) romacs-layer--toasts)))))
     (romacs-layer--toast-stack)))
 
 (defun romacs-layer--toast-hooks (on)
   "Follow window changes while toasts show (ON), else not."
-  (dolist (hook '(window-selection-change-functions window-size-change-functions))
-    (if on (add-hook hook #'romacs-layer--toast-follow) (remove-hook hook #'romacs-layer--toast-follow))))
+  (if on (add-hook 'window-state-change-functions #'romacs-layer--toast-follow)
+    (remove-hook 'window-state-change-functions #'romacs-layer--toast-follow)))
 
 (defun romacs-layer--toast-stack ()
   "Place the shown toasts from the top right of `romacs-layer--toast-area'

@@ -223,15 +223,15 @@ its MESSAGE (shown once, here, while the hints show)."
   (romacs-popup-hide (romacs-popup--hints-buffer)))
 
 (defun romacs-popup--hints-follow (frame)
-  "After a change to FRAME's windows (the selection, a size), reconcile
-the shown hints when FRAME is the root frame."
+  "After a change to FRAME's windows (the selection, a size, a
+place), reconcile the shown hints when FRAME is the root frame."
   (when (and romacs-popup--hints-shown (eq frame (romacs-chrome-root-frame)))
     (romacs-popup--hints-schedule)))
 
 (defun romacs-popup--hints-follow-hooks (on)
   "Follow window changes while hints show (ON), else not."
-  (dolist (hook '(window-selection-change-functions window-size-change-functions))
-    (if on (add-hook hook #'romacs-popup--hints-follow) (remove-hook hook #'romacs-popup--hints-follow))))
+  (if on (add-hook 'window-state-change-functions #'romacs-popup--hints-follow)
+    (remove-hook 'window-state-change-functions #'romacs-popup--hints-follow)))
 
 (defun romacs-popup--hints-cancel ()
   "Cancel the timer that would show hints."
@@ -652,12 +652,10 @@ showing the card itself changes nothing it was placed for."
 it shows (ON), else not."
   (if on
       (progn (add-hook 'romacs--key-read-functions #'romacs-popup--card-hide)
-             (add-hook 'window-selection-change-functions #'romacs-popup--card-follow)
-             (add-hook 'window-size-change-functions #'romacs-popup--card-follow)
+             (add-hook 'window-state-change-functions #'romacs-popup--card-follow)
              (add-function :after after-focus-change-function #'romacs-popup--card-hide))
     (remove-hook 'romacs--key-read-functions #'romacs-popup--card-hide)
-    (remove-hook 'window-selection-change-functions #'romacs-popup--card-follow)
-    (remove-hook 'window-size-change-functions #'romacs-popup--card-follow)
+    (remove-hook 'window-state-change-functions #'romacs-popup--card-follow)
     (remove-function after-focus-change-function #'romacs-popup--card-hide)))
 
 (defun romacs-popup--card-record (prefix title)
