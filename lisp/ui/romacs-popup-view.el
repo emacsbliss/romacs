@@ -117,11 +117,14 @@ A grey accent falls back to the link colour, then the default text."
      which-key-highlighted-command-face which-key-group-description-face which-key-docstring-face)
   "The faces a row of which-key's is in.")
 
-(defun romacs-popup--faces-height (faces)
-  "The pixels a line of text in all of FACES is high."
-  (with-temp-buffer
-    (dolist (face faces) (insert (propertize "x" 'face face)))
-    (cdr (buffer-text-pixel-size nil nil t))))
+(defun romacs-popup--faces-cell (faces)
+  "The pixels (WIDTH . HEIGHT) of the widest of FACES' characters and of a
+line in all of them."
+  (let ((cells (mapcar (lambda (face) (propertize "x" 'face face)) faces)))
+    (cons (apply #'max (mapcar #'string-pixel-width cells))
+          (with-temp-buffer
+            (apply #'insert cells)
+            (cdr (buffer-text-pixel-size nil nil t))))))
 
 (defun romacs-popup--position (kind anchor)
   "Translate KIND and ANCHOR into a layer position."

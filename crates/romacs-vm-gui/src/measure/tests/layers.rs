@@ -94,7 +94,8 @@ fn viewer_painted(h: &mut Hosted) -> (String, f32) {
 }
 
 /// which-key counts lines. Its panel cut the last ones of a taller script or
-/// key face, and in a low frame no page was short enough to show them.
+/// key face, and in a low frame no page was short enough to show them.  A
+/// wider face cut the names in a page's last column.
 #[test]
 fn a_which_key_page_shows_all_of_its_keys() {
     let mut h = hosted_with(Some((1100, 400)));
@@ -112,11 +113,13 @@ fn a_which_key_page_shows_all_of_its_keys() {
               (when (> page 0) (which-key--show-page 1))
               (let ((w (frame-root-window (romacs-layer--frame-of which-key--buffer))))
                 (setq keys (+ keys (car (which-key--pages-keys/page which-key--pages-obj)))
-                      whole (and whole (>= (window-body-height w t) (cdr (window-text-pixel-size w)))))))
+                      whole (and whole (>= (window-body-height w t) (cdr (window-text-pixel-size w)))
+                                 (>= (window-body-width w t) (car (window-text-pixel-size w nil nil 10000)))))))
             (which-key--hide-popup)
             (list keys whole))))");
-    let shown = h.eval("(list (shown 24 \"打开文件 %d\") (progn (set-face-attribute 'which-key-key-face nil :height 1.25) (shown 90 \"command %d\")))");
-    assert_eq!(shown, "((24 t) (90 t))");
+    let shown = h.eval("(list (shown 24 \"打开文件 %d\") (progn (set-face-attribute 'which-key-key-face nil :height 1.25) (shown 90 \"command %d\"))
+        (progn (set-face-attribute 'which-key-command-description-face nil :height 1.25) (shown 90 \"command %d\")))");
+    assert_eq!(shown, "((24 t) (90 t) (90 t))");
 }
 
 /// A menu had one line a row: rows in a taller font or script hid its last
