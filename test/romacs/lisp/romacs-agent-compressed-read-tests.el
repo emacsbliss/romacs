@@ -6,6 +6,7 @@
 (let ((load-path (cons (file-name-directory load-file-name) load-path)))
   (require 'romacs-agent-test-state)
   (require 'romacs-agent-test-rollout)
+  (require 'romacs-agent-test-ring)
   (require 'romacs-agent-test-stored))
 (require 'romacs-agent)
 (require 'romacs-agent-codex)
@@ -51,6 +52,77 @@
             (with-temp-file (if (eq broken 'archive) archive (expand-file-name "cache" root)) (insert "bad"))
             (romacs-agent-compressed--renew session switch)
             (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 1))))))))
+
+(ert-deftest romacs-agent-compressed-read-refuses-lost-import ()
+  "A stopped ring host has no logEnd, but its import still promises a prefix."
+  (dolist (state '(gone short))
+    (romacs-agent-compressed--with
+      (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+            (romacs-agent--sessions (make-hash-table :test #'equal)))
+        (setenv "XDG_STATE_HOME" root)
+        (cl-letf (((symbol-function 'romacs-agent--argv) #'ignore)
+                  ((symbol-function 'romacs-agent--launch-attempt)
+                   (lambda (s _launch) (romacs-agent--manifest s nil))))
+          (setq session (romacs-agent--import-create "saved" 'codex id archive root "Saved" "codex" root nil)))
+        (setf (romacs-agent-state session) 'ended)
+        (with-temp-file (expand-file-name "host.json" (romacs-agent-dir session)) (insert "{\"ring\":true}"))
+        (delete-file archive)
+        (when (eq state 'short)
+          (with-temp-file plain
+            (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Only a fragment\"}}\n")))
+        (should (zerop (romacs-agent-turns session)))
+        (romacs-agent-compressed--renew session t)
+        (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts 0) 1))))))
+
+(ert-deftest romacs-agent-compressed-read-import-prefix ()
+  "A restored plain log can have more turns than its imported prefix."
+  (romacs-agent-compressed--with
+    (let ((prefix "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Imported words\"}}\n"))
+      (with-temp-file plain
+        (insert prefix "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Later words\"}}\n"))
+      (setf (romacs-agent-imported session) (list :path archive :size (length prefix)))
+      (let ((brief (prin1-to-string (romacs-agent-handoff-native-items session))))
+        (should (string-search "Imported words" brief))
+        (should (string-search "Later words" brief)))
+      (setf (romacs-agent-harness-session session) "new-thread")
+      (romacs-agent--record-segment session 'codex root "new-thread")
+      (should-not (romacs-agent-handoff-native-items session)))))
+
+(ert-deftest romacs-agent-compressed-read-journal-beside-gap ()
+  "A log failure cannot stand in for the words still held in a journal."
+  (dolist (whole '(nil t))
+    (dolist (fault '(archive cache))
+      (romacs-agent-compressed--with
+        (setf (romacs-agent-dir session) root (romacs-agent-seq session) 2
+              (romacs-agent-options session) '(:parent "parent") (romacs-agent-state session) 'ended)
+        (with-temp-file (expand-file-name "journal.jsonl" root)
+          (when whole (insert "{\"seq\":1,\"note\":{\"type\":\"run\",\"harness\":\"codex\"}}\n"))
+          (insert "{\"seq\":2,\"in\":{\"method\":\"turn/start\",\"romacsRequest\":1,"
+                  "\"params\":{\"input\":[{\"type\":\"text\",\"text\":\"Kept words\"}]}}}\n"))
+        (with-temp-file (if (eq fault 'archive) archive (expand-file-name "cache" root)) (insert "bad"))
+        (when (eq fault 'cache)
+          (setf (romacs-agent-imported session) (list :path plain :size 1)))
+        (dolist (reader '(chat task remote))
+          (ert-info ((format "%s whole=%s %s" reader whole fault))
+            (let* ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+                   (text (pcase reader
+                           ('chat (setq chat (romacs-agent-log-chat session))
+                                  (with-current-buffer chat (buffer-string)))
+                           ('task (json-serialize (gethash "items" (romacs-agent-task-read session (romacs-mcp--object)))))
+                           ('remote (romacs-agent-compressed-read--remote-text session)))))
+              (let ((at (string-search "Kept words" text)))
+                (should at)
+                (should-not (string-search "Kept words" text (1+ at))))
+              ;; A complete journal is served directly on the remote path.
+              (unless (and whole (eq reader 'remote))
+                (should (string-search "Gap in history" text))
+                (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts 0) 1))))))))))
+
+(defun romacs-agent-compressed-read--remote-text (session)
+  "Read SESSION's last two records over the history service."
+  (let ((ops (list :index (list nil) :unit-budget 100000 :live-peer-p #'always
+                   :epoch (lambda (_) 1) :adapter #'symbol-name :bounded #'romacs-agent-service--bounded)))
+    (json-serialize (gethash "units" (romacs-agent-test-history-read nil ops session 2 nil 3 100)))))
 
 (ert-deftest romacs-agent-compressed-read-older-gap ()
   (romacs-agent-compressed--with

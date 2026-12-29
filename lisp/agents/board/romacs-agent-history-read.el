@@ -114,12 +114,28 @@ Read configured instances in batch, including compressed rollouts."
     (maphash (lambda (key count) (push (append key (list count)) rows)) romacs-agent--audit-counts)
     rows))
 
-(defun romacs-agent-history--open (harness logs limit current)
+(defun romacs-agent-history-import-for (session harness path)
+  "SESSION's import if it names HARNESS's PATH in either form.
+If the current log could not be found, only the original conversation
+can still claim the import. Never restore it after renewal or a switch."
+  (when-let* ((import (romacs-agent-imported session))
+              (source (plist-get import :path))
+              ((eq harness (or (plist-get import :harness) (romacs-agent-harness session)))))
+    (when (if path
+              (romacs-agent--same-path-p (romacs-agent-history-log-key harness source)
+                                         (romacs-agent-history-log-key harness path))
+            (not (or (cdr (romacs-agent-segments session)) (romacs-agent--switched-from session))))
+      import)))
+
+(defun romacs-agent-history--open (harness logs limit current &optional minimum)
   "Open LOGS as (HANDLE . SOURCE), clipping the read at LIMIT bytes.
-With CURRENT identify the source generation for task cursors."
+With CURRENT identify the source generation for task cursors.
+MINIMUM is an imported prefix the log must still contain, not a read limit."
   (romacs-agent-history-access
    harness logs
    (lambda (files source attrs)
+     (when (and minimum (< (file-attribute-size attrs) minimum))
+       (signal 'romacs-agent-history-unreadable '("History is shorter than its imported prefix")))
      (let* ((generation (and current (if (equal source (caar (last files))) attrs (file-attributes source))))
             (id (and generation (format "%s:%s:%s" source (file-attribute-device-number generation)
                                         (file-attribute-inode-number generation)))))
@@ -502,12 +518,14 @@ CUT), CUT whether earlier turns were left out; nil when the file is gone."
 (defun romacs-agent-history-events (harness imported)
   "The events of the transcript IMPORTED names (:path, and :size, how much
 of it was the harness's before Romacs went on with it), read by HARNESS's
-history: its last `romacs-agent-history-view-bytes', from a prompt on
+history. A :minimum requires that many bytes without clipping later
+turns. Read its last `romacs-agent-history-view-bytes', from a prompt on
 where HARNESS reads it whole, its page of that many bytes otherwise.
 Return (EVENTS . CUT), CUT the start offset of a partial page, t for a
 cut window, nil for a whole file.  Return nil when the file is gone."
   (if (romacs-agent-history-paged-p harness)
-      (when-let* ((opened (romacs-agent-history--open harness (romacs-agent-history--logs imported) nil nil)))
+      (when-let* ((opened (romacs-agent-history--open harness (romacs-agent-history--logs imported)
+                                                      nil nil (plist-get imported :minimum))))
         (if-let* ((handle (car opened)))
             (unwind-protect
                 (romacs-agent-history-page harness handle

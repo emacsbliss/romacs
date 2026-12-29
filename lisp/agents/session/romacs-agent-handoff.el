@@ -264,8 +264,13 @@ For a journal, SESSION supplies any imported history before the first turn."
                    (when-let* ((dir (romacs-agent--home harness (romacs-agent-config-dir session))))
                      (romacs-agent-history--find-from harness dir (romacs-agent--native-id session)
                                                       (romacs-agent-cwd session)))))
-         (logged (and path (not (eql end 0))
-                      (romacs-agent-handoff--transcript harness (list :path path :size end :session session))))
+         ;; Without a ring boundary the import is a floor, not a cut.
+         (import (and (not announced) (romacs-agent-history-import-for session harness path)))
+         (source (or path (plist-get import :path)))
+         (logged (and source (not (eql end 0))
+                      (romacs-agent-handoff--transcript
+                       harness (list :path source :size end :minimum (plist-get import :size)
+                                     :session session))))
          (tail (and snap (romacs-agent-handoff--replay session snap))))
     (romacs-agent-handoff-conversation (append logged tail))))
 
