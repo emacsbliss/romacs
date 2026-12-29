@@ -730,7 +730,9 @@ fn compiled_unit_round_trips_cyclic_shared_dag() {
 #[test]
 fn compiled_unit_bounds_hashing_for_shared_record_constants() {
     let mut vm = Vm::new();
-    let payload = vm.string_value(&"x".repeat(8192));
+    let payload = vm.allocate_object(crate::data::Object::String(
+        crate::data::LispString::from_ascii(vec![b'x'; 8192], true),
+    ));
     let inner = vm.allocate_object(crate::data::Object::Vector(vec![payload; 7]));
     let outer = vm.allocate_object(crate::data::Object::Vector(vec![inner; 7]));
     let quote = vm.intern("quote");
@@ -755,5 +757,10 @@ fn compiled_unit_bounds_hashing_for_shared_record_constants() {
     vm.install_lisp_prelude_raw().unwrap();
     let out = vm.execute_raw(entry).unwrap();
     vm.release_request_entry(entry);
-    assert_eq!(vm.list_items(out).unwrap().len(), 48);
+    let (mut count, mut tail) = (0usize, out);
+    while let Some((_, cdr)) = vm.cons_pair_if(tail) {
+        count += 1;
+        tail = cdr;
+    }
+    assert_eq!((count, tail), (48, Value::NIL));
 }
