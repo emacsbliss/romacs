@@ -263,6 +263,14 @@ WIDTH columns wide."
       (ert-info ((format "U+%04X" char))
         (should (eq (approve 'claude (claude-wire (concat "echo a" (string char) "b"))) 'review))))))
 
+(ert-deftest romacs-agent-board-reviews-a-reused-request-id-with-a-new-command ()
+  (romacs-agent-board-gallery-tests--requests
+    (ask 'claude (claude-wire "make"))
+    (draw-ask)
+    (romacs-agent--apply-answered-event session "request")
+    (ask 'claude (claude-wire "make clean"))
+    (should (eq (romacs-agent-board-approve) 'review))))
+
 (ert-deftest romacs-agent-board-gallery-narrow-asks-and-activity ()
   "Keep the project beside a long request and use a tool's short label."
   (romacs-agent-board-gallery-tests--with

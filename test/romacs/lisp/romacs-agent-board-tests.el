@@ -405,10 +405,10 @@ Record each chat shown in `shown' as (SESSION ACTION)."
 ;; Defect: `a' allowing a call that came after the one the row shows.
 (ert-deftest romacs-agent-board-approves-the-very-call-its-row-shows ()
   (romacs-agent-board-tests--with
-    (let ((session (mk "p" "Parent" 'running 10)) (answered nil))
+    (let ((session (mk "p" "Parent" 'running 10)) (answered nil) (romacs-agent-approval-policy 'ask))
       (cl-flet ((ask (id command)
-                  (romacs-agent--apply-approval-event
-                   session (list :type 'approval :request-id id :user t :tool "Bash" :input (romacs-mcp--object "command" command)))
+                  (let ((wire (romacs-mcp--object "tool_name" "Bash" "input" (romacs-mcp--object "command" command))))
+                    (romacs-agent--apply-approval-event session (romacs-agent-request-event session id wire)))
                   (romacs-agent--summary-stale "p")))
         (ask "r1" "make\ninstall")
         (romacs-agent-board-tests--board

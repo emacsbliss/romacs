@@ -314,7 +314,7 @@ request how many lines more it has."
     (when (eq (plist-get row :key) 'approval)
       (let ((ask (romacs-agent-summary-ask (plist-get row :summary))))
         (when (and (eq (nth 3 ask) 'command) (equal left (nth 2 ask)))
-          (put-text-property 0 (length line) 'romacs-agent-board-approval (car ask) line))))
+          (put-text-property 0 (length line) 'romacs-agent-board-approval ask line))))
     (if (or (not (eq left main)) (not (equal right project)))
         (propertize line 'help-echo (substring-no-properties (concat main suffix " · " project)))
       line)))

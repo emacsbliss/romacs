@@ -137,7 +137,7 @@ all transcripts.  A project's heading folds it, or shows it again."
              (user-error "That thread is gone: the board is drawn again"))))
 
 (defun romacs-agent-board--shown-approval ()
-  "Request id on the detail line at point, only for a complete preview."
+  "Request on the detail line at point, only for a complete preview."
   (when-let* ((bounds (romacs-list-row-bounds)))
     (save-excursion
       (goto-char (car bounds))
@@ -154,7 +154,8 @@ Questions and calls that arrived since the row was drawn open there too."
          (asks (romacs-agent-asks session))
          (tool (car (seq-difference asks (romacs-agent-questions session))))
          (shown (romacs-agent-board--shown-approval)))
-    (cond ((and tool (eq key 'approval) (equal shown tool))
+    (cond ((and tool (eq key 'approval) (equal (car shown) tool)
+                (equal shown (plist-get (romacs-agent-driver-state session) :ask-says)))
            (romacs-agent-respond session tool t nil 'user))
           ((or asks (eq key 'question)) (romacs-agent-board--show-chat session))
           (t (user-error "%s waits on no approval" (romacs-agent-title session))))))
