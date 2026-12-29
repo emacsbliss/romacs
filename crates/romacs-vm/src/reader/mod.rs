@@ -315,15 +315,15 @@ impl Vm {
         self.spell_node(value, depth, &mut state).is_some()
     }
 
-    fn spell_cached(&self, value: Value, depth: usize, state: &SpellState) -> Option<Option<u16>> {
-        let &entry = state.nodes.get(&value.0)?;
+    fn spell_cached(&self, value: Value, depth: usize, state: &SpellState) -> CachedHeight {
+        let Some(&entry) = state.nodes.get(&value.0) else { return CachedHeight::Miss };
         if entry == SPELL_OPEN || depth + usize::from(entry) > SPELLABLE_MAX_DEPTH {
-            return Some(None);
+            return CachedHeight::Unspellable;
         }
         if !state.reopened.is_empty() && self.reaches_reopened(value, &state.reopened) {
-            return Some(None);
+            return CachedHeight::Unspellable;
         }
-        Some(Some(entry))
+        CachedHeight::Height(entry)
     }
 
     fn spell_node(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<u16> {
@@ -340,8 +340,10 @@ impl Vm {
     }
 
     fn spell_vector(&self, value: Value, items: &[Value], depth: usize, state: &mut SpellState) -> Option<u16> {
-        if let Some(cached) = self.spell_cached(value, depth, state) {
-            return cached;
+        match self.spell_cached(value, depth, state) {
+            CachedHeight::Height(h) => return Some(h),
+            CachedHeight::Unspellable => return None,
+            CachedHeight::Miss => {}
         }
         state.nodes.insert(value.0, SPELL_OPEN);
         let mut height = 0u16;
@@ -354,8 +356,10 @@ impl Vm {
     }
 
     fn spell_cons(&self, value: Value, depth: usize, state: &mut SpellState) -> Option<u16> {
-        if let Some(cached) = self.spell_cached(value, depth, state) {
-            return cached;
+        match self.spell_cached(value, depth, state) {
+            CachedHeight::Height(h) => return Some(h),
+            CachedHeight::Unspellable => return None,
+            CachedHeight::Miss => {}
         }
         let reopened_mark = state.reopened.len();
         let mut spine = Vec::new();
@@ -530,6 +534,13 @@ enum Verified {
     None,
     Tree,
     TreeAndPositions,
+}
+
+#[derive(Clone, Copy)]
+enum CachedHeight {
+    Miss,
+    Unspellable,
+    Height(u16),
 }
 
 struct SpellState {
