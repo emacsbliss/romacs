@@ -644,6 +644,7 @@ Complete list of commands:
             (lambda () (if (> (recursion-depth) 0) (top-level)))
             nil t)
   (add-hook 'window-size-change-functions #'romacs-debug-header-fit nil t)
+  (add-hook 'romacs-window-left-hook #'romacs-debug-header-fit nil t)
   (add-hook 'text-scale-mode-hook #'romacs-debug-header-fit nil t)
   (use-local-map debugger-mode-map))
 

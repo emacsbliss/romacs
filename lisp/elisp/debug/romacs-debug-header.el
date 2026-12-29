@@ -54,7 +54,8 @@ It breaks after a space if a row has one past its first half."
       (let ((space (string-match-p " [^ ]*\\'" (substring line from end))))
         (setq from (if (and space (> space (/ (- end from) 2))) (+ from space 1) (max end (1+ from)))
               room (max 1 (- width (1- (length romacs-debug-header--hang)))))
-        (push from breaks)))
+        ;; None before the newline: a character can be wider than the room.
+        (when (length> line from) (push from breaks))))
     (nreverse breaks)))
 
 (defvar-local romacs-debug-header--width nil
@@ -78,8 +79,10 @@ It breaks after a space if a row has one past its first half."
 
 (defun romacs-debug-header-fit (&rest _)
   "Break the header anew if the narrowest window that shows it has a new width."
-  (when-let* ((windows (get-buffer-window-list nil nil t))
-              (width (apply #'min (mapcar #'window-max-chars-per-line windows)))
+  (when-let* ((windows (get-buffer-window-list nil nil 'visible))
+              ;; Measuring a window selects it, which moves the buffer's point
+              ;; to its: the text being written goes on where it was.
+              (width (save-excursion (apply #'min (mapcar #'window-max-chars-per-line windows))))
               ((not (eql width romacs-debug-header--width))))
     (romacs-debug-header--break width)))
 
