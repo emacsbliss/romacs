@@ -221,7 +221,7 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
 
 /// What was typed at a prompt whose command waits, before the close and until
 /// that wait has ended, ends with it: a server that lives on inserts none of
-/// it in the buffer behind.
+/// it in the buffer behind. Under `inhibit-quit' the wait outlives the close.
 #[test]
 fn closing_a_server_drops_what_was_typed_at_its_waiting_prompt() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
@@ -231,7 +231,7 @@ fn closing_a_server_drops_what_was_typed_at_its_waiting_prompt() {
       (switch-to-buffer "unsaved.txt")
       (define-key minibuffer-local-map [f7] (lambda () (interactive)
         (write-region "" nil "waiting" nil 'silent)
-        (call-process "sh" nil nil nil "-c" "trap '' INT; sleep 3")))
+        (let ((inhibit-quit t)) (call-process "sleep" nil nil nil "3"))))
       (global-set-key [f6] (lambda () (interactive) (read-from-minibuffer "Branch: ")))
       (add-hook 'romacs-server-window-closed-hook (lambda ()
         (run-at-time 0.5 nil (lambda ()
