@@ -28,8 +28,6 @@ impl Blocked {
         if user_input_root(&event).is_none_or(|id| self.roots().binary_search(&id).is_err()) {
             return Some(event);
         }
-        // A prompt being closed takes only a C-g, for a wait not over yet.
-        if self.held.front().is_some_and(super::closes) && !quit::is_quit_char(&event) { return None; }
         if let Readers::Prompt { quit_pending, .. } = &mut self.readers {
             *quit_pending |= quit::is_quit_char(&event);
         }
@@ -120,9 +118,6 @@ mod tests {
         let first = shared.pending.pop_front().unwrap();
         assert!(super::super::closes(&first));
         shared.hold_close(first);
-        shared.enqueue(key('z'));
-        shared.enqueue(quit::quit_key(2));
-        assert!(shared.prompt_quits(|root| root == 2), "a C-g still ends a wait that outlives the close");
         for _ in 0..2 {
             shared.release_input();
             assert!(super::super::closes(&shared.pending[0]));
