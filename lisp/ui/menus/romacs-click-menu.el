@@ -292,6 +292,7 @@ A `window-scroll-functions' hook."
     (unless (bobp) (romacs-click-menu--edge 'above))
     ;; By height: a row can be taller than a line, never lower.
     (forward-line (1- (window-body-height window)))
+    (goto-char (pos-bol))
     (while (and (> (point) start)
                 (> (cdr (window-text-pixel-size window start (pos-eol))) (window-body-height window t)))
       (forward-line -1))
@@ -309,31 +310,37 @@ right of it, above it when there is no room below, whole in the frame."
                 ((>= (- (cdr place) height) top) (- (cdr place) height))
                 (t (max top (- bottom height)))))))
 
+(defun romacs-click-menu--draw (rows room spare)
+  "Fill the buffer with ROWS, SPARE columns narrower than ROOM at most.
+Its (COLUMNS . LINES) as painted, a line more than ROOM's when it is cut."
+  (let ((text (romacs-click-menu--text rows (- (car room) spare))) (inhibit-read-only t))
+    (erase-buffer)
+    (insert (car text))
+    (cons (cdr text) (cdr (romacs-layer-text-size (current-buffer) (cdr text) (1+ (cdr room)))))))
+
 (defun romacs-click-menu--show (rows &optional point)
   "Show ROWS in the menu's buffer, current, with point at POINT or on the
 first row one can choose.  Its frame, or nil."
   (let* ((root (romacs-chrome-root-frame)) (room (romacs-popup-room 'palette))
-         (text (romacs-click-menu--text rows (- (car room) 2)))
-         (edges (* 2 (plist-get (alist-get 'palette romacs-popup-look) :padding)))
-         (inhibit-read-only t))
+         (size (romacs-click-menu--draw rows room 1)) (lines (min (cdr size) (cdr room)))
+         ;; A row's last column would be the continuation glyph's.  Where rows
+         ;; are cut off, their mark (`romacs-click-menu--edge') has one too.
+         (spare (if (< lines (cdr size)) 2 1))
+         (columns (+ spare (car (if (> (+ (car size) spare) (car room)) (romacs-click-menu--draw rows room spare) size))))
+         (edges (* 2 (plist-get (alist-get 'palette romacs-popup-look) :padding))))
     (setq romacs-click-menu--now rows)
     (use-local-map (romacs-click-menu--map rows))
-    (erase-buffer)
-    (insert (car text))
     (goto-char (or point (point-min)))
     (unless (romacs-click-menu--here) (romacs-click-menu--step 1))
     (romacs-click-menu--follow)
-    (when-let* ((painted (cdr (romacs-layer-text-size (current-buffer) (cdr text) (1+ (cdr room)))))
-                (lines (min painted (cdr room)))
-                ;; A row's last column would be the continuation glyph's.  Where
-                ;; rows are cut off, their mark (`romacs-click-menu--edge') has one too.
-                (columns (+ (cdr text) (if (< lines painted) 2 1)))
-                (frame (romacs-popup-show
+    (when-let* ((frame (romacs-popup-show
                         'palette (current-buffer) :columns columns :lines lines :max-lines lines
                         :anchor (romacs-click-menu--at romacs-click-menu--place
                                                        (+ edges (* columns (frame-char-width root)))
                                                        (+ edges (* lines (frame-char-height root))))))
                 (window (get-buffer-window (current-buffer) frame)))
+      ;; It was made to measure the text, before point was on a row.
+      (set-window-point window (point))
       ;; Its text is new, its start may not be.
       (romacs-click-menu--edges window (window-start window))
       frame)))

@@ -135,7 +135,25 @@ the choice behind it, it is that item's prefix."
                           :key #'car)))
           (should (equal (marks 1) `((,height "B"))))
           (should (equal (marks 3) `((3 "A") (,(+ height 2) "B"))))
-          (should (equal (marks 6) '((6 "A")))))))))
+          (should (equal (marks 6) '((6 "A"))))
+          ;; A last row taller than the menu: the one above it is not shown.
+          (cl-letf (((symbol-function 'window-text-pixel-size) (lambda (&rest _) (cons 1 (1+ height)))))
+            (should (equal (marks rows) `((,rows "A"))))))))))
+
+(ert-deftest romacs-click-menu-keeps-a-column-for-its-marks-only-when-cut ()
+  (cl-flet ((shown (count)
+              (with-temp-buffer
+                (romacs-click-menu-mode)
+                (setq romacs-click-menu--place '(0 . 0))
+                (let (columns (label (make-string 16 ?a)))
+                  (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(20 . 5)))
+                            ((symbol-function 'romacs-layer-text-size)
+                             (lambda (_buffer width lines) (cons width (min lines (count-lines (point-min) (point-max))))))
+                            ((symbol-function 'romacs-popup-show) (lambda (&rest args) (setq columns (plist-get (cddr args) :columns)) nil)))
+                    (romacs-click-menu--show (mapcar (lambda (_) (romacs-click-menu--row :kind 'item :label label)) (number-sequence 1 count))))
+                  (list columns (and (string-search label (buffer-string)) t))))))
+    (should (equal (shown 5) '(20 t)))
+    (should (equal (shown 6) '(20 nil)))))
 
 (ert-deftest romacs-click-menu-stays-whole-in-the-frame ()
   (cl-letf (((symbol-function 'frame-pixel-width) (lambda (&rest _) 1000))
