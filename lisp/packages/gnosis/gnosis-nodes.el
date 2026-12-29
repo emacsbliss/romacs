@@ -388,6 +388,7 @@ Use DIRECTORY and TEMPLATES for creation.  An explicit ID takes precedence
 over TITLE and never creates a new node."
   (interactive)
   (gnosis-nodes-ensure-directories)
+  (unless (or id title) (gnosis-nodes-refresh))
   (let* ((node (cond (id (car (gnosis-nodes-select
                               '[id title file tags] 'nodes `(= id ,id))))
                      (title (gnosis-nodes--unique-title
@@ -419,6 +420,7 @@ Uses the node-tag junction table for proper querying."
 (defun gnosis-nodes-find-by-tag (&optional tag)
   "Find node under TAG."
   (interactive)
+  (unless tag (gnosis-nodes-refresh))
   (let* ((tag (or tag (funcall gnosis-nodes-completing-read-func
 			       "Select tag: "
 			       (gnosis-nodes--all-tags))))
@@ -475,6 +477,7 @@ If called with ARG, prompt for a custom description; an active region
 supplies the description instead.  Preserve the insertion origin.
 If JOURNAL-P is non-nil, retrieve/create node as a journal entry."
   (interactive "P")
+  (gnosis-nodes-refresh)
   (let* ((table (if journal-p 'journal 'nodes))
          (node (gnosis-nodes--read-node
                 "Select gnosis node: "
@@ -562,6 +565,7 @@ At a heading, add TAG to heading tags.  Otherwise, add to #+FILETAGS."
 (defun gnosis-nodes-visit-backlinks ()
   "Visit backlinks for current node."
   (interactive)
+  (gnosis-nodes-refresh)
   (let* ((id (gnosis-org-get-id))
 	 (source-ids (gnosis-nodes-select 'source 'node-links `(= dest ,id) t))
 	 (rows (when source-ids
@@ -619,6 +623,8 @@ Refuse unresolved basename ownership before visiting another file."
 	 (org-id-track-globally nil))
     (if (not id)
         (org-open-at-point)
+      ;; An agent may have just written or moved the note.
+      (gnosis-nodes-path id)
       (cond ((gnosis-nodes-select 'file 'nodes `(= id ,id))
 	     (gnosis-nodes--check-node-ownership
               (expand-file-name

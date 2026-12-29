@@ -404,6 +404,7 @@ Honors `gnosis-agent-romacs-provider', `-model', and `-effort'."
 (defun gnosis-agent-romacs--choose-node ()
   "Prompt the user to pick an indexed Gnosis node; return its plist."
   (require 'gnosis-nodes)
+  (gnosis-nodes-refresh)
   (let ((rows (gnosis-nodes-select '[id title file tags] 'nodes)))
     (unless rows
       (user-error "No indexed Gnosis nodes available"))

@@ -63,6 +63,7 @@ When non-nil, sort in ascending order (smaller values first)."
 (defun gnosis-dashboard-view-all-nodes ()
   "Display all nodes and reset dashboard navigation history."
   (interactive)
+  (gnosis-nodes-refresh)
   (setq gnosis-dashboard--history nil)
   (gnosis-dashboard-output-nodes))
 
@@ -70,6 +71,7 @@ When non-nil, sort in ascending order (smaller values first)."
   "Display isolated nodes with all nodes as the previous view.
 Reset dashboard navigation history before opening these views."
   (interactive)
+  (gnosis-nodes-refresh)
   (setq gnosis-dashboard--history nil)
   (gnosis-dashboard-output-nodes)
   (gnosis-dashboard-nodes-show-isolated))
