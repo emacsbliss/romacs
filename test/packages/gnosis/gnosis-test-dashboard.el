@@ -378,7 +378,7 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
         (should (equal (sort (copy-sequence gnosis-dashboard-tags-current)
                              #'string<)
                        '("alpha" "alpine")))
-        (should (equal (tabulated-list-get-id) "alpine"))))))
+        (should (equal (gnosis-dashboard--row-id) "alpine"))))))
 
 (ert-deftest gnosis-test-dashboard-tags-whatever-accents ()
   "Text finds a tag whatever case and accents either has; a regexp still does."
@@ -444,70 +444,6 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
           (should (eq major-mode 'gnosis-dashboard-tags-mode))
           (should-not gnosis-dashboard-tags-current)
           (should (= (point) (point-min))))))))
-
-;; ──────────────────────────────────────────────────────────
-;; gnosis-dashboard-table geometry tests
-;; ──────────────────────────────────────────────────────────
-
-;; ──────────────────────────────────────────────────────────
-;; gnosis-dashboard-table entry operation tests
-;; ──────────────────────────────────────────────────────────
-
-(ert-deftest gnosis-test-dashboard-table-replace-entry-preserves-point ()
-  "Replace-entry preserves cursor position."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice"])
-            (2 ["Bob"])
-            (3 ["Carol"])))
-    (tabulated-list-print)
-    ;; Position on Carol (line 3)
-    (goto-char (point-min))
-    (forward-line 2)
-    (should (equal (tabulated-list-get-id) 3))
-    ;; Replace Alice (line 1) -- cursor should stay on Carol
-    (gnosis-dashboard-table-replace 1 ["Alicia"])
-    (should (equal (tabulated-list-get-id) 3))))
-
-(ert-deftest gnosis-test-dashboard-table-delete-entry-preserves-point ()
-  "Delete-entry preserves cursor position."
-  (with-temp-buffer
-    (tabulated-list-mode)
-    (setq tabulated-list-format [("Name" 20 t)])
-    (setq tabulated-list-padding 2)
-    (tabulated-list-init-header)
-    (setq tabulated-list-entries
-          '((1 ["Alice"])
-            (2 ["Bob"])
-            (3 ["Carol"])))
-    (tabulated-list-print)
-    ;; Position on Carol (line 3)
-    (goto-char (point-min))
-    (forward-line 2)
-    (should (equal (tabulated-list-get-id) 3))
-    ;; Delete Alice (line 1) -- cursor should stay on Carol
-    (gnosis-dashboard-table-delete 1)
-    (should (equal (tabulated-list-get-id) 3))))
-
-;; ──────────────────────────────────────────────────────────
-;; gnosis-dashboard-table-print tests
-;; ──────────────────────────────────────────────────────────
-
-;; ──────────────────────────────────────────────────────────
-;; gnosis-dashboard-table-append tests
-;; ──────────────────────────────────────────────────────────
-
-;; ──────────────────────────────────────────────────────────
-;; tabulated-list--get-sorter tests
-;; ──────────────────────────────────────────────────────────
-
-;; ──────────────────────────────────────────────────────────
-;; tabulated-list-sort tests
-;; ──────────────────────────────────────────────────────────
 
 ;; ──────────────────────────────────────────────────────────
 ;; gnosis-dashboard--compute-column-format tests

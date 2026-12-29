@@ -32,7 +32,7 @@
                 (eq major-mode (nth 1 owner))
                 (eql gnosis-dashboard--load-generation (nth 2 owner))
                 (eq gnosis-dashboard--database (nth 3 owner)))
-       (romacs-list-rows--cancel))
+       (romacs-list-rows-cancel))
      (signal (car err) (cdr err)))))
 
 (defun gnosis-dashboard--sql-page (sql page day decode-id cells)
@@ -84,7 +84,6 @@ translate only IDs, never the keys used to move between pages."
   (let* ((db (gnosis--ensure-db))
          (same (eq db gnosis-dashboard--database))
          (ids (nth 2 (gnosis-dashboard--view)))
-         (spots (and same (romacs-list-rows--window-spots)))
          (generation (1+ gnosis-dashboard--load-generation))
          next)
     (gnosis-dashboard--check-rendering t)
@@ -94,22 +93,97 @@ translate only IDs, never the keys used to move between pages."
           (gnosis-dashboard--load-generation generation))
       (setq next (funcall gnosis-dashboard--rows-source-function db (symbol-value ids)
                           (and same gnosis-dashboard--selected-ids)))
-      (let ((romacs-list-rows--source (car next))
-            (gnosis-dashboard--selected-ids (nth 2 next)))
-        (romacs-list-rows--set-view (romacs-list-rows-view) spots 'sort)))
-    (when romacs-list-rows--source
-      (romacs-rows-unlisten romacs-list-rows--source buffer))
+      (let ((gnosis-dashboard--selected-ids (nth 2 next)))
+        (romacs-list-rows-replace-source (car next) same)))
     (setq gnosis-dashboard--database db
           gnosis-dashboard--load-generation generation
-          romacs-list-rows--source (car next)
           gnosis-dashboard--selected-ids (nth 2 next))
     (set ids (nth 1 next))
-    (romacs-rows-listen romacs-list-rows--source buffer
-                        (apply-partially #'romacs-list-rows--changed buffer))
     (unless same
       (setq gnosis-dashboard--history
             (seq-filter (lambda (item) (eq db (plist-get item :database)))
                         gnosis-dashboard--history)))))
+
+(defun gnosis-dashboard--fit-rows (columns)
+  "Fit COLUMNS on open and width changes, keeping manual widths otherwise."
+  (setq-local romacs-list-rows-columns (funcall columns (romacs-list-columns (current-buffer)))
+              romacs-list-redraw-function
+              (lambda (&optional asked)
+                (when (romacs-list-rows-source)
+                  (let ((width (romacs-list-columns (current-buffer))))
+                    (unless (eql width romacs-list-drawn-width)
+                      (setq romacs-list-rows-columns (funcall columns width))))
+                  (romacs-list-rows-redraw asked)))))
+
+(defconst gnosis-dashboard--name-order
+  "replace(replace(substr(label,2,length(label)-2),char(92,34),char(34)),char(92,92),char(92))"
+  "SQL order of a printed Lisp string with quotes and backslashes unescaped.")
+
+(defun gnosis-dashboard--count-columns (width name counts)
+  "Fit NAME and right-aligned COUNTS into WIDTH, including the mark gutter.
+COUNTS pairs headings with SQL keys.  Shrink the gaps before the numbers."
+  (let* ((n (length counts))
+         (gap (if (< width 44) 1 2))
+         (room (- width 2 (* n gap)))
+         (cap (max 1 (/ (- room (min 8 (/ room 3))) n)))
+         (sizes (mapcar (lambda (col) (min cap (max 6 (1+ (length (car col)))))) counts))
+         (left (max 1 (- room (apply #'+ sizes)))))
+    (cons (list name 1 left :gap gap :elide 'display :sort gnosis-dashboard--name-order)
+          (cl-loop for (heading . key) in counts for size in sizes for index from 2
+                   collect (list heading index size :gap (if (= index (1+ n)) 0 gap)
+                                 :align 'right :elide 'display :sort key)))))
+
+(defun gnosis-dashboard--count-cells (fields _day)
+  "Decode the label of FIELDS and dim zero counts."
+  (cons (gnosis-sqlite--decode (car fields))
+        (mapcar (lambda (count)
+                  (if (zerop count) (propertize "0" 'face 'gnosis-dashboard-dim)
+                    (number-to-string count)))
+                (cdr fields))))
+
+(defun gnosis-dashboard--count-query (db ids from columns order)
+  "Return the paged query and current membership of IDS from DB.
+FROM yields a quoted id and label followed by numeric COLUMNS.
+Keep only IDs for filters, history and popup counts.  ORDER is the default."
+  (let* ((subset (unless (eq ids 'all) (gnosis-dashboard--dedupe-ids ids)))
+         (args (unless (eq ids 'all)
+                 (list (gnosis-dashboard--json-ids (gnosis-sqlite--encode-params subset)))))
+         ;; An explicit Tags list has its own order until the user sorts.
+         (from (if args (concat from " JOIN (SELECT key AS ordinal, value AS wanted
+                                              FROM json_each(?)) ON id=wanted")
+                 from))
+         (order (or order (and args '(("ordinal" . asc)))))
+         (members (mapcar (lambda (row) (gnosis-sqlite--decode (car row)))
+                          (sqlite-select db (concat "SELECT id FROM " from) args))))
+    (list (romacs-rows-sql db :from from :columns (cons "label" columns) :args args :order order)
+          (if args (gnosis-dashboard--keep subset members) members))))
+
+(defun gnosis-dashboard--count-source (query)
+  "Adapt QUERY's quoted string IDs, label and counts to dashboard rows."
+  (gnosis-dashboard--sql-source query #'gnosis-dashboard--count-cells
+                                :encode-id #'gnosis-sqlite--encode-param
+                                :decode-id #'gnosis-sqlite--decode))
+
+(defun gnosis-dashboard--show-counts (type ids query order)
+  "Open TYPE on IDS in ORDER, reusing QUERY for later refreshes."
+  (pcase-let* ((`(,_ ,mode ,variable) (assq type gnosis-dashboard--views))
+               (db (gnosis--ensure-db))
+               (all (eq ids 'all))
+               (`(,sql ,members) (funcall query db ids)))
+    (romacs-rows-ask sql nil 'first 1 #'ignore)
+    (pop-to-buffer-same-window (gnosis-dashboard--buffer))
+    (delay-mode-hooks
+      (funcall mode)
+      (set variable members)
+      (setq gnosis-dashboard--current (list :type type)
+            gnosis-dashboard--database db
+            gnosis-dashboard--rows-source-function
+            (lambda (database subset marks)
+              (pcase-let ((`(,fresh ,kept) (funcall query database (if all 'all subset))))
+                (list (gnosis-dashboard--count-source fresh) kept
+                      (and marks (gnosis-dashboard--keep marks kept))))))
+      (romacs-list-rows-show (gnosis-dashboard--count-source sql) (list :order order)))
+    (run-mode-hooks)))
 
 (defun gnosis-dashboard--rows-sort (&optional column)
   "Sort the owned collection by COLUMN."

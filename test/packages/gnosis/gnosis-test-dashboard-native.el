@@ -54,30 +54,34 @@
     (should (memq command '(tabulated-list-col-sort romacs-list-rows-col-sort)))
     (funcall (or (command-remapping command) command) event)))
 
+(defun gnosis-test-dashboard-native--open (view)
+  "Open VIEW before testing its retired commands."
+  (pcase view
+    ('themata (gnosis-dashboard-output-themata '(1 2 3 4 5)))
+    ('tags (gnosis-dashboard-output-tags))
+    ('nodes (gnosis-dashboard-output-nodes))
+    ('history (gnosis-dashboard-history '((20260101 3 1))))))
+
 (ert-deftest gnosis-dashboard-native-retired-routes ()
   "Native keys, headers and retained reverts preserve successor drafts."
   (dolist (view '(themata tags nodes history))
     (dolist (transition '(associate detach mode))
       (gnosis-test-dashboard-native--with-view
-        (pcase view
-          ('themata (gnosis-dashboard-output-themata '(1 2 3 4 5)))
-          ('tags (gnosis-dashboard-output-tags))
-          ('nodes (gnosis-dashboard-output-nodes))
-          ('history (gnosis-dashboard-history '((20260101 3 1)))))
+        (gnosis-test-dashboard-native--open view)
         (let ((header (gnosis-test-dashboard-native--header-event))
               (revert revert-buffer-function)
               (commands (mapcar (lambda (key) (key-binding (kbd key)))
                                 (pcase view
-                                  ('nodes '("}" "{"))
-                                  ('themata '("S" "}" "{" "/" "C-s"))
+                                  ('nodes '("}" "{" "/" "C-s"))
+                                  ((or 'themata 'tags) '("S" "}" "{" "/" "C-s"))
                                   (_ '("S" "}" "{"))))))
           (gnosis-test-dashboard-file--draft)
           (pcase transition
             ('detach (set-visited-file-name nil t))
             ('mode (text-mode)))
           (let* ((before (gnosis-test-dashboard-file--snapshot))
-                 (columns (if (eq view 'themata) 'romacs-list-rows-columns 'tabulated-list-format))
-                 (order (if (eq view 'themata) 'romacs-list-rows--view 'tabulated-list-sort-key))
+                 (columns (if (eq view 'history) 'tabulated-list-format 'romacs-list-rows-columns))
+                 (order (if (eq view 'history) 'tabulated-list-sort-key 'romacs-list-rows--view))
                  (format (copy-tree (symbol-value columns) t))
                  (sort-key (copy-tree (symbol-value order))))
             (dolist (command commands)
@@ -89,7 +93,7 @@
               (should-error (gnosis-test-dashboard-native--header-sort header)))
             (should-error (funcall revert nil t))
             (unless (eq transition 'mode)
-              (if (eq view 'themata)
+              (if (not (eq view 'history))
                   (should-not romacs-list-rows--source)
                 (should-error (tabulated-list-print t) :type 'user-error)))
             (accept-process-output nil 0.03)
@@ -98,6 +102,23 @@
             (should (equal before (gnosis-test-dashboard-file--snapshot)))
             (should (equal format (symbol-value columns)))
             (should (equal sort-key (symbol-value order)))))))))
+
+(defun gnosis-test-dashboard-native--invoke (route transition key popup command)
+  "Try KEY through ROUTE after TRANSITION, using the retained POPUP or COMMAND."
+  (pcase route
+    ;; Retain the old sort map without restoring its owner.
+    ('key
+     (let ((overriding-local-map gnosis-dashboard-nodes-sort-map))
+       (execute-kbd-macro (kbd key))))
+    ('popup
+     ;; The native binding survives association/detachment;
+     ;; after mode loss exercise its retained launcher.
+     (if (eq transition 'mode)
+         (call-interactively popup)
+       (execute-kbd-macro (kbd "s")))
+     (should (get-buffer-window keymap-popup--buffer-name))
+     (execute-kbd-macro (kbd key)))
+    ('retained (call-interactively command))))
 
 (ert-deftest gnosis-dashboard-native-retired-node-sorts ()
   "Named sort keys, popups and retained commands preserve successor state."
@@ -118,35 +139,22 @@
                 ;; Give the successor nonempty state even after mode reset.
                 (setq-local header-line-format
                             (propertize "Successor header λ" 'face 'warning))
-                (setq-local tabulated-list-sort-key '("Successor" . t))
+                (setq-local romacs-list-rows--view '(:order (("Successor" . desc))))
                 (setq-local gnosis-dashboard--selected-ids '(successor))
                 (add-text-properties (point-min) (point-max) '(face italic))
                 (goto-char (+ (point-min) 3))
                 (let ((before (gnosis-test-dashboard-file--snapshot))
-                      (sort-key (copy-tree tabulated-list-sort-key))
-                      (format (copy-tree tabulated-list-format t)))
+                      (sort-key (copy-tree (romacs-list-rows-view)))
+                      (format (copy-tree romacs-list-rows-columns t)))
                   (should-error
-                   (pcase route
-                     ;; Retain the old sort map without restoring its owner.
-                     ('key
-                      (let ((overriding-local-map gnosis-dashboard-nodes-sort-map))
-                        (execute-kbd-macro (kbd key))))
-                     ('popup
-                      ;; The native binding survives association/detachment;
-                      ;; after mode loss exercise its retained launcher.
-                      (if (eq transition 'mode)
-                          (call-interactively popup)
-                        (execute-kbd-macro (kbd "s")))
-                      (should (get-buffer-window keymap-popup--buffer-name))
-                      (execute-kbd-macro (kbd key)))
-                     ('retained (call-interactively command)))
+                   (gnosis-test-dashboard-native--invoke route transition key popup command)
                    :type 'user-error)
                   (should (equal before (gnosis-test-dashboard-file--snapshot)))
                   (should (equal-including-properties (car before) (buffer-string)))
                   (should (equal-including-properties
                            (nth 5 before) header-line-format))
-                  (should (equal sort-key tabulated-list-sort-key))
-                  (should (equal format tabulated-list-format)))
+                  (should (equal sort-key (romacs-list-rows-view)))
+                  (should (equal format romacs-list-rows-columns)))
                 (set-buffer-modified-p nil)))))))))
 
 (ert-deftest gnosis-dashboard-native-original-order ()

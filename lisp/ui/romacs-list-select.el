@@ -291,7 +291,7 @@ turns that off draws its own (as mail's do) and gets none of ours."
       (if romacs-list-selection-box (list (car bounds) (cdr bounds) (and row (funcall romacs-list-selection-box row window)))
         (list (car bounds) (cdr bounds) (romacs-list--band row face) face)))))
 
-(defun romacs-list--sync-cursor-face ()
+(defun romacs-list-sync-cursor-face ()
   "Use `romacs-list-row-marked-active' on the focused cursor overlay when
 point is on a row marked with a `romacs-list-marked' overlay, else the
 list's `hl-line-face', and put its box with it."
@@ -310,7 +310,7 @@ alone, highlighted anew when it shows the list.  A window change function."
   (when (overlayp (bound-and-true-p hl-line-overlay)) (overlay-put hl-line-overlay 'window (selected-window)))
   (when (and (bound-and-true-p hl-line-mode) (not romacs-list-multiline) (eq (window-buffer (selected-window)) (current-buffer)))
     (hl-line-highlight)
-    (romacs-list--sync-cursor-face)))
+    (romacs-list-sync-cursor-face)))
 
 (defvar romacs-list-highlight-hook nil
   "Run by `romacs-list-highlight', after each draw: a list that marks its
@@ -337,7 +337,7 @@ the buffer it does show."
     (if (eq (window-buffer) (current-buffer))
         (hl-line-mode 1)
       (let ((hl-line-overlay-buffer nil)) (hl-line-mode 1)))
-    (add-hook 'post-command-hook #'romacs-list--sync-cursor-face 10 t)
+    (add-hook 'post-command-hook #'romacs-list-sync-cursor-face 10 t)
     (add-hook 'window-selection-change-functions #'romacs-list--focus-line nil t)
     (add-hook 'window-buffer-change-functions #'romacs-list--focus-line nil t)))
 

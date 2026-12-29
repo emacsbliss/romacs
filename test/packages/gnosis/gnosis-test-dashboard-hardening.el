@@ -39,9 +39,75 @@
 (defun gnosis-test-dashboard--sort-key ()
   "The name and direction of the sorted column."
   (let* ((order (car (plist-get (romacs-list-rows-view) :order)))
-         (column (seq-find (lambda (col) (equal (car order) (romacs-list-rows--sort-key col)))
+         (column (seq-find (lambda (col) (equal (car order) (plist-get (nthcdr 3 col) :sort)))
                            romacs-list-rows-columns)))
     (cons (car column) (eq (cdr order) 'desc))))
+
+(defun gnosis-test-dashboard--counts-fixture ()
+  "Give one node independent counts of 2, 10 and 3, and one no links."
+  (gnosis--insert-into 'nodes '(["hub" "a.org" "A\"z" "1" nil nil nil]
+                                ["pair" "b.org" "A#" "1" nil nil nil]
+                                ["zero" "c.org" "A\\z" "1" nil nil nil]))
+  (gnosis--insert-into 'node-links '(["hub" "p1"] ["hub" "p2"]))
+  (dotimes (i 12)
+    (let ((id (format "p%d" i)))
+      (gnosis--insert-into 'nodes (list (vector id id "Parent" "1" nil nil nil)))
+      (gnosis--insert-into 'node-links (list (vector id (if (< i 10) "hub" "pair"))))
+      (gnosis-test--add-basic-thema id "A" (list (if (< i 10) "A\"z" "A#")) nil (1+ i))))
+  (gnosis--insert-into 'thema-links '([1 "hub"] [2 "hub"] [3 "hub"])))
+
+(ert-deftest gnosis-dashboard-hardening-counts-nodes ()
+  "Native paging orders independent counts numerically and unquoted titles literally."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--counts-fixture)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-output-nodes '("pair" "zero" "hub"))
+      (should (derived-mode-p 'romacs-list-rows-table-mode))
+      (should (eq (key-binding (kbd "S")) #'gnosis-dashboard-nodes-study))
+      (should (equal '("Backlinks" . t) (gnosis-test-dashboard--sort-key)))
+      (should (equal '("hub" "pair" "zero") (gnosis-dashboard--shown-ids)))
+      (should (equal '("A\"z" "2" "10" "3") (mapcar #'gnosis-test-dashboard--cell '(0 1 2 3))))
+      (gnosis-dashboard--goto-id "zero")
+      (should (equal '("A\\z" "0" "0" "0") (mapcar #'gnosis-test-dashboard--cell '(0 1 2 3))))
+      (should (eq 'gnosis-dashboard-dim (get-text-property 0 'face (gnosis-test-dashboard--cell 1))))
+      (gnosis-dashboard-mark-toggle)
+      (gnosis-dashboard-nodes-sort-by-title)
+      (should (equal '("hub" "pair" "zero") (gnosis-dashboard--shown-ids)))
+      (dolist (command '(gnosis-dashboard-nodes-sort-by-links gnosis-dashboard-nodes-sort-by-themata
+                         gnosis-dashboard-nodes-sort-by-backlinks))
+        (gnosis-dashboard--goto-id "zero")
+        (call-interactively command)
+        (should (equal "hub" (gnosis-dashboard--row-id))))
+      (romacs-list-rows-sort 2)
+      (should (equal '("zero" "pair" "hub") (gnosis-dashboard--shown-ids)))
+      (call-interactively (key-binding (kbd "g")))
+      (should (equal '("zero" "pair" "hub") (gnosis-dashboard--shown-ids)))
+      (should (equal '("zero") gnosis-dashboard--selected-ids)))))
+
+(ert-deftest gnosis-dashboard-hardening-counts-tags ()
+  "Quoted names and numeric counts sort over pages, retaining empty membership."
+  (gnosis-test-with-db
+    (gnosis-test-dashboard--counts-fixture)
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-output-tags '("A\"z" "A#" "A#" "gone"))
+      (should (equal '("A\"z" "A#") (gnosis-dashboard--shown-ids)))
+      (gnosis-dashboard-output-tags nil)
+      (should (derived-mode-p 'romacs-list-rows-table-mode))
+      (call-interactively (key-binding (kbd "g")))
+      (should-not (gnosis-dashboard--shown-ids))
+      (gnosis-dashboard-output-tags)
+      (let ((romacs-list-rows-limit 1))
+        (romacs-list-rows-sort 1)
+        (romacs-list-rows-first)
+        (should (equal '("A#") (gnosis-dashboard--shown-ids)))
+        (should (equal "2" (gnosis-test-dashboard--cell 1))))
+      (should (romacs-list-rows-grow))
+      (should (equal '("A#" "A\"z") (gnosis-dashboard--shown-ids)))
+      (gnosis-dashboard--goto-id "A\"z")
+      (should (equal "10" (gnosis-test-dashboard--cell 1)))
+      (romacs-list-rows-sort 0)
+      (should (equal '("A\"z" "A#") (gnosis-dashboard--shown-ids)))
+      (should (equal "A\"z" (gnosis-dashboard--row-id))))))
 
 (defun gnosis-test-dashboard--reattach (retire)
   "Run RETIRE, then refresh the view and use its new source."

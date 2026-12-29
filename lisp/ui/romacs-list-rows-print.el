@@ -44,6 +44,17 @@ as the source's :order takes it.")
 (defvar-local romacs-list-rows--header-function nil
   "Function of the fitted columns returning the table's header line.")
 
+(defun romacs-list-rows-source ()
+  "Return the current list's source, or nil after retirement."
+  romacs-list-rows--source)
+
+(defun romacs-list-rows--subscribe (source changed)
+  "Switch to SOURCE, calling CHANGED with the buffer and changed IDs."
+  (let ((buffer (current-buffer)))
+    (when romacs-list-rows--source (romacs-rows-unlisten romacs-list-rows--source buffer))
+    (setq romacs-list-rows--source source)
+    (when source (romacs-rows-listen source buffer (lambda (ids) (funcall changed buffer ids))))))
+
 (defun romacs-list-rows--help-echo (window object pos)
   "Show the full text of the cell at POS in OBJECT in WINDOW."
   (with-current-buffer (if (bufferp object) object (window-buffer window))

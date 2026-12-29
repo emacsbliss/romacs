@@ -168,7 +168,7 @@ With prefix arg, prompt for count.  Default 0 (never reviewed)."
   :keymap gnosis-dashboard-themata-mode-map
   :interactive nil
   (gnosis-dashboard--rows-setup)
-  (setq-local romacs-list-redraw-function #'gnosis-dashboard--themata-redraw))
+  (gnosis-dashboard--fit-rows #'gnosis-dashboard--compute-column-format))
 
 (defconst gnosis-dashboard--link-regexp "\\[\\[[^]]+\\]\\[\\(.*?\\)\\]\\]"
   "An Org link, its description in group 1.")
@@ -360,10 +360,10 @@ so even a filtered page can resume from its last examined row."
 (defun gnosis-dashboard--update-entries (ids &optional spots)
   "Re-read changed IDS, respecting the current order and filter at SPOTS."
   (gnosis-dashboard--check-rendering)
-  (romacs-rows-changed romacs-list-rows--source ids)
+  (romacs-rows-changed (romacs-list-rows-source) ids)
   (when spots
-    (romacs-list-rows-show romacs-list-rows--source (romacs-list-rows-view) spots))
-  (romacs-list-rows--freshen t))
+    (romacs-list-rows-show (romacs-list-rows-source) (romacs-list-rows-view) spots))
+  (romacs-list-rows-freshen t))
 
 (defun gnosis-dashboard--rank-successor (spot ranked gone)
   "Find the first ID after SPOT in RANKED that is not in GONE."
@@ -461,15 +461,6 @@ Tags and Hypothesis.  In smaller windows share what remains."
                  :sort "trim(t.type, char(34))"))
             ("Due" 6 ,due :sort ,gnosis-dashboard--due-order)))))
 
-(defun gnosis-dashboard--themata-redraw (&optional asked)
-  "Refit columns on a width change and redraw, passing ASKED to the list.
-Keep manual widths on other redraws, including explicit refreshes."
-  (when romacs-list-rows--source
-    (let ((width (romacs-list-columns (current-buffer))))
-      (unless (eql width romacs-list-drawn-width)
-        (setq romacs-list-rows-columns (gnosis-dashboard--compute-column-format width))))
-    (romacs-list-rows-redraw asked)))
-
 (defun gnosis-dashboard-output-themata (thema-ids &optional restore-id)
   "Display THEMA-IDS in first occurrence order, or `all' in ID order.
 Select RESTORE-ID directly, even when it is beyond the first page."
@@ -486,9 +477,7 @@ Select RESTORE-ID directly, even when it is beyond the first page."
       (setq gnosis-dashboard--current '(:type themata)
             gnosis-dashboard-themata-current-ids ids
             gnosis-dashboard--database db
-            gnosis-dashboard--rows-source-function #'gnosis-dashboard--themata-source
-            romacs-list-rows-columns
-            (gnosis-dashboard--compute-column-format (romacs-list-columns (current-buffer))))
+            gnosis-dashboard--rows-source-function #'gnosis-dashboard--themata-source)
       (romacs-list-rows-show
        (gnosis-dashboard--sql-source query #'gnosis-dashboard--themata-cells)
        nil (and restore-id (or (eq ids 'all) (member restore-id ids))
