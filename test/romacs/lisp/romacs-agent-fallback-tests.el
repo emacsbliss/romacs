@@ -199,6 +199,22 @@ its old run gone and its new one not begun."
       (romacs-agent--raise session (append event (list :seq (cl-incf (romacs-agent-seq session)))))
       (romacs-agent-fallback-tests--given-back session (romacs-agent-seq session)))))
 
+(ert-deftest romacs-agent-fallback-a-turn-the-old-harness-takes-meanwhile-is-held-too ()
+  (romacs-agent-fallback-tests--with 'claude
+    (let ((from (romacs-agent-harness session)))
+      (romacs-agent-fallback-tests--stop session)
+      ;; Woken by itself, as by a background task, before the switch is journaled.
+      (romacs-agent--raise session (list :type 'input :text "woken" :seq (cl-incf (romacs-agent-seq session))))
+      (romacs-agent-fallback-tests--stop session)
+      (should (equal (romacs-agent-fallback-tests--status session) "running"))
+      (romacs-agent-fallback-tests--until (lambda () (not (eq (romacs-agent-harness session) from)))))
+    (should-not told)
+    (romacs-agent-fallback-tests--begin session)
+    (accept-process-output nil 1.2)
+    (should (= (length told) 1))
+    (should-not (gethash "lead" romacs-agent-tools--pending))
+    (should-not (romacs-agent-tools--any-wanted-p session))))
+
 (ert-deftest romacs-agent-fallback-a-coordinator-s-older-end-stays-held ()
   (romacs-agent-fallback-tests--with 'codex
     (puthash session (list (romacs-agent-done-seq session) "interim" nil "m1") romacs-agent-tools--held)

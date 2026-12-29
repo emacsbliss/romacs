@@ -73,9 +73,10 @@ AGAIN: its turn was itself a fallback's, so only those after its own."
 
 (defun romacs-agent-fallback--wait (session entry)
   "Hold SESSION's stopped turn from its parent as ENTRY says
-\(`romacs-agent--going-on'), anew for `romacs-agent-start-deadline'."
+\(`romacs-agent--going-on'), anew for a while: past the launch's own
+`romacs-agent-start-deadline', which says more of why it did not start."
   (when-let* ((timer (plist-get entry :timer))) (cancel-timer timer))
-  (puthash session (plist-put entry :timer (run-at-time romacs-agent-start-deadline nil #'romacs-agent-fallback--failed
+  (puthash session (plist-put entry :timer (run-at-time (* 1.25 romacs-agent-start-deadline) nil #'romacs-agent-fallback--failed
                                                         session "it did not start in time"))
            romacs-agent--going-on))
 
@@ -110,10 +111,12 @@ so, may give the work to another: a late start does not go on with it."
 
 (defun romacs-agent-fallback--taken (session)
   "A turn of SESSION began under the harness it goes on with: its parent is
-told, in place of the stopped turn's end."
+told, in place of the ends held till then."
   (when-let* ((entry (romacs-agent-fallback--released session))
               ((plist-get (romacs-agent-options session) :parent)))
-    (romacs-agent-tools--answer session (plist-get entry :seq))
+    ;; The stopped turn's even while a load still reads the ends back.
+    (dolist (seq (cl-adjoin (plist-get entry :seq) (mapcar #'car (romacs-agent-tools--unhanded session))))
+      (when (< seq (romacs-agent-input-seq session)) (romacs-agent-tools--answer session seq)))
     (romacs-agent-fallback--tell
      session "model switched"
      (format "A cybersecurity filter stopped its turn%s. The same task goes on with %s, in a new conversation \
@@ -142,9 +145,10 @@ Go on with the work from where it stopped." from to)
 
 (defun romacs-agent-fallback--journaled (session entry)
   "SESSION's switch is journaled: its continuation, in ENTRY, goes ahead of
-what waits, and a restart finds it (`romacs-agent-fallback--loaded')."
+what waits, and a restart finds it (`romacs-agent-fallback--loaded').
+A turn the old harness took by itself meanwhile is behind it."
   (when-let* ((item (plist-get entry :item)))
-    (plist-put entry :item nil)
+    (plist-put (plist-put entry :item nil) :seq (romacs-agent-done-seq session))
     (romacs-agent--enqueue-first session item)))
 
 (defun romacs-agent-fallback--loaded (session _manifest)
@@ -161,7 +165,8 @@ its switch: its stopped turn is held as it was."
   "SESSION goes on as ENTRY says: EVENT may begin its turn, or stop that."
   (cond ((not (romacs-agent--limit-allowed-p session)) (romacs-agent-fallback--given-up session))
         ((eq (plist-get event :type) 'renewed) (romacs-agent-fallback--journaled session entry))
-        ((and (not (plist-get entry :item)) (> (or (romacs-agent-input-seq session) 0) (plist-get entry :seq)))
+        ((plist-get entry :item) nil)
+        ((> (or (romacs-agent-input-seq session) 0) (plist-get entry :seq))
          (romacs-agent-fallback--taken session))
         ;; Its new run never started, or ended with no turn begun.
         ((or (eq (plist-get event :type) 'unstarted) (> (romacs-agent-done-seq session) (plist-get entry :seq)))
