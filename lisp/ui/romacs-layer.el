@@ -495,7 +495,7 @@ narrow for `romacs-layer-toast-min-columns' with their padding and margin."
 
 (defun romacs-layer--toast-follow (frame)
   "Restack the toasts after a change to FRAME's windows (the selection, a
-size), when FRAME is the root frame and where they go moved."
+size, a place), when FRAME is the root frame and where they go moved."
   (when (and romacs-layer--toasts (eq frame (romacs-chrome-root-frame))
              (not (equal romacs-layer--toast-placed (cons frame (cons (romacs-layer--toast-area) romacs-layer--toasts)))))
     (romacs-layer--toast-stack)))
