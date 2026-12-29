@@ -258,10 +258,13 @@ read nested in another's restores the outer one's.")
 
 (defun romacs-macos-power-off ()
   "Answer macOS's request to quit: offer to save, and end the session.
+Keys typed before that, while Romacs was busy, answer none of its
+questions: they are dropped.
 Run `save-buffers-kill-emacs'; when it returns, or a quit or an error
 leaves it, without ending the session, tell the display the request is
 declined (`romacs--decline-quit'), so a logout waiting on Romacs stops."
   (interactive)
+  (discard-input)
   (unwind-protect
       (cond ((fboundp 'save-buffers-kill-emacs) (save-buffers-kill-emacs))
             ;; The standalone workspace confirms dirty files and terminals.

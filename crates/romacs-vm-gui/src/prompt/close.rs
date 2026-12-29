@@ -148,6 +148,20 @@ mod tests {
         assert_eq!((*settled.borrow(), *ready.borrow()), (1, 1));
     }
 
+    /// The first paint after the close shows the question: one without it
+    /// would count as the question's, and an unseen `y` as its answer.
+    #[test]
+    fn a_close_puts_its_question_in_the_next_paint() {
+        let mut vm = crate::test_world::editor((640, 480, 20, 10), "close-question");
+        vm.set_echo_area_host(true);
+        vm.eval_source("(setq buffer-file-name \"/nonexistent/close\") (insert \"unsaved\")").unwrap();
+        let host = Rc::new(RefCell::new(Shared::default()));
+        let (mut live, mut width, mut height) = (Presentation::default(), 640, 480);
+        assert!(!crate::close_window(&mut vm, &host, crate::Lent { live: &mut live, width: &mut width, height: &mut height }).unwrap());
+        assert!(matches!(host.borrow().question, Some(Question::Asked(_))));
+        assert!(crate::echo::text(&mut vm).unwrap().starts_with("Modified file buffers exist;"));
+    }
+
     struct Reader(Rc<RefCell<Shared>>);
 
     impl HostInput for Reader {

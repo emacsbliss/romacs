@@ -69,9 +69,17 @@ that leaves nothing for a `y' to consent to."
       (define-key map key (list 'menu-item "" command
                                 :filter (lambda (command) (and (eq (current-buffer) buffer) command)))))
     (setq romacs-gui-pending (cons buffer map))
+    (add-hook 'pre-command-hook #'romacs-gui--cancel-unless-answered)
     (internal-push-keymap map 'overriding-terminal-local-map)))
+(defun romacs-gui--cancel-unless-answered ()
+  "Cancel the quit question before a command that does not answer it.
+The host does so before a key is looked up, but not in the command loop
+of a prompt or a recursive edit."
+  (unless (memq this-command '(romacs-gui-answer-yes romacs-gui-answer-no))
+    (romacs-gui-answer-no)))
 (defun romacs-gui-answer-no ()
   (interactive)
+  (remove-hook 'pre-command-hook #'romacs-gui--cancel-unless-answered)
   (when romacs-gui-pending
     (let ((pending romacs-gui-pending))
       (setq romacs-gui-pending nil)
@@ -112,17 +120,22 @@ answer, ends the wait for that, not the quit."
   (when romacs-gui-quit-requested (kill-emacs)))
 (declare-function romacs-mail-sending-p "romacs-mail-send" ())
 (defun romacs-gui-quit ()
-  "Ask before quitting with unsaved changes, running terminals or outgoing mail."
+  "Ask before quitting with unsaved changes, running terminals or outgoing mail.
+A prompt would hide the question and take its answer as text: with one
+open, only say there that it must end first."
   (interactive)
-  (let ((buffers (buffer-list)) (dirty nil)
-        (mail (and (not noninteractive) (fboundp 'romacs-mail-sending-p) (romacs-mail-sending-p))))
-    (while buffers
-      (with-current-buffer (car buffers)
-        (when (romacs-gui-dirty-p) (setq dirty (if buffer-file-name (or dirty t) 'offered))))
-      (setq buffers (cdr buffers)))
-    (if (or dirty mail (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p)))
-        (romacs-gui-confirm-quit mail dirty)
-      (romacs-gui-quit-confirmed))))
+  (if (> (minibuffer-depth) 0)
+      (with-current-buffer (window-buffer (or (active-minibuffer-window) (selected-window)))
+        (minibuffer-message "End this prompt, then quit"))
+    (let ((buffers (buffer-list)) (dirty nil)
+          (mail (and (not noninteractive) (fboundp 'romacs-mail-sending-p) (romacs-mail-sending-p))))
+      (while buffers
+        (with-current-buffer (car buffers)
+          (when (romacs-gui-dirty-p) (setq dirty (if buffer-file-name (or dirty t) 'offered))))
+        (setq buffers (cdr buffers)))
+      (if (or dirty mail (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p)))
+          (romacs-gui-confirm-quit mail dirty)
+        (romacs-gui-quit-confirmed)))))
 ;; M-x has nothing to answer, and GNU's name for quitting.
 (put 'romacs-gui-answer-yes 'completion-predicate 'ignore)
 (put 'romacs-gui-answer-no 'completion-predicate 'ignore)
