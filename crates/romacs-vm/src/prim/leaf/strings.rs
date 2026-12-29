@@ -312,7 +312,14 @@ impl Leaf<'_> {
         let (data::Object::String(s) | data::Object::RawString(s)) = old else {
             return Err(Fault::Wrong("stringp", value));
         };
-        let mut string = data::LispString::from_bytes(bytes, multibyte);
+        let mut string = if multibyte {
+            let utf8 = count == 0 || std::str::from_utf8(&encoded[..width]).is_ok();
+            data::LispString::from_multibyte(bytes, count, utf8)
+        } else if count == 0 || encoded[0] < 128 {
+            data::LispString::from_ascii(bytes, false)
+        } else {
+            data::LispString::from_bytes(bytes, false)
+        };
         string.properties = new_props.unwrap_or_else(|| std::mem::take(&mut s.properties));
         *old = data::string_object(string);
         Ok(value)
@@ -414,10 +421,14 @@ fn repeat_fill_bytes(
     let Some(total) = count.checked_mul(unit.len()) else {
         return Some(Err(Fault::Error("Memory exhausted".into())));
     };
+    if total == 0 {
+        return Some(Ok(Vec::new()));
+    }
     let mut out = Vec::new();
     if out.try_reserve_exact(total).is_err() {
         return Some(Err(Fault::Error("Memory exhausted".into())));
     }
+    let chunk_chars = (crate::quit::KERNEL_CHUNK / unit.len()).max(1);
     if unit.len() == 1 {
         let mut rem = total;
         while rem > 0 {
@@ -426,14 +437,22 @@ fn repeat_fill_bytes(
             rem -= n;
             if rem > 0 && stop.due() { return None; }
         }
+    } else if count <= chunk_chars {
+        out.extend_from_slice(unit);
+        while out.len() < total {
+            let take = out.len().min(total - out.len());
+            out.extend_from_within(..take);
+        }
     } else {
-        let chunk_chars = (crate::quit::KERNEL_CHUNK / unit.len()).max(1);
+        let chunk = unit.repeat(chunk_chars);
         let mut rem = count;
-        while rem > 0 {
-            let n = rem.min(chunk_chars);
-            for _ in 0..n { out.extend_from_slice(unit); }
-            rem -= n;
+        while rem >= chunk_chars {
+            out.extend_from_slice(&chunk);
+            rem -= chunk_chars;
             if rem > 0 && stop.due() { return None; }
+        }
+        if rem > 0 {
+            out.extend_from_slice(&chunk[..rem * unit.len()]);
         }
     }
     Some(Ok(out))
@@ -505,5 +524,30 @@ mod fill_tests {
             "(list (= (aref r4-q 0) ?λ) (= (aref r4-q 49999) ?λ) (get-text-property 0 'face r4-q))",
         ).unwrap();
         assert_eq!(vm.display(check).unwrap(), "(t t a)");
+        // Quit during large raw-byte multibyte fill (#x3fffff) leaves original untouched (R4-F5).
+        let raw_s = vm.eval_source_raw("(let ((s (make-string 50000 ?λ))) (setq r4-rq s) s)").unwrap();
+        assert!(signal.interrupt());
+        let outcome = Leaf::new(&mut vm).fill_string(raw_s, 0x3f_ffff);
+        assert!(matches!(outcome, Err(Fault::Signal(cond, _)) if cond == quit));
+        assert_eq!(vm.eval_source_raw("(= (aref r4-rq 0) ?λ)").unwrap(), Value::TRUE);
+    }
+
+    #[test]
+    fn fill_string_raw_byte_and_utf8_metadata_match_without_rescan() {
+        let mut vm = Vm::new();
+        // Raw-byte fill (#x3fffff, 2 bytes in multibyte) produces RawString with is_utf8() == false.
+        let raw = vm.eval_source_raw("(let ((s (make-string 20000 ?λ))) (fillarray s #x3fffff) s)").unwrap();
+        let data::Object::RawString(rs) = vm.object(raw).unwrap() else { panic!("expected RawString") };
+        assert_eq!(rs.len(), 20_000);
+        assert!(rs.is_multibyte());
+        assert!(!rs.is_utf8());
+        let chars = vm.eval_source_raw("(let ((s (make-string 20000 ?λ))) (fillarray s #x3fffff) (list (aref s 0) (aref s 19999)))").unwrap();
+        assert_eq!(vm.display(chars).unwrap(), "(4194303 4194303)");
+        // Valid UTF-8 fill (?é) produces String with is_utf8() == true.
+        let utf8 = vm.eval_source_raw("(let ((s (make-string 20000 ?λ))) (fillarray s ?é) s)").unwrap();
+        let data::Object::String(us) = vm.object(utf8).unwrap() else { panic!("expected String") };
+        assert_eq!(us.len(), 20_000);
+        assert!(us.is_multibyte());
+        assert!(us.is_utf8());
     }
 }
