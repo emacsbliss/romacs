@@ -816,11 +816,11 @@
         (progn
           (with-temp-file (expand-file-name "journal.jsonl" dir)
             (dolist (record turn) (insert (json-serialize record) "\n")))
-          (should-not (romacs-agent--tail-answer session (last turn)))
+          (should-not (romacs-agent--codex-tail-answer session (last turn)))
           (setq turn (romacs-agent-verdict--two-messages t))
           (with-temp-file (expand-file-name "journal.jsonl" dir)
             (dolist (record turn) (insert (json-serialize record) "\n")))
-          (should (equal (gethash "seq" (romacs-agent--tail-answer session (last turn))) 3)))
+          (should (equal (gethash "seq" (romacs-agent--codex-tail-answer session (last turn))) 3)))
       (delete-directory dir t))))
 
 (ert-deftest romacs-agent-verdict-wire ()

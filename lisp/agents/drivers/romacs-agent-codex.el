@@ -68,7 +68,7 @@ a thread is its startup's to say."
 
 ;;; Threads and turns
 
-(defun romacs-agent--tail-answer (session records)
+(defun romacs-agent--codex-tail-answer (session records)
   "Find a Codex reply outside RECORDS for the first main turn they close.
 Stop at that turn's start.  Another turn's reply must never stand in."
   (when-let* ((id (cl-loop for rec in records for out = (gethash "out" rec)
@@ -560,7 +560,7 @@ prefix. Giving it the future path now would start its cursor at zero."
   :decode #'romacs-agent--codex-decode
   :decode-context #'romacs-agent--codex-decode-context
   :native-id-p #'romacs-agent--uuid-p
-  :tail-answer #'romacs-agent--tail-answer
+  :tail-answer #'romacs-agent--codex-tail-answer
   :ring t
   :log-path #'romacs-agent--codex-log-path
   :history '(:files native :find romacs-agent-codex-history--find

@@ -250,7 +250,8 @@ instances) is derived again when it changes.")
       :renew-block (NATIVE . REASON) into its state to keep an unfinished
       conversation on its own native id, or nil to clear the block;
   :checkpoint-request (SESSION METHOD PARAMS PURPOSE)   optional: send a
-      cooperative renewal RPC and return its request id;
+      cooperative renewal RPC and return its request id.  The stages
+      that follow still use the Codex checkpoint protocol;
   :manual-renew-only   non-nil leaves automatic compaction to the
       harness while still allowing explicitly requested renewal;
   :conversation-files (HOME SESSION)   the files, relative to its
@@ -272,7 +273,8 @@ instances) is derived again when it changes.")
       external peer at ADDRESS on this harness;
   :history PLIST   optional transcript reader.  :files (DIRECTORY LIMIT)
       returns (PATH SIZE MTIME) rows, or set :files to `native' for the
-      VM's transcript scan and description. :source-path (PATH) follows a
+      VM's transcript scan and description.  The scanner knows only
+      Claude and Codex formats.  :source-path (PATH) follows a
       saved file across compression and resume. :read-path (SOURCE) returns a
       temporary path for reading only; :plain-path (SOURCE) the path
       written on resume; :import-paths (SOURCE) lists the names under which
@@ -409,7 +411,7 @@ The latter is for an immediate read only. Never save it."
   "Read a supported harness from FIELD of a saved manifest, run or issue."
   (let* ((name (romacs-agent--string-field object field))
          (harness (and name (intern-soft name))))
-    (and (memq harness '(claude codex agy)) harness)))
+    (and (gethash harness romacs-agent--driver-table) harness)))
 
 (defun romacs-agent--unread-key (table harness reason method)
   "Bound HARNESS and REASON to a key in TABLE.
@@ -422,9 +424,10 @@ Only METHOD names may contain slashes."
                                   (if method (split-string reason "/" nil) (list reason))))
                    (substring-no-properties reason)
                  "invalid"))
-         (key (list harness name)))
-    ;; Reserve invalid and overflow for each of the three harnesses.
-    (if (or (< (hash-table-count table) 194) (gethash key table) (equal name "invalid"))
+         (key (list harness name))
+         ;; Reserve invalid and overflow for each registered harness.
+         (limit (- 200 (* 2 (hash-table-count romacs-agent--driver-table)))))
+    (if (or (< (hash-table-count table) limit) (gethash key table) (equal name "invalid"))
         key
       (list harness "overflow"))))
 
@@ -469,7 +472,7 @@ PREDICATE defaults to `stringp'."
                 (romacs-agent--unread ,harness "unreadable"))))))
 
 (defun romacs-agent--unknown (harness event)
-  (when (and (eq (plist-get event :type) 'unknown) (memq harness '(claude codex agy)))
+  (when (and (eq (plist-get event :type) 'unknown) (gethash harness romacs-agent--driver-table))
     (let ((raw (plist-get event :raw)) (method (plist-get event :method)))
       (romacs-agent--unread harness (or method (and (hash-table-p raw) (gethash "type" raw))) nil method))))
 
