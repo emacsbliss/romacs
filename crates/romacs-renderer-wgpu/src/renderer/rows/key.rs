@@ -15,6 +15,7 @@
 
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 use romacs_display_protocol::display_rows::{PlacedRow, RowFilm};
 use romacs_display_protocol::face::{Face, UnderlinePosition};
@@ -23,17 +24,20 @@ use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, TreeCo
 use romacs_display_protocol::types::{Color, FaceId, Rect};
 use rustc_hash::FxHashMap;
 
+use super::super::blocks::BlockIndex;
 use super::segments::{Glyphs, Segment};
 
 /// What each face of one frame paints, hashed once per frame.
 pub(super) struct Paints<'f> {
     frame: &'f FrameGlyphBuffer,
+    blocks: Option<Rc<BlockIndex<'f>>>,
+    scratch: Vec<u32>,
     memo: FxHashMap<FaceId, u64>,
 }
 
 impl<'f> Paints<'f> {
-    pub(super) fn new(frame: &'f FrameGlyphBuffer) -> Self {
-        Self { frame, memo: FxHashMap::default() }
+    pub(super) fn new(frame: &'f FrameGlyphBuffer, blocks: Option<Rc<BlockIndex<'f>>>) -> Self {
+        Self { frame, blocks, scratch: Vec::new(), memo: FxHashMap::default() }
     }
 
     /// What face ID paints in the frame.
@@ -132,7 +136,11 @@ pub(super) fn row_key(paints: &mut Paints<'_>, segment: &Segment<'_>, origin: f3
     let mut h = DefaultHasher::new();
     key.hash(&mut h);
     hash_color(&mut h, paints.frame.background);
-    super::super::blocks::key(h.finish(), paints.frame, segment, origin)
+    let base = h.finish();
+    match &paints.blocks {
+        Some(blocks) => blocks.key(base, segment, origin, &mut paints.scratch),
+        None => base,
+    }
 }
 
 /// The key of a placed row: its id, where it is from ORIGIN, its clips'

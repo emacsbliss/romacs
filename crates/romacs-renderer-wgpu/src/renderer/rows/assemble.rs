@@ -7,6 +7,7 @@ use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
 use romacs_display_protocol::present_trace::Stage;
 
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
+use super::super::blocks::BlockIndex;
 use super::super::cursor_presentation::InverseVideoCell;
 use super::super::films::PlacedFilms;
 use super::super::frame_pass::FrameParams;
@@ -77,10 +78,11 @@ impl WgpuRenderer {
         let frame = params.frame_glyphs;
         let _tessellate = crate::diagnostics::Span::new(Stage::TessellateStart, Stage::TessellateEnd,
                                                         frame.frame_placement.frame().get(), frame.presentation_id);
-        let rows = rows(&frame.rows);
+        let blocks = BlockIndex::of(&frame.blocks);
+        let rows = rows(&frame.rows, blocks.as_ref());
         let (mut stats, mut seen) = counted(frame);
         let period = period(self.scale_factor);
-        let mut paints = Paints::new(frame);
+        let mut paints = Paints::new(frame, blocks);
         // Every kept row's pages are pinned before any row is tessellated.
         let looks: Vec<Look> = rows.segments.iter().map(|segment| cache.look(segment, &mut paints, period, atlas)).collect();
         let kept = looks.iter().filter(|look| matches!(look, Look::Kept(_))).count();
@@ -103,7 +105,8 @@ impl WgpuRenderer {
     /// The layers PARAMS' frame draws, each of its rows tessellated through
     /// ATLAS for them and none kept.
     pub(in crate::renderer) fn whole_layers(&self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas) -> GlyphLayers {
-        let rows = rows(&params.frame_glyphs.rows);
+        let blocks = BlockIndex::of(&params.frame_glyphs.blocks);
+        let rows = rows(&params.frame_glyphs.rows, blocks.as_ref());
         let (mut stats, mut seen) = counted(params.frame_glyphs);
         let mut out = (self.direct_layers(params, &rows.direct), PlacedFilms::default());
         for segment in &rows.segments {

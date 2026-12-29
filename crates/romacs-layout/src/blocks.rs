@@ -95,7 +95,76 @@ impl Line {
     /// Where the glyph that starts at BYTE is; none when no glyph does.
     fn glyph_at(&self, byte: usize) -> Option<f32> {
         let at = u32::try_from(byte.checked_sub(self.bytes.start)?).ok()?;
-        self.row.as_ref()?.glyphs.iter().find(|glyph| glyph.byte == at).map(|glyph| self.origin + glyph.x)
+        let glyphs = &self.row.as_ref()?.glyphs;
+        let glyph = if self.reordered || at == RowGlyph::NO_BYTE {
+            glyphs.iter().find(|glyph| glyph.byte == at)
+        } else {
+            find_glyph_byte(glyphs, at)
+        };
+        glyph.map(|glyph| self.origin + glyph.x)
+    }
+}
+
+/// First glyph in GLYPHS with `byte == AT`, assuming non-`NO_BYTE` glyphs
+/// are in non-decreasing byte order (interspersed `NO_BYTE` glyphs skipped).
+fn find_glyph_byte(glyphs: &[RowGlyph], at: u32) -> Option<&RowGlyph> {
+    let (mut lo, mut hi, mut best) = (0, glyphs.len(), None);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match (mid..hi).find(|&i| glyphs[i].byte != RowGlyph::NO_BYTE) {
+            Some(r) if glyphs[r].byte < at => lo = r + 1,
+            Some(r) if glyphs[r].byte == at => { best = Some(r); hi = mid; }
+            _ => hi = mid,
+        }
+    }
+    best.map(|i| &glyphs[i])
+}
+
+/// Boxes placed so far in a window, indexed by covered row range over
+/// rounded non-inline entries so ancestor lookups run in O(log L) instead
+/// of scanning every earlier box.
+struct Found<'a> {
+    made: Vec<Made<'a>>,
+    cap: usize,
+    nodes: Vec<Vec<usize>>,
+}
+
+impl<'a> Found<'a> {
+    fn new(lines: usize) -> Self {
+        Self { made: vec![], cap: lines.next_power_of_two(), nodes: vec![] }
+    }
+
+    fn push(&mut self, made: Made<'a>, span: &Range<usize>) {
+        let idx = self.made.len();
+        let index = made.shape.radius > 0.0 && made.block.extent != Extent::Inline;
+        self.made.push(made);
+        if !index || span.is_empty() { return; }
+        if self.nodes.is_empty() { self.nodes = vec![vec![]; 2 * self.cap]; }
+        let (mut l, mut r) = (span.start + self.cap, span.end + self.cap);
+        while l < r {
+            if l & 1 == 1 { self.nodes[l].push(idx); l += 1; }
+            if r & 1 == 1 { r -= 1; self.nodes[r].push(idx); }
+            l >>= 1;
+            r >>= 1;
+        }
+    }
+
+    /// The last rounded non-inline box covering ROW that satisfies KEEP.
+    fn last_at(&self, row: usize, mut keep: impl FnMut(&Made<'a>) -> bool) -> Option<&Made<'a>> {
+        if self.nodes.is_empty() || row >= self.cap { return None; }
+        let mut best: Option<usize> = None;
+        let mut p = row + self.cap;
+        while p > 0 {
+            for &idx in self.nodes[p].iter().rev() {
+                if best.is_some_and(|b| idx <= b) { break; }
+                if keep(&self.made[idx]) {
+                    best = Some(idx);
+                    break;
+                }
+            }
+            p >>= 1;
+        }
+        best.map(|idx| &self.made[idx])
     }
 }
 
@@ -112,7 +181,7 @@ type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 /// EDGE says where a byte inside a line is.
 pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area): (DisplayWindowId, Rect), lines: &[Line], edge: &mut Edge<'_>) -> Result<(Vec<TextBlock>, Vec<BoxLight>), String> {
     let mut out = vec![];
-    let mut found: Vec<Made<'_>> = vec![];
+    let mut found = Found::new(lines.len());
     for (number, (block, &outside)) in snapshot.blocks.iter().zip(outside).enumerate().filter(|(_, (block, _))| block.lit().is_none()) {
         let Some(Range { start: first, end }) = covered(lines, &block.bytes) else { continue };
         if block.extent == Extent::Tile {
@@ -123,7 +192,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
             let (bounds, clip) = cut(bounds, open, block.radius, area);
             let mut made = text_block(snapshot, block, window, bounds, clip);
             if !railed { made.rail = None; }
-            found.push(Made { block, shape: made, rows: first..end });
+            found.push(Made { block, shape: made, rows: first..end }, &(first..end));
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
         };
         if block.extent == Extent::Inline {
@@ -143,17 +212,18 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area)
         if width.0 >= width.1 { continue; }
         let mut whole = text_block(snapshot, block, window, grown((block.bleed.0, reach(block, lines, first..end)), width, rows), area);
         if whole.radius <= 0.0 {
-            whole.within = found.iter().rev().filter(|made| made.shape.radius > 0.0 && made.block.extent != Extent::Inline)
-                .find(|made| made.block.depth < block.depth && holds(&made.block.bytes, &block.bytes)).and_then(Made::round);
+            whole.within = found.last_at(first, |made| {
+                made.block.depth < block.depth && holds(&made.block.bytes, &block.bytes)
+            }).and_then(Made::round);
         }
-        found.push(Made { block, shape: whole, rows: first..end });
+        found.push(Made { block, shape: whole, rows: first..end }, &(first..end));
         // A row's line alone paints no box.
         if whole.shown().is_some() && paints(&whole) { out.push(whole); }
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
         out.extend(columns(snapshot, block, start + f32::from(lines[first].room.sides.left), &whole));
         if !below && let Some(rule) = rule_block(snapshot, block, &whole) { out.push(rule); }
     }
-    let lights = lights::all(snapshot, &found, area, lines, edge)?;
+    let lights = lights::all(snapshot, &found.made, area, lines, edge)?;
     join_tiles(&mut out);
     Ok((out, lights))
 }
@@ -167,14 +237,14 @@ fn tile_boxes<'a>(
     (window, area): (DisplayWindowId, Rect),
     (lines, covered): (&[Line], Range<usize>),
     edge: &mut Edge<'_>,
-    (found, out): (&mut Vec<Made<'a>>, &mut Vec<TextBlock>),
+    (found, out): (&mut Found<'a>, &mut Vec<TextBlock>),
 ) -> Result<(), String> {
     let mut at = covered.start;
     while at < covered.end {
         if lines[at].is_tiled() {
             for part in lines[at].slots(&block.bytes) {
                 let made = text_block(snapshot, block, window, grown(block.bleed, part.across, part.down), area);
-                found.push(Made { block, shape: made, rows: at..at + 1 });
+                found.push(Made { block, shape: made, rows: at..at + 1 }, &covered);
                 if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
                 if let Some(rule) = rule_block(snapshot, block, &made) { out.push(rule); }
             }
@@ -197,7 +267,7 @@ fn tile_fallback<'a>(
     (window, area): (DisplayWindowId, Rect),
     (lines, covered, run): (&[Line], &Range<usize>, Range<usize>),
     edge: &mut Edge<'_>,
-    (found, out): (&mut Vec<Made<'a>>, &mut Vec<TextBlock>),
+    (found, out): (&mut Found<'a>, &mut Vec<TextBlock>),
 ) -> Result<(), String> {
     let owns_rows = block.bytes.start <= lines[run.start].bytes.start && block.bytes.end >= lines[run.end - 1].text_end;
     if !owns_rows { return tile_runs(snapshot, block, (window, area), (lines, covered, run), edge, (found, out)); }
@@ -207,7 +277,7 @@ fn tile_fallback<'a>(
     if width.0 >= width.1 { return Ok(()); }
     let mut whole = text_block(snapshot, block, window, grown((block.bleed.0, reach(block, lines, run.clone())), width, rows), area);
     if whole.radius <= 0.0 { whole.within = tile_within(snapshot, found, block, &run, width); }
-    found.push(Made { block, shape: whole, rows: run });
+    found.push(Made { block, shape: whole, rows: run }, covered);
     if whole.shown().is_some() && (paints(&whole) || whole.selected.is_some()) { out.push(whole); }
     if !below && let Some(rule) = rule_block(snapshot, block, &whole) { out.push(rule); }
     Ok(())
@@ -221,7 +291,7 @@ fn tile_runs<'a>(
     (window, area): (DisplayWindowId, Rect),
     (lines, covered, run): (&[Line], &Range<usize>, Range<usize>),
     edge: &mut Edge<'_>,
-    (found, out): (&mut Vec<Made<'a>>, &mut Vec<TextBlock>),
+    (found, out): (&mut Found<'a>, &mut Vec<TextBlock>),
 ) -> Result<(), String> {
     let cut_below = run.end == covered.end
         && (block.bytes.end > lines[run.end - 1].bytes.end || (block.open[1] && run.end == lines.len()));
@@ -232,7 +302,7 @@ fn tile_runs<'a>(
         for across in runs(line, at, &block.bytes, edge)? {
             let mut made = text_block(snapshot, block, window, grown(bleed, across, down), area);
             if made.radius <= 0.0 { made.within = tile_within(snapshot, found, block, &(at..at + 1), across); }
-            found.push(Made { block, shape: made, rows: at..at + 1 });
+            found.push(Made { block, shape: made, rows: at..at + 1 }, covered);
             if made.shown().is_some() && (paints(&made) || made.selected.is_some()) { out.push(made); }
             if at + 1 == run.end && !cut_below && let Some(rule) = rule_block(snapshot, block, &made) { out.push(rule); }
         }
@@ -243,20 +313,17 @@ fn tile_runs<'a>(
 /// Enclosing rounded ancestor (or equal-depth card for a selection overlay)
 /// covering ROWS, overlapping un-grown horizontal span (LEFT, RIGHT), and
 /// holding BLOCK's bytes.
-fn tile_within(snapshot: &WindowSnapshot, found: &[Made<'_>], block: &Block, rows: &Range<usize>, (left, right): (f32, f32)) -> Option<RoundBox> {
+fn tile_within(snapshot: &WindowSnapshot, found: &Found<'_>, block: &Block, rows: &Range<usize>, (left, right): (f32, f32)) -> Option<RoundBox> {
     let text = snapshot.text.utf8.as_bytes();
-    found.iter().rev()
-        .filter(|made| made.shape.radius > 0.0 && made.block.extent != Extent::Inline)
-        .find(|made| {
-            let (ml, mr) = (made.shape.bounds.x + made.block.bleed.0, made.shape.bounds.right() - made.block.bleed.0);
-            let covers = made.rows.start <= rows.start && rows.end <= made.rows.end && ml < right && left < mr;
-            let same_card = block.selected().is_some() && made.block.depth == block.depth && made.block.selected().is_none();
-            let holds_bytes = holds(&made.block.bytes, &block.bytes)
-                || (same_card && made.block.bytes.start <= block.bytes.start
-                    && block.bytes.end == made.block.bytes.end + 1 && text.get(made.block.bytes.end) == Some(&b'\n'));
-            covers && (made.block.depth < block.depth || same_card) && holds_bytes
-        })
-        .and_then(Made::round)
+    found.last_at(rows.start, |made| {
+        let (ml, mr) = (made.shape.bounds.x + made.block.bleed.0, made.shape.bounds.right() - made.block.bleed.0);
+        let covers = made.rows.start <= rows.start && rows.end <= made.rows.end && ml < right && left < mr;
+        let same_card = block.selected().is_some() && made.block.depth == block.depth && made.block.selected().is_none();
+        let holds_bytes = holds(&made.block.bytes, &block.bytes)
+            || (same_card && made.block.bytes.start <= block.bytes.start
+                && block.bytes.end == made.block.bytes.end + 1 && text.get(made.block.bytes.end) == Some(&b'\n'));
+        covers && (made.block.depth < block.depth || same_card) && holds_bytes
+    }).and_then(Made::round)
 }
 
 /// Enclosing room outside a fallback `Extent::Tile` box over RUN: `Rooms::of`
@@ -504,5 +571,172 @@ fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId,
         base: color(base),
         within: None,
         selected: block.selected().map(|row| Selected { row, buffer: None }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ops::Range;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use romacs_display_protocol::display_rows::{DisplayRow, Look, RowGlyph, RowInk, RowKind};
+    use romacs_display_protocol::{BoxVerticalEdges, DisplayWindowId, Rect, RoundBox, TextBlock};
+    use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Moves, Sides, TextSlice, WindowSnapshot};
+
+    use super::{Around, Found, Line, Made, boxes, holds, tile_within};
+
+    fn make_block(bytes: Range<usize>, depth: u8, extent: Extent, radius: f32, moves: Option<Moves>) -> Block {
+        Block {
+            bytes, depth, face: Some(FaceHandle(1)), edge: radius > 0.0, rail: None, extent,
+            radius, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(),
+            columns: vec![], rule: None, open: [false; 2], paint_only: false, moves,
+        }
+    }
+
+    fn make_line(bytes: Range<usize>, text_end: usize, row: usize) -> Line {
+        let top = (row as f32) * 20.0;
+        Line {
+            bytes, text_end, top, bottom: top + 20.0,
+            room: Around { sides: Sides::default(), over: 0.0, under: 0.0 },
+            origin: 0.0, left: Some(0.0), right: 200.0, rtl: false,
+            row: None, reordered: false, parts: None, tiles: None,
+        }
+    }
+
+    fn make_snapshot(text: String, blocks: Vec<Block>) -> WindowSnapshot {
+        let mut snap = crate::differential_tests::snapshot(&mut crate::differential_tests::Rng(7), 1);
+        snap.text = TextSlice { utf8: text, face_runs: vec![], raw: vec![], extends: vec![] }.into();
+        snap.blocks = blocks;
+        snap
+    }
+
+    fn brute_within_box(found: &[Made<'_>], block: &Block) -> Option<RoundBox> {
+        found.iter().rev()
+            .filter(|made| made.shape.radius > 0.0 && made.block.extent != Extent::Inline)
+            .find(|made| made.block.depth < block.depth && holds(&made.block.bytes, &block.bytes))
+            .and_then(Made::round)
+    }
+
+    fn brute_tile_within(snap: &WindowSnapshot, found: &[Made<'_>], block: &Block, rows: &Range<usize>, (left, right): (f32, f32)) -> Option<RoundBox> {
+        let text = snap.text.utf8.as_bytes();
+        found.iter().rev()
+            .filter(|made| made.shape.radius > 0.0 && made.block.extent != Extent::Inline)
+            .find(|made| {
+                let (ml, mr) = (made.shape.bounds.x + made.block.bleed.0, made.shape.bounds.right() - made.block.bleed.0);
+                let covers = made.rows.start <= rows.start && rows.end <= made.rows.end && ml < right && left < mr;
+                let same_card = block.selected().is_some() && made.block.depth == block.depth && made.block.selected().is_none();
+                let holds_bytes = holds(&made.block.bytes, &block.bytes)
+                    || (same_card && made.block.bytes.start <= block.bytes.start
+                        && block.bytes.end == made.block.bytes.end + 1 && text.get(made.block.bytes.end) == Some(&b'\n'));
+                covers && (made.block.depth < block.depth || same_card) && holds_bytes
+            })
+            .and_then(Made::round)
+    }
+
+    #[test]
+    fn found_matches_brute_force_for_boxes_and_tile_within() {
+        let text = "line0\nline1\nline2\nline3\n".to_string();
+        let lines = vec![
+            make_line(0..6, 5, 0), make_line(6..12, 11, 1),
+            make_line(12..18, 17, 2), make_line(18..24, 23, 3),
+        ];
+        let snap = make_snapshot(text, vec![
+            make_block(0..24, 0, Extent::Full, 8.0, None),
+            make_block(0..12, 1, Extent::Inline, 6.0, None),
+            make_block(6..11, 1, Extent::Full, 4.0, None),
+            make_block(12..23, 1, Extent::Tile, 5.0, None),
+            make_block(6..12, 1, Extent::Tile, 0.0, Some(Moves::Selected(1))),
+            make_block(6..11, 2, Extent::Full, 0.0, None),
+            make_block(12..17, 2, Extent::Tile, 0.0, Some(Moves::Selected(2))),
+        ]);
+        let mut found = Found::new(lines.len());
+        let area = Rect::new(0.0, 0.0, 300.0, 100.0);
+        let win = DisplayWindowId::new(1);
+        for (i, block) in snap.blocks.iter().enumerate() {
+            let cov = super::covered(&lines, &block.bytes).expect("covered");
+            let shape = TextBlock {
+                window: win, depth: block.depth,
+                bounds: Rect::new(if i == 3 { 150.0 } else { 0.0 }, (cov.start as f32) * 20.0, 140.0, ((cov.end - cov.start) as f32) * 20.0),
+                clip: area, radius: block.radius, fill: None, edge: None, rail: None,
+                base: romacs_display_protocol::Color::BLACK, within: None,
+                selected: block.selected().map(|row| romacs_display_protocol::frame_glyphs::Selected { row, buffer: None }),
+            };
+            assert_eq!(
+                found.last_at(cov.start, |m| m.block.depth < block.depth && holds(&m.block.bytes, &block.bytes)).and_then(Made::round),
+                brute_within_box(&found.made, block),
+            );
+            for span in [(0.0, 100.0), (160.0, 250.0)] {
+                assert_eq!(
+                    tile_within(&snap, &found, block, &cov, span),
+                    brute_tile_within(&snap, &found.made, block, &cov, span),
+                );
+            }
+            found.push(Made { block, shape, rows: cov.clone() }, &cov);
+        }
+    }
+
+    #[test]
+    fn glyph_at_binary_search_matches_linear_scan() {
+        let make_glyph = |byte: u32, x: f32| RowGlyph {
+            x, y: 0.0, dy: 0.0, width: 8.0, height: 16.0, ascent: 12.0, ch: u32::from('a'), byte,
+            slot: 0, kind: RowKind::Char, look: Look::new(BoxVerticalEdges::Both, RowInk::Face),
+        };
+        let nb = RowGlyph::NO_BYTE;
+        let cases: &[(&[(u32, f32)], bool)] = &[
+            (&[], false),
+            (&[(nb, 0.0), (nb, 8.0)], false),
+            (&[(nb, 0.0), (0, 8.0), (0, 16.0), (nb, 24.0), (3, 32.0), (nb, 40.0), (7, 48.0), (nb, 56.0)], false),
+            (&[(5, 0.0), (nb, 8.0), (2, 16.0), (0, 24.0)], true),
+        ];
+        for &(items, reordered) in cases {
+            let glyphs: Vec<_> = items.iter().map(|&(b, x)| make_glyph(b, x)).collect();
+            let mut line = make_line(10..20, 19, 0);
+            line.origin = 100.0;
+            line.reordered = reordered;
+            line.row = Some(Arc::new(DisplayRow::new(glyphs.clone(), vec![])));
+            for byte in 8_usize..22 {
+                let expected = byte.checked_sub(10)
+                    .and_then(|at| u32::try_from(at).ok())
+                    .and_then(|at| glyphs.iter().find(|g| g.byte == at))
+                    .map(|g| 100.0 + g.x);
+                assert_eq!(line.glyph_at(byte), expected, "byte={byte} reordered={reordered}");
+            }
+        }
+    }
+
+    fn bench_boxes(n: usize) -> (usize, std::time::Duration) {
+        let mut text = String::with_capacity(n * 8);
+        let mut lines = Vec::with_capacity(n);
+        let mut blocks = Vec::with_capacity(3 * n + 1);
+        for i in 0..n {
+            let start = text.len();
+            text.push_str("abcdef\n");
+            lines.push(make_line(start..start + 7, start + 6, i));
+        }
+        blocks.push(make_block(0..text.len(), 0, Extent::Full, 8.0, None));
+        for i in 0..n {
+            let start = i * 7;
+            blocks.push(make_block(start..start + 6, 1, Extent::Full, 4.0, None));
+            blocks.push(make_block(start..start + 6, 2, Extent::Full, 0.0, None));
+            blocks.push(make_block(start..start + 7, 1, Extent::Tile, 0.0, Some(Moves::Selected(i as u64))));
+        }
+        let outside = vec![Sides::default(); blocks.len()];
+        let snap = make_snapshot(text, blocks);
+        let area = Rect::new(0.0, 0.0, 300.0, (n as f32) * 20.0);
+        let start = Instant::now();
+        let (made, _) = boxes(&snap, &outside, (DisplayWindowId::new(1), area), &lines, &mut |_, _| Ok(0.0)).expect("boxes");
+        let elapsed = start.elapsed();
+        let withins = made.iter().filter(|b| b.within.is_some()).count();
+        assert_eq!(withins, 2 * n, "every child and trailing-newline selection must resolve its rounded card");
+        (withins, elapsed)
+    }
+
+    #[test]
+    fn boxes_and_tile_within_scale_sub_quadratically() {
+        let (_, t_small) = bench_boxes(200);
+        let (_, t_large) = bench_boxes(4_000);
+        let ratio = t_large.as_secs_f64() / t_small.as_secs_f64().max(1e-6);
+        assert!(ratio < 120.0, "expected sub-quadratic scaling for 20x blocks (400x would be O(N^2)), got ratio={ratio:.1}x ({t_small:?} vs {t_large:?})");
     }
 }
