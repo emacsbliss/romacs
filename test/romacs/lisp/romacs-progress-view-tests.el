@@ -47,6 +47,26 @@ counts stay whole."
     (dotimes (width 6)
       (should (<= (string-width (romacs-progress-view--line 'restore '(:status failed :error "boom") width)) width)))))
 
+;; A name painted wider than its columns pushed the counts off the card.
+(ert-deftest romacs-progress-view-card-keeps-the-counts-of-a-wide-name ()
+  (require 'romacs-popup)
+  (cl-letf* ((columns nil) (romacs-progress-view--timer nil)
+             (painted (lambda (line) (+ (string-width line) (seq-count (lambda (char) (> char #xffff)) line))))
+             ((symbol-function 'make-frame) #'romacs--create-frame)
+             ((symbol-function 'buffer-text-pixel-size)
+              (lambda (buffer _window most &rest _)
+                (cons (min most (funcall painted (with-current-buffer buffer (buffer-string)))) 1)))
+             ((symbol-function 'romacs-popup-show) (lambda (_kind _buffer &rest args) (setq columns (plist-get args :columns)))))
+    ;; A short name, and one longer than the card's room.
+    (dolist (name (list "🎉🚀 notes" (apply #'concat (make-list 40 "🎉"))))
+      (let ((romacs-progress-state `((worlds :status running :name ,name :done 3 :of 9))))
+        (romacs-progress-view--card)
+        (let ((line (with-current-buffer romacs-progress-view--name (buffer-string))))
+          (should (string-suffix-p "3/9" line))
+          ;; Its last cell is the mark's of a cut line.
+          (should (< (funcall painted line) columns))
+          (should (<= columns 80)))))))
+
 (ert-deftest romacs-progress-view-shows-a-slow-step-only ()
   "The card comes up for a step still running after the delay, whether the
 launch screen showed it first or not, and then follows it; a step done

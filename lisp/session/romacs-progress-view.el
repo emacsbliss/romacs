@@ -23,6 +23,7 @@
 
 (declare-function romacs-popup-show "romacs-popup" (kind buffer &rest args))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
+(declare-function romacs-layer-text-size "romacs-layer" (buffer columns lines &optional root))
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame-or-window))
 
 (defvar romacs-progress-state)
@@ -112,25 +113,38 @@ in the order they first reported; not a failed one a warning says."
                   (and status (not (and (eq status 'failed) (plist-get (cdr entry) :warned))))))
               (reverse (bound-and-true-p romacs-progress-state))))
 
+(defun romacs-progress-view--draw (width)
+  "Draw every step in the current buffer, each a line of at most WIDTH columns."
+  (let ((inhibit-read-only t))
+    (erase-buffer)
+    (insert (mapconcat (lambda (entry) (romacs-progress-view--line (car entry) (cdr entry) width))
+                       (romacs-progress-view--steps) "\n"))))
+
+(defun romacs-progress-view--fit (buffer root)
+  "Draw the steps in BUFFER, the card's over ROOT: its (COLUMNS . LINES).
+A line painted wider than its columns leaves its words that much less."
+  (let* ((room (max 24 (min 80 (- (frame-width root) 8))))
+         (most (* 2 (length (romacs-progress-view--steps))))
+         (draw (lambda (width)
+                 (romacs-progress-view--draw width)
+                 (romacs-layer-text-size buffer (* 2 room) most root))))
+    (with-current-buffer buffer
+      (setq-local mode-line-format nil cursor-type nil truncate-lines t)
+      (pcase-let ((`(,columns . ,lines) (funcall draw (1- room))))
+        (when (> columns room) (setq columns (car (funcall draw (- room 1 (- columns room))))))
+        (cons (max 22 (min room columns)) lines)))))
+
 (defun romacs-progress-view--card ()
   "Show every step with a state in the card, in the frame's bottom-right
 corner; hide it a while after the last one ended.  The menus' library
 loads here, not with this one, which a start may load early."
   (require 'romacs-popup)
-  (let* ((root (romacs-chrome-root-frame))
-         (room (max 24 (min 80 (- (frame-width root) 8))))
-         (steps (romacs-progress-view--steps))
-         (lines (mapcar (lambda (entry) (romacs-progress-view--line (car entry) (cdr entry) room)) steps))
-         (buffer (get-buffer-create romacs-progress-view--name))
-         (columns (min room (+ 2 (apply #'max 20 (mapcar #'string-width lines))))))
-    (with-current-buffer buffer
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert (string-join lines "\n")))
-      (setq-local mode-line-format nil cursor-type nil truncate-lines t))
-    (romacs-popup-show 'card buffer :columns columns :lines (length lines)
+  (pcase-let* ((root (romacs-chrome-root-frame))
+               (buffer (get-buffer-create romacs-progress-view--name))
+               (`(,columns . ,lines) (romacs-progress-view--fit buffer root)))
+    (romacs-popup-show 'card buffer :columns columns :lines lines
                        :anchor (cons (max 0 (- (frame-text-width root) (* (frame-char-width root) (+ columns 4))))
-                                     (max 0 (- (frame-text-height root) (* (frame-char-height root) (+ (length lines) 4))))))
+                                     (max 0 (- (frame-text-height root) (* (frame-char-height root) (+ lines 4))))))
     (when romacs-progress-view--timer (cancel-timer romacs-progress-view--timer))
     (setq romacs-progress-view--timer
           (and (not (romacs-progress-view--any 'running))
