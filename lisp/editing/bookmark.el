@@ -33,6 +33,7 @@
 ;;; Code:
 
 (require 'pp)
+(require 'path-fit)
 (require 'tabulated-list)
 (require 'text-property-search)
 (require 'fringe) ; for builds --without-x
@@ -1945,9 +1946,27 @@ The words are no text of the buffer, so no command takes them for a row."
                    (concat (make-string (+ tabulated-list-padding 2) ?\s)
                            (romacs-key-hint "No bookmarks yet.  \\[bookmark-set] in a file makes one." 'romacs-ui-muted))))))
 
+(defun bookmark-bmenu--typed-p ()
+  "Whether a bookmark has a type to show, one that a search leaves out too."
+  (seq-some (lambda (record) (not (member (bookmark-type-from-full-record record) '(nil ""))))
+            (append bookmark-alist (default-toplevel-value 'bookmark-alist))))
+
+(defun bookmark-bmenu--format (typed)
+  "The list's `tabulated-list-format', with a column of types if TYPED."
+  `[("" 1) ;; Space to add "*" for bookmark with annotation
+    ("Bookmark Name"
+     ,bookmark-bmenu-file-column bookmark-bmenu--name-predicate)
+    ,@(if typed
+          `(("Type" ,bookmark-bmenu-type-column-width bookmark-bmenu--type-predicate)))
+    ,@(if bookmark-bmenu-toggle-filenames
+          '(("File" 0 bookmark-bmenu--file-predicate)))])
+
 (defun bookmark-bmenu--revert ()
   "Re-populate `tabulated-list-entries'."
-  (let (entries)
+  (let ((typed (bookmark-bmenu--typed-p)) entries)
+    ;; Else the columns keep the widths they were given.
+    (unless (eq typed (seq-some (lambda (column) (equal (car column) "Type")) tabulated-list-format))
+      (setq tabulated-list-format (bookmark-bmenu--format typed)))
     (dolist (full-record (bookmark-maybe-sort-alist))
       (let* ((name       (bookmark-name-from-full-record full-record))
              (type       (bookmark-type-from-full-record full-record))
@@ -1964,9 +1983,9 @@ The words are no text of the buffer, so no command takes them for a row."
                                   'follow-link t
                                   'help-echo "mouse-2: go to this bookmark in other window")
                     name)
-                 ,(or type "")
+                 ,@(if typed (list (or type "")))
                  ,@(if bookmark-bmenu-toggle-filenames
-                       (list location))])
+                       (list (path-fit-text location)))])
               entries)))
     ;; The value of `bookmark-sort-flag' might have changed since the
     ;; last time the buffer contents were generated, so re-check it.
@@ -2092,19 +2111,14 @@ At any time you may use \\[revert-buffer] to go back to sorting by creation orde
   (setq buffer-read-only t)
   ;; FIXME: The header could also display the current default bookmark file
   ;; according to `bookmark-bookmarks-timestamp'.
-  (setq tabulated-list-format
-        `[("" 1) ;; Space to add "*" for bookmark with annotation
-          ("Bookmark Name"
-           ,bookmark-bmenu-file-column bookmark-bmenu--name-predicate)
-          ("Type" ,bookmark-bmenu-type-column-width bookmark-bmenu--type-predicate)
-          ,@(if bookmark-bmenu-toggle-filenames
-                '(("File" 0 bookmark-bmenu--file-predicate)))])
+  (setq tabulated-list-format (bookmark-bmenu--format (bookmark-bmenu--typed-p)))
   (setq tabulated-list-padding bookmark-bmenu-marks-width)
   (when (and bookmark-sort-flag
              (not (eq bookmark-sort-flag 'last-modified)))
     (setq tabulated-list-sort-key '("Bookmark Name" . nil)))
   (add-hook 'tabulated-list-revert-hook #'bookmark-bmenu--revert nil t)'
   (setq revert-buffer-function 'bookmark-bmenu--revert)
+  (path-fit-setup)
   (tabulated-list-init-header))
 
 
