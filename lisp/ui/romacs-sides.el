@@ -299,8 +299,17 @@ A drawer in view again by then no longer fades where it was."
                                            romacs-sides--fading))
     (dolist (window windows)
       (when (window-live-p window)
-        (with-demoted-errors "Page sides: %S"
-          (with-selected-window window (romacs-sides--show window)))))))
+        (condition-case-unless-debug err
+            (with-selected-window window (romacs-sides--show window))
+          (error (romacs-sides--failed window err)))))))
+
+(defun romacs-sides--failed (window err)
+  "Have every command ask WINDOW's page again until it answers; tell ERR once."
+  (let ((view (cdr (assq window romacs-sides--views))))
+    (unless (and view (eql (romacs-sides--view-low view) most-positive-fixnum))
+      (message "Page sides: %S" err))
+    ;; Point is always before this place, so `romacs-sides--follow' asks.
+    (when view (setf (romacs-sides--view-low view) most-positive-fixnum))))
 
 (defun romacs-sides--queue (window)
   "Update WINDOW after redisplay."

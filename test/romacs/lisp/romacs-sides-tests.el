@@ -3,6 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 (require 'ert)
+(require 'cl-lib)
 (require 'romacs-markdown-mode)
 
 ;; A fence's shell comment is no place.  Replacing a view must retire
@@ -20,6 +21,36 @@
         (erase-buffer)
         (insert "# Replacement\n"))
       (should (equal (mapcar #'car (car (funcall romacs-sides-function (selected-window) 36))) '("Replacement"))))))
+
+;; A side hidden by a drawer comes back through one call of the page's
+;; function.  If that call fails, nothing else asks while point stays.
+(ert-deftest romacs-sides-ask-again-after-an-error ()
+  (save-window-excursion
+    (with-temp-buffer
+      (insert "One\nTwo\nThree\n")
+      (goto-char (point-min))
+      (set-window-buffer nil (current-buffer))
+      (let ((window (selected-window)) (failures 0) (told 0) (romacs-sides--views nil) (romacs-sides--pending nil))
+        (setq romacs-sides-function
+              (lambda (&rest _)
+                (when (> failures 0) (cl-decf failures) (error "No index"))
+                (list [("One" . 1) ("Two" . 5)])))
+        (cl-letf (((symbol-function 'romacs-sides--room) (lambda (_) 40))
+                  ((symbol-function 'romacs-sides--place) #'ignore)
+                  ((symbol-function 'run-at-time) #'ignore)
+                  ((symbol-function 'message) (lambda (&rest _) (cl-incf told))))
+          (cl-flet ((asked () (romacs-sides--follow window) (prog1 romacs-sides--pending (romacs-sides--flush))))
+            (romacs-sides--queue window)
+            (romacs-sides--flush)
+            (should-not (asked))
+            (setq failures 3)
+            (romacs-sides--queue window)
+            (romacs-sides--flush)
+            (dotimes (_ 3) (should (asked)))
+            (should (= failures 0))
+            (should (= told 1))
+            (should-not (asked)))
+          (romacs-sides--forget))))))
 
 (provide 'romacs-sides-tests)
 ;;; romacs-sides-tests.el ends here
