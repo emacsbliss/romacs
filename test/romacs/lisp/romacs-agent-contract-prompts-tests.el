@@ -652,7 +652,7 @@
   (pcase-dolist (`(,source ,body ,expected)
                  '(("recorded" "<local-command-stdout>ok</local-command-stdout>" "ok")
                    ("harness" "<local-command-stderr>Failed</local-command-stderr>" "Failed")
-                   ("local" "<local-command-stdout>Compacted </local-command-stdout>" "Compacted ")
+                   ("local" "<local-command-stdout>Compacted </local-command-stdout>" nil)
                    ("local" "<local-command-stdout>A</local-command-stdout><local-command-stdout>B</local-command-stdout>"
                     "A</local-command-stdout><local-command-stdout>B")
                    ("local" "<local-command-stdout><local-command-stderr></local-command-stderr></local-command-stdout>"

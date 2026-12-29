@@ -384,12 +384,6 @@ Give (KIND FILE LINE . FORM), KIND `own' in the file judged, else as in
      (list (cons name function)))
     (`(,(or 'progn 'prog1 'if) . ,forms) (mapcan #'romacs-lint-pure--lambdas forms))))
 
-(defun romacs-lint-pure--comment (line lines)
-  "The comment directly above LINE, a number, of LINES, a vector of strings."
-  (mapconcat #'identity (cl-loop for at downfrom (- line 2) to 0
-                                 while (string-match-p "\\`[ \t]*;" (aref lines at)) collect (aref lines at))
-             "\n"))
-
 (defun romacs-lint-pure--signals-p (form)
   "Whether source FORM signals in words of its own, not as a handler's name."
   (when (proper-list-p form)
@@ -402,7 +396,7 @@ Give (KIND FILE LINE . FORM), KIND `own' in the file judged, else as in
   "Each function that top-level FORM at LINE defines, walked for RUN.
 LINE is nil for a form of another file, else the comment above it may allow it
 to signal or to fill a table."
-  (let ((comment (if line (romacs-lint-pure--comment line (romacs-lint-pure--run-lines run)) "")))
+  (let ((comment (if line (romacs-lint-modules-comment line (romacs-lint-pure--run-lines run)) "")))
     (cl-loop for (name arglist . body) in (romacs-lint-pure--lambdas (ignore-errors (macroexpand-all form)))
              for parameters = (romacs-lint-pure--parameters arglist)
              for scope = (romacs-lint-pure--bound parameters nil)

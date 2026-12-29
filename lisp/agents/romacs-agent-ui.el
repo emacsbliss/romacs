@@ -14,6 +14,7 @@
 (require 'romacs-agent-session)
 (require 'romacs-agent-summary)
 (require 'romacs-agent-status)
+(require 'romacs-agent-now)
 (require 'romacs-agent-workers)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-ui-marks)

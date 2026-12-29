@@ -126,13 +126,13 @@
      "    Failed                                                                                      one")
     ("working" working
      "    working                                                                                     now"
-     "    claude · reported                                                                          Read")
+     "    claude Read")
     ("workers" waiting
      "    workers                                                                                     now"
-     "    claude · reported                                                                       waiting")
+     "    claude Native worker                                                                   1 worker")
     ("watching" watching
      "    watching                                                                                    now"
-     "    claude · reported                                                                waiting: a job")
+     "    claude waiting: fixture")
     ("idle" idle
      "    idle                                                                                        now"
      "    claude · reported                                                                          Idle")
@@ -151,7 +151,7 @@
 (defconst romacs-agent-summary-readers--golden-remote
   '(("remote" working
      "    remote                                                                                      now"
-     "    codex · remote                                                                             Edit")))
+     "    codex Edit")))
 (defconst romacs-agent-summary-readers--golden-annotations
   '("  Idle claude · reported one"
     "  Working claude · reported one"

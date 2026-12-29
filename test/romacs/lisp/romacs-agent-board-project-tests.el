@@ -57,7 +57,7 @@ section, a fold's as (more N), a thread's as its id."
       (let* ((needs (seq-filter #'romacs-agent-board--needs-you-p rows))
              (heading (car (romacs-agent-board--section 'needs needs '((needs . closed)) nil))))
         (should (= (apply #'+ (mapcar #'cdr (plist-get heading :counts))) (length needs) 3))
-        (should (equal (romacs-agent-board--counts-text heading 55) "1 waiting · 1 failed · 1 ready"))))))
+        (should (equal (romacs-agent-board--counts-text heading 55) "1 asking · 1 failed · 1 ready"))))))
 
 (ert-deftest romacs-agent-board-project-never-prompted-is-idle ()
   (let* ((fresh (romacs-agent-board-project-tests--row "fresh" "/one"))

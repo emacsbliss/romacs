@@ -251,7 +251,7 @@ WIDTH columns wide."
     (draw 32)
     (should (string-search "10 need you" header-line-format))
     (let ((note (cadr (romacs-agent-board-gallery-tests--lines (car (romacs-list-shown-rows))))))
-      (should (string-match-p "5 waiting .*2 failed .*3 ready" note)))
+      (should (string-match-p "5 asking .*2 failed .*3 ready" note)))
     (dolist (row (romacs-list-shown-rows))
       (let ((lines (romacs-agent-board-gallery-tests--lines row)))
         ;; A box of the size a thread has.

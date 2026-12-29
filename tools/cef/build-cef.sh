@@ -14,7 +14,7 @@
 #   --clean           wipe and re-fetch the CEF and Chromium checkouts
 #   --skip-preflight  build even when the disk or memory check fails
 #
-# The defaults are the CEF tools/install.sh pins, CEF 158.0.7+g8900448,
+# The full-codec build defaults to CEF 158.0.7+g8900448,
 # Chromium 158.0.8127.108. ROMACS_CEF_GN_EXTRA adds GN arguments after
 # ours. Every run regenerates the GN arguments and runs Ninja
 # (--force-build), so a retry or changed arguments build incrementally
