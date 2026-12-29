@@ -257,7 +257,7 @@ path and any run left empty.  Without both bounds return PLAN as is."
 Dispatches through the harness's `:history' `:unavailable-note' entry
 when SESSION has recorded segments but no readable transcript."
   (when-let* ((note (romacs-agent-history--get (romacs-agent-harness session) :unavailable-note))
-              ((romacs-agent-history-segment-plan session t)))
+              ((romacs-agent--derive-legacy-segments session)))
     (if (functionp note) (funcall note session) note)))
 
 (defun romacs-agent-history-conversation-log-p (session)
