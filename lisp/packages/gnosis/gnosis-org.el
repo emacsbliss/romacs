@@ -77,25 +77,39 @@ Before registration Org represents Library links as fuzzy links."
         (path (org-element-property :path link)))
     (if (equal type "id") path (car (gnosis-org-library-link type path)))))
 
+;; Org keeps the value of a property as text, so links in it are parsed here.
+(defun gnosis-org--element-links (element)
+  "Return ELEMENT if it is a link, or the bracket links of a property."
+  (if (eq (org-element-type element) 'link) (list element)
+    (let ((value (org-element-property :value element)))
+      (when (and value (string-search "[[" value))
+        (org-element-map (org-element-parse-secondary-string value '(link)) 'link
+          (lambda (link)
+            (when (eq (org-element-property :format link) 'bracket) link)))))))
+
 (defun gnosis-org-collect-id-links (&optional parsed-data)
   "Collect ID links as (target-id . source-id) pairs from PARSED-DATA.
 Parse the current buffer when PARSED-DATA is nil.  Each source is the
 nearest enclosing ID at the link's beginning.  A `library' link
-counts as a link to its library source's ID."
+counts as a link to its library source's ID, and a bracket link in a
+property as one from the node that has the property."
   (let* ((ast (or parsed-data (org-element-parse-buffer)))
          (narrowed (buffer-narrowed-p))
          (root-id (unless narrowed (gnosis-org--root-id ast))))
     (save-excursion
-      (org-element-map ast 'link
-        (lambda (link)
-          (when-let* ((target (gnosis-org--link-target-id link))
-                      (source-id
-                       (if narrowed
-                           (progn
-                             (goto-char (org-element-property :begin link))
-                             (gnosis-org-get-id))
-                         (gnosis-org--enclosing-id link root-id))))
-            (cons target source-id)))))))
+      (apply
+       #'append
+       (org-element-map ast '(link node-property)
+         (lambda (element)
+           (when-let* ((targets (delq nil (mapcar #'gnosis-org--link-target-id
+                                                  (gnosis-org--element-links element))))
+                       (source-id
+                        (if narrowed
+                            (progn
+                              (goto-char (org-element-property :begin element))
+                              (gnosis-org-get-id))
+                          (gnosis-org--enclosing-id element root-id))))
+             (mapcar (lambda (target) (cons target source-id)) targets))))))))
 
 (defun gnosis-org--filetag-keywords (&optional parsed-data)
   "Return native FILETAGS keyword elements from PARSED-DATA or the buffer."
