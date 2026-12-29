@@ -226,6 +226,12 @@ WIDTH columns wide."
     (dolist (command '("cp א/1 ב/2" "cp ا/1 ب/2" "cp ١/1 ٢/2"))
       (should (eq (approve 'claude (claude-wire command)) 'review)))))
 
+(ert-deftest romacs-agent-board-reviews-commands-with-blank-fillers ()
+  (romacs-agent-board-gallery-tests--requests
+    (dolist (char '(?\u3164 ?\u115f ?\u1160 ?\uffa0 ?\u2800))
+      (ert-info ((format "U+%04X" char))
+        (should (eq (approve 'claude (claude-wire (concat "echo a" (string char) "b"))) 'review))))))
+
 (ert-deftest romacs-agent-board-keeps-foreign-command-directories-for-review ()
   (romacs-agent-board-gallery-tests--requests
     (let ((args (romacs-mcp--object "CommandLine" "make" "Cwd" "/elsewhere"))

@@ -87,6 +87,8 @@ object followed by the keys the driver knows add nothing to the command."
                 always (or (<= ?\s char ?~)
                            (and (> (char-width char) 0)
                                 (not (memq (get-char-code-property char 'bidi-class) '(R AL AN)))
+                                ;; Hangul fillers and blank Braille can occupy visible columns.
+                                (not (memq char '(#x115f #x1160 #x3164 #xffa0 #x2800)))
                                 (not (memq (get-char-code-property char 'general-category)
                                            '(Cc Cf Cs Cn Co Mn Me Zs Zl Zp))))))
        (or (memq directory '(nil :null))
