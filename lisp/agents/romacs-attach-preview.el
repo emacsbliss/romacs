@@ -19,10 +19,15 @@
 (require 'romacs-media-preview)
 (require 'romacs-chrome)
 
+(defun romacs-attach--item-dimensions (item)
+  "ITEM's pixel dimensions in words, when known."
+  (when-let* ((pixels (plist-get item :pixels)))
+    (format "%d×%d" (car pixels) (cdr pixels))))
+
 (defun romacs-attach--item-size (item)
   "Format ITEM's pixel dimensions, when known, and size in bytes."
-  (let ((pixels (plist-get item :pixels)))
-    (concat (and pixels (format "%d×%d · " (car pixels) (cdr pixels)))
+  (let ((dimensions (romacs-attach--item-dimensions item)))
+    (concat dimensions (and dimensions " · ")
             (romacs-attach--size (or (plist-get item :bytes) 0)))))
 
 (defun romacs-attach--icon-name (mime)
@@ -180,15 +185,16 @@ scaled by ZOOM."
 
 (defun romacs-attach--title (item columns)
   "ITEM's name and size painted on one line of COLUMNS, the last its wrap mark's.
-An image's room is below one line.  The size goes before any of the name."
+An image's room is below one line.  Its bytes go first, then its dimensions,
+before any of the name."
   (let* ((cell (frame-char-width (romacs-chrome-root-frame))) (pixels (* (1- columns) cell))
-         (name (propertize (plist-get item :name) 'face 'romacs-popup-title))
-         (whole (concat name (propertize (concat "  " (romacs-attach--item-size item)) 'face 'romacs-popup-dim))))
-    (cond ((<= (string-pixel-width whole) pixels) whole)
-          ((<= (string-pixel-width name) pixels) name)
-          (t (romacs-truncate-painted
-              (lambda (columns) (propertize (romacs-truncate-middle name columns) 'face 'romacs-popup-title))
-              (min (1- columns) (1- (string-width name))) pixels)))))
+         (name (propertize (plist-get item :name) 'face 'romacs-popup-title)))
+    (or (seq-find (lambda (title) (<= (string-pixel-width title) pixels))
+                  (mapcar (lambda (size) (concat name (and size (propertize (concat "  " size) 'face 'romacs-popup-dim))))
+                          (list (romacs-attach--item-size item) (romacs-attach--item-dimensions item) nil)))
+        (romacs-truncate-painted
+         (lambda (columns) (propertize (romacs-truncate-middle name columns) 'face 'romacs-popup-title))
+         (min (1- columns) (1- (string-width name))) pixels))))
 
 (defun romacs-attach-render (thing width height &optional zoom)
   "Fill the viewer's buffer with THING (an item or a local file) for a box

@@ -77,7 +77,11 @@
         (should (string-prefix-p "b  12 B" (buffer-string)))
         (romacs-attach-view-next 1)
         (should (string-prefix-p "c  12 B" (buffer-string)))
-        (should (equal reads '("c" "b")))))))
+        (should (equal reads '("c" "b"))))))
+  ;; A narrow title gives up the bytes, then the dimensions, then the name.
+  (let ((image '(:name "a-wide-map.png" :pixels (2160 . 544) :bytes 12)))
+    (should (equal (mapcar (lambda (columns) (substring-no-properties (romacs-attach--title image columns))) '(32 31 25 24 14))
+                   '("a-wide-map.png  2160×544 · 12 B" "a-wide-map.png  2160×544" "a-wide-map.png  2160×544" "a-wide-map.png" "a-wi…-map.png")))))
 
 (ert-deftest romacs-attach-view-video-starts-on-demand-and-releases-on-switch ()
   (require 'romacs-media)
