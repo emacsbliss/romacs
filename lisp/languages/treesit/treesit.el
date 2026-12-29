@@ -2437,6 +2437,44 @@ The value should be a function that takes a node, and return t if it's
 standalone.  If the function returns a position, that position is used
 as the anchor.")
 
+(defun treesit--query-has-pred-p (query)
+  "Return non-nil if QUERY may contain a `#pred?' callback predicate."
+  (cond
+   ((treesit-compiled-query-p query)
+    (treesit--query-has-pred-p (treesit-query-source query)))
+   ((stringp query)
+    (and (string-search "#pred?" query) t))
+   ((consp query)
+    (or (treesit--query-has-pred-p (car query))
+        (treesit--query-has-pred-p (cdr query))))
+   ((vectorp query)
+    (cl-some #'treesit--query-has-pred-p query))
+   ((symbolp query)
+    (or (memq query '(:pred :pred?))
+        (string= (symbol-name query) "#pred?")))))
+
+(defun treesit--indent-query-matcher (pattern)
+  "Return an indent matcher closure for `(query PATTERN)'."
+  (if (treesit--query-has-pred-p pattern)
+      (lambda (node parent &rest _)
+        (cl-loop for capture in (treesit-query-capture parent pattern)
+                 if (treesit-node-eq node (cdr capture))
+                 return t
+                 finally return nil))
+    (lambda (node parent &rest _)
+      (when node
+        (let* ((beg (treesit-node-start node))
+               (end (treesit-node-end node))
+               (bounded (and beg end (< beg end)
+                             (>= beg (point-min))
+                             (<= end (point-max)))))
+          (cl-loop for captured in (treesit-query-capture
+                                    parent pattern
+                                    (and bounded beg) (and bounded end) t)
+                   if (treesit-node-eq node captured)
+                   return t
+                   finally return nil))))))
+
 (defvar treesit-simple-indent-presets
   (list (cons 'match
               (lambda
@@ -2503,14 +2541,7 @@ as the anchor.")
                                (looking-at-p comment-end-skip))))
         (cons 'catch-all (lambda (&rest _) t))
 
-        (cons 'query (lambda (pattern)
-                       (lambda (node parent &rest _)
-                         (cl-loop for capture
-                                  in (treesit-query-capture
-                                      parent pattern)
-                                  if (treesit-node-eq node (cdr capture))
-                                  return t
-                                  finally return nil))))
+        (cons 'query #'treesit--indent-query-matcher)
         (cons 'first-sibling (lambda (_n parent &rest _)
                                (treesit-node-start
                                 (treesit-node-child parent 0))))
@@ -4051,6 +4082,70 @@ language."
 ;;    -> Obviously we don't want to go to parent's end, instead, we
 ;;       want to go to parent's prev-sibling's end.  Again, we recurse
 ;;       in the function to do that.
+(defun treesit--thing-pure-p (thing parser &optional depth)
+  "Return non-nil if THING in PARSER has no arbitrary Lisp callback."
+  (let ((depth (or depth 0)))
+    (and (< depth 16)
+         (cond
+          ((stringp thing) t)
+          ((memq thing '(named anonymous)) t)
+          ((and (symbolp thing) (not (functionp thing)))
+           (let ((def (alist-get thing
+                                 (alist-get (treesit-parser-language parser)
+                                            treesit-thing-settings))))
+             (or (null def)
+                 (treesit--thing-pure-p def parser (1+ depth)))))
+          ((and (consp thing) (memq (car thing) '(and or not)))
+           (cl-every (lambda (sub)
+                       (treesit--thing-pure-p sub parser (1+ depth)))
+                     (cdr thing)))
+          (t nil)))))
+
+(defun treesit--navigate-sibling (pos thing parser parent prev-p)
+  "Return adjacent sibling of POS for THING in PARSER enclosed by PARENT."
+  (let ((sib (if prev-p
+                 (treesit-thing-prev pos thing parser)
+               (treesit-thing-next pos thing parser))))
+    (if (and parent sib (not (treesit-node-enclosed-p sib parent)))
+        nil
+      sib)))
+
+(defun treesit--navigate-candidates (pos arg thing tactic parser pure)
+  "Compute `(PREV NEXT PARENT)' for one step of `treesit-navigate-thing'."
+  (if (not pure)
+      (let ((prev (treesit-thing-prev pos thing parser))
+            (next (treesit-thing-next pos thing parser))
+            (parent (treesit-thing-at pos thing t parser)))
+        (when (and parent prev (not (treesit-node-enclosed-p prev parent)))
+          (setq prev nil))
+        (when (and parent next (not (treesit-node-enclosed-p next parent)))
+          (setq next nil))
+        (when (and (eq tactic 'top-level) parent)
+          (setq parent (treesit-node-top-level parent thing t)
+                prev nil next nil))
+        (when (and (eq tactic 'parent-first) parent)
+          (setq prev nil next nil))
+        (list prev next parent))
+    (let ((parent (treesit-thing-at pos thing t parser))
+          prev next)
+      (cond
+       ((and (eq tactic 'top-level) parent)
+        (setq parent (treesit-node-top-level parent thing t)))
+       ((and (eq tactic 'parent-first) parent))
+       ((eq tactic 'restricted)
+        (if (> arg 0)
+            (setq next (treesit--navigate-sibling pos thing parser parent nil)
+                  prev (and (null next) parent
+                            (treesit--navigate-sibling pos thing parser parent t)))
+          (setq prev (treesit--navigate-sibling pos thing parser parent t)
+                next (and (null prev) parent
+                          (treesit--navigate-sibling pos thing parser parent nil)))))
+       ((> arg 0)
+        (setq next (treesit--navigate-sibling pos thing parser parent nil)))
+       (t
+        (setq prev (treesit--navigate-sibling pos thing parser parent t))))
+      (list prev next parent))))
+
 (defun treesit-navigate-thing (pos arg side thing &optional tactic parser recursing)
   "Navigate thing ARG steps from POS.
 
@@ -4101,84 +4196,66 @@ function is called recursively."
                           (throw 'term nil)
                         dest)))))
       (catch 'term
-        (while (> counter 0)
-          (let ((prev (treesit-thing-prev pos thing parser))
-                (next (treesit-thing-next pos thing parser))
-                (parent (treesit-thing-at pos thing t parser)))
-            (when (and parent prev
-                       (not (treesit-node-enclosed-p prev parent)))
-              (setq prev nil))
-            (when (and parent next
-                       (not (treesit-node-enclosed-p next parent)))
-              (setq next nil))
-            ;; When PARENT is nil, nested and top-level are the same, if
-            ;; there is a PARENT, make PARENT to be the top-level parent
-            ;; and pretend there is no nested PREV and NEXT.
-            (when (and (eq tactic 'top-level)
-                       parent)
-              (setq parent (treesit-node-top-level parent thing t)
-                    prev nil
-                    next nil))
-            ;; When PARENT is nil, `nested' and `parent-first' are the
-            ;; same, if there is a PARENT, pretend there is no nested PREV
-            ;; and NEXT so the following code moves to the parent.
-            (when (and (eq tactic 'parent-first) parent)
-              (setq prev nil next nil))
-            ;; If TACTIC is `restricted', the implementation is simple.
-            ;; In principle we don't go to parent's beg/end for
-            ;; `restricted' tactic, but if the parent is a "leaf thing"
-            ;; (doesn't have any child "thing" inside it), then we can
-            ;; move to the beg/end of it (bug#68899).
-            (if (eq tactic 'restricted)
-                (setq pos (funcall
-                           advance
-                           (cond ((and (null next) (null prev)) parent)
-                                 ((> arg 0) next)
-                                 (t prev))))
-              ;; For `nested', it's a bit more work:
-              ;; Move...
-              (if (> arg 0)
-                  ;; ...forward.
-                  (if (and (eq side 'beg)
-                           ;; Should we skip the defun (recurse)?
-                           (cond (next (and (not recursing) ; [1] (see below)
-                                            (eq pos (funcall advance next))))
-                                 (parent t))) ; [2]
-                      ;; Special case: go to next beg-of-defun, but point
-                      ;; is already on beg-of-defun.  Set POS to the end
-                      ;; of next-sib/parent defun, and run one more step.
-                      ;; If there is a next-sib defun, we only need to
-                      ;; recurse once, so we don't need to recurse if we
-                      ;; are already recursing [1]. If there is no
-                      ;; next-sib but a parent, keep stepping out
-                      ;; (recursing) until we got out of the parents until
-                      ;; (1) there is a next sibling defun, or (2) no more
-                      ;; parents [2].
-                      ;;
-                      ;; If point on beg-of-defun but we are already
-                      ;; recurring, that doesn't count as special case,
-                      ;; because we have already made progress (by moving
-                      ;; the end of next before recurring.)
+        (let ((pure (treesit--thing-pure-p thing parser)))
+          (while (> counter 0)
+            (pcase-let ((`(,prev ,next ,parent)
+                         (treesit--navigate-candidates
+                          pos arg thing tactic parser pure)))
+              ;; If TACTIC is `restricted', the implementation is simple.
+              ;; In principle we don't go to parent's beg/end for
+              ;; `restricted' tactic, but if the parent is a "leaf thing"
+              ;; (doesn't have any child "thing" inside it), then we can
+              ;; move to the beg/end of it (bug#68899).
+              (if (eq tactic 'restricted)
+                  (setq pos (funcall
+                             advance
+                             (cond ((and (null next) (null prev)) parent)
+                                   ((> arg 0) next)
+                                   (t prev))))
+                ;; For `nested', it's a bit more work:
+                ;; Move...
+                (if (> arg 0)
+                    ;; ...forward.
+                    (if (and (eq side 'beg)
+                             ;; Should we skip the defun (recurse)?
+                             (cond (next (and (not recursing) ; [1] (see below)
+                                              (eq pos (funcall advance next))))
+                                   (parent t))) ; [2]
+                        ;; Special case: go to next beg-of-defun, but point
+                        ;; is already on beg-of-defun.  Set POS to the end
+                        ;; of next-sib/parent defun, and run one more step.
+                        ;; If there is a next-sib defun, we only need to
+                        ;; recurse once, so we don't need to recurse if we
+                        ;; are already recursing [1]. If there is no
+                        ;; next-sib but a parent, keep stepping out
+                        ;; (recursing) until we got out of the parents until
+                        ;; (1) there is a next sibling defun, or (2) no more
+                        ;; parents [2].
+                        ;;
+                        ;; If point on beg-of-defun but we are already
+                        ;; recurring, that doesn't count as special case,
+                        ;; because we have already made progress (by moving
+                        ;; the end of next before recurring.)
+                        (setq pos (or (treesit-navigate-thing
+                                       (treesit-node-end (or next parent))
+                                       1 'beg thing tactic parser t)
+                                      (throw 'term nil)))
+                      ;; Normal case.
+                      (setq pos (funcall advance (or next parent))))
+                  ;; ...backward.
+                  (if (and (eq side 'end)
+                           (cond (prev (and (not recursing)
+                                            (eq pos (funcall advance prev))))
+                                 (parent t)))
+                      ;; Special case: go to prev end-of-defun.
                       (setq pos (or (treesit-navigate-thing
-                                     (treesit-node-end (or next parent))
-                                     1 'beg thing tactic parser t)
+                                     (treesit-node-start (or prev parent))
+                                     -1 'end thing tactic parser t)
                                     (throw 'term nil)))
                     ;; Normal case.
-                    (setq pos (funcall advance (or next parent))))
-                ;; ...backward.
-                (if (and (eq side 'end)
-                         (cond (prev (and (not recursing)
-                                          (eq pos (funcall advance prev))))
-                               (parent t)))
-                    ;; Special case: go to prev end-of-defun.
-                    (setq pos (or (treesit-navigate-thing
-                                   (treesit-node-start (or prev parent))
-                                   -1 'end thing tactic parser t)
-                                  (throw 'term nil)))
-                  ;; Normal case.
-                  (setq pos (funcall advance (or prev parent))))))
-            ;; A successful step! Decrement counter.
-            (decf counter))))
+                    (setq pos (funcall advance (or prev parent))))))
+              ;; A successful step! Decrement counter.
+              (decf counter)))))
       ;; Counter equal to 0 means we successfully stepped ARG steps.
       (if (eq counter 0) pos nil))))
 
