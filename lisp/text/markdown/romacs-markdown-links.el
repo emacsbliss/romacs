@@ -161,13 +161,6 @@ Each link carries `romacs-markdown-link-target' as (LABEL . DEST)."
 
 ;;; Opening links
 
-(defun romacs-markdown-register-link-handler (scheme handler)
-  "Call HANDLER with path and other-window for Markdown links of SCHEME."
-  (let* ((key (downcase scheme))
-         (entry (alist-get key romacs-link-types nil nil #'equal)))
-    (setf (alist-get key romacs-link-types nil nil #'equal)
-          (plist-put (copy-sequence entry) :markdown handler))))
-
 (defun romacs-markdown--parse-line-fragment (fragment)
   "Parse GitHub/editor line anchor FRAGMENT (e.g. `L10', `L10-L20', `L10C4').
 Return (LINE . COL) with integers or nil."
@@ -207,11 +200,8 @@ Select another window first when OTHER-WINDOW is non-nil."
   "Open a registered DEST in OTHER-WINDOW if requested.  Report acceptance."
   (when-let* ((parts (romacs-link-split dest))
               (type (car parts))
-              (ops (cdr (assoc type romacs-link-types))))
-    (if-let* ((handler (plist-get ops :markdown)))
-        (funcall handler (cdr parts) other-window)
-      (romacs-markdown--in-target-window
-       other-window (lambda () (funcall (plist-get ops :open) (cdr parts)))))
+              (open (romacs-link-operation type :open)))
+    (romacs-markdown--in-target-window other-window (lambda () (funcall open (cdr parts))))
     t))
 
 (defun romacs-markdown--split-file-line-col (raw base-dir)

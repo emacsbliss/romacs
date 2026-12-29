@@ -493,7 +493,7 @@ Without ID-OR-PATH it is to where the current buffer is in its item."
 
 (defun library-link-check (path)
   "Check citation PATH in the catalog without accessing the item."
-  (when-let* ((id (library-link-id path)))
+  (when-let* ((id (library-link-id path)) ((library--available-p)))
     (if (library--select "SELECT 1 FROM items WHERE id = ?" id) 'found 'missing)))
 
 (defun library-link-target (link)

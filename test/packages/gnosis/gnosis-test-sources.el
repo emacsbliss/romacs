@@ -15,7 +15,6 @@
 (require 'gnosis-dashboard-nodes)
 (require 'gnosis-exam)
 (require 'gnosis-weak)
-(require 'romacs-markdown-links)
 (require 'documents-study)
 
 (defmacro gnosis-test-sources--with-item (&rest body)
@@ -232,32 +231,88 @@
           (should (equal keys (gnosis-extract-id-links text)))))
       (gnosis-add-thema-fields "basic" text nil '("A") text nil 0
                                (gnosis--thema-expected-links text text))
-      (let ((romacs-link-types (copy-tree romacs-link-types)))
-        (romacs-markdown-register-link-handler "org" #'ignore)
-        (let ((rows (gnosis-select 'dest 'thema-links nil t)))
-          (should (equal (sort rows #'string<) (sort keys #'string<)))
-          (should (equal (sort (delq nil (mapcar #'romacs-link-node-id rows)) #'string<)
-                         (sort (list "book" "library:book" "id:x" "Org:x" hex "a]b") #'string<))))))))
+      (let ((rows (gnosis-select 'dest 'thema-links nil t)))
+        (should (equal (sort rows #'string<) (sort keys #'string<)))
+        (should (equal (sort (delq nil (mapcar #'romacs-link-node-id rows)) #'string<)
+                       (sort (list "book" "library:book" "id:x" "Org:x" hex "a]b") #'string<))))
+      (let ((case-fold-search nil))
+        (should (equal (gnosis-extract-id-links "[[id:one  \n  two]] [[LiBrArY:book]] [[id:x][unfinished")
+                       '("one two" "library:book")))))))
 
 (ert-deftest gnosis-sources-upgrade-unchanged-notes-and-cards ()
-  "A version 13 collection has bare Library edges and unchanged file hashes."
+  "Upgrade stored edges without reading notes or undoing orphan cleanup."
   (gnosis-test-sources--with-item
-    (let* ((gnosis-nodes-dir gnosis-dir)
-           (note (expand-file-name "old.org" gnosis-dir))
-           (text "[[library:book]] [[id:book]] [[gnosis-model:r?target=v]]")
-           (keys '("book" "gnosis-model:r" "library:book")))
-      (with-temp-file note (insert ":PROPERTIES:\n:ID: old\n:END:\n#+title: Old\n" text))
+    (gnosis--insert-into 'nodes '(["old" "old.org.gpg" "Old" "1" nil "time" "hash"]
+                                  ["mail:x" "x.org" "X" "1" nil nil nil]))
+    (gnosis--insert-into 'journal '(["card:j" "day.org" "Day" "1" nil nil nil]))
+    (gnosis--insert-into 'node-links '(["old" "book"] ["old" "library:book"]
+                                       ["old" "mail:x"] ["old" "card:j"] ["mail:x" "book"]))
+    (gnosis-add-thema-fields "basic" "[[id:gone]] [[gnosis-lecture:1:%2Fa.pdf]]" nil '("A")
+                             "[[library:book]] [[gnosis-model:r#t]]"
+                             nil 0 '("book" "mail:x" "card:j") nil 101)
+    (gnosis-add-thema-fields "basic" "Q" nil '("A") "[[library:book::bad]]" nil 0 '("book") nil 102)
+    (gnosis--db-set-version 13)
+    (gnosis-db-init)
+    (should (equal (sort (gnosis-select 'dest 'node-links nil t) #'string<)
+                   '("id:card:j" "id:mail:x" "library:book" "library:book")))
+    (should (equal (gnosis-get 'mtime 'nodes '(= id "old")) "time"))
+    (should (equal (sort (gnosis-select 'dest 'thema-links '(= source 101) t) #'string<)
+                   '("gnosis-lecture:/a.pdf" "gnosis-model:r" "id:card:j" "id:mail:x" "library:book")))
+    (should-not (gnosis-select 'dest 'thema-links '(= source 102)))))
+
+(ert-deftest gnosis-sources-upgrade-rolls-back-on-quit ()
+  (gnosis-test-with-db
+    (gnosis--insert-into 'nodes '(["agent:x" "a.org" "A" "1" nil nil nil]))
+    (gnosis--insert-into 'node-links '(["agent:x" "agent:x"] ["agent:x" "book"]))
+    (gnosis--db-set-version 13)
+    (let ((set-version (symbol-function 'gnosis--db-set-version)))
+      (cl-letf (((symbol-function 'gnosis--db-set-version)
+                 (lambda (version) (funcall set-version version) (signal 'quit nil))))
+        (should (condition-case nil (progn (gnosis-db-init) nil) (quit t)))))
+    (should (= (gnosis--db-version) 13))
+    (should (equal (sort (gnosis-select 'dest 'node-links nil t) #'string<) '("agent:x" "book")))
+    (gnosis-db-init)
+    (should (equal (sort (gnosis-select 'dest 'node-links nil t) #'string<) '("book" "id:agent:x")))
+    (should-not (library-link-check "book"))
+    (should-not (file-exists-p library-database))))
+
+(ert-deftest gnosis-sources-org-title-without-description ()
+  (require 'ox-html)
+  (gnosis-test-sources--with-item
+    (should (string-match-p "Example</p>" (org-export-string-as "[[library:book]]" 'html t)))
+    (should (equal (funcall (org-link-get-parameter "library" :insert-description)
+                            "library:book" "") "Example"))))
+
+(ert-deftest gnosis-sources-distinguish-note-book-and-journal ()
+  (gnosis-test-sources--with-item
+    (let ((gnosis-nodes-dir gnosis-dir)
+          (note (expand-file-name "root.org" gnosis-dir))
+          (id "library:book"))
+      (gnosis--insert-into 'nodes '(["library:book" "note.org" "Note" "1" nil nil nil]
+                                    ["a" "a.org" "A" "1" nil nil nil]
+                                    ["b" "b.org" "B" "1" nil nil nil]))
+      (gnosis--insert-into 'journal '(["day" "day.org" "Day" "1" nil nil nil]))
+      (gnosis--insert-into 'node-links '(["a" "day"] ["b" "library:book"]))
+      (with-temp-file note
+        (insert ":PROPERTIES:\n:ID: root\n:END:\n#+title: Test\n[[id:library:book]]"))
       (gnosis-nodes-update-file note)
-      (gnosis--delete 'node-links '(= source "old"))
-      (gnosis--insert-into 'node-links '(["old" "book"]))
-      (gnosis-add-thema-fields "basic" "Q" nil '("A") text nil 0 '("book"))
-      (gnosis--db-set-version 13)
-      (gnosis-db-init)
-      (should (equal (plist-get (gnosis-nodes--refresh) :indexed) '("old.org")))
-      (dolist (table '(thema-links node-links))
-        (should (equal (sort (gnosis-select 'dest table nil t) #'string<) keys)))
-      (gnosis-db-init)
-      (should-not (plist-get (gnosis-nodes--refresh) :indexed)))))
+      (cl-loop for key in '("id:library:book" "library:book" "day") for i from 101 do
+               (gnosis-add-thema-fields "basic" "Q" nil '("A") "" nil 0 (list key) nil i))
+      (cl-letf (((symbol-function 'gnosis-dashboard-nodes--show-results)
+                 (lambda (ids &rest _) ids)))
+        (should (equal (gnosis-dashboard-nodes-show-isolated) '("b"))))
+      (should (equal (gnosis-dashboard-get-backlink-ids id) '("root")))
+      (should (equal (gnosis-dashboard-get-themata-links id) '(101)))
+      (should (equal (sort (gnosis-collect-nodes-at-depth id 0 1) #'string<) (list id "root")))
+      (dotimes (i 2)
+        (when (= i 1) (delete-file note))
+        (should (equal (mapcar #'car (gnosis-exam-scope-rows nil gnosis-db '("root"))) '(101))))
+      (should (equal (mapcar #'cadr (gnosis-weak--rows (list id))) '(101)))
+      (should (equal (sort (mapcar #'cadr (gnosis-weak--rows)) #'<) '(101 103)))
+      (should (equal (gnosis-sqlite-select
+                      gnosis-db (concat "SELECT id,links,backlinks,themata FROM "
+                                        gnosis-dashboard-nodes--from " ORDER BY id"))
+                     '(("a" 1 0 0) ("b" 0 0 0) ("library:book" 0 1 1) ("root" 1 0 0)))))))
 
 (ert-deftest gnosis-sources-shared-model-is-not-a-topic ()
   "A common model never joins two notes or brings its card into an exam."
@@ -295,13 +350,13 @@
                                           (gnosis-extract-id-links text)))
            (note (expand-file-name "a.org" gnosis-dir))
            (audit (gnosis--link-audit-new)))
-      (with-temp-file note (insert ":PROPERTIES:\n:ID: a\n:END:\n#+title: A\n" text))
+      (with-temp-file note (insert ":PROPERTIES:\n:ID: mail:a\n:END:\n#+title: A\n" text))
       (gnosis-nodes-update-file note)
       (should (equal (gnosis--orphaned-links) (list (list card "gone"))))
-      (should (equal (gnosis--node-links-missing-dest) '(("a" "gone"))))
-      (let ((report (gnosis-agent-notes-sync '("a.org"))))
-        (should (equal (plist-get (aref (plist-get report :notes) 0) :broken-links)
-                       [(:source "a" :dest "gone")])))
+      (should (equal (gnosis--node-links-missing-dest) '(("mail:a" "gone"))))
+      (let ((row (aref (plist-get (gnosis-agent-notes-sync '("a.org")) :notes) 0)))
+        (should (equal (plist-get (aref (plist-get row :nodes) 0) :id) "id:mail:a"))
+        (should (equal (plist-get row :broken-links) [(:source "id:mail:a" :dest "gone")])))
       (while (not (gnosis--link-audit-page gnosis-db audit)))
       (should (= (plist-get audit :count) 2))
       (cl-letf (((symbol-function 'y-or-n-p) #'always))
@@ -320,11 +375,17 @@
            (note (expand-file-name "lecture.org" gnosis-dir)))
       (with-temp-file file (insert "%PDF-1.4\n"))
       (with-temp-file note
-        (insert ":PROPERTIES:\n:ID: root\n:END:\n#+title: Book\n* Source\n:PROPERTIES:\n:ID: lesson\n:END:\n[[library:book::page=2]]\n"))
+        (insert ":PROPERTIES:\n:ID: root\n:END:\n#+title: Book\n* Source\n:PROPERTIES:\n:ID: lesson\n:END:\n[[library:book::page=0]] [[library:book::page=2]]\n"))
       (gnosis-nodes-update-file note)
       (unwind-protect
           (should (equal (documents-study-link-file "id:lesson") file))
-        (when-let* ((buffer (find-buffer-visiting note))) (kill-buffer buffer))))))
+        (when-let* ((buffer (find-buffer-visiting note))) (kill-buffer buffer)))
+      (with-temp-buffer
+        (insert "[[library:book::page=0]] [[library:book::page=bad]]")
+        (goto-char (point-min))
+        (should (string-match-p "page=0" (error-message-string
+                                          (should-error (documents-study--linked-document (point-max))
+                                                        :type 'user-error))))))))
 
 (provide 'gnosis-test-sources)
 ;;; gnosis-test-sources.el ends here

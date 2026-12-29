@@ -615,41 +615,18 @@ Do not record recall or replace an unfinished edit."
     (gnosis-study--check-owner owner)
     (gnosis-edit-thema id)))
 
-(declare-function gnosis-lecture-sources "gnosis-lecture" (text))
-(declare-function gnosis-lecture-open "gnosis-lecture" (path &optional argument validate))
-(declare-function gnosis-lecture-open-item "gnosis-lecture" (id fields validate))
-
-(defun gnosis-study-sources (id)
-  "Return distinct node and authored source choices for thema ID."
-  (require 'gnosis-lecture)
-  (let* ((text (concat (gnosis-get 'keimenon 'themata `(= id ,id)) "\n"
-                       (gnosis-get 'parathema 'extras `(= id ,id))))
-         (ids (gnosis-linked-node-ids (list id)))
-         (sources (delete-dups (append (and ids (gnosis-study-topic-candidates ids))
-                                      (gnosis-lecture-sources text))))
-         (labels (mapcar #'car sources)))
-    (if (= (length labels) (length (delete-dups labels))) sources
-      (cl-loop for (label . target) in sources for index from 1
-               collect (cons (format "[%d] %s" index label) target)))))
-
-(defun gnosis-study-visit-source (target validate)
-  "Visit source TARGET at its authored place.
-Pass VALIDATE to the document navigation."
-  (pcase target
-    (`(model . ,path) (funcall (romacs-link-operation "gnosis-model" :open) path))
-    (`(lecture . ,path) (gnosis-lecture-open path nil validate))
-    (`(library ,id ,fields) (gnosis-lecture-open-item id fields validate))
-    (_ (gnosis-nodes-goto-id target))))
+(autoload 'gnosis-study-sources "gnosis-lecture")
+(autoload 'gnosis-study-visit-source "gnosis-lecture")
 
 (defun gnosis-study-source (&optional if-available)
   "Visit the topic source or an identity-selected source of the current thema.
-With IF-AVAILABLE non-nil, do nothing when no indexed source exists."
+With IF-AVAILABLE, visit only indexed notes and ignore absent sources."
   (interactive)
   (let* ((owner (gnosis-study--check-owner))
          (id (tabulated-list-get-id))
          (candidates (if gnosis-study--topic
                          (gnosis-study-topic-candidates (list gnosis-study--topic))
-                       (and id (gnosis-study-sources id)))))
+                       (and id (gnosis-study-sources id if-available)))))
     (if candidates
         (let ((node (if (= (length candidates) 1) (cdar candidates)
                       (cdr (assoc (completing-read "Source: " candidates nil t)

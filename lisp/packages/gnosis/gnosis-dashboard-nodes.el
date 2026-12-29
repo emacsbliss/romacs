@@ -85,26 +85,28 @@ Reset dashboard navigation history before opening these views."
 (defun gnosis-dashboard-get-themata-links (node-id)
   "Return list of thema IDs that link to NODE-ID.
 Queries the thema-links table where dest = NODE-ID."
-  (gnosis-select 'source 'thema-links `(= dest ,(romacs-link-node-key node-id)) t))
+  (when node-id (gnosis-select 'source 'thema-links `(= dest ,(romacs-link-node-key node-id)) t)))
 
 (defun gnosis-dashboard-get-backlink-ids (node-id)
   "Return list of node IDs that link to NODE-ID (backlinks)."
-  (gnosis-select 'source 'node-links `(= dest ,(romacs-link-node-key node-id)) t))
+  (when node-id (gnosis-select 'source 'node-links `(= dest ,(romacs-link-node-key node-id)) t)))
 
 (defun gnosis-dashboard-get-forward-link-ids (node-id)
   "Return list of node IDs that NODE-ID links to (forward links)."
   (let ((ids (delq nil (mapcar #'romacs-link-node-id
                                (gnosis-select 'dest 'node-links `(= source ,node-id) t)))))
-    (and ids (gnosis-select 'id 'nodes `(in id ,(vconcat ids)) t))))
+    (when ids
+      (delete-dups (append (gnosis-select 'id 'nodes `(in id ,(vconcat ids)) t)
+                           (gnosis-select 'id 'journal `(in id ,(vconcat ids)) t))))))
 
 (defconst gnosis-dashboard-nodes--from
-  "(WITH keys AS MATERIALIZED (SELECT key AS id, value AS dest FROM json_each(?))
-    SELECT n.id, n.title AS label,
-           (SELECT count(*) FROM node_links l JOIN keys d ON d.dest=l.dest
-             WHERE l.source=n.id) AS links,
-           (SELECT count(*) FROM node_links WHERE dest=k.dest) AS backlinks,
-           (SELECT count(*) FROM thema_links WHERE dest=k.dest) AS themata
-      FROM nodes n JOIN keys k ON k.id=n.id)"
+  (format "(SELECT n.id, n.title AS label,
+            (SELECT count(*) FROM node_links WHERE source=n.id AND %s) AS links,
+            (SELECT count(*) FROM node_links WHERE dest=%s) AS backlinks,
+            (SELECT count(*) FROM thema_links WHERE dest=%s) AS themata
+       FROM nodes n)"
+          gnosis-links-note-sql
+          (gnosis-links-node-key-sql "n.id") (gnosis-links-node-key-sql "n.id"))
   "Count each relationship independently, including nodes with none.")
 
 (defconst gnosis-dashboard-nodes--counts
@@ -170,11 +172,10 @@ DISPLAY-FN displays results, defaults to `gnosis-dashboard-output-nodes'."
 Isolated nodes have no backlinks, no forward links, and no themata links."
   (interactive)
   (gnosis-dashboard-nodes--show-results
-   (let ((db (gnosis--ensure-db)))
-     (mapcar (lambda (row) (gnosis-sqlite--decode (car row)))
-             (sqlite-select db (concat "SELECT id FROM " gnosis-dashboard-nodes--from
-                                       " WHERE links=0 AND backlinks=0 AND themata=0")
-                            (list (gnosis-links-node-keys db)))))
+   (mapcar #'car (gnosis-sqlite-select
+                  (gnosis--ensure-db)
+                  (concat "SELECT id FROM " gnosis-dashboard-nodes--from
+                          " WHERE backlinks=0 AND themata=0 AND links=0")))
    "No isolated nodes found"))
 
 (defun gnosis-dashboard-nodes--titled (query nodes)
@@ -446,8 +447,7 @@ Moves cursor to the beginning of the buffer after sorting."
      'nodes (or node-ids 'all)
      (lambda (db ids)
        (gnosis-dashboard--count-query db ids gnosis-dashboard-nodes--from
-                                      (mapcar #'cdr gnosis-dashboard-nodes--counts) order
-                                      (list (gnosis-links-node-keys db))))
+                                      (mapcar #'cdr gnosis-dashboard-nodes--counts) order))
      order)))
 
 ;;; Weak notes

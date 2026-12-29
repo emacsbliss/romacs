@@ -126,6 +126,7 @@
 (ert-deftest gnosis-test-dashboard-link-audit-yields-before-publishing ()
   "A fresh automatic count yields without publishing a partial result."
   (gnosis-test-with-db
+    (library--database)
     (gnosis-test-links--add-missing 600)
     (gnosis-sqlite-with-transaction gnosis-db
       (dotimes (i 300)

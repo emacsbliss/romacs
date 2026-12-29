@@ -50,9 +50,6 @@ Initialized lazily by `gnosis--ensure-db' on first use.")
 (defvar gnosis-testing nil
   "Change this to non-nil when running manual tests.")
 
-(defconst gnosis-nodes--unsettled "unsettled"
-  "Stored as the mtime of notes that need another indexing pass.")
-
 (defconst gnosis-db-version 14
   "Gnosis database version.")
 
@@ -839,7 +836,7 @@ Preserves all existing tables, triggers, schedules and study evidence."
       (gnosis-db--backfill-families db)
       (gnosis--db-set-version 13))))
 
-(declare-function gnosis-links-upgrade "gnosis-links" (db))
+(autoload 'gnosis-links-upgrade "gnosis-links")
 
 (defun gnosis--db-run-migrations (current-version &optional no-commit)
   "Upgrade released CURRENT-VERSION to `gnosis-db-version'.
@@ -852,13 +849,7 @@ Commit afterwards unless NO-COMMIT defers that until outer validation."
     (when (< current-version 11) (gnosis-db--migrate-v11))
     (when (< current-version 12) (gnosis-db--migrate-v12))
     (when (< current-version 13) (gnosis-db--migrate-v13))
-    (when (< current-version 14)
-      (require 'gnosis-links)
-      (gnosis-links-upgrade (gnosis--ensure-db))
-      (gnosis-sqlite-execute (gnosis--ensure-db)
-                             "UPDATE nodes SET mtime = ? WHERE hash IS NOT NULL"
-                             (list gnosis-nodes--unsettled))
-      (gnosis--db-set-version 14)))
+    (when (< current-version 14) (gnosis-links-upgrade (gnosis--ensure-db))))
   (when (and (not no-commit) (< current-version gnosis-db-version))
     (gnosis--commit-migration current-version gnosis-db-version)))
 

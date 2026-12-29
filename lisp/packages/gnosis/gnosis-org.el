@@ -61,17 +61,34 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
       (setq parent (org-element-property :parent parent)))
     (or found root-id)))
 
-(defun gnosis-org-bracket-links (text &optional start)
-  "Return unescaped destinations authored in TEXT from START, in order."
-  (let (links)
-    (while (and text (string-match org-link-bracket-re text start))
+(defconst gnosis-org--citation
+  (rx-to-string
+   `(seq "[["
+         (or (seq "id:" (group (+ (not (any "[]\\:" space)))))
+             (group (or ,@(mapcar #'car romacs-link-types)) ":"
+                    (+ (or (not (any "[]\\")) (seq "\\" anything)))))
+         "]" (opt "[" (+? anything) "]") "]"))
+  "Group one is an already bare ID.  Group two needs decoding.")
+
+(defun gnosis-org-bracket-links (text &optional start indexed)
+  "Read bracket links in TEXT from START, or just their keys if INDEXED."
+  (let ((regexp (if indexed gnosis-org--citation org-link-bracket-re))
+        (case-fold-search t) links)
+    (while (and text (string-match regexp text start))
       (setq start (match-end 0))
-      (push (org-link-unescape (match-string 1 text)) links))
+      (if (and indexed (match-beginning 1))
+          (push (match-string 1 text) links)
+        (let ((raw (match-string-no-properties (if indexed 2 1) text)))
+          (when (string-search "\n" raw)
+            (setq raw (replace-regexp-in-string "[ \t]*\n[ \t]*" " " raw)))
+          (when (string-search "\\" raw) (setq raw (org-link-unescape raw)))
+          (when-let* ((link (if indexed (romacs-link-destination raw) raw)))
+            (push link links)))))
     (nreverse links)))
 
 (defun gnosis-extract-id-links (input &optional start)
   "Return indexed keys of bracket links in INPUT from START."
-  (delq nil (mapcar #'romacs-link-destination (gnosis-org-bracket-links input start))))
+  (gnosis-org-bracket-links input start t))
 
 (defun gnosis-org--element-links (element)
   "Return indexed destinations of a link or property ELEMENT."

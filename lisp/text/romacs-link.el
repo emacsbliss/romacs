@@ -18,6 +18,8 @@
 (autoload 'library-link-check "library")
 (autoload 'org-id-open "org-id")
 (autoload 'url-unhex-string "url-util")
+(defvar gnosis-db)
+(defvar gnosis-dir)
 (declare-function gnosis-nodes-path "gnosis-nodes-index" (id))
 (declare-function org-link-set-parameters "ol" (type &rest parameters))
 (declare-function org-export-data "ox" (data info))
@@ -63,7 +65,9 @@
 
 (defun romacs-link-node-id (key)
   "Return the node ID in KEY, or nil for another kind of link."
-  (and (stringp key) (pcase (romacs-link-decode key) (`("id" . ,id) id))))
+  (when (stringp key)
+    (pcase (romacs-link-decode key)
+      (`("id" . ,id) (and (equal key (romacs-link-node-key id)) id)))))
 
 (defun romacs-link-destination (link)
   "Return the index key for authored LINK, or nil for an invalid link."
@@ -103,7 +107,9 @@
 
 (defun romacs-link-note-file (id)
   "Return the indexed file of ID if Gnosis is available."
-  (and (require 'gnosis-nodes-index nil t) (ignore-errors (gnosis-nodes-path id))))
+  (and (require 'gnosis-nodes-index nil t)
+       (or gnosis-db (file-exists-p (expand-file-name "gnosis.db" gnosis-dir)))
+       (ignore-errors (gnosis-nodes-path id))))
 
 (defun romacs-link-open-id (id)
   "Open ID in Gnosis when indexed, otherwise through Org."
@@ -115,14 +121,15 @@
   (dolist (entry romacs-link-types)
     (let ((type (car entry)) (open (plist-get (cdr entry) :open))
           (title (plist-get (cdr entry) :title)))
-      (when (and title (not (equal type "id")))
+      (when (and open (not (equal type "id")))
         (org-link-set-parameters
          type :follow (lambda (path &optional _) (funcall open path))
          :insert-description (lambda (link default)
-                               (or default (funcall title (cdr (romacs-link-split link)))))
+                               (or (org-string-nw-p default)
+                                   (and title (funcall title (cdr (romacs-link-split link))))))
          :export (lambda (path description _backend info)
-                   (or description (when-let* ((text (funcall title path)))
-                                     (org-export-data text info)))))))))
+                   (or (org-string-nw-p description)
+                       (when-let* (title (text (funcall title path))) (org-export-data text info)))))))))
 
 ;;;###autoload (with-eval-after-load 'ol (require 'romacs-link))
 (with-eval-after-load 'ol (romacs-link--org))

@@ -21,6 +21,7 @@
 (require 'romacs-agent-gnosis-mcp)
 (require 'romacs-agent-context)
 (require 'romacs-agent-gnosis-rows)
+(require 'romacs-link)
 
 (defvar gnosis-review--running)
 (defvar gnosis-nodes-dir)
@@ -197,11 +198,20 @@ KEYS lists allowed fields; WHAT names the field in error messages."
               out)))
     (sort out (lambda (a b) (> (plist-get a :score) (plist-get b :score))))))
 
+(defun romacs-agent-gnosis--topic (key)
+  "Decode a study topic KEY."
+  (or (romacs-link-node-id key) (user-error "Expected a node key")))
+
+(defun romacs-agent-gnosis--topics (arguments)
+  "Decode the topic keys in ARGUMENTS."
+  (mapcar #'romacs-agent-gnosis--topic
+          (romacs-agent-gnosis--list (gethash "topic-ids" arguments) #'stringp "topic-ids")))
+
 (defun romacs-agent-gnosis--study-weak (arguments)
   "Handle `gnosis_study' action `weak' with JSON ARGUMENTS."
   (require 'gnosis-weak)
-  (let* ((topic (romacs-mcp-arg arguments "topic"))
-         (topics (romacs-agent-gnosis--list (gethash "topic-ids" arguments) #'stringp "topic-ids"))
+  (let* ((topic (when-let* ((key (romacs-mcp-arg arguments "topic"))) (romacs-agent-gnosis--topic key)))
+         (topics (romacs-agent-gnosis--topics arguments))
          (tag (romacs-mcp-arg arguments "tag"))
          (limit (romacs-agent-gnosis--pos-limit arguments))
          (nodes (gnosis-weak-nodes (append (and topic (list topic)) topics)
@@ -212,7 +222,10 @@ KEYS lists allowed fields; WHAT names the field in error messages."
 
 (defun romacs-agent-gnosis--weak-json (nodes limit)
   "Return weak NODES, the first LIMIT when non-nil, as a JSON-safe vector."
-  (vconcat (mapcar (lambda (n) (plist-put (copy-sequence n) :items (vconcat (plist-get n :items))))
+  (vconcat (mapcar (lambda (n)
+                     (let ((row (copy-sequence n)))
+                       (plist-put row :node (romacs-link-node-key (plist-get n :node)))
+                       (plist-put row :items (vconcat (plist-get n :items)))))
                    (if limit (seq-take nodes limit) nodes))))
 
 (defconst romacs-agent-gnosis--schedule-weak 5
@@ -274,7 +287,7 @@ review history, so it is computed only for `fit'."
   (require 'gnosis-study)
   (let* ((ids (romacs-agent-gnosis--list (gethash "thema-ids" arguments) #'integerp "thema-ids"))
          (tag (romacs-mcp-arg arguments "tag"))
-         (topic (romacs-mcp-arg arguments "topic"))
+         (topic (when-let* ((key (romacs-mcp-arg arguments "topic"))) (romacs-agent-gnosis--topic key)))
          (limit (romacs-agent-gnosis--pos-limit arguments))
          (items (gnosis-leeches :ids ids :include-suspended (eq (gethash "include-suspended" arguments) t))))
     (when tag (setq items (seq-filter (lambda (it) (member tag (plist-get it :tags))) items)))
@@ -288,7 +301,17 @@ review history, so it is computed only for `fit'."
                                   (if limit (seq-take items limit) items))))))
 
 (defun romacs-agent-gnosis--study (action arguments)
-  "Dispatch `gnosis_study' ACTION with JSON ARGUMENTS."
+  "Dispatch `gnosis_study' ACTION with JSON ARGUMENTS, returning node keys."
+  (let* ((result (romacs-agent-gnosis--study-action action arguments))
+         (selection (and (listp result) (plist-get result :selection)))
+         (ids (plist-get selection :topic-ids)))
+    (if (not ids) result
+      (plist-put result :selection
+                 (plist-put (copy-sequence selection) :topic-ids
+                            (vconcat (mapcar #'romacs-link-node-key ids)))))))
+
+(defun romacs-agent-gnosis--study-action (action arguments)
+  "Run study ACTION with ARGUMENTS."
   (pcase action
     ("weak" (romacs-agent-gnosis--study-weak arguments))
     ("leeches" (romacs-agent-gnosis--study-leeches arguments))
@@ -299,7 +322,7 @@ review history, so it is computed only for `fit'."
        ("start_practice"
         (gnosis-agent-start-practice
          :thema-ids (romacs-agent-gnosis--list (gethash "thema-ids" arguments) #'integerp "thema-ids")
-         :topic-ids (romacs-agent-gnosis--list (gethash "topic-ids" arguments) #'stringp "topic-ids")
+         :topic-ids (romacs-agent-gnosis--topics arguments)
          :limit (romacs-mcp-arg arguments "limit") :policy (romacs-agent-gnosis--policy (gethash "policy" arguments))))
        ("start_practice_groups"
         (gnosis-agent-start-practice-groups
@@ -327,7 +350,7 @@ review history, so it is computed only for `fit'."
 (romacs-agent-gnosis--register
  "gnosis_study"
  "Manage Gnosis native practice and scheduled review sessions (never grades; human answers natively). \
-Actions: start_practice (thema-ids or topic-ids, limit, optional policy), start_practice_groups (tags or \
+Topics use node keys from gnosis_content. Actions: start_practice (thema-ids or topic-ids, limit, optional policy), start_practice_groups (tags or \
 thema-groups, limit, optional policy), start_review_groups (due items from tags or thema-groups, limit), \
 current (active practice reservation or null), status (exact session-id: practice, due, or tutoring), \
 results (per-item outcomes of practice or tutoring session-id), resume (schedule unfinished session-id), \

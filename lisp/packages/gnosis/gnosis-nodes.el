@@ -571,7 +571,7 @@ At a heading, add TAG to heading tags.  Otherwise, add to #+FILETAGS."
   (interactive)
   (gnosis-nodes-refresh)
   (let* ((id (gnosis-org-get-id))
-	 (source-ids (gnosis-nodes-select 'source 'node-links `(= dest ,(romacs-link-node-key id)) t))
+	 (source-ids (and id (gnosis-nodes-select 'source 'node-links `(= dest ,(romacs-link-node-key id)) t)))
 	 (rows (when source-ids
                  (gnosis-sqlite-select-batch
                   (gnosis--ensure-db)

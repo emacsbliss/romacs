@@ -74,12 +74,15 @@ PAGES keep the order their source lists them in, as do the steps."
 
 (defun documents-study--linked-document (end)
   "The first document a link before END leads to, from point, or nil."
-  (cl-loop while (re-search-forward "\\[\\[\\(?:file:\\|docview:\\|pdfview:\\)?\\([^]]+\\)\\]" end t)
-           for link = (match-string 1)
-           for file = (if (string-prefix-p "library:" link)
-                          (documents-study-link-file link)
-                        (expand-file-name (car (documents-link-target link))))
-           when (and file (documents-viewable-p file)) return file))
+  (let (first-error)
+    (cl-loop while (re-search-forward "\\[\\[\\(?:file:\\|docview:\\|pdfview:\\)?\\([^]]+\\)\\]" end t)
+             for link = (match-string 1)
+             for file = (if (string-prefix-p "library:" link)
+                            (condition-case err (documents-study-link-file link)
+                              (user-error (unless first-error (setq first-error err)) nil))
+                          (expand-file-name (car (documents-link-target link))))
+             when (and file (documents-viewable-p file)) return file
+             finally (when first-error (signal (car first-error) (cdr first-error))))))
 
 (defun documents-study--id-file (id)
   "The document the Org heading with ID links to first, or nil."

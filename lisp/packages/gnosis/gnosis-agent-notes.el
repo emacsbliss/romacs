@@ -44,7 +44,7 @@
               "SELECT l.source, l.dest FROM node_links l JOIN nodes n ON n.id = l.source
                WHERE n.file = ?" (list key))
            when (gnosis-links-broken-p dest nodes items)
-           collect (list :source source :dest dest)))
+           collect (list :source (romacs-link-node-key source) :dest dest)))
 
 (defun gnosis-agent-notes--unread (key)
   "Say why a sync does not read index filename KEY, or return nil."
@@ -72,7 +72,7 @@
 FILES are paths in the vault, by default the notes indexed or left out now.
 Return :indexed and :removed counts, and :notes, at most 50, each with :file,
 :nodes (:id, :title and :cards, the count of cards that cite it),
-:broken-links (:source node ID and :dest key) and :problems.
+:broken-links (:source node key and :dest key) and :problems.
 :more counts the notes not described."
   (let* ((keys (mapcar #'gnosis-agent-notes--key files))
          (report (gnosis-nodes--refresh))

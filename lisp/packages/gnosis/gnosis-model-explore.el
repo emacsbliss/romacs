@@ -195,7 +195,9 @@ selected window's buffer."
   "Open model PATH with its authored highlight."
   (pcase (romacs-link-model path)
     (`(,resource . ,target)
-     (gnosis-model-explore-open resource :highlight (and target (list target))))
+     (let ((id (gnosis-model-explore-open resource :highlight (and target (list target)))))
+       (set-buffer (gnosis-model-explore--buffer id))
+       id))
     (_ (user-error "Invalid gnosis-model link"))))
 
 (cl-defun gnosis-model-explore-open (resource &key view (labels t) highlight beside)

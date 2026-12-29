@@ -532,10 +532,12 @@ Take the most demanding of all future exams in scope."
                                     (progn
                                       (unless links-loaded
                                         (setq links-loaded t
-                                              links (mapcar (lambda (row) (romacs-link-node-id (car row)))
+                                              links
+                                              (delq nil
+                                                    (mapcar (lambda (row) (romacs-link-node-id (car row)))
                                                             (gnosis-sqlite-select
                                                              db "SELECT dest FROM thema_links WHERE source = ?"
-                                                             (list thema-id)))))
+                                                             (list thema-id))))))
                                       (and links
                                            (seq-intersection
                                             links (gnosis-exam-subtree-nodes db exam-nodes)))))

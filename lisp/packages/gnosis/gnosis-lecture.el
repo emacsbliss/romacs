@@ -116,11 +116,8 @@ For PREVIEW use the catalog ID without asking the Library to keep FILE."
       (list (expand-file-name raw) page))))
 
 (defun gnosis-lecture--target (path)
-  "Decode lecture or docview link PATH as (FILE PAGE), nil for raster pages."
-  (cond
-   ((string-match "\\`\\(?:docview\\|pdfview\\):\\(.+\\)\\'" path)
-    (gnosis-lecture--docview-target (match-string 1 path)))
-   (t (or (romacs-link-lecture path) (user-error "Malformed lecture source link")))))
+  "Decode lecture PATH as (FILE PAGE), nil for raster pages."
+  (or (romacs-link-lecture path) (user-error "Malformed lecture source link")))
 
 (defun gnosis-lecture--check-page (file page)
   "Require physical PAGE to exist in local document FILE."
@@ -243,6 +240,32 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
   (pcase-let ((`(,file ,page) target))
     (cons (format "Lecture: %s%s" file (if page (format " (page %d)" page) ""))
           (cons 'lecture (or path (gnosis-lecture--path file page))))))
+
+(declare-function gnosis-linked-node-ids "gnosis-links" (themata))
+(declare-function gnosis-study-topic-candidates "gnosis-study" (&optional ids))
+(declare-function gnosis-nodes-goto-id "gnosis-nodes" (&optional id))
+
+(defun gnosis-study-sources (id &optional notes-only)
+  "Return sources for thema ID, omitting external links if NOTES-ONLY."
+  (let* ((text (unless notes-only
+                 (concat (gnosis-get 'keimenon 'themata `(= id ,id)) "\n"
+                         (gnosis-get 'parathema 'extras `(= id ,id)))))
+         (ids (gnosis-linked-node-ids (list id)))
+         (sources (delete-dups (append (and ids (gnosis-study-topic-candidates ids))
+                                      (and text (gnosis-lecture-sources text)))))
+         (labels (mapcar #'car sources)))
+    (if (= (length labels) (length (delete-dups labels))) sources
+      (cl-loop for (label . target) in sources for index from 1
+               collect (cons (format "[%d] %s" index label) target)))))
+
+(defun gnosis-study-visit-source (target validate)
+  "Visit source TARGET at its authored place.
+Pass VALIDATE to the document navigation."
+  (pcase target
+    (`(model . ,path) (funcall (romacs-link-operation "gnosis-model" :open) path))
+    (`(lecture . ,path) (gnosis-lecture-open path nil validate))
+    (`(library ,id ,fields) (gnosis-lecture-open-item id fields validate))
+    (_ (gnosis-nodes-goto-id target))))
 
 (defun gnosis-lecture-sources (text)
   "Return external source choices from authored TEXT."

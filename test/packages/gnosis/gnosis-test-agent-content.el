@@ -39,6 +39,16 @@
             review-events review-voids review-activity-baseline
             practice-events practice-encounters practice-voids study-session study-history)))
 
+(ert-deftest gnosis-content-refuses-noncanonical-keys ()
+  (gnosis-test-with-db
+    (gnosis-test-content-source "plain")
+    (gnosis-add-thema-fields "basic" "Q" nil '("A") "[[id:plain]]" nil 0 '("plain") nil 101)
+    (should-error (gnosis-agent-content-source "id:plain") :type 'user-error)
+    (dolist (change '((:remove-sources ["id:plain"])
+                      (:add-sources [(:id "id:plain" :label "Again")])))
+      (should-error (gnosis-test-content-plan (vector (apply #'gnosis-test-content-change "101" change)))
+                    :type 'user-error))))
+
 (ert-deftest gnosis-content-mixed-citations-round-trip ()
   "Preserve two places in one book and a model through edit and import."
   (require 'gnosis-export-import)

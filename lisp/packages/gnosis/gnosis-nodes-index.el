@@ -502,6 +502,10 @@ Reading errors propagate so sync cannot silently accept an unreadable file."
                         `(= file ,(gnosis-nodes--file-key file (eq table 'journal)))))))
     (not (and indexed (equal (gnosis-nodes--file-hash file) indexed)))))
 
+(defconst gnosis-nodes--unsettled "unsettled"
+  "Stored as the mtime of a note some of whose IDs another note has.
+Each sync looks at such a note again, since the other one may let go.")
+
 (defun gnosis-nodes--node-hashes ()
   "Return a hash table of the indexed content hash by index filename.
 The value of a note to index again whatever it holds is `unsettled', also

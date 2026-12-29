@@ -205,9 +205,9 @@ COUNTS pairs headings with SQL keys.  Cap NAME at NAME-LIMIT when given."
                     (number-to-string count)))
                 (cdr fields))))
 
-(defun gnosis-dashboard--count-query (db ids from columns order &optional parameters)
+(defun gnosis-dashboard--count-query (db ids from columns order)
   "Return the paged query and current membership of IDS from DB.
-FROM with PARAMETERS yields a quoted id and label followed by numeric COLUMNS.
+FROM yields a quoted id and label followed by numeric COLUMNS.
 Keep only IDs for filters, history and popup counts.  ORDER is the default."
   (let* ((subset (unless (eq ids 'all) (gnosis-dashboard--dedupe-ids ids)))
          (args (unless (eq ids 'all)
@@ -217,10 +217,9 @@ Keep only IDs for filters, history and popup counts.  ORDER is the default."
                                               FROM json_each(?)) ON id=wanted")
                  from))
          (order (or order (and args '(("ordinal" . asc)))))
-         (bindings (append parameters args))
          (members (mapcar (lambda (row) (gnosis-sqlite--decode (car row)))
-                          (sqlite-select db (concat "SELECT id FROM " from) bindings))))
-    (list (romacs-rows-sql db :from from :columns (cons "label" columns) :args bindings :order order)
+                          (sqlite-select db (concat "SELECT id FROM " from) args))))
+    (list (romacs-rows-sql db :from from :columns (cons "label" columns) :args args :order order)
           (if args (gnosis-dashboard--keep subset members) members))))
 
 (defun gnosis-dashboard--count-source (query)

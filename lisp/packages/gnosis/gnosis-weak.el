@@ -270,24 +270,26 @@ toward mastery.  Keep the two projections independently mutable."
 ;;; Query
 
 (defconst gnosis-weak--select
-  "SELECT n.id, s.thema_id, s.stability, s.difficulty, s.last_review_day,
+  (concat "SELECT n.id, s.thema_id, s.stability, s.difficulty, s.last_review_day,
           s.lapses, s.due_day, t.keimenon, n.title, s.reps,
           EXISTS (SELECT 1 FROM practice_events pe
                    WHERE pe.thema_id = l.source
                      AND pe.event_id NOT IN (SELECT event_id FROM practice_voids))
-     FROM json_each(?) keys
-     JOIN nodes n ON n.id = keys.key
-     JOIN thema_links l ON l.dest = keys.value
+     FROM (SELECT id,title FROM nodes UNION ALL
+           SELECT id,title FROM journal j WHERE NOT EXISTS (SELECT 1 FROM nodes WHERE id=j.id)) n
+     CROSS JOIN thema_links l ON l.dest = " (gnosis-links-node-key-sql "n.id") "
      CROSS JOIN scheduler_state s ON s.thema_id = l.source
      JOIN themata t ON t.id = l.source
-    WHERE s.suspended = 0 ORDER BY l.dest, s.thema_id"
+    WHERE s.suspended = 0")
   "Linked active thema state and practice signal for weakness and mastery.")
 
 (defun gnosis-weak--rows (&optional node-ids)
   "Return linked thema rows for NODE-IDS, or for every linked node."
-  (let ((db (gnosis--ensure-db)))
-    (gnosis-sqlite--decode-rows
-     (sqlite-select db gnosis-weak--select (list (gnosis-links-node-keys db node-ids))))))
+  (let ((db (gnosis--ensure-db))
+        (order " ORDER BY l.dest, s.thema_id"))
+    (if node-ids
+        (gnosis-sqlite-select-batch db (concat gnosis-weak--select " AND n.id IN (%s)" order) node-ids)
+      (gnosis-sqlite-select db (concat gnosis-weak--select order)))))
 
 ;;;###autoload
 (defun gnosis-weak-nodes (&optional node-ids threshold today)
