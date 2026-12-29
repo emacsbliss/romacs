@@ -104,46 +104,6 @@ WIDTH columns wide."
         (should-not answered)
         (should (equal shown '(codex claude agy)))))))
 
-(ert-deftest romacs-agent-board-approves-plain-commands-with-harness-metadata ()
-  (romacs-agent-board-gallery-tests--with
-    (let ((session (gethash "approval" romacs-agent--sessions))
-          (romacs-agent-approval-policy 'ask)
-          shown answered)
-      (cl-letf (((symbol-function 'romacs-agent-show)
-                 (lambda (chat &rest _) (push (car (romacs-agent-asks chat)) shown)))
-                ((symbol-function 'romacs-agent-respond)
-                 (lambda (_ id allow &rest _) (when allow (push id answered)))))
-        (cl-flet ((agy (&rest extra)
-                    (let ((args (apply #'romacs-mcp--object "CommandLine" "make" "toolSummary" "Build" extra)))
-                      (list 1 "session/request_permission"
-                            (romacs-mcp--object "toolCall" (romacs-mcp--object "name" "run_command" "args" args)))))
-                  (claude (&rest extra)
-                    (romacs-mcp--object "tool_name" "Bash" "input"
-                                        (apply #'romacs-mcp--object "command" "make" "description" "Build" "timeout" 5000 extra)))
-                  (codex (cwd &rest extra)
-                    (list 2 "item/commandExecution/requestApproval"
-                          (apply #'romacs-mcp--object "threadId" "th" "turnId" "t" "itemId" "i" "command" "make" "cwd" cwd extra))))
-          (pcase-dolist
-              (`(,harness ,id ,wire)
-               `((agy "plain-agy" ,(agy))
-                 (claude "plain-claude" ,(claude "extra" :null))
-                 (codex "plain-codex" ,(codex "/w/romacs"))
-                 (agy "async" ,(agy "WaitMsBeforeAsync" 500))
-                 (claude "background" ,(claude "run_in_background" t))
-                 (claude "sandbox" ,(claude "dangerouslyDisableSandbox" t))
-                 (claude "unknown" ,(claude "extra" :false))
-                 (codex "permissions" ,(codex "/w/romacs" "additionalPermissions" (romacs-mcp--object "network" t)))
-                 (codex "elsewhere" ,(codex "/w/other"))))
-            (setf (romacs-agent-harness session) harness (romacs-agent-driver session) nil)
-            (romacs-agent--apply-approval-event session (romacs-agent-request-event session id wire))
-            (romacs-agent--summary-stale "approval")
-            (setq romacs-agent-board--listing nil)
-            (draw 120)
-            (romacs-list-goto "approval")
-            (romacs-agent-board-approve)))
-        (should (equal (nreverse answered) '("plain-agy" "plain-claude" "plain-codex")))
-        (should (equal (nreverse shown) '("async" "background" "sandbox" "unknown" "permissions" "elsewhere")))))))
-
 (ert-deftest romacs-agent-board-end-of-buffer-stays-on-the-last-thread-after-refresh ()
   (romacs-agent-board-gallery-tests--with
     (draw 55)
@@ -195,6 +155,59 @@ WIDTH columns wide."
                        (romacs-mcp--object "tool_name" "Bash" "input" (romacs-mcp--object "command" command))))
            ,@body)))))
 
+(ert-deftest romacs-agent-board-approves-plain-commands-with-harness-metadata ()
+  (romacs-agent-board-gallery-tests--requests
+    (cl-flet ((agy (&rest extra)
+                (let* ((args (apply #'romacs-mcp--object "CommandLine" "make" "toolSummary" "Build" extra))
+                       (call (romacs-mcp--object "toolCallId" "c1" "name" "run_command" "status" "pending"
+                                                 "kind" "execute" "title" "Build" "args" args))
+                       (options (vector (romacs-mcp--object "optionId" "allow" "name" "Allow" "kind" "allow_once")
+                                        (romacs-mcp--object "optionId" "deny" "name" "Deny" "kind" "reject_once"))))
+                  (list 1 "session/request_permission" (romacs-mcp--object "sessionId" "s" "toolCall" call "options" options))))
+              (claude (&rest extra)
+                (romacs-mcp--object
+                 "subtype" "can_use_tool" "tool_name" "Bash" "tool_use_id" "call" "display_name" "Bash" "description" "Build"
+                 "input" (apply #'romacs-mcp--object "command" "make" "description" "Build" "timeout" 5000 extra)
+                 "permission_suggestions" [] "suppress_always_allow_rule" :false "classifier_approvable" t
+                 "decision_reason" "Needs permission" "decision_reason_type" "rule" "decision_reason_code" "ask"))
+              (codex (cwd &optional permissions)
+                (list 2 "item/commandExecution/requestApproval"
+                      (romacs-mcp--object
+                       "kind" "command" "threadId" "th" "turnId" "t" "itemId" "i" "startedAtMs" 1700000000000
+                       "approvalId" :null "environmentId" "local" "reason" "Build" "networkApprovalContext" :null
+                       "command" "make" "cwd" cwd "commandActions" (vector (romacs-mcp--object "type" "unknown" "command" "make"))
+                       "additionalPermissions" (or permissions :null)
+                       "proposedExecpolicyAmendment" :null "proposedNetworkPolicyAmendments" :null
+                       "availableDecisions" ["accept" "decline" "cancel"]))))
+      (should (equal (list (approve 'agy (agy)) (approve 'claude (claude)) (approve 'codex (codex "/w/romacs")))
+                     '("request" "request" "request")))
+      (should (equal (approve 'claude (claude "extra" :null)) "request"))
+      (should (eq (approve 'agy (agy "WaitMsBeforeAsync" 500)) 'review))
+      (should (eq (approve 'claude (claude "run_in_background" t)) 'review))
+      (should (eq (approve 'claude (claude "dangerouslyDisableSandbox" t)) 'review))
+      (should (eq (approve 'claude (claude "extra" :false)) 'review))
+      (dolist (field '("agent_id" "blocked_path" "unknown"))
+        (let ((request (claude)))
+          (puthash field "other" request)
+          (should (eq (approve 'claude request) 'review))))
+      (let ((permissions (romacs-mcp--object "network" (romacs-mcp--object "enabled" t) "fileSystem" :null)))
+        (should (eq (approve 'codex (codex "/w/romacs" permissions)) 'review)))
+      (should (eq (approve 'codex (codex "/w/other")) 'review)))))
+
+(ert-deftest romacs-agent-board-codex-local-command-keeps-the-shell-preview-in-chat ()
+  (romacs-agent-board-gallery-tests--requests
+    (let* ((amendment (romacs-mcp--object "host" "example.org" "action" "allow"))
+           (params (romacs-mcp--object
+                    "kind" "command" "startedAtMs" 1700000000000 "command" "make" "cwd" "/w/romacs"
+                    "additionalPermissions" :null "networkApprovalContext" :null
+                    "proposedExecpolicyAmendment" ["make"] "proposedNetworkPolicyAmendments" (vector amendment))))
+      (dolist (environment '("local" :null))
+        (puthash "environmentId" environment params)
+        (let ((event (ask 'codex (list 2 "item/commandExecution/requestApproval" params))))
+          (should (string-prefix-p (concat (romacs-agent-glyph 'shell) " make") (romacs-agent-log--ask-body event)))
+          (draw-ask)
+          (should (equal (romacs-agent-board-approve) "request")))))))
+
 (ert-deftest romacs-agent-board-keeps-foreign-command-directories-for-review ()
   (romacs-agent-board-gallery-tests--requests
     (let ((args (romacs-mcp--object "CommandLine" "make" "Cwd" "/elsewhere"))
@@ -234,7 +247,7 @@ WIDTH columns wide."
 (ert-deftest romacs-agent-board-reviews-codex-requests-with-extra-permissions-or-environments ()
   (romacs-agent-board-gallery-tests--requests
     (pcase-dolist (`(,field ,value)
-                   `(("kind" "network") ("environmentId" "other")
+                   `(("kind" "writeStdin") ("kind" "humanCommand") ("kind" "network") ("environmentId" "other")
                      ("additionalPermissions" ,(romacs-mcp--object "network" t))
                      ("networkApprovalContext" ,(romacs-mcp--object "host" "example.org"))))
       (let ((params (romacs-mcp--object "command" "make" "cwd" :null field value)))

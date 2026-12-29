@@ -351,7 +351,8 @@ cache, it reports none) or does not say."
                   (gethash "command" input) (gethash "cwd" input) cwd
                   (cons input '("command" "cwd" "description" "timeout"))
                   (cons request '("subtype" "tool_name" "input" "tool_use_id" "description" "display_name"
-                                  "permission_suggestions" "suppress_always_allow_rule"))))
+                                  "permission_suggestions" "suppress_always_allow_rule" "classifier_approvable"
+                                  "decision_reason" "decision_reason_type" "decision_reason_code"))))
             :once-only (eq (gethash "suppress_always_allow_rule" request) t)
             :description (gethash "description" request) :plan (equal tool "ExitPlanMode")
             :questions (and (equal tool "AskUserQuestion") (romacs-agent--claude-questions input))))))

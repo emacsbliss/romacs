@@ -219,13 +219,21 @@ own empty question as a tool approval under allow.  It gets no content."
                 (pcase method
                   ("mcpServer/elicitation/request" (romacs-agent--codex-mcp-approval params))
                   ("item/commandExecution/requestApproval"
-                   (let ((input (copy-hash-table params))
-                         (envelope '("threadId" "turnId" "itemId" "approvalId" "reason" "commandActions" "availableDecisions")))
-                     (dolist (key envelope) (remhash key input))
+                   ;; A plain accept grants neither of the proposed policy amendments.
+                   (let ((input (romacs-mcp--object))
+                         (envelope '("threadId" "turnId" "itemId" "startedAtMs" "approvalId" "reason"
+                                     "commandActions" "availableDecisions" "proposedExecpolicyAmendment"
+                                     "proposedNetworkPolicyAmendments" "timeout")))
+                     (when (equal (gethash "kind" params) "command") (push "kind" envelope))
+                     (when (equal (gethash "environmentId" params) "local") (push "environmentId" envelope))
+                     (maphash (lambda (key value)
+                                (unless (or (memq value '(nil :null)) (member key envelope))
+                                  (puthash key value input)))
+                              params)
                      (list "Bash" input nil
                            (romacs-agent-driver-whole-command-p
                             (gethash "command" params) (gethash "cwd" params) cwd
-                            (cons params (append '("command" "cwd" "description" "timeout") envelope))))))
+                            (cons params (append '("command" "cwd" "description") envelope))))))
                   ("item/fileChange/requestApproval"
                    (list "Edit" (romacs-mcp--object "grantRoot" (or (romacs-agent--value (gethash "grantRoot" params))
                                                                    :null))))
