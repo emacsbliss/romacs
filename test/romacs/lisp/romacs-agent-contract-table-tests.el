@@ -199,6 +199,49 @@ Saved lines are native records or the symbol journal for replay."
             (should (equal (romacs-agent-item-text item)
                            (if cut romacs-agent-switch-after-cut romacs-agent-switch-default)))))))))
 
+(defun romacs-agent-table--status-prompt (row flag route)
+  "Fold ROW, then recover the host's later status with FLAG by ROUTE."
+  (pcase-let* ((`[,name ,before ,records] row)
+               (dir (make-temp-file "handover-" t))
+               (manifest (romacs-mcp--object "id" (romacs-agent--uuid) "harness" name "cwd" dir "seenSeq" 0))
+               (session (romacs-agent--of-manifest dir manifest))
+               (romacs-agent-event-functions nil)
+               (done (length records))
+               (status (romacs-mcp--object "state" "exited" "seq" (+ done 3) "turnSeq" 1 "doneSeq" done "exitCode" 0)))
+    (unwind-protect
+        (progn
+          (romacs-agent-table--fold session records)
+          (should (= (romacs-agent-completed-seq session) done))
+          (should (equal (romacs-agent-switch-prompt session)
+                         (if before romacs-agent-switch-after-cut romacs-agent-switch-default)))
+          (setf (romacs-agent-state session) 'detached)
+          (when flag (puthash "lastTurnCut" flag status))
+          (romacs-agent--write-json (expand-file-name "host.json" dir) (romacs-mcp--object "ring" t))
+          (romacs-agent--write-json (expand-file-name "status.json" dir) status)
+          (if (eq route 'catch-up)
+              (should (romacs-agent--caught-up-p session))
+            (romacs-agent--load-rest session manifest))
+          (should (= (romacs-agent-seq session) (+ done 3)))
+          (romacs-agent-switch-prompt session))
+      (delete-directory dir t))))
+
+(defun romacs-agent-table--check-status (route)
+  ;; A missed steer can change lastTurnCut without advancing doneSeq.
+  (let ((cases (romacs-agent-table--cases "ends.json")))
+    (dolist (name '("codex" "claude" "agy"))
+      (pcase-dolist (`(,before ,flag ,expected)
+                     '((t nil t) (nil t t) (t :false nil)))
+        (ert-info ((format "%s, lastTurnCut %S" name flag))
+          (let ((row (cl-find-if (lambda (r) (and (equal (aref r 0) name) (eq (aref r 1) before))) cases)))
+            (should (equal (romacs-agent-table--status-prompt row flag route)
+                           (if expected romacs-agent-switch-after-cut romacs-agent-switch-default)))))))))
+
+(ert-deftest romacs-agent-contract-table-catch-up-status ()
+  (romacs-agent-table--check-status 'catch-up))
+
+(ert-deftest romacs-agent-contract-table-load-status ()
+  (romacs-agent-table--check-status 'load))
+
 (ert-deftest romacs-agent-contract-table-handover-sequences ()
   "A cut survives until the next input, even across a harness's own turns."
   (pcase-dolist (`[,name ,harness ,cut ,records] (romacs-agent-table--cases "sequences.json"))
