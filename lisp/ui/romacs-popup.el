@@ -705,11 +705,9 @@ macro plays, or one of which-key's explicit panels shows."
 ;;;; which-key's `custom' popup type (which-key.el `which-key-custom-*')
 
 (defun romacs-popup-which-key-show (dimensions)
-  "Show which-key's buffer as a `panel' menu as wide as its text, with
-the column a fringe-less window keeps for its continuation glyph;
+  "Show which-key's buffer as a `panel' menu as wide as its text;
 DIMENSIONS is (LINES . COLUMNS)."
-  (romacs-popup-show 'panel which-key--buffer :lines (car dimensions)
-                     :columns (1+ (car (romacs-layer--text-size which-key--buffer)))))
+  (romacs-popup-show 'panel which-key--buffer :lines (car dimensions)))
 
 (defun romacs-popup-which-key-hide ()
   "Hide which-key's panel or card: which-key is done with the prefix."

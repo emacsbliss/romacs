@@ -50,7 +50,8 @@ sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.
 - Window-anchored layers derive frame, metrics and clamp rect from the anchor
   window's root frame, decide focus by `romacs-floater-focused-frame`, and hide
   their frame regardless of selection.
-- Fringeless layers reserve a trailing column (`romacs-layer-display-table`);
+- Fringeless layers reserve a trailing column (`romacs-layer-display-table`),
+  which `romacs-layer-text-size` counts;
   keep window-tracking hooks while any session needs tracking (visible input,
   visible or pending pill), removing them only when none remain.
 

@@ -283,6 +283,14 @@ uniform introspection (=romacs-layers=, =romacs-floater-info=):
 | =drawer=  | Full-height docked side panel                    | =(drawer left|right)=           | 10 / 12 px   | No (=take-keys=)                       |
 | =input=   | Window-anchored text prompt or composer (+ pill) | =(window-bottom-center WINDOW)= | 12 / 14 (8)  | Yes when open; no when collapsed pill |
 
+A layer shown without =:columns= or =:lines= is as large as its text is
+painted, wrapped in the room its place has.  =romacs-layer-text-size= gives
+that size: glyphs wider than their columns count as painted, one cell is the
+wrap mark's, and no more is read than the rows asked for.  Size a menu with it
+when the menu has a width or place of its own, and do not count columns with
+=string-width=.  Text aligned to a menu's right edge ends in a
+=(space :align-to (PIXELS))= stretch, as the rows of =romacs-click-menu= do.
+
 Frame-level chrome sits outside the 7+1 table: pane gaps, rounded corners,
 focus edge, and inactive dimming (=lisp/ui/romacs-chrome.el=), each pane's
 header (=lisp/ui/romacs-pane-header.el=), top-right message toasts
@@ -548,7 +556,7 @@ three minimal, general improvements there (and *zero* additions to
   (=no-accept-focus nil=, =no-focus-on-map nil=, =cursor-type bar=,
   =(romacs-popup-kind . input)=, glass padding, and rim/glow) are configured
   before sizing and first map, including on frame reuse.
-- *Lazy text sizing:* =romacs-layer-show= skips =romacs-layer--text-size= when
+- *Lazy text sizing:* =romacs-layer-show= skips =romacs-layer-text-size= when
   both =:columns= and =:lines= are supplied, keeping refits bounded even on
   large drafts.
 - *Window-bottom-center placement:* add =(window-bottom-center WINDOW [SIDE [BOTTOM]])=

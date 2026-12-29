@@ -444,14 +444,14 @@
         (should (equal placed '(190 212 200 66)))))))
 
 (ert-deftest romacs-layer-show-skips-text-size-when-dimensions-given ()
-  "`romacs-layer-show' skips `romacs-layer--text-size' when :columns and :lines are supplied."
+  "`romacs-layer-show' skips `romacs-layer-text-size' when :columns and :lines are supplied."
   (let ((scanned nil)
         (params-seen nil))
     (with-temp-buffer
       (insert (make-string 5000 ?z))
       (cl-letf (((symbol-function 'romacs-layer--frame)
                  (lambda (&rest _) (selected-frame)))
-                ((symbol-function 'romacs-layer--text-size)
+                ((symbol-function 'romacs-layer-text-size)
                  (lambda (&rest _) (setq scanned t) '(10 . 1)))
                 ((symbol-function 'modify-frame-parameters)
                  (lambda (_f p) (setq params-seen p)))
