@@ -282,6 +282,23 @@
       (should (= (org-export-get-ordinal e1 info nil #'org-html--numbered-math-environment-p) 1))
       (should (= (org-export-get-ordinal e2 info nil #'org-html--numbered-math-environment-p) 2)))))
 
+(ert-deftest purify-e5-ox-ordinal-search-spaces-regexp ()
+  "Image ordinal cache key respects `search-spaces-regexp'."
+  (let* ((pair (purify-e5--parse-export "[[file:my-pic.png]]\n\n[[file:my pic.png]]\n"))
+         (tree (car pair))
+         (info (cdr pair))
+         (links (org-element-map tree 'link #'identity info))
+         (l1 (nth 0 links))
+         (l2 (nth 1 links)))
+    (plist-put info :org-export--transcoding t)
+    (plist-put info :html-inline-image-rules '(("file" . "my pic\\.png\\'")))
+    (let ((search-spaces-regexp "[ -]+"))
+      (should (= (org-export-get-ordinal l1 info nil #'org-html-standalone-image-p) 1))
+      (should (= (org-export-get-ordinal l2 info nil #'org-html-standalone-image-p) 2)))
+    (let ((search-spaces-regexp nil))
+      (should-not (org-export-get-ordinal l1 info nil #'org-html-standalone-image-p))
+      (should (= (org-export-get-ordinal l2 info nil #'org-html-standalone-image-p) 1)))))
+
 (ert-deftest purify-e5-ox-ignore-list-interior-delq ()
   "Interior `delq' on `:ignore-list' invalidates radio, loc, and ordinal caches."
   (let* ((doc (concat "<<<Foo>>> and <<<Foo>>> and <<<Foo>>>.\n\nSee Foo.\n\n"

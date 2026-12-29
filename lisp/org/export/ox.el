@@ -5293,13 +5293,15 @@ matching DATUM before creating a new reference."
       (when sub-key
         (list map-types predicate sub-key
               (copy-tree (or (plist-get info :html-inline-image-rules)
-                             org-export-default-inline-image-rule))))))
+                             org-export-default-inline-image-rule))
+              search-spaces-regexp))))
    ((memq predicate '(org-html--math-environment-p
                       org-html--numbered-math-environment-p))
     (list map-types predicate
           (and (boundp 'org-latex-math-environments-re)
                (symbol-value 'org-latex-math-environments-re))
-          (not (null case-fold-search))))
+          (not (null case-fold-search))
+          search-spaces-regexp))
    (t (list map-types predicate))))
 
 (defun org-export--ordinal-query-cached
