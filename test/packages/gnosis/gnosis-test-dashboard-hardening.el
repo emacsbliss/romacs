@@ -200,8 +200,32 @@
                      (mapcar (lambda (row) (aref (plist-get row :cells) 1))
                              (romacs-list-shown-rows)))))))
 
+(ert-deftest gnosis-dashboard-hardening-sort-displayed-text ()
+  "Sort the rendered strings even when brackets or trimming change the key."
+  (gnosis-test-with-db
+    (cl-loop for id from 1
+             for question in '("m[0][1] see [[id:x][Label]]" "m[0][1] see Z"
+                               "a [[x] y [[id:b][L]]" "a S" "Other")
+             for items in '(("\nAlpha" "Beta") ("\n" "Beta") ("[[id:x][ Al]]")
+                            ("Aardvark") ("Az"))
+             do (gnosis-test--add-basic-thema question items items nil id)
+             (gnosis-sqlite-execute gnosis-db "UPDATE themata SET hypothesis = ? WHERE id = ?"
+                                    (list items id)))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (dotimes (column 4)
+        (let ((cells (lambda ()
+                       (mapcar (lambda (row) (aref (plist-get row :cells) (1+ column)))
+                               (romacs-list-shown-rows)))))
+          (let ((expected (sort (funcall cells) #'string<)))
+            (should (= (length expected) 5))
+            (romacs-list-rows-sort column)
+            (should (equal expected (funcall cells)))
+            (romacs-list-rows-sort column)
+            (should (equal (reverse expected) (funcall cells)))))))))
+
 (ert-deftest gnosis-dashboard-hardening-sort-link-labels ()
-  "SQL text order follows displayed link labels, including in list cells."
+  "Text order follows displayed link labels, including in list cells."
   (gnosis-test-with-db
     (gnosis-test--add-basic-thema "Bravo" "[[id:abc-123][Alpha]]" nil nil 1)
     (gnosis-test--add-basic-thema "[[id:abc-123][Alpha]]" "Bravo" nil nil 2)
@@ -240,6 +264,25 @@
                        (gnosis-test-dashboard--visible-ids)))
         ;; Alice's next row in the ascending list is Bob.
         (should (equal (nth 2 ids) (gnosis-dashboard--row-id)))))))
+
+(ert-deftest gnosis-dashboard-hardening-sorted-all-delete ()
+  "A marked row before point shifts the rank of the surviving successor."
+  (gnosis-test-with-db
+    (cl-loop for id from 1
+             for question in '("Bravo" "Delta" "Echo" "Charlie" "Alpha")
+             do (gnosis-test--add-basic-thema question "Answer" nil nil id))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-view-all-themata)
+      (romacs-list-rows-sort 0)
+      (dolist (id '(5 4))
+        (gnosis-dashboard--goto-id id)
+        (gnosis-dashboard-mark-toggle))
+      (gnosis-dashboard--goto-id 4)
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+        (call-interactively (local-key-binding (kbd "d"))))
+      (romacs-list-rows-grow)
+      (should (equal '(1 2 3) (gnosis-dashboard--shown-ids)))
+      (should (equal 2 (gnosis-dashboard--row-id))))))
 
 (ert-deftest gnosis-dashboard-hardening-sorted-native-edit-save ()
   "Edit and save re-sorts changed text and retires the previous source."
