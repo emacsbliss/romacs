@@ -371,11 +371,25 @@ An ID given as (ID LINK) also links to the node LINK."
               (entries () (sort (gnosis-select 'id 'journal nil t) #'string<)))
       (day "day.org" '("d" "b") "entry" "gone")
       (gnosis-nodes-db-sync t)
-      (delete-file (expand-file-name "day.org" gnosis-journal-dir))
+      (dolist (sync (list #'gnosis-nodes-refresh #'gnosis-nodes-db-sync
+                          (lambda () (gnosis-nodes-db-sync t))))
+        (delete-file (expand-file-name "day.org" gnosis-journal-dir))
+        (gnosis-test-node-sync--write "archive.org" '("d" "b") "entry")
+        (funcall sync)
+        (should (equal '("gone") (entries)))
+        (should (equal "archive.org" (gnosis-get 'file 'nodes '(= id "d"))))
+        ;; It moves back unchanged, and all of it is in the journal again.
+        (gnosis-test-node-sync--remove "archive.org")
+        (day "day.org" '("d" "b") "entry" "gone")
+        (gnosis-nodes-db-sync)
+        (should (equal '("d" "entry" "gone") (entries))))
+      ;; The note can come first, and the journal's file go later.
       (gnosis-test-node-sync--write "archive.org" '("d" "b") "entry")
-      (gnosis-nodes-db-sync t)
+      (gnosis-nodes-refresh)
+      (should (equal '("d" "entry" "gone") (entries)))
+      (delete-file (expand-file-name "day.org" gnosis-journal-dir))
+      (gnosis-nodes-refresh)
       (should (equal '("gone") (entries)))
-      (should (equal "archive.org" (gnosis-get 'file 'nodes '(= id "d"))))
       ;; An entry with a note's ID goes, and the note's links stay.
       (day "day.org" "d")
       (gnosis-nodes-db-sync)

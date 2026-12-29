@@ -608,15 +608,28 @@ journal can be unmounted."
                       (delete-dups (gnosis-nodes-select 'file 'journal nil t))))))
 
 (defun gnosis-nodes--index-journal (kept entries)
-  "Replace the journal's rows, but those of the files KEPT, with ENTRIES.
-Do so after the notes: an entry kept is gone if a note has its ID."
+  "Replace the journal's rows, but those of the files KEPT, with ENTRIES."
   (dolist (key (delete-dups (gnosis-nodes-select 'file 'journal nil t)))
     (unless (member key kept) (gnosis-nodes--delete 'journal `(= file ,key))))
-  (when kept
-    (gnosis-sqlite-execute
-     (gnosis--ensure-db) "DELETE FROM journal WHERE id IN (SELECT id FROM nodes)"))
   (pcase-dolist (`(,key ,mtime ,info) entries)
     (gnosis-nodes--insert-file-data 'journal key mtime info)))
+
+(defun gnosis-nodes--release-journal ()
+  "Drop the journal entries that are notes now.
+Those are the ones whose ID a note has and whose own file is gone, or no
+journal's.  Index what is left of such a file again if it comes back."
+  (let ((db (gnosis--ensure-db)))
+    (pcase-dolist (`(,key) (gnosis-sqlite-select
+                            db "SELECT DISTINCT file FROM journal
+                                WHERE id IN (SELECT id FROM nodes)"))
+      (let ((file (expand-file-name key (gnosis-nodes--journal-dir))))
+        (unless (and (file-exists-p file) (gnosis-nodes--journal-file-p file))
+          (gnosis-sqlite-with-transaction db
+            (gnosis-sqlite-execute
+             db "DELETE FROM journal WHERE file = ? AND id IN (SELECT id FROM nodes)"
+             (list key))
+            (gnosis-sqlite-execute
+             db "UPDATE journal SET hash = NULL WHERE file = ?" (list key))))))))
 
 (defun gnosis-nodes--wait (parsed problems)
   "Set aside those of PARSED, ((KEY MTIME . INFO) ...), with some of PROBLEMS.
@@ -682,6 +695,7 @@ One bad note never keeps the others out."
     (if (eq unsettled 'stale)
         (gnosis-nodes--sync force plain)
       (gnosis-nodes--wait parsed unsettled)
+      (gnosis-nodes--release-journal)
       (let ((problems (append known unread unsettled)))
         (list :indexed (seq-remove (lambda (key) (assoc key problems))
                                    (mapcar (lambda (file) (gnosis-nodes--file-key file nil))
