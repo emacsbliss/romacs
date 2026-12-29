@@ -57,8 +57,9 @@ counts stay whole."
               (lambda (buffer _window most &rest _)
                 (cons (min most (funcall painted (with-current-buffer buffer (buffer-string)))) 1)))
              ((symbol-function 'romacs-popup-show) (lambda (_kind _buffer &rest args) (setq columns (plist-get args :columns)))))
-    ;; A short name, and one longer than the card's room.
-    (dolist (name (list "🎉🚀 notes" (apply #'concat (make-list 40 "🎉"))))
+    ;; A short name, one longer than the card's room, and one with room to
+    ;; spare in columns: narrower by what it is over, it is not cut yet.
+    (dolist (name (list "🎉🚀 notes" (make-string 40 ?🎉) (concat (make-string 10 ?🎉) (make-string 13 ?x))))
       (let ((romacs-progress-state `((worlds :status running :name ,name :done 3 :of 9))))
         (romacs-progress-view--card)
         (let ((line (with-current-buffer romacs-progress-view--name (buffer-string))))

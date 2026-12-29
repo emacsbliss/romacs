@@ -76,7 +76,7 @@
 (defun romacs-progress-view--line (step state width)
   "STEP at STATE as a line of at most WIDTH columns: a glyph, its words,
 then its bar and counts, or its error.  The bar narrows before the words
-do; a failure's words and error share what the line leaves, cut with an
+do, and neither it nor the counts are ever cut; a failure's words and error share what the line leaves, cut with an
 ellipsis (the error is whole in *Messages*)."
   (let* ((status (plist-get state :status))
          (done (plist-get state :done)) (of (plist-get state :of))
@@ -103,7 +103,7 @@ ellipsis (the error is whole in *Messages*)."
              (tail (concat (propertize (make-string lit ?━) 'face 'romacs-progress-view-bar)
                            (propertize (make-string (- bar lit) ?─) 'face 'romacs-progress-view-rest)
                            (and counts (propertize counts 'face 'romacs-progress-view-rest)))))
-        (romacs-truncate (concat glyph (romacs-truncate words (- room (string-width tail))) "  " tail) width)))))
+        (concat glyph (romacs-truncate words (max 0 (- room (string-width tail)))) "  " tail)))))
 
 (defun romacs-progress-view--steps ()
   "The steps of `romacs-progress-state' with a state, as (STEP . STATE),
@@ -122,17 +122,17 @@ in the order they first reported; not a failed one a warning says."
 
 (defun romacs-progress-view--fit (buffer root)
   "Draw the steps in BUFFER, the card's over ROOT: its (COLUMNS . LINES).
-A line painted wider than its columns leaves its words that much less."
-  (let* ((room (max 24 (min 80 (- (frame-width root) 8))))
-         (most (* 2 (length (romacs-progress-view--steps))))
-         (draw (lambda (width)
-                 (romacs-progress-view--draw width)
-                 (romacs-layer-text-size buffer (* 2 room) most root))))
+While a line is painted wider than the card, all are drawn that much
+narrower, down to where no words are left to cut."
+  (let* ((room (max 24 (min 80 (- (frame-width root) 8)))) (width (1- room)) size
+         (most (* 2 (length (romacs-progress-view--steps)))))
     (with-current-buffer buffer
       (setq-local mode-line-format nil cursor-type nil truncate-lines t)
-      (pcase-let ((`(,columns . ,lines) (funcall draw (1- room))))
-        (when (> columns room) (setq columns (car (funcall draw (- room 1 (- columns room))))))
-        (cons (max 22 (min room columns)) lines)))))
+      (while (progn (romacs-progress-view--draw width)
+                    (setq size (romacs-layer-text-size buffer (* 2 room) most root))
+                    (and (> (car size) room) (> width 8)))
+        (setq width (max 8 (- width (- (car size) room)))))
+      (cons (max 22 (min room (car size))) (cdr size)))))
 
 (defun romacs-progress-view--card ()
   "Show every step with a state in the card, in the frame's bottom-right
