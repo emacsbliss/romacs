@@ -163,6 +163,7 @@ there stops it from merging what another session saved.")
              (which-key-custom-show-popup-function #'romacs-popup-which-key-show)
              (which-key-custom-hide-popup-function #'romacs-popup-which-key-hide)
              (which-key-custom-popup-max-dimensions-function #'romacs-popup-which-key-max-dimensions)
+             (which-key-add-column-padding 1)
              ;; Unmodified keys first, then C-, M-, C-M-: each group whole.
              (which-key-sort-order #'romacs-popup-key-order)))
     (which-key-mode t)
