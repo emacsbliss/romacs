@@ -114,8 +114,11 @@ in the order they first reported; not a failed one a warning says."
               (reverse (bound-and-true-p romacs-progress-state))))
 
 (defun romacs-progress-view--fitted (step state room cell)
-  "STEP at STATE as a line painted in at most ROOM cells of CELL pixels."
-  (romacs-truncate-painted (lambda (columns) (romacs-progress-view--line step state columns)) room (* room cell)))
+  "STEP at STATE as a line painted in at most ROOM cells of CELL pixels.
+Its least one, a short bar and the counts, where even that is wider."
+  (let* ((line (lambda (columns) (romacs-progress-view--line step state columns)))
+         (fitted (romacs-truncate-painted line room (* room cell))))
+    (if (string-empty-p fitted) (funcall line 1) fitted)))
 
 (defun romacs-progress-view--fit (buffer root)
   "Draw every step in BUFFER, the card's over ROOT: its (COLUMNS . LINES)."

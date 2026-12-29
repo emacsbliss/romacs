@@ -39,6 +39,9 @@ counts stay whole."
       (let ((line (romacs-progress-view--line 'restore (list :status 'running :done 1 :of 9 :name name) width)))
         (should (<= (string-width line) width))
         (should (string-suffix-p "1/9" line))))
+    ;; Without room for a bar and its counts, they show all the same.
+    (should (string-match-p "\\`  [━─]\\{4\\}  1000000/2000000\\'"
+                            (string-replace "    " "  " (romacs-progress-view--fitted 'restore '(:status running :name "notes" :done 1000000 :of 2000000) 23 1))))
     ;; A failure's long words and long error share the line.
     (dolist (width '(24 50 80))
       (let ((line (romacs-progress-view--line 'restore (list :status 'failed :name name :error name) width)))
