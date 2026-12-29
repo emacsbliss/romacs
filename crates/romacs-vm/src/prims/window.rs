@@ -165,6 +165,19 @@ fn apply_window_subtree_expansion(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) 
     }
 }
 
+// Lay combination ROOT out again as SPEC, (AXIS LIMIT (WEIGHT . NODE) ...):
+// AXIS `horizontal' or `vertical', LIMIT the `window-combination-limit' of a
+// new combination (ROOT keeps its own), WEIGHT a positive integer, a child's
+// share of AXIS, and NODE a live window or a combination under ROOT, moved as
+// it is, or a nested SPEC. A combination that ends up on its parent's axis is
+// limited whatever LIMIT says. SPEC names each live window of ROOT once: one
+// that does not signals an error, one whose windows do not fit in ROOT a
+// `user-error', and neither changes anything.
+defsubr! { name = "romacs--rearrange-window-tree", gnu = "romacs:window", effect = Global,
+fn rearrange_window_tree(cx, root: Value, spec: Value) {
+    cx.windows().rearrange_window_tree(root, spec)
+}}
+
 defsubr! { name = "run-window-scroll-functions", gnu = "window.c:3852", effect = Global,
 fn run_window_scroll_functions(cx; optional window: Value) -> Next {
     // GNU passes the hook WINDOW as given, nil when omitted, not the

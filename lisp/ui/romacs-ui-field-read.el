@@ -115,6 +115,18 @@ not as a prompt's words."
           (look (+ start at) (+ start next) (or (get-text-property at 'face lead) 'romacs-ui-muted))
           (setq at next))))))
 
+(defvar-local romacs-ui-field--window nil
+  "In a minibuffer over a field, the window it is in.")
+
+(defun romacs-ui-field--in-window (draw)
+  "Call DRAW, which draws in this minibuffer, with its window selected: what is
+measured is that one's and its frame's, whichever a hook or a timer runs in."
+  (let ((minibuffer (current-buffer)) (window romacs-ui-field--window))
+    (if (or (eq window (selected-window)) (not (window-live-p window))) (funcall draw)
+      ;; Another prompt may be in the window now.
+      (with-selected-window window
+        (with-current-buffer minibuffer (funcall draw))))))
+
 (defvar-local romacs-ui-field--overlays nil "What the input is drawn with.")
 
 (defun romacs-ui-field-overlay (beg end &rest properties)
@@ -160,6 +172,10 @@ that wraps would move what is under it."
 
 (defun romacs-ui-field--draw ()
   "Draw what is typed, or while that is nothing what is said there."
+  (romacs-ui-field--in-window #'romacs-ui-field--draw-here))
+
+(defun romacs-ui-field--draw-here ()
+  "`romacs-ui-field--draw' in the selected window."
   (mapc #'delete-overlay romacs-ui-field--overlays)
   (setq romacs-ui-field--overlays nil)
   (let ((text (minibuffer-contents-no-properties)))
@@ -205,6 +221,10 @@ is said there."
 (defun romacs-ui-field-draw-note ()
   "Say at the right of this input what its reader has for that now, while the
 input is not near it and has nothing else after it, as a message."
+  (romacs-ui-field--in-window #'romacs-ui-field--draw-note-here))
+
+(defun romacs-ui-field--draw-note-here ()
+  "`romacs-ui-field-draw-note' in the selected window."
   (romacs-ui-field--clear-note)
   (unless (romacs-ui-field--told-p)
     (pcase (romacs-ui-field--ask :note)
@@ -258,23 +278,25 @@ another size, as that is once it is laid out."
 (defun romacs-ui-field--refit (window)
   "Have the note out of the way as this minibuffer gets another width, for
 which it may be too long, as the hint may, and go over the field again as the
-text of WINDOW gets another size.  Returns a function that ends this."
+text of WINDOW gets another size.  Returns a function that ends this.
+Between the two `romacs-complete--preview-resize' refits the panel, on the same
+hook: that runs for a window that only moved too, and for no mere selection."
   (let* ((minibuffer (current-buffer))
-         (clear (lambda (_frame)
+         (clear (lambda ()
                   (when (buffer-live-p minibuffer)
                     (with-current-buffer minibuffer (romacs-ui-field--clear-note)))))
-         (draw (lambda (_frame)
+         (draw (lambda ()
                  (when (buffer-live-p minibuffer)
                    (with-current-buffer minibuffer (romacs-ui-field-draw-room)))))
          (zoomed (lambda ()
                    (when (and (window-live-p window) (eq (current-buffer) (window-buffer window)))
                      (run-at-time 0 nil #'romacs-ui-field--zoomed minibuffer window)))))
-    (add-hook 'window-size-change-functions clear -90)
-    (add-hook 'window-size-change-functions draw 90)
+    (add-hook 'window-configuration-change-hook clear -90)
+    (add-hook 'window-configuration-change-hook draw 90)
     (add-hook 'text-scale-mode-hook zoomed)
     (lambda ()
-      (remove-hook 'window-size-change-functions clear)
-      (remove-hook 'window-size-change-functions draw)
+      (remove-hook 'window-configuration-change-hook clear)
+      (remove-hook 'window-configuration-change-hook draw)
       (remove-hook 'text-scale-mode-hook zoomed))))
 
 ;;;; Typing
@@ -381,7 +403,8 @@ Whoever shows another buffer in the window meanwhile tells that of the read
                           romacs-complete-indent (string-width (romacs-ui-field-mark))
                           ;; A term in brackets would look selected.
                           show-paren-mode nil
-                          romacs-ui-field--how how)
+                          romacs-ui-field--how how
+                          romacs-ui-field--window (selected-window))
               (romacs-ui-field--place-over window)
               (setq-local minor-mode-overriding-map-alist
                           (cons (cons 'romacs-ui-field--how romacs-ui-field-map) minor-mode-overriding-map-alist))

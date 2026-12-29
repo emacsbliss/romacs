@@ -230,7 +230,7 @@ the shown hints when FRAME is the root frame."
 
 (defun romacs-popup--hints-follow-hooks (on)
   "Follow window changes while hints show (ON), else not."
-  (dolist (hook '(window-selection-change-functions window-size-change-functions))
+  (dolist (hook '(window-selection-change-functions window-state-change-functions))
     (if on (add-hook hook #'romacs-popup--hints-follow) (remove-hook hook #'romacs-popup--hints-follow))))
 
 (defun romacs-popup--hints-cancel ()
@@ -653,11 +653,11 @@ it shows (ON), else not."
   (if on
       (progn (add-hook 'romacs--key-read-functions #'romacs-popup--card-hide)
              (add-hook 'window-selection-change-functions #'romacs-popup--card-follow)
-             (add-hook 'window-size-change-functions #'romacs-popup--card-follow)
+             (add-hook 'window-state-change-functions #'romacs-popup--card-follow)
              (add-function :after after-focus-change-function #'romacs-popup--card-hide))
     (remove-hook 'romacs--key-read-functions #'romacs-popup--card-hide)
     (remove-hook 'window-selection-change-functions #'romacs-popup--card-follow)
-    (remove-hook 'window-size-change-functions #'romacs-popup--card-follow)
+    (remove-hook 'window-state-change-functions #'romacs-popup--card-follow)
     (remove-function after-focus-change-function #'romacs-popup--card-hide)))
 
 (defun romacs-popup--card-record (prefix title)

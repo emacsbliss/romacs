@@ -187,5 +187,24 @@ their last keys are not cut at the window's edge."
                    (* 2 (+ romacs-layer-margin (plist-get (alist-get 'hints romacs-popup-look) :padding))))
                 (window-body-width window t)))))
 
+;; Defect: what is placed by a window stays behind when that only moves, at the same size.
+(ert-deftest romacs-popup-and-toasts-follow-a-window-that-moves ()
+  (save-window-excursion
+    (delete-other-windows)
+    (split-window)
+    (pcase-dolist (`(,follow ,hooks) '((romacs-popup--hints-follow romacs-popup--hints-follow-hooks)
+                                       (romacs-popup--card-follow romacs-popup--card-hooks)
+                                       (romacs-layer--toast-follow romacs-layer--toast-hooks)))
+      (let ((frames nil))
+        (cl-letf (((symbol-function follow) (lambda (frame) (push frame frames))))
+          (romacs--run-window-change-functions)
+          (unwind-protect
+              (progn
+                (funcall hooks t)
+                (window-layout-flip-topdown)
+                (romacs--run-window-change-functions))
+            (funcall hooks nil))
+          (should (equal frames (list (selected-frame)))))))))
+
 (provide 'romacs-popup-hints-tests)
 ;;; romacs-popup-hints-tests.el ends here

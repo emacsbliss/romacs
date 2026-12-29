@@ -502,7 +502,7 @@ size), when FRAME is the root frame and where they go moved."
 
 (defun romacs-layer--toast-hooks (on)
   "Follow window changes while toasts show (ON), else not."
-  (dolist (hook '(window-selection-change-functions window-size-change-functions))
+  (dolist (hook '(window-selection-change-functions window-state-change-functions))
     (if on (add-hook hook #'romacs-layer--toast-follow) (remove-hook hook #'romacs-layer--toast-follow))))
 
 (defun romacs-layer--toast-stack ()
