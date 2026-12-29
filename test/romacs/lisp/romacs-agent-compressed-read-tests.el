@@ -342,3 +342,127 @@
             (should (string-search "Gap in history"
                                    (prin1-to-string (romacs-agent-service-history--log-page ops session nil earlier)))))
           (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts 0) 1)))))))
+
+(defun romacs-agent-compressed-read--remote (session)
+  "Read SESSION's newest page through the service."
+  (let ((ops (list :index (list nil) :unit-budget 100000 :epoch (lambda (_) 1)
+                   :adapter #'symbol-name :bounded (lambda (evs _) (vconcat (mapcar #'prin1-to-string evs))))))
+    (romacs-agent-service-history-read nil ops session 0 nil 3 100)))
+
+(ert-deftest romacs-agent-compressed-read-sole-failure ()
+  "A gap reaches both public task views even when there are no other messages."
+  (romacs-agent-compressed--with
+    (with-temp-file archive (insert "corrupt"))
+    (dolist (args (list (romacs-mcp--object) (romacs-mcp--object "view" "activity")))
+      (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+        (let ((page (romacs-agent-task-read session args)))
+          (should (string-search "Gap in history" (json-serialize (gethash "items" page))))
+          (should (eq (gethash "historyCut" page) t)))
+        (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts 0) 1))))))
+
+(ert-deftest romacs-agent-compressed-read-zero-byte-archive ()
+  "A missing frame is a failure, even though its on-disk size is zero."
+  (romacs-agent-compressed--with
+    (with-temp-file archive)
+    (let ((romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      (setq chat (romacs-agent-log-chat session))
+      (with-current-buffer chat (should (string-search "Gap in history" (buffer-string))))
+      (should (string-search "Gap in history" (json-serialize (romacs-agent-compressed-read--remote session))))
+      (should (string-search "Gap in history" (json-serialize (romacs-agent-task-read session (romacs-mcp--object)))))
+      (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts 0) 3)))))
+
+(ert-deftest romacs-agent-compressed-read-change-of-form ()
+  "Compression may finish after lookup or the reader's first choice of source."
+  (romacs-agent-compressed--with
+    (let ((copy (romacs-agent-history-path 'codex archive t))
+          (romacs-agent--audit-counts (make-hash-table :test #'equal)))
+      (dolist (stage '(romacs-agent-history--find-from romacs-agent-history-path))
+        (dolist (read '(task remote handoff))
+          (ert-info ((format "%s after %s" read stage))
+            (copy-file copy plain)
+            (let ((original (symbol-function stage)))
+              (cl-letf (((symbol-function stage)
+                         (lambda (&rest args)
+                           (prog1 (apply original args)
+                             (when (file-exists-p plain) (delete-file plain))))))
+                (let ((reply (pcase read
+                               ('task (romacs-agent-task-read session (romacs-mcp--object)))
+                               ('remote (romacs-agent-compressed-read--remote session))
+                               ('handoff (romacs-agent-handoff-native-items session)))))
+                  (should-not (file-exists-p plain))
+                  (should (string-search "Last reply" (prin1-to-string reply)))))))))
+      (should (zerop (hash-table-count romacs-agent--audit-counts))))))
+
+(ert-deftest romacs-agent-compressed-read-no-file ()
+  "No file yet, or gone after lookup, is distinct from a broken archive."
+  (romacs-agent-compressed--with
+    (let ((romacs-agent--audit-counts (make-hash-table :test #'equal))
+          (resolve (symbol-function 'romacs-agent-history-path)))
+      (cl-letf (((symbol-function 'romacs-agent-history-path)
+                 (lambda (&rest args)
+                   (prog1 (apply resolve args) (when (file-exists-p archive) (delete-file archive))))))
+        (let ((event (caar (romacs-agent-task-read-events session))))
+          (should (eq (plist-get event :type) 'gap))
+          (should (string-search "log missing" (plist-get event :text)))))
+      (should-not (file-exists-p archive))
+      (setq chat (romacs-agent-log-chat session))
+      (with-current-buffer chat (should-not (string-search "Gap in history" (buffer-string))))
+      (should (equal (gethash "units" (romacs-agent-compressed-read--remote session)) []))
+      (should (equal (gethash "items" (romacs-agent-task-read session (romacs-mcp--object))) []))
+      (should (zerop (hash-table-count romacs-agent--audit-counts))))))
+
+(ert-deftest romacs-agent-compressed-read-refresh-after-compression ()
+  "The previous view's stamp cannot decide which file to read."
+  (romacs-agent-compressed--with
+    (with-temp-file plain (insert "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Before\"}}\n"))
+    (setq view (romacs-agent-history-open (list :harness 'codex :path plain :title "Saved" :id id :cwd root)))
+    (with-current-buffer view
+      (should (string-search "Before" (buffer-string)))
+      (let ((resolve (symbol-function 'romacs-agent-history-path)))
+        (cl-letf (((symbol-function 'romacs-agent-history-path)
+                   (lambda (&rest args)
+                     (prog1 (apply resolve args) (when (file-exists-p plain) (delete-file plain))))))
+          (romacs-agent-history-refresh t)))
+      (should (string-search "Last reply" (buffer-string)))
+      (delete-file archive)
+      (romacs-agent-history-refresh t)
+      (should (string-search "Last reply" (buffer-string))))))
+
+(ert-deftest romacs-agent-compressed-read-redraw-hole ()
+  "A record between the snapshot and the unpack precedes those heard during it."
+  (dolist (expired '(nil t))
+    (romacs-agent-compressed--with
+      (let* ((unpack (symbol-function 'romacs-agent-codex-history--unpack))
+             (snap (list :meta (romacs-mcp--object "seq" 5 "state" "running")))
+             (text (if expired "Last reply" "Reply six"))
+             (six (list :type 'error :text text :seq 6 :last t))
+             (seven '(:type error :text "Reply seven" :seq 7 :last t))
+             (latest (list :meta (romacs-mcp--object "seq" 7 "firstSeq" (if expired 7 6))
+                           :records (if expired (list seven) (list six seven))))
+             refresh)
+        (setq chat (romacs-agent-log-chat session))
+        (with-current-buffer chat
+          (romacs-agent-log--wait)
+          (setf (romacs-agent-seq session) 6)
+          (romacs-agent-log--on-event session six)
+          (cl-letf (((symbol-function 'romacs-agent--fetch-ring)
+                     (lambda (_ query _wait)
+                       (should (equal query '(:after 5 :upto 7)))
+                       latest))
+                    ((symbol-function 'romacs-agent-log-ring-await)
+                     (lambda (_ then) (setq refresh then)))
+                    ((symbol-function 'romacs-agent-codex-history--unpack)
+                     (lambda (path)
+                       (setf (romacs-agent-seq session) 7)
+                       (romacs-agent-log--on-event session seven)
+                       (romacs-agent-log--on-event session seven)
+                       (when expired (setf (romacs-agent-state session) 'detached))
+                       (romacs-agent-log--on-event session '(:type error :text "Local notice"))
+                       (funcall unpack path))))
+            (romacs-agent-log--redraw-session session snap))
+          (when expired (should refresh) (funcall refresh latest))
+          (dolist (line (list text "Reply seven" "Local notice"))
+            (should (= (how-many line (point-min) (point-max)) 1)))
+          (should (< (string-search text (buffer-string)) (string-search "Reply seven" (buffer-string))))
+          (should (= romacs-agent-log--seq 7))
+          (should-not romacs-agent-log--awaited))))))

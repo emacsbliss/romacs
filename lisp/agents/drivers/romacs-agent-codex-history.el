@@ -116,14 +116,9 @@ With COMPRESSED, look only for compressed files."
   "Prepare the selected SOURCE for an immediate read."
   (let ((plain (romacs-agent-codex-history--plain source)))
     (if (equal plain source) plain
-      ;; Resume can remove the archive before the worker opens it, or
-      ;; create a newer plain file while the worker is unpacking.
-      (condition-case err
-          (let ((copy (romacs-agent-codex-history--unpack source)))
-            (if (file-exists-p plain) plain copy))
-        (error (cond ((file-exists-p plain) plain)
-                     ((eq (car err) 'romacs-agent-history-unreadable) (signal (car err) (cdr err)))
-                     (t (signal 'romacs-agent-history-unreadable (list (error-message-string err))))))))))
+      ;; Resume can publish a newer plain file while the worker unpacks.
+      (let ((copy (romacs-agent-codex-history--unpack source)))
+        (if (file-exists-p plain) plain copy)))))
 
 (defun romacs-agent-codex-history--day (id)
   "The folder of the day thread ID, a version 7 UUID, was made; else nil."

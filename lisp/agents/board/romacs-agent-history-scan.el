@@ -33,6 +33,68 @@ its instructions before the first prompt.")
 (defvar romacs-agent-history--listing nil
   "The transcripts the last listing described, newest first per directory.")
 
+;;; Resolving a transcript
+
+(defun romacs-agent-history--source-logs (harness logs)
+  "Pair each current source of HARNESS's LOGS with its exact end, if any."
+  (mapcar (lambda (entry)
+            (let ((path (if (consp entry) (car entry) entry)))
+              (cons (romacs-agent-history-path harness path) (and (consp entry) (cdr entry)))))
+          logs))
+
+(defun romacs-agent-history--access (read sources use)
+  "Prepare SOURCES using READ, then call USE on the decoded files."
+  (let (files file source attrs)
+    (condition-case err
+        (progn
+          (pcase-dolist (`(,path . ,end) sources)
+            (setq source path
+                  file (if read (funcall read path) path)
+                  attrs (file-attributes file))
+            (unless (and attrs (file-readable-p file))
+              (signal 'romacs-agent-history-unreadable '("Transcript is unavailable")))
+            (when (and read end (> end (file-attribute-size attrs)))
+              (signal 'romacs-agent-history-unreadable '("History is shorter than its recorded end")))
+            (push (cons file end) files))
+          (funcall use (nreverse files) source attrs))
+      (error
+       ;; Only a single-file run can use a temporary copy.
+       (cond ((and read file (not (equal file source)) (not (file-exists-p file)))
+              (signal 'romacs-agent-history-evicted (list (error-message-string err))))
+             ((and read (not (eq (car err) 'romacs-agent-history-unreadable)))
+              (signal 'romacs-agent-history-unreadable (list (error-message-string err))))
+             (t (signal (car err) (cdr err))))))))
+
+(defun romacs-agent-history-access (harness logs use)
+  "Resolve HARNESS's LOGS at use, preferring the writable file to its archive.
+Ends count decoded bytes, zero means no prefix. Retry once on a change
+of form or eviction. A vanished log returns nil unless a decoded prefix
+was promised. Call USE with files, newest source and decoded attributes."
+  (when logs
+    (let ((read (romacs-agent-history--get harness :read-path))
+          (sources (romacs-agent-history--source-logs harness logs)))
+      (condition-case err
+          (romacs-agent-history--access read sources use)
+        (error
+         (let ((now (romacs-agent-history--source-logs harness logs)))
+           (cond ((cl-loop for (path . end) in now
+                           thereis (and (not (file-exists-p path)) (not (and read end (> end 0))))) nil)
+                 ((or (not (equal sources now)) (eq (car err) 'romacs-agent-history-evicted))
+                  (romacs-agent-history--access read now use))
+                 (t (signal (car err) (cdr err))))))))))
+
+(defun romacs-agent-history-inspect (harness path)
+  "Return (FILE . ATTRIBUTES) for HARNESS's PATH, or nil when gone."
+  (romacs-agent-history-access harness (list path) (lambda (files _ attrs) (cons (caar files) attrs))))
+
+(defun romacs-agent-history-required-file (harness path)
+  "Inspect HARNESS's PATH before importing it, counting and signalling failure."
+  (romacs-agent-history-require
+   (romacs-agent-history-read-segment
+    harness (lambda ()
+              (or (romacs-agent-history-inspect harness path)
+                  (signal 'romacs-agent-history-unreadable '("Transcript not found")))))))
+
 ;;; Listing
 
 (defun romacs-agent-history--find-from (harness dir id cwd)

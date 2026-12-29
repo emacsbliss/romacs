@@ -65,20 +65,20 @@ an imported session's own turns know better."
          (path (romacs-agent-history-path (plist-get item :harness) (plist-get item :path)))
          (attrs (file-attributes path))
          (stamp (list path (file-attribute-size attrs) (file-attribute-modification-time attrs))))
-    (cond ((and previous (not (and attrs (file-readable-p path))))
-           (message "Cannot read %s. Keeping the last transcript" path))
-          ((or force (not (equal stamp previous)))
-           (let (read)
-             (unwind-protect
-                 (progn
-                   (setq read (romacs-agent-log-prepare-imported session (list :path path) t))
-                   ;; Even a forced refresh installs a fresh stamp. Discard
-                   ;; a read superseded while the worker was running.
-                   (when (and (eq buffer (current-buffer)) (eq session romacs-agent-log--session)
-                              (eq item romacs-agent-history--item) (eq previous romacs-agent-history--stamp))
-                     (let ((inhibit-quit t))
-                       (romacs-agent-history--replace session read stamp))))
-               (romacs-agent-log-release-unclaimed buffer (cadr read))))))))
+    (when (or force (not (equal stamp previous)))
+      (let (read)
+        (unwind-protect
+            (progn
+              (setq read (romacs-agent-log-prepare-imported session (list :path path) t))
+              ;; Even a forced refresh installs a fresh stamp. Discard
+              ;; a read superseded while the worker was running.
+              (when (and (eq buffer (current-buffer)) (eq session romacs-agent-log--session)
+                         (eq item romacs-agent-history--item) (eq previous romacs-agent-history--stamp))
+                (cond (read (let ((inhibit-quit t))
+                              (romacs-agent-history--replace session read stamp)))
+                      (previous (message "Cannot read %s. Keeping the last transcript" path))
+                      (t (user-error "%s is gone" (abbreviate-file-name path))))))
+          (romacs-agent-log-release-unclaimed buffer (cadr read)))))))
 
 (defvar-keymap romacs-agent-history-text-map
   :doc "Keys of a harness transcript's text: a chat's, but read-only."

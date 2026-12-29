@@ -113,7 +113,7 @@
              (page (romacs-agent-service-history--read-transcript ops session runs nil nil -1)))
         (should (= (plist-get (car runs) :end) (plist-get item :size)))
         (should (string-search "Last reply" (prin1-to-string (plist-get page :units))))
-        (should (equal (caar (plist-get (car runs) :files)) archive)))
+        (should (equal (caar (plist-get (car runs) :files)) plain)))
       (setq view (romacs-agent-history-open item))
       (with-current-buffer view (should (string-search "Last reply" (buffer-string))))
       (should-not (file-exists-p plain))
@@ -189,11 +189,13 @@
           (romacs-agent--audit-counts (make-hash-table :test #'equal)))
       ;; A complete zstd frame holding zero bytes.
       (write-region (unibyte-string 40 181 47 253 32 0 1 0 0) nil archive nil 'silent)
-      (should (string-search "Gap in history" (prin1-to-string (romacs-agent-task-read-events session))))
-      (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 1))
+      (let ((page (romacs-agent-task-read session (romacs-mcp--object))))
+        (should (equal (gethash "items" page) []))
+        (should (eq (gethash "historyCut" page) :false)))
+      (should (equal (romacs-agent-history-events 'codex (list :path plain)) '(nil)))
       (setq chat (romacs-agent-log-chat session))
-      (with-current-buffer chat (should (string-search "Gap in history" (buffer-string))))
-      (should (= (gethash '(codex "unreadable") romacs-agent--audit-counts) 2)))))
+      (with-current-buffer chat (should-not (string-search "Gap in history" (buffer-string))))
+      (should (zerop (hash-table-count romacs-agent--audit-counts))))))
 
 (ert-deftest romacs-agent-compressed-resumed-before-unpack ()
   (romacs-agent-compressed--with
