@@ -17,6 +17,8 @@
 ;; C-x 4's reader is held in place until its suffix queues behind that key.
 ;; Scenario `close-prompt' has one frame, over unsaved text: F6 prompts, and
 ;; F7 in the prompt waits on the gated child while the window is closed.
+;; In `spoiled' F7 has tab captions leave the first frame at each redisplay
+;; that draws it, F8 changes its text and has them do so once more.
 
 (setq inhibit-startup-screen t
       initial-scratch-message nil
@@ -676,6 +678,40 @@ eval chip's claim and chip."
                            (call-process "sh" nil nil nil nf-gate-script nf-dir)))
     (read-from-minibuffer "nf-answer:" nil map)))
 
+(defvar nf-spoils 0 "How many more redisplays of frame 1 its captions leave.")
+(defvar nf-drawing-first nil "Whether this redisplay selected frame 1.")
+
+(defun nf-spoiling-captions ()
+  "Tab captions that leave frame 1 for frame 2 while it is drawn."
+  (when (and (> nf-spoils 0) (eq (selected-frame) nf-frame-1) nf-drawing-first)
+    (setq nf-spoils (1- nf-spoils) nf-drawing-first nil)
+    (select-frame nf-frame-2)
+    (nf-write-whole "spoiled" (nf-kv `(("left" . ,nf-spoils)))))
+  "tabs")
+
+(defun nf-draw-first (_windows)
+  "While frames are to be spoiled, have the redisplay draw frame 1."
+  (when (setq nf-drawing-first (> nf-spoils 0)) (select-frame nf-frame-1)))
+
+(defun nf-cmd-spoil ()
+  "Spoil each redisplay from when the key is up.
+No timer is left to wake the loop."
+  (interactive)
+  (fset 'romacs--tab-bar-string #'nf-spoiling-captions)
+  (dolist (frame (list nf-frame-1 nf-frame-2)) (set-frame-parameter frame 'tab-bar-lines 1))
+  (run-at-time 0.5 nil
+               (lambda ()
+                 (setq timer-list nil timer-idle-list nil
+                       pre-redisplay-function #'nf-draw-first
+                       nf-spoils 1000000)
+                 (force-window-update))))
+
+(defun nf-cmd-spoil-once ()
+  "Change frame 1's text, and spoil its next frame alone."
+  (interactive)
+  (setq nf-spoils 1)
+  (with-current-buffer nf-buf-1 (goto-char (point-max)) (insert "late")))
+
 (defun nf-cmd-exit ()
   "Terminate the test editor cleanly."
   (interactive)
@@ -725,9 +761,10 @@ eval chip's claim and chip."
                                    ((equal nf-scenario "progress") #'nf-cmd-progress)
                                    ((equal nf-scenario "caption") #'nf-cmd-caption)
                                    ((equal nf-scenario "failure") #'nf-cmd-window-failed)
+                                   ((equal nf-scenario "spoiled") #'nf-cmd-spoil)
                                    ((equal nf-scenario "eval") #'nf-cmd-hide-first)
                                    (t #'nf-cmd-delete-frame-1)))
-        (global-set-key [f8] #'nf-cmd-sync)
+        (global-set-key [f8] (if (equal nf-scenario "spoiled") #'nf-cmd-spoil-once #'nf-cmd-sync))
         (global-set-key [f9] #'nf-cmd-exit)
         (nf-write-whole
          "ready"

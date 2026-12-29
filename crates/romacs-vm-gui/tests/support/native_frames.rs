@@ -22,7 +22,7 @@ const XK_ALT_L: u32 = 0xffe9;
 const XK_RETURN: u32 = 0xff0d;
 const XK_F6: u32 = 0xffc3;
 const XK_F7: u32 = 0xffc4;
-const XK_F8: u32 = 0xffc5;
+pub const XK_F8: u32 = 0xffc5;
 const XK_F9: u32 = 0xffc6;
 /// W-F12 asks labwc to close the focused window, as a user's binding would.
 const LABWC_CONFIG: &str = concat!(
@@ -89,13 +89,16 @@ impl X11Driver {
         let (display, authority) = super::display_test::x11_display_and_authority(session);
         let (conn, screen) = super::display_test::connect_x11(display, &authority).expect("connect isolated Xvfb");
         conn.xtest_get_version(2, 2).expect("query XTEST").reply().expect("XTEST available on Xvfb");
+        // A key held is one event.
+        let still = xproto::ChangeKeyboardControlAux::new().auto_repeat_mode(xproto::AutoRepeatMode::OFF);
+        conn.change_keyboard_control(&still).expect("no key repeat").check().expect("no key repeat check");
         let min_keycode = conn.setup().min_keycode;
         let count = conn.setup().max_keycode - min_keycode + 1;
         let map = conn.get_keyboard_mapping(min_keycode, count).expect("keyboard mapping").reply().expect("keymap reply");
         Self { conn, screen, min_keycode, per_keycode: usize::from(map.keysyms_per_keycode), keysyms: map.keysyms }
     }
 
-    fn keycode(&self, keysym: u32) -> u8 {
+    pub fn keycode(&self, keysym: u32) -> u8 {
         self.keycode_at(keysym, 0)
     }
 
@@ -165,7 +168,7 @@ impl X11Driver {
         thread::sleep(Duration::from_millis(10));
     }
 
-    fn fake_key(&self, keycode: u8, pressed: bool) {
+    pub fn fake_key(&self, keycode: u8, pressed: bool) {
         let kind = if pressed { xproto::KEY_PRESS_EVENT } else { xproto::KEY_RELEASE_EVENT };
         self.conn.xtest_fake_input(kind, keycode, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0).expect("XTEST").check().expect("XTEST check");
         let _ = self.conn.get_input_focus().expect("sync X11").reply();
