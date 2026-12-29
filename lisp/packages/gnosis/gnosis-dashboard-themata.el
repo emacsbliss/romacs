@@ -357,16 +357,6 @@ so even a filtered page can resume from its last examined row."
             (when change (funcall change changed))))
     sql))
 
-(defun gnosis-dashboard--existing-themata (db ids)
-  "Keep the ordered IDS still in DB, independently of any display filter."
-  (if (or (null ids) (eq ids 'all)) ids
-    (mapcar #'car
-            (sqlite-select db "SELECT j.value FROM json_each(?) j
-                               CROSS JOIN themata t ON t.id = j.value
-                               JOIN scheduler_state s ON s.thema_id = t.id
-                               ORDER BY j.rowid"
-                           (list (gnosis-dashboard--json-ids ids))))))
-
 (defun gnosis-dashboard--themata-source (db ids marks)
   "Refresh the requested IDS and MARKS in DB, retaining hidden marks."
   (let* ((ids (gnosis-dashboard--existing-themata db ids))
@@ -509,7 +499,7 @@ Select RESTORE-ID directly, even when it is beyond the first page."
   (setq gnosis-dashboard--history nil))
 
 (defun gnosis-dashboard-bulk-link ()
-  "Bulk link string in marked or all displayed themata."
+  "Link a string in marked themata or every thema matching the view."
   (interactive nil gnosis-dashboard-themata-mode)
   (let* ((owner (gnosis-dashboard--command-owner))
          (ids (gnosis-dashboard--target-ids t))

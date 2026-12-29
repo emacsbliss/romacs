@@ -48,7 +48,7 @@
     (forward-line (- current-line 1))))
 
 (defun gnosis-dashboard-bulk-rename-tags ()
-  "Bulk-rename visible marked (or all displayed) tags via regex.
+  "Rename marked tags or every tag matching the view via regex.
 Prompts for a regex pattern and replacement string, previews
 which tags will be renamed (and how many will merge), then
 applies via `gnosis--tag-rename-batch'.
@@ -128,7 +128,7 @@ to the canonical form via `gnosis--tag-rename-batch'."
 	(gnosis-dashboard-output-tags)))))
 
 (defun gnosis-dashboard-delete-tag (&optional tag)
-  "Delete TAG or visible marked tags from all themata.
+  "Delete TAG or marked tags matching the view from all themata.
 Keep marks on cancellation or mutation failure."
   (interactive)
   (let ((owner (gnosis-dashboard--command-owner))
@@ -143,7 +143,7 @@ Keep marks on cancellation or mutation failure."
       (gnosis-dashboard-return))))
 
 (defun gnosis-dashboard-suspend-tag (&optional tag)
-  "Suspend themata of TAG or visible marked tags.
+  "Suspend themata of TAG or marked tags matching the view.
 Keep marks on cancellation or mutation failure."
   (interactive)
   (let* ((owner (gnosis-dashboard--command-owner))
