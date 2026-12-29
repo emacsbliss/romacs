@@ -84,6 +84,8 @@ instances) is derived again when it changes.")
       caller validates and commits the switch;
   :compact-input   `prompt' for a native /compact prompt, or a function of
       the journaled input returning a dedicated wire request.
+  :slash-commands   record a leading slash on the wire so the history
+      reader can distinguish commands from literal command markup;
   :idle-compact-prompt TEXT   optional: a prompt that compacts the
       harness's conversation while its prompt cache is warm;
   :scrub NAMES   variables it sets for the commands it runs (its own
@@ -168,6 +170,10 @@ instances) is derived again when it changes.")
       `approval' carries :approval-wire, the pending request to keep
       before delivery.  `answered' removes it; `approval-withdrawn'
       removes it silently.  Both identify it with :request-id;
+  :tail-answer (SESSION RECORDS)   optional: recover the reply preceding
+      a partial journal tail when RECORDS contain only its completion;
+  :automatic-requests (OWED)   the host tracks automatic requests too.
+      When it reports none left, return only the local steps still OWED;
   :reset-on-attach PLIST   optional: driver state updates applied after
       replay, before observers run or queued messages can be sent;
   :next (SESSION)   its next object to write (from
@@ -175,6 +181,8 @@ instances) is derived again when it changes.")
       it owes (an answer to its harness's request); :ready once started
       up, or nil to wait for an answer; absent, it is ready at launch.
       Messages wait until ready;
+  :resumes-turn   on a resume without a message, the harness can reopen
+      an interrupted turn before the first input;
   :resume-environment ENTRIES   added to its environment on a resume, but
       not for a message, which it then reads first (`romacs-agent-resume');
   :streamed-skip ()   optional: called in a buffer of journal lines, a
@@ -182,6 +190,10 @@ instances) is derived again when it changes.")
       what a whole record among them says again (Claude's `stream_event'
       deltas before their `assistant' record): a chat's replay passes
       over it unparsed (`romacs-agent--read-journal');
+  :model-quota-p (MODEL)   optional: limits apply to the selected model
+      even when the refusal omits it.  Return whether recovery needs
+      evidence from a quota window for MODEL.  Otherwise only a model
+      named in the refusal requires that evidence;
   :usage (HOME CALLBACK)   optional: ask, asynchronously, the usage of
       the account configured at HOME (its configuration directory,
       absolute), without a turn: CALLBACK is called once with a
@@ -217,6 +229,8 @@ instances) is derived again when it changes.")
       conversation as it stands, by the harness's own fork (its options'
       :fork, the source's native id): whether SESSION's next run forks its
       source again, having no conversation of its own yet;
+  :fork-needs-input-p (SESSION)   optional: its native transcript needs a
+      message before SESSION can serve as the source of a fork;
   :rollback (SESSION RECORDS REQUEST)   how SESSION's conversation goes
       back to before prompt REQUEST, RECORDS its journal's live records
       (`romacs-agent--live-records'): a line to write its live harness, or
@@ -235,6 +249,8 @@ instances) is derived again when it changes.")
       nil when the harness names it as it starts.  A driver may fold
       :renew-block (NATIVE . REASON) into its state to keep an unfinished
       conversation on its own native id, or nil to clear the block;
+  :checkpoint-request (SESSION METHOD PARAMS PURPOSE)   optional: send a
+      cooperative renewal RPC and return its request id;
   :manual-renew-only   non-nil leaves automatic compaction to the
       harness while still allowing explicitly requested renewal;
   :conversation-files (HOME SESSION)   the files, relative to its
@@ -255,7 +271,8 @@ instances) is derived again when it changes.")
   :external-reply-line (ADDRESS)   optional: reply instruction line for an
       external peer at ADDRESS on this harness;
   :history PLIST   optional transcript reader.  :files (DIRECTORY LIMIT)
-      returns (PATH SIZE MTIME) rows. :source-path (PATH) follows a
+      returns (PATH SIZE MTIME) rows, or set :files to `native' for the
+      VM's transcript scan and description. :source-path (PATH) follows a
       saved file across compression and resume. :read-path (SOURCE) returns a
       temporary path for reading only; :plain-path (SOURCE) the path
       written on resume; :import-paths (SOURCE) lists the names under which
