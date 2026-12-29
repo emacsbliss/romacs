@@ -86,6 +86,34 @@
     (should-not (romacs-agent-board-card--place '(900 880 10 25) '(left 6 40 590) 12))
     (should-not (romacs-agent-board-card--place '(1400 150 10 25) '(left 6 40 590) 12))))
 
+;; Defects: the last of seven workers cut in half, since the air between two
+;; is painted higher than it was counted; a card measured again at each tick.
+(ert-deftest romacs-agent-board-card-is-as-high-as-it-is-painted ()
+  (let ((buffer (get-buffer-create romacs-agent-board-card--buffer)) (measured 0) shown)
+    (cl-letf (((symbol-function 'make-frame) #'romacs--create-frame)
+              ((symbol-function 'romacs-agent-board-card--beside-drawer-p) #'always)
+              ((symbol-function 'romacs-popup-show) (lambda (&rest args) (setq shown (plist-get (cddr args) :lines))))
+              ((symbol-function 'romacs-agent-board-workers)
+               (lambda (_) (cl-loop for i from 1 to 7 collect (list :key 'working :subagent t :title (format "Worker %d" i)))))
+              ;; A line of 25 pixels is 34 high with the air's space in it.
+              ((symbol-function 'buffer-text-pixel-size)
+               (lambda (buffer &rest _)
+                 (cl-incf measured)
+                 (with-current-buffer buffer
+                   (let ((tall (cl-count 'romacs-ui-row-tall (number-sequence (point-min) (1- (point-max)))
+                                         :key (lambda (at) (get-text-property at 'face)))))
+                     (cons 30 (+ (count-lines (point-min) (point-max)) (* tall 0.36))))))))
+      (unwind-protect
+          (cl-flet ((lines (text room) (setq shown nil) (romacs-agent-board-card--draw text (list 600 40 50 room)) shown))
+            (let ((workers (romacs-agent-board-card--workers nil 48 40)))
+              (should (= (lines workers 40) 18))
+              ;; As it was, it is neither measured nor shown again.
+              (should-not (lines workers 40))
+              (should (= measured 1))
+              (should (= (lines workers 12) 12))
+              (should (= (lines "one line" 40) romacs-agent-board-card--rest-lines))))
+        (kill-buffer buffer)))))
+
 ;; Defects: a request of a megabyte wrapped whole at each key and tick; one
 ;; cut there with no sign that more follows.
 (ert-deftest romacs-agent-board-card-reads-no-more-than-it-shows ()

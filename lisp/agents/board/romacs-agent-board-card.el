@@ -14,7 +14,6 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'subr-x)
-(require 'text-property-search)
 (require 'romacs-agent-board-now)
 (require 'romacs-agent-board-row)
 (require 'romacs-agent-board-view)
@@ -240,14 +239,6 @@ the card has none to show or something else floats over the board."
                   ((not (assq window romacs-agent-board--lost))))
         (romacs-agent-board--fresh row)))))
 
-(defun romacs-agent-board-card--height ()
-  "How many plain lines the card's text is high, its higher ones counted so."
-  (save-excursion
-    (goto-char (point-min))
-    (let ((high 0))
-      (while (text-property-search-forward 'face 'romacs-ui-row-tall t) (cl-incf high))
-      (+ (count-lines (point-min) (point-max)) (ceiling (* 0.3 high))))))
-
 (defun romacs-agent-board-card--draw (text place)
   "Show TEXT at PLACE, touching nothing that is as it was."
   (pcase-let ((`(,left ,top ,columns ,lines) place) (buffer (get-buffer-create romacs-agent-board-card--buffer)))
@@ -259,7 +250,7 @@ the card has none to show or something else floats over the board."
         (put 'romacs-agent-board-card--draw 'place place)
         (romacs-popup-show 'card buffer :anchor (cons left top) :columns columns
                            :lines (min lines (max romacs-agent-board-card--rest-lines
-                                                  (romacs-agent-board-card--height))))))))
+                                                  (cdr (romacs-layer-text-size buffer columns lines)))))))))
 
 (defun romacs-agent-board-card--page (row place)
   "The text of ROW's card at PLACE, clear of its edges.
