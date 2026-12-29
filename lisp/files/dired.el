@@ -4852,14 +4852,14 @@ Return nil where none does, at the end."
                 (zerop (forward-line step)) (not (eobp))))
     (unless hidden (dired-move-to-filename))))
 
-(defun dired--settle-mark (start)
-  "Go on from START, the line a marking began in, to the next file.
+(defun dired--settle-mark (start step)
+  "Go on from START, the line a marking began in, by STEP to the next file.
 Another mark on a heading would mark its whole directory.  Past the last
 file go back to it, as the movement commands do.  A keyboard macro stays
 there, and fails at its next mark."
-  (cond ((dired--seek-file 1))
-        ((= start (point)) (romacs-list-stop 1))
-        ((and dired-movement-style (not executing-kbd-macro)) (dired--seek-file -1))))
+  (cond ((dired--seek-file step))
+        ((= start (point)) (romacs-list-stop step))
+        ((and dired-movement-style (not executing-kbd-macro)) (dired--seek-file (- step)))))
 
 (defun dired-mark (arg &optional interactive)
   "Mark the file at point in the Dired buffer.
@@ -4890,7 +4890,7 @@ this subdir."
                     (line-end-position)
                   (line-beginning-position)))))))
    ;; Mark subdir files from the subdir headerline.
-   ((dired-get-subdir)
+   ((and (>= (prefix-numeric-value arg) 0) (dired-get-subdir))
     (save-excursion (dired-mark-subdir-files)))
    ;; Mark the current (or next ARG) files.
    (t
@@ -4898,17 +4898,18 @@ this subdir."
       (dired-repeat-over-lines
        (prefix-numeric-value arg)
        (lambda ()
-         (when (or (not (looking-at-p dired-re-dot))
-                   (not (dired--hidden-p))
-                   ;; Don't skip symlinks to ".", "..", etc.
-                   (save-excursion
-                     (re-search-forward
-                      dired-permission-flags-regexp nil t)
-                     (eq (char-after (match-beginning 1)) ?l))
-                   (not (equal dired-marker-char dired-del-marker)))
+         (when (and (not (dired-between-files)) ; Going up can end on a heading.
+                    (or (not (looking-at-p dired-re-dot))
+                        (not (dired--hidden-p))
+                        ;; Don't skip symlinks to ".", "..", etc.
+                        (save-excursion
+                          (re-search-forward
+                           dired-permission-flags-regexp nil t)
+                          (eq (char-after (match-beginning 1)) ?l))
+                        (not (equal dired-marker-char dired-del-marker))))
            (delete-char 1)
            (insert dired-marker-char))))
-      (when interactive (dired--settle-mark start))))))
+      (when interactive (dired--settle-mark start (if (< (prefix-numeric-value arg) 0) -1 1)))))))
 
 (defun dired-unmark (arg &optional interactive)
   "Unmark the file at point in the Dired buffer.

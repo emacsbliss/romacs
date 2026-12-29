@@ -133,7 +133,8 @@
               ;; One repeated until it fails has to end.
               (pcase-dolist (`(,key . ,end) `(("n" . end-of-buffer) ("p" . beginning-of-buffer)
                                               ,@(when (derived-mode-p 'dired-mode)
-                                                  '((">" . end-of-buffer) ("<" . beginning-of-buffer) ("m" . end-of-buffer)))))
+                                                  `((">" . end-of-buffer) ("<" . beginning-of-buffer) ("m" . end-of-buffer)
+                                                    (,(kbd "DEL") . beginning-of-buffer)))))
                 (goto-char (point-max))
                 (forward-line -1)
                 (ert-info ((format "%s in a macro in %s" key major-mode))
@@ -173,6 +174,13 @@ heading, where another marked all of that directory."
                 (dired-unmark-all-marks)
                 (dired-goto-subdir (expand-file-name "a" dir))
                 (romacs-list-select-tests--press "m")
+                (should (equal (funcall marked) '("a/1" "a/2")))
+                ;; Up from the first file: no heading is marked, no directory unmarked.
+                (dired-goto-file (expand-file-name "a" dir))
+                (romacs-list-select-tests--press "d" -9)
+                (should-not (save-excursion (goto-char (point-min)) (re-search-forward "^D" nil t)))
+                (dotimes (_ 3) (romacs-list-select-tests--press "DEL"))
+                (should (equal (dired-get-filename t) "a"))
                 (should (equal (funcall marked) '("a/1" "a/2"))))
             (kill-buffer)))))))
 
