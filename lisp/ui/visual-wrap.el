@@ -146,9 +146,20 @@ members of `visual-wrap--safe-display-specs' (which see)."
      (t
       ""))))
 
+(defvar-local visual-wrap-line-prefix-function nil
+  "What gives the text a line's own begins after, a string or nil for none.
+It is called at the line's start.  The later rows of the line stand in as
+far as the string is wide where it is shown, `display' and faces counted.
+Without one, `fill-match-adaptive-prefix' says it.")
+
+(defconst visual-wrap--spaces (make-hash-table :test #'equal)
+  "The space `wrap-prefix' of each width, itself its key.
+Redisplay reads a prefix once however many lines have it, by `eq'.")
+
 (defun visual-wrap--apply-to-line ()
   "Apply visual-wrapping properties to the logical line starting at point."
-  (when-let* ((first-line-prefix (fill-match-adaptive-prefix))
+  (when-let* ((first-line-prefix (funcall (or visual-wrap-line-prefix-function
+                                              #'fill-match-adaptive-prefix)))
               (next-line-prefix (visual-wrap--content-prefix
                                  first-line-prefix)))
     (put-text-property
@@ -162,8 +173,9 @@ members of `visual-wrap--safe-display-specs' (which see)."
          ;; negative `visual-wrap-extra-indent' makes the sum negative,
          ;; the display engine clamps the stretch width to zero
          ;; (xdisp.c), so the continuation starts at the left margin.
-         `(space :align-to (+ (,next-line-prefix)
-                              (,visual-wrap-extra-indent . width)))
+         (let ((space `(space :align-to (+ (,next-line-prefix)
+                                           (,visual-wrap-extra-indent . width)))))
+           (with-memoization (gethash space visual-wrap--spaces) space))
        ;; String prefix (e.g. `> ', `;;; '): adjust for extra
        ;; indent in characters, then use the string directly.
        (visual-wrap--adjust-prefix next-line-prefix)))))
@@ -221,11 +233,21 @@ by `visual-wrap-extra-indent'."
         (propertize prefix 'face face)
       prefix)))
 
-(defun visual-wrap--remove-properties (start end)
-  "Remove visual wrapping text properties from START to END."
-  ;; Remove `wrap-prefix' related properties from any lines with
-  ;; prefixes we detected.
-  (remove-text-properties start end '(wrap-prefix nil)))
+(defun visual-wrap--remove-properties (start end &optional string)
+  "Remove visual wrapping text properties from START to END.
+They are the current buffer's, or STRING's.  Text with a `line-prefix' has
+the `wrap-prefix' of whoever gave it that (`org-indent-mode', a box of
+code), and keeps it."
+  (while (< start end)
+    (let ((next (next-single-property-change start 'line-prefix string end)))
+      (unless (get-text-property start 'line-prefix string)
+        (remove-text-properties start next '(wrap-prefix nil) string))
+      (setq start next))))
+
+(defun visual-wrap--remove-from-string (string)
+  "STRING, copied from a buffer that shows it wrapped, without our prefixes."
+  (visual-wrap--remove-properties 0 (length string) string)
+  string)
 
 (defun visual-wrap-prefix-function (beg end)
   "Indent the region between BEG and END with visual filling."
@@ -247,7 +269,8 @@ by `visual-wrap-extra-indent'."
         ;; If so, we can apply our visual wrapping properties to this
         ;; line and continue to the next line.
         (progn
-          (visual-wrap--apply-to-line)
+          (unless (get-text-property (point) 'line-prefix)
+            (visual-wrap--apply-to-line))
           (forward-line))
       ;; Otherwise, skip ahead until the end of any unsafe display
       ;; properties.  NOTE: We do this out of an abundance of caution to
@@ -281,8 +304,15 @@ To enable this minor mode across all buffers, enable
         ;; of the hook (bug#15155).
         (add-hook 'jit-lock-functions
                   #'visual-wrap-prefix-function 'append t)
+        (add-function :filter-return (local 'filter-buffer-substring-function)
+                      #'visual-wrap--remove-from-string)
+        ;; Prefixes are so many pixels wide.
+        (add-hook 'text-scale-mode-hook #'jit-lock-refontify nil t)
         (jit-lock-register #'visual-wrap-prefix-function))
     (jit-lock-unregister #'visual-wrap-prefix-function)
+    (remove-function (local 'filter-buffer-substring-function)
+                     #'visual-wrap--remove-from-string)
+    (remove-hook 'text-scale-mode-hook #'jit-lock-refontify t)
     (with-silent-modifications
       (save-restriction
         (widen)

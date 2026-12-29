@@ -52,5 +52,31 @@
                    '(jit-lock-bounds 2 . 4)))
     (should-not (get-text-property (point-min) 'wrap-prefix))))
 
+(ert-deftest visual-wrap-shares-the-prefix-of-lines-as-wide ()
+  "Redisplay reads one prefix a frame, not one a line."
+  (with-temp-buffer
+    (insert "- one\n- two\n")
+    (visual-wrap-prefix-mode 1)
+    (jit-lock-fontify-now (point-min) (point-max))
+    (should (consp (get-text-property 1 'wrap-prefix)))
+    (should (eq (get-text-property 1 'wrap-prefix) (get-text-property 7 'wrap-prefix)))))
+
+(ert-deftest visual-wrap-leaves-lines-with-a-prefix-of-their-own ()
+  "A line's `line-prefix' and `wrap-prefix' are one owner's, and ours never
+leave with copied text."
+  (with-temp-buffer
+    (insert "- ours\n" (propertize "- theirs\n" 'line-prefix "  " 'wrap-prefix "    "))
+    (visual-wrap-prefix-mode 1)
+    (jit-lock-fontify-now (point-min) (point-max))
+    (should (get-text-property 1 'wrap-prefix))
+    (should (equal (get-text-property 8 'wrap-prefix) "    "))
+    (let ((copied (filter-buffer-substring (point-min) (point-max))))
+      (should-not (get-text-property 0 'wrap-prefix copied))
+      (should (equal (get-text-property 7 'wrap-prefix copied) "    ")))
+    (visual-wrap-prefix-mode -1)
+    (should-not (get-text-property 1 'wrap-prefix))
+    (should (equal (get-text-property 8 'wrap-prefix) "    "))
+    (should-not (get-text-property 0 'wrap-prefix (filter-buffer-substring 1 7)))))
+
 (provide 'visual-wrap-tests)
 ;;; visual-wrap-tests.el ends here

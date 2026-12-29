@@ -226,23 +226,32 @@ A section other than the last lights up."
            (badge (concat "  " (propertize count 'face 'romacs-org-chrome-fold-badge))))
       (romacs-org-chrome--overlay pos eol 'heading 15 'display (concat base badge)))))
 
-(defun romacs-org-chrome--space-overlay (beg end width-px)
-  "Create a heading spacer overlay covering BEG..END of WIDTH-PX pixels."
-  (romacs-org-chrome--overlay beg end 'heading 12 'display (list 'space :width (list width-px))))
+(defconst romacs-org-chrome--marker-widths '(20 . 10)
+  "The pixels of a heading's marker, and of the space from it to the title.")
+
+(defun org-display-headings-mark (stars)
+  "STARS, a heading's with the space after them, as wide as it is shown."
+  (cond ((not romacs-org-chrome-headings) stars)
+        ((display-graphic-p)
+         (propertize stars 'display `(space :width (,(+ (car romacs-org-chrome--marker-widths)
+                                                        (cdr romacs-org-chrome--marker-widths))))))
+        (t (romacs-org-chrome-heading-marker (1- (length stars)) nil nil nil))))
 
 (defun romacs-org-chrome--apply-heading-marker (bol stars-end level folded active)
   "Apply a fixed-slot GPU SDF node so all heading titles share one left x."
   (let* ((face (romacs-org-chrome--level-face level)) (graphic (display-graphic-p))
+         (width (car romacs-org-chrome--marker-widths))
          (star-only (max (1+ bol) (1- stars-end)))
          (ov (romacs-org-chrome--overlay bol (if graphic star-only stars-end) 'heading 12)))
     (if (not graphic)
         (overlay-put ov 'display (romacs-org-chrome-heading-marker level folded active nil))
       (overlay-put ov 'display
                    (pcase level
-                     (1 (romacs-org-chrome--tree-node (cond (folded 'ring) (active 'match) (t 'filled)) face 20 (if folded 16 14)))
-                     (2 (romacs-org-chrome--tree-node 'ring face 20 8))
-                     (_ (romacs-org-chrome--tree-node (if folded 'ring 'filled) face 20 (if (= level 3) 6 4)))))
-      (romacs-org-chrome--space-overlay star-only stars-end 10))))
+                     (1 (romacs-org-chrome--tree-node (cond (folded 'ring) (active 'match) (t 'filled)) face width (if folded 16 14)))
+                     (2 (romacs-org-chrome--tree-node 'ring face width 8))
+                     (_ (romacs-org-chrome--tree-node (if folded 'ring 'filled) face width (if (= level 3) 6 4)))))
+      (romacs-org-chrome--overlay star-only stars-end 'heading 12
+                                  'display `(space :width (,(cdr romacs-org-chrome--marker-widths)))))))
 
 (defun romacs-org-chrome--style-heading (bol stars-end eol level active-bol)
   "Style heading BOL through EOL at LEVEL, marking ACTIVE-BOL and folded tails."

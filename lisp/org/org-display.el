@@ -13,6 +13,12 @@
 A library that has a part in it adds its function as it loads.")
 (defvar-local org-display--active nil)
 (defvar-local org-display--hide-markers nil)
+(defvar-local org-display--wraps nil
+  "Non-nil when `visual-wrap-prefix-mode' is on because of us.")
+(defvar org-list-full-item-re)
+(defvar visual-wrap-line-prefix-function)
+(declare-function org-item-re "org-list" ())
+(declare-function org-display-headings-mark "org-display-headings" (stars))
 (defvar org-presentation-blocks--editing)
 
 (defun org-display--set (option value)
@@ -71,6 +77,29 @@ keep that, and with leaders, a keyword format or category icons of your own
                 (mapcar (lambda (entry) (if (memq entry shared) (copy-tree entry) entry))
                         face-remapping-alist))))
 
+(defun org-display--line-mark ()
+  "What the line at point shows before its text, or nil.
+That is a heading's marker, an item's bullet and checkbox, or the space a
+line is indented by."
+  (let ((case-fold-search nil))
+    (cond ((looking-at "\\*+ +") (org-display-headings-mark (match-string 0)))
+          ((and (looking-at-p (org-item-re)) (looking-at org-list-full-item-re))
+           ;; The words of a described term are its text.  A quotation's box
+           ;; moves all its rows in alike, and is no part of the mark.
+           (org-display--bare-text (buffer-substring (point) (or (match-beginning 4) (match-end 0)))))
+          ((looking-at "[ \t]+") (match-string 0)))))
+
+(defun org-display--wrap (on)
+  "Hang the later rows of a wrapped line under its text when ON.
+Leave `visual-wrap-prefix-mode' alone where the user has it on.  A Font Lock
+worker shows nothing: how wide a mark is, only the session can tell."
+  (setq-local visual-wrap-line-prefix-function (and on #'org-display--line-mark))
+  (cond ((not on) (when org-display--wraps (visual-wrap-prefix-mode -1))
+         (setq org-display--wraps nil))
+        ((and (isolate-main-p) (not (bound-and-true-p visual-wrap-prefix-mode)))
+         (visual-wrap-prefix-mode 1)
+         (setq org-display--wraps t))))
+
 (defun org-display--setup ()
   "Initialize the display of this Org buffer once."
   (require 'org-presentation-blocks)
@@ -90,10 +119,11 @@ keep that, and with leaders, a keyword format or category icons of your own
   (org-display-items--setup)
   (org-display-headings--setup)
   (org-table-display--setup)
+  (org-display--wrap t)
   (save-restriction (widen) (font-lock-flush)))
 
-(defun org-display--heading-text (text)
-  "Remove source line layout from the fresh heading string TEXT."
+(defun org-display--bare-text (text)
+  "Remove source line layout from the fresh string TEXT of a line."
   (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-block) text)
   text)
 
@@ -111,6 +141,7 @@ keep that, and with leaders, a keyword format or category icons of your own
         org-presentation-blocks--editing nil)
   (save-restriction
     (widen)
+    (org-display--wrap nil)
     (org-table-display--teardown)
     (org-display-headings--teardown)
     (org-display-items--teardown)

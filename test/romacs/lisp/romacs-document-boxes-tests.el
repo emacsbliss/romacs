@@ -38,8 +38,10 @@ Stretches side by side whose looks have one `:id' are one box."
              for pad = (and box (eq (plist-get (cdr (nth 2 box)) :id) 'code)
                             (save-excursion (goto-char (car box)) (zerop (current-indentation))) '(space :width 2))
              do (ert-info ((format "at %d of %S" at (buffer-string)))
-                  (dolist (key '(line-prefix wrap-prefix))
-                    (should (equal pad (get-text-property at key))))))))
+                  (should (equal pad (get-text-property at 'line-prefix)))
+                  ;; Other wrapped lines stand in by `visual-wrap-prefix-mode'.
+                  (let ((wrap (get-text-property at 'wrap-prefix)))
+                    (should (equal pad (and (or pad (equal wrap '(space :width 2))) wrap))))))))
 
 (defun romacs-document-boxes-tests--texts ()
   "What each box of the buffer holds."
