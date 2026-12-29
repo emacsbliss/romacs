@@ -195,5 +195,21 @@ keys and mixed directions."
           (setq page (romacs-rows-ask source view `(after nil . ,(plist-get page :last)) 20 #'ignore)))
         (should (equal ids left))))))
 
+(ert-deftest romacs-rows-sql-bound-source-anchors ()
+  (let* ((db (sqlite-open))
+         (source (romacs-rows-sql db :from "json_each(?) j" :id "j.value"
+                                  :where "j.value > ?" :args '("[7,1,6,9,3]" 2)
+                                  :order '(("j.rowid" . asc))))
+         (view '(:order (("j.value" . desc)))))
+    (should (equal (romacs-rows-tests--walk source nil 2 nil) '(7 6 9 3)))
+    (should (equal (romacs-rows-tests--walk source nil 2 t) '(7 6 9 3)))
+    (should (equal (romacs-rows-tests--walk source view 1 nil) '(9 7 6 3)))
+    (should (equal (funcall (romacs-rows-source-nth source) view 2) '(7 7)))
+    (should (equal (romacs-rows-tests--ids source (romacs-rows-ask source nil '(at 6) 2 #'ignore))
+                   '(6 9)))
+    (should (equal (romacs-rows-tests--ids source (romacs-rows-ask source view '(at 7) 2 #'ignore))
+                   '(7 6)))
+    (sqlite-close db)))
+
 (provide 'romacs-rows-tests)
 ;;; romacs-rows-tests.el ends here
