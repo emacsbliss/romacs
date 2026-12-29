@@ -166,7 +166,7 @@ frame, or nil while a drawer, or one fading out, is over any of it."
   (pcase-let* ((root (window-frame window))
                (width (frame-char-width root)) (line (frame-char-height root))
                (`(,left ,top ,right ,bottom) spot)
-               (geometry (list spot rows width line))
+               (geometry (list (romacs-chrome-window-place window) spot rows width line))
                (frame (romacs-layer--frame-of (current-buffer) root)))
     (unless (and (equal geometry romacs-sides--geometry) frame (frame-visible-p frame))
       (setq-local line-spacing (- (/ (- bottom top) rows) line))

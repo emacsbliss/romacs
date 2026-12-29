@@ -376,6 +376,23 @@ window's edges know nothing of."
           (setq bottom (min bottom top)))))
     bottom))
 
+(defun romacs-chrome-window-edges (window &optional except)
+  "The edges of the part of WINDOW's text area that shows, as `window-edges'
+gives them in the native pixels child frames are placed in: they end where the
+native window clips the frame, inside its internal border, and at
+`romacs-chrome-bottom', EXCEPT as there.  A window wholly clipped has its
+right or bottom edge before its left or top one."
+  (pcase-let ((`(,left ,top ,right ,bottom) (window-edges window t nil t)) (root (romacs-chrome-root-frame window)))
+    (list left top (min right (- (frame-native-width root) (frame-internal-border-width root)))
+          (min bottom (romacs-chrome-bottom root except)))))
+
+(defun romacs-chrome-window-place (window)
+  "What decides where a layer over WINDOW goes, for `equal' to tell whether it
+moved: WINDOW, what shows of it, and the native size, which the layer is kept
+inside and which can change alone."
+  (let ((root (romacs-chrome-root-frame window)))
+    (list window (romacs-chrome-window-edges window) (frame-native-width root) (frame-native-height root))))
+
 (defun romacs-chrome-state (&optional frame)
   "The chrome FRAME (default the root frame) shows, as a plist."
   (let ((frame (or frame (romacs-chrome-root-frame))))

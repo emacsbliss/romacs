@@ -265,7 +265,64 @@ fn what_floats_over_clipped_windows_stays_in_the_native_window() {
                 }
             }
         }
+        what_was_shown_follows_the_native_window(vm, &resized, below);
     });
+}
+
+/// What shows over a window as the native window comes to clip that, by its
+/// height or width, is moved into it and laid out for what shows of the window,
+/// and is back where it was as that grows again. A prefix's card goes and,
+/// asked for again, fits.
+fn what_was_shown_follows_the_native_window(vm: &mut Vm, resized: &dyn Fn(&mut Vm, u32, u32), below: &str) {
+    vm.eval_source(r#"(progn (require 'romacs-input) (romacs-layer-toast-clear) (romacs-popup-hints-mode 1)
+        (setq KEYS (define-keymap "n" #'next-line "p" #'previous-line "u" #'capitalize-region "v" #'downcase-region "w" #'upcase-region))
+        (defun settle () (when romacs-popup--hints-scheduled (romacs-popup--hints-reconcile)))
+        (defun whole (frame)
+          (with-current-buffer (window-buffer (frame-root-window frame))
+            (let ((lines (split-string (buffer-string) "\n")))
+              (and (>= (frame-text-lines frame) (length lines))
+                   (seq-every-p (lambda (line) (<= (string-width line) (frame-text-cols frame))) lines)))))
+        (defun over (width height)
+          (mapcar (lambda (f) (append (car (floats)) (list (null (outside width height (floats))) (whole f))))
+                  (seq-filter #'frame-parent (visible-frame-list)))))"#).unwrap();
+    let beside = "(progn (delete-other-windows) (setq window-size-fixed nil) (select-window (split-window nil -520 'right t))
+        (switch-to-buffer (generate-new-buffer \"wide\")) (setq window-size-fixed t))";
+    let low = "(progn (delete-other-windows) (setq window-size-fixed nil) (split-window nil 100 'below t)
+        (set-window-buffer (next-window) (generate-new-buffer \"tall\")) (with-current-buffer (window-buffer (next-window)) (setq window-size-fixed 'height)))";
+    let hints = ("hints", "(progn (setq EXIT (set-transient-map KEYS t)) (romacs-popup--hints-show KEYS))", "nil", "(progn (funcall EXIT) (romacs-popup--hints-reconcile))");
+    let card = ("a prefix's card", "(romacs-popup--card-render (kbd \"C-x r\") 0)", "(romacs-popup--card-render (kbd \"C-x r\") 0)", "(romacs-popup--card-hide)");
+    let input = ("an input", "(progn (setq S (romacs-input-create :owner (current-buffer) :buffer (get-buffer-create \" *composer*\"))) (romacs-input-open S))",
+                 "nil", "(romacs-input-destroy S)");
+    let mut wrong = vec![];
+    let (high, wide) = ([(1200, 400), (1200, 200)], [(280, 650), (240, 650)]);
+    for (windows, sizes, (what, show, again, hide)) in [(below, high, hints), (beside, wide, hints), (below, high, card), (beside, wide, card), (low, high, card), (below, high, input), (beside, wide, input)] {
+        resized(vm, 1200, 900);
+        vm.eval_source(windows).unwrap();
+        resized(vm, 1200, 900);
+        vm.eval_source(show).unwrap();
+        let mut shown = |vm: &mut Vm, (width, height), again: &str| {
+            resized(vm, width, height);
+            let kept = printed(vm, &format!("(progn (settle) (seq-every-p (lambda (at) (nth 4 at)) (over {width} {height})))"));
+            if kept != "t" { wrong.push(format!("{what} out of sight at {width}x{height}")); }
+            printed(vm, &format!("(progn {again} (over {width} {height}))"))
+        };
+        let before = shown(vm, (1200, 900), again);
+        let clipped = sizes.map(|size| (size, shown(vm, size, again)));
+        let after = shown(vm, (1200, 900), again);
+        wrong.extend(clipped.into_iter().filter(|(_, now)| !now.ends_with(" t t))")).map(|(size, now)| format!("{what} at {size:?}: {now}")));
+        if after != before { wrong.push(format!("{what} back at {after}, was {before}")); }
+        vm.eval_source(hide).unwrap();
+    }
+    resized(vm, 1200, 900);
+    vm.eval_source(below).unwrap();
+    resized(vm, 1200, 200);
+    // The panel at the bottom asks for the rows it has room for.
+    let rows = printed(vm, r#"(let ((romacs-complete-position 'bottom) (minibuffer-setup-hook (append minibuffer-setup-hook (list (lambda ()
+            (run-hooks 'post-command-hook)
+            (throw 'placed (list (romacs-complete--rows) (1- (frame-text-lines (romacs--minibuffer-host))))))))))
+        (catch 'placed (completing-read "M-x " (mapcar #'number-to-string (number-sequence 1 30)))))"#);
+    if rows.trim_matches(['(', ')']).split_once(' ').is_none_or(|(asked, shown)| asked != shown) { wrong.push(format!("the panel's rows, asked and shown: {rows}")); }
+    assert_eq!(wrong, Vec::<String>::new());
 }
 
 /// A display of top-level frames whose keyboard types KEYS, one command's

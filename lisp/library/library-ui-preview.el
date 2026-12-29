@@ -230,7 +230,7 @@ but for the gap under it.  No line is lower than one of text."
   (pcase-let* ((`(,left ,edge . ,_) (window-edges window t nil t))
                (width (window-body-width window t))
                (height (- (window-body-height window t) top library-ui-preview--edge))
-               (place (list window left edge top width height (window-default-line-height window))))
+               (place (append (romacs-chrome-window-place window) (list top width height (window-default-line-height window)))))
     (unless (equal place (buffer-local-value 'library-ui-preview--put-at library-ui-preview--layer))
       (with-current-buffer library-ui-preview--layer
         (setq library-ui-preview--put-at place)

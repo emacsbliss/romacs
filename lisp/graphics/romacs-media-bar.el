@@ -90,7 +90,7 @@ keeps it visible until the pointer leaves."
 
 (defun romacs-media-bar--bounds (window overlay)
   "Return the visible video rectangle in WINDOW, clipping inline OVERLAY."
-  (let ((edges (window-edges window t nil t)))
+  (let ((edges (romacs-chrome-window-edges window)))
     (if (not overlay) edges
       (when-let* ((pos (overlay-start overlay))
                   (at (posn-at-point pos window))
