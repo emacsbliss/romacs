@@ -166,6 +166,7 @@
   (let* ((study (current-buffer)) (window (selected-window))
          (window-buffer (window-buffer window)) (window-point (window-point window))
          (window-start (window-start window))
+         (timer-list nil) (timer-idle-list nil) (undo-auto-current-boundary-timer nil)
          (buffer (generate-new-buffer "mcp-read-fixture")))
     (unwind-protect
         (with-current-buffer buffer
@@ -263,8 +264,9 @@ are left out of the listing by their leading space."
     (unwind-protect
         (progn
           (with-current-buffer secret
+            (buffer-disable-undo)
             (setq buffer-file-name "/fixture/.authinfo.gpg")
-            (insert "machine example"))
+            (insert "machine example") (set-buffer-modified-p nil))
           (let ((value (romacs-mcp--buffer-read
                         (romacs-mcp-test--editor-args "name" (buffer-name secret) "start" 1 "maxChars" 7))))
             (should (equal (gethash "text" value) "machine")))
@@ -305,9 +307,9 @@ are left out of the listing by their leading space."
          (name (buffer-name old)) (replacement nil))
     (unwind-protect
         (progn
-          (with-current-buffer old (insert "old") (rename-buffer "mcp-renamed" t))
+          (with-current-buffer old (buffer-disable-undo) (insert "old") (rename-buffer "mcp-renamed" t))
           (setq replacement (get-buffer-create name))
-          (with-current-buffer replacement (insert "new"))
+          (with-current-buffer replacement (buffer-disable-undo) (insert "new"))
           (let ((value (romacs-mcp--buffer-read
                         (romacs-mcp-test--editor-args "name" name "start" 1 "maxChars" 3))))
             (should (equal "new" (gethash "text" value)))
@@ -320,7 +322,7 @@ are left out of the listing by their leading space."
         (romacs-mcp-tools (copy-tree romacs-mcp-tools)) (forbidden nil))
     (unwind-protect
         (progn
-          (with-current-buffer buffer (insert "Ελλάδα\n"))
+          (with-current-buffer buffer (buffer-disable-undo) (insert "Ελλάδα\n"))
           (romacs-mcp-enable-editor-tools)
           (cl-letf (((symbol-function 'line-number-at-pos) (lambda (&rest _) (push 'lines forbidden) 0))
                     ((symbol-function 'find-file) (lambda (&rest _) (push 'files forbidden)))
@@ -469,6 +471,7 @@ keep their deadline alarm beside it."
       (romacs-mcp--defer-request (romacs-mcp-test--request 'a 1) 1 (lambda () (cl-incf clocked) nil) nil nil)
       (romacs-mcp--defer-request (romacs-mcp-test--request 'a 2) 2 (lambda () (cl-incf woken) nil) nil (+ (float-time) 600))
       (should romacs-mcp--deferred-timer)
+      (should (member '(0.05 0.05) timers))
       (should (> (cadr romacs-mcp--deferred-alarm) 500))
       (romacs-mcp--poll-clocked)
       (romacs-mcp--poll-clocked)
