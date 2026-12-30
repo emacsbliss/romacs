@@ -187,7 +187,7 @@ mode, its workers, and how full its context is."
   (let ((text (mapconcat (pcase-lambda (`(,name . ,text)) (concat (if (eq name 'stops) " · " "  ") text)) parts)))
     (if (string-empty-p text) text (substring text 2))))
 
-(defconst romacs-agent-ui--header-yields '(stops short elapsed resume workers mode history effort state asks share)
+(defconst romacs-agent-ui--header-yields '(stops short elapsed resume workers mode history effort share state asks)
   "What a chat's header gives up in a window too narrow for all of it, in
 turn: `short', the words of its workers' counts, `effort', the chip's, the
 rest its parts.")

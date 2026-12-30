@@ -33,6 +33,18 @@ fn a_visit_keeps_the_return_status_and_menu() {
     }
 }
 
+#[test]
+fn column_keys_open_at_the_text_like_embedded_keys() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn (setq romacs-pane-header-segments '(tab right-align
+        (view-first :var primary :priority 45) (view-help :var menu :priority 50)))
+        (setq-local primary "  m mark ·" menu " ? keys"))"#);
+    assert_eq!(segment_text(&mut vm, "view-first"), "m mark ·");
+    assert_eq!(segment_text(&mut vm, "view-help"), " ? keys");
+    eval(&mut vm, "(setq-local primary nil)");
+    assert_eq!(segment_text(&mut vm, "view-help"), "? keys");
+}
+
 /// A free-form status is capped. A build gives up whole counts before
 /// its outcome, while optional actions and the branch yield first.
 #[test]
@@ -42,6 +54,10 @@ fn a_long_process_status_never_takes_the_tab() {
                      (setq-local mode-name \"M\" vc-mode \" Git:main\" hints \"  RET open · ? keys\" mode-line-process (make-string 60 ?p)))");
     assert_eq!(segment_text(&mut vm, "process"), format!("{}…", "p".repeat(39)));
     assert!(shown(&mut vm).contains("RET open"));
+    eval(&mut vm, "(split-window-right 27)");
+    let text = shown(&mut vm);
+    assert!(text.ends_with("pppp…"), "{text}");
+    eval(&mut vm, "(delete-other-windows)");
     eval(&mut vm, r#"(progn (rename-buffer "*romacs-agent compilation*")
         (setq-local mode-name nil mode-line-process "running · 12 errors · 345 warnings"))"#);
     vm.set_frame_geometry(640, 876, 25, 10).unwrap();
@@ -92,6 +108,10 @@ fn a_menu_survives_whole_and_a_visit_url_yields() {
         (list :propertize (concat "3 matches · " (propertize "failed" 'romacs-pane-reserve t)) 'help-echo "Failed"))"#);
     let text = shown(&mut vm);
     assert!(text.ends_with("failed  ? keys") && !text.contains("matches"), "{text}");
+    eval(&mut vm, r#"(setq-local mode-line-process
+        (list " Private · " (propertize "Insert" 'romacs-pane-reserve t) " 150%% Ad:4"))"#);
+    let text = shown(&mut vm);
+    assert!(text.ends_with("Insert  ? keys"), "{text}");
     eval(&mut vm, r#"(progn (delete-other-windows) (split-window-right 72)
         (setq-local back "C-c C-c back  " mode-line-process " Normal"
                     header-line-format (concat "https://" (make-string 90 ?a))))"#);
