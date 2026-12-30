@@ -404,7 +404,7 @@
       (dolist (label '("Open match" "Replace in matches" "Edit matches" "Refresh matches"))
         (should (string-search label text)))
       (should (string-search "q  Close view" text))
-      (should (string-search "TAB  Open and close view" text))
+      (should (string-search "TAB  Open match, close view" text))
       (should-not (string-search "C-o  Preview" text)))))
 
 (ert-deftest romacs-mode-menu-xref-commands ()
