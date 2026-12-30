@@ -2,6 +2,11 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Purity: core
 
+;;; Commentary:
+;; A page's ownership and privacy determine how to answer its questions.
+;; Each download event and the previous record tell the downloads library
+;; what to keep, release and announce.
+
 ;;; Code:
 
 (require 'cl-lib)

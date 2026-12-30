@@ -2,6 +2,11 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Purity: core
 
+;;; Commentary:
+;; Page events and helper replies determine which worlds and adblock
+;; settings still apply.  The browser and adblock libraries carry out
+;; those decisions.
+
 ;;; Code:
 
 (require 'cl-lib)
