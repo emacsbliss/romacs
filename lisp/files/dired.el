@@ -3013,16 +3013,16 @@ Keybindings:
 
 ;;; Idiosyncratic dired commands that don't deal with marks
 
+(declare-function romacs-mode-menu "romacs-mode-menu" ())
+
+(defvar dired-log-buffer "*Dired log*")
+
 (defun dired-summary ()
-  "Summarize basic Dired commands and show recent Dired errors."
+  "Show unseen Dired failures, otherwise open the mode menu."
   (interactive)
-  (dired-why)
-  ;; FIXME this should check the key-bindings and use
-  ;; substitute-command-keys if non-standard
-  (message
-   (substitute-command-keys
-    (concat "\\`d'-elete, \\`u'-ndelete, \\`x'-punge, \\`f'-ind, "
-            "\\`o'-ther window, \\`R'-ename, \\`C'-opy, \\`h'-elp"))))
+  (if-let* ((log (get-buffer dired-log-buffer)) ((buffer-modified-p log)))
+      (dired-why)
+    (romacs-mode-menu)))
 
 (defun dired-undo (&optional arg)
   "Undo in a Dired buffer.
@@ -5278,8 +5278,6 @@ Type \\`SPC' or \\`y' to unmark one file, \\`DEL' or \\`n' to skip to next,
 
 ;;; Logging failures operating on files, and showing the results
 
-(defvar dired-log-buffer "*Dired log*")
-
 (defun dired-why ()
   "Pop up a buffer with error log output from Dired.
 A group of errors from a single command ends with a formfeed.
@@ -5294,7 +5292,8 @@ Thus, use \\[backward-page] to find the beginning of a group of errors."
 	      (goto-char (point-max))
 	      (forward-line -1)
 	      (backward-page 1)
-	      (recenter 0))
+	      (recenter 0)
+              (set-buffer-modified-p nil))
 	  (select-window owindow)))))
 
 (defun dired-log (log &rest args)
@@ -5335,9 +5334,9 @@ or nil if file names are not applicable."
 		 (backward-page 1)
 		 (if (eolp) (forward-line 1))
 		 (buffer-substring (point) (point-max))))
-    (message (if failures "%s--type ? for details (%s)"
-	       "%s--type ? for details")
-	     string failures))
+    (message "%s--%s%s" string
+             (substitute-command-keys "type \\[dired-summary] for details")
+             (if failures (format " (%s)" failures) "")))
   ;; Log a summary describing a bunch of errors.
   (dired-log (concat "\n" string "\n"))
   (dired-log t))

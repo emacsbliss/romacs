@@ -23,7 +23,7 @@
   "A menu's text and background.")
 
 (defface romacs-popup-key '((t :inherit romacs-layer-glow :weight bold))
-  "A key in a menu, bold: the theme's accent, made legible on the menu's glass
+  "A key in a menu, bold, in the theme's key colour made legible on the glass
 \(`romacs-popup--key-spec').")
 
 (defface romacs-popup-title '((t :inherit bold))
@@ -68,11 +68,12 @@ it or the glass is no colour the frame knows."
 
 (defun romacs-popup--key-spec (&rest _)
   "Derive legible keys and aliases once the chrome sets the glass.
-A grey accent falls back to the link colour, then the default text."
+Without a key colour, try the accent, link colour and default text."
   (let* ((accent (or (romacs-chrome--chromatic (face-foreground 'romacs-layer-glow nil t))
                      (romacs-chrome--chromatic (face-foreground 'link nil t))
                      (face-foreground 'default nil t)))
-         (key (romacs-popup--floor accent))
+         (key (or (romacs-popup--floor (face-foreground 'help-key-binding nil t))
+                  (romacs-popup--floor accent)))
          (also (romacs-popup--floor (face-foreground 'romacs-popup-dim nil t))))
     (romacs-faces-derive 'romacs-popup-key (list :inherit 'romacs-layer-glow :weight 'bold :foreground key))
     (romacs-faces-derive 'romacs-popup-also (list :inherit 'romacs-popup-dim :foreground also))

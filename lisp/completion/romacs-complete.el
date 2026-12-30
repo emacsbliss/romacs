@@ -101,6 +101,7 @@ It inherits from `minibuffer-local-map'."
 
 (defvar romacs-complete--locals
   '((scroll-margin . 0)
+    (romacs-complete--input-hints (romacs-complete-exit-input . "use typed text"))
     (completion-auto-help . nil)
     ;; Romacs: the layer grows with the input, never the frame's windows.
     (truncate-lines . nil))
@@ -189,9 +190,7 @@ is nobody's does not.  A reader opened in this one is waited for."
 
 (defun romacs-complete--update (&optional interruptible)
   "Update state, optionally INTERRUPTIBLE: when input waits, later."
-  (let* ((pt (max 0 (- (point) (minibuffer-prompt-end))))
-         (str (minibuffer-contents-no-properties))
-         (input (cons str pt)))
+  (pcase-let (((and input `(,str . ,pt)) (romacs-complete--query)))
     (romacs-complete--late-off)
     (cond
      ((equal romacs-complete--input input))
@@ -237,6 +236,15 @@ The stack trace of an error is shown in the *Messages* buffer."
     (handler-bind ((error #'romacs-complete--debug))
       (funcall fun))))
 
+(defun romacs-complete--count-message (_symbol value operation _where)
+  "Give a temporary message the count's space, even between commands.
+When the message overlay goes away, restore the count at once."
+  (when-let* (((eq operation 'set)) (window (active-minibuffer-window)))
+    (with-selected-window window
+      (when romacs-complete--count-ov
+        (if value (overlay-put romacs-complete--count-ov 'after-string nil)
+          (romacs-complete--display-count))))))
+
 (defun romacs-complete--exhibit ()
   "Exhibit completion UI."
   (romacs-complete--protect
@@ -272,7 +280,10 @@ prompt it does so once that is left."
   (remove-hook 'minibuffer-setup-hook #'romacs-complete--setup)
   ;; Romacs: icomplete, when the user enables it, owns its minibuffers.
   (when (and romacs-complete-mode (not (bound-and-true-p icomplete-mode)))
-    (pcase-dolist (`(,variable . ,value) romacs-complete--locals)
+    ;; Give wrapped lines back as the input shortens.
+    (pcase-dolist (`(,variable . ,value) (if resize-mini-windows
+                                             (cons '(resize-mini-windows . t) romacs-complete--locals)
+                                           romacs-complete--locals))
       (push (if (local-variable-p variable) (cons variable (symbol-value variable)) variable)
             romacs-complete--reader-locals)
       (set (make-local-variable variable) value))
@@ -618,6 +629,7 @@ one records no prompt width."
 (defun romacs-complete--minibuffer-exit ()
   "Release this prompt's candidates before its caller can park.
 Restore the outer panel before its minibuffer becomes current again."
+  (kill-local-variable 'romacs-complete-loading)
   (romacs-complete--late-off)
   (let ((depth (minibuffer-depth)))
     (romacs-complete--release-candidates depth)
@@ -725,6 +737,9 @@ placed by `romacs-complete-position', and messages show briefly as toasts in the
 frame's top-right corner (`romacs-layer-toast').  Turning it on turns
 Fido, Icomplete and Vertico off.  Enabling Vertico turns this mode off."
   :global t :group 'romacs-complete
+  (dolist (variable '(minibuffer--message-overlay minibuffer-message-overlay))
+    (funcall (if romacs-complete-mode #'add-variable-watcher #'remove-variable-watcher)
+             variable #'romacs-complete--count-message))
   (dolist (fun '(completing-read-default completing-read-multiple))
     (if romacs-complete-mode
         (advice-add fun :around #'romacs-complete--advice)

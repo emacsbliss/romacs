@@ -18,6 +18,32 @@
     (list (nth 0 lab) (sqrt (+ (* (nth 1 lab) (nth 1 lab)) (* (nth 2 lab) (nth 2 lab))))
           (atan (nth 2 lab) (nth 1 lab)))))
 
+(defun romacs-color-at-hue (degrees bg fg contrast)
+  "An Oklch colour at DEGREES, moving from BG toward FG to reach CONTRAST."
+  (let* ((fl (car (romacs-color-oklab fg)))
+         (bl (car (romacs-color-oklab bg)))
+         (step (if (> fl bl) 0.01 -0.01))
+         (hue (* degrees (/ 3.141592653589793 180)))
+         (lightness (+ bl (* 0.4 (- fl bl))))
+         (colour nil))
+    ;; Lightness alone moves, in Oklch, so the chroma that tells hues
+    ;; apart stays as far as the gamut allows.  Stop short of white when
+    ;; the background is too light for the requested contrast.
+    (while (progn (setq colour (romacs-color-from-oklab (romacs-color--oklch lightness 0.13 hue)))
+                  (and (< (romacs-color-contrast colour bg) contrast) (< 0 lightness 0.92)))
+      (setq lightness (+ lightness step)))
+    colour))
+
+(defun romacs-color-grey-p (colour)
+  "Whether COLOUR has too little Oklch chroma for its hue to be useful."
+  (< (nth 1 (romacs-color--lch colour)) 0.02))
+
+(defun romacs-color-hues-apart-p (a b)
+  "Whether colours A and B are at least 30 degrees apart in Oklch."
+  (let ((turn (abs (- (nth 2 (romacs-color--lch a)) (nth 2 (romacs-color--lch b)))))
+        (pi 3.141592653589793))
+    (>= (min turn (- (* 2 pi) turn)) (/ pi 6))))
+
 (defun romacs-theme-lighten (color amount)
   "COLOR with its Oklab lightness raised by AMOUNT (0 to 1)."
   (romacs-color-lift color amount))
@@ -93,20 +119,40 @@ Even blue can signal an error, as in Omarchy Lumon."
             (setq found ink)))))
     (or found (romacs-color-rotate accent (if (and alarm (<= 240 alarm 320)) 200 280) 180))))
 
-(defun romacs-theme--alike-p (a b)
-  "Whether A and B are too close in Oklab to tell apart in running text."
+(defun romacs-color-alike-p (a b)
+  "Whether A and B are too close in Oklab to tell apart, even for greys."
   (let ((a (romacs-color-oklab a)) (b (romacs-color-oklab b)) (sum 0))
     (while a
       (let ((apart (- (pop a) (pop b)))) (setq sum (+ sum (* apart apart)))))
     (< (sqrt sum) 0.05)))
+
+(defun romacs-theme--warning (get)
+  "Keep GET's yellow for grey errors or when the two hues are distinct."
+  (let ((yellow (funcall get 'yellow)) (alarm (funcall get 'error)))
+    (if (or (romacs-color-grey-p alarm) (romacs-color-hues-apart-p yellow alarm)) yellow
+      (let ((bg (funcall get 'bg)) (fg (funcall get 'fg))
+            (floor (if (eq (funcall get 'mode) 'light) 4.5 9.5))
+            (success (funcall get 'success))
+            ;; Modus uses info for the visible success face.  Prefer a warm
+            ;; hue clear of both, then one clear of the face itself.
+            (visible (funcall get 'info))
+            (hues '(75 100 105 54 40)) clear distinct best)
+        (while (and hues (not best))
+          (let ((ink (romacs-color-at-hue (pop hues) bg fg floor)))
+            (when (romacs-color-hues-apart-p ink alarm)
+              (unless clear (setq clear ink))
+              (when (romacs-color-hues-apart-p ink visible)
+                (unless distinct (setq distinct ink))
+                (when (romacs-color-hues-apart-p ink success) (setq best ink))))))
+        (or best distinct clear yellow)))))
 
 (defun romacs-theme--link (get)
   "The secondary accent, unless a reader would take it for an error, as in
 Omarchy Matte Black, whose magenta is its red: then the accent, or what
 headings have for one.  A theme whose errors are grey keeps grey links."
   (let ((alarm (funcall get 'error)) (ink (funcall get 'accent-alt)) (accent (funcall get 'accent)))
-    (cond ((not (and (romacs-theme--document-hue alarm) (romacs-theme--alike-p ink alarm))) ink)
-          ((romacs-theme--alike-p accent alarm) (funcall get 'document-accent))
+    (cond ((not (and (romacs-theme--document-hue alarm) (romacs-color-alike-p ink alarm))) ink)
+          ((romacs-color-alike-p accent alarm) (funcall get 'document-accent))
           (t accent))))
 
 (defun romacs-theme--shared-aa-p (a b)
@@ -191,7 +237,7 @@ tint leaves one.  GET reads a slot."
     (diff-change-refine mix bg yellow 0.35)
     ;; Meanings.
     (error . red)
-    (warning . yellow)
+    (warning call romacs-theme--warning)
     (success . green)
     (info . blue)
     (link call romacs-theme--link)
@@ -207,7 +253,7 @@ tint leaves one.  GET reads a slot."
     (doc . fg-light)
     (preprocessor . orange)
     (negation . red)
-    (fl-warning . yellow)
+    (fl-warning . warning)
     (regexp . accent)
     ;; The terminal's sixteen, Omarchy's own mapping.
     (ansi-0 . bg) (ansi-1 . red) (ansi-2 . green) (ansi-3 . yellow)

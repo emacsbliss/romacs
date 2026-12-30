@@ -39,65 +39,41 @@
   "Function to call to handle disabled commands.
 If nil, the feature is disabled, i.e., all commands work normally.")
 
+(defun disabled-command--prose (text)
+  "TEXT, its paragraphs each on one line, which a card fills (`rmc-prose').
+Lines that are indented, items or in columns stay as they are."
+  (let (lines joins)
+    (dolist (line (split-string text "\n"))
+      (let ((prose (not (string-match-p "\\`\\'\\|\\`[ \t|*-]\\|\t\\|[^.?!:] \\{2\\}" line))))
+        (when prose (setq line (replace-regexp-in-string " \\{2,\\}" " " line)))
+        (if (and prose joins) (setcar lines (concat (car lines) " " line)) (push line lines))
+        (when prose (put-text-property 0 (length (car lines)) 'rmc-prose t (car lines)))
+        (setq joins prose)))
+    (string-join (nreverse lines) "\n")))
+
+(defun disabled-command--help (cmd keys)
+  "What a question about the disabled CMD explains.
+It is KEYS, if they were typed for it, and why it is disabled, then what it
+does, the first paragraph of its documentation."
+  (let ((why (get cmd 'disabled)) (typed (and keys (eq (key-binding keys t) cmd) (key-description keys))))
+    (concat
+     (disabled-command--prose
+      (concat (and typed (format "You typed %s. " (propertize typed 'face 'help-key-binding)))
+              (if (stringp why) (string-trim why) "It is disabled because it often confuses new users.")))
+     "\n\n"
+     (disabled-command--prose
+      (car (split-string (or (ignore-errors (documentation cmd)) "It has no documentation.") "\n\n"))))))
+
 ;; It is ok here to assume that this-command is a symbol
 ;; because we won't get called otherwise.
 ;;;###autoload
 (defun disabled-command-function (&optional cmd keys)
   (let* ((cmd (or cmd this-command))
-         (keys (or keys (this-command-keys)))
-         (help-string
-          (concat
-           (if (or (eq (aref keys 0)
-                       (if (stringp keys)
-                           (aref "\M-x" 0)
-                         ?\M-x))
-                   (and (>= (length keys) 2)
-                        (eq (aref keys 0) meta-prefix-char)
-                        (eq (aref keys 1) ?x)))
-               (format "You have invoked the disabled command %s.\n" cmd)
-             (substitute-command-keys
-              (format "You have typed \\`%s', invoking disabled command %s.\n"
-                      (key-description keys) cmd)))
-           ;; Any special message saying why the command is disabled.
-           (if (stringp (get cmd 'disabled))
-               (get cmd 'disabled)
-             (concat
-              "It is disabled because new users often find it confusing.\n"
-              (substitute-command-keys
-               "Here's the first part of its description:\n\n")
-              ;; Keep only the first paragraph of the documentation.
-              (with-temp-buffer
-                (insert (or (condition-case ()
-			        (documentation cmd)
-			      (error nil))
-			    "<< not documented >>"))
-                (goto-char (point-min))
-                (when (search-forward "\n\n" nil t)
-                  (delete-region (match-beginning 0) (point-max)))
-                (indent-rigidly (point-min) (point-max) 3)
-                (buffer-string))))
-           (substitute-command-keys "\n
-Do you want to use this command anyway?
-
-You can now type:
- \\`n'    (also C-g) to cancel--don't try the command; it remains disabled.
- \\`y'    to enable the command (no questions if you use it again).
- \\`SPC'  to try the command just this once, but leave it disabled.
- \\`!'    to enable it and all the disabled commands for this session.")))
-         (char
-          ;; Note: the prompt produced from the choices below must not
-          ;; overflow a single screen line, because otherwise it will
-          ;; cause the mini-window to resize, which will in turn hide
-          ;; the last line of the help text above: the code which fits
-          ;; the window to the size of the help text does not expect
-          ;; the mini-window to become taller.
-          (car (read-multiple-choice "Use this command?"
-                                     '((?n "no")
-                                       (?y "yes")
-                                       (?\s "(space bar) only once")
-                                       (?! "use and enable all"))
-                                     help-string
-                                     "*Disabled Command*"))))
+         (help-string (disabled-command--help cmd (or keys (this-command-keys))))
+         (char (car (read-multiple-choice (format "%s is disabled. Use it?" cmd)
+                                          '((?n "no") (?y "always") (?\s "once") (?! "enable all this session"))
+                                          help-string
+                                          "*Disabled Command*"))))
     (pcase char
       (?\C-g (setq quit-flag t))
       (?! (setq disabled-command-function nil))
