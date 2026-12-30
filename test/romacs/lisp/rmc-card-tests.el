@@ -76,7 +76,8 @@
       (should (< 700 (length (string-join lines))))
       (dolist (line lines) (should-not (string-match-p "a.*b" line))))
     ;; One long line still keeps both its ends.
-    (should (string-match-p "\\`File proj.*…x*[ \n]?\\(?:open\\?\\)?" (car (said (concat "File proj" (make-string 90 ?x) " open?") 30 2))))))
+    (should (string-match-p "\\`File projx+…x* ?open\\? +y"
+                            (string-join (said (concat "File proj" (make-string 90 ?x) " open?") 30 2) " ")))))
 
 ;; Red when a trace is as heavy as the question, or its first line is not.
 (ert-deftest rmc-tall-question-stresses-what-it-asks ()
