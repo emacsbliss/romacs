@@ -135,12 +135,32 @@ With KEEP-OFFER, scrolling an unchosen list never makes a choice."
          (first (max romacs-complete--scroll (1+ (- index count))))
          (top (max 0 (min last index first)))
          (visible (romacs-complete--in-view index top count last)))
-    (while (and (> count 0) (/= visible index))
-      (setq top (if romacs-complete--titles
-                    (+ top (if (< visible index) 1 -1))
-                  (max 0 (min last (+ top (- index visible))))))
-      (setq visible (romacs-complete--in-view index top count last)))
+    ;; Only tops from INDEX - COUNT + 1 through INDEX can show the choice.
+    ;; If adjacent margins both exclude it, keep the later top: the
+    ;; choice is in its upper margin, but may be off the earlier screen.
+    (when (and (> count 0) (/= index visible))
+      (cond
+       ((not romacs-complete--titles)
+        (setq top (max 0 (min last (+ top (- index visible))))))
+       ((< visible index)
+        (while (< visible index)
+          (setq visible (romacs-complete--in-view index (incf top) count last))))
+       (t
+        (while (> visible index)
+          (setq visible (romacs-complete--in-view index (decf top) count last)))
+        (when (< visible index) (incf top)))))
     (setq romacs-complete--scroll top)))
+
+(defun romacs-complete--page (count direction)
+  "Move one screen of COUNT lines in DIRECTION, counting headings."
+  (let* ((top romacs-complete--scroll)
+         (start (if (> direction 0) top (1- top)))
+         (size (if romacs-complete--titles
+                   (romacs-complete--capacity romacs-complete--titles count start direction)
+                 count))
+         (delta (* direction size)))
+    (romacs-complete--goto (max 0 (+ romacs-complete--index delta)))
+    (romacs-complete--scroll-by delta count)))
 
 ;; Romacs: icons, before the prefix the table's affixation gives.
 (defun romacs-complete--icons (rows category)

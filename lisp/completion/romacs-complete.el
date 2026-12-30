@@ -268,7 +268,9 @@ Under another prompt the minibuffer refreshes once that is left."
 (defun romacs-complete-scroll-down (&optional n)
   "Go back by N pages."
   (interactive "p")
-  (romacs-complete--goto (max 0 (- romacs-complete--index (* (or n 1) (romacs-complete--rows))))))
+  (let ((rows (romacs-complete--rows)) (pages (or n 1)))
+    (dotimes (_ (min (abs pages) romacs-complete--total))
+      (romacs-complete--page rows (if (> pages 0) -1 1)))))
 
 (defun romacs-complete-scroll-up (&optional n)
   "Go forward by N pages."
