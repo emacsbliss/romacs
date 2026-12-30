@@ -232,7 +232,8 @@ than the question and the other rows need."
 
 (defun rmc--card-plan (help)
   "Where a card with HELP, as in `rmc--card', goes: (ROWS LEFT WIDTH . PLACE).
-It is at least as wide as the question, and ends where that does in a corner.
+It is at least as wide as the question, and ends where that does in a corner,
+if that leaves it the margin at the frame's left.
 PLACE is `rmc--card-place''s."
   (pcase-let*
       ((root (romacs-chrome-root-frame)) (cw (frame-char-width root))
@@ -243,8 +244,9 @@ PLACE is `rmc--card-place''s."
        (rows (rmc--help-rows help (1- (/ (- end start edges) cw)) (max 1 (1- (car (romacs-popup-room 'card))))))
        (room (cons (romacs-chrome-top root) (romacs-chrome-bottom root host)))
        (width (max (- end start) (+ edges (* cw (1+ (rmc--widest rows))))))
-       (left (max 0 (min (/ (- (+ start end) width) 2)
-                         (- (if toast end (max end (- (frame-native-width root) romacs-layer-margin))) width))))
+       (left (max (min start romacs-layer-margin)
+                  (min (/ (- (+ start end) width) 2)
+                       (- (if toast end (max end (- (frame-native-width root) romacs-layer-margin))) width))))
        (prompt (and prompt (< left (nth 2 prompt)) (< (car prompt) (+ left width)) prompt)))
     `(,rows ,left ,width . ,(rmc--card-place question prompt room (+ edges rmc--card-air) (frame-char-height root) (length rows)))))
 
