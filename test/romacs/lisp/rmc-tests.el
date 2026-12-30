@@ -361,7 +361,8 @@ mark and them, in one piece, until the help turns."
     (let ((full "Which? |a all · n none") (refusal (concat "   " (romacs-icon 'agent-failed) " not a choice")))
       (should (equal (reverse said) `((,full "") (,full ,refusal) (,full ,refusal) (,full "")))))))
 
-;; Red when a card's foot too short for the words cuts them, or an older refusal stays there.
+;; Red when a card's foot too short for the words cuts them, or an older refusal
+;; stays there, or is back after another question.
 (ert-deftest rmc-refusal-is-said-once-and-whole ()
   (let ((map (current-global-map)) (rmc-tests--card-columns 60) said)
     (define-key map [f9] (lambda () (interactive)
@@ -380,8 +381,8 @@ mark and them, in one piece, until the help turns."
                     (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) (cons columns 30))))
                       (let ((rmc-tests--rows 2)) (rmc-tests--ask keys "Which?" '((?a "all") (?n "none")) "1\n2\n3")))
                     (reverse said)))
-          (pcase (ask 28 [?? ?z f5 ?y f9 f10 ?z f9 ?n])
-            (`((,wide . ,foot) (,narrow . ,none))
+          (pcase (ask 28 [?? ?z f9 f5 ?y f9 f10 ?z f9 ?n])
+            (`((,wide . ,foot) (,wide . "") (,narrow . ,none))
              (should-not (string-search "\u2717" wide)) (should (string-search "not a choice" foot))
              (should (equal narrow (concat wide " " (romacs-icon 'agent-failed)))) (should (equal none ""))))
           (setq rmc-tests--card-columns 60)

@@ -38,6 +38,7 @@
 (declare-function romacs-layer--toast-area "romacs-layer" ())
 (declare-function romacs-layer-question "romacs-layer" (text))
 (declare-function romacs-layer-toast "romacs-layer" (text &optional kind))
+(declare-function romacs-layer-toast-hide-text "romacs-layer" (text))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
 (declare-function romacs-popup-kind-p "romacs-popup" (kind buffer))
 (declare-function romacs-popup-room "romacs-popup" (kind))
@@ -94,9 +95,13 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
                      (rmc--show-card buffer help (rmc--help-key choices) keep turn)))
                  (setq aside nil)))
          (draw (lambda () (if (funcall stands) (rmc--draw-card buffer) (funcall keep 'full)) (when refused (funcall refuse 'same))))
+         ;; What another question interrupts is no longer the last key's: the refusal goes.
          (hide (lambda (&optional look)
-                 (cond (look (funcall keep 'same))
-                       ((funcall stands) (setq aside t) (rmc--hide-card buffer)))))
+                 (let ((was refused) (card (and (not look) (funcall stands))))
+                   (setq refused nil)
+                   (cond (card (setq aside t) (rmc--hide-card buffer))
+                         (was (funcall say 'same)))
+                   (when look (funcall keep 'same)))))
          (done (lambda ()
                  (when (buffer-live-p buffer)
                    ;; Answered: nothing says the question again.
@@ -247,7 +252,8 @@ It is for the current buffer, in the font of that."
   "Where CARD, a buffer or nil, turns its pages in a row with room for a refusal."
   (when-let* ((window (and card (get-buffer-window card t))) (end (with-current-buffer card (point-max)))
               (turn (text-property-any 1 end 'rmc-turn t card)))
-    (and (> (window-body-width window) (+ (- end turn) rmc--refusal-room)) turn)))
+    ;; At the far edge two blanks part them enough.
+    (and (>= (window-body-width window) (+ (- end turn) rmc--refusal-room -1)) turn)))
 
 (defun rmc--refuse-in-card (said card)
   "End the foot of CARD (`rmc--card-foot') in a refusal, unless SAID does."
@@ -510,15 +516,17 @@ Usage example:
     ('scroll-down (ignore-errors (scroll-down-command)) t)
     ('scroll-other-window (ignore-errors (scroll-other-window)) t)
     ('scroll-other-window-down (ignore-errors (scroll-other-window-down)) t)
-    ('edit (rmc--make-way)
-           ;; Its keys answer nothing in there: the read says it again after.
-           (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))
-           (save-match-data
-             (save-excursion
-               (message "%s" (substitute-command-keys
-                              "Recursive edit: \\[exit-recursive-edit] returns to the question"))
-               (recursive-edit)))
-           t)))
+    ('edit (rmc--edit) 'edit)))
+
+(defun rmc--edit ()
+  "Edit with the question put away until that ends."
+  (rmc--make-way)
+  ;; Its keys answer nothing in there: the read says it again after.
+  (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))
+  (let ((rmc--edit-said (substitute-command-keys "Recursive edit: \\[exit-recursive-edit] returns to the question")))
+    (message "%s" rmc--edit-said)
+    (unwind-protect (save-match-data (save-excursion (recursive-edit)))
+      (when (rmc--card-p) (romacs-layer-toast-hide-text rmc--edit-said)))))
 
 (defun rmc--sized (text full)
   "TEXT with blanks to the columns and rows of FULL, before a refusal in it."
@@ -578,7 +586,7 @@ as it was, and laid out if its room changed then."
 (defun rmc--ask-with-keys (choices say show help)
   "Ask with SAY until a key of one of CHOICES is read, and return it.
 SHOW shows the help, first of all with HELP (`rmc--with-help')."
-  (let (answer wrong)
+  (let (answer wrong done)
     (unwind-protect
         (while (not answer)
           (if wrong (funcall show 'refused)
@@ -587,7 +595,7 @@ SHOW shows the help, first of all with HELP (`rmc--with-help')."
           (setq help nil)
           (let ((key (rmc--read-key (append choices '((??))))))
             (cond ((null key))
-                  ((rmc--obey-key key))
+                  ((setq done (rmc--obey-key key)) (when (eq done 'edit) (setq wrong nil)))
                   ((assq key choices) (setq answer key))
                   ((memq key `(?? ,help-char)) (setq help 'turn wrong nil))
                   (t (ding) (setq wrong t)))))

@@ -35,6 +35,7 @@
 (declare-function romacs-layer--frame-of "romacs-layer" (buffer &optional root))
 (declare-function romacs-layer--question-p "romacs-layer" (toast))
 (declare-function romacs-layer-text-size "romacs-layer" (buffer columns lines &optional root))
+(declare-function romacs-layer-toast-hide-text "romacs-layer" (text))
 (declare-function romacs-popup--padding "romacs-popup" (kind))
 (declare-function romacs-popup-clear-drawers "romacs-popup-view" (root left width))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
@@ -291,6 +292,9 @@ where there is no room."
 Each is a function that puts its card away until its own read goes on, or with
 an argument says its question again as it now stands.")
 
+(defvar rmc--edit-said nil
+  "What the recursive edit of a question says of its end, while in it.")
+
 (defun rmc--under-p (asker)
   "Whether a question is asked over that of ASKER, one of `rmc--asking'."
   (and (memq asker rmc--asking) (not (eq asker (car rmc--asking)))))
@@ -328,17 +332,20 @@ Return a function that ends that."
 (defun rmc--while-asking (draw hide ask done)
   "Call ASK while DRAW and HIDE follow its question, and DONE after.
 However ASK ends, or the drawing of the question under it, nothing of it stays."
-  (let ((end #'ignore) (layers (rmc--card-p)))
+  (let ((end #'ignore) (layers (rmc--card-p)) (edit rmc--edit-said))
     (unwind-protect
         (progn
           (when layers
             (let ((inhibit-quit t)) (setq end (rmc--follow-question draw hide)))
-            (rmc--look-again (cdr rmc--asking)))
+            (rmc--look-again (cdr rmc--asking))
+            ;; Of the question before: this one has other keys.
+            (when edit (romacs-layer-toast-hide-text edit)))
           (funcall ask))
       (let ((inhibit-quit t))
         (funcall end)
         (unwind-protect (funcall done)
-          (when layers (rmc--look-again rmc--asking)))))))
+          (when layers (rmc--look-again rmc--asking))
+          (when (and layers edit) (message "%s" edit)))))))
 
 (defun rmc--show-card (buffer help key say turn)
   "Show HELP in BUFFER's card by the question, and return its frame if it stands.
