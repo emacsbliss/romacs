@@ -171,6 +171,11 @@ Where they do not fit it has the key of their help alone, whose card has them."
   "Whether CHOICES are keys alone, which their prompt names."
   (let ((choice (seq-find (lambda (choice) (not (eq (car choice) 'help))) choices))) (and choice (not (cadr choice)))))
 
+(defun rmc-plain-p (prompt)
+  "Whether PROMPT shows as its own characters, with none hidden or replaced.
+Only such a question can be measured and cut by them."
+  (seq-every-p (lambda (property) (not (text-property-not-all 0 (length prompt) property nil prompt))) '(display invisible category)))
+
 (defun rmc--cut-in (room prompt choices)
   "PROMPT, whose CHOICES have no names, cut to ROOM, or nil where that has it all.
 It has the keys of the choices and of the help, as in `rmc-read-key', and its

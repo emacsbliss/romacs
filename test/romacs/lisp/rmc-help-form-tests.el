@@ -267,6 +267,28 @@ texts of its toast at the first key and of its card, nil for none."
     (funcall ask "Edit it? (y or n) " [f8 ?n])
     (should (string-match-p "\\`Edit it\\? (y or n) *|?\\'" asked))))
 
+;; Red when a caller's own way to show its prompt is lost, or its keys go out of sight for it.
+(ert-deftest rmc-minibuffer-question-that-shows-other-text-is-read-as-given ()
+  (let ((noninteractive nil) (rmc-tests--rows 60) (max-mini-window-height 2) (rmc-tests--asker #'read-char-choice))
+    (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(36 . 30))))
+      (dolist (own (list (propertize "HIDDEN " 'invisible t) (propertize "@" 'display "confidential-")))
+        (let ((prompt (concat own (make-string 60 ?x) ".pdf changed; edit? (y/n) ")) read)
+          (define-key (current-global-map) [f9] (lambda () (interactive) (push (list (minibuffer-prompt) (overlays-in (point-min) (point-max))) read)))
+          (unwind-protect (should (eq (car (rmc-tests--ask [f9 ?n] prompt '(?y ?n))) ?n))
+            (define-key (current-global-map) [f9] nil))
+          (pcase-let ((`((,asked ,laid)) read))
+            (should-not laid)
+            (dolist (property '(invisible display))
+              (should (equal (get-text-property 0 property asked) (get-text-property 0 property prompt))))))))))
+
+;; Red when a question that its room holds takes `C-h' from the user's own binding.
+(ert-deftest rmc-minibuffer-question-leaves-the-user-their-help-key ()
+  (let ((help-char ?\C-h) (noninteractive nil) (rmc-tests--asker #'read-char-choice) (old (lookup-key read-char-from-minibuffer-map [?\C-h])) (mine 0))
+    (define-key read-char-from-minibuffer-map [?\C-h] (lambda () (interactive) (cl-incf mine)))
+    (unwind-protect (should (eq (car (rmc-tests--ask [?\C-h ?n] "Go on?" '(?y ?n))) ?n))
+      (define-key read-char-from-minibuffer-map [?\C-h] old))
+    (should (= mine 1))))
+
 ;; Red when a file name that lost its directories passes for one said whole.
 (ert-deftest rmc-key-question-card-says-a-path-whole ()
   (let* ((help-form "Within") (question "Overwrite /srv/tides/archive/2026/december/harbour/measurements/notes.txt? ")

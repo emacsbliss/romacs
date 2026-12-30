@@ -353,7 +353,7 @@ With CHOICES without names that is all, and only where PROMPT is cut."
        (define-key map (vector key)
                    (if (rmc--nameless-p choices)
                        `(menu-item "" ,(lambda () (interactive) (funcall show t))
-                                   :filter ,(lambda (command) (and (rmc--cut-in (rmc--prompt-room) prompt choices) command)))
+                                   :filter ,(lambda (command) (if (rmc--cut-in (rmc--prompt-room) prompt choices) command (lookup-key keys (vector key)))))
                      (lambda () (interactive)
                        (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room)) prompt choices) (funcall show t)
                          (funcall refuse)))))))

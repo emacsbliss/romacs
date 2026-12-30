@@ -3707,8 +3707,8 @@ and INHIBIT-KEYBOARD-QUIT is passed to it."
       ;; logic based on 'last-command's value (example: 'kill-region'),
       ;; that could interfere with their logic.  So we let-bind
       ;; 'last-command' here to prevent that.
-      (let ((last-command last-command))
-        (rmc-read-answer prompt (mapcar #'list chars) (lambda (asked) (read-char-from-minibuffer asked chars))))
+      (let ((last-command last-command) (read (lambda (asked) (read-char-from-minibuffer asked chars))))
+        (if (rmc-plain-p prompt) (rmc-read-answer prompt (mapcar #'list chars) read) (funcall read prompt)))
     (read-char-choice-with-read-key prompt chars inhibit-keyboard-quit)))
 
 (defun read-char-choice-with-read-key (prompt chars &optional inhibit-keyboard-quit)
