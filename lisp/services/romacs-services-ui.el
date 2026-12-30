@@ -55,7 +55,7 @@
   :group 'romacs-service)
 
 (defface romacs-services-builtin
-  '((t :inherit font-lock-builtin-face))
+  '((t :inherit shadow))
   "Face for the `built-in' label of daemons Romacs runs itself."
   :group 'romacs-service)
 
@@ -255,7 +255,7 @@ Rows of daemons Romacs runs itself are read-only.
               romacs-list-empty-function #'romacs-services--empty
               romacs-list-live-function #'romacs-services--live-p
               romacs-list-fresh-function #'romacs-services--fresh-row
-              romacs-list-banner t))
+              romacs-list-banner 'live))
 
 ;;;###autoload
 (defun romacs-services ()
