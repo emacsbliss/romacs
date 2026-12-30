@@ -76,14 +76,12 @@ built.  What it asks for is in `asked', (METHOD . CALLBACK), newest first."
           (romacs-mail--conn (romacs-mail--conn-make :status (romacs-mail-home-tests--status "idle"))))
      (ignore asked)
      (cl-letf (((symbol-function 'romacs-mail-view-request) (lambda (method _params callback &rest _) (push (cons method callback) asked))))
-       (save-window-excursion
+       (romacs-mail-test-buffers--excursion
          (delete-other-windows)
-         (unwind-protect
-             (progn (switch-to-buffer (get-buffer-create romacs-mail-home-buffer-name))
-                    (romacs-mail-home-mode)
-                    (romacs-mail-home--draw)
-                    ,@body)
-           (kill-buffer romacs-mail-home-buffer-name))))))
+         (switch-to-buffer (get-buffer-create romacs-mail-home-buffer-name))
+         (romacs-mail-home-mode)
+         (romacs-mail-home--draw)
+         ,@body))))
 
 (defun romacs-mail-home-tests--says (status)
   "Have the daemon say STATUS."

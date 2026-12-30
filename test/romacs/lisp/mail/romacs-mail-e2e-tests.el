@@ -608,7 +608,7 @@ The daemon Lisp starts, and the next after a restart, are where Lisp looks."
            (default-directory (file-name-as-directory tmp)) (temporary-file-directory default-directory)
            (romacs-mail-program prog) (romacs-mail-root (expand-file-name "Mail" tmp)) (romacs-mail-accounts nil)
            (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil)
-           (romacs-mail--conn nil) (romacs-mail--was-connected nil))
+           (romacs-mail--conn nil) (romacs-mail--was-connected nil) (romacs-mail--reconnect-delay 0.25))
       ;; What would be in /tmp is in TMP.
       (cl-letf (((symbol-function 'romacs-service-core-private-ancestors)
                  (lambda (runtime uid) (funcall ancestors (or runtime tmp) uid)))

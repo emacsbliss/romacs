@@ -14,14 +14,18 @@
 (require 'romacs-mail-tree)
 (require 'romacs-mail-send)
 (require 'romacs-desktop-view)
-(let ((load-path (cons (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))) load-path)))
-  (require 'romacs-test-socket))
+(eval-and-compile
+  (when-let* ((file (or (macroexp-file-name) buffer-file-name))
+              (load-path (cons (expand-file-name ".." (file-name-directory file)) load-path)))
+    (require 'romacs-test-socket)))
 (require 'message)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-html)
 (require 'romacs-mail-runtime)
-(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-buffer-test-support))
+(eval-and-compile
+  (when-let* ((file (or (macroexp-file-name) buffer-file-name))
+              (load-path (cons (file-name-directory file) load-path)))
+    (require 'romacs-mail-buffer-test-support)))
 
 (defun romacs-mail-e2e--write-msg (root rel-dir name content)
   "Write RFC 5322 CONTENT to ROOT/REL-DIR/NAME."
@@ -99,44 +103,41 @@ On a busy machine an answer can come after the next question."
 Sets `ROMACS_MAIL_ALLOW_RCPT' to ALLOW-RCPT and isolates XDG dirs.
 Binds `e2e-toasts' and `e2e-changed-events'."
   (declare (indent 2) (debug t))
-  `(let* ((prog (romacs-mail-e2e--program))
-          (tmp (romacs-test-socket-directory "rmail-e2e-"))
-          (run-dir (expand-file-name "run" tmp)) (data-dir (expand-file-name "data" tmp))
-          (sock (expand-file-name "romacs/services/mail.sock" run-dir))
-          (process-environment
-           (append (list (concat "XDG_RUNTIME_DIR=" run-dir)
-                         (concat "XDG_DATA_HOME=" data-dir)
-                         (concat "ROMACS_MAIL_ALLOW_RCPT=" ,allow-rcpt))
-                   process-environment))
-          (romacs-mail-program prog) (romacs-mail-root ,mail-root)
-          (romacs-mail-ignore '(".notmuch" "bin" "git")) (romacs-mail-readonly nil)
-          (romacs-mail-accounts
-           (list (list "Work" :address "me@example.org" :name "Me"
-                       :maildir "Work" :smtp "nonexistent.invalid:587")))
-          (romacs-mail-test-buffers--kept (buffer-list))
-          (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil) (romacs-mail--was-connected nil)
-          (romacs-mail-send--last-failed nil)
-          (message-buffer-list nil) ; Message kills the oldest of these.
-          (romacs-mail--conn nil) (e2e-toasts nil) (e2e-changed-events nil) (daemon-proc nil)
-          (on-changed (lambda (params) (push params e2e-changed-events))))
-     (make-directory run-dir t)
-     (make-directory data-dir t)
-     (cl-letf (((symbol-function 'romacs-layer-notify)
-                (lambda (text &optional kind) (push (cons text kind) e2e-toasts))))
-       (add-hook 'romacs-mail-changed-functions on-changed)
-       (unwind-protect
-           (progn
-             (setq daemon-proc
-                   (make-process :name "romacs-mail-e2e-daemon" :command (list prog "serve")
-                                 :connection-type 'pipe :noquery t :buffer nil))
-             (should (romacs-mail-e2e--wait (lambda () (file-exists-p sock)) 5.0))
-             ,@body)
-         (remove-hook 'romacs-mail-changed-functions on-changed)
-         (romacs-mail-disconnect)
-         (when (and daemon-proc (process-live-p daemon-proc))
-           (delete-process daemon-proc))
-         (romacs-mail-test-buffers--kill)
-         (delete-directory tmp t)))))
+  `(romacs-mail-test-buffers--call
+    (lambda ()
+      (let* ((prog (romacs-mail-e2e--program))
+             (tmp (romacs-test-socket-directory "rmail-e2e-"))
+             (run-dir (expand-file-name "run" tmp)) (data-dir (expand-file-name "data" tmp))
+             (sock (expand-file-name "romacs/services/mail.sock" run-dir))
+             (process-environment
+              (append (list (concat "XDG_RUNTIME_DIR=" run-dir)
+                            (concat "XDG_DATA_HOME=" data-dir)
+                            (concat "ROMACS_MAIL_ALLOW_RCPT=" ,allow-rcpt))
+                      process-environment))
+             (romacs-mail-program prog) (romacs-mail-root ,mail-root)
+             (romacs-mail-ignore '(".notmuch" "bin" "git")) (romacs-mail-readonly nil)
+             (romacs-mail-accounts
+              (list (list "Work" :address "me@example.org" :name "Me"
+                          :maildir "Work" :smtp "nonexistent.invalid:587")))
+             (romacs-mail--conn nil) (e2e-toasts nil) (e2e-changed-events nil) (daemon-proc nil)
+             (on-changed (lambda (params) (push params e2e-changed-events))))
+        (make-directory run-dir t)
+        (make-directory data-dir t)
+        (cl-letf (((symbol-function 'romacs-layer-notify)
+                   (lambda (text &optional kind) (push (cons text kind) e2e-toasts))))
+          (add-hook 'romacs-mail-changed-functions on-changed)
+          (unwind-protect
+              (progn
+                (setq daemon-proc
+                      (make-process :name "romacs-mail-e2e-daemon" :command (list prog "serve")
+                                    :connection-type 'pipe :noquery t :buffer nil))
+                (should (romacs-mail-e2e--wait (lambda () (file-exists-p sock)) 5.0))
+                ,@body)
+            (remove-hook 'romacs-mail-changed-functions on-changed)
+            (romacs-mail-disconnect)
+            (when (and daemon-proc (process-live-p daemon-proc))
+              (delete-process daemon-proc))
+            (delete-directory tmp t)))))))
 
 (defun romacs-mail-e2e--indexed (count)
   "Connect and wait until the daemon has indexed COUNT messages."

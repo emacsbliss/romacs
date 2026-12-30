@@ -1,14 +1,17 @@
-;;; romacs-mail-buffer-test-support.el --- Which mail buffers are a test's  -*- lexical-binding: t; -*-
+;;; romacs-mail-buffer-test-support.el --- A process of its own for a mail test  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; A mail fixture ends the views and drafts made in it, and none that its user
-;; had: a test can run in a session that is in use.
+;; A mail fixture opens views and drafts, and ends all there are once it is
+;; done.  In a session that is in use they could be its user's, so there it
+;; refuses before it does a thing.  In batch the process is the test's.
 
 ;;; Code:
 
 (require 'message)
+(require 'romacs-mail)
 (require 'romacs-mail-search)
+(require 'romacs-mail-send)
 (require 'romacs-mail-show)
 (require 'romacs-mail-tree)
 
@@ -27,19 +30,42 @@ Outside one it is t: no buffer is a test's.")
                                     '(romacs-mail-show-mode romacs-mail-tree-mode romacs-mail-search-mode message-mode)))))
 
 (defun romacs-mail-test-buffers--kill ()
-  "Kill the mail views and drafts made since the fixture began."
+  "Kill the mail views and drafts made since the fixture began, asking nothing."
   (dolist (buffer (buffer-list))
     ;; One can take another with it.
     (when (and (buffer-live-p buffer) (romacs-mail-test-buffers--ours-p buffer))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
       (let ((kill-buffer-query-functions nil)) (kill-buffer buffer)))))
 
+(defun romacs-mail-test-buffers--call (body)
+  "Call BODY as in a session that starts, then end its mail views and drafts.
+Only in a process of its own, where no buffer is a user's."
+  (unless noninteractive (user-error "Mail tests need their own process: M-x romacs-live-test"))
+  (let ((romacs-mail-test-buffers--kept (buffer-list))
+        (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil)
+        (romacs-mail--reconnect-delay 0.25) (romacs-mail--was-connected nil)
+        (romacs-mail-send--last-failed nil) (undo-auto-current-boundary-timer nil)
+        (message-buffer-list nil)) ; Message kills the oldest of these.
+    (unwind-protect (funcall body)
+      (when undo-auto-current-boundary-timer (cancel-timer undo-auto-current-boundary-timer))
+      (romacs-mail-test-buffers--kill))))
+
 (defmacro romacs-mail-test-buffers--excursion (&rest body)
-  "Run BODY, then have the windows as they were and end its views and drafts."
+  "Run BODY as `romacs-mail-test-buffers--call' does, then restore the windows."
   (declare (indent 0) (debug t))
-  `(let ((romacs-mail-test-buffers--kept (buffer-list))
-         (message-buffer-list nil)) ; Message kills the oldest of these.
-     (unwind-protect (save-window-excursion ,@body)
-       (romacs-mail-test-buffers--kill))))
+  `(romacs-mail-test-buffers--call (lambda () (save-window-excursion ,@body))))
+
+(defmacro romacs-mail-test-buffers--with-drafts (&rest body)
+  "Run BODY with a drafts directory `dir', then let its messages go."
+  (declare (indent 0) (debug t))
+  `(romacs-mail-test-buffers--excursion
+     (let* ((dir (make-temp-file "mail-restart-" t))
+            (message-auto-save-directory dir)
+            (user-mail-address "sender@example.org")
+            (kill-buffer-query-functions nil))
+       (unwind-protect (progn ,@body)
+         (romacs-mail-test-buffers--kill)
+         (delete-directory dir t)))))
 
 (provide 'romacs-mail-buffer-test-support)
 ;;; romacs-mail-buffer-test-support.el ends here

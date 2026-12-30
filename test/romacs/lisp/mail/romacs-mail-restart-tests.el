@@ -5,12 +5,14 @@
 (require 'ert-x)
 (require 'romacs-mail-send)
 (require 'warm-restart)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-buffer-test-support))
 
 (ert-deftest romacs-mail-quit-asks-once-for-queued-or-unanswered-sends ()
   (let* ((romacs-mail--conn (romacs-mail--conn-make))
          (romacs-mail--was-connected nil)
          (romacs-mail--reconnect-delay 0.25)
-         (questions 0) answer)
+         (noninteractive t) (questions 0) answer)
     (cl-letf (((symbol-function 'romacs-mail--socket-live-p) #'always)
               ((symbol-function 'romacs-agent-rpc-send) #'ignore)
               ((symbol-function 'yes-or-no-p) (lambda (_) (cl-incf questions) (if (eq answer 'quit) (signal 'quit nil) answer))))
@@ -46,7 +48,7 @@
           (should (= questions 3)))))))
 
 (ert-deftest romacs-mail-restart-waits-for-a-cold-index ()
-  (let ((romacs-mail--conn nil) (romacs-mail--was-connected nil)
+  (let ((romacs-mail--conn nil) (romacs-mail--was-connected nil) (romacs-mail--reconnect-delay 0.25)
         (starts 0) timer sent failed ready)
     (cl-letf (((symbol-function 'romacs-mail--spawn-daemon)
                (lambda () (cl-incf starts)))
@@ -89,7 +91,7 @@
 
 (ert-deftest romacs-mail-restart-cancels-startup-on-disconnect ()
   (let ((romacs-mail--conn nil) (romacs-mail--was-connected nil)
-        (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil)
+        (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil) (romacs-mail--reconnect-delay 0.25)
         failed)
     (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) (lambda () t))
               ((symbol-function 'romacs-mail--try-socket) #'ignore))
@@ -106,7 +108,7 @@
     (dolist (meanwhile '(request disconnect quit))
       (ert-info ((format "%s attempt, %s" attempt meanwhile))
         (let ((romacs-mail--conn nil) (romacs-mail--was-connected nil)
-              (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil)
+              (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil) (romacs-mail--reconnect-delay 0.25)
               (refuse (eq attempt 'retry)) (connects 0) (failed 0) proc conn)
           (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) (lambda () t))
                     ((symbol-function 'run-at-time) (lambda (&rest _) (timer-create)))
@@ -118,7 +120,7 @@
                        (if (eq meanwhile 'disconnect) (romacs-mail-disconnect)
                          (romacs-mail-request "sync" nil))
                        (when (eq meanwhile 'quit) (signal 'quit nil))
-                       (setq proc (make-pipe-process :name "mail-test" :noquery t)))))
+                       (setq proc (make-pipe-process :name "mail-test" :buffer nil :noquery t)))))
             (unwind-protect
                 (progn
                   (romacs-mail-request "search" nil (lambda (_ err) (when err (cl-incf failed))))
@@ -144,7 +146,7 @@
     (ert-info ((format "Given up: %s" given-up))
       (let* ((conn (romacs-mail--conn-make :retiring t)) (romacs-mail--conn conn)
              (romacs-mail--was-connected nil) (romacs-mail--autostart-timer nil)
-             (romacs-mail--reconnect-timer nil) (failed nil))
+             (romacs-mail--reconnect-timer nil) (romacs-mail--reconnect-delay 0.25) (failed nil))
         (cl-letf (((symbol-function 'romacs-mail--try-socket)
                    (lambda (_) (when given-up (romacs-mail-disconnect)) t)))
           (dolist (method '("tag" "search"))
@@ -165,35 +167,26 @@
     (warm-restart-write (list :buffers (list entry)) image)))
 
 (defun romacs-mail-restart-tests--roundtrip (compose check)
-  (let* ((dir (make-temp-file "mail-restart-" t))
-         (message-auto-save-directory dir)
-         (user-mail-address "sender@example.invalid")
-         (user-full-name "Sender")
-         (headers '(("From" . "sender@example.invalid")))
-         (buffers (make-hash-table :test #'equal))
-         (kill-buffer-query-functions nil)
-         draft)
-    (unwind-protect
-        (save-window-excursion
-          (funcall compose "reader@example.invalid" "Example" headers)
-          (setq draft (current-buffer))
-          (goto-char (point-max))
-          (insert "unsent body")
-          (let* ((text (buffer-string))
-                 (file buffer-file-name)
-                 (data (warm-restart--read (romacs-mail-restart-tests--write-draft draft dir)))
-                 (record (car (plist-get (car data) :buffers))))
-            (should (kill-buffer draft))
-            (should-not (warm-restart--restore-one record (cdr data) buffers))
-            (setq draft (gethash (plist-get record :id) buffers))
-            (with-current-buffer draft
-              (should (eq major-mode 'message-mode))
-              (should (equal file buffer-file-name))
-              (should (buffer-modified-p))
-              (should (equal text (buffer-string)))
-              (funcall check))))
-      (when (buffer-live-p draft) (kill-buffer draft))
-      (delete-directory dir t))))
+  (romacs-mail-test-buffers--with-drafts
+    (let ((user-mail-address "sender@example.invalid") (user-full-name "Sender")
+          (headers '(("From" . "sender@example.invalid")))
+          (buffers (make-hash-table :test #'equal)))
+      (funcall compose "reader@example.invalid" "Example" headers)
+      (goto-char (point-max))
+      (insert "unsent body")
+      (let* ((draft (current-buffer))
+             (text (buffer-string))
+             (file buffer-file-name)
+             (data (warm-restart--read (romacs-mail-restart-tests--write-draft draft dir)))
+             (record (car (plist-get (car data) :buffers))))
+        (should (kill-buffer draft))
+        (should-not (warm-restart--restore-one record (cdr data) buffers))
+        (with-current-buffer (gethash (plist-get record :id) buffers)
+          (should (eq major-mode 'message-mode))
+          (should (equal file buffer-file-name))
+          (should (buffer-modified-p))
+          (should (equal text (buffer-string)))
+          (funcall check))))))
 
 (ert-deftest romacs-mail-restart-restores-draft-transport-and-capture ()
   (romacs-mail-restart-tests--roundtrip
@@ -288,21 +281,6 @@ Return the restore's problems."
     (prog1 (warm-restart--restore-one record (cdr data) buffers)
       (set-buffer (gethash (plist-get record :id) buffers)))))
 
-(defmacro romacs-mail-restart-tests--with-drafts (&rest body)
-  "Run BODY with a drafts directory `dir', then let its messages go."
-  (declare (indent 0))
-  `(let* ((dir (make-temp-file "mail-restart-" t))
-          (message-auto-save-directory dir)
-          (message-buffer-list nil) ; Message kills the oldest of these.
-          (user-mail-address "sender@example.org")
-          (kill-buffer-query-functions nil))
-     (unwind-protect (save-window-excursion ,@body)
-       (dolist (buffer (buffer-list))
-         (when (string-prefix-p dir (or (buffer-file-name buffer) ""))
-           (with-current-buffer buffer (set-buffer-modified-p nil))
-           (kill-buffer buffer)))
-       (delete-directory dir t))))
-
 (defun romacs-mail-restart-tests--compose (to)
   "Start a message to TO, and return its buffer."
   (romacs-mail-compose to "Example" '(("From" . "sender@example.org")))
@@ -313,7 +291,7 @@ Return the restore's problems."
 (defun romacs-mail-restart-tests--sent (&optional saved)
   "Send a message, its draft first saved when SAVED, and restart twice.
 Each time it is back as it was left: unmodified, under its name, sent."
-  (romacs-mail-restart-tests--with-drafts
+  (romacs-mail-test-buffers--with-drafts
     (romacs-mail-restart-tests--compose "reader@example.org")
     (when saved (save-buffer))
     (romacs-mail-restart-tests--send)
@@ -334,7 +312,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
 ;; Its string is made as the draft is dressed, before the text a restart brings back.
 (ert-deftest romacs-mail-restart-a-draft-s-header-line-has-its-subject-or-failure ()
   "One that may have gone says so after each restart, until the answer that it went."
-  (romacs-mail-restart-tests--with-drafts
+  (romacs-mail-test-buffers--with-drafts
     (cl-letf (((symbol-function 'romacs-mail--notify) #'ignore)
               (romacs-mail-send--last-failed nil) (inhibit-message t))
       (romacs-mail-send--failed (list :draft (concat "Subject: Hi\n" mail-header-separator "\nbody"))
@@ -356,7 +334,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
     (should (string-search "Save 50%% now" header-line-format))))
 
 (ert-deftest romacs-mail-restart-keeps-a-draft-in-doubt-when-a-retry-is-refused ()
-  (romacs-mail-restart-tests--with-drafts
+  (romacs-mail-test-buffers--with-drafts
     (cl-letf (((symbol-function 'romacs-mail--notify) #'ignore)
               ((symbol-function 'romacs-mail-send--spool-path) #'ignore)
               ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
@@ -377,7 +355,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
 
 (ert-deftest romacs-mail-draft-header-line-names-the-keys-bound-now ()
   "Also where it says that the draft was not sent, which no edit takes away."
-  (romacs-mail-restart-tests--with-drafts
+  (romacs-mail-test-buffers--with-drafts
     (dolist (failed '(nil "Send failed: refused"))
       (with-current-buffer
           (if failed (romacs-mail-send--reopen-draft (concat "Subject: Hi\n" mail-header-separator "\nbody") nil failed)
@@ -397,7 +375,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
 
 (ert-deftest romacs-mail-draft-header-line-leaves-a-command-its-match ()
   "A command that edits a draft by what it matched goes on with that match."
-  (romacs-mail-restart-tests--with-drafts
+  (romacs-mail-test-buffers--with-drafts
     (romacs-mail-restart-tests--compose "reader@example.org")
     (message-replace-header "Subject" "=?ISO-8859-1?Q?Caf=E9?=")
     (goto-char (point-max))
@@ -420,7 +398,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
 
 (ert-deftest romacs-mail-restart-text-written-after-sending-is-unsaved ()
   "Text added to a sent message and saved is unsaved once its file is gone."
-  (romacs-mail-restart-tests--with-drafts
+  (romacs-mail-test-buffers--with-drafts
     (romacs-mail-restart-tests--compose "reader@example.org")
     (romacs-mail-restart-tests--send)
     (goto-char (point-max))
@@ -435,7 +413,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
 
 (ert-deftest romacs-mail-restart-messages-of-one-second-are-kept-apart ()
   "Messages started at once have drafts of their own, on disk and here."
-  (romacs-mail-restart-tests--with-drafts
+  (romacs-mail-test-buffers--with-drafts
     (let* ((second (format-time-string "%Y%m%d-%H%M%S")) (stamp (symbol-function 'format-time-string))
            (messages (cl-letf (((symbol-function 'format-time-string)
                                 (lambda (format &rest args)
@@ -452,7 +430,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
                     (should (string-search (concat "To: " to) (buffer-string))))))))
 
 (ert-deftest romacs-mail-drains-send-reply-before-quit ()
-  (let* ((process (make-pipe-process :name "mail-replies" :noquery t))
+  (let* ((process (make-pipe-process :name "mail-replies" :buffer nil :noquery t))
          (conn (romacs-mail--conn-make))
          (pending (romacs-mail--conn-pending conn))
          sent)
@@ -469,7 +447,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
       (delete-process process))))
 
 (ert-deftest romacs-mail-continued-draft-stays-modified ()
-  (romacs-mail-restart-tests--with-drafts
+  (romacs-mail-test-buffers--with-drafts
     (let ((draft (romacs-mail-restart-tests--compose "reader@example.org")))
       (should (buffer-modified-p))
       (romacs-mail-compose nil nil nil t)
@@ -477,7 +455,7 @@ Each time it is back as it was left: unmodified, under its name, sent."
       (should (buffer-modified-p)))))
 
 (ert-deftest romacs-mail-reopened-draft-shows-intervening-bcc ()
-  (save-window-excursion
+  (romacs-mail-test-buffers--excursion
     (let* ((text (concat "In-Reply-To: <a@example.org>\nBcc: b@example.org\n"
                          "References: <a@example.org>\n" mail-header-separator "\nbody"))
            (draft (romacs-mail-send--reopen-draft text nil)))

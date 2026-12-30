@@ -555,38 +555,64 @@ A new command is one of these, or goes there with its reason."
 
 ;;; The fixtures
 
-(ert-deftest romacs-mail-place-a-fixture-ends-only-its-own-views-and-drafts ()
-  "Two drafts, one of a failed send, an open thread and the timers that
-connect Mail were there before."
-  (dolist (fixture (list (lambda (body) (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler (funcall body)))
-                         (lambda (body) (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine (funcall body)))))
-    (let* ((drafts (mapcar #'generate-new-buffer '("*unsent mail*" "*romacs-mail-failed-draft*")))
-           (failed (list :spool "theirs" :buffer (cadr drafts))) (romacs-mail-send--last-failed failed)
-           (thread (generate-new-buffer "Plans"))
-           (autostart (run-with-idle-timer 600 nil #'ignore)) (reconnect (run-at-time 600 nil #'ignore))
-           (romacs-mail--autostart-timer autostart) (romacs-mail--reconnect-timer reconnect)
-           (made nil))
+(defconst romacs-mail-place-tests--fixtures
+  (list (lambda (body) (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler (funcall body)))
+        (lambda (body) (romacs-mail-wire-test--run nil (lambda (wire) (romacs-mail-wire-test--greet wire) (funcall body))))
+        (lambda (body) (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine (funcall body)))
+        (lambda (body) (romacs-mail-test-buffers--with-drafts (ignore dir) (funcall body))))
+  "What calls a function with the fake daemon, the wire, the real daemon and
+the drafts of a restart.")
+
+(defun romacs-mail-place-tests--draft (save)
+  "Write a message, in its file too if SAVE, and return its buffer."
+  (save-window-excursion
+    (romacs-mail-compose "ann@example.org" "Theirs" '(("From" . "me@example.org")))
+    (insert "Mine")
+    (when save (let ((inhibit-message t)) (save-buffer)))
+    (current-buffer)))
+
+(defun romacs-mail-place-tests--session (dir)
+  "All that a fixture could change of a session whose drafts are in DIR."
+  (list (buffer-list) (mapcar (lambda (b) (with-current-buffer b (list (buffer-name) major-mode buffer-file-name (buffer-modified-p) (buffer-string)))) (buffer-list))
+        (process-list) (copy-sequence timer-list) (copy-sequence timer-idle-list)
+        (mapcar (lambda (file) (cons file (with-temp-buffer (insert-file-contents file) (buffer-string)))) (directory-files dir t directory-files-no-dot-files-regexp))
+        (directory-files temporary-file-directory)
+        romacs-mail--conn romacs-mail-send--last-failed romacs-mail--reconnect-delay message-buffer-list
+        message-setup-hook minibuffer-setup-hook romacs-mail-status-functions romacs-mail-changed-functions))
+
+(ert-deftest romacs-mail-place-a-fixture-refuses-a-session-in-use ()
+  "Where someone can answer it calls no body, and all there is stays."
+  (romacs-mail-test-buffers--excursion
+    (let* ((dir (make-temp-file "mail-user-" t)) (message-auto-save-directory dir)
+           (called nil) (hook (lambda (&rest _) (setq called t)))
+           (drafts (mapcar #'romacs-mail-place-tests--draft '(nil t)))
+           (view (generate-new-buffer (format "*romacs-mail-search: %s*" "*")))
+           (timer (run-at-time 600 nil #'ignore)) (romacs-mail--autostart-timer (run-with-idle-timer 600 nil #'ignore)))
       (unwind-protect
-          (progn
-            (with-current-buffer thread (romacs-mail-show-mode))
-            (dolist (draft drafts) (with-current-buffer draft (insert "Unsent")))
-            (funcall fixture (lambda ()
-                               (should-not romacs-mail-send--last-failed)
-                               (setq romacs-mail-send--last-failed (list :spool "its own"))
-                               (push (generate-new-buffer "*unsent mail*") made)
-                               (push (romacs-mail-search "*") made)))
-            (should-not (cl-some #'buffer-live-p made))
-            (should (buffer-live-p thread))
-            (should (eq failed romacs-mail-send--last-failed))
-            (dolist (draft drafts)
-              (should (buffer-live-p draft))
-              (should (equal "Unsent" (with-current-buffer draft (and (buffer-modified-p) (buffer-string))))))
-            (should (equal (list autostart reconnect) (list romacs-mail--autostart-timer romacs-mail--reconnect-timer)))
-            (should (memq autostart timer-idle-list))
-            (should (memq reconnect timer-list)))
-        (mapc #'cancel-timer (list autostart reconnect))
-        (mapc (lambda (buffer) (when (buffer-live-p buffer) (with-current-buffer buffer (set-buffer-modified-p nil)) (kill-buffer buffer)))
-              (cons thread drafts))))))
+          (let ((message-setup-hook (list hook)) (minibuffer-setup-hook (list hook))
+                (romacs-mail-status-functions (list hook)) (romacs-mail-changed-functions (list hook)))
+            (with-current-buffer view (romacs-mail-search-mode))
+            (let ((before (romacs-mail-place-tests--session dir)))
+              (dolist (fixture romacs-mail-place-tests--fixtures)
+                (let ((noninteractive nil)) (should-error (funcall fixture hook) :type 'user-error))
+                (should-not called)
+                (should (memq timer timer-list))
+                (should (equal before (romacs-mail-place-tests--session dir))))))
+        (mapc #'cancel-timer (list timer romacs-mail--autostart-timer))
+        (mapc (lambda (buffer) (with-current-buffer buffer (set-buffer-modified-p nil)) (kill-buffer buffer)) (cons view drafts))
+        (delete-directory dir t)))))
+
+(ert-deftest romacs-mail-place-a-fixture-leaves-no-buffer ()
+  "The next test would find its views, and each client of a daemon can have one."
+  (dolist (fixture (butlast romacs-mail-place-tests--fixtures)) ; The last has no daemon.
+    (let ((before (buffer-list)))
+      (funcall fixture (lambda ()
+                         (romacs-mail-place-tests--draft nil)
+                         (romacs-mail-search "*")
+                         (should (romacs-mail-tests--wait #'romacs-mail-connected-p))))
+      ;; What Lisp keeps to work in has a name that starts with a space.
+      (should-not (seq-remove (lambda (buffer) (string-prefix-p " " (buffer-name buffer)))
+                              (seq-difference (buffer-list) before))))))
 
 (provide 'romacs-mail-place-tests)
 ;;; romacs-mail-place-tests.el ends here

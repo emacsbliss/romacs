@@ -37,7 +37,7 @@
            (tag "<#part filename=local.bin><#/part>")
            (msg (romacs-mail-compose-tests--original dir (concat "Ann " tag) "Notes <#!part> <#part>\n"))
            (romacs-mail-accounts '(("me" :address "me@example.org" :name "Me"))))
-      (save-window-excursion
+      (romacs-mail-test-buffers--excursion
         (with-temp-file file (insert "local contents"))
         (with-temp-file chosen (insert "chosen contents"))
         (dolist (kind '(reply all forward agent))
@@ -165,57 +165,59 @@
 (ert-deftest romacs-mail-first-draft-auto-saves ()
   "The first mail draft in an empty home creates the auto-save directory and saves."
   (require 'romacs-defaults)
-  (ert-with-temp-directory home :suffix "-mail-home"
-    (let* ((process-environment (cons (concat "HOME=" home) process-environment))
-           (user-emacs-directory (expand-file-name ".romacs/" home))
-           (directory (expand-file-name "auto-save/" user-emacs-directory))
-           (message-auto-save-directory (expand-file-name "Mail/drafts/" home))
-           (romacs-mail-accounts '(("me" :address "me@example.org" :name "Me")))
-           (was romacs-defaults-mode))
-      (unwind-protect
-          (progn
-            (when was (romacs-defaults-mode -1))
-            (mapc #'custom-reevaluate-setting romacs-defaults--session-options)
-            (romacs-defaults-mode 1)
-            (should-not (file-exists-p directory))
-            (save-window-excursion
-              (romacs-mail-compose "ann@example.org" "Plans")
-              (unwind-protect
-                  (let ((file buffer-auto-save-file-name))
-                    (should (string-prefix-p directory file))
-                    (message-goto-body)
-                    (insert "Keep this draft")
-                    (do-auto-save t t)
-                    (should (file-readable-p file))
-                    (with-temp-buffer
-                      (insert-file-contents file)
-                      (should (search-forward "Keep this draft" nil t))))
-                (let ((kill-buffer-query-functions nil)) (kill-buffer)))))
-        (romacs-defaults-mode -1)
-        (when was (romacs-defaults-mode 1))))))
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory home :suffix "-mail-home"
+      (let* ((process-environment (cons (concat "HOME=" home) process-environment))
+             (user-emacs-directory (expand-file-name ".romacs/" home))
+             (directory (expand-file-name "auto-save/" user-emacs-directory))
+             (message-auto-save-directory (expand-file-name "Mail/drafts/" home))
+             (romacs-mail-accounts '(("me" :address "me@example.org" :name "Me")))
+             (was romacs-defaults-mode))
+        (unwind-protect
+            (progn
+              (when was (romacs-defaults-mode -1))
+              (mapc #'custom-reevaluate-setting romacs-defaults--session-options)
+              (romacs-defaults-mode 1)
+              (should-not (file-exists-p directory))
+              (save-window-excursion
+                (romacs-mail-compose "ann@example.org" "Plans")
+                (unwind-protect
+                    (let ((file buffer-auto-save-file-name))
+                      (should (string-prefix-p directory file))
+                      (message-goto-body)
+                      (insert "Keep this draft")
+                      (do-auto-save t t)
+                      (should (file-readable-p file))
+                      (with-temp-buffer
+                        (insert-file-contents file)
+                        (should (search-forward "Keep this draft" nil t))))
+                  (let ((kill-buffer-query-functions nil)) (kill-buffer)))))
+          (romacs-defaults-mode -1)
+          (when was (romacs-defaults-mode 1)))))))
 
 (ert-deftest romacs-mail-direct-cite-quotes-tags ()
   "Calling `message-cite-original' directly quotes MML tags in body and attribution."
-  (ert-with-temp-directory dir :suffix "-cite"
-    (let* ((default-directory (file-name-as-directory dir))
-           (file (expand-file-name "local.bin" dir))
-           (tag "<#part filename=local.bin><#/part>"))
-      (with-temp-file file (insert "local contents"))
-      (with-temp-buffer
-        (let ((message-auto-save-directory nil))
-          (message-mode)
-          (insert "To: ann@example.org\nSubject: Re: Plans\n" mail-header-separator "\n")
-          (let ((start (point)))
-            (insert "From: \"Ann " tag "\" <ann@example.org>\n"
-                    "Subject: Plans\n\nBody " tag "\n")
-            (push-mark (point) t t)
-            (goto-char start)
-            (let ((message-citation-line-function #'message-insert-citation-line))
-              (message-cite-original)))
-          (let ((wire (romacs-mail-compose-tests--encode (current-buffer))))
-            (should-not (string-search (base64-encode-string "local contents" t) wire))
-            (should (string-search (concat "\"Ann " tag "\"") wire))
-            (should (string-search (concat "> Body " tag) wire))))))))
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory dir :suffix "-cite"
+      (let* ((default-directory (file-name-as-directory dir))
+             (file (expand-file-name "local.bin" dir))
+             (tag "<#part filename=local.bin><#/part>"))
+        (with-temp-file file (insert "local contents"))
+        (with-temp-buffer
+          (let ((message-auto-save-directory nil))
+            (message-mode)
+            (insert "To: ann@example.org\nSubject: Re: Plans\n" mail-header-separator "\n")
+            (let ((start (point)))
+              (insert "From: \"Ann " tag "\" <ann@example.org>\n"
+                      "Subject: Plans\n\nBody " tag "\n")
+              (push-mark (point) t t)
+              (goto-char start)
+              (let ((message-citation-line-function #'message-insert-citation-line))
+                (message-cite-original)))
+            (let ((wire (romacs-mail-compose-tests--encode (current-buffer))))
+              (should-not (string-search (base64-encode-string "local contents" t) wire))
+              (should (string-search (concat "\"Ann " tag "\"") wire))
+              (should (string-search (concat "> Body " tag) wire)))))))))
 
 (ert-deftest romacs-mail-agent-compose-flattens-headers ()
   "Agent compose flattens header newlines before opening the draft."
@@ -230,52 +232,54 @@
                                     mail-header-separator "\n" tag)
                   "body" "Hello")))
       (with-temp-file file (insert "local contents"))
-      (let ((draft (romacs-agent-mail--build-compose "compose" args)))
-        (unwind-protect
-            (with-current-buffer draft
-              (should-not (romacs-agent-mail--header-field "bcc"))
-              (should (equal (romacs-agent-mail--compose-attachments draft) []))
-              (let ((wire (romacs-mail-compose-tests--encode draft)))
-                (should-not (string-search (base64-encode-string "local contents" t) wire))
-                (should (string-search "Hello" wire))))
-          (let ((kill-buffer-query-functions nil)) (kill-buffer draft)))))))
+      (romacs-mail-test-buffers--excursion
+        (let ((draft (romacs-agent-mail--build-compose "compose" args)))
+          (unwind-protect
+              (with-current-buffer draft
+                (should-not (romacs-agent-mail--header-field "bcc"))
+                (should (equal (romacs-agent-mail--compose-attachments draft) []))
+                (let ((wire (romacs-mail-compose-tests--encode draft)))
+                  (should-not (string-search (base64-encode-string "local contents" t) wire))
+                  (should (string-search "Hello" wire))))
+            (let ((kill-buffer-query-functions nil)) (kill-buffer draft))))))))
 
 (ert-deftest romacs-mail-received-html-keeps-local-images-out ()
   "Resending HTML and forwarding decoded HTML as MML never attach local img files."
-  (ert-with-temp-directory dir :suffix "-html-img"
-    (let* ((default-directory (file-name-as-directory dir))
-           (img (expand-file-name "secret.png" dir))
-           (raw (concat "From: Ann <ann@example.org>\nTo: me@example.org\n"
-                        "Subject: Offer\nContent-Type: text/html\n\n"
-                        "<p>Hi</p><img src=\"" img "\">\n")))
-      (with-temp-file img (insert "PNG-SECRET-BYTES"))
-      ;; 1. message-resend on non-MIME text/html mail
-      (with-temp-buffer
-        (insert raw)
-        (let* ((sent nil)
-               (message-mail-user-agent nil)
-               (message-send-mail-function (lambda () (setq sent (buffer-string)) t))
-              (message-confirm-send nil)
-              (user-mail-address "me@example.org")
-              (message-auto-save-directory nil))
-          (message-resend "other@example.org")
-          (should-not (string-search (base64-encode-string "PNG-SECRET-BYTES" t) sent))
-          (should-not (string-search "multipart/related" sent))))
-      ;; 2. message-forward with as-mime + show-mml + decoded-p
-      (with-temp-buffer
-        (insert raw)
-        (let ((src (current-buffer)))
-          (with-temp-buffer
-            (let ((message-auto-save-directory nil)
-                  (message-forward-as-mime t)
-                  (message-forward-show-mml t)
-                  (message-forward-decoded-p t))
-              (message-mode)
-              (insert "To: other@example.org\nSubject: Fwd: Offer\n" mail-header-separator "\n")
-              (message-forward-make-body src)
-              (let ((wire (romacs-mail-compose-tests--encode (current-buffer))))
-                (should-not (string-search (base64-encode-string "PNG-SECRET-BYTES" t) wire))
-                (should-not (string-search "multipart/related" wire))))))))))
+  (romacs-mail-test-buffers--excursion
+    (ert-with-temp-directory dir :suffix "-html-img"
+      (let* ((default-directory (file-name-as-directory dir))
+             (img (expand-file-name "secret.png" dir))
+             (raw (concat "From: Ann <ann@example.org>\nTo: me@example.org\n"
+                          "Subject: Offer\nContent-Type: text/html\n\n"
+                          "<p>Hi</p><img src=\"" img "\">\n")))
+        (with-temp-file img (insert "PNG-SECRET-BYTES"))
+        ;; 1. message-resend on non-MIME text/html mail
+        (with-temp-buffer
+          (insert raw)
+          (let* ((sent nil)
+                 (message-mail-user-agent nil)
+                 (message-send-mail-function (lambda () (setq sent (buffer-string)) t))
+                (message-confirm-send nil)
+                (user-mail-address "me@example.org")
+                (message-auto-save-directory nil))
+            (message-resend "other@example.org")
+            (should-not (string-search (base64-encode-string "PNG-SECRET-BYTES" t) sent))
+            (should-not (string-search "multipart/related" sent))))
+        ;; 2. message-forward with as-mime + show-mml + decoded-p
+        (with-temp-buffer
+          (insert raw)
+          (let ((src (current-buffer)))
+            (with-temp-buffer
+              (let ((message-auto-save-directory nil)
+                    (message-forward-as-mime t)
+                    (message-forward-show-mml t)
+                    (message-forward-decoded-p t))
+                (message-mode)
+                (insert "To: other@example.org\nSubject: Fwd: Offer\n" mail-header-separator "\n")
+                (message-forward-make-body src)
+                (let ((wire (romacs-mail-compose-tests--encode (current-buffer))))
+                  (should-not (string-search (base64-encode-string "PNG-SECRET-BYTES" t) wire))
+                  (should-not (string-search "multipart/related" wire)))))))))))
 
 (ert-deftest romacs-mail-agent-forward-errors-and-cancel-with-attachment ()
   "Agent forward reports compose errors and creates no draft after cancel when attachments exist."

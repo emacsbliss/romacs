@@ -147,7 +147,8 @@ any, from the daemon there is then: (QUERY DAEMON . PLACE), or (QUERY)."
 ;; Red when each key's search is worked through before the last one's.
 (ert-deftest romacs-mail-search-of-the-last-key-gives-up-that-before ()
   (let* ((conn (romacs-mail--conn-make :hello (romacs-agent-rpc-object "capabilities" ["search" "cancel"])))
-         (romacs-mail--conn conn) (sent nil) (shown nil))
+         (romacs-mail--conn conn) (romacs-mail--reconnect-delay 0.25) (romacs-mail--was-connected nil)
+         (sent nil) (shown nil))
     (cl-letf (((symbol-function 'romacs-mail--socket-live-p) #'always)
               ((symbol-function 'romacs-agent-rpc-send)
                (lambda (_rpc request)

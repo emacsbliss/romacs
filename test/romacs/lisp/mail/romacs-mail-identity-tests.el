@@ -564,8 +564,7 @@ of it; the send was asked of the last one, and only the user repeats it."
           (should (romacs-mail-tests--wait (lambda () (= 1 (asked "tag")))))
           (should (= 1 (asked "send")))
           (should (equal spool (plist-get romacs-mail-send--last-failed :spool)))))
-      (delete-file spool)
-      (kill-buffer (plist-get romacs-mail-send--last-failed :buffer)))))
+      (delete-file spool))))
 
 ;;; A daemon older than the editor
 

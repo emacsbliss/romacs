@@ -110,7 +110,7 @@
          (romacs-mail-accounts '(("Work" :address "work@example.org" :name "Work User")
                                  ("Home" :address "home@example.net" :name "Home User"))))
     (unwind-protect
-        (save-window-excursion
+        (romacs-mail-test-buffers--excursion
           (with-temp-file body-file
             (insert "Body from body_file with quote."))
           (with-temp-file eml
@@ -163,7 +163,7 @@
         (insert "Message-ID: <x@example.org>\nFrom: Ann <ann@example.org>\nReply-To: list@example.org\nSubject: S\n\nText.\n"))
       (cl-letf (((symbol-function 'romacs-mail-show-resolve-body)
                  (lambda (m) (prog1 (funcall decode m) (rename-file path (concat path "S"))))))
-        (save-window-excursion
+        (romacs-mail-test-buffers--excursion
           (romacs-mail-reply msg)
           (unwind-protect (should (equal (message-fetch-field "To") "list@example.org"))
             (let ((kill-buffer-query-functions nil)) (set-buffer-modified-p nil) (kill-buffer)))))
@@ -187,7 +187,7 @@
                       nil path nil 'silent)
         (dolist (answer '(romacs-mail-reply romacs-mail-forward))
           (ert-info ((format "%s %S" answer file))
-            (save-window-excursion
+            (romacs-mail-test-buffers--excursion
               (funcall answer msg)
               (unwind-protect
                   (progn
@@ -202,7 +202,7 @@
 
 (ert-deftest romacs-mail-an-answer-that-fails-holds-up-no-other ()
   (let* ((conn (romacs-mail--conn-make))
-         (process (make-pipe-process :name "romacs-mail-test" :noquery t))
+         (process (make-pipe-process :name "romacs-mail-test" :buffer nil :noquery t))
          (debug-on-error nil)
          said got)
     (unwind-protect
@@ -707,11 +707,11 @@
     :suffix "-rmail"
     (let ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
           (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
-          (message-confirm-send nil) (message-kill-buffer-on-exit nil) (message-buffer-list nil)
+          (message-confirm-send nil) (message-kill-buffer-on-exit nil)
           (inhibit-message t) (drafts nil))
       (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool)
                  (lambda (_spool _from draft &rest _) (push draft drafts))))
-        (save-window-excursion
+        (romacs-mail-test-buffers--excursion
           (let* ((compose (lambda (body)
                             (romacs-mail-compose "a@example.org" "s")
                             (message-goto-body)
@@ -735,13 +735,14 @@
 
 ;; A package can send without `message-send', and look at the mark after.
 (ert-deftest romacs-mail-message-marks-each-send-once ()
-  (dolist (send (list #'message-send-mail (lambda () (message-send-via-mail nil))))
-    (with-temp-buffer
-      (insert "From: me@example.org\nTo: a@example.org\nSubject: s\n" mail-header-separator "\nbody\n")
-      (message-mode)
-      (cl-letf (((symbol-function 'message--send-mail-maybe-partially) #'ignore))
-        (funcall send))
-      (should (equal message-sent-message-via '(mail))))))
+  (romacs-mail-test-buffers--excursion
+    (dolist (send (list #'message-send-mail (lambda () (message-send-via-mail nil))))
+      (with-temp-buffer
+        (insert "From: me@example.org\nTo: a@example.org\nSubject: s\n" mail-header-separator "\nbody\n")
+        (message-mode)
+        (cl-letf (((symbol-function 'message--send-mail-maybe-partially) #'ignore))
+          (funcall send))
+        (should (equal message-sent-message-via '(mail)))))))
 
 ;; A failed message can go again from its file or from its reopened draft.
 (ert-deftest romacs-mail-send-retries-a-failed-message-once ()
@@ -768,7 +769,7 @@
                 (romacs-mail-compose "a@example.org" "s")
                 (message-send-and-exit)
                 (funcall (cdar sent) nil (romacs-mail--error kind "why"))
-                (let* ((draft (plist-get romacs-mail-send--last-failed :buffer))
+                (let* ((noninteractive nil) (draft (plist-get romacs-mail-send--last-failed :buffer))
                        (unsure (equal kind "unconfirmed"))
                        (failure (if unsure "Maybe sent" "Send failed: why")))
                   (should (buffer-live-p draft))
@@ -822,9 +823,7 @@
                   (with-current-buffer draft (goto-char (point-max)) (insert "more"))
                   (if refused (funcall (cdar sent) nil (romacs-mail--error "unavailable" "gone"))
                     (funcall (cdar sent) (romacs-agent-rpc-object "message_id" "<1@example.org>") nil))
-                  (should (equal (romacs-mail-tests--draft-failure draft) (and refused failure)))
-                  (let ((next (plist-get romacs-mail-send--last-failed :buffer)))
-                    (mapc #'kill-buffer (delq nil (list draft next)))))))))))))
+                  (should (equal (romacs-mail-tests--draft-failure draft) (and refused failure))))))))))))
 
 ;; What is asked can wait, and the message can go again meanwhile.
 (ert-deftest romacs-mail-resend-sends-nothing-gone-while-it-asked ()
@@ -837,28 +836,29 @@
       (should-not sent))))
 
 (ert-deftest romacs-mail-send-ties-each-draft-to-its-own-failure ()
-  (let* ((romacs-mail-send--last-failed nil) (inhibit-message t) (drafts nil)
-         (fail (lambda (spool)
-                 (romacs-mail-send--failed (list :spool spool :from "me@example.org" :draft spool)
-                                           (romacs-mail--error "unavailable" "why")))))
-    (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
-              ((symbol-function 'romacs-mail-send--reopen-draft)
-               (lambda (text &rest _)
-                 ;; The second message fails while the first one's draft opens.
-                 (when (equal text "first") (funcall fail "second"))
-                 (let ((buf (generate-new-buffer text)))
-                   (with-current-buffer buf (message-mode))
-                   (push (cons text buf) drafts)
-                   buf))))
-      (funcall fail "first"))
-    (unwind-protect
-        (progn
-          (should (equal (plist-get romacs-mail-send--last-failed :spool) "second"))
-          (should (eq (plist-get romacs-mail-send--last-failed :buffer)
-                      (alist-get "second" drafts nil nil #'equal)))
-          (romacs-mail-send-forget-failed (alist-get "first" drafts nil nil #'equal))
-          (should romacs-mail-send--last-failed))
-      (mapc (lambda (draft) (kill-buffer (cdr draft))) drafts))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((romacs-mail-send--last-failed nil) (inhibit-message t) (drafts nil)
+           (fail (lambda (spool)
+                   (romacs-mail-send--failed (list :spool spool :from "me@example.org" :draft spool)
+                                             (romacs-mail--error "unavailable" "why")))))
+      (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
+                ((symbol-function 'romacs-mail-send--reopen-draft)
+                 (lambda (text &rest _)
+                   ;; The second message fails while the first one's draft opens.
+                   (when (equal text "first") (funcall fail "second"))
+                   (let ((buf (generate-new-buffer text)))
+                     (with-current-buffer buf (message-mode))
+                     (push (cons text buf) drafts)
+                     buf))))
+        (funcall fail "first"))
+      (unwind-protect
+          (progn
+            (should (equal (plist-get romacs-mail-send--last-failed :spool) "second"))
+            (should (eq (plist-get romacs-mail-send--last-failed :buffer)
+                        (alist-get "second" drafts nil nil #'equal)))
+            (romacs-mail-send-forget-failed (alist-get "first" drafts nil nil #'equal))
+            (should romacs-mail-send--last-failed))
+        (mapc (lambda (draft) (kill-buffer (cdr draft))) drafts)))))
 
 ;; The server took the message: only its Sent copy failed.
 (ert-deftest romacs-mail-send-offers-no-resend-of-accepted-mail ()
@@ -1020,8 +1020,8 @@
 (ert-deftest romacs-mail-send-says-nothing-is-done-before-the-daemon-does ()
   (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool) #'ignore)
             ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
-            (message-confirm-send nil) (message-buffer-list nil) (from (with-current-buffer (messages-buffer) (point-max))))
-    (save-window-excursion
+            (message-confirm-send nil) (from (with-current-buffer (messages-buffer) (point-max))))
+    (romacs-mail-test-buffers--excursion
       (romacs-mail-compose "a@example.org" "s" '(("From" . "me@example.org")))
       (message-send)
       (should-not (string-search "done" (with-current-buffer (messages-buffer) (buffer-substring from (point-max)))))
@@ -1884,13 +1884,14 @@ header line carries subject and hints without a redundant avatar letter."
 
 (ert-deftest romacs-mail-mode-menu-uses-compose-actions ()
   (require 'romacs-mode-menu)
-  (with-temp-buffer
-    (message-mode)
-    (romacs-mail-compose-minor-mode 1)
-    (let (menu)
-      (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
-        (romacs-mode-menu)
-        (should (eq menu romacs-mail-compose-minor-mode-map))))))
+  (romacs-mail-test-buffers--excursion
+    (with-temp-buffer
+      (message-mode)
+      (romacs-mail-compose-minor-mode 1)
+      (let (menu)
+        (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
+          (romacs-mode-menu)
+          (should (eq menu romacs-mail-compose-minor-mode-map)))))))
 
 (defun romacs-mail-tests--draft-header-steps ()
   "Check what a narrower window drops from the header line of a reply to all.
@@ -1928,7 +1929,7 @@ clean Cc, and point on a dedicated blank reply line."
   (ert-with-temp-file eml :suffix "-romacs-mail"
     :text "Message-ID: <m18@example.org>\nFrom: Eli Zaretskii <eliz@gnu.org>\nTo: emacs-devel@gnu.org\nCc: Alice <a@example.org>, Bob <b@example.org>\nSubject: ELPA submission\n\n"
     (let ((romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"))))
-      (save-window-excursion
+      (romacs-mail-test-buffers--excursion
         (let ((msg (romacs-agent-rpc-object
                     "id" 18 "mail" "m18@example.org" "message_id" "m18@example.org" "path" eml
                     "body" "Hello.\n> q1\n> q2\n> q3\n> q4\n> q5\nEnd.\n"

@@ -34,8 +34,10 @@
 (require 'romacs-mail-tree-format)
 (require 'romacs-mail-tree-rows)
 (require 'romacs-mail-view)
-(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-buffer-test-support))
+(eval-and-compile
+  (when-let* ((file (or (macroexp-file-name) buffer-file-name))
+              (load-path (cons (file-name-directory file) load-path)))
+    (require 'romacs-mail-buffer-test-support)))
 
 (defun romacs-mail-tests--make-db (path)
   "Create a fixture SQLite index at PATH matching doc/mail-protocol.org."
@@ -78,8 +80,10 @@
            (make-network-process
             :name "fake-mail-daemon" :server t :family 'local :service sock
             :noquery t :coding 'no-conversion
+            :filter #'ignore ; Each peer would have a buffer else.
             :log (lambda (_srv peer _msg)
                    (let ((rpc (romacs-agent-rpc-make peer)))
+                     (push peer fake-peers)
                      (process-put peer 'rpc rpc)
                      (setq fake-peer rpc)
                      (set-process-filter
@@ -112,39 +116,33 @@
 Binds `fake-db', `fake-requests', `fake-peer', `fake-send-event',
 and `fake-toasts'."
   (declare (indent 1) (debug t))
-  `(let* ((runtime (make-temp-file "rmail" t))
-          (svc-dir (expand-file-name "romacs/services" runtime))
-          (sock (expand-file-name "mail.sock" svc-dir))
-          (fake-db (expand-file-name "index.sqlite" runtime))
-          (fake-requests nil)
-          (fake-peer nil)
-          (fake-toasts nil)
-          (fake-server nil)
-          (process-environment (append (list (concat "XDG_RUNTIME_DIR=" runtime)
-                                             (concat "XDG_DATA_HOME=" (expand-file-name "data" runtime)))
-                                       process-environment))
-          (romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"
-                                   :imap "imap.example.org" :smtp "smtp.example.org:587")))
-          (romacs-mail-test-buffers--kept (buffer-list))
-          (message-buffer-list nil) ; Message kills the oldest of these.
-          (romacs-mail--conn nil)
-          (romacs-mail--autostart-timer nil)
-          (romacs-mail--was-connected nil)
-          (romacs-mail--reconnect-timer nil)
-          (romacs-mail-send--last-failed nil))
-     (make-directory svc-dir t)
-     (romacs-mail-tests--make-db fake-db)
-     (cl-letf (((symbol-function 'romacs-layer-notify)
-                (lambda (text &optional kind) (push (cons text kind) fake-toasts))))
-       (unwind-protect
-           ,(romacs-mail-tests--server-form handler body)
-         (romacs-mail-disconnect)
-         (when (and fake-peer (romacs-agent-rpc-live-p fake-peer))
-           (romacs-agent-rpc-close fake-peer))
-         (when (and fake-server (process-live-p fake-server))
-           (delete-process fake-server))
-         (romacs-mail-test-buffers--kill)
-         (delete-directory runtime t)))))
+  `(romacs-mail-test-buffers--call
+    (lambda ()
+      (let* ((runtime (make-temp-file "rmail" t))
+             (svc-dir (expand-file-name "romacs/services" runtime))
+             (sock (expand-file-name "mail.sock" svc-dir))
+             (fake-db (expand-file-name "index.sqlite" runtime))
+             (fake-requests nil)
+             (fake-peer nil) (fake-peers nil)
+             (fake-toasts nil)
+             (fake-server nil)
+             (process-environment (append (list (concat "XDG_RUNTIME_DIR=" runtime)
+                                                (concat "XDG_DATA_HOME=" (expand-file-name "data" runtime)))
+                                          process-environment))
+             (romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"
+                                      :imap "imap.example.org" :smtp "smtp.example.org:587")))
+             (romacs-mail--conn nil))
+        (make-directory svc-dir t)
+        (romacs-mail-tests--make-db fake-db)
+        (cl-letf (((symbol-function 'romacs-layer-notify)
+                   (lambda (text &optional kind) (push (cons text kind) fake-toasts))))
+          (unwind-protect
+              ,(romacs-mail-tests--server-form handler body)
+            (romacs-mail-disconnect)
+            (mapc #'delete-process fake-peers)
+            (when (and fake-server (process-live-p fake-server))
+              (delete-process fake-server))
+            (delete-directory runtime t)))))))
 
 (defconst romacs-mail-tests--name-column
   "(case subject when 'Private' then 'eve@example.org' else 'm' || (id % 27) || '@example.org' end)"

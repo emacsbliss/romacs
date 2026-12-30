@@ -26,8 +26,10 @@
 (require 'romacs-mail-show)
 (require 'romacs-mail-tree)
 (require 'romacs-mail-view)
-(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-buffer-test-support))
+(eval-and-compile
+  (when-let* ((file (or (macroexp-file-name) buffer-file-name))
+              (load-path (cons (file-name-directory file) load-path)))
+    (require 'romacs-mail-buffer-test-support)))
 
 (cl-defstruct (romacs-mail-wire-test (:constructor romacs-mail-wire-test--make) (:copier nil))
   "The daemon within the test, at the other end of CONN.
@@ -218,19 +220,18 @@ A callback's failure is signaled then, unless BODY failed itself."
 (defun romacs-mail-wire-test--run (messages body)
   "Call BODY with a new wire that has MESSAGES and has not said hello.
 The session's own connection, timers and views are as they were after it."
-  (let* ((romacs-mail-test-buffers--kept (buffer-list))
-         (timer-list nil) (timer-idle-list nil)
-         ;; Each holds a timer, which would be waited for and never run.
-         (undo-auto-current-boundary-timer nil) (completions--background-update-timer nil)
-         (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil)
-         (romacs-mail--reconnect-delay 1000.0) ; Longer than any test.
-         (romacs-mail--was-connected nil) (romacs-mail--replaced nil)
-         (romacs-mail-accounts nil) (romacs-mail-status-functions nil) (romacs-mail-send--last-failed nil)
-         (romacs-mail--conn (romacs-mail-wire-test--connection))
-         (wire (romacs-mail-wire-test--make :conn romacs-mail--conn :messages messages))
-         (romacs-mail-wire-test--now wire))
-    (romacs-mail-wire-test--index wire '((1 "one" "One") (2 "two" "Two")))
-    (romacs-mail-wire-test--call wire body)))
+  (romacs-mail-test-buffers--call
+   (lambda ()
+     (let* ((timer-list nil) (timer-idle-list nil)
+            ;; It holds a timer, which would be waited for and never run.
+            (completions--background-update-timer nil)
+            (romacs-mail--reconnect-delay 1000.0) ; Longer than any test.
+            (romacs-mail--replaced nil) (romacs-mail-accounts nil) (romacs-mail-status-functions nil)
+            (romacs-mail--conn (romacs-mail-wire-test--connection))
+            (wire (romacs-mail-wire-test--make :conn romacs-mail--conn :messages messages))
+            (romacs-mail-wire-test--now wire))
+       (romacs-mail-wire-test--index wire '((1 "one" "One") (2 "two" "Two")))
+       (romacs-mail-wire-test--call wire body)))))
 
 ;;; Views on it
 

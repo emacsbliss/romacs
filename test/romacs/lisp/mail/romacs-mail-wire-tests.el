@@ -18,12 +18,15 @@
 (defun romacs-mail-wire-tests--outcome (body)
   "What ERT says of a test that calls BODY with a new wire: the form that
 failed, or `passed'."
-  (let ((result (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore))
-                  (ert-run-test (make-ert-test :name 'romacs-mail-wire-inner
-                                               :body (lambda () (romacs-mail-wire-test--run nil body)))))))
-    (if (ert-test-passed-p result) 'passed
-      (should (ert-test-failed-p result))
-      (caadr (ert-test-result-with-condition-condition result)))))
+  ;; Entered here too, so that in a session in use it is this test that is
+  ;; refused, not the one it runs.
+  (romacs-mail-test-buffers--excursion
+    (let ((result (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore))
+                    (ert-run-test (make-ert-test :name 'romacs-mail-wire-inner
+                                                 :body (lambda () (romacs-mail-wire-test--run nil body)))))))
+      (if (ert-test-passed-p result) 'passed
+        (should (ert-test-failed-p result))
+        (caadr (ert-test-result-with-condition-condition result))))))
 
 (defun romacs-mail-wire-tests--fail (&rest _)
   "Fail, as a callback."
@@ -141,34 +144,35 @@ failed, or `passed'."
 
 (ert-deftest romacs-mail-wire-leaves-the-session-as-it-was ()
   "Also when a search is typed, which starts timers of the session's."
-  (let* ((draft (generate-new-buffer "*unsent mail*")) (view (generate-new-buffer "*Mail: open*"))
-         (timer (run-at-time 600 nil #'ignore)) (idle (run-with-idle-timer 600 nil #'ignore))
-         (romacs-mail--autostart-timer idle) (undo-auto-current-boundary-timer nil)
-         (romacs-mail-send--last-failed (list :spool "theirs")) (before nil) (made nil))
-    (unwind-protect
-        (progn
-          (with-current-buffer view (romacs-mail-search-mode))
-          (with-current-buffer draft (insert "Unsent") (set-buffer-modified-p t))
-          ;; The draft's own, without which the search starts one.
-          (setq undo-auto-current-boundary-timer nil
-                before (romacs-mail-wire-tests--session))
-          (romacs-mail-wire-test--with-view
-           'list nil (lambda (_wire buffer _one _two)
-                       (setq made buffer)
-                       (should-not (memq timer timer-list))
-                       (should-not romacs-mail--autostart-timer)
-                       (should-not romacs-mail-send--last-failed)
-                       (setq romacs-mail-send--last-failed (list :spool "its own"))
-                       (condition-case nil (execute-kbd-macro (kbd "s a n n C-g")) (quit nil))))
-          (should-not (buffer-live-p made))
-          (should (buffer-live-p view))
-          (should (equal "Unsent" (with-current-buffer draft (and (buffer-modified-p) (buffer-string)))))
-          (should (equal before (romacs-mail-wire-tests--session)))
-          (should (memq timer timer-list))
-          (should (memq idle timer-idle-list)))
-      (mapc #'cancel-timer (list timer idle))
-      (with-current-buffer draft (set-buffer-modified-p nil))
-      (mapc #'kill-buffer (list draft view)))))
+  (romacs-mail-test-buffers--excursion
+    (let* ((draft (generate-new-buffer "*unsent mail*")) (view (generate-new-buffer "*Mail: open*"))
+           (timer (run-at-time 600 nil #'ignore)) (idle (run-with-idle-timer 600 nil #'ignore))
+           (romacs-mail--autostart-timer idle) (undo-auto-current-boundary-timer nil)
+           (romacs-mail-send--last-failed (list :spool "theirs")) (before nil) (made nil))
+      (unwind-protect
+          (progn
+            (with-current-buffer view (romacs-mail-search-mode))
+            (with-current-buffer draft (insert "Unsent") (set-buffer-modified-p t))
+            ;; The draft's own, without which the search starts one.
+            (setq undo-auto-current-boundary-timer nil
+                  before (romacs-mail-wire-tests--session))
+            (romacs-mail-wire-test--with-view
+             'list nil (lambda (_wire buffer _one _two)
+                         (setq made buffer)
+                         (should-not (memq timer timer-list))
+                         (should-not romacs-mail--autostart-timer)
+                         (should-not romacs-mail-send--last-failed)
+                         (setq romacs-mail-send--last-failed (list :spool "its own"))
+                         (condition-case nil (execute-kbd-macro (kbd "s a n n C-g")) (quit nil))))
+            (should-not (buffer-live-p made))
+            (should (buffer-live-p view))
+            (should (equal "Unsent" (with-current-buffer draft (and (buffer-modified-p) (buffer-string)))))
+            (should (equal before (romacs-mail-wire-tests--session)))
+            (should (memq timer timer-list))
+            (should (memq idle timer-idle-list)))
+        (mapc #'cancel-timer (list timer idle))
+        (with-current-buffer draft (set-buffer-modified-p nil))
+        (mapc #'kill-buffer (list draft view))))))
 
 (provide 'romacs-mail-wire-tests)
 ;;; romacs-mail-wire-tests.el ends here
