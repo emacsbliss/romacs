@@ -37,6 +37,7 @@ KEY on the board and its row's on its parent's CARD."
                         (list (romacs-agent-tools--status summary) (romacs-agent-tools--task summary)
                               (romacs-agent-tools--row summary) (romacs-agent-summary-state-key summary)
                               (plist-get (romacs-agent-ui--child-row child) :key))))))
+     (ignore surfaces)
      (make-directory (romacs-agent-dir child))
      (dolist (s (list lead child)) (puthash (romacs-agent-id s) s romacs-agent--sessions))
      (romacs-agent--index child)
@@ -317,6 +318,57 @@ no event says so."
               (romacs-agent--drain process))
             (should (equal (answer) "completed")))
         (delete-process process)))))
+
+(require 'romacs-agent-test-attached)
+
+(ert-deftest romacs-agent-task-status-interrupt-before-confirmation ()
+  (dolist (driver '(codex agy claude))
+    (romacs-agent-task-status-tests--with
+      (setf (romacs-agent-harness child) driver
+            (romacs-agent-state child) 'running
+            (romacs-agent-turns child) 2
+            (romacs-agent-driver-state child) (list :turn-open 'sent))
+      (romacs-agent-test-attach child t)
+      (let (control)
+        (cl-letf (((symbol-function 'romacs-agent--line)
+                   (lambda (_ object &optional journal)
+                     (unless journal (should (romacs-agent-queue child)) (setq control object)))))
+          (cl-flet ((send (mode) (romacs-agent-tools--message-to lead child "go" mode))
+                    (confirmed () (gethash "turnConfirmed" (romacs-agent-tools--task (romacs-agent-summary "child")))))
+            (let ((queued (send "queue")))
+              (should (equal (gethash "delivery" queued) "queued"))
+              (should-not (gethash "deliveryReason" queued)))
+            (unless (eq driver 'claude)
+              (let ((waiting (send "interrupt")))
+                (should (equal (gethash "delivery" waiting) "queued"))
+                (should (equal (gethash "deliveryReason" waiting) "Session lane has no turn to interrupt yet"))
+                (should (= (length (romacs-agent-queue child)) 2))))
+            (should (eq (confirmed) (if (eq driver 'codex) :false :null)))
+            (when (eq driver 'codex)
+              (romacs-agent--record
+               child (romacs-mcp--object
+                      "seq" 4 "out" (romacs-mcp--object
+                                     "method" "turn/started" "params"
+                                     (romacs-mcp--object "threadId" "s" "turn" (romacs-mcp--object "id" "t2")))))
+              (should (eq (confirmed) t)))
+            (should-not (gethash "turnConfirmed" (nth 2 (funcall surfaces))))
+            (unless (eq driver 'agy)
+              (let ((cut (send "interrupt")))
+                (should (equal (gethash "delivery" cut) "interrupting"))
+                (should (if (eq driver 'codex)
+                            (equal (gethash "method" control) "turn/interrupt")
+                          (equal (gethash "subtype" (gethash "request" control)) "interrupt")))
+                (should-not (gethash "deliveryReason" cut))))))))))
+
+(ert-deftest romacs-agent-task-status-starting-interrupt ()
+  (romacs-agent-task-status-tests--with
+    (setf (romacs-agent-harness child) 'codex)
+    (should (eq (gethash "turnConfirmed" (cadr (funcall surfaces))) :null))
+    (setf (romacs-agent-state child) 'starting)
+    (let ((answer (romacs-agent-tools--message-to lead child "go" "interrupt")))
+      (should (equal (gethash "delivery" answer) "queued"))
+      (should (string-search "starting" (gethash "deliveryReason" answer)))
+      (should (eq (gethash "turnConfirmed" (cadr (funcall surfaces))) :null)))))
 
 (provide 'romacs-agent-task-status-tests)
 ;;; romacs-agent-task-status-tests.el ends here

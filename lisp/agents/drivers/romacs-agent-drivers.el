@@ -129,6 +129,8 @@ instances) is derived again when it changes.")
       (`romacs-agent--background-waiting-p');
   :clear-background-waiting (SESSION)   optional: clear SESSION's parked
       background-waiting state immediately when a waiting turn resumes;
+  :turn-confirmed (SESSION)   optional, whether the harness acknowledged
+      the active turn.
   :interrupt (SESSION)   the object interrupting its turn, `signal' (the
       run ends by SIGTERM), or nil when there is no turn to interrupt;
   :respond (SESSION REQUEST-ID ALLOW MESSAGE)   the object answering an

@@ -551,6 +551,7 @@ prefix. Giving it the future path now would start its cursor at zero."
   :steerable (lambda (session)
                (let ((state (romacs-agent-driver-state session)))
                  (and (not (plist-get state :compact-turn)) (plist-get state :turn))))
+  :turn-confirmed (lambda (session) (and (plist-get (romacs-agent-driver-state session) :turn) t))
   :interrupt #'romacs-agent--codex-interrupt
   :steer-deferred t
   :held-messages #'romacs-agent--codex-held-messages
