@@ -1136,12 +1136,12 @@ immediately even when an earlier `stop-timeout' left `keeper-stopping' set."
               (should (string-match-p "Example service" (buffer-string)))
               (let ((noninteractive nil))
                 (should (string-match-p "connect.*restart" (format-mode-line header-line-format nil nil (current-buffer))))))
-            ;; Sending a request updates displayed pending count from 0/0 to 1/0.
+            ;; Sending a request updates displayed pending count from zero pending to one.
             (romacs-service-connect 'test-ui-svc)
             (should (romacs-service-test--wait (lambda () (romacs-service-connected-p 'test-ui-svc))))
             (romacs-service-request 'test-ui-svc "hang" nil #'ignore #'ignore 5.0)
             (with-current-buffer buf
-              (should (string-match-p "1/0" (buffer-string))))))
+              (should (string-match-p "1 pending, 0 queued" (buffer-string))))))
       (ignore-errors (romacs-service-unregister 'test-ui-svc))
       (when (and server (process-live-p server)) (delete-process server))
       (when (buffer-live-p buf) (kill-buffer buf))
