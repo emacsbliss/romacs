@@ -407,7 +407,7 @@ used up (`romacs-floater-spend-click')."
       (push (cons 'no-record event) unread-command-events))))
 
 (defun romacs-floater--menu-key (keys)
-  "Run KEYS in the menu taking keys, or hide it and requeue them unrecorded."
+  "Run KEYS in the menu or dismiss it, replaying unbound keys except Escape."
   (let ((window (romacs-floater--keys-window)) (event (aref keys (1- (length keys)))))
     (if (and window (consp event) (posnp (event-start event))
              ;; A click on a header or a mode line comes after its area's name.
@@ -425,13 +425,16 @@ ends: for a caller that waits for its answer."
 
 (defun romacs-floater--menu-type (keys window)
   "Run KEYS, typed, in the menu taking keys, shown in WINDOW, or hide it
-and requeue them unrecorded."
+and requeue them unrecorded unless Escape dismissed the menu."
   (let* ((map (and window (with-current-buffer (window-buffer window) (current-local-map))))
          (takes (lambda (before) (lambda (key) (romacs-floater--menu-command (vconcat before (vector key)) map))))
          (typed keys)
-         (command (when map
-                    (when (length= keys 1) (setq keys (vector (romacs-latin-if-taken (aref keys 0) (funcall takes nil)))))
-                    (romacs-floater--menu-command keys map))))
+         ;; Translating Escape to ESC would start a menu's Meta prefix.
+         (command (cond ((equal keys [escape])
+                         (or (and map (lookup-key map keys)) #'quit-window))
+                        (map
+                         (when (length= keys 1) (setq keys (vector (romacs-latin-if-taken (aref keys 0) (funcall takes nil)))))
+                         (romacs-floater--menu-command keys map)))))
     (while (keymapp command)
       (let ((key (read-event (concat (key-description keys) "-"))))
         (setq typed (vconcat typed (vector key))

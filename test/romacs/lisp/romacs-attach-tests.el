@@ -128,6 +128,8 @@
         (should-not romacs-media-preview--content)))))
 
 (ert-deftest romacs-attach-view-only-relevant-keys ()
+  (should (eq (lookup-key romacs-attach-view-map [escape]) #'romacs-attach-view-quit))
+  (should (eq (lookup-key romacs-attach-edit-map [escape]) #'romacs-attach-edit-quit))
   (let ((map romacs-attach-view-map)
         (romacs-attach--view (list :image nil :playable nil)))
     (should-not (keymap-lookup map "+"))

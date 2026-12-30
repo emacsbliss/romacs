@@ -392,6 +392,7 @@ shown in its window: the gap above the footer's rule stays free of it."
   "-" '(menu-item "" romacs-attach-view-zoom-out :filter romacs-attach--view-control)
   "0" '(menu-item "" romacs-attach-view-zoom-reset :filter romacs-attach--view-control)
   "o" #'romacs-attach-view-open "w" #'romacs-attach-view-copy-path
+  "<escape>" #'romacs-attach-view-quit
   "q" #'romacs-attach-view-quit "C-g" #'romacs-attach-view-quit "RET" #'romacs-attach-view-quit)
 
 (put 'romacs-attach-view-next :advertised-binding [?n])
