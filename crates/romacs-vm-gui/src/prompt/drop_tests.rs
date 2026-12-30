@@ -9,7 +9,8 @@ use std::sync::Arc;
 struct Reads(std::collections::VecDeque<HostEvent>, u32);
 
 impl HostInput for Reads {
-    fn input_pending(&mut self) -> bool { !self.0.is_empty() }
+    // A timeout separates keys typed later from those already waiting.
+    fn input_pending(&mut self) -> bool { !matches!(self.0.front(), None | Some(HostEvent::Timeout)) }
     fn redisplay(&mut self, _: HostFrame<'_>) -> Result<Vec<romacs_vm::WindowEnd>, String> { Ok(vec![]) }
     fn next_event(&mut self, _: Option<Duration>) -> Result<HostEvent, String> {
         if let Some(event) = self.0.pop_front() { return Ok(event) }
@@ -79,19 +80,76 @@ fn files_let_go_run_their_command_for_the_pane_on_screen() {
     assert_eq!(run(vec![let_go(3, (x, top), 3), let_go(4, high, 3), control('x'), control('x'), names(3, one), names(4, two)]),
                format!("((typed {took} (above \"*scratch*\" (\"/d\") nil)) t)"));
     let busy = "A command waits for a key: finish it, then drop the files again";
-    assert_eq!(run(vec![control('x'), let_go(5, (x, top), 3), control('x'), names(5, one), control('x'), control('x')]), format!("(({busy:?} typed typed) t)"));
+    assert_eq!(run(vec![control('x'), let_go(5, (x, top), 3), control('x'), names(5, one)]), format!("(({busy:?} typed) t)"));
     assert_eq!(run(vec![let_go(6, (x, top), 3), control('x'), names(6, one), control('x')]), format!("(({busy:?} typed) t)"));
     let changed = "The pane changed before the files came: drop them again";
-    assert_eq!(run(vec![let_go(7, (x, top), 2), names(7, one), control('x'), control('x')]), format!("(({changed:?} typed) t)"));
+    assert_eq!(run(vec![let_go(7, (x, top), 2), names(7, one)]), format!("(({changed:?}) t)"));
     // The screen still shows the buffer that went before the last one was let go.
-    assert_eq!(run(vec![let_go(8, (x, top), 3), control('y'), names(8, one), let_go(11, (x, top), 3), names(11, one), control('x'), control('x')]),
-               format!("(({changed:?} {changed:?} typed) t)"));
+    assert_eq!(run(vec![let_go(8, (x, top), 3), control('y'), names(8, one), let_go(11, (x, top), 3), names(11, one)]),
+               format!("(({changed:?} {changed:?}) t)"));
     // A floating panel that went as they were let go on it, and no pane.
     let panel = InputEvent::PositionedPointer(PositionedPointerInput {
         position: PointerPosition { x: 5.0, y: 5.0, target_frame_id: frame + 99, root_frame_id: frame },
         target: PointerTarget::Presented { presentation: 3 },
         action: Display::Drop(FileDrop { number: 9, step: DropStep::LetGo }),
     });
-    assert_eq!(run(vec![panel, names(9, one), let_go(10, (x, 100_000), 3), names(10, one), control('x'), control('x')]),
-               format!("(({changed:?} \"Drop files on a pane\" typed) t)"));
+    assert_eq!(run(vec![panel, names(9, one), let_go(10, (x, 100_000), 3), names(10, one)]),
+               format!("(({changed:?} \"Drop files on a pane\") t)"));
+}
+
+fn pointer(action: PointerAction) -> HostEvent {
+    HostEvent::Key(CommandEvent::Pointer(romacs_vm::PointerEvent { panel: None, x: -1, y: -1, modifiers: String::new(), action }))
+}
+
+/// No command key follows a slow drop, its timeout, a refusal, or a press
+/// outside the windows. The host must be free to run the next drag look.
+#[test]
+fn consumed_pointers_leave_the_host_free_to_preview_the_next_drop() {
+    let (mut vm, _) = crate::test_world::session_with(Boot::LOADUP.frame, "prompt", |vm, _| {
+        vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    });
+    vm.eval_source("(progn (delete-other-windows) (setq told nil)
+        (defalias 'romacs-drop-tell (lambda (why) (push why told))))").unwrap();
+    let painted = crate::render::frame(&mut vm).unwrap();
+    let frame = painted.snapshot.id;
+    let mut panels = crate::panels::Panels::default();
+    panels.painted(&painted.snapshot, 1);
+    let position = PointerPosition { x: 100.0, y: 100.0, target_frame_id: frame, root_frame_id: frame };
+    let (over, _) = panels.dragged(romacs_display_runtime::input_bridge::DragOver { position, files: None });
+    let cases = [
+        PointerAction::LetGo { number: 1, pane: over.pane },
+        PointerAction::Named { number: 1, files: Arc::default() },
+        PointerAction::LetGo { number: 2, pane: romacs_vm::PaneAt::None },
+        PointerAction::Press(1),
+    ];
+    let outcomes = cases.map(|action| {
+        vm.set_host_input(Some(Box::new(Reads([pointer(action)].into(), 0))));
+        vm.host_command()
+    });
+    assert!(outcomes.iter().all(|result| result.as_ref().is_ok_and(|o| o.command.is_none() && o.signal.is_none() && o.redisplay)), "{outcomes:?}");
+    assert_eq!(vm.eval_source("told").unwrap().display().unwrap(), r#"("Drop files on a pane" "The files never came: drop them again")"#);
+    assert_eq!(vm.run_drag_turn(romacs_core::TurnId(1), Some(&over)), Ok(Some(romacs_core::Step::Done)));
+    assert!(!vm.eval_source("(romacs-drop--shown-p)").unwrap().is_nil());
+}
+
+/// A drop between keys must not finish the prefix or answer the command's
+/// questions, even when no further input is queued at the time.
+#[test]
+fn consumed_pointers_keep_the_prefix_and_nested_readers_waiting() {
+    let mut vm = editor(Boot::LOADUP.frame, "prompt");
+    vm.eval_source(r#"(progn (defalias 'romacs-drop-tell #'ignore)
+        (global-set-key [24 24] (lambda () (interactive)
+          (setq answers (list (read-event) (read-key "") (read-from-minibuffer "Name: "))))))"#).unwrap();
+    let key = |code| HostEvent::Key(CommandEvent::Character(code));
+    let refused = |number| pointer(PointerAction::LetGo { number, pane: romacs_vm::PaneAt::None });
+    let events = [
+        refused(0), key(24), refused(1), HostEvent::Timeout, key(24),
+        refused(2), HostEvent::Timeout, key(97),
+        refused(3), HostEvent::Timeout, key(98),
+        refused(4), HostEvent::Timeout, key(99), HostEvent::Key(CommandEvent::Named("return".into())),
+    ];
+    vm.set_host_input(Some(Box::new(Reads(events.into(), 0))));
+    let outcome = vm.host_command().unwrap();
+    assert!(outcome.signal.is_none(), "{outcome:?}");
+    assert_eq!(vm.eval_source("answers").unwrap().display().unwrap(), r#"(97 98 "c")"#);
 }
