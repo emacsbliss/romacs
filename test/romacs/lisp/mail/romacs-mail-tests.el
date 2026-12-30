@@ -2155,22 +2155,22 @@ clean Cc, and point on a dedicated blank reply line."
                                 fake-requests))))
             ;; Stepping with n in the viewer moves the hidden tree, loads the next message,
             ;; and updates the viewer's buffer name (including blank subjects -> (no subject)).
-            (should (equal (buffer-name viewer) "*Message: Topic*"))
+            (should (string-suffix-p " · Topic*" (buffer-name viewer)))
             (romacs-mail-show-next)
             (should (romacs-mail-tests--wait
                      (lambda () (with-current-buffer viewer
                                   (string-match-p "Body of 3\\." (buffer-string))))))
-            (should (equal (buffer-name viewer) "*Message: Side topic*"))
+            (should (string-suffix-p " · Side topic*" (buffer-name viewer)))
             (romacs-mail-show-next)
             (should (romacs-mail-tests--wait
                      (lambda () (with-current-buffer viewer
                                   (string-match-p "Body of 5\\." (buffer-string))))))
-            (should (equal (buffer-name viewer) "*Message: (no subject)*"))
+            (should (string-suffix-p " · (no subject)*" (buffer-name viewer)))
             (romacs-mail-show-previous)
             (should (romacs-mail-tests--wait
                      (lambda () (with-current-buffer viewer
                                   (string-match-p "Body of 3\\." (buffer-string))))))
-            (should (equal (buffer-name viewer) "*Message: Side topic*"))
+            (should (string-suffix-p " · Side topic*" (buffer-name viewer)))
             (romacs-mail-show-quit)
             (should (eq (current-buffer) tree))
             (should (equal (romacs-mail-tree--id-at-point) "m3@example.org"))
@@ -3781,7 +3781,7 @@ search again, as for changed mail, keeps the row at point."
               (should (romacs-mail-tests--wait (lambda () (= (length opened-urls) 1))))
               (let* ((html-req (cl-find "html" fake-requests :key #'car :test #'equal))
                      (params (cadr html-req))
-                     (html-buf (get-buffer "*Mail HTML: Rich Newsletter*"))
+                     (html-buf (seq-find (lambda (b) (string-match-p "\\`\\*Mail HTML: .* · Rich Newsletter\\*\\'" (buffer-name b))) (buffer-list)))
                      (first-file (with-current-buffer html-buf romacs-mail-html--temp-file)))
                 (should (equal (gethash "message" params) "m21@example.org"))
                 (should (eq (gethash "allow_scripts" params) :false))

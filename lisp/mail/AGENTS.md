@@ -22,6 +22,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
   (`addresses`, `tag:`, `date:`), cutting them only as `tokenize` in `crates/romacs-mail/src/query/parser.rs` does, holds the index's tags and folders, and shares chips and hits with the tree.
 - `lisp/mail/romacs-mail-show.el` opens single messages flat, others per `romacs-mail-thread-view`, and fetches `part`.
   `lisp/mail/romacs-mail-message.el` owns tags, headings, cached `mm-decode`/EPG bodies and folds.
+- `lisp/mail/romacs-mail-buffer.el`: which buffer shows a mail, found by the mail's name and never the buffer's, and what it is called: sender, date, subject.
 - `lisp/mail/romacs-mail-html.el`: HTML email rendering in `romacs-browser` (`html` RPC, local PGP hardening, `romacs-mail-html-view-mode`).
 - `lisp/mail/romacs-mail-tree.el` handles `tree` and `filter`. `RET` opens a message and marks it read.
   `lisp/mail/romacs-mail-tree-rows.el` folds, filters and pages rows, dimming context; `lisp/mail/romacs-mail-tree-format.el` draws them.
