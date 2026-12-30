@@ -336,7 +336,7 @@ which its row shows."
                   (x-popup-dialog t `("Save?" ("Yes" . act) ("No" . skip) ,(romacs-menu-answer ?n "Note It" 'note)))))
         (should (eq (answer ?n) 'note))
         (should (eq (answer ?o) 'skip))
-        (should (equal (car asked) "Save? (y) Yes  (o) No  (n) Note It "))
+        (should (equal (string-replace "\u00a0" " " (car asked)) "Save?  y Yes · o No · n Note It "))
         (should (equal (sort (cdr asked) #'<) '(?n ?o ?y)))))))
 
 (ert-deftest romacs-panel-click-no-display-no-menu ()
