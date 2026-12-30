@@ -410,3 +410,26 @@ fn an_org_notes_rows_start_under_its_words_and_keep_a_fold_count_whole() {
         }
     }
 }
+
+#[test]
+fn an_org_note_shows_the_line_at_point_as_text_and_counts_after_hidden_marks() {
+    let mut h = windowed();
+    h.eval("(progn (require 'org) (require 'org-display) (setq org-presentation t org-startup-truncated nil noninteractive nil) (delete-other-windows))");
+    let figure = '\u{2007}';
+    for (title, shown) in [
+        ("Read", "Read"), ("Read ", "Read"), ("[[https://x.org][Read]]", "Read"), ("[[https://x.org][Read]] ", "Read"),
+        ("*Read*", "Read"), ("Read :tag:", "Read :tag:"),
+    ] {
+        h.eval(&format!("(progn (erase-buffer) (insert \"* {title}\\none\\ntwo\\n* Next\\n\") (org-mode) (org-cycle-content) (goto-char (point-max)) (set-window-start nil 1) (redisplay))"));
+        let rows = text_rows(&h.paint());
+        assert!(rows[0].trim_end().ends_with(&format!("{shown}  {figure}+2{figure}lines")), "{title:?}: {rows:?}");
+    }
+    h.eval("(progn (erase-buffer) (insert \"#+filetags: :one:two:\\n#+begin_example\\ncode\\n#+end_example\\n\\nend\\n\") (org-mode))");
+    let tags = format!("Tags   one {} two", '\u{b7}');
+    for (line, text, shown) in [(6, tags.as_str(), "code"), (1, "#+filetags: :one:two:", "code"), (4, tags.as_str(), "#+end_example")] {
+        h.eval(&format!("(progn (goto-char 1) (forward-line {}) (run-hooks 'post-command-hook) (redisplay))", line - 1));
+        let rows: Vec<String> = text_rows(&h.paint()).iter().map(|row| row.trim_end().to_owned()).collect();
+        assert_eq!(rows[0], text, "{rows:?}");
+        assert_eq!(rows.iter().rfind(|row| ["code", "#+end_example"].contains(&row.trim())).map(|row| row.trim()), Some(shown), "{rows:?}");
+    }
+}

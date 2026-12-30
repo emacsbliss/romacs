@@ -219,15 +219,21 @@ A section other than the last lights up."
 
 (defun romacs-org-chrome--style-folded-tail (text eol hidden-lines)
   "Attach a compact folded line-count pill to the heading's TEXT up to EOL.
-It goes on the last character that is no space: rows break wherever one is
-shown, and all that is shown for a space counts as one."
+It goes on the last character shown that is no space: rows break wherever
+one is, and all that is shown for a space counts as one."
   (when (and hidden-lines (> hidden-lines 0))
-    (let* ((end (save-excursion (goto-char eol) (skip-chars-backward " \t" text)
-                                (if (> (point) text) (point) eol)))
+    ;; What is hidden of it is known once it has been fontified.
+    (unless (get-text-property (1- eol) 'fontified) (font-lock-ensure text eol))
+    (let* ((end (or (cl-loop for end downfrom eol above text
+                             unless (or (memq (char-before end) '(?\s ?\t)) (invisible-p (1- end)))
+                             return end)
+                    eol))
            (pos (1- end)) (base (romacs-org-chrome--folded-last-base pos end))
            ;; No row ends at a figure space: the pill moves to the next one whole.
            (count (subst-char-in-string ?\s ?\N{FIGURE SPACE} (format " +%s " (romacs-counted hidden-lines "line"))))
-           (badge (concat "  " (propertize count 'face 'romacs-org-chrome-fold-badge))))
+           ;; A link's underline is not the count's.
+           (badge (concat (propertize "  " 'face '(:underline nil))
+                          (propertize count 'face '((:underline nil) romacs-org-chrome-fold-badge)))))
       (romacs-org-chrome--overlay pos end 'heading 15 'display (concat base badge)))))
 
 (defconst romacs-org-chrome--marker-widths '(20 . 10)
