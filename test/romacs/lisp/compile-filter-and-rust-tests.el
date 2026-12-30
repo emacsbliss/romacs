@@ -36,7 +36,7 @@
                   (compilation-mode exit 2 "failed")
                   (compilation-mode exit 0 "success · 1 warning" 0 1)
                   (compilation-mode signal 9 "killed")
-                  (compilation-mode exit 1 "1 error · 2 warnings" 1 2)
+                  (compilation-mode exit 1 "failed · 1 error · 2 warnings" 1 2)
                   (grep-mode exit 0 "4 matches" 4)
                   (grep-mode exit 1 "no matches")
                   (grep-mode exit 1 "3 matches · failed" 3)

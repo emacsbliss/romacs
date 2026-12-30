@@ -102,6 +102,31 @@
       (compilation--ensure-parse (point-max)))
     (should (string-search "edit" (romacs-view-keys--header)))))
 
+(ert-deftest romacs-view-keys-build-keeps-outcome-and-menu ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (compilation-mode)
+      (let ((noninteractive nil) (compilation--start-time (float-time)) (width 0))
+        (setq compilation-num-errors-found 1 compilation-num-warnings-found 1)
+        (compilation-handle-exit 'exit 1 "failed")
+        (cl-letf (((symbol-function 'window-width) (lambda (&rest _) width))
+                  ((symbol-function 'window-header-line-height) (lambda () 0))
+                  ((symbol-function 'mode-line-window-selected-p) #'always))
+          (dolist (back '(nil "C-c C-c back  "))
+            (setq-local romacs-pane-header-return back)
+            (dolist (columns '(40 57 60 72 80 140))
+              (setq width columns)
+              (let ((status (format-mode-line mode-line-process))
+                    (hints (format-mode-line header-line-format)))
+                (ert-info ((format "%d columns, return %S" width back))
+                  (should (string-suffix-p "? keys" hints))
+                  (should (equal status
+                                 (cond ((>= columns (if back 100 72)) "failed · 1 error · 1 warning")
+                                       ((>= columns (if back 80 57)) "failed · 1 error")
+                                       (t "failed"))))
+                  (should (eq (and (string-search "again" hints) t) (= columns 140))))))))))))
+
 (ert-deftest romacs-view-keys-compile-fits-beside-status ()
   (save-window-excursion
     (delete-other-windows)

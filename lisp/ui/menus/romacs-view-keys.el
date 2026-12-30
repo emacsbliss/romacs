@@ -58,6 +58,35 @@ mode inherits the nearest registration unless it sets its own header."
     (let ((actions (if omit (seq-remove (lambda (key) (memq (car key) omit)) keys) keys)))
       (if running (cons '(kill-compilation . "stop") actions) actions))))
 
+(defun romacs-view-keys--taken ()
+  "Space occupied by indicators in the focused pane."
+  (if (mode-line-window-selected-p)
+      (+ (string-width (or (bound-and-true-p romacs-pane-header--seg-editing) ""))
+         ;; Selection icon, spaces and a count like "2L 39c".
+         (if (region-active-p) 10 0))
+    0))
+
+(defun romacs-view-keys--back ()
+  (if (mode-line-window-selected-p)
+      (string-width (or (bound-and-true-p romacs-pane-header-return) ""))
+    0))
+
+(defun romacs-view-keys-status (outcome counts)
+  "Keep OUTCOME beside the menu key, then as many whole COUNTS as fit."
+  (let* ((shared (zerop (window-header-line-height)))
+         (keys (and shared (equal header-line-format '(:eval (romacs-view-keys--header)))
+                    (romacs-view-keys--current)))
+         (menu (if keys (string-width (romacs-key-hints (last keys) 'romacs-ui-muted)) 0))
+         (room (min 40 (romacs-view-keys--room
+                        (window-width) 0 (+ menu (romacs-view-keys--taken) (romacs-view-keys--back)))))
+         (text outcome))
+    (catch 'full
+      (dolist (count counts)
+        (let ((next (concat text " · " count)))
+          (when (> (string-width next) room) (throw 'full nil))
+          (setq text next))))
+    text))
+
 (defun romacs-view-keys--header ()
   ;; Wdired changes the mode and map in place.
   (when-let* ((keys (romacs-view-keys--current)))
@@ -65,17 +94,12 @@ mode inherits the nearest registration unless it sets its own header."
            (room (if shared
                      (romacs-view-keys--room
                       (window-width) (if mode-line-process (string-width (format-mode-line mode-line-process)) 0)
-                      (if (mode-line-window-selected-p)
-                          (+ (string-width (or (bound-and-true-p romacs-pane-header--seg-editing) ""))
-                             ;; Selection icon, spaces and a count like "2L 39c".
-                             (if (region-active-p) 10 0))
-                        0))
+                      (romacs-view-keys--taken))
                    (window-width)))
-           ;; A visit's way back stands before the tab.
-           (back (if (and shared (mode-line-window-selected-p)) (string-width (or (bound-and-true-p romacs-pane-header-return) "")) 0))
+           (back (if shared (romacs-view-keys--back) 0))
            (actions (if (eq (caar keys) 'compile-goto-error) (romacs-view-keys--build keys) keys))
            (hints (romacs-view-keys--hints actions (- room back))))
-      ;; The menu's key gives way last: the tab shrinks for it.
+      ;; Offer the menu key even when the tab needs less than its allowance.
       (when (equal hints "") (setq hints (romacs-view-keys--hints (last actions) room)))
       (unless (equal hints "")
         (romacs-key-hint-escape-percent hints)))))
