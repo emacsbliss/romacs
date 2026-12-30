@@ -3160,7 +3160,7 @@ either a full name or nil, and EMAIL is a valid email address."
   "x"     #'package-menu-execute
   "h"     #'package-menu-quick-help
   "H"     #'package-menu-hide-package
-  "?"     #'package-menu-describe-package
+  "?"     #'romacs-mode-menu
   "("     #'package-menu-toggle-hiding
   "/ /"   #'package-menu-clear-filter
   "/ a"   #'package-menu-filter-by-archive
