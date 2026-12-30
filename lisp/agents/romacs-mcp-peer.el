@@ -358,16 +358,17 @@ FAILURE is what the poll signalled, or nil."
 (defun romacs-mcp--poll-deferred (&optional which)
   "Poll clocked requests for WHICH `clock', deadlines for `woken', all for nil."
   (unless (eq which 'clock) (setq romacs-mcp--deferred-woken nil))
-  (dolist (entry romacs-mcp--deferred)
-    (pcase-let ((`(,request ,_ ,slot ,_ ,deadline . ,_) entry))
-      (when (romacs-mcp-deferred--due-p which deadline)
-        (cond ((not (eq (romacs-mcp-deferred--phase slot) 'idle))
-               (when deadline (romacs-mcp--deferred-step entry 'wake)))
-              ((or (plist-get request :cancelled)
-                   (not (romacs-mcp--live-p (plist-get request :peer) (plist-get request :generation))))
-               (romacs-mcp--retire-deferred entry))
-              (t (romacs-mcp--poll-one entry))))))
-  (romacs-mcp--schedule-deferred))
+  (unwind-protect
+      (dolist (entry romacs-mcp--deferred)
+        (pcase-let ((`(,request ,_ ,slot ,_ ,deadline . ,_) entry))
+          (when (romacs-mcp-deferred--due-p which deadline)
+            (cond ((not (eq (romacs-mcp-deferred--phase slot) 'idle))
+                   (when deadline (romacs-mcp--deferred-step entry 'wake)))
+                  ((or (plist-get request :cancelled)
+                       (not (romacs-mcp--live-p (plist-get request :peer) (plist-get request :generation))))
+                   (romacs-mcp--retire-deferred entry))
+                  (t (romacs-mcp--poll-one entry))))))
+    (romacs-mcp--schedule-deferred)))
 
 (defun romacs-mcp--schedule-deferred ()
   "Sweep retired entries once per pass.  Time only polls without an owner."
