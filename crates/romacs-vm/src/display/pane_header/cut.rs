@@ -95,6 +95,11 @@ pub(super) fn segment_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> 
     if text_columns(text[..cut].trim_start(), rule) < 4 { (0, false) } else { (cut, ell) }
 }
 
+/// Leave half the pane for the tab, keeping a useful minimum status.
+pub(super) fn process_budget(columns: usize) -> usize {
+    (columns / 2).clamp(24, 40)
+}
+
 /// The columns a tab's buffer name may take beside an embedded header
 /// line, and whether its mode's name still shows: the whole tab, OVERHEAD
 /// columns of pads, icon and glyphs, NAME of its buffer's name and MODE of
@@ -111,7 +116,12 @@ pub(super) fn embedded_name_budget(columns: usize, overhead: usize, name: usize,
 
 #[cfg(test)]
 mod tests {
-    use super::{embedded_name_budget, end_cut, middle_cut, segment_cut, word_cut};
+    use super::{embedded_name_budget, end_cut, middle_cut, process_budget, segment_cut, word_cut};
+
+    #[test]
+    fn process_status_takes_half_a_pane_within_limits() {
+        assert_eq!([30, 48, 50, 61, 79, 80, 120].map(process_budget), [24, 24, 25, 30, 39, 40, 40]);
+    }
 
     /// A name cut in its middle takes one `…`, never more columns than it
     /// is given.

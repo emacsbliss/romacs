@@ -9,7 +9,7 @@ use super::indicators::{BufferStatus, Indicators};
 use super::click::ClickPiece;
 use super::embed::{self, HEADER_LINE_BAND};
 use super::headers::LineDependency;
-use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, middle_cut, segment_cut, text_columns};
+use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, middle_cut, process_budget, segment_cut, text_columns};
 use super::spec::{BarItem, Builtin, BUILTINS, HeaderLook, has_builtin};
 use super::mode_line::{Band, Target};
 use crate::{data::Object, width_rule::WidthRule, Form, Known, Result, Value, Vm};
@@ -265,9 +265,6 @@ impl PieceOut {
     }
 }
 
-/// The most characters the `process` segment shows.
-const PROCESS_MAX: usize = 40;
-
 /// A region of LINES lines and CHARS characters as the `selection` segment
 /// shows it: `42c` within a line, `4L 326c` across lines.
 fn selection_text(lines: usize, chars: usize) -> String {
@@ -484,8 +481,9 @@ impl Vm {
             let ft = self.face_table(bar.table);
             out.push_band(band, "", dim, |n| ClickPiece::Band(3, n), |name| bar.palette.resolve(self, ft, name));
         }
-        let rule = (!out.text.is_ascii() || out.text.len() > PROCESS_MAX).then(|| self.buffer_width_rule(bar.buffer)).transpose()?;
-        out.cap(PROCESS_MAX, dim, rule.as_ref());
+        let budget = process_budget(bar.columns);
+        let rule = (!out.text.is_ascii() || out.text.len() > budget).then(|| self.buffer_width_rule(bar.buffer)).transpose()?;
+        out.cap(budget, dim, rule.as_ref());
         Ok(())
     }
 
