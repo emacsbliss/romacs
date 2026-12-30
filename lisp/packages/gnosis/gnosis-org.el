@@ -99,6 +99,32 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
       (when-let* ((key (romacs-link-destination (org-element-property :raw-link element))))
         (list key)))))
 
+(defun gnosis-org--property-link-position (property key)
+  "Return the first link to KEY inside PROPERTY, preferring its label."
+  (save-excursion
+    (goto-char (org-element-property :begin property))
+    (let ((end (org-element-property :end property)))
+      (catch 'found
+        (while (re-search-forward org-link-bracket-re end t)
+          (when (save-match-data
+                  (equal key (romacs-link-destination
+                              (org-link-unescape (match-string-no-properties 1)))))
+            (throw 'found (or (match-beginning 2) (match-beginning 1)))))))))
+
+(defun gnosis-org-link-position (source key)
+  "Return the first position in node SOURCE linking to index KEY."
+  (let* ((ast (org-element-parse-buffer))
+         (root (gnosis-org--root-id ast)))
+    (org-element-map ast '(link node-property)
+      (lambda (element)
+        (when (and (member key (gnosis-org--element-links element))
+                   (equal source (gnosis-org--enclosing-id element root)))
+          (if (eq (org-element-type element) 'node-property)
+              (gnosis-org--property-link-position element key)
+            (or (org-element-property :contents-begin element)
+                (org-element-property :begin element)))))
+      nil t)))
+
 (defun gnosis-org-collect-id-links (&optional parsed-data)
   "Collect (key . source-id) pairs in PARSED-DATA or the current buffer.
 A property belongs to the node that has it."
@@ -191,11 +217,13 @@ PARENT-TAGS are the inherited tags from ancestors."
                   headline parent-id parent-title combined-tags))))
            nil nil 'headline)))
 
-(defun gnosis-org-buffer-data (&optional data)
+(defun gnosis-org-buffer-data (&optional data journal)
   "Parse DATA in current buffer for topics & headlines.
-Extracts their ID, tags, and links."
+A JOURNAL without a file ID takes its titles from headings alone."
   (let* ((parsed-data (or data (org-element-parse-buffer)))
-         (topic-info (gnosis-org-get-data--topic parsed-data))
+         (topic-info (if (and journal (not (gnosis-org--root-id parsed-data)))
+                         (list nil (gnosis-org-get-filetags parsed-data))
+                       (gnosis-org-get-data--topic parsed-data)))
          (topic-title (nth 0 topic-info))
          (topic-tags (nth 1 topic-info))
          (topic-id (nth 2 topic-info))
@@ -261,8 +289,8 @@ When NODE-IDS is non-nil, return only IDs in that list."
               (push id matches))))
         (nreverse matches)))))
 
-(defun gnosis-org-get-buffer-info ()
-  "Parse current buffer for node data, links, and content hash.
+(defun gnosis-org-get-buffer-info (&optional journal)
+  "Parse current buffer for node data, links, and hash, or JOURNAL entries.
 The buffer must already be in `org-mode' or contain raw org text.
 Returns file data whose last two elements are the link list and
 the SHA1 hash of the buffer content."
@@ -272,8 +300,8 @@ the SHA1 hash of the buffer content."
         (delay-mode-hooks (org-mode)))
       (setq-local org-element-use-cache nil))
     (let* ((parsed-data (org-element-parse-buffer))
-           (data (gnosis-org-buffer-data parsed-data))
-           (links (gnosis-org-collect-id-links parsed-data)))
+           (data (gnosis-org-buffer-data parsed-data journal))
+           (links (unless journal (gnosis-org-collect-id-links parsed-data))))
       (append data (list links hash)))))
 
 (defconst gnosis-org--buffer-options-re
