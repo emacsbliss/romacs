@@ -2399,7 +2399,7 @@ otherwise tears down completely."
       (or (keymap-popup--meta keymap 'description) label)
       (or (keymap-popup--meta keymap 'exit-key)
           (keymap-popup--fallback-exit keymap keymap-popup-default-exit-key
-                                       (plist-get parent :exit-key))))
+                                       (and parent (keymap-popup--meta (plist-get parent :keymap) 'exit-key)))))
      :description-candidates candidates)))
 
 (defun keymap-popup--resolve-submenu-target (target)
