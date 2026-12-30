@@ -111,6 +111,8 @@ pub(super) struct RenderApp {
     pub(super) key_edges: bool,
     /// The pointer over surfaces, for Lisp, and its capture.
     pub(super) surface_pointers: super::surface_pointer::SurfacePointers,
+    /// Files another program drags over a window (`file_drag.rs`).
+    pub(super) file_drag: super::file_drag::FileDrag,
     /// The modifier keys the key edges saw down (`input::MODIFIER_KEYS`).
     pub(super) edge_modifier_keys: u8,
     pub(super) key_repeats: super::key_repeat::KeyRepeats,
@@ -276,6 +278,7 @@ impl RenderApp {
             quit_delegate,
             key_edges: false,
             surface_pointers: super::surface_pointer::SurfacePointers::default(),
+            file_drag: super::file_drag::FileDrag::default(),
             edge_modifier_keys: 0,
             key_repeats: super::key_repeat::KeyRepeats::default(),
             stats_lines: super::frame_stats::StatsLines::default(),

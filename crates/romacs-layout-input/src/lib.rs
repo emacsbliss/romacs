@@ -267,6 +267,8 @@ pub struct ChildFrameSnapshot {
     pub ground: Option<[u32; 3]>,
     /// A decorative child leaves pointer input to the frame below.
     pub pointer_passthrough: bool,
+    /// The id of the window it belongs to (`romacs-layer-anchor`).
+    pub anchor: Option<u64>,
     /// A 1px hairline in the foreground of `romacs-layer-outline-face`.
     pub outline: Option<[u8; 3]>,
     /// The child frame's own `cursor-color` parameter, or None for root's.

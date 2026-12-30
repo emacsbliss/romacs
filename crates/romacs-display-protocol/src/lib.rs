@@ -24,6 +24,7 @@ pub mod model;
 pub mod modifier_policy;
 pub mod monitor;
 pub mod document;
+pub mod dropped_files;
 pub mod present_mapping;
 pub mod present_trace;
 pub mod presentation_point;
