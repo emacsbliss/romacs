@@ -70,6 +70,24 @@
     (completion-preview--inhibit-update)
     (pcase kind ('word (kbd "M-f")) ('sexp (kbd "C-M-f")) (_ (kbd "TAB"))))))
 
+(defun completion-region-tests--check-refusal (lock link answer failure)
+  (when (equal answer "rn") (should-not (equal (cadr failure) "File reverted")))
+  (should (equal (buffer-string) "OUTa"))
+  (if (eq lock 'foreign)
+      (should (equal (file-symlink-p link) "other@host.invalid.123"))
+    (should-not (file-symlink-p link))))
+
+(defun completion-region-tests--check-undo (kind answer)
+  (should (string-prefix-p "alpha" (buffer-string)))
+  ;; Known fault F10: undo of a card replacement asks again after
+  ;; editing a changed file or proceeding without taking its lock.
+  ;; Remove the extra answer when undo stops asking.
+  (let ((noninteractive nil)
+        (again (and (memq kind '(card return)) (member answer '("y" "p")))))
+    (execute-kbd-macro (vconcat (kbd "C-/") (when again answer))))
+  (should (equal (buffer-string) "a"))
+  (should-not (buffer-modified-p)))
+
 (defun completion-region-tests--first-edit (kind lock answer output)
   "Complete in a file with LOCK or changed on disk, typing ANSWER after OUTPUT."
   (romacs-capf-tests--with-source
@@ -100,19 +118,10 @@
                     (execute-kbd-macro (vconcat key answer))
                   ((file-error quit) (setq failure err)))))
             (should (= asked (if (equal answer "rn") 2 1)))
-            (when (equal answer "rn") (should-not (equal (cadr failure) "File reverted")))
             (if output
-                (progn
-                  (should (equal (buffer-string) "OUTa"))
-                  (if (eq lock 'foreign)
-                      (should (equal (file-symlink-p link) "other@host.invalid.123"))
-                    (should-not (file-symlink-p link))))
+                (completion-region-tests--check-refusal lock link answer failure)
               (should-not failure)
-              (should (string-prefix-p "alpha" (buffer-string)))
-              (when (memq kind '(word sexp whole))
-                (execute-kbd-macro (kbd "C-/"))
-                (should (equal (buffer-string) "a"))
-                (should-not (buffer-modified-p)))))
+              (completion-region-tests--check-undo kind answer)))
         (with-current-buffer source (set-buffer-modified-p nil))
         (kill-buffer source)
         (when (file-symlink-p link) (delete-file link))
