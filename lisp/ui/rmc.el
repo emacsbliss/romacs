@@ -92,15 +92,10 @@ choice.  SAY is called when the room of the question changes too."
                      (rmc--show-card buffer help key keep turn)))
                  (setq aside nil)))
          (draw (lambda () (if (funcall stands) (rmc--draw-card buffer) (funcall keep 'full)) (when refused (funcall refuse 'same))))
-         (hide (lambda (&optional how)
-                 (if (eq how 'back) (funcall keep 'full)
-                   (when (funcall stands) (setq aside t) (rmc--hide-card buffer))
-                   (when (eq how 'under) (funcall say 'alone)))))
-         (outer (car rmc--asking))
-         (end (progn (when outer (funcall outer 'under)) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
+         (hide (lambda () (when (funcall stands) (setq aside t) (rmc--hide-card buffer))))
+         (end (progn (rmc--make-way) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
     (cons show (lambda ()
                  (funcall end)
-                 (when outer (funcall outer 'back))
                  (when (buffer-live-p buffer) (rmc--close-card buffer))))))
 
 (defun rmc--close-card (buffer)
@@ -415,16 +410,14 @@ stands with DOTS where it was cut."
                          (and last (list last)) (cdr below))
                  "\n")))
 
-(defun rmc--first-row (question from to dots columns)
-  "Where QUESTION is cut, FROM or later, for its first line to fill its row.
-That is where FROM is in that line and TO past the next one, which leaves the
-row to it: as much as is painted in COLUMNS with DOTS, but not to its end."
-  (let ((end (string-search "\n" question)))
-    (or (and (< from end) (string-search "\n" (substring question (1+ end) to))
-             (cl-loop for room from columns above 0 for at = (min (1- end) (or (romacs--string-cut question room) end))
-                      while (> at from)
-                      when (<= (romacs-layer--toast-width (concat (substring question 0 at) dots)) columns) return at))
-        from)))
+(defun rmc--cut-to-ends (question width)
+  "The first and last lines of QUESTION in WIDTH columns, without those between.
+They share WIDTH, and the one that needs less leaves its rest to the other."
+  (let* ((first (substring question 0 (string-search "\n" question))) (last (substring question (string-match-p "[^\n]*\\'" question)))
+         (dots (truncate-string-ellipsis)) (all (string-width last)) (half (/ width 2))
+         (end (min all (max half (- width (string-width first))))) (start (- width end)))
+    (concat (substring first 0 (romacs--string-cut first start)) dots "\n"
+            (if (= end all) last (concat dots (substring last (or (romacs--string-cut last end t) 0)))))))
 
 (defun rmc--cut (question width columns)
   "QUESTION in at most WIDTH columns, its middle elided, for rows of COLUMNS."
@@ -432,7 +425,7 @@ row to it: as much as is painted in COLUMNS with DOTS, but not to its end."
     (`(,from . ,to)
      (let ((dots (romacs-truncate--dots width)))
        (if (and (string-search "\n" (substring question from to)) (not (string-empty-p dots)))
-           (rmc--cut-over-lines question (rmc--first-row question from to dots columns) to dots columns)
+           (rmc--cut-over-lines question from to dots columns)
          (concat (substring question 0 from) dots (substring question to)))))
     (_ question)))
 
@@ -462,9 +455,13 @@ say: `alone' no key, `named' all but the help's, `keys' those without names, or
     (rmc--dress question)
     (if (not columns)
         (concat question " " (propertize " " 'cursor t) (car (rmc--item-rows (caar (rmc--ways choices how)) most-positive-fixnum)))
-      (let* ((cut (lambda (width) (rmc--cut question width columns)))
-             (fits (lambda (width) (apply #'rmc--fits-p (funcall lay (funcall cut width) 'full) columns rows more))))
-        (funcall lay (funcall cut (rmc--most fits (min (string-width question) (* columns rows)))) how)))))
+      (let* ((room (min (string-width question) (* columns rows)))
+             (fitted (lambda (cut) (funcall cut (rmc--most (lambda (width) (apply #'rmc--fits-p (funcall lay (funcall cut width) 'full) columns rows more)) room))))
+             (said (funcall fitted (lambda (width) (rmc--cut question width columns)))))
+        ;; Two lines alone of more: each has the room that the other leaves.
+        (when (and (string-match-p "\\`[^\n]*\n[^\n]*\\'" said) (string-match-p "\n[^\n]*\n" question))
+          (setq said (funcall fitted (lambda (width) (rmc--cut-to-ends question width)))))
+        (funcall lay said how)))))
 
 ;;;###autoload
 (defun read-multiple-choice (prompt choices &optional help-string show-help

@@ -85,19 +85,8 @@
       (should (< 700 (length (string-join lines))))
       (dolist (line lines) (should-not (string-match-p "a.*b" line))))
     ;; One long line still keeps both its ends.
-    (should (string-match-p "\\`File proj.*…x*[ \n]?\\(?:open\\?\\)?" (car (said (concat "File proj" (make-string 90 ?x) " open?") 30 2))))))
-
-;; Red when a question waits without its keys after one asked over it has ended.
-(ert-deftest rmc-question-has-its-keys-back-after-another ()
-  (let ((choices '((?y "yes") (?n "no"))) said)
-    (cl-letf (((symbol-function 'rmc--card-p) #'always))
-      (cl-flet ((ask (name inner)
-                  (rmc--with-help name choices nil nil (lambda (how &rest _) (push (list name how) said) nil) (lambda (_) (funcall inner)))))
-        (dolist (inner (list #'ignore (lambda () (signal 'quit nil))))
-          (setq said nil)
-          (condition-case nil (ask "Outer?" (lambda () (ask "Inner?" inner))) (quit nil))
-          (should (equal (seq-filter (lambda (at) (equal (car at) "Outer?")) (reverse said)) '(("Outer?" alone) ("Outer?" full)))))))
-    (should-not rmc--asking)))
+    (should (string-match-p "\\`File projx+…x* ?open\\? +y"
+                            (string-join (said (concat "File proj" (make-string 90 ?x) " open?") 30 2) " ")))))
 
 ;; Red when a trace is as heavy as the question, or its first line is not.
 (ert-deftest rmc-tall-question-stresses-what-it-asks ()
@@ -123,8 +112,10 @@
         (should (string-prefix-p "Retry? " (nth 8 said)))
         ;; No row has words of two lines.
         (dolist (row said) (should-not (string-match-p "a[0-9]+ .*[bc][0-9]\\|b[0-9]+ .*c[0-9]" row))))))
-  ;; In a toast, which has two rows, the first is full.
-  (should (string-prefix-p "这个文件已经改动过…\nRetry? " (rmc--question "这个文件已经改动过了\n再看一次\n再看一次\nRetry?" '((?y "yes") (?n "no")) '(37 2)))))
+  ;; In a toast, of two rows, an end that needs less leaves its rest to the other.
+  (pcase-dolist (`(,question . ,rows) '(("Provider error:\nOne thing.\nAnother.\nRetry?" "Provider error:…" "Retry? ")
+                                        ("Mail\nOne thing.\nAnother.\nSend it with no subject?" "Mail…" "Send it with no subject? ")))
+    (should (cl-every #'string-prefix-p rows (split-string (rmc--question question '((?y "yes") (?n "no")) '(37 2)) "\n")))))
 
 (defmacro rmc-card-tests--painted (&rest body)
   "Run BODY where plain rows are painted 25 pixels high and Chinese ones 29."
