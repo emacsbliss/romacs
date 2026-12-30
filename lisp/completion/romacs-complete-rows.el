@@ -71,15 +71,26 @@ the name keeps the default face.")
    (max (if (or romacs-complete--allow-prompt (= 0 romacs-complete--total)) -1 0)
         (min index (1- romacs-complete--total)))))
 
+(defun romacs-complete--group-slot-p ()
+  "Whether the listing has a shared heading instead of custom separators."
+  (and romacs-complete--groups (equal romacs-complete-group-format "%s")
+       (or (car romacs-complete--groups) (cdr romacs-complete--groups))))
+
+(defun romacs-complete--capacity (count &optional focus)
+  "Candidate slots among COUNT lines.  One line always shows a match."
+  (if (and (> count 1) (or focus (romacs-complete--group-slot-p))) (1- count) count))
+
 (defun romacs-complete--fit-scroll (&optional count)
   "Keep COUNT rows in view without choosing, or reset for a new listing."
   (setq romacs-complete--scroll
-        (if count (min romacs-complete--scroll (max 0 (- romacs-complete--total count))) 0)))
+        (if (not count) 0
+          (min romacs-complete--scroll (max 0 (- romacs-complete--total (romacs-complete--capacity count)))))))
 
 (defun romacs-complete--scroll-by (lines count &optional keep-offer)
   "Scroll COUNT visible rows by LINES, keeping the choice in view.
 With KEEP-OFFER, scrolling an unchosen list never makes a choice."
-  (let* ((last (- romacs-complete--total count))
+  (let* ((count (romacs-complete--capacity count))
+         (last (- romacs-complete--total count))
          (top (max 0 (min last (+ romacs-complete--scroll lines))))
          (margin (max 0 (min romacs-complete-scroll-margin (/ (1- count) 2))))
          (index romacs-complete--index))
@@ -93,8 +104,9 @@ With KEEP-OFFER, scrolling an unchosen list never makes a choice."
 
 (defun romacs-complete--compute-scroll (count)
   "Scroll the selection into view in COUNT rows."
-  (let ((off (max (min romacs-complete-scroll-margin (/ count 2)) 0))
-        (corr (if (= romacs-complete-scroll-margin (/ count 2)) (1- (mod count 2)) 0)))
+  (let* ((count (romacs-complete--capacity count))
+         (off (max (min romacs-complete-scroll-margin (/ count 2)) 0))
+         (corr (if (= romacs-complete-scroll-margin (/ count 2)) (1- (mod count 2)) 0)))
     (setq romacs-complete--scroll (min (max 0 (- romacs-complete--total count))
                                        (max 0 (+ romacs-complete--index off 1 (- count))
                                             (min (- romacs-complete--index off corr) romacs-complete--scroll))))))
@@ -174,7 +186,7 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
     (romacs-complete--remove-face 0 (length title) 'completions-first-difference title))
   (setq title (substring title))
   (add-face-text-property 0 (length title) 'romacs-complete-group-title t title)
-  (format (concat romacs-complete-group-format "\n") title))
+  (format romacs-complete-group-format title))
 
 (defun romacs-complete--key-mark (row width hint)
   "Right-align HINT after ROW if it fits within WIDTH."
@@ -244,20 +256,47 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
     (put-text-property 0 (length cand) 'romacs-complete-index index cand)
     cand))
 
-(defun romacs-complete--prepare-rows (start count)
+(defun romacs-complete--heading (pair width indent)
+  "Give the current title in PAIR priority over the next one."
+  (let* ((truncate-string-ellipsis " …")
+         (room (- width (or indent 0)))
+         (title (romacs-truncate (aref pair 0) room))
+         (left (- room (string-width title) 3)))
+    (concat (when indent (make-string indent ?\s)) title
+            (when (and (aref pair 1) (>= left 10))
+              (romacs-ui-at-right
+               (propertize (romacs-truncate (concat "Next  " (aref pair 1)) left)
+                           'face 'romacs-complete-prompt) 1 1))
+            "\n")))
+
+(defun romacs-complete--focus ()
+  "The selected index and group order for a shared heading."
+  (when (romacs-complete--group-slot-p)
+    (cons romacs-complete--index romacs-complete--groups)))
+
+(defun romacs-complete--prepare-rows (start count &optional focus)
   "In the source buffer, decorate COUNT candidates from START.
-Return (FILE-P . ROWS), each row a title or (INDEX NAME PREFIX SUFFIX)."
-  (pcase-let ((`(,category ,group ,affixes) (romacs-complete--visible-candidates start count))
-              (title nil) (rows nil))
+FOCUS gives the selected index and group order for a fixed title.
+Return (FILE-P . ROWS), with titles and (INDEX NAME PREFIX SUFFIX)."
+  (pcase-let* ((capacity (if focus (romacs-complete--capacity count focus) count))
+               (target (and (< capacity count) (max start (car focus))))
+               (`(,category ,group ,affixes)
+                (romacs-complete--visible-candidates start capacity))
+               (title nil) (heading nil) (rows nil))
     (pcase-dolist (`(,str ,prefix ,suffix) (romacs-complete--icons affixes category))
-      (when-let* ((new-title (and group (funcall group str nil))))
-        (unless (equal title new-title)
-          (setq title new-title)
-          (push (romacs-complete--format-group-title title str) rows))
-        (setq str (funcall group str 'transform)))
+      (when group
+        (let ((name (funcall group str nil)))
+          (cond ((eql start target)
+                 (setq heading (vector (if name (romacs-complete--format-group-title name str) "")
+                                       (cadr (member name (cdr focus))))))
+                ((and (not focus) name (not (equal title name)))
+                 (setq title name)
+                 (push (concat (romacs-complete--format-group-title title str) "\n") rows)))
+          (when name (setq str (funcall group str 'transform)))))
       (push (list start str prefix suffix) rows)
       (incf start))
-    (cons (memq category '(file project-file)) (nreverse rows))))
+    (setq rows (nreverse rows))
+    (cons (memq category '(file project-file)) (if heading (cons heading rows) rows))))
 
 (defun romacs-complete--arrange-candidates (prepared count selected width indent hint &optional held-above)
   "Fit PREPARED rows in COUNT lines of WIDTH, keeping SELECTED in sight.
@@ -267,9 +306,9 @@ HELD-ABOVE freezes the top while a mouse button is down.
 Return (CURRENT-LINE TITLES-ABOVE . LINES)."
   (let* ((rows (cdr prepared))
          (column (unless (car prepared) (min (/ width 2) (romacs-complete--column rows))))
-         (current (or (if (and (= count 1) (not (natnump selected)))
-                          (cl-position-if #'consp rows)
-                        (cl-position selected rows :key #'car-safe)) 0))
+         (current (or (if (natnump selected)
+                          (cl-position selected rows :key #'car-safe)
+                        (cl-position-if #'consp rows)) 0))
          (extra (max 0 (- (length rows) count)))
          (above (min extra (or held-above (max 0 (- current (/ (1- count) 2)))))))
     (cons (and selected (>= selected 0) (- current above))
@@ -280,6 +319,7 @@ Return (CURRENT-LINE TITLES-ABOVE . LINES)."
                            (`(,index ,cand ,prefix ,suffix)
                             (romacs-complete--format-candidate
                              cand prefix suffix index width selected indent hint (car prepared) column))
+                           ((pred vectorp) (romacs-complete--heading row width indent))
                            (_ row)))))))
 
 (provide 'romacs-complete-rows)

@@ -297,6 +297,31 @@
       (execute-kbd-macro (kbd "RET"))
       (should (looking-back "alpha" start)))))
 
+(ert-deftest romacs-capf-wheel-reaches-last-group-without-hiding-the-offer ()
+  (romacs-capf-tests--with-source
+    (cl-letf (((symbol-function 'romacs-capf--room)
+               (lambda () (setq romacs-capf--side 'above) '(0 100 40 3 10 2))))
+      (insert "a")
+      (completion-in-region
+       1 2 (lambda (s pred action)
+             (if (eq action 'metadata)
+                 '(metadata (display-sort-function . identity)
+                            (group-function . (lambda (name transform)
+                                                (cond (transform name)
+                                                      ((member name '("air" "arm")) nil)
+                                                      ((equal name "art") "Notes")
+                                                      (t "Cards")))))
+               (complete-with-action action '("air" "arm" "art" "atom" "azure") s pred))))
+      (with-current-buffer (car shown)
+        (should (string-match-p "air" (buffer-string)))
+        (should (string-match-p "Next +Notes" (buffer-string))))
+      (dotimes (_ 3)
+        (romacs-capf-mouse-wheel (list 'wheel-down (list (selected-window) 1 '(0 . 0) 0) 1 1)))
+      (with-current-buffer (car shown)
+        (should (string-match-p "Cards.*\n.*atom.*\n.*azure" (buffer-string))))
+      (execute-kbd-macro (kbd "TAB"))
+      (should (equal (buffer-string) "atom")))))
+
 (ert-deftest romacs-capf-one-line ()
   (romacs-capf-tests--with-source
     (cl-letf (((symbol-function 'romacs-capf--room)

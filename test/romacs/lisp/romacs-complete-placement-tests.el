@@ -15,10 +15,11 @@
     (unwind-protect
         (dolist (row romacs-theme-bundled)
           (load-theme (car row) t)
-          (let ((ink (face-foreground 'romacs-complete-group-title nil t)))
+          (dolist (face '(romacs-complete-group-title romacs-complete-prompt))
             (dolist (surface '(romacs-layer-glass romacs-popup))
-              (ert-info ((format "%s %s" (car row) surface))
-                (should (>= (romacs-color-contrast ink (face-background surface nil t)) 4.5))))))
+              (ert-info ((format "%s %s %s" (car row) surface face))
+                (should (>= (romacs-color-contrast (face-foreground face nil t)
+                                                    (face-background surface nil t)) 4.5))))))
       (mapc #'disable-theme custom-enabled-themes)
       (mapc #'enable-theme (reverse enabled)))))
 

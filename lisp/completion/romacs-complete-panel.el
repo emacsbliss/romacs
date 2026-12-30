@@ -132,7 +132,7 @@ is a field, where such text would look marked."
   "Prepare and fit the reader's visible rows, holding them still during a press."
   (let* ((held (romacs-gesture-shows-p (list romacs-complete--candidates)))
          (start (if held romacs-complete--scroll (romacs-complete--compute-scroll romacs-complete-count)))
-         (rows (romacs-complete--prepare-rows start romacs-complete-count))
+         (rows (romacs-complete--prepare-rows start romacs-complete-count (romacs-complete--focus)))
          (width (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
          (indent (and (romacs-complete--given) romacs-complete-indent))
          (hint (and indent

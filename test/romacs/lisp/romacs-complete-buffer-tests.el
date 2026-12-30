@@ -20,6 +20,26 @@
     (cl-letf (((symbol-function 'romacs-complete--window-width) (lambda () 40)))
       (should (equal (romacs-complete--panel-lines) '("Notes\n" "Air\n"))))))
 
+(ert-deftest romacs-complete-heading-follows-selection-without-moving-rows ()
+  (let ((romacs-complete--candidates ["Air" "Bell" "Card"])
+        (romacs-complete--groups '("Notes" "Cards and their sources"))
+        (romacs-complete--total 3) (romacs-complete--index 0)
+        (romacs-complete-count 4)
+        (completion-extra-properties
+         (list :group-function (lambda (s transform)
+                                 (cond (transform s)
+                                       ((equal s "Card") "Cards and their sources")
+                                       (t "Notes"))))))
+    (cl-letf (((symbol-function 'romacs-complete--window-width) (lambda () 25)))
+      (let ((lines (romacs-complete--panel-lines)))
+        (should (string-prefix-p "Notes" (car lines)))
+        (should (string-suffix-p "Next  Cards an …\n" (car lines)))
+        (romacs-complete--goto 2)
+        (let ((end (romacs-complete--panel-lines)))
+          (should (equal (car end) "Cards and their sources\n"))
+          (should (equal (cdr lines) (cdr end)))
+          (should (= romacs-complete--current-line 3)))))))
+
 (defvar buffer-name-history)
 
 (ert-deftest romacs-complete-help-sees-new-definitions ()
