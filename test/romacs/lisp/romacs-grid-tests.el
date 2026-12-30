@@ -159,7 +159,10 @@ finds the least budget for the count, not one a halving search lands on."
   (let* ((blocks (cl-mapcar (lambda (h w) (make-list h (make-string w ?x))) '(3 5 2 3 3) '(9 2 1 8 4)))
          (pages (romacs-grid--flow-pages blocks 15 13)))
     (should (= (length pages) 2))
-    (should (<= (apply #'max (mapcar #'romacs-grid--page-height pages)) 8))))
+    (should (<= (apply #'max (mapcar #'romacs-grid--page-height pages)) 8))
+    ;; The menu's own pages keep one place for each column, which costs a line
+    ;; or two of the budget and no page.
+    (should (equal (mapcar #'length (romacs-grid-pages blocks 15 13)) '(9 10)))))
 
 (ert-deftest romacs-grid-pages-share-column-starts ()
   "Every page puts its columns where the others do, so turning a page
