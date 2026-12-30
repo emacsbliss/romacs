@@ -328,6 +328,15 @@ where there is no room."
       (when-let* ((card (buffer-local-value 'rmc--card buffer))) (funcall (nth 3 card) 'full))
     (romacs-popup-hide buffer)))
 
+(defvar rmc--asking nil
+  "The questions that wait for an answer, the innermost first.
+Each is a function that puts its card away until its own read goes on.")
+
+(defun rmc--make-way (&optional _ by-key &rest watched)
+  "Put away the card of the question that waits: something else asks now.
+What asks for a key binds `cursor-in-echo-area': WATCHED, that it is BY-KEY."
+  (when (and rmc--asking (or by-key (not watched))) (funcall (car rmc--asking))))
+
 (defun rmc--follow-question (draw hide)
   "Call DRAW when the room of the question changes and HIDE as another asks.
 Return a function that ends that."
@@ -336,11 +345,16 @@ Return a function that ends that."
          (follow (lambda (frame) (when (eq frame root) (run-at-time 0 nil draw)))))
     (add-hook 'window-size-change-functions follow)
     (add-hook 'text-scale-mode-hook draw)
-    (add-hook 'minibuffer-setup-hook hide)
+    (add-hook 'minibuffer-setup-hook #'rmc--make-way)
+    (add-variable-watcher 'cursor-in-echo-area #'rmc--make-way)
+    (push hide rmc--asking)
     (lambda ()
+      (setq rmc--asking (delq hide rmc--asking))
       (remove-hook 'window-size-change-functions follow)
       (remove-hook 'text-scale-mode-hook draw)
-      (remove-hook 'minibuffer-setup-hook hide))))
+      (unless rmc--asking
+        (remove-hook 'minibuffer-setup-hook #'rmc--make-way)
+        (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way)))))
 
 (defun rmc--show-card (buffer help key say turn)
   "Show HELP in BUFFER's card by the question, and return its frame if it stands.
@@ -369,19 +383,22 @@ It is what CHOICES do, then HELP-STRING unless blank, which stands alone
 where no choice has a description.  It is in a buffer of this question
 alone, which SHOW-HELP names if it is a string.  On a display with layers it
 is a card; else a window, which PROMPT heads.  The function takes whether to
-turn to the next page.  SAY, as in `rmc--card', is called when the room of the
-question changes too."
+turn to the next page, or `again' for the card put away while another asked.
+SAY, as in `rmc--card', is called when the room of the question changes too."
   (let* ((name (if (stringp show-help) show-help "*Multiple Choice Help*"))
          (text (and (stringp help-string) (not (string-blank-p help-string)) help-string))
          (help `(,prompt ,(and (or (not text) (seq-some #'caddr choices)) choices) . ,text))
-         buffer
+         buffer aside
+         (stands (lambda () (and (buffer-live-p buffer) (romacs-popup-kind-p 'card buffer))))
          (show (lambda (&optional turn)
-                 (unless (buffer-live-p buffer) (setq buffer (generate-new-buffer name)))
-                 (if (rmc--card-p) (rmc--show-card buffer help (rmc--help-key choices) say turn)
-                   (rmc--show-window buffer help))))
-         (draw (lambda () (if (and (buffer-live-p buffer) (romacs-popup-kind-p 'card buffer)) (rmc--draw-card buffer) (funcall say 'full))))
-         (hide (lambda () (when (buffer-live-p buffer) (rmc--hide-card buffer))))
-         (end (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore)))
+                 (if (eq turn 'again) (when (and aside (buffer-live-p buffer)) (rmc--draw-card buffer))
+                   (unless (buffer-live-p buffer) (setq buffer (generate-new-buffer name)))
+                   (if (rmc--card-p) (rmc--show-card buffer help (rmc--help-key choices) say turn)
+                     (rmc--show-window buffer help)))
+                 (setq aside nil)))
+         (draw (lambda () (if (funcall stands) (rmc--draw-card buffer) (funcall say 'full))))
+         (hide (lambda () (when (funcall stands) (setq aside t) (rmc--hide-card buffer))))
+         (end (progn (rmc--make-way) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
     (unwind-protect (funcall ask show)
       (funcall end)
       (when (buffer-live-p buffer)
@@ -436,7 +453,10 @@ Once the question shows SAY lays it out, and AT-ONCE the help shows by it."
                      (unless (lookup-key (current-local-map) (vector key))
                        (define-key map (vector key) (lambda () (interactive) (funcall show t)))))
                    (use-local-map map))
-                 (when (rmc--card-p) (funcall say 'full))
+                 (when (rmc--card-p)
+                   (funcall say 'full)
+                   ;; After a command that asked, however that ended.
+                   (add-hook 'post-command-hook (lambda () (funcall show 'again)) nil t))
                  (when at-once (funcall show))))
     (funcall read)))
 
@@ -629,12 +649,11 @@ Usage example:
   "Read a key, one of CHOICES or of `query-replace-map', or nil.
 \\`C-g' quits, and Escape where it is no choice."
   (condition-case nil
-      (let* ((cursor-in-echo-area t)
-             ;; Do NOT use read-event here.  That function does not
-             ;; consult input-decode-map (bug#75886).
-             (key (romacs-key-or-latin
-                   (read-key)
-                   (lambda (key) (or (assq key choices) (lookup-key query-replace-map (vector key) t))))))
+      ;; Do NOT use read-event here.  That function does not consult
+      ;; input-decode-map (bug#75886).  `rmc--make-way' watches the others.
+      (let ((key (romacs-key-or-latin
+                  (read-key)
+                  (lambda (key) (or (assq key choices) (lookup-key query-replace-map (vector key) t))))))
         (when (or (eq key ?\C-g) (and (eq key ?\e) (not (assq key choices))))
           (signal 'quit nil))
         key)
@@ -648,7 +667,8 @@ Usage example:
     ('scroll-down (ignore-errors (scroll-down-command)) t)
     ('scroll-other-window (ignore-errors (scroll-other-window)) t)
     ('scroll-other-window-down (ignore-errors (scroll-other-window-down)) t)
-    ('edit (save-match-data
+    ('edit (rmc--make-way)
+           (save-match-data
              (save-excursion
                (message "%s" (substitute-command-keys
                               "Recursive edit; type \\[exit-recursive-edit] to return to help screen"))
@@ -694,7 +714,7 @@ SHOW shows the help, first of all with HELP (`rmc--with-help')."
     (unwind-protect
         (while (not answer)
           (funcall say nil wrong)
-          (when help (funcall show (eq help 'turn)))
+          (funcall show (cond ((not help) 'again) ((eq help 'turn))))
           (setq help nil wrong nil)
           (let ((key (rmc--read-key (append choices '((??))))))
             (cond ((null key))
