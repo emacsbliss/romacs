@@ -129,7 +129,8 @@
              (should (memq romacs-complete--index ids))
              (should (cl-set-difference ids seen))
              (setq done (memq edge ids) seen (append ids seen))
-             (romacs-complete-scroll-up direction)))
+             (unless done (romacs-complete-scroll-up direction))))
+         (should (= edge romacs-complete--index))
          (should-not (cl-set-difference (number-sequence 0 19) seen)))))))
 
 (defun romacs-complete-tests--roll (delta)

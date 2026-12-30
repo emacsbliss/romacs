@@ -160,7 +160,11 @@ With KEEP-OFFER, scrolling an unchosen list never makes a choice."
                  count))
          (delta (* direction size)))
     (romacs-complete--goto (max 0 (+ romacs-complete--index delta)))
-    (romacs-complete--scroll-by delta count)))
+    (romacs-complete--scroll-by delta count)
+    (if (> direction 0)
+        (when (= romacs-complete--scroll (romacs-complete--last-start count))
+          (romacs-complete--goto (1- romacs-complete--total)))
+      (when (zerop romacs-complete--scroll) (romacs-complete--goto 0)))))
 
 ;; Romacs: icons, before the prefix the table's affixation gives.
 (defun romacs-complete--icons (rows category)
