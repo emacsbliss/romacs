@@ -336,10 +336,12 @@ Then call DONE, if given, with the error or nil."
               romacs-mail-home--counts (make-hash-table :test #'equal)
               romacs-page-open-function #'romacs-mail-home--open
               romacs-page-draw-function #'romacs-mail-home--draw
-              header-line-format '((:eval (or (romacs-ui-field-keys 'romacs-ui-muted)
-                                               (let* ((room (1- (window-width)))
-                                                      (hints (romacs-view-keys-hints romacs-mail-home--hints room)))
-                                                 (if (<= (string-width hints) room) (concat " " hints) "")))))
+              header-line-format
+              '((:eval (romacs-key-hint-escape-percent
+                        (or (romacs-ui-field-keys 'romacs-ui-muted)
+                            (let* ((room (1- (window-width)))
+                                   (hints (romacs-view-keys-hints romacs-mail-home--hints room)))
+                              (if (<= (string-width hints) room) (concat " " hints) ""))))))
               romacs-mail-context-function (lambda () (list :kind "home" :buffer (buffer-name)))
               revert-buffer-function (lambda (&rest _) (romacs-mail-home-refresh)))
   (romacs-set-page-default romacs-mail-find-measure)

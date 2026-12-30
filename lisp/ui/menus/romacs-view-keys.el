@@ -73,11 +73,13 @@ The pane can shorten a prefix to make room for the marked menu key."
 (defun romacs-view-keys-after (prefix keys &optional all)
   "PREFIX, then those of KEYS that fit after it, the menu's the last to go.
 For the local header of a view that says more than its keys, or whose keys
-change with what it shows.  With ALL, leave fitting to the pane header."
+change with what it shows.  With ALL, leave fitting to the pane header.
+Escape percent signs in the hints.  PREFIX is already header text."
   (let ((room (unless all
                 (max 0 (- (window-width (unless (eq (window-buffer) (current-buffer)) (get-buffer-window)))
                           (string-width prefix))))))
-    (concat prefix (romacs-view-keys-hints (append keys (or romacs-view-keys-menu '(romacs-view-keys-no-menu))) room))))
+    (concat prefix (romacs-key-hint-escape-percent
+                    (romacs-view-keys-hints (append keys (or romacs-view-keys-menu '(romacs-view-keys-no-menu))) room)))))
 
 (defvar compilation-locs)
 
