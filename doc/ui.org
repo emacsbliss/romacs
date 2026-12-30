@@ -37,42 +37,44 @@ A module says what it has.  The shared parts show it.
 
 ** Views
 
-- The main actions are visible before you open the menu.  Register them
-  with =romacs-view-keys-register= and the menu with =romacs-mode-menu-register=.
-- A key in text follows its binding.  Use =romacs-key-hint= in a sentence
-  and =romacs-key-hints= for a row of actions.
-- A narrow header keeps the way back, a short tab, the outcome and =? keys=.
-  Mark the outcome or menu hint with the =romacs-pane-reserve= text property.
-- As space returns, the tab name comes first, then search, selection and
-  editing state, then counts and finally whole shortcuts or header text.
-- Results appear in words such as “failed · 1 error”.  Colour shows severity.
-  Normal states are quieter than warnings, and warnings differ from errors.
-- Each item takes one line and the row at point has a box.  Derive from
-  =romacs-list-mode= and give =romacs-list-render= rows with stable IDs.
-- Headings and prose have no box.  In existing text, give =romacs-list-select-lines=
-  a function that returns a row ID on results and nil elsewhere.
-- An empty view says so in one line.  Set =romacs-list-empty-function=.
+- Main actions appear in the header.  Use =romacs-view-keys-register=
+  for hints and =romacs-mode-menu-register= for the menu.
+- Outside column modes, a local =header-line-format= replaces registered hints.
+  Leave it unset or include live hints with =romacs-key-hints=.
+- The way back, short tab, outcome and =? keys= fit in that order.
+  Even hints marked with =romacs-pane-reserve= go when space runs out.
+- More room restores the name, search, selection, editing state, counts
+  and finally whole shortcuts or header text.
+- Results appear in words.  Put “failed · 1 error” in =mode-line-process=.
+- Each item gets one line and the row at point has a box (=romacs-list-mode=).
+- Headings and prose have no box.  For =romacs-list-select-lines= return a
+  row ID on results and nil elsewhere.
+- An empty view says so in one line (=romacs-list-empty-function=).
 
 #+begin_src emacs-lisp
 (require 'romacs-list)
 (require 'romacs-mode-menu)
+(defun samples-open ()
+  (interactive nil samples-mode)
+  (if-let* ((row (romacs-list-row)))
+      (describe-function (plist-get row :id))
+    (user-error "No sample here")))
 (defvar-keymap samples-mode-map
-  :parent romacs-list-mode-map
+  :parent romacs-list-mode-map "RET" #'samples-open
   "q" #'quit-window "?" #'romacs-mode-menu)
 (keymap-popup-annotate samples-mode-map
-  :description "Samples" :exit-key "C-g"
+  :description "Samples" :exit-key "C-g" samples-open "Open"
   romacs-list-next "Next" romacs-list-previous "Previous" quit-window "Quit")
 (defun samples-draw (&optional _refresh)
-  (romacs-list-render (current-buffer) '((:id "Oak") (:id "Elm"))))
+  (romacs-list-render (current-buffer) '((:id car) (:id cdr))))
 (define-derived-mode samples-mode romacs-list-mode "Samples"
   (setq-local romacs-list-redraw-function #'samples-draw
               romacs-list-line-function
-              (lambda (row width) (romacs-list-cell (plist-get row :id) width))
+              (lambda (row width) (romacs-list-cell (symbol-name (plist-get row :id)) width))
               romacs-list-empty-function (lambda () "No samples yet."))
   (samples-draw))
 (romacs-mode-menu-register 'samples-mode 'samples-mode-map)
-(romacs-view-keys-register 'samples-mode '((romacs-list-next . "next")
-                                          (romacs-list-previous . "previous")))
+(romacs-view-keys-register 'samples-mode '((samples-open . "open")))
 (switch-to-buffer (get-buffer-create "*Samples*"))
 (samples-mode)
 #+end_src
@@ -85,8 +87,7 @@ A module says what it has.  The shared parts show it.
   choice.  Otherwise the choices stand named beside or below the question.
   Only when no named form fits do the keys stand alone.
 - A wrong key shows “✗ not a choice” or just “✗” in place at the prompt.
-- Help hangs beside the innermost prompt without splitting a window.
-  Press =?= for help and again for the next page.
+- Help hangs beside the innermost prompt.  Press =?= to open it and page ahead.
 - Prose wraps to the card's width.  A page never ends inside a choice.
 
 ** Lists
@@ -106,8 +107,7 @@ A module says what it has.  The shared parts show it.
 
 ** Cards at point
 
-- Point and focus stay in the text and the line being completed stays
-  clear.  Offer matches with =completion-in-region=.
+- Point and focus stay in the text.  =completion-in-region= keeps the line clear.
 - The band means =RET= takes this row.  With no band an ordinary offer
   leaves Return alone, so a shell still sends its line.
 - A trigger such as the composer's slash asks for an action.  Its card
@@ -505,15 +505,15 @@ or =romacs-pane-header= in the buffer to place =header-line-format=.
 
 1. Use theme roles and measure contrast on the surface that carries the
    text with =romacs-color-legible=, as on =romacs-input-surface= for
-   keys and badges (4.5:1) and dim hints (3:1).
-2. Keys on glass use =romacs-popup-key=, derived from =help-key-binding=.
-   In a hint, =k/x= means either key runs the command.  Declare mode
-   commands with =(interactive nil MODE)=.
-3. Keep root windows still with =romacs-input=, which fits the anchor's
-   text rectangle and preserves one editable row on the root frame if
-   the anchor becomes too small during a single-line prompt.
-4. Bind Escape and =C-g= to cancel a prompt or hide a composer, keeping
-   a nonempty draft in its pill.
+   keys and badges (4.5:1) and dim hints (3:1).  Status colour shows severity.
+2. Keys use =romacs-input-key= on input glass and =romacs-popup-key= elsewhere.
+   Two bindings appear as =k/x= in key popups and =k x label= with
+   =romacs-key-hints=.  Use =romacs-key-hint= in prose to follow live bindings.
+3. No floating surface moves root windows.  If its anchor shrinks too far,
+   =romacs-input= keeps one editable prompt row on the root frame.
+4. Escape and =C-g= cancel prompts or hide composers, keeping nonempty drafts.
+   To show =ESC= in hints, bind =C-g= to a separate command that calls
+   Escape's command, or the hint can show =C-g= instead.
 5. Passive layers leave focus alone, and =romacs-input= restores it only
    if still held or explicitly requested and the anchor remains valid.
 6. Track the anchor's frame through window and size changes until the
