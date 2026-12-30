@@ -492,42 +492,42 @@ Optional argument TANGLE-FILE can be used to limit the collected
 code blocks by target file."
   (let ((counter 0)
         (buffer-fn (buffer-file-name (buffer-base-buffer)))
+        (blocks-by-fn (make-hash-table :test #'equal))
         last-heading-pos blocks)
     (org-babel-map-src-blocks (buffer-file-name)
-      (let ((current-heading-pos
-             (or (org-element-begin
-                  (org-element-lineage
-                   (org-element-at-point)
-                   'headline t))
-                 1)))
-	(if (eq last-heading-pos current-heading-pos) (cl-incf counter)
-	  (setq counter 1)
-	  (setq last-heading-pos current-heading-pos)))
-      (unless (or (org-in-commented-heading-p)
-		  (org-in-archived-heading-p))
-	(let* ((info (org-babel-get-src-block-info 'no-eval))
-	       (src-lang (nth 0 info))
-	       (src-tfile (cdr (assq :tangle (nth 2 info)))))
-	  (unless (or (string= src-tfile "no")
-                      ;; src block without lang
-                      (and (not src-lang) (string= src-tfile "yes"))
-		      (and tangle-file (not (equal tangle-file src-tfile)))
-                      ;; lang-re but either no lang or lang doesn't match
-		      (and lang-re
-                           (or (not src-lang)
-                               (not (string-match-p lang-re src-lang)))))
-	    ;; Add the spec for this block to blocks under its tangled
-	    ;; file name.
-	    (let* ((block (org-babel-tangle-single-block counter))
-                   (src-tfile (cdr (assq :tangle (nth 4 block))))
-		   (file-name (org-babel-effective-tangled-filename
-                               buffer-fn src-lang src-tfile))
-		   (by-fn (assoc file-name blocks)))
-	      (if by-fn (setcdr by-fn (cons (cons src-lang block) (cdr by-fn)))
-		(push (cons file-name (list (cons src-lang block))) blocks)))))))
-    ;; Ensure blocks are in the correct order.
+      (let* ((datum (org-element-at-point))
+             (current-heading-pos
+              (or (org-element-begin (org-element-lineage datum 'headline t))
+                  1)))
+        (if (eq last-heading-pos current-heading-pos)
+            (cl-incf counter)
+          (setq counter 1
+                last-heading-pos current-heading-pos))
+        (unless (or (org-in-commented-heading-p nil datum)
+                    (org-in-archived-heading-p nil datum))
+          (let* ((info (org-babel-get-src-block-info 'no-eval datum))
+                 (src-lang (nth 0 info))
+                 (src-tfile (cdr (assq :tangle (nth 2 info)))))
+            (unless (or (string= src-tfile "no")
+                        (and (not src-lang) (string= src-tfile "yes"))
+                        (and tangle-file (not (equal tangle-file src-tfile)))
+                        (and lang-re
+                             (or (not src-lang)
+                                 (not (string-match-p lang-re src-lang)))))
+              (let* ((eval-info (org-babel-get-src-block-info nil datum))
+                     (block (org-babel-tangle--single-block counter eval-info))
+                     (src-tfile (cdr (assq :tangle (nth 4 block))))
+                     (file-name (org-babel-effective-tangled-filename
+                                 buffer-fn src-lang src-tfile))
+                     (entry (cons src-lang block))
+                     (by-fn (gethash file-name blocks-by-fn)))
+                (if by-fn
+                    (setcdr by-fn (cons entry (cdr by-fn)))
+                  (let ((cell (cons file-name (list entry))))
+                    (puthash file-name cell blocks-by-fn)
+                    (push cell blocks)))))))))
     (mapcar (lambda (b) (cons (car b) (nreverse (cdr b))))
-	    (nreverse blocks))))
+            (nreverse blocks))))
 
 (defun org-babel-tangle--unbracketed-link (params)
   "Get a raw link to the src block at point, without brackets.
@@ -550,90 +550,97 @@ The PARAMS are the 3rd element of the info for the same src block."
             bare))))))
 
 (defvar org-outline-regexp) ; defined in lisp/org.el
+(defun org-babel-tangle--expand-body (info)
+  "Expand body of source block INFO for tangling."
+  (let* ((src-lang (nth 0 info))
+         (params (nth 2 info))
+         (extra (nth 3 info))
+         (cref-regexp (org-src-coderef-regexp (nth 6 info)))
+         (expand-cmd (intern (concat "org-babel-expand-body:" src-lang)))
+         (assignments-cmd
+          (intern (concat "org-babel-variable-assignments:" src-lang)))
+         (body (if (org-babel-noweb-p params :tangle)
+                   (if (string= "strip-tangle" (cdr (assq :noweb params)))
+                       (replace-regexp-in-string
+                        (org-babel-noweb-wrap) "" (nth 1 info))
+                     (org-babel-expand-noweb-references info nil :tangle))
+                 (nth 1 info))))
+    (with-temp-buffer
+      (insert
+       (cond ((assq :no-expand params) body)
+             ((fboundp expand-cmd) (funcall expand-cmd body params))
+             (t
+              (org-babel-expand-body:generic
+               body params (and (fboundp assignments-cmd)
+                                (funcall assignments-cmd params))))))
+      (when (string-match "-r" extra)
+        (goto-char (point-min))
+        (while (re-search-forward cref-regexp nil t)
+          (replace-match "")))
+      (run-hooks 'org-babel-tangle-body-hook)
+      (buffer-string))))
+
+(defun org-babel-tangle--org-comment (params)
+  "Return Org comment text before current block when PARAMS requests it."
+  (when (or (string= "both" (cdr (assq :comments params)))
+            (string= "org" (cdr (assq :comments params))))
+    (funcall
+     org-babel-process-comment-text
+     (buffer-substring
+      (max (condition-case nil
+               (save-excursion
+                 (org-back-to-heading t)
+                 (re-search-forward org-outline-regexp))
+             (error (point-min)))
+           (save-excursion
+             (if (re-search-backward org-babel-src-block-regexp nil t)
+                 (match-end 0)
+               (point-min))))
+      (point)))))
+
+(defun org-babel-tangle--single-block (block-counter info &optional only-this-block)
+  "Build tangled block spec from BLOCK-COUNTER and evaluated INFO."
+  (let* ((start-line
+          (save-restriction (widen)
+                            (+ 1 (line-number-at-pos (point)))))
+         (file (buffer-file-name (buffer-base-buffer)))
+         (src-lang (nth 0 info))
+         (params (nth 2 info))
+         (link (org-babel-tangle--unbracketed-link params))
+         (source-name
+          (or (nth 4 info)
+              (format "%s:%d"
+                      (or (ignore-errors (nth 4 (org-heading-components)))
+                          "No heading")
+                      block-counter)))
+         (body (org-babel-tangle--expand-body info))
+         (comment (org-babel-tangle--org-comment params))
+         (src-tfile (cdr (assq :tangle params)))
+         (result
+          (list start-line
+                (if org-babel-tangle-use-relative-file-links
+                    (file-relative-name file)
+                  file)
+                link
+                source-name
+                params
+                (if (org-src-preserve-indentation-p) (org-trim body t)
+                  (org-trim (org-remove-indentation body)))
+                comment)))
+    (if only-this-block
+        (let ((file-name (org-babel-effective-tangled-filename
+                          file src-lang src-tfile)))
+          (list (cons file-name (list (cons src-lang result)))))
+      result)))
+
 (defun org-babel-tangle-single-block (block-counter &optional only-this-block)
   "Collect the tangled source for current block.
 Return the list of block attributes needed by
 `org-babel-tangle-collect-blocks'.  When ONLY-THIS-BLOCK is
 non-nil, return the full association list to be used by
 `org-babel-tangle' directly."
-  (let* ((info (org-babel-get-src-block-info))
-	 (start-line
-	  (save-restriction (widen)
-			    (+ 1 (line-number-at-pos (point)))))
-	 (file (buffer-file-name (buffer-base-buffer)))
-	 (src-lang (nth 0 info))
-	 (params (nth 2 info))
-	 (extra (nth 3 info))
-         (coderef (nth 6 info))
-	 (cref-regexp (org-src-coderef-regexp coderef))
-	 (link (org-babel-tangle--unbracketed-link params))
-	 (source-name
-	  (or (nth 4 info)
-	      (format "%s:%d"
-		      (or (ignore-errors (nth 4 (org-heading-components)))
-			  "No heading")
-		      block-counter)))
-	 (expand-cmd (intern (concat "org-babel-expand-body:" src-lang)))
-	 (assignments-cmd
-	  (intern (concat "org-babel-variable-assignments:" src-lang)))
-	 (body
-	  ;; Run the tangle-body-hook.
-          (let ((body (if (org-babel-noweb-p params :tangle)
-                          (if (string= "strip-tangle" (cdr (assq :noweb (nth 2 info))))
-                            (replace-regexp-in-string (org-babel-noweb-wrap) "" (nth 1 info))
-			    (org-babel-expand-noweb-references
-			     info nil :tangle))
-			(nth 1 info))))
-	    (with-temp-buffer
-	      (insert
-	       ;; Expand body in language specific manner.
-	       (cond ((assq :no-expand params) body)
-		     ((fboundp expand-cmd) (funcall expand-cmd body params))
-		     (t
-		      (org-babel-expand-body:generic
-		       body params (and (fboundp assignments-cmd)
-					(funcall assignments-cmd params))))))
-	      (when (string-match "-r" extra)
-		(goto-char (point-min))
-		(while (re-search-forward cref-regexp nil t)
-		  (replace-match "")))
-	      (run-hooks 'org-babel-tangle-body-hook)
-	      (buffer-string))))
-	 (comment
-	  (when (or (string= "both" (cdr (assq :comments params)))
-		    (string= "org" (cdr (assq :comments params))))
-	    ;; From the previous heading or code-block end
-	    (funcall
-	     org-babel-process-comment-text
-	     (buffer-substring
-	      (max (condition-case nil
-		       (save-excursion
-			 (org-back-to-heading t)
-			 (re-search-forward org-outline-regexp))
-		     (error (point-min)))
-		   (save-excursion
-		     (if (re-search-backward
-			  org-babel-src-block-regexp nil t)
-			 (match-end 0)
-		       (point-min))))
-	      (point)))))
-         (src-tfile (cdr (assq :tangle params)))
-	 (result
-	  (list start-line
-		(if org-babel-tangle-use-relative-file-links
-		    (file-relative-name file)
-		  file)
-		link
-		source-name
-		params
-		(if (org-src-preserve-indentation-p) (org-trim body t)
-		  (org-trim (org-remove-indentation body)))
-		comment)))
-    (if only-this-block
-        (let* ((file-name (org-babel-effective-tangled-filename
-                           file src-lang src-tfile)))
-          (list (cons file-name (list (cons src-lang result)))))
-      result)))
+  (org-babel-tangle--single-block
+   block-counter (org-babel-get-src-block-info) only-this-block))
 
 (defun org-babel-tangle-comment-links (&optional info)
   "Return a list of begin and end link comments for the code block at point.

@@ -874,6 +874,18 @@ INFO is a plist used as a communication channel."
 Return value is a property list."
   (org-cite--parse-as-plist (org-element-property :value keyword)))
 
+(defun org-cite--footnote-definitions (tree info)
+  "Return hash table mapping footnote labels in TREE to their contents."
+  (let ((table (make-hash-table :test #'equal)))
+    (org-element-map tree 'footnote-definition
+      (lambda (d)
+        (let ((label (org-element-property :label d)))
+          (unless (gethash label table)
+            (puthash label (or (org-element-contents d) "") table)))
+        nil)
+      info)
+    table))
+
 (defun org-cite-list-citations (info)
   "List citations in the exported document.
 Citations are ordered by appearance in the document, when following footnotes.
@@ -881,39 +893,26 @@ INFO is the export communication channel, as a property list."
   (or (plist-get info :citations)
       (letrec ((cites nil)
                (tree (plist-get info :parse-tree))
-               (definition-cache (make-hash-table :test #'equal))
-               (definition-list nil)
+               (definition-cache nil)
                (find-definition
                 ;; Find definition for standard reference LABEL.  At
                 ;; this point, it is impossible to rely on
                 ;; `org-export-get-footnote-definition' because the
                 ;; function caches results that could contain
-                ;; un-processed citation objects.  So we use
-                ;; a simplified version of the function above.
+                ;; un-processed citation objects.
                 (lambda (label)
-                  (or (gethash label definition-cache)
-                      (org-element-map
-                          (or definition-list
-                              (setq definition-list
-                                    (org-element-map
-                                        tree
-                                        'footnote-definition
-                                      #'identity info)))
-                          'footnote-definition
-                        (lambda (d)
-                          (and (equal label (org-element-property :label d))
-                               (puthash label
-                                        (or (org-element-contents d) "")
-                                        definition-cache)))
-                        info t))))
+                  (unless definition-cache
+                    (setq definition-cache
+                          (org-cite--footnote-definitions tree info)))
+                  (gethash label definition-cache)))
                (search-cites
                 (lambda (data)
                   (org-element-map data '(citation footnote-reference)
                     (lambda (datum)
                       (pcase (org-element-type datum)
                         ('citation (push datum cites))
-		        ;; Do not force entering inline definitions, since
-		        ;; `org-element-map' is going to enter it anyway.
+                        ;; Do not force entering inline definitions, since
+                        ;; `org-element-map' is going to enter it anyway.
                         ((guard (eq 'inline (org-element-property :type datum))))
                         ;; Walk footnote definition.
                         (_
@@ -927,15 +926,36 @@ INFO is the export communication channel, as a property list."
           (plist-put info :citations result)
           result))))
 
+(defun org-cite--keys-index (info)
+  "Return cached vector [CITATIONS KEYS ORDINALS] for INFO.
+KEYS is the deduplicated list of keys in first-appearance order.
+ORDINALS is an `equal' hash table mapping each key to its 1-based ordinal."
+  (let* ((citations (org-cite-list-citations info))
+         (cached (and info (plist-get info :org-cite--keys-cache))))
+    (if (and cached (eq (aref cached 0) citations))
+        cached
+      (let ((ordinals (make-hash-table :test #'equal))
+            (keys nil)
+            (pos 0))
+        (org-element-map citations 'citation-reference
+          (lambda (r)
+            (let ((key (org-element-property :key r)))
+              (when (and key (not (gethash key ordinals)))
+                (setq pos (1+ pos))
+                (puthash key pos ordinals)
+                (push key keys)))
+            nil)
+          info)
+        (let ((entry (vector citations (nreverse keys) ordinals)))
+          (when info (plist-put info :org-cite--keys-cache entry))
+          entry)))))
+
 (defun org-cite-list-keys (info)
   "List citation keys in the exported document.
 Keys are ordered by first appearance in the document, when following footnotes.
 Duplicate keys are removed.  INFO is the export communication channel, as a
 property list."
-  (delete-dups
-   (org-element-map (org-cite-list-citations info) 'citation-reference
-     (lambda (r) (org-element-property :key r))
-     info)))
+  (copy-sequence (aref (org-cite--keys-index info) 1)))
 
 (defun org-cite-key-number (key info &optional predicate)
   "Return number associated to string KEY.
@@ -945,13 +965,14 @@ INFO is the export communication channel, as a property list.
 Optional argument PREDICATE is called with two keys, and returns non-nil
 if the first reference should sort before the second.  When nil, references
 are sorted in order cited."
-  (let* ((keys (org-cite-list-keys info))
-         (sorted-keys (if (functionp predicate)
-                          (sort keys predicate)
-                        keys))
-         (position (seq-position sorted-keys key #'string-equal)))
-    (and (integerp position)
-         (1+ position))))
+  (let* ((index (org-cite--keys-index info))
+         (lookup-key (if (symbolp key) (symbol-name key) key)))
+    (if (functionp predicate)
+        (let* ((sorted-keys (sort (copy-sequence (aref index 1)) predicate))
+               (position (seq-position sorted-keys lookup-key #'string-equal)))
+          (and (integerp position)
+               (1+ position)))
+      (gethash lookup-key (aref index 2)))))
 
 (defun org-cite-inside-footnote-p (citation &optional strict)
   "Non-nil when CITATION object is contained within a footnote.
