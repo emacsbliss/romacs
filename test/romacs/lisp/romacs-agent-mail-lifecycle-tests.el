@@ -201,5 +201,28 @@ READY, and `written' has the messages it was sent, newest first."
         (search)
         (should (equal '(1 nil nil) (replaced)))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-every-message-named-is-tagged ()
+  "`message' beside `messages' is one more of them, and not passed over."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (dolist (dry '(nil t))
+      (cl-flet ((change (&rest arguments)
+                  (setq romacs-agent-mail-lifecycle-tests--asked nil)
+                  (apply #'romacs-agent-mail-lifecycle-tests--call "mail_tag" "action" "flag" "dry_run" (or dry :false) arguments)
+                  (gethash "change" (nth 1 (car romacs-agent-mail-lifecycle-tests--asked))))
+                (these (&rest names) (mapconcat (lambda (name) (romacs-mail-term 'id name)) names " or ")))
+        (dolist (one '(("message" "a@example.org") ("message_id" "<a@example.org>")
+                       ("message" "a@example.org" "message_id" "<a@example.org>")))
+          (dolist (many '(["b@example.org"] ["b@example.org" "<a@example.org>"]))
+            (ert-info ((format "%S %S" one many))
+              (should (string-prefix-p (if dry (format "(%s)" (these "a@example.org" "b@example.org"))
+                                         (these "a@example.org" "b@example.org"))
+                                       (apply #'change "messages" many one)))))))
+      (setq romacs-agent-mail-lifecycle-tests--asked nil)
+      (dolist (wrong '(("message" "a@example.org" "message_id" "c@example.org") ("message" 3) ("message" " ")))
+        (ert-info ((format "%S" wrong))
+          (should (string-match-p "nothing was changed\\|search again"
+                                 (apply #'romacs-agent-mail-lifecycle-tests--refused "mail_tag" "action" "flag"
+                                        "dry_run" (or dry :false) "messages" ["b@example.org"] wrong))))))))
+
 (provide 'romacs-agent-mail-lifecycle-tests)
 ;;; romacs-agent-mail-lifecycle-tests.el ends here

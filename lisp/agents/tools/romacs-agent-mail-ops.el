@@ -351,8 +351,8 @@ Never loads `romacs-mail' when it is not already loaded."
 BY-NAME when QUERY names each message, so that it can reach no other."
   (let ((threads (delete-dups (append (romacs-agent-mail--names arguments "thread")
                                       (romacs-agent-mail--names arguments "threads"))))
-        (messages (or (romacs-agent-mail--names arguments "messages")
-                      (ensure-list (romacs-agent-mail--one-name arguments "message" "message_id"))))
+        (messages (delete-dups (append (ensure-list (romacs-agent-mail--one-name arguments "message" "message_id"))
+                                       (romacs-agent-mail--names arguments "messages"))))
         (has-filter (cl-some (lambda (k) (romacs-mcp-arg arguments k)) romacs-agent-mail--filter-fields)))
     (when (cdr (delq nil (list threads messages has-filter)))
       (user-error "Give threads, messages or a query with filters, not more than one of them: nothing was changed"))
