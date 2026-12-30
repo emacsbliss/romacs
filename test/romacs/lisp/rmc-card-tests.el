@@ -5,6 +5,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'rmc)
+(require 'rmc-test-ask)
 (require 'romacs-popup)
 
 (ert-deftest rmc-card-pages-have-no-empty-edge ()
@@ -501,6 +502,28 @@ SAY takes how it is said, of PROMPT and CHOICES."
          (at (string-search "3 more" cut)))
     (should at)
     (should (memq 'romacs-ui-muted (ensure-list (plist-get (get-text-property at 'face cut) :inherit))))))
+
+;; Red when a menu's keys look live while a question over it has them, or stay dim after it.
+(ert-deftest rmc-question-dims-the-menu-under-it ()
+  (let* ((noninteractive nil) (menu (generate-new-buffer " *menu*")) (map (current-global-map))
+         (dim (lambda () (with-current-buffer menu (eq (get-char-property (point-min) 'face) 'romacs-ui-muted)))) during)
+    (with-current-buffer menu (insert (propertize "n Next section" 'face 'romacs-popup-key)))
+    (define-key map [f9] (lambda () (interactive) (push (funcall dim) during)))
+    (define-key map [f10] (lambda () (interactive) (with-current-buffer menu (erase-buffer) (insert "n Next section")) (push (funcall dim) during)))
+    (define-key map [f11] (lambda () (interactive) (throw 'gone 'thrown)))
+    (define-key map [f12] (lambda () (interactive) (read-multiple-choice "Inner?" '((?i "in")))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-layers) (lambda (&rest _) `((:kind panel :buffer ,menu)))))
+          (let ((rmc-tests--asker (lambda (&rest question)
+                                    (catch 'gone (condition-case nil (apply #'read-multiple-choice question) (error 'failed))))))
+            (pcase-dolist (`(,keys ,answer ,dims) '(([f9 ?n] (?n "no") (t)) ([f9 ?\C-g] quit (t)) ([f9 f11] thrown (t))
+                                                    ([f10 ?n] (?n "no") (t)) ([f12 ?i f9 ?n] (?n "no") (t))))
+              (setq during nil)
+              (should (equal (car (rmc-tests--ask-wide keys "Delete?" '((?y "yes") (?n "no")))) answer))
+              (should (equal during dims))
+              (should-not (funcall dim)))))
+      (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil))
+      (kill-buffer menu))))
 
 (provide 'rmc-card-tests)
 ;;; rmc-card-tests.el ends here

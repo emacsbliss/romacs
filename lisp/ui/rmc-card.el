@@ -40,6 +40,7 @@
 (declare-function romacs-layer-toast-hide-text "romacs-layer" (text))
 (declare-function romacs-popup-padding "romacs-popup" (kind))
 (declare-function romacs-popup-clear-drawers "romacs-popup-view" (root left width))
+(declare-function romacs-popup-dim-menus "romacs-popup-view" ())
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
 (declare-function romacs-popup-kind-p "romacs-popup" (kind buffer))
 (declare-function romacs-popup-room "romacs-popup" (kind))
@@ -714,7 +715,7 @@ No error of the drawing of that question is one of what asks."
 
 (defun rmc--follow-question (draw hide)
   "Call DRAW when the room of the question changes and HIDE as another asks.
-Return a function that ends that."
+A menu under it is dim meanwhile.  Return a function that ends that."
   (let* ((root (romacs-chrome-root-frame))
          ;; After the question's own layer has moved.
          (follow (lambda (frame) (when (eq frame root) (run-at-time 0 nil draw)))))
@@ -723,13 +724,15 @@ Return a function that ends that."
     (add-hook 'minibuffer-setup-hook #'rmc--make-way)
     (add-variable-watcher 'cursor-in-echo-area #'rmc--make-way)
     (push hide rmc--asking)
-    (lambda ()
-      (setq rmc--asking (delq hide rmc--asking))
-      (remove-hook 'window-size-change-functions follow)
-      (remove-hook 'text-scale-mode-hook draw)
-      (unless rmc--asking
-        (remove-hook 'minibuffer-setup-hook #'rmc--make-way)
-        (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way)))))
+    (let ((undim (romacs-popup-dim-menus)))
+      (lambda ()
+        (setq rmc--asking (delq hide rmc--asking))
+        (funcall undim)
+        (remove-hook 'window-size-change-functions follow)
+        (remove-hook 'text-scale-mode-hook draw)
+        (unless rmc--asking
+          (remove-hook 'minibuffer-setup-hook #'rmc--make-way)
+          (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way))))))
 
 (defun rmc--while-asking (draw hide ask done)
   "Call ASK while DRAW and HIDE follow its question, and DONE after.
