@@ -141,6 +141,7 @@
 (declare-function romacs-layer--question-p "romacs-layer" (toast))
 (declare-function romacs-layer-text-size "romacs-layer" (buffer columns lines &optional root))
 (declare-function romacs-layer-question "romacs-layer" (text))
+(declare-function romacs-layer-toast "romacs-layer" (text &optional kind))
 (declare-function romacs-popup--padding "romacs-popup" (kind))
 (declare-function romacs-popup-clear-drawers "romacs-popup-view" (root left width))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
@@ -415,7 +416,9 @@ next page."
               (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
             (message "%s" text)
             ;; Its toast now, not at the next wait: the card goes by it.
-            (when (fboundp 'romacs--echo-sync) (romacs--echo-sync)))
+            ;; The echo area shows nothing while a minibuffer is active.
+            (cond ((and (> (minibuffer-depth) 0) (rmc--card-p)) (romacs-layer-toast text))
+                  ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))
           (when help (funcall show (eq help 'turn)))
           (setq help nil)
           (let ((key (rmc--read-key (append choices '((??))))))

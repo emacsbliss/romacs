@@ -122,6 +122,27 @@ killed by hand leave each other's help alone."
       (define-key (current-global-map) [f10] nil)
       (kill-buffer mine))))
 
+(ert-deftest rmc-question-read-at-once-shows-over-a-prompt ()
+  "Asked while a prompt is open, a question shows until its key comes."
+  (let ((map (current-global-map)) (show (symbol-function 'romacs-popup-show)) shown inner)
+    (cl-flet ((texts () (mapcar (lambda (layer) (with-current-buffer (plist-get layer :buffer) (buffer-string))) (romacs-layers))))
+      (define-key map [f9] (lambda () (interactive)
+                             (let ((read-char-choice-use-read-key t))
+                               (setq inner (condition-case nil (read-multiple-choice "Inner?" rmc-tests--choices) (quit 'quit))))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-popup-show) (lambda (&rest args) (apply show args) (push (texts) shown))))
+            (dolist (end `((?n . ,(cadr rmc-tests--choices)) (?\C-g . quit)))
+              (setq shown nil)
+              (pcase-let ((`(,answer ,_ (,back) ,_) (rmc-tests--ask (vector 'f9 ?? ?x (car end) 'f8 ?a) "Outer?" rmc-tests--choices)))
+                (should (equal inner (cdr end)))
+                (should (eq (car answer) ?a))
+                (should-not (nth 2 back)))
+              (should (length= shown 2))
+              (dolist (texts shown)
+                (should (= (seq-count (lambda (text) (string-search "Inner?" text)) texts) 1)))
+              (should-not (texts))))
+        (define-key map [f9] nil)))))
+
 (ert-deftest rmc-help-that-cannot-show-leaves-nothing ()
   "The question is still answered, and no buffer or hook stays."
   (let ((hooks (lambda () (list (length (buffer-list)) window-size-change-functions minibuffer-setup-hook
