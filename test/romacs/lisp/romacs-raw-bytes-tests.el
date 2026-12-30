@@ -168,6 +168,45 @@ multibyte, so expectations compare against this."
                          (- (position-bytes (+ (point) 6)) (position-bytes (+ (point) 5))))
                    '(4194281 2)))))
 
+(ert-deftest raw-bytes-format-url-roundtrip ()
+  "Hex escapes must remain byte strings so unescaping restores UTF-8."
+  (require 'url-util)
+  (let* ((data ["café"])
+         (encoded (url-hexify-string (json-serialize data))))
+    (should (equal (json-parse-string (url-unhex-string encoded)) data))
+    (should-not (multibyte-string-p encoded))))
+
+(ert-deftest raw-bytes-format-encoding ()
+  "The template and consumed fields determine the result encoding."
+  (let ((raw (propertize (unibyte-string 233) 'face 'bold))
+        (template (string-to-multibyte "a %s")))
+    (dolist (formatter '(format format-message))
+      (dolist (text (list (funcall formatter "abc")
+                          (funcall formatter "abc" "é")
+                          (funcall formatter "%02X" 200)
+                          (funcall formatter "%c" ?a)))
+        (should-not (multibyte-string-p text)))
+      (should (equal (funcall formatter "%c" ?é) "é"))
+      (let ((text (funcall formatter template raw)))
+        (should (equal (vconcat text) [97 32 4194281]))
+        (should (eq (get-text-property 2 'face text) 'bold)))
+      (should (multibyte-string-p (funcall formatter (rb "%d") 1)))
+      (let ((text (funcall formatter "%s%s" raw (propertize (rb "a") 'face 'italic))))
+        (should (equal (vconcat text) [4194281 97]))
+        (should (eq (get-text-property 0 'face text) 'bold))
+        (should (eq (get-text-property 1 'face text) 'italic))))
+    (let ((text-quoting-style 'curve))
+      (should (equal (vconcat (format-message "`%s'" raw)) [8216 4194281 8217])))))
+
+(ert-deftest raw-bytes-format-precision ()
+  "Truncating a field preserves its encoding and promotes earlier bytes."
+  (dolist (text (list (format "%.0c" ?é) (format "%.1c" ?日)
+                      (format "%.0S" '("é")) (format "%.0s" "é")))
+    (should (equal text ""))
+    (should (multibyte-string-p text)))
+  (should (equal (vconcat (format "%s%.0c" (unibyte-string 233) ?é))
+                 [4194281])))
+
 (ert-deftest raw-bytes-strings-mixed ()
   "concat and format convert unibyte parts of a multibyte result."
   ;; Unibyte parts and an ASCII format give a unibyte result.

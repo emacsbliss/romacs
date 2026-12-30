@@ -13,13 +13,31 @@
 
 (defvar-local romacs-mail-tag-visit nil
   "Identity of a viewer visit, a fresh list kept across refreshes.
-Its car is non-nil while a read is pending.  Its tail holds the
-names marked unread since that opening, as queries by name.")
+Its car is t while fetching, a callback while hidden, then nil.
+Its tail holds queries naming mail marked unread since that opening.")
 
-(defun romacs-mail-tag-end-visit (visit)
-  "Retire the pending read and release its exceptions, keeping VISIT's identity."
-  (setcar visit nil)
-  (setcdr visit nil))
+(defun romacs-mail-tag--shown (window)
+  "Finish a deferred read when WINDOW first shows the current visit."
+  (when (eq (window-buffer window) (current-buffer))
+    (remove-hook 'window-buffer-change-functions #'romacs-mail-tag--shown t)
+    (let* ((visit romacs-mail-tag-visit) (read (car visit)))
+      (when (functionp read)
+        (setcar visit nil)
+        (unwind-protect (funcall read) (romacs-mail-tag-end-visit visit))))))
+
+(defun romacs-mail-tag-on-display (visit visible read)
+  "Run READ once for VISIT if VISIBLE, otherwise on first display."
+  (when (and (car visit) (eq visit romacs-mail-tag-visit))
+    (if visible
+        (progn (setcar visit nil) (funcall read))
+      (setcar visit read)
+      (add-hook 'window-buffer-change-functions #'romacs-mail-tag--shown nil t))))
+
+(defun romacs-mail-tag-end-visit (visit &optional failed)
+  "Release VISIT's exceptions unless waiting for display.  FAILED cancels it."
+  (when (and visit (or failed (not (functionp (car visit)))))
+    (setcar visit nil)
+    (setcdr visit nil)))
 
 (defun romacs-mail-tag-read-terms (names except)
   "The query of NAMES less the named queries EXCEPT, all by message identity."

@@ -28,6 +28,12 @@
 (autoload 'romacs-agent-show "romacs-agent-log")
 (autoload 'romacs-agent-ui--batch "romacs-agent-workers")
 
+(defun romacs-agent-link-open (id)
+  "Open recorded session ID in this window, as from the board."
+  (let ((session (romacs-agent-get id)))
+    (unless (and session (equal id (romacs-agent-id session)))
+      (user-error "Unknown conversation: %s" id))
+    (romacs-agent-show session '(display-buffer-same-window))))
 ;;; Lifecycle
 
 (defun romacs-agent--project-default ()

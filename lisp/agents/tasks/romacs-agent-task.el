@@ -12,6 +12,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-mcp)
+(require 'romacs-link)
 (require 'romacs-agent-summary)
 (require 'romacs-agent-index)
 (require 'romacs-agent-queue)
@@ -41,6 +42,7 @@ With BRIEF, its workers are left out."
          (status (romacs-agent-tools--status summary))
          (task (romacs-mcp--object
                 "taskId" (romacs-agent-summary-id summary) "status" status
+                "link" (concat "agent:" (romacs-agent-summary-id summary))
                 "state" (symbol-name (romacs-agent-summary-state summary)) "title" (romacs-agent-summary-title summary)
                 "objective" (funcall null (romacs-agent-summary-objective summary))
                 "provider" (romacs-agent-summary-provider summary)
@@ -123,7 +125,7 @@ changes and shares with the caller (`romacs-agent-colleagues-describe')."
                                   (romacs-agent-tools--status-page task arguments))))))
 
 (defconst romacs-agent-tools--ack-keys
-  '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "failureReason"
+  '("taskId" "link" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "failureReason"
     "waitingOn" "next" "planOffered" "lastMessageRead" "unreadMessages" "queued")
   "The fields of a task's record (`romacs-agent-tools--task') an action on
 it answers with: what its caller acts on next.")
@@ -168,13 +170,18 @@ delegated tasks with ALL."
   "The id of the task named by ID, exact or a unique prefix the caller
 sees, asked of its owner (`romacs-agent-tools--ask-owner').  A
 `user-error' when none is, or ID names several."
-  (if (romacs-agent-tools--ask-owner id) id
-    (let ((matches (romacs-agent-tools--visible-prefix id (romacs-agent-tools--caller))))
-      (when (cdr matches)
-        (user-error "Ambiguous task id %s. Use one of these full ids: %s"
-                    id (string-join matches ", ")))
-      (or (and matches (romacs-agent-tools--ask-owner (car matches)) (car matches))
-          (user-error "No task %s. Call romacs_task_list for task ids." id)))))
+  (let* ((exact (romacs-link-path "agent" id))
+         (name (or exact id)))
+    (cond
+     ((romacs-agent-tools--ask-owner name) name)
+     (exact (user-error "No task %s" exact))
+     (t
+      (let ((matches (romacs-agent-tools--visible-prefix id (romacs-agent-tools--caller))))
+        (when (cdr matches)
+          (user-error "Ambiguous task id %s. Use one of these full ids: %s"
+                      id (string-join matches ", ")))
+        (or (and matches (romacs-agent-tools--ask-owner (car matches)) (car matches))
+            (user-error "No task %s. Call romacs_task_list for task ids." id)))))))
 
 (declare-function romacs--journal-turn-count "crates/romacs-vm/src/prims/agent_log.rs" (path upto))
 

@@ -28,11 +28,9 @@ impl Vm {
             long = format.chars().collect::<Vec<_>>();
             &long
         };
-        let multibyte = quoting.is_none() || !byte_template || values.iter()
-            .any(|&v| self.str_view(v).is_some_and(|s| s.is_multibyte()));
-        let mut out = Output::new(codes.len(), self.format_style(template).is_some());
+        let mut out = Output::new(codes.len(), self.format_style(template).is_some(), !byte_template);
         self.write_fields(&mut out, codes, values, byte_template, quoting)?;
-        let (bytes, multibyte, placement) = out.finish(multibyte);
+        let (bytes, multibyte, placement) = out.finish();
         Ok(self.formatted_string(template, bytes, multibyte, &placement))
     }
 
@@ -65,7 +63,9 @@ impl Vm {
     }
 
     fn write_field(&mut self, out: &mut Output, spec: &FormatSpec, value: Value) -> Result<()> {
-        if spec.conversion == 's' && let Some(view) = self.str_view(value) {
+        let string = self.str_view(value);
+        out.multibyte |= string.is_some_and(|s| s.is_multibyte());
+        if spec.conversion == 's' && let Some(view) = string {
             let styled = self.format_style(value).map(|_| value);
             let raw = !view.is_multibyte();
             if spec.counts_columns() {
@@ -77,26 +77,26 @@ impl Vm {
             }
             return Ok(());
         }
-        let field = match spec.conversion {
+        let (field, multibyte) = match spec.conversion {
             'c' => self.character_field(spec, value)?,
             's' | 'S' => self.printed_field(spec, value)?,
-            _ => self.numeric_field(spec, value)?.into_bytes(),
+            _ => (self.numeric_field(spec, value)?.into_bytes(), false),
         };
-        out.append_field(field);
+        out.append_field(field, multibyte);
         Ok(())
     }
 
-    fn character_field(&mut self, spec: &FormatSpec, value: Value) -> Result<Vec<u8>> {
+    fn character_field(&mut self, spec: &FormatSpec, value: Value) -> Result<(Vec<u8>, bool)> {
         let n = value.integer_value().ok_or(WRONG_ARGUMENT)?;
         let code = u32::try_from(n).ok().filter(|&c| c <= lstring::MAX_CHAR)
             .ok_or("format character out of range")?;
         let mut encoded = [0; 5];
         let len = lstring::char_string(code, &mut encoded);
         let rule = spec.counts_columns().then(|| self.width_rule()).transpose()?;
-        Ok(spec.character(encoded[..len].to_vec(), code, rule.as_ref()))
+        Ok((spec.character(encoded[..len].to_vec(), code, rule.as_ref()), len > 1))
     }
 
-    fn printed_field(&mut self, spec: &FormatSpec, value: Value) -> Result<Vec<u8>> {
+    fn printed_field(&mut self, spec: &FormatSpec, value: Value) -> Result<(Vec<u8>, bool)> {
         // %s of a symbol is its name even with print-gensym enabled.
         let name = (spec.conversion == 's').then(|| self.sympos_bare(value).index_if(7))
             .flatten().and_then(|i| self.symbol_names.get(i.checked_sub(1)?)).cloned();
@@ -106,7 +106,8 @@ impl Vm {
         };
         let bytes = crate::symkey::to_internal(&printed).unwrap_or_else(|| printed.into_bytes());
         let rule = spec.counts_columns().then(|| self.width_rule()).transpose()?;
-        Ok(spec.text(bytes, true, rule.as_ref()))
+        let multibyte = !bytes.is_ascii();
+        Ok((spec.text(bytes, true, rule.as_ref()), multibyte))
     }
 
     fn numeric_field(&self, spec: &FormatSpec, value: Value) -> Result<String> {

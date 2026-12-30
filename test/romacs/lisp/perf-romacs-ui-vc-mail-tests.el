@@ -90,18 +90,18 @@
       (org-cycle)
       (should (eq (perf-ui-tests--heading-ov-at pb) ov-beta))
       (should (eq (perf-ui-tests--heading-ov-at pg) ov-gamma))
-      (should (string-match-p "\\+4 lines" (or (perf-ui-tests--fold-badge-at pa) "")))
+      (should (string-match-p "\\+4\N{FIGURE SPACE}lines" (or (perf-ui-tests--fold-badge-at pa) "")))
       ;; Cycle Alpha to children: Alpha sub gets +2 lines badge; Beta untouched.
       (org-cycle)
       (should (eq (perf-ui-tests--heading-ov-at pb) ov-beta))
       (should-not (perf-ui-tests--fold-badge-at pa))
-      (should (string-match-p "\\+2 lines" (or (perf-ui-tests--fold-badge-at psub) "")))
+      (should (string-match-p "\\+2\N{FIGURE SPACE}lines" (or (perf-ui-tests--fold-badge-at psub) "")))
       ;; Global overview computes exact badges including EOF without trailing newline.
       (org-overview)
       (romacs-org-chrome-refresh-headings)
-      (should (string-match-p "\\+4 lines" (or (perf-ui-tests--fold-badge-at pa) "")))
-      (should (string-match-p "\\+1 line " (or (perf-ui-tests--fold-badge-at pb) "")))
-      (should (string-match-p "\\+1 line " (or (perf-ui-tests--fold-badge-at pg) ""))))))
+      (should (string-match-p "\\+4\N{FIGURE SPACE}lines" (or (perf-ui-tests--fold-badge-at pa) "")))
+      (should (string-match-p "\\+1\N{FIGURE SPACE}line\N{FIGURE SPACE}" (or (perf-ui-tests--fold-badge-at pb) "")))
+      (should (string-match-p "\\+1\N{FIGURE SPACE}line\N{FIGURE SPACE}" (or (perf-ui-tests--fold-badge-at pg) ""))))))
 
 (defun perf-ui-tests--block-check (type)
   "Check the complete block of TYPE after ordinary Org fontification."

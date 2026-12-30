@@ -172,6 +172,9 @@ pub(crate) static C_SPECIALS: &[CVariable] = &[
     CVariable { name: "load-dangerous-libraries", gnu: "lread.c:5739", kind: Kind::Bool(false) },
     CVariable { name: "load-path-filter-function", gnu: "lread.c:5808", kind: Kind::Lisp(Init::Nil) },
     CVariable { name: "load-read-function", gnu: "lread.c:5697", kind: Kind::Lisp(Init::Symbol("read")) },
+    // Nil where GNU defaults to 50000: Romacs has no long-line optimizations,
+    // so `long-line-optimizations-p` stays nil even if Lisp sets a threshold.
+    CVariable { name: "long-line-threshold", gnu: "buffer.c:6034", kind: Kind::Lisp(Init::Nil) },
     CVariable { name: "lread--unescaped-character-literals", gnu: "lread.c:5775", kind: Kind::Lisp(Init::Nil) },
     // thread.c's value in a build without threads: Romacs has no thread
     // objects and does not provide `threads' (ledger/divergences VM2-THREAD1).
