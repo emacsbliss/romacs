@@ -217,6 +217,17 @@ A section other than the last lights up."
           ;; Leave unpropertized so it inherits the heading's face once (no double height).
           (t (buffer-substring-no-properties pos eol)))))
 
+(defun romacs-org-chrome--shown-end (text eol)
+  "Where the last character shown from TEXT to EOL that is no space ends.
+It is EOL where there is none."
+  (save-excursion
+    (goto-char eol)
+    (while (and (> (point) text)
+                (or (< (skip-chars-backward " \t" text) 0)
+                    (and (invisible-p (1- (point)))
+                         (goto-char (previous-single-char-property-change (point) 'invisible nil text))))))
+    (if (> (point) text) (point) eol)))
+
 (defun romacs-org-chrome--style-folded-tail (text eol hidden-lines)
   "Attach a compact folded line-count pill to the heading's TEXT up to EOL.
 It goes on the last character shown that is no space: rows break wherever
@@ -224,10 +235,7 @@ one is, and all that is shown for a space counts as one."
   (when (and hidden-lines (> hidden-lines 0))
     ;; What is hidden of it is known once it has been fontified.
     (unless (get-text-property (1- eol) 'fontified) (font-lock-ensure text eol))
-    (let* ((end (or (cl-loop for end downfrom eol above text
-                             unless (or (memq (char-before end) '(?\s ?\t)) (invisible-p (1- end)))
-                             return end)
-                    eol))
+    (let* ((end (romacs-org-chrome--shown-end text eol))
            (pos (1- end)) (base (romacs-org-chrome--folded-last-base pos end))
            ;; No row ends at a figure space: the pill moves to the next one whole.
            (count (subst-char-in-string ?\s ?\N{FIGURE SPACE} (format " +%s " (romacs-counted hidden-lines "line"))))
