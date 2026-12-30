@@ -249,6 +249,37 @@ and after a question within; the prompt stays whole."
     (should (equal (nreverse asked)
                    (list bare (concat "Invalid choice.  " bare) (concat long "  n · y · SPC · ! · ? help"))))))
 
+(ert-deftest rmc-question-too-long-gives-up-its-middle ()
+  "Every key stands after a question no room holds, in a toast and in the
+minibuffer, also after a refused key, and the help says it whole."
+  (let* ((name "project-archive-2026-12-30-daily-database-export.tar.gz")
+         (keys "  y · n · l · ? help") (question (symbol-function 'romacs-layer-question)) asked toast)
+    (cl-flet ((ask (typed) (nth 2 (rmc-tests--ask typed "Outer?" rmc-tests--choices)))
+              (cut-p (text) (and (string-prefix-p "File project-archive" text) (string-search "…" text)
+                                 (string-search (concat "really open?" keys) text))))
+      (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 30)))
+                ((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 200 38)))
+                ((symbol-function 'sit-for) #'ignore)
+                ((symbol-function 'romacs-layer-question)
+                 (lambda (text) (when text (push (rmc-tests--plain text) asked)) (funcall question text))))
+        (define-key (current-global-map) [f9]
+                    (lambda () (interactive)
+                      (let ((read-char-choice-use-read-key toast)) (files--ask-user-about-large-file 100000000 "open" name t))))
+        (unwind-protect
+            (let ((max-mini-window-height 2))
+              (let ((states (ask [f9 f8 ?? f8 ?z f8 ?n ?a])))
+                (dolist (state states)
+                  (should (cut-p (nth 3 state))))
+                ;; The card's rows break inside the name.
+                (should (string-prefix-p (concat "File" name "islarge") (replace-regexp-in-string "[ \n]" "" (car (nth 2 (nth 1 states)))))))
+              (setq toast t)
+              (ask [f9 ?? ?z ?n ?a])
+              (should asked)
+              (dolist (text asked)
+                (should (cut-p text))
+                (should (rmc--fits-p text 38 2))))
+          (define-key (current-global-map) [f9] nil))))))
+
 (ert-deftest rmc-prompt-short-of-rows-has-every-key ()
   "A minibuffer that cannot hold the names has all the keys, also by a card."
   (pcase-dolist (`(,max-mini-window-height ,said)
