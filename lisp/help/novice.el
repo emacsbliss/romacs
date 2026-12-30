@@ -45,6 +45,7 @@ Lines that are indented, items or in columns stay as they are."
   (let (lines joins)
     (dolist (line (split-string text "\n"))
       (let ((prose (not (string-match-p "\\`\\'\\|\\`[ \t|*-]\\|\t\\|[^.?!:] \\{2\\}" line))))
+        (when prose (setq line (replace-regexp-in-string " \\{2,\\}" " " line)))
         (if (and prose joins) (setcar lines (concat (car lines) " " line)) (push line lines))
         (when prose (put-text-property 0 (length (car lines)) 'rmc-prose t (car lines)))
         (setq joins prose)))

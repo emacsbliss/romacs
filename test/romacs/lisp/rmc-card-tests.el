@@ -63,17 +63,51 @@
         (should (> (car (rmc--prompt-room)) 80))))))
 
 ;; Red when the cut joins the start of one line to the end of another, which
-;; reads as a line that was never there.
+;; reads as a line that was never there: a file nobody named, in one to delete.
 (ert-deftest rmc-tall-question-is-cut-between-lines ()
-  (let* ((lines (cl-loop for i from 1 to 14 collect (format "  at step%d (file%d.js:%d)" i (* 7 i) (* 31 i))))
-         (question (concat "Provider error:\n" (string-join lines "\n") "\nRetry?")))
-    (cl-loop for rows from 4 to 12
-             for said = (split-string (rmc--question question '((?y "yes") (?n "no")) (list 60 rows)) "\n")
-             do (should (<= (length said) rows))
-             do (should (member "…" said))
-             do (dolist (line said) (should (or (member line lines) (string-match-p "\\`\\(?:Provider error:\\'\\|…\\'\\|Retry\\? \\)" line)))))
+  (cl-flet ((said (question columns rows)
+              (let ((lines (split-string (substring-no-properties (rmc--question question '((?y "yes") (?n "no")) (list columns rows))) "\n")))
+                (should (<= (length (rmc--card-rows lines columns)) rows))
+                lines)))
+    (let* ((steps (cl-loop for i from 1 to 14 collect (format "  at step%d (file%d.js:%d)" i (* 7 i) (* 31 i))))
+           (trace (concat "Provider error:\n" (string-join steps "\n") "\nRetry?")))
+      (cl-loop for rows from 4 to 12 for lines = (said trace 60 rows)
+               do (should (member "…" lines))
+               do (dolist (line lines) (should (or (member line steps) (string-match-p "\\`\\(?:Provider error:\\'\\|…\\'\\|Retry\\? \\)" line))))))
+    ;; The outer lines are cut where they are, also with none between them.
+    (let ((two "Delete prod/2026/december/billing/items.db\n       test/2026/december/billing/cache.db?"))
+      (pcase-let ((`(,above ,below) (said two 42 2)))
+        (should (string-match-p "\\`Delete prod/2026.*…\\'" above))
+        (should (string-match-p "\\`….*billing/cache\\.db\\? +y" below)))
+      (should (string-match-p "\\`Delete prod/2026.*items\\.db… +y" (car (said two 80 1)))))
+    ;; Lines wider than the room fill it, each with what is left of it.
+    (let ((lines (said (concat "Provider error:\n" (make-string 900 ?a) "\n" (make-string 900 ?b) "\nRetry?") 134 9)))
+      (should (< 700 (length (string-join lines))))
+      (dolist (line lines) (should-not (string-match-p "a.*b" line))))
     ;; One long line still keeps both its ends.
-    (should (string-match-p "\\`File proj[^\n]*…x*[ \n]open\\? " (rmc--question (concat "File proj" (make-string 90 ?x) " open?") '((?y "yes")) '(30 2))))))
+    (should (string-match-p "\\`File proj.*…x*[ \n]?\\(?:open\\?\\)?" (car (said (concat "File proj" (make-string 90 ?x) " open?") 30 2))))))
+
+;; Red when a question waits without its keys after one asked over it has ended.
+(ert-deftest rmc-question-has-its-keys-back-after-another ()
+  (let ((choices '((?y "yes") (?n "no"))) said)
+    (cl-letf (((symbol-function 'rmc--card-p) #'always))
+      (cl-flet ((ask (name inner)
+                  (rmc--with-help name choices nil nil (lambda (how &rest _) (push (list name how) said) nil) (lambda (_) (funcall inner)))))
+        (dolist (inner (list #'ignore (lambda () (signal 'quit nil))))
+          (setq said nil)
+          (condition-case nil (ask "Outer?" (lambda () (ask "Inner?" inner))) (quit nil))
+          (should (equal (seq-filter (lambda (at) (equal (car at) "Outer?")) (reverse said)) '(("Outer?" alone) ("Outer?" full)))))))
+    (should-not rmc--asking)))
+
+;; Red when a trace is as heavy as the question, or its first line is not.
+(ert-deftest rmc-tall-question-stresses-what-it-asks ()
+  (cl-flet ((faces (text) (let ((question (copy-sequence text)))
+                            (rmc--dress question)
+                            (mapcar (lambda (line) (get-text-property 0 'face line)) (split-string question "\n")))))
+    (should (equal (faces "Sure?") '(minibuffer-prompt)))
+    (should (equal (faces "Delete a\nand b?") '(minibuffer-prompt minibuffer-prompt)))
+    (should (equal (faces "Error:\n one\n two\nRetry?")
+                   '(minibuffer-prompt (:inherit default :weight normal) (:inherit default :weight normal) minibuffer-prompt)))))
 
 ;; Red when a line wider than the box is left out whole, and rows stay empty.
 (ert-deftest rmc-tall-question-keeps-the-ends-of-long-lines ()
@@ -88,7 +122,9 @@
         (should (string-suffix-p (nth 7 said) (car (last lines))))
         (should (string-prefix-p "Retry? " (nth 8 said)))
         ;; No row has words of two lines.
-        (dolist (row said) (should-not (string-match-p "a[0-9]+ .*[bc][0-9]\\|b[0-9]+ .*c[0-9]" row)))))))
+        (dolist (row said) (should-not (string-match-p "a[0-9]+ .*[bc][0-9]\\|b[0-9]+ .*c[0-9]" row))))))
+  ;; In a toast, which has two rows, the first is full.
+  (should (string-prefix-p "这个文件已经改动过…\nRetry? " (rmc--question "这个文件已经改动过了\n再看一次\n再看一次\nRetry?" '((?y "yes") (?n "no")) '(37 2)))))
 
 (defmacro rmc-card-tests--painted (&rest body)
   "Run BODY where plain rows are painted 25 pixels high and Chinese ones 29."

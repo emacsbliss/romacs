@@ -92,10 +92,15 @@ choice.  SAY is called when the room of the question changes too."
                      (rmc--show-card buffer help key keep turn)))
                  (setq aside nil)))
          (draw (lambda () (if (funcall stands) (rmc--draw-card buffer) (funcall keep 'full)) (when refused (funcall refuse 'same))))
-         (hide (lambda () (when (funcall stands) (setq aside t) (rmc--hide-card buffer))))
-         (end (progn (rmc--make-way) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
+         (hide (lambda (&optional how)
+                 (if (eq how 'back) (funcall keep 'full)
+                   (when (funcall stands) (setq aside t) (rmc--hide-card buffer))
+                   (when (eq how 'under) (funcall say 'alone)))))
+         (outer (car rmc--asking))
+         (end (progn (when outer (funcall outer 'under)) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
     (cons show (lambda ()
                  (funcall end)
+                 (when outer (funcall outer 'back))
                  (when (buffer-live-p buffer) (rmc--close-card buffer))))))
 
 (defun rmc--close-card (buffer)
@@ -391,50 +396,70 @@ HOW is as in `rmc--question'."
          (say (lambda (say) (mapcar (lambda (help) (append (mapcar say choices) help)) helps))))
     (cons (unless (memq how '(alone keys)) (funcall say named)) (unless (eq how 'alone) (funcall say key)))))
 
-(defun rmc--cut (question width columns)
-  "QUESTION in at most WIDTH columns, its middle elided.
-A cut over lines, in a box of COLUMNS, is as `rmc--cut-lines' has it."
-  (pcase (romacs-truncate-middle-part question width)
-    ('nil question)
-    ((and `(,from . ,to) (guard (not (string-search "\n" (substring question from to)))))
-     (concat (substring question 0 from) (romacs-truncate--dots width) (substring question to)))
-    (`(,from . ,to) (rmc--cut-lines question width columns from to))))
+(defun rmc--cut-over-lines (question from to dots columns)
+  "QUESTION without FROM to TO, which has a line's end in it.
+No row joins two lines.  One cut short is left out, and DOTS have a row of their
+own, but for the outer two and any wider than COLUMNS: what is left of those
+stands with DOTS where it was cut."
+  (let* ((above (split-string (substring question 0 from) "\n")) (below (split-string (substring question to) "\n"))
+         (start (car (last above))) (end (car below))
+         (left (lambda (part whole outer marked)
+                 (cond ((equal part whole) part)
+                       ((and (not (string-empty-p part)) (or outer (> (romacs-layer--toast-width whole) columns))) marked))))
+         (first (funcall left start (substring question (- from (length start)) (string-search "\n" question from))
+                         (not (cdr above)) (concat start dots)))
+         (last (funcall left end (concat (car (last (split-string (substring question 0 to) "\n"))) end)
+                        (not (cdr below)) (concat dots end))))
+    (string-join (append (butlast above) (and first (list first))
+                         (and (member first (list nil start)) (member last (list nil end)) (list (propertize dots 'face 'shadow)))
+                         (and last (list last)) (cdr below))
+                 "\n")))
 
-(defun rmc--cut-lines (question width columns from to)
-  "QUESTION in WIDTH columns, without what is about FROM to TO, over some lines.
-Whole lines are left out, the last not if it can stay.  But one wider than
-COLUMNS keeps its start, or an end that fills a row, on rows of its own: never
-the start of one line by another's end."
-  (let* ((dots (romacs-truncate--dots width))
-         (bol (lambda (at) (if-let* ((line (string-match-p "\n[^\n]*\\'" (substring question 0 at)))) (1+ line) 0)))
-         (eol (lambda (at) (or (string-search "\n" question at) (length question))))
-         (line (lambda (at) (string-width (substring question (funcall bol at) (funcall eol at)))))
-         (end (funcall eol to))
-         (to (cond ((= end (length question)) (if (<= (funcall line to) (min width columns)) (funcall bol to) to))
-                   ((and (> (funcall line to) columns) (>= (string-width (substring question to end)) columns)) to)
-                   (t (1+ end))))
-         ;; What the lines left out at the end do not take is for the start.
-         (room (max 0 (- width (string-width dots) (string-width (substring question to)))))
-         (more (min to (or (romacs--string-cut question room) to)))
-         (from (cond ((> (funcall line more) columns) more)
-                     ((> (funcall line from) columns) (funcall bol more))
-                     ((= (funcall bol from) 0) (min more (funcall eol 0)))
-                     (t (funcall bol from))))
-         (start (> from (funcall bol from))) (rest (> to (funcall bol to))))
-    (concat (substring question 0 from) (and (or start (not rest)) (concat dots "\n")) (and rest dots) (substring question to))))
+(defun rmc--first-row (question from to dots columns)
+  "Where QUESTION is cut, FROM or later, for its first line to fill its row.
+That is where FROM is in that line and TO past the next one, which leaves the
+row to it: as much as is painted in COLUMNS with DOTS, but not to its end."
+  (let ((end (string-search "\n" question)))
+    (or (and (< from end) (string-search "\n" (substring question (1+ end) to))
+             (cl-loop for room from columns above 0 for at = (min (1- end) (or (romacs--string-cut question room) end))
+                      while (> at from)
+                      when (<= (romacs-layer--toast-width (concat (substring question 0 at) dots)) columns) return at))
+        from)))
+
+(defun rmc--cut (question width columns)
+  "QUESTION in at most WIDTH columns, its middle elided, for rows of COLUMNS."
+  (pcase (romacs-truncate-middle-part question width)
+    (`(,from . ,to)
+     (let ((dots (romacs-truncate--dots width)))
+       (if (and (string-search "\n" (substring question from to)) (not (string-empty-p dots)))
+           (rmc--cut-over-lines question (rmc--first-row question from to dots columns) to dots columns)
+         (concat (substring question 0 from) dots (substring question to)))))
+    (_ question)))
+
+(defun rmc--dress (question)
+  "Give QUESTION its faces: its first and last lines ask, those between tell."
+  (let ((above (string-search "\n" question)) (below (string-match-p "[^\n]*\\'" question)))
+    (when (and above (< (1+ above) below))
+      (add-face-text-property (1+ above) below '(:inherit default :weight normal) t question))
+    (dolist (part `((0 . ,(or above (length question))) (,below . ,(length question))))
+      (add-face-text-property (car part) (cdr part) 'minibuffer-prompt t question))))
 
 (defun rmc--question (prompt choices &optional room how)
   "PROMPT, the keys and names of CHOICES and the key of the help, if any.
-In ROOM, (COLUMNS ROWS . MORE) as in `rmc--fits-p', they are in rows
-\(`rmc--lay-out').  Where it does not
-hold them all PROMPT gives up its middle, whatever is said: the text cursor
-after it stays.  Without ROOM they are in one.  HOW is what a card leaves to
+In ROOM, (COLUMNS ROWS . MORE) as `rmc--fits-p' takes it, they are in rows
+\(`rmc--lay-out').  Where it does not hold them all PROMPT gives up its
+middle, whatever is said: the text cursor after it stays.
+Without ROOM they are in one.  HOW is what a card leaves to
 say: `alone' no key, `named' all but the help's, `keys' those without names, or
 `full', the default."
   (pcase-let* ((`(,columns ,rows . ,more) room) (question (copy-sequence (string-trim-right prompt)))
+               ;; One row has only its first line, and says there is more.
+               (question (if (and (eql rows 1) (string-search "\n" question))
+                             (concat (substring question 0 (string-search "\n" question)) (truncate-string-ellipsis))
+                           question))
                (lay (lambda (question how)
                       (pcase-let ((`(,named . ,keys) (rmc--ways choices how))) (rmc--lay-out question named keys columns rows)))))
-    (add-face-text-property 0 (length question) 'minibuffer-prompt t question)
+    (rmc--dress question)
     (if (not columns)
         (concat question " " (propertize " " 'cursor t) (car (rmc--item-rows (caar (rmc--ways choices how)) most-positive-fixnum)))
       (let* ((cut (lambda (width) (rmc--cut question width columns)))

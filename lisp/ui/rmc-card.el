@@ -239,14 +239,16 @@ full.  The card says it whole where it is cut."
           (setq stands (rmc--place-card buffer at pages (mod page (length pages)))))
       (unless stands (rmc--hide-card buffer)))))
 
+(defconst rmc--prose-most 80 "The most columns of a line that is read, not scanned.")
+
 (defun rmc--help-rows (help question columns)
   "The rows of HELP, as in `rmc--card', by a QUESTION with room for that many
 columns.  A line has COLUMNS, but one with the property `rmc-prose' no more
-than the question and the other rows need."
+than the question and the other rows need, nor than `rmc--prose-most'."
   (let* ((rows (mapcar (lambda (line)
                          (if (and (length> line 0) (get-text-property 0 'rmc-prose line)) line (rmc--card-rows (list line) columns)))
                        (rmc--help-lines help columns)))
-         (present (min columns (max question (rmc--widest (apply #'append (seq-filter #'listp rows)))))))
+         (present (min columns rmc--prose-most (max question (rmc--widest (apply #'append (seq-filter #'listp rows)))))))
     (mapcan (lambda (rows) (if (stringp rows) (rmc--card-rows (list rows) present) rows)) rows)))
 
 (defun rmc--widest (rows)
@@ -311,7 +313,9 @@ where there is no room."
 
 (defvar rmc--asking nil
   "The questions that wait for an answer, the innermost first.
-Each is a function that puts its card away until its own read goes on.")
+Each is a function that puts its card away until its own read goes on.  With
+`under' its keys go too, for those of a question over it, and `back' has them
+again: that question calls it as it ends, however it does.")
 
 (defun rmc--make-way (&optional _ by-key &rest watched)
   "Put away the card of the question that waits: something else asks now.
