@@ -41,11 +41,29 @@
 (ert-deftest romacs-agent-complete-ui-viewport ()
   (romacs-agent-complete-ui-tests--draft
     (setq rows '(("/one" "") ("/two" "") ("/three" "several\nlines\there") ("/four" "abcdef")))
-    (execute-kbd-macro (kbd "/ C-p"))
+    (execute-kbd-macro "/")
+    (romacs-capf-mouse-wheel (list 'wheel-down (list (selected-window) 1 '(0 . 0) 0) 1 1))
+    (romacs-agent-complete-refresh)
+    (should-not (romacs-capf--chosen-p))
+    (execute-kbd-macro (kbd "C-p C-p"))
     (with-current-buffer menu
       (should (= 3 (count-lines (point-min) (point-max))))
       (should (string-match-p "several lines here" (buffer-string)))
       (should (string-search "/four" (buffer-string))))))
+
+(ert-deftest romacs-agent-complete-ui-user-bindings ()
+  (let ((romacs-agent-complete-ui-map (copy-keymap romacs-agent-complete-ui-map)))
+    (define-key romacs-agent-complete-ui-map [f5] 'romacs-agent-complete-ui-next)
+    (define-key romacs-agent-complete-ui-map [f6] 'romacs-agent-complete-ui-choose)
+    (define-key romacs-agent-complete-ui-map [f7] 'romacs-agent-complete-ui-dismiss)
+    (romacs-agent-complete-ui-tests--draft
+      (execute-kbd-macro (kbd "/ <f5> <f6>"))
+      (should (equal accepted '("/compact")))
+      (should-not (eq (key-binding [f5]) 'romacs-agent-complete-ui-next))
+      (romacs-agent-complete-ui-update)
+      (execute-kbd-macro [f7])
+      (romacs-agent-complete-refresh)
+      (should-not menu))))
 
 (ert-deftest romacs-agent-complete-ui-draft-keys ()
   (romacs-agent-complete-ui-tests--draft
@@ -79,6 +97,52 @@
       (should (string-match-p "C-j choose" (romacs-agent-composer--chat-foot (current-buffer) 60)))
       (execute-kbd-macro (kbd "C-j"))
       (should (equal accepted '("/clear"))))))
+
+(ert-deftest romacs-agent-complete-ui-return-without-rows-or-room ()
+  (dolist (text '("fix #123" "ping @bob" "/nope" "costs $5"))
+    (romacs-agent-complete-ui-tests--draft
+      (setq rows nil)
+      (execute-kbd-macro text)
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (buffer-string) (concat text "\n")))))
+  (romacs-agent-complete-ui-tests--draft
+    (setq rows '(("@" "Indexing…" ignore)))
+    (execute-kbd-macro "@")
+    (should menu)
+    (setq rows nil)
+    (romacs-agent-complete-refresh)
+    (execute-kbd-macro (kbd "RET"))
+    (should (equal (buffer-string) "@\n")))
+  (romacs-agent-complete-ui-tests--draft
+    (cl-letf (((symbol-function 'romacs-capf--room) #'ignore))
+      (execute-kbd-macro (kbd "/ RET"))
+      (should (equal (buffer-string) "/\n"))))
+  (dolist (lost '(room rows))
+    (romacs-agent-complete-ui-tests--draft
+      (execute-kbd-macro "/")
+      (should menu)
+      (if (eq lost 'room)
+          (cl-letf (((symbol-function 'romacs-capf--room) #'ignore)) (romacs-capf--refit))
+        (setq rows nil)
+        (romacs-agent-complete-refresh))
+      (should-not menu)
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal "/" (buffer-string)))
+      (should-not accepted)
+      (romacs-agent-complete-refresh)
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal "/\n" (buffer-string))))))
+
+(ert-deftest romacs-agent-complete-ui-output-before-trigger ()
+  (romacs-agent-complete-ui-tests--draft
+    (setq rows '(("@one" "") ("@two" "")))
+    (execute-kbd-macro (kbd "h i SPC @ C-n"))
+    (save-excursion (goto-char 1) (insert "new "))
+    (timer-event-handler completion-region--timer)
+    (should menu)
+    (execute-kbd-macro (kbd "RET"))
+    (should (equal accepted '("@two")))
+    (should (equal (buffer-string) "new hi @"))))
 
 (ert-deftest romacs-agent-complete-ui-return-while-opening ()
   (romacs-agent-complete-ui-tests--draft
@@ -120,7 +184,10 @@
   (romacs-agent-complete-ui-tests--draft
     (cl-flet ((check (choice)
                 (let ((foot (romacs-agent-composer--foot nil 60 :menu romacs-agent-complete-ui--hint)))
-                  (should (eq (key-binding (kbd "RET")) (if choice #'romacs-capf-accept #'ignore)))
+                  (should (eq (key-binding (kbd "RET"))
+                              (cond (choice #'romacs-capf-accept)
+                                    ((completion-region--notice-p) #'ignore)
+                                    (t #'romacs-capf-cancel))))
                   (should (eq (and choice t) (and (string-match-p "RET choose" foot) t))))
                 (with-current-buffer menu
                   (should-not (text-property-not-all 1 (point-max) 'romacs-block nil))
@@ -140,12 +207,13 @@
       (setq rows (butlast rows))
       (romacs-agent-complete-refresh)
       (romacs-agent-complete-refresh)
+      (check nil)
       (execute-kbd-macro (kbd "RET"))
       (should-not accepted)
       (should (equal (buffer-string) "@"))
-      (check nil)
-      (execute-kbd-macro (kbd "TAB"))
-      (should (equal accepted '("@zero"))))))
+      (should-not menu)
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (buffer-string) "@\n")))))
 
 (ert-deftest romacs-agent-complete-ui-a-click-accepts-only-the-row-it-pressed ()
   (romacs-agent-complete-ui-tests--draft

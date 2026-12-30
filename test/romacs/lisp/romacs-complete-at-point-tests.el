@@ -10,29 +10,16 @@
 (require 'ert)
 (require 'romacs-complete)
 
-(defmacro romacs-capf-tests--with-source (&rest body)
-  (declare (indent 0))
-  `(save-window-excursion
-     (delete-other-windows)
-     (with-temp-buffer
-       (switch-to-buffer (current-buffer))
-       (let (shown (completion-in-region-function #'romacs-capf--begin)
-             (completion-styles '(basic))
-             (completion-at-point-functions
-              (list (lambda () (list 1 (point) '("alpha" "alpine" "atom"))))))
-         (cl-letf (((symbol-function 'romacs-capf--room) (lambda () '(0 0 40 4 1 0)))
-                   ((symbol-function 'romacs-popup-show)
-                    (lambda (_kind buffer &rest args) (setq shown (cons buffer args))))
-                   ((symbol-function 'romacs-popup-hide) (lambda (buffer) (when (eq buffer (car shown)) (setq shown nil)))))
-           (unwind-protect (progn ,@body) (romacs-capf-cancel)))))))
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'completion-region-test-support))
 
 (ert-deftest completion-region-keys-by-phase ()
   (pcase-dolist (`(,phase ,move ,ret)
                   '((running nil nil) (stale nil nil) (waiting nil nil)
-                    (stale missed ignore) (waiting missed ignore)
-                    (searching missed nil) (shown nil nil)
-                    (shown missed ignore) (shown chosen romacs-capf-accept)))
-    (let ((map (completion-region--keymap phase move))
+                    (stale missed romacs-capf-cancel) (waiting missed ignore)
+                    (searching nil nil) (searching missed romacs-capf-cancel) (shown nil nil)
+                    (shown missed romacs-capf-cancel) (shown "atom" romacs-capf-accept)))
+    (let ((map (completion-region--keymap (cons phase move) nil))
           (owns (not (eq phase 'searching))))
       (should-not (lookup-key map "x"))
       (dolist (key (list (kbd "RET") [return])) (should (eq (lookup-key map key) ret)))
@@ -40,6 +27,26 @@
       (should (eq (lookup-key map [down]) (and owns 'romacs-capf-next)))
       (should (eq (lookup-key map (kbd "C-p")) (and owns 'romacs-capf-previous)))
       (dolist (key (list (kbd "C-g") [escape])) (should (eq (lookup-key map key) 'romacs-capf-cancel))))))
+
+(ert-deftest romacs-capf-search-after-typing ()
+  (romacs-capf-tests--with-source
+    (insert "a")
+    (execute-kbd-macro (kbd "C-M-i C-n"))
+    (let ((compute (symbol-function 'romacs-capf--compute)) searches)
+      (cl-letf (((symbol-function 'romacs-capf--compute)
+                 (lambda (field) (push (car field) searches) (funcall compute field))))
+        (execute-kbd-macro "lph")
+        (should (equal (buffer-string) "alph"))
+        (should-not searches)
+        (should-not (romacs-capf--ready))
+        (cl-letf (((symbol-function 'input-pending-p) #'always))
+          (timer-event-handler completion-region--timer))
+        (should-not searches)
+        (timer-event-handler completion-region--timer)
+        (should (equal searches '("alph")))
+        (should (equal (romacs-capf--candidate) "alpha"))))
+    (execute-kbd-macro (kbd "DEL DEL DEL t TAB"))
+    (should (equal (buffer-string) "atom"))))
 
 (ert-deftest romacs-capf-type-ahead-stays-in-field ()
   (romacs-capf-tests--with-source
@@ -92,6 +99,7 @@
       (insert "a")
       (buffer-enable-undo)
       (execute-kbd-macro (kbd "C-M-i l"))
+      (timer-event-handler completion-region--timer)
       (should (eq win (selected-window)))
       (should (equal edges (mapcar #'window-edges (window-list))))
       (should completion-in-region-mode)
@@ -151,9 +159,9 @@
       (execute-kbd-macro (kbd "C-M-i C-n"))
       (check 0 0)
       (wheel)
-      (check 1 1)
+      (check 1 nil)
       (execute-kbd-macro (kbd "RET"))
-      (should (equal (buffer-string) "bravo")))))
+      (should (equal (buffer-string) "\n")))))
 
 (ert-deftest romacs-capf-return-after-point-moves ()
   (romacs-capf-tests--with-source
@@ -192,7 +200,7 @@
     (should (equal (buffer-string) "a"))))
 
 (ert-deftest romacs-capf-leave ()
-  (dolist (key '("<escape>" "C-g" "z" "C-x o" "<f7>" "<f8>"))
+  (dolist (key '("<escape>" "C-g" "z" "C-x o" "<f7>" "<f8>" other-window delete-window))
     (romacs-capf-tests--with-source
       (split-window-right)
       (use-local-map (make-sparse-keymap))
@@ -201,7 +209,10 @@
       (insert "a")
       (execute-kbd-macro (kbd "C-M-i"))
       (should completion-in-region-mode)
-      (execute-kbd-macro (kbd key))
+      (if (stringp key) (execute-kbd-macro (kbd key))
+        (call-interactively key)
+        (romacs--run-window-change-functions))
+      (when (equal key "z") (timer-event-handler completion-region--timer))
       (should-not completion-in-region-mode)
       (should-not romacs-capf--source)
       (should-not shown)
@@ -239,19 +250,6 @@
       (should cleared)
       (should-not romacs-capf--source))))
 
-(ert-deftest romacs-capf-refit-keeps-side-while-a-row-fits ()
-  (let ((romacs-capf--window (selected-window)) romacs-capf--side
-        (line (frame-char-height)) (border (romacs-popup-padding 'card)) bottom)
-    (cl-letf (((symbol-function 'romacs-capf--bounds) (lambda () (list 20 500 bottom)))
-              ((symbol-function 'romacs-chrome-top) (lambda (&rest _) 0))
-              ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) 600)))
-      (setq bottom (- 600 (* 2 border) line) romacs-capf--side 'below)
-      (should (= (nth 3 (romacs-capf--room)) 1))
-      (should (eq romacs-capf--side 'below))
-      (setq bottom (1+ bottom))
-      (should (romacs-capf--room))
-      (should (eq romacs-capf--side 'above)))))
-
 (ert-deftest romacs-capf-region-lifetime ()
   (romacs-capf-tests--with-source
     (let* ((valid t) (completion-in-region-mode-predicate (lambda () valid)))
@@ -287,7 +285,8 @@
       (setq completion-at-point-functions
             (list (lambda () (list start (point) '("alpha" "atom")))))
       (execute-kbd-macro (kbd "C-M-i C-n C-n"))
-      (save-excursion (goto-char 1) (insert "output\n"))
+      (save-excursion
+        (with-restriction 1 2 (goto-char 1) (insert "output\n")))
       (let ((pending completion-region--timer))
         (save-excursion (goto-char 1) (insert "more output\n"))
         (should (eq pending completion-region--timer))
@@ -339,6 +338,22 @@
       (execute-kbd-macro (kbd "TAB"))
       (should (equal (buffer-string) "alpha")))))
 
+(ert-deftest romacs-capf-one-line-per-choice ()
+  (romacs-capf-tests--with-source
+    (let ((completion-extra-properties
+           (list :affixation-function
+                 (lambda (names)
+                   (mapcar (lambda (name)
+                             (list (propertize name 'display (concat name "\nshown"))
+                                   "a\tb\r" " note\ncontinued")) names)))))
+      (completion-in-region 1 1 '("alpha" "bravo" "delta" "gamma"))
+      (execute-kbd-macro (kbd "C-p"))
+      (with-current-buffer (car shown)
+        (should (= (count-lines 1 (point-max)) 4))
+        (should (string-match-p "a b gamma shown +note continued" (buffer-string))))
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (buffer-string) "gamma")))))
+
 (ert-deftest romacs-capf-package-context ()
   (romacs-capf-tests--with-source
     (let* (calls
@@ -368,7 +383,8 @@
       (execute-kbd-macro (kbd "C-n"))
       (setq interrupt t)
       (cl-letf (((symbol-function 'input-pending-p) (lambda (&rest _) pending)))
-        (execute-kbd-macro (kbd "l")))
+        (execute-kbd-macro (kbd "l"))
+        (timer-event-handler completion-region--timer))
       (should shown)
       (should completion-in-region-mode)
       (should-not (eq (key-binding [return]) #'romacs-capf-accept))
@@ -475,7 +491,7 @@
             (should (looking-back "echo apple " (point-min))))
         (delete-directory default-directory t)))))
 
-(ert-deftest romacs-capf-eglot-text-edit ()
+(defun romacs-capf-tests--eglot-edit (when-moved)
   (require 'eglot)
   (romacs-capf-tests--with-source
     (cl-letf (((symbol-function 'eglot-server-capable) #'always)
@@ -483,20 +499,33 @@
               ((symbol-function 'eglot--CompletionParams) #'ignore)
               ((symbol-function 'eglot--request)
                (lambda (&rest _)
-                 [(:label "alpha" :kind 3 :sortText "a"
-                   :textEdit (:range (:start (:line 0 :character 0) :end (:line 0 :character 1))
+                 `[(:label "alpha" :kind 3 :sortText "a"
+                   :textEdit (:range (:start (:line ,(1- (line-number-at-pos)) :character 2)
+                                       :end (:line ,(1- (line-number-at-pos)) :character 3))
                               :newText "alpha()"))
                   (:label "atom" :kind 3 :sortText "b")])))
       (setq completion-at-point-functions '(eglot-completion-at-point))
-      (insert "a")
+      (insert "  a")
       (buffer-enable-undo)
       (execute-kbd-macro (kbd "C-M-i"))
+      (when when-moved
+        (save-excursion (goto-char 1) (insert "one\n"))
+        (if (eq when-moved 'timer) (timer-event-handler completion-region--timer)
+          (call-interactively (key-binding (kbd "TAB")))
+          (should (equal (buffer-string) "one\n  a"))))
       (undo-boundary)
       (execute-kbd-macro (kbd "TAB"))
-      (should (equal (buffer-string) "alpha()"))
+      (should (equal (buffer-string) (if when-moved "one\n  alpha()" "  alpha()")))
       (undo-boundary)
       (undo)
-      (should (equal (buffer-string) "a")))))
+      (should (equal (buffer-string) (if when-moved "one\n  a" "  a"))))))
+
+(ert-deftest romacs-capf-eglot-text-edit ()
+  (romacs-capf-tests--eglot-edit nil))
+
+(ert-deftest romacs-capf-eglot-moved-edit ()
+  (romacs-capf-tests--eglot-edit 'timer)
+  (romacs-capf-tests--eglot-edit 'immediate))
 
 (ert-deftest romacs-capf-live-functions ()
   (require 'romacs-fzf)
@@ -546,6 +575,96 @@
     (should-error (romacs-capf-cancel))
     (should-not shown)
     (should-not (eq (key-binding (kbd "C-n")) #'romacs-capf-next))))
+
+(ert-deftest romacs-capf-return-during-output ()
+  (dolist (gone '(nil t renamed empty))
+    (romacs-capf-tests--with-source
+      (let ((names '("alpha" "atom")))
+        (setq completion-at-point-functions
+              (list (lambda () (list (1- (point)) (point) names))))
+        (insert "$ a")
+        (execute-kbd-macro (kbd "C-M-i C-n"))
+        (should (equal (romacs-capf--candidate) "atom"))
+        (when gone (setq names (unless (eq gone 'empty) '("alpha" "alpine"))))
+        (save-excursion (goto-char 1) (insert "output\n"))
+        (when (memq gone '(renamed empty)) (timer-event-handler completion-region--timer))
+        (call-interactively (key-binding (kbd "RET")))
+        (should (equal (buffer-string) (if gone "output\n$ a" "output\n$ atom")))
+        (when gone
+          (execute-kbd-macro (kbd "RET"))
+          (should (equal (buffer-string) "output\n$ a\n")))))))
+
+(ert-deftest romacs-capf-output-during-refresh ()
+  (dolist (during '(provider listing continuous))
+    (romacs-capf-tests--with-source
+      (let (busy (output (lambda () (save-excursion (goto-char 1) (insert "x\n")))))
+        (setq completion-at-point-functions
+              (list (lambda ()
+                      (let ((end (point)))
+                        (when (memq busy '(provider continuous)) (funcall output))
+                        (list (1- end) end (completion-table-dynamic
+                                           (lambda (_)
+                                             (when (eq busy 'listing) (setq busy nil) (funcall output))
+                                             '("alpha" "atom"))))))))
+        (insert "$ a")
+        (execute-kbd-macro (kbd "C-M-i C-n"))
+        (funcall output)
+        (setq busy during)
+        (timer-event-handler completion-region--timer)
+        (unless (eq during 'continuous) (setq busy nil))
+        (when completion-region--timer (timer-event-handler completion-region--timer))
+        (when busy (funcall output))
+        (should-not completion-region--timer)
+        (execute-kbd-macro (kbd "RET"))
+        (should (string-suffix-p (if busy "$ a" "$ atom") (buffer-string)))
+        (when busy
+          (execute-kbd-macro (kbd "RET"))
+          (should (string-suffix-p "$ a\n" (buffer-string))))))))
+
+(ert-deftest romacs-capf-eglot-cache-through-backspace ()
+  (require 'eglot)
+  (romacs-capf-tests--with-source
+    (let ((calls 0) (eglot--capf-session :none))
+      (cl-letf (((symbol-function 'eglot-server-capable) #'always)
+                ((symbol-function 'eglot--current-server-or-lose) #'always)
+                ((symbol-function 'eglot--CompletionParams) #'ignore)
+                ((symbol-function 'eglot--request)
+                 (lambda (&rest _)
+                   (cl-incf calls)
+                   '(:isIncomplete :json-false :items
+                     [(:label "alpha" :sortText "a") (:label "alpine" :sortText "b") (:label "atom" :sortText "c")]))))
+        (setq completion-at-point-functions '(eglot-completion-at-point))
+        (insert "  a")
+        (add-hook 'before-change-functions #'eglot--before-change nil t)
+        (execute-kbd-macro (kbd "C-M-i"))
+        (dolist (key '("l" "p" "DEL" "DEL" "l" "DEL"))
+          (execute-kbd-macro (kbd key))
+          (timer-event-handler completion-region--timer))
+        (should (= calls 1))
+        (with-temp-buffer
+          (add-hook 'before-change-functions #'eglot--before-change nil t)
+          (insert "elsewhere"))
+        (execute-kbd-macro "l")
+        (timer-event-handler completion-region--timer)
+        (should (= calls 1))
+        (save-excursion (goto-char 1) (insert "one\n"))
+        (timer-event-handler completion-region--timer)
+        (should (= calls 2))))))
+
+(ert-deftest romacs-capf-provider-probes-buffer ()
+  (romacs-capf-tests--with-source
+    (setq completion-at-point-functions
+          (list (lambda ()
+                  (insert "x")
+                  (delete-char -1)
+                  (list 1 (point) '("alpha" "alpine" "atom")))))
+    (insert "a")
+    (execute-kbd-macro (kbd "C-M-i l"))
+    (dotimes (_ 3) (when completion-region--timer (timer-event-handler completion-region--timer)))
+    (should-not completion-region--timer)
+    (should shown)
+    (execute-kbd-macro (kbd "TAB"))
+    (should (equal (buffer-string) "alpha"))))
 
 (ert-deftest romacs-capf-moved-during-query ()
   (romacs-capf-tests--with-source
@@ -623,24 +742,6 @@
       (should (= calls 2))
       (should shown))))
 
-(ert-deftest completion-region-traces ()
-  (let ((old (list 'session)) (new (list 'session)))
-    (should (equal (completion-region--next 'shown 'invalid nil new old) '(shown)))
-    (should (equal (completion-region--next 'running 'invalid nil new new) '(stale . close))))
-  (dolist (trace '(((open match) (late retry) (accept nil) (timer resume) (1 take))
-                   ((open match) (late retry) (post check) (2 expand)
-                    (edited retry) (post check) (1 draw) (accept take))
-                   ((open match) (2 expand) (edited retry) (occupied nil)
-                    (post check) (timer nil) (edited retry) (timer resume) (0 close))
-                   ((open match) (2 expand) (edited retry) (post check)
-                    (2 draw) (displayed keep) (timer refit) (displayed keep) (accept take))))
-    (let ((phase 'stale) (opening t))
-      (pcase-dolist (`(,event ,expected) trace)
-        (let ((next (completion-region--next phase event opening)))
-          (should (eq expected (cdr next)))
-          (setq phase (car next))
-          (when (eq event 'edited) (setq opening nil)))))))
-
 (ert-deftest romacs-capf-output-during-check ()
   (romacs-capf-tests--with-source
     (setq completion-at-point-functions
@@ -652,6 +753,7 @@
     (execute-kbd-macro (kbd "C-M-i"))
     (completion-region--defer)
     (execute-kbd-macro (kbd "l"))
+    (timer-event-handler completion-region--timer)
     (should shown)
     (should (= 2 (buffer-local-value 'romacs-complete--total romacs-capf--card)))))
 

@@ -421,13 +421,18 @@ the wave under each, and the glyph beside its text."
   "The rule faces' attributes from COLOURS."
   (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
          (grounds (list bg (plist-get colours :glass)))
-         (label (romacs-color-mix fg bg 0.4)))
+         (rows (cons (plist-get colours :selection) grounds))
+         (label (romacs-color-mix fg bg 0.4))
+         (title (romacs-ui-faces--on label rows 4.5))
+         (note (romacs-color-mix fg bg 0.5)))
     `((romacs-ui-rule :foreground ,(romacs-ui-faces--hairline colours))
       (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) grounds 3.0))
       (romacs-ui-rule-label :foreground ,(romacs-ui-faces--quiet label colours grounds))
       ;; On glass we can lift the names and input along with the group title.
-      (romacs-complete-group-title :foreground ,(romacs-ui-faces--on label grounds 4.5))
-      (romacs-complete-name :foreground ,(romacs-ui-faces--on fg grounds (/ 4.5 0.85))))))
+      (romacs-complete-group-title :foreground ,title)
+      ;; Where a quieter note would be illegible, share the title colour.
+      (romacs-complete-note :foreground ,(if (equal note (romacs-ui-faces--on note rows 4.5)) note title))
+      (romacs-complete-name :foreground ,(romacs-ui-faces--on fg rows (/ 4.5 0.85))))))
 
 (defun romacs-ui-faces--pills (colours)
   "The pill faces' attributes from COLOURS: tone text on a lifted surface,
@@ -766,6 +771,7 @@ the neutral glass where no theme sets that face and it still shows
   (let ((bg (romacs-ui-faces--hex 'default t)) (fg (romacs-ui-faces--hex 'default)))
     (list :bg bg :fg fg
           :glass (romacs-ui-faces--hex 'romacs-layer-glass t)
+          :selection (romacs-ui-faces--hex 'romacs-complete-current t)
           :accent (romacs-ui-faces--accent)
           :note (and bg fg (romacs-ui-hue-colour 295 bg fg))
           :success (romacs-ui-faces--hex 'success) :warning (romacs-ui-faces--hex 'warning)

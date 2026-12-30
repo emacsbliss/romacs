@@ -62,6 +62,18 @@
   "Face of the directory part of a file candidate, shown after its name;
 the name keeps the default face.")
 
+(defun romacs-complete--row-faces (text)
+  "Use the panel scale over TEXT, leaving user-set faces alone."
+  (cons (or text '(default romacs-complete-name default))
+        (cl-loop for entry in '((completions-annotations romacs-complete-note)
+                                (romacs-ui-muted romacs-complete-note)
+                                (romacs-complete-directory romacs-complete-note)
+                                (romacs-complete-multiline romacs-complete-note)
+                                (romacs-complete-current romacs-complete-name romacs-complete-current)
+                                (romacs-popup-key romacs-complete-match romacs-popup-key))
+                 unless (or (get (car entry) 'face-modified) (assq 'user (get (car entry) 'theme-face)))
+                 collect entry)))
+
 (defvar-local romacs-complete--scroll 0
   "Scroll position.")
 
@@ -118,14 +130,17 @@ except at the first and LAST screen."
 
 (defun romacs-complete--scroll-by (lines count &optional keep-offer)
   "Scroll COUNT visible rows by LINES, keeping the choice in view.
-With KEEP-OFFER, scrolling an unchosen list never makes a choice."
+With KEEP-OFFER, lose a choice that scrolls away instead of choosing another."
   (let* ((last (romacs-complete--last-start count))
          (top (max 0 (min last (+ romacs-complete--scroll lines))))
          (index romacs-complete--index))
     (when (and (> count 0) (> last 0))
       (setq romacs-complete--scroll top)
-      (unless (and keep-offer (< index 0))
-        (romacs-complete--goto (romacs-complete--in-view index top count last)))
+      (let ((visible (romacs-complete--in-view index top count last)))
+        (if keep-offer
+            (when (and (>= index 0) (/= visible index))
+              (romacs-complete--select -1 t))
+          (romacs-complete--goto visible)))
       t)))
 
 (defun romacs-complete--compute-scroll (count)
@@ -220,10 +235,12 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
         (concat (romacs-complete--middle (substring cand (1+ slash)) room) "  " dir)))))
 
 (defun romacs-complete--display-string (str)
-  "Return display STR without display and invisible properties."
-  (if (or (text-property-not-all 0 (length str) 'display nil str)
-          (text-property-not-all 0 (length str) 'invisible nil str))
-      (romacs-complete--expand-display str)
+  "Expand STR as a single row cell, including display replacements."
+  (when (or (text-property-not-all 0 (length str) 'display nil str)
+            (text-property-not-all 0 (length str) 'invisible nil str))
+    (setq str (romacs-complete--expand-display str)))
+  (if (or (string-search "\n" str) (string-search "\r" str) (string-search "\t" str))
+      (replace-regexp-in-string "[\n\r\t]+" " " str)
     str))
 
 (defun romacs-complete--expand-display (str)
@@ -283,7 +300,7 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
     (dolist (row rows)
       (when (consp row)
         (setq width (max width (+ (string-width (romacs-complete--display-string (nth 1 row)))
-                                  (string-width (or (nth 2 row) "")))))))
+                                  (string-width (romacs-complete--display-string (or (nth 2 row) ""))))))))
     (+ width 2)))
 
 (defun romacs-complete--note (suffix column used room)
