@@ -366,14 +366,10 @@ mail more or, a list, from a new index with each other's numbers."
 ;;; Views on the daemon within the test (zero daemon spawns)
 
 (defun romacs-mail-place-test--kill-views ()
-  "Kill open mail view buffers, reset windows, and drain any release RPCs."
+  "Kill the test's mail views, reset windows, and drain any release RPCs."
   (delete-other-windows)
-  (dolist (buf (buffer-list))
-    (when (provided-mode-derived-p (buffer-local-value 'major-mode buf)
-                                   '(romacs-mail-show-mode romacs-mail-tree-mode romacs-mail-search-mode))
-      (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))
-  (when (and romacs-mail--conn (romacs-mail-connected-p))
-    (romacs-mail-place-test--wait-idle)))
+  (romacs-mail-test-buffers--kill)
+  (when (romacs-mail-connected-p) (romacs-mail-place-test--wait-idle)))
 
 (defmacro romacs-mail-place-test--with-fast (view specs &rest body)
   "Run BODY with BUFFER, a real VIEW on a wire that has the messages SPECS."

@@ -553,5 +553,40 @@ A new command is one of these, or goes there with its reason."
           (romacs-mail-place-tests--drawn (lambda () (romacs-list-rows-grow) (equal here (romacs-mail-place-tests--id (next-window)))))
           (should (equal (list here) (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)))))))))
 
+;;; The fixtures
+
+(ert-deftest romacs-mail-place-a-fixture-ends-only-its-own-views-and-drafts ()
+  "Two drafts, one of a failed send, an open thread and the timers that
+connect Mail were there before."
+  (dolist (fixture (list (lambda (body) (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler (funcall body)))
+                         (lambda (body) (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine (funcall body)))))
+    (let* ((drafts (mapcar #'generate-new-buffer '("*unsent mail*" "*romacs-mail-failed-draft*")))
+           (failed (list :spool "theirs" :buffer (cadr drafts))) (romacs-mail-send--last-failed failed)
+           (thread (generate-new-buffer "Plans"))
+           (autostart (run-with-idle-timer 600 nil #'ignore)) (reconnect (run-at-time 600 nil #'ignore))
+           (romacs-mail--autostart-timer autostart) (romacs-mail--reconnect-timer reconnect)
+           (made nil))
+      (unwind-protect
+          (progn
+            (with-current-buffer thread (romacs-mail-show-mode))
+            (dolist (draft drafts) (with-current-buffer draft (insert "Unsent")))
+            (funcall fixture (lambda ()
+                               (should-not romacs-mail-send--last-failed)
+                               (setq romacs-mail-send--last-failed (list :spool "its own"))
+                               (push (generate-new-buffer "*unsent mail*") made)
+                               (push (romacs-mail-search "*") made)))
+            (should-not (cl-some #'buffer-live-p made))
+            (should (buffer-live-p thread))
+            (should (eq failed romacs-mail-send--last-failed))
+            (dolist (draft drafts)
+              (should (buffer-live-p draft))
+              (should (equal "Unsent" (with-current-buffer draft (and (buffer-modified-p) (buffer-string))))))
+            (should (equal (list autostart reconnect) (list romacs-mail--autostart-timer romacs-mail--reconnect-timer)))
+            (should (memq autostart timer-idle-list))
+            (should (memq reconnect timer-list)))
+        (mapc #'cancel-timer (list autostart reconnect))
+        (mapc (lambda (buffer) (when (buffer-live-p buffer) (with-current-buffer buffer (set-buffer-modified-p nil)) (kill-buffer buffer)))
+              (cons thread drafts))))))
+
 (provide 'romacs-mail-place-tests)
 ;;; romacs-mail-place-tests.el ends here

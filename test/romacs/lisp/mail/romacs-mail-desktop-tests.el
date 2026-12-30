@@ -389,7 +389,7 @@ the shown file's, by Message-ID and digest."
                     (romacs-mail-tests--wait #'ignore 0.2)
                     (push (list (buffer-name (window-buffer (minibuffer-selected-window)))
                                 (mapcar #'romacs-mail-desktop-tests--record
-                                        (seq-filter (lambda (buffer) (string-prefix-p "*romacs-mail" (buffer-name buffer))) (buffer-list)))
+                                        (seq-filter #'romacs-mail-test-buffers--ours-p (buffer-list)))
                                 (plist-get (car (warm-restart--frames)) :state))
                           saved)))
           (minibuffer-with-setup-hook (lambda () (local-set-key [f5] #'save))

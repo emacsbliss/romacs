@@ -20,6 +20,8 @@
 (require 'romacs-mail-commands)
 (require 'romacs-mail-html)
 (require 'romacs-mail-runtime)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-buffer-test-support))
 
 (defun romacs-mail-e2e--write-msg (root rel-dir name content)
   "Write RFC 5322 CONTENT to ROOT/REL-DIR/NAME."
@@ -111,6 +113,10 @@ Binds `e2e-toasts' and `e2e-changed-events'."
           (romacs-mail-accounts
            (list (list "Work" :address "me@example.org" :name "Me"
                        :maildir "Work" :smtp "nonexistent.invalid:587")))
+          (romacs-mail-test-buffers--kept (buffer-list))
+          (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil) (romacs-mail--was-connected nil)
+          (romacs-mail-send--last-failed nil)
+          (message-buffer-list nil) ; Message kills the oldest of these.
           (romacs-mail--conn nil) (e2e-toasts nil) (e2e-changed-events nil) (daemon-proc nil)
           (on-changed (lambda (params) (push params e2e-changed-events))))
      (make-directory run-dir t)
@@ -129,12 +135,7 @@ Binds `e2e-toasts' and `e2e-changed-events'."
          (romacs-mail-disconnect)
          (when (and daemon-proc (process-live-p daemon-proc))
            (delete-process daemon-proc))
-         (dolist (b (buffer-list))
-           ;; A view left open would be found by the next test's thread.
-           (when (or (string-match-p "\\`\\*\\(?:romacs-mail\\|Mail HTML: \\|Mail: \\|Thread: \\|Message: \\)" (buffer-name b))
-                     (string-prefix-p "*unsent mail" (buffer-name b)))
-             (let ((kill-buffer-query-functions nil))
-               (kill-buffer b))))
+         (romacs-mail-test-buffers--kill)
          (delete-directory tmp t)))))
 
 (defun romacs-mail-e2e--indexed (count)
@@ -216,10 +217,6 @@ a daemon with an empty index that the editor finds by itself."
                  (delete-other-windows)
                  (index ,mails)
                  ,@body))))
-       (dolist (buffer (buffer-list)) ; Named for their subjects, some outlive the daemon's test.
-         (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer)
-                                        '(romacs-mail-show-mode romacs-mail-tree-mode romacs-mail-search-mode))
-           (kill-buffer buffer)))
        (delete-directory root t))))
 
 (defun romacs-mail-identity-tests--rows (sql &rest args)

@@ -239,7 +239,7 @@
 (ert-deftest romacs-mail-restart-keeps-reply-target ()
   (romacs-mail-restart-tests--roundtrip
    (lambda (&rest _)
-     (ert-with-temp-file original
+     (ert-with-temp-file original :suffix "-romacs-mail"
        :text "Message-ID: <original@example.invalid>\nFrom: reader@example.invalid\nSubject: Example\n\n"
        (romacs-mail-reply
         (romacs-agent-rpc-object "mail" "original@example.invalid" "path" original
@@ -293,6 +293,7 @@ Return the restore's problems."
   (declare (indent 0))
   `(let* ((dir (make-temp-file "mail-restart-" t))
           (message-auto-save-directory dir)
+          (message-buffer-list nil) ; Message kills the oldest of these.
           (user-mail-address "sender@example.org")
           (kill-buffer-query-functions nil))
      (unwind-protect (save-window-excursion ,@body)

@@ -654,18 +654,10 @@
           (romacs-agent-rpc-send
            fake-peer
            (romacs-agent-rpc-error req-id -32000 "smtp" "550 Rejected"))
-          (should (romacs-mail-tests--wait
-                   (lambda ()
-                     (and (cl-some (lambda (x) (and (equal (car x) "Send failed · draft kept")
-                                                    (eq (cdr x) 'error)))
-                                   fake-toasts)
-                          (cl-some (lambda (b)
-                                     (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
-                                   (buffer-list))))))
-          (setq draft (cl-find-if (lambda (b)
-                                    (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
-                                  (buffer-list)))
-          (should draft)
+          (should (romacs-mail-tests--wait (lambda () (plist-get romacs-mail-send--last-failed :buffer))))
+          (should (member '("Send failed · draft kept" . error) fake-toasts))
+          (setq draft (plist-get romacs-mail-send--last-failed :buffer))
+          (should (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name draft)))
           (with-current-buffer draft
             (should (derived-mode-p 'message-mode))
             (should (string-match-p "Send failed: 550 Rejected" (or header-line-format "")))
@@ -715,7 +707,7 @@
     :suffix "-rmail"
     (let ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
           (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
-          (message-confirm-send nil) (message-kill-buffer-on-exit nil)
+          (message-confirm-send nil) (message-kill-buffer-on-exit nil) (message-buffer-list nil)
           (inhibit-message t) (drafts nil))
       (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool)
                  (lambda (_spool _from draft &rest _) (push draft drafts))))
@@ -772,7 +764,7 @@
                        (lambda (_method params callback &optional admit)
                          (when (or (null admit) (funcall admit))
                            (push (cons (gethash "path" params) callback) sent)))))
-              (save-window-excursion
+              (romacs-mail-test-buffers--excursion
                 (romacs-mail-compose "a@example.org" "s")
                 (message-send-and-exit)
                 (funcall (cdar sent) nil (romacs-mail--error kind "why"))
@@ -888,7 +880,8 @@
         (should (romacs-mail-tests--wait (lambda () (eq (cdar fake-toasts) 'warning))))
         (should (string-prefix-p "Sent, but no copy" (caar fake-toasts)))
         (should-not (cl-some (lambda (toast) (eq (cdr toast) 'error)) fake-toasts))
-        (should-not (cl-some (lambda (b) (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
+        (should-not (cl-some (lambda (b) (and (romacs-mail-test-buffers--ours-p b)
+                                              (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b))))
                              (buffer-list)))
         (should-error (romacs-mail-resend) :type 'user-error)
         (with-current-buffer (messages-buffer)
@@ -928,9 +921,10 @@
           (with-temp-file spool (insert "Subject: s\n\nbody\n"))
           (save-window-excursion
             (romacs-mail-send--dispatch-spool spool "me@example.org" "To: a@example.org\n\ndraft")
-            (should (romacs-mail-tests--wait (lambda () (get-buffer "*romacs-mail-failed-draft*"))))
+            (should (romacs-mail-tests--wait (lambda () (plist-get romacs-mail-send--last-failed :buffer))))
             (should (equal (car fake-toasts) '("May have been sent · draft kept" . error)))
-            (with-current-buffer "*romacs-mail-failed-draft*"
+            (with-current-buffer (plist-get romacs-mail-send--last-failed :buffer)
+              (should (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name)))
               (should (string-match-p "Maybe sent" header-line-format))
               (should-not (string-match-p "Send failed" header-line-format))
               (should (string-match-p "draft" (buffer-string))))
@@ -999,7 +993,7 @@
           (cl-flet ((answer (kind)
                       (if kind (funcall (car sent) nil (romacs-mail--error kind "why"))
                         (funcall (car sent) (romacs-agent-rpc-object "message_id" "<1@example.org>") nil))))
-            (save-window-excursion
+            (romacs-mail-test-buffers--excursion
               (romacs-mail-compose "a@example.org" "s" '(("From" . "me@example.org")))
               (let ((draft (current-buffer)))
                 (message-send)
@@ -1026,7 +1020,7 @@
 (ert-deftest romacs-mail-send-says-nothing-is-done-before-the-daemon-does ()
   (cl-letf (((symbol-function 'romacs-mail-send--dispatch-spool) #'ignore)
             ((symbol-function 'romacs-mail-send--write-spool) #'ignore)
-            (message-confirm-send nil) (from (with-current-buffer (messages-buffer) (point-max))))
+            (message-confirm-send nil) (message-buffer-list nil) (from (with-current-buffer (messages-buffer) (point-max))))
     (save-window-excursion
       (romacs-mail-compose "a@example.org" "s" '(("From" . "me@example.org")))
       (message-send)

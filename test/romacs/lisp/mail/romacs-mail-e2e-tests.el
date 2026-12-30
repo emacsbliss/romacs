@@ -130,16 +130,19 @@
                 (should (eql fts-count 1))))))
       (delete-directory mail-root t))))
 
+(defun romacs-mail-e2e--draft-p (buffer)
+  "Whether BUFFER is a message this test writes."
+  (and (romacs-mail-test-buffers--ours-p buffer) (with-current-buffer buffer (derived-mode-p 'message-mode))))
+
 (defun romacs-mail-e2e--answer-to (command)
   "The headers of the mail COMMAND writes, once it is there."
   (dolist (b (buffer-list))
-    (when (with-current-buffer b (derived-mode-p 'message-mode))
+    (when (romacs-mail-e2e--draft-p b)
       (let ((kill-buffer-query-functions nil)) (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b))))
   (call-interactively command)
   (let (draft)
     (should (romacs-mail-e2e--wait
-             (lambda () (setq draft (seq-find (lambda (b) (with-current-buffer b (derived-mode-p 'message-mode)))
-                                              (buffer-list))))))
+             (lambda () (setq draft (seq-find #'romacs-mail-e2e--draft-p (buffer-list))))))
     (with-current-buffer draft
       (save-restriction
         (message-narrow-to-headers)
@@ -157,7 +160,9 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
     (save-window-excursion (call-interactively #'romacs-mail-tree-show-message)))
   (let (view)
     (should (romacs-mail-e2e--wait
-             (lambda () (setq view (seq-find (lambda (b) (buffer-local-value 'romacs-mail-show--messages b)) (buffer-list))))))
+             (lambda () (setq view (seq-find (lambda (b) (and (romacs-mail-test-buffers--ours-p b)
+                                                             (buffer-local-value 'romacs-mail-show--messages b)))
+                                              (buffer-list))))))
     (unless (eq way 'row) (switch-to-buffer view))))
 
 (ert-deftest romacs-mail-e2e-a-reply-to-mail-just-opened-has-its-headers ()
@@ -226,12 +231,9 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
                                        (and (eq (cdr x) 'error)
                                             (equal (car x) "Send failed · draft kept")))
                                      e2e-toasts)
-                            (cl-some (lambda (b)
-                                       (and (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b))
-                                            (string-match-p
-                                             "refused"
-                                             (or (buffer-local-value 'header-line-format b) ""))))
-                                     (buffer-list))))
+                            (when-let* ((draft (plist-get romacs-mail-send--last-failed :buffer)))
+                              (and (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name draft))
+                                   (string-match-p "refused" (or (buffer-local-value 'header-line-format draft) ""))))))
                      5.0))))
       (when smtp (delete-process smtp))
       (delete-directory mail-root t))))
@@ -605,6 +607,7 @@ The daemon Lisp starts, and the next after a restart, are where Lisp looks."
                                         process-environment))
            (default-directory (file-name-as-directory tmp)) (temporary-file-directory default-directory)
            (romacs-mail-program prog) (romacs-mail-root (expand-file-name "Mail" tmp)) (romacs-mail-accounts nil)
+           (romacs-mail--autostart-timer nil) (romacs-mail--reconnect-timer nil)
            (romacs-mail--conn nil) (romacs-mail--was-connected nil))
       ;; What would be in /tmp is in TMP.
       (cl-letf (((symbol-function 'romacs-service-core-private-ancestors)

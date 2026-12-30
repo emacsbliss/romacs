@@ -34,6 +34,8 @@
 (require 'romacs-mail-tree-format)
 (require 'romacs-mail-tree-rows)
 (require 'romacs-mail-view)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-buffer-test-support))
 
 (defun romacs-mail-tests--make-db (path)
   "Create a fixture SQLite index at PATH matching doc/mail-protocol.org."
@@ -123,7 +125,10 @@ and `fake-toasts'."
                                        process-environment))
           (romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"
                                    :imap "imap.example.org" :smtp "smtp.example.org:587")))
+          (romacs-mail-test-buffers--kept (buffer-list))
+          (message-buffer-list nil) ; Message kills the oldest of these.
           (romacs-mail--conn nil)
+          (romacs-mail--autostart-timer nil)
           (romacs-mail--was-connected nil)
           (romacs-mail--reconnect-timer nil)
           (romacs-mail-send--last-failed nil))
@@ -138,14 +143,7 @@ and `fake-toasts'."
            (romacs-agent-rpc-close fake-peer))
          (when (and fake-server (process-live-p fake-server))
            (delete-process fake-server))
-         (dolist (b (buffer-list))
-           (when (or (string-prefix-p "*romacs-mail" (buffer-name b))
-                     (string-prefix-p "*Mail: " (buffer-name b))
-                     (string-prefix-p "*Message: " (buffer-name b))
-                     (string-prefix-p "*Thread: " (buffer-name b))
-                     (string-prefix-p "*Mail HTML: " (buffer-name b))
-                     (string-prefix-p "*unsent mail" (buffer-name b)))
-             (let ((kill-buffer-query-functions nil)) (kill-buffer b))))
+         (romacs-mail-test-buffers--kill)
          (delete-directory runtime t)))))
 
 (defconst romacs-mail-tests--name-column
