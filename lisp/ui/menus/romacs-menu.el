@@ -14,7 +14,7 @@
 
 (declare-function romacs-click-menu-read "romacs-click-menu" (menu position))
 
-(declare-function rmc--question "rmc" (prompt choices &optional room how))
+(declare-function rmc-read-answer "rmc" (prompt choices read))
 
 ;; What the key reader gives a click bound to a keymap.
 (autoload 'romacs-click-menu "romacs-click-menu" "Show the clicked keymap as a menu." t)
@@ -67,7 +67,7 @@ is free of its words' first ones, then of all its letters, else a digit."
 (defun romacs-menu--ask (question items)
   "Ask QUESTION in the minibuffer, showing ITEMS, a dialog's, and the key
 of each.  The value of the one whose key is typed.  An item's own key is
-that item's, whichever comes first."
+that item's, whichever comes first.  `help-char' says what has no room."
   (require 'rmc)
   (let ((taken (delq nil (mapcar #'romacs-menu--own-key items)))
         (said (string-join (cons (string-trim-right question) (seq-filter #'stringp items)) " "))
@@ -78,7 +78,8 @@ that item's, whichever comes first."
         (push key taken)
         (push (list key (substring-no-properties label) value) answers)))
     (setq answers (nreverse answers))
-    (nth 2 (assq (read-char-from-minibuffer (concat (rmc--question said answers nil 'named) " ") (mapcar #'car answers))
+    (nth 2 (assq (rmc-read-answer said `((help . named) . ,(mapcar (lambda (answer) (take 2 answer)) answers))
+                                  (lambda (asked) (read-char-from-minibuffer asked (mapcar #'car answers))))
                  answers))))
 
 (defun x-popup-dialog (position contents &optional _header)

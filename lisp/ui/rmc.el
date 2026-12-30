@@ -320,7 +320,7 @@ A list of (KEY NAME), and (help . KEY) as in `rmc--help-key'."
 
 (defun rmc--answer-keys (prompt choices show)
   "This minibuffer's keys, but what refuses one says so by CHOICES.
-Without a `help-form' `help-char' has SHOW say what the question hides."
+Where CHOICES have no other help `help-char' has SHOW say what is hidden."
   (let* ((map (make-sparse-keymap)) (keys (current-local-map))
          (refuse (romacs-refusing-command
                   (lambda () (interactive) (delete-minibuffer-contents) (discard-input) (rmc--refuse-key show)))))
@@ -329,29 +329,37 @@ Without a `help-form' `help-char' has SHOW say what the question hides."
                   (when (memq refused '(y-or-n-p-insert-other read-char-from-minibuffer-insert-other))
                     (define-key map (vector 'remap command) refuse)))
                 (lookup-key keys [remap]))
-    (unless help-form
+    (when (and (assq 'help choices) (not help-form))
       (define-key map (vector help-char)
                   (lambda () (interactive)
                     (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room)) prompt choices) (funcall show t)
                       (funcall refuse)))))
     map))
 
+(defvar rmc--dialog-help nil
+  "The help of the dialog about to ask, or nil: (CHOICES HELP-STRING SHOW-HELP).
+They are as `read-multiple-choice' takes them.")
+
 (defun rmc-read-answer (prompt choices read)
   "Call READ, which reads the answer to PROMPT in the minibuffer.
 It takes the prompt to read with, which says CHOICES too, laid out as those of
-`read-multiple-choice'.  Its keys are READ's (`rmc--answer-keys')."
-  (let* ((help (list prompt (and (eq (cdr (assq 'help choices)) 'named) (assq-delete-all 'help (copy-sequence choices)))))
-         (say (rmc--say-in-minibuffer prompt choices)) (depth (1+ (minibuffer-depth))))
-    (rmc--ask-by-help
-     help " *Char Help*" help-char say
-     (lambda (show)
-       (minibuffer-with-setup-hook
-           (:append (lambda ()
-                      (when (= (minibuffer-depth) depth)
-                        (setq rmc--form-help (cons help show))
-                        (when (rmc--card-p) (use-local-map (rmc--answer-keys prompt choices show)))
-                        (rmc--set-up-say show say))))
-         (funcall read (rmc--whole-prompt prompt choices)))))))
+`read-multiple-choice'.  Its keys are READ's (`rmc--answer-keys').  Their
+help is the caller's in `rmc--dialog-help', if any."
+  (pcase-let* ((`(,described ,text ,at-once) rmc--dialog-help) (rmc--dialog-help nil)
+               (plain (assq-delete-all 'help (copy-sequence choices))) (choices (if described plain choices))
+               (help (list prompt (and (eq (cdr (assq 'help choices)) 'named) plain)))
+               (say (rmc--say-in-minibuffer prompt choices)) (depth (1+ (minibuffer-depth)))
+               (ask (lambda (show)
+                      (minibuffer-with-setup-hook
+                          (:append (lambda ()
+                                     (when (= (minibuffer-depth) depth)
+                                       (when (rmc--card-p) (use-local-map (rmc--answer-keys prompt choices show)))
+                                       (if described (rmc--set-up-help show say at-once)
+                                         (setq rmc--form-help (cons help show))
+                                         (rmc--set-up-say show say)))))
+                        (funcall read (rmc--whole-prompt prompt choices))))))
+    (if described (rmc--with-help prompt described text at-once say ask)
+      (rmc--ask-by-help help " *Char Help*" help-char say ask))))
 
 (defun rmc--prompt-width (host column)
   "The pixels that this minibuffer's text has in its layer, HOST.
@@ -685,15 +693,14 @@ SHOW shows the help, first of all with HELP (`rmc--with-help')."
     answer))
 
 (defun read-multiple-choice--short-answers (prompt choices help-string show-help)
-  (let* ((dialog (use-dialog-box-p)) (say (if dialog #'ignore (rmc--say-in-toast prompt choices))))
-    (rmc--with-help
-     prompt choices help-string show-help say
-     (lambda (show)
-       (save-window-excursion
-         (save-excursion
-           (assq (if dialog (rmc--read-with-help show say show-help (lambda () (rmc--read-dialog prompt choices)))
-                   (rmc--ask-with-keys choices say show show-help))
-                 choices)))))))
+  (save-window-excursion
+    (save-excursion
+      (assq (if (use-dialog-box-p)
+                (let ((rmc--dialog-help (list choices help-string show-help))) (rmc--read-dialog prompt choices))
+              (let ((say (rmc--say-in-toast prompt choices)))
+                (rmc--with-help prompt choices help-string show-help say
+                                (lambda (show) (rmc--ask-with-keys choices say show show-help)))))
+            choices))))
 
 (defun read-multiple-choice--long-answers (prompt choices)
   (let ((answer

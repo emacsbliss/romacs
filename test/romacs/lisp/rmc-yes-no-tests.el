@@ -80,5 +80,29 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
     (rmc-yes-no-tests--minibuffer [?n])
     (should (equal rmc-yes-no-tests--history '("n" "y")))))
 
+;; Red when a dialog starts past its question's first line, or hides an answer or the rest.
+(ert-deftest rmc-dialog-says-its-question-from-the-start ()
+  (let* ((help-char ?\C-h) (noninteractive nil) (rmc-tests--rows 60)
+         (files (mapconcat (lambda (n) (format "  Delete `%02d.txt'" n)) (number-sequence 1 12) "\n"))
+         (question (format "Server wants to:\n%s\nProceed? " files))
+         (rmc-tests--asker (lambda (question &rest items) (x-popup-dialog t (cons question items))))
+         (ask (lambda (keys lines &rest dialog)
+                (let ((max-mini-window-height lines)) (apply #'rmc-tests--ask-wide keys dialog))))
+         (shown (lambda (said) (string-trim-right (nth 3 (car (nth 2 said)))))))
+    (let ((said (funcall ask [f8 ?n] 20 question '("Yes" . act) '("No" . skip))))
+      (should (eq (car said) 'skip))
+      (should (equal (funcall shown said) (concat question "|y Yes · n No"))))
+    (let ((said (funcall ask [f8 ?\C-h f8 ?y] 4 question '("Yes" . act) '("No" . skip))))
+      (should (eq (car said) 'act))
+      (should (string-match-p "\\`Server wants to:\n\\(?:.\\|\n\\)*…\\(?:.\\|\n\\)*Proceed\\? *|y Yes · n No · C-h\\(?: help\\)?\\'" (funcall shown said)))
+      (should (string-search files (car (nth 2 (nth 1 (nth 2 said)))))))
+    ;; Answers whose names have no room are told by the help.
+    (let ((said (funcall ask [f8 ?\C-h f8 ?d] 1 "Unsaved" '("Keep all of the changes" . keep) '("Discard all of the changes" . discard)
+                         '("Look at the changes" . look))))
+      (should (eq (car said) 'discard))
+      (should (string-match-p "|k · d · l · C-h\\(?: help\\)?\\'" (funcall shown said)))
+      (should (string-search "Discard all of the changes" (rmc-tests--plain (car (nth 2 (nth 1 (nth 2 said))))))))
+    (should (eq (car (funcall ask [?\C-g] 4 question '("Yes" . act))) 'quit))))
+
 (provide 'rmc-yes-no-tests)
 ;;; rmc-yes-no-tests.el ends here
