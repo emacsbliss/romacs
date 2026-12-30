@@ -56,6 +56,17 @@
               (romacs-list-select-tests--rows))
           (kill-buffer buffer))))))
 
+(ert-deftest romacs-list-select-proced-names-sort-direction ()
+  (save-window-excursion
+    (proced)
+    (unwind-protect
+        (progn
+          (proced-sort-pcpu 1)
+          (should (string-suffix-p "by CPU ascending" mode-name))
+          (proced-sort-pmem -1)
+          (should (string-suffix-p "by memory descending" mode-name)))
+      (kill-buffer))))
+
 (ert-deftest romacs-list-select-stays-through-a-redraw-without-a-command ()
   (save-window-excursion
     (dolist (view `((,#'ibuffer ,(lambda () (ibuffer-update nil t))) (,#'ibuffer ,#'ibuffer-redisplay)
