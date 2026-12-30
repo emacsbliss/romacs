@@ -134,6 +134,11 @@ Without a choice, TAB and the first forward step use the first visible row."
           (with-current-buffer romacs-capf--card
             (romacs-capf--paint room (list nil (propertize "Searching…\n" 'face 'romacs-ui-muted)) nil)))))
 
+(defun romacs-capf--reset-width (rows)
+  "Forget the card's measurements only when ROWS replace the listing."
+  (when (romacs-complete--reset-column rows)
+    (setq romacs-capf--width nil romacs-capf--visible nil)))
+
 (defun romacs-capf--row-changed-p (row)
   "Compare the displayed text of a candidate on both pages.
 Scrolling a new row into view alone must not resize the card."
@@ -246,7 +251,7 @@ Scrolling a new row into view alone must not resize the card."
   (setq romacs-capf--ignored (car answer))
   (with-current-buffer romacs-capf--card
     (let ((rows (alist-get 'romacs-complete--candidates (cdr answer))))
-      (when (romacs-complete--reset-column rows) (setq romacs-capf--width nil))
+      (romacs-capf--reset-width rows)
       ;; Retain the choice by name only.  The new candidate owns its properties.
       (when-let* (((stringp choice)) (index (seq-position rows choice #'equal)))
         (setf (alist-get 'romacs-complete--index (cdr answer)) index)))

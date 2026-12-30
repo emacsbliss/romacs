@@ -8,6 +8,9 @@
 (require 'romacs-agent-log-source)
 (require 'romacs-agent-test-state)
 
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'completion-region-test-support))
+
 (defmacro romacs-agent-complete-ui-tests--draft (&rest body)
   (declare (indent 0))
   `(save-window-excursion
@@ -18,7 +21,8 @@
        (romacs-agent-complete-ui-setup)
        (let ((rows '(("/clear" "new") ("/compact" "compress"))) accepted menu)
          (cl-letf (((symbol-function 'display-graphic-p) #'always)
-                   ((symbol-function 'romacs-capf--room) (lambda () '(0 600 40 3 20 1)))
+                   ;; A tray supplies body columns, row height and inset, fixing its width.
+                   ((symbol-function 'romacs-capf--room) (lambda () '(0 600 40 3 20 1 40 20 0)))
                    ((symbol-function 'romacs-popup-show) (lambda (_ buffer &rest _) (setq menu buffer)))
                    ((symbol-function 'romacs-popup-hide) (lambda (_) (setq menu nil)))
                    ((symbol-function 'romacs-agent-complete-candidates) (lambda (&optional _) rows))
@@ -39,6 +43,32 @@
         (should (equal (buffer-string) "@zqx"))
         (execute-kbd-macro (kbd "RET"))
         (should (equal (buffer-string) "@zqx\n"))))))
+
+(ert-deftest romacs-agent-complete-ui-discovery-width ()
+  "New paths replace the indexing notice.  The same paths keep their width."
+  (with-temp-buffer
+    (setq-local romacs-agent-log--session (romacs-agent--make :cwd "/tmp/"))
+    (let ((chat (current-buffer)))
+      (romacs-capf-tests--with-source
+        (setq-local romacs-agent-composer--chat chat)
+        (romacs-agent-complete-ui-setup)
+        (let ((state (romacs-agent-complete--state))
+              (cache (make-romacs-agent-complete--cache
+                      :key '("/tmp/" . project) :expiry (+ 60 (float-time)) :pending t)))
+          (setf (romacs-agent-complete-state-paths state) cache
+                (romacs-agent-complete-state-exclude state) (buffer-list))
+          (cl-letf (((symbol-function 'display-graphic-p) #'always))
+            (execute-kbd-macro "@")
+            (let ((opening (plist-get (cdr shown) :columns)))
+              (romacs-agent-complete--finish state cache '("src/display/render.rs" "a" "b" "c" "src/") nil 60)
+              (let ((width (plist-get (cdr shown) :columns)))
+                (should (> width opening))
+                (should (string-search "@src/display/render.rs" (with-current-buffer (car shown) (buffer-string))))
+                ;; The last page has a longer note ("directory").
+                (execute-kbd-macro (kbd "C-p"))
+                (should (equal (car (romacs-capf--candidate)) "@src/"))
+                (romacs-agent-complete-refresh)
+                (should (= (plist-get (cdr shown) :columns) width))))))))))
 
 (ert-deftest romacs-agent-complete-ui-font-change ()
   (cl-letf (((symbol-function 'frame-pixel-width) (lambda (&rest _) 820))

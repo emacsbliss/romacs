@@ -39,6 +39,16 @@
 
 (define-error 'file-locked "File is locked" 'file-error)
 
+(defun userlock--ask-edit (edit-keys prompt choices)
+  "Return the key answering PROMPT, or `stale' for an invalidated edit.
+Only EDIT-KEYS in CHOICES continue the edit at its original positions."
+  (let* ((buffer (current-buffer)) (tick (buffer-chars-modified-tick))
+         (key (car (read-multiple-choice prompt choices))))
+    (when (eq buffer (current-buffer))
+      (if (and (memq key edit-keys) (/= tick (buffer-chars-modified-tick)))
+          'stale
+        key))))
+
 ;;;###autoload
 (defun ask-user-about-lock (file opponent)
   "Ask user what to do when he wants to edit FILE but it is locked by OPPONENT.
@@ -53,14 +63,16 @@ in any way you like."
   (when noninteractive
     (signal 'file-locked (list file opponent "Cannot resolve lock conflict in batch mode")))
   (save-window-excursion
-    (pcase (car (condition-case nil
-                    (read-multiple-choice
-                     (format "%s is locked by %s; edit it?" (propertize (file-name-nondirectory file) 'rmc-name t)
-                             (propertize (userlock--short-opponent opponent) 'rmc-name t))
-                     '((?s "steal" "Take the lock")
-                       (?p "proceed" "Leave the lock")
-                       (?q "quit" "Change nothing")))
-                  (quit (setq quit-flag nil))))
+    (pcase (condition-case nil
+               (userlock--ask-edit
+                '(?s ?p)
+                (format "%s is locked by %s; edit it?" (propertize (file-name-nondirectory file) 'rmc-name t)
+                        (propertize (userlock--short-opponent opponent) 'rmc-name t))
+                '((?s "steal" "Take the lock")
+                  (?p "proceed" "Leave the lock")
+                  (?q "quit" "Change nothing")))
+             (quit (setq quit-flag nil)))
+      ('stale (signal 'file-locked (list file opponent "Buffer changed while asking about the edit")))
       (?s t)
       (?p nil)
       (_ (signal 'file-locked (list file opponent))))))
@@ -193,11 +205,13 @@ The buffer in question is current when this function is called."
   "Ask whether to edit this buffer though FILENAME changed on disk.
 Return if so, else signal `file-supersession'."
   (save-window-excursion
-    (pcase (car (read-multiple-choice
-                 (format "%s changed on disk; edit it?" (propertize (file-name-nondirectory filename) 'rmc-name t))
-                 '((?y "edit" "Keep your text")
-                   (?n "cancel" "Change nothing")
-                   (?r "revert" "Load the file"))))
+    (pcase (userlock--ask-edit
+            '(?y)
+            (format "%s changed on disk; edit it?" (propertize (file-name-nondirectory filename) 'rmc-name t))
+            '((?y "edit" "Keep your text")
+              (?n "cancel" "Change nothing")
+              (?r "revert" "Load the file")))
+      ('stale (signal 'file-supersession (list "Buffer changed while asking about the edit" filename)))
       (?y)
       (?r
        ;; Ask for confirmation if buffer modified

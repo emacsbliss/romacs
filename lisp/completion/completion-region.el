@@ -387,8 +387,9 @@ for a retry, or whether the user caused a failure or opened a search."
         (atomic-change-group (completion--replace start stop result))
         (unwind-protect
             (progn
-              (when (eq data (romacs-capf--here))
-                (unless exact (romacs-capf-cancel))
+              ;; A file question can close the card during a successful edit.
+              (when (eq source (current-buffer))
+                (when (and (not exact) (eq data (romacs-capf--here))) (romacs-capf-cancel))
                 (completion-region--callback (plist-get completion-extra-properties :exit-function)
                                              result (if exact 'exact 'finished)))
               (setq done t)
@@ -629,7 +630,7 @@ HINT receives the active choice map or `held' while Return is ignored."
     (unless same (setf (plist-get romacs-capf--properties :romacs-seen) nil))
     (setq completion-region--field field)
     (with-current-buffer romacs-capf--card
-      (when (romacs-complete--reset-column rows) (setq romacs-capf--visible nil))
+      (romacs-capf--reset-width rows)
       (unless same (romacs-complete--fit-scroll))
       (setq romacs-complete--index
             (cond ((or (zerop (length rows)) (eq (nth 2 (aref rows 0)) #'ignore)) -1)

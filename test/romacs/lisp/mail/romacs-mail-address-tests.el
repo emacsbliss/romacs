@@ -45,6 +45,24 @@
         (dolist (prefix '("" "a" "an" "ann")) (romacs-mail-find--people "from" prefix))
         (should (equal notices '("Not private")))))))
 
+(ert-deftest romacs-mail-address-failed-handover ()
+  "Both queued lookups hear the refusal, wherever the daemon retired."
+  (dolist (current '(t nil))
+    (with-temp-buffer
+      (let* ((messages-buffer-name (buffer-name)) (message-log-max t)
+             (old (romacs-mail--conn-make :connecting t))
+             (romacs-mail--conn old) (romacs-mail--was-connected nil))
+        (with-temp-buffer
+          (cl-letf (((symbol-function 'romacs-mail-ensure-runtime-dirs) (lambda () (error "Not private"))))
+            (dolist (prefix '("a" "an")) (romacs-mail-find--people "from" prefix))
+            (should (= (length (romacs-mail--conn-queued old)) 2))
+            (setf (romacs-mail--conn-connecting old) nil (romacs-mail--conn-retiring old) t)
+            (if current (romacs-mail--drop old) (with-temp-buffer (romacs-mail--drop old))))
+          (should (equal (mapcar #'cdr romacs-mail-reader-errors) '("Not private")))
+          (dolist (prefix '("a" "an"))
+            (should (integerp (gethash (cons "from" prefix) romacs-mail-find--people)))))
+        (should (equal (buffer-string) "Not private\n"))))))
+
 (ert-deftest romacs-mail-address-never-filters-the-empty-query ()
   (save-window-excursion
     (with-temp-buffer

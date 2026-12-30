@@ -500,11 +500,7 @@ candidates or if there are multiple matching completions and
          (sort-fn (or (completion-metadata-get md 'cycle-sort-function)
                       (completion-metadata-get md 'display-sort-function)
                       completion-preview-sort-function))
-         (all (let (;; This is somewhat redundant since we also specify
-                    ;; non-nil `lazy-highlight' in
-                    ;; `completion-frontend-properties', but we keep it
-                    ;; for compatibility with backends that do not know
-                    ;; about `completion-frontend-properties' yet.
+         (all (let (;; Keep lazy highlighting for backends that ignore frontend properties.
                     (completion-lazy-hilit t)
                     ;; FIXME: This does not override styles prescribed
                     ;; by the completion category via
@@ -537,8 +533,10 @@ candidates or if there are multiple matching completions and
     (and (consp res)
          (not (functionp res))
          (seq-let (beg end table &rest plist) res
-           (or (when-let* ((data (completion-preview--try-table
-                                  table beg end plist)))
+           ;; Output during the lookup can invalidate both bounds and edits.
+           (or (when-let* ((tick (buffer-chars-modified-tick))
+                           (data (completion-preview--try-table table beg end plist))
+                           ((= tick (buffer-chars-modified-tick))))
                  `(,(+ beg (length (car data))) ,end ,plist ,@data))
                (unless (eq 'no (plist-get plist :exclusive))
                  ;; Return non-nil to exclude other capfs.
@@ -694,24 +692,24 @@ Beyond moving point, FUN should not modify the current buffer."
          (aft (completion-preview--get 'after-string))
          (eoc (+ end (length aft))))
     ;; Keep the region active for shift selection.
-    (let ((deactivate-mark nil) kept)
+    (let ((deactivate-mark nil) rollback)
       (catch 'abort-atomic-change
         (unwind-protect
             (atomic-change-group
               (let ((change-group (prepare-change-group)))
                 (save-excursion
                   (goto-char end)
-                  (insert-and-inherit (substring-no-properties aft)))
+                  (insert-and-inherit (substring-no-properties aft))
+                  (setq rollback t))
                 (apply fun args)
                 ;; Roll back an empty move without leaving a no-op undo entry.
                 (unless (< end (point)) (throw 'abort-atomic-change nil))
                 (delete-region (min (point) eoc) eoc)
                 (undo-amalgamate-change-group change-group)
-                (setq kept t)))
-          ;; Rollback advances the tick even when motion signalled.
-          (when (and (not kept) completion-preview--overlay)
+                (setq rollback nil)))
+          ;; Only our own rollback accounts for a new tick after a failed move.
+          (when (and rollback completion-preview--overlay)
             (overlay-put completion-preview--overlay 'revision (buffer-chars-modified-tick))))))
-    ;; Cleanup.
     (cond
      ;; If we kept the entire completion candidate, call :exit-function.
      ((<= eoc (point))
