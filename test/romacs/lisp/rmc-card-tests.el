@@ -112,7 +112,7 @@
 (defvar romacs-layer--question)
 
 ;; Red when a question whose layout fails as it comes back stays dim or away
-;; while it takes the keys.
+;; while it takes the keys, or is laid out for another that changed no room.
 (ert-deftest rmc-question-is-back-without-a-layout ()
   (let ((choices '((?y "yes") (?n "no"))) (inhibit-message t))
     (with-temp-buffer
@@ -125,21 +125,33 @@
                  (shown (lambda () (list cursor-type (mapcar (lambda (over) (list (overlay-get over 'before-string) (overlay-get over 'after-string)))
                                                              (overlays-in (point-min) (point-max))))))
                  (live (progn (funcall say 'full) (funcall shown))))
-        (funcall say 'same 'under)
-        (should-not cursor-type)
-        (cl-letf (((symbol-function 'rmc--prompt-room) (lambda (&rest _) (error "No room"))))
-          (should-error (funcall say 'same)))
-        (should (equal-including-properties (funcall shown) live))))
+        (dolist (moved '(nil t))
+          (funcall say 'same 'under)
+          (when moved (funcall say 'full 'under))
+          (should-not cursor-type)
+          (cl-letf (((symbol-function 'rmc--prompt-room) (lambda (&rest _) (error "No room"))))
+            (if moved (should-error (funcall say 'same)) (funcall say 'same)))
+          (should (equal-including-properties (funcall shown) live)))))
     (cl-letf* (((symbol-function 'rmc--card-p) #'ignore) (romacs-layer--question nil)
                ((symbol-function 'romacs-layer-question) (lambda (text) (setq romacs-layer--question text)))
                (say (rmc--say-in-toast "Outer?" choices))
                (live (progn (funcall say nil) romacs-layer--question)))
       (should live)
-      (funcall say 'same 'under)
-      (should-not romacs-layer--question)
-      (cl-letf (((symbol-function 'rmc--question) (lambda (&rest _) (error "No room"))))
-        (should-error (funcall say 'same)))
-      (should (equal romacs-layer--question live)))))
+      (dolist (moved '(nil t))
+        (funcall say 'same 'under)
+        (when moved (funcall say 'full 'under))
+        (should-not romacs-layer--question)
+        (cl-letf (((symbol-function 'rmc--question) (lambda (&rest _) (error "No room"))))
+          (if moved (should-error (funcall say 'same)) (funcall say 'same)))
+        (should (equal romacs-layer--question live)))
+      ;; The same words asked in its recursive edit are not its own.
+      (romacs-layer-question nil)
+      (let ((other (rmc--say-in-toast "Outer?" choices)))
+        (funcall other nil)
+        (let ((theirs romacs-layer--question))
+          (funcall say 'full 'under)
+          (funcall say 'same)
+          (should (eq romacs-layer--question theirs)))))))
 
 ;; Red when a trace is as heavy as the question, or its first line is not.
 (ert-deftest rmc-tall-question-stresses-what-it-asks ()
