@@ -252,11 +252,15 @@ AT is where the cursor is in it while it is typed.  WIDTH and UNEVEN are
 
 ;;;; Typing it
 
+(defun library-ui-search-words (&optional bounds)
+  "Words offered at point.  With BOUNDS return (START END WORDS) in the input."
+  (let ((answer (library-ui-search--ask (minibuffer-contents-no-properties) (- (point) (minibuffer-prompt-end)))))
+    (if bounds answer (nth 2 answer))))
+
 (defun library-ui-search--typed-keys ()
   "The commands of this minibuffer to know where the cursor is, each with what
 it does."
-  (let ((offered (length (nth 2 (library-ui-search--ask (minibuffer-contents-no-properties)
-                                                        (- (point) (minibuffer-prompt-end)))))))
+  (let ((offered (length (library-ui-search-words))))
     `(,@(and (> offered 0) '((romacs-complete-insert . "complete")))
       (exit-minibuffer . "keep") (abort-minibuffers . "cancel") (minibuffer-keyboard-quit . "cancel")
       ,@(and (> offered 1) '((next-line . "next") (previous-line . "previous"))))))
@@ -323,10 +327,11 @@ the blanks in its boxes."
     (setq library-ui-search--ignored (library-ui-search--words text ignored))
     (* 2 (seq-count (lambda (part) (nth 2 part)) parts))))
 
-(defun library-ui-search-read (text show hint)
+(defun library-ui-search-read (text show hint &optional keys)
   "Read a search over the search line of the selected window, TEXT at first,
 calling SHOW with it and where the cursor is in it, each time that changes.
-HINT returns what the line says while there is none."
+HINT returns what the line says while there is none.
+KEYS, if given, returns the commands to show while typing."
   (setq library-ui-search--asked nil library-ui-search--sources nil)
   (let ((screen (current-buffer)))
     (minibuffer-with-setup-hook
@@ -335,7 +340,7 @@ HINT returns what the line says while there is none."
           ;; Said once this prompt has its place, whose width it needs.
           (setq library-ui-search--count (buffer-local-value 'library-ui-search--count screen)))
       (romacs-ui-field-read #'library-ui-search--table 'library-ui-search-history text
-                            :keys #'library-ui-search--typed-keys :changed show
+                            :keys (or keys #'library-ui-search--typed-keys) :changed show
                             :draw #'library-ui-search--draw-text :note #'library-ui-search--typed-note
                             :hint (lambda ()
                                     (setq library-ui-search--ignored nil)
