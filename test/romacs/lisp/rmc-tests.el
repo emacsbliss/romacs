@@ -52,14 +52,16 @@ What is hidden is not in it, the strings are."
   (list (mapcar #'window-edges (window-list nil 'no-minibuffer)) (selected-window) (rmc-tests--cards)
         (and (minibufferp) (rmc-tests--plain (rmc-tests--shown)))))
 
+(defvar rmc-tests--asker #'read-multiple-choice "What asks the questions.")
+
 (defun rmc-tests--ask (keys &rest question)
-  "Type KEYS at QUESTION, the arguments of `read-multiple-choice'.
+  "Type KEYS at QUESTION, the arguments of `rmc-tests--asker'.
 Return (ANSWER BEFORE DURING AFTER), the last three `rmc-tests--state':
 DURING those at each <f8>, the oldest first."
   (let ((map (make-sparse-keymap)) (old (current-global-map)) (body (symbol-function 'window-body-width)) answer before during)
     (set-keymap-parent map old)
     (define-key map [f7] (lambda () (interactive)
-                           (setq answer (condition-case nil (apply #'read-multiple-choice question) (quit 'quit)))))
+                           (setq answer (condition-case nil (apply rmc-tests--asker question) (quit 'quit)))))
     (define-key map [f8] (lambda () (interactive) (push (rmc-tests--state) during)))
     (save-window-excursion
       (delete-other-windows)
@@ -760,6 +762,28 @@ The card is back as its own question is read on, however the other ended."
   (dolist (key '(?\r ?\n))
     (should (equal (car (car (rmc-tests--ask (vector key ?n) "Kill it?" '((?y "yes") (?n "no"))))) ?n)))
   (should (equal (caar (rmc-tests--ask [?\r] "Kill it?" '((?\r "yes") (?n "no")))) ?\r)))
+
+;; Red when a caller's `help-form' splits a window for its help.
+(ert-deftest rmc-help-form-is-a-card-by-its-question ()
+  "It moves no window, turns its pages, waits while another question asks and
+goes with an answer or a quit."
+  (let ((map (current-global-map)) (help-form '(concat "one\n" "two\nthree")) (help-char ?\C-h) (rmc-tests--rows 2) (noninteractive nil))
+    (define-key map [f9] (lambda () (interactive) (let ((help-form "Within")) (y-or-n-p "Inner?"))))
+    (unwind-protect
+        (pcase-dolist (`(,rmc-tests--asker . ,question) '((y-or-n-p "Take it?") (read-char-choice "Take it?" (?y ?n))))
+          (dolist (end `((?n . ,(and (eq rmc-tests--asker 'read-char-choice) ?n)) (?\C-g . quit)))
+            (pcase-let* ((`(,answer ,before ,during ,after)
+                          (apply #'rmc-tests--ask (vector 'f8 ?\C-h 'f8 ?\C-h 'f8 'f9 'f8 ?\C-h 'f8 ?y 'f8 (car end)) question))
+                         (cards (mapcar #'caddr during)))
+              (should (equal answer (cdr end)))
+              (should (equal after before))
+              (should (equal (mapcar #'car during) (make-list 6 (car before))))
+              (should (equal (nth 0 cards) nil))
+              (should (string-match-p "\\`one\n1/3 · C-h next" (car (nth 1 cards))))
+              (should (string-match-p "\\`two\n2/3" (car (nth 2 cards))))
+              (should (equal (nthcdr 3 cards) `(nil ("Within") ,(nth 2 cards))))
+              (should-not (or rmc--asking (get-buffer " *Char Help*"))))))
+      (define-key map [f9] nil))))
 
 (provide 'rmc-tests)
 ;;; rmc-tests.el ends here

@@ -58,19 +58,15 @@ CHAR comes before a NAME without it, and where it is a special character."
 one of them, or nil where both are."
   (seq-find (lambda (key) (not (assq key choices))) (list ?? help-char)))
 
-(defun rmc--with-help (prompt choices help-string show-help say ask)
-  "Call ASK with a function that shows the help, and remove the help after.
-It is what CHOICES do, then HELP-STRING unless blank, which stands alone
-where no choice has a description.  It is in a buffer of this question
-alone, which SHOW-HELP names if it is a string.  On a display with layers it
-is a card; else a message, which PROMPT heads.  The function takes whether to
-turn to the next page, or `again' for the card put away while another asked,
-or `refused' for that and to say that a key was no choice.
-SAY, as in `rmc--card', is called when the room of the question changes too."
-  (let* ((name (if (stringp show-help) show-help "*Multiple Choice Help*"))
-         (text (and (stringp help-string) (not (string-blank-p help-string)) help-string))
-         (help `(,prompt ,(and (or (not text) (seq-some #'caddr choices)) choices) . ,text))
-         buffer aside
+(defun rmc--open-help (help name key say)
+  "Return (SHOW . END), which show HELP by the question asked now and end that.
+HELP, KEY and SAY are as in `rmc--card'.  It is in a buffer of this question
+alone, named by NAME.  On a display with layers it is a card; else a message.
+SHOW takes whether to turn to the next page, or `again' for the card put away
+while another asked, or `refused' for that and to say that a key was no
+choice.  SAY is called when the room of the question changes too."
+  (let* (buffer
+         aside
          (stands (lambda () (and (buffer-live-p buffer) (romacs-popup-kind-p 'card buffer))))
          (show (lambda (&optional turn)
                  (if (memq turn '(again refused))
@@ -80,20 +76,51 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
                                 (rmc--refuse-in-card (funcall say nil (if (rmc--card-foot card) 'foot t)) card))))
                    (if (not (rmc--card-p)) (message "%s" (string-join (rmc--help-lines help 80) "\n"))
                      (unless (buffer-live-p buffer) (setq buffer (generate-new-buffer name)))
-                     (rmc--show-card buffer help (rmc--help-key choices) say turn)))
+                     (rmc--show-card buffer help key say turn)))
                  (setq aside nil)))
          (draw (lambda () (if (funcall stands) (rmc--draw-card buffer) (funcall say 'full))))
          (hide (lambda () (when (funcall stands) (setq aside t) (rmc--hide-card buffer))))
          (end (progn (rmc--make-way) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
-    (unwind-protect (funcall ask show)
-      (funcall end)
-      (when (buffer-live-p buffer)
-        ;; Answered: nothing says the question again.
-        (with-current-buffer buffer (setq rmc--card nil))
-        ;; Asked until its card has gone: the toasts that kept off it move back.
-        (when (rmc--card-p)
-          (let ((romacs-layer--question (or romacs-layer--question t))) (romacs-popup-hide buffer)))
-        (let ((kill-buffer-quit-windows t)) (kill-buffer buffer))))))
+    (cons show (lambda ()
+                 (funcall end)
+                 (when (buffer-live-p buffer) (rmc--close-card buffer))))))
+
+(defun rmc--close-card (buffer)
+  "Remove BUFFER, a card's: its question is answered, and nothing says it again."
+  (with-current-buffer buffer (setq rmc--card nil))
+  ;; Asked until its card has gone: the toasts that kept off it move back.
+  (when (rmc--card-p)
+    (let ((romacs-layer--question (or romacs-layer--question t))) (romacs-popup-hide buffer)))
+  (let ((kill-buffer-quit-windows t)) (kill-buffer buffer)))
+
+(defun rmc--with-help (prompt choices help-string show-help say ask)
+  "Call ASK with a function that shows the help, and remove the help after.
+It is what CHOICES do, then HELP-STRING unless blank, which stands alone
+where no choice has a description.  SHOW-HELP names its buffer if it is a
+string, and PROMPT heads it as a message.  The function and SAY are as in
+`rmc--open-help'."
+  (pcase-let* ((text (and (stringp help-string) (not (string-blank-p help-string)) help-string))
+               (help `(,prompt ,(and (or (not text) (seq-some #'caddr choices)) choices) . ,text))
+               (name (if (stringp show-help) show-help "*Multiple Choice Help*"))
+               (`(,show . ,end) (rmc--open-help help name (rmc--help-key choices) say)))
+    (unwind-protect (funcall ask show) (funcall end))))
+
+(defvar-local rmc--form-help nil
+  "What shows the `help-form' of the question this minibuffer asks, or nil.")
+
+(defun rmc-help-form (text)
+  "Show TEXT, a `help-form''s, in a card by the question this minibuffer asks.
+Called again it turns to the card's next page.  The card goes with the
+question.  Return nil, with nothing shown, where no minibuffer asks or no
+card can show."
+  (when (and (minibufferp nil t) (rmc--card-p))
+    (unless rmc--form-help
+      (pcase-let ((`(,show . ,end) (rmc--open-help `(nil nil . ,text) " *Char Help*" help-char #'ignore)))
+        (setq rmc--form-help show)
+        (add-hook 'post-command-hook (lambda () (funcall show 'again)) nil t)
+        (add-hook 'minibuffer-exit-hook (lambda () (setq rmc--form-help nil) (funcall end)) nil t)))
+    (funcall rmc--form-help t)
+    t))
 
 (defun rmc--refit-prompt (buffer)
   "Give the prompt in BUFFER the rows it needs now, no more."
