@@ -20,9 +20,25 @@
 (defvar romacs-mcp--deferred)
 
 (defconst romacs-agent-mail-core-tests--tools
-  '("mail_attachment" "mail_contacts" "mail_draft" "mail_read" "mail_search"
-    "mail_send" "mail_status" "mail_sync" "mail_tag")
-  "The mail tools, in the order a client is told of them.")
+  (let ((filters '("query" "from" "to" "subject" "text" "tags:list" "exclude_tags:list" "folder" "account" "date"
+                   "unread:boolean" "flagged:boolean" "include_excluded:boolean"))
+        (draft '("mode:compose|reply|reply_all|forward" "thread" "message" "message_id" "from" "to:list" "cc:list" "bcc:list"
+                 "subject" "body" "quote:boolean" "attachments:list" "sign:boolean" "encrypt:boolean" "headers:object")))
+    `(("mail_attachment" nil "message" "message_id" "part:integer" "name" "save_to" "include_text:boolean" "max_chars:integer")
+      ("mail_contacts" t "query" "limit:integer")
+      ("mail_draft" nil "action:create|list|get|update|discard" "draft" "show:boolean" ,@draft)
+      ("mail_read" t "thread" "message" "message_id" "mode:messages|tree" "filter" "query" "unread_only:boolean"
+       "decrypt:boolean" "max_body_chars:integer" "limit:integer" "offset:integer" "show:boolean")
+      ("mail_search" t ,@filters "has_attachment:boolean" "hits:boolean" "count_only:boolean" "limit:integer" "offset:integer"
+       "show:boolean")
+      ("mail_send" nil "draft" "dry_run:boolean" ,@draft)
+      ("mail_status" t)
+      ("mail_sync" nil "account" "dry_run:boolean")
+      ("mail_tag" nil "thread" "threads:list" "message" "messages:list" "message_id" "seen:list"
+       "action:archive|mark_read|mark_unread|flag|unflag|spam|not_spam|delete|undelete|mute|unmute"
+       "add:list" "remove:list" "shown:boolean" "dry_run:boolean" ,@filters)))
+  "The mail tools as a client is told of them: (NAME READ-ONLY ARGUMENT...).
+An ARGUMENT that is no string has its type or choices after a colon.")
 
 (defun romacs-agent-mail-core-tests--table (&rest pairs)
   "The JSON object of PAIRS."
@@ -107,21 +123,31 @@ this stay out of it."
 
 ;;; What a client is told
 
+(defun romacs-agent-mail-core-tests--argument (name schema)
+  "The argument NAME of SCHEMA as `romacs-agent-mail-core-tests--tools' has it."
+  (let ((type (cond ((gethash "enum" schema) (string-join (gethash "enum" schema) "|"))
+                    ((length= (gethash "anyOf" schema) 2) "list")
+                    ((gethash "anyOf" schema) (gethash "type" (aref (gethash "anyOf" schema) 0)))
+                    (t (gethash "type" schema)))))
+    (if (equal type "string") name (concat name ":" type))))
+
 (ert-deftest romacs-agent-mail-core-tools-are-described ()
-  "All of a fresh Romacs's tools are listed, and those that only read mail say so."
+  "A client is told each mail tool once, all it takes, and whether it only reads."
   ;; Clients of the session that runs this are not told that its tools changed.
   (let* ((romacs-mcp--peers nil) (romacs-mcp--catalog-cache nil) (romacs-mcp-full-access t)
-         (tools (append (romacs-mcp--tool-list) nil))
+         (tools (append (romacs-mcp--tool-list) nil)) (names (mapcar (lambda (tool) (gethash "name" tool)) tools))
          (mail (cl-remove-if-not (lambda (tool) (string-prefix-p "mail_" (gethash "name" tool))) tools)))
-    (should (= 89 (length tools) (length (delete-dups (mapcar (lambda (tool) (gethash "name" tool)) tools)))))
-    (should (equal romacs-agent-mail-core-tests--tools (mapcar (lambda (tool) (gethash "name" tool)) mail)))
-    (dolist (tool mail)
-      (let ((schema (gethash "inputSchema" tool)) (name (gethash "name" tool)))
-        (ert-info (name :prefix "Tool: ")
+    (should (equal names (seq-uniq names)))
+    (should (equal (mapcar #'car romacs-agent-mail-core-tests--tools) (mapcar (lambda (tool) (gethash "name" tool)) mail)))
+    (cl-loop
+     for tool in mail for (name read-only . arguments) in romacs-agent-mail-core-tests--tools
+     for schema = (gethash "inputSchema" tool) for notes = (gethash "annotations" tool)
+     do (ert-info (name :prefix "Tool: ")
           (should (equal '("object" :false []) (mapcar (lambda (key) (gethash key schema)) '("type" "additionalProperties" "required"))))
-          (should (equal "string" (gethash "type" (gethash "instance" (gethash "properties" schema)))))
-          (should (eq (and (member name '("mail_status" "mail_search" "mail_read" "mail_contacts")) t)
-                      (and (gethash "annotations" tool) (gethash "readOnlyHint" (gethash "annotations" tool))))))))))
+          (should (equal (cons "instance" arguments)
+                         (cl-loop for key being the hash-keys of (gethash "properties" schema) using (hash-values value)
+                                  collect (romacs-agent-mail-core-tests--argument key value))))
+          (should (eq read-only (and notes (gethash "readOnlyHint" notes))))))))
 
 (ert-deftest romacs-agent-mail-core-calls-wait-as-long-as-their-work-takes ()
   "A call that reaches a mail server gets longer, and one meant for another
