@@ -722,11 +722,23 @@ The card is back as its own question is read on, however the other ended."
         (ignore-errors (rmc-tests--ask [?? ?n] "Which?" rmc-tests--choices)))
       (should (equal (funcall hooks) before)))))
 
-(ert-deftest rmc-help-in-batch-needs-no-layers ()
-  "A key that is no choice, after the help, asks again with no layer code loaded."
-  (cl-letf (((symbol-function 'romacs-popup-kind-p) nil))
-    (let ((read-char-choice-use-read-key t) (unread-command-events (list ?? ?z ?n)))
-      (should (eq (car (read-multiple-choice "Which?" rmc-tests--choices)) ?n)))))
+;; Red when a question calls what only a display has loaded; this file loads it too.
+(ert-deftest rmc-asks-in-a-batch-run-of-its-own ()
+  "The help, a key that is no choice and an answer, with nothing else loaded."
+  (with-temp-buffer
+    (let ((form '(let ((read-char-choice-use-read-key t) (unread-command-events (list ?? ?z ?n)))
+                   (message "Answer %s" (cadr (read-multiple-choice "Which?" '((?y "yes" "Do it") (?n "no")) "More"))))))
+      (should (eql 0 (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                                   "--batch" "-Q" "--eval" (prin1-to-string form))))
+      (should (string-search "Answer no" (buffer-string))))))
+
+;; Red when fitting tries one column at a time: over a second for 400 lines.
+(ert-deftest rmc-long-question-is-fitted-in-few-tries ()
+  (let ((tries 0) (lay (symbol-function 'rmc--lay-out)))
+    (cl-letf (((symbol-function 'rmc--lay-out) (lambda (&rest args) (cl-incf tries) (apply lay args))))
+      (let ((said (rmc--question (apply #'concat (make-list 400 "ab\n")) rmc-tests--choices '(80 8))))
+        (should (<= (length (split-string said "\n")) 8))
+        (should (< tries 15))))))
 
 (provide 'rmc-tests)
 ;;; rmc-tests.el ends here

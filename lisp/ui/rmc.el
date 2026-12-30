@@ -28,7 +28,7 @@
 
 (require 'rmc-card)
 
-(declare-function romacs-layer--toast-width "romacs-layer-text" (string))
+(autoload 'romacs-truncate-middle "romacs-truncate")
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
 (declare-function romacs-complete--prompt-follow "romacs-complete" (buffer))
 (declare-function romacs-complete--prompt-room "romacs-complete-panel" (frame))
@@ -192,6 +192,16 @@ answer's text, holds both.  Else in the mark alone, or in neither if REFUSED is
   "Whether ROWS rows of COLUMNS hold TEXT."
   (not (length> (rmc--card-rows (split-string text "\n") columns) rows)))
 
+(defun rmc--most (fits most)
+  "MOST if FITS, a predicate, holds for it, else a smaller number that does.
+It is by a boundary, found by halves, or 1."
+  (if (or (<= most 1) (funcall fits most)) most
+    (let ((low 1) (high most))
+      (while (> (- high low) 1)
+        (let ((middle (/ (+ low high) 2)))
+          (if (funcall fits middle) (setq low middle) (setq high middle))))
+      low)))
+
 (defun rmc--prompt-room ()
   "The (COLUMNS ROWS) a question in this minibuffer can have, in its font.
 A card open by it is as wide, and takes none of the rows."
@@ -277,9 +287,9 @@ say: `alone' no key, `named' all but the help's, `keys' those without names, or
     (add-face-text-property 0 (length question) 'minibuffer-prompt t question)
     (if (not columns)
         (concat question " " (propertize " " 'cursor t) (car (rmc--item-rows (caar (rmc--ways choices how)) most-positive-fixnum)))
-      (cl-loop for cut = question then (romacs-truncate-middle question width)
-               for width downfrom (min (string-width question) (* columns rows)) to 1
-               until (rmc--fits-p (funcall lay cut 'full) columns rows) finally return (funcall lay cut how)))))
+      (let* ((cut (lambda (width) (romacs-truncate-middle question width)))
+             (fits (lambda (width) (rmc--fits-p (funcall lay (funcall cut width) 'full) columns rows))))
+        (funcall lay (funcall cut (rmc--most fits (min (string-width question) (* columns rows)))) how)))))
 
 ;;;###autoload
 (defun read-multiple-choice (prompt choices &optional help-string show-help

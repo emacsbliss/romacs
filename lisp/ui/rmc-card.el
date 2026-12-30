@@ -25,9 +25,9 @@
 
 ;;; Code:
 
-(declare-function romacs-layer--toast-line "romacs-layer-text" (line columns most))
-(declare-function romacs-layer--toast-width "romacs-layer-text" (string))
-(declare-function romacs-layer--untab "romacs-layer-text" (line))
+;; A question measures its text without layers too, in batch.
+(dolist (function '(romacs-layer--toast-line romacs-layer--toast-width romacs-layer--untab))
+  (autoload function "romacs-layer-text"))
 (declare-function romacs-chrome-bottom "romacs-chrome" (&optional frame except))
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
 (declare-function romacs-chrome-top "romacs-chrome" (&optional frame))
