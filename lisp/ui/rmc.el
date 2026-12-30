@@ -21,6 +21,9 @@
 
 ;;; Commentary:
 
+;; A question answered with one key.  Its help is a card by it, which
+;; changes no window; without layers it is a window at the bottom.
+
 ;;; Code:
 
 (defun rmc--add-key-description (elem)
@@ -59,11 +62,9 @@
              (substring name (1+ pos)))))))
     (cons char altered-name)))
 
-(defun rmc--show-help (prompt help-string show-help choices altered-names)
-  (let* ((buf-name (if (stringp show-help)
-                       show-help
-                     "*Multiple Choice Help*"))
-         (buf (get-buffer-create buf-name))
+(defun rmc--show-window (buf prompt help-string choices)
+  "Show HELP-STRING, or what CHOICES do under PROMPT, in a window of BUF."
+  (let* ((altered-names (mapcar #'rmc--add-key-description choices))
          ;; Show non-selected resized Help window at bottom.
          (help-window-select nil)
          (display-buffer-base-action
@@ -126,8 +127,208 @@
                                   0)
 			     ?\s))
                     (insert line "\n"))
-                  (forward-line 1))))))))
-    buf))
+                  (forward-line 1))))))))))
+
+;;;; The help in a card by the question
+
+(declare-function romacs-chrome-bottom "romacs-chrome" (&optional frame except))
+(declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
+(declare-function romacs-chrome-top "romacs-chrome" (&optional frame))
+(declare-function romacs-layer--toast-line "romacs-layer-text" (line columns most))
+(declare-function romacs-layer--toast-width "romacs-layer-text" (string))
+(declare-function romacs-layer--untab "romacs-layer-text" (line))
+(declare-function romacs-layer--box "romacs-layer-text" (frame))
+(declare-function romacs-layer--frame-of "romacs-layer" (buffer &optional root))
+(declare-function romacs-layer--question-p "romacs-layer" (toast))
+(declare-function romacs-layer-text-size "romacs-layer" (buffer columns lines &optional root))
+(declare-function romacs-layer-question "romacs-layer" (text))
+(declare-function romacs-layer-toast "romacs-layer" (text &optional kind))
+(declare-function romacs-popup--padding "romacs-popup" (kind))
+(declare-function romacs-popup-clear-drawers "romacs-popup-view" (root left width))
+(declare-function romacs-popup-hide "romacs-popup" (buffer))
+(declare-function romacs-popup-kind-p "romacs-popup" (kind buffer))
+(declare-function romacs-popup-room "romacs-popup" (kind))
+(declare-function romacs-popup-show "romacs-popup" (kind buffer &rest args))
+(defvar romacs-layer--question)
+(defvar romacs-layer--toasts)
+
+(defconst rmc--card-gap 8 "Pixels between a question and the card by it.")
+
+(defvar-local rmc--card nil
+  "What this buffer's card says, (HELP KEY PAGE): a string or the choices,
+the key that turns its pages, and the page shown.")
+
+(defun rmc--card-p ()
+  "Whether help shows in a card: on a display with layers."
+  (and (display-graphic-p) (require 'romacs-popup nil t)))
+
+(defun rmc--choice-lines (choices columns)
+  "What CHOICES do: a line each of the key, the name and the description.
+Descriptions start in one column, at most half of COLUMNS from the left,
+where a long one goes on."
+  (let* ((widest (lambda (strings) (apply #'max 0 (mapcar #'string-width strings))))
+         (pad (lambda (string to) (concat string (make-string (max 0 (- to (string-width string))) ?\s))))
+         (key (lambda (choice) (key-description (vector (car choice)))))
+         (names (+ 2 (funcall widest (mapcar key choices))))
+         (texts (min (/ columns 2) (+ names 2 (funcall widest (mapcar #'cadr (seq-filter #'caddr choices)))))))
+    (mapcar (lambda (choice)
+              (let ((named (concat (funcall pad (propertize (funcall key choice) 'face 'romacs-popup-key) names) (cadr choice)))
+                    (text (caddr choice)))
+                (propertize (if text (concat (funcall pad named (- texts 2)) "  " (propertize text 'face 'romacs-ui-muted))
+                              named)
+                            'wrap-prefix (make-string (if text texts names) ?\s))))
+            choices)))
+
+(defun rmc--card-rows (help columns)
+  "HELP, a string or the choices, as rows of at most COLUMNS."
+  (mapcan (lambda (line) (romacs-layer--toast-line (romacs-layer--untab line) columns nil))
+          (if (stringp help) (split-string (string-trim-right help) "\n")
+            (rmc--choice-lines help columns))))
+
+(defun rmc--card-page (rows page most key)
+  "PAGE of ROWS, all of them where MOST hold them.
+Else its last row counts the pages and names KEY, which turns them, where
+MOST leaves a row for that."
+  (if (not (length> rows most)) rows
+    (let* ((body (max 1 (1- most))) (pages (seq-partition rows body)) (count (length pages))
+           (page (mod page count)) (shown (nth page pages)))
+      (append shown (make-list (- body (length shown)) "")
+              (when (> most 1)
+                (list (concat (propertize (format "%d/%d · " (1+ page) count) 'face 'romacs-ui-muted)
+                              (propertize (key-description (vector key)) 'face 'romacs-popup-key)
+                              (propertize (if (< (1+ page) count) " next" " first") 'face 'romacs-ui-muted))))))))
+
+(defun rmc--boxes (root)
+  "The boxes on ROOT of the question and of the prompt it was asked in.
+A question with a toast of its own can have one, else nil.  Else it is in the
+minibuffer's layer or, with none, the middle of ROOT's top."
+  (let* ((toast (seq-some (lambda (toast) (and (romacs-layer--question-p toast) (romacs-layer--frame-of (car toast) root)))
+                          romacs-layer--toasts))
+         (host (romacs--minibuffer-host root))
+         (boxes (mapcar #'romacs-layer--box (seq-filter (lambda (frame) (and frame (frame-visible-p frame))) (list toast host)))))
+    (or boxes
+        (let ((middle (/ (frame-native-width root) 2)) (top (romacs-chrome-top root)))
+          (list (list middle top middle top))))))
+
+(defun rmc--card-place (question prompt room edges line rows)
+  "Where a card of ROWS goes by QUESTION: (BELOW . MOST), or nil for nowhere.
+MOST is the rows it may have there, each LINE pixels, between EDGES pixels
+of its own.  QUESTION and PROMPT, one in the card's way that waits or nil,
+are boxes; ROOM is the (TOP . BOTTOM) between the frame's chrome.
+QUESTION is never covered.  Where neither side has two rows clear of
+PROMPT, the card goes over PROMPT."
+  (pcase-let* ((`(,_ ,top ,_ ,bottom) question) (`(,ceiling . ,floor) room)
+               (`(,_ ,start ,_ ,end) (or prompt (list 0 0 0 0)))
+               (least (min 2 rows))
+               (fit (lambda (pixels) (/ (max 0 (- pixels edges)) line)))
+               (under (lambda (floor) (funcall fit (- floor bottom (* 2 rmc--card-gap)))))
+               (over (lambda (ceiling) (funcall fit (- top rmc--card-gap ceiling))))
+               (clear-under (funcall under (if (< top start) (min floor start) floor)))
+               (clear-over (funcall over (if (< top start) ceiling (max ceiling end))))
+               (clear (max clear-under clear-over)))
+    (cond ((<= rows clear-under) (cons t clear-under))
+          ((>= clear least) (cons (>= clear-under clear-over) clear))
+          ((>= (funcall under floor) least) (cons t least))
+          ((>= (funcall over 0) least) (cons nil least))
+          ((> clear 0) (cons (>= clear-under clear-over) 1)))))
+
+(defun rmc--draw-card (buffer)
+  "Show BUFFER's `rmc--card' by the question, at least as wide.
+It goes below where it fits or where there is no more room above, and
+hides where it has no room (`rmc--card-place')."
+  (pcase-let*
+      ((`(,help ,key ,page) (buffer-local-value 'rmc--card buffer))
+       (root (romacs-chrome-root-frame)) (cw (frame-char-width root)) (ch (frame-char-height root))
+       (edges (* 2 (romacs-popup--padding 'card)))
+       (`(,(and question `(,left ,top ,right ,bottom)) ,prompt) (rmc--boxes root))
+       ;; A window's last column is its continuation glyph's.
+       (rows (rmc--card-rows help (max 1 (1- (car (romacs-popup-room 'card))))))
+       (room (cons (romacs-chrome-top root) (romacs-chrome-bottom root (romacs--minibuffer-host root))))
+       ;; As wide on every page.
+       (width (max (- right left) (+ edges (* cw (1+ (apply #'max (mapcar #'romacs-layer--toast-width rows)))))))
+       (left (max 0 (min (/ (- (+ left right) width) 2) (- (max right (- (frame-native-width root) rmc--card-gap)) width))))
+       (prompt (and prompt (< left (nth 2 prompt)) (< (car prompt) (+ left width)) prompt))
+       (place (rmc--card-place question prompt room edges ch (length rows)))
+       (`(,below . ,most) place))
+    (if (not place) (romacs-popup-hide buffer)
+      (with-current-buffer buffer
+        (let ((inhibit-read-only t)) (erase-buffer) (insert (string-join (rmc--card-page rows page most key) "\n")) (goto-char (point-min))))
+      ;; Rows with glyphs of another font can be taller than the frame's.
+      (let ((lines (cdr (romacs-layer-text-size buffer (/ width cw) most root))))
+        (romacs-popup-show 'card buffer :columns (/ (- width edges) (float cw)) :lines lines
+                           :anchor (cons (romacs-popup-clear-drawers root left width)
+                                         (if below (+ bottom rmc--card-gap)
+                                           (- top rmc--card-gap edges (* ch lines)))))))))
+
+(defun rmc--follow-question (buffer)
+  "Until BUFFER is killed, move its card with the question.
+Another prompt, which takes the question's place, hides it."
+  (let* ((root (romacs-chrome-root-frame))
+         (draw (lambda () (when (and (buffer-live-p buffer) (romacs-popup-kind-p 'card buffer)) (rmc--draw-card buffer))))
+         ;; After the question's own layer has moved.
+         (follow (lambda (frame) (when (eq frame root) (run-at-time 0 nil draw))))
+         (hide (lambda () (romacs-popup-hide buffer))))
+    (add-hook 'window-size-change-functions follow)
+    (add-hook 'minibuffer-setup-hook hide)
+    (with-current-buffer buffer
+      (add-hook 'kill-buffer-hook
+                (lambda ()
+                  (remove-hook 'window-size-change-functions follow)
+                  (remove-hook 'minibuffer-setup-hook hide))
+                nil t))))
+
+(defun rmc--show-card (buffer help key turn)
+  "Show HELP, a string or the choices, in BUFFER's card by the question.
+KEY turns the pages: with TURN, the one after the page that shows."
+  (with-current-buffer buffer
+    (unless rmc--card
+      (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t)
+      (rmc--follow-question buffer))
+    (setq rmc--card (list help key (cond ((not (romacs-popup-kind-p 'card buffer)) 0)
+                                         (turn (1+ (nth 2 rmc--card)))
+                                         (t (nth 2 rmc--card))))))
+  (rmc--draw-card buffer))
+
+(defun rmc--with-help (prompt choices help-string show-help ask)
+  "Call ASK with a function that shows the help, and remove the help after.
+It is HELP-STRING, or what CHOICES do, in a buffer of this question alone,
+which SHOW-HELP names if it is a string.  On a display with layers it is a
+card, whose next page a non-nil argument asks for; else a window, which
+PROMPT heads."
+  (let* ((name (if (stringp show-help) show-help "*Multiple Choice Help*"))
+         (help (if (stringp help-string) help-string choices))
+         buffer
+         (show (lambda (&optional turn)
+                 (unless (buffer-live-p buffer) (setq buffer (generate-new-buffer name)))
+                 (if (rmc--card-p) (rmc--show-card buffer help (if show-help help-char ??) turn)
+                   (rmc--show-window buffer prompt help-string choices)))))
+    (unwind-protect (funcall ask show)
+      (when (buffer-live-p buffer)
+        ;; Asked until its card has gone: the toasts that kept off it move back.
+        (when (rmc--card-p)
+          (let ((romacs-layer--question (or romacs-layer--question t))) (romacs-popup-hide buffer)))
+        (let ((kill-buffer-quit-windows t)) (kill-buffer buffer))))))
+
+(defun rmc--read-with-help (show read)
+  "Call SHOW, which shows the help, and READ, which asks in the minibuffer.
+A card is shown once the question is, for its place is by it, and
+`help-char' turns its pages whatever keys READ takes."
+  (if (not (rmc--card-p))
+      (progn (funcall show) (funcall read))
+    (minibuffer-with-setup-hook
+        (:append (lambda ()
+                   (let ((map (make-sparse-keymap)))
+                     (set-keymap-parent map (current-local-map))
+                     (define-key map (vector help-char) (lambda () (interactive) (funcall show t)))
+                     (use-local-map map))
+                   (funcall show)))
+      (funcall read))))
+
+(defun rmc--question (prompt choices show-help)
+  "PROMPT with the names of CHOICES, and `?' unless SHOW-HELP."
+  (format "%s (%s): " prompt
+          (mapconcat (lambda (choice) (cdr (rmc--add-key-description choice)))
+                     (if show-help choices (append choices '((?? "?")))) ", ")))
 
 ;;;###autoload
 (defun read-multiple-choice (prompt choices &optional help-string show-help
@@ -141,10 +342,10 @@ KEY is a character the user should type to select the entry.
 NAME is a short name for the entry to be displayed while prompting
 \(if there's no room, it might be shortened).
 DESCRIPTION is an optional longer description of the entry; it will
-be displayed in a help buffer if the user requests more help.  This
-help description has a fixed format in columns.  For greater
-flexibility, instead of passing a DESCRIPTION, the caller can pass
-the optional argument HELP-STRING.  This argument is a string that
+be displayed in a card by the question, or without layers in a help
+window, if the user requests more help.  For greater flexibility,
+instead of passing a DESCRIPTION, the caller can pass the optional
+argument HELP-STRING.  This argument is a string that
 should contain a more detailed description of all of the possible
 choices.  `read-multiple-choice' will display that description in a
 help buffer if the user requests that.
@@ -195,89 +396,83 @@ Usage example:
          (read-multiple-choice--from-minibuffer
           prompt choices help-string show-help))))
 
+(defun rmc--read-dialog (prompt choices)
+  "The key of the one of CHOICES picked in a dialog that asks PROMPT."
+  (x-popup-dialog
+   t (cons prompt (mapcar (lambda (elem) (romacs-menu-answer (car elem) (capitalize (cadr elem)) (car elem)))
+                          choices))))
+
+(defun rmc--read-key (choices)
+  "Read a key, one of CHOICES or of `query-replace-map', or nil.
+\\`C-g' quits, and Escape where it is no choice."
+  (condition-case nil
+      (let* ((cursor-in-echo-area t)
+             ;; Do NOT use read-event here.  That function does not
+             ;; consult input-decode-map (bug#75886).
+             (key (romacs-key-or-latin
+                   (read-key)
+                   (lambda (key) (or (assq key choices) (lookup-key query-replace-map (vector key) t))))))
+        (when (or (eq key ?\C-g) (and (eq key ?\e) (not (assq key choices))))
+          (signal 'quit nil))
+        key)
+    (error nil)))
+
+(defun rmc--obey-key (key)
+  "Scroll, recenter or edit as KEY asks in `query-replace-map', if it does."
+  (pcase (lookup-key query-replace-map (vector key) t)
+    ('recenter (recenter) t)
+    ('scroll-up (ignore-errors (scroll-up-command)) t)
+    ('scroll-down (ignore-errors (scroll-down-command)) t)
+    ('scroll-other-window (ignore-errors (scroll-other-window)) t)
+    ('scroll-other-window-down (ignore-errors (scroll-other-window-down)) t)
+    ('edit (save-match-data
+             (save-excursion
+               (message "%s" (substitute-command-keys
+                              "Recursive edit; type \\[exit-recursive-edit] to return to help screen"))
+               (recursive-edit)))
+           t)))
+
+(defun rmc--ask-with-keys (question choices show help)
+  "Ask QUESTION until a key of one of CHOICES is read, and return the key.
+SHOW shows the help, first of all with HELP; an argument asks for its
+next page."
+  (let (answer wrong asked)
+    (unwind-protect
+        (while (not answer)
+          (let ((text (concat (and wrong "Invalid choice.  ") question)))
+            ;; Asked anew, a question takes down the toast of the last one.
+            (unless (equal text asked)
+              (setq asked text)
+              (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
+            (message "%s" text)
+            ;; Its toast now, not at the next wait: the card goes by it.
+            ;; The echo area shows nothing while a minibuffer is active.
+            (cond ((and (> (minibuffer-depth) 0) (rmc--card-p)) (romacs-layer-toast text))
+                  ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))
+          (when help (funcall show (eq help 'turn)))
+          (setq help nil)
+          (let ((key (rmc--read-key (append choices '((??))))))
+            (cond ((null key))
+                  ((rmc--obey-key key) (setq wrong nil))
+                  ((assq key choices) (setq answer key))
+                  (t (setq wrong (not (memq key `(?? ,help-char)))
+                           help (if wrong t 'turn))
+                     (when wrong (ding))))))
+      (when (fboundp 'romacs-layer-question) (romacs-layer-question nil)))
+    answer))
+
 (defun read-multiple-choice--short-answers (prompt choices help-string show-help)
-  (let* ((dialog-p (use-dialog-box-p))
-         (prompt-choices
-          (if (or show-help dialog-p) choices (append choices '((?? "?")))))
-         (altered-names (mapcar #'rmc--add-key-description prompt-choices))
-         (full-prompt
-          (format
-           "%s (%s): "
-           prompt
-           (mapconcat #'cdr altered-names ", ")))
-         tchar buf wrong-char answer)
-    (save-window-excursion
-      (save-excursion
-        (if show-help
-            (setq buf (rmc--show-help prompt help-string show-help
-                                      choices altered-names)))
-	(while (not tchar)
-          (unless dialog-p
-	    (message "%s%s"
-                     (if wrong-char
-                         "Invalid choice.  "
-                       "")
-                     full-prompt))
-          (setq tchar
-                (if dialog-p
-                    (x-popup-dialog
-                     t
-                     (cons prompt
-                           (mapcar
-                            (lambda (elem)
-                              (romacs-menu-answer (car elem) (capitalize (cadr elem))
-                                                  (car elem)))
-                            prompt-choices)))
-                  (condition-case nil
-                      (let ((cursor-in-echo-area t)
-                            ;; Do NOT use read-event here.  That
-                            ;; function does not consult
-                            ;; input-decode-map (bug#75886).
-                            (key (romacs-key-or-latin
-                                  (read-key)
-                                  (lambda (key) (or (assq key prompt-choices) (lookup-key query-replace-map (vector key) t))))))
-                        (when (eq key ?\C-g)
-                          (signal 'quit nil))
-                        key)
-                    (error nil))))
-          (setq answer (lookup-key query-replace-map (vector tchar) t))
-          (setq tchar
-                (cond
-                 ((eq answer 'recenter)
-                  (recenter) t)
-                 ((eq answer 'scroll-up)
-                  (ignore-errors (scroll-up-command)) t)
-                 ((eq answer 'scroll-down)
-                  (ignore-errors (scroll-down-command)) t)
-                 ((eq answer 'scroll-other-window)
-                  (ignore-errors (scroll-other-window)) t)
-                 ((eq answer 'scroll-other-window-down)
-                  (ignore-errors (scroll-other-window-down)) t)
-                 ((eq answer 'edit)
-                  (save-match-data
-                    (save-excursion
-                      (message
-                       "%s"
-                       (substitute-command-keys
-                        "Recursive edit; type \\[exit-recursive-edit] to return to help screen"))
-                      (recursive-edit))))
-                 (t tchar)))
-          (when (eq tchar t)
-            (setq wrong-char nil
-                  tchar nil))
-          ;; The user has entered an invalid choice, so display the
-          ;; help messages.
-          (when (and (not (eq tchar nil))
-                     (not (assq tchar choices)))
-	    (setq wrong-char (not (memq tchar `(?? ,help-char)))
-                  tchar nil)
-            (when wrong-char
-              (ding))
-            (setq buf (rmc--show-help prompt help-string show-help
-                                      choices altered-names))))))
-    (when (buffer-live-p buf)
-      (kill-buffer buf))
-    (assq tchar choices)))
+  (rmc--with-help
+   prompt choices help-string show-help
+   (lambda (show)
+     (let ((ask (lambda () (rmc--read-dialog prompt choices))))
+       (save-window-excursion
+         (save-excursion
+           (assq (cond ((not (use-dialog-box-p))
+                        (rmc--ask-with-keys (rmc--question prompt choices show-help) choices show show-help))
+                       (show-help (rmc--read-with-help show ask))
+                       (t (funcall ask)))
+                 choices)))))))
 
 (defun read-multiple-choice--long-answers (prompt choices)
   (let ((answer
@@ -292,63 +487,47 @@ Usage example:
 
 (defvar overriding-text-conversion-style)
 
+(defun rmc--minibuffer-map (choices show answer own-help)
+  "The keys of a question in the minibuffer.
+Those of CHOICES but \\`C-g', which quits, call ANSWER with the key.
+`help-char', and `?' unless OWN-HELP, call SHOW for the help's next page.
+Another key is refused."
+  (let ((map (make-sparse-keymap))
+        (help (lambda () (interactive) (funcall show t))))
+    (set-keymap-parent map minibuffer-local-map)
+    (pcase-dolist (`(,key . ,_) choices)
+      (let ((pick (lambda () (interactive) (funcall answer key))))
+        (unless (eq key ?\C-g) (define-key map (vector key) pick))
+        ;; The parent quits with the key itself.
+        (when (eq key ?\e) (define-key map [escape] pick))))
+    (define-key map (vector help-char) help)
+    (unless own-help (define-key map [??] help))
+    (define-key map [remap self-insert-command]
+                (romacs-refusing-command
+                 (lambda ()
+                   (interactive)
+                   (ding)
+                   (funcall show)
+                   (minibuffer-message "Invalid choice")
+                   (sit-for 2))))
+    map))
+
 (defun read-multiple-choice--from-minibuffer (prompt choices help-string show-help)
   ;; Read short answers from the minibuffer.
-  (let* ((prompt-choices
-          (if show-help choices (append choices '((?? "?")))))
-         (altered-names (mapcar #'rmc--add-key-description prompt-choices))
-         (full-prompt
-          (format
-           "%s (%s): "
-           prompt
-           (mapconcat #'cdr altered-names ", ")))
-         tchar buf
-         (map (make-sparse-keymap))
-         (cmd-char
-          (lambda ()
-            (interactive)
-            (setq tchar last-command-event)
-            (exit-minibuffer)))
-         (cmd-help
-          (lambda ()
-            (interactive)
-            (setq buf (rmc--show-help prompt help-string show-help
-                                      choices altered-names))))
-         (cmd-wrong
-          (lambda ()
-            (interactive)
-            (ding)
-            (setq buf (rmc--show-help prompt help-string show-help
-                                      choices altered-names))
-            (minibuffer-message "Invalid choice")
-            (sit-for 2)))
-         (this-command this-command)
-         (real-this-command real-this-command)
-         (enable-recursive-minibuffers t)
-         (overriding-text-conversion-style nil))
-
-    (unwind-protect
-        (progn
-          (when show-help
-            (setq buf (rmc--show-help prompt help-string show-help
-                                      choices altered-names)))
-
-          (set-keymap-parent map minibuffer-local-map)
-          (dolist (char choices)
-            (define-key map `[,(car char)] cmd-char))
-          (define-key map [help-char] cmd-help)
-          (unless show-help (define-key map [??] cmd-help))
-          (define-key map [remap self-insert-command] (romacs-refusing-command cmd-wrong))
-
-          (when (fboundp 'set-text-conversion-style)
-            (set-text-conversion-style text-conversion-style))
-          (read-from-minibuffer full-prompt nil map))
-
-      (when (buffer-live-p buf)
-        (let ((kill-buffer-quit-windows t))
-          (kill-buffer buf))))
-
-    (assq tchar choices)))
+  (let ((this-command this-command)
+        (real-this-command real-this-command)
+        (enable-recursive-minibuffers t)
+        (overriding-text-conversion-style nil)
+        answer)
+    (rmc--with-help
+     prompt choices help-string show-help
+     (lambda (show)
+       (when (fboundp 'set-text-conversion-style)
+         (set-text-conversion-style text-conversion-style))
+       (let* ((map (rmc--minibuffer-map choices show (lambda (key) (setq answer key) (exit-minibuffer)) show-help))
+              (read (lambda () (read-from-minibuffer (rmc--question prompt choices show-help) nil map))))
+         (if show-help (rmc--read-with-help show read) (funcall read)))))
+    (assq answer choices)))
 
 (provide 'rmc)
 

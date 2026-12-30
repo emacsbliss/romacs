@@ -50,7 +50,7 @@ Initialized lazily by `gnosis--ensure-db' on first use.")
 (defvar gnosis-testing nil
   "Change this to non-nil when running manual tests.")
 
-(defconst gnosis-db-version 13
+(defconst gnosis-db-version 14
   "Gnosis database version.")
 
 (defvar gnosis--id-cache nil
@@ -836,20 +836,20 @@ Preserves all existing tables, triggers, schedules and study evidence."
       (gnosis-db--backfill-families db)
       (gnosis--db-set-version 13))))
 
+(autoload 'gnosis-links-upgrade "gnosis-links")
+
 (defun gnosis--db-run-migrations (current-version &optional no-commit)
   "Upgrade released CURRENT-VERSION to `gnosis-db-version'.
 Commit afterwards unless NO-COMMIT defers that until outer validation."
   (gnosis-sqlite-with-transaction (gnosis--ensure-db)
-    (pcase current-version
-      (8 (gnosis-db--migrate-v9) (gnosis-db--migrate-v10) (gnosis-db--migrate-v11)
-         (gnosis-db--migrate-v12) (gnosis-db--migrate-v13))
-      (9 (gnosis-db--migrate-v10) (gnosis-db--migrate-v11)
-         (gnosis-db--migrate-v12) (gnosis-db--migrate-v13))
-      (10 (gnosis-db--migrate-v11) (gnosis-db--migrate-v12) (gnosis-db--migrate-v13))
-      (11 (gnosis-db--migrate-v12) (gnosis-db--migrate-v13))
-      (12 (gnosis-db--migrate-v13))
-      (13 nil)
-      (_ (error "Unsupported Gnosis migration source %s" current-version))))
+    (unless (<= 8 current-version gnosis-db-version)
+      (error "Unsupported Gnosis migration source %s" current-version))
+    (when (< current-version 9) (gnosis-db--migrate-v9))
+    (when (< current-version 10) (gnosis-db--migrate-v10))
+    (when (< current-version 11) (gnosis-db--migrate-v11))
+    (when (< current-version 12) (gnosis-db--migrate-v12))
+    (when (< current-version 13) (gnosis-db--migrate-v13))
+    (when (< current-version 14) (gnosis-links-upgrade (gnosis--ensure-db))))
   (when (and (not no-commit) (< current-version gnosis-db-version))
     (gnosis--commit-migration current-version gnosis-db-version)))
 
@@ -862,7 +862,7 @@ its absence or failure does not invalidate the database upgrade."
 
 (defconst gnosis-db-min-version 8
   "Oldest supported schema: released Gnosis 0.10.6.
-Released schema 8 upgrades through schemas 9, 10, 11 and 12 to schema 13.
+Schema 14 reindexes typed links without changing the tables of schema 13.
 Private development schemas require a separate, verified conversion.")
 
 (defconst gnosis-db--legacy-schemata
@@ -910,7 +910,7 @@ Private development schemas require a separate, verified conversion.")
     (12 (seq-remove (lambda (entry)
                       (memq (car entry) '(exam-nodes thema-family thema-bury)))
                     gnosis-db--schemata))
-    (13 gnosis-db--schemata)
+    ((or 13 14) gnosis-db--schemata)
     (_ (error "Unsupported Gnosis schema %s" version))))
 
 (defun gnosis-db--compatible-columns-p (table schema actual &optional version)

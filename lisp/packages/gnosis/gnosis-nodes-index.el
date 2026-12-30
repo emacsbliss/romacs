@@ -334,7 +334,7 @@ A sync that read notes while another turn wrote starts over.")
             (gnosis-nodes--insert-into 'node-tag `([,id ,tag]) t)))
         (when (and (eq table 'nodes) (stringp (plist-get item :master)))
           (gnosis-nodes--insert-into
-           'node-links `([,id ,(plist-get item :master)]) t))))
+           'node-links `([,id ,(romacs-link-node-key (plist-get item :master))]) t))))
     (when (eq table 'nodes)
       (dolist (link (car (last (butlast info))))
         (gnosis-nodes--insert-into

@@ -61,10 +61,10 @@
   "`gnosis_study' exposes `weak' and `leeches' with tag/topic/limit filters."
   (romacs-agent-gnosis-study-tests--with-db
     ;; Seed two nodes and two themata with distinct tags and scheduler states.
-    (sqlite-execute gnosis-db "INSERT INTO nodes (id, file, title, level, hash) VALUES ('n-heme', 'heme.org', 'Heme', 0, 'h1')")
-    (sqlite-execute gnosis-db "INSERT INTO nodes (id, file, title, level, hash) VALUES ('n-renal', 'renal.org', 'Renal', 0, 'h2')")
+    (gnosis--insert-into 'nodes '(["library:heme" "heme.org" "Heme" 0 nil nil "h1"]
+                                  ["n-renal" "renal.org" "Renal" 0 nil nil "h2"]))
     (let* ((id1 (gnosis-add-thema-fields "basic" "Rate-limiting enzyme of heme?" '("") '("ALA synthase")
-                                         "[[id:n-heme][Heme]]" '("biochem") 0 '("n-heme")))
+                                         "[[id:library:heme][Heme]]" '("biochem") 0 '("id:library:heme")))
            (id2 (gnosis-add-thema-fields "basic" "Site of loop diuretic action?" '("") '("TAL")
                                          "[[id:n-renal][Renal]]" '("renal") 0 '("n-renal")))
            (past 20260101))
@@ -77,13 +77,13 @@
       ;; weak: unfiltered, filtered by tag, filtered by topic, and limit=1.
       (let ((all-weak (romacs-agent-gnosis-study-tests--call "gnosis_study" "action" "weak"))
             (tag-weak (romacs-agent-gnosis-study-tests--call "gnosis_study" "action" "weak" "tag" "renal"))
-            (top-weak (romacs-agent-gnosis-study-tests--call "gnosis_study" "action" "weak" "topic" "n-heme"))
+            (top-weak (romacs-agent-gnosis-study-tests--call "gnosis_study" "action" "weak" "topic" "id:library:heme"))
             (lim-weak (romacs-agent-gnosis-study-tests--call "gnosis_study" "action" "weak" "limit" 1)))
         (should (= 2 (plist-get all-weak :total)))
         (should (= 1 (length (plist-get tag-weak :nodes))))
         (should (equal "n-renal" (plist-get (aref (plist-get tag-weak :nodes) 0) :node)))
         (should (= 1 (length (plist-get top-weak :nodes))))
-        (should (equal "n-heme" (plist-get (aref (plist-get top-weak :nodes) 0) :node)))
+        (should (equal "id:library:heme" (plist-get (aref (plist-get top-weak :nodes) 0) :node)))
         (should (= 1 (length (plist-get lim-weak :nodes)))))
       ;; leeches: unfiltered, filtered by tag, filtered by topic, and limit=1.
       (let ((all-l (romacs-agent-gnosis-study-tests--call "gnosis_study" "action" "leeches"))
@@ -155,8 +155,8 @@ collection without creating it, and reads an existing one without writing."
 (ert-deftest romacs-agent-gnosis-study-schedule-matches-gnosis ()
   "`schedule' reports exactly what Gnosis's own functions return, and writes nothing."
   (romacs-agent-gnosis-study-tests--with-db
-    (sqlite-execute gnosis-db "INSERT INTO nodes (id, file, title, level, hash) VALUES ('n-heme', 'heme.org', 'Heme', 0, 'h1')")
-    (sqlite-execute gnosis-db "INSERT INTO nodes (id, file, title, level, hash) VALUES ('n-renal', 'renal.org', 'Renal', 0, 'h2')")
+    (gnosis--insert-into 'nodes '(["n-heme" "heme.org" "Heme" 0 nil nil "h1"]
+                                  ["n-renal" "renal.org" "Renal" 0 nil nil "h2"]))
     (dolist (spec '(("Heme enzyme?" "ALA synthase" "biochem" "n-heme")
                     ("Loop diuretic site?" "TAL" "renal" "n-renal")))
       (let ((id (gnosis-add-thema-fields "basic" (nth 0 spec) '("") (list (nth 1 spec)) ""

@@ -1,4 +1,4 @@
-;;; romacs-layer-text.el --- A toast's text as it fits its columns  -*- lexical-binding: t -*-
+;;; romacs-layer-text.el --- A toast's text and place as they fit  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -6,6 +6,8 @@
 ;; What a message toast (romacs-layer.el) shows of its text: rows wrapped
 ;; at words, file names abbreviated, an ellipsis past the rows it may
 ;; take.  Text in, text out, measured in the root frame's columns.
+;; Also the rows its window wraps that text into, and where its box is
+;; clear of others.
 
 ;;; Code:
 
@@ -20,6 +22,9 @@
 (defconst romacs-layer--toast-tab-width 8
   "The tab stops of a toast's text: its buffer's `tab-width', and its
 shaping's, whatever the buffer the message came from.")
+
+(defconst romacs-layer--toast-padding 10
+  "A glass toast's padding: its `child-frame-border-width'.")
 
 (defconst romacs-layer--toast-path-regexp
   "\\(?:\\`\\|[[:space:]\n\r\"'`(]\\)\\(\\(?:/\\|~[^/[:space:]\n\r\"'`)]*/\\)[^[:space:]\n\r\"'`)]*\\)"
@@ -180,6 +185,30 @@ fits unchanged; else the rows, one per line."
   "The columns a toast of TEXT takes, at most COLUMNS: its widest line's,
 as painted."
   (min columns (max 1 (apply #'max (mapcar #'romacs-layer--toast-width (split-string text "\n"))))))
+
+(defun romacs-layer--toast-lines (frame text columns)
+  "The rows TEXT takes in toast FRAME as its window wraps it, at most
+`romacs-layer-toast-lines';
+without a host's layout to measure, its lines in rows of COLUMNS."
+  (let* ((ch (frame-char-height frame))
+         (rows (condition-case nil
+                   (ceiling (cdr (window-text-pixel-size (frame-root-window frame))) (float ch))
+                 (error (apply #'+ (mapcar (lambda (line) (max 1 (ceiling (string-width line) (float columns))))
+                                           (split-string text "\n")))))))
+    (max 1 (min (max 1 romacs-layer-toast-lines) rows))))
+
+(defun romacs-layer--box (frame)
+  "The box of child FRAME on its parent, (LEFT TOP RIGHT BOTTOM) in pixels."
+  (pcase-let ((`(,left . ,top) (frame-position frame)))
+    (list left top (+ left (frame-pixel-width frame)) (+ top (frame-pixel-height frame)))))
+
+(defun romacs-layer--clear-top (box boxes gap)
+  "The top of BOX once moved down, GAP below each of BOXES it meets in turn.
+Each is as `romacs-layer--box' has it."
+  (pcase-let* ((`(,left ,top ,right ,bottom) box) (height (- bottom top)))
+    (pcase-dolist (`(,x ,y ,end ,floor) boxes top)
+      (when (and (< left end) (< x right) (< top floor) (< y (+ top height)))
+        (setq top (+ floor gap))))))
 
 (provide 'romacs-layer-text)
 ;;; romacs-layer-text.el ends here

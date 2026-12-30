@@ -571,7 +571,7 @@ At a heading, add TAG to heading tags.  Otherwise, add to #+FILETAGS."
   (interactive)
   (gnosis-nodes-refresh)
   (let* ((id (gnosis-org-get-id))
-	 (source-ids (gnosis-nodes-select 'source 'node-links `(= dest ,id) t))
+	 (source-ids (and id (gnosis-nodes-select 'source 'node-links `(= dest ,(romacs-link-node-key id)) t)))
 	 (rows (when source-ids
                  (gnosis-sqlite-select-batch
                   (gnosis--ensure-db)
@@ -591,7 +591,7 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
                   (gnosis-nodes-select '[id title] 'nodes)))
          (backlinks (if node-ids
                         (gnosis-nodes-select '[dest source] 'node-links
-                                             `(in dest ,(vconcat node-ids)))
+                                             `(in dest ,(vconcat (mapcar #'romacs-link-node-key node-ids))))
                       (gnosis-nodes-select '[dest source] 'node-links)))
          (backlinks-count-hash (let ((hash (make-hash-table :test 'equal)))
                                  (dolist (link backlinks hash)
@@ -602,7 +602,7 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
     (mapcar (lambda (node)
               (let ((id (nth 0 node))
                     (title (nth 1 node)))
-                (list id title (or (gethash id backlinks-count-hash) 0))))
+                (list id title (or (gethash (romacs-link-node-key id) backlinks-count-hash) 0))))
             nodes)))
 
 ;;; Navigation

@@ -16,6 +16,16 @@
          (romacs-popup-hints-keys-per-command 2))
      ,@body))
 
+(ert-deftest romacs-popup-hints-group-text-scale-actions ()
+  (require 'face-remap)
+  (with-temp-buffer
+    (let ((last-command-event ?=) map)
+      (cl-letf (((symbol-function 'set-transient-map)
+                 (lambda (keys &rest _) (setq map keys))))
+        (text-scale-adjust 1))
+      (should (equal (romacs-popup--hint-entries map)
+                     '(("+/=" . "Larger") ("-/C--" . "Smaller") ("0/C-0" . "Reset")))))))
+
 (ert-deftest romacs-popup-hints-one-entry-per-command ()
   ;; Aliases share one hint, its shortest keys first, at the place of the
   ;; command's first key; an unbound key shows nothing.

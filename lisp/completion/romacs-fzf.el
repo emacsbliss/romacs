@@ -100,7 +100,12 @@ This function is part of the `fzf' completion style."
                (case (romacs-fzf--case))
                (completions (romacs-fzf--filter prefix query case table pred)))
     (setq romacs-fzf--last (list query case table))
-    (when completions
+    (if (not completions)
+        ;; A computed table may need the input before it offers any names.
+        (when (and (functionp table)
+                   (not (memq table '(read-file-name-internal completion-file-name-table)))
+                   (not (gethash table romacs-completion--snapshots)))
+          (completion-basic-all-completions string table pred point))
       (if (completion-lazy-hilit-p)
           (setq completion-lazy-hilit-fn
                 (lambda (str) (car (romacs-fzf--highlight (list str) query case table nil))))
