@@ -410,7 +410,7 @@ impl Vm {
         }
         if !self.overlays_only_face(buffer) || self.display_table_shows(buffer)? || !self.prefixes_clear(window, buffer, scope)? { return Ok(false); }
         if let Some(tb) = self.terminal_binding_for_buffer(buffer)
-            && (tb.styles.has_layout_change() || (!tb.styles.is_empty() && (annotated || spelling)))
+            && (tb.pictures.showing(tb.alternate) || tb.styles.has_layout_change() || (!tb.styles.is_empty() && (annotated || spelling)))
         {
             return Ok(false);
         }
@@ -804,7 +804,7 @@ mod tests {
         vm.eval_source("(insert \"hello world\")").unwrap();
         let win = vm.selected_window_value().unwrap();
         let buf = vm.window(win).unwrap().buffer;
-        let mut binding = TerminalBinding::new(buf, 1, 80, 24);
+        let mut binding = TerminalBinding::new(buf, 1, vm.terminal_size(80, 24));
         binding.styles.replace(
             0..0,
             vec![TerminalStyleRun {
