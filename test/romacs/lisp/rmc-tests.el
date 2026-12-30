@@ -531,6 +531,14 @@ cut: what follows it moves nothing."
                       (should (equal (funcall before how nil) (funcall before 'full nil)))
                       (should (equal (funcall before how t) (funcall before 'full nil)))))))))
 
+;; Red when a row too narrow for a character, or for a key, is laid out for ever or fails.
+(ert-deftest rmc-question-is-laid-out-in-any-room ()
+  (dolist (prompt '("日本" "ab 日本語 c" "file?" "x"))
+    (dolist (how '(full named keys alone))
+      (cl-loop for columns from 1 to 12
+               do (dolist (rows '(1 2 3))
+                    (should (rmc--cursor (rmc--refuse (rmc--question prompt '((?y "yes") (?\s "once")) (list columns rows) how) t))))))))
+
 (ert-deftest rmc-help-goes-with-a-key-read-at-once ()
   "With `read-char-choice-use-read-key' too, a quit takes the help away."
   (let ((read-char-choice-use-read-key t) (show (symbol-function 'romacs-popup-show)) shown)

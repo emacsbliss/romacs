@@ -122,8 +122,9 @@ is broken across rows, as the window breaks it."
            ((and row (<= (+ used 1 width) columns))
             (setq row (concat row " " word) used (+ used 1 width)))
            (t (when row (push row rows))
-              (while (and (length< rows most) (> (romacs-layer--toast-width word) columns))
-                (let ((piece (truncate-string-to-width word columns)))
+              ;; A row takes one character even where that is too wide for it.
+              (while (and (length< rows most) (length> word 1) (> (romacs-layer--toast-width word) columns))
+                (let ((piece (substring word 0 (max 1 (length (truncate-string-to-width word columns))))))
                   (push piece rows)
                   (setq word (substring word (length piece)))))
               (setq row word used (romacs-layer--toast-width word)))))))

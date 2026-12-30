@@ -534,7 +534,7 @@ for its mark, and where the last row has it for its words too."
                            ((eq place 'beside) (funcall one items))
                            (t (concat "\n" (string-join (rmc--item-rows items (- columns rmc--sign-room)) "\n"))))))
        (free (- columns (rmc--widest (last (split-string text "\n"))))))
-    (concat text (make-string (if (>= free rmc--refusal-room) rmc--refusal-room (min free rmc--sign-room)) ?\s))))
+    (concat text (make-string (if (>= free rmc--refusal-room) rmc--refusal-room (max 0 (min free rmc--sign-room))) ?\s))))
 
 (defun rmc--ways (choices how)
   "The ways to say CHOICES, (NAMED . KEYS) as `rmc--lay-out' takes them.
