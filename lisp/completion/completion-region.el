@@ -373,6 +373,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
   (let ((change (if on #'add-hook #'remove-hook)))
     (funcall change 'minibuffer-setup-hook #'romacs-capf-cancel)
     (funcall change 'pre-command-hook #'romacs-capf--before)
+    (funcall change 'window-selection-change-functions #'romacs-capf--selection)
     (funcall change 'window-size-change-functions #'romacs-capf--refit)
     (funcall change 'window-configuration-change-hook #'romacs-capf--refit)
     (funcall change 'window-scroll-functions #'romacs-capf--refit)
@@ -416,6 +417,9 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
 
 (defun romacs-capf--hidden (_frame buffer)
   (when (eq buffer romacs-capf--source) (romacs-capf-cancel)))
+
+(defun romacs-capf--selection (_frame)
+  (unless (eq (selected-window) romacs-capf--window) (romacs-capf-cancel)))
 
 (defun romacs-capf--deleted (frame)
   (when (memq frame (list (window-frame romacs-capf--window) romacs-capf--frame))

@@ -213,7 +213,7 @@
     (should (equal (buffer-string) "a"))))
 
 (ert-deftest romacs-capf-leave ()
-  (dolist (key '("<escape>" "C-g" "z" "C-x o" "<f7>" "<f8>"))
+  (dolist (key '("<escape>" "C-g" "z" "C-x o" "<f7>" "<f8>" other-window delete-window))
     (romacs-capf-tests--with-source
       (split-window-right)
       (use-local-map (make-sparse-keymap))
@@ -222,7 +222,9 @@
       (insert "a")
       (execute-kbd-macro (kbd "C-M-i"))
       (should completion-in-region-mode)
-      (execute-kbd-macro (kbd key))
+      (if (stringp key) (execute-kbd-macro (kbd key))
+        (call-interactively key)
+        (romacs--run-window-change-functions))
       (when (equal key "z") (timer-event-handler completion-region--timer))
       (should-not completion-in-region-mode)
       (should-not romacs-capf--source)
