@@ -65,6 +65,38 @@
           (romacs-complete--update)
           (should (< (string-search "note" (car (romacs-complete--panel-lines))) at)))))))
 
+(ert-deftest romacs-complete-wheel-reaches-both-ends ()
+  (with-temp-buffer
+    (let ((romacs-complete--total 20)
+          (romacs-complete--candidates (make-vector 20 "item")))
+      (cl-letf (((symbol-function 'romacs-complete--window-width) (lambda () 40)))
+        (dolist (romacs-complete--titles
+                 '(nil ["A" "A" "B" "B" "B" "C" "D" "D" "E" "E" "E" "E" "F" "G" "G" "H" "H" "H" "H" "H"]))
+          (let ((completion-extra-properties
+                 (and romacs-complete--titles (list :group-function (lambda (s transform) (and transform s))))))
+            (dolist (romacs-complete-count (number-sequence 3 12))
+              (dolist (step '(1 2 3))
+                (dolist (delta (list step (- step)))
+                  (romacs-complete--goto (if (> delta 0) 18 1))
+                  (should (= (length (romacs-complete--panel-lines)) romacs-complete-count))
+                  (romacs-complete--goto (if (> delta 0) 0 19))
+                  (romacs-complete--panel-lines)
+                  (romacs-complete-tests--roll delta))))))))))
+
+(defun romacs-complete-tests--roll (delta)
+  "Wheel by DELTA to the end, checking each redraw."
+  (let ((edge (if (> delta 0) 19 0)) done)
+    (while (not done)
+      (let ((old romacs-complete--scroll))
+        (romacs-complete--scroll-by delta romacs-complete-count)
+        (let* ((lines (romacs-complete--panel-lines))
+               (ids (mapcar (lambda (s) (get-text-property 0 'romacs-complete-index s)) lines)))
+          (should (= (length lines) romacs-complete-count))
+          (should (memq romacs-complete--index ids))
+          (should (eq (car (remq nil ids)) romacs-complete--scroll))
+          (setq done (memq edge ids))
+          (unless done (should (> (* delta (- romacs-complete--scroll old)) 0))))))))
+
 (defvar buffer-name-history)
 
 (ert-deftest romacs-complete-help-sees-new-definitions ()
@@ -108,6 +140,8 @@
                          ["alpha" "beta" "zulu"])))))))
 
 (ert-deftest romacs-complete-long-name-leaves-other-notes ()
+  (let ((rows '(nil (0 "abcdefghij" "" "zz note"))))
+    (should (equal (nth 2 (romacs-complete--arrange-candidates rows 1 nil 20 nil nil)) "abcdefghij\n")))
   (let* ((rows '(nil (0 "short" "" "function") (1 "one-very-long-command-name" "" "variable")))
          (lines (cddr (romacs-complete--arrange-candidates rows 2 0 32 nil nil))))
     (should (string-search "function" (car lines)))

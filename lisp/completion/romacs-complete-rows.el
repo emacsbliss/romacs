@@ -106,33 +106,41 @@ At the edge count unused space too, so the scroll margin stays put."
   (setq romacs-complete--scroll
         (if count (min romacs-complete--scroll (romacs-complete--last-start count)) 0)))
 
+(defun romacs-complete--in-view (index top count last)
+  "Clamp INDEX to the selectable rows when TOP starts COUNT lines.
+Keep the scroll margin inside the visible candidates at either end,
+except at the first and LAST screen."
+  (when romacs-complete--titles
+    (setq count (romacs-complete--capacity romacs-complete--titles count top 1)))
+  (let ((margin (max 0 (min romacs-complete-scroll-margin (/ (1- count) 2)))))
+    (when (< top last) (setq index (min index (- (+ top count) 1 margin))))
+    (if (> top 0) (max index (+ top margin)) index)))
+
 (defun romacs-complete--scroll-by (lines count &optional keep-offer)
   "Scroll COUNT visible rows by LINES, keeping the choice in view.
 With KEEP-OFFER, scrolling an unchosen list never makes a choice."
   (let* ((last (romacs-complete--last-start count))
          (top (max 0 (min last (+ romacs-complete--scroll lines))))
-         (count (if romacs-complete--titles (romacs-complete--capacity romacs-complete--titles count top 1) count))
-         (margin (max 0 (min romacs-complete-scroll-margin (/ (1- count) 2))))
          (index romacs-complete--index))
-    (when (> last 0)
+    (when (and (> count 0) (> last 0))
       (setq romacs-complete--scroll top)
       (unless (and keep-offer (< index 0))
-        (when (< top last) (setq index (min index (- (+ top count) 1 margin))))
-        (when (> top 0) (setq index (max index (+ top margin))))
-        (romacs-complete--goto index))
+        (romacs-complete--goto (romacs-complete--in-view index top count last)))
       t)))
 
 (defun romacs-complete--compute-scroll (count)
-  "Scroll the selection into view in COUNT rows."
+  "Find the nearest screen of COUNT lines that keeps the selection in view."
   (let* ((last (romacs-complete--last-start count))
-         (count (if romacs-complete--titles
-                    (romacs-complete--capacity romacs-complete--titles count romacs-complete--index -1)
-                  count))
-         (off (max (min romacs-complete-scroll-margin (/ count 2)) 0))
-         (corr (if (= romacs-complete-scroll-margin (/ count 2)) (1- (mod count 2)) 0)))
-    (setq romacs-complete--scroll (min last
-                                       (max 0 (+ romacs-complete--index off 1 (- count))
-                                            (min (- romacs-complete--index off corr) romacs-complete--scroll))))))
+         (index romacs-complete--index)
+         (first (max romacs-complete--scroll (1+ (- index count))))
+         (top (max 0 (min last index first)))
+         (visible (romacs-complete--in-view index top count last)))
+    (while (and (> count 0) (/= visible index))
+      (setq top (if romacs-complete--titles
+                    (+ top (if (< visible index) 1 -1))
+                  (max 0 (min last (+ top (- index visible))))))
+      (setq visible (romacs-complete--in-view index top count last)))
+    (setq romacs-complete--scroll top)))
 
 ;; Romacs: icons, before the prefix the table's affixation gives.
 (defun romacs-complete--icons (rows category)
@@ -263,7 +271,7 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
                      ((string-match-p "\\`[ \t\n\r]\\|[ \t\n\r]\\'" suffix) (string-trim suffix))
                      (t suffix)))
          (available (- room column cost)))
-    (concat (when (and (>= column used) (not (string-empty-p note))
+    (concat (when (and (> column used) (not (string-empty-p note))
                        (>= available (min 8 (string-width note))))
               (concat (make-string (- column used) ?\s) (romacs-complete--cut note available t)))
             (when (> cost 0) (romacs-ui-at-right key 1 1)))))
