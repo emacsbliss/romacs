@@ -3918,7 +3918,10 @@ for which LSP on-type-formatting should be requested."
   "Discard replies whose edit ranges refer to an earlier revision."
   (let* ((tick (buffer-chars-modified-tick))
          (reply (apply #'eglot--request server method params options)))
-    (and (= tick (buffer-chars-modified-tick)) reply)))
+    (if (= tick (buffer-chars-modified-tick)) reply
+      (when (and (eq method :completionItem/resolve) (not (plist-get options :cancel-on-input)))
+        (message "Eglot skipped completion edits because the buffer changed"))
+      nil)))
 
 (cl-defun eglot-completion-at-point (&aux completion-capability)
   "Eglot's `completion-at-point' function."
@@ -4087,11 +4090,7 @@ for which LSP on-type-formatting should be requested."
        (lambda (proxy status)
          (eglot--capf-session-flush)
          (when (memq status '(finished exact))
-           ;; To assist in using this whole `completion-at-point'
-           ;; function inside `completion-in-region', ensure the exit
-           ;; function runs in the buffer where the completion was
-           ;; triggered from.  This should probably be in Emacs itself.
-           ;; (github#505)
+           ;; Apply completion edits in the source buffer even from a minibuffer (github#505).
            (with-current-buffer (if (minibufferp)
                                     (window-buffer (minibuffer-selected-window))
                                   (current-buffer))
