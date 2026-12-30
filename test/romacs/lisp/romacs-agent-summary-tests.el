@@ -175,7 +175,7 @@
          (romacs-agent-caught-up-functions nil)
          listener peer connection)
     (unwind-protect
-        (cl-letf (((symbol-function 'romacs-agent--keep-soon) #'ignore))
+        (progn
           (setq listener (make-network-process
                           :name "summary-supervisor" :family 'local :service socket
                           :server t :noquery t :filter #'ignore

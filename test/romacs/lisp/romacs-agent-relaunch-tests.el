@@ -108,8 +108,7 @@ A note with no host attached is journaled in-process
             saw-live-at-resume)
        (setf (romacs-agent-cwd session) root (romacs-agent-provider session) "claude")
        (unwind-protect
-           (cl-letf (((symbol-function 'romacs-agent--keep-soon) #'ignore)
-                     ((symbol-function 'romacs-agent--reattach-later) #'ignore)
+           (cl-letf (((symbol-function 'romacs-agent--reattach-later) #'ignore)
                      ((symbol-function 'romacs-agent--check-resume) #'ignore)
                      ((symbol-function 'romacs-agent--argv) (lambda (&rest _) '("true")))
                      ((symbol-function 'romacs-agent--launch)
@@ -217,8 +216,7 @@ A note with no host attached is journaled in-process
             saw-live-at-resume)
        (setf (romacs-agent-cwd session) root (romacs-agent-provider session) "claude")
        (unwind-protect
-           (cl-letf (((symbol-function 'romacs-agent--keep-soon) #'ignore)
-                     ((symbol-function 'romacs-agent--reattach-later) #'ignore)
+           (cl-letf (((symbol-function 'romacs-agent--reattach-later) #'ignore)
                      ((symbol-function 'romacs-agent--check-resume) #'ignore)
                      ((symbol-function 'romacs-agent--argv) (lambda (&rest _) '("true")))
                      ((symbol-function 'romacs-agent--launch)

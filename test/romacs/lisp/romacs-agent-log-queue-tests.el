@@ -29,8 +29,7 @@
   "BODY with the text of each message written pushed onto SENT."
   (declare (indent 1))
   `(cl-letf (((symbol-function 'romacs-agent--line)
-              (lambda (_ object &optional _journal) (push (gethash "content" (gethash "message" object)) ,sent)))
-             ((symbol-function 'romacs-agent--fold-now) #'ignore))
+              (lambda (_ object &optional _journal) (push (gethash "content" (gethash "message" object)) ,sent))))
      ,@body))
 
 (defmacro romacs-agent-log-queue-tests--chat (session &rest body)
