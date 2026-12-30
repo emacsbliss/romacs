@@ -5,6 +5,25 @@
 (require 'cl-lib)
 (require 'romacs-popup)
 
+(ert-deftest romacs-popup-card-yields-its-margin-to-which-key ()
+  "An explicit panel needs its last column even after a grouped card."
+  (skip-unless (display-graphic-p))
+  (require 'which-key)
+  (with-temp-buffer
+    (let ((which-key--buffer (current-buffer))
+          (romacs-popup--card nil) (romacs-popup--card-place nil)
+          (row (make-string 42 ?x)))
+      (unwind-protect
+          (progn
+            (romacs-popup-show-prefix 'panel [24] 0 nil "C-x" :columns 20 :lines 1)
+            (romacs-popup-which-key-hide)
+            (erase-buffer)
+            (insert row)
+            (let* ((frame (romacs-popup-which-key-show '(1 . 42)))
+                   (window (frame-root-window frame)))
+              (should (> (window-body-width window) (string-width row)))))
+        (romacs-popup-which-key-hide)))))
+
 (defun romacs-popup-card-tests--sorted (events)
   "EVENTS in a card's key order, as their descriptions."
   (mapcar #'single-key-description
