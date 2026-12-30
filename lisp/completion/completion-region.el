@@ -456,7 +456,6 @@ until a row is chosen."
     (setq-local romacs-layer-choice t
                 face-remapping-alist '((shadow romacs-ui-muted)
                                        (completions-annotations romacs-ui-muted)
-                                       (romacs-complete-group-title romacs-ui-muted)
                                        (romacs-complete-directory romacs-ui-muted)
                                        (romacs-complete-multiline romacs-ui-muted))
                 truncate-lines t cursor-type nil mode-line-format nil

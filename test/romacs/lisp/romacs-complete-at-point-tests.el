@@ -317,6 +317,7 @@
       (dotimes (_ 3)
         (romacs-capf-mouse-wheel (list 'wheel-down (list (selected-window) 1 '(0 . 0) 0) 1 1)))
       (with-current-buffer (car shown)
+        (should-not (assq 'romacs-complete-group-title face-remapping-alist))
         (should (string-match-p "Cards.*\n.*atom.*\n.*azure" (buffer-string))))
       (execute-kbd-macro (kbd "TAB"))
       (should (equal (buffer-string) "atom")))))

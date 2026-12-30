@@ -147,6 +147,32 @@ While nerd-icons-completion's mode is on, that package's show instead."
                 row))
             rows)))
 
+(defun romacs-complete--middle (name width)
+  "Keep both ends of NAME and the face at its cut."
+  (pcase (romacs-truncate-middle-part name width)
+    (`(,from . ,to)
+     (concat (romacs-truncate-mark name (if (= width 1) 0 from) "…") (substring name to)))
+    (_ name)))
+
+(defun romacs-complete--cut (text width &optional words)
+  "Cut TEXT within WIDTH without leaving a partial size.
+For WORDS leave a space before the mark only at a word boundary."
+  (if (not (romacs--string-cut text width)) text
+    (let* ((end (romacs--string-cut text (max 0 (1- width))))
+           (number (and (<= ?0 (aref text end) ?9)
+                        (string-match-p "[0-9]+\\'" (substring text 0 end)))))
+      (cond
+       (number (romacs-truncate-mark text number "…"))
+       ((and words (> width 2))
+        (let* ((truncate-string-ellipsis " …")
+               (cut (romacs-truncate-words text width))
+               (at (- (length cut) 2)))
+          (if (memq (aref text at) '(?\s ?\t ?, ?: ?\;)) cut
+            (if-let* ((space (string-match-p " +[^ ]*\\'" (substring text 0 at))))
+                (romacs-truncate-mark text space " …")
+              (romacs-truncate-mark text end "…")))))
+       (t (romacs-truncate-mark text end "…"))))))
+
 ;; Romacs: a file candidate shown as a file finder shows it, its name
 ;; first and its directory muted after it.  Only the display changes: the
 ;; candidate itself is what RET and TAB take.
@@ -156,10 +182,10 @@ kept) then its directory in `romacs-complete-directory'.  Names can differ
 only at their ends, so one wider than ROOM columns is cut in its middle."
   (let ((slash (and (string-search "/" cand) (string-match-p "/[^/]+/?\\'" cand))))
     (if (not slash)
-        (romacs-truncate-middle cand room)
+        (romacs-complete--middle cand room)
       (let ((dir (substring cand 0 (1+ slash))))
         (add-face-text-property 0 (length dir) 'romacs-complete-directory 'append dir)
-        (concat (romacs-truncate-middle (substring cand (1+ slash)) room) "  " dir)))))
+        (concat (romacs-complete--middle (substring cand (1+ slash)) room) "  " dir)))))
 
 (defun romacs-complete--display-string (str)
   "Return display STR without display and invisible properties."
@@ -198,8 +224,10 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
                         (t " "))))
         (push part parts)
         (setq size (+ size (length part)) pos (match-end 0))))
-    (truncate-string-to-width (string-trim (apply #'concat (nreverse parts)))
-                              max 0 nil (cdr romacs-complete-multiline))))
+    (let ((text (string-trim (apply #'concat (nreverse parts)))))
+      (if (equal (cdr romacs-complete-multiline) "…")
+          (romacs-complete--cut text max t)
+        (truncate-string-to-width text max 0 nil (cdr romacs-complete-multiline))))))
 
 (defun romacs-complete--format-group-title (title cand)
   "Format group TITLE given the current CAND."
@@ -237,13 +265,13 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
          (available (- room column cost)))
     (concat (when (and (>= column used) (not (string-empty-p note))
                        (>= available (min 8 (string-width note))))
-              (concat (make-string (- column used) ?\s) (romacs-truncate note available)))
+              (concat (make-string (- column used) ?\s) (romacs-complete--cut note available t)))
             (when (> cost 0) (romacs-ui-at-right key 1 1)))))
 
 (defun romacs-complete--format-candidate (cand prefix suffix index width selected indent hint file &optional column)
   "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
 INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
-  (let ((truncate-string-ellipsis " …"))
+  (let ((truncate-string-ellipsis "…"))
     ;; A kill can have a display string on each newline.
     (when (string-search "\n" cand)
       (setq cand (romacs-complete--truncate-multiline cand width)))
@@ -251,19 +279,21 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
           prefix (romacs-complete--display-string (or prefix ""))
           suffix (romacs-complete--display-string (or suffix "")))
     (when (and column (> (string-width prefix) column))
-      (setq prefix (concat (romacs-truncate (string-trim-right prefix) (max 0 (- column 2)) ?\s) "  ")))
+      (setq prefix (if (< column 3) ""
+                     (concat (romacs-complete--cut (string-trim-right prefix) (- column 2)) "  "))))
     (let ((room (max 1 (- width (or indent 0) (string-width prefix)))))
       ;; File rows share the space with attributes.  Other annotations give
       ;; way to the name and are clipped at the right edge.
       (setq cand (if file
                      (romacs-complete--file-text cand (max 1 (/ room 2) (- room (string-width suffix))))
-                   (romacs-truncate-middle cand room))))
+                   (romacs-complete--middle cand room))))
     (setq cand (concat prefix cand))
     (when (and column (not (string-empty-p suffix))
                (or (> (length suffix) 1) (string-match-p "[[:alnum:]]" suffix)))
       (setq suffix (romacs-complete--note suffix column (string-width cand) (- width (or indent 0)))))
     (setq cand (concat cand suffix))
-    (when file (setq cand (romacs-truncate cand (- width (or indent 0)))))
+    (when (and file (or (not (string-empty-p suffix)) (string-search "/" cand)))
+      (setq cand (romacs-complete--cut cand (- width (or indent 0)))))
     (when indent (setq cand (concat (make-string indent ?\s) cand)))
     ;; In a field, where RET keeps what is typed, the row has the key that takes it.
     (when (and hint (= index (max 0 selected)))
@@ -304,9 +334,9 @@ TITLES gives the group of each candidate.  Repeat the top heading."
 
 (defun romacs-complete--heading (line width indent)
   "Fit a heading LINE inside WIDTH with the candidates’ INDENT."
-  (let ((truncate-string-ellipsis " …"))
+  (let ((truncate-string-ellipsis "…"))
     (concat (when indent (make-string indent ?\s))
-            (romacs-truncate (string-remove-suffix "\n" line) (- width (or indent 0)))
+            (romacs-complete--cut (string-remove-suffix "\n" line) (- width (or indent 0)) t)
             "\n")))
 
 (defun romacs-complete--layout (prepared count selected width indent hint held-above)

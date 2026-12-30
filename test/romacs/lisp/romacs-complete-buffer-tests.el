@@ -12,6 +12,17 @@
     (should (string-suffix-p " …\n" line))
     (should (<= (string-width (string-trim-right line)) 20))))
 
+(ert-deftest romacs-complete-cuts-words-and-sizes ()
+  (cl-flet ((line (note file width)
+              (let* ((text (propertize note 'face 'romacs-ui-muted))
+                     (rows (list file (list 0 "Air" "" text)))
+                     (row (nth 2 (romacs-complete--arrange-candidates rows 1 nil width nil nil))))
+                (should (eq (get-text-property (string-search "…" row) 'face row) 'romacs-ui-muted))
+                row)))
+    (should (equal (line "which definition to visit" nil 16) "Air  which …\n"))
+    (should (equal (line "abcdefghijk" nil 13) "Air  abcdefg…\n"))
+    (should (equal (line "  12345" t 8) "Air  …\n"))))
+
 (ert-deftest romacs-complete-plain-group-heading ()
   (let ((romacs-complete--candidates ["Notes: Air"])
         (romacs-complete--total 1)

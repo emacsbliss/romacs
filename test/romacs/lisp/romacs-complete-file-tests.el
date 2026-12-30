@@ -47,7 +47,7 @@
 
 (ert-deftest romacs-complete-a-wide-annotation-leaves-the-name ()
   (let ((note "  -rw-r--r-- 1 someone someone 12345 Dec 28 15:30"))
-    (should (string-prefix-p "X importa …t-2026.pdf  docs/  -rw"
+    (should (string-prefix-p "X importa…rt-2026.pdf  docs/  -rw"
                              (romacs-complete--format-candidate "docs/important-report-2026.pdf" "X " note 0 40 1 nil nil t)))
     ;; A name that fits is whole, whatever follows it.
     (should (string-prefix-p "X report.pdf  -rw" (romacs-complete--format-candidate "report.pdf" "X " note 0 40 1 nil nil t)))))
