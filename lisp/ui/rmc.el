@@ -116,7 +116,8 @@ undo and every position stay.  The keys and a refusal are after the cursor."
       (when (overlay-buffer over)
         (with-current-buffer (overlay-buffer over)
           (setq now (or how now))
-          (let* ((said (rmc--at-edge (rmc--refuse (rmc--question prompt choices (rmc--prompt-room) now) refused (minibuffer-contents))))
+          (let* ((room (rmc--prompt-room))
+                 (said (rmc--at-edge (rmc--refuse (rmc--question prompt choices room now) refused (minibuffer-contents) (car room))))
                  (at (rmc--cursor said)))
             ;; Between the two are the hidden prompt's last blank and what is typed.
             (cl-loop for (overlay side text) in `((,over before-string ,(substring said 0 (1- at))) (,end after-string ,(substring said at)))
@@ -157,17 +158,20 @@ Once the question shows SAY lays it out, and AT-ONCE the help shows by it."
   "Where the text cursor stands in QUESTION, as `rmc--question' has it."
   (text-property-not-all 0 (length question) 'cursor nil question))
 
-(defun rmc--refuse (question refused &optional typed)
+(defun rmc--refuse (question refused &optional typed columns)
   "QUESTION, as `rmc--question' has it, without the room at its end.
 If REFUSED it ends in a mark and what that means, if the room beside TYPED, an
 answer's text, holds both.  Else in the mark alone, or in neither if REFUSED is
-`foot': a card has them."
-  (let* ((end (max (1+ (rmc--cursor question)) (length (string-trim-right question " +"))))
-         (room (- (length question) end (string-width (or typed "")))))
+`foot': a card has them.  With TYPED the row has COLUMNS."
+  (let* ((cursor (rmc--cursor question)) (end (max (1+ cursor) (length (string-trim-right question " +"))))
+         (room (- (length question) end (string-width (or typed ""))))
+         (row (lambda () (concat (substring question 0 cursor) typed (substring question cursor end))))
+         ;; Without a blank to spare, as in a draft's later rows, the mark is by the text.
+         (free (if columns (- columns (rmc--widest (last (split-string (funcall row) "\n")))) (- (length question) end))))
     (concat (substring question 0 end)
             (and refused (or (>= room rmc--refusal-room) (not (eq refused 'foot)))
                  (if (>= room rmc--refusal-room) (rmc--refusal-said)
-                   (concat (and (>= (- (length question) end) rmc--sign-room) (propertize " " 'rmc-gap t)) (rmc--refusal-mark)))))))
+                   (concat (and (>= free rmc--sign-room) (propertize " " 'rmc-gap t)) (rmc--refusal-mark)))))))
 
 (defun rmc--refusal-mark () "The mark of a refused key." (romacs-icon 'agent-failed '(:inherit warning :weight normal)))
 (defun rmc--refusal-said () "That mark and what it means."
