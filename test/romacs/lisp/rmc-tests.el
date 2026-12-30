@@ -316,13 +316,14 @@ minibuffer, also after a refused key, and the help says it whole."
         (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(80 . 30))))
           (rmc-tests--ask [f9 f10 ?n ?a] "Outer?" rmc-tests--choices))
       (define-key map [f9] nil) (define-key map [f10] nil))
-    (should (equal asked "Use this command? "))
+    (should (equal asked "narrow-to-region is disabled. Use it? "))
     (let ((lines (split-string card "\n")))
       (should (equal (mapcar (lambda (line) (car (split-string line))) (take 5 lines)) '("n" "y" "SPC" "!" nil)))
-      (should (string-match-p "\\`n +no +leave it disabled\\'" (car lines)))
-      (should (equal (nth 5 lines) "C-x n n runs narrow-to-region, which is disabled."))
+      (should (string-match-p "\\`n +no +Leave it disabled\\'" (car lines)))
+      (should (equal (nth 5 lines) "C-x n n runs narrow-to-region."))
       (should (seq-some (lambda (line) (string-search "Restrict editing" line)) (nthcdr 6 lines)))))
-  (should (string-prefix-p "The command narrow-to-region is disabled."
+  ;; The question named it already.
+  (should (string-prefix-p "It is disabled because"
                            (disabled-command--help 'narrow-to-region (kbd "M-x n a r RET")))))
 
 (ert-deftest rmc-help-goes-with-a-key-read-at-once ()
