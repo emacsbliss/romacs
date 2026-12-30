@@ -1,6 +1,11 @@
 ;;; romacs-view-keys.el --- A view's keys in its pane header  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Show live key bindings in the pane header for commands registered by
+;; romacs-mode-menu.el.  Keep any buffer-local header-line-format, even
+;; nil, and leave a non-nil default in place.
+
 ;;; Code:
 
 (require 'romacs-key-hint)
