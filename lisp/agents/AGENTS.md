@@ -5,8 +5,8 @@ Agent sessions, chat, the board and the MCP bridge.
 ## Boundary
 - `romacs-agent.el` starts the package. Keep imports acyclic. Other packages
   read sessions through `romacs-agent-api.el`. Keep private helpers here.
-- `lisp/agents/session/` starts and stops sessions. Follow a prompt through
-  `romacs-agent-submit.el`, `romacs-agent-queue.el` and `romacs-agent-delivery.el`.
+- `lisp/agents/session/` starts and stops sessions. `romacs-agent-run-state.el` decides a run's state, only `romacs-agent--set-run-state` writes it.
+  Follow a prompt through `romacs-agent-submit.el`, `romacs-agent-queue.el` and `romacs-agent-delivery.el`.
   The queue chooses the next item. Delivery checks whether it can be written.
 - `lisp/agents/chat/` draws events and edits drafts. In `lisp/agents/board/`,
   see `romacs-agent-board-mode.el` for commands, `romacs-agent-board-view.el`

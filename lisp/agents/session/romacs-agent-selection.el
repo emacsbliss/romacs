@@ -417,7 +417,7 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
   "Commit SESSION's selection and resume only while RESTART still owns it."
   ;; Its unit stopped, confirmed: ended, whatever socket it left, so its
   ;; journal is this server's to note the switch in.
-  (when (eq (romacs-agent-state session) 'detached) (setf (romacs-agent-state session) 'ended))
+  (when (eq (romacs-agent-state session) 'detached) (romacs-agent--set-run-state session 'ended))
   ;; Moving clears the limit.  Looking up the files or writing the
   ;; manifest can let Stop run.
   (let (launched)
