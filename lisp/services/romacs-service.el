@@ -17,6 +17,7 @@
 (require 'subr-x)
 (require 'xdg)
 (require 'romacs-service-core)
+(require 'romacs-service-host)
 (require 'romacs-service-socket)
 
 (defgroup romacs-service nil
@@ -535,7 +536,7 @@ A child that ended before its sentinel ran is let go of first."
                    (romacs-service-spec-protocol-min spec)
                    (romacs-service-spec-protocol-max spec))))
     (if (eq (car checked) 'ok)
-        (romacs-service--step svc (cons 'hello (cdr checked)))
+        (romacs-service--step svc (cons 'hello (romacs-service-host-hello (cdr checked) spec)))
       (romacs-service--step svc (cons 'fail (cons 'incompatible-protocol (cdr checked)))))))
 
 (defun romacs-service--handle-reply (svc id ok payload)
