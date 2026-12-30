@@ -757,6 +757,14 @@ The card is back as its own question is read on, however the other ended."
         (should (equal said (cl-letf (((symbol-function 'rmc--most) (lambda (&rest _) best)))
                               (car (split-string (rmc--question large three (list columns 3)) " \\? ")))))))))
 
+;; Red when the gap before the mark takes the row's last column from it.
+(ert-deftest rmc-refusal-mark-has-a-column-beside-any-draft ()
+  (let ((question (rmc--question "Which?" rmc-tests--choices '(59 2) 'alone)))
+    (dolist (case '((40 . t) (49 . t) (50 . nil) (51 . nil) (70 . nil)))
+      (let ((said (rmc--refuse question t (make-string (car case) ?x) 59)))
+        (should (string-suffix-p (romacs-icon 'agent-failed) said))
+        (should (eq (and (text-property-any 0 (length said) 'rmc-gap t said) t) (cdr case)))))))
+
 (ert-deftest rmc-return-is-no-answer ()
   "Where nothing takes nil for an answer, Return and \\`C-j' are refused."
   (dolist (key '(?\r ?\n))
