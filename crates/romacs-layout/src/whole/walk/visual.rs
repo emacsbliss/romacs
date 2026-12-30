@@ -280,7 +280,7 @@ impl Walk<'_> {
             let byte = cell.byte.checked_sub(self.pen.start).and_then(|b| u32::try_from(b).ok());
             let glyph = shows_glyphs(&item.shown).then_some(CharCell { x: screen, width: cursor, byte });
             self.visual_point(raw, cursor, item.ascent, glyph, false, cell_rtl);
-            self.cursor.own = super::own_height(&item.shown);
+            self.cursor.own = item.shown.own_height();
         }
     }
 }

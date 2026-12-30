@@ -20,16 +20,39 @@ impl crate::Shown {
         !matches!(self, crate::Shown::Inside) && !matches!(self, crate::Shown::Image(image) if leading || image.surface != 0)
     }
 
-    /// An image's height is its own, and so is a stretch's of a given one.
+    /// Cell slices share the text baseline. Other images and sized stretches set their own height.
     pub(crate) fn own_height(&self) -> bool {
-        matches!(self, crate::Shown::Image(_) | crate::Shown::Stretch(romacs_layout_input::StretchWidth::Sized { .. }))
+        matches!(self, crate::Shown::Image(InlineImage { fit_cell: false, .. }) | crate::Shown::Stretch(romacs_layout_input::StretchWidth::Sized { .. }))
     }
+}
+
+pub(crate) struct Fitted {
+    pub image: InlineImage,
+    pub size: (f32, f32),
+    pub source: [f32; 4],
+}
+
+/// Fit before cropping. A cut through a scaled cell can leave a fraction
+/// of a source pixel, even when both edges are on whole screen pixels.
+pub(crate) fn fit(image: InlineImage, (width, height): (f32, f32), cuts: (f32, f32)) -> Fitted {
+    let image = if image.fit_cell { image } else { crop_image(image, cuts) };
+    let (sx, sy, sw, sh) = image.source;
+    let (fw, fh) = (px::signed(image.full.0.max(1)), px::signed(image.full.1.max(1)));
+    let (w, h) = (px::signed(sw), px::signed(sh));
+    let mut source = [px::signed(sx) / fw, px::signed(sy) / fh, w / fw, h / fh];
+    let size = if image.fit_cell {
+        let drawn = (width - cuts.0 - cuts.1).max(0.0);
+        source[0] += source[2] * (cuts.0 / width);
+        source[2] *= drawn / width;
+        (drawn, height)
+    } else { (w, h) };
+    Fitted { image, size, source }
 }
 
 /// A row in a box shares its clip with
 /// the room beside it. Crop the image source and its background together, by
 /// LEFT and RIGHT, leaving the full advance for point motion.
-pub(crate) fn crop_image(mut image: InlineImage, (left, right): (f32, f32)) -> InlineImage {
+fn crop_image(mut image: InlineImage, (left, right): (f32, f32)) -> InlineImage {
     let pixels = px::truncate(left);
     let body = pixels.saturating_sub(image.body_x).max(0).min(image.source.2);
     image.width = image.width.saturating_sub(pixels);

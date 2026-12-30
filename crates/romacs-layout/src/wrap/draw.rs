@@ -3,7 +3,7 @@ use super::{Character, Edges, Fill, Ink, LineText, Op, Shown, Walk, px};
 use crate::faces::Bound;
 use crate::window::spaced;
 use crate::{Glyphs, edges, relief_strips};
-use romacs_layout_input::{InlineImage, Spacing};
+use romacs_layout_input::Spacing;
 use std::rc::Rc;
 
 /// One-pixel sides of a missing image or glyphless character's box.
@@ -64,7 +64,7 @@ impl Walk<'_> {
             }
             Shown::Image(image) => {
                 if let Some(ops) = ops {
-                    let image = crate::ink::crop_image(*image, (cut, over));
+                    let image = crate::ink::fit(*image, (width, item.height), (cut, over));
                     self.image(&image, item, x + cut, width - cut - over, ops, images);
                 }
                 width
@@ -123,19 +123,18 @@ impl Walk<'_> {
     /// IMAGE's slot at X: the slot in the face's background, the
     /// image, a surface, or a failed image's outline in it, and its
     /// relief; each on the image's own ascent (IMAGES).
-    fn image(&self, image: &InlineImage, item: &Character, x: f32, width: f32, ops: &mut Vec<Op>, images: &mut Vec<(usize, f32)>) {
+    fn image(&self, fitted: &crate::ink::Fitted, item: &Character, x: f32, width: f32, ops: &mut Vec<Op>, images: &mut Vec<(usize, f32)>) {
         let (slot, height) = (item.slot, item.height);
         let slot_at = ops.len();
         let face = Ink::Face(slot);
         ops.push(Op::solid((x, 0.0, width, height), Fill::Background(slot), face, Edges::Both));
         // The body: where the image, a surface, or a failed image's outline goes.
-        let (_, _, sw, sh) = image.source;
-        let (bx, by, bw, bh) = (x + px::signed(image.body_x), px::signed(image.body_y), px::signed(sw), px::signed(sh));
+        let image = &fitted.image;
+        let (bx, by) = (x + px::signed(image.body_x), px::signed(image.body_y));
+        let (bw, bh) = fitted.size;
         if image.image != 0 {
-            let (sx, sy, _, _) = image.source;
-            let (fw, fh) = (px::signed(image.full.0.max(1)), px::signed(image.full.1.max(1)));
             ops.push(Op::Image { image: image.image, x: bx, y: by, dy: 0.0, width: bw, height: bh,
-                source: [px::signed(sx) / fw, px::signed(sy) / fh, px::signed(sw) / fw, px::signed(sh) / fh], slot: [x, 0.0, width, height], face: slot });
+                source: fitted.source, slot: [x, 0.0, width, height], face: slot });
         } else if image.surface != 0 {
             // A native surface (a model) composited in the slot.
             ops.push(Op::Surface { surface: (image.surface, image.presentation), x: bx, y: by, dy: 0.0, width: bw, height: bh, face: slot });
