@@ -116,7 +116,7 @@ undo and every position stay.  The keys and a refusal are after the cursor."
       (when (overlay-buffer over)
         (with-current-buffer (overlay-buffer over)
           (setq now (or how now))
-          (let* ((said (rmc--refuse (rmc--question prompt choices (rmc--prompt-room) now) refused (minibuffer-contents)))
+          (let* ((said (rmc--at-edge (rmc--refuse (rmc--question prompt choices (rmc--prompt-room) now) refused (minibuffer-contents))))
                  (at (rmc--cursor said)))
             ;; Between the two are the hidden prompt's last blank and what is typed.
             (cl-loop for (overlay side text) in `((,over before-string ,(substring said 0 (1- at))) (,end after-string ,(substring said at)))
@@ -151,7 +151,7 @@ Once the question shows SAY lays it out, and AT-ONCE the help shows by it."
 (defconst rmc--sign-room 2
   "The columns of a refusal's mark: a blank and its own.")
 
-(defconst rmc--refusal-room (+ rmc--sign-room 1 (length rmc--refusal)) "Those of its mark and its words.")
+(defconst rmc--refusal-room (+ rmc--sign-room 3 (length rmc--refusal)) "Those of its mark and words, off the last key.")
 
 (defun rmc--cursor (question)
   "Where the text cursor stands in QUESTION, as `rmc--question' has it."
@@ -166,11 +166,19 @@ answer's text, holds both.  Else in the mark alone, or in neither if REFUSED is
          (room (- (length question) end (string-width (or typed "")))))
     (concat (substring question 0 end)
             (and refused (or (>= room rmc--refusal-room) (not (eq refused 'foot)))
-                 (concat (and (> end (1+ (rmc--cursor question))) " ")
-                         (if (>= room rmc--refusal-room) (rmc--refusal-said) (rmc--refusal-mark)))))))
+                 (if (>= room rmc--refusal-room) (rmc--refusal-said)
+                   (concat (and (> end (1+ (rmc--cursor question))) (propertize " " 'rmc-gap t)) (rmc--refusal-mark)))))))
 
 (defun rmc--refusal-mark () "The mark of a refused key." (romacs-icon 'agent-failed '(:inherit warning :weight normal)))
-(defun rmc--refusal-said () "That mark and what it means." (concat (rmc--refusal-mark) " " rmc--refusal))
+(defun rmc--refusal-said () "That mark and what it means."
+  (concat (propertize "   " 'rmc-gap t) (rmc--refusal-mark) " " rmc--refusal))
+
+(defun rmc--at-edge (text)
+  "TEXT, with the refusal it ends in, if any, at its window's far edge."
+  (when-let* ((gap (text-property-any 0 (length text) 'rmc-gap t text)) (end (next-single-property-change gap 'rmc-gap text)))
+    ;; Off a layer's last column, its continuation glyph's.
+    (put-text-property gap end 'display `(space :align-to (- right ,(1+ (- (length text) end)))) text))
+  text)
 
 (defun rmc--card-foot (card)
   "Where CARD, a buffer or nil, turns its pages in a row with room for a refusal."
@@ -185,8 +193,7 @@ answer's text, holds both.  Else in the mark alone, or in neither if REFUSED is
     (with-current-buffer card
       (let ((over (make-overlay turn (point-max) nil nil t)))
         (overlay-put over 'evaporate t)
-        (overlay-put over 'after-string ; A layer's last column is its continuation glyph's.
-                     (concat (propertize " " 'display `(space :align-to (- right ,rmc--refusal-room))) (rmc--refusal-said)))))))
+        (overlay-put over 'after-string (rmc--at-edge (rmc--refusal-said)))))))
 
 (defun rmc--fits-p (text columns rows)
   "Whether ROWS rows of COLUMNS hold TEXT."

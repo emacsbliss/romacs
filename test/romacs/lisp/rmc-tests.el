@@ -181,7 +181,7 @@ choice the question gives it up, else keeps it, and drawn again both stay."
                 ((symbol-function 'romacs-popup-show) (lambda (&rest args) (cl-incf shown) (apply show args))))
         (should (equal (mapcar (lambda (state) (nth 3 state))
                                (nth 2 (rmc-tests--ask [?? ?z f8 ?? f8 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3\n4\n5")))
-                       (list (concat full help " " (romacs-icon 'agent-failed) " " rmc--refusal) (concat full help))))
+                       (list (concat full help "   " (romacs-icon 'agent-failed) " " rmc--refusal) (concat full help))))
         (should (= shown (if (< rmc-tests--rows 0) 0 2)))))))
 
 (ert-deftest rmc-refused-key-always-has-its-room ()
@@ -199,14 +199,14 @@ unless they would take one more row."
                  when (>= columns (+ (string-width question) 3)) do (should (string-prefix-p question said))
                  do (should (<= (rmc--widest (split-string refused "\n")) (rmc--widest (split-string said "\n"))))
                  do (should (or (string-suffix-p rmc--refusal refused)
-                                (not (rmc--fits-p (concat refused "  " rmc--refusal) columns (funcall rows keys)))))
+                                (not (rmc--fits-p (concat refused "    " rmc--refusal) columns (funcall rows keys)))))
                  do (cl-pushnew room forms))))
-    (should (equal (sort forms #'<) '(1 2 15)))))
+    (should (equal (sort forms #'<) '(1 2 17)))))
 
 (ert-deftest rmc-help-leaves-typed-text-and-its-undo ()
   "Undo takes back what was typed, before the card opened or while it shows,
 and after a question within; the prompt stays whole."
-  (let ((map (current-global-map)) (full (concat "Which?  a all · n none · ? help " (make-string 15 ?\s))) texts)
+  (let ((map (current-global-map)) (full (concat "Which?  a all · n none · ? help " (make-string 17 ?\s))) texts)
     (define-key map [f9] (lambda () (interactive) (insert "typed")))
     (define-key map [f10] (lambda () (interactive) (read-multiple-choice "Inner?" '((?i "in")))))
     (define-key map [f11] (lambda () (interactive) (push (rmc-tests--plain (buffer-string)) texts)))
@@ -358,7 +358,7 @@ mark and them, in one piece, until the help turns."
           (let ((rmc-tests--rows 2))
             (rmc-tests--ask [?? f9 ?z f9 ?z f9 ?? f9 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3")))
       (define-key map [f9] nil))
-    (let ((full "Which? |a all · n none") (refusal (concat " " (romacs-icon 'agent-failed) " not a choice")))
+    (let ((full "Which? |a all · n none") (refusal (concat "   " (romacs-icon 'agent-failed) " not a choice")))
       (should (equal (reverse said) `((,full "") (,full ,refusal) (,full ,refusal) (,full "")))))))
 
 ;; Red when a card's foot too short for the words cuts them, or an older refusal stays there.
