@@ -163,13 +163,11 @@
   "Assert that KEY and LABEL form an inert control hint in the popup."
   (with-current-buffer (keymap-popup--popup-buffer)
     (goto-char (point-min))
-    (let ((case-fold-search nil))
-      (should (search-forward (concat key "  " label) nil t)))
-    (let ((end (point))
-          (start (- (point) (length key) 2 (length label))))
-      (dolist (property '(keymap-popup--entry mouse-face
-                         help-echo keymap local-map))
-        (should-not (text-property-not-all start end property nil))))))
+    (let ((case-fold-search nil)
+          (hint (concat key "  " label)))
+      (should (search-forward hint nil t))
+      (dolist (property '(keymap-popup--entry mouse-face help-echo keymap local-map))
+        (should-not (text-property-not-all (- (point) (length hint)) (point) property nil))))))
 
 (ert-deftest keymap-popup-semantics-exit-control-journey ()
   (dolist (persistent '(nil t))

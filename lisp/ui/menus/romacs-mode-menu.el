@@ -536,17 +536,12 @@ live replacements for any curated entry shadowed by a different command."
 
 (defun romacs-mode-menu--merge-mode-extras (overrides unshown strip-prefix)
   "Combine OVERRIDES with non-duplicated mode entries from UNSHOWN."
-  (let ((seen (make-hash-table :test 'equal)) out)
-    (dolist (e overrides)
+  (let ((extra (unless strip-prefix (seq-filter (lambda (e) (eq (nth 3 e) 'mode)) unshown)))
+        (seen (make-hash-table :test 'equal)) out)
+    (dolist (e (append overrides extra) (nreverse out))
       (unless (gethash (car e) seen)
         (puthash (car e) t seen)
-        (push e out)))
-    (unless strip-prefix
-      (dolist (e unshown)
-        (when (and (eq (nth 3 e) 'mode) (not (gethash (car e) seen)))
-          (puthash (car e) t seen)
-          (push e out))))
-    (nreverse out)))
+        (push e out)))))
 
 (defun romacs-mode-menu--curated-layout (prefix map strip-prefix)
   "Build (TITLE PRIMARY-BLOCKS EXTRA-BLOCKS ROW-COUNTS) from curated MAP."
@@ -599,8 +594,7 @@ live replacements for any curated entry shadowed by a different command."
 
 (defun romacs-mode-menu--prefix-can-page-p (prefix)
   "Return non-nil when `help-char' is unbound under PREFIX so paging works."
-  (let ((vec (romacs-mode-menu--normalize-prefix prefix)))
-    (null (key-binding (vconcat vec (vector help-char)) t))))
+  (null (key-binding (vconcat (romacs-mode-menu--normalize-prefix prefix) (vector help-char)) t)))
 
 (defun romacs-mode-menu--prefix-pages (prefix rows cols)
   "Compute (TITLE . PAGES) for PREFIX inside ROWS by COLS, or nil."
@@ -619,19 +613,22 @@ live replacements for any curated entry shadowed by a different command."
                    (pages (if can-page (append p1 p2) (list (car p1)))))
         (when (car pages) (cons title pages))))))
 
+(defun romacs-mode-menu--prefix-cancel-key (prefix)
+  "Return the event that cancels PREFIX without taking a command's key."
+  (if (memq (key-binding (vconcat prefix [?\C-g]) t) '(nil keyboard-quit ignore))
+      ?\C-g
+    (or (cl-loop for key in (where-is-internal 'keyboard-quit)
+                 when (and (= (length key) 1) (not (key-binding (vconcat prefix key) t)))
+                 return (aref key 0))
+        ?\e)))
+
 (defun romacs-mode-menu--prefix-header (prefix title body-width)
   "Format the prefix panel header with PREFIX, TITLE, and right-aligned quit hint."
   (let* ((left (concat (propertize (key-description prefix) 'face 'keymap-popup-key)
                        (unless (string-empty-p (or title ""))
                          (concat "  " (propertize title 'face 'keymap-popup-title)))))
-         (keys (cl-loop for k in (where-is-internal 'keyboard-quit)
-                        when (and (= (length k) 1)
-                                  (memq (key-binding (vconcat prefix k) t) '(nil keyboard-quit)))
-                        collect k))
-         (quit (or (car (member [?\C-g] keys)) (car keys)))
-         (hint (if quit (keymap-popup-exit-hint (key-description quit)) ""))
-         (width (max body-width (+ (string-width left) 7 (string-width hint))))
-         (gap (propertize (make-string (max 2 (- width (string-width left) (string-width hint))) ?\s)
+         (hint (keymap-popup-exit-hint (single-key-description (romacs-mode-menu--prefix-cancel-key prefix))))
+         (gap (propertize (make-string (max 7 (- body-width (string-width left) (string-width hint))) ?\s)
                           'display `(space :align-to (- right ,(1+ (string-width hint))))))
          (rule (when (display-graphic-p)
                  (concat "\n" (propertize " " 'display '(space :align-to right :rule hairline)
@@ -691,10 +688,13 @@ live replacements for any curated entry shadowed by a different command."
 
 (defun romacs-mode-menu--prefix-quit ()
   "Honor the grouped menu's quit hint without overriding a prefix binding."
-  (when (and (null this-command) romacs-mode-menu-prefix-hints
-             (> (length (this-single-command-keys)) 1)
-             (eq (key-binding (vector last-command-event)) 'keyboard-quit))
-    (setq this-command 'keyboard-quit)))
+  (when (and (null this-command) romacs-mode-menu-prefix-hints)
+    (if-let* ((prefix (car romacs-popup--card)))
+        (when (eq last-command-event (romacs-mode-menu--prefix-cancel-key prefix))
+          (setq this-command 'ignore))
+      (when (and (> (length (this-single-command-keys)) 1)
+                 (eq (key-binding (vector last-command-event)) 'keyboard-quit))
+        (setq this-command 'keyboard-quit)))))
 
 ;;;###autoload
 (define-minor-mode romacs-mode-menu-mode
@@ -703,7 +703,7 @@ live replacements for any curated entry shadowed by a different command."
   :group 'romacs-mode-menu
   (romacs-mode-menu--install-global-key)
   (if romacs-mode-menu-mode
-      (add-hook 'pre-command-hook #'romacs-mode-menu--prefix-quit)
+      (add-hook 'pre-command-hook #'romacs-mode-menu--prefix-quit -10) ; before which-key hides the card
     (remove-hook 'pre-command-hook #'romacs-mode-menu--prefix-quit))
   (romacs-mode-menu--sync-prefix-renderer))
 

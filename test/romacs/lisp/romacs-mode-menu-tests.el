@@ -102,14 +102,46 @@
                (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
           (should (string-search (concat key " / d  Mark") text)))))))
 
+(ert-deftest romacs-mode-menu-prefix-quit-in-minibuffer ()
+  (with-temp-buffer
+    (use-local-map minibuffer-local-map)
+    (should (string-search "C-g  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))))
+
 (ert-deftest romacs-mode-menu-prefix-shows-live-quit-key ()
   (with-temp-buffer
     (use-local-map (define-keymap "<f8>" #'keyboard-quit))
     (should (string-search "C-g  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))
-    (local-set-key (kbd "C-x C-g") #'ignore)
+    (local-set-key (kbd "C-x C-g") #'forward-char)
     (should (string-search "<f8>  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))
     (local-set-key (kbd "C-g") #'ignore)
-    (should (string-search "<f8>  cancel" (romacs-mode-menu--prefix-header [3] nil 40)))))
+    (should (string-search "C-g  cancel" (romacs-mode-menu--prefix-header [3] nil 40)))
+    (local-set-key (kbd "C-x C-g") #'ignore)
+    (should (string-search "C-g  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))))
+
+(ert-deftest romacs-mode-menu-prefix-escape-if-quit-occupied ()
+  (with-temp-buffer
+    (use-local-map (define-keymap "C-x C-g" #'forward-char))
+    (should (string-search "ESC  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))))
+
+(ert-deftest romacs-mode-menu-cancel-only-the-displayed-key ()
+  (with-temp-buffer
+    (use-local-map minibuffer-local-map)
+    (let ((romacs-popup--card (list [24 52]))
+          (romacs-mode-menu-prefix-hints t)
+          (last-command-event ?\C-g)
+          (this-command nil))
+      (romacs-mode-menu--prefix-quit)
+      (should (eq this-command 'ignore))
+      (setq this-command nil last-command-event 'f11)
+      (romacs-mode-menu--prefix-quit)
+      (should-not this-command)
+      (use-local-map (define-keymap "C-x 4 C-g" #'forward-char "<f8>" #'keyboard-quit))
+      (setq this-command 'forward-char last-command-event ?\C-g)
+      (romacs-mode-menu--prefix-quit)
+      (should (eq this-command 'forward-char))
+      (setq this-command nil last-command-event 'f8)
+      (romacs-mode-menu--prefix-quit)
+      (should (eq this-command 'ignore)))))
 
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."
