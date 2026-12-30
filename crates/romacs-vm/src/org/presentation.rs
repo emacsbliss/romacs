@@ -1,6 +1,6 @@
-//! Spans Org's built-in display decorates: complete blocks, document info
-//! keywords and property drawers.  The fontifier reports them from the
-//! elements it already parsed, so Lisp never searches again.
+//! Spans Org's built-in display decorates: complete blocks and document info
+//! keywords.  The fontifier reports them from the elements it already
+//! parsed, so Lisp never searches again.
 #![forbid(unsafe_code)]
 
 use std::ops::Range;
@@ -24,9 +24,6 @@ pub(crate) enum PresentationSpan {
     /// `#+title:`, `#+subtitle:`, `#+author:`, `#+email:`, `#+date:` or
     /// `#+filetags:`: `hash` is its `#` and `value` the first byte of its value.
     Info { key: Range<usize>, hash: usize, value: usize },
-    /// A `:PROPERTIES:` drawer: `open` is the opening token and `line_end`
-    /// the end of its line.
-    Properties { open: Range<usize>, line_end: usize },
 }
 
 impl PresentationSpan {
@@ -35,7 +32,6 @@ impl PresentationSpan {
         match self {
             Self::Block { begin, .. } => *begin,
             Self::Info { hash, .. } => *hash,
-            Self::Properties { open, .. } => open.start,
         }
     }
 }
@@ -72,12 +68,4 @@ pub(super) fn block_span(bytes: &[u8], base: usize, begin: usize, close: usize, 
         close,
         end,
     })
-}
-
-/// Describe the property drawer whose opening line starts at `begin`.
-pub(super) fn properties_span(bytes: &[u8], base: usize, begin: usize) -> Option<PresentationSpan> {
-    let (line, _) = line_at(bytes, base, begin)?;
-    let colon = skip_indent(line);
-    let close = colon + 1 + memchr::memchr(b':', line.get(colon + 1..)?)?;
-    Some(PresentationSpan::Properties { open: (begin + colon)..(begin + close + 1), line_end: begin + line.len() })
 }

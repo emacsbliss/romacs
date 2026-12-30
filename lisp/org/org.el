@@ -5513,7 +5513,6 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
 (autoload 'org-presentation-blocks--box "org-presentation-blocks")
 (autoload 'romacs-ui-unbox-code "romacs-ui-card")
 (declare-function org-presentation-blocks--info "org-presentation-blocks" (key hash value))
-(declare-function org-presentation-blocks--properties "org-presentation-blocks" (beg end line-end))
 
 (defun org--fontify-block-end (type beg head-end lang body close end)
   (add-text-properties close end '(face org-block-end-line))
@@ -5676,10 +5675,6 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
   (when (re-search-forward org-drawer-regexp limit t)
     (add-text-properties (1- (match-beginning 1)) (1+ (match-end 1))
 			 '(font-lock-fontified t face org-drawer))
-    (when (and org-display--active
-               (save-match-data (save-excursion (goto-char (match-beginning 1)) (org-at-property-drawer-p))))
-      (org-presentation-blocks--properties
-       (1- (match-beginning 1)) (1+ (match-end 1)) (match-end 0)))
     (org-remove-flyspell-overlays-in
      (line-beginning-position) (line-beginning-position 2))
     t))

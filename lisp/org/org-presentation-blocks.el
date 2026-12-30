@@ -73,19 +73,6 @@ theme or the user gives `org-block' a background of its own."
     (while (search-forward ":" (pos-eol) t)
       (org-presentation-blocks--delimiter (1- (point)) (point) (if (looking-at-p "[ \t]*$") "" " ")))))
 
-(defconst org-presentation-blocks--folded-drawer
-  (propertize "…" 'face 'romacs-ui-muted)
-  "What a folded drawer shows for its name.
-Having a face, it is not taken from a Font Lock worker.")
-
-(defun org-presentation-blocks--properties (beg end line-end)
-  "Show a quiet TAB target for BEG..END, the name of a folded drawer.
-Its line ends at LINE-END, where the fold starts.  Open, it has its name.
-A worker marks both: its text outlives a fold, and what it marks so the
-session fontifies itself."
-  (when (or (org-fold-folded-p line-end 'drawer) (not (isolate-main-p)))
-    (org-presentation-blocks--delimiter beg end org-presentation-blocks--folded-drawer)))
-
 (defun org-presentation-blocks--fontify (type beg head-end lang body close)
   (save-excursion
     (goto-char beg)

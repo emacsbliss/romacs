@@ -42,7 +42,6 @@
 
 (declare-function org-presentation-blocks--box "org-presentation-blocks" (type beg lang close))
 (declare-function org-presentation-blocks--info "org-presentation-blocks" (key hash value))
-(declare-function org-presentation-blocks--properties "org-presentation-blocks" (beg end line-end))
 (declare-function romacs-ui-unbox-code "romacs-ui-card" (beg end &optional shown))
 (declare-function romacs-org--fontify-region "org.rs" (beg end config))
 (declare-function romacs-treesit-code-language-p "romacs-treesit-code" (language))
@@ -220,8 +219,7 @@ Boxes in START..STOP that are none of theirs go; one still right is kept."
                  (when (< start beg) (romacs-ui-unbox-code start beg)) (setq start end))))
       ((guard (and (not org-display--active) (keywordp (car span)))))
       (:info (apply #'org-presentation-blocks--info (cdr span)))
-      (:properties (apply #'org-presentation-blocks--properties (cdr span)))
-      (lang (org-romacs-engine--fontify-src lang (nth 1 span) (nth 2 span)))))
+      ((and lang (pred (not keywordp))) (org-romacs-engine--fontify-src lang (nth 1 span) (nth 2 span)))))
   (when (< start stop) (romacs-ui-unbox-code start stop)))
 
 (defun org-romacs-engine--extend-fontify-region (beg end)

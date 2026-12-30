@@ -54,17 +54,14 @@ fn presentation_spans_need_the_option() {
 }
 
 #[test]
-fn presentation_spans_cover_blocks_info_and_every_property_drawer() {
+fn presentation_spans_cover_blocks_and_info() {
     let res = fontify_runs(DOC.as_bytes(), 0, 0..DOC.len(), &presentation());
-    let heading = after("* H\n");
     let want = [
-        PresentationSpan::Properties { open: 0..":PROPERTIES:".len(), line_end: ":PROPERTIES:".len() },
         info("#+TITLE", 5, at("Notes")),
         info("#+author", 6, after("#+author:")),
         info("#+FileTags", 8, at(":a:b:")),
         block("begin_src", "#+begin_src", Some("rust"), "#+end_src", after("#+end_src\n")),
         block("BEGIN_NOTE", "#+BEGIN_NOTE", None, "#+END_NOTE", after("#+END_NOTE\n")),
-        PresentationSpan::Properties { open: heading..heading + ":PROPERTIES:".len(), line_end: heading + ":PROPERTIES:".len() },
         info("#+title: late", 5, at("late")),
     ];
     assert_eq!(res.presentation, want);
@@ -80,7 +77,7 @@ fn presentation_block_end_follows_the_delimiter_option() {
         .iter()
         .filter_map(|s| match s {
             PresentationSpan::Block { end, .. } => Some(*end),
-            _ => None,
+            PresentationSpan::Info { .. } => None,
         })
         .collect();
     assert_eq!(ends, [after("#+end_src"), after("#+END_NOTE")]);
@@ -91,13 +88,6 @@ fn presentation_spans_keep_whole_positions_under_a_clip() {
     let clip = at("fn main")..at("#+BEGIN_NOTE");
     let res = fontify_runs(DOC.as_bytes(), 0, clip, &presentation());
     assert_eq!(res.presentation, [block("begin_src", "#+begin_src", Some("rust"), "#+end_src", after("#+end_src\n"))]);
-}
-
-#[test]
-fn presentation_skips_a_drawer_opened_before_the_clip() {
-    let clip = at(":A: b")..DOC.len();
-    let res = fontify_runs(DOC.as_bytes(), 0, clip, &presentation());
-    assert_eq!(res.presentation, [info("#+title: late", 5, at("late"))]);
 }
 
 #[test]
@@ -123,7 +113,7 @@ fn presentation_reports_no_block_inside_another_block() {
         .iter()
         .filter_map(|s| match s {
             PresentationSpan::Block { name, .. } => Some(&doc[name.clone()]),
-            _ => None,
+            PresentationSpan::Info { .. } => None,
         })
         .collect();
     assert_eq!(names, ["quote", "src"], "{:?}", res.presentation);

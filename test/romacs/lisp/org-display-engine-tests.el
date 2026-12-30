@@ -10,14 +10,13 @@
 (defun org-display-engine-tests--sample (native)
   "Return display labels and native call count for a mixed document."
   (let ((org-romacs-native-engine native)
-        (org-presentation t) (org-startup-folded 'nofold)
+        (org-presentation t)
         (calls 0)
         (fontify (symbol-function 'romacs-org--fontify-region)))
     (with-temp-buffer
       (insert "#+title: Λ\n#+author: A\n#+filetags: :a:\n* Heading\n#+begin_quote\nWords\n#+end_quote\n\n"
               "#+begin_src emacs-lisp :results raw\n(+ 1 2)\n#+end_src\n\n"
-              "#+begin_note\nText\n#+end_note\n\n- [X] Done\n"
-              "* Entry\n:PROPERTIES:\n:ID: a\n:END:\nText\n:properties:\n:ID: b\n:END:\n")
+              "#+begin_note\nText\n#+end_note\n\n- [X] Done\n")
       (cl-letf (((symbol-function 'romacs-org--fontify-region)
                  (lambda (&rest args)
                    (cl-incf calls)
@@ -30,16 +29,14 @@
                         (search-forward needle)
                         (get-text-property (match-beginning 0) 'display))
                       '("#+title:" "#+author:" "#+filetags:" ":\n" "#+begin_quote" "#+end_quote"
-                        "#+begin_src" "#+end_src" "#+begin_note" "#+end_note" "[X]"
-                        ;; One where Org reads no properties keeps its name.
-                        ":PROPERTIES:" ":properties:")))))))
+                        "#+begin_src" "#+end_src" "#+begin_note" "#+end_note" "[X]")))))))
 
 (ert-deftest org-display-engine-both-paths-present-the-same-document ()
   (let ((native (org-display-engine-tests--sample t))
         (fallback (org-display-engine-tests--sample nil)))
     (should (> (car native) 0))
     (should (zerop (car fallback)))
-    (should (equal (cdr native) '("" "Author " "Tags   " "" "" " " "emacs-lisp" " " "Note" " " "☑" "…" nil)))
+    (should (equal (cdr native) '("" "Author " "Tags   " "" "" " " "emacs-lisp" " " "Note" " " "☑")))
     (should (equal (cdr native) (cdr fallback)))))
 
 (ert-deftest org-display-engine-keeps-custom-keywords ()

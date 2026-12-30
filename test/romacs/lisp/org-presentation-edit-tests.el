@@ -9,7 +9,6 @@
 (require 'org-display-headings)
 (require 'org-display-items)
 (require 'org-presentation-blocks)
-(require 'romacs-fontify-worker)
 
 (defmacro org-presentation-edit-tests--with (text &rest body)
   (declare (indent 1))
@@ -24,41 +23,45 @@
        (font-lock-ensure)
        ,@body)))
 
+(defun org-presentation-edit-tests--drawers ()
+  "What each properties drawer of the note shows for its name, nil for that."
+  (run-hook-with-args 'pre-redisplay-functions (selected-window))
+  (org-with-wide-buffer
+   (goto-char (point-min))
+   (cl-loop while (search-forward ":PROPERTIES:" nil t)
+            collect (get-char-property (match-beginning 0) 'display))))
+
 (ert-deftest org-presentation-edit-file-properties ()
   (let ((org-startup-folded 'nofold)
         (note ":PROPERTIES:\n:ID: file-id\n:VISIBILITY: folded\n:END:\n#+title: Notes\n* Entry\nBody\n"))
     (org-presentation-edit-tests--with note
       (should (invisible-p (line-beginning-position 2)))
-      (should (equal (get-text-property 1 'display) "…"))
+      (should (equal (org-presentation-edit-tests--drawers) '("…")))
+      (should-not (get-char-property 1 'before-string))
       (should-not (invisible-p (- (point-max) 2)))
       (org-cycle)
-      (font-lock-ensure)
       (should-not (invisible-p (line-beginning-position 2)))
-      (should-not (get-text-property 1 'display))
+      (should (equal (org-presentation-edit-tests--drawers) '(nil)))
       (org-cycle)
-      (font-lock-ensure)
-      (should (equal (get-text-property 1 'display) "…"))
+      (should (equal (org-presentation-edit-tests--drawers) '("…")))
       (should (equal (buffer-string) note)))
     (org-presentation-edit-tests--with (concat note "#+startup: showeverything\n")
       (should-not (invisible-p (line-beginning-position 2)))
-      (should-not (get-text-property 1 'display)))))
+      (should (equal (org-presentation-edit-tests--drawers) '(nil))))))
 
 (ert-deftest org-presentation-edit-heading-properties ()
-  "A heading's folded drawer looks like the file's, and open has its name."
+  "A heading's folded drawer is a mark under its words, and open has its name."
   (let* ((org-startup-folded 'nofold)
          (entry "* Entry\nDEADLINE: <2026-05-02 Sat>\n  :PROPERTIES:\n  :ID: entry-id\n  :END:\nBody\n* Next\n")
          (note (concat ":PROPERTIES:\n:ID: file-id\n:END:\n" entry entry)))
     (org-presentation-edit-tests--with note
-      (cl-flet ((shown ()
-                  (font-lock-ensure)
-                  (org-with-wide-buffer
-                   (goto-char (point-min))
-                   (cl-loop while (search-forward ":PROPERTIES:" nil t)
-                            collect (get-text-property (match-beginning 0) 'display)))))
+      (cl-flet ((shown () (org-presentation-edit-tests--drawers)))
         (should (equal (shown) '("…" "…" "…")))
         (search-forward "DEADLINE")
         (forward-line 1)
-        (dolist (open (list #'org-cycle #'org-fold-show-all #'org-fold-hide-drawer-toggle))
+        (should (equal (get-text-property 0 'display (get-char-property (point) 'before-string)) '(space :width 2)))
+        (dolist (open (list #'org-cycle #'org-fold-show-all #'org-fold-hide-drawer-toggle
+                            (lambda () (romacs-org-chrome-open-drawer `(mouse-1 (,(selected-window) ,(point)))))))
           (ert-info ((format "%S" open))
             (dolist (narrow '(nil t))
               (when narrow (org-narrow-to-subtree))
@@ -67,28 +70,49 @@
               (org-fold-hide-drawer-all)
               (widen)
               (should (equal (shown) '("…" "…" "…"))))))
+        ;; A search opens the drawer it finds something in, and closes it.
+        (goto-char 1)
+        (dolist (found '("…" nil))
+          (isearch-forward nil 1)
+          (isearch-process-search-string "entry-id" "entry-id")
+          (should (equal (shown) '("…" nil "…")))
+          (if found (condition-case nil (isearch-cancel) (quit)) (isearch-exit))
+          (should (equal (shown) (list "…" found "…"))))
+        (org-fold-hide-drawer-all)
         ;; A fold taken along, and one hidden with its heading.
         (org-back-to-heading)
         (org-cycle)
+        (should-not (nth 1 (shown)))
         (org-cycle)
         (should (equal (nth 1 (shown)) "…"))
         (should (equal (buffer-string) note))))))
 
-(ert-deftest org-presentation-edit-properties-in-a-worker ()
-  "A Font Lock worker leaves a drawer's name to the session, folded or not:
-what the worker sends stays the same when the drawer opens or folds."
-  (dolist (fold '(folded nofold))
-    (org-presentation-edit-tests--with "* Entry\n:PROPERTIES:\n:ID: a\n:END:\n"
-      (if (eq fold 'folded) (org-fold-hide-drawer-all) (org-fold-show-all))
-      (cl-letf (((symbol-function 'isolate-main-p) #'ignore)) (font-lock-ensure))
-      (search-forward ":PROP")
-      (should-not (funcall (eval romacs-fontify--job-shippable t) (text-properties-at (point))))
-      ;; And the session fontifies the name when that happens, not its line's end alone.
-      (setq-local font-lock-mode t font-lock-fontified t font-lock-flush-function #'jit-lock-refontify)
-      (jit-lock-fontify-now)
-      (should (get-text-property (point) 'fontified))
-      (org-cycle)
-      (should-not (get-text-property (point) 'fontified)))))
+(ert-deftest org-presentation-edit-clone-keeps-the-drawers-of-its-base ()
+  "Folds are each buffer's own, and with them what a drawer shows.  A clone
+that leaves Org takes none of the base's prefixes along."
+  (let ((org-startup-folded 'nofold))
+    (org-presentation-edit-tests--with "* Entry\n:PROPERTIES:\n:ID: a\n:END:\n- item\n"
+      (jit-lock-fontify-now (point-min) (point-max))
+      (let ((base (current-buffer))
+            (clone (clone-indirect-buffer nil nil)))
+        (unwind-protect
+            (cl-flet ((shown (buffer) (switch-to-buffer buffer) (org-presentation-edit-tests--drawers)))
+              (should (equal (shown clone) '("…")))
+              (search-forward ":PROP")
+              (org-cycle)
+              (should (equal (shown clone) '(nil)))
+              (should (equal (shown base) '("…")))
+              (switch-to-buffer clone)
+              (fundamental-mode)
+              (switch-to-buffer base)
+              (goto-char (point-min))
+              (search-forward "- it")
+              (should (get-text-property (point) 'wrap-prefix)))
+          (switch-to-buffer base)
+          (kill-buffer clone)))
+      (setq-local org-presentation nil)
+      (org-display-refresh)
+      (should-not (get-text-property (point) 'wrap-prefix)))))
 
 (ert-deftest org-presentation-edit-tags-use-source-columns ()
   (let ((org-tags-column -60))

@@ -233,12 +233,16 @@ shown, and all that is shown for a space counts as one."
 (defconst romacs-org-chrome--marker-widths '(20 . 10)
   "The pixels of a heading's marker, and of the space from it to the title.")
 
+(defun romacs-org-chrome--title-indent ()
+  "The space as wide as what is shown before a heading's title."
+  (if (display-graphic-p)
+      `(space :width (,(+ (car romacs-org-chrome--marker-widths) (cdr romacs-org-chrome--marker-widths))))
+    '(space :width 2)))
+
 (defun org-display-headings-mark (stars)
   "STARS, a heading's with the space after them, as wide as it is shown."
   (cond ((not romacs-org-chrome-headings) stars)
-        ((display-graphic-p)
-         (propertize stars 'display `(space :width (,(+ (car romacs-org-chrome--marker-widths)
-                                                        (cdr romacs-org-chrome--marker-widths))))))
+        ((display-graphic-p) (propertize stars 'display (romacs-org-chrome--title-indent)))
         (t (romacs-org-chrome-heading-marker (1- (length stars)) nil nil nil))))
 
 (defun romacs-org-chrome--apply-heading-marker (bol stars-end level folded active)
@@ -324,6 +328,36 @@ Ask the native index when it can answer, else scan by regexp."
       (when (and extra-pos (not (eql extra-pos prev)) (not (eql extra-pos new-bol)))
         (romacs-org-chrome--refresh-heading-at extra-pos new-bol)))))
 
+(defvar-keymap romacs-org-chrome-drawer-map
+  :doc "Keys on the mark of a folded properties drawer."
+  "<mouse-1>" #'romacs-org-chrome-open-drawer)
+
+(defun romacs-org-chrome-open-drawer (event)
+  "Open the folded drawer EVENT clicked on."
+  (interactive "@e")
+  (posn-set-point (event-start event))
+  (org-fold-hide-drawer-toggle 'off))
+
+(defun romacs-org-chrome--label-drawer (bol eol)
+  "Show the line BOL..EOL, a folded drawer's first, as a quiet mark.
+It starts where the words of the heading above do.  Folds are this
+buffer's own, and so is this."
+  (let ((label (romacs-org-chrome--overlay
+                bol eol 'heading 12 'display (propertize "…" 'face 'romacs-ui-muted)
+                'keymap romacs-org-chrome-drawer-map 'mouse-face 'highlight)))
+    (unless (or (get-text-property bol 'line-prefix) (org-before-first-heading-p))
+      (overlay-put label 'before-string (propertize " " 'display (romacs-org-chrome--title-indent))))))
+
+(defun romacs-org-chrome--label-drawers (windows)
+  "Mark the folded properties drawers WINDOWS show, not those in a fold."
+  (let ((case-fold-search t))
+    (dolist (window windows)
+      (pcase-dolist (`(,beg . ,end) (romacs-org-viewport-ranges window))
+        (goto-char beg)
+        (while (re-search-forward "^[ \t]*:PROPERTIES:[ \t]*$" end t)
+          (when (and (org-invisible-p (point) t) (not (org-invisible-p (pos-bol))))
+            (romacs-org-chrome--label-drawer (pos-bol) (point))))))))
+
 (defun romacs-org-chrome--decorate (windows active &optional from to)
   "Style headings shown by WINDOWS, highlighting ACTIVE, optionally in FROM..TO."
   (let ((seen (make-hash-table :test #'eql)))
@@ -345,7 +379,8 @@ Ask the native index when it can answer, else scan by regexp."
       (org-with-wide-buffer
        (let ((section (romacs-org-chrome--l1-section)))
          (romacs-org-chrome--cache-active-l1 section)
-         (romacs-org-chrome--decorate windows (car section)))))))
+         (romacs-org-chrome--decorate windows (car section))
+         (romacs-org-chrome--label-drawers windows))))))
 
 ;;;; Study polish: dimmed emphasis markers, done-item dimming & pathway arrows
 

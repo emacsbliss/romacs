@@ -10,9 +10,8 @@ fontifier. Every position is a byte offset into the buffer text.
 - `index.rs` streams chunks via `memchr` and never copies the whole document.
 - `scanner.rs` and `objects.rs` parse local section slices; `fontify.rs`
   reuses them directly to emit ascending disjoint `OrgRun`s and `SrcBlockSpan`s.
-- `presentation.rs` describes blocks, document info keywords and property
-  drawers from elements `fontify.rs` already parsed, only under
-  `FontifyOptions::PRESENTATION`.
+- `presentation.rs` describes blocks and document info keywords from elements
+  `fontify.rs` already parsed, only under `FontifyOptions::PRESENTATION`.
 
 ## Contracts
 - `Index::sync` after any sequence of `Index::edit` calls produces the exact

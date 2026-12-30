@@ -333,6 +333,17 @@ In unchanged views only refit tables intersecting EDITED, a (BEG . END) range."
   "Coalesce silent folding changes until the next paint."
   (add-hook 'pre-redisplay-functions #'romacs-org-table--after-fold nil t))
 
+(defvar isearch-opened-overlays)
+(defvar-local romacs-org-table--search-opened nil
+  "The folds the search in this buffer had opened at its last step.")
+
+(defun romacs-org-table--search-changed ()
+  "Note the folds a search opened or closed: it does that by itself."
+  (let ((opened (and isearch-mode isearch-opened-overlays)))
+    (unless (equal opened romacs-org-table--search-opened)
+      (setq romacs-org-table--search-opened opened)
+      (romacs-org-table--fold-changed))))
+
 (defun romacs-org-table--after-fold (_window)
   "Refresh folds even when no window moved and no cycle hook ran."
   (remove-hook 'pre-redisplay-functions #'romacs-org-table--after-fold t)
@@ -633,6 +644,8 @@ an indirect clone sets itself up through `clone-indirect-buffer-hook'."
     (setq romacs-org-table--raw-remap (face-remap-add-relative 'org-table 'romacs-org-table-cell)))
   (add-hook 'window-scroll-functions #'romacs-org-table--scroll nil t)
   (add-hook 'org-fold-core-change-hook #'romacs-org-table--fold-changed nil t)
+  (dolist (hook '(isearch-update-post-hook isearch-mode-end-hook))
+    (add-hook hook #'romacs-org-table--search-changed nil t))
   (add-hook 'org-cycle-hook #'romacs-org-table--scroll-cycle nil t)
   (add-hook 'pre-command-hook #'romacs-org-table--pre-command nil t)
   (add-hook 'post-command-hook #'romacs-org-table--post-command nil t)
@@ -648,6 +661,8 @@ an indirect clone sets itself up through `clone-indirect-buffer-hook'."
 The buffer's text and undo list are untouched."
   (remove-hook 'window-scroll-functions #'romacs-org-table--scroll t)
   (remove-hook 'org-fold-core-change-hook #'romacs-org-table--fold-changed t)
+  (dolist (hook '(isearch-update-post-hook isearch-mode-end-hook))
+    (remove-hook hook #'romacs-org-table--search-changed t))
   (remove-hook 'pre-redisplay-functions #'romacs-org-table--after-fold t)
   (remove-hook 'org-cycle-hook #'romacs-org-table--scroll-cycle t)
   (remove-hook 'pre-command-hook #'romacs-org-table--pre-command t)

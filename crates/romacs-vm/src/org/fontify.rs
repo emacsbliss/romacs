@@ -15,7 +15,7 @@ use super::fontify_runs::{
 };
 use super::list_rows::{ListRows, checkbox_state, item_contents, leading_paragraph_end, parse_item_elements, siblings};
 use super::objects::{EmphasisKind, LinkKind, Object, ObjectKind, parse_objects_polled};
-use super::presentation::{PresentationSpan, block_span, properties_span};
+use super::presentation::{PresentationSpan, block_span};
 use super::scanner::{RangeStart, parse_elements_in_range};
 use super::scanner_cache::ScanCache;
 use super::{Config, OrgInterrupted, OrgPoll};
@@ -268,11 +268,6 @@ impl EmitCtx<'_, '_, '_> {
     ) -> Result<(), OrgInterrupted> {
         let open_end = self.line_end_abs(post_aff);
         self.push(post_aff..open_end, depth, FaceKind::Drawer, RunFlags::NONE);
-        if self.meets_clip(post_aff..self.line_end_with_nl_abs(post_aff))
-            && let Some(span) = properties_span(self.bytes, self.base, post_aff)
-        {
-            self.presentation.push(span);
-        }
         for prop in properties {
             self.poll.tick()?;
             if let ElementKind::NodeProperty { key, value } = &prop.kind {
