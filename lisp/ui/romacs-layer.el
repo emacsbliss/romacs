@@ -469,8 +469,8 @@ that show, whose glyphs of other fonts can make them taller."
          (window (and (eq romacs-layer-toast-position 'window) (romacs-layer--toast-window)))
          (edge (- (frame-native-width root) (frame-internal-border-width root)))
          (floor (romacs-chrome-bottom root))
-         (tallest (+ 12 (* 2 romacs-layer--toast-padding)
-                     (apply #'max (* (max 1 romacs-layer-toast-lines) (frame-char-height root))
+         (tallest (+ (* 2 romacs-layer--toast-padding)
+                     (apply #'max (+ 12 (* (max 1 romacs-layer-toast-lines) (frame-char-height root)))
                             (mapcar (lambda (toast) (romacs-layer--painted-height (list (nth 1 toast))))
                                     ;; The question shows past the bottom.
                                     (seq-remove #'romacs-layer--question-p romacs-layer--toasts)))))
@@ -525,6 +525,10 @@ as the native window allows."
         (set-frame-size frame width (frame-text-height frame) t)
         (setq height (romacs-layer--toast-height frame (nth 1 toast) columns))
         (set-frame-size frame width height t)
+        ;; Only the first toast can borrow from the top margin.
+        (when (and (= top (+ area-top margin)) (> (+ top height (* 2 border)) bottom)
+                   (not (romacs-layer--question-p toast)))
+          (setq top (+ area-top (max 0 (/ (- bottom area-top height (* 2 border)) 2)))))
         (setq top (romacs-layer--clear-top (list (- right width (* 2 border) margin) top
                                                  (- right margin) (+ top height (* 2 border)))
                                            (romacs-layer--toast-obstacles toast root) gap))
