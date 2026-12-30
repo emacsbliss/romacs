@@ -39,6 +39,7 @@
   (pcase (if (eq active owner) event 'obsolete)
     ((or 'obsolete 'occupied) (list phase))
     ((or 'edited 'late) '(stale . retry))
+    ('pending '(stale . wait))
     ('invalid '(stale . close))
     ('displayed '(shown . keep))
     ('post (if (eq phase 'running) (list phase) '(running . check)))
@@ -89,10 +90,11 @@
   (romacs-capf--return nil)
   (let* ((answer (romacs-capf--compute field))
          (total (alist-get 'romacs-complete--total (cdr answer)))
-         (event (if (input-pending-p) 'late total))
+         (event (cond (romacs-complete-loading 'pending) ((input-pending-p) 'late) (t total)))
          (next (completion-region--next 'running event completion-region--opening)))
     (when (completion-region--current data field)
       (pcase (cdr next)
+        ('wait 'pending)
         ('retry 'stale)
         ('close (when completion-region--opening (message "No match")) nil)
         ('expand (completion-region--expand data field answer))
@@ -130,6 +132,10 @@
                                        completion-in-region--data data)))
     (pcase (cdr next)
       ('close (romacs-capf-cancel))
+      ('wait
+       ;; A reply may offer a sole match but must never edit on its own.
+       (setq completion-region--phase (car next) completion-region--opening nil)
+       (romacs-popup-hide romacs-capf--card))
       ('retry
        (setq completion-region--phase (car next))
        (completion-region--defer))
@@ -157,6 +163,7 @@
               (setq outcome
                     (cond ((eq result 'stale) 'late)
                           ((not (completion-region--current data (if result completion-region--field field))) 'edited)
+                          ((eq result 'pending) 'pending)
                           (result 'displayed)
                           (t 'invalid)))))
         (completion-region--finish data outcome))

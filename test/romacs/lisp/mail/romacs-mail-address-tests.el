@@ -5,6 +5,47 @@
 (require 'romacs-mail-address)
 (require 'romacs-complete)
 
+(ert-deftest romacs-mail-address-offers-only-the-current-entry ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "To: \"Doe, Jo\" <jo@example.org>, A, bob@example.org\n\n")
+      (search-backward "A,")
+      (forward-char)
+      (let ((completion-at-point-functions '(romacs-mail-address-at-point))
+            (completion-in-region-function #'romacs-complete-at-point)
+            (noninteractive nil) replies shown
+            (result (romacs-agent-rpc-object
+                     "addresses" (vector (romacs-agent-rpc-object "name" "Αννα, Β" "address" "a@example.org")))))
+        (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                  ((symbol-function 'completing-read) (lambda (&rest _) (ert-fail "Opened a second reader")))
+                  ((symbol-function 'romacs-mail-request)
+                   (lambda (_ args cb &rest _) (push (cons (gethash "text" args) cb) replies)))
+                  ((symbol-function 'romacs-capf--room) (lambda () '(0 0 52 4 1 0)))
+                  ((symbol-function 'romacs-popup-show) (lambda (_ buf &rest _) (setq shown buf)))
+                  ((symbol-function 'romacs-popup-hide) (lambda (_) (setq shown nil))))
+          (unwind-protect
+              (progn
+                (execute-kbd-macro (kbd "C-M-i"))
+                (should completion-in-region-mode)
+                (funcall (cdr (assoc "A" replies)) result nil)
+                (timer-event-handler completion-region--timer)
+                (should shown)
+                (execute-kbd-macro (kbd "n n"))
+                (funcall (cdr (assoc "An" replies)) result nil)
+                (should-not shown)
+                (funcall (cdr (assoc "Ann" replies)) result nil)
+                (should completion-region--timer)
+                (timer-event-handler completion-region--timer)
+                (should shown)
+                (should (string-match-p "Αννα, Β" (with-current-buffer shown (buffer-string))))
+                (execute-kbd-macro (kbd "TAB"))
+                (should-not completion-in-region-mode)
+                (should-not romacs-mail-find--people)
+                (should (equal (buffer-string)
+                               "To: \"Doe, Jo\" <jo@example.org>, \"Αννα, Β\" <a@example.org>, bob@example.org\n\n")))
+            (romacs-capf-cancel)))))))
+
 (ert-deftest romacs-mail-address-waits-for-the-current-query ()
   "An older answer must not turn a pending lookup into a miss."
   (let ((on romacs-complete-mode) (romacs-complete-map (copy-keymap romacs-complete-map))

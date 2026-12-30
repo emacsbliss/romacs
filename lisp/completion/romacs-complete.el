@@ -204,9 +204,10 @@ When the message overlay goes away, restore the count at once."
        (romacs-complete--preview romacs-complete--layer)))))
 
 (defun romacs-complete-refresh (minibuffer)
-  "Compute MINIBUFFER's candidates anew and show them, when this UI shows
-them: for a table whose candidates change while it is open.  Under another
-prompt it does so once that is left."
+  "Refresh a pending completion in MINIBUFFER or a source buffer.
+Under another prompt the minibuffer refreshes once that is left."
+  (when (and (buffer-live-p minibuffer) (eq minibuffer romacs-capf--source))
+    (with-current-buffer minibuffer (completion-region--defer)))
   (when (and (buffer-live-p minibuffer) (buffer-local-value 'romacs-complete--count-ov minibuffer))
     (with-current-buffer minibuffer (setq romacs-complete--input t))
     (when-let* ((window (get-buffer-window minibuffer t)))
