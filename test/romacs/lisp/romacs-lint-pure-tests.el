@@ -365,6 +365,20 @@ Two functions that store through each other are both judged."
                   steps)))
       (ert-info (store) (should (<= 1 (steps 16) (steps 64) (* 4 (steps 16))))))))
 
+;; What cannot be followed may do anything, so a core may not call it.
+(ert-deftest romacs-lint-pure-tests-no-source ()
+  "A core that calls a function without source is in error, defined or not."
+  (let ((found (romacs-lint-pure-tests--core
+                "(fset 'trial-bare (lambda (x) x))"
+                "(defun trial-calls-bare (x) (trial-bare x))"
+                "(defun trial-calls-absent (x) (trial-absent x))"
+                "(defun trial-known (x) (1+ x))"
+                "(defun trial-calls-known (x) (list (trial-known x) (string-remove-prefix \"a\" \"ab\")))")))
+    (should (= (length found) 2))
+    (cl-loop for text in found for name in '("bare" "absent")
+             do (should (string-prefix-p (format "error: in trial-calls-%s: [purity-unresolved] `trial-%s' has no source to follow;" name name)
+                                         text)))))
+
 (ert-deftest romacs-lint-pure-tests-other-files ()
   "A core may call another core with a pure function; of an undeclared file nothing is known."
   (dolist (marker '(";; Purity: core" nil))
@@ -376,7 +390,7 @@ Two functions that store through each other are both judged."
                                                    "(defun trial-b (x) (romacs-trial-other-each #'get-buffer x))"))))
         (unload-feature 'romacs-trial-other t)
         (should (string-match-p (if marker "in trial-b: \\[purity-effect\\] `get-buffer'"
-                                  "\\`warning: in trial-a: \\[purity-unresolved\\].*romacs-trial-other\\.el")
+                                  "\\`error: in trial-a: \\[purity-unresolved\\].*romacs-trial-other\\.el")
                                 (car found)))
         (should (= (length found) (if marker 1 2)))))))
 

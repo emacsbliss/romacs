@@ -705,7 +705,7 @@ What it signals and the matches it makes are its own affair."
                (names (delete-dups (mapcar (lambda (cause) (car (last cause))) causes)))
                (name (car (last path))))
     (list (romacs-lint-pure--function-line function)
-          (if (memq kind '(purity-shared purity-unresolved)) 'warning 'error)
+          (if (eq kind 'purity-shared) 'warning 'error)
           (format "in %s: [%s] `%s' %s%s%s; fix: %s" (romacs-lint-pure--function-name function) kind name
                   (cond ((stringp words) words)
                         ((eq kind 'purity-argument) (format "changes the argument `%s'" words))
