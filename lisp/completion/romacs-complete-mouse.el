@@ -70,18 +70,9 @@ The selection stays on its candidate while that is shown."
   (interactive "e")
   (when-let* ((prompt (active-minibuffer-window)) (from (selected-window)))
     (with-selected-window prompt
-      (let* ((romacs-complete-count (romacs-complete--rows))
-             (last (- romacs-complete--total romacs-complete-count))
-             (top (max 0 (min last (+ romacs-complete--scroll (romacs-floater-wheel-lines event)))))
-             (margin (max 0 (min romacs-complete-scroll-margin (/ (1- romacs-complete-count) 2))))
-             (index romacs-complete--index))
-        (when (> last 0)
-          (setq romacs-complete--scroll top)
-          (when (< top last) (setq index (min index (- (+ top romacs-complete-count) 1 margin))))
-          (when (> top 0) (setq index (max index (+ top margin))))
-          (romacs-complete--goto index)
-          ;; From a window beside the prompt its own hook shows nothing.
-          (unless (eq from prompt) (romacs-complete--exhibit)))))))
+      (when (romacs-complete--scroll-by (romacs-floater-wheel-lines event) (romacs-complete--rows))
+        ;; From a window beside the prompt its own hook shows nothing.
+        (unless (eq from prompt) (romacs-complete--exhibit))))))
 
 (defun romacs-complete-mouse--map (press choose wheel)
   (let ((map (make-sparse-keymap)))

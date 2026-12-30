@@ -85,7 +85,7 @@ SLASH or FX, a command to run or running; nil for a plain draft."
   "The key that matters now, (COMMAND . LABEL), or nil while SENDING: over
 an open MENU, for a BLANK draft, one to a RUNNING agent, one EDITING a queued
 message, one that is a SLASH command."
-  (cond (menu '(romacs-agent-complete-ui-choose . "choose"))
+  (cond (menu '(romacs-capf-accept . "choose"))
         (sending nil)
         (editing '(romacs-agent-composer-send . "save"))
         ((and blank running) '(romacs-agent-composer-interrupt . "stop"))

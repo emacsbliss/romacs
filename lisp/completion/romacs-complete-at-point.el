@@ -54,7 +54,29 @@
       (setq right (min right (+ (car (frame-position host)) (frame-pixel-width host)))))
     (max margin (min x (- right width)))))
 
+(defun romacs-capf--tray-room (top)
+  "Fit the card above TOP, as wide as the floating input."
+  (let* ((root (romacs-chrome-root-frame))
+         (line (frame-char-height root))
+         (border (romacs-popup-padding 'card))
+         (edge (- (funcall top) romacs-floater-card-gap))
+         ;; The frame cells can lag a font change.  Fit the measured glyphs.
+         (width (frame-char-width root))
+         (columns (/ (- (frame-pixel-width) (* 2 border)) width))
+         (body (/ (* columns width) (max 1 (string-pixel-width "0"))))
+         (row (max 1 (default-font-height)))
+         (cells (/ (- edge (romacs-chrome-top root) (* 2 border)) line))
+         (count (min 6 (/ (* cells line) row))))
+    (when (and (> columns 12) (> count 0))
+      (setq romacs-capf--side 'above)
+      (list (car (frame-position)) edge columns count line border body row))))
+
 (defun romacs-capf--room ()
+  (if-let* ((top (plist-get romacs-capf--properties :romacs-top)))
+      (romacs-capf--tray-room top)
+    (romacs-capf--point-room)))
+
+(defun romacs-capf--point-room ()
   "Return (LEFT EDGE COLUMNS CAPACITY LINE BORDER) for the chosen side."
   (when-let* ((area (romacs-capf--bounds)))
     (pcase-let* ((`(,x ,top ,bottom) area)
@@ -87,11 +109,11 @@
             (romacs-capf--paint room (list nil (propertize "Searching…\n" 'face 'romacs-ui-muted)) nil)))))
 
 (defun romacs-capf--paint (room rows held)
-  (pcase-let* ((`(,left ,edge ,columns ,count ,line ,border) room)
+  (pcase-let* ((`(,left ,edge ,columns ,count ,line ,border . ,metrics) room)
                (layout (romacs-complete--arrange-candidates rows count (or romacs-complete--index -1)
-                                                             (- columns 2) 0 nil (and held romacs-capf--titles)))
+                                                             (- (or (car metrics) columns) 2) 0 nil (and held romacs-capf--titles)))
                (lines (cddr layout))
-               (height (length lines))
+               (height (if metrics (ceiling (* (length lines) (cadr metrics)) line) (length lines)))
                (top (if (eq romacs-capf--side 'below) edge (- edge (* 2 border) (* height line)))))
     (when lines
       (setq romacs-capf--titles (cadr layout))
@@ -100,6 +122,20 @@
       (insert (apply #'concat lines))
       (goto-char (point-min))
       (romacs-popup-show 'card (current-buffer) :columns columns :lines height :anchor (cons left top)))))
+
+(defun romacs-capf--cell (text)
+  (if (or (string-search "\n" text) (string-search "\r" text) (string-search "\t" text))
+      (replace-regexp-in-string "[\n\r\t]+" " " text)
+    text))
+
+(defun romacs-capf--actions (start count)
+  "Prepare visible ranked rows, with their notes in the annotation column."
+  (cons nil
+        (cl-loop for i from start below (min (+ start count) romacs-complete--total)
+                 for row = (aref romacs-complete--candidates i)
+                 collect (list i (romacs-capf--cell (car row)) ""
+                               (propertize (romacs-capf--cell (or (cadr row) ""))
+                                           'face 'romacs-ui-muted)))))
 
 (defun romacs-capf--draw (current-p)
   "Prepare visible rows in the source, then draw them in the card."
@@ -113,7 +149,8 @@
            (romacs-complete--candidates (buffer-local-value 'romacs-complete--candidates card))
            (romacs-complete--hilit (buffer-local-value 'romacs-complete--hilit card))
            (romacs-complete--total (length romacs-complete--candidates))
-           (rows (romacs-complete--prepare-rows start count)))
+           (rows (if (plist-get romacs-capf--properties :romacs-choose) (romacs-capf--actions start count)
+                   (romacs-complete--prepare-rows start count))))
       (when (funcall current-p)
         (let ((frame (with-current-buffer card (romacs-capf--paint room rows held))))
           (when (funcall current-p)

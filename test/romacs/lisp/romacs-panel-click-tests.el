@@ -347,24 +347,27 @@ which its row shows."
 
 (ert-deftest romacs-panel-click-the-card-scrolls ()
   "The wheel moves the completion card's rows, the selection staying shown."
-  (let ((menu (generate-new-buffer " *card*")))
-    (unwind-protect
-        (with-temp-buffer
-          (setq romacs-agent-complete-ui--rows (mapcar (lambda (n) (list (format "/%d" n) "")) (number-sequence 0 9))
-                romacs-agent-complete-ui--index 0 romacs-agent-complete-ui--buffer menu)
-          (with-current-buffer menu (insert "a\nb\nc"))
-          (cl-letf (((symbol-function 'romacs-agent-complete-ui--draw)
-                     (lambda (&optional top) (setq romacs-agent-complete-ui--first top))))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "/")
+      (cl-letf (((symbol-function 'romacs-capf--room) (lambda () '(0 600 40 3 20 1)))
+                ((symbol-function 'romacs-popup-show) #'always)
+                ((symbol-function 'romacs-popup-hide) #'ignore))
+        (unwind-protect
             (cl-flet ((wheel (name times)
                         (dotimes (_ times)
-                          (funcall (lookup-key romacs-agent-complete-ui-mouse-map (vector name))
+                          (funcall (lookup-key romacs-capf--mouse-map (vector name))
                                    (list name (list (selected-window) 1 '(0 . 0) 0))))
-                        (list romacs-agent-complete-ui--first romacs-agent-complete-ui--index)))
+                        (with-current-buffer romacs-capf--card
+                          (list romacs-complete--scroll romacs-complete--index))))
+              (completion-region-offer 1 (mapcar (lambda (n) (list (format "/%d" n) "")) (number-sequence 0 9))
+                                       #'ignore #'ignore)
               (put 'wheel-up 'event-kind 'mouse-click) (put 'wheel-down 'event-kind 'mouse-click)
               (should (equal (wheel 'wheel-down 2) '(2 2)))
               (should (equal (wheel 'wheel-down 20) '(7 7)))
-              (should (equal (wheel 'wheel-up 20) '(0 2))))))
-      (kill-buffer menu))))
+              (should (equal (wheel 'wheel-up 20) '(0 2))))
+          (romacs-capf-cancel))))))
 
 (provide 'romacs-panel-click-tests)
 ;;; romacs-panel-click-tests.el ends here
