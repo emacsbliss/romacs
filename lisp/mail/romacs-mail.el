@@ -403,7 +403,7 @@ It is beside the index and, unlike the outbox, outlasts the login."
     (unless (member cause romacs-mail-reader-errors)
       (when (local-variable-p 'romacs-mail-reader-errors) (push cause romacs-mail-reader-errors))
       (unless (eq err romacs-mail--announced)
-        (if noninteractive (message "%s" text) (romacs-mail--notify text 'error))))))
+        (romacs-mail--notify text 'error)))))
 
 (defun romacs-mail--fail-callbacks (callbacks err &optional announced)
   "Invoke CALLBACKS with nil and ERR, already shown if ANNOUNCED."
