@@ -95,18 +95,10 @@ run, or a harness whose driver cannot say): unknown."
 (defun romacs-agent--run-cut-p (session)
   "Would ending SESSION's run cut off a turn the next run can resume?
 A turn begun after renewal but before relaunch belongs to the old conversation."
-  (and (not (romacs-agent-renewing session))
-       (not (romacs-agent--per-turn-p session))
-       (or (plist-get (romacs-agent-driver-state session) :turn-open)
-           (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session)))))
-
-(defun romacs-agent--exit-transition (session event)
-  "Compute the effect of exit EVENT before resetting SESSION's driver.
-A start that failed has told its own end, and why."
-  (list :interrupted (or (romacs-agent-interrupted session) (romacs-agent--run-cut-p session))
-        :failure (unless (memq (romacs-agent-state session) '(idle unstarted))
-                   (format "the harness exited (%s) before its turn ended" (plist-get event :status)))
-        :seq (or (plist-get event :seq) 0)))
+  (let ((renewing (romacs-agent-renewing session)))
+    (romacs-agent--resumable-cut-p renewing (and (not renewing) (romacs-agent--per-turn-p session))
+                                   (plist-get (romacs-agent-driver-state session) :turn-open)
+                                   (romacs-agent-input-seq session) (romacs-agent-completed-seq session))))
 
 (defun romacs-agent--take-launch-end (session event)
   "Take `unstarted' EVENT as the end of SESSION's launch; non-nil when new.
@@ -762,8 +754,8 @@ Return non-nil when an existing stop marker was removed."
   "What SESSION reads once its harness has ended: idle when that is how
 it goes on (asleep after a reap, or between a per-turn harness's runs),
 else ended."
-  (or (romacs-agent--stopped-state (romacs-agent-dir session))
-      (if (romacs-agent--per-turn-p session) 'idle 'ended)))
+  (let ((stopped (romacs-agent--stopped-state (romacs-agent-dir session))))
+    (romacs-agent--terminal-state stopped (and (not stopped) (romacs-agent--per-turn-p session)))))
 
 (provide 'romacs-agent-journal)
 ;;; romacs-agent-journal.el ends here

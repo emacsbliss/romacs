@@ -105,5 +105,35 @@ The cursors alone miss harness-initiated turns and writes awaiting echo."
         ((or turn-open (> (or input-seq 0) completed-seq)) 'running)
         (t 'idle)))
 
+(defun romacs-agent--resumable-cut-p (renewing per-turn turn-open input-seq completed-seq)
+  "Whether ending a run now cuts a turn the next run can take up.
+None is while RENEWING, when the turn is the old conversation's, nor in a
+PER-TURN harness.  Else TURN-OPEN or an INPUT-SEQ past COMPLETED-SEQ says so."
+  (and (not renewing) (not per-turn)
+       (or turn-open (> (or input-seq 0) completed-seq))))
+
+(defun romacs-agent--exit-transition (state interrupted cut event)
+  "What exit EVENT does to a run in STATE, as before its driver is reset.
+INTERRUPTED says an earlier run's turn was still to take up, CUT that this
+one's is.  A start that failed has told its own end, and why."
+  (list :interrupted (or interrupted cut)
+        :failure (unless (memq state '(idle unstarted))
+                   (format "the harness exited (%s) before its turn ended" (plist-get event :status)))
+        :seq (or (plist-get event :seq) 0)))
+
+(defun romacs-agent--exit-reported-p (parent cancelled renewing restarting work ends-turn)
+  "Whether a run's failed exit is told as its turn's end.
+A session with no PARENT always tells it.  A delegated one tells it when
+the exit ENDS-TURN of its WORK, unless the session was CANCELLED or goes
+on by itself: RENEWING, or RESTARTING for a selection."
+  (or (not parent)
+      (and (not cancelled) (not renewing) (not restarting) work ends-turn)))
+
+(defun romacs-agent--terminal-state (stopped per-turn)
+  "The state of a session whose harness ended.
+STOPPED is what its stop marker says, which goes first, or nil.  Between
+the runs of a PER-TURN harness it is idle."
+  (or stopped (if per-turn 'idle 'ended)))
+
 (provide 'romacs-agent-run-state)
 ;;; romacs-agent-run-state.el ends here
