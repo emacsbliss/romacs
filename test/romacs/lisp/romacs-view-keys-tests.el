@@ -1,0 +1,149 @@
+;;; romacs-view-keys-tests.el --- Keys of a view  -*- lexical-binding: t; -*-
+
+(require 'ert)
+(require 'romacs-mode-menu)
+(require 'compile)
+(require 'dired)
+(require 'help-mode)
+(require 'proced)
+(require 'replace)
+
+(define-derived-mode romacs-view-keys-test-mode special-mode "View")
+(define-derived-mode romacs-view-keys-test-help-mode help-mode "Child"
+  (setq-local header-line-format "Columns"))
+
+(ert-deftest romacs-view-keys-automatic-menu ()
+  (with-temp-buffer
+    (romacs-view-keys-test-mode)
+    (let (menu)
+      (should (eq (key-binding "?") 'romacs-mode-menu))
+      (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
+        (call-interactively (key-binding "?")))
+      (should (keymapp menu))
+      (should (eq (lookup-key menu "q") 'quit-window)))
+    (should (eq (key-binding "h") 'describe-mode))
+    (use-local-map (copy-keymap (current-local-map)))
+    (local-set-key "?" #'ignore)
+    (should (eq (key-binding "?") 'ignore))))
+
+(ert-deftest romacs-view-keys-respect-local-header ()
+  (with-temp-buffer
+    (help-mode)
+    (should header-line-format)
+    (romacs-view-keys-test-help-mode)
+    (should (equal header-line-format "Columns"))
+    (let ((help-mode-hook (list (lambda () (setq-local header-line-format nil)))))
+      (help-mode)
+      (should-not header-line-format))
+    (let ((saved (default-value 'header-line-format)))
+      (unwind-protect
+          (progn
+            (setq-default header-line-format "Default")
+            (help-mode)
+            (should (equal header-line-format "Default"))
+            (should-not (local-variable-p 'header-line-format)))
+        (setq-default header-line-format saved)))))
+
+(ert-deftest romacs-view-keys-room-beside-status ()
+  ;; The 18-column tab floor, a full status, and the 24-column cap.
+  (should (= (romacs-view-keys--room 29 8 0) 0))
+  (should (= (romacs-view-keys--room 30 8 0) 0))
+  (should (= (romacs-view-keys--room 31 8 0) 1))
+  (should (= (romacs-view-keys--room 60 23 0) 5))
+  (should (= (romacs-view-keys--room 60 24 0) 4))
+  (should (= (romacs-view-keys--room 60 25 0) 4))
+  (should (= (romacs-view-keys--room 85 19 18) 4)))
+
+(ert-deftest romacs-view-keys-compile-fits-beside-status ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (compilation-mode)
+      (setq-local mode-line-process ":exit [101] [3 0 0]")
+      ;; Batch windows have no embedded header.
+      (cl-letf (((symbol-function 'window-header-line-height) (lambda () 0)))
+        (let* ((noninteractive nil)
+               (wide (format-mode-line header-line-format)))
+          (split-window-right 60)
+          (let ((narrow (format-mode-line header-line-format)))
+            (should (string-search "open" narrow))
+            (should (string-prefix-p narrow wide))
+            (should (< (string-width narrow) (string-width wide)))))))))
+
+(ert-deftest romacs-view-keys-registered-commands-have-keys ()
+  (dolist (library '(grep compile xref replace debug romacs-services-ui
+                     romacs-term-attention romacs-agent-limits-view))
+    (require library))
+  (should romacs-view-keys--modes)
+  (let ((was-on romacs-mode-menu-mode) next-error-last-buffer)
+    (unwind-protect
+        (progn
+          (romacs-mode-menu-mode 1)
+          (dolist (entry romacs-view-keys--modes)
+            (with-temp-buffer
+              (funcall (car entry))
+              (dolist (spec (cdr entry))
+                (ert-info ((format "%s in %s" (car spec) major-mode))
+                  (should (romacs-key-hint-key (car spec))))))))
+      (romacs-mode-menu-mode (if was-on 1 -1)))))
+
+(defun romacs-view-keys-tests--check-failure (log fail)
+  (let (menu)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-mode-menu) (lambda () (setq menu t))))
+          (funcall fail)
+          (call-interactively (key-binding "?"))
+          (should (get-buffer-window log))
+          (should-not menu)
+          (call-interactively (key-binding "?"))
+          (should menu))
+      (when (get-buffer log) (kill-buffer log)))))
+
+(ert-deftest romacs-view-keys-dired-shows-new-failures-once ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (dired-mode)
+      (should (string-search "? keys" (romacs-view-keys--header)))
+      (let ((dired-log-buffer (generate-new-buffer-name "*Dired test log*")))
+        (romacs-view-keys-tests--check-failure
+         dired-log-buffer (lambda () (dired-log-summary "Copy failed" nil)))))))
+
+(ert-deftest romacs-view-keys-proced-shows-new-failures-once ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (proced-mode)
+      (let ((proced-log-buffer (generate-new-buffer-name "*Proced test log*")))
+        (romacs-view-keys-tests--check-failure
+         proced-log-buffer (lambda () (proced-log-summary "TERM" "Permission denied")))))))
+
+(ert-deftest romacs-view-keys-next-error-moves-the-results-box ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "hit one\ngap\nhit two\n")
+      (let ((source (current-buffer)) next-error-last-buffer
+            (results (generate-new-buffer "*View matches*")))
+        (unwind-protect
+            (progn
+              (occur-1 "hit" 0 (list source) (buffer-name results))
+              (with-current-buffer results (romacs-list-select-lines #'line-number-at-pos))
+              (next-error 1 t)
+              (with-current-buffer results (romacs-list-highlight))
+              (should (eq (window-buffer) source))
+              (next-error 1)
+              (should (= (line-number-at-pos) 3))
+              (with-current-buffer results
+                (let* ((window (get-buffer-window results))
+                       (box (seq-find (lambda (ov) (overlay-get ov 'romacs-block))
+                                      (overlays-in (point-min) (point-max)))))
+                  (should box)
+                  (should (= (line-number-at-pos (overlay-start box))
+                             (line-number-at-pos (window-point window)))))))
+          (kill-buffer results))))))
+
+(provide 'romacs-view-keys-tests)
+;;; romacs-view-keys-tests.el ends here

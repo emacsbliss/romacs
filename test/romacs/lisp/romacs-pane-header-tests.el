@@ -226,10 +226,14 @@
 (ert-deftest romacs-pane-header-the-defaults-name-the-segments ()
   (should (eq (car romacs-pane-header-segments) 'tab))
   (should (eq (car romacs-pane-header-inactive-segments) 'tab))
-  (dolist (name '(right-align state selection search repeat global-mode diagnostics header-line process vc))
+  (dolist (name '(right-align state selection search repeat global-mode diagnostics vc))
     (should (cl-find name romacs-pane-header-segments :key (lambda (s) (if (consp s) (car s) s)))))
-  (dolist (name '(right-align diagnostics header-line process))
+  (dolist (name '(right-align diagnostics))
     (should (cl-find name romacs-pane-header-inactive-segments :key (lambda (s) (if (consp s) (car s) s)))))
+  ;; An embedded header opens a gap before its text.  A process status does not.
+  (dolist (segments (list romacs-pane-header-segments romacs-pane-header-inactive-segments))
+    (let ((names (mapcar (lambda (s) (if (consp s) (car s) s)) segments)))
+      (should (memq 'header-line (memq 'process names)))))
   (should-not (cl-find 'vc romacs-pane-header-inactive-segments :key (lambda (s) (if (consp s) (car s) s)))))
 
 ;;;; Style

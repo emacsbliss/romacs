@@ -27,7 +27,6 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-ui)
 (require 'romacs-list)
-(require 'romacs-key-hint)
 (require 'romacs-truncate)
 
 (declare-function romacs-color-legible "romacs-theme" (color &optional background contrast))
@@ -312,12 +311,6 @@ the banner's thread waves until every answer is in.")
 
 (defvar romacs-agent-limits-mode-map)
 
-(defun romacs-agent-limits--keys-text (width)
-  "The view's keys within WIDTH."
-  (romacs-key-hints '((romacs-agent-limits-refresh . "check now") (romacs-agent-limits-open . "sessions")
-                      (romacs-agent-limits-start . "start a session") (quit-window . "quit"))
-                    'romacs-agent-dim width "  "))
-
 (defun romacs-agent-limits--empty ()
   (propertize "No agent account is enabled." 'face 'romacs-agent-dim))
 
@@ -415,7 +408,6 @@ asked again."
               romacs-list-group-kind 'harness
               romacs-list-rule-face 'romacs-agent-rule
               romacs-list-empty-function #'romacs-agent-limits--empty
-              romacs-list-hint-function #'romacs-agent-limits--keys-text
               romacs-list-banner t
               romacs-list-live-function #'romacs-agent-limits--live-p))
 

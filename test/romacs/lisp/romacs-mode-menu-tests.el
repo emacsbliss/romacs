@@ -27,8 +27,13 @@
       (should (eq (romacs-mode-menu--registered-major) 'child-menu-target)))))
 
 (ert-deftest romacs-mode-menu-fallback-groups-local-bindings ()
+  (require 'proced)
   (with-temp-buffer
-    (let ((map (make-sparse-keymap)))
+    (let ((map (make-sparse-keymap))
+          (noninteractive nil)
+          (mode-name "Proced: user by -%CPU")
+          (this-command 'proced-help))
+      (keymap-set map "?" this-command)
       (keymap-set map "n" #'next-line)
       (keymap-set map "C-c C-t" #'forward-word)
       (keymap-set map "M-a" #'backward-sentence)
@@ -38,6 +43,8 @@
              (rows (keymap-popup--collect-descriptions fallback))
              (groups (mapcar (lambda (g) (plist-get g :name)) (apply #'append rows))))
         (should (keymapp fallback))
+        (should (equal (keymap-popup--meta fallback 'description) mode-name))
+        (should-not (keymap-popup-command-description fallback this-command))
         (should (member "Actions" groups))
         (should (member "Mode (C-c)" groups))
         (should (member "Keys" groups))
