@@ -637,7 +637,6 @@ def check_indicators(args, output, report, env, process, state, keys, glyphs):
     report['captures'].append({'name': 'long-name', 'bar': bar()})
     # The compilation buffer selected: its process state.
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', 'o')
-    # Its own pane's header, which the source pane's edges do not cover.
     every = lambda: ' '.join(text for _, text, _ in rows(glyphs(), 'TabLine'))
     scenes.wait(lambda: 'running' in every(), args.timeout, 'process state with *compilation* selected', process)
     time.sleep(.5)
@@ -693,17 +692,18 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
     keys('-M', 'ctrl', 'g', '-m', 'ctrl')
     keys('-k', 'F8')
     time.sleep(.5)
-    keys('-M', 'ctrl', 'x', '-m', 'ctrl')
-    scenes.wait(lambda: read().get('shown') and read().get('kind') == 'panel' and card_rows(),
-             args.timeout, 'grouped C-x panel', process)
-    panel = card_rows()
-    report['captures'].append({'name': 'grouped C-x', 'rows': panel, 'state': read()})
-    scenes.shot(output / 'panel-cx.png', env, report)
-    if (not panel[0].startswith('C-x  Workspace') or not panel[0].endswith('ESC  Dismiss')
-            or not all(label in '\n'.join(panel[1:]) for label in ('Files', 'Buffers', 'Switch buffer'))):
-        raise AssertionError(f'grouped C-x panel rows {panel}')
-    keys('-M', 'ctrl', 'g', '-m', 'ctrl')
-    gone('grouped C-x C-g')
+    for dismiss in (('-M', 'ctrl', 'g', '-m', 'ctrl'), ('-k', 'Escape')):
+        keys('-M', 'ctrl', 'x', '-m', 'ctrl')
+        scenes.wait(lambda: read().get('shown') and read().get('kind') == 'panel' and card_rows(),
+                    args.timeout, 'grouped C-x panel', process)
+        panel = card_rows()
+        report['captures'].append({'name': 'grouped C-x', 'rows': panel, 'state': read()})
+        scenes.shot(output / 'panel-cx.png', env, report)
+        if (not panel[0].startswith('C-x  Workspace') or not panel[0].endswith('ESC  Dismiss')
+                or not all(label in '\n'.join(panel[1:]) for label in ('Files', 'Buffers', 'Switch buffer'))):
+            raise AssertionError(f'grouped C-x panel rows {panel}')
+        keys(*dismiss)
+        gone(f'grouped C-x {dismiss}')
     keys('-k', 'F9')
     keys('-M', 'ctrl', 'x', '-m', 'ctrl')
     cx = card('C-x')
