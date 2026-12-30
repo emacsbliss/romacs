@@ -77,7 +77,7 @@
   :group "List"
   romacs-remote-refresh "Refresh hosts"
   describe-mode "Describe mode"
-  quit-window "Close")
+  quit-window "Close view")
 
 (defvar-local romacs-remote--peers nil "The Tailscale peers last heard of.")
 (defvar-local romacs-remote--answered nil "Whether Tailscale answered when last asked.")

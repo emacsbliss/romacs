@@ -87,7 +87,7 @@ A list (LABEL PREFIX . GROUPS) is a submenu (`romacs-menus-views--submenu')."
      xref-prev-line "Previous match"
      xref-next-group "Next group"
      xref-prev-group "Previous group"
-     xref-quit-and-pop-marker-stack "Go back and close"
+     xref-quit-and-pop-marker-stack "Go back, close view"
      :group "List"
      revert-buffer "Refresh matches"
      describe-mode "Describe mode"
@@ -226,7 +226,7 @@ A list (LABEL PREFIX . GROUPS) is a submenu (`romacs-menus-views--submenu')."
      tabulated-list-narrow-current-column "Narrow column"
      revert-buffer "Refresh packages"
      package-menu-quick-help "Show main keys"
-     quit-window "Close")))
+     quit-window "Close view")))
 
 (defun romacs-menus-views-recent-files ()
   "Return the current list of recent files' menu.
@@ -248,7 +248,7 @@ The digits stand beside the files in the list; the first is here for all."
      recentf-list-filter "Filter files"
      revert-buffer "Refresh files"
      describe-mode "Describe mode"
-     quit-window "Close")))
+     quit-window "Close view")))
 
 ;;; Version control
 
@@ -284,7 +284,7 @@ The digits stand beside the files in the list; the first is here for all."
      vc-log-filter-map-popup "Choose what is listed"
      vc-log-graph-refresh "Refresh log"
      describe-mode "Describe mode"
-     quit-window "Close")))
+     quit-window "Close view")))
 
 (defun romacs-menus-views-reflog ()
   "Return the current reflog's menu, in the words of the log's."
@@ -304,7 +304,7 @@ The digits stand beside the files in the list; the first is here for all."
      romacs-list-rows-filter "Filter entries"
      vc-reflog-refresh "Refresh reflog"
      describe-mode "Describe mode"
-     quit-window "Close")))
+     quit-window "Close view")))
 
 (defun romacs-menus-views-review ()
   "Return the current list of work in flight's menu."
@@ -326,7 +326,7 @@ The digits stand beside the files in the list; the first is here for all."
      vc-review-toggle-settled "Show or hide settled"
      vc-review-refresh "Refresh work"
      describe-mode "Describe mode"
-     quit-window "Close")))
+     quit-window "Close view")))
 
 (defun romacs-menus-views-change ()
   "Return the current change's menu."
@@ -350,7 +350,7 @@ The digits stand beside the files in the list; the first is here for all."
      :group "View"
      vc-change-refresh "Refresh change"
      describe-mode "Describe mode"
-     quit-window "Close")))
+     quit-window "Close view")))
 
 ;;; Debugger
 

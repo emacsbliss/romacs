@@ -317,7 +317,7 @@ Then call DONE, if given, with the error or nil."
   "=" ("Refresh" romacs-mail-home-refresh)
   "G" ("Sync" romacs-mail-sync)
   "?" ("Help" romacs-mail-home-help)
-  "q" ("Quit" quit-window))
+  "q" ("Close view" quit-window))
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-home-mode-map "g" #'romacs-mail-home-refresh)
 (keymap-set romacs-mail-home-mode-map "U" #'romacs-mail-sync)

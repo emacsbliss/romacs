@@ -704,7 +704,7 @@ a file's line, the full review dashboard, or toggle a section."
   "RET" ("Visit / review" vc-status-visit)
   "g" ("Refresh" vc-status-refresh)
   "C-c C-k" ("Stop reading" vc-status-stop)
-  "q" ("Quit" quit-window))
+  "q" ("Close view" quit-window))
 
 (define-derived-mode vc-status-mode vc-change-files-mode "Status"
   "A repository's status: branch, files, worktrees, stashes and recent commits.

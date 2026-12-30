@@ -710,7 +710,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
   "G" ("Sync" romacs-mail-sync)
   "=" ("Refresh" romacs-mail-show-refresh)
   "?" ("Help" romacs-mail-show-help)
-  "q" ("Quit" romacs-mail-show-quit))
+  "q" ("Close view" romacs-mail-show-quit))
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-show-mode-map "N" #'romacs-mail-show-next)
 (keymap-set romacs-mail-show-mode-map "P" #'romacs-mail-show-previous)

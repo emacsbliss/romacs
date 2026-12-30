@@ -702,7 +702,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "G" ("Sync" romacs-mail-sync)
   "=" ("Refresh" romacs-mail-tree-refresh)
   "?" ("Help" romacs-mail-tree-help)
-  "q" ("Quit" quit-window))
+  "q" ("Close view" quit-window))
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-tree-mode-map "l" #'romacs-mail-tree-filter)
 (keymap-set romacs-mail-tree-mode-map "<remap> <isearch-forward>" #'isearch-forward)

@@ -111,7 +111,7 @@ an imported session's own turns know better."
   romacs-agent-log-toggle-thinking "Change how reasoning shows"
   romacs-markdown-toggle-link-display "Change how links show"
   romacs-agent-history-refresh "Refresh transcript"
-  describe-mode "Describe mode" quit-window "Close")
+  describe-mode "Describe mode" quit-window "Close view")
 
 (define-derived-mode romacs-agent-history-mode special-mode "Agent history"
   "A harness's own transcript, read-only, drawn as a chat's transcript

@@ -539,7 +539,7 @@ Only tags given by hand can go, and it asks for those if there are any."
   library-ui-add "Add item"
   :group "Session"
   library-ui-refresh "Refresh sources"
-  quit-window "Quit")
+  quit-window "Close view")
 
 (romacs-mode-menu-register-default 'library-ui-mode 'library-ui-mode-map)
 
