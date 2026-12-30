@@ -11,13 +11,16 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-lint)
+(require 'vc-git-environment)
 
 (defvar romacs-lint-pure-tests--root nil "The source tree of the test that runs.")
 
 (defmacro romacs-lint-pure-tests--with-tree (&rest body)
-  "Run BODY with an empty source tree at `romacs-lint-pure-tests--root'."
+  "Run BODY with an empty source tree at `romacs-lint-pure-tests--root'.
+Git works in that tree, though a hook that runs the tests names another."
   (declare (indent 0))
-  `(let ((romacs-lint-pure-tests--root (file-name-as-directory (make-temp-file "romacs-lint-pure-" t))))
+  `(let ((romacs-lint-pure-tests--root (file-name-as-directory (make-temp-file "romacs-lint-pure-" t)))
+         (process-environment (append vc-git-redirecting-variables process-environment)))
      (unwind-protect
          (progn
            (make-directory (expand-file-name "lisp/trial" romacs-lint-pure-tests--root) t)
