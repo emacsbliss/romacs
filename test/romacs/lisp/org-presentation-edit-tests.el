@@ -112,6 +112,31 @@
           (org-indent-mode -1))
         (should (equal (marks) '(t)))))))
 
+(ert-deftest org-presentation-edit-query-replace-in-a-fold ()
+  "While a question shows what a fold holds, nothing says that is folded."
+  (let ((org-startup-folded 'nofold) (search-invisible 'open) asked)
+    (org-presentation-edit-tests--with "* Entry\n:PROPERTIES:\n:ID: needle\n:END:\n* Closed\nneedle\n"
+      (org-fold-hide-drawer-all)
+      (org-overview)
+      (org-fold-show-entry)
+      (org-fold-hide-drawer-all)
+      (cl-flet ((shown ()
+                  (list (car (org-presentation-edit-tests--drawers))
+                        (seq-some (lambda (ov) (string-search "+1" (format "%s" (overlay-get ov 'display))))
+                                  (overlays-in (- (point-max) 15) (- (point-max) 7))))))
+        (let ((folded (shown)))
+          (should (equal (car folded) "…"))
+          (should (nth 1 folded))
+          (cl-letf (((symbol-function 'read-event) (lambda (&rest _) (push (shown) asked) ?n))
+                    ((symbol-function 'read-key) (lambda (&rest _) (push (shown) asked) ?n)))
+            (query-replace "needle" "pin"))
+          (should (equal (length asked) 2))
+          (should-not (car (nth 1 asked)))
+          (should-not (nth 1 (nth 0 asked)))
+          (should (equal (car (nth 0 asked)) "…"))
+          ;; The last question's place stays open, as a search's does.
+          (should (equal (shown) (list (car folded) nil))))))))
+
 (ert-deftest org-presentation-edit-clone-edits-its-own-line ()
   "The line at point is shown as its text in its own buffer and no other."
   (org-presentation-edit-tests--with "#+filetags: :one:two:\n* Head\n"
