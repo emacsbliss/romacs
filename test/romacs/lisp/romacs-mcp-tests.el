@@ -599,6 +599,84 @@ Like `delete-process', retiring it must leave that buffer alone."
           (should (equal (directory-files directory nil directory-files-no-dot-files-regexp) '("state"))))
       (delete-directory directory t))))
 
+;;; Sends to a peer that does not read
+
+(defun romacs-mcp-test--with-blocked-peer (function)
+  "Call FUNCTION with a peer whose socket is full, its reader and a timer.
+The reader is stopped and keeps what it reads in its `read' property.  The
+timer ends a peer still blocked after 5 seconds and marks it `rescued'.
+Nothing else of the session's endpoint or timers is seen."
+  (let* ((timer-list nil) (timer-idle-list nil) (undo-auto-current-boundary-timer nil)
+         (romacs-mcp--peers nil) (romacs-mcp--closing nil) (romacs-mcp--active nil)
+         (romacs-mcp--queue nil) (romacs-mcp--queued (make-hash-table :test #'equal))
+         (romacs-mcp--subscriptions nil) (romacs-mcp--deferred nil)
+         (romacs-mcp--deferred-index (make-hash-table :test #'equal))
+         (romacs-mcp--deferred-timer nil) (romacs-mcp--deferred-alarm nil)
+         (romacs-mcp-peer-close-functions nil)
+         (root (romacs-test-socket-directory "romacs-mcp-blocked-"))
+         (socket (expand-file-name "mcp" root))
+         (server (make-network-process
+                  :name "romacs-mcp-ert-server" :server t :family 'local :service socket :noquery t
+                  :coding 'no-conversion :filter #'ignore :log (lambda (_ peer _) (push peer romacs-mcp--peers))))
+         (reader (make-network-process
+                  :name "romacs-mcp-ert-reader" :family 'local :service socket :noquery t :coding 'no-conversion
+                  :filter (lambda (reader chunk) (process-put reader 'read (concat (process-get reader 'read) chunk)))))
+         peer safety)
+    (unwind-protect
+        (progn
+          (romacs-mcp-test--pump (lambda () romacs-mcp--peers))
+          (setq peer (car romacs-mcp--peers)
+                safety (run-at-time 5 nil (lambda () (process-put peer 'rescued t) (delete-process peer))))
+          (stop-process reader)
+          (should-not (romacs-process-send-nowait peer (concat (make-string 1000000 ?x) "\n")))
+          (funcall function peer reader safety))
+      (when safety (cancel-timer safety))
+      (dolist (process (list server reader peer))
+        (when (process-live-p process) (delete-process process)))
+      (delete-directory root t))))
+
+(ert-deftest romacs-mcp-blocked-send-closes-and-unindexes-its-peer ()
+  "A peer that reads no reply is closed in time, with what it asked for."
+  (romacs-mcp-test--with-blocked-peer
+   (lambda (peer _reader safety)
+     (let ((romacs-mcp-send-timeout 0.05)
+           (queued (mapcar (lambda (peer) (list :peer peer :message (romacs-mcp--object "id" 2))) (list peer 'other))))
+       (setq romacs-mcp--queue (copy-sequence queued))
+       (dolist (request queued) (puthash (cons (plist-get request :peer) 2) request romacs-mcp--queued))
+       (should-not (romacs-mcp--send (list :peer peer :generation romacs-mcp--generation)
+                                     (romacs-agent-rpc-result 1 "unread")))
+       (should-not (process-get peer 'rescued))
+       (should-not (process-live-p peer))
+       (should-not romacs-mcp--peers)
+       (should (equal romacs-mcp--queue (cdr queued)))
+       (should (equal (hash-table-keys romacs-mcp--queued) '((other . 2))))
+       (should-not (process-get peer 'send-timer))
+       (should (equal timer-list (list safety)))))))
+
+(ert-deftest romacs-mcp-nested-sends-keep-their-order-and-no-timer ()
+  "A reply sent while another waits for the peer goes out whole after it.
+Neither leaves the timer that would close the peer later."
+  (romacs-mcp-test--with-blocked-peer
+   (lambda (peer reader safety)
+     (let* ((romacs-mcp-send-timeout 60)
+            (request (list :peer peer :generation romacs-mcp--generation))
+            (replies (mapcar (lambda (id) (romacs-agent-rpc-result id "read")) '(1 2)))
+            outer inner)
+       (run-at-time 0 nil (lambda ()
+                            (setq outer (process-get peer 'send-timer))
+                            ;; The peer reads once both wait.
+                            (run-at-time 0.02 nil #'continue-process reader)
+                            (setq inner (romacs-mcp--send request (cadr replies)))))
+       (should (romacs-mcp--send request (car replies)))
+       (should-not (process-get peer 'rescued))
+       (should outer)
+       (should inner)
+       (should-not (process-get peer 'send-timer))
+       (should (equal timer-list (list safety)))
+       (romacs-mcp-test--pump (lambda () (= 3 (cl-count ?\n (process-get reader 'read)))))
+       (should (equal (cdr (split-string (process-get reader 'read) "\n" t))
+                      (mapcar (lambda (reply) (string-trim-right (romacs-mcp--wire reply))) replies)))))))
+
 ;; Keep the established public ERT entry point inclusive of optional reads.
 (require 'romacs-mcp-responsive-tests)
 (require 'romacs-mcp-negotiation-tests)

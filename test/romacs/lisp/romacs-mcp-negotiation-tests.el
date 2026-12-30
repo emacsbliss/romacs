@@ -163,6 +163,26 @@
         (should (= (length sent) 2))
         (should-not romacs-mcp--subscriptions)))))
 
+(ert-deftest romacs-mcp-close-forgets-the-peers-subscriptions ()
+  "A closed peer is kept by no subscription, and another's still stands.
+A send of the tools' change can close a peer, so the list it walks stays."
+  (let* ((timer-list nil) (timer-idle-list nil)
+         (a (make-pipe-process :name "listens" :buffer nil :noquery t))
+         (b (make-pipe-process :name "listens too" :buffer nil :noquery t))
+         (romacs-mcp--peers (list a b)) (romacs-mcp--closing nil)
+         (romacs-mcp--active nil) (romacs-mcp--queue nil) (romacs-mcp--deferred nil)
+         (romacs-mcp--queued (make-hash-table :test #'equal))
+         (romacs-mcp-peer-close-functions nil)
+         (listens (mapcar (lambda (peer) (list :peer peer :generation romacs-mcp--generation)) (list a b a)))
+         (romacs-mcp--subscriptions listens))
+    (unwind-protect
+        (progn
+          (romacs-mcp--close a)
+          (should (equal (mapcar (lambda (listen) (plist-get listen :peer)) listens) (list a b a)))
+          (should (equal romacs-mcp--subscriptions (list (nth 1 listens))))
+          (should (process-live-p b)))
+      (dolist (peer (list a b)) (when (process-live-p peer) (delete-process peer))))))
+
 (ert-deftest romacs-mcp-negotiation-legacy-tool-envelopes-and-fence ()
   (dolist (version '("2025-06-18" "2025-11-25"))
     (romacs-mcp-test-with-peer
