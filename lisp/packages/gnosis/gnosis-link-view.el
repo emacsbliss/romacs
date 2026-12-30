@@ -29,15 +29,29 @@ PREVIOUS holds the old local value in a list, or nil if it was inherited.")
     (when (and installed (not (eq header-line-format installed)))
       ;; With pane headers off the line is our only setting.  The new
       ;; line belongs to the source and must survive the visit.
+      (when (eq (car-safe header-line-format) (car installed))
+        (setq header-line-format (cadr header-line-format)))
       (setcdr gnosis-link-view--owner nil)
       (gnosis-link-view--install 'header-line-format (list (car installed) header-line-format)))))
+
+(defvar romacs-pane-header)
+(defvar romacs-pane-header--derived)
+(defvar romacs-pane-header-header-line)
+
+(defun gnosis-link-view--pane-policy ()
+  "Resolve this buffer's pane header policy while pane headers are on."
+  (if (eq romacs-pane-header 'auto)
+      (or romacs-pane-header--derived
+          (if header-line-format romacs-pane-header-header-line 'embed))
+    romacs-pane-header))
 
 (defun gnosis-link-view--show-header ()
   "Keep the return binding visible even in views with floating headers."
   (let ((hint (concat (romacs-key-hints '((gnosis-link-view--exit . "back")) 'romacs-ui-muted) "  ")))
     (if (bound-and-true-p romacs-pane-header-mode)
         (progn
-          (gnosis-link-view--install 'romacs-pane-header t)
+          (when (memq (gnosis-link-view--pane-policy) '(nil float replace))
+            (gnosis-link-view--install 'romacs-pane-header 'embed))
           (gnosis-link-view--install 'romacs-pane-header-return hint))
       (gnosis-link-view--install 'header-line-format (list hint header-line-format))
       (add-hook 'pre-redisplay-functions #'gnosis-link-view--refresh-line nil t))))
