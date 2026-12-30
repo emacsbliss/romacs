@@ -126,7 +126,7 @@
                     (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) 120)))
                       (let ((text (romacs-mail-tree--header-line)))
                         (should (<= (string-width text) 120))
-                        (should (string-search "help" text))
+                        (should (string-search "keys" text))
                         text))))
           (should (string-search "Ann, Bo" (header "Topic")))
           (should-not (string-search "Ann, Bo" (header "Your order of forty things has shipped")))
@@ -152,7 +152,7 @@
               (cl-letf (((symbol-function 'window-max-chars-per-line) (lambda (&rest _) width)))
                 (let ((line (romacs-mail-tree--header-line)))
                   (should (<= (string-width line) width))
-                  (dolist (part (list "2 unread" "xx" "harbor run" clear "open message" "reply" "help"))
+                  (dolist (part (list "2 unread" "xx" "harbor run" clear "open message" "reply" "keys"))
                     (should (string-search part line))))))))))))
 
 (ert-deftest romacs-mail-tree-unread-fold-without-room-for-a-graph ()

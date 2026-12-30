@@ -653,7 +653,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (romacs-mail-show-flat (romacs-mail-tree--thread) t))
 
 (romacs-mode-menu-define-default romacs-mail-tree-mode-map
-  "Mail Tree"
+  "Mail Tree" :description "Mail Tree" :exit-key "C-g"
   :parent romacs-list-rows-mode-map
   :group "Move"
   "n" ("Next matching" romacs-mail-tree-next-matching)
@@ -674,7 +674,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "L" ("Clear filter" romacs-mail-tree-clear-filter)
   "t" ("Filter by tag" romacs-mail-tree-filter-by-tag)
   "O" ("Only this author" romacs-mail-tree-only-author)
-  "H" ("Fold replies" romacs-mail-tree-toggle-subtree)
+  "TAB" ("Fold replies" romacs-mail-tree-toggle-subtree)
   "T" ("Flat view" romacs-mail-tree-toggle-view)
   :group "Tag"
   "a" ("Archive, next" romacs-mail-archive)
@@ -701,18 +701,18 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "j" ("Saved search" romacs-mail-jump)
   "G" ("Sync" romacs-mail-sync)
   "=" ("Refresh" romacs-mail-tree-refresh)
-  "?" ("Help" romacs-mail-tree-help)
+  "?" ("Keys" romacs-mail-tree-help)
   "q" ("Close view" quit-window))
-;; Keys that repeat another's command: bound, not listed in the menu.
+(put 'romacs-mail-tree-toggle-subtree :advertised-binding [9])
 (keymap-set romacs-mail-tree-mode-map "l" #'romacs-mail-tree-filter)
 (keymap-set romacs-mail-tree-mode-map "<remap> <isearch-forward>" #'isearch-forward)
 (keymap-set romacs-mail-tree-mode-map "g" #'romacs-mail-tree-refresh)
-(keymap-set romacs-mail-tree-mode-map "TAB" #'romacs-mail-tree-toggle-subtree)
+(keymap-set romacs-mail-tree-mode-map "H" #'romacs-mail-tree-toggle-subtree)
 
 (defun romacs-mail-tree-help ()
   "Open the floating glass command menu for `romacs-mail-tree-mode'."
   (interactive nil romacs-mail-tree-mode)
-  (keymap-popup romacs-mail-tree-mode-map))
+  (romacs-mode-menu))
 
 (define-derived-mode romacs-mail-tree-mode romacs-list-rows-mode "Mail-Tree"
   "Major mode for viewing a mail thread as a tree.

@@ -525,7 +525,7 @@ persists in the image, as `romacs-option-save' does."
 ;;; Mode and entry point
 
 (romacs-mode-menu-define-default romacs-mail-search-mode-map
-  "Mail Search"
+  "Mail Search" :description "Mail Search" :exit-key "C-g"
   :parent romacs-list-rows-mode-map
   :group "Read"
   "RET" ("Open thread" romacs-mail-search-show-thread)
@@ -559,7 +559,7 @@ persists in the image, as `romacs-option-save' does."
   "R" ("Reply all" romacs-mail-search-reply-all)
   "f" ("Forward" romacs-mail-search-forward)
   :group "View"
-  "?" ("Help" romacs-mail-search-help)
+  "?" ("Keys" romacs-mail-search-help)
   "q" ("Close view" quit-window))
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-search-mode-map "l" #'romacs-mail-search-filter)
@@ -572,7 +572,7 @@ persists in the image, as `romacs-option-save' does."
 (defun romacs-mail-search-help ()
   "Open the floating glass command menu for `romacs-mail-search-mode'."
   (interactive nil romacs-mail-search-mode)
-  (keymap-popup romacs-mail-search-mode-map))
+  (romacs-mode-menu))
 
 (define-derived-mode romacs-mail-search-mode romacs-list-rows-mode "Mail-Search"
   "Major mode for paged mail thread search results.
