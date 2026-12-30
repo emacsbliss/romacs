@@ -125,6 +125,40 @@
         (should (string-suffix-p "buffer\n" b))
         (should (equal (romacs-complete--candidate) "package-install-from-buffer"))))))
 
+(ert-deftest romacs-complete-display-run-is-shown-once-and-inserted-whole ()
+  (with-temp-buffer
+    (let* ((name (propertize (make-string 170 ?a) 'display "short name"))
+           (minibuffer-completion-table (list name)))
+      (romacs-complete--update)
+      (cl-letf (((symbol-function 'romacs-complete--window-width) (lambda () 60)))
+        (should (equal (romacs-complete--arrange-candidates) '("short name\n"))))
+      (romacs-complete-insert)
+      (should (equal (buffer-string) name)))))
+
+(ert-deftest romacs-complete-annotation-gives-way-to-a-name-that-fits ()
+  (let ((name (make-string 45 ?a)) (note (make-string 60 ?b)))
+    (should (string-prefix-p name (romacs-complete--format-candidate name "" note 0 58)))
+    (should (equal (romacs-complete--format-candidate name nil nil 0 58) (concat name "\n")))))
+
+(ert-deftest romacs-complete-no-note-before-a-query-or-a-table ()
+  (with-temp-buffer
+    (cl-letf (((symbol-function 'romacs-complete--show) #'ignore)
+              ((symbol-function 'romacs-complete--window-width) (lambda () 60)))
+      (let ((minibuffer-completion-table (lambda (&rest _) nil)))
+        (romacs-complete--update)
+        (romacs-complete--lay-out)
+        (should-not romacs-complete--lines)
+        (insert "word")
+        (romacs-complete--update)
+        ;; A deferred update must not repeat the last query's note.
+        (insert "s")
+        (romacs-complete--lay-out)
+        (should-not romacs-complete--lines)
+        (setq minibuffer-completion-table nil)
+        (romacs-complete--update)
+        (romacs-complete--lay-out)
+        (should-not romacs-complete--lines)))))
+
 (ert-deftest romacs-complete-no-match-is-a-note-with-a-live-key ()
   (with-temp-buffer
     (dolist (var romacs-complete--locals)
@@ -148,7 +182,11 @@
         (setq minibuffer--require-match t romacs-complete--input t)
         (romacs-complete--update)
         (romacs-complete--lay-out)
-        (should (equal romacs-complete--lines '("No match\n")))))))
+        (let ((line (car romacs-complete--lines)))
+          (should (stringp line))
+          (should-not (get-text-property 0 'romacs-complete-index line))
+          (should-not (string-search (romacs-key-hint-description [f8]) line))
+          (should-not (romacs-complete--marked-line)))))))
 
 (ert-deftest romacs-complete-last-page-and-empty-result ()
   (with-temp-buffer

@@ -125,6 +125,18 @@ The value should lie between 0 and romacs-complete-count/2."
   "Return the first default offered by this reader."
   (or (car-safe minibuffer-default) minibuffer-default))
 
+(defun romacs-complete--query ()
+  "The current input and point within it."
+  (cons (minibuffer-contents-no-properties) (max 0 (- (point) (minibuffer-prompt-end)))))
+
+(defun romacs-complete--unmatched-p ()
+  "Whether an empty result merits a note for the current query.
+A table that returns nil while loading looks like an empty one.
+Only report a result for text we have already checked."
+  (and minibuffer-completion-table (not (eq romacs-complete-preselect 'prompt))
+       (length> (car-safe romacs-complete--input) 0)
+       (equal romacs-complete--input (romacs-complete--query))))
+
 (defun romacs-complete--format-count ()
   "The count, reserving room for the last selection in this set."
   (pcase-let* ((`(,outer . ,inner) romacs-complete-count-format)

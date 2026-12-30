@@ -186,11 +186,10 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
           (while (< pos nextd)
             (let ((nexti
                    (next-single-property-change pos 'invisible str nextd)))
-              (unless (or (get-text-property pos 'invisible str)
-                          (and (= pos 0) (= nexti end))) ;; full=>no allocation
+              (unless (get-text-property pos 'invisible str)
                 (push (substring str pos nexti) chunks))
               (setq pos nexti))))))
-    (if chunks (apply #'concat (nreverse chunks)) str)))
+    (apply #'concat (nreverse chunks))))
 
 ;; Romacs: the rows are as wide as the layer's candidate window.
 (defun romacs-complete--window-width ()
@@ -255,24 +254,22 @@ WIDTH columns."
            (cl-position 0 romacs-complete--lines
                         :key (lambda (line) (get-text-property 0 'romacs-complete-index line))))))
 
-(defun romacs-complete--name-room (prefix suffix width)
-  "The columns a name has between PREFIX and SUFFIX in a row of WIDTH.
-Half of what PREFIX leaves is the name's: a wide SUFFIX is what the row's
-end cuts."
-  (let ((room (- width (if (romacs-complete--given) romacs-complete-indent 0)
-                 (string-width (romacs-complete--display-string prefix)))))
-    (max 1 (/ room 2) (- room (string-width (romacs-complete--display-string suffix))))))
-
 (defun romacs-complete--format-candidate (cand prefix suffix index width)
   "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
 In a field it is `romacs-complete-indent' in."
+  (setq cand (romacs-complete--display-string cand)
+        prefix (romacs-complete--display-string (or prefix ""))
+        suffix (romacs-complete--display-string (or suffix "")))
   (when (string-search "\n" cand)
     (setq cand (romacs-complete--truncate-multiline cand width)))
-  (let ((room (romacs-complete--name-room prefix suffix width)))
+  (let ((room (max 1 (- width (if (romacs-complete--given) romacs-complete-indent 0)
+                        (string-width prefix)))))
+    ;; File rows share the space with attributes.  Other annotations give
+    ;; way to the name and are clipped at the right edge.
     (setq cand (if (memq (romacs-complete--metadata-get 'category) '(file project-file))
-                   (romacs-complete--file-text cand room)
+                   (romacs-complete--file-text cand (max 1 (/ room 2) (- room (string-width suffix))))
                  (romacs-truncate-middle cand room))))
-  (setq cand (romacs-complete--display-string (concat prefix cand suffix)))
+  (setq cand (concat prefix cand suffix))
   (when (romacs-complete--given) (setq cand (concat (make-string romacs-complete-indent ?\s) cand)))
   ;; In a field, where RET keeps what is typed, the row has the key that takes it.
   (when (and (= index (max 0 romacs-complete--index)) (romacs-complete--given))
@@ -357,7 +354,7 @@ While a button is down on a row no row moves."
    (let ((romacs-complete-count (romacs-complete--rows)))
      (cond ((zerop romacs-complete-count) nil)
            (romacs-complete--candidates (romacs-complete--arrange-candidates))
-           ((consp romacs-complete--input) (list (romacs-complete--no-match)))))))
+           ((romacs-complete--unmatched-p) (list (romacs-complete--no-match)))))))
 
 ;;;; The minibuffer's layer (Romacs)
 
@@ -587,7 +584,14 @@ input line so wrapping takes room from below without moving the prompt."
          (+ inset (/ (- height borders (* lines ch)) 2))))
       ('bottom (- (romacs-complete--mode-line-top root) ch borders text-height))
       ;; Below the top row's pane headers (`romacs-chrome-top') by a line.
-      (_ (max (+ (romacs-chrome-top root) ch) (+ inset (max (* 2 ch) (round (* 0.11 height)))))))))
+      (_
+       ;; Leave room for the input to grow even on a very short frame.
+       (let* ((native (frame-native-height root))
+              (limit (cond ((not resize-mini-windows) ch)
+                           ((integerp max-mini-window-height) (* ch max-mini-window-height))
+                           (t (ceiling (* native (or max-mini-window-height 0.25)))))))
+         (min (- native borders (max ch limit))
+              (max (+ (romacs-chrome-top root) ch) (+ inset (max (* 2 ch) (round (* 0.11 height)))))))))))
 
 (defun romacs-complete--below (frame root)
   "The pixels in ROOT for the text of FRAME, the panel, under the top of the
@@ -600,11 +604,9 @@ box it is given: in the window that is in, whose last one is its outline."
     (cond
      ((romacs-complete--given) (romacs-complete--below frame root))
      ((eq romacs-complete-position 'bottom) (romacs-complete--panel-top root ch borders 0))
-     (t
-      (let ((top (or (and (eq romacs-complete-position 'window)
-                          (nth 1 (romacs-complete--window-placement frame 0)))
-                     (romacs-complete--panel-top root ch borders 0))))
-        (- (frame-native-height root) (max 0 top) borders))))))
+     ;; Over a low window the panel can move up to keep the rows in sight.
+     ((eq romacs-complete-position 'window) (- (frame-native-height root) borders))
+     (t (- (frame-native-height root) borders (max 0 (romacs-complete--panel-top root ch borders 0)))))))
 
 (defun romacs-complete--rows ()
   "Whole rows left below the input at the panel's intended position."

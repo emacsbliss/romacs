@@ -190,9 +190,7 @@ is nobody's does not.  A reader opened in this one is waited for."
 
 (defun romacs-complete--update (&optional interruptible)
   "Update state, optionally INTERRUPTIBLE: when input waits, later."
-  (let* ((pt (max 0 (- (point) (minibuffer-prompt-end))))
-         (str (minibuffer-contents-no-properties))
-         (input (cons str pt)))
+  (pcase-let (((and input `(,str . ,pt)) (romacs-complete--query)))
     (romacs-complete--late-off)
     (cond
      ((equal romacs-complete--input input))
