@@ -682,7 +682,9 @@ stop STOP (a function of the session and what follows the stop), and
       (refuse "replace"))
     (romacs-agent--write-json status (romacs-mcp--object "state" "running"))
     (romacs-agent--check-continuation session)
-    (should (eq (romacs-agent-tools--tell session "later" 'queue) 'queued))
+    (let ((answer (romacs-agent-tools--message-to sender session "later" "interrupt")))
+      (should (equal (gethash "delivery" answer) "queued"))
+      (should (string-search "reconnecting" (gethash "deliveryReason" answer))))
     (should (process-live-p (romacs-agent-connection session)))
     (romacs-agent--check-continuation session)))
 
