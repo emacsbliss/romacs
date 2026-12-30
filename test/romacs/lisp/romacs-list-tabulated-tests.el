@@ -327,6 +327,28 @@ nil when WINDOW has none."
       (kill-buffer list)
       (kill-buffer other))))
 
+(ert-deftest romacs-list-what-an-empty-list-says-is-no-selected-row ()
+  "Neither in the selected window nor in another one."
+  (let ((list (generate-new-buffer "list")))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (switch-to-buffer list)
+          (romacs-list-mode)
+          (setq-local romacs-list-empty-function (lambda () "  Nothing here yet.")
+                      romacs-list-line-function (lambda (row _width) (plist-get row :id)))
+          (let ((faces (lambda ()
+                         (romacs-list-highlight)
+                         (list (overlay-get hl-line-overlay 'face)
+                               (car (romacs-list-tabulated-tests--row-in (next-window)))))))
+            (split-window)
+            (romacs-list-render list nil)
+            (should (string-search "Nothing here yet." (buffer-string)))
+            (should (equal (funcall faces) '(nil nil)))
+            (romacs-list-render list '((:id "one" :kind row)))
+            (should (equal (funcall faces) '(romacs-list-row romacs-list-row-inactive)))))
+      (kill-buffer list))))
+
 (ert-deftest romacs-list-tabulated-a-list-printed-then-shown-is-focused ()
   ;; Printed while another buffer is selected, as `list-packages' prints
   ;; before showing: calm, until shown in the selected window.

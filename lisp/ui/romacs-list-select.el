@@ -311,19 +311,20 @@ FOCUSED, one of a single line is `hl-line-mode's to show, and a list that
 turns that off draws its own (as mail's do) and gets none of ours."
   (when-let* (((or romacs-list-multiline (and (not focused) (bound-and-true-p hl-line-mode))))
               ;; Point is another window's here, which may have its row though the selected one waits.
-              (at (or (romacs-list--row-place) (not romacs-list-multiline)))
+              (at (romacs-list--row-place))
               (bounds (if romacs-list-multiline (romacs-list--bounds at) (cons (pos-bol) (min (point-max) (1+ (pos-eol)))))))
-    (let ((row (and (integerp at) (romacs-list--row-at at)))
+    (let ((row (romacs-list--row-at at))
           (face (if (or focused (not (eq hl-line-face 'romacs-list-row))) hl-line-face 'romacs-list-row-inactive)))
-      (if romacs-list-selection-box (list (car bounds) (cdr bounds) (and row (funcall romacs-list-selection-box row window)))
+      (if romacs-list-selection-box (list (car bounds) (cdr bounds) (funcall romacs-list-selection-box row window))
         (list (car bounds) (cdr bounds) (romacs-list--band row face) face)))))
 
 (defun romacs-list-sync-cursor-face ()
   "Use `romacs-list-row-marked-active' on the focused cursor overlay when
 point is on a row marked with a `romacs-list-marked' overlay, else the
-list's `hl-line-face', and put its box with it."
+list's `hl-line-face', and put its box with it.  A line of no row, such as
+what an empty list says, has neither."
   (when (overlayp (bound-and-true-p hl-line-overlay))
-    (let ((face (cond ((romacs-list-pending-p) nil)
+    (let ((face (cond ((or (romacs-list-pending-p) (not (romacs-list--row-place))) nil)
                       ((and (eq hl-line-face 'romacs-list-row)
                             (seq-some (lambda (ov) (overlay-get ov 'romacs-list-marked)) (overlays-at (pos-bol))))
                        'romacs-list-row-marked-active)
