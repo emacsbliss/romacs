@@ -40,7 +40,7 @@
   :group 'romacs-service)
 
 (defface romacs-services-stopped
-  '((t :inherit shadow))
+  '((t :inherit romacs-ui-row-muted))
   "Face for stopped services in `romacs-services-mode'."
   :group 'romacs-service)
 
@@ -50,12 +50,12 @@
   :group 'romacs-service)
 
 (defface romacs-services-detail
-  '((t :inherit shadow))
+  '((t :inherit romacs-ui-row-muted))
   "Face for secondary detail columns in `romacs-services-mode'."
   :group 'romacs-service)
 
 (defface romacs-services-builtin
-  '((t :inherit shadow))
+  '((t :inherit romacs-ui-row-muted))
   "Face for the `built-in' label of daemons Romacs runs itself."
   :group 'romacs-service)
 

@@ -1053,7 +1053,6 @@ point."
 (define-derived-mode xref--xref-buffer-mode special-mode "Xref"
   "Mode for displaying cross-references."
   (romacs-set-page-default 160)         ; Code after its line's number.
-  (setq buffer-read-only t)
   (setq next-error-function #'xref--next-error-function)
   (setq next-error-last-buffer (current-buffer))
   (setq imenu-prev-index-position-function

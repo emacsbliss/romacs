@@ -1147,12 +1147,12 @@ starting the compilation process."
   "Face for a successful compilation." :version "24.3")
 
 (defface compilation-line-number
-  '((t :inherit font-lock-keyword-face))
+  '((t :inherit romacs-ui-row-muted))
   "Face for displaying line numbers in compiler messages."
   :version "22.1")
 
 (defface compilation-column-number
-  '((t :inherit font-lock-doc-face))
+  '((t :inherit romacs-ui-row-muted))
   "Face for displaying column numbers in compiler messages."
   :version "22.1")
 
@@ -2047,7 +2047,6 @@ point on its location in the *compilation* buffer."
 		 (const :tag "Stop scrolling at the first error" first-error))
   :version "20.3")
 
-
 (defun compilation-buffer-name (name-of-mode _mode-command name-function)
   "Return the name of a compilation buffer to use.
 If NAME-FUNCTION is non-nil, call it with one argument NAME-OF-MODE
@@ -2543,7 +2542,6 @@ Runs `compilation-mode-hook' with `run-mode-hooks' (which see).
   (setq major-mode 'compilation-mode ; FIXME: Use define-derived-mode.
 	mode-name (or name-of-mode "Compilation"))
   (setq-local page-delimiter compilation-page-delimiter)
-  ;; (setq-local compilation-buffer-modtime nil)
   (compilation-setup)
   ;; Turn off deferred fontifications in the compilation buffer, if
   ;; the user turned them on globally.  This is because idle timers

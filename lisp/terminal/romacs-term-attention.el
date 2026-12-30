@@ -54,7 +54,7 @@ is non-nil."
   :group 'romacs-term-attention)
 
 (defface romacs-term-attention-detail
-  '((t :inherit shadow))
+  '((t :inherit romacs-ui-row-muted))
   "Face for secondary detail text in attention lists and alerts."
   :group 'romacs-term-attention)
 
