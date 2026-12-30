@@ -620,26 +620,26 @@ signal.pause()
         self.assertEqual(result['reason'], 'interrupted')
         self.assertEqual(result['output'], '')
 
-    def test_parallel_suites_start_large_first_and_report_in_input_order(self):
+    def test_parallel_suites_start_large_first_and_report_as_ready(self):
+        from threading import Event
         args = SimpleNamespace(store=self.home, selector='t', timeout=120, compiled=False, jobs=2, logs=None)
         files = [self.home / name for name in ('a.el', 'b.el', 'c.el')]
         for path, size in zip(files, (1, 5, 5)):
             path.write_text(' ' * size)
-        submitted, reported = [], []
-        executor = ert.ThreadPoolExecutor
-        submit = executor.submit
+        blocked, ready, pool = Event(), Event(), ert.ert_schedule.ThreadPoolExecutor
 
-        def record(pool, fn, path, *args):
-            submitted.append(path)
-            return submit(pool, fn, path, *args)
-
-        with patch.object(executor, 'submit', record), patch.multiple(
-                ert, prepared_store=lambda *a: nullcontext((None, [], 'fixture')),
-                run_suite=lambda path, *a: dict(path=path, status='pass'),
-                report=lambda result, logs: reported.append(result['path'])):
+        def run(path, *args):
+            if path == files[0]:
+                blocked.set()
+                self.assertTrue(ready.wait(5), 'report blocked by first input')
+            self.assertTrue(path != files[1] or blocked.wait(5))
+            return dict(path=path, status='pass', elapsed=1)
+        with patch.object(pool, 'submit', autospec=True, side_effect=pool.submit) as submit, patch.multiple(
+                ert, prepared_store=lambda *a: nullcontext((None, [], 'fixture')), run_suite=run), patch.object(
+                ert, 'report', side_effect=lambda r, a: ready.set() if r['path'] == files[1] else None) as report:
             results = ert.run_files(args, files, self.binary, [], lambda: False)
-        self.assertEqual(submitted, [files[1], files[2], files[0]])
-        self.assertEqual(reported, files)
+        self.assertEqual([call.args[2] for call in submit.call_args_list], [files[1], files[2], files[0]])
+        self.assertCountEqual([call.args[0]['path'] for call in report.call_args_list], files)
         self.assertEqual([result['path'] for result in results], files)
 
     def test_interrupted_run_keeps_started_files_and_no_success_summary(self):
