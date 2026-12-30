@@ -2055,7 +2055,8 @@ Alternatively, click \\[occur-mode-mouse-goto] on an item to go to it.
       (without-restriction
         (goto-char (point-min))
         (while (search-forward "\n" nil t)
-          (when (get-text-property (1- (point)) 'occur-target)
+          ;; A blank match has the property too, as nil.
+          (when (plist-member (text-properties-at (1- (point))) 'occur-target)
             (funcall (if editing #'add-text-properties #'remove-text-properties)
                      (1- (point)) (point) '(read-only t rear-nonsticky t))))))))
 
