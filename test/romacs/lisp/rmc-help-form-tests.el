@@ -209,6 +209,10 @@ texts of its toast at the first key and of its card, nil for none."
     (pcase-let ((`(,toast ,card) (funcall ask 22)))
       (should (string-match-p "\\`Ple.*….*  \n\\+ ! i y n SPC C-h *\\'" toast))
       (should (rmc--says-p (or card "") question)))
+    ;; The line that its keys follow shows, so its card has only what does not.
+    (pcase-let ((`(,toast ,card) (rmc-help-form-tests--key-question 2 '(68 40) [?\C-h ?n] 'read-char-choice "Two files changed.\ntides.org\nmoon.org\nharbour.org\nProceed? (y or n) " '(?y ?n ?q ?r))))
+      (should (string-match-p "\nProceed\\? +y · n · q · r" toast))
+      (should-not (string-search "Proceed" card)))
     ;; A caller's own `C-h' is named once.
     (let ((said (car (rmc-help-form-tests--key-question 1 '(50 26) [?n] 'read-char-choice "tides changed on disk; really edit the buffer? " '(?y ?n ?r ?? ?\C-h)))))
       (should (string-match-p "y · n · r · \\? · C-h *\\'" said)))))

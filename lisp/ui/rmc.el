@@ -133,7 +133,7 @@ nothing shown, where no minibuffer asks or no card can show."
     (unless rmc--form-help
       (pcase-let* ((asks (current-buffer)) (prompt (string-trim-right (or (minibuffer-prompt) ""))) (help (list prompt nil))
                    (say (lambda (&rest _)
-                          (with-current-buffer asks (if (apply #'rmc--fits-p prompt `(,@(rmc--prompt-room) t)) prompt ""))))
+                          (with-current-buffer asks (if (apply #'rmc--fits-p prompt `(,@(rmc--prompt-room) t)) (rmc--number prompt) ""))))
                    (`(,show ,draw ,hide . ,done) (rmc--open-help help " *Char Help*" help-char say))
                    (end (progn (rmc--make-way) (rmc--follow-question draw hide))))
         (setq rmc--form-help (cons help show))
@@ -164,9 +164,11 @@ whole it ends in its keys, and in one that is free, whose card does."
   ;; Its toast is its own by this very string: another can ask the same words.
   (let* ((layers (rmc--card-p)) (choices (rmc--key-choices choices)) (help (cadr (assq 'help choices)))
          (helps (cons help (and help (rmc--asks-help-p query-replace-map choices) '(??))))
-         (asked (cond ((car-safe (cdar choices)) (cdr (rmc--lay-in-toast prompt choices 'full refused)))
-                      ((and layers (not (rmc--whole-in-toast-p prompt)) (rmc--keys-lost-p prompt choices))
-                       (cdr (rmc--lay-in-toast (rmc--without-keys prompt choices) choices 'full refused)))
+         (named (car-safe (cdar choices)))
+         ;; Its choices say the keys that its end has no room for.
+         (lost (and layers (not named) (not (rmc--whole-in-toast-p prompt)) (rmc--keys-lost-p prompt choices)))
+         (prompt (if lost (rmc--without-keys prompt choices) prompt))
+         (asked (cond ((or named lost) (cdr (rmc--lay-in-toast prompt choices 'full refused)))
                       (layers (rmc--cut-to-keys prompt help choices)) (prompt)))
          (asked (copy-sequence asked)) me)
     (if (not layers) (rmc--read-key-or-help asked prompt helps)
@@ -212,8 +214,8 @@ of which the card says what is cut there.  By the card it is as wide as that."
                       (setq gone nil asked (rmc--put-toast (cond ((consp how) (rmc--sized alone (cdr how) 1)) ((memq how '(nil same)) asked) (alone))
                                                            asked how)))
                     (unless (and back (eq how 'same))
-                      (with-local-quit (if (rmc--told-p asked prompt) prompt
-                                         (romacs-layer--toast-text asked (caar (rmc--toast-rooms)) (1+ (length asked)))))))))))
+                      (with-local-quit (if (rmc--told-p asked prompt) (rmc--number prompt)
+                                         (string-join (rmc--card-rows (split-string asked "\n") (caar (rmc--toast-rooms))) "\n")))))))))
     (rmc--ask-by-help
      `(,prompt nil . ,text) " *Char Help*" (car helps) say
      (lambda (show)
@@ -288,7 +290,7 @@ HOW is as in `rmc--question', or `under' for its words alone, dim; REFUSED as
 in `rmc--refuse'."
   (let* ((room (rmc--prompt-room)) (under (eq how 'under)) (nameless (rmc--nameless-p choices))
          (cut (and nameless (rmc--cut-in room prompt choices)))
-         (said (rmc--at-edge (rmc--refuse (cond (cut) (nameless (concat prompt (propertize " " 'cursor t)))
+         (said (rmc--at-edge (rmc--refuse (cond (cut) (nameless (concat (rmc--number prompt) (propertize " " 'cursor t)))
                                                 (t (rmc--question-in room prompt choices (if under 'alone how))))
                                           (and (not under) refused)
                                           (minibuffer-contents) (car room))))
@@ -386,7 +388,8 @@ as in `rmc-read-key', and READ takes PROMPT itself."
   (pcase-let* ((`(,described ,text ,at-once) rmc--dialog-help) (rmc--dialog-help nil)
                (plain (assq-delete-all 'help (copy-sequence choices))) (nameless (rmc--nameless-p choices))
                (choices (cond (described plain) (nameless (rmc--key-choices choices)) (choices)))
-               (`(,_ ,key . ,when) (assq 'help choices)) (help (list prompt (and (not (eq when 'cut)) (not nameless) plain)))
+               (`(,_ ,key . ,when) (assq 'help choices))
+               (help (list (if (and nameless (rmc--keys-lost-p prompt choices)) (rmc--without-keys prompt choices) prompt) (and (not (eq when 'cut)) (not nameless) plain)))
                (say (rmc--say-in-minibuffer prompt choices)) (depth (1+ (minibuffer-depth)))
                (ask (lambda (show)
                       (minibuffer-with-setup-hook
@@ -568,7 +571,7 @@ That is of the question with all it says, but by a card as many rows as it has.
 HOW is as in `rmc--card' and REFUSED as in `rmc--refuse'."
   (pcase-let* ((`(,how . ,wide) (if (consp how) how (list how)))
                (room (rmc--card-p)) (rooms (if room (rmc--toast-rooms) '(nil)))
-               (full (or (seq-some (lambda (room) (let ((full (rmc--question prompt choices room))) (and (rmc--says-p full prompt) full))) (butlast rooms))
+               (full (or (seq-some (lambda (room) (let ((full (rmc--question prompt choices room))) (and (not (rmc--left-out full prompt)) full))) (butlast rooms))
                          (rmc--question-in (car (last rooms)) prompt choices nil)))
                (rows (split-string full "\n")) (columns (max (or wide 0) (rmc--widest rows))) (by-card (and room (not (memq how '(nil full)))))
                (laid (if by-card (rmc--question-in (list columns (length rows)) prompt choices how) full))

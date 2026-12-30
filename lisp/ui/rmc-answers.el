@@ -118,18 +118,20 @@ HOW is as in `rmc--question'."
             (let ((keys (funcall say key))) `(,@keys (,(string-join (car (last keys)) " "))))))))
 
 (defun rmc--dress (question)
-  "Give QUESTION its faces: its first and last lines ask, those between tell."
+  "Give QUESTION its faces: its first and last lines ask, those between tell.
+Return it."
   (let ((above (string-search "\n" question)) (below (string-match-p "[^\n]*\\'" question)))
     (when (and above (< (1+ above) below))
       (add-face-text-property (1+ above) below '(:inherit default :weight normal) t question))
     (dolist (part `((0 . ,(or above (length question))) (,below . ,(length question))))
-      (add-face-text-property (car part) (cdr part) 'minibuffer-prompt t question))))
+      (add-face-text-property (car part) (cdr part) 'minibuffer-prompt t question)))
+  question)
 
 (defun rmc--hides-p (question prompt choices)
   "Whether QUESTION, laid out, lacks what its help is for (`rmc-help-choice')."
   (pcase (assq 'help choices)
     ((and help `(help ,(and key (guard key)) . ,(and when (or 'cut 'named))))
-     (not (and (rmc--says-p question (string-trim-right prompt))
+     (not (and (not (rmc--left-out question prompt))
                (or (eq when 'cut) (rmc--names-p question (remq help choices))))))))
 
 (defun rmc--question (prompt choices &optional room how)
@@ -140,14 +142,14 @@ In ROOM, (COLUMNS ROWS . MORE) as `rmc--fits-p' takes it, they are in rows
 Without ROOM they are in one.  HOW is what a card leaves to
 say: `alone' no key, `more' the help's, `named' all but that, `keys' those
 without names, or `full', the default."
-  (pcase-let* ((`(,columns ,rows . ,more) room) (question (copy-sequence (string-trim-right prompt)))
+  (pcase-let* ((`(,columns ,rows . ,more) room) (question (string-trim-right prompt))
                (lay (lambda (question how)
                       (pcase-let ((`(,named . ,keys) (rmc--ways choices how))) (rmc--lay-out question named keys columns rows)))))
-    (rmc--dress question)
+    (setq question (rmc--dress (rmc--number question (or rows 0))))
     (if (not columns)
         (concat question " " (propertize " " 'cursor t) (car (rmc--item-rows (caar (rmc--ways choices how)) most-positive-fixnum)))
       (let* ((fits (lambda (text) (apply #'rmc--fits-p (funcall lay text 'full) columns rows more)))
-             (laid (funcall lay (rmc--cut question columns rows fits) how)))
+             (cut (rmc--once (list 'cut prompt choices room) (lambda () (rmc--cut question columns rows fits)))) (laid (funcall lay cut how)))
         (if (rmc--hides-p laid prompt choices)
             (rmc--question prompt `((help ,(cadr (assq 'help choices)) . t) . ,choices) room how)
           laid)))))

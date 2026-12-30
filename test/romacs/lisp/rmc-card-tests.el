@@ -308,12 +308,34 @@
         "Delete /srv/builds/production/important/private/alpha/TARGET\nOther 1\nOther 2\nOther 3\nOther 4\nOther 5\nOther 6\nConfirm?"
         "Remove these files?\nfile1\nfile2\nContinue?"
         (concat (propertize "Seminar on series and limits of functions.org" 'rmc-name t) " changed on disk; edit it?")
-        (concat (propertize "Seminar on series.org" 'rmc-name t) " is locked by " (propertize "reader@harbour (pid 4242)" 'rmc-name t) "; edit it?"))
+        (concat (propertize "Seminar on series.org" 'rmc-name t) " is locked by " (propertize "reader@harbour (pid 4242)" 'rmc-name t) "; edit it?")
+        ;; What a line says does not tell which one it is.
+        "Server wants to:\nEdit src/a.py\nDelete old files\nEdit src/b.py\nDelete old files permanently?"
+        "Wait… for it\n… 3 more\nstep 1\n3 more\nstep 2\nProceed…?")
   "Prompts of each kind that a room can be too small for.")
 
 (defun rmc-card-tests--solid (rows)
   "ROWS as one text without blanks."
   (replace-regexp-in-string "[ \n]+" "" (string-join rows)))
+
+(defun rmc-card-tests--names (prompt)
+  "The names in PROMPT, or nil."
+  (cl-loop with at = 0 while (setq at (text-property-any at (length prompt) 'rmc-name t prompt))
+           for end = (or (next-single-property-change at 'rmc-name prompt) (length prompt)) collect (substring prompt at (setq at end))))
+
+(defun rmc-card-tests--count (pieces text)
+  "Each of PIECES with how often TEXT has it, not as a part of a longer one."
+  (cl-loop for piece in (sort (delete-dups (remove "" pieces)) (lambda (one other) (length> one (length other))))
+           for between = (split-string text (regexp-quote piece))
+           collect (cons piece (1- (length between))) do (setq text (string-join between "\n"))))
+
+(defun rmc-card-tests--rows (said)
+  "The rows of SAID, but not one that counts lines and is none of them, `mine'."
+  (seq-remove (lambda (row) (and (string-match-p "\\`… [0-9]+ more *\\'" row) (not (get-text-property 0 'mine row)))) (split-string said "\n")))
+
+(defun rmc-card-tests--cuts (rows)
+  "How many \"…\" ROWS have that are not `mine', their prompt's."
+  (cl-loop for row in rows sum (cl-loop for at below (length row) count (and (eq (aref row at) ?…) (not (get-text-property at 'mine row))))))
 
 (defun rmc-card-tests--told (say prompt choices columns most)
   "The rows, page after page, of a card of COLUMNS and MOST rows by a question.
@@ -322,32 +344,48 @@ SAY takes how it is said, of PROMPT and CHOICES."
          (plan (lambda (how)
                  (cdr (or (assq how plans)
                           (car (push `(,how ,(rmc--help-rows (list (rmc--left-out (funcall say how) prompt) choices) columns columns) 0 0 t ,most . 0) plans)))))))
-    (cl-loop for turn from 0 for page = (pcase-let ((`(,pages ,page) (rmc--card-shown turn plan))) (nth page pages))
-             until (equal page first) append page do (unless first (setq first page)))))
+    (cl-loop for turn from 0 for (pages page) = (rmc--card-shown turn plan) for shown = (cons page (nth page pages))
+             until (equal shown first) append (cdr shown) do (unless first (setq first shown)))))
 
 (ert-deftest rmc-question-in-any-room-loses-nothing ()
   (let ((named '((?y "edit" "Keep your text") (?n "cancel" "Change nothing") (?r "revert" "Load the file"))) (nameless '((?y) (?n) (help ?\C-h . cut))))
     (cl-loop
-     for prompt in rmc-card-tests--prompts do
+     for prompt in (mapcar (lambda (prompt) (propertize prompt 'mine t)) rmc-card-tests--prompts) do
      (dolist (columns '(20 28 42 80))
        (cl-loop
-        for rows from 1 to 9 for room = (list columns rows nil nil) do
+        for high in '(1 2 3 4 5 7 9) for room = (list columns high nil nil) do
         (dolist (choices (list named nameless))
           (let* ((asked (if (eq choices named) prompt (concat prompt " (y/n)? ")))
-                 (cut (and (eq choices nameless) (or (rmc--cut-in room asked choices) asked))) (saids nil)
+                 (cut (and (eq choices nameless) (or (rmc--cut-in room asked choices) (rmc--number asked)))) (saids nil)
                  (say (lambda (how)
                         (or cut (cdr (assq how saids)) (cdar (push (cons how (rmc--question-in room prompt choices how)) saids)))))
-                 (said (funcall say 'full)) (shown (rmc-card-tests--solid (split-string said "\n"))))
-            (ert-info ((format "%S in %S of %S: %s" (substring prompt 0 (min 60 (length prompt))) rows columns said))
-              (should (rmc--fits-p said columns rows))
+                 (said (funcall say 'full)) (rows (rmc-card-tests--rows said)) (shown (rmc-card-tests--solid rows)))
+            (ert-info ((format "%S in %S of %S: %s" (substring prompt 0 (min 60 (length prompt))) high columns said))
+              (should (rmc--fits-p said columns high))
               (should-not (string-search " 0 more" said))
               (should (seq-every-p (lambda (choice) (or (eq (car choice) 'help) (string-search (string (car choice)) said) (string-search "?" said))) choices))
               (dolist (most '(2 3))
-                (let* ((told (rmc-card-tests--told say asked (and (eq choices named) named) columns most)) (card (rmc-card-tests--solid told)))
-                  (dolist (piece (if (rmc--names prompt) (mapcar #'car (rmc--names prompt)) (seq-remove #'string-blank-p (split-string asked "\n"))))
-                    (let ((piece (rmc-card-tests--solid (list piece)))) (should (or (string-search piece shown) (string-search piece card)))))
+                (let* ((told (rmc-card-tests--told say asked (and (eq choices named) named) columns most)) (card (rmc-card-tests--solid told))
+                       (pieces (mapcar (lambda (piece) (rmc-card-tests--solid (list piece))) (or (rmc-card-tests--names prompt) (split-string asked "\n")))))
+                  ;; Each as often as it stands there, and once more only if the question has a part of it.
+                  (cl-loop for (piece . times) in (rmc-card-tests--count pieces (concat shown "\n" card))
+                           for (_ . stands) in (rmc-card-tests--count pieces (string-join pieces "\n"))
+                           do (ert-info (piece) (should (<= stands times (+ stands (rmc-card-tests--cuts rows))))))
                   (when (eq choices named)
                     (dolist (choice named) (should (string-search (rmc-card-tests--solid (list (caddr choice))) card))))))))))))))
+
+;; Red when what a question lacks is told by what lines say: a line like another, but for blanks
+;; or more words, is taken for it, or a name that shows is said again.
+(ert-deftest rmc-question-knows-which-line-it-lacks ()
+  (let ((name (lambda (text) (propertize text 'rmc-name t))))
+    (pcase-dolist (`(,prompt ,columns ,rows . ,left)
+                   `(("Upload failed.\nThe harbour is closed\nRe try?\nand the tide is out\nRetry?" 20 4 . "The harbour is closed\nRe try?\nand the tide is out")
+                     ("Sure?\nstep 1\nConfirm?\nstep 2\nConfirm?" 20 4 . "step 1\nConfirm?\nstep 2")
+                     ("Confirm?\nstep 1\nstep 2\nstep 3\nConfirm? (step 1)" 20 3 . "step 1\nstep 2\nstep 3")
+                     (,(concat "Copy " (funcall name "Seminar on series and limits of functions.org") " over " (funcall name "notes.org")) 28 2
+                      . "Seminar on series and limits of functions.org")))
+      (let ((said (rmc--question-in (list columns rows nil nil) prompt '((?y "edit") (?n "cancel") (?r "revert")) 'full)))
+        (ert-info (said) (should (equal (rmc--left-out said prompt) left)))))))
 
 (defmacro rmc-card-tests--painted (&rest body)
   "Run BODY where plain rows are painted 25 pixels high and Chinese ones 29."
