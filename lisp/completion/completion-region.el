@@ -387,8 +387,9 @@ for a retry, or whether the user caused a failure or opened a search."
         (atomic-change-group (completion--replace start stop result))
         (unwind-protect
             (progn
-              (when (eq data (romacs-capf--here))
-                (unless exact (romacs-capf-cancel))
+              ;; A file question can close the card during a successful edit.
+              (when (eq source (current-buffer))
+                (when (and (not exact) (eq data (romacs-capf--here))) (romacs-capf-cancel))
                 (completion-region--callback (plist-get completion-extra-properties :exit-function)
                                              result (if exact 'exact 'finished)))
               (setq done t)

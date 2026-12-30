@@ -11,6 +11,44 @@
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'completion-region-test-support))
 
+(ert-deftest completion-region-file-question ()
+  "The question closes the card.  Only a successful edit gets its callback."
+  (dolist (answer '(?n ?r ?y stale))
+    (romacs-capf-tests--with-source
+      (let* ((file (make-temp-file "completion" nil ".txt" "a"))
+             (source (find-file-noselect file))
+             (read-char-choice-use-read-key nil) candidate asked exits)
+        (unwind-protect
+            (progn
+              (switch-to-buffer source)
+              (goto-char (point-max))
+              (setq-local completion-at-point-functions
+                          (list (lambda ()
+                                  (list 1 (point) '("alpha" "atom") :exit-function
+                                        (lambda (name status)
+                                          (push (list name status) exits)
+                                          (insert "()"))))))
+              (execute-kbd-macro (kbd "C-M-i"))
+              (should shown)
+              (setq candidate (romacs-capf--candidate))
+              (with-temp-file file (insert "new text"))
+              (let ((noninteractive nil))
+                (minibuffer-with-setup-hook
+                    (lambda ()
+                      (setq asked t)
+                      (when (eq answer 'stale)
+                        (with-current-buffer source (revert-buffer nil t))))
+                  (condition-case nil
+                      (execute-kbd-macro (vector ?\t (if (eq answer 'stale) ?y answer)))
+                    (file-supersession nil))))
+              (should asked)
+              (should-not completion-in-region-mode)
+              (should (equal (buffer-string) (pcase answer (?n "a") (?y (concat candidate "()")) (_ "new text"))))
+              (should (equal exits (and (eq answer ?y) (list (list candidate 'finished))))))
+          (with-current-buffer source (set-buffer-modified-p nil))
+          (kill-buffer source)
+          (delete-file file))))))
+
 (defun completion-region-tests--eglot-wait (wait)
   (require 'eglot)
   (romacs-capf-tests--with-source

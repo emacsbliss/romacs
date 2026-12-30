@@ -39,6 +39,13 @@
 
 (define-error 'file-locked "File is locked" 'file-error)
 
+(defun userlock--ask-edit (file prompt choices)
+  "Ask PROMPT with CHOICES before editing FILE at the original positions."
+  (let ((buffer (current-buffer)) (tick (buffer-chars-modified-tick)))
+    (prog1 (read-multiple-choice prompt choices)
+      (unless (and (eq buffer (current-buffer)) (= tick (buffer-chars-modified-tick)))
+        (signal 'file-supersession (list "Buffer changed while asking about the edit" file))))))
+
 ;;;###autoload
 (defun ask-user-about-lock (file opponent)
   "Ask user what to do when he wants to edit FILE but it is locked by OPPONENT.
@@ -54,7 +61,7 @@ in any way you like."
     (signal 'file-locked (list file opponent "Cannot resolve lock conflict in batch mode")))
   (save-window-excursion
     (pcase (car (condition-case nil
-                    (read-multiple-choice
+                    (userlock--ask-edit file
                      (format "%s is locked by %s; edit it?" (propertize (file-name-nondirectory file) 'rmc-name t)
                              (propertize (userlock--short-opponent opponent) 'rmc-name t))
                      '((?s "steal" "Take the lock")
@@ -193,7 +200,7 @@ The buffer in question is current when this function is called."
   "Ask whether to edit this buffer though FILENAME changed on disk.
 Return if so, else signal `file-supersession'."
   (save-window-excursion
-    (pcase (car (read-multiple-choice
+    (pcase (car (userlock--ask-edit filename
                  (format "%s changed on disk; edit it?" (propertize (file-name-nondirectory filename) 'rmc-name t))
                  '((?y "edit" "Keep your text")
                    (?n "cancel" "Change nothing")
