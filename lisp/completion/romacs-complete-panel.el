@@ -132,13 +132,13 @@ is a field, where such text would look marked."
   "Prepare and fit the reader's visible rows, holding them still during a press."
   (let* ((held (romacs-gesture-shows-p (list romacs-complete--candidates)))
          (start (if held romacs-complete--scroll (romacs-complete--compute-scroll romacs-complete-count)))
-         (rows (romacs-complete--prepare-rows start romacs-complete-count (romacs-complete--focus)))
+         (rows (romacs-complete--prepare-rows start romacs-complete-count romacs-complete--titles))
          (width (- (romacs-complete--window-width) (if (romacs-complete--given) 4 1)))
          (indent (and (romacs-complete--given) romacs-complete-indent))
          (hint (and indent
                     (cons (string-trim (substring-no-properties (romacs-key-hints '((romacs-complete-insert . "")))))
                           (if (romacs-complete--text) (list (default-font-width)) 1))))
-         (layout (romacs-complete--arrange-candidates
+         (layout (romacs-complete--layout
                   rows romacs-complete-count romacs-complete--index width indent hint
                   (and held romacs-complete--titles-above))))
     (setq romacs-complete--current-line (car layout)

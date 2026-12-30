@@ -350,7 +350,8 @@ until a row is chosen."
     (with-current-buffer romacs-capf--card
       (erase-buffer)
       (dolist (sym '(romacs-complete--shown romacs-complete--candidates romacs-complete--input
-                     romacs-complete--groups romacs-complete--allow-prompt romacs-complete--total
+                     romacs-complete--groups romacs-complete--titles romacs-complete--note-column
+                     romacs-complete--allow-prompt romacs-complete--total
                      romacs-complete--metadata romacs-complete--hilit romacs-complete--scroll
                      romacs-complete--base romacs-complete--index romacs-complete--lock-candidate))
         (kill-local-variable sym)))
@@ -495,6 +496,7 @@ HINT receives the active choice map or `held' while Return is ignored."
     (with-current-buffer romacs-capf--card
       (unless same
         (setq romacs-complete--lock-candidate nil)
+        (romacs-complete--reset-column)
         (romacs-complete--fit-scroll))
       (setq romacs-complete--index
             (cond ((eq (nth 2 (aref rows 0)) #'ignore) -1)

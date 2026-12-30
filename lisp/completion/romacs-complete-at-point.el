@@ -123,8 +123,9 @@ Without a choice, TAB and the first forward step use the first visible row."
 (defun romacs-capf--paint (room rows held)
   (pcase-let* ((`(,left ,edge ,columns ,count ,line ,border . ,metrics) room)
                (selection (and (natnump romacs-complete--index) romacs-complete--index))
-               (layout (romacs-complete--arrange-candidates rows count selection
-                                                             (- (or (car metrics) columns) 2) 1 nil (and held romacs-capf--titles)))
+               (layout (romacs-complete--layout rows count selection
+                                                 (- (or (car metrics) columns) 2) 1 nil
+                                                 (and held romacs-capf--titles)))
                (lines (cddr layout))
                (height (if metrics (ceiling (* (length lines) (cadr metrics)) line) (length lines)))
                (top (if (eq romacs-capf--side 'below) edge (- edge (* 2 border) (* height line)))))
@@ -173,7 +174,7 @@ Without a choice, TAB and the first forward step use the first visible row."
            (romacs-complete--total (length romacs-complete--candidates))
            (rows (if (plist-get romacs-capf--properties :romacs-choose)
                      (romacs-capf--actions start count)
-                   (romacs-complete--prepare-rows start count (with-current-buffer card (romacs-complete--focus))))))
+                   (romacs-complete--prepare-rows start count (buffer-local-value 'romacs-complete--titles card)))))
       (when (funcall current-p)
         (let ((frame (with-current-buffer card (romacs-capf--paint room rows held))))
           (when (funcall current-p)
@@ -192,6 +193,8 @@ Without a choice, TAB and the first forward step use the first visible row."
 (defun romacs-capf--install (answer)
   (setq romacs-capf--ignored (car answer))
   (with-current-buffer romacs-capf--card
+    (unless (equal (car-safe romacs-complete--input) (car (alist-get 'romacs-complete--input (cdr answer))))
+      (romacs-complete--reset-column))
     (romacs-complete--fit-scroll)
     (dolist (pair (cdr answer)) (set (car pair) (cdr pair)))))
 

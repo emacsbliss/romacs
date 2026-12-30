@@ -107,6 +107,9 @@ The value should lie between 0 and romacs-complete-count/2."
 (defvar-local romacs-complete--lock-groups nil
   "Lock-in current group order.")
 
+(defvar-local romacs-complete--titles nil
+  "Group title at each candidate index, or nil without group headings.")
+
 (defvar-local romacs-complete--groups nil
   "List of current group titles.")
 
@@ -282,8 +285,8 @@ Keep ALL when every name is ignored."
   (nconc (copy-sequence (nthcdr n list)) (seq-take list n)))
 
 (defun romacs-complete--group-by (fun elems)
-  "Return (CANDIDATES . TITLES) grouped by FUN, preserving the order in ELEMS."
-  (let ((groups (make-hash-table :test #'equal)) titles first)
+  "Return (CANDIDATES GROUPS TITLES) grouped by FUN, preserving the order in ELEMS."
+  (let ((groups (make-hash-table :test #'equal)) titles first runs)
     (cl-loop for tail on elems
              for title = (funcall fun (car tail) nil)
              for group = (gethash title groups)
@@ -298,9 +301,12 @@ Keep ALL when every name is ignored."
       (setq titles (romacs-complete--cycle titles (seq-position titles title))))
     (dolist (title (reverse titles))
       (let ((group (gethash title groups)))
+        (setcdr (cdr group) nil)
+        (when romacs-complete-group-format
+          (push (make-vector (length (car group)) title) runs))
         (setcdr (cdr group) first)
         (setq first (car group))))
-    (cons first titles)))
+    (list first titles (and runs (apply #'vconcat runs)))))
 
 ;;;; Selection
 
@@ -491,7 +497,7 @@ Reapply RANK to just those rows.  Never reorder the table's search list."
         (_ (romacs-complete--recent all)))))))
 
 (defun romacs-complete--order-candidates (all field file default &optional table)
-  "Return (CANDIDATES . GROUPS) for ALL, promoting FIELD and DEFAULT.
+  "Return (CANDIDATES GROUPS TITLES) for ALL, promoting FIELD and DEFAULT.
 For FILE completion filter ignored names first and prefer FIELD's directory."
   (when file
     (setq all (romacs-complete--filename-try-filter all field)))
@@ -505,7 +511,7 @@ For FILE completion filter ignored names first and prefer FIELD's directory."
   (setq all (delete-consecutive-dups all))
   (if-let* ((group (and all (romacs-complete--metadata-get 'group-function))))
       (romacs-complete--group-by group all)
-    (list all)))
+    (list all nil nil)))
 
 (defun romacs-complete--compute (input table pred default rm &optional metadata history)
   "Return completion state for INPUT in the source buffer.
@@ -520,7 +526,7 @@ Bind `completion-extra-properties' here and when preparing visible rows."
                (romacs-complete--presorted nil)
                (`(,all ,base ,hilit) (romacs-complete--completions str pt table pred field history))
                (romacs-complete--base base)
-               (`(,candidates . ,groups) (romacs-complete--order-candidates all field file default table))
+               (`(,candidates ,groups ,titles) (romacs-complete--order-candidates all field file default table))
                (missing (and default (equal str "") (not (member default candidates))))
                (allowed (romacs-complete--prompt-allowed-p str table pred rm missing))
                (lock (romacs-complete--locked-index candidates allowed))
@@ -534,6 +540,7 @@ Bind `completion-extra-properties' here and when preparing visible rows."
       (romacs-complete--allow-prompt . ,allowed)
       (romacs-complete--lock-candidate . ,lock)
       (romacs-complete--groups . ,groups)
+      (romacs-complete--titles . ,titles)
       (romacs-complete--index
        . ,(cond (lock)
                 ((or missing (eq romacs-complete-preselect 'prompt) (not candidates)) -1)
