@@ -243,6 +243,36 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
             (tabulated-list--sort-by-column-name "Version")
             (should (equal (shown 120) '(t t t t t t t)))))))))
 
+(defvar hl-line-overlay)
+
+(ert-deftest romacs-package-menu-chooses-its-columns-again-with-its-width ()
+  "An open menu that is split and joined leaves columns out and has them back;
+its marks, its point and the row it shows as selected stay."
+  (romacs-package-tests--with-archive
+    (save-window-excursion
+      (switch-to-buffer (generate-new-buffer "*menu*"))
+      (unwind-protect
+          (let ((width 120))
+            (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+              (package-menu-mode)
+              (package-menu--generate nil '(simple-single simple-depend multi-file))
+              (package-menu-mark-install)
+              (romacs-list-highlight)
+              (let ((id (tabulated-list-get-id)))
+                (cl-flet ((resized (columns archive)
+                            (setq width columns)
+                            (romacs-list--resized (selected-window))
+                            (should (eq archive (and (string-search "Archive" (nth 2 header-line-format)) t)))
+                            (should (eq (tabulated-list-get-id) id))
+                            (should (= (overlay-start hl-line-overlay) (pos-bol)))
+                            (should (> (overlay-end hl-line-overlay) (pos-eol)))
+                            (should (= (char-after (point-min)) ?I))
+                            (should (seq-some (lambda (overlay) (overlay-get overlay 'romacs-list-marked))
+                                              (overlays-at (point-min))))))
+                  (resized 54 nil)
+                  (resized 120 t)))))
+        (kill-buffer)))))
+
 ;; The commands that mark stay on the last row, and the loop that calls them
 ;; ends past it.
 (ert-deftest romacs-package-menu-marks-an-upgrade-on-the-last-row ()
