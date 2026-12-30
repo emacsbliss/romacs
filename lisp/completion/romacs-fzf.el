@@ -98,7 +98,12 @@ QUERY is as `romacs-fzf--query' gives it, CASE as `romacs-fzf--case'."
         (let* ((names (if (and romacs-fzf--snapshot-order (not (cdr candidates)))
                           (funcall romacs-fzf--snapshot-order (car candidates) query)
                         (car candidates)))
-               (matches (romacs--fzf-filter names query case romacs-fzf-parallel-threshold (cdr candidates))))
+               ;; A separate opening order won't be searched on the first
+               ;; letter.  Skip building its index, but give the reader a
+               ;; fresh spine for defaults and grouping.
+               (matches (if (and (string-empty-p query) (not (eq names (car candidates))))
+                            (copy-sequence names)
+                          (romacs--fzf-filter names query case romacs-fzf-parallel-threshold (cdr candidates)))))
           (if (and romacs-fzf--tie-order (cdr matches) (not (cdr candidates)))
               (funcall romacs-fzf--tie-order matches prefix
                        (lambda (top) (romacs--fzf-sort top query case romacs-fzf-parallel-threshold)))

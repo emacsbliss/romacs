@@ -413,8 +413,7 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
 (defvar romacs-complete--presorted nil
   "Bound for one pass, set only if the matcher used an ordered snapshot.")
 
-(defvar romacs-complete--help-order nil
-  "The last help snapshot and its alphabetical order, both read-only.")
+(declare-function romacs-help-ordered-names "romacs-help-completion" (names))
 
 (defun romacs-complete--ordered-names (names query)
   "Keep help's alphabetical opening separate from its native search list.
@@ -423,11 +422,10 @@ Commands already come sorted.  Promote history once per snapshot."
     (setq romacs-complete--ordered (cons names (romacs-complete--recent names))))
   (cond
    ((not (string-empty-p query)) (cdr romacs-complete--ordered))
-   ((eq (romacs-complete--metadata-get 'category) 'symbol-help)
-    (unless (equal names (car romacs-complete--help-order))
-      (setq romacs-complete--help-order (cons names (romacs-commands--by-name names))))
+   ((and (eq (romacs-complete--metadata-get 'category) 'symbol-help)
+         (fboundp 'romacs-help-ordered-names))
     (setq romacs-complete--presorted t)
-    (cdr romacs-complete--help-order))
+    (romacs-help-ordered-names names))
    (t
     (setq romacs-complete--presorted (eq names (nth 3 romacs-commands--kept)))
     names)))

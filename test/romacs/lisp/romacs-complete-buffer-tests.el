@@ -8,6 +8,28 @@
 
 (defvar buffer-name-history)
 
+(ert-deftest romacs-complete-help-sees-new-definitions ()
+  (require 'romacs-help-completion)
+  (let ((completion-styles '(fzf)) (completion-category-defaults nil))
+    (cl-flet ((listed ()
+                (with-temp-buffer
+                  (seq-contains-p
+                   (alist-get 'romacs-complete--candidates
+                              (romacs-complete--compute '("" . 0) #'help--symbol-completion-table
+                                                        #'fboundp nil t nil t))
+                   "romacs-test-new-definition" #'equal))))
+      (should-not (listed))
+      (cl-letf (((symbol-function 'romacs-test-new-definition) #'ignore))
+        (should (listed))))))
+
+(ert-deftest romacs-complete-multiple-keeps-list-order ()
+  (require 'crm)
+  (with-temp-buffer
+    (dlet ((crm-completion-table '("Low" "Medium" "High")))
+      (should (equal (alist-get 'romacs-complete--candidates
+                                (romacs-complete--compute '("" . 0) #'crm--collection-fn nil nil t nil t))
+                     ["Low" "Medium" "High"])))))
+
 (ert-deftest romacs-complete-obarray-opens-with-letters ()
   (with-temp-buffer
     (let ((table (obarray-make)) (completion-styles '(basic)))

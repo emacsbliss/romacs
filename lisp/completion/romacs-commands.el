@@ -90,9 +90,13 @@ on each key."
 
 (defun romacs-commands--by-name (names)
   "Sort NAMES case-insensitively with letters before digits and signs."
-  (sort names :lessp #'string<
-        :key (lambda (name)
-               (concat (if (string-match-p "\\`[[:alpha:]]" name) "0" "1") (downcase name)))))
+  (let ((case-fold-search nil) letters other)
+    (dolist (name (sort names :key (lambda (s) (if (string-match-p "[^a-z0-9-]" s) (downcase s) s))))
+      (if (or (and (> (length name) 0) (<= ?a (aref name 0) ?z))
+              (string-match-p "\\`[[:alpha:]]" name))
+          (push name letters)
+        (push name other)))
+    (nconc (nreverse letters) (nreverse other))))
 
 (defun romacs-commands--list (pred buffer)
   "PRED's candidates in BUFFER, as (KEY ASKED ANSWERS NAMES OBSOLETE RAW).
