@@ -261,11 +261,12 @@ tried again (`romacs-agent-remote--again'), what failed said."
   "Start SOURCE's relay for URL and connect to DIAL's verified socket."
   (let ((socket (car dial)))
     (unless (process-live-p (romacs-agent-remote-relay source))
-      (let ((relay (make-process :name "romacs-relay" :noquery t
-                                 :buffer (with-current-buffer (get-buffer-create (format " *romacs-relay %s*" (romacs-agent-remote-name source)))
-                                           (erase-buffer)
-                                           (current-buffer))
-                                 :command (list romacs-agent-remote-relay "connect" url "--socket" socket))))
+      (let ((relay (let ((default-directory temporary-file-directory)) ; the current buffer's may be deleted
+                     (make-process :name "romacs-relay" :noquery t
+                                   :buffer (with-current-buffer (get-buffer-create (format " *romacs-relay %s*" (romacs-agent-remote-name source)))
+                                             (erase-buffer)
+                                             (current-buffer))
+                                   :command (list romacs-agent-remote-relay "connect" url "--socket" socket)))))
         (if (eq dial (romacs-agent-remote-dial source))
             (setf (romacs-agent-remote-relay source) relay)
           (delete-process relay))))
