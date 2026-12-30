@@ -300,7 +300,7 @@ worker, whose errors are the caller's, and goes on when it has them."
 
 ;;;; The menu's columns
 
-(defconst romacs-package--description-room 30
+(defconst romacs-package--description-room 21
   "Columns the package menu's description has before another column goes.")
 
 (defun romacs-package--menu-width ()
@@ -311,7 +311,15 @@ worker, whose errors are the caller's, and goes on when it has them."
 (defconst romacs-package--spare-columns '(3 1)
   "The package menu's Archive and Version, in the order they go.")
 
-(defun romacs-package--fit-columns (&rest _)
+(defun romacs-package--size-menu (_remember suffix)
+  "Fit the name column to this listing, including its heading and SUFFIX."
+  (let ((width (+ (length "Package") 2 (if suffix (+ 2 (string-width suffix)) 0))))
+    (dolist (entry tabulated-list-entries)
+      (setq width (max width (string-width (symbol-name (package-desc-name (car entry)))))))
+    (setf (cadr (aref tabulated-list-format 0)) (min package-name-column-width width)))
+  (romacs-package--fit-columns))
+
+(defun romacs-package--fit-columns ()
   "Leave out the package menu's Archive, then its Version, for the description.
 They go where its window is too narrow, and are sorted and filtered by all
 the same.  One that is back is as wide as it was."
@@ -363,7 +371,7 @@ The marks stay, as a draw leaves them out."
   (setq romacs-list-fit-function #'romacs-package--fit))
 
 (add-hook 'package-menu-mode-hook #'romacs-package--follow-width)
-(advice-add 'package-menu--display :before #'romacs-package--fit-columns)
+(advice-add 'package-menu--display :before #'romacs-package--size-menu)
 
 (dolist (command '(package-install package-upgrade package-upgrade-all package-vc-install
                    package-menu--perform-transaction))
