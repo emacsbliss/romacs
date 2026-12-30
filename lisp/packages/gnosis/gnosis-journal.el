@@ -18,7 +18,7 @@
 (require 'org)
 (require 'org-element)
 (require 'subr-x)
-(require 'string-edit)
+(require 'romacs-input)
 (require 'gnosis-org)
 (require 'gnosis-db)
 (require 'gnosis-sqlite)
@@ -84,8 +84,8 @@ etc.  A heading's non-inherited GNOSIS_JOURNAL_ROLES property may be
 thoughts, todos, or thoughts todos.  Each role has at most one destination
 per date.  Consolidate additive GNOSIS_JOURNAL_ROLES+ declarations into
 one property; additive syntax is not supported.  Capture appends to its
-own body before children; absent roles
-use the date body with a notice.  Heading titles have no routing meaning.
+own body before children.  Missing roles use the date body, with a
+notice only on days with other roles.  Heading titles do not route.
 Existing dates retain their own declarations when templates change."
   :type '(alist :key-type (string :tag "Name")
                 :value-type (function :tag "Template Function")))
@@ -416,18 +416,38 @@ Return non-nil if found.  Search the widened buffer."
              (or (equal here-date date)
                  (equal here-date (gnosis-journal--title-date title)))))))
 
-(defun gnosis-journal--goto-entry (entry)
-  "Visit ENTRY, a (DATE TITLE FILE ID) list.
-Validate the selected file and ID against the widened source.
-Signal if the indexed location is stale.  Do not fall back from a
-missing ID to a different heading with the same title.  When ENTRY
-has no ID, its dated file TITLE may identify the root."
+(defun gnosis-journal--goto-title (title file date)
+  "Find a unique TITLE for DATE in FILE when no ID was recorded."
+  (let ((count 0))
+    (org-element-map (org-element-parse-buffer) 'headline
+      (lambda (headline)
+        (when (and (= (org-element-property :level headline) 1)
+                   (equal (org-element-property :raw-value headline)
+                          title))
+          (cl-incf count)))
+      nil nil 'headline)
+    (cond ((> count 1)
+           (user-error "Ambiguous journal title: %s" title))
+          ((= count 1)
+           (gnosis-journal--goto-heading title))
+          (t
+           (goto-char (point-min))
+           (unless (and (org-before-first-heading-p)
+                        (gnosis-journal--iso-date-p
+                         (cadar (org-collect-keywords '("TITLE"))))
+                        (gnosis-journal--heading-matches-p title date))
+             (user-error "Journal entry %s is missing from %s.  \
+Try `gnosis-nodes-db-force-sync' to resolve this" title file))))))
+
+(defun gnosis-journal--goto-entry (entry &optional background)
+  "Visit ENTRY (DATE TITLE FILE ID), without display if BACKGROUND.
+Validate the selected file and ID against the widened source."
   (pcase entry
     (`(,date ,title ,file ,id)
      (unless (or (get-file-buffer file) (file-regular-p file))
        (user-error "Journal file %s does not exist.  \
 Try `gnosis-nodes-db-force-sync' to resolve this" file))
-     (find-file file)
+     (if background (set-buffer (find-file-noselect file)) (find-file file))
      (widen)
      (cond
         (id
@@ -448,26 +468,7 @@ Try `gnosis-nodes-db-force-sync' to resolve this" title file))
                     (user-error "Journal entry %s is missing from %s.  \
 Try `gnosis-nodes-db-force-sync' to resolve this" title file))))))
         (t
-         (let ((count 0))
-           (org-element-map (org-element-parse-buffer) 'headline
-             (lambda (headline)
-               (when (and (= (org-element-property :level headline) 1)
-                          (equal (org-element-property :raw-value headline)
-                                 title))
-                 (cl-incf count)))
-             nil nil 'headline)
-           (cond ((> count 1)
-                  (user-error "Ambiguous journal title: %s" title))
-                 ((= count 1)
-                  (gnosis-journal--goto-heading title))
-                 (t
-                  (goto-char (point-min))
-                  (unless (and (org-before-first-heading-p)
-                               (gnosis-journal--iso-date-p
-                                (cadar (org-collect-keywords '("TITLE"))))
-                               (gnosis-journal--heading-matches-p title date))
-                    (user-error "Journal entry %s is missing from %s.  \
-Try `gnosis-nodes-db-force-sync' to resolve this" title file)))))))
+         (gnosis-journal--goto-title title file date)))
      (gnosis-nodes-mode 1))))
 
 (defun gnosis-journal--date-at-point ()
@@ -928,7 +929,7 @@ HEADING-P means the restriction must be exactly one heading subtree;
 otherwise it is a dated file.  ROLE is `thoughts' or `todos'.  Validate
 all non-inherited GNOSIS_JOURNAL_ROLES declarations, including duplicate
 keys and destinations.  Append to the heading's own body before children.
-No matching role means the date body and non-nil FALLBACK.
+FALLBACK means another role exists but this one uses the date body.
 Use native Org boundaries: valid blocks and drawers are opaque; unescaped
 star lines are headings, not literal examples.  Do not lint free prose."
   (unless (memq role '(thoughts todos))
@@ -993,7 +994,7 @@ star lines are headings, not literal examples.  Do not lint free prose."
                             (> (org-element-property :begin headline) begin)))
                       headlines)))
           (cons (if next (org-element-property :begin next) (point-max))
-                (not match)))))))
+                (and destinations (not match))))))))
 
 (defun gnosis-journal--writing-position (role)
   "Move from the dated root to ROLE's own-body insertion position.
@@ -1058,15 +1059,14 @@ Perform all template prompts and routing checks before source ID effects."
   (gnosis-journal--assert-capture context)
   (let ((template
          (if-let* ((entry (plist-get context :entry)))
-             (save-window-excursion
-               (with-current-buffer (car (plist-get context :state))
-                 (save-excursion
-                   (save-restriction
-                     (gnosis-journal--goto-entry entry)
-                     (let ((heading-p (org-current-level)))
-                       (when heading-p (org-narrow-to-subtree))
-                       (gnosis-journal--role-position role heading-p))
-                     nil))))
+             (with-current-buffer (car (plist-get context :state))
+               (save-excursion
+                 (save-restriction
+                   (gnosis-journal--goto-entry entry t)
+                   (let ((heading-p (org-current-level)))
+                     (when heading-p (org-narrow-to-subtree))
+                     (gnosis-journal--role-position role heading-p))
+                   nil)))
            (let ((text (apply #'gnosis-journal--read-template
                               (append (gnosis-journal--destination)
                                       (list (plist-get context :date))))))
@@ -1076,11 +1076,7 @@ Perform all template prompts and routing checks before source ID effects."
     template))
 
 (defun gnosis-journal--create-capture (context role text template)
-  "Create CONTEXT's missing date with ROLE's TEXT and prepared TEMPLATE.
-Settle native buffer initialization before generating dated content.
-Keep initialization edits and confirmed source IDs outside the atomic
-insertion.  Native ID callback text edits share its rollback; file and
-mode changes are not undone."
+  "Initialize CONTEXT's journal before inserting ROLE's TEXT and TEMPLATE."
   (let* ((date (plist-get context :date))
          (single (gnosis-journal--file))
          (body (gnosis-journal--prepared-body template single))
@@ -1093,7 +1089,7 @@ mode changes are not undone."
          (before (gnosis-journal--buffer-state file)))
     (gnosis-journal--assert-capture context)
     (make-directory (file-name-directory file) t)
-    (switch-to-buffer (find-file-noselect file))
+    (set-buffer (find-file-noselect file))
     (widen)
     (unless gnosis-nodes-mode (gnosis-nodes-mode 1))
     (unless (and (derived-mode-p 'org-mode)
@@ -1107,48 +1103,53 @@ mode changes are not undone."
       (user-error "Journal date changed during input"))
     (unless (or single (and (not (file-exists-p file)) (= (buffer-size) 0)))
       (user-error "Journal file is not empty; preserve its contents before retrying"))
-    (let ((owner (current-buffer))
-          (visited buffer-file-name)
-          (mode major-mode))
-      (atomic-change-group
-        (when (and single (= (buffer-size) 0))
-          (insert (format "#+title: %s Journal\n#+filetags: \n"
-                          (or user-full-name ""))))
+    (gnosis-journal--write-date context file single body role text)))
+
+(defun gnosis-journal--write-date (context file single body role text)
+  "Insert BODY and ROLE's TEXT atomically in CONTEXT's journal FILE."
+  (let ((date (plist-get context :date))
+        (owner (current-buffer))
+        (visited buffer-file-name)
+        (mode major-mode))
+    (atomic-change-group
+      (when (and single (= (buffer-size) 0))
+        (insert (format "#+title: %s Journal\n#+filetags: \n"
+                        (or user-full-name ""))))
+      (goto-char (point-max))
+      (unless (bolp) (insert "\n"))
+      (let ((begin (point))
+            (org-id-track-globally nil))
+        (insert (if single (format "* %s\n" date)
+                  (format "#+title: %s\n#+filetags: \n" date)))
+        (goto-char begin)
+        (org-id-get-create)
+        (unless (and (eq (current-buffer) owner)
+                     (eq (find-buffer-visiting file) owner)
+                     (equal buffer-file-name visited)
+                     (eq major-mode mode))
+          (user-error "Journal buffer changed during ID creation"))
         (goto-char (point-max))
+        (when body (insert body))
+        (goto-char begin)
+        (gnosis-journal--writing-position role)
+        (unless (equal (plist-get context :config) (gnosis-journal--capture-config))
+          (user-error "Journal configuration changed during input"))
         (unless (bolp) (insert "\n"))
-        (let ((begin (point))
-              (org-id-track-globally nil))
-          (insert (if single (format "* %s\n" date)
-                    (format "#+title: %s\n#+filetags: \n" date)))
-          (goto-char begin)
-          (org-id-get-create)
-          (unless (and (eq (current-buffer) owner)
-                       (eq (find-buffer-visiting file) owner)
-                       (equal buffer-file-name visited)
-                       (eq major-mode mode))
-            (user-error "Journal buffer changed during ID creation"))
-          (goto-char (point-max))
-          (when body (insert body))
-          (goto-char begin)
-          (gnosis-journal--writing-position role)
-          (unless (equal (plist-get context :config) (gnosis-journal--capture-config))
-            (user-error "Journal configuration changed during input"))
-          (unless (bolp) (insert "\n"))
-          (insert text "\n"))))))
+        (insert text "\n")))))
 
 (cl-defun gnosis-journal--insert-capture
-    (context role text &optional (prepared nil prepared-p))
+    (context role text &optional (task-template nil task-p))
   "Insert TEXT under ROLE for the validated CONTEXT, without saving.
 Evaluate an automatic template only once, before creating a missing date.
-Use PREPARED text when PREPARED-P is non-nil."
+For a linked task, use the prepared TASK-TEMPLATE and show the entry."
   (gnosis-journal--assert-capture context)
   (let* ((entry (plist-get context :entry))
-         (template (if prepared-p prepared
+         (template (if task-p task-template
                      (gnosis-journal--capture-template context role))))
     (gnosis-journal--assert-capture context)
     (if (not entry)
         (gnosis-journal--create-capture context role text template)
-      (gnosis-journal--goto-entry entry)
+      (gnosis-journal--goto-entry entry t)
       (gnosis-journal--assert-capture context)
       (let ((file buffer-file-name)
             (state (gnosis-journal--buffer-state buffer-file-name)))
@@ -1157,47 +1158,45 @@ Use PREPARED text when PREPARED-P is non-nil."
         (gnosis-journal--assert-buffer-state file state)
         (atomic-change-group
           (unless (bolp) (insert "\n"))
-          (insert text "\n"))))))
+          (insert text "\n"))))
+    (when task-p (switch-to-buffer (current-buffer)))))
 
 (defun gnosis-journal--capture-text (role note)
   "Read NOTE if nil and append it under ROLE with native draft recovery."
   (let* ((context (gnosis-journal--capture-context))
-         (note (or note (read-string-from-buffer
-                        (if (eq role 'thoughts) "Thought " "Todo ") ""))))
+         (note (or note (romacs-input-read-string
+                         (if (eq role 'thoughts) "Thought " "Todo ")))))
     (when (string-empty-p (string-trim note))
       (user-error "Journal note is empty"))
     (condition-case err
-        (gnosis-journal--insert-capture
-         context role
-         (concat (if (eq role 'thoughts)
-                     (format-time-string "- %H:%M ")
-                   (concat gnosis-journal-bullet-point-char " [ ] "))
-                 note))
+        (save-excursion
+          (gnosis-journal--insert-capture
+           context role
+           (concat (if (eq role 'thoughts)
+                       (format-time-string "- %H:%M ")
+                     (concat gnosis-journal-bullet-point-char " [ ] "))
+                   note)))
       ((error quit)
        (let ((buffer (generate-new-buffer "*Gnosis journal recovery*")))
          (with-current-buffer buffer
            (insert note)
            (setq-local header-line-format
                        "Journal capture refused; copy this draft to retry"))
-         (display-buffer buffer)
          (message "Journal draft retained in %s" (buffer-name buffer)))
        (signal (car err) (cdr err))))))
 
 ;;;###autoload
 (defun gnosis-journal-capture (&optional note)
   "Append timestamped NOTE to this journal date, or today's outside journals.
-Read NOTE with native buffer input when nil.  A heading's non-inherited
-GNOSIS_JOURNAL_ROLES property selects thoughts; absent roles use the date
-body, with a notice.  Refuse ambiguous roles without edits.  Retain an
-accepted draft in a recovery buffer if later validation fails.  Do not save."
+Read missing NOTE in a floating prompt.  Use the thoughts role or the
+date body.  Keep accepted drafts on refusal.  Do not switch windows or save."
   (interactive)
   (gnosis-journal--capture-text 'thoughts note))
 
 ;;;###autoload
 (defun gnosis-journal-add-todo (&optional note)
   "Append local checkbox NOTE to this journal date, or today's.
-Read NOTE with native buffer input when nil.  Use the non-inherited todos
-GNOSIS_JOURNAL_ROLES destination, or the date body with a notice.
+Read missing NOTE in a floating prompt.  Use the todos role or date body.
 Retain accepted drafts on refusal.  Do not create external tasks or save."
   (interactive)
   (gnosis-journal--capture-text 'todos note))

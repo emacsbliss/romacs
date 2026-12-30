@@ -540,12 +540,12 @@ Name-only `.org.gpg' fixtures are not encryption proof."
            (today (format-time-string "%Y-%m-%d")))
       (make-directory gnosis-journal-dir t)
       (unwind-protect
-          (save-window-excursion
+          (progn
             (gnosis-journal-capture "hello capture")
-            (should (org-find-exact-headline-in-buffer today))
-            (should (string-match-p "hello capture" (buffer-string))))
-        (gnosis-test-journal--kill-files
-         (list (gnosis-journal--file)))))))
+            (with-current-buffer (find-buffer-visiting (gnosis-journal--file))
+              (should (org-find-exact-headline-in-buffer today))
+              (should (string-match-p "hello capture" (buffer-string)))))
+        (gnosis-test-journal--kill-files (list (gnosis-journal--file)))))))
 
 (ert-deftest gnosis-test-journal-date-rejects-invalid ()
   "gnosis-journal-date requires a real calendar date."

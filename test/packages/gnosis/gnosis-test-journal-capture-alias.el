@@ -57,7 +57,7 @@
           (gnosis-test-journal-capture-alias--prepare file)
           (let ((owner (current-buffer)))
             (should (equal (nth 2 (gnosis-journal--unique-entry "2001-02-04")) alias))
-            (cl-letf (((symbol-function 'read-string-from-buffer)
+            (cl-letf (((symbol-function 'romacs-input-read-string)
                        (lambda (&rest _) "Accepted prose\nSecond line Ελληνικά"))
                       ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
               (call-interactively command))
@@ -150,7 +150,7 @@
                           (lambda (_ choices &rest _)
                             (funcall change-owner)
                             (car choices))))
-                    (cl-letf (((symbol-function 'read-string-from-buffer)
+                    (cl-letf (((symbol-function 'romacs-input-read-string)
                                (lambda (&rest _) (funcall change-owner) "Refused prose")))
                       (should-error (call-interactively command) :type 'user-error))
                     (with-current-buffer owner
