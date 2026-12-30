@@ -1102,7 +1102,7 @@ whether that is the chat's end."
         (search-backward "reply one")
         (romacs-agent-chat-rollback))
       (should (equal asked 4)))
-    (romacs-agent-menu--link "/tmp/shot one.png")
+    (romacs-agent-log--link-files '("/tmp/shot one.png"))
     (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max)) "[image](</tmp/shot one.png>)"))))
 
 (ert-deftest romacs-agent-log-prompt-motion-lands-on-its-turn ()
