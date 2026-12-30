@@ -199,6 +199,11 @@ fn slice(request: &Request, cell: [u64; 2], cells: [u64; 2]) -> [u64; 2] {
 }
 
 impl Fit {
+    /// Sides of the canvas of the recorded cells, when not direct.
+    pub(super) fn canvas(&self) -> [u32; 2] {
+        [self.shown * self.slice[0], self.shown_rows * self.slice[1]]
+    }
+
     /// Source rectangle of the cell at a logical column and row, both recorded:
     /// in the source raster when direct, else in the canvas of recorded cells.
     pub(super) fn tile(&self, column: u32, row: u32) -> [u32; 4] {

@@ -2,7 +2,7 @@
 //! images, by the instructions of this thread.
 
 use super::seen::terminal;
-use super::states::block;
+use super::states::{blank, block};
 use super::*;
 use crate::terminal::kitty::{MAX_CELLS, MAX_IMAGES};
 
@@ -98,6 +98,17 @@ fn a_full_table_costs_each_placement_what_it_ends() {
         let more = long.saturating_sub(short) / u64::from(STEPS);
         assert!(more < room * 2, "{full}: {room} instructions with room, then {more}");
     }
+}
+
+/// Drawing this canvas of 95 MB costs 2,000 million.
+#[test]
+fn a_canvas_there_is_no_room_for_is_not_drawn() {
+    let mut h = terminal();
+    h.send(&blank("q=2,a=t,i=1", 5000, 5000));
+    lock(&h.tap.shared).cell = [40, 80];
+    let spent = cost(&mut h, 1, "\x1b_Ga=p,i=1,c=80,r=93\x1b\\");
+    assert!(h.replies.try_recv().unwrap().contains("E2BIG"));
+    assert!(spent < 1_000_000, "{spent} instructions");
 }
 
 /// A picture takes the cells of one other or of a thousand placements. Beside

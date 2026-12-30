@@ -266,8 +266,9 @@ impl Images {
     /// Show an image just sent.
     fn show(&mut self, name: Name, image: Image, place: &Placement, view: &View<'_>) -> Result<Showing> {
         let (request, fit) = view.fit(place, &Raster { size: [image.width, image.height], opaque: image.opaque })?;
-        let (pixels, original) = if fit.direct { (image, None) } else { (draw(&image.rgba, image.width, &request, &fit), Some(image)) };
-        self.can_fit(pixels.rgba.len(), 1, &[])?;
+        self.can_fit(if fit.direct { image.rgba.len() } else { canvas_bytes(&fit) }, 1, &[])?;
+        let (pixels, original) =
+            if fit.direct { (image, None) } else { (draw(&image.rgba, image.width, &request, &fit), Some(image)) };
         self.forget(name.image);
         let key = self.rasters.add(pixels, if fit.direct { name.image } else { 0 });
         let showing = self.begin(key, name, fit, place, view);
@@ -287,9 +288,9 @@ impl Images {
         } else if let Some(live) = self.rasters.canvas(&origin) {
             live
         } else {
-            let canvas = draw(&raster.rgba, raster.width, &request, &fit);
-            self.can_fit(canvas.rgba.len(), 1, &[source])?;
-            let key = self.rasters.add(canvas, 0);
+            let raster = raster.clone();
+            self.can_fit(canvas_bytes(&fit), 1, &[source])?;
+            let key = self.rasters.add(draw(&raster.rgba, raster.width, &request, &fit), 0);
             self.rasters.drawn_from(key, origin);
             key
         };
@@ -532,6 +533,10 @@ impl Images {
             .flat_map(move |(i, screen)| screen.rasters(columns, move |row| visible(i == 1, row)))
             .filter_map(|key| self.rasters.get(key).map(|(raster, _)| raster))
     }
+}
+
+fn canvas_bytes(fit: &Fit) -> usize {
+    fit.canvas().iter().map(|&side| side as usize).product::<usize>() * 4
 }
 
 /// The canvas of a placement. FIT says where the source rectangle lands on it.
