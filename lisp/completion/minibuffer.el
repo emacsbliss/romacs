@@ -287,7 +287,7 @@ See also the related function `completion-table-with-cache'."
 (defun completion-table-with-cache (fun &optional ignore-case)
   "Create dynamic completion table from function FUN, with cache.
 This is a wrapper for `completion-table-dynamic' that saves the last
-argument-result pair from FUN, so that several lookups with the
+non-nil result from FUN and its argument, so several lookups with the
 same argument (or with an argument that starts with the first one)
 only need to call FUN once.  This can be useful when FUN performs a
 relatively slow operation, such as calling an external process.
@@ -297,7 +297,7 @@ When IGNORE-CASE is non-nil, FUN is expected to be case-insensitive."
   (let* (last-arg last-result
          (new-fun
           (lambda (arg)
-            (if (and last-arg (string-prefix-p last-arg arg ignore-case))
+            (if (and last-result (string-prefix-p last-arg arg ignore-case))
                 last-result
               (prog1
                   (setq last-result (funcall fun arg))
