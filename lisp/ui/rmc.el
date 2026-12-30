@@ -104,7 +104,7 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
                  (let ((was refused) (card (and (not look) (funcall stands))))
                    (setq refused nil)
                    (cond (card (setq aside t) (rmc--hide-card buffer))
-                         (was (with-demoted-errors "Question: %S" (funcall say 'same))))
+                         (was (funcall say 'same)))
                    (when look (funcall keep 'same)))))
          (done (lambda ()
                  (when (buffer-live-p buffer)

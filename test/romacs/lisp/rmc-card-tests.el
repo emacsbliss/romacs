@@ -205,6 +205,25 @@
           (funcall say 'same)
           (should (eq romacs-layer--question theirs)))))))
 
+;; Red when a question is not asked because the one under it cannot be drawn.
+(ert-deftest rmc-question-asks-over-one-that-cannot-be-drawn ()
+  (let ((map (current-global-map)) (room (symbol-function 'rmc--prompt-room)))
+    ;; With its card open, refused with it open, and refused without.
+    (dolist (before '([??] [?? ?z] [?z]))
+      (let (inner failed)
+        (define-key map [f9]
+          (lambda () (interactive)
+            (cl-letf (((symbol-function 'rmc--prompt-room)
+                       (lambda (&rest args) (if failed (apply room args) (setq failed t) (error "No room"))))
+                      ((symbol-function 'rmc--read-key) (lambda (_) ?y)))
+              (setq inner (let ((read-char-choice-use-read-key t))
+                            (read-multiple-choice "Inner?" '((?y "yes") (?n "no"))))))))
+        (unwind-protect
+            (let ((answer (car (rmc-tests--ask-wide (vconcat before [f9 ?n]) "Outer?" rmc-tests--choices))))
+              (should failed)
+              (should (equal (list (car inner) (car answer) rmc--asking) '(?y ?n nil))))
+          (define-key map [f9] nil))))))
+
 ;; Red when a trace is as heavy as the question, or its first line is not.
 (ert-deftest rmc-tall-question-stresses-what-it-asks ()
   (cl-flet ((faces (text) (let ((question (copy-sequence text)))
