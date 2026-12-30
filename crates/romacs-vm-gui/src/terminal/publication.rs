@@ -130,10 +130,11 @@ impl Screen {
     ) -> Option<GridDamage> {
         let dirty = images.take_dirty(alternate);
         let changes = self.known.capture(grid, history, dirty.as_ref());
-        if history {
+        if history && changes.prune {
             images.prune(alternate, |id| self.known.contains(id));
         }
         let publish = !self.published
+            || changes.order_changed
             || changes.cleared
             || changes.drop_history != 0
             || !changes.rows.is_empty()

@@ -346,7 +346,9 @@ impl Terminal {
             clipboard: self.clipboard.take(),
             side: side.publish(self.directory.host.clone()),
         };
-        publisher.capture(term.grids_mut(), active_alt, history, state, revision, &mut side.images)
+        let damage = publisher.capture(term.grids_mut(), active_alt, history, state, revision, &mut side.images);
+        term.track_image_clears(side.images.newest_rows());
+        damage
     }
 
     fn shutdown(&mut self) {

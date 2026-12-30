@@ -144,6 +144,10 @@ pub(super) struct Images {
 }
 
 impl Images {
+    pub(super) fn newest_rows(&self) -> [u64; 2] {
+        self.screens.each_ref().map(|screen| screen.cells.last_key_value().map_or(0, |(&(id, _), _)| id))
+    }
+
     pub(super) fn deadline(&self) -> Option<Instant> {
         self.draft.as_ref().map(|d| d.expires)
     }
@@ -287,7 +291,16 @@ impl Images {
         }
         let point = grid.cursor.point;
         let at = (grid[point.line].row_stamp().0, point.column.0);
-        self.screens[usize::from(alternate)].place(at, Tile { id, placement, source })
+        let tile = Tile { id, placement, source };
+        let screen = &mut self.screens[usize::from(alternate)];
+        if screen.place(at, tile).is_ok() {
+            return Ok(());
+        }
+        // Detached helpers have no publication pass to prune evicted rows.
+        let rows = grid.topmost_line().0..=grid.bottommost_line().0;
+        let live: HashSet<_> = rows.map(|line| grid[Line(line)].row_stamp().0).collect();
+        self.prune(alternate, |id| live.contains(&id));
+        self.screens[usize::from(alternate)].place(at, tile)
     }
 
     fn delete(&mut self, address: Address, visible: bool, free: bool, grid: &Grid<Cell>, alternate: bool) {

@@ -49,6 +49,7 @@ impl Sideband {
         if width_changed {
             self.images.reflow(false, &lineage.primary);
             self.images.reflow(true, &lineage.alternate);
+            term.track_image_clears(self.images.newest_rows());
         }
         lineage
     }

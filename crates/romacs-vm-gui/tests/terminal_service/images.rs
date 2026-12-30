@@ -141,3 +141,26 @@ fn v4_helper_receives_legacy_open_and_queued_resize_and_publishes_rows() {
     assert_eq!(service.helper_version(id), Some(4));
     service.close(id).unwrap();
 }
+
+#[test]
+fn reattach_after_losing_the_session_mid_raster() {
+    let mut helper = Helper::open(80, 8);
+    // Three 1 MiB PIXELS records. The session stops reading after the first.
+    helper.send(
+        kind::INPUT,
+        br"stty -echo; chunk=$(printf '%4096s' '' | tr ' ' A)
+printf '\033_Gq=2,a=t,i=7,f=32,s=1024,v=768,m=1;%s\033\\' $chunk
+i=1; while [ $i -lt 1023 ]; do printf '\033_Gm=1;%s\033\\' $chunk; i=$((i+1)); done
+printf '\033_Gm=0;%s\033\\\033_Gq=2,a=p,i=7,p=1,x=0,y=0,w=1,h=1,c=1,r=1,C=1\033\\' $chunk
+",
+    );
+    helper.disconnect_during_pixels();
+    let mut service = Service::new();
+    let id = service.adopt(helper.control(), None, size(80, 8)).unwrap();
+    let batch = preview(&mut service, id);
+    assert_eq!(batch.base, 0);
+    let image = &batch.images.uploads[0];
+    assert_eq!(image.rgba.len(), 3 << 20);
+    assert_eq!(batch.grids[0].images[0].key, image.key);
+    service.close(id).unwrap();
+}

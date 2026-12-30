@@ -19,6 +19,8 @@ pub(crate) struct GridDamage {
     pub(crate) history: Vec<u64>,
     pub(crate) screen: Vec<u64>,
     pub(crate) rows: Vec<ChangedRow>,
+    pub(crate) order_changed: bool,
+    pub(crate) prune: bool,
     pub(crate) cleared: bool,
     pub(crate) reflowed: bool,
 }
@@ -36,7 +38,8 @@ pub(crate) struct KnownRows {
     /// Ranks start at FIRST and advancing the head does not reindex survivors.
     ranks: HashMap<u64, usize>,
     first: usize,
-    screen: HashMap<u64, ScreenRow>,
+    screen: HashMap<u64, (Line, ScreenRow)>,
+    has_history: bool,
     exposed_history: Option<usize>,
     width_revision: u64,
     cleared_at: u64,
@@ -82,17 +85,23 @@ impl KnownRows {
 
     fn screen(&mut self, grid: &Grid<Cell>, damage: &mut GridDamage, dirty: Option<&HashSet<u64>>) {
         let previous = std::mem::take(&mut self.screen);
+        damage.order_changed = previous.len() != grid.screen_lines();
         for row in 0..grid.screen_lines() {
             let line = Line::from(row);
             let (id, revision) = grid[line].row_stamp();
             let cursor = (grid.cursor.point.line == line)
                 .then_some((grid.cursor.point.column.0, grid.cursor.input_needs_wrap));
             let state = ScreenRow { revision, cursor, bottom: row + 1 == grid.screen_lines() };
-            if damage.reflowed || previous.get(&id) != Some(&state) || dirty.is_none_or(|rows| rows.contains(&id)) {
+            let old = previous.get(&id);
+            damage.order_changed |= old.is_none_or(|(was, _)| *was != line);
+            if damage.reflowed || old.is_none_or(|(_, prior)| *prior != state) || dirty.is_none_or(|rows| rows.contains(&id)) {
                 damage.rows.push(ChangedRow { id, line });
             }
-            self.screen.insert(id, state);
+            self.screen.insert(id, (line, state));
             damage.screen.push(id);
+        }
+        if damage.order_changed {
+            damage.prune |= previous.keys().any(|&id| !self.contains(id));
         }
     }
 
@@ -109,9 +118,13 @@ impl KnownRows {
             rows.iter().filter_map(|id| self.ranks.get(id)?.checked_sub(self.first + drop)).min().map_or(keep, |rank| rank.min(keep))
         });
         self.exposed_history = None;
+        let prune = !self.has_history || drop != 0 || keep < self.history.len();
+        self.has_history = with_history;
         self.trim(drop, keep);
 
         let mut damage = GridDamage {
+            order_changed: false,
+            prune,
             drop_history: drop,
             keep_history: keep,
             history: Vec::with_capacity(history - keep),

@@ -43,6 +43,7 @@ impl<U: EventListener> Tap<U> {
             for (index, cleared) in rows.into_iter().enumerate() {
                 side.images.clear(index == 1, cleared);
             }
+            term.track_image_clears(side.images.newest_rows());
         }
     }
 
@@ -56,9 +57,13 @@ impl<U: EventListener> Tap<U> {
             }
             Sequence::Graphics(payload) => {
                 self.clears(term);
-                term.track_image_clears();
                 let alt = term.mode().contains(TermMode::ALT_SCREEN);
-                let reply = lock(&self.shared).images.execute(&payload, term.grid(), alt, Instant::now());
+                let reply = {
+                    let mut side = lock(&self.shared);
+                    let reply = side.images.execute(&payload, term.grid(), alt, Instant::now());
+                    term.track_image_clears(side.images.newest_rows());
+                    reply
+                };
                 if let Some(reply) = reply {
                     self.listener.send_event(Event::PtyWrite(reply));
                 }

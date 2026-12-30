@@ -464,3 +464,48 @@ fn chunk_deadline_follows_progress() {
         }
     }
 }
+
+#[test]
+fn shrinking_the_alternate_screen_retires_its_lost_row() {
+    let mut h = Harness::new();
+    h.dimensions(8, 4);
+    let mut projection = Projection::default();
+    h.send(&format!("\x1b[?1049h{UPLOAD}{PLACE}\x1b[4;1H"));
+    let (_, first) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+    h.dimensions(8, 3);
+    let (deltas, pixels) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+    assert!(deltas[0].alternate_screen);
+    assert_eq!(pixels.retired, [first.uploads[0].key]);
+    assert!(deltas[0].images.is_empty());
+}
+
+#[test]
+fn detached_scroll_reclaims_placements_before_refusing_new_ones() {
+    let mut h = Harness::new();
+    h.term =
+        Term::new(Config { scrolling_history: 10, ..Config::default() }, &TermSize::new(8, 3), h.tap.listener.clone());
+    h.send(UPLOAD);
+    let place = PLACE.replace("q=2,", "q=1,");
+    for row in 0..=8192 {
+        for col in 1..=8 {
+            let at = place.replace("p=1", &format!("p={}", row * 8 + col));
+            h.send(&format!("\x1b[{col}G{at}"));
+        }
+        h.send("\r\n");
+    }
+    assert!(h.replies.try_recv().is_err());
+}
+
+#[test]
+fn clear_tracking_only_remembers_rows_that_could_have_images() {
+    let mut h = Harness::new();
+    h.send(&format!("{UPLOAD}{PLACE}\x1b[3;1H"));
+    // Inspect the clear set just before the tap consumes it at a read boundary.
+    let clears = b"x\x1b[2J".repeat(256);
+    h.parser.advance(&mut h.term, &clears);
+    let [main, _] = h.term.take_image_clears().unwrap();
+    assert!(main.unwrap().len() <= h.term.screen_lines());
+    h.send(DROP);
+    h.parser.advance(&mut h.term, &clears);
+    assert!(h.term.take_image_clears().is_none());
+}
