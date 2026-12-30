@@ -24,6 +24,7 @@
 (declare-function romacs-mail-send-forget-failed "romacs-mail-send" (&optional buffer))
 (declare-function romacs-mail-send-context "romacs-mail-send" (&optional buf))
 (declare-function message-mode "message" ())
+(declare-function message-buffer-name "message" (type &optional to group))
 (declare-function message-send "message" (&optional arg))
 (declare-function message-goto-body "message" (&optional interactive))
 (declare-function message-fetch-field "message" (header &optional not-all))
@@ -40,6 +41,8 @@
 
 (defvar mail-header-separator)
 (defvar mml-syntax-table)
+(defvar message-generate-new-buffers)
+(defvar message-mail-user-agent)
 (defvar message-sent-message-via)
 (defvar message-confirm-send)
 (defvar message-interactive)
@@ -187,19 +190,33 @@ With TICK, its `buffer-chars-modified-tick' once, only if unedited since."
     (with-current-buffer buf (set-buffer-modified-p nil))
     (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))
 
-(defun romacs-agent-mail--compose-buffer (mode arguments orig-msg)
+(defun romacs-agent-mail--new-draft-name (naming made)
+  "A `message-generate-new-buffers' that makes the buffer it names.
+NAMING, the user's own, says the name, also when that is a draft to go on
+with: the buffer is new.  MADE is called with it before it is set up."
+  (lambda (&rest about)
+    (let* ((name (let ((message-generate-new-buffers naming)) (apply #'message-buffer-name about)))
+           (buf (generate-new-buffer (string-trim-right name "<[0-9]+>"))))
+      (funcall made buf)
+      (buffer-name buf))))
+
+(defun romacs-agent-mail--compose-buffer (mode arguments orig-msg made)
   "Return a new draft of MODE to ARGUMENTS or answering ORIG-MSG.
-No window changes."
+MADE is called with it first, while it is empty.  No window changes."
   (unless (or orig-msg (not (member mode '("reply" "reply_all" "forward"))))
     (user-error "%s requires a target message or thread" mode))
-  (save-window-excursion
-    (pcase mode
-      ("reply" (romacs-mail-reply orig-msg nil))
-      ("reply_all" (romacs-mail-reply orig-msg t))
-      ("forward" (romacs-mail-compose-forward orig-msg romacs-agent-mail--forward-paths))
-      ("compose" (set-buffer (romacs-agent-mail--compose-new arguments)))
-      (_ (user-error "Unknown compose mode %S; expected compose, reply, reply_all, or forward" mode)))
-    (current-buffer)))
+  (let ((message-generate-new-buffers (romacs-agent-mail--new-draft-name message-generate-new-buffers made))
+        (message-mail-user-agent nil)
+        ;; A buffer that is there already would be shown in another window.
+        (display-buffer-overriding-action '(display-buffer-same-window)))
+    (save-window-excursion
+      (pcase mode
+        ("reply" (romacs-mail-reply orig-msg nil))
+        ("reply_all" (romacs-mail-reply orig-msg t))
+        ("forward" (romacs-mail-compose-forward orig-msg romacs-agent-mail--forward-paths))
+        ("compose" (set-buffer (romacs-agent-mail--compose-new arguments)))
+        (_ (user-error "Unknown compose mode %S; expected compose, reply, reply_all, or forward" mode)))
+      (current-buffer))))
 
 (defun romacs-agent-mail--build-compose (mode arguments &optional orig-msg)
   "Create a styled `message-mode' buffer for MODE, ARGUMENTS, and ORIG-MSG.
@@ -210,7 +227,7 @@ One that cannot be finished is killed."
         (quote (not (eq (romacs-agent-mail--bool-arg arguments "quote") :false)))
         (buf nil) (built nil))
     (unwind-protect
-        (with-current-buffer (setq buf (romacs-agent-mail--compose-buffer mode arguments orig-msg))
+        (with-current-buffer (romacs-agent-mail--compose-buffer mode arguments orig-msg (lambda (made) (setq buf made)))
           (romacs-agent-mail--apply-headers arguments)
           (romacs-agent-mail--insert-body mode (romacs-mcp-arg arguments "body") quote)
           (romacs-agent-mail--attach-files attachments)

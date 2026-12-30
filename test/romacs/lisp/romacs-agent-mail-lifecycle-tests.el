@@ -248,6 +248,39 @@ question is asked of whoever sits there."
         (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts))
         (should-not asked)))))
 
+(ert-deftest romacs-agent-mail-lifecycle-a-draft-is-made-anew ()
+  "Where `message' would go on in a draft of the same name, a call makes its
+own.  It neither writes in the user's nor ends it."
+  (pcase-dolist (`(,naming . ,name) '((standard . "*mail message*") (nil . "*mail to a@example.org*")))
+    (ert-info (name :prefix "Name: ")
+      (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+        (let* ((mine (let ((message-generate-new-buffers (lambda (&rest _) (generate-new-buffer-name name))))
+                       (romacs-agent-mail-lifecycle-tests--draft (expand-file-name "plan.txt" dir))))
+               (message-generate-new-buffers naming)
+               (before (romacs-agent-mail-lifecycle-tests--state mine))
+               (bad (list "headers" (romacs-mcp--object "Bad Name" "x"))))
+          (dolist (tool `(("mail_draft" "show" :false) ("mail_send" "dry_run" t) ("mail_draft" "show" :false ,@bad) ("mail_send" ,@bad)))
+            (ert-info ((format "%S" tool))
+              (let ((answer (apply #'romacs-agent-mail-lifecycle-tests--call (car tool) "to" "a@example.org" "subject" "Other" (cdr tool))))
+                (should (eq (hash-table-p answer) (not (member "headers" tool)))))
+              (should (buffer-live-p mine))
+              (should (equal before (romacs-agent-mail-lifecycle-tests--state mine))))))))))
+
+(ert-deftest romacs-agent-mail-lifecycle-a-draft-whose-mode-fails-is-not-left ()
+  "What a user's hook ends is gone too, before `message' said which buffer it is."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let* ((file (expand-file-name "mail" dir))
+           (mail (romacs-mcp--object "mail" "a@example.org" "path" file "body" "As agreed." "tags" [] "attachments" []))
+           (message-mode-hook (append message-mode-hook (list (lambda () (error "No such mode"))))))
+      (write-region "From: a@example.org\nTo: me@example.org\nSubject: Plans\n\nAs agreed.\n" nil file nil 'silent)
+      (dolist (mode '("compose" "reply" "reply_all" "forward"))
+        (ert-info (mode :prefix "Mode: ")
+          (setq romacs-agent-mail-lifecycle-tests--drafts nil)
+          (should (equal '(error "No such mode")
+                         (should-error (romacs-agent-mail--build-compose mode (romacs-mcp--object "to" "a@example.org") mail))))
+          (should (length= romacs-agent-mail-lifecycle-tests--drafts 1))
+          (should-not (cl-some #'buffer-live-p romacs-agent-mail-lifecycle-tests--drafts)))))))
+
 (ert-deftest romacs-agent-mail-lifecycle-an-edit-that-fails-changes-nothing ()
   "A draft is updated whole or left as the user has it."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
