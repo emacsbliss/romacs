@@ -1180,14 +1180,6 @@ the label's text properties are kept."
     (and collapsed
          (romacs-grid-cut collapsed keymap-popup--max-description-width))))
 
-(defun keymap-popup--display-key (key)
-  "Compact display string for KEY (arrows and backtab shortened)."
-  (let ((s (or (get-text-property 0 'keymap-popup-aliases key) key)))
-    (dolist (pair '(("<left>" . "←") ("<right>" . "→") ("<up>" . "↑")
-                    ("<down>" . "↓") ("<backtab>" . "S-TAB")) s)
-      (when (string-search (car pair) s)
-        (setq s (string-replace (car pair) (cdr pair) s))))))
-
 (defun keymap-popup--render-entry (entry &optional prefix-mode key-width)
   "Render ENTRY into a formatted line, or nil if :if hides it."
   (and-let* ((drawn (keymap-popup--drawn-label
@@ -1209,7 +1201,7 @@ the label's text properties are kept."
            (lead (make-string (- kw (keymap-popup--key-width shown-key)) ?\s))
            (mouse-props (unless inapt (list 'keymap-popup--entry entry 'mouse-face 'highlight)))
            (click-key (apply #'propertize shown-key mouse-props))
-           (key-str (concat lead (propertize click-key 'face 'keymap-popup-key)
+           (key-str (concat lead click-key
                             (propertize "  " 'romacs-grid-align (+ 4 kw))))
            (value-str (cond ((not (eq type 'switch)) "")
                             ((symbol-value (plist-get entry :variable))

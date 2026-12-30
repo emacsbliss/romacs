@@ -52,7 +52,7 @@
         ;; self-insert-command must not pollute the menu.
         (should-not (keymap-popup-command-description fallback #'self-insert-command))
         (let ((text (keymap-popup--render rows)))
-          (should (string-search "DEL d  Delete char" text))
+          (should (string-search "DEL / d  Delete char" text))
           (should-not (string-search "Next line" text)))
         (should (eq (keymap-lookup fallback "k") #'delete-char))))))
 
@@ -75,6 +75,16 @@
     (should (equal (mapcar (lambda (e) (plist-get e :command)) entries)
                    '(backward-delete-char-untabify kill-line forward-word)))))
 
+(ert-deftest romacs-mode-menu-alternative-keys ()
+  (let* ((key (keymap-popup-alias-key '("k" "x")))
+         (line (romacs-mode-menu--render-entry-line key "Send signal" nil 0)))
+    (should (equal line "  k / x  Send signal"))
+    (should (eq (get-text-property 2 'face line) 'keymap-popup-key))
+    (should (eq (get-text-property 4 'face line) 'romacs-popup-also))
+    (should (eq (get-text-property 6 'face line) 'keymap-popup-key))
+    (should (= (get-text-property 7 'romacs-grid-align line) 9))
+    (should (equal (keymap-popup--display-key (keymap-popup-alias-key '("/" "s"))) "/"))))
+
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."
   (require 'bookmark)
@@ -83,7 +93,7 @@
     (let* ((map (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major)))
            (rows (keymap-popup--collect-descriptions map))
            (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
-      (should (string-search "RET f  Open bookmark" text))
+      (should (string-search "RET / f  Open bookmark" text))
       (should-not (string-search "C-c C-c" text))
       (should (string-search "s  Save bookmarks" text))
       (should-not (string-search "C-x C-s" text))

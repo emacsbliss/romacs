@@ -458,7 +458,7 @@ is enabled."
          (width (keymap-popup--key-width shown))
          (kw (max key-width width))
          (lead (make-string (- kw width) ?\s))
-         (key-str (concat lead (propertize shown 'face 'keymap-popup-key)
+         (key-str (concat lead shown
                           (propertize "  " 'romacs-grid-align (+ 4 kw))))
          (text (if prefix-p
                    (propertize (concat label " ›") 'face 'keymap-popup-submenu)

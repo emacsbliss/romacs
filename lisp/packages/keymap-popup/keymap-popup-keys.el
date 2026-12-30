@@ -48,7 +48,23 @@ Only the label changes.  The underlying map keeps every binding."
                                  (let ((x (keymap-popup--alias-width a))
                                        (y (keymap-popup--alias-width b)))
                                    (if (= x y) (string-lessp a b) (< x y)))))))
-      (propertize (car sorted) 'keymap-popup-aliases (string-join (seq-take sorted 2) " ")))))
+      (if (or (null (cdr sorted)) (member "/" (seq-take sorted 2)))
+          (car sorted)
+        (propertize (car sorted) 'keymap-popup-aliases (seq-take sorted 2))))))
+
+(defun keymap-popup--compact-key (key)
+  "Compact display string for KEY (arrows and backtab shortened)."
+  (dolist (pair '(("<left>" . "←") ("<right>" . "→") ("<up>" . "↑")
+                  ("<down>" . "↓") ("<backtab>" . "S-TAB")))
+    (when (string-search (car pair) key)
+      (setq key (string-replace (car pair) (cdr pair) key))))
+  (propertize key 'face 'keymap-popup-key))
+
+(defun keymap-popup--display-key (key)
+  "Show KEY and its alternative, distinguishing the latter from a sequence."
+  (if-let* ((keys (get-text-property 0 'keymap-popup-aliases key)))
+      (mapconcat #'keymap-popup--compact-key keys (propertize " / " 'face 'romacs-popup-also))
+    (keymap-popup--compact-key key)))
 
 (defun keymap-popup--key-width (key)
   "Columns painted by KEY, including arrows wider than a cell."
