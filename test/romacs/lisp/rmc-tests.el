@@ -31,11 +31,12 @@ A batch frame, 25 rows of a pixel, has none.")
 
 (defun rmc-tests--shown ()
   "The current buffer's text as it shows: what is hidden is not, the strings are."
-  (mapconcat (lambda (pos)
-               (concat (mapconcat (lambda (over) (if (= (overlay-start over) pos) (or (overlay-get over 'before-string) "") ""))
-                                  (overlays-in pos (1+ pos)))
-                       (if (invisible-p pos) "" (string (char-after pos)))))
-             (number-sequence (point-min) (1- (point-max)))))
+  (concat (mapconcat (lambda (pos)
+                       (concat (mapconcat (lambda (over) (if (= (overlay-start over) pos) (or (overlay-get over 'before-string) "") ""))
+                                          (overlays-in pos (1+ pos)))
+                               (if (invisible-p pos) "" (string (char-after pos)))))
+                     (number-sequence (point-min) (1- (point-max))))
+          (mapconcat (lambda (over) (or (overlay-get over 'after-string) "")) (overlays-in (point-min) (point-max)))))
 
 (defun rmc-tests--state ()
   "The windows' places, the selected one, the cards' texts and the minibuffer's."
@@ -58,7 +59,7 @@ DURING those at each <f8>, the oldest first."
       (cl-letf (((symbol-function 'display-graphic-p) #'always)
                 ((symbol-function 'frame-creation-function) #'romacs--create-frame)
                 ((symbol-function 'romacs-chrome-bottom)
-                 (lambda (&rest _) (+ (romacs-chrome-top) rmc--card-gap romacs-layer-margin (* 2 (romacs-popup--padding 'card)) rmc-tests--rows))))
+                 (lambda (&rest _) (+ (romacs-chrome-top) rmc--card-gap rmc--card-air romacs-layer-margin (* 2 romacs-layer--toast-padding) rmc-tests--rows))))
         (unwind-protect
             (progn (use-global-map map)
                    (execute-kbd-macro (vconcat [f7] keys)))
@@ -120,19 +121,18 @@ whatever was typed, asked in between or closed by hand."
       (dolist (key '([f9] [f10] [f11])) (define-key map key nil)))))
 
 (ert-deftest rmc-every-answer-has-its-key-on-screen ()
-  "The question keeps its keys unless one page tells every choice: on each
-page, and after a key that is no answer."
-  (let ((full "Which?  a all · n none · ? help ") (alone "Which? ") (named '((?a "all") (?n "none"))))
+  "The question keeps its keys unless one page tells every choice, and their
+words unless the card has a row for each: on each page alike.  The help's key
+is for the card's last row to say."
+  (let ((words "Which?  a all · n none ") (keys "Which?  a · n ") (alone "Which? ") (named '((?a "all") (?n "none"))))
     (pcase-dolist (`(,rows ,choices ,help ,said)
-                   `((100 ,rmc-tests--choices nil ,alone) (1 ,rmc-tests--choices nil ,full)
-                     (100 ,rmc-tests--choices "Why" ,alone) (3 ,rmc-tests--choices "Why" ,full)
-                     (100 ,named "Why" ,full)))
+                   `((100 ,rmc-tests--choices nil ,alone) (1 ,rmc-tests--choices nil ,keys)
+                     (100 ,rmc-tests--choices "Why" ,alone) (3 ,rmc-tests--choices "Why" ,keys)
+                     (100 ,named "Why" ,words) (2 ,named "1\n2\n3" ,words)))
       (let ((rmc-tests--rows rows))
-        (cl-letf (((symbol-function 'sit-for) #'ignore))
-          (dolist (state (nth 2 (rmc-tests--ask [?? f8 ?? f8 ?z f8 ?n] "Which?" choices help)))
-            (should (nth 2 state))
-            (should (string-prefix-p said (nth 3 state)))
-            (should (equal (string-search "help" (nth 3 state)) (string-search "help" said)))))))))
+        (dolist (state (nth 2 (rmc-tests--ask [?? f8 ?? f8 ?? f8 ?n] "Which?" choices help)))
+          (should (nth 2 state))
+          (should (equal (nth 3 state) said)))))))
 
 (ert-deftest rmc-question-and-card-settle-at-once ()
   "The keys take a row the card could have: where that row lets it tell every
@@ -144,9 +144,9 @@ choice the question gives it up, else keeps it, and drawn again both stay."
         (cl-letf (((symbol-function 'rmc--boxes)
                    (lambda (root)
                      (pcase-let ((`((,left ,top ,right ,bottom) . ,_) (funcall boxes root))
-                                 (keys (with-current-buffer (window-buffer (minibuffer-window)) (string-search "help" (rmc-tests--shown)))))
+                                 (keys (with-current-buffer (window-buffer (minibuffer-window)) (string-search "·" (rmc-tests--shown)))))
                        (list (list left top right (+ bottom (if keys 1 0))))))))
-          (pcase-dolist (`(,rows ,said) '((3 "Which? ") (2 "Which?  a one · n two\ns three · ? help ")))
+          (pcase-dolist (`(,rows ,said) '((3 "Which? ") (2 "Which?  a · n · s ")))
             (let* ((rmc-tests--rows rows)
                    (states (mapcar #'cddr (nth 2 (rmc-tests--ask [?? f8 f9 f8 f9 f8 ?n] "Which?" choices)))))
               (should (equal (nth 1 (car states)) said))
@@ -154,41 +154,31 @@ choice the question gives it up, else keeps it, and drawn again both stay."
               (should (equal (nth 2 states) (car states))))))
       (define-key map [f9] nil))))
 
-(ert-deftest rmc-refused-key-is-said-in-the-card ()
-  "In its last row, that of the pages or one more, and nothing moves."
-  (dolist (read-char-choice-use-read-key '(nil t))
-    (pcase-dolist (`(,rows ,help ,page)
-                   '((3 "1\n2\n3\n4\n5" "\\`1\n2\n1/3 · \\? next · not a choice\\'")
-                     (6 "1\n2\n3\n4\n5" "\\`1\n2\n3\n4\n5\nnot a choice\\'")
-                     ;; No row left.
-                     (5 "1\n2\n3\n4\n5" "\\`1\n2\n3\n4\n5\\'")))
-      (let ((rmc-tests--rows rows) (show (symbol-function 'romacs-popup-show)) shown asked)
-        (cl-letf (((symbol-function 'romacs-popup-show)
-                   (lambda (&rest args)
-                     (prog1 (apply show args)
-                       (push (list (plist-get (cddr args) :anchor) (substring-no-properties (car (rmc-tests--cards)))) shown))))
-                  ((symbol-function 'minibuffer-message) (lambda (&rest _) (push 'message asked)))
-                  ((symbol-function 'romacs-layer-question) (lambda (text) (setq romacs-layer--question text) (push text asked))))
-          (rmc-tests--ask [?? ?z ?n] "Which?" '((?a "all") (?n "none")) help))
-        (should (equal (caar shown) (car (cadr shown))))
-        (should (string-match-p page (cadar shown)))
-        ;; The question is as it was asked.
-        (should (length= (delq nil asked) (if read-char-choice-use-read-key 1 0)))))))
+(ert-deftest rmc-refused-key-is-said-after-the-keys ()
+  "With a card or none, until the help turns, and nothing else is drawn."
+  (dolist (rmc-tests--rows '(3 -100))
+    (let ((show (symbol-function 'romacs-popup-show)) (full "Which?  a all · n none ") (help (if (< rmc-tests--rows 0) "· ? help " "")) (shown 0))
+      (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(60 . 30)))
+                ((symbol-function 'romacs-popup-show) (lambda (&rest args) (cl-incf shown) (apply show args))))
+        (should (equal (mapcar (lambda (state) (nth 3 state))
+                               (nth 2 (rmc-tests--ask [?? ?z f8 ?? f8 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3\n4\n5")))
+                       (list (concat full help " not a choice") (concat full help))))
+        (should (= shown (if (< rmc-tests--rows 0) 0 2)))))))
 
-(ert-deftest rmc-refused-key-without-a-card-is-said-in-the-question ()
-  (let ((rmc-tests--rows -100) said)
-    (cl-letf (((symbol-function 'minibuffer-message) (lambda (text &rest _) (push text said)))
-              ((symbol-function 'romacs-layer-question) (lambda (text) (setq romacs-layer--question text) (push text said)))
-              ((symbol-function 'sit-for) #'ignore))
-      (rmc-tests--ask [?z ?n] "Which?" '((?a "all") (?n "none")))
-      (should (equal said '("Invalid choice")))
-      (let ((read-char-choice-use-read-key t)) (rmc-tests--ask [?z ?n] "Which?" '((?a "all") (?n "none"))))
-      (should (string-prefix-p "Invalid choice.  Which?  a" (rmc-tests--plain (cadr said)))))))
+(ert-deftest rmc-refused-key-without-room-moves-no-key ()
+  "It stands in the question's place then, in as many columns."
+  (dolist (question '("narrow-to-region is disabled. Use it?" "narrow-to-region is disabled\nUse it?"))
+    (let* ((said (rmc--question question rmc-tests--disabled '(56 9) 'keys))
+           (columns (rmc--widest (split-string said "\n"))) (refused (rmc--refuse-in said columns)))
+      (should (string-prefix-p "not a choice  " (car refused)))
+      (should-not (cdr refused))
+      (should (= (length (car refused)) (length said)))
+      (should (equal (string-search "n · y" (rmc-tests--plain (car refused))) (string-search "n · y" (rmc-tests--plain said)))))))
 
 (ert-deftest rmc-help-leaves-typed-text-and-its-undo ()
   "Undo takes back what was typed, before the card opened or while it shows,
 and after a question within; the prompt stays whole."
-  (let ((map (current-global-map)) (full "Which?  a all · n none · ? help ") texts)
+  (let ((map (current-global-map)) (full (concat "Which?  a all · n none · ? help " (make-string 13 ?\s))) texts)
     (define-key map [f9] (lambda () (interactive) (insert "typed")))
     (define-key map [f10] (lambda () (interactive) (read-multiple-choice "Inner?" '((?i "in")))))
     (define-key map [f11] (lambda () (interactive) (push (rmc-tests--plain (buffer-string)) texts)))
@@ -260,17 +250,17 @@ and after a question within; the prompt stays whole."
 (defconst rmc-tests--disabled '((?n "no") (?y "yes") (?\s "only once") (?! "use and enable all")))
 
 (ert-deftest rmc-toast-short-of-rows-has-every-key ()
-  "The names go together, never a choice, and a refused key takes none away."
+  "The names go together, never a choice, and a refused key is said after them."
   (let ((bare "Use this command?  n · y · SPC\n! · ? help") (long "Lecture.org has changes. Close it now?")
         (read-char-choice-use-read-key t) (question (symbol-function 'romacs-layer-question)) asked)
     (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 200 38)))
               ((symbol-function 'romacs-layer-question)
                (lambda (text) (when text (push (rmc-tests--plain text) asked)) (funcall question text))))
       (rmc-tests--ask [?? ?z ?n] "Use this command?" rmc-tests--disabled)
-      ;; Every key goes before what is said of the refused one.
       (rmc-tests--ask [?z ?n] long rmc-tests--disabled))
     (should (equal (nreverse asked)
-                   (list bare (concat long "\nn · y · SPC · ! · ? help"))))))
+                   (list bare (concat bare " not a choice") (concat long "\nn · y · SPC · ! · ? help")
+                         (concat long "\nn · y · SPC · ! · ? help not a choice"))))))
 
 (ert-deftest rmc-choices-wrap-between-choices ()
   "No row ends in a dot or parts a key from its name, and the help has a mate
@@ -282,17 +272,19 @@ where a choice leaves it one."
                    (38 ("narrow-to-region is disabled. Use it?" "n no · y yes · SPC once" "! enable all · ? help"))
                    (30 ("narrow-to-region is disabled." "Use it?  n no · y yes" "SPC once" "! enable all · ? help"))))
     (let ((text (rmc-tests--plain (rmc--question "narrow-to-region is disabled. Use it?"
-                                                 '((?n "no") (?y "yes") (?\s "once") (?! "enable all")) columns 9))))
+                                                 '((?n "no") (?y "yes") (?\s "once") (?! "enable all")) (list columns 9)))))
       (should (equal (split-string text "\n") rows)))))
 
 (ert-deftest rmc-question-too-long-gives-up-its-middle ()
   "Every key stands after a question no room holds, in a toast and in the
 minibuffer, also after a refused key, and the help says it whole."
   (let* ((name "project-archive-2026-12-30-daily-database-export.tar.gz")
-         (keys "  y · n · l · ? help") (question (symbol-function 'romacs-layer-question)) asked toast)
+         (keys "  y · n · l") (question (symbol-function 'romacs-layer-question)) asked toast)
     (cl-flet ((ask (typed) (nth 2 (rmc-tests--ask typed "Outer?" rmc-tests--choices)))
-              (cut-p (text) (and (string-prefix-p "File project-archive" text) (string-search "…" text)
-                                 (string-search "really open?" text) (string-suffix-p keys (string-replace "\n" " · " (string-trim-right text))))))
+              (cut-p (text) (and (string-search keys (string-replace "\n" " · " text))
+                                 (or (string-prefix-p rmc--refusal text)
+                                     (and (string-prefix-p "File project-archive" text) (string-search "…" text)
+                                          (string-search "really open?" text))))))
       (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 30)))
                 ((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 200 38)))
                 ((symbol-function 'sit-for) #'ignore)
@@ -318,14 +310,14 @@ minibuffer, also after a refused key, and the help says it whole."
 
 (ert-deftest rmc-prompt-short-of-rows-has-every-key ()
   "A minibuffer that cannot hold the names has all the keys, also by a card."
-  (pcase-dolist (`(,max-mini-window-height ,said)
-                 '((2 "Use this command?  n · y · SPC\n! · ? help ")
-                   (4 "Use this command?  n no · y yes\nSPC only once\n! use and enable all · ? help ")))
+  (pcase-dolist (`(,max-mini-window-height ,said ,by-card)
+                 '((2 "Use this command?  n · y · SPC\n! · ? help " "Use this command?  n · y · SPC · ! ")
+                   (4 "Use this command?  n no · y yes\nSPC only once\n! use and enable all · ? help " "Use this command?  n · y · SPC · ! ")))
     (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 30))))
       (let ((rmc-tests--rows 2))
         (should (equal (mapcar (lambda (state) (nth 3 state))
                                (nth 2 (rmc-tests--ask [f8 ?? f8 ?n] "Use this command?" rmc-tests--disabled)))
-                       (list said said)))))))
+                       (list said by-card)))))))
 
 (ert-deftest rmc-question-follows-its-room-and-font ()
   "Every key stands in a frame made narrow and in larger text, with a card or
@@ -353,27 +345,20 @@ without, and in a wide one again the names are back."
                           [?? f8 f9 f8 f10 f8 ?n] [?? f8 f11 f8 f12 f8 ?n]))
             (let ((rmc-tests--rows (if (eq (aref keys 0) ??) 2 100)))
               (setq columns 80)
+              (when (eq (aref keys 0) ??)
+                (setq named "narrow-to-region is disabled. Use it?  n · y · SPC · ! "
+                      bare "narrow-to-region is disabled. Use it?\nn · y · SPC · ! "))
               (should (equal (mapcar (lambda (state) (nth 3 state))
                                      (nth 2 (rmc-tests--ask keys "narrow-to-region is disabled. Use it?" rmc-tests--disabled)))
                              (list named bare named))))))
       (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil)))))
 
-(ert-deftest rmc-no-key-moves-or-widens-the-card ()
-  "Whatever its page and the key refused, its last row fits from the start."
-  (dolist (read-char-choice-use-read-key '(nil t))
-    (dolist (rmc-tests--rows '(100 3))
-      (let ((show (symbol-function 'romacs-popup-show)) places widest)
-        (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(80 . 30)))
-                  ((symbol-function 'romacs-popup-show)
-                   (lambda (&rest args)
-                     (prog1 (apply show args)
-                       (push (cons (plist-get (cddr args) :columns) (car (plist-get (cddr args) :anchor))) places)
-                       (push (apply #'max (mapcar #'string-width (split-string (car (rmc-tests--cards)) "\n"))) widest)))))
-          (rmc-tests--ask (if read-char-choice-use-read-key [?? ?z ?? down delete C-M-f5 ?? ?z ?n] [?? ?z ?? ?z ?? ?z ?n])
-                          "Q?" '((?a "") (?n "")) "a\nb\nc\nd\ne"))
-        (should (length> places 5))
-        (should (= (length (seq-uniq places)) 1))
-        (should (<= (apply #'max widest) (caar places)))))))
+(ert-deftest rmc-prose-fills-the-card-as-wide-as-it-is ()
+  "Its other rows and the question say how wide; lines of the caller's stay."
+  (let ((help (disabled-command--prose "One two three\nfour five.\n  kept as\n  it is\nsix\nseven\n\neight")))
+    (should (equal (mapcar #'substring-no-properties (rmc--help-rows (cons nil (cons nil help)) 12 80))
+                   '("One two" "three four" "five." "  kept as" "  it is" "six seven" "" "eight")))
+    (should (equal (car (rmc--help-rows (cons nil (cons nil (concat help "\n" (make-string 30 ?x)))) 12 80)) "One two three four five."))))
 
 (ert-deftest rmc-question-is-asked-again-after-a-recursive-edit ()
   "What was asked there and how that ended leave its toast and its help."
@@ -487,7 +472,7 @@ killed by hand leave each other's help alone."
                 (should (equal inner (cdr end)))
                 (should (eq (car answer) ?a))
                 (should-not (nth 2 back)))
-              (should (length= shown 2))
+              (should (length= shown 1))
               (dolist (texts shown)
                 (should (= (seq-count (lambda (text) (string-search "Inner?" text)) texts) 1)))
               (should-not (texts))))

@@ -39,6 +39,17 @@
   "Function to call to handle disabled commands.
 If nil, the feature is disabled, i.e., all commands work normally.")
 
+(defun disabled-command--prose (text)
+  "TEXT, its paragraphs each on one line, which a card fills (`rmc-prose').
+Lines that are indented, items or in columns stay as they are."
+  (let (lines joins)
+    (dolist (line (split-string text "\n"))
+      (let ((prose (not (string-match-p "\\`\\'\\|\\`[ \t|*-]\\|\t\\|[^.?!:] \\{2\\}" line))))
+        (if (and prose joins) (setcar lines (concat (car lines) " " line)) (push line lines))
+        (when prose (put-text-property 0 (length (car lines)) 'rmc-prose t (car lines)))
+        (setq joins prose)))
+    (string-join (nreverse lines) "\n")))
+
 (defun disabled-command--help (cmd keys)
   "What a question about the disabled CMD, invoked by KEYS, explains.
 What KEYS, unless they name CMD, ran comes first, then why CMD is disabled
@@ -47,10 +58,11 @@ or the first paragraph of its documentation."
    (unless (string-prefix-p "M-x" (key-description keys))
      (substitute-command-keys (format "\\`%s' runs %s.\n\n" (key-description keys) cmd)))
    (if (stringp (get cmd 'disabled))
-       (get cmd 'disabled)
+       (disabled-command--prose (get cmd 'disabled))
      (concat
       "It is disabled because new users often find it confusing.\n\n"
-      (car (split-string (or (ignore-errors (documentation cmd)) "Not documented.") "\n\n"))))))
+      (disabled-command--prose
+       (car (split-string (or (ignore-errors (documentation cmd)) "Not documented.") "\n\n")))))))
 
 ;; It is ok here to assume that this-command is a symbol
 ;; because we won't get called otherwise.
