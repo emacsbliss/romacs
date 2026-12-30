@@ -7,14 +7,15 @@ use std::{cell::RefCell, rc::Rc};
 /// A display that gives every top-level frame a window of its own, and what
 /// the next read finds.
 #[derive(Default)]
-struct Windows(Rc<RefCell<Option<HostEvent>>>);
+struct Windows(Rc<RefCell<Option<HostEvent>>>, Option<u64>);
 
 impl HostInput for Windows {
+    fn event_frame(&mut self) -> Option<u64> { self.1 }
     fn top_level_frames(&mut self) -> bool { true }
     fn input_pending(&mut self) -> bool { false }
     fn redisplay(&mut self, _: HostFrame<'_>) -> Result<Vec<WindowEnd>, String> { Ok(Vec::new()) }
     fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<HostEvent, String> {
-        Ok(self.0.take().unwrap_or(HostEvent::Timeout))
+        Ok(self.0.take().unwrap_or_else(|| { self.1 = None; HostEvent::Timeout }))
     }
 }
 
@@ -38,8 +39,10 @@ fn arranged(vm: &mut Vm, form: &str) -> u64 {
 
 /// ROOT's native window is WIDTH by HEIGHT, and it is drawn at what it is by then.
 fn resized(vm: &mut Vm, root: u64, (width, height): (u32, u32)) {
-    let event = InputEvent::WindowResize { width, height, scale_factor: 1.0, emacs_frame_id: root };
-    super::window_event(vm, &event, root).unwrap();
+    let event = InputEvent::WindowResize { version: super::SizeVersion::default(), width, height, scale_factor: 1.0, emacs_frame_id: root };
+    let mut host = crate::prompt::Shared::default();
+    host.roots.opened(root, super::SizeVersion::default());
+    super::window_event(vm, &event, root, &RefCell::new(host)).unwrap();
     drawn(vm, root);
 }
 
@@ -126,7 +129,7 @@ fn a_fixed_window_keeps_its_height_as_its_frame_shrinks_and_grows() {
 fn a_resize_during_another_stands() {
     let mut vm = session();
     let next = Rc::new(RefCell::new(None));
-    vm.set_host_input(Some(Box::new(Windows(next.clone()))));
+    vm.set_host_input(Some(Box::new(Windows(next.clone(), None))));
     let root = arranged(&mut vm, "nil");
     resized(&mut vm, root, (1000, 900));
     vm.eval_source("(progn (fixed-below 300) (setq resize-mini-windows nil)
@@ -134,7 +137,7 @@ fn a_resize_during_another_stands() {
     for grown in [0, 60] {
         vm.eval_source(&format!("(progn (window--resize-mini-window (minibuffer-window) {grown}) (setq reads t))")).unwrap();
         let before = probe(&mut vm);
-        next.replace(Some(HostEvent::Resize { width: 1000, height: 730, scale: 1.0 }));
+        next.replace(Some(HostEvent::Resize { stamp: 0, width: 1000, height: 730, scale: 1.0 }));
         resized(&mut vm, root, (1000, 600));
         assert_eq!(vm.root_size(root), Some((1000, 730)), "{grown}: {}", probe(&mut vm));
         resized(&mut vm, root, (1000, 900));
@@ -233,5 +236,215 @@ fn what_changes_in_a_clipped_frame_is_told_once() {
         let told = vm.eval_source("(prin1-to-string (progn (romacs--run-window-change-functions) (list (length told) (length (delete-dups (copy-sequence told))) (and (memq 'window-size-change-functions told) t))))").unwrap().display().unwrap();
         assert_eq!(told, format!("\"({hooks} {hooks} {})\"", if hooks == 4 { "t" } else { "nil" }), "{height}, flipped: {flips}");
         assert_eq!(vm.root_size(root), Some((1000, 800)));
+    }
+}
+
+#[test]
+fn frame_setters_keep_fixed_windows_and_nested_real_requests() {
+    let mut vm = session();
+    let root = arranged(&mut vm, "(progn (set-frame-size nil 1000 800 t) (fixed-below 240))");
+    vm.eval_source("(set-frame-height nil 650 nil t)").unwrap();
+    let size = vm.host_size(root);
+    let asked = vm.native_roots()[0].asked;
+    assert!(holds(&mut vm, "(fixed-kept)"));
+    vm.eval_source("(set-frame-height nil 900 t t)").unwrap();
+    assert_eq!(vm.root_size(root).unwrap().1, 900);
+    assert_eq!(vm.host_size(root), size);
+    assert_eq!(vm.native_roots()[0].asked, asked);
+    drawn(&mut vm, root);
+    assert_eq!(vm.root_size(root), size);
+    assert!(holds(&mut vm, "(fixed-kept)"));
+    vm.eval_source("(progn (setq nest t)
+        (advice-add 'window--fit-root-window :before
+          (lambda (&rest _) (when nest (setq nest nil) (garbage-collect) (set-frame-height nil 730 nil t))))
+        (set-frame-height nil 850 t t))").unwrap();
+    assert_eq!(vm.host_size(root).unwrap().1, 730);
+    assert_eq!(vm.root_size(root), vm.host_size(root));
+}
+
+#[test]
+fn frame_setters_invert_chrome_and_reject_overflow_atomically() {
+    let mut vm = session();
+    let root = arranged(&mut vm, "(setq tested (romacs--create-frame
+        '((visibility . nil) (internal-border-width . 5) (left-fringe . 7) (right-fringe . 9) (tab-bar-lines . 1))))");
+    vm.eval_source("(progn (set-frame-width tested 700 nil t) (set-frame-height tested 500 nil t))").unwrap();
+    assert!(holds(&mut vm, "(and (not (eq tested (selected-frame))) (= (frame-text-width tested) 700)
+        (= (frame-text-height tested) 500) (not (frame-visible-p tested)))"));
+    let before = vm.native_roots();
+    assert!(vm.host_size(root).unwrap().0 >= 710);
+    for form in ["(set-frame-size tested 600 4294967295 t)", "(set-frame-width tested 4294967295)",
+                 "(set-frame-size tested -1 30)"] {
+        assert!(vm.eval_source(form).is_err());
+        assert_eq!(vm.native_roots(), before);
+    }
+    vm.eval_source("(progn (set-frame-width tested 65536 nil t) (make-frame-visible tested))").unwrap();
+    assert!(holds(&mut vm, "(and (frame-visible-p tested) (= (frame-text-width tested) 65536))"));
+}
+
+fn deliver(vm: &mut Vm, shared: &RefCell<crate::prompt::Shared>, event: InputEvent, prompt: bool) {
+    if prompt {
+        shared.borrow_mut().pending.push_back(event);
+        let got = crate::prompt::next_event(shared, &crossbeam_channel::never(), None,
+            &crossbeam_channel::never(), Some(std::time::Duration::ZERO), &[]).unwrap();
+        vm.set_host_input(Some(Box::new(Windows(Rc::new(RefCell::new(Some(got))), shared.borrow().event_frame))));
+        vm.eval_source("(romacs--read-host-event)").unwrap();
+    } else {
+        super::window_event(vm, &event, crate::native::event_root(&event).unwrap(), shared).unwrap();
+    }
+}
+
+fn admission(prompt: bool) {
+    use super::SizeVersion;
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(900, 600, 20, 10).unwrap();
+    vm.eval_source("(set-frame-size nil 800 600 t)").unwrap();
+    let id = vm.selected_root_id();
+    let shared = RefCell::new(crate::prompt::Shared::default());
+    let version = SizeVersion { window: 4, stamp: 1 };
+    shared.borrow_mut().roots.opened(id, version);
+    let mut check = |window, stamp, width, scale_factor, expected, scale| {
+        let event = InputEvent::WindowResize { version: SizeVersion { window, stamp },
+            width, height: 600, scale_factor, emacs_frame_id: id };
+        deliver(&mut vm, &shared, event, prompt);
+        assert_eq!(vm.host_size(id).unwrap().0, expected);
+        assert!(!vm.set_root_scale(id, scale));
+    };
+    check(4, 0, 900, 2.0, 800, 2.0);
+    check(4, 1, 810, 1.0, 810, 1.0);
+    shared.borrow_mut().roots.opened(id, SizeVersion { window: 5, ..version });
+    check(4, 1, 990, 3.0, 810, 1.0);
+    check(5, 1, 820, 2.0, 820, 2.0);
+    // Deletion can precede reconciliation. A surviving native window
+    // cannot resize the selected frame in place of its deleted owner.
+    vm.set_host_input(Some(Box::new(Windows::default())));
+    vm.eval_source("(setq doomed (romacs--create-frame nil))").unwrap();
+    let deleted = vm.native_roots()[0].id;
+    vm.eval_source("(delete-frame doomed)").unwrap();
+    shared.borrow_mut().roots.opened(deleted, version);
+    let late = InputEvent::WindowResize { version, width: 900, height: 700, scale_factor: 3.0, emacs_frame_id: deleted };
+    deliver(&mut vm, &shared, late, prompt);
+    assert_eq!(vm.host_size(id), Some((820, 600)));
+}
+
+#[test]
+fn loop_resize_admission() { admission(false); }
+
+#[test]
+fn prompt_resize_admission() { admission(true); }
+
+#[test]
+fn frame_size_follows_the_opening_server_root() {
+    use super::SizeVersion;
+    use crate::prompt::{Shared, ServerWindow, ServerState};
+    let mut shared = Shared { server: Some(ServerWindow { state: ServerState::Hidden, title: String::new() }), ..Shared::default() };
+    let version = SizeVersion { window: 7, stamp: 3 };
+    let event = |emacs_frame_id| InputEvent::WindowResize { version, width: 900, height: 600, scale_factor: 1.0, emacs_frame_id };
+    assert!(!shared.current_window(&event(2)));
+    let (tx, ready) = crossbeam_channel::bounded(1);
+    shared.open_server(2, ready, version);
+    assert!(!shared.current_window(&event(1)));
+    assert!(shared.current_window(&event(2)));
+    tx.send(Ok(())).unwrap();
+    assert!(shared.poll_server());
+    assert!(shared.current_window(&event(2)));
+    assert!(!shared.current_window(&event(1)));
+}
+
+#[test]
+fn frame_setters_survive_the_prompt_pre_redisplay_hook() {
+    struct Paint;
+    impl HostInput for Paint {
+        fn input_pending(&mut self) -> bool { false }
+        fn redisplay(&mut self, paint: HostFrame<'_>) -> Result<Vec<WindowEnd>, String> {
+            let root = &paint.roots.unwrap()[0];
+            let (version, axes) = super::Window::default().size_request(root).unwrap();
+            assert_eq!((version.stamp, axes), (1, [Some(1400), None]));
+            assert_eq!(paint.frame.width, 1400);
+            Ok(Vec::new())
+        }
+        fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<HostEvent, String> {
+            Ok(HostEvent::Timeout)
+        }
+    }
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.set_host_input(Some(Box::new(Paint)));
+    vm.eval_source("(progn (setq pre-redisplay-function
+        (lambda (_) (setq pre-redisplay-function nil) (set-frame-width nil 140)))
+        (romacs--read-host-event))").unwrap();
+    assert_eq!(vm.host_size(vm.selected_root_id()), Some((1400, 600)));
+}
+
+#[test]
+fn frame_setters_reject_unrepresentable_split_sizes_before_either_axis_changes() {
+    let mut vm = session();
+    let root = arranged(&mut vm, "(split-window-right)");
+    let layout = vm.root_size(root);
+    let before = vm.native_roots();
+    for form in ["(set-frame-size nil 2147483648 700 t)", "(set-frame-size nil 900 2147483648 t)",
+                 "(set-frame-size nil 2147483647 700 t)"] {
+        let rejected = vm.eval_source(form).is_err();
+        assert_eq!(vm.native_roots(), before);
+        assert!(rejected);
+        assert_eq!(vm.root_size(root), layout);
+    }
+}
+
+#[test]
+fn frame_setters_normalize_nonpositive_child_requests() {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    let parent = vm.native_roots();
+    vm.eval_source("(setq child (romacs--create-frame (list (cons 'parent-frame (selected-frame)))))").unwrap();
+    vm.eval_source("(set-frame-size child 30 6)").unwrap();
+    assert!(holds(&mut vm, "(and (= (frame-text-width child) 300) (= (frame-text-height child) 120))"));
+    vm.eval_source("(progn (set-frame-width child 200 t t) (set-frame-height child 5 t))").unwrap();
+    assert!(vm.eval_source("(set-frame-size child 150 2147483648 t)").is_err());
+    assert!(holds(&mut vm, "(and (= (frame-text-width child) 200) (= (frame-text-height child) 100))"));
+    for form in ["(set-frame-size child 0 0 t)", "(set-frame-width child -1)", "(set-frame-height child -1)"] {
+        vm.eval_source(form).unwrap();
+        assert!(holds(&mut vm, "(and (= (frame-text-width child) 20) (= (frame-text-height child) 20))"));
+    }
+    assert_eq!(vm.native_roots(), parent);
+}
+
+#[test]
+fn frame_setters_pretend_preserves_fixed_height_under_a_grown_minibuffer() {
+    let mut vm = session();
+    let root = arranged(&mut vm, "(progn (set-frame-size nil 1000 800 t) (fixed-below 256)
+        (setq resize-mini-windows nil) (window--resize-mini-window (minibuffer-window) 300))");
+    let before = vm.native_roots();
+    for height in [900, 900, 800] {
+        vm.eval_source(&format!("(set-frame-height nil {height} t t)")).unwrap();
+        assert_eq!(vm.native_roots(), before);
+        assert_eq!(vm.root_size(root).unwrap().1, height);
+    }
+    vm.eval_source("(window--resize-mini-window (minibuffer-window) -300)").unwrap();
+    assert!(holds(&mut vm, "(fixed-kept)"), "{}", probe(&mut vm));
+}
+
+#[test]
+fn frame_setters_reconcile_separate_axes_and_same_turn_show_once() {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.set_host_input(Some(Box::new(Windows::default())));
+    assert!(vm.initial_root_only());
+    let mut roots = super::Roots::default();
+    roots.bootstrap();
+    let window = roots.windows.get_mut(&vm.selected_root_id()).unwrap();
+    for (form, expected) in [
+        ("(set-frame-width nil 90)", [Some(900), None]),
+        ("(set-frame-height nil 25)", [None, Some(500)]),
+        ("(progn (make-frame-invisible nil t) (set-frame-width nil 70) (make-frame-visible))", [Some(700), None]),
+    ] {
+        vm.eval_source(form).unwrap();
+        assert!(!vm.initial_root_only());
+        let root = &vm.native_roots()[0];
+        assert!(root.visible);
+        let (version, axes) = window.size_request(root).unwrap();
+        assert_eq!(axes, expected);
+        window.version = version;
+        assert_eq!(window.size_request(root), None);
     }
 }

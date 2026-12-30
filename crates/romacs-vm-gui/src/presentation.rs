@@ -366,6 +366,7 @@ impl Presentation {
 
 #[cfg(test)]
 mod tests {
+    use romacs_display_runtime::thread_comm::SizeVersion;
     use crate::test_world::{Boot, editor};
     use super::*;
 
@@ -738,7 +739,7 @@ mod tests {
         let wrap = |event| InputEvent::Tracked { delivery: InputDelivery::new(), event: Box::new(event) };
         let mut vm = workspace();
         vm.eval_source("(setq unread-command-events (list ?a) unread-post-input-method-events (list ?b))").unwrap();
-        let resize = InputEvent::WindowResize { width: 900, height: 700, scale_factor: 2.0, emacs_frame_id: 1 };
+        let resize = InputEvent::WindowResize { version: SizeVersion::default(), width: 900, height: 700, scale_factor: 2.0, emacs_frame_id: 1 };
         let focus = InputEvent::WindowFocus { focused: true, emacs_frame_id: 1 };
         let release = InputEvent::PositionedPointer(PositionedPointerInput {
             position: PointerPosition { x: 10.0, y: 20.0, target_frame_id: 1, root_frame_id: 1 },
@@ -779,7 +780,7 @@ mod tests {
                         (setq unread-command-events (list ?a))").unwrap();
         let mut queue = std::collections::VecDeque::from([
             wrap(native_key('x')),
-            InputEvent::WindowResize { width: 800, height: 600, scale_factor: 1.0, emacs_frame_id: 1 },
+            InputEvent::WindowResize { version: SizeVersion::default(), width: 800, height: 600, scale_factor: 1.0, emacs_frame_id: 1 },
             InputEvent::WindowClose { emacs_frame_id: 1 },
         ]);
         let mut budget = UNREAD_PER_PASS;

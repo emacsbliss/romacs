@@ -308,7 +308,7 @@ fn requested_geometry(cx: &mut Leaf<'_>, parent: Value, mut geometry: ChildGeome
     Ok(geometry)
 }
 
-fn char_size(cx: &mut Leaf<'_>, horizontal: bool) -> std::result::Result<u32, Fault> {
+pub(super) fn char_size(cx: &mut Leaf<'_>, horizontal: bool) -> std::result::Result<u32, Fault> {
     Ok(cx.windows().frame_char_size(Value::NIL, horizontal)?.integer_value().and_then(|n| u32::try_from(n).ok()).unwrap_or(1).max(1))
 }
 fn native(cx: &mut Leaf<'_>, frame: Value, horizontal: bool) -> std::result::Result<u32, Fault> {
@@ -527,39 +527,6 @@ fn set_frame_position(cx, frame: Value, x: Value, y: Value) {
         cx.windows().set_child_geometry(frame, geometry)?;
     }
     Ok(Value::TRUE)
-}}
-/// Resize FRAME's text area to WIDTH by HEIGHT columns and lines, or
-/// pixels with PIXELWISE; nil keeps that extent.
-fn resize_frame(cx: &mut Leaf<'_>, frame: Value, width: Option<Value>, height: Option<Value>, pixelwise: bool) -> std::result::Result<(), Fault> {
-    let frame = cx.windows().decode_live_frame(frame)?;
-    let size = |cx: &mut Leaf<'_>, v: Value, horizontal: bool| -> std::result::Result<u32, Fault> {
-        let n = v.integer_value().ok_or_else(|| Fault::Wrong("fixnump", v))?;
-        let unit = if pixelwise { 1 } else { char_size(cx, horizontal)? };
-        Ok(u32::try_from(n.max(0)).unwrap_or(0) * unit)
-    };
-    let width = width.map(|v| size(cx, v, true)).transpose()?;
-    let height = height.map(|v| size(cx, v, false)).transpose()?;
-    if let Some(mut geometry) = cx.windows().child_geometry(frame)? {
-        if let Some(width) = width { geometry.width = width; }
-        if let Some(height) = height { geometry.height = height; }
-        cx.windows().set_child_geometry(frame, geometry)?;
-    }
-    Ok(())
-}
-defsubr! { name = "set-frame-size", gnu = "frame.c:4621", effect = Global,
-fn set_frame_size(cx, frame: Value, width: Value, height: Value; optional pixelwise: Value) {
-    resize_frame(cx, frame, Some(width), Some(height), pixelwise != Value::NIL)?;
-    Ok(Value::NIL)
-}}
-defsubr! { name = "set-frame-width", gnu = "frame.c:4592", effect = Global,
-fn set_frame_width(cx, frame: Value, width: Value; optional _pretend: Value, pixelwise: Value) {
-    resize_frame(cx, frame, Some(width), None, pixelwise != Value::NIL)?;
-    Ok(Value::NIL)
-}}
-defsubr! { name = "set-frame-height", gnu = "frame.c:4563", effect = Global,
-fn set_frame_height(cx, frame: Value, height: Value; optional _pretend: Value, pixelwise: Value) {
-    resize_frame(cx, frame, None, Some(height), pixelwise != Value::NIL)?;
-    Ok(Value::NIL)
 }}
 // frame.c:4447-4490: the text area in pixels and in characters, without
 // the fringes, the tab bar and the internal border; the total columns and

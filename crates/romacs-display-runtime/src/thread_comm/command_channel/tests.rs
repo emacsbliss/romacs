@@ -556,7 +556,7 @@ fn at_most_one_capture_waits_the_newest() {
 fn a_saturated_channel_keeps_the_latest_window_request_and_state_per_root() {
     let (tx, rx) = command_channel(1);
     tx.try_send(asset(7)).unwrap();
-    let realize = |id, request| RenderCommand::Window(WindowCommand::RealizeFrame {
+    let realize = |id, request| RenderCommand::Window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(id), width: 800, height: 600, title: String::new(),
         adopt_primary: false, request: Some(request),
     });
@@ -580,4 +580,32 @@ fn a_saturated_channel_keeps_the_latest_window_request_and_state_per_root() {
             frame, minimized: true,
         }) if frame == id));
     }
+}
+
+#[test]
+fn frame_size_folds_only_until_retirement_even_under_pressure() {
+    use crate::thread_comm::SizeVersion;
+    let (tx, rx) = command_channel(1);
+    let resize = |window, stamp, width, height| RenderCommand::Window(WindowCommand::SetFrameSize {
+        frame: 2, version: SizeVersion { window, stamp }, width, height,
+    });
+    tx.try_send(asset(7)).unwrap();
+    tx.try_send(resize(1, 1, Some(700), None)).unwrap();
+    tx.try_send(resize(1, 2, None, Some(500))).unwrap();
+    assert_eq!(rx.len(), 2);
+    assert!(!rx.has_startup_command_for(false));
+    assert!(matches!(rx.try_recv_startup_for(true, true).unwrap(), RenderCommand::Window(
+        WindowCommand::SetFrameSize { width: Some(700), height: Some(500), version: SizeVersion { stamp: 2, .. }, .. })));
+    tx.try_send(resize(1, 3, Some(900), None)).unwrap();
+    tx.try_send(RenderCommand::Window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(2) })).unwrap();
+    assert_eq!(rx.len(), 2);
+    tx.try_send(RenderCommand::Window(WindowCommand::RealizeFrame {
+        version: SizeVersion { window: 2, stamp: 3 }, frame: FrameRef::Frame(2), width: 800, height: 600,
+        title: String::new(), adopt_primary: false, request: Some(2),
+    })).unwrap();
+    tx.try_send(resize(2, 4, None, Some(400))).unwrap();
+    assert!(matches!(rx.try_recv_startup().unwrap(), RenderCommand::Window(WindowCommand::DestroyWindow { .. })));
+    assert!(matches!(rx.try_recv_startup().unwrap(), RenderCommand::Window(WindowCommand::RealizeFrame { .. })));
+    assert!(matches!(rx.try_recv_startup().unwrap(), RenderCommand::Window(
+        WindowCommand::SetFrameSize { width: None, height: Some(400), .. })));
 }

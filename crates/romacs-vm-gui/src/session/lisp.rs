@@ -186,7 +186,7 @@ fn startup_read_resize_belongs_to_its_root() {
         vm.host_size(vm.selected_root_id()).unwrap()
     };
     vm.set_frame_geometry(requested.0, requested.1, 20, 10).unwrap();
-    vm.set_host_input(Some(Box::new(Reader(Some(HostEvent::Resize { width: 480, height: 360, scale: 1.0 })))));
+    vm.set_host_input(Some(Box::new(Reader(Some(HostEvent::Resize { stamp: 0, width: 480, height: 360, scale: 1.0 })))));
     assert_eq!(launched(&mut vm), requested);
     vm.eval_source("(read-event)").unwrap();
     assert_eq!(launched(&mut vm), (480, 360));

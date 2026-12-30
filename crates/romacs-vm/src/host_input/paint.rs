@@ -90,7 +90,7 @@ impl Vm {
             let frame = self.frame_snapshot_of(id, width, height);
             if self.root_size(id).is_none() { continue; }
             let accepted = self.display_acceptance()?;
-            let ends = self.ui.waiting(|w| w.host.redisplay_peer(frame?, title, accepted))?;
+            let ends = self.ui.waiting(|w| w.host.redisplay_peer(root, frame?, title, accepted))?;
             self.display_apply_layout(&ends)?;
         }
         Ok(())
