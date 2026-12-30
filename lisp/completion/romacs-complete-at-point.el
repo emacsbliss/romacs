@@ -184,17 +184,16 @@ Without a choice, TAB and the first forward step use the first visible row."
          (state (romacs-complete--compute field (nth 2 data) (nth 3 data) nil nil)))
     (cons romacs-complete--ignored state)))
 
-(defun romacs-capf--install (answer)
+(defun romacs-capf--install (answer choice)
   (setq romacs-capf--ignored (car answer))
   (with-current-buffer romacs-capf--card
     (unless (equal (car-safe romacs-complete--input) (car (alist-get 'romacs-complete--input (cdr answer))))
       (romacs-complete--reset-column))
     ;; Retain the choice by name only.  The new candidate owns its properties.
-    (when (equal romacs-complete--input (alist-get 'romacs-complete--input (cdr answer)))
-      (when-let* ((rows (alist-get 'romacs-complete--candidates (cdr answer)))
-                  (index (romacs-complete--locked-index rows nil)))
-        (setf (alist-get 'romacs-complete--index (cdr answer)) index
-              (alist-get 'romacs-complete--lock-candidate (cdr answer)) t)))
+    (when-let* (((stringp choice))
+                (rows (alist-get 'romacs-complete--candidates (cdr answer)))
+                (index (seq-position rows choice #'equal)))
+      (setf (alist-get 'romacs-complete--index (cdr answer)) index))
     (romacs-complete--fit-scroll)
     (dolist (pair (cdr answer)) (set (car pair) (cdr pair)))))
 
