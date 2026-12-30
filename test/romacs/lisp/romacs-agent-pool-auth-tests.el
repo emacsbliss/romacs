@@ -28,8 +28,7 @@
        (cl-letf (((symbol-function 'romacs-agent--home-stamp)
                   (lambda (_harness dir)
                     (romacs-agent-pool-auth-tests--stamp
-                     (gethash (romacs-agent-pool-auth-tests--instance-of dir) stamps "before-login"))))
-                 ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+                     (gethash (romacs-agent-pool-auth-tests--instance-of dir) stamps "before-login")))))
          (should (equal (names (romacs-agent-pool 'claude)) '("claude" "claude2" "claude3")))
          (allow "claude2" (float-time))
          (funcall body root stamps #'spend)))))

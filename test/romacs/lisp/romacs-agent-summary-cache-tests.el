@@ -59,8 +59,7 @@ loaded and `stored' a row alone."
          (romacs-agent--index session))
        (romacs-agent-test-write-row stored)
        (cl-letf (((symbol-function 'romacs-agent--note) #'ignore)
-                 ((symbol-function 'romacs-agent--manifest-put) #'ignore)
-                 ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+                 ((symbol-function 'romacs-agent--manifest-put) #'ignore))
          (unwind-protect (progn (romacs-agent-summary-cache-tests--same) ,@body)
            (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer)))))))
 
