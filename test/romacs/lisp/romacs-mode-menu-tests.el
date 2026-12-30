@@ -48,13 +48,32 @@
         (should (keymapp fallback))
         (should (equal (keymap-popup--meta fallback 'description) mode-name))
         (should-not (keymap-popup-command-description fallback this-command))
-        (should (equal groups '("Commands" "Mode (C-c)")))
+        (should (equal groups '("Commands" "Mode")))
         ;; self-insert-command must not pollute the menu.
         (should-not (keymap-popup-command-description fallback #'self-insert-command))
         (let ((text (keymap-popup--render rows)))
           (should (string-search "DEL d  Delete char" text))
           (should-not (string-search "Next line" text)))
         (should (eq (keymap-lookup fallback "k") #'delete-char))))))
+
+(ert-deftest romacs-mode-menu-group-follows-shown-key ()
+  "Comint shows its short binding for Show output with the ordinary commands."
+  (require 'comint)
+  (with-temp-buffer
+    (comint-mode)
+    (let* ((map (romacs-mode-menu--fallback-keymap))
+           (groups (apply #'append (keymap-popup--collect-descriptions map)))
+           (commands (seq-find (lambda (g) (equal (plist-get g :name) "Commands")) groups)))
+      (should (seq-some (lambda (e) (equal (plist-get e :key) "C-M-l"))
+                        (plist-get commands :entries))))))
+
+(ert-deftest romacs-mode-menu-deletion-is-an-edit ()
+  (let* ((map (define-keymap "n" #'forward-word "k" #'kill-line
+                             "DEL" #'backward-delete-char-untabify))
+         (menu (romacs-mode-menu--fallback-keymap map))
+         (entries (keymap-popup--flatten-with-groups (keymap-popup--collect-descriptions menu))))
+    (should (equal (mapcar (lambda (e) (plist-get e :command)) entries)
+                   '(backward-delete-char-untabify kill-line forward-word)))))
 
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."
