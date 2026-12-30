@@ -3047,14 +3047,16 @@ buffer."
 
 (defvar-local eglot--change-idle-timer nil "Idle timer for didChange signals.")
 
+(defvar eglot--capf-session :none "A cache used by `eglot-completion-at-point'.")
+
 (defun eglot--before-change (beg end)
   "Hook onto `before-change-functions' with BEG and END."
+  ;; Outside edits can invalidate cached LSP ranges even at the same offset.
+  (when (and (consp eglot--capf-session)
+             (or (< beg (caar eglot--capf-session)) (> end (cdar eglot--capf-session))))
+    (eglot--capf-session-flush))
   (when (listp eglot--recent-changes)
-    ;; Records BEG and END, crucially convert them into LSP
-    ;; (line/char) positions before that information is lost (because
-    ;; the after-change thingy doesn't know if newlines were
-    ;; deleted/added).  Also record markers of BEG and END
-    ;; (github#259)
+    ;; Record LSP positions before losing line breaks, and markers (#259).
     (push `(,(eglot--pos-to-lsp-position beg)
             ,(eglot--pos-to-lsp-position end)
             (,beg . ,(copy-marker beg nil))
@@ -3884,8 +3886,6 @@ for which LSP on-type-formatting should be requested."
 (defvar eglot-cache-session-completions t
   "If non-nil Eglot caches data during completion sessions.")
 
-(defvar eglot--capf-session :none "A cache used by `eglot-completion-at-point'.")
-
 (defun eglot--capf-session-flush (&optional _) (setq eglot--capf-session nil))
 
 (defun eglot--dumb-flex (pat comp ignorecase)
@@ -3994,8 +3994,7 @@ for which LSP on-type-formatting should be requested."
               resolved (nth 2 eglot--capf-session)
               orig-pos (nth 3 eglot--capf-session)
               bounds-string (nth 4 eglot--capf-session))
-        ;; (trace-values "Recalling cache" (length local-cache) bounds orig-pos)
-        )
+        (setcar eglot--capf-session bounds))
       (list
        (car bounds)
        (cdr bounds)

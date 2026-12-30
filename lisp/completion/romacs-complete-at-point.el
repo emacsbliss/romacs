@@ -195,6 +195,12 @@ Without a choice, TAB and the first forward step use the first visible row."
   (with-current-buffer romacs-capf--card
     (unless (equal (car-safe romacs-complete--input) (car (alist-get 'romacs-complete--input (cdr answer))))
       (romacs-complete--reset-column))
+    ;; Retain the choice by name only.  The new candidate owns its properties.
+    (when (equal romacs-complete--input (alist-get 'romacs-complete--input (cdr answer)))
+      (when-let* ((rows (alist-get 'romacs-complete--candidates (cdr answer)))
+                  (index (romacs-complete--locked-index rows nil)))
+        (setf (alist-get 'romacs-complete--index (cdr answer)) index
+              (alist-get 'romacs-complete--lock-candidate (cdr answer)) t)))
     (romacs-complete--fit-scroll)
     (dolist (pair (cdr answer)) (set (car pair) (cdr pair)))))
 

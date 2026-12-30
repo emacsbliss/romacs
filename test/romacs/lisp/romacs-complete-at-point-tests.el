@@ -475,7 +475,7 @@
             (should (looking-back "echo apple " (point-min))))
         (delete-directory default-directory t)))))
 
-(ert-deftest romacs-capf-eglot-text-edit ()
+(defun romacs-capf-tests--eglot-edit (when-moved)
   (require 'eglot)
   (romacs-capf-tests--with-source
     (cl-letf (((symbol-function 'eglot-server-capable) #'always)
@@ -483,20 +483,33 @@
               ((symbol-function 'eglot--CompletionParams) #'ignore)
               ((symbol-function 'eglot--request)
                (lambda (&rest _)
-                 [(:label "alpha" :kind 3 :sortText "a"
-                   :textEdit (:range (:start (:line 0 :character 0) :end (:line 0 :character 1))
+                 `[(:label "alpha" :kind 3 :sortText "a"
+                   :textEdit (:range (:start (:line ,(1- (line-number-at-pos)) :character 2)
+                                       :end (:line ,(1- (line-number-at-pos)) :character 3))
                               :newText "alpha()"))
                   (:label "atom" :kind 3 :sortText "b")])))
       (setq completion-at-point-functions '(eglot-completion-at-point))
-      (insert "a")
+      (insert "  a")
       (buffer-enable-undo)
       (execute-kbd-macro (kbd "C-M-i"))
+      (when when-moved
+        (save-excursion (goto-char 1) (insert "one\n"))
+        (if (eq when-moved 'timer) (timer-event-handler completion-region--timer)
+          (call-interactively (key-binding (kbd "TAB")))
+          (should (equal (buffer-string) "one\n  a"))))
       (undo-boundary)
       (execute-kbd-macro (kbd "TAB"))
-      (should (equal (buffer-string) "alpha()"))
+      (should (equal (buffer-string) (if when-moved "one\n  alpha()" "  alpha()")))
       (undo-boundary)
       (undo)
-      (should (equal (buffer-string) "a")))))
+      (should (equal (buffer-string) (if when-moved "one\n  a" "  a"))))))
+
+(ert-deftest romacs-capf-eglot-text-edit ()
+  (romacs-capf-tests--eglot-edit nil))
+
+(ert-deftest romacs-capf-eglot-moved-edit ()
+  (romacs-capf-tests--eglot-edit 'timer)
+  (romacs-capf-tests--eglot-edit 'immediate))
 
 (ert-deftest romacs-capf-live-functions ()
   (require 'romacs-fzf)

@@ -70,7 +70,8 @@ until a row is chosen."
 
 (defun romacs-capf--input ()
   (pcase-let ((`(,start ,end . ,_) completion-in-region--data))
-    (cons (buffer-substring-no-properties start end) (- (point) start))))
+    ;; Even edits outside the field can invalidate numeric edits in a callback.
+    (cl-list* (buffer-chars-modified-tick) (buffer-substring-no-properties start end) (- (point) start))))
 
 (defun completion-region--current (data field)
   (and (eq data (romacs-capf--here)) (equal field (romacs-capf--input))))
@@ -134,24 +135,29 @@ until a row is chosen."
       (cond (completion-region--command (completion-region-step 'occupied))
             ((or (not (romacs-capf--here)) (memq completion-region--phase '(waiting searching))
                  (plist-get romacs-capf--properties :romacs-choose)
-                 (equal field (romacs-capf--input)))
+                 (equal (cadr field) (cadr (romacs-capf--input))))
              (completion-region-step 'timer))
             ((eq completion-region--phase 'stale) (completion-region--defer))))))
 
-(defun completion-region--changed (beg end _)
-  ;; A command can edit just outside the field, e.g. delete its leading space.
+(defun completion-region--changed (beg _end _old)
   (when completion-region--command (setq completion-region--missed nil))
-  (when (and (>= end (car completion-in-region--data)) (<= beg (cadr completion-in-region--data))
-             (not (equal (car completion-region--field) (car (romacs-capf--input)))))
-    (completion-region--keys 'stale)
-    (setq completion-region--opening nil completion-region--field nil)
-    (unless (memq completion-region--phase '(running searching)) (setq completion-region--phase 'stale)))
-  (unless (or completion-region--command (eq completion-region--phase 'running))
-    (completion-region--defer)))
+  (unless (eql (car completion-region--field) (buffer-chars-modified-tick))
+    (cond
+     ;; A direct caller cannot renew callbacks after an unrelated edit.
+     ((and (not completion-region--provider) (not (plist-get romacs-capf--properties :romacs-choose))
+           (or (not (<= (car completion-in-region--data) beg (cadr completion-in-region--data)))
+               (and completion-region--field (equal (cadr completion-region--field) (cadr (romacs-capf--input))))))
+      (romacs-capf-cancel))
+     (t
+      (completion-region--keys 'stale)
+      (setq completion-region--opening nil completion-region--field nil)
+      (unless (memq completion-region--phase '(running searching)) (setq completion-region--phase 'stale))
+      (unless (or completion-region--command (eq completion-region--phase 'running))
+        (completion-region--defer))))))
 
 (defun completion-region--match (data field &optional reply)
   (setq romacs-capf--position nil)
-  (let* ((answer (romacs-capf--compute field))
+  (let* ((answer (romacs-capf--compute (cdr field)))
          (total (alist-get 'romacs-complete--total (cdr answer)))
          (event (cond (romacs-complete-loading 'pending) ((input-pending-p) 'late) (t total)))
          (next (completion-region--next 'running event completion-region--opening)))
@@ -301,7 +307,7 @@ until a row is chosen."
 
 (defun completion-region--expand (data input answer)
   (pcase-let* ((`(,start ,end ,table ,pred) data)
-               (`(,text . ,pos) input)
+               (`(,text . ,pos) (cdr input))
                (try (completion-try-completion text table pred pos)))
     (when (completion-region--current data input)
       (if (input-pending-p) 'stale
