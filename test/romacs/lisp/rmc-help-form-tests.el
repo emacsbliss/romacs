@@ -64,6 +64,11 @@ goes with an answer or a quit."
         (rmc-tests--rows 60) (noninteractive nil) (choices '((?a "all" "Every one") (?n "none"))) asker inner shown)
     (define-key map [f9] (lambda () (interactive)
                            (let ((help-form "Within") (y-or-n-p-use-read-key t)) (setq inner (apply asker)))))
+    ;; In the minibuffer.
+    (define-key map [f10] (lambda () (interactive)
+                            (let ((help-form "Within")) (setq inner (y-or-n-p "Take it?")))))
+    (define-key map [f11] (lambda () (interactive) (run-hooks 'text-scale-mode-hook)
+                            (push (rmc-tests--cards) shown)))
     (unwind-protect
         ;; A bell would end the keys typed.
         (cl-letf (((symbol-function 'ding) #'ignore)
@@ -80,8 +85,11 @@ goes with an answer or a quit."
               (should (eq (car answer) ?n))
               (should (equal shown '(("Take" "Within"))))
               (should (equal after before))
-              (should-not (or rmc--asking (get-buffer " *Char Help*") romacs-layer--question)))))
-      (define-key map [f9] nil))))
+              (should-not (or rmc--asking (get-buffer " *Char Help*") romacs-layer--question))))
+          (setq shown nil inner 'none)
+          (should (eq (caar (rmc-tests--ask [?? ?z ?\C-r f10 ?\C-h f11 ?y ?\C-\M-c ?n] "Which?" choices)) ?n))
+          (should (equal (cons inner shown) '(t ("Within")))))
+      (dolist (key '([f9] [f10] [f11])) (define-key map key nil)))))
 
 ;; Red when a question cut where it is asked is nowhere to be read whole.
 (ert-deftest rmc-help-form-card-says-a-question-that-is-cut ()
