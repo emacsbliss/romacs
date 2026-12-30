@@ -70,6 +70,14 @@ pub enum PointerAction {
     },
 }
 
+/// Window realization request (zero for bootstrap), then the last Lisp
+/// size request handled on that window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SizeVersion {
+    pub window: u64,
+    pub stamp: u64,
+}
+
 /// Atomic display-to-evaluator pointer input.
 ///
 /// The transport has one variant for native move, button, and scroll actions,
@@ -98,6 +106,7 @@ pub enum InputEvent {
     },
     PositionedPointer(PositionedPointerInput),
     WindowResize {
+        version: SizeVersion,
         width: u32,
         height: u32,
         /// Physical device pixels per logical Emacs pixel.
@@ -253,11 +262,13 @@ pub(crate) enum WindowCommand {
     SetFrameAlpha { frame: u64, alpha: [f32; 2], limit: f32 },
     /// Set a top-level frame's window title
     SetWindowTitle { frame: FrameRef, title: String },
+    SetFrameSize { frame: u64, version: SizeVersion, width: Option<u32>, height: Option<u32> },
     SetMinimized { frame: u64, minimized: bool },
     /// Make a top-level frame's window fullscreen, maximized or neither.
     SetFullscreen { frame: FrameRef, state: romacs_display_protocol::FrameFullscreen },
     /// One bounded admission owns creation, readiness and independent rollback.
     RealizeFrame {
+        version: SizeVersion,
         frame: FrameRef,
         width: u32,
         height: u32,

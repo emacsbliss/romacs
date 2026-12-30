@@ -306,3 +306,42 @@ fn a_process_booted_from_source_times_its_collections() {
     let (status, stdout, stderr) = run(env!("CARGO_BIN_EXE_romacs-vm-gui"), &dir, &args, false);
     assert_eq!((status, stdout.as_str()), (Some(0), "(t)"), "{stderr}");
 }
+
+#[test]
+fn frame_setters_resize_before_the_next_split() {
+    let dir = tempfile::tempdir().unwrap();
+    let form = "(progn (set-frame-width nil 140)
+        (let ((right (split-window-right 70)))
+          (prin1 (list (frame-width) (window-total-width) (window-total-width right))))
+        (delete-other-windows) (set-frame-size nil 100 30) (set-frame-height nil 35)
+        (prin1 (list (frame-width) (frame-height))))";
+    let (code, out, err) = run(env!("CARGO_BIN_EXE_romacs-vm-gui"), dir.path(),
+        &["-Q".into(), "--batch".into(), "--eval".into(), form.into()], false);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "(140 70 70)(100 35)");
+}
+
+/// Count actual layout writes so a per-pixel regression stops promptly
+/// even on the first billion-pixel growth.
+#[test]
+fn frame_setters_distribute_large_changes_in_bounded_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let form = r#"(progn
+        (set-frame-width nil 120)
+        (let ((fixed (split-window-right 100)))
+          (set-window-buffer fixed (get-buffer-create "fixed"))
+          (with-current-buffer "fixed" (setq window-size-fixed 'width)))
+        (split-window-right 25)
+        (setq changes 0)
+        (advice-add 'set-window-new-pixel :before
+                    (lambda (&rest _) (when (> (setq changes (1+ changes)) 100)
+                                        (error "Unbounded resize"))))
+        (prin1 (mapcar (lambda (n)
+                         (set-frame-width nil n nil t)
+                         (mapcar #'window-pixel-width (window-list)))
+                       '(1200000000 120 55 233))))"#;
+    let (code, out, err) = run(env!("CARGO_BIN_EXE_romacs-vm-gui"), dir.path(),
+        &["-Q".into(), "--batch".into(), "--eval".into(), form.into()], false);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out, "((349999990 849999990 20) (25 75 20) (10 25 20) (58 155 20))", "{err}");
+}

@@ -242,7 +242,7 @@ fn two_native_roots_keep_independent_scenes_and_lifetimes() {
     let mut app = make_test_app();
     app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
     app.ingest_paint(paint(9, Color::RED).into());
-    app.handle_window(WindowCommand::RealizeFrame {
+    app.handle_window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(2), title: "other".into(), width: 800, height: 600,
         adopt_primary: false, request: Some(12),
     });
@@ -270,7 +270,7 @@ fn failed_peer_wakes_the_reader_without_closing_the_session() {
     let (producer, render) = ThreadComms::new().split();
     let mut app = RenderApp::new(render, 800, 600, "two surfaces".into());
     app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
-    app.handle_window(WindowCommand::RealizeFrame {
+    app.handle_window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(2), title: "other".into(), width: 800, height: 600,
         adopt_primary: false, request: Some(12),
     });
@@ -294,7 +294,7 @@ fn a_frame_is_told_closed_once_when_its_window_ends_and_never_when_asked_to_clos
     let closed = || producer.facts_rx.try_iter()
         .filter_map(|fact| if let crate::thread_comm::Fact::FrameClosed(frame) = fact { Some(frame) } else { None })
         .collect::<Vec<_>>();
-    let realize = |app: &mut RenderApp, id| app.handle_window(WindowCommand::RealizeFrame {
+    let realize = |app: &mut RenderApp, id| app.handle_window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(id), title: "window".into(), width: 800, height: 600,
         adopt_primary: id == 1, request: None,
     });
@@ -323,4 +323,83 @@ fn a_frame_is_told_closed_once_when_its_window_ends_and_never_when_asked_to_clos
     unnamed.retire_primary_window();
     assert!(matches!(producer.facts_rx.try_iter().collect::<Vec<_>>()[..],
         [crate::thread_comm::Fact::FrameClosed(crate::paint_host::INITIAL_FRAME)]), "before its adoption");
+}
+
+#[test]
+fn frame_size_adopts_the_unnamed_primary_and_updates_only_the_pending_incarnation() {
+    use crate::thread_comm::SizeVersion;
+    let mut app = make_test_app();
+    let version = SizeVersion { window: 0, stamp: 1 };
+    app.handle_window(WindowCommand::SetFrameSize { frame: 1, version, width: Some(700), height: None });
+    let primary = app.frame_windows.get(1).unwrap();
+    assert_eq!(primary.native_size(), (700, 600));
+    assert_eq!(primary.version, version);
+    app.handle_window(WindowCommand::RealizeFrame { version: SizeVersion { window: 9, stamp: 1 },
+        frame: FrameRef::Frame(2), width: 800, height: 400, title: String::new(), adopt_primary: false, request: Some(9) });
+    app.handle_window(WindowCommand::SetFrameSize { frame: 2, version, width: Some(900), height: None });
+    let next = SizeVersion { window: 9, stamp: 2 };
+    app.handle_window(WindowCommand::SetFrameSize { frame: 2, version: next, width: None, height: Some(500) });
+    app.frame_windows.clear_gpu_resident_state();
+    app.frame_windows.retire_native_surfaces();
+    let peer = app.frame_windows.get(2).unwrap();
+    assert_eq!(peer.native_size(), (800, 500));
+    assert_eq!(peer.version, next);
+    assert!(matches!(peer.size_report(2), crate::thread_comm::InputEvent::WindowResize { version, emacs_frame_id: 2, .. } if version == next));
+}
+
+#[test]
+fn frame_size_bounds_the_initial_and_pending_x11_window_in_physical_pixels() {
+    use super::PixelPolicy;
+    let mut app = make_test_app();
+    let version = crate::thread_comm::SizeVersion::default();
+    app.handle_window(WindowCommand::SetFrameSize { frame: 1, version, width: Some(65_536), height: None });
+    app.handle_window(WindowCommand::RealizeFrame { frame: FrameRef::Frame(2), version,
+        width: 900, height: 65_536, title: String::new(), adopt_primary: false, request: None });
+    for id in [1, 2] {
+        let (w, h) = app.frame_windows.get(id).unwrap().native_size();
+        let pixels = PixelPolicy::Physical;
+        let limit = pixels.surface_limit(None);
+        let size = pixels.creation_size(w, h, 2.0, limit).to_physical::<u32>(2.0);
+        assert!(u16::try_from(size.width).is_ok() && u16::try_from(size.height).is_ok());
+        assert_eq!((size.width, size.height), if id == 1 { (limit, 600) } else { (900, limit) });
+    }
+}
+
+#[test]
+fn frame_size_limits_logical_creation_before_and_after_device_acquisition() {
+    let policy = super::PixelPolicy::Logical;
+    for limit in [policy.surface_limit(None), 16_384] {
+        let size = policy.creation_size(65_536, 500, 2.0, limit).to_physical::<u32>(2.0);
+        assert_eq!((size.width, size.height), (limit, 1000));
+    }
+}
+
+#[test]
+fn frame_size_survives_fractional_wayland_rounding() {
+    use winit::dpi::{LogicalSize, PhysicalSize, Size};
+    for (width, scale, limit, logical, physical) in [
+        (9_600, 0.75, 8_192, 9_600, 7_200),
+        (6_827, 1.2, 8_192, 6_827, 8_192),
+        (11_703, 1.4, 16_384, 11_703, 16_384),
+        (11_000, 1.5, 16_384, 10_922, 16_383),
+    ] {
+        let created = super::PixelPolicy::Logical.creation_size(width, 500, scale, limit);
+        let requested = super::state::physical_axis(width, scale, limit);
+        let expected = LogicalSize::new(f64::from(logical), 500.0);
+        let native = expected.to_physical::<u32>(scale);
+        assert_eq!(native.width, physical);
+        assert_eq!((created, requested), (Size::Logical(expected), physical), "scale {scale}");
+        let actual = PhysicalSize::new(requested, native.height).to_logical::<u32>(scale).to_physical::<u32>(scale);
+        assert_eq!(actual, native);
+    }
+}
+
+#[test]
+fn frame_size_bounds_compositor_feedback_without_reviving_a_suspended_surface() {
+    use winit::dpi::PhysicalSize;
+    for size in [PhysicalSize::new(16_385, 750), PhysicalSize::new(0, 32_768)] {
+        let actual = super::state::surface_size(size, 16_384);
+        assert_eq!(actual.width, size.width.min(16_384));
+        assert_eq!(actual.height, size.height.min(16_384));
+    }
 }

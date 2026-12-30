@@ -158,7 +158,7 @@ fn presentation_activation_roundtrips_without_losing_frame_identity() {
 #[test]
 fn a_size_before_the_primary_is_adopted_is_the_initial_frames() {
     let (emacs, render) = ThreadComms::new().split();
-    let resize = |frame, width| InputEvent::WindowResize { width, height: 600, scale_factor: 1.0, emacs_frame_id: frame };
+    let resize = |frame, width| InputEvent::WindowResize { version: SizeVersion::default(), width, height: 600, scale_factor: 1.0, emacs_frame_id: frame };
     render.send_input(resize(0, 800));
     render.send_input(resize(7, 900));
     let told: Vec<_> = emacs.facts_rx.try_iter().filter_map(|fact| match fact {
@@ -319,7 +319,7 @@ fn input_event_pixel_scroll_uses_a_distinct_delta_variant() {
 
 #[test]
 fn input_event_window_resize_construction() {
-    let event = InputEvent::WindowResize {
+    let event = InputEvent::WindowResize { version: SizeVersion::default(),
         width: 1920,
         height: 1080,
         scale_factor: 1.0,
@@ -330,7 +330,7 @@ fn input_event_window_resize_construction() {
             width,
             height,
             scale_factor,
-            emacs_frame_id,
+            emacs_frame_id, ..
         } => {
             assert_eq!(width, 1920);
             assert_eq!(height, 1080);
@@ -521,7 +521,7 @@ fn channel_sends_multiple_input_events_in_order() {
             emacs_frame_id: 0,
         },
         unpresented_pointer(10.0, 20.0, 0, PointerAction::Move { modifiers: 0 }),
-        InputEvent::WindowResize {
+        InputEvent::WindowResize { version: SizeVersion::default(),
             width: 800,
             height: 600,
             scale_factor: 1.0,
@@ -571,7 +571,7 @@ fn cross_thread_input_event_delivery() {
             pressed: true,
             emacs_frame_id: 0,
         });
-        render.send_input(InputEvent::WindowResize {
+        render.send_input(InputEvent::WindowResize { version: SizeVersion::default(),
             width: 1920,
             height: 1080,
             scale_factor: 1.0,

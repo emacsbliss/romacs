@@ -12,6 +12,8 @@ use romacs_display_protocol::{FrameGlyphBuffer, Px};
 /// The id of the evaluator's initial frame, `F1`: the frame a session's
 /// first window shows. Every other frame has the id the evaluator gave it.
 pub const INITIAL_FRAME: u64 = 1;
+/// Completion of a native window realization.
+pub type Opening = crossbeam_channel::Receiver<Result<(), String>>;
 
 /// A pending window closed by the user. Its reply can beat the close event.
 pub const STARTUP_CLOSED: &str = "Native window closed during GPU startup";
@@ -129,7 +131,7 @@ impl PaintHost {
     pub fn launch(&mut self, sender: &PaintSender, title: String)
         -> Result<crossbeam_channel::Receiver<Result<(), String>>, String> {
         self.render.launching_server = self.render.keep_alive_without_frames;
-        sender.realize(INITIAL_FRAME, self.size.width, self.size.height, title)
+        sender.realize(INITIAL_FRAME, self.size.width, self.size.height, title, None).map(|(_, ready)| ready)
     }
 
     /// Let the render thread take the quit character out of band while the
@@ -514,10 +516,12 @@ impl PaintSender {
         width: u32,
         height: u32,
         title: String,
-    ) -> Result<crossbeam_channel::Receiver<Result<(), String>>, String> {
+        baseline: Option<u64>,
+    ) -> Result<(crate::thread_comm::SizeVersion, Opening), String> {
         romacs_display_protocol::call_count::count("sender.realize");
         let (reply, ready) = crossbeam_channel::bounded(1);
         let request = self.next_request();
+        let version = baseline.map_or_else(Default::default, |stamp| crate::thread_comm::SizeVersion { window: request, stamp });
         // A window made after its waiter gave up is destroyed, not left.
         let (commands, proxy) = (self.commands.clone(), self.proxy.clone());
         self.facts.expect_window(request, Box::new(move |answer| {
@@ -531,7 +535,7 @@ impl PaintSender {
             }
         }));
         let result = self.commands
-            .try_send_superseding(RenderCommand::Window(WindowCommand::RealizeFrame {
+            .try_send_superseding(RenderCommand::Window(WindowCommand::RealizeFrame { version,
                 frame: FrameRef::Frame(frame),
                 width,
                 height,
@@ -546,7 +550,14 @@ impl PaintSender {
             _ => {}
         }
         self.proxy.wake_up();
-        result.map(|_| ready)
+        result.map(|_| (version, ready))
+    }
+
+    /// # Errors
+    /// The render channel closed.
+    pub fn set_frame_size(&self, frame: u64, version: crate::thread_comm::SizeVersion, width: Option<u32>, height: Option<u32>) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.set_frame_size");
+        self.try_send(RenderCommand::Window(WindowCommand::SetFrameSize { frame, version, width, height }))
     }
 
     /// The monitors and the native root frames on each, in the editor's

@@ -39,12 +39,12 @@ pub fn is_typed(event: &InputEvent) -> bool {
 }
 
 /// The id of the top-level frame EVENT came from, None for sentinel 0 or an
-/// event without a frame (model, document, key edge, surface).
+/// event without a frame. A resize before adoption belongs to the initial frame.
 #[must_use]
 pub fn event_root(event: &InputEvent) -> Option<u64> {
     let id = match unwrap_ref(event) {
+        InputEvent::WindowResize { emacs_frame_id, .. } => (*emacs_frame_id).max(romacs_display_runtime::paint_host::INITIAL_FRAME),
         InputEvent::Key { emacs_frame_id, .. }
-        | InputEvent::WindowResize { emacs_frame_id, .. }
         | InputEvent::WindowClose { emacs_frame_id } | InputEvent::WindowFailed { emacs_frame_id }
         | InputEvent::WindowFocus { emacs_frame_id, .. }
         | InputEvent::PresentationActivated { emacs_frame_id, .. } => *emacs_frame_id,
@@ -440,7 +440,7 @@ mod tests {
     fn event_root_extracts_frame_ids_across_tracked_and_window_events() {
         let k = InputEvent::Key { key: FrontendKey::Character('a'), modifiers: 0, pressed: true, emacs_frame_id: 2 };
         let p = pointer_event(4, 10.0, 20.0, PointerAction::Button { button: 1, pressed: true, travel: 0, modifiers: 0 });
-        let resize = InputEvent::WindowResize { width: 500, height: 400, scale_factor: 1.0, emacs_frame_id: 3 };
+        let resize = InputEvent::WindowResize { version: Default::default(), width: 500, height: 400, scale_factor: 1.0, emacs_frame_id: 3 };
         let close = InputEvent::WindowClose { emacs_frame_id: 5 };
         let focus = InputEvent::WindowFocus { focused: true, emacs_frame_id: 6 };
         let activated = InputEvent::PresentationActivated { presentation: 1, emacs_frame_id: 7 };
