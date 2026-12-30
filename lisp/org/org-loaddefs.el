@@ -328,24 +328,12 @@ NAME.
 
 (fn ARG &optional INTERACTIVE?)" t)
 (autoload 'org-insert-link "ol"
-"Insert a link.  At the prompt, enter the link.
+"Insert a link, or edit the link and description at point.
 
-Completion can be used to insert any of the link protocol prefixes in use.
-
-The history can be used to select a link previously stored with
-`org-store-link'.  When the empty string is entered (i.e. if you just
-press `RET' at the prompt), the link defaults to the most recently
-stored link.  As `SPC' triggers completion in the minibuffer, you need to
-use `M-SPC' or `C-q SPC' to force the insertion of a space character.
-Completion candidates include link descriptions.
-
-If there is a link under cursor then edit it.
-
-You will also be prompted for a description, and if one is given, it will
-be displayed in the buffer instead of the link.
-
-If there is already a link at point, this command will allow you to edit
-link and description parts.
+Choose a stored link by title, a destination type, or type the target.
+An empty input defaults to the most recently stored link.
+A picker supplies the description unless a region is active.
+For other targets you can edit the description before insertion.
 
 With a `\\[universal-argument]' prefix, prompts for a file to link to.  The file name can be
 selected using completion.  The path to the file will be relative to the

@@ -332,9 +332,11 @@ has the card there, and among several it is over the one whose item it tells."
   "What to tell of ITEM on a card in a window WIDTH columns wide.
 WHOLE is `library-ui-preview-lines''s."
   (and item (library-ui-preview-lines item (max 20 (library-ui-inner width))
-                                      `(,@(and (directory-name-p (plist-get item :path)) `((library-ui-episodes . ,(library-ui-parts-noun item))))
-                                        (romacs-link-copy . "cite") (library-ui-done . "done")
-                                        (library-ui-tag . "tag"))
+                                      (or library-ui-pick-commands
+                                          `(,@(and (directory-name-p (plist-get item :path))
+                                                   `((library-ui-episodes . ,(library-ui-parts-noun item))))
+                                            (romacs-link-copy . "cite") (library-ui-done . "done")
+                                            (library-ui-tag . "tag")))
                                       whole)))
 
 ;;;; Searching
@@ -346,7 +348,8 @@ WHOLE is `library-ui-preview-lines''s."
     (setf (library-ui--screen-at library-ui--now) at)
     (cond ((or (romacs-desktop-view-recipe) (not (equal search before)))
            (setf (library-ui--screen-text library-ui--now) text)
-           (setf (library-ui--screen-results library-ui--now) (not (string-empty-p search)))
+           (setf (library-ui--screen-results library-ui--now)
+                 (or (consp library-ui-pick-commands) (not (string-empty-p search))))
            (unless (library-ui--results-p) (library-ui--facts t))
            (library-ui--draw 'left))
           ((library-ui--results-p)
@@ -581,9 +584,9 @@ which are the search's while that is typed."
       hints)))
 
 (defun library-ui--selection-box (row window)
-  "The box of ROW when selected in WINDOW, nil where a search is typed over
-that: its keys are the search's."
-  (unless (romacs-ui-field-typed-p window) (library-ui-results-box row)))
+  "The box of ROW selected in WINDOW, hidden during ordinary filtering.
+A picker keeps the selection active while typing."
+  (when (or library-ui-pick-commands (not (romacs-ui-field-typed-p window))) (library-ui-results-box row)))
 
 (defun library-ui--search-typed ()
   "Show that this screen's search is typed, or no more."

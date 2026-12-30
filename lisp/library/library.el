@@ -511,11 +511,16 @@ A file is none of that: a part is asked for by `library--linked-part'."
   "An Org link to where the item ID-OR-PATH was left, or to the WHOLE item.
 Without ID-OR-PATH it is to where the current buffer is in its item."
   (require 'ol)
+  (pcase-let ((`(,link . ,title) (library-citation id-or-path whole)))
+    (org-link-make-string link title)))
+
+(defun library-citation (id-or-path whole)
+  "Keep ID-OR-PATH and return (LINK . TITLE) as for `library-link' with WHOLE."
   (unless (or id-or-path library--item) (user-error "This buffer shows no item of the Library"))
   (pcase-let* ((id (library--id (or id-or-path (car library--item)))) ((map :path :title :place) (library-item id))
                (place (if id-or-path place (library-scan-swap (library--place path) library-scan-mark path)))
                (fields (if whole "" (library--fields place path))))
-    (org-link-make-string (library--citation id fields) title)))
+    (cons (library--citation id fields) title)))
 
 (defun library-link-title (path)
   "Return the catalog title of citation PATH."

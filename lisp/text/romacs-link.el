@@ -25,6 +25,8 @@
 (autoload 'gnosis-model-follow "gnosis-model-explore")
 (autoload 'gnosis-link-title "gnosis-links")
 (autoload 'gnosis-link-check "gnosis-links")
+(autoload 'gnosis-nodes-pick-link "gnosis-nodes")
+(autoload 'library-ui-pick "library-ui-pick")
 (autoload 'gnosis-nodes-visit "gnosis-nodes")
 (autoload 'library-link-parts "library-query")
 (autoload 'library-link-id "library-query")
@@ -47,8 +49,8 @@
 (declare-function org-export-data "ox" (data info))
 
 (defvar romacs-link-types
-  '(("id" :here romacs-link--note :open romacs-link-open-id :title gnosis-link-title :check gnosis-link-check)
-    ("library" :here library-link-here :open library-follow :title library-link-title :check library-link-check
+  '(("id" :pick gnosis-nodes-pick-link :here romacs-link--note :open romacs-link-open-id :title gnosis-link-title :check gnosis-link-check)
+    ("library" :pick library-ui-pick :here library-link-here :open library-follow :title library-link-title :check library-link-check
      :target library-link-id)
     ("gnosis-lecture" :here romacs-link--document :open gnosis-lecture-open :title romacs-link-lecture-title
      :target romacs-link-lecture-file)
@@ -58,7 +60,8 @@
     ("agent" :here romacs-agent-link-here :open romacs-agent-link-open :title romacs-agent-link-title :check romacs-agent-link-check)
     ("mail" :here romacs-mail-link-here :open romacs-mail-link-open :target romacs-mail-link-target)
     ("card" :here gnosis-card-link-here :open gnosis-card-open :target gnosis-card-target :title gnosis-card-title :check gnosis-card-check))
-  "Link operations by scheme.  A missing checker means unknown.")
+  "Link operations by scheme.  A missing checker means unknown.
+A :pick function reads and returns (LINK . TITLE) or signals quit.")
 
 (defconst romacs-link-prefixes
   '("id" "library" "gnosis-lecture" "gnosis-model" "research" "agent" "mail" "card")
@@ -204,14 +207,25 @@ With EXPLAIN, let the view explain an unavailable selection."
       (progn (org-mark-ring-push) (gnosis-nodes-visit id file))
     (org-id-open id arg)))
 
+(defvar romacs-link-pick-result #'car
+  "How to return a picked citation.  Org completion wants the link alone.")
+
+(defun romacs-link--register-picker (type)
+  "Make TYPE's picker available to Org completion."
+  (when-let* ((pick (romacs-link-operation type :pick)))
+    (org-link-set-parameters type :complete
+                             (lambda (&optional _arg) (funcall romacs-link-pick-result (funcall pick))))))
+
 (with-eval-after-load 'org-id
-  (org-link-set-parameters "id" :follow #'romacs-link-open-id))
+  (org-link-set-parameters "id" :follow #'romacs-link-open-id)
+  (romacs-link--register-picker "id"))
 
 (defun romacs-link--org ()
   "Install built-in protocols in Org, except IDs registered separately."
   (dolist (entry romacs-link-types)
     (let ((type (car entry)) (open (plist-get (cdr entry) :open))
           (title (plist-get (cdr entry) :title)))
+      (romacs-link--register-picker type)
       (when (and open (not (equal type "id")))
         (org-link-set-parameters
          type :follow (lambda (path &optional _) (funcall open path))

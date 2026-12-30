@@ -774,21 +774,6 @@ is the Org element being previewed.")
 
 ;;; Internal Functions
 
-(defun org-link--try-special-completion (type)
-  "If there is completion support for link type TYPE, offer it."
-  (let ((fun (org-link-get-parameter type :complete)))
-    (if (functionp fun)
-	(funcall fun)
-      (read-string "Link (no completion support): " (concat type ":")))))
-
-(defun org-link--prettify (link)
-  "Return a human-readable representation of LINK.
-The car of LINK must be a raw link.  The cdr of LINK must be
-either a link description or nil."
-  (let ((desc (or (cadr link) "<no description>")))
-    (concat (format "%-45s" (substring desc 0 (min (length desc) 40)))
-	    "<" (car link) ">")))
-
 (defun org-link--decode-compound (hex)
   "Unhexify Unicode hex-chars HEX.
 E.g. \"%C3%B6\" is the German o-Umlaut.  Note: this function also
@@ -829,28 +814,6 @@ followed by another \"%[A-F0-9]{2}\" group."
 	       (char-to-string (string-to-number byte 16)))
 	     (cdr (split-string hex "%"))
 	     ""))
-
-(defun org-link--fontify-links-to-this-file ()
-  "Fontify links to the current file in `org-stored-links'."
-  (let ((f (buffer-file-name)) a b)
-    (setq a (mapcar (lambda(l)
-		      (let ((ll (car l)))
-			(when (and (string-match "^file:\\(.+\\)::" ll)
-				   (equal f (expand-file-name (match-string 1 ll))))
-			  ll)))
-		    org-stored-links))
-    (when (featurep 'org-id)
-      (setq b (mapcar (lambda(l)
-			(let ((ll (car l)))
-			  (when (and (string-match "^id:\\(.+\\)$" ll)
-				     (equal f (expand-file-name
-					       (or (org-id-find-id-file
-						    (match-string 1 ll)) ""))))
-			    ll)))
-		      org-stored-links)))
-    (mapcar (lambda(l)
-	      (put-text-property 0 (length l) 'face 'font-lock-comment-face l))
-	    (delq nil (append a b)))))
 
 (defun org-link--buffer-for-internals ()
   "Return buffer used for displaying the target of internal links."
@@ -2716,26 +2679,16 @@ METHOD defaults to the value of `org-link-file-path-type'."
 		     (match-end 0))
 	(abbreviate-file-name (expand-file-name filename)))))))
 
+(autoload 'romacs-link-read "romacs-link-read")
+
 ;;;###autoload
 (defun org-insert-link (&optional complete-file link-location description)
-  "Insert a link.  At the prompt, enter the link.
+  "Insert a link, or edit the link and description at point.
 
-Completion can be used to insert any of the link protocol prefixes in use.
-
-The history can be used to select a link previously stored with
-`org-store-link'.  When the empty string is entered (i.e. if you just
-press `RET' at the prompt), the link defaults to the most recently
-stored link.  As `SPC' triggers completion in the minibuffer, you need to
-use `M-SPC' or `C-q SPC' to force the insertion of a space character.
-Completion candidates include link descriptions.
-
-If there is a link under cursor then edit it.
-
-You will also be prompted for a description, and if one is given, it will
-be displayed in the buffer instead of the link.
-
-If there is already a link at point, this command will allow you to edit
-link and description parts.
+Choose a stored link by title, a destination type, or type the target.
+An empty input defaults to the most recently stored link.
+A picker supplies the description unless a region is active.
+For other targets you can edit the description before insertion.
 
 With a `\\[universal-argument]' prefix, prompts for a file to link to.  The \
 file name can be
@@ -2764,18 +2717,12 @@ non-nil, this function will be called with the link target, and
 the result will be the default link description.  When called
 non-interactively, don't allow editing the default description."
   (interactive "P")
-  (let* ((wcf (current-window-configuration))
-	 (origbuf (current-buffer))
-	 (region (when (org-region-active-p)
+  (let* ((region (when (org-region-active-p)
 		   (buffer-substring (region-beginning) (region-end))))
 	 (remove (and region (list (region-beginning) (region-end))))
 	 (desc region)
 	 (link link-location)
-	 (abbrevs org-link-abbrev-alist-local)
-	 (all-prefixes (append (mapcar #'car abbrevs)
-			       (mapcar #'car org-link-abbrev-alist)
-			       (org-link-types)))
-         entry)
+         picked)
     (cond
      (link-location)		      ; specified by arg, just use it.
      ((org-in-regexp org-link-bracket-re 1)
@@ -2795,79 +2742,9 @@ non-interactively, don't allow editing the default description."
       ;; Completing read for file names.
       (setq link (org-link-complete-file complete-file)))
      (t
-      ;; Read link, with completion for stored links.
-      (org-link--fontify-links-to-this-file)
-      (switch-to-buffer-other-window "*Org Links*")
-      (with-current-buffer "*Org Links*"
-        (read-only-mode 1)
-        (let ((inhibit-read-only t)
-              ;; FIXME Duplicate: Also in 'ox.el'.
-              (propertize-help-key
-               (lambda (key)
-                 ;; Add `face' *and* `font-lock-face' to "work
-                 ;; reliably in any buffer", per a comment in
-                 ;; `help--key-description-fontified'.
-                 (propertize key
-                             'font-lock-face 'help-key-binding
-                             'face 'help-key-binding))))
-          (erase-buffer)
-          (insert
-           (apply #'format "Type %s to complete link type, then %s to complete destination.\n"
-                  (mapcar propertize-help-key
-                          (list "TAB" "RET"))))
-	  (when org-stored-links
-            (insert (apply #'format "\nStored links accessible with %s/%s or %s/%s are:\n\n"
-                           (mapcar propertize-help-key
-                                   (list "<up>" "<down>"
-                                         "M-p" "M-n"
-                                         "RET"))))
-	    (insert (mapconcat #'org-link--prettify
-			       (reverse org-stored-links)
-			       "\n"))))
-        (goto-char (point-min)))
-      (when (get-buffer-window "*Org Links*" 'visible)
-        (let ((cw (selected-window)))
-	  (select-window (get-buffer-window "*Org Links*" 'visible))
-	  (with-current-buffer "*Org Links*" (setq truncate-lines t))
-	  (unless (pos-visible-in-window-p (point-max))
-	    (org-fit-window-to-buffer))
-	  (and (window-live-p cw) (select-window cw))))
-      (unwind-protect
-	  ;; Fake a link history, containing the stored links.
-	  (let ((org-link--history
-		 (append (mapcar #'car org-stored-links)
-			 org-link--insert-history)))
-	    (setq link
-		  (org-completing-read
-                   (org-format-prompt "Insert link" (caar org-stored-links))
-		   (append
-		    (mapcar (lambda (x) (concat x ":")) all-prefixes)
-		    (mapcar #'car org-stored-links)
-                    ;; Allow description completion.  Avoid "nil" option
-                    ;; in the case of `completing-read-default' when
-                    ;; some links have no description.
-                    (delq nil (mapcar 'cadr org-stored-links)))
-		   nil nil nil
-		   'org-link--history
-		   (caar org-stored-links)))
-	    (unless (org-string-nw-p link) (user-error "No link selected"))
-	    (dolist (l org-stored-links)
-	      (when (equal link (cadr l))
-		(setq link (car l))))
-	    (when (or (member link all-prefixes)
-		      (and (equal ":" (substring link -1))
-			   (member (substring link 0 -1) all-prefixes)
-			   (setq link (substring link 0 -1))))
-	      (setq link (with-current-buffer origbuf
-			   (org-link--try-special-completion link)))))
-        (when-let* ((window (get-buffer-window "*Org Links*" t)))
-          (quit-window 'kill window))
-	(set-window-configuration wcf)
-	(when (get-buffer "*Org Links*")
-          (kill-buffer "*Org Links*")))
-      (setq entry (assoc link org-stored-links))
-      (or entry (push link org-link--insert-history))
-      (setq desc (or desc (nth 1 entry)))))
+      (pcase-let ((`(,target . ,title) (romacs-link-read)))
+        (setq link target picked title desc (or desc title))
+        (unless (assoc link org-stored-links) (push link org-link--insert-history)))))
 
     (let (new-link)
       (let ((org-link-file-path-type
@@ -2876,7 +2753,7 @@ non-interactively, don't allow editing the default description."
                org-link-file-path-type)))
         (setq new-link (org-link-make-string-for-buffer
                         link (or description desc)
-                        (called-interactively-p 'any))))
+                        (and (not picked) (called-interactively-p 'any)))))
 
       (when (funcall (if (equal complete-file '(64)) 'not 'identity)
                      (not org-link-keep-stored-after-insertion))

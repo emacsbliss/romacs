@@ -15,6 +15,8 @@
 (require 'romacs-list-rows)
 (require 'romacs-truncate)
 
+(defvar-local library-ui-pick-commands nil "Commands of a link picker, nil in an ordinary Library.")
+
 (defun library-ui-results-box (row)
   "The box of ROW when selected, its own: the row left glows a while.
 It is as wide as the search line, and looks as what is selected on Home."
@@ -156,7 +158,7 @@ out again, in a way that takes several times as long for each key."
                  (plist-get item :title) (max 10 (- end (string-width lead)))
                  (plist-get layout :words))))
     (library-ui-results--joined
-     lead (propertize title 'mouse-face 'highlight 'help-echo "Open")
+     lead (propertize title 'mouse-face 'highlight 'help-echo (if library-ui-pick-commands "Insert link" "Open"))
      (list (and place (cons (- place-end (string-width place)) place))
            (and year (cons year-at (library-ui--muted (number-to-string year))))
            (and chips (cons (+ year-at 7) chips))))))
