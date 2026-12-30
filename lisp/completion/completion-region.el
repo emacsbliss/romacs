@@ -9,6 +9,7 @@
 
 (require 'romacs-complete-at-point)
 (defvar romacs-capf--map)
+(defvar romacs-capf--waiting-map)
 
 (defun romacs-capf--here ()
   (and (eq (current-buffer) romacs-capf--source)
@@ -39,13 +40,13 @@
   (pcase (if (eq active owner) event 'obsolete)
     ((or 'obsolete 'occupied) (list phase))
     ((or 'edited 'late) '(stale . retry))
-    ('pending '(stale . wait))
+    ('pending '(waiting . wait))
     ('invalid '(stale . close))
     ('displayed '(shown . keep))
     ('post (if (eq phase 'running) (list phase) '(running . check)))
     ('timer (pcase phase
               ('shown '(running . refit))
-              ('stale '(running . resume))
+              ((or 'waiting 'stale) '(running . resume))
               (_ (list phase))))
     (0 '(stale . close))
     (1 (if opening '(running . take) '(shown . draw)))
@@ -61,18 +62,25 @@
 (defvar completion-region--command nil
   "The command whose source edits have yet to reach post-command.")
 
-(defun completion-region--defer ()
+(defun completion-region--defer (&optional delay)
   (unless completion-region--timer
     (setq completion-region--timer
-          (run-at-time 0.05 nil #'completion-region--wake completion-in-region--data
+          (run-at-time (or delay 0.05) nil #'completion-region--wake completion-in-region--data
                        (if (eq completion-region--phase 'shown) completion-region--field (romacs-capf--input))))))
+
+(defun completion-region-refresh ()
+  (when (eq completion-region--phase 'waiting)
+    (when completion-region--timer (cancel-timer completion-region--timer))
+    (setq completion-region--timer nil)
+    (completion-region--defer)))
 
 (defun completion-region--wake (data field)
   (when (eq data completion-in-region--data)
     (setq completion-region--timer nil)
     (with-current-buffer (window-buffer)
       (cond (completion-region--command (completion-region-step 'occupied))
-            ((or (not (romacs-capf--here)) (equal field (romacs-capf--input)))
+            ((or (not (romacs-capf--here)) (eq completion-region--phase 'waiting)
+                 (equal field (romacs-capf--input)))
              (completion-region-step 'timer))
             ((eq completion-region--phase 'stale) (completion-region--defer))))))
 
@@ -85,7 +93,7 @@
   (unless (or completion-region--command (eq completion-region--phase 'running))
     (completion-region--defer)))
 
-(defun completion-region--match (data field)
+(defun completion-region--match (data field &optional reply)
   (setq romacs-capf--position nil)
   (romacs-capf--return nil)
   (let* ((answer (romacs-capf--compute field))
@@ -94,14 +102,14 @@
          (next (completion-region--next 'running event completion-region--opening)))
     (when (completion-region--current data field)
       (pcase (cdr next)
-        ('wait 'pending)
+        ('wait (unless (eq romacs-complete-loading 'failed) 'pending))
         ('retry 'stale)
-        ('close (when completion-region--opening (message "No match")) nil)
+        ('close (when (or reply completion-region--opening) (message "No match")) nil)
         ('expand (completion-region--expand data field answer))
         ('take (romacs-capf--install answer) (completion-region--take data field))
         ('draw (romacs-capf--install answer) (completion-region--draw data field))))))
 
-(defun completion-region--check (action data field)
+(defun completion-region--check (action data field reply)
   (let* ((start (marker-position (car data)))
          (same (equal field completion-region--field))
          (shown (and same romacs-capf--position))
@@ -115,6 +123,10 @@
         (unless shown (setq completion-region--field nil))
         'stale)
        ((not answer) nil)
+       ((and same romacs-complete-loading)
+        (unless (eq romacs-complete-loading 'failed)
+          (when (and (eq action 'resume) (not romacs-capf--frame)) (romacs-capf--searching))
+          'pending))
        (shown (or (= romacs-capf--position start) (completion-region--draw data field)))
        (t
         (when (eq (car-safe answer) completion-in-region--capf)
@@ -124,7 +136,7 @@
             (setq romacs-capf--properties props)))
         (when (<= (point) (cadr data))
           (setq completion-region--field (romacs-capf--input))
-          (romacs-capf--with-table (completion-region--match data completion-region--field))))))))
+          (romacs-capf--with-table (completion-region--match data completion-region--field reply))))))))
 
 (defun completion-region--finish (data outcome)
   "Commit OUTCOME only to the region that began this step."
@@ -135,11 +147,15 @@
       ('wait
        ;; A reply may offer a sole match but must never edit on its own.
        (setq completion-region--phase (car next) completion-region--opening nil)
-       (romacs-popup-hide romacs-capf--card))
+       (internal-pop-keymap romacs-capf--map 'overriding-terminal-local-map)
+       (romacs-capf--waiting)
+       (unless romacs-capf--frame (completion-region--defer 0.3)))
       ('retry
        (setq completion-region--phase (car next))
        (completion-region--defer))
-      ('keep (setq completion-region--phase (car next) completion-region--opening nil)))))
+      ('keep
+       (internal-push-keymap romacs-capf--map 'overriding-terminal-local-map)
+       (setq completion-region--phase (car next) completion-region--opening nil)))))
 
 (defun completion-region-step (event)
   "Run one EVENT, including the lifetime check, under the same session guard."
@@ -159,7 +175,7 @@
                               ('match (romacs-capf--setup data field))
                               ('refit (completion-region--draw data field))
                               ('take (completion-region--take data field))
-                              (_ (completion-region--check action data field))))))
+                              (_ (completion-region--check action data field (eq phase 'waiting)))))))
               (setq outcome
                     (cond ((eq result 'stale) 'late)
                           ((not (completion-region--current data (if result completion-region--field field))) 'edited)
@@ -249,6 +265,8 @@
 (defun romacs-capf--close ()
   (with-current-buffer (if (buffer-live-p romacs-capf--source) romacs-capf--source (current-buffer))
     (romacs-capf--hooks nil)
+    (kill-local-variable 'romacs-complete-loading)
+    (internal-pop-keymap romacs-capf--waiting-map 'overriding-terminal-local-map)
     (when completion-region--timer (cancel-timer completion-region--timer))
     (setq romacs-capf--window nil romacs-capf--source nil completion-region--field nil
           romacs-capf--frame nil completion-region--opening nil completion-region--timer nil completion-region--phase nil
@@ -306,7 +324,9 @@
 
 (defvar-keymap romacs-capf--map
   "C-n" #'romacs-capf-next "<down>" #'romacs-capf-next
-  "C-p" #'romacs-capf-previous "<up>" #'romacs-capf-previous
+  "C-p" #'romacs-capf-previous "<up>" #'romacs-capf-previous)
+
+(defvar-keymap romacs-capf--waiting-map
   "TAB" #'romacs-capf-accept "<tab>" #'romacs-capf-accept
   "C-g" #'romacs-capf-cancel "<escape>" #'romacs-capf-cancel)
 
@@ -359,8 +379,8 @@
     (use-local-map romacs-capf--mouse-map)
     (setq-local romacs-layer-choice t
                 face-remapping-alist '((shadow romacs-ui-muted)
-                                       (completions-annotations romacs-ui-muted italic)
-                                       (romacs-complete-group-title romacs-ui-muted italic)
+                                       (completions-annotations romacs-ui-muted)
+                                       (romacs-complete-group-title romacs-ui-muted)
                                        (romacs-complete-directory romacs-ui-muted)
                                        (romacs-complete-multiline romacs-ui-muted))
                 truncate-lines t cursor-type nil mode-line-format nil
@@ -368,7 +388,7 @@
   (let ((completion-in-region-mode-predicate (or completion-in-region-mode-predicate #'always)))
     (completion-in-region-mode 1))
   (when (eq data (romacs-capf--here))
-    (internal-push-keymap romacs-capf--map 'overriding-terminal-local-map)
+    (internal-push-keymap romacs-capf--waiting-map 'overriding-terminal-local-map)
     (when (completion-region--current data field) (completion-region--match data field))))
 
 (defun romacs-complete-at-point (start end table &optional pred)

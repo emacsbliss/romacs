@@ -195,6 +195,8 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
   (setq cand (romacs-complete--display-string cand)
         prefix (romacs-complete--display-string (or prefix ""))
         suffix (romacs-complete--display-string (or suffix "")))
+  (when (and column (> (string-width prefix) column))
+    (setq prefix (concat (romacs-truncate (string-trim-right prefix) (max 0 (- column 2)) ?\s) "  ")))
   (let ((room (max 1 (- width (or indent 0) (string-width prefix)))))
     ;; File rows share the space with attributes.  Other annotations give
     ;; way to the name and are clipped at the right edge.

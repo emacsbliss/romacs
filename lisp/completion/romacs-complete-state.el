@@ -132,7 +132,8 @@ The value should lie between 0 and romacs-complete-count/2."
   "Non-nil while the completion table awaits matches for this input.
 An asynchronous reader can set this to the pending request to suppress
 the no-match note.  On reply or error for that request, clear it and
-call `romacs-complete-refresh' on the buffer.")
+call `romacs-complete-refresh' on the buffer.  Use `failed' instead of
+nil for an error already reported.  The region clears this on exit.")
 
 (defun romacs-complete--unmatched-p ()
   "Whether an empty result merits a note for the current query."
@@ -216,7 +217,8 @@ Point is at the line's end.  Include the icon indent and depth indicator."
 
 (defun romacs-complete--completions (str pt table pred field history)
   "Return (CANDIDATES BASE HIGHLIGHT) for STR at PT in TABLE with PRED."
-  (let* ((ties (and history (not (romacs-complete--metadata-get 'display-sort-function))
+  (let* ((completion-styles (or (romacs-complete--metadata-get 'completion-styles) completion-styles))
+         (ties (and history (not (romacs-complete--metadata-get 'display-sort-function))
                     (not (romacs-complete--metadata-get 'cycle-sort-function))))
          (romacs-fzf--snapshot-order
           (and ties (functionp table)

@@ -74,9 +74,21 @@
           (list (romacs-capf--left root (- x border) (+ (* 2 border) (* columns (frame-char-width root))))
                 (if down bottom top) columns count line border))))))
 
+(defun romacs-capf--waiting ()
+  "Leave old rows visible but remove their selection and highlight."
+  (when romacs-capf--frame
+    (with-current-buffer romacs-capf--card
+      (set-text-properties (point-min) (point-max) '(face romacs-ui-muted)))))
+
+(defun romacs-capf--searching ()
+  (when-let* ((room (romacs-capf--room)))
+    (setq romacs-capf--frame
+          (with-current-buffer romacs-capf--card
+            (romacs-capf--paint room (list nil (propertize "Searching…\n" 'face 'romacs-ui-muted)) nil)))))
+
 (defun romacs-capf--paint (room rows held)
   (pcase-let* ((`(,left ,edge ,columns ,count ,line ,border) room)
-               (layout (romacs-complete--arrange-candidates rows count romacs-complete--index
+               (layout (romacs-complete--arrange-candidates rows count (or romacs-complete--index -1)
                                                              (- columns 2) 0 nil (and held romacs-capf--titles)))
                (lines (cddr layout))
                (height (length lines))

@@ -139,6 +139,7 @@ header entries for insertion, mapped back to addresses for display."
       (pcase action
         ('metadata
          `(metadata (category . romacs-mail-address)
+                    (completion-styles romacs-mail-address--style)
                     (display-sort-function . identity)
                     (affixation-function
                      . ,(lambda (cands)

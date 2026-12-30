@@ -26,6 +26,21 @@
                    ((symbol-function 'romacs-popup-hide) (lambda (buffer) (when (eq buffer (car shown)) (setq shown nil)))))
            (unwind-protect (progn ,@body) (romacs-capf-cancel)))))))
 
+(ert-deftest romacs-capf-pending-keeps-source-motion ()
+  (romacs-capf-tests--with-source
+    (insert "a\nnext")
+    (goto-char 2)
+    (setq completion-at-point-functions
+          (list (lambda () (list 1 2 (lambda (_ _ action)
+                                       (when (eq action t) (setq-local romacs-complete-loading t))
+                                       nil)))))
+    (execute-kbd-macro (kbd "C-M-i"))
+    (should completion-in-region-mode)
+    (should-not shown)
+    (execute-kbd-macro (kbd "C-n"))
+    (should (= (line-number-at-pos) 2))
+    (should-not romacs-complete-loading)))
+
 (ert-deftest romacs-capf-choose-in-place ()
   (romacs-capf-tests--with-source
     (split-window-right)
