@@ -13,6 +13,8 @@ import re
 import subprocess
 
 PREFIX = 'ERT-SCOREBOARD '
+SUCCESS = ('pass', 'skip', 'empty')
+NOTHING = dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0)
 DIAGNOSTICS = {'condition': str, 'backtrace': str, 'truncated': bool}
 SUMMARY = re.compile(
     r'^Ran (\d+) tests, (\d+) results as expected, (\d+) unexpected'
@@ -90,6 +92,32 @@ def unexpected(results: dict, output: str):
             detail = {k: row[k] for k in DIAGNOSTICS if k in row}
             reason = row.get('condition') or conditions.get(name) or f"unexpected {row['outcome']}"
             yield dict(test=name, outcome=row['outcome'], reason=reason, **detail)
+
+
+def json_summary(results, files, counts, elapsed, slow, code, fault, shown, module_files) -> dict:
+    """Describe completed and interrupted files without exposing protocol lines."""
+    completed = {r['path'] for r in results}
+    unstarted = [str(shown(p)) for p in files if p not in completed]
+    rows, failures = [], []
+    for result in results:
+        path = str(shown(result['path']))
+        row = dict(file=path, counts={k: result[k] for k in NOTHING})
+        row.update({k: result[k] for k in ('status', 'reason', 'elapsed', 'log') if k in result})
+        if result['status'] not in SUCCESS and 'log' not in row:
+            tail = '\n'.join(l for l in result.get('output', '').split('\n') if not l.startswith(PREFIX)).strip()
+            if tail:
+                row['output'] = tail[-4000:]
+        rows.append(row)
+        failures.extend(dict(file=path, **item) for item in result.get('failures', ()))
+    verdict = {0: 'passed', 1: 'failed', 2: 'incomplete'}.get(code, 'interrupted')
+    if code == 2 and not fault:
+        fault = next((r['reason'] for r in results if r.get('log_error')), None)
+    return dict(verdict=verdict, exit=code, partial=bool(verdict == 'interrupted' or unstarted),
+                reason=fault, counts=counts, elapsed=elapsed,
+                selected_files=len(files), completed_files=len(rows), files=rows, failures=failures,
+                unstarted_files=unstarted,
+                module_files=module_files,
+                slow=[dict(file=str(shown(p)), test=name, cpu=cpu) for cpu, name, p in slow])
 
 
 def _summary(native_summary, results, returncode, require):
