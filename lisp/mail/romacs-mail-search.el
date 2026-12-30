@@ -297,10 +297,11 @@ the list, for which mail it is; while a search is asked, once it is answered."
 as it was asked, but where that was just done."
   (dolist (buf (buffer-list))
     (with-current-buffer buf
-      (when (and (derived-mode-p 'romacs-mail-search-mode) (not (romacs-mail-view-asked-p "search")))
-        (pcase (romacs-mail-search-state-wanted romacs-mail-search--state)
-          ((and `(,_ ,_ ,(pred identity)) typed) (apply #'romacs-mail-search--run typed))
-          ((or (pred identity) (guard (romacs-desktop-view-recipe))) (romacs-mail-search-refresh)))))))
+      (when (derived-mode-p 'romacs-mail-search-mode)
+        (pcase (romacs-mail-search-core-replay romacs-mail-search--state
+                                                (romacs-mail-view-asked-p "search") (romacs-desktop-view-recipe))
+          ('refresh (romacs-mail-search-refresh))
+          ((and (pred consp) typed) (apply #'romacs-mail-search--run typed)))))))
 (add-hook 'romacs-mail-changed-functions #'romacs-mail-search--on-changed)
 (add-hook 'romacs-mail-status-functions #'romacs-mail-search--on-status)
 (add-hook 'romacs-mail-reconnect-functions #'romacs-mail-search--on-reconnect)
@@ -392,7 +393,7 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
          (wanting (romacs-mail-search-state-wanting romacs-mail-search--state (list whole filter nil))))
     (when (and had-view romacs-mail-search--source)
       (romacs-list-rows-show romacs-mail-search--source))
-    (if (and (romacs-mail-search-state-settled-p wanting) (not (romacs-mail-search-state-partial wanting)))
+    (if (romacs-mail-search-core-reuse-p wanting)
         (progn (romacs-mail-search--become (romacs-mail-search-state-taken wanting))
                (romacs-mail-point-chosen))
       (romacs-mail-search--run whole filter)
