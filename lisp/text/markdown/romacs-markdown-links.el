@@ -189,15 +189,17 @@ link openers never switch windows a second time."
     (funcall fn)))
 
 (defun romacs-markdown--open-document (path page other-window)
-  "Open document PATH at physical PAGE via `documents-open-link'.
+  "Open document PATH at physical PAGE, nil if PATH includes it.
 Select another window first when OTHER-WINDOW is non-nil."
   (require 'documents)
   (romacs-markdown--in-target-window
    other-window
-   (lambda () (documents-open-link (format "%s::%d" path page)))))
+   (lambda () (documents-open-link (if page (format "%s::%d" path page) path)))))
 
 (defun romacs-markdown--open-scheme (dest other-window)
   "Open a registered DEST in OTHER-WINDOW if requested.  Report acceptance."
+  (when (string-prefix-p "conversation://" dest)
+    (setq dest (concat "agent:" (substring dest (length "conversation://")))))
   (when-let* ((parts (romacs-link-split dest))
               (type (car parts))
               (open (romacs-link-operation type :open)))
@@ -277,8 +279,7 @@ Runs `romacs-markdown-follow-link-functions' first.  Opens `file://'
 URLs and local paths (resolved against BASE-DIR or `default-directory')
 in Romacs, jumping to `#page=N' via `documents-open-link' or `#L<N>' /
 `:LINE[:COL]' anchors; dispatches registered URI schemes through
-`romacs-link-types' (`id:', `library:', `gnosis-lecture:',
-`gnosis-model:'); opens other URI schemes with `browse-url'.  Uses
+`romacs-link-types' and opens other URI schemes with `browse-url'.  Uses
 another window when OTHER-WINDOW is non-nil."
   (when (string-empty-p dest)
     (user-error "No definition for this link"))
@@ -289,6 +290,8 @@ another window when OTHER-WINDOW is non-nil."
         (if (eq (car parts) :page)
             (romacs-markdown--open-document (cadr parts) (cddr parts) other-window)
           (romacs-markdown--open-file (car parts) (cadr parts) (cddr parts) other-window))))
+     ((string-prefix-p "docview:" dest)
+      (romacs-markdown--open-document (substring dest 8) nil other-window))
      ((romacs-markdown--open-scheme dest other-window))
      ((string-match-p "\\`[a-zA-Z][a-zA-Z0-9+.-]*://" dest) (browse-url dest))
      ((when-let* ((colon (romacs-markdown--split-file-line-col dest base-dir)))
@@ -356,57 +359,19 @@ With prefix argument COPY, also copy the destination to the kill ring."
 (put 'romacs-markdown-inspect-link 'completion-predicate
      #'romacs-markdown--link-display-managed-p)
 
-(defun romacs-markdown--skip-code-span (raw pos len)
-  "Advance past a CommonMark code span at POS in RAW (length LEN)."
-  (let ((ticks 0) (i pos))
-    (while (and (< i len) (= (aref raw i) ?\`))
-      (setq ticks (1+ ticks) i (1+ i)))
-    (let ((j i) (closed nil))
-      (while (and (< j len) (not closed))
-        (if (/= (aref raw j) ?\`)
-            (setq j (1+ j))
-          (let ((run 0))
-            (while (and (< (+ j run) len) (= (aref raw (+ j run)) ?\`))
-              (setq run (1+ run)))
-            (setq j (+ j run))
-            (when (= run ticks) (setq closed j)))))
-      (or closed i))))
-
 (defun romacs-markdown--escape-label (label)
-  "Escape unmatched `]' characters outside code spans in LABEL."
-  (let ((i 0) (len (length label)) (depth 0) (out nil))
-    (while (< i len)
-      (let ((ch (aref label i)))
-        (cond
-         ((= ch ?\\)
-          (push (substring label i (min (+ i 2) len)) out)
-          (setq i (+ i 2)))
-         ((= ch ?\`)
-          (let ((next (romacs-markdown--skip-code-span label i len)))
-            (push (substring label i next) out)
-            (setq i next)))
-         ((= ch ?\[)
-          (setq depth (1+ depth) i (1+ i))
-          (push "[" out))
-         ((= ch ?\])
-          (push (if (> depth 0) (progn (setq depth (1- depth)) "]") "\\]") out)
-          (setq i (1+ i)))
-         (t
-          (push (char-to-string ch) out)
-          (setq i (1+ i))))))
-    (apply #'concat (nreverse out))))
+  "Protect LABEL as literal text if its own markup interferes with a link."
+  (replace-regexp-in-string (rx (any "[]\\<>&`")) (lambda (ch) (concat "\\" ch)) label t t))
 
 (defun romacs-markdown--encode-dest (dest)
-  "Encode DEST for CommonMark inline link syntax so it round-trips verbatim."
-  (let* ((escaped (replace-regexp-in-string
-                   "\\\\\\([!\"#$%&'()*+,-./:;<=>?@\\[\\\\\\]^_`{|}~]\\)"
-                   "\\\\\\\\\\1" dest))
-         (escaped (replace-regexp-in-string
-                   "&\\(\\(?:[a-zA-Z0-9]+\\|#[0-9]+\\|#[xX][0-9a-fA-F]+\\);\\)"
-                   "\\\\&\\1" escaped)))
-    (if (string-match-p "[ \t\n()]" escaped)
-        (concat "<" escaped ">")
-      escaped)))
+  "Protect CommonMark delimiters and entity references in DEST."
+  (let ((escaped (replace-regexp-in-string
+                  (rx (or (any "\\<>") cntrl (seq "&" (one-or-more (any alnum "#")) ";")))
+                  (lambda (ch)
+                    (if (string-match-p "[[:cntrl:]]" ch) (format "&#%d;" (aref ch 0))
+                      (concat "\\" ch)))
+                  dest t t)))
+    (if (string-match-p "[ \t\n()]" escaped) (concat "<" escaped ">") escaped)))
 
 (defun romacs-markdown--autolink-dest-p (dest)
   "Return non-nil when DEST is valid as a CommonMark `<...>' autolink."

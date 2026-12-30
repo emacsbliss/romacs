@@ -167,6 +167,16 @@ Return the PNG path, fitting its longest edge within
             (gnosis-lecture--picture file page narrow output)))))
     output))
 
+(defvar-local gnosis-lecture--original nil
+  "Original file of a visited lecture.")
+
+(defun gnosis-lecture-here ()
+  "Cite a visited lecture at its current page or its original image."
+  (when (and buffer-file-name (equal buffer-file-name gnosis-lecture--original))
+    (let ((page (and (derived-mode-p 'documents-mode) (documents-current-page))))
+      (cons (concat "gnosis-lecture:" (gnosis-lecture--path buffer-file-name page))
+            (concat (file-name-nondirectory buffer-file-name) (and page (format ", p. %d" page)))))))
+
 (defun gnosis-lecture-open (path &optional _argument validate)
   "Open original lecture or document link PATH at its physical page.
 Missing external originals are media errors; managed illustrations remain
@@ -189,7 +199,8 @@ documents.  Call optional VALIDATE through navigation before changing the page."
             ((derived-mode-p 'documents-mode) (documents-goto-page page))
             (t (signal 'gnosis-lecture-error
                        '("Document source requires the document viewer or pdf-tools")))))
-    (when validate (funcall validate))))
+    (when validate (funcall validate))
+    (setq gnosis-lecture--original buffer-file-name)))
 
 (defun gnosis-lecture-open-item (id fields validate)
   "Visit Library ID at FIELDS for a review guarded by VALIDATE.
@@ -223,7 +234,7 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
   (pcase (romacs-link-split link)
     (`("library" . ,path)
      (when-let* ((parts (library-link-parts path t))
-                 (id (car parts)) (title (or (library-link-title path) id)))
+                 (id (car parts)) (title (or (org-string-nw-p (library-link-title path)) id)))
        (list (concat "Source: " title (and (cdr parts) (concat " · " (cdr parts))))
              'library id (cdr parts))))
     (`("gnosis-model" . ,path)
@@ -233,7 +244,11 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
          (when-let* ((target (romacs-link-lecture path)))
            (gnosis-lecture--choice target path))
        (when-let* ((target (ignore-errors (gnosis-lecture--docview-target path))))
-         (gnosis-lecture--choice target nil))))))
+         (gnosis-lecture--choice target nil))))
+    (`(,type . ,path)
+     (when (and (not (equal type "id")) (romacs-link-operation type :open))
+       (let ((title (romacs-link-operation type :title)))
+         (list (or (and title (org-string-nw-p (funcall title path))) link) 'link type path))))))
 
 (defun gnosis-lecture--choice (target path)
   "Label TARGET, keeping PATH for navigation."
@@ -262,6 +277,7 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
   "Visit source TARGET at its authored place.
 Pass VALIDATE to the document navigation."
   (pcase target
+    (`(link ,type ,path) (funcall (romacs-link-operation type :open) path))
     (`(model . ,path) (funcall (romacs-link-operation "gnosis-model" :open) path))
     (`(lecture . ,path) (gnosis-lecture-open path nil validate))
     (`(library ,id ,fields) (gnosis-lecture-open-item id fields validate))

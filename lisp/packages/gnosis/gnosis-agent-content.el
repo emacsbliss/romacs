@@ -30,6 +30,7 @@
 ;;; Code:
 
 (require 'gnosis-agent)
+(require 'gnosis-card)
 (require 'gnosis-nodes)
 (require 'json)
 (require 'org-element)
@@ -46,13 +47,6 @@
   (let ((db (gnosis--ensure-db)))
     (or (gethash db gnosis-agent-content--owners)
         (puthash db (gnosis-scheduler-event-id) gnosis-agent-content--owners))))
-
-(defun gnosis-agent-content--id (id)
-  "Validate canonical decimal string ID and return its SQLite integer."
-  (unless (and (stringp id) (string-match-p "\\`\\(?:0\\|-?[1-9][0-9]*\\)\\'" id)
-               (<= -9223372036854775808 (string-to-number id) 9223372036854775807))
-    (user-error "Thema ID must be a canonical decimal string within SQLite range"))
-  (string-to-number id))
 
 (defun gnosis-agent-content--strings (values)
   "Validate VALUES as a vector of nonempty strings; return a fresh list."
@@ -138,7 +132,7 @@ Return (THEMATA EXTRAS TAGS LINKS) hash tables keyed by integer ID."
                    (dec-links (sort (mapcar (lambda (r) (gnosis-sqlite--decode (car r)))
                                             raw-links)
                                     #'string<)))
-        (list :id (number-to-string id) :status "found" :type type
+        (list :id (number-to-string id) :link (format "card:%d" id) :status "found" :type type
               :revision revision
               :question question :recall-question (substring-no-properties rendered)
               :answers (vconcat answer) :hypothesis (vconcat hypothesis)
@@ -173,7 +167,7 @@ contains choices; model/image hypothesis retains its native field strings.
 The :owner identifies the exact open connection, not just its filename."
   (unless (and (vectorp ids) (<= (length ids) 500))
     (user-error "Provide a vector of at most 500 IDs"))
-  (let ((numbers (mapcar #'gnosis-agent-content--id ids)))
+  (let ((numbers (mapcar #'gnosis-card-id ids)))
     (gnosis-sqlite-with-transaction (gnosis--ensure-db)
       (list :api-version 1 :owner (gnosis-agent-content--owner)
             :items (vconcat (gnosis-agent-content--records (gnosis--ensure-db) numbers))))))
@@ -221,7 +215,7 @@ LIMIT bounds returned records, not the number of calls required."
   (gnosis-sqlite-with-transaction (gnosis--ensure-db)
     (let* ((scope (list :kind "themata" :text text :tag tag :source-id source-id))
            (start (gnosis-agent-content--page-start cursor scope limit))
-           (after (and start (gnosis-agent-content--id start)))
+           (after (and start (gnosis-card-id start)))
            (case-fold-search nil)
            items done)
       ;; Bound decoded work even for no matches; one spare row proves more.
@@ -340,7 +334,7 @@ No buffer names, input text or grading results are exposed."
                                (equal gnosis-review--running
                                       (gnosis-review-state-session-id gnosis-review--state)))
                       (when-let* ((id (car (gnosis-review-state-remaining gnosis-review--state))))
-                        (list (list :id (number-to-string id)
+                        (list (list :id (number-to-string id) :link (format "card:%d" id)
                                     :session-id gnosis-review--running
                                     :mode (symbol-name (gnosis-review-state-mode gnosis-review--state))
                                     :phase (if gnosis-review--feedback "feedback" "answering")))))))))
@@ -415,7 +409,7 @@ Refuse ambiguous markup rather than rewriting unrelated authored prose."
 (defun gnosis-agent-content--change (change)
   "Validate CHANGE and return its exact proposed content receipt."
   (gnosis-agent-content--check-change change)
-  (let* ((id (gnosis-agent-content--id (plist-get change :id)))
+  (let* ((id (gnosis-card-id (plist-get change :id)))
          (add (gnosis-agent-content--strings (or (plist-get change :add-tags) [])))
          (remove (gnosis-agent-content--strings (or (plist-get change :remove-tags) [])))
          (sources (or (plist-get change :add-sources) []))
@@ -443,7 +437,7 @@ Refuse ambiguous markup rather than rewriting unrelated authored prose."
                              (mapconcat (lambda (s)
                                           (format "\n[[id:%s][%s]]" (romacs-link-node-id (plist-get s :id))
                                                   (plist-get s :label))) sources ""))))
-        (list :id (number-to-string id) :status "ready" :before before
+        (list :id (number-to-string id) :link (format "card:%d" id) :status "ready" :before before
               :tags (vconcat tags) :question question :parathema text :sources (vconcat proofs)
               :source-ids (vconcat (sort (seq-union links add-ids) #'string<)))))))
 
@@ -493,7 +487,7 @@ service; callers decide whether the shown plan is approved."
         (user-error "Organization preview changed; preview again"))
       (cl-mapc
        (lambda (change item)
-         (let ((id (gnosis-agent-content--id (plist-get item :id))))
+         (let ((id (gnosis-card-id (plist-get item :id))))
            (gnosis-agent-content--check-edit id (plist-get change :revision))
            (gnosis-modify-thema-tags
             (list id) (append (plist-get change :add-tags) nil)

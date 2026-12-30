@@ -356,8 +356,11 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
   "Major mode for a chat's floating glass composer."
   (buffer-enable-undo)
   (romacs-agent-complete-ui-setup)
-  (setq-local truncate-lines nil
-              word-wrap t nobreak-char-display nil
+  (setq-local romacs-agent-link-function
+              (lambda ()
+                (when (buffer-live-p romacs-agent-composer--chat)
+                  (with-current-buffer romacs-agent-composer--chat (romacs-agent-link-here))))
+              truncate-lines nil word-wrap t nobreak-char-display nil
               cursor-type '(bar . 2)
               left-margin-width 1
               right-margin-width 1

@@ -66,6 +66,14 @@
     (user-error "That thread left the board. Move to a row or refresh to select it"))
   (romacs-list-row))
 
+(defun romacs-agent-board-link ()
+  "Cite a recorded thread, without loading its history."
+  (when-let* (((eq (or romacs-agent-board--drawn-source romacs-agent-board-source) romacs-agent-log-local))
+              (row (romacs-agent-board--selected-row))
+              (summary (plist-get row :summary)))
+    (cons (concat "agent:" (romacs-agent-summary-id summary))
+          (romacs-agent-summary-title summary))))
+
 (defun romacs-agent-board--session ()
   "The session on this item, to act on."
   (romacs-agent-board--acting)
@@ -600,6 +608,7 @@ it, and how full the thread's context is."
   "M-RET" #'romacs-agent-board-toggle-settled
   "q" #'romacs-agent-board-close
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
+  "C-x M-l" #'romacs-link-copy "C-x M-b" #'romacs-link-backlinks
   "C-x C-a a" #'romacs-agent-board-close
   "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open)
 
@@ -619,6 +628,7 @@ it, and how full the thread's context is."
   romacs-agent-board-interrupt "Interrupt" romacs-agent-board-stop "Stop"
   :group "Settle" romacs-agent-board-settle "Settle session"
   romacs-agent-board-settle-finished "Settle finished" romacs-agent-board-undo-settle "Undo settle"
+  :group "Links" romacs-link-copy "Copy link" romacs-link-backlinks "Backlinks"
   :group "Board" romacs-agent-board-filter "Filter"
   romacs-agent-board-toggle-settled "Show active or settled"
   :group "Projects" romacs-agent-board-next-project "Next" romacs-agent-board-previous-project "Previous"
@@ -628,6 +638,7 @@ it, and how full the thread's context is."
 \\{romacs-agent-board-mode-map}"
   :interactive nil
   (setq-local cursor-type nil
+              romacs-agent-link-function #'romacs-agent-board-link
               desktop-save-buffer #'romacs-desktop-view-save
               revert-buffer-function #'romacs-agent-board--revert
               mode-line-format '((:eval (romacs-agent-board--footer)))
