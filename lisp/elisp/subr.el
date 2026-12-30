@@ -3734,7 +3734,7 @@ causes it to evaluate `help-form' and display the result."
         ;; Display the on screen keyboard if it exists.
         (frame-toggle-on-screen-keyboard (selected-frame) nil)
 	(setq char (let ((inhibit-quit inhibit-keyboard-quit))
-		     (romacs-key-or-latin (rmc-read-key prompt) (lambda (key) (memq key chars)))))
+		     (romacs-key-or-latin (rmc-read-key prompt (mapcar #'list chars)) (lambda (key) (memq key chars)))))
 	(cond
 	 ((not (numberp char)))
 	 ((memq char chars)
@@ -4135,7 +4135,7 @@ like) while `y-or-n-p' is running)."
                   (let ((cursor-in-echo-area t))
                     (when minibuffer-auto-raise
                       (raise-frame (window-frame (minibuffer-window))))
-                    (rmc-read-key prompt (rmc-yes-no-choices) (not (memq answer scroll-actions))))))
+                    (rmc-read-key prompt (rmc-yes-no-choices query-replace-map 'act 'skip) (not (memq answer scroll-actions))))))
             (setq key (romacs-key-or-latin key (lambda (key) (lookup-key query-replace-map (vector key) t)))
                   answer (lookup-key query-replace-map (vector key) t))
             (cond
@@ -4182,7 +4182,7 @@ like) while `y-or-n-p' is running)."
                     (when (fboundp 'set-text-conversion-style)
                       (set-text-conversion-style text-conversion-style))
                     (rmc-read-answer
-                     prompt (rmc-yes-no-choices)
+                     prompt (rmc-yes-no-choices keymap #'y-or-n-p-insert-y #'y-or-n-p-insert-n)
                      (lambda (asked)
                        (read-from-minibuffer asked nil keymap nil (or y-or-n-p-history-variable t)))))))
         (setq answer (if (member str '("y" "Y")) 'act 'skip)))))

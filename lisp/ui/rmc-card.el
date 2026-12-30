@@ -118,18 +118,28 @@ numbers a little past one that does not fit may."
           (if (funcall fits middle) (setq low middle) (setq high middle))))
       (or (seq-find fits (number-sequence (min (1- most) (+ low rmc--most-near)) (1+ low) -1)) low))))
 
-(defun rmc--cut-for-toast (prompt)
+(defun rmc--whole-in-toast-p (prompt)
+  "Whether a toast has a room that says all of PROMPT."
+  (seq-some (lambda (room) (apply #'rmc--told-p prompt prompt room)) (rmc--toast-rooms)))
+
+(defun rmc--keys-lost-p (prompt choices)
+  "Whether PROMPT is cut and its end, which stays, does not name all CHOICES.
+Not counted are the keys that a text has no letter for."
+  (when (and choices (not (rmc--whole-in-toast-p prompt)))
+    (let* ((at (string-match-p rmc--keys-regexp prompt)) (end (and at (append (substring prompt at) nil))))
+      (seq-some (lambda (choice) (and (characterp (car choice)) (> (car choice) ?\s) (/= (car choice) ?\d) (not (memq (car choice) end)))) choices))))
+
+(defun rmc--cut-for-toast (prompt help)
   "PROMPT, or as much of its start and end as its toast holds with its keys.
-What is cut names the key of the help too."
-  (let ((rooms (rmc--toast-rooms)))
-    (if (seq-some (lambda (room) (apply #'rmc--told-p prompt prompt room)) rooms) prompt
-      (pcase-let* ((`(,columns ,rows . ,more) (car (last rooms))) (at (string-match-p rmc--keys-regexp prompt))
-                   (question (substring prompt 0 at)) (keys (if at (substring prompt at) " ")) (key (key-description (vector help-char)))
-                   (help (if (string-search key keys) "" (propertize key 'face 'help-key-binding)))
-                   (fits (lambda (text) (apply #'rmc--fits-p text columns rows more)))
-                   (ends (or (seq-find fits `(,@(unless (equal help "") (list (concat keys help " help ") (concat keys help " "))) ,keys)) keys))
-                   (cut (lambda (width) (concat (rmc--cut question width columns) ends))))
-        (funcall cut (rmc--most (lambda (width) (funcall fits (funcall cut width))) (min (string-width question) (* columns rows))))))))
+What is cut names the key HELP too, if not nil."
+  (if (rmc--whole-in-toast-p prompt) prompt
+    (pcase-let* ((`(,columns ,rows . ,more) (car (last (rmc--toast-rooms)))) (at (string-match-p rmc--keys-regexp prompt))
+                 (question (substring prompt 0 at)) (keys (if at (substring prompt at) " ")) (key (if help (key-description (vector help)) ""))
+                 (help (if (string-search key keys) "" (propertize key 'face 'help-key-binding)))
+                 (fits (lambda (text) (apply #'rmc--fits-p text columns rows more)))
+                 (ends (or (seq-find fits `(,@(unless (equal help "") (list (concat keys help " help ") (concat keys help " "))) ,keys)) keys))
+                 (cut (lambda (width) (concat (rmc--cut question width columns) ends))))
+      (funcall cut (rmc--most (lambda (width) (funcall fits (funcall cut width))) (min (string-width question) (* columns rows)))))))
 
 (defun rmc--measured (rows line)
   "ROWS, each taller than LINE pixels with its height in the property `rmc-lines'."
@@ -295,13 +305,26 @@ It has COLUMNS, or those of now, and with ROWS those rows and HEIGHT pixels."
     (and (or (not rows) (and (<= (string-width said) (* columns rows)) (rmc--fits-p said columns rows height)))
          (rmc--says-p (romacs-layer--toast-text asked columns (1+ (length asked))) said))))
 
+(defun rmc--names-p (question choices)
+  "Whether QUESTION, laid out, names all CHOICES, in capitals or not."
+  (let ((case-fold-search t))
+    (seq-every-p (lambda (choice) (string-match-p (concat "\u00a0" (regexp-quote (cadr choice))) question)) choices)))
+
+(defun rmc--help-by (help question)
+  "HELP, as in `rmc--card', by QUESTION, or nil for one that says it all.
+With a text it is without choices that have a name alone, which QUESTION says."
+  (pcase-let ((`(,prompt ,choices . ,text) help))
+    (if (and text (not (seq-some #'caddr choices)) (or (not question) (rmc--names-p question choices))) `(,prompt nil . ,text)
+      help)))
+
 (defun rmc--draw-card (buffer)
   "Show BUFFER's `rmc--card' by the question, or hide it.
 A question in the prompt is alone by a page that tells every choice
 \(`rmc--card-tells-p').  By another it says them: their names where that leaves
 the card a row, else their keys.  With no room for a card or on an error it is
 full.  The card says it whole where it is cut."
-  (pcase-let* ((card (buffer-local-value 'rmc--card buffer)) (`((,prompt . ,rest) ,_ ,page ,say) card) (stands nil)
+  (pcase-let* ((`(,help ,_ ,page ,say) (buffer-local-value 'rmc--card buffer)) (stands nil)
+               (`(,prompt . ,rest) (rmc--help-by help (and (cadr help) (cddr help) (funcall say 'named))))
                ;; Its text starts under the question's.
                (romacs-popup-look `((card :radius 8 :padding ,romacs-layer--toast-padding :interaction passive) . ,romacs-popup-look))
                (plan (lambda (how)

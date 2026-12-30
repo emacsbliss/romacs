@@ -185,11 +185,32 @@ texts of its toast at the first key and of its card, nil for none."
                      (2 24 "\\`\\[.*Proceed\\?  y · n · C-h *\\'" y-or-n-p ,rmc-help-form-tests--server)
                      (2 24 "\\`Ov.*….*\\[Type y, n, q or !] C-h help \\'"
                         read-char-choice ,(concat long " [Type y, n, q or !] ") (?y ?n))))
-      (pcase-let ((`(,toast ,card) (apply #'rmc-help-form-tests--key-question lines (list 50 columns) [?\C-h ?n] question)))
+      (pcase-let ((`(,toast ,card) (apply #'rmc-help-form-tests--key-question lines (list (if (= lines 1) 50 68) columns) [?\C-h ?n] question)))
         (ert-info ((format "%s %s %S" lines columns toast))
           (should (string-match-p said (string-replace "\n" " " toast)))
           (should (length< (split-string toast "\n") (1+ lines)))
           (should (rmc--says-p (or card "") (nth 1 question))))))))
+
+;; Red when an option for more rows than the pane has takes the room of the keys or of the help.
+(ert-deftest rmc-key-question-leaves-the-pane-room-for-its-help ()
+  (let ((question (concat (mapconcat (lambda (n) (format "  Delete `%d.txt'\n" n)) (number-sequence 1 7)) "Proceed? ")))
+    ;; Of the 72 pixels, a row each, the help needs all but 6.
+    (dolist (lines '(1 2 6 18))
+      (let ((toast (car (rmc-help-form-tests--key-question lines '(72 40) [?\C-h ?n] 'y-or-n-p question))))
+        (should (length< (split-string toast "\n") 7))
+        (should (string-match-p "y yes · n no · C-h\\(?: help\\)? *\\'" (rmc-tests--plain toast)))))))
+
+;; Red when a question cut to its room drops keys that its caller takes, but named in no brackets.
+(ert-deftest rmc-key-question-without-room-has-the-keys-its-caller-takes ()
+  (let* ((question "Please type y, n, !, i, +, or C-v/M-v to scroll: ") (keys '(?+ ?! ?i ?y ?n ?\s))
+         (ask (lambda (columns) (rmc-help-form-tests--key-question 2 (list 68 columns) [?\C-h ?n] 'read-char-choice question keys))))
+    (should (equal (car (funcall ask 60)) question))
+    (pcase-let ((`(,toast ,card) (funcall ask 22)))
+      (should (string-match-p "\\`Ple.*….*  \n\\+ ! i y n SPC C-h *\\'" toast))
+      (should (rmc--says-p (or card "") question)))
+    ;; A caller's own `C-h' is named once.
+    (let ((said (car (rmc-help-form-tests--key-question 1 '(50 26) [?n] 'read-char-choice "tides changed on disk; really edit the buffer? " '(?y ?n ?r ?? ?\C-h)))))
+      (should (string-match-p "y · n · r · \\? · C-h *\\'" said)))))
 
 ;; Red when a file name that lost its directories passes for one said whole.
 (ert-deftest rmc-key-question-card-says-a-path-whole ()
@@ -205,7 +226,7 @@ texts of its toast at the first key and of its card, nil for none."
     (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 50 40)))
               ((symbol-function 'romacs-layer--toast-line)
                (lambda (line &rest args) (cl-incf measured (length line)) (apply wrap line args))))
-      (rmc--cut-for-toast (concat (make-string 32000 ?x) "? (y or n) "))
+      (rmc--cut-for-toast (concat (make-string 32000 ?x) "? (y or n) ") ?\C-h)
       (should (< 0 measured 10000)))))
 
 ;; Red when a toast that fails as it shows leaves its question on the screen.
@@ -233,7 +254,7 @@ texts of its toast at the first key and of its card, nil for none."
         (rmc--with-help "Outer?" choices nil nil say
                         (lambda (_)
                           (let ((asked (progn (funcall say nil) romacs-layer--question)))
-                            (should (eq (rmc--read-key-by-card "Take it?" "Take it?" "Within") ?n))
+                            (should (eq (rmc--read-key-by-card "Take it?" "Take it?" "Within" ?\C-h) ?n))
                             (should (equal during '("Take it?")))
                             (should (string-search "Outer?" romacs-layer--question))
                             (should (equal romacs-layer--question asked)))))))))

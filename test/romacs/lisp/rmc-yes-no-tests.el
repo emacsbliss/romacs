@@ -25,7 +25,7 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
     (define-key map [f9] (lambda () (interactive) (setq answer (y-or-n-p (or prompt "Take it?")))))
     (unwind-protect
         (cl-letf (((symbol-function 'ding) #'ignore)
-                  ((symbol-function 'romacs-layer--toast-area) (lambda () `(0 0 420 50 ,(or columns 60))))
+                  ((symbol-function 'romacs-layer--toast-area) (lambda () `(0 0 420 68 ,(or columns 60))))
                   ((symbol-function 'read-key)
                    (lambda (&rest args)
                      (push (string-trim-right (rmc-tests--plain (nth 1 (car romacs-layer--toasts)))) said)
@@ -79,6 +79,63 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
     (rmc-yes-no-tests--minibuffer [?y])
     (rmc-yes-no-tests--minibuffer [?n])
     (should (equal rmc-yes-no-tests--history '("n" "y")))))
+
+;; Red when a question names a key that its reader takes for something else, or fails without one.
+(ert-deftest rmc-yes-no-names-the-keys-that-its-reader-answers-by ()
+  (pcase-dolist (`(,keys ,yes ,minibuffer ,by-key)
+                 '((([f9] act [f10] skip) f9 "<f9> yes · <f10> no" "<f9> yes · <f10> no")
+                   (("\C-h" act "n" skip) ?\C-h "C-h yes · n no" "C-h yes · n no")
+                   ;; The minibuffer has a use of its own for RET.
+                   (("\r" act "j" act "n" skip) ?j "j yes · n no" "j yes · n no")
+                   (([?a ?b] act [?c ?d] skip) quit "" "")))
+    (let ((query-replace-map (make-sparse-keymap)) (help-form nil))
+      (while keys (define-key query-replace-map (pop keys) (pop keys)))
+      (define-key query-replace-map "\C-g" 'quit)
+      (let ((key (if (eq yes 'quit) ?\C-g yes)) (answer (if (eq yes 'quit) 'quit t)))
+        (should (equal (rmc-yes-no-tests--minibuffer (vector 'f8 key)) (list answer (string-trim-right (concat "Take it? |" minibuffer)))))
+        (when (eq answer t)
+          (should (equal (rmc-yes-no-tests--by-key (vector key)) (list answer (concat "Take it?  " by-key)))))))))
+
+;; Red when a dialog's own `C-h' does not answer, or its help is not named.
+(ert-deftest rmc-dialog-names-the-key-of-its-help ()
+  (let* ((help-char ?\C-h) (noninteractive nil) (rmc-tests--rows 60) (use-dialog-box-override t)
+         (shown (lambda (said) (string-trim-right (nth 3 (car (nth 2 said)))))))
+    (let* ((rmc-tests--asker (lambda (&rest items) (x-popup-dialog t (cons "Take it?" items))))
+           (said (rmc-tests--ask-wide [f8 ?\C-h] (romacs-menu-answer ?\C-h "Yes" 'act) '("No" . skip))))
+      (should (eq (car said) 'act))
+      (should (equal (funcall shown said) "Take it? |C-h Yes · n No")))
+    (let* ((help-form "Within") (rmc-tests--asker #'y-or-n-p) (said (rmc-tests--ask-wide [f8 ?\C-h f8 ?y] "Take it?")))
+      (should (eq (car said) t))
+      (should (equal (funcall shown said) "Take it? |y Yes · n No · C-h help"))
+      (should (equal (nth 2 (nth 1 (nth 2 said))) '("Within"))))))
+
+;; Red when names that have no room are nowhere, as the help has a text.
+(ert-deftest rmc-help-says-the-names-that-the-question-has-no-room-for ()
+  (let ((max-mini-window-height 2) (rmc-tests--rows 60) (question "Use this command?")
+        (choices '((?y "try it and enable it") (?n "do not try it") (?! "enable all of them"))) (help-char ?\C-h))
+    (dolist (use-dialog-box-override '(nil t))
+      (pcase-dolist (`(,columns . ,named) '((90) (30 . t)))
+        (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) (cons columns 30))))
+          (let ((card (rmc-tests--plain (car (nth 2 (car (nth 2 (rmc-tests--ask [?? f8 ?n] question choices "It narrows."))))))))
+            (should (string-search "It narrows." card))
+            (should (eq (and (string-search "enable all of them" card) t) named))))))))
+
+;; Red when so many answers take the question's rows, or have no names anywhere.
+(ert-deftest rmc-question-with-many-answers-has-its-start-and-their-keys ()
+  (let* ((keys (number-sequence ?a ?t)) (choices (mapcar (lambda (key) (list key (format "kind %c of it" key))) keys))
+         (max-mini-window-height 2) (rmc-tests--rows 60) (help-char ?\C-h))
+    (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(44 . 30))))
+      (dolist (use-dialog-box-override '(nil t))
+        (pcase-let ((`(,answer ,_ (,asked ,helped) ,_) (rmc-tests--ask [f8 ?? f8 ?t] "Find which kind of the tides?" choices "Text")))
+          (should (eq (car answer) ?t))
+          (should (equal (string-trim-right (nth 3 asked)) (concat "Find which kind of the tides? |\n" (mapconcat #'string keys " ") " ?")))
+          (dolist (choice choices) (should (string-search (cadr choice) (car (nth 2 helped)))))))
+      ;; Where the keys have no room either their help does.
+      (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(36 . 30))))
+        (pcase-let ((`(,answer ,_ (,asked ,helped) ,_) (rmc-tests--ask [f8 ?? f8 ?t] "Find which kind of the tides?" choices "Text")))
+          (should (eq (car answer) ?t))
+          (should (string-match-p "\\`Find which kind of the tides\\? |\n?\\? help\\'" (string-trim-right (nth 3 asked))))
+          (dolist (choice choices) (should (string-search (cadr choice) (car (nth 2 helped))))))))))
 
 ;; Red when a dialog starts past its question's first line, or hides an answer or the rest.
 (ert-deftest rmc-dialog-says-its-question-from-the-start ()
