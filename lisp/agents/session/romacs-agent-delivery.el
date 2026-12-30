@@ -159,6 +159,18 @@ the replay has finished."
   (and (memq (romacs-agent-state session) '(ended unstarted))
        (or (not attached) (romacs-agent-caught-up session))))
 
+(defun romacs-agent--check-message-worktree (session)
+  "Check SESSION's worktree before admitting a message for a new run.
+An ended run can still have an input without a matching completion."
+  (when (and (plist-get (romacs-agent-options session) :worktree)
+             (not (eq (romacs-agent-state session) 'starting))
+             (or (not (romacs-agent--turn-under-way-p session))
+                 (if (process-live-p (romacs-agent-connection session))
+                     (romacs-agent--records-ended-p session t)
+                   (not (when-let* ((socket (romacs-agent-host-socket session)))
+                          (romacs-agent--listening-p socket))))))
+    (romacs-agent--check-worktree-cwd session)))
+
 (defun romacs-agent--check-message-run (session attached)
   "Refuse a message to SESSION if its records say its harness ended.
 When ATTACHED, let the replay finish before deciding."

@@ -143,6 +143,7 @@ note, and the move is journaled, once."
   (dolist (driver '(codex claude agy))
     (romacs-agent-cwd-tests--with
       (let ((sender (romacs-agent--make :id "parent" :harness driver))
+            (number-file (romacs-agent-sent--number-file session))
             observed relaunched)
         (setf (romacs-agent-harness session) driver
               (romacs-agent-options session) (list :parent "parent" :worktree gone)
@@ -159,15 +160,21 @@ note, and the move is journaled, once."
               (should (equal (error-message-string (should-error (send "queue") :type 'user-error)) error-text))
               (should-not (romacs-agent-queue session))
               (should-not observed)
+              (should-not (gethash session romacs-agent-sent--numbers))
+              (should-not (file-exists-p number-file))
               (setf (romacs-agent-state session) 'running)
-              (should (equal (gethash "delivery" (send "queue")) "queued"))
+              (let ((accepted (send "queue")))
+                (should (equal (gethash "delivery" accepted) "queued"))
+                (should (eql (gethash "messageNumber" accepted) 1)))
               (let ((original (car (romacs-agent-queue session))))
-                (dolist (state '(idle ended detached))
-                  (setf (romacs-agent-state session) (if (eq state 'detached) 'ended state)
+                (dolist (state '(idle ended detached ended))
+                  (setf (romacs-agent-state session) state
                         (romacs-agent-input-seq session) (if (eq state 'idle) 0 1))
                   (when (eq state 'detached) (delete-process (romacs-agent-connection session)))
                   (should (equal (error-message-string (should-error (send "replace") :type 'user-error)) error-text))
                   (should (equal (romacs-agent-queue session) (list original)))
+                  (should (eql (gethash session romacs-agent-sent--numbers) 1))
+                  (should (eql (romacs-agent-sent--kept-number number-file) 1))
                   (should (= (length observed) 1))
                   (should-not relaunched))))))))))
 

@@ -671,11 +671,10 @@ once it is folded."
   (pcase (romacs-agent--continuation session)
     ('attached
      (when message
-       (cond ((romacs-agent--records-ended-p session t)
-              (romacs-agent--check-resume session)
-              (romacs-agent--relaunch session nil t))
-             ((not (or (eq (romacs-agent-state session) 'starting) (romacs-agent--turn-under-way-p session)))
-              (romacs-agent--check-worktree-cwd session)))))
+       (if (romacs-agent--records-ended-p session t)
+           (progn (romacs-agent--check-resume session)
+                  (romacs-agent--relaunch session nil t))
+         (romacs-agent--check-message-worktree session))))
     ;; A stopped supervisor leaves its socket behind.
     ('attach (unless (processp (romacs-agent--attach session 0))
                (romacs-agent-resume session message)))

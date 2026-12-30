@@ -451,6 +451,9 @@ and the message's id and number."
          (_ (when (and sender (not by-user) (equal kind "external") (equal mode "interrupt"))
               (user-error "Session %s is independent: its turn is not yours to interrupt, use mode auto or queue"
                           (romacs-agent-id target))))
+         (_ (when (equal kind "parent")
+              (romacs-agent-tools--check-message-target target)
+              (romacs-agent--check-message-worktree target)))
          (numbered (romacs-agent-sent-numbered target (romacs-agent-tools--message kind sender in-reply-to by-user)))
          (message (if (equal mode "queue") (plist-put (copy-sequence numbered) :explicit-queue t) numbered))
          (replaced (and (equal mode "replace") (romacs-agent-tools--waiting-from target caller)))
