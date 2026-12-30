@@ -2,6 +2,8 @@
 use super::{Builder, Form, FunctionRequest, Primitive, Result, Value, Vm, data, threaded};
 use crate::repr::{call, quote, sym};
 use crate::brand::{Gc, Mx};
+use crate::file_drag::PaneAt;
+use romacs_display_protocol::dropped_files::DroppedFiles;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandEvent {
     Character(i64),
@@ -20,6 +22,11 @@ impl CommandEvent {
     #[must_use]
     pub fn latin(&self) -> &Self {
         if let Self::Foreign { latin, .. } = self { latin } else { self }
+    }
+    /// Files let go on a frame. They may be let go on one the user is not
+    /// in, which selects nothing yet: a question asked elsewhere stays open.
+    pub(super) fn is_drop(&self) -> bool {
+        matches!(self, Self::Pointer(PointerEvent { action: PointerAction::LetGo { .. } | PointerAction::Named { .. }, .. }))
     }
     /// The key, AGE after it was pressed, as the event a read of the host
     /// returns. The reader may ask for its Latin event until the next key.
@@ -66,31 +73,48 @@ pub struct PointerEvent {
 /// A button's edge, tracked motion, or a wheel turned LINES lines: a finger
 /// on a touchpad moved the text PIXELS, positive ones down, of which the
 /// lines are whole steps. A mouse's wheel has no pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PointerAction {
     Move,
     Press(u32),
     /// TRAVEL is how far from its press the pointer went meanwhile.
     Release { button: u32, travel: u32 },
     Wheel { direction: &'static str, lines: u32, pixels: i32 },
+    /// Files of another program let go on PANE, the drop NUMBER.
+    LetGo { number: u64, pane: PaneAt },
+    /// Which files those were, none when their source never said.
+    Named { number: u64, files: std::sync::Arc<DroppedFiles> },
 }
 impl PointerAction {
     /// The symbol's base: `down-mouse-1`, `mouse-1`, `wheel-down`.
     #[must_use]
-    pub fn base(self) -> String {
+    pub fn base(&self) -> String {
         match self {
             Self::Move => "mouse-movement".into(),
             Self::Press(button) => format!("down-mouse-{button}"),
             Self::Release { button, .. } => format!("mouse-{button}"),
             Self::Wheel { direction, .. } => format!("wheel-{direction}"),
+            Self::LetGo { .. } => "romacs-files-let-go".into(),
+            Self::Named { .. } => "romacs-files-named".into(),
         }
     }
-    /// The lines a wheel turned, or how far a released button's pointer went.
-    fn amount(self) -> u32 {
-        match self { Self::Wheel { lines, .. } => lines, Self::Release { travel, .. } => travel, _ => 0 }
+    /// The lines a wheel turned, how far a released button's pointer went,
+    /// `(NUMBER WINDOW)` for files let go (`PaneAt::value`), or `(NUMBER
+    /// PATHS REFUSED)` for those named.
+    fn amount(&self, vm: &mut Vm) -> Result<Value> {
+        match self {
+            Self::Wheel { lines, .. } => Value::integer(*lines),
+            Self::Release { travel, .. } => Value::integer(*travel),
+            Self::LetGo { number, pane } => {
+                let window = pane.value(vm)?;
+                Ok(vm.list_value(&[Value::integer(*number)?, window]))
+            }
+            Self::Named { number, files } => crate::file_drag::named_value(vm, *number, files),
+            _ => Value::integer(0),
+        }
     }
-    fn pixels(self) -> i32 {
-        match self { Self::Wheel { pixels, .. } => pixels, _ => 0 }
+    fn pixels(&self) -> i32 {
+        match self { Self::Wheel { pixels, .. } => *pixels, _ => 0 }
     }
 }
 impl PointerEvent {
@@ -110,7 +134,7 @@ impl PointerEvent {
         let pressed = matches!(self.action, PointerAction::Press(_)) && panel != Value::NIL;
         let replaced = pressed && (self.panel.is_some_and(|shown| shown.replaced) || vm.shows_other_text(panel)?);
         let (x, y) = (Value::integer(x)?, Value::integer(y)?);
-        let amount = Value::integer(self.action.amount())?;
+        let amount = self.action.amount(vm)?;
         let age = Value::integer(i64::try_from(age.as_millis()).unwrap_or(i64::MAX >> 3))?;
         let pixels = Value::integer(self.action.pixels())?;
         let replaced = if replaced { Value::TRUE } else { Value::NIL };

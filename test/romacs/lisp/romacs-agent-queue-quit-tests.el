@@ -36,8 +36,7 @@ waiting for a turn, which go in one turn: m-1, m-2 and m-3."
 function of no arguments: what happens once the transport took it."
   (declare (indent 2))
   `(cl-letf (((symbol-function 'romacs-agent--line)
-              (lambda (_ object &optional _journal) (push object ,sent) (funcall ,line)))
-             ((symbol-function 'romacs-agent--fold-now) #'ignore))
+              (lambda (_ object &optional _journal) (push object ,sent) (funcall ,line))))
      ,@body))
 
 (defun romacs-agent-queue-quit-tests--dispatch (session)

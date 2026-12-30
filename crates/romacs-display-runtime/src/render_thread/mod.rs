@@ -19,6 +19,7 @@ mod deferred_gui_native_test;
 mod device_loss;
 mod display_selection;
 mod face_transitions;
+mod file_drag;
 mod frame_compositor;
 mod frame_cost;
 mod frame_ingest;

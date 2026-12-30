@@ -23,8 +23,7 @@
 (defmacro romacs-agent-queue-tests--writing (sent &rest body)
   "BODY with each message line written pushed onto SENT."
   (declare (indent 1))
-  `(cl-letf (((symbol-function 'romacs-agent--line) (lambda (_ object &optional _journal) (push object ,sent)))
-             ((symbol-function 'romacs-agent--fold-now) #'ignore))
+  `(cl-letf (((symbol-function 'romacs-agent--line) (lambda (_ object &optional _journal) (push object ,sent))))
      ,@body))
 
 (ert-deftest romacs-agent-queued-message-stays-until-sent ()
@@ -86,8 +85,7 @@
     (setf (romacs-agent-state session) 'idle)
     (let ((records nil))
       (cl-letf (((symbol-function 'romacs-agent--line)
-                 (lambda (_ object &optional journal) (push object sent) (push journal records)))
-                ((symbol-function 'romacs-agent--fold-now) #'ignore))
+                 (lambda (_ object &optional journal) (push object sent) (push journal records))))
         (romacs-agent--dispatch session))
       ;; The journal keeps each message with its own text: a replay, the
       ;; chat and a brief read them one by one.
@@ -390,8 +388,7 @@ message is sent, `romacs-agent-send' by default.")
               ;; Started up: nothing of its startup left to write.
               (setf (romacs-agent-driver-state (romacs-agent-test-attach session)) (list :initialized t :ready t))
               (romacs-agent-queue-tests--writing sent
-                (cl-letf (((symbol-function 'romacs-agent--keep-soon) #'ignore)
-                          ((symbol-function 'romacs-agent--changed) #'ignore))
+                (cl-letf (((symbol-function 'romacs-agent--changed) #'ignore))
                   (funcall close session)
                   (if send
                       (progn (funcall send session "hello")
@@ -457,8 +454,7 @@ message is sent, `romacs-agent-send' by default.")
     (setf (romacs-agent-caught-up ended) nil)
     (romacs-agent-send ended "hello")
     (should (= (romacs-agent-queue-length ended) 1))
-    (cl-letf (((symbol-function 'romacs-agent--line) (lambda (&rest _) (error "Gone")))
-              ((symbol-function 'romacs-agent--fold-now) #'ignore))
+    (cl-letf (((symbol-function 'romacs-agent--line) (lambda (&rest _) (error "Gone"))))
       (should-error (romacs-agent-send failing "hello")))
     (should-not (romacs-agent-queue failing))
     (should (= (romacs-agent-queue-length failing) 0))))
@@ -476,8 +472,7 @@ message is sent, `romacs-agent-send' by default.")
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-agent--line)
                    (lambda (_ object &optional _journal)
-                     (if (and failing (string-search "stuck" (json-serialize object))) (error "Gone") (push object sent))))
-                  ((symbol-function 'romacs-agent--fold-now) #'ignore))
+                     (if (and failing (string-search "stuck" (json-serialize object))) (error "Gone") (push object sent)))))
           (romacs-agent-send-later session "stuck")
           (setf (romacs-agent-state session) 'idle)
           (romacs-agent-test-dispatch-error session "Gone")
@@ -833,7 +828,6 @@ error event raised on a session, newest first, and `sent' each line written."
         ;; never commits (the editor ends first).
         (cl-letf (((symbol-function 'romacs-agent--line)
                    (lambda (_ object &optional journal) (setq journaled (or journal object))))
-                  ((symbol-function 'romacs-agent--fold-now) #'ignore)
                   ((symbol-function 'romacs-agent-store-queued-delete) #'ignore))
           (romacs-agent--dispatch session))
         (should (gethash "romacsQueued" journaled))
