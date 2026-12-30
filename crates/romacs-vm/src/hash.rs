@@ -491,6 +491,7 @@ impl Vm {
         self.objects.hash_mut(i).expect("checked hash table")
     }
     pub(super) fn clear_table_may_hold_true(&mut self, table: Value) {
+        if Self::image_value(table) { return; }
         if let Some(index) = table.object_index_if()
             && let Some((t, _)) = self.objects.hash_mut(index)
         {
@@ -500,6 +501,7 @@ impl Vm {
     /// Rehash only stale private tables. Content tests must read the old
     /// table's keys before borrowing it for mutation. `eq` works in place.
     pub(super) fn freshen_table(&mut self, table: Value) {
+        if Self::image_value(table) { return; }
         let Ok(t) = self.table(table) else { return };
         if !t.stale { return; }
         let Some(index) = table.object_index_if() else { return };
