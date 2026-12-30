@@ -225,7 +225,9 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
       (overlay-put ov 'before-string
                    (and (romacs-icons-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
                         (romacs-icons-for-completion (romacs-complete--metadata-get 'category) "") "  "))
-      (overlay-put ov 'after-string (romacs-complete--count-suffix)))))
+      (overlay-put ov 'after-string (romacs-complete--count-suffix))
+      (when (and (eq (char-after) ?\n) (>= (point) (minibuffer-prompt-end)) (overlay-get ov 'after-string))
+        (romacs-complete--remove-face (point) (1+ (point)) 'romacs-complete-current)))))
 
 (defun romacs-complete--prompt-selection ()
   "Highlight the prompt if selected, but for one in a box it was given: that
@@ -344,10 +346,13 @@ While a button is down on a row no row moves."
   "A note without a candidate index, with a way out for free input."
   (let* ((label (concat (make-string romacs-complete-indent ?\s) "No match"))
          (hint (and (memq minibuffer--require-match '(nil confirm confirm-after-completion))
-                    (romacs-key-hints romacs-complete--input-hints nil
-                                      (- (romacs-complete--window-width) (string-width label) 4)))))
-    (propertize (concat label (when (and hint (not (string-empty-p hint))) (concat "  " hint)) "\n")
-                'face 'romacs-ui-muted)))
+                    (romacs-key-hints romacs-complete--input-hints 'romacs-ui-muted
+                                      (- (romacs-complete--window-width) (string-width label) 4))))
+         (line (concat (propertize label 'face 'romacs-ui-muted)
+                       (when (and hint (not (string-empty-p hint))) (concat "  " hint)) "\n")))
+    (when-let* ((key (text-property-any 0 (length line) 'face 'help-key-binding line)))
+      (put-text-property key (next-single-property-change key 'face line) 'face 'romacs-popup-key line))
+    line))
 
 (defun romacs-complete--lay-out ()
   "Show as many candidates as the panel has room for, the current one of them."

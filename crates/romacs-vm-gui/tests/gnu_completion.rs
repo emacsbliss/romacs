@@ -225,9 +225,8 @@ fn panel_positions(vm: &mut Vm, report: &mut Vec<String>) {
 fn wrapping_prompt(vm: &mut Vm, report: &mut Vec<String>) {
     // A prompt that wraps, at `bottom' over a short selected window:
     // the rows, the panel and paging all fit the room above its mode
-    // line once the prompt wrapped. The minibuffer wraps at words
-    // (VM2-WRAP-WORDS), so the 70 p's move past the count's spaces to
-    // rows of their own: three rows, five candidates.
+    // line once the prompt wrapped. At 60 columns, the prompt alone
+    // fills three rows, leaving room for five candidates.
     vm.eval_source("(defun rc-pick () (interactive)
             (minibuffer-with-setup-hook
                 (lambda () (add-hook 'post-command-hook
@@ -237,7 +236,7 @@ fn wrapping_prompt(vm: &mut Vm, report: &mut Vec<String>) {
                                                       (romacs-complete--mode-line-top (frame-parent f)))
                                                 rc-pick-seen)))
                              90 t))
-              (setq rc-pick-result (completing-read (make-string 70 ?p) (mapcar (lambda (i) (format \"cand-%02d\" i)) (number-sequence 1 30))))))
+              (setq rc-pick-result (completing-read (make-string 130 ?p) (mapcar (lambda (i) (format \"cand-%02d\" i)) (number-sequence 1 30))))))
             (setq romacs-complete-position 'bottom rc-pick-seen nil) (split-window nil 10)").unwrap();
     attach(vm, "rc-pick\n\u{16}\n");
     keys(vm, &[(1 << 27) | 'x' as i64]);
