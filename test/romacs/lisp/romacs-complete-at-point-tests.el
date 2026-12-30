@@ -339,6 +339,22 @@
       (execute-kbd-macro (kbd "TAB"))
       (should (equal (buffer-string) "alpha")))))
 
+(ert-deftest romacs-capf-one-line-per-choice ()
+  (romacs-capf-tests--with-source
+    (let ((completion-extra-properties
+           (list :affixation-function
+                 (lambda (names)
+                   (mapcar (lambda (name)
+                             (list (propertize name 'display (concat name "\nshown"))
+                                   "a\tb\r" " note\ncontinued")) names)))))
+      (completion-in-region 1 1 '("alpha" "bravo" "delta" "gamma"))
+      (execute-kbd-macro (kbd "C-p"))
+      (with-current-buffer (car shown)
+        (should (= (count-lines 1 (point-max)) 4))
+        (should (string-match-p "a b gamma shown +note continued" (buffer-string))))
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (buffer-string) "gamma")))))
+
 (ert-deftest romacs-capf-package-context ()
   (romacs-capf-tests--with-source
     (let* (calls

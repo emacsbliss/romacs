@@ -144,19 +144,13 @@ Without a choice, TAB and the first forward step use the first visible row."
           (set-frame-parameter frame 'romacs-layer-selection (car layout)))
         frame))))
 
-(defun romacs-capf--cell (text)
-  (if (or (string-search "\n" text) (string-search "\r" text) (string-search "\t" text))
-      (replace-regexp-in-string "[\n\r\t]+" " " text)
-    text))
-
 (defun romacs-capf--actions (start count)
   "Prepare visible ranked rows, with their notes in the annotation column."
   (cons nil
         (cl-loop for i from start below (min (+ start count) romacs-complete--total)
                  for row = (aref romacs-complete--candidates i)
-                 collect (list i (romacs-capf--cell (car row)) ""
-                               (propertize (romacs-capf--cell (or (cadr row) ""))
-                                           'face 'romacs-ui-muted)))))
+                 collect (list i (romacs-complete--display-string (car row)) ""
+                               (propertize (or (cadr row) "") 'face 'romacs-ui-muted)))))
 
 (defun romacs-capf--draw (current-p)
   "Prepare visible rows in the source, then draw them in the card."

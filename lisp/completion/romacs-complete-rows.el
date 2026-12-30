@@ -223,10 +223,12 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
         (concat (romacs-complete--middle (substring cand (1+ slash)) room) "  " dir)))))
 
 (defun romacs-complete--display-string (str)
-  "Return display STR without display and invisible properties."
-  (if (or (text-property-not-all 0 (length str) 'display nil str)
-          (text-property-not-all 0 (length str) 'invisible nil str))
-      (romacs-complete--expand-display str)
+  "Expand STR as a single row cell, including display replacements."
+  (when (or (text-property-not-all 0 (length str) 'display nil str)
+            (text-property-not-all 0 (length str) 'invisible nil str))
+    (setq str (romacs-complete--expand-display str)))
+  (if (or (string-search "\n" str) (string-search "\r" str) (string-search "\t" str))
+      (replace-regexp-in-string "[\n\r\t]+" " " str)
     str))
 
 (defun romacs-complete--expand-display (str)
@@ -286,7 +288,7 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
     (dolist (row rows)
       (when (consp row)
         (setq width (max width (+ (string-width (romacs-complete--display-string (nth 1 row)))
-                                  (string-width (or (nth 2 row) "")))))))
+                                  (string-width (romacs-complete--display-string (or (nth 2 row) ""))))))))
     (+ width 2)))
 
 (defun romacs-complete--note (suffix column used room)
