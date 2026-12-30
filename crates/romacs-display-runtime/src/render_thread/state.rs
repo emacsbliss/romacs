@@ -22,14 +22,10 @@ impl super::PixelPolicy {
         }
     }
 
-    /// The compositor may choose any output for a newly created window.
     pub(super) fn creation_scale(self, event_loop: &dyn winit::event_loop::ActiveEventLoop) -> f64 {
         match self {
             Self::Physical => 1.0,
-            Self::Logical => event_loop.available_monitors()
-                .filter_map(|m| valid_scale(m.scale_factor()))
-                .reduce(f64::max)
-                .unwrap_or(1.0),
+            Self::Logical => max_monitor_scale(event_loop.available_monitors().map(|m| m.scale_factor())),
         }
     }
 
@@ -44,6 +40,12 @@ impl super::PixelPolicy {
             Self::Physical => Size::Physical(PhysicalSize::new(width, height)),
         }
     }
+}
+
+/// Budget creation for the densest possible output. The compositor chooses
+/// the monitor, and the active window's own scale governs later requests.
+pub(super) fn max_monitor_scale(scales: impl IntoIterator<Item = f64>) -> f64 {
+    scales.into_iter().filter_map(valid_scale).reduce(f64::max).unwrap_or(1.0)
 }
 
 fn valid_scale(scale: f64) -> Option<f64> {

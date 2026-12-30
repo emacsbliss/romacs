@@ -302,6 +302,7 @@ fn prefix(modifiers: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    use romacs_display_runtime::thread_comm::SizeVersion;
     use super::*;
     fn key(key: FrontendKey, modifiers: u32, pressed: bool) -> InputEvent {
         InputEvent::Key { key, modifiers, pressed, emacs_frame_id: 0 }
@@ -440,7 +441,7 @@ mod tests {
     fn event_root_extracts_frame_ids_across_tracked_and_window_events() {
         let k = InputEvent::Key { key: FrontendKey::Character('a'), modifiers: 0, pressed: true, emacs_frame_id: 2 };
         let p = pointer_event(4, 10.0, 20.0, PointerAction::Button { button: 1, pressed: true, travel: 0, modifiers: 0 });
-        let resize = InputEvent::WindowResize { version: Default::default(), width: 500, height: 400, scale_factor: 1.0, emacs_frame_id: 3 };
+        let resize = InputEvent::WindowResize { version: SizeVersion::default(), width: 500, height: 400, scale_factor: 1.0, emacs_frame_id: 3 };
         let close = InputEvent::WindowClose { emacs_frame_id: 5 };
         let focus = InputEvent::WindowFocus { focused: true, emacs_frame_id: 6 };
         let activated = InputEvent::PresentationActivated { presentation: 1, emacs_frame_id: 7 };

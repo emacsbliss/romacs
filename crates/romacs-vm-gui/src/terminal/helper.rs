@@ -76,11 +76,8 @@ impl Size {
     }
 
     fn checked(columns: u16, rows: u16) -> Result<Self, String> {
-        if columns < 2 || rows == 0 {
-            Err("Terminal dimensions require at least two columns and one row".into())
-        } else {
-            Ok(Self(columns, rows))
-        }
+        romacs_vm::check_terminal_size(columns, rows)?;
+        Ok(Self(columns, rows))
     }
 }
 
@@ -243,7 +240,7 @@ impl Terminal {
         let listener = Listener(events_tx, wake.clone());
         let term = Arc::new(FairMutex::new(Term::new(
             Config {
-                scrolling_history: 10_000,
+                scrolling_history: romacs_vm::TERMINAL_HISTORY,
                 kitty_keyboard: true,
                 kitty_keyboard_mask: KeyboardModes::DISAMBIGUATE_ESC_CODES | KeyboardModes::REPORT_ALL_KEYS_AS_ESC,
                 ..Config::default()
@@ -335,7 +332,8 @@ impl Terminal {
     }
 
     fn resize(&mut self, size: Size, publisher: Option<&mut Publisher>) {
-        if !self.running || size == self.size {
+        // Growing rows precedes column reflow, including on reattachment.
+        if !self.running || size == self.size || romacs_vm::check_terminal_size(self.size.0, size.1).is_err() {
             return;
         }
         let mut term = self.term.lock();
