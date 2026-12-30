@@ -496,6 +496,35 @@ SAY takes how it is said, of PROMPT and CHOICES."
                      (should (= (nth 3 (romacs-layer--toast-area)) (cdr case))))
             (romacs-layer--toast-time-up (caar romacs-layer--toasts))))))))
 
+;; Red when a question is cut though the frame has room, or takes what the user gave the minibuffer.
+(ert-deftest rmc-question-has-half-of-the-frame ()
+  "Of 25 rows it has 12, and a prompt its quarter, 6."
+  (let* ((noninteractive nil) (rmc-tests--rows 60) (steps (mapconcat (lambda (n) (format "Edit %d.py\n" n)) (number-sequence 1 10)))
+         (rows (lambda (question)
+                 (length (split-string (nth 3 (car (nth 2 (rmc-tests--ask-wide [f8 ?n] question '((?y "yes") (?n "no")))))) "\n")))))
+    (pcase-dolist (`(,most . ,shown) '((0.25 . 12) (3 . 3) (0.12 . 3) (0.4 . 10) (20 . 12)))
+      (let ((max-mini-window-height most))
+        (ert-info ((format "%s of the frame" most))
+          (should (= (funcall rows (concat "Server wants to:\n" steps "Proceed?")) shown))
+          (should (equal max-mini-window-height most)))))
+    ;; A name gives way before the help does.
+    (should (<= (funcall rows (concat (propertize (string-join (make-list 80 "seminar") " ") 'rmc-name t) " changed; edit it?")) 6))
+    (let ((rmc-tests--asker #'read-string) (map (current-global-map)) most)
+      (define-key map [f9] (lambda () (interactive) (setq most max-mini-window-height)))
+      (unwind-protect (rmc-tests--ask [f9 ?\r] "Name?") (define-key map [f9] nil))
+      (should (equal most 0.25)))))
+
+;; Red when a grown question leaves its help no rows.
+(ert-deftest rmc-question-leaves-its-card-two-rows ()
+  (let ((root (romacs-chrome-root-frame)) room)
+    ;; SMELL(test-stub): a batch frame has no rows of a size to leave.
+    (cl-letf (((symbol-function 'romacs-complete--room) (lambda (&rest _) room))
+              ((symbol-function 'frame-char-height) (lambda (&rest _) 10)) ((symbol-function 'frame-native-height) (lambda (&rest _) 240)))
+      (let ((around (+ rmc--card-gap rmc--card-air (* 2 (romacs-popup-padding 'card)) romacs-layer-margin)))
+        (pcase-dolist (`(,rows . ,height) '((30 . 120) (10 . 80) (3 . 20)))
+          (setq room (+ around (* 10 rows)))
+          (should (= (rmc--question-height root 'host) height)))))))
+
 ;; Red when the count of what is approved unseen is as faint as a hint.
 (ert-deftest rmc-count-of-lines-left-out-is-in-secondary-text ()
   (let* ((cut (rmc--cut "Server wants to:\none\ntwo\nthree\nProceed?" 24 2 (lambda (text) (length< (split-string text "\n") 3))))

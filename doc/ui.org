@@ -95,9 +95,12 @@ A module says what it has.  The shared parts show it.
   Where even the bare keys do not fit, the question names the key that
   lists them.
 - Nobody confirms what they cannot see.  A question takes the rows it
-  needs, up to its pane's room.  A cut one keeps its start, its answer keys
-  and the line that asks.  It says how many lines are left out and names the
-  key that shows them.  A name with the property =rmc-name= gives way first.
+  needs, up to half of the frame, and its help has the rest.  A
+  =max-mini-window-height= of the user's own holds.  A cut one keeps its
+  start, its answer keys and the line that asks.  It says how many lines are
+  left out and names the key that shows them.  A name with the property
+  =rmc-name= gives way first.
+  Where that is a string, such as “Locked by”, the help says it before the name.
   A single-key prompt with display text of its own is shown as given.
 - The question stands alone when the help table on this page shows every
   choice.  Otherwise the choices stand named beside or below the question.

@@ -36,6 +36,7 @@
 (declare-function romacs-complete--given-placement "romacs-complete-panel" (frame rows))
 (declare-function romacs-complete--measure-prompt "romacs-complete-panel" (buffer column room))
 (declare-function romacs-complete--prompt-box "romacs-complete-panel" (widest room column))
+(declare-function romacs-complete--room "romacs-complete-panel" (frame root ch))
 (declare-function romacs-complete--prompt-room "romacs-complete-panel" (frame))
 (declare-function romacs-complete--window-placement "romacs-complete-panel" (frame rows))
 (declare-function romacs-layer--toast-area "romacs-layer" ())
@@ -270,7 +271,9 @@ That it is, or no more, is said first, and laid out if its room changed then."
         (overlay-put over 'invisible t)
         (dolist (overlay (list over end)) (overlay-put overlay 'evaporate t))
         ;; A Chinese question has wide blanks, no mistyped ones to mark.
-        (with-current-buffer (overlay-buffer over) (setq-local nobreak-char-display nil)))
+        (with-current-buffer (overlay-buffer over)
+          (setq-local nobreak-char-display nil)
+          (rmc--grow-room)))
       (when (and over (overlay-buffer over))
         (with-current-buffer (overlay-buffer over)
           (unless (memq how '(nil same)) (setq now how))
@@ -288,7 +291,7 @@ That it is, or no more, is said first, and laid out if its room changed then."
   "Lay out PROMPT and CHOICES by the overlays OVER and END, and return that.
 HOW is as in `rmc--question', or `under' for its words alone, dim; REFUSED as
 in `rmc--refuse'."
-  (let* ((room (rmc--prompt-room)) (under (eq how 'under)) (nameless (rmc--nameless-p choices))
+  (let* ((room (rmc--prompt-room prompt)) (under (eq how 'under)) (nameless (rmc--nameless-p choices))
          (cut (and nameless (rmc--cut-in room prompt choices)))
          (said (rmc--at-edge (rmc--refuse (cond (cut) (nameless (concat (rmc--number prompt) (propertize " " 'cursor t)))
                                                 (t (rmc--question-in room prompt choices (if under 'alone how))))
@@ -375,9 +378,9 @@ With CHOICES without names only that key is new, and only where PROMPT is cut."
        (define-key map (vector key)
                    (if (rmc--nameless-p choices)
                        `(menu-item "" ,(lambda () (interactive) (funcall show t))
-                                   :filter ,(lambda (command) (if (rmc--cut-in (rmc--prompt-room) prompt choices) command (lookup-key keys (vector key)))))
+                                   :filter ,(lambda (command) (if (rmc--cut-in (rmc--prompt-room prompt) prompt choices) command (lookup-key keys (vector key)))))
                      (lambda () (interactive)
-                       (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room)) prompt choices) (funcall show t)
+                       (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room prompt)) prompt choices) (funcall show t)
                          (funcall refuse)))))))
     (when-let* (((rmc--asks-help-p keys choices)) (key (cadr (assq 'help choices))))
       (define-key map [??] (lookup-key map (vector key))))
@@ -422,16 +425,39 @@ it goes by the prompt it has, COLUMN pixels a character."
       (let ((room (romacs-complete--prompt-room host)))
         (romacs-complete--prompt-box (romacs-complete--measure-prompt (current-buffer) column room) room column))))
 
-(defun rmc--prompt-room ()
+(defconst rmc--prompt-share 0.25 "What `max-mini-window-height' is where nobody has another.")
+(defconst rmc--question-share 0.5 "What it is for a question: its card has the rest of the frame.")
+
+(defun rmc--grow-room ()
+  "Let the question of this minibuffer have more of the frame than a prompt has.
+A `max-mini-window-height' of the user's own stays."
+  (when (equal max-mini-window-height rmc--prompt-share) (setq-local max-mini-window-height rmc--question-share)))
+
+(defun rmc--question-height (root host)
+  "The pixels of `rmc--question-share' on ROOT, less where its card has no rows.
+HOST is the minibuffer's layer, if any: two rows of its room under the top are
+the card's."
+  (let ((ch (frame-char-height root)) (half (floor (* rmc--question-share (frame-native-height root)))))
+    (if (not (and host (fboundp 'romacs-complete--room))) half
+      (max (* ch 2) (min half (- (romacs-complete--room host root ch) rmc--card-gap rmc--card-air (* 2 (romacs-popup-padding 'card))
+                                 romacs-layer-margin (* 2 ch)))))))
+
+(defun rmc--prompt-room (&optional prompt)
   "The room a question in this minibuffer can have: (COLUMNS ROWS HEIGHT BUFFER).
 COLUMNS and ROWS are of plain text in its font and HEIGHT is in pixels, as
-`rmc--fits-p' takes them.  A card open by it is as wide, and takes no height."
-  (let* ((root (romacs-chrome-root-frame)) (most (or max-mini-window-height 0.25))
+`rmc--fits-p' takes them.  A card open by it is as wide, and takes no height.
+A PROMPT of one line with names (`rmc--parts') has no more than another prompt:
+they give way before the card does."
+  (let* ((root (romacs-chrome-root-frame)) (grown (eql max-mini-window-height rmc--question-share))
+         (names (and prompt (not (string-search "\n" prompt)) (text-property-not-all 0 (length prompt) 'rmc-name nil prompt)))
+         (most (or (if (and grown names) rmc--prompt-share max-mini-window-height) rmc--prompt-share))
          (host (romacs--minibuffer-host root))
          ;; The box goes by this buffer's text, which the question hides.
          (width (if (and host (fboundp 'romacs-complete--prompt-room)) (rmc--prompt-width host (frame-char-width root))
                   (* (frame-char-width root) (car (romacs-popup-room 'card)))))
-         (height (if (integerp most) (* most (frame-char-height root)) (floor (* most (frame-native-height root))))))
+         (height (cond ((integerp most) (* most (frame-char-height root)))
+                       ((and grown (not names)) (rmc--question-height root host))
+                       ((floor (* most (frame-native-height root)))))))
     (list (max 1 (1- (floor width (if face-remapping-alist (default-font-width) (frame-char-width root)))))
           (max 1 (floor height (if face-remapping-alist (default-font-height) (frame-char-height root))))
           height (current-buffer))))
