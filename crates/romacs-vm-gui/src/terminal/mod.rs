@@ -4,6 +4,8 @@
 mod commands;
 mod images;
 mod kitty;
+mod placements;
+mod store;
 mod tap;
 mod wire_images;
 pub mod helper;

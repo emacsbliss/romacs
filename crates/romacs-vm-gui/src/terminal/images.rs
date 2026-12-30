@@ -1,7 +1,7 @@
-//! Pixel generations and named, single-cell placements. The grid owns text.
+//! What the graphics commands of one terminal do to its images.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Weak};
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::grid::{Dimensions, Grid, ReflowedRow};
@@ -10,9 +10,10 @@ use alacritty_terminal::term::cell::Cell;
 use romacs_vm::{TerminalImageKey, TerminalRaster};
 
 use super::kitty::{
-    self, Action, Address, Encoding, INVALID, LIMIT, MAX_CELLS, MAX_IMAGES, MAX_TERMINAL_IMAGE_BYTES, Placement, Result,
-    UNSUPPORTED,
+    self, Action, Address, Encoding, INVALID, LIMIT, MAX_CELLS, Placement, Result, UNSUPPORTED,
 };
+use super::placements::{Screen, Tile};
+use super::store::Rasters;
 use super::wire_images::Slice;
 
 const LIFETIME: Duration = Duration::from_secs(30);
@@ -65,114 +66,10 @@ impl Draft {
     }
 }
 
-type Location = (u64, usize);
-
-#[derive(Clone, Copy, Debug)]
-struct Tile {
-    id: u32,
-    placement: u32,
-    source: [u32; 4],
-}
-
-#[derive(Default, Debug)]
-struct Screen {
-    cells: BTreeMap<Location, Tile>,
-    names: BTreeMap<(u32, u32), Location>,
-    dirty: HashSet<u64>,
-}
-
-impl Screen {
-    fn mark(&mut self, row: u64) {
-        if self.dirty.len() < MAX_CELLS {
-            self.dirty.insert(row);
-        }
-    }
-
-    fn remove(&mut self, at: Location) {
-        if let Some(old) = self.cells.remove(&at) {
-            self.names.remove(&(old.id, old.placement));
-            self.mark(at.0);
-        }
-    }
-
-    fn place(&mut self, at: Location, cell: Tile) -> Result<()> {
-        let name = (cell.id, cell.placement);
-        if let Some(&old) = self.names.get(&name) {
-            self.remove(old);
-        }
-        self.remove(at);
-        if self.cells.len() >= MAX_CELLS {
-            return Err(LIMIT);
-        }
-        self.mark(at.0);
-        self.cells.insert(at, cell);
-        self.names.insert(name, at);
-        Ok(())
-    }
-
-    fn image(&self, id: u32) -> impl Iterator<Item = Location> + '_ {
-        self.names.range((id, 0)..=(id, u32::MAX)).map(|(_, &at)| at)
-    }
-
-    fn placed_ids(&self) -> impl Iterator<Item = u32> + '_ {
-        let mut next = Some(0u32);
-        std::iter::from_fn(move || {
-            let (&(id, _), _) = self.names.range((next?, 0)..).next()?;
-            next = id.checked_add(1);
-            Some(id)
-        })
-    }
-
-    fn remove_image(&mut self, id: u32, placement: u32) -> bool {
-        if placement == 0 {
-            for at in self.image(id).collect::<Vec<_>>() {
-                self.remove(at);
-            }
-        } else if let Some(&at) = self.names.get(&(id, placement)) {
-            self.remove(at);
-        } else {
-            return false;
-        }
-        true
-    }
-
-    fn remove_rows(&mut self, rows: impl Iterator<Item = u64>, mut removed: impl FnMut(u32)) {
-        for row in rows {
-            while let Some((&at, placement)) = self.cells.range((row, 0)..=(row, usize::MAX)).next() {
-                removed(placement.id);
-                self.remove(at);
-            }
-        }
-    }
-
-    fn reflow(&mut self, rows: &[ReflowedRow]) {
-        if self.cells.is_empty() || rows.is_empty() {
-            return;
-        }
-        let old = std::mem::take(&mut self.cells);
-        self.names.clear();
-        // Width changes already invalidate every projected row.
-        for row in rows {
-            for span in &row.sources {
-                let left = span.old_column;
-                let range = (span.old_row, left)..(span.old_row, left + span.columns);
-                for (&(_, col), &cell) in old.range(range) {
-                    let at = (row.id, span.new_column + col - left);
-                    self.names.insert((cell.id, cell.placement), at);
-                    self.cells.insert(at, cell);
-                }
-            }
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 pub(super) struct Images {
     screens: [Screen; 2],
-    rasters: HashMap<u32, Arc<TerminalRaster>>,
-    bytes: usize,
-    writing: Vec<(Weak<TerminalRaster>, usize)>,
-    serial: u64,
+    rasters: Rasters,
     draft: Option<Draft>,
     #[cfg(test)]
     place_prunes: usize,
@@ -294,44 +191,26 @@ impl Images {
     }
 
     fn forget(&mut self, id: u32) {
-        if let Some(old) = self.rasters.remove(&id) {
-            self.bytes -= old.rgba.len();
-            if Arc::strong_count(&old) > 1 {
-                self.writing.push((Arc::downgrade(&old), old.rgba.len()));
-            }
+        if self.rasters.remove(id) {
             for screen in &mut self.screens {
                 screen.remove_image(id, 0);
             }
         }
     }
 
+    #[cfg(test)]
     pub(super) fn accounted(&mut self) -> usize {
-        self.writing.retain(|(weak, _)| weak.strong_count() > 0);
-        let writing: usize = self.writing.iter().map(|(_, bytes)| bytes).sum();
-        self.bytes + writing + self.draft.as_ref().map_or(0, |draft| draft.raw.capacity())
+        self.rasters.accounted() + self.draft_bytes()
+    }
+
+    fn draft_bytes(&self) -> usize {
+        self.draft.as_ref().map_or(0, |draft| draft.raw.capacity())
     }
 
     fn reserve(&mut self, id: u32, need: usize) -> Result<()> {
-        let mut used = self.accounted();
-        let limit = MAX_TERMINAL_IMAGE_BYTES - need;
-        let replacing = self.rasters.contains_key(&id);
-        if used <= limit && (replacing || self.rasters.len() < MAX_IMAGES) {
-            return Ok(());
-        }
-        let mut victims: Vec<_> = self.rasters.iter().map(|(&id, r)| (self.placed(id), r.key.0, id)).collect();
-        victims.sort_unstable();
-        // A writer may still hold too much to fit this draft even after eviction.
-        let last = victims
-            .iter()
-            .position(|&(_, _, victim)| {
-                let raster = &self.rasters[&victim];
-                if Arc::strong_count(raster) == 1 {
-                    used -= raster.rgba.len();
-                }
-                used <= limit
-            })
-            .ok_or(LIMIT)?;
-        for &(_, _, victim) in &victims[..=last] {
+        let screens = &self.screens;
+        let placed = |id| screens.iter().any(|screen| screen.image(id).next().is_some());
+        for victim in self.rasters.victims(id, need + self.draft_bytes(), placed)? {
             self.forget(victim);
         }
         Ok(())
@@ -339,11 +218,9 @@ impl Images {
 
     fn store(&mut self, draft: Draft) -> Result<()> {
         let id = draft.address.id;
-        self.serial = self.serial.checked_add(1).ok_or(LIMIT)?;
-        let raster = draft.finish(TerminalImageKey(self.serial));
+        let raster = draft.finish(self.rasters.next_key()?);
         self.forget(id);
-        self.bytes += raster.rgba.len();
-        self.rasters.insert(id, Arc::new(raster));
+        self.rasters.insert(id, raster);
         Ok(())
     }
 
@@ -359,7 +236,7 @@ impl Images {
         if placement == 0 || place != (Placement { source: place.source, columns: 1, rows: 1, offset: [0, 0], still: true }) {
             return Err(UNSUPPORTED);
         }
-        let raster = self.rasters.get(&id).ok_or("ENOENT:unknown image")?;
+        let raster = self.rasters.get(id).ok_or("ENOENT:unknown image")?;
         let [x, y, width, height] = place.source;
         let source = [
             x,
@@ -445,7 +322,7 @@ impl Images {
         self.screens[usize::from(alternate)]
             .cells
             .range((id, 0)..=(id, usize::MAX))
-            .map(|(&(_, column), cell)| Slice { column, key: self.rasters[&cell.id].key, source: cell.source })
+            .map(|(&(_, column), cell)| Slice { column, key: self.rasters.key(cell.id), source: cell.source })
             .collect()
     }
 
@@ -472,7 +349,7 @@ impl Images {
             screen
                 .placed_ids()
                 .filter(move |&id| screen.image(id).any(|at| visible(i == 1, at.0)))
-                .filter_map(|id| self.rasters.get(&id))
+                .filter_map(|id| self.rasters.get(id))
         })
     }
 }
