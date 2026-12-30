@@ -221,6 +221,87 @@ as Rmail does."
 
 (autoload 'rfc822-addresses "rfc822")
 
+(defun mail--strip-comments (address)
+  "Remove RFC 5322 comments and preceding spaces or tabs from ADDRESS."
+  (if (not (string-search "(" address))
+      address
+    (let ((len (length address))
+          (i 0)
+          ws-start opens removed)
+      (while (< i len)
+        (let ((ch (aref address i)))
+          (cond
+           ((or (= ch ?\s) (= ch ?\t))
+            (unless ws-start (setq ws-start i)))
+           ((= ch ?\()
+            (push (or ws-start i) opens)
+            (setq ws-start nil))
+           ((and (= ch ?\\) opens)
+            (setq ws-start nil)
+            (when (< (1+ i) len) (setq i (1+ i))))
+           ((and (= ch ?\)) opens)
+            (let ((beg (pop opens)))
+              (while (and removed (>= (caar removed) beg))
+                (pop removed))
+              (push (cons beg (1+ i)) removed)
+              (setq ws-start nil)))
+           (t (setq ws-start nil))))
+        (setq i (1+ i)))
+      (if (not removed)
+          address
+        (let ((cursor 0) parts)
+          (dolist (span (nreverse removed))
+            (when (> (car span) cursor)
+              (push (substring address cursor (car span)) parts))
+            (setq cursor (cdr span)))
+          (when (< cursor len)
+            (push (substring address cursor) parts))
+          (apply #'concat (nreverse parts)))))))
+
+(defun mail--strip-quoted-strings (address)
+  "Remove quoted display names from ADDRESS, preserving \"local\"@host."
+  (if (not (string-search "\"" address))
+      address
+    (let ((len (length address))
+          (pos 0)
+          (cursor 0)
+          parts)
+      (while (string-match
+              "\\([ \t]?\\)\\([ \t]*\"\\([^\"\\]\\|\\\\.\\|\\\\\n\\)*\"[ \t\n]*\\)"
+              address pos)
+        (let ((end (match-end 0)))
+          ;; If the next thing is "@", we have "foo bar"@host.  Leave it.
+          (if (and (> len end) (= (aref address end) ?@))
+              (setq pos end)
+            (push (substring address cursor (match-beginning 2)) parts)
+            (setq cursor (match-end 2)
+                  pos cursor))))
+      (if (null parts)
+          address
+        (push (substring address cursor) parts)
+        (apply #'concat (nreverse parts))))))
+
+(defun mail--extract-angle-addresses (address)
+  "Replace comma-separated `NAME <ADDR>' entries in ADDRESS with `ADDR'."
+  (if (not (string-search "<" address))
+      address
+    (let ((len (length address))
+          (pos 0)
+          (cursor 0)
+          parts)
+      (while (and (< pos len)
+                  (string-match
+                   "\\(,\\s-*\\|\\`\\)\\([^,]*<\\([^>,:]*\\)>[^,]*\\)\\(\\s-*,\\|\\'\\)"
+                   address pos))
+        (push (substring address cursor (match-beginning 2)) parts)
+        (push (match-string 3 address) parts)
+        (setq cursor (match-end 2)
+              pos (if (< (match-end 0) len) (1- (match-end 0)) len)))
+      (if (null parts)
+          address
+        (push (substring address cursor) parts)
+        (apply #'concat (nreverse parts))))))
+
 (defun mail-strip-quoted-names (address)
   "Delete comments and quoted strings in an address list ADDRESS.
 Also delete leading/trailing whitespace and replace FOO <BAR> with just BAR.
@@ -228,39 +309,15 @@ Return a modified address list."
   (when address
     (if mail-use-rfc822
 	(mapconcat #'identity (rfc822-addresses address) ", ")
-      (let (pos)
-
-        ;; Strip comments.
-        (while (setq pos (string-match
-                          "[ \t]*(\\([^()\\]\\|\\\\.\\|\\\\\n\\)*)"
-                          address))
-          (setq address (replace-match "" nil nil address 0)))
-
-        ;; strip surrounding whitespace
-        (string-match "\\`[ \t\n]*" address)
-        (setq address (substring address
-                                 (match-end 0)
-                                 (string-match "[ \t\n]*\\'" address
-                                               (match-end 0))))
-
-        ;; strip `quoted' names (This is supposed to hack `"Foo Bar" <bar@host>')
-        (setq pos 0)
-        (while (setq pos (string-match
-                          "\\([ \t]?\\)\\([ \t]*\"\\([^\"\\]\\|\\\\.\\|\\\\\n\\)*\"[ \t\n]*\\)"
-			  address pos))
-          ;; If the next thing is "@", we have "foo bar"@host.  Leave it.
-          (if (and (> (length address) (match-end 0))
-                   (= (aref address (match-end 0)) ?@))
-              (setq pos (match-end 0))
-            ;; Otherwise discard the "..." part.
-            (setq address (replace-match "" nil nil address 2))))
-        ;; If this address contains <...>, replace it with just
-        ;; the part between the <...>.
-        (while (setq pos (string-match "\\(,\\s-*\\|\\`\\)\\([^,]*<\\([^>,:]*\\)>[^,]*\\)\\(\\s-*,\\|\\'\\)"
-                                       address))
-          (setq address (replace-match (match-string 3 address)
-                                       nil 'literal address 2)))
-        address))))
+      (setq address (mail--strip-comments address))
+      ;; Strip surrounding whitespace.
+      (string-match "\\`[ \t\n]*" address)
+      (setq address (substring address
+                               (match-end 0)
+                               (string-match "[ \t\n]*\\'" address
+                                             (match-end 0))))
+      (setq address (mail--strip-quoted-strings address))
+      (mail--extract-angle-addresses address))))
 
 (defun mail-dont-reply-to (destinations)
   "Prune addresses from DESTINATIONS, a list of recipient addresses.
@@ -275,37 +332,39 @@ comma-separated list, and return the pruned list."
             (if (> (length user-mail-address) 0)
                 (concat "\\`" (regexp-quote user-mail-address) "\\'"))))
   ;; Split up DESTINATIONS and match each element separately.
-  (let ((start-pos 0) (cur-pos 0)
-	(case-fold-search t))
+  (let ((start-pos 0)
+        (cur-pos 0)
+	(case-fold-search t)
+        kept)
     (while start-pos
       (setq cur-pos (string-match "[,\"]" destinations cur-pos))
-      (if (and cur-pos (equal (match-string 0 destinations) "\""))
+      (if (and cur-pos (= (aref destinations cur-pos) ?\"))
 	  ;; Search for matching quote.
 	  (let ((next-pos (string-search "\"" destinations (1+ cur-pos))))
 	    (if next-pos
 		(setq cur-pos (1+ next-pos))
-	      ;; If the open-quote has no close-quote,
-	      ;; delete the open-quote to get something well-defined.
-	      ;; This case is not valid, but it can happen if things
-	      ;; are weird elsewhere.
-	      (setq destinations (concat (substring destinations 0 cur-pos)
-				    (substring destinations (1+ cur-pos))))
-	      (setq cur-pos start-pos)))
+	      ;; If the open-quote has no close-quote, delete it from the
+	      ;; remaining suffix to get something well-defined.
+	      (setq destinations (concat (substring destinations start-pos cur-pos)
+				         (substring destinations (1+ cur-pos)))
+                    start-pos 0
+	            cur-pos 0)))
 	(let* ((address (substring destinations start-pos cur-pos))
 	       (naked-address (mail-strip-quoted-names address)))
-	  (if (and mail-dont-reply-to-names
-		   (string-match mail-dont-reply-to-names naked-address))
-	      (setq destinations (concat (substring destinations 0 start-pos)
-				    (and cur-pos (substring destinations
-							    (1+ cur-pos))))
-		    cur-pos start-pos)
-	    (setq cur-pos (and cur-pos (1+ cur-pos))
-		  start-pos cur-pos))))))
-  ;; get rid of any trailing commas
+	  (unless (and mail-dont-reply-to-names
+		       (string-match mail-dont-reply-to-names naked-address))
+            (push (if cur-pos
+                      (substring destinations start-pos (1+ cur-pos))
+                    address)
+                  kept))
+	  (setq cur-pos (and cur-pos (1+ cur-pos))
+		start-pos cur-pos))))
+    (setq destinations (apply #'concat (nreverse kept))))
+  ;; Get rid of any trailing commas.
   (let ((pos (string-match "[ ,\t\n]*\\'" destinations)))
     (if pos
         (setq destinations (substring destinations 0 pos))))
-  ;; remove leading spaces. they bother me.
+  ;; Remove leading spaces and commas.
   (if (string-match "\\(\\s \\|,\\)*" destinations)
       (substring destinations (match-end 0))
     destinations))

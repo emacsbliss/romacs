@@ -6594,8 +6594,8 @@ want to get rid of this query permanently.")))
 	  ;; Strip the leading ", ".
 	  (setq recipients (substring recipients 2)))
       ;; Squeeze whitespace.
-      (while (string-match "[ \t][ \t]+" recipients)
-	(setq recipients (replace-match " " t t recipients)))
+      (setq recipients
+            (replace-regexp-in-string "[ \t][ \t]+" " " recipients t t))
       ;; Remove addresses that match `message-dont-reply-to-names'.
       (setq recipients
             (cond ((functionp message-dont-reply-to-names)
@@ -6624,12 +6624,13 @@ want to get rid of this query permanently.")))
 		 (cons (downcase (mail-strip-quoted-names addr)) addr)))
 	     (message-tokenize-header recipients)))
       ;; Remove all duplicates.
-      (let ((s recipients))
-	(while s
-	  (let ((address (car (pop s))))
-	    (while (assoc address s)
-	      (setq recipients (delq (assoc address s) recipients)
-		    s (delq (assoc address s) s))))))
+      (let ((seen (make-hash-table :test #'equal :size (length recipients)))
+            unique)
+        (dolist (recip recipients)
+          (unless (gethash (car recip) seen)
+            (puthash (car recip) t seen)
+            (push recip unique)))
+        (setq recipients (nreverse unique)))
 
       ;; Remove hierarchical lists that are contained within each other,
       ;; if message-hierarchical-addresses is defined.

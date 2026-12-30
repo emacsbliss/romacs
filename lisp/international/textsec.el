@@ -60,6 +60,22 @@ See the Unicode UCD file Scripts.txt for the scripts defined by Unicode."
              (elt textsec--char-scripts char))
            string))
 
+(defun textsec--augment-scripts (scripts)
+  "Return SCRIPTS augmented with East Asian shared-script tags."
+  (let ((extra nil))
+    (dolist (script scripts)
+      (when-let* ((aug (textsec--augment-script script)))
+        (setq extra (append aug extra))))
+    (if extra (append scripts extra) scripts)))
+
+(defun textsec--scripts-intersect-p (s1 s2)
+  "Return non-nil if script lists S1 and S2 share any script symbol."
+  (catch 'hit
+    (dolist (script s1)
+      (when (memq script s2)
+        (throw 'hit t)))
+    nil))
+
 (defun textsec-single-script-p (string)
   "Return non-nil if STRING's characters belong to a single Unicode script.
 
@@ -71,28 +87,24 @@ script\".  See
 
 for details.  The Unicode script property of a characters is defined by
 the Unicode Standard Annex 24 (UAX#24)."
-  (let ((scripts (mapcar
-                  (lambda (s)
-                    (append s
-                            ;; Some scripts used in East Asia are
-                            ;; commonly used across borders, so we add
-                            ;; those.
-                            (mapcan (lambda (script)
-                                      (copy-sequence
-                                       (textsec--augment-script script)))
-                                    s)))
-                         (textsec-scripts string))))
+  (let ((seen-raw nil)
+        (distinct nil))
     (catch 'empty
-      (cl-loop for s1 in scripts
-               do (cl-loop for s2 in scripts
-                           ;; Common/inherited chars can be used in
-                           ;; text with all scripts.
-                           when (and (not (memq 'common s1))
-                                     (not (memq 'common s2))
-                                     (not (memq 'inherited s1))
-                                     (not (memq 'inherited s2))
-                                     (not (seq-intersection s1 s2)))
-                           do (throw 'empty nil)))
+      (mapc
+       (lambda (char)
+         (let ((raw (aref textsec--char-scripts char)))
+           (unless (memq raw seen-raw)
+             (push raw seen-raw)
+             (unless (or (memq 'common raw) (memq 'inherited raw))
+               (unless raw
+                 (throw 'empty nil))
+               (let ((aug (textsec--augment-scripts raw)))
+                 (unless (member aug distinct)
+                   (dolist (prev distinct)
+                     (unless (textsec--scripts-intersect-p aug prev)
+                       (throw 'empty nil)))
+                   (push aug distinct)))))))
+       string)
       t)))
 
 (defun textsec--augment-script (script)
@@ -112,11 +124,20 @@ Note that a string may have several different minimal cover sets.
 The return value is a list of script symbols.
 The script property of characters is defined by the Unicode Standard
 Annex 24 (UAX#24)."
-  (let* ((scripts (textsec-scripts string))
-         (set (car scripts)))
-    (dolist (s scripts)
-      (setq set (seq-union set (seq-difference s set))))
-    (sort (delq 'common (delq 'inherited set)) #'string<)))
+  (let ((seen nil)
+        (result nil))
+    (mapc
+     (lambda (char)
+       (let ((s (aref textsec--char-scripts char)))
+         (unless (memq s seen)
+           (push s seen)
+           (dolist (script s)
+             (unless (or (eq script 'common)
+                         (eq script 'inherited)
+                         (memq script result))
+               (push script result))))))
+     string)
+    (sort result #'string<)))
 
 (defun textsec-restriction-level (string)
   "Return the restriction level for which STRING qualifies.
