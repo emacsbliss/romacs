@@ -970,9 +970,12 @@ The value depends on `grep-command', `grep-template',
   (romacs-list-select-results 'compilation-message)
   ;; Consume NUL context prefixes with no file group, so compilation
   ;; ignores them before the colon fallback can match inside the name.
-  (pcase-let ((`((,prefix . ,fields) . ,more) grep-regexp-alist))
-    (setq-local compilation-error-regexp-alist
-                (cons (cons (concat "^[^\0\n]+\0[0-9]+[-=]\\|" prefix) fields) more)))
+  (setq-local compilation-error-regexp-alist
+              (pcase grep-regexp-alist
+                (`((,(and (pred stringp) prefix) . ,fields) . ,more)
+                 (cons (cons (concat "^[^\0\n]+\0[0-9]+[-=]\\|" prefix) fields) more))
+                ;; No regexp comes first: an empty one would match for ever.
+                (own own)))
   (setq-local compilation-error-face grep-hit-face
               compilation-transform-file-match-alist (append grep-compilation-transform-finished-rules
                                                              compilation-transform-file-match-alist)

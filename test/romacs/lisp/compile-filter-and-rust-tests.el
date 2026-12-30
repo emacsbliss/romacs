@@ -87,6 +87,17 @@
                                 for display = (get-text-property i 'display)
                                 when display collect display)))))))
 
+;; Red when the parser of a user's own list matches nothing at all, for ever.
+(ert-deftest grep-takes-a-list-that-starts-with-no-regexp ()
+  (dolist (own '(nil (gnu) (("^\\([^:\n]+\\):\\([0-9]+\\):" 1 2))))
+    (with-temp-buffer
+      (let ((grep-regexp-alist own)) (grep-mode))
+      (dolist (entry compilation-error-regexp-alist)
+        (when (consp entry) (should-not (string-match-p (car entry) ""))))
+      (let ((inhibit-read-only t)) (insert "one.el:3:text\n"))
+      (compilation--ensure-parse (point-max))
+      (should (eq (and own t) (and (get-text-property (point-min) 'compilation-message) t))))))
+
 (ert-deftest grep-edit-context-has-no-source-marker ()
   (require 'grep)
   (with-temp-buffer
