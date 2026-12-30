@@ -218,6 +218,7 @@
 
 (defvar buffer-name-history)
 
+;; SMELL(phantom-stub): the test itself defines the function whose help it reads
 (ert-deftest romacs-complete-help-sees-new-definitions ()
   (require 'romacs-help-completion)
   (let ((completion-styles '(fzf)) (completion-category-defaults nil))
@@ -305,6 +306,7 @@
                          (if completion-extra-properties 1000 600))))
           (romacs-complete--detach))))))
 
+;; SMELL(phantom-stub): an autoload of a command that is not there is what it describes
 (ert-deftest romacs-complete-autoload-note ()
   (cl-letf (((symbol-function 'romacs-test-command)
              '(autoload "no-such-command" "Read \\[goto-char] here.\nMore." t)))

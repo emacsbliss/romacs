@@ -424,19 +424,36 @@ Return what a command refused with."
 (ert-deftest romacs-mail-seen-what-works-the-menu-sees-nothing ()
   "Paging or dismissing a menu does not confirm the mail a draw put at point."
   (dolist (view romacs-mail-place-tests--views)
-    (dolist (keys '("C-v" "C-v M-v" "C-g" "q"))
+    (dolist (keys '("C-v" "C-v M-v" "C-g"))
       (ert-info ((format "%s in a %s" keys view))
         (romacs-mail-place-tests--with-view view
           (delete-other-windows)
           (switch-to-buffer buffer)
           (romacs-mail-place-tests--go one)
           (should (string-search "another mail"
-                                 (or (if (member keys '("C-g" "q"))
+                                 (or (if (equal keys "C-g")
                                          (progn (romacs-mail-seen-tests--under-menu keys two)
                                                 (romacs-mail-place-tests--type "d"))
                                        (romacs-mail-seen-tests--under-menu (concat keys " d") two))
                                      "deleted")))
           (should-not (romacs-mail-identity-tests--tagged "deleted")))))))
+
+(ert-deftest romacs-mail-seen-the-menu-closes-a-view-as-its-key-does ()
+  "Its q is the view's own: it leaves the view and changes no mail."
+  (dolist (view romacs-mail-place-tests--views)
+    (let ((left (mapcar (lambda (menu)
+                          (romacs-mail-place-tests--with-view view
+                            (delete-other-windows)
+                            (switch-to-buffer buffer)
+                            (romacs-mail-place-tests--go one)
+                            (if menu (romacs-mail-seen-tests--under-menu "q" two)
+                              (romacs-mail-place-tests--type "q"))
+                            (should-not (eq (current-buffer) buffer))
+                            (should-not (romacs-mail-identity-tests--tagged "deleted"))
+                            (list (buffer-name) (romacs-mail-place-tests--here))))
+                        '(nil t))))
+      (ert-info ((format "%s: %S" view left))
+        (should (equal (car left) (cadr left)))))))
 
 (ert-deftest romacs-mail-seen-a-move-from-the-menu-is-seen ()
   "Also when the menu stays open after it."

@@ -133,6 +133,7 @@
       (should (equal obeyed '(nil ?y))))))
 
 ;; Red when a refused question, drawn again, hides the prompt that the next key answers.
+;; SMELL(phantom-stub): the window host defines `romacs--echo-sync', a batch one has none
 (ert-deftest rmc-refused-question-leaves-another-prompt-up ()
   "One that shows its prompt with `message' and reads, as from a timer."
   (let* ((choices '((?y "yes") (?n "no"))) (romacs-layer--question nil) echo toast seen
