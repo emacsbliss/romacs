@@ -390,12 +390,22 @@ Separate command from `romacs-input-cancel' so key hints show `ESC cancel'."
                                    (romacs-input--read-window state)
                                    (romacs-input--read-owner state)))))
 
-(defun romacs-input--read-run (state initial method)
-  "Run STATE's graphical recursive edit and return the submitted string."
+(cl-defun romacs-input--read-run (state initial method &optional on-abandon &aux text)
+  "Run STATE's prompt with INITIAL text and METHOD, invoking ON-ABANDON on loss."
   (push state romacs-input--active-reads)
   (unwind-protect
       (progn
         (romacs-input--read-setup-buffer state initial method)
+        (when on-abandon
+          (with-current-buffer (romacs-input--read-buffer state)
+            ;; The prompt can die before the recursive edit unwinds.
+            (add-hook 'kill-buffer-hook
+                      (lambda ()
+                        (unless (romacs-input--read-submitted state)
+                          (save-restriction
+                            (widen)
+                            (setq text (buffer-substring-no-properties (point-min) (point-max))))))
+                      -60 t)))
         (romacs-input--read-hooks t (romacs-input--read-owner state))
         (let ((frame (romacs-input--read-fit state t)))
           (unless frame (user-error "Cannot show floating input"))
@@ -407,19 +417,24 @@ Separate command from `romacs-input-cancel' so key hints show `ESC cancel'."
           (unless (romacs-input--read-submitted state)
             (signal 'quit nil))
           (romacs-input--read-result state)))
-    (romacs-input--read-teardown state)))
+    (unwind-protect
+        (romacs-input--read-teardown state)
+      (when (and text (not (string-empty-p text)) (not (equal text initial)))
+        (funcall on-abandon text)))))
 
 ;;;###autoload
 (cl-defun romacs-input-read-string
     (prompt &key initial history default inherit-input-method
-            input-method window placeholder title rim hints
+            input-method window placeholder title rim hints on-abandon
             (min-columns 36) (max-columns 68) (max-lines 3))
   "Read a string in a window-anchored floating glass prompt.
 Falls back to `read-string' when floating glass inputs are inactive or when
 the anchor window is too small on entry.  PROMPT is the fallback prompt and
 default TITLE (trimmed of trailing `:').  INPUT-METHOD activates a specific
 input method in the prompt buffer; INHERIT-INPUT-METHOD inherits the invoking
-buffer's method.  DEFAULT follows `read-string' (nil, string, or list)."
+buffer's method.  DEFAULT follows `read-string' (nil, string, or list).
+ON-ABANDON, if given, receives changed nonempty text once when a floating
+read ends without submission."
   (if (not (romacs-input-active-p t))
       (romacs-input--read-fallback prompt initial history default inherit-input-method input-method)
     (let* ((win (or window (romacs-layer-workspace-window)))
@@ -446,7 +461,7 @@ buffer's method.  DEFAULT follows `read-string' (nil, string, or list)."
                        :hist-list (romacs-input--history-entries history)
                        :default default :min-columns min-columns
                        :max-columns max-columns :max-lines max-lines)))
-          (romacs-input--read-run state initial method))))))
+          (romacs-input--read-run state initial method on-abandon))))))
 
 (provide 'romacs-input-read)
 ;;; romacs-input-read.el ends here

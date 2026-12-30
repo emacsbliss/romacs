@@ -18,7 +18,7 @@
 (require 'org)
 (require 'org-element)
 (require 'subr-x)
-(autoload 'romacs-input-read-string "romacs-input-read")
+(require 'gnosis-journal-draft)
 (require 'gnosis-org)
 (require 'gnosis-db)
 (require 'gnosis-sqlite)
@@ -1159,31 +1159,33 @@ For a linked task, use the prepared TASK-TEMPLATE and show the entry."
         (atomic-change-group
           (unless (bolp) (insert "\n"))
           (insert text "\n"))))
-    (when task-p (switch-to-buffer (current-buffer)))))
+    (when task-p
+      (let ((end (point)))
+        (switch-to-buffer (current-buffer))
+        (goto-char end)))))
+
+(defun gnosis-journal--item-text (role text time bullet)
+  "Format TEXT for ROLE with TIME or BULLET, indenting thought continuations."
+  (if (eq role 'thoughts)
+      (concat "- " time " " (replace-regexp-in-string "\n\\(.\\)" "\n  \\1" text t))
+    (concat bullet " [ ] " text)))
 
 (defun gnosis-journal--capture-text (role note)
-  "Read NOTE if nil and append it under ROLE with native draft recovery."
+  "Read NOTE if nil and append it under ROLE with draft recovery."
   (let* ((context (gnosis-journal--capture-context))
-         (note (or note (romacs-input-read-string
-                         (if (eq role 'thoughts) "Thought " "Todo ")))))
-    (when (string-empty-p (string-trim note))
-      (user-error "Journal note is empty"))
-    (condition-case err
-        (save-excursion
-          (gnosis-journal--insert-capture
-           context role
-           (concat (if (eq role 'thoughts)
-                       (format-time-string "- %H:%M ")
-                     (concat gnosis-journal-bullet-point-char " [ ] "))
-                   note)))
-      ((error quit)
-       (let ((buffer (generate-new-buffer "*Gnosis journal recovery*")))
-         (with-current-buffer buffer
-           (insert note)
-           (setq-local header-line-format
-                       "Journal capture refused; copy this draft to retry"))
-         (message "Journal draft retained in %s" (buffer-name buffer)))
-       (signal (car err) (cdr err))))))
+         (date (plist-get context :date))
+         (target (car (plist-get context :state))))
+    (gnosis-journal--with-draft
+     (list role (gnosis-journal--directory) (gnosis-journal--file)) note
+     (lambda (text)
+       (with-current-buffer (if (buffer-live-p target) target (current-buffer))
+         (save-excursion
+           (save-restriction
+             (gnosis-journal--insert-capture
+              context role
+              (gnosis-journal--item-text
+               role text (format-time-string "%H:%M") gnosis-journal-bullet-point-char))
+             (message "Journal %s%s" date (if (buffer-modified-p) " (unsaved)" "")))))))))
 
 ;;;###autoload
 (defun gnosis-journal-capture (&optional note)

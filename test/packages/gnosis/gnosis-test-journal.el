@@ -1273,7 +1273,7 @@ day in journal.org.  `.org.gpg' here is a native name, not encryption."
             (should (equal seen 20260103))
             (should (buffer-narrowed-p))
             (gnosis-journal-capture "from goals")
-            (should (string-match-p "from goals" (buffer-string)))
+            (should (buffer-narrowed-p)) (widen)
             (should (= (how-many "^\\* " (point-min) (point-max)) 3))
             (goto-char (point-min))
             (re-search-forward "from goals")
