@@ -1081,7 +1081,8 @@ New overlays will be added to `org-fold-core--isearch-overlays'.")
         (overlay-put ov (org-fold-core--property-symbol-get-create spec) spec)
         (overlay-put ov 'invisible spec)
         (overlay-put ov 'priority (length (member spec (org-fold-core-folding-spec-list))))
-        (overlay-put ov 'isearch-open-invisible #'org-fold-core--isearch-show))
+        (overlay-put ov 'isearch-open-invisible #'org-fold-core--isearch-show)
+        (overlay-put ov 'isearch-open-invisible-temporary #'org-fold-core--isearch-toggle))
     (put-text-property from to (org-fold-core--property-symbol-get-create spec) spec)
     (put-text-property from to 'isearch-open-invisible #'org-fold-core--isearch-show)
     (put-text-property from to 'isearch-open-invisible-temporary #'org-fold-core--isearch-show-temporary)
@@ -1262,6 +1263,14 @@ This function is intended to be used as `isearch-filter-predicate'."
       (if (overlayp overlay-or-region)
           (delete-overlay overlay-or-region)
         (org-fold-core-region beg end nil)))))
+
+(defun org-fold-core--isearch-toggle (fold hide-p)
+  "Show the text of the overlay FOLD while a search is in it, or with HIDE-P
+hide it again, and tell those who show something for a fold."
+  (let ((from (if hide-p 'isearch-invisible 'invisible)))
+    (overlay-put fold (if hide-p 'invisible 'isearch-invisible) (overlay-get fold from))
+    (overlay-put fold from nil)
+    (run-hooks 'org-fold-core-change-hook)))
 
 (defun org-fold-core--isearch-show-temporary (region hide-p)
   "Temporarily reveal text in REGION.

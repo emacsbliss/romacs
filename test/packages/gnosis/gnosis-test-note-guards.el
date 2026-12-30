@@ -74,12 +74,15 @@
   (gnosis-test-notes--with-vault
     (let ((gnosis-journal-templates '(("Ask" . (lambda () (signal 'quit nil)))))
           (gnosis-journal-new-entry-template "Ask")
-          draft)
+          (buffers (buffer-list)) draft)
       (unwind-protect
           (progn
-            (cl-letf (((symbol-function 'display-buffer) (lambda (buffer &rest _) (setq draft buffer))))
-              (should (eq 'quit (condition-case nil (gnosis-journal-capture "A long thought")
-                                  (quit 'quit)))))
+            (should (eq 'quit (condition-case nil (gnosis-journal-capture "A long thought")
+                                (quit 'quit))))
+            (setq draft (seq-find (lambda (buf)
+                                    (and (not (memq buf buffers))
+                                         (string-prefix-p "*Gnosis journal recovery*" (buffer-name buf))))
+                                  (buffer-list)))
             (should (equal "A long thought" (with-current-buffer draft (buffer-string)))))
         (when draft (kill-buffer draft)))
       (should-not (file-exists-p (gnosis-journal--file))))))

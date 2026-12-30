@@ -47,7 +47,7 @@
   (let (out)
     (dolist (ov (overlays-in (point-min) (point-max)))
       (let ((disp (overlay-get ov 'display)))
-        (when (and (stringp disp) (string-match "+\\([0-9]+\\) lines?" disp))
+        (when (and (stringp disp) (string-match "+\\([0-9]+\\)\N{FIGURE SPACE}lines?" disp))
           (push (cons (overlay-start ov) (string-to-number (match-string 1 disp))) out))))
     (mapcar #'cdr (sort out (lambda (a b) (< (car a) (car b)))))))
 
@@ -91,6 +91,18 @@
         (should (equal (org-display-headings-tests--badges) '(4 1 1)))
         (org-display-headings-tests--present nil)
         (should-not (org-display-headings-tests--badges))))))
+
+(ert-deftest org-display-headings-count-is-on-the-last-character-shown ()
+  "Blanks and hidden link text after it carry no line count, as rows break there."
+  (dolist (heading '("* Head \t " "* A [[https://x.org][Head]]" "* A [[https://x.org][Head]] \t"))
+    (ert-info (heading)
+      (org-display-headings-tests--with (concat heading "\ntext\n")
+        (org-cycle-overview)
+        (romacs-org-chrome-refresh-headings)
+        (should (equal (org-display-headings-tests--badges) '(1)))
+        (search-forward "Head")
+        (should (cl-some (lambda (ov) (string-search "+1" (format "%s" (overlay-get ov 'display))))
+                         (overlays-at (1- (point)))))))))
 
 (ert-deftest org-display-headings-setup-twice-then-teardown-restores ()
   "Repeated setup leaks nothing that teardown leaves behind."

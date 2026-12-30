@@ -5513,7 +5513,6 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
 (autoload 'org-presentation-blocks--box "org-presentation-blocks")
 (autoload 'romacs-ui-unbox-code "romacs-ui-card")
 (declare-function org-presentation-blocks--info "org-presentation-blocks" (key hash value))
-(declare-function org-presentation-blocks--properties "org-presentation-blocks" (beg end line-end))
 
 (defun org--fontify-block-end (type beg head-end lang body close end)
   (add-text-properties close end '(face org-block-end-line))
@@ -5667,6 +5666,8 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
 				  '(display t invisible t intangible t))
 	  (add-text-properties beg (match-end 0)
 			       '(font-lock-fontified t face org-meta-line))
+          (when (and org-display--active (equal dc1 "+filetags:"))
+            (org-presentation-blocks--info "filetags" (1- (match-beginning 2)) (match-beginning 6)))
 	  t))))))
 
 (defun org-fontify-drawers (limit)
@@ -5674,10 +5675,6 @@ Use t as a fallback key.  Background-only faces preserve syntax colours.")
   (when (re-search-forward org-drawer-regexp limit t)
     (add-text-properties (1- (match-beginning 1)) (1+ (match-end 1))
 			 '(font-lock-fontified t face org-drawer))
-    (when (and org-display--active
-               (equal (upcase (match-string-no-properties 1)) "PROPERTIES"))
-      (org-presentation-blocks--properties
-       (1- (match-beginning 1)) (1+ (match-end 1)) (match-end 0)))
     (org-remove-flyspell-overlays-in
      (line-beginning-position) (line-beginning-position 2))
     t))
@@ -6689,7 +6686,7 @@ Return nil before first heading."
 	      (tags (and (not no-tags) (match-string 5))))
           ;; Restore cleared optimization.
           (org-fold-core-update-optimization (match-beginning 0) (match-end 0))
-          (org-display--heading-text
+          (org-display--bare-text
            (mapconcat #'identity (delq nil (list todo priority headline tags)) " ")))))))
 
 (defun org-heading-components ()

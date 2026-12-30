@@ -7,6 +7,8 @@
 (require 'org)
 (require 'org-display)
 (require 'org-display-headings)
+(require 'org-display-items)
+(require 'org-presentation-blocks)
 
 (defmacro org-presentation-edit-tests--with (text &rest body)
   (declare (indent 1))
@@ -21,24 +23,171 @@
        (font-lock-ensure)
        ,@body)))
 
+(defun org-presentation-edit-tests--drawers ()
+  "What each properties drawer of the note shows for its name, nil for that."
+  (run-hook-with-args 'pre-redisplay-functions (selected-window))
+  (org-with-wide-buffer
+   (goto-char (point-min))
+   (cl-loop while (search-forward ":PROPERTIES:" nil t)
+            collect (get-char-property (match-beginning 0) 'display))))
+
 (ert-deftest org-presentation-edit-file-properties ()
   (let ((org-startup-folded 'nofold)
         (note ":PROPERTIES:\n:ID: file-id\n:VISIBILITY: folded\n:END:\n#+title: Notes\n* Entry\nBody\n"))
     (org-presentation-edit-tests--with note
       (should (invisible-p (line-beginning-position 2)))
-      (should (equal (get-text-property 1 'display) "…"))
+      (should (equal (org-presentation-edit-tests--drawers) '("…")))
+      (should-not (get-char-property 1 'before-string))
       (should-not (invisible-p (- (point-max) 2)))
       (org-cycle)
-      (font-lock-ensure)
       (should-not (invisible-p (line-beginning-position 2)))
-      (should-not (get-text-property 1 'display))
+      (should (equal (org-presentation-edit-tests--drawers) '(nil)))
       (org-cycle)
-      (font-lock-ensure)
-      (should (equal (get-text-property 1 'display) "…"))
+      (should (equal (org-presentation-edit-tests--drawers) '("…")))
       (should (equal (buffer-string) note)))
     (org-presentation-edit-tests--with (concat note "#+startup: showeverything\n")
       (should-not (invisible-p (line-beginning-position 2)))
-      (should-not (get-text-property 1 'display)))))
+      (should (equal (org-presentation-edit-tests--drawers) '(nil))))))
+
+(ert-deftest org-presentation-edit-heading-properties ()
+  "A heading's folded drawer is a mark under its words, and open has its name."
+  (let* ((org-startup-folded 'nofold)
+         (entry "* Entry\nDEADLINE: <2026-05-02 Sat>\n  :PROPERTIES:\n  :ID: entry-id\n  :END:\nBody\n* Next\n")
+         (note (concat ":PROPERTIES:\n:ID: file-id\n:END:\n" entry entry)))
+    (org-presentation-edit-tests--with note
+      (cl-flet ((shown () (org-presentation-edit-tests--drawers)))
+        (should (equal (shown) '("…" "…" "…")))
+        (search-forward "DEADLINE")
+        (forward-line 1)
+        (should (equal (get-text-property 0 'display (get-char-property (point) 'before-string)) '(space :width 2)))
+        (dolist (open (list #'org-cycle #'org-fold-show-all #'org-fold-hide-drawer-toggle
+                            (lambda () (romacs-org-chrome-open-drawer `(mouse-1 (,(selected-window) ,(point)))))))
+          (ert-info ((format "%S" open))
+            (dolist (narrow '(nil t))
+              (when narrow (org-narrow-to-subtree))
+              (funcall open)
+              (should-not (nth 1 (shown)))
+              (org-fold-hide-drawer-all)
+              (widen)
+              (should (equal (shown) '("…" "…" "…"))))))
+        ;; A search opens the drawer it finds something in, and closes it.
+        (goto-char 1)
+        (dolist (found '("…" nil))
+          (isearch-forward nil 1)
+          (isearch-process-search-string "entry-id" "entry-id")
+          (should (equal (shown) '("…" nil "…")))
+          (if found (condition-case nil (isearch-cancel) (quit)) (isearch-exit))
+          (should (equal (shown) (list "…" found "…"))))
+        (org-fold-hide-drawer-all)
+        ;; A fold taken along, and one hidden with its heading.
+        (org-back-to-heading)
+        (org-cycle)
+        (should-not (nth 1 (shown)))
+        (org-cycle)
+        (should (equal (nth 1 (shown)) "…"))
+        (should (equal (buffer-string) note))))))
+
+(ert-deftest org-presentation-edit-drawer-mark-in-every-view ()
+  "One mark for a drawer, however many windows show it, moved in once."
+  (let ((org-startup-folded 'nofold) (window-min-width 2)
+        (note "* Entry\n:PROPERTIES:\n:ID: a\n:END:\nText\n:PROPERTIES:\n:ID: b\n:END:\n"))
+    (org-presentation-edit-tests--with note
+      (cl-flet ((marks ()
+                  (run-hook-with-args 'pre-redisplay-functions (selected-window))
+                  (cl-loop for ov in (overlays-at 10) when (overlay-get ov 'display)
+                           collect (and (overlay-get ov 'before-string) t))))
+        ;; A drawer where Org reads no properties keeps its name.
+        (org-fold-hide-drawer-all)
+        (should (equal (org-presentation-edit-tests--drawers) '("…" nil)))
+        (delete-other-windows)
+        (dotimes (_ 3)
+          (should (equal (marks) '(t)))
+          (split-window nil nil t)
+          (romacs-org-chrome-refresh-headings))
+        ;; `org-indent-mode' moves the line itself, some time after it is on.
+        (unwind-protect
+            (progn (org-indent-mode 1)
+                   (should (equal (marks) '(nil))))
+          (org-indent-mode -1))
+        (should (equal (marks) '(t)))))))
+
+(ert-deftest org-presentation-edit-query-replace-in-a-fold ()
+  "While a question shows what a fold holds, nothing says that is folded."
+  (let ((org-startup-folded 'nofold) (search-invisible 'open) asked)
+    (org-presentation-edit-tests--with "* Entry\n:PROPERTIES:\n:ID: needle\n:END:\n* Closed\nneedle\n"
+      (org-fold-hide-drawer-all)
+      (org-overview)
+      (org-fold-show-entry)
+      (org-fold-hide-drawer-all)
+      (cl-flet ((shown ()
+                  (list (car (org-presentation-edit-tests--drawers))
+                        (seq-some (lambda (ov) (string-search "+1" (format "%s" (overlay-get ov 'display))))
+                                  (overlays-in (- (point-max) 15) (- (point-max) 7))))))
+        (let ((folded (shown)))
+          (should (equal (car folded) "…"))
+          (should (nth 1 folded))
+          (cl-letf (((symbol-function 'read-event) (lambda (&rest _) (push (shown) asked) ?n))
+                    ((symbol-function 'read-key) (lambda (&rest _) (push (shown) asked) ?n)))
+            (query-replace "needle" "pin"))
+          (should (equal (length asked) 2))
+          (should-not (car (nth 1 asked)))
+          (should-not (nth 1 (nth 0 asked)))
+          (should (equal (car (nth 0 asked)) "…"))
+          ;; The last question's place stays open, as a search's does.
+          (should (equal (shown) (list (car folded) nil))))))))
+
+(ert-deftest org-presentation-edit-clone-edits-its-own-line ()
+  "The line at point is shown as its text in its own buffer and no other."
+  (org-presentation-edit-tests--with "#+filetags: :one:two:\n* Head\n"
+    (let* ((base (current-buffer)) (clone (clone-indirect-buffer nil nil)))
+      (cl-flet ((shown-in (buffer line)
+                  (switch-to-buffer buffer)
+                  (goto-char (point-min))
+                  (forward-line line)
+                  (run-hooks 'post-command-hook)
+                  (get-char-property 1 'display)))
+        (unwind-protect
+            ;; The base was on that line when it was cloned.
+            (progn
+              (should (equal (shown-in clone 1) "Tags   "))
+              (should-not (stringp (with-current-buffer base (get-char-property 1 'display))))
+              (should (equal (shown-in base 1) "Tags   "))
+              (should-not (stringp (shown-in clone 0)))
+              (should (equal (with-current-buffer base (get-char-property 1 'display)) "Tags   ")))
+          (switch-to-buffer base)
+          (kill-buffer clone))
+        (should (equal (get-char-property 1 'display) "Tags   "))
+        (should-not (stringp (shown-in base 0)))
+        (setq-local org-presentation nil)
+        (org-display-refresh)
+        (should-not (get-char-property 1 'display))))))
+
+(ert-deftest org-presentation-edit-clone-keeps-the-drawers-of-its-base ()
+  "Folds are each buffer's own, and with them what a drawer shows.  A clone
+that leaves Org takes none of the base's prefixes along."
+  (let ((org-startup-folded 'nofold))
+    (org-presentation-edit-tests--with "* Entry\n:PROPERTIES:\n:ID: a\n:END:\n- item\n"
+      (jit-lock-fontify-now (point-min) (point-max))
+      (let ((base (current-buffer))
+            (clone (clone-indirect-buffer nil nil)))
+        (unwind-protect
+            (cl-flet ((shown (buffer) (switch-to-buffer buffer) (org-presentation-edit-tests--drawers)))
+              (should (equal (shown clone) '("…")))
+              (search-forward ":PROP")
+              (org-cycle)
+              (should (equal (shown clone) '(nil)))
+              (should (equal (shown base) '("…")))
+              (switch-to-buffer clone)
+              (fundamental-mode)
+              (switch-to-buffer base)
+              (goto-char (point-min))
+              (search-forward "- it")
+              (should (get-text-property (point) 'wrap-prefix)))
+          (switch-to-buffer base)
+          (kill-buffer clone)))
+      (setq-local org-presentation nil)
+      (org-display-refresh)
+      (should-not (get-text-property (point) 'wrap-prefix)))))
 
 (ert-deftest org-presentation-edit-tags-use-source-columns ()
   (let ((org-tags-column -60))
@@ -250,13 +399,13 @@
     (let ((close (point)))
       (should (equal " " (get-text-property (line-end-position) 'display)))
       (org-presentation-blocks--reveal)
-      (should-not (get-text-property close 'display))
+      (should (equal (get-char-property close 'display) '(raise 0.0)))
       (forward-line)
       (org-presentation-blocks--reveal)
-      (should-not (get-text-property close 'display))
+      (should (equal (get-char-property close 'display) '(raise 0.0)))
       (forward-line)
       (org-presentation-blocks--reveal)
-      (should (equal " " (get-text-property close 'display)))
+      (should (equal " " (get-char-property close 'display)))
       (should-not (get-text-property (1- (point)) 'display)))))
 
 (ert-deftest org-presentation-edit-tags-after-tab ()
@@ -281,7 +430,7 @@
     (forward-line)
     (should (equal (get-text-property (point) 'display) "HTML"))
     (org-presentation-blocks--reveal)
-    (should-not (get-text-property (point) 'display))
+    (should (equal (get-char-property (point) 'display) '(raise 0.0)))
     (should (looking-at-p "#[+]ATTR_HTML: :width 100%"))))
 
 (ert-deftest org-presentation-edit-arrow-follows-text ()
@@ -314,14 +463,134 @@
     (buffer-enable-undo)
     (goto-char 5)
     (org-presentation-blocks--reveal)
-    (should-not (get-text-property 3 'display))
-    (should (equal (get-text-property (line-beginning-position 2) 'display) "Author "))
+    (should (equal (get-char-property 3 'display) '(raise 0.0)))
+    (should (equal (get-char-property (line-beginning-position 2) 'display) "Author "))
     (forward-line)
     (org-presentation-blocks--reveal)
-    (should-not (get-text-property (point) 'display))
-    (should (equal (get-text-property 3 'display) ""))
-    (should-not (get-text-property 2 'display))
+    (should (equal (get-char-property (point) 'display) '(raise 0.0)))
+    (should (equal (get-char-property 3 'display) ""))
+    (should-not (get-char-property 2 'display))
     (should-not buffer-undo-list)))
+
+(ert-deftest org-presentation-edit-tags-at-the-head ()
+  "A note's tags are a row like its author's, and the line at point its text."
+  (org-presentation-edit-tests--with "#+title: Beds\n#+FILETAGS: :garden:raised_beds: \n#+startup: showall\n"
+    (cl-flet ((shown ()
+                (save-excursion
+                  (goto-char (point-min))
+                  (forward-line 1)
+                  (cl-loop while (not (eolp))
+                           for next = (next-single-char-property-change (point) 'display nil (pos-eol))
+                           for display = (get-char-property (point) 'display)
+                           concat (if (stringp display) display (buffer-substring-no-properties (point) next))
+                           do (goto-char next))))
+              (point-to (line) (goto-char (point-min)) (forward-line line) (org-presentation-blocks--reveal)))
+      (should (equal (shown) "Tags   garden · raised_beds"))
+      (should (eq (get-text-property (+ (string-search "garden" (buffer-string)) 1) 'face) 'org-document-info))
+      (should (eq (get-text-property (pos-bol 2) 'face) 'org-document-info-keyword))
+      (point-to 1)
+      (should (equal (shown) "#+FILETAGS: :garden:raised_beds: "))
+      ;; What is typed there is shown as it is, and as tags once left.
+      (end-of-line)
+      (delete-char -1)
+      (insert "new:")
+      (font-lock-ensure)
+      (should (equal (shown) "#+FILETAGS: :garden:raised_beds:new:"))
+      (point-to 2)
+      (should (equal (shown) "Tags   garden · raised_beds · new"))
+      ;; However they are set apart, and with no colons at all.
+      (dolist (tags '(":garden: :beds: " "garden beds"))
+        (goto-char (point-min))
+        (forward-line 1)
+        (delete-region (+ (point) 11) (pos-eol))
+        (goto-char (+ (point) 11))
+        (insert " " tags)
+        (font-lock-ensure)
+        (point-to 2)
+        (should (equal (shown) "Tags   garden · beds"))
+        (should (eq (get-text-property (1+ (string-search "beds" (buffer-string))) 'face) 'org-document-info)))
+      ;; And the line that says how it opens is no louder than those labels.
+      (should-not (text-property-not-all (point) (pos-eol) 'face 'org-document-info-keyword)))))
+
+(ert-deftest org-presentation-edit-copies-what-is-written ()
+  "What a note shows for its text stays behind when that is killed and yanked."
+  (org-presentation-edit-tests--with
+      "#+author: A\n#+filetags: :one:two:\n- [ ] a -> b\n* H\n#+begin_quote\nq\n#+end_quote\n#+begin_src sh\nls\n#+end_src\n"
+    ;; Another's can be the very string ours is, right after it.
+    (put-text-property 11 12 'display (get-text-property 1 'display))
+    (dolist (ours '(display romacs-block line-prefix))
+      (should (text-property-not-all 13 (point-max) ours nil)))
+    (kill-new "")
+    (copy-region-as-kill (point-min) (point-max))
+    (let ((written (buffer-string)))
+      (with-temp-buffer
+        (fundamental-mode)
+        (yank)
+        (should (equal (buffer-string) written))
+        (should (equal (get-text-property 11 'display) "Author "))
+        (put-text-property 11 12 'display nil)
+        (dolist (ours '(display romacs-block line-prefix wrap-prefix org-presentation-blocks org-display-items))
+          (ert-info ((symbol-name ours))
+            (should-not (text-property-not-all (point-min) (point-max) ours nil))))))))
+
+(ert-deftest org-presentation-edit-pastes-a-bare-subtree ()
+  "What Org and Evil insert themselves, and do not yank, is bare as well."
+  (org-presentation-edit-tests--with "* Head a -> b\n- [ ] one\n"
+    (should (text-property-not-all 1 (point-max) 'display nil))
+    (kill-new "")
+    (org-copy-subtree)
+    (with-temp-buffer
+      (org-paste-subtree 1)
+      (should (string-search "a -> b" (buffer-string)))
+      (dolist (ours '(display org-presentation-blocks org-display-items))
+        (should-not (text-property-not-all (point-min) (point-max) ours nil))))))
+
+(ert-deftest org-presentation-edit-copies-from-a-plain-clone ()
+  "A buffer of the note's text that is no note shows and copies it as well."
+  (org-presentation-edit-tests--with "#+filetags: :one:two:\n* Head a -> b\n"
+    (goto-char (point-max))
+    (org-presentation-blocks--reveal)
+    (let ((clone (clone-indirect-buffer nil nil)))
+      (unwind-protect
+          (progn
+            (with-current-buffer clone
+              (fundamental-mode)
+              (should (equal (get-char-property 1 'display) "Tags   "))
+              (kill-new "")
+              (copy-region-as-kill (point-min) (point-max)))
+            (dolist (whole-lines '(nil t))
+              ;; Evil pastes those with a handler that leaves all properties.
+              (when whole-lines
+                (put-text-property 0 (length (car kill-ring)) 'yank-handler '(insert nil t) (car kill-ring)))
+              (with-temp-buffer
+                (yank)
+                (dolist (ours '(display org-presentation-blocks org-display-items))
+                  (should-not (text-property-not-all (point-min) (point-max) ours nil))))))
+        (kill-buffer clone)))))
+
+(defconst org-presentation-edit-tests--foreign-yanks
+  '(with-temp-buffer
+     (insert "ab\ncd\n" (propertize "ef" 'display "E") "\n")
+     (cl-flet ((yanked ()
+                 (with-temp-buffer
+                   (yank)
+                   (list (buffer-substring-no-properties 1 (point-max))
+                         (text-property-not-all 1 (point-max) 'display nil)))))
+       (list (featurep 'org-display-headings)
+             (let ((text (buffer-string))) (eq text (org-display--as-text text)))
+             (progn (copy-region-as-kill 1 (point-max)) (yanked))
+             (progn (goto-char 1) (rectangle-mark-mode 1) (goto-char 9) (copy-region-as-kill 1 9 t) (yanked)))))
+  "Whether a note was ever shown here, whether another's text is left as it is,
+and what yanking that gives, all of it and a rectangle.")
+
+(ert-deftest org-presentation-edit-yanks-before-any-note ()
+  "With Org loaded and no note shown yet, another's text is yanked as it is."
+  (with-temp-buffer
+    (let ((status (call-process (expand-file-name invocation-name invocation-directory) nil '(t nil) nil
+                                "-Q" "--batch" "-l" "org" "--eval"
+                                (format "(prin1 %S)" org-presentation-edit-tests--foreign-yanks))))
+      (should (equal (read (buffer-string)) '(nil t ("ab\ncd\nef\n" 7) ("a\nc\nef" 5))))
+      (should (equal status 0)))))
 
 (ert-deftest org-presentation-edit-release-while-narrowed ()
   (org-presentation-edit-tests--with

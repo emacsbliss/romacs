@@ -13,7 +13,12 @@
 A library that has a part in it adds its function as it loads.")
 (defvar-local org-display--active nil)
 (defvar-local org-display--hide-markers nil)
-(defvar org-presentation-blocks--editing)
+(defvar-local org-display--wraps nil
+  "Non-nil when `visual-wrap-prefix-mode' is on because of us.")
+(defvar org-list-item-mark-re)
+(defvar visual-wrap-line-prefix-function)
+(declare-function org-item-re "org-list" ())
+(declare-function org-display-headings-mark "org-display-headings" (stars))
 
 (defun org-display--set (option value)
   (set-default option value)
@@ -71,6 +76,30 @@ keep that, and with leaders, a keyword format or category icons of your own
                 (mapcar (lambda (entry) (if (memq entry shared) (copy-tree entry) entry))
                         face-remapping-alist))))
 
+(defun org-display--line-mark ()
+  "What the line at point shows before its text, or nil.
+That is a heading's marker, an item's bullet and checkbox, or the space a
+line is indented by."
+  (let ((case-fold-search nil))
+    (cond ((looking-at "\\*+ +") (org-display-headings-mark (match-string 0)))
+          ((and (not (get-text-property (point) 'src-block))
+                (looking-at-p (org-item-re)) (looking-at org-list-item-mark-re))
+           ;; A quotation's box moves all its rows in alike, and is no part
+           ;; of the mark.
+           (org-display--bare-text (buffer-substring (point) (match-end 0))))
+          ((looking-at "[ \t]+") (match-string-no-properties 0)))))
+
+(defun org-display--wrap (on)
+  "Hang the later rows of a wrapped line under its text when ON.
+Leave `visual-wrap-prefix-mode' alone where the user has it on.  A Font Lock
+worker shows nothing: how wide a mark is, only the session can tell."
+  (setq-local visual-wrap-line-prefix-function (and on #'org-display--line-mark))
+  (cond ((not on) (when org-display--wraps (visual-wrap-prefix-mode -1))
+         (setq org-display--wraps nil))
+        ((and (isolate-main-p) (not (bound-and-true-p visual-wrap-prefix-mode)))
+         (visual-wrap-prefix-mode 1)
+         (setq org-display--wraps t))))
+
 (defun org-display--setup ()
   "Initialize the display of this Org buffer once."
   (require 'org-presentation-blocks)
@@ -90,12 +119,43 @@ keep that, and with leaders, a keyword format or category icons of your own
   (org-display-items--setup)
   (org-display-headings--setup)
   (org-table-display--setup)
+  (org-display--wrap t)
+  (add-function :filter-return (local 'filter-buffer-substring-function) #'org-display--as-text)
   (save-restriction (widen) (font-lock-flush)))
 
-(defun org-display--heading-text (text)
-  "Remove source line layout from the fresh heading string TEXT."
-  (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-block) text)
+(defun org-display--bare-text (text)
+  "Remove source line layout from the fresh string TEXT of a line."
+  (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-block visual-wrap--ours) text)
   text)
+
+(defconst org-display--marks '(org-presentation-blocks org-display-items org-display-headings)
+  "The properties that tell what a note shows from what others show.
+Text we give a `display' has that very value under one of these.")
+
+(defun org-display--unmark (mark beg end &optional string)
+  "Take MARK, and the `display' it says is ours, off BEG..END.
+It is the current buffer's text, or STRING's."
+  (while (setq beg (text-property-not-all beg end mark nil string))
+    (let ((next (min (next-single-property-change beg mark string end)
+                     (next-single-property-change beg 'display string end))))
+      (when (eq (get-text-property beg 'display string) (get-text-property beg mark string))
+        (remove-text-properties beg next '(display nil) string))
+      (remove-text-properties beg next (list mark nil) string)
+      (setq beg next))))
+
+(defun org-display--as-text (string)
+  "STRING as its text and not as a note shows that, itself where none did.
+Taken off as a note's text is copied, for what inserts that with no yank,
+and as any is yanked: a buffer that shares a note's text has it too."
+  (let* ((end (length string))
+         (marks (cl-loop for mark in org-display--marks
+                         when (text-property-not-all 0 end mark nil string) collect mark)))
+    (when marks
+      (setq string (copy-sequence string))
+      (dolist (mark marks) (org-display--unmark mark 0 end string)))
+    string))
+
+(add-hook 'yank-transform-functions #'org-display--as-text)
 
 (defun org-display--clear (beg end)
   "Remove only our decorations between BEG and END."
@@ -107,10 +167,12 @@ keep that, and with leaders, a keyword format or category icons of your own
   "Release this buffer's display state, including outside narrowing."
   (remove-hook 'change-major-mode-hook #'org-display--teardown t)
   (remove-hook 'post-command-hook #'org-presentation-blocks--reveal t)
-  (setq org-display--active nil
-        org-presentation-blocks--editing nil)
+  (remove-function (local 'filter-buffer-substring-function) #'org-display--as-text)
+  (setq org-display--active nil)
   (save-restriction
     (widen)
+    (org-presentation-blocks--conceal)
+    (org-display--wrap nil)
     (org-table-display--teardown)
     (org-display-headings--teardown)
     (org-display-items--teardown)
