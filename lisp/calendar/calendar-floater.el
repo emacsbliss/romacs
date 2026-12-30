@@ -22,6 +22,7 @@
 (eval-when-compile (require 'cl-lib))
 (require 'calendar)
 (require 'holidays)
+(require 'romacs-ui)
 
 (declare-function romacs-popup-show "romacs-popup" (kind buffer &rest args))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
@@ -56,11 +57,10 @@ after the floater closes.  The default shows that day's Org agenda."
   :group 'calendar)
 
 (defcustom calendar-floater-glyphs
-  '((previous . "‹") (next . "›") (holiday . "•") (separator . " · ") (rule . "─"))
+  '((previous . "‹") (next . "›") (holiday . "•") (separator . " · "))
   "The month view's glyphs, by role: `previous' and `next' flank the
 month's title, `holiday' marks a holiday and leads the footer's holiday
-names, `separator' goes between names and hints, `rule' draws the line
-above the footer."
+names, `separator' goes between names and hints."
   :type '(alist :key-type symbol :value-type string)
   :group 'calendar)
 
@@ -100,7 +100,7 @@ without a prompt."
   :group 'calendar)
 
 (defface calendar-floater-dim '((t :inherit romacs-popup-dim))
-  "The month view's arrows, its rule, and its key hints' words."
+  "The month view's arrows and its key hints' words."
   :group 'calendar)
 
 ;;;; The month as text: pure
@@ -176,10 +176,7 @@ of day and names) marked."
 (defun calendar-floater--footer (date holidays)
   "The rule, DATE written out, and its holidays' names from HOLIDAYS."
   (let ((names (cdr (assq (calendar-extract-day date) holidays))))
-    (concat " " (propertize (calendar-floater--fit
-                             (apply #'concat (make-list (- calendar-floater--width 2)
-                                                        (calendar-floater--glyph 'rule))))
-                            'face 'calendar-floater-dim)
+    (concat " " (romacs-ui-rule :width (- calendar-floater--width 2))
             "\n " (calendar-floater--fit (calendar-date-string date)) "\n "
             (propertize (calendar-floater--fit
                          (if names

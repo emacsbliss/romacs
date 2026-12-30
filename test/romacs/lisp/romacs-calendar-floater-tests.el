@@ -103,6 +103,9 @@ and its holidays."
               (should (memq 'calendar-selected faces)))
             (should (memq 'calendar-today (nth 2 (romacs-calendar-floater-tests--cell '(12 3 2026)))))
             (should (string-search "Friday, December 25, 2026" (buffer-string)))
+            ;; The rule above it is the one Romacs draws, not a row of dashes.
+            (should (string-match " \\(─+\\)\n Friday" (buffer-string)))
+            (should (equal (get-text-property (match-beginning 1) 'display (buffer-string)) '(space :width 28 :rule hairline)))
             (should (string-search "Christmas" (buffer-string)))))))))
 
 (ert-deftest romacs-calendar-floater-picks-the-day ()
