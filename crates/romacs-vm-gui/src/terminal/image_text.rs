@@ -469,3 +469,43 @@ fn clears_are_not_tracked_for_text() {
     assert_eq!(values(&Seen::of(&mut h), 0), run(0..4, 5));
     assert_eq!(lock(&h.tap.shared).images.newest_rows(), [0, 0]);
 }
+
+#[test]
+fn a_new_width_leaves_text_to_be_read_again() {
+    // 64,800 cells, and a picture of 960 before a session reads them again.
+    let mut h = terminal();
+    h.send(&image(5, 80, 200, 5));
+    h.send(&(0..810).map(|n| line(5, n % 200, 80) + "\r\n").collect::<String>());
+    h.capture();
+    h.dimensions(40, 24);
+    h.send(&block(40, 24, 1, ""));
+    h.publisher = Publisher::default();
+    let seen = Seen::of(&mut h);
+    assert_eq!([values(&seen, -1), values(&seen, -2)], [run(0..40, 1), run(0..40, 5)]);
+
+    let mut h = terminal();
+    h.send(&format!("{}{}\x1b[5;1H{}", block(4, 1, 1, ""), image(5, 4, 1, 5), line(5, 0, 4)));
+    h.capture();
+    h.dimensions(100, 24);
+    let picture = h.term.grid()[alacritty_terminal::index::Line(0)].row_stamp().0;
+    assert_eq!(lock(&h.tap.shared).images.newest_rows(), [picture, 0], "clears are not tracked for text");
+}
+
+#[test]
+fn an_image_whose_text_is_gone_makes_room_after_a_new_width() {
+    let mut h = terminal();
+    // 12.8 MB each, so 12 fit. When the first in the history has to go, others
+    // that nobody sees go too.
+    let page = |keys: &str| super::states::blank(&format!("q=2,a=T,{keys}"), 800, 4000);
+    let (first, second) = (page("U=1,c=80,r=200,i=1"), page("U=1,c=80,r=200,i=2"));
+    h.send(&[page("c=1,r=1"), first, second, "\r\n".repeat(30), line(1, 0, 1)].concat());
+    h.capture();
+    h.send(&format!("\r\x1b[2K{}", page("c=1,r=1")));
+    h.capture();
+    h.dimensions(100, 24);
+    h.send(&page("c=1,r=1").repeat(9));
+    h.send(&format!("\x1b[20;1H{}\r\n{}", line(1, 0, 1), line(2, 0, 1)));
+    h.publisher = Publisher::default();
+    let seen = Seen::of(&mut h);
+    assert_eq!([19, 20].map(|at| seen.line(at).len()), [0, 1], "only the image that no text has shown is kept for it");
+}

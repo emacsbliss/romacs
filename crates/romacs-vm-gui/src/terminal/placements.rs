@@ -314,13 +314,14 @@ impl Screen {
 
     /// Follow a width change that kept KEPT columns of each row that did not
     /// wrap. Tiles past them stay with such a row, for when it is wide again.
+    /// All text is read again, and until then it takes no room.
     pub(super) fn reflow(&mut self, rows: &[ReflowedRow], kept: usize, rasters: &mut Rasters) {
         self.revision += 1;
         if self.cells.is_empty() || rows.is_empty() {
             return;
         }
         let old = std::mem::take(&mut self.cells);
-        self.placements.values_mut().for_each(|(_, area)| *area = Area::default());
+        self.placements.values_mut().for_each(|(_, area)| area.count = 0);
         // Width changes already invalidate every projected row.
         for row in rows {
             for span in &row.sources {
@@ -341,7 +342,7 @@ impl Screen {
     }
 
     fn restore(&mut self, at: Location, tile: Tile) {
-        if let Some((_, area)) = self.placements.get_mut(&tile.serial) {
+        if let Some((_, area)) = self.placements.get_mut(&tile.serial).filter(|(placed, _)| placed.is_direct()) {
             area.add(at);
             self.newest_direct = self.newest_direct.max(at.0);
             self.cells.insert(at, tile);
