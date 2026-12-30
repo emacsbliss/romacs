@@ -17117,6 +17117,47 @@ gnutls-boot (as returned by `gnutls-boot-parameters').
 (register-definition-prefixes "network-stream" '("network-stream-"))
 
 
+;;; Generated autoloads from ../languages/nix-mode.el
+
+(autoload 'nix-mode "nix-mode"
+"Major mode for editing Nix expressions with tree-sitter.
+
+\\{nix-mode-map}
+
+In addition to any hooks its parent mode `prog-mode' might have run,
+this mode runs the hook `nix-mode-hook', as the final or penultimate
+step during initialization." t)
+(add-to-list 'auto-mode-alist '("\\.nix\\'" . nix-mode))
+(add-to-list 'auto-mode-alist '("/flake\\.lock\\'" . js-json-mode))
+(autoload 'nix-format-buffer "nix-mode"
+"Replace the buffer with the output of `nix-formatter'.
+Report formatter errors without changing the source." '(nix-mode))
+(autoload 'nix-format-on-save-mode "nix-mode"
+"Format the buffer with `nix-format-buffer' before every save.
+
+This is a minor mode.  If called interactively, toggle the
+`Nix-Format-On-Save mode' mode.  If the prefix argument is positive,
+enable the mode, and if it is zero or negative, disable the mode.
+
+If called from Lisp, toggle the mode if ARG is `toggle'.  Enable the
+mode if ARG is nil, omitted, or is a positive number.  Disable the mode
+if ARG is a negative number.
+
+To check whether the minor mode is enabled in the current buffer,
+evaluate the variable `nix-format-on-save-mode'.
+
+The mode's hook is called both when the mode is enabled and when it is
+disabled.
+
+(fn &optional ARG)" t)
+(defconst nix-mode--shebang-regexp (concat "\\`#![ \11]*\\(?:[^ \11\n]*/\\)?\\(?:env[ \11]+\\(?:-S[ \11]+\\)?\\)?nix-shell" "\\(?:[ \11]*\n#![ \11]*nix-shell\\)?" "[ \11]+\\(?:.*[ \11]\\)?-i[ \11]+\\([^ \11\n]+\\)")
+"Match a nix-shell shebang and capture its interpreter on line one or two.")
+(autoload 'nix-shebang-mode "nix-mode"
+"Select the mode for the interpreter named by nix-shell's -i flag.")
+(add-to-list 'magic-mode-alist (cons nix-mode--shebang-regexp 'nix-shebang-mode))
+(register-definition-prefixes "nix-mode" '("nix-"))
+
+
 ;;; Generated autoloads from ../languages/nix-tools.el
 
  (put 'nix-file 'safe-local-variable #'stringp)

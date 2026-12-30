@@ -125,6 +125,7 @@
     "lisp/editing/path-fit.el",
     "lisp/languages/blood-mode.el",
     "lisp/languages/kotlin-ts-mode.el",
+    "lisp/languages/nix-mode.el",
     "lisp/languages/nix-tools.el",
     "lisp/org/org-display-headings.el",
     "lisp/org/org-display-items.el",
