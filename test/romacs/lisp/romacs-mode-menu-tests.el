@@ -387,6 +387,28 @@
     (let ((state (keymap-popup--state-for-keymap (romacs-mode-menu-test--opened))))
       (should (equal (plist-get state :exit-key) "C-g")))))
 
+(ert-deftest romacs-mode-menu-written-gnosis-menus ()
+  "Each view has a titled card.  Both cancel keys leave its source alone."
+  (mapc #'require '(gnosis-dashboard gnosis-study gnosis-export-import gnosis-review gnosis-agent-review))
+  (dolist (mode '(gnosis-dashboard-mode gnosis-dashboard-nodes-mode gnosis-dashboard-tags-mode
+                  gnosis-dashboard-themata-mode gnosis-dashboard-weak-mode gnosis-import-diff-mode
+                  gnosis-agent-review-summary-mode gnosis-review-summary-mode gnosis-study-mode))
+    (ert-info ((symbol-name mode))
+      (with-temp-buffer
+        (setq major-mode mode)
+        (use-local-map (symbol-value (intern (format "%s-map" mode))))
+        (let* ((menu (romacs-mode-menu-test--opened))
+               (state (keymap-popup--state-for-keymap menu))
+               (exit (plist-get state :exit-key))
+               (wrapper (keymap-popup--build-wrapper-map menu (plist-get state :descriptions)
+                                                         (current-buffer) exit)))
+          (should (eq menu (current-local-map)))
+          (should (length> (keymap-popup--resolve-description (plist-get state :docstring)) 0))
+          (should (equal exit "C-g"))
+          (dolist (key '("C-g" "q"))
+            (should (eq (keymap-lookup wrapper key) 'ignore))
+            (should (keymap-popup--exits-p key state))))))))
+
 (ert-deftest romacs-mode-menu-written-menus-are-whole ()
   "A written menu names each command its view binds, and no other."
   (pcase-dolist (`(,mode ,feature . ,unnamed)
