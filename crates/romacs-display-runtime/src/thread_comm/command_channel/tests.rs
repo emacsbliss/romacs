@@ -556,7 +556,7 @@ fn at_most_one_capture_waits_the_newest() {
 fn a_saturated_channel_keeps_the_latest_window_request_and_state_per_root() {
     let (tx, rx) = command_channel(1);
     tx.try_send(asset(7)).unwrap();
-    let realize = |id, request| RenderCommand::Window(WindowCommand::RealizeFrame { version: Default::default(),
+    let realize = |id, request| RenderCommand::Window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(id), width: 800, height: 600, title: String::new(),
         adopt_primary: false, request: Some(request),
     });

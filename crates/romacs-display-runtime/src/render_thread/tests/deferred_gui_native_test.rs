@@ -96,7 +96,7 @@ fn close_and_recreate(owner: &dyn ActiveEventLoop, close: WindowEvent) {
 }
 
 fn recreate(owner: &dyn ActiveEventLoop, app: &mut super::RenderApp, stale: winit::window::WindowId) {
-    app.handle_window(WindowCommand::RealizeFrame { version: Default::default(),
+    app.handle_window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(0x43),
         width: 640,
         height: 480,

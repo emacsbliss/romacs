@@ -26,7 +26,10 @@ impl super::PixelPolicy {
     pub(super) fn creation_scale(self, event_loop: &dyn winit::event_loop::ActiveEventLoop) -> f64 {
         match self {
             Self::Physical => 1.0,
-            Self::Logical => event_loop.available_monitors().map(|m| m.scale_factor()).fold(1.0, f64::max),
+            Self::Logical => event_loop.available_monitors()
+                .filter_map(|m| valid_scale(m.scale_factor()))
+                .reduce(f64::max)
+                .unwrap_or(1.0),
         }
     }
 
@@ -43,13 +46,23 @@ impl super::PixelPolicy {
     }
 }
 
-/// Limit whole editor pixels before winit rounds through logical coordinates.
-/// Capping the physical result instead can round up again at fractional scales.
+fn valid_scale(scale: f64) -> Option<f64> {
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+
+/// Keep every request that fits after winit rounds to physical pixels.
+/// For overflow, use whole logical pixels so a round trip cannot exceed the limit.
 fn bounded_axis(n: u32, scale: f64, limit: u32) -> u32 {
-    n.clamp(1, px::extent64(f64::from(limit) / scale.max(1.0)).max(1))
+    let n = n.max(1);
+    let scale = valid_scale(scale).unwrap_or(1.0);
+    if (f64::from(n) * scale).round() <= f64::from(limit) {
+        return n;
+    }
+    px::extent64((f64::from(limit) / scale).floor()).max(1)
 }
 
 pub(super) fn physical_axis(n: u32, scale: f64, limit: u32) -> u32 {
+    let scale = valid_scale(scale).unwrap_or(1.0);
     let logical = bounded_axis(n, scale, limit);
     px::extent64((f64::from(logical) * scale).round()).clamp(1, limit)
 }

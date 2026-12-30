@@ -242,7 +242,7 @@ fn two_native_roots_keep_independent_scenes_and_lifetimes() {
     let mut app = make_test_app();
     app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
     app.ingest_paint(paint(9, Color::RED).into());
-    app.handle_window(WindowCommand::RealizeFrame { version: Default::default(),
+    app.handle_window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(2), title: "other".into(), width: 800, height: 600,
         adopt_primary: false, request: Some(12),
     });
@@ -270,7 +270,7 @@ fn failed_peer_wakes_the_reader_without_closing_the_session() {
     let (producer, render) = ThreadComms::new().split();
     let mut app = RenderApp::new(render, 800, 600, "two surfaces".into());
     app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
-    app.handle_window(WindowCommand::RealizeFrame { version: Default::default(),
+    app.handle_window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(2), title: "other".into(), width: 800, height: 600,
         adopt_primary: false, request: Some(12),
     });
@@ -294,7 +294,7 @@ fn a_frame_is_told_closed_once_when_its_window_ends_and_never_when_asked_to_clos
     let closed = || producer.facts_rx.try_iter()
         .filter_map(|fact| if let crate::thread_comm::Fact::FrameClosed(frame) = fact { Some(frame) } else { None })
         .collect::<Vec<_>>();
-    let realize = |app: &mut RenderApp, id| app.handle_window(WindowCommand::RealizeFrame { version: Default::default(),
+    let realize = |app: &mut RenderApp, id| app.handle_window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(id), title: "window".into(), width: 800, height: 600,
         adopt_primary: id == 1, request: None,
     });
@@ -376,10 +376,22 @@ fn frame_size_limits_logical_creation_before_and_after_device_acquisition() {
 
 #[test]
 fn frame_size_survives_fractional_wayland_rounding() {
-    use winit::dpi::PhysicalSize;
-    let requested = super::state::physical_axis(11_000, 1.5, 16_384);
-    let actual = PhysicalSize::new(requested, 750).to_logical::<u32>(1.5).to_physical::<u32>(1.5);
-    assert_eq!((actual.width, actual.height), (16_383, 750));
+    use winit::dpi::{LogicalSize, PhysicalSize, Size};
+    for (width, scale, limit, logical, physical) in [
+        (9_600, 0.75, 8_192, 9_600, 7_200),
+        (6_827, 1.2, 8_192, 6_827, 8_192),
+        (11_703, 1.4, 16_384, 11_703, 16_384),
+        (11_000, 1.5, 16_384, 10_922, 16_383),
+    ] {
+        let created = super::PixelPolicy::Logical.creation_size(width, 500, scale, limit);
+        let requested = super::state::physical_axis(width, scale, limit);
+        let expected = LogicalSize::new(f64::from(logical), 500.0);
+        let native = expected.to_physical::<u32>(scale);
+        assert_eq!(native.width, physical);
+        assert_eq!((created, requested), (Size::Logical(expected), physical), "scale {scale}");
+        let actual = PhysicalSize::new(requested, native.height).to_logical::<u32>(scale).to_physical::<u32>(scale);
+        assert_eq!(actual, native);
+    }
 }
 
 #[test]

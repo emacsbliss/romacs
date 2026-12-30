@@ -148,7 +148,7 @@ impl GuiFrameWindowState {
             lifecycle: FrameLifecycle::Pending { width, height, scale_factor: 1.0, title },
             scene: super::state::SceneDraw::Drawn,
             scene_children: Vec::new(),
-            version: Default::default(),
+            version: crate::thread_comm::SizeVersion::default(),
             pending_scale_factor: None,
             mouse_hidden_for_typing: false,
             pointer_captured: false,

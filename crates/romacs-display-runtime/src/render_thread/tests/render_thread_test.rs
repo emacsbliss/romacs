@@ -97,7 +97,7 @@ fn deferred_gui_pending_primary_close_rejects_exact_frame_and_recreates() {
     assert!(matches!(app.frame_windows.take_answers()[..], [(1, Err(_))]));
     assert!(app.frame_windows.primary_window().is_none());
     assert!(!app.lifecycle_flags.is_shutting_down());
-    app.handle_window(WindowCommand::RealizeFrame { version: Default::default(),
+    app.handle_window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(0x43),
         width: 901,
         height: 603,
@@ -119,7 +119,7 @@ fn a_server_window_hidden_before_it_is_made_answers_its_waiter_at_once() {
     let mut app = make_test_app();
     app.comms.keep_alive_without_frames = true;
     app.frame_windows.take_primary_window();
-    let realize = |frame, request| WindowCommand::RealizeFrame { version: Default::default(),
+    let realize = |frame, request| WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(frame),
         width: 640,
         height: 480,
@@ -776,7 +776,7 @@ fn a_fullscreen_asked_before_the_window_is_kept_for_it() {
     app.handle_window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(0x45), state: FrameFullscreen::Maximized });
     app.handle_window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(0x46), state: FrameFullscreen::Full });
     app.handle_window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(0x46) });
-    let realize = |frame| WindowCommand::RealizeFrame { version: Default::default(),
+    let realize = |frame| WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(frame), width: 640, height: 480, title: "server".into(), adopt_primary: true, request: None,
     };
     app.handle_window(realize(0x45));
