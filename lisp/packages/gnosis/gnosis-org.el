@@ -18,6 +18,16 @@
 (require 'romacs-link)
 (require 'subr-x)
 
+(defun gnosis-org-plain (text)
+  "Return Org TEXT as one plain line, keeping link descriptions."
+  (if (not (stringp text)) ""
+    (let ((s (substring-no-properties text)))
+      (setq s (replace-regexp-in-string "\\[\\[[^]]*\\]\\[\\([^]]*\\)\\]\\]" "\\1" s t))
+      (setq s (replace-regexp-in-string
+               "\\[\\[\\(?:id:\\|gnosis-image:\\)[^]]*\\]\\]" "" s t t))
+      (setq s (replace-regexp-in-string "\\[\\[\\([^]]*\\)\\]\\]" "\\1" s t))
+      (string-trim (replace-regexp-in-string "[ \t\r\n]+" " " s)))))
+
 (defun gnosis-org-adjust-title (input)
   "Strip org link markup from INPUT, keeping only link descriptions.
 Converts [[id:xxx][Description]] to Description."

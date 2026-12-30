@@ -38,6 +38,7 @@
 (require 'cl-lib)
 (require 'gnosis-agent)
 (require 'gnosis-cloze)
+(require 'gnosis-org)
 
 (declare-function gnosis-exam-list "gnosis-exam" (&optional db))
 (declare-function gnosis-exam-exam-coverage "gnosis-exam" (exam &optional db today))
@@ -70,19 +71,9 @@ unaccepted verdict; the durable checkpoint owns progress.")
 
 ;;; Plain text
 
-(defun gnosis-headless--plain (text)
-  "Return Org TEXT as one plain line, keeping link descriptions."
-  (if (not (stringp text)) ""
-    (let ((s (substring-no-properties text)))
-      (setq s (replace-regexp-in-string "\\[\\[[^]]*\\]\\[\\([^]]*\\)\\]\\]" "\\1" s t))
-      (setq s (replace-regexp-in-string
-               "\\[\\[\\(?:id:\\|gnosis-image:\\)[^]]*\\]\\]" "" s t t))
-      (setq s (replace-regexp-in-string "\\[\\[\\([^]]*\\)\\]\\]" "\\1" s t))
-      (string-trim (replace-regexp-in-string "[ \t\n]+" " " s)))))
-
 (defun gnosis-headless--short (text limit)
   "Return plain TEXT cut to LIMIT characters at a sentence end if possible."
-  (let ((s (gnosis-headless--plain text)))
+  (let ((s (gnosis-org-plain text)))
     (if (<= (length s) limit) s
       (let ((cut (string-match-p "[.!?] [^.!?]*\\'" (substring s 0 limit))))
         (if (and cut (> cut (/ limit 3)))
@@ -197,13 +188,13 @@ Masks show their HINTS where present.  Mask the plain text actually
 shown, with the review's canonical cloze renderer, so a hidden link
 destination cannot absorb a mask.  Return nil when a masked answer would
 still be visible, rather than leak it."
-  (let* ((answers (mapcar #'gnosis-headless--plain (nth 3 row)))
-         (plain (gnosis-headless--plain (nth 1 row)))
-         (bare (gnosis-headless--plain
+  (let* ((answers (mapcar #'gnosis-org-plain (nth 3 row)))
+         (plain (gnosis-org-plain (nth 1 row)))
+         (bare (gnosis-org-plain
                 (car (gnosis-cloze--render plain answers remaining nil)))))
     (unless (gnosis-headless--leaks-p bare (mapcar (lambda (i) (nth i answers)) remaining))
       (let ((rendered (gnosis-cloze--render plain answers remaining hints)))
-        (cons (gnosis-headless--plain (car rendered)) (cdr rendered))))))
+        (cons (gnosis-org-plain (car rendered)) (cdr rendered))))))
 
 (defun gnosis-headless--cloze-prompt (row)
   "Return (PROMPT . SHOWN-HINTS) for cloze or mc-cloze ROW, or nil if unsafe."
@@ -228,11 +219,11 @@ still be visible, rather than leak it."
   (let* ((id (car (gnosis-review-state-remaining state)))
          (kind (nth 0 row))
          (hint (and (equal kind "basic") (car (nth 2 row))))
-         (hint (and (stringp hint) (not (string-empty-p hint)) (gnosis-headless--plain hint)))
+         (hint (and (stringp hint) (not (string-empty-p hint)) (gnosis-org-plain hint)))
          (cloze (and (member kind '("cloze" "mc-cloze")) (gnosis-headless--cloze-prompt row)))
-         (prompt (if cloze (car cloze) (gnosis-headless--plain (nth 1 row))))
+         (prompt (if cloze (car cloze) (gnosis-org-plain (nth 1 row))))
          (choices (when (member kind '("mcq" "mc-cloze"))
-                    (vconcat (mapcar #'gnosis-headless--plain (nth 2 row)))))
+                    (vconcat (mapcar #'gnosis-org-plain (nth 2 row)))))
          (blanks (when (equal kind "cloze") (length (nth 3 row))))
          (outcomes (gnosis-review-state-outcomes state))
          (retry (and (assq id outcomes) t))
@@ -306,7 +297,7 @@ afresh.  If a presented subscriber replaces the batch, refuse."
     (if (string-match-p "\\`[0-9]+\\'" reply)
         (nth (1- (string-to-number reply)) choices)
       (seq-find (lambda (choice)
-                  (string= (downcase (string-trim (gnosis-headless--plain choice)))
+                  (string= (downcase (string-trim (gnosis-org-plain choice)))
                            (downcase reply)))
                 choices))))
 
@@ -315,7 +306,7 @@ afresh.  If a presented subscriber replaces the batch, refuse."
 Numbers, codes such as C5 and answers of three characters or fewer must
 match exactly after normalization; a near miss there is a different answer."
   (let ((text (replace-regexp-in-string
-               "\\s-" "" (gnosis-utils-trim-quotes (gnosis-headless--plain answer)))))
+               "\\s-" "" (gnosis-utils-trim-quotes (gnosis-org-plain answer)))))
     (if (or (string-match-p "[0-9]" text) (<= (length text) 3)) 0
       gnosis-string-difference)))
 
@@ -369,7 +360,7 @@ TOLERANCE), or a string for invalid input, which consumes nothing."
 (defun gnosis-headless--verdict-text (row success response)
   "Return chat text for SUCCESS on content ROW after RESPONSE."
   (let* ((kind (nth 0 row))
-         (expected (mapconcat #'gnosis-headless--plain (nth 3 row) "; "))
+         (expected (mapconcat #'gnosis-org-plain (nth 3 row) "; "))
          (why (gnosis-headless--short (nth 5 row) gnosis-headless-explanation-limit)))
     (concat (if success (format "✓ %s" expected)
               (format "✗ You: %s\nAnswer: %s"
@@ -653,7 +644,7 @@ an edited card is refused with reason \"changed\" and the new question."
                              (list :api-version 1 :status "pending" :token token
                                    :session-id session-id :thema-id id
                                    :correct (if success t :false)
-                                   :expected (vconcat (mapcar #'gnosis-headless--plain
+                                   :expected (vconcat (mapcar #'gnosis-org-plain
                                                               (nth 3 row)))
                                    :response response
                                    :explanation (gnosis-headless--short

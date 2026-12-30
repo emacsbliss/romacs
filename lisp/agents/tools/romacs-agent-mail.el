@@ -66,7 +66,7 @@ all tags with thread counts, folders, saved searches, and the active mail buffer
   nil nil #'romacs-agent-mail--status (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-instance-tool "mail_search"
-  "Search, filter, or count mail threads (newest first). Combine raw notmuch query syntax \
+  "Search mail threads newest first, filter or count. Cite with link. Combine raw notmuch query syntax \
 (tag:, is:, from:, to:, subject:, date:today|7d..|YYYY-MM-DD..YYYY-MM-DD, folder:, id:NAME or id:\"<Message-ID>\", \
 thread: likewise, and/or/not, \
 \"phrases\") with structured filters (from, to, subject, text, tags, exclude_tags, folder, account, date, \
@@ -79,7 +79,7 @@ returns only total. Paginate with limit (default 20, max 100) and offset. show t
   nil #'romacs-agent-mail--search (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-instance-tool "mail_read"
-  "Read a mail thread or single message (thread or message as mail_search gave it, or the user's visible mail view). \
+  "Read a thread or message (thread or message from mail_search, mail: link, or the user's visible mail view). Cite with link. \
 thread is any message in it; message_id is the same as message. \
 mode \"messages\" (default) returns decoded headers, bodies (bounded by max_body_chars), crypto verification, and \
 attachments; mode \"tree\" (requires thread) returns the reply graph with snippets. filter narrows to messages \
@@ -93,8 +93,8 @@ paginate with limit and offset. show true opens the view beside the user. Read-o
   nil #'romacs-agent-mail--read (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-instance-tool "mail_attachment"
-  "Extract a MIME attachment from a message (requires message) into a local file and \
-return its path. For text/JSON/XML attachments, also returns inline text (capped at max_chars, default 16000; set \
+  "Extract an attachment from message into a file and \
+return its path. Cite with link. For text/JSON/XML attachments, also returns inline text (capped at max_chars, default 16000; set \
 include_text false to omit or true to force). Pick by 1-based part number or filename name (optional when the \
 message has only one attachment). save_to copies it to a chosen destination file or directory."
   `(("message" . ,romacs-agent-mail--name) ("message_id" . "string") ("part" . "integer")

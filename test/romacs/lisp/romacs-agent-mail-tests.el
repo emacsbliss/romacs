@@ -729,7 +729,7 @@ is read only when there is none."
            (victim (expand-file-name "victim" root))
            (save (lambda (name to)
                    (gethash "path" (romacs-agent-mail--attachment-result
-                                    1 (romacs-mcp--object "part" 2 "name" name) part to :false 100))))
+                                    "id~0123456789abcdef0123456789abcdef" (romacs-mcp--object "part" 2 "name" name) part to :false 100))))
            (text (lambda (file) (with-temp-buffer (insert-file-contents file) (buffer-string)))))
       (make-directory dir)
       (write-region "sent" nil part nil 'silent)

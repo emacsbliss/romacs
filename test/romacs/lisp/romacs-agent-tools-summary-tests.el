@@ -204,7 +204,7 @@
                   "limit" :null "waitingOn" :null "model" :null "next" :null
                   "parent" (romacs-agent-tools-summary-tests--id 1) "pendingApproval" :false
                   "provider" "claude" "result" :null "role" :null "state" "idle" "status" "idle"
-                  "taskId" id "title" (format "Task %d" number) "turns" 0 "worktree" :null
+                  "taskId" id "link" (concat "agent:" id) "title" (format "Task %d" number) "turns" 0 "worktree" :null
                   ;; What it does now, as its summary says.
                   "objective" :null "stateKey" "idle" "activity" "idle" "activeTool" :null "turnStartedAt" :null
                   "lastActivityAt" (+ 500.0 number) "watchUnit" :null "contextUsed" :null

@@ -43,14 +43,32 @@ Call in a worker.  Return a result plist or signal a user error for bad input."
        (romacs-agent-research-search--check-id (plist-get request :cursor)))
      (when (and (plist-member request :history) (not (eq t (plist-get request :history))))
        (user-error "Expected history to be true or omitted")))
-    ("read"
+    ((or "read" "lookup")
      (romacs-agent-research-search--check-fields request '(:op :id :offset))
      (romacs-agent-research-search--check-id (plist-get request :id))
      (when (and (plist-member request :offset) (not (natnump (plist-get request :offset))))
        (user-error "Expected a nonnegative character offset")))
     (_ (user-error "Unknown research operation")))
-  (romacs-agent-research-store root cwd session harness request
-                              #'romacs-agent-research-search--query view-project))
+  (if (equal (plist-get request :op) "lookup")
+      (let ((project (unless (eq view-project t) view-project)))
+        (when project (romacs-agent-research-search--check-id project))
+        (romacs-agent-research-search--lookup root request project))
+    (let ((page (romacs-agent-research-store root cwd session harness request
+                                             #'romacs-agent-research-search--query view-project)))
+      (if (equal (plist-get request :op) "record")
+          (append page (list :link (concat "research:" (plist-get page :id))))
+        page))))
+
+(defun romacs-agent-research-search--lookup (root request project)
+  "Page a verified record under ROOT for REQUEST, pinned to PROJECT if known."
+  (let* ((id (plist-get request :id))
+         (entry (romacs-agent-research-store-find root id project))
+         (metadata (cl-loop for key in '(:project :id :kind :session :harness :time :supersedes :supersededBy)
+                            for value = (plist-get entry key) when value append (list key value))))
+    (romacs-agent-research-search--page
+     (append (list :link (concat "research:" id)) metadata)
+     (concat (plist-get entry :text) "\n\nEvidence\n" (plist-get entry :evidence))
+     (or (plist-get request :offset) 0))))
 
 (defun romacs-agent-research-search--query (db request)
   "Return one result page from DB for a validated REQUEST."
@@ -92,7 +110,8 @@ Call in a worker.  Return a result plist or signal a user error for bad input."
                (source (and (not match) prior
                             (romacs-agent-research-search--prior-match db prior pattern))))
     (when (or match source)
-      (append (list :id id :kind kind :excerpt (romacs-agent-research-search--excerpt text match))
+      (append (list :id id :link (concat "research:" id) :kind kind
+                    :excerpt (romacs-agent-research-search--excerpt text match))
               (when source (list :matchedId source))
               (when successor (list :supersededBy successor))))))
 
@@ -139,7 +158,7 @@ A 200-character excerpt fits even at six JSON bytes per character."
     (unless row (user-error "Unknown research ID"))
     (pcase-let ((`(,kind ,session ,harness ,time ,text ,evidence ,previous ,next) row))
       (romacs-agent-research-search--page
-       (append (list :id id :kind kind :session session :harness harness :time time)
+       (append (list :id id :link (concat "research:" id) :kind kind :session session :harness harness :time time)
                (when previous (list :supersedes previous))
                (when next (list :supersededBy next)))
        (concat text "\n\nEvidence\n" evidence) offset))))

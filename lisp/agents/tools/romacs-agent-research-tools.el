@@ -9,6 +9,7 @@
 
 (require 'isolate)
 (require 'romacs-mcp)
+(require 'romacs-link)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-research)
 
@@ -51,9 +52,11 @@ independent result. Cite evidence and use supersedes to correct obsolete conclus
              (and (eq history t) '(:history t))))))
 
 (defun romacs-agent-research-tools--read (args)
-  (let ((offset (gethash "offset" args)))
+  (let* ((offset (gethash "offset" args))
+         (id (gethash "id" args))
+         (path (romacs-link-path "research" id)))
     (romacs-agent-research-tools--submit
-     (append (list :op "read" :id (gethash "id" args))
+     (append (list :op (if path "lookup" "read") :id (or path id))
              (and offset (list :offset offset))))))
 
 (defun romacs-agent-research-tools--record (args)
@@ -69,13 +72,13 @@ independent result. Cite evidence and use supersedes to correct obsolete conclus
   "Search your session's project journal, newest first. Match query literally in text or evidence, \
 ignoring case, or browse with an empty query. Pass cursor for the next page, history true to include \
 superseded entries. Current hits can match an earlier version (matchedId). Read either id with \
-romacs_research_read. Search the full bare ID for references, including labelled links."
+romacs_research_read. Search the bare ID for references. Cite outside journals with link."
   '(("query" . "string") ("cursor" . "string") ("history" . "boolean")) '("query")
   #'romacs-agent-research-tools--search (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-instance-tool "romacs_research_read"
-  "Read a project journal entry and its evidence by id. Pass nextOffset as offset (characters from zero) \
-to continue. Check supersededBy for a correction."
+  "Read a project journal entry and its evidence by id or research: link (any project). Pass nextOffset as offset (characters from zero) \
+to continue. Check supersededBy. Cite outside journals with link."
   '(("id" . "string") ("offset" . "integer")) '("id")
   #'romacs-agent-research-tools--read (romacs-mcp--object "readOnlyHint" t))
 
@@ -84,7 +87,7 @@ to continue. Check supersededBy for a correction."
 (revision, scope, method and references as applicable), each nonblank and at most 16384 UTF-8 bytes. \
 Omit private transcripts. To correct an entry, give its id as supersedes. Use a unique \
 requestId (1-128 ASCII letters, digits or ._:-) and reuse it only to retry the same record. \
-Omitting it creates an independent record. Link evidence with [[id:ID]]."
+Omitting it creates an independent record. Cite with [[id:ID]] here, link elsewhere."
   `(("kind" . ,(romacs-mcp--object "type" "string" "enum" ["finding" "decision" "failure"]))
     ("text" . "string") ("evidence" . "string") ("supersedes" . "string") ("requestId" . "string"))
   '("kind" "text" "evidence") #'romacs-agent-research-tools--record)

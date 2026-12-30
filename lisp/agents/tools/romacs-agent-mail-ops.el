@@ -151,7 +151,8 @@ Never loads `romacs-mail' when it is not already loaded."
                            collect (window-buffer win))))
            (views (cl-loop for buf in bufs
                            for ctx = (romacs-mail-view-context buf)
-                           when ctx collect (romacs-agent-mail--plist-json ctx))))
+                           when ctx collect
+                           (romacs-agent-mail--linked (romacs-agent-mail--plist-json ctx)))))
       (when views
         (romacs-mcp--object "active" (car views) "views" (vconcat views))))))
 
