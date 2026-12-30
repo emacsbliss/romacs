@@ -58,27 +58,82 @@ question open; the answer or a quit takes the help away."
       (should (equal answer (cdr end)))
       (should (equal after before)))))
 
+(defun rmc-tests--pages (key &rest question)
+  "The card's texts at QUESTION, each after one more KEY, up to an answer."
+  (mapcar (lambda (state) (car (nth 2 state)))
+          (nth 2 (apply #'rmc-tests--ask (vector 'f8 key 'f8 key 'f8 key 'f8 key 'f8 ?n) question))))
+
+(defun rmc-tests--turns (pages key said)
+  "Check that PAGES say SAID in order, count and name KEY, then start again."
+  (cl-loop for page in pages for text in said for n from 1
+           do (should (string-search text page))
+           do (should (string-search (format "%d/%d" n (length said)) page))
+           do (should (string-search (key-description (vector key)) page)))
+  (should (equal (nth (length said) pages) (car pages))))
+
 (ert-deftest rmc-help-longer-than-its-card-turns ()
-  "The help key brings each page in turn, of the choices or a caller's text,
-and the last row names it.  A frame of a batch Romacs holds two rows."
-  (cl-flet ((pages (key &rest question)
-              (mapcar (lambda (state) (car (nth 2 state)))
-                      (nth 2 (apply #'rmc-tests--ask (vector 'f8 key 'f8 key 'f8 key 'f8 ?n) question)))))
-    (should (equal (cdr (pages ?? "Which?" '((?a "all") (?n "none") (?s "some"))))
-                   '("a  all\n1/3 · ? next" "n  none\n2/3 · ? next" "s  some\n3/3 · ? first")))
-    ;; Asked for at once, the help shows before a key, and `?' is no help key.
-    (let ((help-char ?\C-h))
-      (should (equal (pages ?\C-h "Which?" rmc-tests--choices "one\ntwo\nthree" "*Rmc Help*")
-                     '("one\n1/3 · C-h next" "two\n2/3 · C-h next" "three\n3/3 · C-h first" "one\n1/3 · C-h next"))))))
+  "The key a card names brings the rest, of the choices or a caller's text,
+in the minibuffer and in a dialog, where a click asked."
+  (let ((help-char ?\C-h) (said '("one" "two" "three")))
+    (rmc-tests--turns (cdr (rmc-tests--pages ?? "Which?" '((?a "one") (?n "two") (?s "three")))) ?? said)
+    (dolist (use-dialog-box-override '(nil t))
+      (rmc-tests--turns (rmc-tests--pages ?\C-h "Which?" rmc-tests--choices "one\ntwo\nthree" "*Rmc Help*") ?\C-h said))))
 
 (ert-deftest rmc-help-goes-with-a-key-read-at-once ()
   "With `read-char-choice-use-read-key' too, a quit takes the help away."
-  (let ((read-char-choice-use-read-key t))
+  (let ((read-char-choice-use-read-key t) (show (symbol-function 'romacs-popup-show)) shown)
     (dolist (end '((?n . (?n "none" "Leave them as they are")) (?\C-g . quit) (?\e . quit)))
-      (pcase-let ((`(,answer ,before ,_ ,after) (rmc-tests--ask (vector ?? (car end)) "Which?" rmc-tests--choices)))
-        (should (equal answer (cdr end)))
-        (should (equal after before))
-        (should-not (get-buffer "*Multiple Choice Help*"))))))
+      (setq shown nil)
+      (cl-letf (((symbol-function 'romacs-popup-show)
+                 (lambda (&rest args) (apply show args) (push (rmc-tests--cards) shown))))
+        (pcase-let ((`(,answer ,before ,_ ,after) (rmc-tests--ask (vector ?? (car end)) "Which?" rmc-tests--choices)))
+          (should (string-search "Every one of them" (caar shown)))
+          (should (equal answer (cdr end)))
+          (should (equal after before))
+          (should-not (get-buffer "*Multiple Choice Help*")))))))
+
+(ert-deftest rmc-escape-can-answer-and-control-g-cannot ()
+  (dolist (read-char-choice-use-read-key '(nil t))
+    (should (equal (car (rmc-tests--ask [escape] "Which?" '((?\e "leave") (?n "none")))) '(?\e "leave"))))
+  (let ((read-char-choice-use-read-key t))
+    (should (eq (car (rmc-tests--ask [?\C-g] "Which?" '((?\C-g "bell") (?n "none")))) 'quit))))
+
+(ert-deftest rmc-help-belongs-to-its-question ()
+  "A question within another, a buffer of the help's name and a buffer
+killed by hand leave each other's help alone."
+  (let ((mine (get-buffer-create "*Rmc Help*")) inner)
+    (unwind-protect
+        (let ((map (current-global-map)))
+          (define-key map [f9] (lambda () (interactive)
+                                 (setq inner (read-multiple-choice "Inner?" '((?i "inside") (?x "other")) nil "*Rmc Help*"))))
+          (define-key map [f10] (lambda () (interactive)
+                                  (mapc #'kill-buffer (seq-filter (lambda (b) (buffer-local-value 'rmc--card b)) (buffer-list)))))
+          (with-current-buffer mine (insert "kept"))
+          (pcase-let ((`(,answer ,_ (,outer ,within ,back ,again) ,_)
+                       (rmc-tests--ask [f8 f9 f8 ?i f8 f10 ?\C-h f8 ?a] "Outer?" rmc-tests--choices nil "*Rmc Help*")))
+            (should (equal (car answer) ?a))
+            (should (equal (car inner) ?i))
+            (should (string-search "Every one" (car (nth 2 outer))))
+            (should (equal (length (nth 2 within)) 1))
+            (should (string-search "inside" (car (nth 2 within))))
+            (should-not (nth 2 back))
+            (should (equal (nth 2 again) (nth 2 outer))))
+          (should (equal (with-current-buffer mine (buffer-string)) "kept")))
+      (define-key (current-global-map) [f9] nil)
+      (define-key (current-global-map) [f10] nil)
+      (kill-buffer mine))))
+
+(ert-deftest rmc-help-that-cannot-show-leaves-nothing ()
+  "The question is still answered, and no buffer or hook stays."
+  (let ((hooks (lambda () (list (length (buffer-list)) window-size-change-functions minibuffer-setup-hook
+                                (bound-and-true-p romacs-echo-area-functions))))
+        before)
+    (rmc-tests--ask [?n] "Which?" rmc-tests--choices)
+    (setq before (funcall hooks))
+    (dolist (read-char-choice-use-read-key '(nil t))
+      (cl-letf (((symbol-function 'romacs-popup-show) (lambda (&rest _) (error "No card"))))
+        (ignore-errors (rmc-tests--ask [?? ?n] "Which?" rmc-tests--choices)))
+      (should (equal (funcall hooks) before)))))
 
 (provide 'rmc-tests)
 ;;; rmc-tests.el ends here
