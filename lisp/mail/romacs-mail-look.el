@@ -75,7 +75,7 @@ truncated to 40 columns."
   (or (and (hash-table-p err) (gethash "message" err)) "unknown error"))
 
 (defun romacs-mail--notify (text &optional kind icon-role icon-face)
-  "Log TEXT in *Messages* and show a toast of KIND when layers are loaded.
+  "Log TEXT in *Messages* and show a toast of KIND, which fails in batch.
 When ICON-ROLE is non-nil (and KIND is not `error', which already renders
 an error icon), prefix TEXT with that icon in ICON-FACE."
   (let* ((glyph (and icon-role (not (eq kind 'error))
@@ -83,10 +83,10 @@ an error icon), prefix TEXT with that icon in ICON-FACE."
          (shown (if (and (stringp glyph) (not (string-empty-p glyph)))
                     (concat glyph " " text)
                   text))
-         (inhibit-message (fboundp 'romacs-layer-notify)))
+         (inhibit-message (and (not noninteractive) (fboundp 'romacs-layer-notify))))
     (message "%s" shown)
     (when (fboundp 'romacs-layer-notify)
-      (romacs-layer-notify shown kind))))
+      (if noninteractive (ignore-errors (romacs-layer-notify shown kind)) (romacs-layer-notify shown kind)))))
 
 ;;; Dates
 
