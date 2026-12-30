@@ -1181,7 +1181,7 @@ the label's text properties are kept."
 
 (defun keymap-popup--display-key (key)
   "Compact display string for KEY (arrows and backtab shortened)."
-  (let ((s key))
+  (let ((s (or (get-text-property 0 'keymap-popup-aliases key) key)))
     (dolist (pair '(("<left>" . "←") ("<right>" . "→") ("<up>" . "↑")
                     ("<down>" . "↓") ("<backtab>" . "S-TAB")) s)
       (when (string-search (car pair) s)
@@ -1204,8 +1204,8 @@ the label's text properties are kept."
                    raw-desc))
            (c-u-desc (plist-get entry :c-u))
            (shown-key (keymap-popup--display-key (plist-get entry :key)))
-           (kw (max (or key-width 0) (string-width shown-key)))
-           (lead (make-string (- kw (string-width shown-key)) ?\s))
+           (kw (max (or key-width 0) (keymap-popup--key-width shown-key)))
+           (lead (make-string (- kw (keymap-popup--key-width shown-key)) ?\s))
            (mouse-props (unless inapt (list 'keymap-popup--entry entry 'mouse-face 'highlight)))
            (click-key (apply #'propertize shown-key mouse-props))
            (key-str (concat lead (propertize click-key 'face 'keymap-popup-key)
@@ -1236,7 +1236,7 @@ the label's text properties are kept."
     (let* ((group-inapt (keymap-popup--inapt-active-p group))
            (entries (plist-get group :entries))
            (key-width (cl-loop for entry in entries
-                               maximize (string-width (keymap-popup--display-key (plist-get entry :key)))))
+                               maximize (keymap-popup--key-width (keymap-popup--display-key (plist-get entry :key)))))
            (header (and-let* ((name (car drawn)))
                      (propertize name 'face (if group-inapt 'keymap-popup-inapt 'keymap-popup-group-header))))
            (lines (cl-loop for entry in entries
@@ -1268,7 +1268,7 @@ Returns a list of ((col-lines ...) ...) per row, filtering empty groups."
 page) and COLUMNS columns (nil for no limit): a list of pages, each a
 list of lines (`romacs-grid-pages')."
   (romacs-grid-pages (apply #'append rendered-rows) rows (or columns most-positive-fixnum)
-                     (mapcar #'length rendered-rows)))
+                     (when (cdr rendered-rows) (mapcar #'length rendered-rows))))
 
 (defun keymap-popup--render-columns (rendered-rows &optional max-width)
   "RENDERED-ROWS within MAX-WIDTH columns as one popup string."
@@ -1478,7 +1478,7 @@ the continuation glyph (`window-max-chars-per-line')."
 shadows."
   (let ((exit (keymap-popup--active-get buf :exit-key)))
     (and exit (not (eq (car (keymap-popup--key-events exit)) ?\C-u))
-         (substring-no-properties exit))))
+         (if (equal exit "C-g") "ESC" (substring-no-properties exit)))))
 
 (defun keymap-popup--exit-hint (buf)
   "BUF's exit key and what it does, `KEY  Dismiss' (`Back' in a submenu)."
@@ -1498,7 +1498,7 @@ count last.  It describes navigation, not a source binding, so it
 carries no mouse properties."
   (let* ((exit (and (not exit-shown) (keymap-popup--exit-key buf)))
          (key (lambda (k) (propertize k 'face 'keymap-popup-key)))
-         (hint (keymap-popup--paging-hint (keymap-popup--exit-key buf)))
+         (hint (keymap-popup--paging-hint (keymap-popup--active-get buf :exit-key)))
          (next (and (< (1+ page) pages) (car hint)))
          (previous (and (> page 0) (cadr hint)))
          (count (and (> pages 1) (format "%d/%d" (1+ page) pages)))

@@ -35,6 +35,8 @@
           (this-command 'proced-help))
       (keymap-set map "?" this-command)
       (keymap-set map "n" #'next-line)
+      (keymap-set map "d" #'delete-char)
+      (keymap-set map "k" #'delete-char)
       (keymap-set map "C-c C-t" #'forward-word)
       (keymap-set map "M-a" #'backward-sentence)
       (keymap-set map "a" #'self-insert-command)
@@ -50,7 +52,10 @@
         (should (member "Keys" groups))
         ;; self-insert-command must not pollute the menu.
         (should-not (keymap-popup-command-description fallback #'self-insert-command))
-        (should (equal (keymap-popup-command-description fallback #'next-line) "Next line"))))))
+        (let ((text (keymap-popup--render rows)))
+          (should (string-search "d k  Delete char" text))
+          (should-not (string-search "Next line" text)))
+        (should (eq (keymap-lookup fallback "k") #'delete-char))))))
 
 (ert-deftest romacs-mode-menu-prefix-quit-respects-bindings ()
   (let ((romacs-mode-menu-prefix-hints t)

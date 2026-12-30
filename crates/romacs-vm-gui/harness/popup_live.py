@@ -699,7 +699,7 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
     panel = card_rows()
     report['captures'].append({'name': 'grouped C-x', 'rows': panel, 'state': read()})
     scenes.shot(output / 'panel-cx.png', env, report)
-    if (not panel[0].startswith('C-x  Workspace') or not panel[0].endswith('C-g  Dismiss')
+    if (not panel[0].startswith('C-x  Workspace') or not panel[0].endswith('ESC  Dismiss')
             or not all(label in '\n'.join(panel[1:]) for label in ('Files', 'Buffers', 'Switch buffer'))):
         raise AssertionError(f'grouped C-x panel rows {panel}')
     keys('-M', 'ctrl', 'g', '-m', 'ctrl')
