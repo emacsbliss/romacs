@@ -68,12 +68,14 @@
                 ((symbol-function 'mode-line-window-selected-p) #'always))
         (pcase-dolist (`(,columns ,below ,back ,limit)
                        '((65 0 "C-c C-c back  " 20) (41 0 "C-c C-c back  " 10) (32 0 "C-c C-c back  " 10)
-                         (65 0 nil 30) (32 25 nil 32) (41 25 nil 41)))
+                         (65 0 nil 30) (32 25 nil 32) (41 25 "C-c C-c back  " 41)))
           (setq width columns line below)
           (setq-local romacs-pane-header-return back)
           (let ((keys (romacs-view-keys--header)))
             (should (string-suffix-p "? keys" keys))
-            (should (<= (string-width keys) limit))))))))
+            (should (<= (string-width keys) limit))
+            ;; The way back takes no room from a line of the keys' own.
+            (when (= columns 41) (should (eq (> below 0) (and (string-search "rename" keys) t))))))))))
 
 (ert-deftest romacs-view-keys-compile-actions-follow-output ()
   (with-temp-buffer

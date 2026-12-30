@@ -61,7 +61,8 @@ mode inherits the nearest registration unless it sets its own header."
 (defun romacs-view-keys--header ()
   ;; Wdired changes the mode and map in place.
   (when-let* ((keys (romacs-view-keys--current)))
-    (let* ((room (if (zerop (window-header-line-height))
+    (let* ((shared (zerop (window-header-line-height)))
+           (room (if shared
                      (romacs-view-keys--room
                       (window-width) (if mode-line-process (string-width (format-mode-line mode-line-process)) 0)
                       (if (mode-line-window-selected-p)
@@ -71,7 +72,7 @@ mode inherits the nearest registration unless it sets its own header."
                         0))
                    (window-width)))
            ;; A visit's way back stands before the tab.
-           (back (if (mode-line-window-selected-p) (string-width (or (bound-and-true-p romacs-pane-header-return) "")) 0))
+           (back (if (and shared (mode-line-window-selected-p)) (string-width (or (bound-and-true-p romacs-pane-header-return) "")) 0))
            (actions (if (eq (caar keys) 'compile-goto-error) (romacs-view-keys--build keys) keys))
            (hints (romacs-view-keys--hints actions (- room back))))
       ;; The menu's key gives way last: the tab shrinks for it.
