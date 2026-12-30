@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'romacs-mail)
+(require 'romacs-mail-search-core)
 (require 'romacs-mail-search-format)
 (require 'romacs-rows)
 
@@ -66,20 +67,15 @@ for a thread that changed since: it says why that matched before."
              (unless err
                (seq-doseq (hit (gethash "hits" result))
                  (let ((id (gethash "thread" hit)))
-                   (when (eq (gethash id hits) mark)
+                   (when (eq (romacs-mail-search-core-hit (gethash id hits) mark hit nil) 'record)
                      (puthash id hit hits)
                      (push id found)))))
              (dolist (id want)
-               (when (eq (gethash id hits) mark)
-                 (if err (remhash id hits) (puthash id 'none hits))))
+               (pcase (romacs-mail-search-core-hit (gethash id hits) mark nil err)
+                 ('retry (remhash id hits))
+                 ('none (puthash id 'none hits))))
              (when (and found told (buffer-live-p buf))
                (with-current-buffer buf (funcall told found))))))))))
-
-(defun romacs-mail-search--told-hits (hits)
-  "HITS, a list's, for another one: without those asked, which the first is told."
-  (let ((told (make-hash-table :test #'eql)))
-    (maphash (lambda (id hit) (unless (consp hit) (puthash id hit told))) hits)
-    told))
 
 (provide 'romacs-mail-search-rows)
 ;;; romacs-mail-search-rows.el ends here

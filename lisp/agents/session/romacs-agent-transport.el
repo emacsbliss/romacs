@@ -16,6 +16,7 @@
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-record)
+(require 'romacs-agent-run-state)
 (require 'romacs-truncate)
 
 (defconst romacs-agent--runtime-note
@@ -250,13 +251,6 @@ is said as WHAT's, never taken for a failed write that sends it again."
   (condition-case err (funcall function)
     ((error quit) (message "%s: %s" what (error-message-string err)))))
 
-(defun romacs-agent--answered (messages)
-  "The id of the message among MESSAGES, one input's, its turn answers:
-its parent's last, else the first from someone other than itself."
-  (plist-get (or (cl-find-if (lambda (m) (equal (plist-get m :kind) "parent")) messages :from-end t)
-                 (cl-find-if-not (lambda (m) (equal (plist-get m :kind) "self")) messages))
-             :id))
-
 (defconst romacs-agent--renew-continuation "renew-continue"
   "The romacsOwn value of a turn that continues work after renewal.")
 
@@ -279,27 +273,12 @@ cut even after a refusal."
   (setf (romacs-agent-handover session)
         (romacs-agent--handover-next (romacs-agent-handover session) event value)))
 
-(defconst romacs-agent--limit-continue "limit-continue"
-  "The romacsOwn value of the turn that goes on from a turn stopped at
-its usage limit, once it has moved or its limit has reset.")
-
-(defconst romacs-agent--fallback-continue "fallback-continue"
-  "The romacsOwn value of the turn that goes on, under another harness,
-from a turn a cybersecurity filter stopped.")
-
 (defun romacs-agent--work-turn-p (own)
   "Whether a turn of OWN (`romacs-agent-own-turn') is work: its user's or
 a sender's (nil), or a continuation or report requested by Romacs.
 Its end goes to a parent, and a full context renews at it."
   (member own (list nil romacs-agent--renew-continuation romacs-agent--switch-report romacs-agent--limit-continue
                     romacs-agent--fallback-continue)))
-
-(defun romacs-agent--turn-answers (own messages answering)
-  "The id of the message a turn begun with MESSAGES answers: a limit's
-or fallback's continuation (OWN) still answers ANSWERING, what the turn it
-goes on from answered; any other its MESSAGES' own
-\=(`romacs-agent--answered')."
-  (if (member own (list romacs-agent--limit-continue romacs-agent--fallback-continue)) answering (romacs-agent--answered messages)))
 
 (defun romacs-agent-brief-text (session)
   "Render SESSION's pending context and warnings for the wire only."

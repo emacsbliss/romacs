@@ -239,7 +239,7 @@ ended session replays no event that would."
   "Apply `romacs-agent--unsupervised-state' to SESSION and notify its views.
 This leaves the state recorded in the journal unchanged."
   (when-let* ((state (romacs-agent--unsupervised-state session)))
-    (setf (romacs-agent-state session) state)
+    (romacs-agent--set-run-state session state)
     (romacs-agent--changed session)))
 
 (defun romacs-agent--check-result (session manifest)
@@ -372,10 +372,10 @@ supervisor runs, else its journal read on here."
               (when-let* ((name (gethash "harness" manifest)))
                 (setf (romacs-agent-harness session) (intern name) (romacs-agent-driver session) nil))
               (let ((st (romacs-agent--apply-status session status)))
-                (setf (romacs-agent-state session)
-                      (if (or (eq st 'ended) (romacs-agent--host-dead-p session))
-                          'ended
-                        (or st 'detached)))
+                (romacs-agent--set-run-state
+                 session (if (or (eq st 'ended) (romacs-agent--host-dead-p session))
+                             'ended
+                           (or st 'detached)))
                 t)))
            ((romacs-agent--load-journal-tail session manifest))
            ((romacs-agent--load-events-tail session manifest))

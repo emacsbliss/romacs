@@ -75,9 +75,7 @@
       (error "Returned to live"))
     (when (and (eq (car event) 'deadline) (eql signal 9) (assq 'signal (cdr plan)))
       (error "Deadline signalled after SIGKILL"))
-    ;; Finding 1: a queued memory frame can reset a retired job's signal.
-    (when (and signal (not (eq (car event) 'memory))
-               (not (or (eql after 9) (eql signal after))))
+    (when (and signal (not (or (eql after 9) (eql signal after))))
       (error "Signal dropped from %S to %S" signal after))
     (when (and (eq (car event) 'death) (eq (plist-get state :phase) 'retired)
                (assq 'hook (cdr plan)))
@@ -152,6 +150,9 @@
     (dolist (root roots)
       (dolist (seed '(1 17 42 2026))
         (isolate-transition--walk root seed)))))
+
+(ert-deftest isolate-transition-dead-ignores-repeated-death ()
+  (should-not (romacs--isolate-transition '(:phase dead) '(death isolate-died nil))))
 
 (provide 'isolate-transition-tests)
 ;;; isolate-transition-tests.el ends here

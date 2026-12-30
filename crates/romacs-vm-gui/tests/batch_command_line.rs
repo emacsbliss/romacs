@@ -103,9 +103,8 @@ fn stored(dir: &Path, suffix: &str) -> Vec<std::path::PathBuf> {
     files
 }
 
-/// Startup from a HOME and directory whose parent holds more entries than a
-/// listing bound: startup asks no directory whether names fold case, so loadup
-/// and startup's `abbreviate-file-name` answer as beside any other.
+/// Startup probes the filesystem for case folding without listing directories,
+/// even when HOME's parent holds more entries than a listing would allow.
 #[test]
 fn batch_startup_beside_a_huge_directory() {
     let romacs = installed::romacs();
@@ -120,7 +119,8 @@ fn batch_startup_beside_a_huge_directory() {
         "(princ (format \"%S\\n\" (list (file-name-case-insensitive-p default-directory) (abbreviate-file-name default-directory) (file-name-case-insensitive-p \"../entry-7\"))))"]
         .iter().map(ToString::to_string).collect();
     let actual = run(romacs, &home, &args, true);
-    assert_eq!((actual.0, actual.1.as_str()), (Some(0), "(nil \"~/\" nil)\n"), "Romacs stderr {}", actual.2);
+    let folds = if dir.join("ENTRY-7").exists() { "t" } else { "nil" };
+    assert_eq!((actual.0, actual.1), (Some(0), format!("({folds} \"~/\" {folds})\n")), "Romacs stderr {}", actual.2);
 }
 
 /// With `ROMACS_WORLD=off`, and in a fresh HOME, a batch session boots the
@@ -146,8 +146,7 @@ fn batch_without_worlds_boots_from_source() {
 /// In a store that exists, a session without its world boots from source
 /// while a builder prepares it, and the next restores it: one world for
 /// every locale, which holds none (the startup steps run after restore),
-/// so sessions alternating LANG=C and C.UTF-8 all restore it once built,
-/// rebuilding nothing.
+/// so sessions switching language and charset restore it without rebuilding.
 #[test]
 fn batch_prepares_one_world_for_every_locale_in_an_existing_store() {
     let temp = disk_tempdir("batch-locales-");
@@ -159,7 +158,7 @@ fn batch_prepares_one_world_for_every_locale_in_an_existing_store() {
         let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).args(["-Q", "--batch", "--eval", form]).current_dir(&dir)
             .env("HOME", &dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("cache"))
             .env("LANG", lang).env_remove("LC_ALL").env_remove("LC_CTYPE").env_remove("LC_MESSAGES").env_remove("ROMACS_WORLD")
-            .output().unwrap();
+            .env_remove("TERM_PROGRAM").output().unwrap();
         (output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned())
     };
     // A builder publishes the image, then its manifest.
@@ -171,16 +170,18 @@ fn batch_prepares_one_world_for_every_locale_in_an_existing_store() {
         }
     };
     let mut failures = Vec::new();
-    let mut check = |lang: &str| {
-        let expected = if lang == "C" { "(t ASCII nil nil)" } else { "(t English utf-8-unix utf-8-unix)" };
+    let mut check = |(lang, expected): (&str, &str)| {
         let (status, stdout, stderr) = session(lang);
         if status != Some(0) || stdout != expected { failures.push(format!("LANG={lang}: {status:?} {stdout} {stderr}")); }
     };
-    check("C.UTF-8");
+    let english = ("en_US.UTF-8", "(t English utf-8-unix utf-8-unix)");
+    let ascii = ("C", "(t ASCII nil nil)");
+    let utf8 = ("UTF-8", "(t UTF-8 utf-8-unix utf-8-unix)");
+    check(english);
     built(1);
     assert!(stored(&dir, "use").is_empty(), "a session restored a world it had to build");
     let images: Vec<_> = stored(&dir, "rwi").iter().map(|image| std::fs::metadata(image).unwrap().modified().unwrap()).collect();
-    for lang in ["C", "C.UTF-8", "C", "C.UTF-8"] { check(lang); }
+    for locale in [ascii, english, ascii, utf8] { check(locale); }
     let again: Vec<_> = stored(&dir, "rwi").iter().map(|image| std::fs::metadata(image).unwrap().modified().unwrap()).collect();
     let used = stored(&dir, "use").len();
     assert!(failures.is_empty(), "{}", failures.join("\n"));

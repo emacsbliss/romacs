@@ -17,6 +17,7 @@
 
 (require 'cl-lib)
 (require 'romacs-mail)
+(require 'romacs-mail-search-core)
 (require 'romacs-mail-point)
 (require 'romacs-desktop-view)
 (require 'romacs-list-rows)
@@ -100,12 +101,6 @@ index to read.  A query the daemon cannot read is one to edit, not to ask again.
              (if err (format "Mail could not be searched: %s" (romacs-mail-error-text err))
                "The mail index cannot be opened: it is missing or unreadable."))
      (and (equal (romacs-mail-error-kind err) "query") "\\[romacs-mail-search-edit] edits the search."))))
-
-(defun romacs-mail-desktop-spot (spot now)
-  "SPOT (`romacs-list-rows-spot') of a thread that has the number NOW, or that
-is gone if nil: point goes where its date puts it."
-  (pcase spot
-    (`(,_ (,(and date (pred identity)) ,was) . ,rest) `(,(or now -1) (,date ,(or now was)) . ,rest))))
 
 (defun romacs-mail-desktop-windows (same)
   "Where each window that shows this list is, for `romacs-mail-desktop-show-rows':

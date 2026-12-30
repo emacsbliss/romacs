@@ -15,6 +15,7 @@
 (require 'romacs-agent-record)
 (require 'romacs-agent-core)
 (require 'romacs-agent-round)
+(require 'romacs-agent-run-state)
 (require 'romacs-agent-summary-cache)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-transport)
@@ -38,28 +39,6 @@ none at all."
                      (or (memq type romacs-agent--increments)
                          (and (eq type 'record-state) (memq (car state) '(:streamed :message)) (null (cddr state))))))
                  events)))
-
-(defun romacs-agent--compaction-input-p (prompt text)
-  "Whether TEXT starts with the compaction PROMPT as a whole command."
-  (let ((case-fold-search t))
-    (and prompt (string-match-p (concat "\\`[ \t\n]*" (regexp-quote prompt)
-                                       "\\(?:[ \t\n]\\|\\'\\)")
-                               (or text ""))
-         t)))
-
-(defun romacs-agent--input-transition (event input-seq done-seq driver-state compact-prompt answering)
-  "Compute input EVENT's changes from the previous turn and driver state.
-ANSWERING is what the previous turn answered.  A turn an exit cut is told
-as an end (DONE-SEQ), but goes on resumed: EVENT's :steer says it is open."
-  (let ((steer (or (plist-get event :steer) (> (or input-seq 0) done-seq))))
-    (list :begins (not steer)
-          :answering (unless steer (romacs-agent--turn-answers (plist-get event :own) (plist-get event :messages)
-                                                              answering))
-          :seq (or (plist-get event :seq) input-seq)
-          :compact-turn (if (or compact-prompt (plist-member driver-state :compact-turn))
-                            (or (and steer (plist-get driver-state :compact-turn))
-                                (romacs-agent--compaction-input-p compact-prompt (plist-get event :text)))
-                          :absent))))
 
 (defun romacs-agent--refused-text (before event)
   "What a turn ends with whose instance refused its sign-in (EVENT): on
@@ -116,28 +95,20 @@ run, or a harness whose driver cannot say): unknown."
 (defun romacs-agent--run-cut-p (session)
   "Would ending SESSION's run cut off a turn the next run can resume?
 A turn begun after renewal but before relaunch belongs to the old conversation."
-  (and (not (romacs-agent-renewing session))
-       (not (romacs-agent--per-turn-p session))
-       (or (plist-get (romacs-agent-driver-state session) :turn-open)
-           (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session)))))
-
-(defun romacs-agent--exit-transition (session event)
-  "Compute the effect of exit EVENT before resetting SESSION's driver.
-A start that failed has told its own end, and why."
-  (list :interrupted (or (romacs-agent-interrupted session) (romacs-agent--run-cut-p session))
-        :failure (unless (memq (romacs-agent-state session) '(idle unstarted))
-                   (format "the harness exited (%s) before its turn ended" (plist-get event :status)))
-        :seq (or (plist-get event :seq) 0)))
+  (let ((renewing (romacs-agent-renewing session)))
+    (romacs-agent--resumable-cut-p renewing (and (not renewing) (romacs-agent--per-turn-p session))
+                                   (plist-get (romacs-agent-driver-state session) :turn-open)
+                                   (romacs-agent-input-seq session) (romacs-agent-completed-seq session))))
 
 (defun romacs-agent--take-launch-end (session event)
   "Take `unstarted' EVENT as the end of SESSION's launch; non-nil when new.
 A live one of a launch ended already, as by its deadline, corrects that
 end's reason.  Each replayed is its own launch's."
-  (if (and (eq (romacs-agent-state session) 'unstarted) (romacs-agent-caught-up session))
-      (when-let* ((end (assq (romacs-agent-done-seq session) (romacs-agent-ends session))))
-        (setf (nth 1 end) (plist-get event :text))
-        nil)
-    (setf (romacs-agent-done-seq session) (plist-get event :seq))))
+  (pcase (romacs-agent--unstarted-transition (romacs-agent-state session) (romacs-agent-caught-up session))
+    ('corrects (when-let* ((end (assq (romacs-agent-done-seq session) (romacs-agent-ends session))))
+                 (setf (nth 1 end) (plist-get event :text))
+                 nil))
+    ('ends (setf (romacs-agent-done-seq session) (plist-get event :seq)))))
 
 (defun romacs-agent--manifest-put (session &rest fields)
   "Write changed FIELDS (NAME VALUE ...) into SESSION's own manifest.
@@ -263,13 +234,6 @@ journaled."
 has startup steps."
   (or (not (romacs-agent--harness-get session :next))
       (plist-get (romacs-agent-driver-state session) :ready)))
-
-(defun romacs-agent--ready-state (state input-seq completed-seq turn-open)
-  "Derive the ready state from STATE, INPUT-SEQ and COMPLETED-SEQ.
-TURN-OPEN also counts a replayed turn with no local input."
-  (if (and (memq state '(starting running)) (not turn-open) (<= (or input-seq 0) completed-seq))
-      'idle
-    state))
 
 (defvar romacs-agent--unplaced (make-hash-table :test #'eq :weakness 'key)
   "Replay copies whose harness is still to be set from their first record
@@ -568,20 +532,17 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
         (when (process-live-p process) (delete-process process)))
       (romacs-agent--ring-snapshot (romacs-agent--ring-reply (apply #'concat (nreverse chunks)))))))
 
+(defun romacs-agent--set-run-state (session state)
+  "Set SESSION's run state to STATE."
+  (setf (romacs-agent-state session) state))
+
 (defun romacs-agent--apply-handshake (session patch)
   "Fold PATCH and reflect turns the harness starts without a local input."
   (when (or (plist-get patch :api-error) (plist-get patch :refused))
     (romacs-agent--handover-record session 'refusal))
   (romacs-agent--apply-driver-state session patch)
-  (when (and (plist-get patch :turn-open) (eq (romacs-agent-state session) 'idle))
-    (setf (romacs-agent-state session) 'running)))
-
-(defun romacs-agent--attached-state (approvals-p input-seq completed-seq &optional turn-open)
-  "Derive state from APPROVALS-P, INPUT-SEQ, COMPLETED-SEQ and TURN-OPEN.
-The cursors alone miss harness-initiated turns and writes awaiting echo."
-  (cond (approvals-p 'waiting-approval)
-        ((or turn-open (> (or input-seq 0) completed-seq)) 'running)
-        (t 'idle)))
+  (when-let* ((state (romacs-agent--handshake-transition (romacs-agent-state session) (plist-get patch :turn-open))))
+    (romacs-agent--set-run-state session state)))
 
 (defun romacs-agent--apply-ring-attached (session process record)
   "Apply the host status attached RECORD carries to SESSION: a ring's, or
@@ -793,8 +754,8 @@ Return non-nil when an existing stop marker was removed."
   "What SESSION reads once its harness has ended: idle when that is how
 it goes on (asleep after a reap, or between a per-turn harness's runs),
 else ended."
-  (or (romacs-agent--stopped-state (romacs-agent-dir session))
-      (if (romacs-agent--per-turn-p session) 'idle 'ended)))
+  (let ((stopped (romacs-agent--stopped-state (romacs-agent-dir session))))
+    (romacs-agent--terminal-state stopped (and (not stopped) (romacs-agent--per-turn-p session)))))
 
 (provide 'romacs-agent-journal)
 ;;; romacs-agent-journal.el ends here

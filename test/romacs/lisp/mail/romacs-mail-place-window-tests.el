@@ -5,7 +5,7 @@
 
 (require 'ert)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-place-tests))
+  (require 'romacs-mail-place-test-support))
 
 (ert-deftest romacs-mail-place-link-opens-the-selected-message ()
   (require 'romacs-link-commands)

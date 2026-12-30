@@ -5,24 +5,24 @@ Agent sessions, chat, the board and the MCP bridge.
 ## Boundary
 - `romacs-agent.el` starts the package. Keep imports acyclic. Other packages
   read sessions through `romacs-agent-api.el`. Keep private helpers here.
-- `lisp/agents/session/` starts and stops sessions. Follow a prompt through
-  `romacs-agent-submit.el`, `romacs-agent-queue.el` and `romacs-agent-delivery.el`.
-  The queue chooses the next item. Delivery checks whether it can be written.
+- `lisp/agents/session/` starts and stops sessions. `romacs-agent-run-state.el` decides a run's state, only `romacs-agent--set-run-state` writes it.
+  Follow a prompt through `romacs-agent-submit.el`, `romacs-agent-queue.el` and `romacs-agent-delivery.el`.
+  The queue chooses the next item. `romacs-agent-delivery-state.el` decides eligibility, draft retries and write outcomes.
 - `lisp/agents/chat/` draws events and edits drafts. In `lisp/agents/board/`,
   see `romacs-agent-board-mode.el` for commands, `romacs-agent-board-view.el`
   for rows, `romacs-agent-board-row.el` for their lines and `romacs-agent-history-read.el` for saved transcripts.
 - `lisp/agents/storage/` recovers queued messages. `romacs-agent-fold.el`
   checks delivery through `romacs-agent-events.el` and restores pending items.
   If a ring lost evidence of a write, keep the item and warn before resending.
-- `lisp/agents/tasks/`: `romacs-agent-wake.el` wakes parents, `romacs-agent-tools--flush`
+- `lisp/agents/tasks/`: `romacs-agent-wake.el` wakes parents in the order `romacs-agent-wake-state.el` decides, `romacs-agent-tools--flush`
   batches results, `romacs-agent-colleagues.el` states shared files and never asks.
 - `lisp/agents/accounts/` selects providers and tracks usage. Each harness in
   `lisp/agents/drivers/` owns its options and its transcript format.
 - `lisp/agents/service/` serves remote clients. Find the request method in
   `romacs-agent-service.el` and the wire format in `doc/agent-protocol.org`.
 - For MCP, follow `romacs-mcp.el` → `romacs-mcp-protocol.el` → `romacs-mcp-peer.el`
-  for admission, dispatch and replies. `lisp/agents/tools/` implements editor
-  tools. `romacs-agent-calls.el` records outcomes for retries after a restart.
+  for admission, dispatch and replies. `romacs-mcp-deferred.el` decides a waiting call's
+  next state. `lisp/agents/tools/` implements editor tools. `romacs-agent-calls.el` records outcomes for retries after a restart.
 
 ## Contracts
 - The startup image holds these files: at load, read no clock, pid, directory or environment.
