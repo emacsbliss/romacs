@@ -2,6 +2,7 @@
 
 (require 'ert)
 (require 'imenu)
+(require 'romacs-complete)
 (require 'romacs-defaults)
 
 (ert-deftest imenu-generic-skips-strings-and-comments ()
@@ -66,5 +67,36 @@
       (dolist (names offered)
         (should (equal (mapcar #'substring-no-properties names)
                        '("Zoo" "Bear  Zoo" "Ant  Zoo" "Mill" "Farm" "Cow  Farm")))))))
+
+(ert-deftest imenu-lists-skipped-levels-in-their-order ()
+  "Whatever levels the headings of a note jump over, they keep their order."
+  (let ((imenu-flatten 'suffix))
+    (dolist (levels '((1 3 2 1) (1 4 3 2 1) (1 3 4 2 4 3 1 2) (1 4 2 3 1 3 3 2 4)))
+      (with-temp-buffer
+        (dolist (level levels) (insert (make-string level ?*) " H\n"))
+        (org-mode)
+        (let* ((org-imenu-depth 4)
+               (places (mapcar (lambda (item) (marker-position (cdr item)))
+                               (imenu--flatten-index-alist (org-imenu-get-tree) t))))
+          (should (equal (length places) (length levels)))
+          (should (equal places (sort (copy-sequence places) #'<))))))))
+
+(ert-deftest imenu-offers-the-name-at-point-first ()
+  "The place that empty input takes is on top, and the rest in their order."
+  (let ((imenu-flatten 'suffix) (imenu-space-replacement nil) (imenu-auto-rescan t)
+        (last-nonmenu-event ?i) offered)
+    (with-temp-buffer
+      (insert "* Zoo\n** Bear\n* Mill\n* Farm\n")
+      (org-mode)
+      (search-backward "Mill")
+      (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame)
+                (minibuffer-exit-hook
+                 (list (lambda () (setq offered (append romacs-complete--candidates nil))))))
+        (romacs-complete-mode 1)
+        (unwind-protect
+            (let ((executing-kbd-macro t) (unread-command-events (list ?\r)))
+              (should (equal (car (imenu-choose-buffer-index)) "Mill")))
+          (romacs-complete-mode -1)))
+      (should (equal (mapcar #'substring-no-properties offered) '("Mill" "Zoo" "Bear  Zoo" "Farm"))))))
 
 ;;; imenu-generic-tests.el ends here

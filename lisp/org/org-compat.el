@@ -1305,7 +1305,8 @@ This also applied for speedbar access."
 	     (push m org-imenu-markers)
              (push (cons item m) (aref subs level))
              (unless (>= level last-level)
-               (let ((under (cons item (cl-mapcan #'identity (cl-subseq subs (1+ level))))))
+               ;; What waits at a deeper level is from before what waits at another.
+               (let ((under (cons item (cl-mapcan #'identity (nreverse (cl-subseq subs (1+ level)))))))
                  ;; A flat list has a heading before those under it.  A menu
                  ;; finds what is under it by its name, so has that first.
                  (if (bound-and-true-p imenu-flatten) (push under (cdr (aref subs level)))
