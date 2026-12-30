@@ -1,30 +1,12 @@
 """Run bundled Lisp packages' ERT suites on a prebuilt host, without Cargo.
 
-As GNU's test/Makefile.in runs its own: each test file in a fresh process with
-a private HOME and the run's short, private XDG_RUNTIME_DIR, under SELECTOR,
-the default leaving out expensive and unstable tests.  With neither --module
-nor --file, every suite runs.  A suite is a file under
-test/packages (the bundled packages') or
-test/romacs/lisp (Romacs's own Lisp's) that defines a test; the rest are
-support files its suites require.  A file that requires another suite of the
-tree or of the run leaves that suite's tests to that suite's own process, whether
-the run selects it or not.  The run first prepares a batch world with
-ERT loaded in a store, which every file then restores rather than booting GNU's
-Lisp from source and loading ERT.  A store the host refuses is left alone, with a
-warning, for one of the run's own beside it; a host that builds none runs each file from
-source.  With --compiled ERT itself loads compiled, in each file.  A Romacs a test starts restores the ordinary batch world, prepared too
-when a selected file starts one.
-
-The store persists across runs: ROMACS_TEST_STORE, else
-$XDG_CACHE_HOME/romacs/test-ert.  With --compiled (or ROMACS_TEST_COMPILED=1)
-each file loads its libraries compiled, through the compiled-Lisp store beside
-the world store, as a session does; an artifact is keyed by what it is computed
-from (the build's inputs and the Lisp, relative to the tree), so every run and
-every build of the same sources reuses what an earlier one compiled.  Without
-it files load source: a fresh store compiles inside the suites' own time.
+Each suite runs in a fresh process with a private HOME and a shared short
+XDG_RUNTIME_DIR. With no selection, run all suites in test/packages and
+test/romacs/lisp, excluding expensive and unstable tests. Imported suites
+leave their tests to their own process. Hosts share a prepared batch world
+when possible and fall back to source when unavailable.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import errno
 import json
@@ -41,8 +23,10 @@ import tempfile
 import time
 import tomllib
 
-from ert_report import PREFIX, EmptySelection, ReportError, parse_report
+from ert_report import PREFIX, EmptySelection, ReportError, outcome_counts, parse_report, unexpected
 from built_host import HOST
+import ert_schedule
+from ert_schedule import SUCCESS
 import impact
 import lisp_layout
 
@@ -404,43 +388,52 @@ def wait_host(process, timeout, interrupted):
 
 
 def run_host(command, env, home, log, timeout, interrupted):
-    """Return NOT_STARTED without opening LOG if interrupted before launch.
-    Once launched, return the host's status or None on timeout or interruption.
-    Nothing the host started outlives it.
-    It runs under the reaper (tools/lib/reaper.py), the parent
-    every process it starts comes back to, in a session of its own or not: an
-    editor's subprocesses each are.  Once the reaper ends, they all have, so none
-    writes in the directories the caller removes.  It starts in its private HOME,
-    so `default-directory' is never the source tree: a test that writes or locks a
-    relative file does it there.  Its output goes to a file: a descendant keeping
-    it open cannot hold the run."""
+    """Launch in a private HOME with output on disk. Linux's subreaper
+    also collects descendants that start their own sessions."""
     if interrupted():
         return NOT_STARTED
+    linux = sys.platform == 'linux'
+    if linux:
+        command = [sys.executable, '-I', str(REAPER), *command]
+        env = dict(env, REAPER_PARENT=str(os.getpid()))
     with log.open('wb') as sink:
-        process = subprocess.Popen([sys.executable, '-I', str(REAPER), *command], stdout=sink,
-                                   stderr=subprocess.STDOUT, env=dict(env, REAPER_PARENT=str(os.getpid())),
+        process = subprocess.Popen(command, stdout=sink, stderr=subprocess.STDOUT, env=env,
                                    cwd=home, start_new_session=True)
     try:
         return wait_host(process, timeout, interrupted)
     finally:
         if process.returncode is None:
-            process.terminate()
+            if linux:
+                process.terminate()
+            else:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             process.wait()
 
 
 def verdict(output, status):
     """A file's result: its class, why when it did not finish, and its counts."""
     try:
-        report = parse_report(output, status)
+        report = parse_report(output, -1 if status is None else status)
     except EmptySelection:
         return dict(NOTHING, status='empty', reason=None)
     except ReportError as error:
-        return dict(NOTHING, status='incomplete', reason=str(error))
+        evidence = error.evidence
+        result = dict(NOTHING, status='incomplete', reason=str(error),
+                      failures=list(unexpected(evidence['results'], output)))
+        if status is None:  # The runner stopped the host. Count only validated terminal rows.
+            execution = evidence['execution']
+            result.update(selected=execution['selected'], started=execution['started'],
+                          completed=execution['terminal'], **outcome_counts(evidence['results']))
+        return result
     counts, execution = report['summary'], report['execution']
     slow = [(row['cpu'], name) for name, row in report['results'].items() if row.get('cpu', 0) > SLOW_CPU]
     local = any(row.get('defined_here') and row['outcome'] != 'skipped' for row in report['results'].values())
     skipped = counts['skipped'] == execution['selected']
     return dict(status='fail' if status else 'skip' if skipped else 'pass', reason=None, local=local, slow=slow,
+                failures=list(unexpected(report['results'], output)) if status else [],
                 selected=execution['selected'], started=execution['started'],
                 completed=execution['terminal'], passed=counts['passed'],
                 failed=counts['failed'], skipped=counts['skipped'])
@@ -482,13 +475,13 @@ def host_suite(path, selector, inventory, binary, timeout, load_paths, store, wo
         if status is NOT_STARTED:
             return None
         output = (home / 'output').read_text(encoding='utf-8', errors='replace')
-        if status is not None:
-            result = verdict(output, status)
-        elif interrupted():
-            result = dict(NOTHING, status='incomplete', reason='interrupted')
-        else:
-            result = dict(NOTHING, status='timeout', reason=f'no result within {timeout:g}s')
-        finished = result['status'] in ('pass', 'skip', 'empty') or result['reason'] == 'interrupted'
+        result = verdict(output, status)
+        if status is None:
+            if interrupted():
+                result.update(status='incomplete', reason='interrupted')
+            else:
+                result.update(status='timeout', reason=f'no result within {timeout:g}s')
+        finished = result['status'] in SUCCESS or result['reason'] == 'interrupted'
         if not finished and (said := storage_fault(path, output, home)):
             places = [home.parent, runtime_dir, *([store] if store else [])]
             result = dict(NOTHING, status='incomplete', reason=storage_reason(said, places))
@@ -499,19 +492,36 @@ def shown(path):
     return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
 
 
-def report(result, logs):
-    """One line per file, its output too when it did not pass."""
-    path = result['path']
-    print(f"{result['status'].upper():10} {shown(path)}  {result['passed']}/{result['selected']}"
-          f" skipped={result['skipped']} {result['elapsed']:.1f}s", flush=True)
-    if logs:
-        target = logs / (str(shown(path)).replace('/', '_') + '.log')
+def verbose(args):
+    return not (getattr(args, 'json', False) or getattr(args, 'quiet', False))
+
+
+def save_log(result, logs):
+    """A missing log invalidates success without erasing observed results."""
+    target = logs / (str(shown(result['path'])).replace('/', '_') + '.log')
+    try:
         target.write_text(result['output'], encoding='utf-8')
-    if result['status'] not in ('pass', 'skip', 'empty'):
+        result['log'] = str(target)
+    except OSError as error:
+        reason = f'cannot write {target}: {error.strerror or error}'
+        if result['status'] in SUCCESS:
+            result.update(status='incomplete', reason=reason, log_error=True)
+        else:
+            result['reason'] = '; '.join(filter(None, (result['reason'], reason)))
+
+
+def report(result, args):
+    path = shown(result['path'])
+    success = result['status'] in SUCCESS
+    if getattr(args, 'json', False) or success and not verbose(args):
+        return
+    print(f"{result['status'].upper():10} {path}  {result['passed']}/{result['selected']}"
+          f" skipped={result['skipped']} {result['elapsed']:.1f}s", flush=True)
+    if not success:
         lines = [l for l in result['output'].split('\n') if not l.startswith(PREFIX)]
         print('\n'.join(lines), flush=True)
         if result['reason']:
-            print(f"ERT incomplete: {shown(path)}: {result['reason']}", file=sys.stderr, flush=True)
+            print(f"ERT incomplete: {path}: {result['reason']}", file=sys.stderr, flush=True)
 
 
 def required_suites(matches):
@@ -547,7 +557,11 @@ def selection(args, bases):
     if files:
         return sorted({p.resolve() for p in files}), {}
     if args.module:
-        return module_suites(args.module, bases), {}
+        modules = {name: module_suites(name, bases) for name in args.module}
+        args.module_files = {name: [str(shown(p)) for p in paths] for name, paths in modules.items()}
+        if missing := [name for name, suites in modules.items() if not suites]:
+            raise ValueError(f'No suites for module(s) {", ".join(missing)}; make check-list names the modules')
+        return sorted(set().union(*modules.values())), {}
     return all_suites(), {}
 
 
@@ -558,39 +572,26 @@ def runtime_directory():
         return tempfile.TemporaryDirectory(prefix='rte-', dir='/tmp')
 
 
-def dispatch_order(files, jobs):
-    """Start larger suites early when there is a queue. Preserve serial execution order."""
-    order = range(len(files))
-    if jobs == 1 or len(files) <= jobs:
-        return order
-
-    def size(index):
-        try:
-            return files[index].stat().st_size
-        except OSError:
-            return 0  # The suite's own load will report a missing file.
-
-    return sorted(order, key=size, reverse=True)
-
-
 def run_suites(args, files, binary, load_paths, runtime_dir, scratch, prepared, interrupted):
-    """The results of FILES, reported in their order, in the store and world PREPARED."""
     store, world, _ = prepared
     inventory = write_inventory(files, scratch)
     selector = suite_selector(args.selector)
-    with ThreadPoolExecutor(args.jobs) as pool:
-        futures = [None] * len(files)
-        for i in dispatch_order(files, args.jobs):
-            futures[i] = pool.submit(run_suite, files[i], selector, inventory, binary,
-                                     args.timeout, load_paths, store, world, runtime_dir, args.compiled, interrupted)
-        results = []
-        for future in futures:
-            result = future.result()
-            # On interruption queued suites return None. Keep the logs of
-            # every suite that started, including later files in the pool.
-            if result is not None:
-                results.append(result)
-                report(result, args.logs)
+    cache = args.store.expanduser()
+    fail_fast = getattr(args, 'fail_fast', False)
+
+    def run(path):
+        result = run_suite(path, selector, inventory, binary, args.timeout, load_paths, store,
+                           world, runtime_dir, args.compiled, interrupted)
+        if result is not None and args.logs:
+            save_log(result, args.logs)
+        return result
+
+    order = ert_schedule.dispatch_order(files, args.jobs, ert_schedule.timings(cache), shown)
+    results = ert_schedule.dispatch(args.jobs, files, order, run, lambda r: report(r, args), fail_fast)
+    if (args.selector in WHOLE_SELECTORS and not interrupted() and not fail_fast
+            and not any(r['status'] == 'timeout' for r in results)):
+        ert_schedule.remember(cache, {str(shown(r['path'])): r['elapsed'] for r in results
+                                      if r['status'] in ('pass', 'skip')})
     return results
 
 
@@ -603,10 +604,11 @@ def run_files(args, files, binary, load_paths, interrupted):
         if interrupted():
             return []
         store, _, why = prepared
-        print(f'ERT batch world: prepared in {time.monotonic() - before:.2f}s' if store else
-              f'ERT batch world: none ({why}); each file boots from source', flush=True)
+        if verbose(args):
+            print(f'ERT batch world: prepared in {time.monotonic() - before:.2f}s' if store else
+                  f'ERT batch world: none ({why}); each file boots from source', flush=True)
         results = run_suites(args, files, binary, load_paths, runtime_dir, Path(scratch), prepared, interrupted)
-    if not store and any(r['status'] not in ('pass', 'skip', 'empty') for r in results):
+    if not store and any(r['status'] not in SUCCESS for r in results):
         print(f'ERT WARNING: every file booted from source ({why}); a test that needs a restored world fails there',
               file=sys.stderr, flush=True)
     return results
@@ -620,14 +622,17 @@ def arguments(argv):
     parser.add_argument('--base', default=os.environ.get('ROMACS_BASE', 'beta'), help='Base for --changed')
     parser.add_argument('--transitive', action='store_true', help='Include indirect library dependents')
     parser.add_argument('--plan', action='store_true', help='Print selected suite files without running')
-    parser.add_argument('--module', default=os.environ.get('MODULE', ''))
+    parser.add_argument('--module', action='append', help='Run the union of named modules (repeatable)')
+    parser.add_argument('--fail-fast', action='store_true', help='Stop starting suites after a failure')
+    parser.add_argument('--quiet', action='store_true', help='Only failures, slow tests and summary')
+    parser.add_argument('--json', action='store_true', help='Write one JSON document to stdout')
     parser.add_argument('--list', action='store_true')
     parser.add_argument('--binary', default=os.environ.get('ROMACS_TEST_BINARY'))
     parser.add_argument('--selector', default=os.environ.get('SELECTOR') or SELECTOR_DEFAULT)
     parser.add_argument('--file', action='append', type=Path, default=[])
     parser.add_argument('--timeout', type=float, default=float(os.environ.get('EMACS_TEST_TIMEOUT') or TIMEOUT_DEFAULT),
                         help='Seconds for each test file')
-    parser.add_argument('--jobs', type=int, default=int(os.environ.get('JOBS') or min(8, os.cpu_count() or 1)))
+    parser.add_argument('--jobs', type=int, default=os.environ.get('JOBS') or ert_schedule.default_jobs())
     parser.add_argument('--logs', type=Path, help='Keep each file\'s output in this directory')
     parser.add_argument('--store', type=Path, default=os.environ.get('ROMACS_TEST_STORE') or
                         Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'romacs/test-ert',
@@ -635,6 +640,8 @@ def arguments(argv):
     parser.add_argument('--compiled', action='store_true', default=os.environ.get('ROMACS_TEST_COMPILED') == '1',
                         help='Load libraries compiled, through the store (ROMACS_TEST_COMPILED=1)')
     args = parser.parse_args(argv)
+    module = os.environ.get('MODULE')
+    args.module = list(dict.fromkeys(args.module or ([module] if module else [])))
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error('timeout must be positive and finite')
     if args.jobs < 1:
@@ -642,66 +649,66 @@ def arguments(argv):
     return parser, args
 
 
-def checked_selection(parser, args, bases):
-    try:
-        files, coverage = selection(args, bases)
-    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
-        parser.error(str(exc))
+def checked_selection(args, bases):
+    files, coverage = selection(args, bases)
     missing = {p for p, suites in coverage.items() if not suites}
     for path in sorted(missing):
         print(f'ERT incomplete: no related suites for {shown(path)}. Use --file or make check', file=sys.stderr)
     if not files:
-        parser.error('No suites selected; make check-list names the modules')
+        raise ValueError('No suites selected; make check-list names the modules')
     if any(not p.is_file() or p.suffix != '.el' for p in files):
-        parser.error('Every selected suite must be an existing .el file')
+        raise ValueError('Every selected suite must be an existing .el file')
     return files, coverage, missing
 
 
 def execute(argv, interrupted):
     started = time.monotonic()
     parser, args = arguments(argv)
-    bases = directories(ROOT)
-    if args.list:
-        print('\n'.join(listed_modules(bases)))
-        return 0
-    files, coverage, missing = checked_selection(parser, args, bases)
+    try:
+        bases = directories(ROOT)
+        if args.list:
+            modules = listed_modules(bases)
+            print(json.dumps(modules) if args.json else '\n'.join(modules))
+            return 0
+        files, coverage, missing = checked_selection(args, bases)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        if not args.json:
+            parser.error(str(error))
+        return summarize([], {}, started, args, [], fault=str(error))
     if args.plan:
-        for path in files:
-            print(shown(path))
+        paths = [str(shown(path)) for path in files]
+        print(json.dumps(paths) if args.json else '\n'.join(paths))
         return 2 if missing else 0
+    try:
+        return run_selected(parser, args, bases, files, coverage, started, interrupted)
+    except OSError as error:
+        place = error.filename or f'{tempfile.gettempdir()} or {args.store}'
+        reason = storage_reason(error.strerror, [place]) if error.errno in STORAGE_ERRNOS else str(error)
+        return summarize([], coverage, started, args, files, interrupted(), fault=reason)
+
+
+def run_selected(parser, args, bases, files, coverage, started, interrupted):
     target = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target'))
     binary = Path(args.binary or target / 'gate/romacs-vm-gui').expanduser().resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
-        parser.error('Prebuilt host missing; set ROMACS_TEST_BINARY to its executable')
-    if fault := companion_fault(files, binary, args.selector):
-        print(f'ERT incomplete: {fault}', file=sys.stderr)
-        return 2
+        fault = 'Prebuilt host missing; set ROMACS_TEST_BINARY to its executable'
+        if not args.json:
+            parser.error(fault)
+    else:
+        fault = companion_fault(files, binary, args.selector)
+    if fault:
+        return summarize([], coverage, started, args, files, fault=fault)
     # The CLI tests this checkout even when launched inside a different Romacs.
     # compat_ert calls run_files directly to exercise an installed runtime.
     os.environ.update(ROMACS_LISP_DIR=str(ROOT / 'lisp'), ROMACS_RUNTIME_ROOT=str(ROOT))
-    scope = 'focused' if args.related or args.changed else args.module or 'all'
-    print(f'ERT module={scope} files={len(files)} selector={args.selector} '
-          f'jobs={args.jobs} timeout={args.timeout:g}s host={binary}', flush=True)
-    try:
-        if args.logs:
-            args.logs.mkdir(parents=True, exist_ok=True)
-        results = run_files(args, files, binary, bases, interrupted)
-    except OSError as error:
-        if error.errno not in STORAGE_ERRNOS:
-            raise
-        place = error.filename or f'{tempfile.gettempdir()} or {args.store}'
-        print(f'ERT incomplete: {storage_reason(error.strerror, [place])}', file=sys.stderr)
-        return 2
-    if interrupted():
-        return 1
-    return summarize(results, coverage, started)
-
-
-def name_slow_tests(results):
-    """Name every test whose body used over SLOW_CPU in the file's own process, not in the
-    processes it started, slowest first."""
-    for cpu, name, path in sorted(((*test, r['path']) for r in results for test in r.get('slow', ())), reverse=True):
-        print(f'ERT slow: {cpu:.1f}s CPU {name} ({shown(path)})')
+    scope = 'focused' if args.related or args.changed else ','.join(args.module) or 'all'
+    if verbose(args):
+        print(f'ERT module={scope} files={len(files)} selector={args.selector} '
+              f'jobs={args.jobs} timeout={args.timeout:g}s host={binary}', flush=True)
+    if args.logs:
+        args.logs.mkdir(parents=True, exist_ok=True)
+    results = run_files(args, files, binary, bases, interrupted)
+    return summarize(results, coverage, started, args, files, interrupted())
 
 
 def missing_coverage(results, coverage):
@@ -710,24 +717,60 @@ def missing_coverage(results, coverage):
     return {path for path, suites in coverage.items() if suites and suites.isdisjoint(ran)}
 
 
-def summarize(results, coverage, started):
-    name_slow_tests(results)
-    total = {key: sum(r[key] for r in results) for key in ('selected', 'started', 'completed', 'passed', 'failed', 'skipped')}
-    classes = {name: sum(r['status'] == name for r in results) for name in ('fail', 'timeout', 'incomplete')}
-    print(f"ERT complete: files={len(results)} selected={total['selected']} started={total['started']} "
-          f"completed={total['completed']} passed={total['passed']} failed={total['failed']} "
-          f"skipped={total['skipped']} failing-files={classes['fail']} timeouts={classes['timeout']} "
-          f"incomplete={classes['incomplete']} elapsed={time.monotonic() - started:.2f}s")
-    if any(classes.values()):
+def summary_exit(results, coverage, counts):
+    if any(r['status'] not in SUCCESS and not r.get('log_error') for r in results):
         return 1
+    if counts['incomplete']:
+        return 2
     uncovered = missing_coverage(results, coverage)
     for path in sorted(uncovered):
         print(f'ERT incomplete: no related test bodies completed for {shown(path)}', file=sys.stderr)
-    if total['selected'] == total['skipped']:
-        reason = 'All selected tests skipped' if total['selected'] else 'No tests selected'
+    if counts['selected'] == counts['skipped']:
+        reason = 'All selected tests skipped' if counts['selected'] else 'No tests selected'
         print(f'ERT incomplete: {reason}; no test bodies completed', file=sys.stderr)
         return 2
     return 2 if uncovered or not all(coverage.values()) else 0
+
+
+def json_summary(results, args, files, counts, elapsed, slow, code, caught, fault):
+    completed = {r['path'] for r in results}
+    unstarted = [str(shown(p)) for p in files if p not in completed]
+    rows, failures = [], []
+    for result in results:
+        path = str(shown(result['path']))
+        row = dict(file=path, counts={k: result[k] for k in NOTHING})
+        row.update({k: result[k] for k in ('status', 'reason', 'elapsed', 'log') if k in result})
+        rows.append(row)
+        failures.extend(dict(file=path, **item) for item in result.get('failures', ()))
+    verdict = {0: 'passed', 1: 'failed', 2: 'incomplete'}.get(code, 'interrupted')
+    if code == 2 and not fault:
+        fault = next((r['reason'] for r in results if r.get('log_error')), None)
+    return dict(verdict=verdict, exit=code, partial=bool(caught or unstarted), reason=fault, counts=counts, elapsed=elapsed,
+                selected_files=len(files), completed_files=len(rows), files=rows, failures=failures,
+                unstarted_files=unstarted,
+                module_files=getattr(args, 'module_files', {}),
+                slow=[dict(file=str(shown(p)), test=name, cpu=cpu) for cpu, name, p in slow])
+
+
+def summarize(results, coverage, started, args=None, files=None, caught=None, fault=None):
+    if fault:
+        print(f'ERT incomplete: {fault}', file=sys.stderr)
+    counts = {key: sum(r[key] for r in results) for key in NOTHING}
+    for key, status in (('failing_files', 'fail'), ('timeouts', 'timeout'), ('incomplete', 'incomplete')):
+        counts[key] = sum(r['status'] == status for r in results)
+    code = 128 + caught if caught else 2 if fault else summary_exit(results, coverage, counts)
+    elapsed = time.monotonic() - started
+    slow = sorted(((*test, r['path']) for r in results for test in r.get('slow', ())), reverse=True)
+    if getattr(args, 'json', False):
+        print(json.dumps(json_summary(results, args, files, counts, elapsed, slow, code, caught, fault)))
+    elif not caught and not fault:
+        for cpu, name, path in slow:
+            print(f'ERT slow: {cpu:.1f}s CPU {name} ({shown(path)})')
+        fields = ' '.join(f"{key.replace('_', '-')}={value}" for key, value in counts.items())
+        omitted = len(files) - len(results) if files else 0
+        extra = f' unstarted={omitted}' if omitted else ''
+        print(f'ERT complete: files={len(results)} {fields} elapsed={elapsed:.2f}s{extra}')
+    return code
 
 
 def main(argv: list[str]) -> int:
