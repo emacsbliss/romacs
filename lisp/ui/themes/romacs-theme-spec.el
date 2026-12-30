@@ -33,6 +33,10 @@
       (setq lightness (+ lightness step)))
     colour))
 
+(defun romacs-color-grey-p (colour)
+  "Whether COLOUR has too little Oklch chroma for its hue to be useful."
+  (< (nth 1 (romacs-color--lch colour)) 0.02))
+
 (defun romacs-color-hues-apart-p (a b)
   "Whether colours A and B are at least 30 degrees apart in Oklch."
   (let ((turn (abs (- (nth 2 (romacs-color--lch a)) (nth 2 (romacs-color--lch b)))))
@@ -122,22 +126,24 @@ Even blue can signal an error, as in Omarchy Lumon."
     (< (sqrt sum) 0.05)))
 
 (defun romacs-theme--warning (get)
-  "Keep GET's yellow unless it reads as error.  Prefer amber, then gold."
+  "Keep GET's yellow for grey errors or when the two hues are distinct."
   (let ((yellow (funcall get 'yellow)) (alarm (funcall get 'error)))
-    (if (romacs-color-hues-apart-p yellow alarm) yellow
-      (let* ((bg (funcall get 'bg)) (fg (funcall get 'fg))
-             (floor (if (eq (funcall get 'mode) 'light) 4.5 9.5))
-             (success (funcall get 'success))
-             ;; Modus colours the success face with its info slot.
-             (info (funcall get 'info))
-             (hues '(75 105 54 116 40 310 235)) ink)
-        (while hues
-          (setq ink (romacs-color-at-hue (car hues) bg fg floor)
-                hues (unless (and (romacs-color-hues-apart-p ink alarm)
-                                  (romacs-color-hues-apart-p ink success)
-                                  (romacs-color-hues-apart-p ink info))
-                       (cdr hues))))
-        ink))))
+    (if (or (romacs-color-grey-p alarm) (romacs-color-hues-apart-p yellow alarm)) yellow
+      (let ((bg (funcall get 'bg)) (fg (funcall get 'fg))
+            (floor (if (eq (funcall get 'mode) 'light) 4.5 9.5))
+            (success (funcall get 'success))
+            ;; Modus uses info for the visible success face.  Prefer a warm
+            ;; hue clear of both, then one clear of the face itself.
+            (visible (funcall get 'info))
+            (hues '(75 100 105 54 40)) clear distinct best)
+        (while (and hues (not best))
+          (let ((ink (romacs-color-at-hue (pop hues) bg fg floor)))
+            (when (romacs-color-hues-apart-p ink alarm)
+              (unless clear (setq clear ink))
+              (when (romacs-color-hues-apart-p ink visible)
+                (unless distinct (setq distinct ink))
+                (when (romacs-color-hues-apart-p ink success) (setq best ink))))))
+        (or best distinct clear yellow)))))
 
 (defun romacs-theme--link (get)
   "The secondary accent, unless a reader would take it for an error, as in

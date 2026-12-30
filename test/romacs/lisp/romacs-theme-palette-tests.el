@@ -102,6 +102,13 @@
 (defun romacs-theme-test--attribute (faces face attribute)
   (plist-get (cdr (car (car (cdr (assq face faces))))) attribute))
 
+(ert-deftest romacs-theme-grey-errors-keep-the-theme-s-yellow ()
+  ;; Solitude's faint blue cast has a hue, but its errors read as grey.
+  (let ((resolved (romacs-theme-resolve
+                   (append '((red "#565d60") (yellow "#d9dbdc")) romacs-theme-test-dark))))
+    (dolist (role '(warning fl-warning))
+      (should (equal (alist-get role resolved) "#d9dbdc")))))
+
 (ert-deftest romacs-theme-warning-stays-apart-from-error ()
   ;; Matte Black's yellow is red.  Its terminal yellow must stay that way.
   (let* ((palette (append '((yellow "#b91c1c") (red "#d35f5f") (green "#ffc107")) romacs-theme-test-dark))
@@ -113,6 +120,11 @@
       (let ((gap (abs (- (nth 2 (romacs-color--lch warning))
                          (nth 2 (romacs-color--lch (alist-get role resolved)))))))
         (should (>= (min gap (- (* 2 float-pi) gap)) (/ float-pi 6)))))
+    ;; Matte Black's success face is its info colour.  Keep the warning yellow.
+    (let* ((roles (romacs-theme-resolve (cons '(blue "#e68e0d") palette)))
+           (ink (alist-get 'warning roles)))
+      (should (<= 50 (romacs-theme--document-hue ink) 106))
+      (should (romacs-color-hues-apart-p ink (alist-get 'info roles))))
     (should (equal (alist-get 'warning (romacs-theme-resolve (cons '(warning red) palette))) "#d35f5f"))))
 
 (ert-deftest romacs-theme-text-reads-on-every-background-it-shows-on ()

@@ -70,15 +70,19 @@
 
 (defun romacs-agent-limits--levels ()
   "Each bar face, its colour and the face it falls back on.
+Separate grey warnings from grey errors with the waiting colour.
 Use the running colour for room if success resembles warning or error."
   (let* ((colour (lambda (face) (romacs-color-hex (face-foreground face nil t))))
          (full (funcall colour 'error))
          (warn (funcall colour 'warning))
+         (waiting (and full warn (romacs-color-grey-p full) (romacs-color-grey-p warn)
+                       (funcall colour 'romacs-working-waiting)))
+         (warn (or waiting warn))
          (ok (funcall colour 'success))
          (ok (if (and ok warn (romacs-color-hues-apart-p ok warn) (or (null full) (romacs-color-hues-apart-p ok full)))
                  ok
                (funcall colour 'romacs-working-running))))
-    (list (list 'romacs-agent-limits-ok ok 'success)
+    (list (list 'romacs-agent-limits-ok ok 'success) (list 'romacs-agent-limits-warn waiting 'warning)
           (list 'romacs-agent-limits-full full 'error) (list 'romacs-agent-limits-track (funcall colour 'shadow) 'shadow)
           (list 'romacs-agent-limits-refused full 'error))))
 
