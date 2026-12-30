@@ -114,8 +114,8 @@ impl CaseClassifier {
         else { u8::from(!nonupper_init && uppercase) }
     }
 
-    fn classify(&self, cx: &mut Leaf<'_>, bytes: &[u8], multibyte: bool) -> Result<u8, Fault> {
-        if bytes.is_ascii() { return Ok(self.classify_ascii(bytes)); }
+    fn classify_direct(cx: &mut Leaf<'_>, bytes: &[u8], multibyte: bool) -> Result<u8, Fault> {
+        if bytes.is_empty() { return Ok(0); }
         let matched: Vec<u32> = StrView { bytes, chars: 0, multibyte }.chars().collect();
         let mut raw_codes = Vec::with_capacity(matched.len() + 1);
         raw_codes.push(u32::from(b'\n'));
@@ -150,7 +150,14 @@ impl CaseClassifier {
            else if !nonupper_init && multiletter { 2 }
            else { u8::from(!nonupper_init && uppercase) })
     }
+
+    fn classify(&self, cx: &mut Leaf<'_>, bytes: &[u8], multibyte: bool) -> Result<u8, Fault> {
+        if bytes.is_ascii() { return Ok(self.classify_ascii(bytes)); }
+        Self::classify_direct(cx, bytes, multibyte)
+    }
 }
+
+const CASE_TABLE_THRESHOLD: u8 = 4;
 
 struct ReplaceState {
     string: Value,
@@ -161,6 +168,8 @@ struct ReplaceState {
     in_plain: bool,
     literal: bool,
     fixedcase: bool,
+    need_case: bool,
+    case_hits: u8,
     template: Option<Vec<RepPiece>>,
     classifier: Option<CaseClassifier>,
     cached_up: Option<Value>,
@@ -179,18 +188,29 @@ impl ReplaceState {
             self.literal = true;
             self.rep_multibyte
         };
-        if !self.fixedcase && cx.string_ref(self.rep).is_some_and(|v| v.chars != 0) {
-            self.classifier = Some(CaseClassifier::new(cx)?);
-        }
+        self.need_case = !self.fixedcase && cx.string_ref(self.rep).is_some_and(|v| v.chars != 0);
         Ok(self.in_multibyte || rep_contributes)
     }
 
-    fn case_action_for(&self, cx: &mut Leaf<'_>, sub_bytes: Range<usize>) -> Result<u8, Fault> {
-        let Some(ref cls) = self.classifier else { return Ok(0); };
+    fn case_action_for(&mut self, cx: &mut Leaf<'_>, sub_bytes: Range<usize>) -> Result<u8, Fault> {
+        if !self.need_case { return Ok(0); }
         let slice = cx.string_ref(self.string)
             .ok_or_else(|| Fault::Wrong("stringp", self.string))?
             .bytes[sub_bytes].to_vec();
-        cls.classify(cx, &slice, self.in_multibyte)
+        if let Some(ref cls) = self.classifier {
+            return cls.classify(cx, &slice, self.in_multibyte);
+        }
+        if self.case_hits < CASE_TABLE_THRESHOLD {
+            self.case_hits += 1;
+            return CaseClassifier::classify_direct(cx, &slice, self.in_multibyte);
+        }
+        if slice.is_ascii() {
+            let cls = CaseClassifier::new(cx)?;
+            let action = cls.classify_ascii(&slice);
+            self.classifier = Some(cls);
+            return Ok(action);
+        }
+        CaseClassifier::classify_direct(cx, &slice, self.in_multibyte)
     }
 
     fn emit_literal_cased(&mut self, cx: &mut Leaf<'_>, out: &mut PieceBuilder, action: u8) -> Result<(), Fault> {
@@ -422,6 +442,7 @@ fn romacs_replace_regexp_in_string(
     let mut state = ReplaceState {
         string, rep, in_multibyte, rep_multibyte, in_bytes_len, in_plain,
         literal: literal != Value::NIL, fixedcase: fixedcase != Value::NIL,
+        need_case: false, case_hits: 0,
         template: None, classifier: None, cached_up: None, cached_init: None,
     };
     let result = cx.quittable(|cx| {
@@ -442,6 +463,7 @@ fn romacs_replace_regexp_in_string(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::Vm;
     use std::sync::Arc;
 
@@ -473,13 +495,43 @@ mod tests {
     }
 
     #[test]
+    fn one_hit_default_replace_regexp_defers_case_table_until_threshold() {
+        let mut vm = Vm::new();
+        let mut cx = crate::prim::Leaf::new(&mut vm);
+        let string = cx.string("foo-bar baz");
+        let rep = cx.string("_");
+        let mut state = ReplaceState {
+            string, rep, in_multibyte: false, rep_multibyte: false,
+            in_bytes_len: 11, in_plain: true, literal: false, fixedcase: false,
+            need_case: false, case_hits: 0, template: None, classifier: None,
+            cached_up: None, cached_init: None,
+        };
+        assert!(matches!(state.prepare_on_first_match(&mut cx), Ok(false)));
+        assert!(state.classifier.is_none(), "must not build 128-entry CaseClassifier on match #1");
+        assert!(matches!(state.case_action_for(&mut cx, 3..4), Ok(0)));
+        assert!(state.classifier.is_none(), "1-hit default call must skip 128-entry table build");
+        for _ in 0..CASE_TABLE_THRESHOLD {
+            assert!(state.case_action_for(&mut cx, 0..3).is_ok());
+        }
+        assert!(state.classifier.is_some(), "repeated ASCII hits should lazily build CaseClassifier");
+    }
+
+    #[test]
     fn quit_reachable_in_large_replace_regexp() {
         let mut vm = Vm::new();
         let signal = Arc::new(crate::quit::QuitSignal::new());
         vm.share_quit_signal(signal.clone());
         vm.enter_busy();
+        let (re, rep, big) = {
+            let mut cx = crate::prim::Leaf::new(&mut vm);
+            (cx.string("a"), cx.string("b"), cx.string(&"a".repeat(200_000)))
+        };
+        let quit_sym = vm.intern("quit");
         assert!(signal.interrupt());
-        let res = vm.eval_source_raw(r#"(romacs--replace-regexp-in-string "a" "b" (make-string 100000 ?a))"#);
-        assert!(res.is_err(), "expected quit on large replace-regexp-in-string");
+        let res = romacs_replace_regexp_in_string(
+            &mut crate::prim::Leaf::new(&mut vm),
+            re, rep, big, Value::NIL, Value::NIL, Value::NIL, Value::NIL,
+        );
+        assert!(matches!(res, Err(crate::prim::Fault::Signal(c, _)) if c == quit_sym), "expected quit directly from primitive loop");
     }
 }

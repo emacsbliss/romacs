@@ -340,35 +340,44 @@ fn romacs_string_replace(cx, from_string: Value, to_string: Value, in_string: Va
 // --- 2. romacs--subst-char-in-string ---
 
 fn replace_bytes_in_slice(
+    cx: &mut Leaf<'_>,
     dst: &mut Vec<u8>,
     src: &[u8],
     from_enc: &[u8],
     to_enc: &[u8],
     finder: Option<&memchr::memmem::Finder<'_>>,
-) {
+) -> Result<(), Fault> {
     let mut at = 0;
+    let mut steps = Steps::default();
     while at < src.len() {
-        if let Some(rel) = find_pattern_in(&src[at..], from_enc, finder) {
+        if steps.tick() { cx.native_poll()?; }
+        let end = at.saturating_add(KERNEL_CHUNK).saturating_add(from_enc.len().saturating_sub(1)).min(src.len());
+        if let Some(rel) = find_pattern_in(&src[at..end], from_enc, finder) {
             dst.extend_from_slice(&src[at..at + rel]);
             dst.extend_from_slice(to_enc);
             at += rel + from_enc.len();
-        } else {
+        } else if end == src.len() {
             dst.extend_from_slice(&src[at..]);
             break;
+        } else {
+            let step = at.saturating_add(KERNEL_CHUNK);
+            dst.extend_from_slice(&src[at..step]);
+            at = step;
         }
     }
+    Ok(())
 }
 
-fn subst_unibyte_promote(cx: &mut Leaf<'_>, string: Value, from_byte: u8, to_code: u32) -> Out {
-    let mut to_buf = [0u8; 5];
-    let to_len = char_string(to_code, &mut to_buf);
-    let to_enc = &to_buf[..to_len];
-    let mut bytes = Vec::new();
-    let mut props = StringProperties::default();
-    let view = cx.string_ref(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
-    bytes.reserve(view.bytes.len());
-    let emit = |out: &mut Vec<u8>, slice: &[u8]| {
-        for &b in slice {
+fn emit_promoted_chunked(
+    cx: &mut Leaf<'_>,
+    out: &mut Vec<u8>,
+    slice: &[u8],
+    from_byte: u8,
+    to_enc: &[u8],
+) -> Result<(), Fault> {
+    for (idx, chunk) in slice.chunks(KERNEL_CHUNK).enumerate() {
+        if idx > 0 { cx.native_poll()?; }
+        for &b in chunk {
             if b == from_byte {
                 out.extend_from_slice(to_enc);
             } else if b < 128 {
@@ -377,22 +386,35 @@ fn subst_unibyte_promote(cx: &mut Leaf<'_>, string: Value, from_byte: u8, to_cod
                 crate::text::append_multibyte_octets(out, &[b]);
             }
         }
-    };
-    if let Some(src_props) = string_props(cx, string).filter(|p| !p.is_empty()) {
+    }
+    Ok(())
+}
+
+fn subst_unibyte_promote(cx: &mut Leaf<'_>, string: Value, from_byte: u8, to_code: u32) -> Out {
+    let mut to_buf = [0u8; 5];
+    let to_len = char_string(to_code, &mut to_buf);
+    let to_enc = &to_buf[..to_len];
+    let src_bytes = cx.string_ref(string).ok_or_else(|| Fault::Wrong("stringp", string))?.bytes.to_vec();
+    let src_props = string_props(cx, string).filter(|p| !p.is_empty()).cloned();
+    let mut bytes = Vec::with_capacity(src_bytes.len());
+    let mut props = StringProperties::default();
+    if let Some(src_props) = src_props {
         let mut runs = Vec::new();
         let mut covered = 0usize;
-        for (range, set) in src_props.runs().iter(0..view.bytes.len()) {
+        let mut steps = Steps::default();
+        for (range, set) in src_props.runs().iter(0..src_bytes.len()) {
+            if steps.tick() { cx.native_poll()?; }
             let start = bytes.len();
-            emit(&mut bytes, &view.bytes[range.clone()]);
+            emit_promoted_chunked(cx, &mut bytes, &src_bytes[range.clone()], from_byte, to_enc)?;
             covered = range.end;
             if bytes.len() > start { runs.push((bytes.len() - start, set.clone())); }
         }
-        if covered < view.bytes.len() {
-            emit(&mut bytes, &view.bytes[covered..]);
+        if covered < src_bytes.len() {
+            emit_promoted_chunked(cx, &mut bytes, &src_bytes[covered..], from_byte, to_enc)?;
         }
         props.append_runs_at(0, romacs_store::Runs::from_runs(runs), src_props.has_uninterned_key());
     } else {
-        emit(&mut bytes, view.bytes);
+        emit_promoted_chunked(cx, &mut bytes, &src_bytes, from_byte, to_enc)?;
     }
     let mut out = LispString::from_bytes(bytes, true);
     let len = out.bytes().len();
@@ -475,12 +497,12 @@ fn subst_multibyte_with_props(
     for (range, set) in src_props.runs().iter(0..src_bytes.len()) {
         if steps.tick() { cx.native_poll()?; }
         let start = out_bytes.len();
-        replace_bytes_in_slice(&mut out_bytes, &src_bytes[range.clone()], from_enc, to_enc, finder);
+        replace_bytes_in_slice(cx, &mut out_bytes, &src_bytes[range.clone()], from_enc, to_enc, finder)?;
         covered = range.end;
         if out_bytes.len() > start { runs.push((out_bytes.len() - start, set.clone())); }
     }
     if covered < src_bytes.len() {
-        replace_bytes_in_slice(&mut out_bytes, &src_bytes[covered..], from_enc, to_enc, finder);
+        replace_bytes_in_slice(cx, &mut out_bytes, &src_bytes[covered..], from_enc, to_enc, finder)?;
     }
     let mut out_props = StringProperties::default();
     out_props.append_runs_at(0, romacs_store::Runs::from_runs(runs), src_props.has_uninterned_key());
@@ -719,6 +741,7 @@ fn romacs_split_string(cx, string: Value; optional separators: Value, omit_nulls
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::Vm;
     use std::sync::Arc;
 
@@ -817,17 +840,28 @@ mod tests {
 
     #[test]
     fn quit_reachable_in_large_string_ops() {
-        for form in [
-            "(romacs--string-replace \"z\" \"y\" (make-string 100000 ?a))",
-            "(romacs--subst-char-in-string ?a ?b (make-string 100000 ?a) nil)",
-            "(romacs--split-string (make-string 100000 ?a) \",\" nil)",
-        ] {
-            let mut vm = Vm::new();
-            let signal = Arc::new(crate::quit::QuitSignal::new());
-            vm.share_quit_signal(signal.clone());
-            vm.enter_busy();
-            assert!(signal.interrupt());
-            assert!(vm.eval_source_raw(form).is_err(), "expected quit on {form}");
-        }
+        let mut vm = Vm::new();
+        let signal = Arc::new(crate::quit::QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        let quit_sym = vm.intern("quit");
+        let p_big = vm.eval_source_raw("(propertize (make-string 200000 ?a) 'face 'bold)").expect("prop");
+        let (a_big, u_big, z, y, comma) = {
+            let mut cx = crate::prim::Leaf::new(&mut vm);
+            let a = cx.string(&"a".repeat(200_000));
+            let u = cx.make_string(vec![b'a'; 200_000], false);
+            (a, u, cx.string("z"), cx.string("y"), cx.string(","))
+        };
+        let is_quit = |res: Out| matches!(res, Err(Fault::Signal(c, _)) if c == quit_sym);
+        assert!(signal.interrupt());
+        assert!(is_quit(romacs_string_replace(&mut crate::prim::Leaf::new(&mut vm), z, y, a_big)), "string-replace");
+        assert!(signal.interrupt());
+        assert!(is_quit(romacs_subst_char_in_string(&mut crate::prim::Leaf::new(&mut vm), Value::expect_fixnum(b'a' as usize), Value::expect_fixnum(b'b' as usize), u_big, Value::TRUE)), "subst-unibyte-inplace");
+        assert!(signal.interrupt());
+        assert!(is_quit(romacs_subst_char_in_string(&mut crate::prim::Leaf::new(&mut vm), Value::expect_fixnum(b'a' as usize), Value::expect_fixnum('λ' as usize), u_big, Value::NIL)), "subst-unibyte-promote");
+        assert!(signal.interrupt());
+        assert!(is_quit(romacs_subst_char_in_string(&mut crate::prim::Leaf::new(&mut vm), Value::expect_fixnum(b'a' as usize), Value::expect_fixnum('λ' as usize), p_big, Value::NIL)), "subst-multibyte-props");
+        assert!(signal.interrupt());
+        assert!(is_quit(romacs_split_string(&mut crate::prim::Leaf::new(&mut vm), a_big, comma, Value::NIL)), "split-string");
     }
 }

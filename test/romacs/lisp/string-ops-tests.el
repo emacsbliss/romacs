@@ -18,6 +18,11 @@
   (should (equal (string-replace "foo" "bar" "foo-foo-baz") "bar-bar-baz"))
   (should (equal (string-replace "aa" "X" "aaaaa") "XXa"))
   (should (equal (string-replace "a" "" "aaa") ""))
+  ;; Non-string TO-STRING (nil / vector / list) preserves Base behavior (B3BO-F2).
+  (should (equal (string-replace "a" nil "abc") "bc"))
+  (let ((s (copy-sequence "abc")))
+    (should (eq s (string-replace "x" nil s))))
+  (should (equal (string-replace "a" [?X] "aba") "XbX"))
   ;; Zero matches returns eq-identical in-string.
   (let ((s (copy-sequence "unchanged")))
     (should (eq s (string-replace "xyz" "123" s))))

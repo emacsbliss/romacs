@@ -54,7 +54,7 @@ impl EntryCache {
             return None;
         }
         let encoded = self.simple_arity >> INLINE_SHIFT;
-        (encoded != 0).then_some(encoded - 1)
+        encoded.checked_sub(1)
     }
     /// Pack a closure's simple arity with its sparse `inline_bodies` index.
     #[inline]

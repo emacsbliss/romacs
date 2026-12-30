@@ -6087,7 +6087,20 @@ Unless optional argument INPLACE is non-nil, return a new string."
 (defun string-replace (from-string to-string in-string)
   "Replace FROM-STRING with TO-STRING in IN-STRING each time it occurs."
   (declare (pure t) (side-effect-free t))
-  (romacs--string-replace from-string to-string in-string))
+  (if (stringp to-string)
+      (romacs--string-replace from-string to-string in-string)
+    (when (equal from-string "")
+      (signal 'wrong-length-argument '(0)))
+    (let ((start 0) (result nil) pos)
+      (while (setq pos (string-search from-string in-string start))
+        (unless (= start pos) (push (substring in-string start pos) result))
+        (push to-string result)
+        (setq start (+ pos (length from-string))))
+      (if (null result)
+          in-string
+        (unless (= start (length in-string))
+          (push (substring in-string start) result))
+        (apply #'concat (nreverse result))))))
 
 (defun replace-regexp-in-string (regexp rep string &optional
 					fixedcase literal subexp start)

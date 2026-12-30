@@ -364,7 +364,7 @@ impl SyntaxIndex {
                 if self.ready_backward(scanner, ctx, (begv_off, leaf_start, at), raw) { continue; }
                 recordable = (!raw && self.leaf_ready(ctx, leaf_start)).then_some(ctx);
                 if !raw && at == leaf_end && leaf_start >= begv_off {
-                    let mut budget = origin.saturating_sub(at).saturating_sub(cold_spent);
+                    let mut budget = origin.saturating_sub(at).saturating_mul(8).saturating_sub(cold_spent);
                     let start_budget = budget;
                     let (reached, polled) = self.fold_backward_from(scanner, ctx, &mut scan, (begv_off, at), flags, (folds, &mut budget));
                     cold_spent += start_budget - budget;
