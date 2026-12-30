@@ -2758,21 +2758,21 @@ commands of Compilation major mode are available.  See
   "Parse PROC's output after FILTER handles STRING, excluding pending input."
   (when-let* ((buffer (process-buffer proc)) ((buffer-live-p buffer)))
     (with-current-buffer buffer
-      (let ((parsed (and (markerp compilation--parsed) (copy-marker compilation--parsed))))
+      (let ((parsed (and (markerp compilation--parsed) (copy-marker (min compilation--parsed (process-mark proc))))))
         (funcall filter proc string)
         (when (and (buffer-live-p buffer) compilation-shell-minor-mode)
           (save-restriction
             (widen)
             (narrow-to-region (point-min) (process-mark proc))
             ;; Truncation flushes the cache, but the surviving lines still count.
-            (when (and parsed (< compilation--parsed parsed))
+            (when (and parsed (markerp compilation--parsed) (< compilation--parsed parsed))
               (move-marker compilation--parsed (min parsed (point-max))))
             ;; Batch hidden output unless the next chunk could discard it.
             (when (or (memq #'comint-truncate-buffer comint-output-filter-functions)
                       (and (memq t comint-output-filter-functions)
                            (memq #'comint-truncate-buffer (default-value 'comint-output-filter-functions)))
                       (>= (- (position-bytes (point-max))
-                             (position-bytes (max 1 compilation--parsed))) 16384))
+                             (position-bytes (or parsed 1))) 16384))
               (let ((compilation-filter-start comint-last-output-start))
                 (compilation--ensure-parse (point-max))))))))))
 

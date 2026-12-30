@@ -151,6 +151,23 @@
       (when (process-live-p proc) (delete-process proc))
       (kill-buffer buffer))))
 
+(ert-deftest compile-comint-finds-output-before-fontified-input ()
+  "Fontifying unsent input must not skip the next diagnostic or its link."
+  (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
+         (proc (get-buffer-process buffer)))
+    (unwind-protect
+        (with-current-buffer buffer
+          (goto-char (point-max))
+          (insert "typed ahead while waiting for the build")
+          (font-lock-ensure)
+          (funcall (process-filter proc) proc "a.c:1:2: warning: first\n")
+          (font-lock-ensure)
+          (should (= compilation-num-warnings-found 1))
+          (should (equal (compile-filter-and-rust-tests--first-message)
+                         '(gnu 1 "a.c" 1 2))))
+      (when (process-live-p proc) (delete-process proc))
+      (kill-buffer buffer))))
+
 (ert-deftest compile-comint-counts-truncated-output-once ()
   "Truncating the top must not recount retained lines or lose earlier ones."
   (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
