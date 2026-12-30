@@ -13,12 +13,8 @@
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-agent-test-state))
 (require 'romacs-mcp)
-
-;; Loading romacs-agent installs romacs-agent-tools: the endpoint's
-;; registrations are left as they were.
-(let ((romacs-mcp-call-function romacs-mcp-call-function)
-      (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
-  (require 'romacs-agent))
+(require 'romacs-agent-session)
+(require 'romacs-agent-wake)
 
 ;;; Decisions
 
