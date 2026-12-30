@@ -16,8 +16,8 @@ A plant's outcome:
   invalid       no verdict: the file is behind a link, the text is missing or
                 repeated, the planted file does not read, the control failed, a
                 suite timed out, lost its host or never ran, or a suite
-                selected or skipped other tests than in the control, whatever
-                failed besides
+                selected or skipped tests of other names than in the control,
+                whatever failed besides
 The first two are caught, and the table gives the error of the second to read.
 tools/plant-check is the command.
 """
@@ -181,8 +181,9 @@ def unfinished(report):
 def whole(report):
     """Whether every suite REPORT selected ran to its end."""
     counts = report['counts']
+    named = sum(len(row['selected']) for row in report['files'])
     return not (report['partial'] or report['unstarted_files'] or counts['timeouts'] or counts['incomplete']) \
-        and report['completed_files'] == report['selected_files']
+        and report['completed_files'] == report['selected_files'] and named == counts['selected']
 
 
 def control_problem(run):
@@ -205,8 +206,8 @@ def unloaded(report):
 
 
 def chosen(report):
-    """What each suite of REPORT selected and skipped, which a plant may not change."""
-    return {row['file']: (row['counts']['selected'], row['counts']['skipped']) for row in report['files']}
+    """{(suite, `selected' or `skipped', test)} of REPORT, which a plant may not change."""
+    return {(row['file'], how, test) for row in report['files'] for how in ('selected', 'skipped') for test in row[how]}
 
 
 def judge(control, run):
@@ -216,9 +217,9 @@ def judge(control, run):
     report = run.report
     if not whole(report):
         return Verdict(ERROR_LOAD if unloaded(report) else INVALID, unfinished(report) or 'some suites did not run')
-    ran, wanted = chosen(report), chosen(control.report)
-    if ran != wanted:
-        return Verdict(INVALID, f'other tests (selected, skipped) than in the control: {ran}, not {wanted}')
+    if changed := chosen(report) ^ chosen(control.report):
+        told = ', '.join(f'{test} ({how})' for _, how, test in sorted(changed))
+        return Verdict(INVALID, f'other tests ran than in the control: {told}'[:WHY_LENGTH])
     if failed := failures(report):
         return failed
     if report['exit']:
@@ -269,15 +270,30 @@ def planted(tree, path, text):
         git(tree, 'clean', '-fdq')
 
 
-def with_logs(report):
-    """REPORT with each suite's own words as its `output', and as `began' whether it reached its tests,
-    from its log: of a host that ended early the runner's counts say nothing."""
-    def told(row):
-        lines = Path(row['log']).read_text(encoding='utf-8', errors='replace').split('\n') if 'log' in row else []
-        return {**row, 'began': any(line.startswith(PREFIX) for line in lines),
-                'output': '\n'.join(line for line in lines if not line.startswith(PREFIX))}
+def event(line):
+    """What the protocol LINE of a log says; nothing of one a host's end cut short."""
+    try:
+        return json.loads(line.removeprefix(PREFIX))
+    except ValueError:
+        return {}
 
-    return {**report, 'files': [told(row) for row in report['files']]}
+
+def logged(log):
+    """What a suite's LOG says: its own words, whether it reached its tests, and those it selected and
+    skipped. The runner's report has no names, and of a host that ended early no counts."""
+    lines = log.split('\n')
+    events = [event(line) for line in lines if line.startswith(PREFIX)]
+    return {'output': '\n'.join(line for line in lines if not line.startswith(PREFIX)), 'began': bool(events),
+            'selected': [name for each in events if each.get('event') == 'selected' for name in each['names']],
+            'skipped': [each['test'] for each in events if each.get('outcome') == 'skipped']}
+
+
+def with_logs(report):
+    """REPORT with what each suite's log says; one without a log says nothing."""
+    def log(row):
+        return Path(row['log']).read_text(encoding='utf-8', errors='replace') if 'log' in row else ''
+
+    return {**report, 'files': [{**row, **logged(log(row))} for row in report['files']]}
 
 
 def ert(binary, timeout, tree, scratch, tests):

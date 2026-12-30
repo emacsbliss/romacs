@@ -10,7 +10,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+LIB = Path(__file__).resolve().parents[1] / 'lib'
+sys.path[:0] = [str(LIB), str(Path(__file__).resolve().parent)]
+import git_fixture  # noqa: E402
 import smells  # noqa: E402
 import test_stub_ratchet as ratchet  # noqa: E402
 
@@ -52,8 +54,43 @@ class ReplacementsTest(unittest.TestCase):
             "(fset name #'ignore) `(cl-letf (((symbol-function ',name) #'ignore)) (x))"))
 
 
+class DefinitionsTest(unittest.TestCase):
+    """What the forms of a file make functions of, as the macros name them."""
+
+    def functions(self, text):
+        found, structs = ratchet.definitions(text)
+        return set(found).union(*(ratchet.struct_functions(name, made, structs) for name, made in structs.items()))
+
+    def test_a_structure_makes_functions_but_its_name_and_a_variable_are_none(self):
+        self.assertEqual(
+            {'make-agent', 'agent--make', 'agent--make-of-row', 'copy-agent', 'agent-p', 'agent-id', 'agent-state'},
+            self.functions("(defvar agent--sessions nil) (defcustom agent-limit 3 \"D.\") (defconst agent--all 1)\n"
+                           "(cl-defstruct (agent (:constructor agent--make (&key id)) (:constructor agent--make-of-row (id)))\n"
+                           '  "One session." id (state \'starting :read-only t))'))
+
+    def test_a_structures_options_name_its_functions(self):
+        for options, wanted in (
+                ('(:constructor a--make) (:conc-name a--) (:predicate is-a) (:copier nil)', {'a--make', 'a--x', 'is-a'}),
+                ('(:constructor nil) (:conc-name nil) (:copier a-dup) :named', {'x', 'a-dup', 'a-p'}),
+                ('(:constructor nil) (:copier nil) (:type list)', {'a-x'}),
+                ('(:constructor nil) (:copier nil) (:type list) :named', {'a-x', 'a-p'}),
+                ('(:constructor make-a (x)) (:copier nil) (:predicate nil)', {'make-a', 'a-x', 'cl--struct-a-p'})):
+            self.assertEqual(wanted, self.functions(f'(cl-defstruct (a {options}) x)'), options)
+
+    def test_an_included_structures_slots_have_accessors_of_both(self):
+        self.assertLessEqual({'a-x', 'b--x', 'b--y'}, self.functions(
+            '(cl-defstruct a x) (cl-defstruct (b (:include a (x 2)) (:conc-name b--)) y)'))
+
+    def test_other_forms_that_define_functions(self):
+        self.assertEqual({'server', 'server-p', 'server--caps', 'old', 'mode', 'm', 'g'}, self.functions(
+            '(defclass server () ((caps :initform nil :accessor server--caps)) "D.")\n'
+            "(define-obsolete-function-alias 'old #'new \"1\") (define-minor-mode mode \"D.\")\n"
+            '(cl-defmethod m ((x string)) x) (cl-defgeneric g (x))'))
+
+
 class RatchetTest(unittest.TestCase):
     def setUp(self):
+        git_fixture.clear_redirectors(self)
         for name in ('repo', 'cache'):
             made = tempfile.TemporaryDirectory()
             self.addCleanup(made.cleanup)
@@ -61,17 +98,13 @@ class RatchetTest(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {'ROMACS_SMELLS_CACHE': str(self.cache), 'ROMACS_ERT_INDEX_CACHE': 'off'})
         patch.start()
         self.addCleanup(patch.stop)
-        self.git('init', '-q', '-b', 'trunk')
+        git_fixture.git(self.repo, 'init', '-q', '-b', 'trunk')
         self.write('lisp/bundled.json', json.dumps(LAYOUT))
         self.write('lisp/GENERATED', '')
         self.write(OWNER, '(defun mail--send ())\n(defun mail-open ())\n')
         self.write(TESTS, stub('mail--send'))
-        self.git('add', '-A')
-        self.git('commit', '-q', '-m', 'c')
-
-    def git(self, *args):
-        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'commit.gpgsign=false',
-                        *args], cwd=self.repo, check=True, stdout=subprocess.DEVNULL)
+        git_fixture.git(self.repo, 'add', '-A')
+        git_fixture.git(self.repo, 'commit', '-q', '-m', 'c')
 
     def write(self, name, text):
         path = self.repo / name
@@ -127,6 +160,21 @@ class RatchetTest(unittest.TestCase):
         self.assertEqual(1, len(self.found([OTHER])))
         self.write(OTHER, stub('mail--send', above='  ;; SMELL(test-stub):\n'))
         self.assertEqual(1, len(self.found([OTHER])))
+
+    def test_a_strict_path_that_never_was_fails_the_command(self):
+        def status(path):
+            return subprocess.run([sys.executable, '-B', str(LIB / 'test_stub_ratchet.py'), 'check', '--root',
+                                   str(self.repo), '--base', 'HEAD', '--strict-paths', path], capture_output=True).returncode
+
+        self.write(OTHER, stub('mail--send'))
+        (self.repo / TESTS).unlink()
+        self.assertEqual([2, 2, 0, 1, 1], [status(path) for path in (
+            f'{OTHER}x', '../elsewhere', TESTS, f'./{OTHER}', str(self.repo.resolve() / OTHER))])
+
+
+class CallerTest(unittest.TestCase):
+    def test_the_callers_repository_is_untouched(self):
+        git_fixture.check_outer_repository(self, 'test_test_stub_ratchet.RatchetTest')
 
 
 if __name__ == '__main__':
