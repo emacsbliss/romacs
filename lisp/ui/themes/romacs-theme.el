@@ -242,7 +242,6 @@ derived by `romacs-theme-rules'."
     ;; Matches show on the panel and on its selected row.
     (romacs-complete-match :foreground (text accent glass glass-selection))
     (romacs-complete-prompt :foreground (text fg-dim* glass))
-    (romacs-complete-group-title :weight bold :foreground (text fg glass))
     (completions-common-part :foreground (text accent bg selection))
     (romacs-comment :foreground (dim comment))
     (romacs-code :foreground (text string))

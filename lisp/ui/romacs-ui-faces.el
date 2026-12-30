@@ -57,9 +57,6 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 (defface romacs-ui-rule-accent '((t :inherit romacs-layer-glow))
   "An accented rule, in the theme's accent.")
 
-(defface romacs-ui-rule-label '((t :inherit shadow))
-  "The label and meta text of a labelled rule.")
-
 (defface romacs-ui-pill '((t :inherit romacs-layer-glass))
   "A lifted glass pill: a band standing off the buffer's background.")
 
@@ -425,7 +422,9 @@ the wave under each, and the glyph beside its text."
   (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass)))
     `((romacs-ui-rule :foreground ,(romacs-ui-faces--hairline colours))
       (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg glass) 3.0))
-      (romacs-ui-rule-label :foreground ,(romacs-ui-faces--quiet (romacs-color-mix fg bg 0.4) colours (list bg glass))))))
+      (romacs-ui-rule-label :foreground ,(romacs-ui-faces--on (romacs-color-mix fg bg 0.4) (list bg glass) 4.5))
+      ;; Keep the label quieter even where the theme's text falls below 4.5 on glass.
+      (romacs-complete-name :foreground ,(romacs-ui-faces--on fg (list bg glass) (/ 4.5 0.85))))))
 
 (defun romacs-ui-faces--pills (colours)
   "The pill faces' attributes from COLOURS: tone text on a lifted surface,

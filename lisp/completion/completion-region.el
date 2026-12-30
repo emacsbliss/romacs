@@ -454,7 +454,8 @@ until a row is chosen."
   (with-current-buffer romacs-capf--card
     (use-local-map romacs-capf--mouse-map)
     (setq-local romacs-layer-choice t
-                face-remapping-alist '((shadow romacs-ui-muted)
+                face-remapping-alist '((default romacs-complete-name default)
+                                       (shadow romacs-ui-muted)
                                        (completions-annotations romacs-ui-muted)
                                        (romacs-complete-directory romacs-ui-muted)
                                        (romacs-complete-multiline romacs-ui-muted))

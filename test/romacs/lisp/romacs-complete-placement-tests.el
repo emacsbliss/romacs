@@ -11,15 +11,25 @@
   (require 'romacs-theme)
   (require 'romacs-popup-view)
   (let ((enabled custom-enabled-themes)
-        (custom-theme-load-path (list (expand-file-name "themes" data-directory))))
+        (custom-theme-load-path (list (expand-file-name "themes" data-directory)))
+        (heading (romacs-complete--format-group-title "Stored" "Map collection"))
+        (name (with-current-buffer (romacs-complete--candidates-buffer)
+                (or (cadr (assq 'default face-remapping-alist)) 'default))))
     (unwind-protect
         (dolist (row romacs-theme-bundled)
           (load-theme (car row) t)
-          (dolist (face '(romacs-complete-group-title romacs-complete-prompt))
-            (dolist (surface '(romacs-layer-glass romacs-popup))
-              (ert-info ((format "%s %s %s" (car row) surface face))
-                (should (>= (romacs-color-contrast (face-foreground face nil t)
-                                                    (face-background surface nil t)) 4.5))))))
+          (dolist (surface '(romacs-layer-glass romacs-popup))
+            (let* ((bg (face-background surface nil t))
+                   (label (face-foreground 'romacs-ui-rule-label nil t))
+                   (ink (face-foreground name nil t)))
+              (ert-info ((format "%s on %s" (car row) surface))
+                (should (>= (romacs-color-contrast (face-foreground 'romacs-complete-prompt nil t) bg) 4.5))
+                (should (>= (romacs-color-contrast label bg) 4.5))
+                (should (< (romacs-color-contrast label bg) (romacs-color-contrast ink bg)))
+                (dolist (face (list (get-text-property 0 'face heading)
+                                    'completions-group-title 'completions-group-separator))
+                  (should (equal (face-foreground face nil t) label))
+                  (should-not (memq (face-attribute face :slant nil t) '(italic oblique))))))))
       (mapc #'disable-theme custom-enabled-themes)
       (mapc #'enable-theme (reverse enabled)))))
 
@@ -620,7 +630,8 @@ and under it, and over its rows and under them."
 ;; prompt's are large too.
 (ert-deftest romacs-complete-candidates-are-as-large-as-the-input-in-a-box ()
   (romacs-complete-placement-tests--in-prompt
-    (let ((large '(default (:height 1.7) default)))
+    (let ((large '(default (:height 1.7) default))
+          (plain (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer))))
       (cl-letf (((symbol-function 'default-line-height) (lambda () 42)))
         (setq-local romacs-complete-position (lambda () '(34 59 900 57 14)) face-remapping-alist (list large))
         (should (equal (romacs-complete-placement-tests--placed 3) (list 34 59 900 (+ 57 32 (* 3 42)))))
@@ -628,7 +639,7 @@ and under it, and over its rows and under them."
         (should (equal (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer)) (list large)))
         (with-temp-buffer
           (setq-local face-remapping-alist (list large))
-          (should-not (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer))))))))
+          (should (equal plain (buffer-local-value 'face-remapping-alist (romacs-complete--candidates-buffer)))))))))
 
 (ert-deftest romacs-complete-box-is-its-own-prompt-s ()
   "A resize, which another buffer's turn sees, moves its panel to where the box

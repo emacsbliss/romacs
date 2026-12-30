@@ -208,8 +208,9 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
   (let ((buffer (get-buffer-create (romacs-complete--candidates-name (minibuffer-depth))))
         (text (romacs-complete--text)))
     (with-current-buffer buffer
-      (unless (equal face-remapping-alist (and text (list text)))
-        (setq-local face-remapping-alist (and text (list text))))
+      (let ((faces (if text (list text) '((default romacs-complete-name default)))))
+        (unless (equal face-remapping-alist faces)
+          (setq-local face-remapping-alist faces)))
       (use-local-map romacs-complete-mouse-map)
       (setq-local truncate-lines t mode-line-format nil header-line-format nil
                   cursor-type nil cursor-in-non-selected-windows nil

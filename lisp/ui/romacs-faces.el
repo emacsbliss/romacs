@@ -66,7 +66,13 @@ one's bottom edge: its foreground.")
   "The landing's tutorial hint, the one a newcomer should see first: bold,
 in the theme's accent.")
 
-(defface romacs-complete-group-title '((t :inherit bold))
+(defface romacs-ui-rule-label '((t :inherit shadow :slant normal))
+  "The label and meta text of a labelled rule.")
+
+(defface romacs-complete-name '((t))
+  "The name of a candidate on glass, stronger than its group label.")
+
+(defface romacs-complete-group-title '((t :inherit romacs-ui-rule-label))
   "Title above a group of completion candidates.")
 
 (defface romacs-complete-current '((t :inherit romacs-layer-selection :extend t))
