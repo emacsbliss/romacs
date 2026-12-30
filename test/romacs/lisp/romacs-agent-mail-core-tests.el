@@ -30,14 +30,16 @@
 
 (defmacro romacs-agent-mail-core-tests--with-daemon (daemon &rest body)
   "Run BODY with DAEMON, a function of METHOD, PARAMS and REPLY, asked for mail.
-The requests and timers of the session that runs this stay out of it."
+The requests, the timers and the mail on screen of the session that runs
+this stay out of it."
   (declare (indent 1) (debug t))
   `(let ((romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
          (romacs-mail-saved-searches nil) (romacs-mail--conn nil)
          (romacs-mcp--active nil) (romacs-mcp--deferred nil)
          (timer-list nil) (timer-idle-list nil))
      (cl-letf (((symbol-function 'romacs-mail-request)
-                (lambda (method params &optional reply _admit) (funcall ,daemon method params reply))))
+                (lambda (method params &optional reply _admit) (funcall ,daemon method params reply)))
+               ((symbol-function 'romacs-mail-view-context) #'ignore))
        ,@body)))
 
 (defun romacs-agent-mail-core-tests--dispatch (name &rest arguments)
