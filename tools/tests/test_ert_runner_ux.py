@@ -289,13 +289,27 @@ ERT-SCOREBOARD {"event":"done"}
         self.assertEqual(row['status'], 'incomplete')
         self.assertIn('fatal startup boom', row['output'])
 
-    def test_tag_scan_survives_non_utf8_environment_bytes(self):
+    def test_storage_reason_ignores_protocol_rows(self):
+        message = 'No space left on device'
+        output = FAILED.replace('oops', message)
+        self.assertIsNone(ert.storage_fault(self.files[0], output, self.home))
+        diagnostic = f'Write error: {message}'
+        self.assertEqual(ert.storage_fault(self.files[0], output + diagnostic, self.home), diagnostic)
+
+    def test_cleanup_survives_non_utf8_bytes_in_both_ps_scans(self):
         ps = self.home / 'ps'
-        pid = os.getpid() + 1
-        ps.write_text(f'#!{sys.executable}\nimport os\nos.write(1, b"{pid} child \\xff ROMACS_ERT_RUN=fixture\\n")')
+        tagged = os.getpid() + 1
+        ps.write_text(f"""#!{sys.executable}
+import os, sys
+os.write(1, b"101 100\\n\\xff\\n" if '-eo' in sys.argv else b"{tagged} child \\xff ROMACS_ERT_RUN=fixture\\n")
+""")
         ps.chmod(0o700)
-        with patch.dict(os.environ, PATH=str(self.home)):
-            self.assertEqual(schedule.tagged('fixture'), [pid])
+        with (patch.dict(os.environ, PATH=str(self.home)), patch.object(os, 'killpg') as group,
+              patch.object(os, 'kill', side_effect=ProcessLookupError) as kill):
+            self.assertEqual(schedule.end_tree(Mock(pid=100, returncode=1), 'fixture'), [])
+        group.assert_called_once_with(100, signal.SIGKILL)
+        for pid in (101, tagged):
+            kill.assert_any_call(pid, signal.SIGKILL)
 
     def test_darwin_cleanup_warns_without_losing_host_status(self):
         process = Mock(pid=100, returncode=1)

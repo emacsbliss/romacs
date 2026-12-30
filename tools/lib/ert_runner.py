@@ -373,8 +373,9 @@ def storage_fault(path, output, home):
         if error.errno in STORAGE_ERRNOS:
             return error.strerror
     source = path.read_text(encoding='utf-8', errors='replace')
-    said = (words.search(output) for words in STORAGE_SAID if not words.search(source))
-    return next((line[0].strip()[:300] for line in said if line), None)
+    said = (line[0] for words in STORAGE_SAID if not words.search(source)
+            for line in words.finditer(output) if not line[0].startswith(PREFIX))
+    return next((line.strip()[:300] for line in said), None)
 
 
 def wait_host(process, timeout, interrupted, watch=None):

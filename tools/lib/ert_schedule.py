@@ -19,8 +19,8 @@ PS_TIMEOUT = 2.0
 
 def descendants(root: int, previous=()) -> list[int]:
     """Include previously observed children still alive after reparenting."""
-    out = subprocess.check_output(['ps', '-eo', 'pid=,ppid='], text=True, stderr=subprocess.DEVNULL,
-                                  timeout=PS_TIMEOUT)
+    out = subprocess.check_output(['ps', '-eo', 'pid=,ppid='], text=True, errors='replace',
+                                  stderr=subprocess.DEVNULL, timeout=PS_TIMEOUT)
     children: dict[int, list[int]] = {}
     live = set()
     for line in out.splitlines():
@@ -73,7 +73,7 @@ class ChildWatch:
     def scan(self, name):
         try:
             yield
-        except (OSError, subprocess.SubprocessError) as error:
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as error:
             self.warnings.add(f'ps scan for {name} failed: {error}')
 
     def poll(self, pid: int) -> None:

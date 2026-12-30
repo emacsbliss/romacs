@@ -180,7 +180,7 @@ class Parser(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('ROMACS_TEST_BINARY'), 'needs a prebuilt Romacs host')
 class NativeReporter(unittest.TestCase):
-    def failures(self, source):
+    def failures(self, source, completed=None):
         root = pathlib.Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as temp:
             suite = pathlib.Path(temp) / 'failures.el'
@@ -191,6 +191,8 @@ class NativeReporter(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stderr)
         data = json.loads(run.stdout)
         self.assertEqual(data['files'][0]['status'], 'fail', data)
+        if completed is not None:
+            self.assertEqual(data['counts']['completed'], completed)
         return {item['test']: item for item in data['failures']}
 
     def test_json_preserves_nested_diff_and_bounds_unicode_and_frames(self):
@@ -228,6 +230,45 @@ class NativeReporter(unittest.TestCase):
 """)
                 self.assertEqual(failures['broken']['outcome'], 'failed')
                 self.assertNotIn('condition', failures['broken'])
+
+    def test_backtraces_preserve_arguments_beyond_the_display_margin(self):
+        failures = self.failures("""
+(defun fixture-argument (text) (should (equal text "")))
+(ert-deftest ascii () (fixture-argument (concat (make-string 300 ?a) "END-MARKER")))
+(ert-deftest wide () (fixture-argument (make-string 80 ?界)))
+""")
+        for name, argument in [('ascii', 'a' * 300 + 'END-MARKER'), ('wide', '界' * 80)]:
+            with self.subTest(name=name):
+                self.assertIn(argument, failures[name]['backtrace'])
+                self.assertFalse(failures[name].get('truncated'))
+
+    def test_native_formatter_error_does_not_abort_the_next_test(self):
+        failures = self.failures("""
+(defun fixture-fail () (should nil))
+(ert-deftest broken ()
+  (advice-add 'ert--batch-backtrace :before (lambda (_) (error "broken display")))
+  (fixture-fail))
+(ert-deftest next () (should t))
+""", completed=2)
+        self.assertIn('fixture-fail', failures['broken']['backtrace'])
+
+    def test_plain_result_serialization_can_retry_or_fall_back_to_lisp(self):
+        for fault in ['transient', 'persistent']:
+            with self.subTest(fault=fault):
+                failures = self.failures(f"""
+(defvar fixture-attempts 0)
+(ert-deftest first () :expected-result :failed
+  (advice-add 'json-serialize :before
+              (lambda (value &rest _)
+                (when (or (eq '{fault} 'persistent)
+                          (and (listp value) (equal (plist-get value :event) "result")
+                               (= (setq fixture-attempts (1+ fixture-attempts)) 1)))
+                  (error "serializer unavailable")))))
+(ert-deftest next ()
+  (when (eq '{fault} 'transient) (should (= fixture-attempts 2))))
+""", completed=2)
+                self.assertEqual(list(failures), ['first'])
+                self.assertEqual(failures['first']['outcome'], 'passed')
 
 
 if __name__ == '__main__':
