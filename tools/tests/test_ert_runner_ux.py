@@ -1,10 +1,12 @@
 """ERT CLI and scheduling contracts, without a built editor."""
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
+import errno
 import io
 import json
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import tempfile
 from threading import Event
@@ -15,6 +17,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
 import ert_runner as ert  # noqa: E402
 import ert_schedule as schedule  # noqa: E402
+
+FAILED = """ERT-SCOREBOARD {"event":"selected","names":["bad"]}
+ERT-SCOREBOARD {"event":"started","test":"bad"}
+ERT-SCOREBOARD {"event":"result","test":"bad","outcome":"failed","as_expected":false,"vacuous_void_function":[],"condition":"oops","backtrace":"frame","truncated":true}
+"""
 
 
 def result(path, status='pass', elapsed=1):
@@ -126,6 +133,77 @@ ERT-SCOREBOARD {"event":"done"}
         self.assertEqual((code, data['exit'], data['partial']), (143, 143, True))
         self.assertEqual(data['unstarted_files'], list(map(str, self.files[1:])))
         self.assertFalse(self.cache.exists())
+
+    def cli(self, *args):
+        command = [sys.executable, '-IB', 'tools/test', 'ert', '--file', self.files[0],
+                   '--store', self.home, '--binary', sys.executable, '--json', *args]
+        run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=30)
+        self.assertNotIn('Traceback', run.stderr)
+        data = json.loads(run.stdout)
+        self.assertEqual(data['exit'], run.returncode)
+        return data
+
+    def test_single_failed_host_keeps_diagnostics_and_is_not_partial(self):
+        host = self.home / 'host'
+        output = FAILED + """Ran 1 tests, 0 results as expected, 1 unexpected (date, 0.001 sec)
+ERT-SCOREBOARD {"event":"done"}
+"""
+        host.write_text(f'#!{sys.executable}\nimport sys\nif "--world-build" not in sys.argv:\n'
+                        f'    print({output!r})\nsys.exit(1)\n')
+        host.chmod(0o700)
+        data = self.cli('--binary', host, '--fail-fast')
+        self.assertEqual(data['exit'], 1)
+        failure, = data['failures']
+        self.assertEqual(failure, dict(file=str(self.files[0]), test='bad', outcome='failed',
+                                       reason='oops', condition='oops', backtrace='frame', truncated=True))
+        self.assertFalse(data['partial'])
+        self.assertEqual(data['unstarted_files'], [])
+
+    def test_stopped_host_retains_results_before_the_unfinished_test(self):
+        output = FAILED.replace('["bad"]', '["bad","hang"]') + 'ERT-SCOREBOARD {"event":"started","test":"hang"}\n'
+        argv = ['--binary', sys.executable, '--store', str(self.home), '--file', str(self.files[0]), '--json']
+        for sig, status, code in ((None, 'timeout', 1), (signal.SIGTERM, 'incomplete', 143)):
+            stopped = Event()
+            def stop(command, env, home, log, timeout, interrupted):
+                log.write_text(output)
+                stopped.set()
+            stdout = io.StringIO()
+            with self.subTest(status=status), redirect_stdout(stdout), patch.object(ert, 'run_host', stop):
+                self.assertEqual(ert.execute(argv, lambda: sig if stopped.is_set() else None), code)
+                data = json.loads(stdout.getvalue())
+                row, = data['files']
+                self.assertEqual((row['status'], data['partial']), (status, bool(sig)))
+                self.assertIn('interrupted' if sig else 'no result within', row['reason'])
+                counts = dict(selected=2, started=2, completed=1, passed=0, failed=1, skipped=0)
+                self.assertEqual(row['counts'], counts)
+                self.assertEqual({key: data['counts'][key] for key in counts}, counts)
+                self.assertEqual(data['failures'][0]['condition'], 'oops')
+
+    def test_setup_path_errors_are_json(self):
+        for option in ('--logs', '--store'):
+            with self.subTest(option=option):
+                data = self.cli(option, self.files[1])
+                self.assertEqual((data['exit'], data['verdict'], data['partial']), (2, 'incomplete', True))
+                self.assertIn(str(self.files[1]), data['reason'])
+                self.assertEqual(data['unstarted_files'], [str(self.files[0])])
+
+    def test_full_log_disk_does_not_erase_finished_suites(self):
+        self.files = self.files[:2]
+        write = Path.write_text
+        def full(path, text, **kwargs):
+            if path.parent == self.logs and text == self.files[1].name:
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
+            return write(path, text, **kwargs)
+        with patch.object(Path, 'write_text', full):
+            code, out, _ = self.invoke(lambda path, *_: result(path), '--jobs', '1', '--json')
+        data = json.loads(out)
+        self.assertEqual((code, data['completed_files'], data['unstarted_files']), (2, 2, []))
+        first, second = data['files']
+        self.assertEqual(Path(first['log']).read_text(), self.files[0].name)
+        self.assertEqual((first['status'], second['status']), ('pass', 'incomplete'))
+        self.assertNotIn('log', second)
+        self.assertIn(os.strerror(errno.ENOSPC), second['reason'])
+        self.assertEqual(data['counts']['completed'], 2)
 
     def test_module_union_overrides_environment_and_rejects_unknown_members(self):
         os.environ['MODULE'] = 'gnosis-agent-romacs'

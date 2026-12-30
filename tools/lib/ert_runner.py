@@ -23,7 +23,7 @@ import tempfile
 import time
 import tomllib
 
-from ert_report import PREFIX, EmptySelection, ReportError, parse_report
+from ert_report import PREFIX, EmptySelection, ReportError, outcome_counts, parse_report, unexpected
 from built_host import HOST
 import ert_schedule
 from ert_schedule import SUCCESS
@@ -413,25 +413,21 @@ def run_host(command, env, home, log, timeout, interrupted):
             process.wait()
 
 
-def unexpected(results, output):
-    """An expected failure counts as failed, but only unexpected outcomes fail the suite."""
-    conditions = dict(re.findall(r'^Test (.+) condition:\n[ \t]+(.+)$', output, re.MULTILINE))
-    for name, row in results.items():
-        if not row['as_expected'] and row['outcome'] != 'skipped':
-            detail = {k: row[k] for k in ('condition', 'backtrace', 'truncated') if k in row}
-            reason = row.get('condition') or conditions.get(name) or f"unexpected {row['outcome']}"
-            yield dict(test=name, outcome=row['outcome'], reason=reason, **detail)
-
-
 def verdict(output, status):
     """A file's result: its class, why when it did not finish, and its counts."""
     try:
-        report = parse_report(output, status)
+        report = parse_report(output, -1 if status is None else status)
     except EmptySelection:
         return dict(NOTHING, status='empty', reason=None)
     except ReportError as error:
-        return dict(NOTHING, status='incomplete', reason=str(error),
-                    failures=list(unexpected(error.evidence['results'], output)))
+        evidence = error.evidence
+        result = dict(NOTHING, status='incomplete', reason=str(error),
+                      failures=list(unexpected(evidence['results'], output)))
+        if status is None:  # The runner stopped the host. Count only validated terminal rows.
+            execution = evidence['execution']
+            result.update(selected=execution['selected'], started=execution['started'],
+                          completed=execution['terminal'], **outcome_counts(evidence['results']))
+        return result
     counts, execution = report['summary'], report['execution']
     slow = [(row['cpu'], name) for name, row in report['results'].items() if row.get('cpu', 0) > SLOW_CPU]
     local = any(row.get('defined_here') and row['outcome'] != 'skipped' for row in report['results'].values())
@@ -479,12 +475,12 @@ def host_suite(path, selector, inventory, binary, timeout, load_paths, store, wo
         if status is NOT_STARTED:
             return None
         output = (home / 'output').read_text(encoding='utf-8', errors='replace')
-        if status is not None:
-            result = verdict(output, status)
-        elif interrupted():
-            result = dict(NOTHING, status='incomplete', reason='interrupted')
-        else:
-            result = dict(NOTHING, status='timeout', reason=f'no result within {timeout:g}s')
+        result = verdict(output, status)
+        if status is None:
+            if interrupted():
+                result.update(status='incomplete', reason='interrupted')
+            else:
+                result.update(status='timeout', reason=f'no result within {timeout:g}s')
         finished = result['status'] in SUCCESS or result['reason'] == 'interrupted'
         if not finished and (said := storage_fault(path, output, home)):
             places = [home.parent, runtime_dir, *([store] if store else [])]
@@ -500,13 +496,22 @@ def verbose(args):
     return not (getattr(args, 'json', False) or getattr(args, 'quiet', False))
 
 
-def report(result, args):
-    """Persist each log immediately, even when suppressing progress output."""
-    path = shown(result['path'])
-    if args.logs:
-        target = args.logs / (str(path).replace('/', '_') + '.log')
+def save_log(result, logs):
+    """A missing log invalidates success without erasing observed results."""
+    target = logs / (str(shown(result['path'])).replace('/', '_') + '.log')
+    try:
         target.write_text(result['output'], encoding='utf-8')
         result['log'] = str(target)
+    except OSError as error:
+        reason = f'cannot write {target}: {error.strerror or error}'
+        if result['status'] in SUCCESS:
+            result.update(status='incomplete', reason=reason, log_error=True)
+        else:
+            result['reason'] = '; '.join(filter(None, (result['reason'], reason)))
+
+
+def report(result, args):
+    path = shown(result['path'])
     success = result['status'] in SUCCESS
     if getattr(args, 'json', False) or success and not verbose(args):
         return
@@ -575,8 +580,11 @@ def run_suites(args, files, binary, load_paths, runtime_dir, scratch, prepared, 
     fail_fast = getattr(args, 'fail_fast', False)
 
     def run(path):
-        return run_suite(path, selector, inventory, binary, args.timeout, load_paths, store,
-                         world, runtime_dir, args.compiled, interrupted)
+        result = run_suite(path, selector, inventory, binary, args.timeout, load_paths, store,
+                           world, runtime_dir, args.compiled, interrupted)
+        if result is not None and args.logs:
+            save_log(result, args.logs)
+        return result
 
     order = ert_schedule.dispatch_order(files, args.jobs, ert_schedule.timings(cache), shown)
     results = ert_schedule.dispatch(args.jobs, files, order, run, lambda r: report(r, args), fail_fast)
@@ -656,12 +664,12 @@ def checked_selection(args, bases):
 def execute(argv, interrupted):
     started = time.monotonic()
     parser, args = arguments(argv)
-    bases = directories(ROOT)
-    if args.list:
-        modules = listed_modules(bases)
-        print(json.dumps(modules) if args.json else '\n'.join(modules))
-        return 0
     try:
+        bases = directories(ROOT)
+        if args.list:
+            modules = listed_modules(bases)
+            print(json.dumps(modules) if args.json else '\n'.join(modules))
+            return 0
         files, coverage, missing = checked_selection(args, bases)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         if not args.json:
@@ -671,6 +679,15 @@ def execute(argv, interrupted):
         paths = [str(shown(path)) for path in files]
         print(json.dumps(paths) if args.json else '\n'.join(paths))
         return 2 if missing else 0
+    try:
+        return run_selected(parser, args, bases, files, coverage, started, interrupted)
+    except OSError as error:
+        place = error.filename or f'{tempfile.gettempdir()} or {args.store}'
+        reason = storage_reason(error.strerror, [place]) if error.errno in STORAGE_ERRNOS else str(error)
+        return summarize([], coverage, started, args, files, interrupted(), fault=reason)
+
+
+def run_selected(parser, args, bases, files, coverage, started, interrupted):
     target = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target'))
     binary = Path(args.binary or target / 'gate/romacs-vm-gui').expanduser().resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -688,15 +705,9 @@ def execute(argv, interrupted):
     if verbose(args):
         print(f'ERT module={scope} files={len(files)} selector={args.selector} '
               f'jobs={args.jobs} timeout={args.timeout:g}s host={binary}', flush=True)
-    try:
-        if args.logs:
-            args.logs.mkdir(parents=True, exist_ok=True)
-        results = run_files(args, files, binary, bases, interrupted)
-    except OSError as error:
-        if error.errno not in STORAGE_ERRNOS:
-            raise
-        place = error.filename or f'{tempfile.gettempdir()} or {args.store}'
-        return summarize([], coverage, started, args, files, fault=storage_reason(error.strerror, [place]))
+    if args.logs:
+        args.logs.mkdir(parents=True, exist_ok=True)
+    results = run_files(args, files, binary, bases, interrupted)
     return summarize(results, coverage, started, args, files, interrupted())
 
 
@@ -707,8 +718,10 @@ def missing_coverage(results, coverage):
 
 
 def summary_exit(results, coverage, counts):
-    if any(counts[key] for key in ('failing_files', 'timeouts', 'incomplete')):
+    if any(r['status'] not in SUCCESS and not r.get('log_error') for r in results):
         return 1
+    if counts['incomplete']:
+        return 2
     uncovered = missing_coverage(results, coverage)
     for path in sorted(uncovered):
         print(f'ERT incomplete: no related test bodies completed for {shown(path)}', file=sys.stderr)
@@ -719,8 +732,9 @@ def summary_exit(results, coverage, counts):
     return 2 if uncovered or not all(coverage.values()) else 0
 
 
-def json_summary(results, args, files, counts, elapsed, slow, code, partial, fault):
+def json_summary(results, args, files, counts, elapsed, slow, code, caught, fault):
     completed = {r['path'] for r in results}
+    unstarted = [str(shown(p)) for p in files if p not in completed]
     rows, failures = [], []
     for result in results:
         path = str(shown(result['path']))
@@ -729,9 +743,11 @@ def json_summary(results, args, files, counts, elapsed, slow, code, partial, fau
         rows.append(row)
         failures.extend(dict(file=path, **item) for item in result.get('failures', ()))
     verdict = {0: 'passed', 1: 'failed', 2: 'incomplete'}.get(code, 'interrupted')
-    return dict(verdict=verdict, exit=code, partial=partial, reason=fault, counts=counts, elapsed=elapsed,
+    if code == 2 and not fault:
+        fault = next((r['reason'] for r in results if r.get('log_error')), None)
+    return dict(verdict=verdict, exit=code, partial=bool(caught or unstarted), reason=fault, counts=counts, elapsed=elapsed,
                 selected_files=len(files), completed_files=len(rows), files=rows, failures=failures,
-                unstarted_files=[str(shown(p)) for p in files if p not in completed],
+                unstarted_files=unstarted,
                 module_files=getattr(args, 'module_files', {}),
                 slow=[dict(file=str(shown(p)), test=name, cpu=cpu) for cpu, name, p in slow])
 
@@ -743,16 +759,16 @@ def summarize(results, coverage, started, args=None, files=None, caught=None, fa
     for key, status in (('failing_files', 'fail'), ('timeouts', 'timeout'), ('incomplete', 'incomplete')):
         counts[key] = sum(r['status'] == status for r in results)
     code = 128 + caught if caught else 2 if fault else summary_exit(results, coverage, counts)
-    partial = bool(caught or code == 1 and getattr(args, 'fail_fast', False))
     elapsed = time.monotonic() - started
     slow = sorted(((*test, r['path']) for r in results for test in r.get('slow', ())), reverse=True)
     if getattr(args, 'json', False):
-        print(json.dumps(json_summary(results, args, files, counts, elapsed, slow, code, partial, fault)))
+        print(json.dumps(json_summary(results, args, files, counts, elapsed, slow, code, caught, fault)))
     elif not caught and not fault:
         for cpu, name, path in slow:
             print(f'ERT slow: {cpu:.1f}s CPU {name} ({shown(path)})')
         fields = ' '.join(f"{key.replace('_', '-')}={value}" for key, value in counts.items())
-        extra = f' unstarted={len(files) - len(results)}' if partial else ''
+        omitted = len(files) - len(results) if files else 0
+        extra = f' unstarted={omitted}' if omitted else ''
         print(f'ERT complete: files={len(results)} {fields} elapsed={elapsed:.2f}s{extra}')
     return code
 
