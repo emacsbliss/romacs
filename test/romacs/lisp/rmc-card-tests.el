@@ -120,6 +120,32 @@
 
 (defvar romacs-layer--question)
 
+;; Red when a refusal outlasts a key that was obeyed, or is back at a redraw.
+(ert-deftest rmc-refusal-ends-with-the-next-key ()
+  (let* ((choices '((?y "yes") (?n "no"))) (keys (list ?x ?\C-v ?y)) said
+         (say (lambda (_ &optional refused) (push (and refused t) said) nil)))
+    (cl-letf (((symbol-function 'rmc--card-p) #'always) ((symbol-function 'ding) #'ignore)
+              ((symbol-function 'rmc--read-key)
+               (lambda (_) (run-hooks 'text-scale-mode-hook) (push (pop keys) said) (car said))))
+      (rmc--with-help "Sure?" choices nil nil say (lambda (show) (rmc--ask-with-keys choices say show nil))))
+    (pcase-let ((`(,_ ,refused ,obeyed) (seq-split (reverse (delete-consecutive-dups said)) 2)))
+      (should (equal refused '(t ?\C-v)))
+      (should (equal obeyed '(nil ?y))))))
+
+;; Red when a question's recursive edit says how it ends by a question that waits.
+(ert-deftest rmc-edit-hint-waits-for-the-first-question ()
+  (let ((rmc--edit-said "C-M-c returns") log)
+    (cl-letf (((symbol-function 'rmc--card-p) #'always)
+              ((symbol-function 'rmc--follow-question) (lambda (&rest _) #'ignore))
+              ((symbol-function 'romacs-layer-toast-hide-text) (lambda (_) (push 'away log)))
+              ((symbol-function 'message) (lambda (&rest _) (push 'hint log))))
+      (rmc--while-asking #'ignore #'ignore
+                         (lambda ()
+                           (rmc--while-asking #'ignore #'ignore (lambda () (push 'third log)) #'ignore)
+                           (push 'second log))
+                         #'ignore))
+    (should (equal (reverse log) '(away third second hint)))))
+
 (defvar rmc-tests--choices)
 (declare-function rmc-tests--ask-wide "ext:rmc-tests" (&rest question))
 

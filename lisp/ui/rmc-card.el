@@ -360,7 +360,7 @@ However ASK ends, or the drawing of the question under it, nothing of it stays."
             (rmc--look-again (cdr rmc--asking))
             ;; Of the question before: this one has other keys.
             (when edit (romacs-layer-toast-hide-text edit)))
-          (funcall ask))
+          (let ((rmc--edit-said nil)) (funcall ask)))
       (let ((inhibit-quit t))
         (funcall end)
         (unwind-protect (funcall done)
