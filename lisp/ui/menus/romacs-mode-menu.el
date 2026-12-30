@@ -691,7 +691,7 @@ live replacements for any curated entry shadowed by a different command."
   (when (and (null this-command) romacs-mode-menu-prefix-hints)
     (if-let* ((prefix (car romacs-popup--card)))
         (when (eq last-command-event (romacs-mode-menu--prefix-cancel-key prefix))
-          (setq this-command 'ignore))
+          (setq this-command 'keyboard-quit))
       (when (and (> (length (this-single-command-keys)) 1)
                  (eq (key-binding (vector last-command-event)) 'keyboard-quit))
         (setq this-command 'keyboard-quit)))))
