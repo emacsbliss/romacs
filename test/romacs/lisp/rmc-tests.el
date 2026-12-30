@@ -162,7 +162,7 @@ choice the question gives it up, else keeps it, and drawn again both stay."
                 ((symbol-function 'romacs-popup-show) (lambda (&rest args) (cl-incf shown) (apply show args))))
         (should (equal (mapcar (lambda (state) (nth 3 state))
                                (nth 2 (rmc-tests--ask [?? ?z f8 ?? f8 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3\n4\n5")))
-                       (list (concat full help (rmc-tests--plain (rmc--refusal 99))) (concat full help))))
+                       (list (concat full help (rmc-tests--plain (cdr (rmc--refuse (make-string 15 ?\s) t)))) (concat full help))))
         (should (= shown (if (< rmc-tests--rows 0) 0 2)))))))
 
 (ert-deftest rmc-refused-key-always-has-its-room ()
@@ -174,11 +174,11 @@ unless they would take one more row."
         (cl-loop for columns from 24 to 90
                  for said = (rmc--question question rmc-tests--disabled (list columns 9) how)
                  for keys = (string-trim-right said) for room = (- (length said) (length keys))
-                 for refused = (concat keys (rmc--refusal room))
+                 for refused = (concat keys (cdr (rmc--refuse said t)))
                  do (should (rmc--fits-p refused columns (funcall rows keys)))
                  do (should (= (rmc--widest (split-string refused "\n")) (rmc--widest (split-string said "\n"))))
                  do (should (or (string-suffix-p rmc--refusal refused)
-                                (not (rmc--fits-p (concat keys (rmc--refusal 99)) columns (funcall rows keys)))))
+                                (not (rmc--fits-p (concat keys (cdr (rmc--refuse (make-string 15 ?\s) t))) columns (funcall rows keys)))))
                  do (cl-pushnew room forms))))
     (should (equal (sort forms #'<) '(2 15)))))
 
@@ -265,11 +265,14 @@ and after a question within; the prompt stays whole."
                (lambda (text) (when text (push (rmc-tests--plain text) asked)) (funcall question text))))
       (rmc-tests--ask [?? ?z ?n] "Use this command?" rmc-tests--disabled)
       (rmc-tests--ask [?z ?n] long rmc-tests--disabled))
-    (should (equal (nreverse asked)
-                   (list (concat bare (make-string 15 ?\s)) (concat bare (rmc-tests--plain (rmc--refusal 99)))
-                         ;; Beside its words the mark would make this toast wider.
-                         (concat long "\nn · y · SPC · ! · ? help  ")
-                         (concat long "\nn · y · SPC · ! · ? help" (rmc-tests--plain (rmc--refusal 1))))))))
+    ;; By a card the question alone, each time in as many columns and rows.
+    (pcase-let ((`(,full ,alone ,refused ,cut ,marked) (nreverse asked)))
+      (should (equal (mapcar #'string-trim-right (list full alone cut)) (list bare "Use this command?" (concat long "\nn · y · SPC · ! · ? help"))))
+      (should (string-match-p "\\`Use this command\\? . *\n \\'" refused))
+      (should (string-match-p "help [^ ] *\\'" marked))
+      (pcase-dolist (`(,one . ,other) `((,full . ,alone) (,full . ,refused) (,cut . ,marked)))
+        (should (= (rmc--widest (split-string one "\n")) (rmc--widest (split-string other "\n"))))
+        (should (= (length (split-string one "\n")) (length (split-string other "\n"))))))))
 
 (ert-deftest rmc-choices-wrap-between-choices ()
   "No row ends in a dot or parts a key from its name, and the help has a mate
@@ -383,17 +386,31 @@ without, and in a wide one again the names are back."
                      (lambda (text &rest args) (push (list (rmc-tests--plain text) (equal text romacs-layer--question)) said) (apply toast text args))))
             (let ((read-char-choice-use-read-key nil))
               (rmc-tests--ask (vconcat [f11 ?\C-r] inner [?\C-\M-c ?? ?n ?a]) "First?" rmc-tests--choices)))
-          (should (equal (car said) '("Outer?  a all · n none · ? help  " t)))
+          (should (equal (car said) '("Outer?                           " t)))
           (should-not romacs-layer--question))
       (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil)))))
 
-(ert-deftest rmc-question-in-a-toast-keeps-its-keys ()
-  "A card that opens leaves the question as it is, in the place it had."
-  (let ((read-char-choice-use-read-key t) (question (symbol-function 'romacs-layer-question)) asked)
-    (cl-letf (((symbol-function 'romacs-layer-question) (lambda (text) (push text asked) (funcall question text))))
-      (rmc-tests--ask [?? ?? ?n] "Which?" rmc-tests--choices))
-    (should (equal (mapcar (lambda (text) (and text (rmc-tests--plain text))) (nreverse asked))
-                   '("Which?  a all · n none · ? help  " nil)))))
+(ert-deftest rmc-question-in-a-toast-says-less-by-its-card ()
+  "As in the minibuffer, in the size it had."
+  (let ((read-char-choice-use-read-key t) (question (symbol-function 'romacs-layer-question)) (rmc-tests--rows 3) asked)
+    (cl-letf (((symbol-function 'romacs-layer-question) (lambda (text) (when text (push text asked)) (funcall question text))))
+      (rmc-tests--ask [?? ?? ?n] "Which?" rmc-tests--choices "1\n2\n3"))
+    ;; The echo area takes the faces from a text all ASCII.
+    (should-not (seq-some (lambda (text) (string-match-p "\\`[[:ascii:]]*\\'" text)) asked))
+    (setq asked (mapcar #'rmc-tests--plain (nreverse asked)))
+    (should (equal (string-trim-right (car asked)) "Which?  a all · n none · ? help"))
+    (should (equal (string-trim-right (car (last asked))) "Which?  a · n"))
+    (should (= (length (seq-uniq (mapcar #'length asked))) 1))))
+
+(ert-deftest rmc-card-ends-where-its-toast-does ()
+  "Wider than the toast, it grows to the left."
+  (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(80 . 30)))
+            ((symbol-function 'frame-native-width) (lambda (&rest _) 520))
+            ((symbol-function 'rmc--askers) (lambda (_) '(toast)))
+            ((symbol-function 'rmc--boxes) (lambda (_) '((470 0 500 1)))))
+    (pcase-let ((`(,_ ,left ,width . ,_) (rmc--card-plan `(nil nil . ,(make-string 60 ?x)))))
+      (should (> width 60))
+      (should (= (+ left width) 500)))))
 
 (ert-deftest rmc-card-pages-have-no-empty-edge ()
   (should (equal (rmc--card-pages '("" "a" "" "b" "c" "" "" "d" "e" "") 3)

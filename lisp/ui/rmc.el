@@ -243,11 +243,11 @@ on an error it is full.  The card says it whole where it is cut."
   "The rows of HELP, as in `rmc--card', by a QUESTION with room for that many
 columns.  A line has COLUMNS, but one with the property `rmc-prose' no more
 than the question and the other rows need."
-  (let* ((prose-p (lambda (line) (and (length> line 0) (get-text-property 0 'rmc-prose line))))
-         (lines (rmc--help-lines help columns))
-         (others (rmc--card-rows (seq-remove prose-p lines) columns))
-         (present (min columns (max question (rmc--widest others)))))
-    (mapcan (lambda (line) (rmc--card-rows (list line) (if (funcall prose-p line) present columns))) lines)))
+  (let* ((rows (mapcar (lambda (line)
+                         (if (and (length> line 0) (get-text-property 0 'rmc-prose line)) line (rmc--card-rows (list line) columns)))
+                       (rmc--help-lines help columns)))
+         (present (min columns (max question (rmc--widest (apply #'append (seq-filter #'listp rows)))))))
+    (mapcan (lambda (rows) (if (stringp rows) (rmc--card-rows (list rows) present) rows)) rows)))
 
 (defun rmc--widest (rows)
   "The columns of the widest of ROWS."
@@ -255,17 +255,19 @@ than the question and the other rows need."
 
 (defun rmc--card-plan (help)
   "Where a card with HELP, as in `rmc--card', goes: (ROWS LEFT WIDTH . PLACE).
-It is at least as wide as the question.  PLACE is `rmc--card-place''s."
+It is at least as wide as the question, and ends where that does in a corner.
+PLACE is `rmc--card-place''s."
   (pcase-let*
       ((root (romacs-chrome-root-frame)) (cw (frame-char-width root))
        (edges (* 2 (romacs-popup--padding 'card)))
        (`(,(and question `(,start ,_ ,end ,_)) ,prompt) (rmc--boxes root))
+       (host (romacs--minibuffer-host root)) (toast (not (memq (car (rmc--askers root)) (list nil host))))
        ;; A window's last column is its continuation glyph's.
        (rows (rmc--help-rows help (1- (/ (- end start edges) cw)) (max 1 (1- (car (romacs-popup-room 'card))))))
-       (room (cons (romacs-chrome-top root) (romacs-chrome-bottom root (romacs--minibuffer-host root))))
+       (room (cons (romacs-chrome-top root) (romacs-chrome-bottom root host)))
        (width (max (- end start) (+ edges (* cw (1+ (rmc--widest rows))))))
        (left (max 0 (min (/ (- (+ start end) width) 2)
-                         (- (max end (- (frame-native-width root) romacs-layer-margin)) width))))
+                         (- (if toast end (max end (- (frame-native-width root) romacs-layer-margin))) width))))
        (prompt (and prompt (< left (nth 2 prompt)) (< (car prompt) (+ left width)) prompt)))
     `(,rows ,left ,width . ,(rmc--card-place question prompt room (+ edges rmc--card-air) (frame-char-height root) (length rows)))))
 
@@ -382,10 +384,9 @@ undo and every position stay.  A refusal is after the cursor."
       (when (overlay-buffer over)
         (with-current-buffer (overlay-buffer over)
           (setq now (or how now))
-          (let* ((laid (rmc--question prompt choices (rmc--prompt-room) now)) (said (string-trim-right laid)))
+          (pcase-let ((`(,said . ,refusal) (rmc--refuse (rmc--question prompt choices (rmc--prompt-room) now) refused (minibuffer-contents))))
             (unless (equal-including-properties said (overlay-get over 'before-string)) (overlay-put over 'before-string said))
-            (overlay-put end 'after-string (and refused
-                                                 (rmc--refusal (- (length laid) (length said) (string-width (minibuffer-contents))))))
+            (overlay-put end 'after-string refusal)
             (rmc--refit-prompt (current-buffer))
             said))))))
 
@@ -412,12 +413,14 @@ Once the question shows SAY lays it out, and AT-ONCE the help shows by it."
 (defconst rmc--refusal-room (+ 3 (length rmc--refusal))
   "The columns of a refusal with its mark and its words.  The mark has two.")
 
-(defun rmc--refusal (room)
-  "What stands after a question that refuses a key: a mark, and what it means
-if ROOM, the columns the question has left there, holds it."
-  (let ((mark (concat (propertize " " 'cursor t) (romacs-icon 'agent-failed 'warning))))
-    (if (< room rmc--refusal-room) mark
-      (concat mark " " (propertize rmc--refusal 'face '(:inherit warning :weight normal))))))
+(defun rmc--refuse (question refused &optional typed)
+  "QUESTION, as `rmc--question' has it, and what is after it: (KEYS . REFUSAL).
+KEYS is without the room at its end.  REFUSAL is nil unless REFUSED: a mark,
+and what it means if the room beside TYPED, an answer's text, holds it."
+  (let* ((keys (string-trim-right question)) (mark (concat (propertize " " 'cursor t) (romacs-icon 'agent-failed 'warning))))
+    (cons keys (cond ((not refused) nil)
+                     ((< (- (length question) (length keys) (string-width (or typed ""))) rmc--refusal-room) mark)
+                     (t (concat mark " " (propertize rmc--refusal 'face '(:inherit warning :weight normal))))))))
 
 (defun rmc--fits-p (text columns rows)
   "Whether ROWS rows of COLUMNS hold TEXT."
@@ -600,16 +603,28 @@ Usage example:
                (recursive-edit)))
            t)))
 
+(defun rmc--sized (text full)
+  "TEXT with blanks to the columns and rows of FULL."
+  (let* ((lines (split-string text "\n")) (rows (split-string full "\n"))
+         (columns (max 0 (- (rmc--widest rows) (rmc--widest (last lines)))))
+         ;; Not all spaces: the echo area takes the faces from a message all ASCII.
+         (blank (lambda (columns) (concat (make-string (1- columns) ?\s) (propertize "\u00a0" 'display '(space :width 1))))))
+    (concat text (and (> columns 0) (funcall blank columns))
+            (string-join (make-list (max 0 (- (length rows) (length lines))) (concat "\n" (funcall blank 1)))))))
+
 (defun rmc--say-in-toast (prompt choices)
   "A function that asks PROMPT and CHOICES in a toast, as in `rmc--card'.
-The question is always full: a toast that shrank could move.  When the read
-calls it this is the question asked, whatever was asked or searched in a
-recursive edit.  Else it is only laid out again, if it is still asked."
-  (let (asked)
+A toast that shrank could move: it keeps the size of the full question.  When
+the read calls it this is the question asked, whatever was asked or searched
+in a recursive edit.  Else it is only laid out again, if it is still asked."
+  (let (asked (now 'full))
     (lambda (how &optional refused)
+      (setq now (or how now))
       (when (or (not how) (equal asked (bound-and-true-p romacs-layer--question)))
-        (let* ((said (rmc--question prompt choices (and (rmc--card-p) (rmc--toast-room)))) (keys (string-trim-right said))
-               (text (if refused (concat keys (rmc--refusal (- (length said) (length keys)))) said)))
+        (pcase-let* ((room (and (rmc--card-p) (rmc--toast-room))) (full (rmc--question prompt choices room))
+                     (laid (if room (rmc--question prompt choices (list (rmc--widest (split-string full "\n")) (cadr room)) now) full))
+                     (`(,said . ,refusal) (rmc--refuse laid refused))
+                     (text (if room (rmc--sized (concat said refusal) full) (concat said refusal))))
           ;; Asked anew, a question takes down the toast of the last one.
           (setq asked text)
           (unless (equal-including-properties text (bound-and-true-p romacs-layer--question))
