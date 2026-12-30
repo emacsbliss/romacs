@@ -67,6 +67,21 @@ They are the Lisp of a tree of their own, each below a first line."
     (dolist (name '(romacs-missing romacs-gone romacs-lost romacs-retired romacs-removed romacs-typo))
       (should (cl-some (lambda (hit) (string-search (symbol-name name) (cadr hit))) hits)))))
 
+(ert-deftest romacs-lint-own-tests-multiline-struct-stubs ()
+  "A newline before struct options must not hide a generated accessor."
+  (let ((hits (romacs-lint-own-tests--said
+               "phantom-stub"
+               '("test/romacs/lisp/fixture.el"
+                 "(defun fixture-replace ()"
+                 "  (fset 'romacs-card-title #'ignore)"
+                 "  (fset 'romacs-card-missing #'ignore))")
+               '("lisp/ui/romacs-card.el"
+                 "(cl-defstruct (romacs-card"
+                 "               (:copier nil))"
+                 "  title)"))))
+    (should (= (length hits) 1))
+    (should (string-search "romacs-card-missing" (cadar hits)))))
+
 (ert-deftest romacs-lint-own-tests-harness-name ()
   (let* ((bad "(defun romacs-demo-route (h) (eq h 'codex))")
          (hits (romacs-lint-own-tests--said

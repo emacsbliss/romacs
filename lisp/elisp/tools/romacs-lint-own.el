@@ -192,7 +192,7 @@ In a TEST file, an alias may itself be the replacement under review."
           (cl-loop for at = (string-search "-" text 7) then (string-search "-" text (1+ at))
                    while at
                    for prefix = (substring text 0 at)
-                   append (list (concat "(cl-defstruct (" prefix " ")
+                   append (list (concat "(cl-defstruct (" prefix)
                                 (concat "(cl-defstruct " prefix))))))
 
 (defun romacs-lint-own--sources (names root)
