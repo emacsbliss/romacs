@@ -7,7 +7,8 @@
 
 ;;; Code:
 
-(require 'romacs-agent-dead-host-tests)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-dead-host-test-support))
 
 (defun romacs-agent-dead-peer-tests--await-host (host what pred)
   "Wait until PRED holds of HOST, else fail saying WHAT.
@@ -72,7 +73,7 @@ one not reached: no error leaves the attempt, and its turn ends once."
          (should-not (process-live-p (romacs-agent-dead-peer-tests--dying
                                       run seen (lambda () (romacs-agent--attach session 0)))))
          (should-not (romacs-agent-connection session))
-         (romacs-agent-dead-host-tests--settle)
+         (romacs-agent-dead-host-tests--drain run)
          (should (= (romacs-agent-dead-host-tests--exits run) 1))
          (should (= (romacs-agent-dead-host-tests--told run) 1)))))))
 
@@ -100,7 +101,7 @@ and its turn ends once."
        (romacs-agent-dead-host-tests--prompt run 'claude)
        (romacs-agent-dead-peer-tests--disconnect session)
        (romacs-agent-dead-peer-tests--dying-after-write run (lambda () (romacs-agent--attach session 0)))
-       (romacs-agent-dead-host-tests--settle)
+       (romacs-agent-dead-host-tests--wait-closed run)
        (should-not (romacs-agent-connection session))
        (should (= (romacs-agent-dead-host-tests--exits run) 1))
        (should (= (romacs-agent-dead-host-tests--told run) 1))))))
@@ -141,7 +142,7 @@ and its turn ends once."
         (setf (romacs-agent-dead-host-tests--wakes run) nil)
         (romacs-agent-stop session 'reaped)
         (delete-process (romacs-agent-dead-host-tests--host run))
-        (romacs-agent-dead-host-tests--settle)
+        (romacs-agent-dead-host-tests--wait-closed run)
         (with-temp-file romacs-agent-claude-program (insert "#!/bin/sh\nread -r line\nexit 1\n"))
         ;; Lose the reply to attach, leaving the real sentinel and status file.
         (cl-letf* ((parent (romacs-agent-get (plist-get (romacs-agent-options session) :parent)))
@@ -152,7 +153,7 @@ and its turn ends once."
           (romacs-agent-dead-host-tests--wait "connection" (lambda () (process-live-p (romacs-agent-connection session))))
           (romacs-agent--line session (romacs-mcp--object "type" "finish")))
         (romacs-agent-dead-host-tests--wait "exit" (lambda () (eq (romacs-agent-state session) 'ended)))
-        (romacs-agent-dead-host-tests--settle)
+        (romacs-agent-dead-host-tests--drain run)
         (should (romacs-agent--ring-host-p session))
         (should (romacs-agent-failed session))
         (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("one more")))
@@ -164,7 +165,7 @@ and its turn ends once."
           (romacs-agent--caught-up-p session))
         (should (= (romacs-agent-dead-host-tests--exits run) 1))
         (setq session (romacs-agent-dead-host-tests--load run))
-        (romacs-agent-dead-host-tests--settle)
+        (romacs-agent-dead-host-tests--drain run)
         (should (= (romacs-agent-dead-host-tests--told run) 1))
         (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("one more"))))))))
 
