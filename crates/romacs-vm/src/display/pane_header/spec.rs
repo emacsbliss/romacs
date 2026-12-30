@@ -17,6 +17,7 @@ use romacs_layout_input::HeaderShape;
 pub(crate) struct HeaderLook {
     pub(super) active: bool,
     pub(super) focused: bool,
+    pub(super) pane_dimmed: bool,
     pub(super) host: bool,
     pub(super) shape: HeaderShape,
 }

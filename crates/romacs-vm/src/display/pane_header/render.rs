@@ -57,14 +57,13 @@ impl BarFaces {
         self.colors.push((name.to_owned(), c));
         c
     }
-    /// HANDLE's face with its foreground `DIM_PERCENT` of the way to the
-    /// band's background: a header line's own colours, kept recognisable,
-    /// receding off the active pane. Text in the band's own colour, bold or
-    /// slanted, has PLAIN's, as the words beside it.
-    fn dimmed(&mut self, handle: FaceHandle, plain: Option<FaceHandle>) -> FaceHandle {
-        if let Some(&(_, d)) = self.dimmed.iter().find(|(h, _)| *h == handle) { return d; }
+    /// Keep a header line's colours for the pane tint, blending them here
+    /// only without one. A word with no colour of its own follows PLAIN.
+    fn dimmed(&mut self, handle: FaceHandle, plain: Option<FaceHandle>, pane_dimmed: bool) -> FaceHandle {
         let own = &self.palette[0];
         let Some(face) = self.palette.get(handle.0 as usize) else { return handle };
+        if pane_dimmed && face.foreground != own.foreground { return handle; }
+        if let Some(&(_, d)) = self.dimmed.iter().find(|(h, _)| *h == handle) { return d; }
         let foreground = if face.foreground == own.foreground {
             plain.and_then(|p| self.palette.get(p.0 as usize)).unwrap_or(own).foreground
         } else { blend(face.foreground, own.background, DIM_PERCENT) };
@@ -423,8 +422,10 @@ impl Vm {
         let first = out.runs.len();
         let ft = self.face_table(bar.table);
         out.push_band(band, if bar.right_text { "  " } else { "" }, plain, |n| ClickPiece::Band(HEADER_LINE_BAND, n), |name| bar.palette.resolve(self, ft, name));
-        if bar.look.is_some_and(|look| !look.active) {
-            for run in out.runs[first..].iter_mut().filter(|r| Some(r.face) != plain) { run.face = bar.palette.dimmed(run.face, plain); }
+        if let Some(look) = bar.look.filter(|look| !look.active) {
+            for run in out.runs[first..].iter_mut().filter(|r| Some(r.face) != plain) {
+                run.face = bar.palette.dimmed(run.face, plain, look.pane_dimmed);
+            }
         }
         let rule = (!out.text.is_ascii() || out.text.len() > room).then(|| self.buffer_width_rule(bar.buffer)).transpose()?;
         out.cap_segments(room, plain, rule.as_ref());

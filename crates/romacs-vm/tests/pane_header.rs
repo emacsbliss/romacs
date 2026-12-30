@@ -1070,9 +1070,12 @@ fn a_click_on_an_embedded_header_line_runs_its_binding() {
 #[test]
 fn an_inactive_header_lines_colours_recede() {
     let mut vm = two_panes("pill");
-    eval(&mut vm, "(progn (defface romacs-test-accent '((t :foreground \"#ff2000\")) \"A.\") (defface romacs-test-bold '((t :weight bold)) \"B.\")
+    eval(&mut vm, "(progn (setq romacs-pane-header-segments '(tab right-align process header-line vc)
+                                romacs-pane-header-inactive-segments romacs-pane-header-segments)
+        (defface romacs-test-accent '((t :foreground \"#ff2000\")) \"A.\") (defface romacs-test-bold '((t :weight bold)) \"B.\")
         (dolist (w (list w1 w2)) (with-current-buffer (window-buffer w)
-          (setq-local header-line-format (list (propertize \"✦ neon\" 'face 'romacs-test-accent) \"  plain \" (propertize \"high\" 'face 'romacs-test-bold))))))");
+          (setq-local vc-mode \" Git:topic\" mode-line-process (propertize \"failed\" 'face 'romacs-test-accent)
+                      header-line-format (list (propertize \"✦ neon\" 'face 'romacs-test-accent) \"  plain \" (propertize \"high\" 'face 'romacs-test-bold))))))");
     let (own, other) = (id(&mut vm, "w1"), id(&mut vm, "w2"));
     let colour = |all: &romacs_layout_input::PaneHeaders, window: u64, word: &str| {
         let header = all.headers.iter().find(|h| h.window == window).unwrap();
@@ -1088,6 +1091,13 @@ fn an_inactive_header_lines_colours_recede() {
     let blend = |a: u8, b: u8| { let (a, b) = (i32::from(a), i32::from(b)); u8::try_from(a + ((b - a) * 45 + if b >= a { 50 } else { -50 }) / 100).unwrap() };
     assert_eq!(inactive, [blend(0xff, ground[0]), blend(0x20, ground[1]), blend(0x00, ground[2])]);
     assert_ne!(inactive, active);
+    eval(&mut vm, "(modify-frame-parameters nil '((romacs-pane-dim . 0.12)))");
+    let tinted = headers(&mut vm);
+    assert_eq!(colour(&tinted, other, "✦").0, active, "the GPU dims it");
+    assert_eq!(colour(&tinted, other, "failed").0, active);
+    assert_eq!(colour(&tinted, other, "topic"), colour(&all, other, "topic"));
+    eval(&mut vm, "(modify-frame-parameters nil '((romacs-pane-dim . 0.0)))");
+    assert_eq!(colour(&headers(&mut vm), other, "✦").0, inactive);
     eval(&mut vm, "(defface romacs-pane-header-dim-inactive '((t :foreground \"#040404\")) \"D.\")");
     let all = headers(&mut vm);
     assert_eq!((colour(&all, other, "high").0, colour(&all, other, "plain").0), ([4; 3], [4; 3]), "the quiet face");
