@@ -23,6 +23,7 @@
 (require 'calendar)
 (require 'holidays)
 (require 'romacs-ui)
+(require 'romacs-key-hint)
 
 (declare-function romacs-popup-show "romacs-popup" (kind buffer &rest args))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
@@ -79,7 +80,7 @@ without a prompt."
   "The month and year atop the month view."
   :group 'calendar)
 
-(defface calendar-weekday-header '((t :inherit romacs-popup-dim))
+(defface calendar-weekday-header '((t :inherit romacs-popup-also))
   "The weekday names over the month view's columns."
   :group 'calendar)
 
@@ -99,7 +100,7 @@ without a prompt."
   "A holiday's mark in the month view, and the names in its footer."
   :group 'calendar)
 
-(defface calendar-floater-dim '((t :inherit romacs-popup-dim))
+(defface calendar-floater-dim '((t :inherit romacs-popup-also))
   "The month view's arrows and its key hints' words."
   :group 'calendar)
 
@@ -187,12 +188,12 @@ of day and names) marked."
 
 (defun calendar-floater--hints ()
   "The keys of the floater's commands, as the keymap binds them."
-  (let ((pick (if (eq calendar-pick-function #'calendar-floater-agenda) "agenda" "pick")))
-    (concat " " (calendar-floater--fit
-                 (substitute-command-keys
-                  (format "\\<calendar-mode-map>\\[calendar-scroll-right] \\[calendar-scroll-left] %s  \\[calendar-floater-pick] %s"
-                          (propertize "month" 'face 'calendar-floater-dim)
-                          (propertize pick 'face 'calendar-floater-dim)))))))
+  (let* ((pick (if (eq calendar-pick-function #'calendar-floater-agenda) "agenda" "pick"))
+         (keys (list '((calendar-scroll-right calendar-scroll-left) . "mo")
+                     (cons 'calendar-floater-pick pick) '(romacs-mode-menu . "keys"))))
+    (while (> (string-width (romacs-key-hints keys 'calendar-floater-dim)) (- calendar-floater--width 2))
+      (pop keys))
+    (concat " " (calendar-floater--fit (romacs-key-hints keys 'calendar-floater-dim)))))
 
 (defun calendar-floater--text (date today holidays hints)
   "The month view of DATE, selected, with TODAY and HOLIDAYS (an alist of

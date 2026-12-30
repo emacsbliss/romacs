@@ -108,6 +108,19 @@ and its holidays."
             (should (equal (get-text-property (match-beginning 1) 'display (buffer-string)) '(space :width 28 :rule hairline)))
             (should (string-search "Christmas" (buffer-string)))))))))
 
+(ert-deftest romacs-calendar-floater-hints-follow-the-menu ()
+  (require 'romacs-mode-menu)
+  (with-temp-buffer
+    (calendar-mode)
+    (dolist (key '("?" "C-c C-k"))
+      (use-local-map (copy-keymap calendar-mode-map))
+      (local-set-key "?" #'ignore)
+      (local-set-key (kbd key) #'romacs-mode-menu)
+      (let ((hints (calendar-floater--hints)))
+        (should (string-search (concat " · " key " keys") hints))
+        (should (string-search "RET agenda" hints))
+        (should (< (string-width hints) calendar-floater--width))))))
+
 (ert-deftest romacs-calendar-floater-picks-the-day ()
   "RET closes the floater and gives the selected day to `calendar-pick-function'."
   (romacs-calendar-floater-tests--on (12 3 2026)
