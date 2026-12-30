@@ -76,12 +76,14 @@ character at least)."
   "LINE with each tab as the spaces to its next stop
 \(`romacs-layer--toast-tab-width'), as the toast's window shows it."
   (if (not (string-search "\t" line)) line
-    (let ((column 0) (width romacs-layer--toast-tab-width))
-      (mapconcat (lambda (c)
-                   (if (eq c ?\t)
-                       (let ((n (- width (% column width)))) (setq column (+ column n)) (make-string n ?\s))
-                     (setq column (+ column (char-width c))) (string c)))
-                 line ""))))
+    (pcase-let* ((width romacs-layer--toast-tab-width) (`(,first . ,parts) (split-string line "\t")) (column (string-width first)))
+      ;; In parts of LINE, which keep their properties.
+      (apply #'concat first
+             (mapcan (lambda (part)
+                       (let ((blanks (- width (% column width))))
+                         (setq column (+ column blanks (string-width part)))
+                         (list (make-string blanks ?\s) part)))
+                     parts)))))
 
 (defun romacs-layer--toast-path-word-p (word)
   "Whether WORD, a word of a message, is a file name (a quote or a

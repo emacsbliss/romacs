@@ -443,7 +443,7 @@ as `romacs-layer-toast' took it.")
     (while (memq (setq buffer (get-buffer-create (format " *romacs-toast-%d*" n))) used)
       (setq n (1+ n)))
     (with-current-buffer buffer
-      (setq-local mode-line-format nil header-line-format nil cursor-type nil
+      (setq-local mode-line-format nil header-line-format nil cursor-type nil nobreak-char-display nil
                   line-spacing 0 tab-width romacs-layer--toast-tab-width)
       (romacs-layer-wrap-words))
     buffer))

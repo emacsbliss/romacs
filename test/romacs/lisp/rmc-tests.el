@@ -72,13 +72,13 @@ whatever was typed, asked in between or closed by hand."
 
 (ert-deftest rmc-every-answer-has-its-key-on-screen ()
   "A page that tells every choice has the question alone over it, one of more
-too.  The others have it with the names.  The help's key is for the card's last
+too, or with what turns it where the page has no row for that.  The others have it with the names.  The help's key is for the card's last
 row to say."
   (let ((words "Which? |a all · n none") (alone "Which? |") (named '((?a "all") (?n "none"))))
     (pcase-dolist (`(,rows ,choices ,help . ,said)
                    `((100 ,rmc-tests--choices nil ,alone ,alone) (1 ,rmc-tests--choices nil ,words ,words)
                      (100 ,rmc-tests--choices "Why" ,alone ,alone) (3 ,rmc-tests--choices "Why" ,alone ,words ,alone)
-                     (2 ,rmc-tests--choices "Why" ,words ,words)
+                     (2 ,rmc-tests--choices "Why" "Which? |? more" ,(concat words " · ? help"))
                      (100 ,named "Why" ,words ,words) (2 ,named "1\n2\n3" ,words ,words)))
       (let ((rmc-tests--rows rows))
         (cl-loop for state in (nth 2 (rmc-tests--ask [?? f8 ?? f8 ?? f8 ?n] "Which?" choices help))
@@ -218,15 +218,16 @@ and after a question within; the prompt stays whole."
               ((symbol-function 'romacs-layer-question)
                (lambda (text) (when text (push (rmc-tests--plain text) asked)) (funcall question text))))
       (rmc-tests--ask [?? ?z ?n] "Use this command?" rmc-tests--disabled)
+      (setq asked `(,(nth 1 asked) ,(car asked) ,(car (last asked))))
       (rmc-tests--ask [?z ?n] long rmc-tests--disabled))
-    ;; By a card the question alone, each time in as many columns and rows.
-    (pcase-let ((`(,full ,alone ,refused ,cut ,marked) (nreverse asked)))
+    ;; By a card the question alone, in no row more, each time in as many columns.
+    (pcase-let ((`(,marked ,cut ,alone ,refused ,full) asked))
       (should (equal (mapcar #'string-trim-right (list full alone cut)) (list bare "Use this command?" "Lecture.org has changes. Close it\nnow?  n · y · SPC · ! · ? help")))
-      (should (string-match-p "\\`Use this command\\? +[^ ]\n \\'" refused))
+      (should (string-match-p "\\`Use this command\\? +[^ ]\\'" refused))
       (should (string-match-p "help +[^ ] *\\'" marked))
       (pcase-dolist (`(,one . ,other) `((,full . ,alone) (,full . ,refused) (,cut . ,marked)))
-        (should (= (rmc--widest (split-string one "\n")) (rmc--widest (split-string other "\n"))))
-        (should (= (length (split-string one "\n")) (length (split-string other "\n"))))))))
+        (should (= (rmc--widest (split-string one "\n")) (rmc--widest (split-string other "\n")))))
+      (should (= (length (split-string cut "\n")) (length (split-string marked "\n")))))))
 
 (defconst rmc-tests--questions
   '(("Restore a revision?" ((?r "restore") (?v "view") (?c "cancel")))
@@ -271,7 +272,7 @@ too, where one row holds the names."
           (pcase-dolist (`(,_ ,_ (,page . ,_) ,asked)
                          (nth 2 (rmc-tests--ask (vector ?? 'f8 ?? 'f8 ?? 'f8 (caar choices)) prompt
                                                 (mapcar (lambda (choice) (append choice '("Does"))) choices) "1\n2\n3\n4\n5\n6\n7\n8\n9")))
-            (let ((told (string-remove-prefix prompt (replace-regexp-in-string "[ |\n]+" " " asked))))
+            (let ((told (string-remove-prefix prompt (replace-regexp-in-string "\\? more\\'" "" (replace-regexp-in-string "[ |\n]+" " " asked)))))
               ;; Told once: by the one or the other.
               (ert-info ((format "%S rows of %S columns: %S over %S" rmc-tests--rows columns asked page))
                 (should (eq (string-blank-p told) (and (seq-every-p (lambda (choice) (string-search (cadr choice) page)) choices) 0))))
@@ -368,7 +369,7 @@ minibuffer, also after a refused key, and the help says it whole."
                 (dolist (state states)
                   (should (cut-p (nth 3 state) (car (nth 2 state)))))
                 ;; The card's rows break inside the name.
-                (should (string-prefix-p (concat "File" name "islarge") (replace-regexp-in-string "[ \n]" "" (car (nth 2 (nth 1 states)))))))
+                (should (string-search (concat "File" name "islarge") (replace-regexp-in-string "[ \n]" "" (car (nth 2 (nth 1 states)))))))
               (setq toast t)
               (ask [f9 ?? ?z ?n ?a])
               (should asked)

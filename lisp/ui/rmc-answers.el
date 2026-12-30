@@ -103,62 +103,56 @@ for its mark, and where the last row has it for its words too."
 (defun rmc--ways (choices how)
   "The ways to say CHOICES, (NAMED . KEYS) as `rmc--lay-out' takes them.
 HOW is as in `rmc--question'."
-  (let* ((help (and (memq how '(nil full)) (rmc--help-key choices))) (choices (assq-delete-all 'help (copy-sequence choices)))
+  (let* ((help (and (memq how '(nil full more)) (rmc--help-key choices)))
+         (choices (unless (eq how 'more) (assq-delete-all 'help (copy-sequence choices))))
          (stay (propertize "\u00a0" 'display '(space :width 1)))
          (face (if (facep 'romacs-popup-key) 'romacs-popup-key 'help-key-binding))
          (key (lambda (choice) (propertize (key-description (vector (car choice))) 'face face)))
          (named (lambda (choice) (concat (funcall key choice) stay (propertize (cadr choice) 'face '(:inherit default :weight normal)))))
          ;; The help's key gives up its name before anything wraps,
          ;; but alone it keeps it in a row of its own.
-         (helps (if help (list (list (funcall named (list help "help"))) (list (funcall key (list help)))) '(nil)))
+         (helps (if help (list (list (funcall named (list help (if (eq how 'more) "more" "help")))) (list (funcall key (list help)))) '(nil)))
          (say (lambda (say) (mapcar (lambda (help) (append (mapcar say choices) help)) helps))))
     (cons (unless (or (memq how '(alone keys)) (and choices (not (cadar choices)))) (take (if choices 2 1) (funcall say named)))
           (unless (eq how 'alone)
             (let ((keys (funcall say key))) `(,@keys (,(string-join (car (last keys)) " "))))))))
 
 (defun rmc--dress (question)
-  "Give QUESTION its faces: its first and last lines ask, those between tell."
+  "Give QUESTION its faces: its first and last lines ask, those between tell.
+Return it."
   (let ((above (string-search "\n" question)) (below (string-match-p "[^\n]*\\'" question)))
     (when (and above (< (1+ above) below))
       (add-face-text-property (1+ above) below '(:inherit default :weight normal) t question))
     (dolist (part `((0 . ,(or above (length question))) (,below . ,(length question))))
-      (add-face-text-property (car part) (cdr part) 'minibuffer-prompt t question))))
+      (add-face-text-property (car part) (cdr part) 'minibuffer-prompt t question)))
+  question)
 
 (defun rmc--hides-p (question prompt choices)
   "Whether QUESTION, laid out, lacks what its help is for (`rmc-help-choice')."
   (pcase (assq 'help choices)
     ((and help `(help ,(and key (guard key)) . ,(and when (or 'cut 'named))))
-     (not (and (rmc--says-p question (string-trim-right prompt))
+     (not (and (not (rmc--left-out question prompt))
                (or (eq when 'cut) (rmc--names-p question (remq help choices))))))))
 
 (defun rmc--question (prompt choices &optional room how)
   "PROMPT, the keys and names of CHOICES and the key of the help, if any.
 In ROOM, (COLUMNS ROWS . MORE) as `rmc--fits-p' takes it, they are in rows
-\(`rmc--lay-out').  Where it does not hold them all PROMPT gives up its
-middle, whatever is said: the text cursor after it stays.
+\(`rmc--lay-out').  Where it does not hold them all PROMPT is cut
+\(`rmc--cut'), whatever is said: the text cursor after it stays.
 Without ROOM they are in one.  HOW is what a card leaves to
-say: `alone' no key, `named' all but the help's, `keys' those without names, or
-`full', the default."
-  (pcase-let* ((`(,columns ,rows . ,more) room) (question (copy-sequence (string-trim-right prompt)))
-               ;; One row has only its first line, and says there is more.
-               (question (if (and (eql rows 1) (string-search "\n" question))
-                             (concat (substring question 0 (string-search "\n" question)) (truncate-string-ellipsis))
-                           question))
+say: `alone' no key, `more' the help's, `named' all but that, `keys' those
+without names, or `full', the default."
+  (pcase-let* ((`(,columns ,rows . ,more) room) (question (string-trim-right prompt))
                (lay (lambda (question how)
                       (pcase-let ((`(,named . ,keys) (rmc--ways choices how))) (rmc--lay-out question named keys columns rows)))))
-    (rmc--dress question)
+    (setq question (rmc--dress (rmc--number question (or rows 0))))
     (if (not columns)
         (concat question " " (propertize " " 'cursor t) (car (rmc--item-rows (caar (rmc--ways choices how)) most-positive-fixnum)))
-      (let* ((wide (min (string-width question) (* columns rows)))
-             (fitted (lambda (cut) (funcall cut (rmc--most (lambda (width) (apply #'rmc--fits-p (funcall lay (funcall cut width) 'full) columns rows more)) wide))))
-             (said (funcall fitted (lambda (width) (rmc--cut question width columns)))))
-        ;; Two lines alone of more: each has the room that the other leaves.
-        (when (and (string-match-p "\\`[^\n]*\n[^\n]*\\'" said) (string-match-p "\n[^\n]*\n" question))
-          (setq said (funcall fitted (lambda (width) (rmc--cut-to-ends question width)))))
-        (let ((laid (funcall lay said how)))
-          (if (rmc--hides-p laid prompt choices)
-              (rmc--question prompt `((help ,(cadr (assq 'help choices)) . t) . ,choices) room how)
-            laid))))))
+      (let* ((fits (lambda (text) (apply #'rmc--fits-p (funcall lay text 'full) columns rows more)))
+             (cut (rmc--once (list 'cut prompt choices room) (lambda () (rmc--cut question columns rows fits)))) (laid (funcall lay cut how)))
+        (if (rmc--hides-p laid prompt choices)
+            (rmc--question prompt `((help ,(cadr (assq 'help choices)) . t) . ,choices) room how)
+          laid)))))
 
 (defun rmc--question-in (room prompt choices how)
   "PROMPT and CHOICES as `rmc--question' has them in ROOM and HOW.
@@ -185,7 +179,9 @@ text cursor as in `rmc--question'."
       (if (rmc--keys-lost-p prompt choices) (rmc--question-in room (rmc--without-keys prompt choices) choices nil)
         (rmc--dress prompt)
         (let ((cut (rmc--cut-to-keys prompt (cadr (assq 'help choices)) choices room)))
-          (concat (string-join (rmc--card-rows (split-string (string-trim-right cut) "\n") (car room)) "\n")
+          (concat (string-remove-suffix
+                   rmc--cursor-room
+                   (string-join (rmc--card-rows (split-string (concat (string-trim-right cut) rmc--cursor-room) "\n") (car room)) "\n"))
                   " " (propertize " " 'cursor t)))))))
 
 (provide 'rmc-answers)

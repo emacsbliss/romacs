@@ -43,6 +43,29 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
     (should (equal (rmc-yes-no-tests--minibuffer [f8 ?y]) '(t "Take it? |y yes · n no · C-h help")))
     (should (equal (rmc-yes-no-tests--by-key [?y]) '(t "Take it?  y yes · n no · C-h help")))))
 
+;; Red when the key that leaves a recursive edit ends a question with no answer: callers fail on that,
+;; or take it for one.
+(ert-deftest rmc-question-is-not-left-without-an-answer ()
+  (let ((noninteractive nil) (rmc-tests--rows 60) (inner nil) (used nil))
+    (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'ding) #'ignore) ((symbol-function 'sit-for) #'ignore)
+              ((symbol-function 'rmc-yes-no-tests--command) (lambda () (interactive) (setq used t))))
+      (pcase-dolist (`(,answer ,key . ,question)
+                     `((t ?y y-or-n-p "Take it?")
+                       ((?y "yes") ?y read-multiple-choice "Take it?" ((?y "yes") (?n "no")))
+                       (?y ?y read-char-choice "Take it (y/n)? " (?y ?n))
+                       (yes ?y x-popup-dialog t ("Take it?" ("Yes" . yes) ("No" . no)))
+                       (nil ?n disabled-command-function rmc-yes-no-tests--command [?x])))
+        (let ((rmc-tests--asker (car question)))
+          (ert-info ((format "%s" (car question)))
+            (should (equal (car (apply #'rmc-tests--ask-wide (vector ?\C-\M-c key) (cdr question))) answer))
+            (should (eq (car (apply #'rmc-tests--ask-wide [?\C-\M-c ?\C-\]] (cdr question))) 'quit)))))
+      (should-not used)
+      ;; An edit begun in the question is left, and that alone.
+      (let ((rmc-tests--asker #'read-multiple-choice)
+            (minibuffer-setup-hook (list (lambda () (local-set-key [f9] (lambda () (interactive) (recursive-edit) (setq inner t)))))))
+        (should (equal (car (rmc-tests--ask-wide [f9 ?\C-\M-c ?\C-\M-c ?y] "Take it?" '((?y "yes") (?n "no")))) '(?y "yes")))
+        (should inner)))))
+
 ;; Red when a key that answered no longer does, or one shown does not.
 (ert-deftest rmc-yes-no-answers-by-the-keys-of-query-replace ()
   (dolist (ask '(rmc-yes-no-tests--minibuffer rmc-yes-no-tests--by-key))
@@ -64,6 +87,23 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
     (dolist (asked `(,(rmc-yes-no-tests--minibuffer [?z f8 ?y]) ,(cons t (cddr (rmc-yes-no-tests--by-key [?z ?y])))))
       (should (car asked))
       (should (string-match-p "n no +.\\(?: not a choice\\)?\\'" (nth 1 asked))))))
+
+;; Red when `?' opens the help of Romacs, whose keys take the answer that follows.
+(ert-deftest rmc-yes-no-has-its-help-by-question-mark ()
+  (cl-letf (((symbol-function 'ding) #'ignore))
+    (dolist (help-form '(nil "Within"))
+      (dolist (ask '(rmc-yes-no-tests--minibuffer rmc-yes-no-tests--by-key))
+        (should-not (car (funcall ask [?? ?n])))
+        (should (car (funcall ask [?? ?y])))))
+    ;; What it shows is what `help-char' does: the help, or that there is none.
+    (dolist (help-form '(nil "Within"))
+      (should (equal (rmc-yes-no-tests--minibuffer [?? f8 ?n]) (rmc-yes-no-tests--minibuffer [?\C-h f8 ?n])))
+      (should (equal (rmc-yes-no-tests--by-key [?? ?n]) (rmc-yes-no-tests--by-key [?\C-h ?n]))))
+    ;; One that answers still does.
+    (let ((query-replace-map (copy-keymap query-replace-map)))
+      (define-key query-replace-map "?" 'act)
+      (should (car (rmc-yes-no-tests--minibuffer [??])))
+      (should (car (rmc-yes-no-tests--by-key [??]))))))
 
 ;; Red when a narrow toast drops a key before a word, or hides a question that nothing says whole.
 (ert-deftest rmc-yes-no-gives-up-words-before-keys ()
@@ -151,8 +191,9 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
       (should (equal (funcall shown said) (concat question "|y Yes · n No"))))
     (let ((said (funcall ask [f8 ?\C-h f8 ?y] 4 question '("Yes" . act) '("No" . skip))))
       (should (eq (car said) 'act))
-      (should (string-match-p "\\`Server wants to:\n\\(?:.\\|\n\\)*…\\(?:.\\|\n\\)*Proceed\\? *|y Yes · n No · C-h\\(?: help\\)?\\'" (funcall shown said)))
-      (should (string-search files (car (nth 2 (nth 1 (nth 2 said)))))))
+      (should (string-match-p "\\`Server wants to:\n  Delete `01.txt'\n… 11 more\nProceed\\? *|y Yes · n No · C-h\\(?: help\\)?\\'" (funcall shown said)))
+      ;; What is left out there, and that alone.
+      (should (equal (substring-no-properties (car (nth 2 (nth 1 (nth 2 said))))) (substring files (1+ (string-search "\n" files))))))
     ;; Answers whose names have no room are told by the help.
     (let ((said (funcall ask [f8 ?\C-h f8 ?d] 1 "Unsaved" '("Keep all of the changes" . keep) '("Discard all of the changes" . discard)
                          '("Look at the changes" . look))))
@@ -160,6 +201,22 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
       (should (string-match-p "|k · d · l · C-h\\(?: help\\)?\\'" (funcall shown said)))
       (should (string-search "Discard all of the changes" (rmc-tests--plain (car (nth 2 (nth 1 (nth 2 said))))))))
     (should (eq (car (funcall ask [?\C-g] 4 question '("Yes" . act))) 'quit))))
+
+;; Red when the wide blanks of a Chinese question are marked as if mistyped.
+(ert-deftest rmc-question-draws-its-text-in-its-own-colour ()
+  (let ((marks (lambda () (mapcar (lambda (buffer) (buffer-local-value 'nobreak-char-display buffer))
+                                  `(,@(and (minibufferp) (list (current-buffer))) ,@(mapcar #'car romacs-layer--toasts)
+                                    ,@(seq-filter (lambda (buffer) (buffer-local-value 'rmc--card buffer)) (buffer-list))))))
+        (map (current-global-map)) (question "文件　已改动？") (noninteractive nil) (rmc-tests--rows 60) (help-form "帮助　文字") said)
+    (define-key map [f9] (lambda () (interactive) (setq said (funcall marks))))
+    (unwind-protect
+        (let ((rmc-tests--asker #'y-or-n-p))
+          (rmc-tests--ask-wide [?\C-h f9 ?n] question)
+          (should (equal said '(nil nil))))
+      (define-key map [f9] nil))
+    (should-not (buffer-local-value 'nobreak-char-display (romacs-layer--toast-buffer)))
+    ;; In a plain prompt they are still marked: what is typed there can be a mistake.
+    (should (default-value 'nobreak-char-display))))
 
 (provide 'rmc-yes-no-tests)
 ;;; rmc-yes-no-tests.el ends here

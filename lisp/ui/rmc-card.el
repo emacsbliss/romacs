@@ -35,6 +35,7 @@
 (declare-function romacs-chrome-top "romacs-chrome" (&optional frame))
 (declare-function romacs-layer--box "romacs-layer-text" (frame))
 (declare-function romacs-layer--frame-of "romacs-layer" (buffer &optional root))
+(declare-function romacs-layer--toast-area "romacs-layer" ())
 (declare-function romacs-layer--question-p "romacs-layer-text" (toast))
 (declare-function romacs-layer-toast-hide-text "romacs-layer" (text))
 (declare-function romacs-popup-padding "romacs-popup" (kind))
@@ -60,8 +61,10 @@ question, by the round of a corner, so that no text shows between the two.")
   "What this buffer's card says, (HELP KEY PAGE SAY).
 HELP is (PROMPT CHOICES . TEXT), any of them nil; KEY the key that turns the
 pages or nil; PAGE the one shown.  SAY is a function that shows the question
-as it fits now and returns what it shows, or nil where a dialog asks.  It
-takes how, as `rmc--question' does.  The read alone calls it with nil, for as
+as it fits now and returns what it shows, with the numbers of `rmc--number', or
+nil where a dialog asks.  It
+takes how, as `rmc--question' does, or (HOW . COLUMNS) for a toast as wide as
+its card.  The read alone calls it with nil, for as
 it was, and a redraw with `same'; then whether a key was refused.")
 
 (defun rmc--card-p ()
@@ -88,10 +91,12 @@ where a long one goes on."
 
 (defun rmc--help-lines (help columns)
   "The lines of HELP, as in `rmc--card', its parts an empty line apart.
+What the keys do is first.
 Descriptions keep to COLUMNS as in `rmc--choice-lines'."
   (pcase-let* ((`(,prompt ,choices . ,text) help)
                (lines (and text (split-string (string-trim-right text) "\n"))))
-    (append (and prompt (append (split-string prompt "\n") '(""))) (rmc--choice-lines choices columns) (and choices text '("")) lines)))
+    (append (rmc--choice-lines choices columns) (and choices (or prompt text) '(""))
+            (and prompt (split-string prompt "\n")) (and prompt text '("")) lines)))
 
 (defun rmc--card-rows (lines columns &optional whole)
   "LINES as rows of at most COLUMNS.
@@ -108,16 +113,17 @@ No room is too low for a single row."
 
 (defconst rmc--most-near 12 "How many numbers past a boundary `rmc--most' tries.")
 
-(defun rmc--most (fits most)
+(defun rmc--most (fits most &optional near)
   "MOST if FITS, a predicate, holds for it, else a smaller number that does.
 It is by a boundary, found by halves, or 0.  Rows end between words, so some
-numbers a little past one that does not fit may."
+numbers a little past one that does not fit may: NEAR says how many to try, or
+`rmc--most-near' are."
   (if (or (<= most 0) (funcall fits most)) most
     (let ((low 0) (high most))
       (while (> (- high low) 1)
         (let ((middle (/ (+ low high) 2)))
           (if (funcall fits middle) (setq low middle) (setq high middle))))
-      (or (seq-find fits (number-sequence (min (1- most) (+ low rmc--most-near)) (1+ low) -1)) low))))
+      (or (seq-find fits (number-sequence (min (1- most) (+ low (or near rmc--most-near))) (1+ low) -1)) low))))
 
 (defun rmc--whole-in-toast-p (prompt)
   "Whether a toast has a room that says all of PROMPT."
@@ -147,18 +153,21 @@ by its small letter."
   "PROMPT without the keys of CHOICES it ends in: a line of all follows."
   (substring prompt 0 (rmc--keys-at prompt choices)))
 
+(defconst rmc--cursor-room "\u00a0\u00a0" "What keeps a row's end free for a blank and the text cursor.")
+
 (defun rmc--cut-to-keys (prompt help &optional choices room)
   "PROMPT, or as much of its start and end as its toast holds with its keys.
 Those are of CHOICES, as `rmc--keys-at' takes them.  In ROOM it is always cut.
 What is cut names the key HELP too, if not nil."
   (if (and (not room) (rmc--whole-in-toast-p prompt)) prompt
     (pcase-let* ((`(,columns ,rows . ,more) (or room (car (last (rmc--toast-rooms))))) (at (rmc--keys-at prompt choices))
+                 (prompt (rmc--number prompt rows))
                  (question (substring prompt 0 at)) (keys (if at (substring prompt at) " ")) (key (if help (key-description (vector help)) ""))
                  (help (if (string-search key keys) "" (propertize key 'face 'help-key-binding)))
-                 (fits (lambda (text) (apply #'rmc--fits-p text columns rows more)))
+                 (fits (lambda (text) (apply #'rmc--fits-p (if room (concat (string-trim-right text) rmc--cursor-room) text) columns rows more)))
                  (ends (or (seq-find fits `(,@(unless (equal help "") (list (concat keys help " help ") (concat keys help " "))) ,keys)) keys))
-                 (cut (lambda (width) (concat (rmc--cut question width columns) ends))))
-      (funcall cut (rmc--most (lambda (width) (funcall fits (funcall cut width))) (min (string-width question) (* columns rows)))))))
+                 (said (rmc--cut question columns rows (lambda (text) (funcall fits (concat text ends))))))
+      (concat said ends))))
 
 (defun rmc--measured (rows line)
   "ROWS, each taller than LINE pixels with its height in the property `rmc-lines'."
@@ -200,6 +209,10 @@ The first has at most FIRST, or MOST.  No row is on two pages."
         (setq rows (seq-drop-while blank (nthcdr take rows)) room most)))
     (nreverse (cons rows pages))))
 
+(defun rmc--card-first (rows most)
+  "The first of `rmc--card-pages' for ROWS that start with a choice."
+  (take (rmc--card-break rows most) rows))
+
 (defun rmc--card-tells-p (rows page)
   "Whether PAGE has every choice of ROWS, so that the question need not."
   (let ((told (seq-filter #'rmc--row-choice rows)))
@@ -210,11 +223,11 @@ The first has at most FIRST, or MOST.  No row is on two pages."
 The card has ALONE lines by a question alone, nil for none, and MOST by one
 that says its choices.
 The first is by the question alone if it can tell them all."
-  (let* ((turned (lambda (rows) (max 1 (1- rows)))) (whole (rmc--card-pages rows most))
-         (first (and alone (car (rmc--card-pages rows (funcall turned alone))))))
-    (cond ((and first (rmc--card-tells-p rows first)) (rmc--card-pages rows (funcall turned most) (funcall turned alone)))
-          ((cdr whole) (rmc--card-pages rows (funcall turned most)))
-          (t whole))))
+  (let ((turned (lambda (rows) (max 1 (1- rows)))))
+    (cond ((and alone (rmc--card-tells-p rows (rmc--card-first rows (funcall turned alone))))
+           (rmc--card-pages rows (funcall turned most) (funcall turned alone)))
+          ((nthcdr (rmc--card-fill rows most) rows) (rmc--card-pages rows (funcall turned most)))
+          (t (list rows)))))
 
 (defun rmc--card-page (pages page most key)
   "PAGE of PAGES, as `rmc--card-turns' has them, in at most MOST lines.
@@ -276,43 +289,142 @@ neither side has two rows clear of PROMPT, the card goes over PROMPT."
   (let ((words (lambda (text) (replace-regexp-in-string "[ \t\n]+" "" text))))
     (string-prefix-p (funcall words prompt) (funcall words question))))
 
-(defun rmc--cut-over-lines (question from to dots columns)
-  "QUESTION without FROM to TO, which has a line's end in it.
-No row joins two lines.  One cut short is left out, and DOTS have a row of their
-own, but for the outer two and any wider than COLUMNS: what is left of those
-stands with DOTS where it was cut."
-  (let* ((above (split-string (substring question 0 from) "\n")) (below (split-string (substring question to) "\n"))
-         (start (car (last above))) (end (car below))
-         (left (lambda (part whole outer marked)
-                 (cond ((equal part whole) part)
-                       ((and (not (string-empty-p part)) (or outer (> (romacs-layer--toast-width whole) columns))) marked))))
-         (first (funcall left start (substring question (- from (length start)) (string-search "\n" question from))
-                         (not (cdr above)) (concat start dots)))
-         (last (funcall left end (concat (car (last (split-string (substring question 0 to) "\n"))) end)
-                        (not (cdr below)) (concat dots end))))
-    (string-join (append (butlast above) (and first (list first))
-                         (and (member first (list nil start)) (member last (list nil end)) (list (propertize dots 'face 'shadow)))
-                         (and last (list last)) (cdr below))
-                 "\n")))
+(defun rmc--parts (line)
+  "LINE in parts, each (TEXT FROM . NAME), NAME if it is one, as of a file.
+A name has the property `rmc-name'."
+  (let ((at 0) parts)
+    (while (< at (length line))
+      (let ((end (or (next-single-property-change at 'rmc-name line) (length line))))
+        (push `(,(substring line at end) ,at . ,(get-text-property at 'rmc-name line)) parts)
+        (setq at end)))
+    (nreverse parts)))
 
-(defun rmc--cut-to-ends (question width)
-  "The first and last lines of QUESTION in WIDTH columns, without those between.
+(defconst rmc--parts-most 1000 "More parts than a line has: a line's numbers start at a multiple of it.")
+
+(defun rmc--number (prompt &optional rows)
+  "Give each of the `rmc--parts' of PROMPT its number, in the property `rmc-part'.
+What shows says by it what it is of, however it was cut and joined, and
+`rmc--left-out' counts that.  Of the lines only the last that is not blank,
+whose numbers are negative, and the first ROWS, or all, have them: no other can
+show.  Return a copy of PROMPT."
+  (let* ((prompt (copy-sequence prompt)) (last (string-match-p "[^\n]*\\'" (string-trim-right prompt))) (at 0) (line 0)
+         (number (lambda (from to first step)
+                   (pcase-dolist (`(,text ,start . ,_) (rmc--parts (substring prompt from to)))
+                     (put-text-property (+ from start) (+ from start (length text)) 'rmc-part first prompt)
+                     (cl-incf first step)))))
+    (while (and (< at last) (< line (or rows last)))
+      (let ((end (string-search "\n" prompt at)))
+        (funcall number at end (* line rmc--parts-most) 1)
+        (setq at (1+ end) line (1+ line))))
+    (funcall number last (length prompt) -1 -1)
+    prompt))
+
+(defun rmc--weight (text)
+  "How many characters of TEXT are no blanks."
+  (length (replace-regexp-in-string "[ \t\n]+" "" text)))
+
+(defun rmc--left-out (said prompt)
+  "What SAID, a question as it shows, lacks of PROMPT, or nil: whole lines.
+Of a line that lacks no more than a part of its names it is those.  SAID has the
+numbers that `rmc--number' gave the characters of PROMPT."
+  (let ((shown (make-hash-table)) (lines (split-string (string-trim-right prompt) "\n")) (first 0) (at 0) left)
+    (while (< at (length said))
+      (let ((end (or (next-single-property-change at 'rmc-part said) (length said))))
+        (when-let* ((part (get-text-property at 'rmc-part said)))
+          (cl-incf (gethash part shown 0) (rmc--weight (substring said at end))))
+        (setq at end)))
+    (while lines
+      (let ((line (pop lines)))
+        (unless (string-blank-p line) (push (rmc--line-left line shown (if lines first -1) (if lines 1 -1)) left))
+        (cl-incf first rmc--parts-most)))
+    (when-let* ((left (delq nil (nreverse left)))) (string-join left "\n"))))
+
+(defun rmc--line-left (line shown first step)
+  "What of LINE is not all SHOWN: LINE, or its names where only they are not.
+SHOWN has how much shows of each part by its number, from FIRST by STEP."
+  (let ((parts (rmc--parts line)) names whole)
+    (pcase-dolist (`(,text ,_ . ,name) parts)
+      (when (if-let* ((some (gethash first shown))) (< some (rmc--weight text)) (not (string-blank-p text))) (if name (push text names) (setq whole t)))
+      (cl-incf first step))
+    (cond (whole line) (names (string-join (nreverse names) "\n")))))
+
+(defun rmc--cut-names (question fits)
+  "QUESTION with its names cut till it FITS, or nil: all the rest is said."
+  (when-let* ((names (seq-filter #'cddr (rmc--parts question))))
+    (let* ((cut (lambda (width)
+                  (let ((said question))
+                    (pcase-dolist (`(,name ,from . ,_) (reverse names) said)
+                      (pcase (romacs-truncate-middle-part name width)
+                        (`(,start . ,end)
+                         (setq said (concat (substring said 0 from) (substring name 0 start) (truncate-string-ellipsis)
+                                            (substring name end) (substring said (+ from (length name)))))))))))
+           (most (rmc--most (lambda (width) (funcall fits (funcall cut (max 1 width)))) (apply #'max (mapcar (lambda (name) (string-width (car name))) names)))))
+      (when (> most 0) (funcall cut most)))))
+
+(defun rmc--saying (lines)
+  "How many of LINES say something."
+  (seq-count (lambda (line) (not (string-blank-p line))) lines))
+
+(defun rmc--more (count)
+  "The mark of COUNT lines left out in a list, or nil for none."
+  (when (> count 0) (list (propertize (format "%s %d more" (truncate-string-ellipsis) count) 'face rmc--more-face))))
+
+(defconst rmc--more-face '(:inherit shadow :weight normal) "The face of what a question leaves out.")
+
+(defun rmc--cut-lines (lines columns rows fits)
+  "As many of LINES as FITS holds for, how many more there are and the last.
+The first that has no room shows its start where a row is left for that.  No
+more are looked at than show in ROWS of COLUMNS.  Return nil where not even one
+stays."
+  (let* ((cells (* columns rows)) (middle (butlast (cdr lines))) (near (take rows middle)) (count (rmc--saying middle))
+         (say (lambda (kept &optional part)
+                (string-join `(,(car lines) ,@(take kept near) ,@part
+                               ,@(rmc--more (- count (rmc--saying (take (if part (1+ kept) kept) near)))) ,@(last lines))
+                             "\n")))
+         (holds (lambda (text) (and (<= (string-width text) cells) (funcall fits text)))))
+    (when (and near (funcall holds (funcall say 0)))
+      (let* ((used 0) (most (cl-loop for line in near while (<= (cl-incf used (string-width line)) cells) count t))
+             (kept (rmc--most (lambda (kept) (funcall holds (funcall say kept))) most 0)) (line (or (nth kept near) ""))
+             (part (lambda (width)
+                     (list (concat (substring line 0 (romacs--string-cut line width)) (propertize (truncate-string-ellipsis) 'face rmc--more-face)))))
+             ;; Most often no row is left for any of it.
+             (width (if (or (string-blank-p line) (not (funcall holds (funcall say kept (funcall part 1))))) 0
+                      (rmc--most (lambda (width) (funcall holds (funcall say kept (funcall part (max 1 width))))) (min cells (1- (string-width line)))))))
+        (if (> width 0) (funcall say kept (funcall part width)) (funcall say kept))))))
+
+(defun rmc--cut-to-ends (first last more width)
+  "The lines FIRST and LAST in WIDTH columns, with MORE, a mark, if not nil.
 They share WIDTH, and the one that needs less leaves its rest to the other."
-  (let* ((first (substring question 0 (string-search "\n" question))) (last (substring question (string-match-p "[^\n]*\\'" question)))
-         (dots (truncate-string-ellipsis)) (all (string-width last)) (half (/ width 2))
-         (end (min all (max half (- width (string-width first))))) (start (- width end)))
-    (concat (substring first 0 (romacs--string-cut first start)) dots "\n"
-            (if (= end all) last (concat dots (substring last (or (romacs--string-cut last end t) 0)))))))
+  (let* ((dots (truncate-string-ellipsis)) (room (if more (1+ (string-width more)) 0)) (all (string-width last)) (half (/ width 2))
+         (end (min all (max half (- width (string-width first) room)))) (start (max 0 (- width end room)))
+         (whole (<= (string-width first) start)))
+    (concat (if whole first (substring first 0 (romacs--string-cut first start)))
+            (cond ((not whole) (or more dots)) (more (concat " " more)))
+            "\n" (if (= end all) last (concat dots (substring last (or (romacs--string-cut last end t) 0)))))))
 
-(defun rmc--cut (question width columns)
-  "QUESTION in at most WIDTH columns, its middle elided, for rows of COLUMNS."
-  (pcase (romacs-truncate-middle-part question width)
-    (`(,from . ,to)
-     (let ((dots (romacs-truncate--dots width)))
-       (if (and (string-search "\n" (substring question from to)) (not (string-empty-p dots)))
-           (rmc--cut-over-lines question from to dots columns)
-         (concat (substring question 0 from) dots (substring question to)))))
-    (_ question)))
+(defun rmc--cut-line (line width)
+  "LINE without its middle, in WIDTH columns."
+  (pcase (romacs-truncate-middle-part line width)
+    (`(,from . ,to) (concat (substring line 0 from) (romacs-truncate--dots width) (substring line to)))
+    (_ line)))
+
+(defun rmc--cut (question columns rows fits)
+  "QUESTION, or as much of it as FITS, a predicate of a text, holds for.
+That is in ROWS of COLUMNS.  Its names are cut first, if that will do.  Of lines
+the first stay and the last, in one row the first alone, and of one its ends.
+What it lacks is `rmc--left-out''s to say."
+  (let* ((cells (* columns rows)) (lines (split-string question "\n")) (first (car lines))
+         (most (lambda (text cut)
+                 (funcall cut (rmc--most (lambda (width) (funcall fits (funcall cut width))) (min cells (string-width text)))))))
+    (cond ((and (<= (string-width question) cells) (funcall fits question)) question)
+          ((rmc--cut-names question fits))
+          ((not (cdr lines)) (funcall most question (lambda (width) (rmc--cut-line question width))))
+          ((> rows 1)
+           (or (rmc--cut-lines lines columns rows fits)
+               (let ((last (car (last lines))) (more (car (rmc--more (rmc--saying (butlast (cdr lines)))))))
+                 (funcall most question (lambda (width) (rmc--cut-to-ends first last more width))))))
+          ((= (rmc--saying (cdr lines)) 0) (rmc--cut first columns rows fits))
+          ((funcall most first (lambda (width) (concat (substring first 0 (romacs--string-cut first width)) (truncate-string-ellipsis))))))))
 
 (defconst rmc--keys-regexp " *\\(?:([^()\n]*)\\|\\[[^][\n]*]\\)[?:]? *\\'"
   "The keys that answer a question, as the end of its prompt names them.")
@@ -331,34 +443,73 @@ It has COLUMNS, or those of now, and with ROWS those rows and HEIGHT pixels."
 
 (defun rmc--help-by (help question)
   "HELP, as in `rmc--card', by QUESTION, or nil for one that says it all.
-With a text it is without choices that have a name alone, which QUESTION says."
+With more to say it is without choices that have a name alone, if QUESTION says
+those."
   (pcase-let ((`(,prompt ,choices . ,text) help))
-    (if (and text (not (seq-some #'caddr choices)) (or (not question) (rmc--names-p question choices))) `(,prompt nil . ,text)
+    (if (and (or text (and question (rmc--left-out question prompt))) (not (seq-some #'caddr choices))
+             (or (not question) (rmc--names-p question choices))) `(,prompt nil . ,text)
       help)))
+
+(defun rmc--plan-by-question (prompt rest say how)
+  "Have SAY show the question as HOW, and return the plan of a card by it.
+That says what is cut of PROMPT there, and REST.  A toast grows to a wider card:
+the two have one outline."
+  (let* ((by (lambda (how)
+               (let ((shown (funcall say how)))
+                 (rmc--card-plan `(,(and shown prompt (rmc--left-out shown prompt)) . ,rest)))))
+         (plan (funcall by how)) (wide (rmc--card-outgrows plan)))
+    (if wide (funcall by (cons how wide)) plan)))
+
+(defun rmc--turned-above (rows page alone plan)
+  "PAGE of ROWS and its plan, a cons, where the question says what turns it.
+It does where the first page, of ALONE lines, has a row for every choice but
+none to turn it.  Else return nil.  PLAN takes how the question is said, as in
+`rmc--draw-card'."
+  (when (rmc--card-tells-p rows (rmc--card-first rows alone))
+    (let* ((at (funcall plan 'full)) (pages (and (nth 4 at) (rmc--card-pages rows (nth 4 at)))) (page (and pages (mod page (length pages)))))
+      (when (and pages (rmc--card-tells-p rows (car pages)))
+        (cons (nth page pages) (if (= page 0) (funcall plan 'more) at))))))
+
+(defun rmc--turned-in-card (rows page alone plan)
+  "PAGES of ROWS, the number of PAGE and its plan, a list, as `rmc--draw-card'.
+The card says what turns them.  ALONE and PLAN are as in `rmc--turned-above'."
+  (let* ((at (funcall plan 'named)) (at (if (nth 4 at) at (funcall plan 'keys)))
+         (rows (if alone rows (car at))) (pages (rmc--card-turns rows alone (or (nth 4 at) 1))) (page (mod page (length pages))))
+    (list pages page (if (and alone (rmc--card-tells-p rows (nth page pages))) (funcall plan 'alone) at))))
+
+(defun rmc--card-shown (page plan)
+  "What a card shows by PLAN at PAGE: (PAGES NUMBER PLAN), as `rmc--place-card'.
+A question is alone by a page that tells every choice (`rmc--card-tells-p')."
+  (pcase-let* ((at (funcall plan 'alone)) (`(,rows ,_ ,_ ,_ ,alone . ,_) at) (alone (and (rmc--card-tells-p rows rows) alone)))
+    (cond ((and alone (not (nthcdr (rmc--card-fill rows alone) rows))) (list (list rows) 0 at))
+          ((and alone (not (rmc--card-tells-p rows (rmc--card-first rows (max 1 (1- alone))))))
+           (pcase (rmc--turned-above rows page alone plan)
+             (`(,shown . ,at) (list (list shown) 0 at))
+             (_ (rmc--turned-in-card rows page alone plan))))
+          ((rmc--turned-in-card rows page alone plan)))))
+
+(defvar rmc--known nil
+  "What was worked out for the card that is drawn now, a table, or nil.")
+
+(defun rmc--once (key work)
+  "What WORK, a function, returns: while a card is drawn it is called once for KEY."
+  (if (not rmc--known) (funcall work)
+    (or (gethash key rmc--known) (puthash key (funcall work) rmc--known))))
 
 (defun rmc--draw-card (buffer)
   "Show BUFFER's `rmc--card' by the question, or hide it.
 A question in the prompt is alone by a page that tells every choice
 \(`rmc--card-tells-p').  By another it says them: their names where that leaves
 the card a row, else their keys.  With no room for a card or on an error it is
-full.  The card says it whole where it is cut."
-  (pcase-let* ((`(,help ,_ ,page ,say) (buffer-local-value 'rmc--card buffer)) (stands nil)
-               (`(,prompt . ,rest) (rmc--help-by help (and (cadr help) (cddr help) (funcall say 'named))))
+full.  The card says what is cut of it."
+  (pcase-let* ((`(,help ,_ ,page ,say) (buffer-local-value 'rmc--card buffer)) (stands nil) (rmc--known (make-hash-table :test 'equal))
+               (`(,prompt . ,rest) (rmc--help-by help (and (cadr help) (not (seq-some #'caddr (cadr help))) (funcall say 'named))))
                ;; Its text starts under the question's.
                (romacs-popup-look `((card :radius 8 :padding ,romacs-layer--toast-padding :interaction passive) . ,romacs-popup-look))
-               (plan (lambda (how)
-                       (let ((shown (funcall say how)))
-                         (rmc--card-plan `(,(and shown (not (rmc--says-p shown prompt)) prompt) . ,rest))))))
+               (plan (lambda (how) (rmc--plan-by-question prompt rest say how))))
     (unwind-protect
-        (pcase-let* ((at (and (car rest) (funcall plan 'alone))) (`(,rows ,_ ,_ ,_ ,alone . ,_) at)
-                     (pages (and alone (rmc--card-tells-p rows rows) (rmc--card-pages rows alone))))
-          (when (or (not pages) (cdr pages))
-            (setq at (funcall plan 'named))
-            (unless (nth 4 at) (setq at (funcall plan 'keys)))
-            (unless alone (setq rows (car at)))
-            (setq pages (rmc--card-turns rows alone (or (nth 4 at) 1)) page (mod page (length pages)))
-            (when (and alone (rmc--card-tells-p rows (nth page pages))) (setq at (funcall plan 'alone))))
-          (setq stands (rmc--place-card buffer at pages (mod page (length pages)))))
+        (pcase-let ((`(,pages ,page ,at) (if (car rest) (rmc--card-shown page plan) (rmc--turned-in-card nil page nil plan))))
+          (setq stands (rmc--place-card buffer at pages page)))
       (unless stands (rmc--hide-card buffer)))))
 
 (defconst rmc--prose-most 80 "The most columns of a line that is read, not scanned.")
@@ -377,6 +528,26 @@ than the question and the other rows need, nor than `rmc--prose-most'."
   "The columns of the widest of ROWS."
   (apply #'max 1 (mapcar #'romacs-layer--toast-width rows)))
 
+(defun rmc--card-outgrows (plan)
+  "The columns of a question's toast as wide as its card by PLAN, a
+`rmc--card-plan', or nil if none asks or it is as wide."
+  (let* ((root (romacs-chrome-root-frame)) (toast (rmc--asking-toast root)))
+    (when toast
+      (pcase-let ((`(,start ,_ ,end ,_) (romacs-layer--box toast)))
+        (when (> (nth 2 plan) (- end start))
+          (1- (/ (- (nth 2 plan) (* 2 (romacs-popup-padding 'card))) (frame-char-width root))))))))
+
+(defun rmc--asking-toast (root)
+  "The frame of the toast on ROOT that asks, or nil if a minibuffer or none does."
+  (let ((asker (car (rmc--askers root)))) (and (not (eq asker (romacs--minibuffer-host root))) asker)))
+
+(defun rmc--card-columns (root columns)
+  "The most columns of a card's text on ROOT, by a question of COLUMNS.
+A toast can be as wide as its card, and a prompt's box keeps its width."
+  (cond ((rmc--asking-toast root) (min (car (romacs-popup-room 'card)) (nth 4 (romacs-layer--toast-area))))
+        ((rmc--askers root) columns)
+        ((car (romacs-popup-room 'card)))))
+
 (defun rmc--card-plan (help)
   "Where a card with HELP, as in `rmc--card', goes: (ROWS LEFT WIDTH . PLACE).
 It is at least as wide as the question, and ends where that does in a corner,
@@ -386,10 +557,11 @@ PLACE is `rmc--card-place''s."
       ((root (romacs-chrome-root-frame)) (cw (frame-char-width root))
        (edges (* 2 (romacs-popup-padding 'card)))
        (`(,(and question `(,start ,_ ,end ,_)) ,prompt) (rmc--boxes root))
-       (host (romacs--minibuffer-host root)) (toast (not (memq (car (rmc--askers root)) (list nil host))))
+       (host (romacs--minibuffer-host root)) (toast (rmc--asking-toast root))
        ;; A window's last column is its continuation glyph's.
-       (rows (rmc--measured (rmc--help-rows help (1- (/ (- end start edges) cw)) (max 1 (1- (car (romacs-popup-room 'card)))))
-                            (frame-char-height root)))
+       (columns (1- (/ (- end start edges) cw)))
+       (most (max 1 (rmc--card-columns root columns))) (line (frame-char-height root))
+       (rows (rmc--once (list 'rows help columns most line) (lambda () (rmc--measured (rmc--help-rows help columns most) line))))
        (room (cons (romacs-chrome-top root) (romacs-chrome-bottom root host)))
        (width (max (- end start) (+ edges (* cw (1+ (rmc--widest rows))))))
        (left (max (min start romacs-layer-margin)
@@ -568,7 +740,7 @@ SAY are as in `rmc--card'."
   (with-current-buffer buffer
     (unless rmc--card
       ;; One colour for the keys of a floater, those in a caller's text too.
-      (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t
+      (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t nobreak-char-display nil
                   face-remapping-alist '((help-key-binding romacs-popup-key)))
       (add-hook 'kill-buffer-hook (lambda () (rmc--hide-card buffer)) nil t))
     (setq rmc--card (list help key (cond ((not (romacs-popup-kind-p 'card buffer)) 0)

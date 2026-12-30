@@ -189,7 +189,8 @@ texts of its toast at the first key and of its card, nil for none."
         (ert-info ((format "%s %s %S" lines columns toast))
           (should (string-match-p said (string-replace "\n" " " toast)))
           (should (length< (split-string toast "\n") (1+ lines)))
-          (should (rmc--says-p (or card "") (nth 1 question))))))))
+          ;; The question's last line shows, and what is cut is in the card.
+          (should (rmc--says-p (concat card "\nProceed?") (string-trim-right (nth 1 question)))))))))
 
 ;; Red when an option for more rows than the pane has takes the room of the keys or of the help.
 (ert-deftest rmc-key-question-leaves-the-pane-room-for-its-help ()
@@ -208,23 +209,29 @@ texts of its toast at the first key and of its card, nil for none."
     (pcase-let ((`(,toast ,card) (funcall ask 22)))
       (should (string-match-p "\\`Ple.*….*  \n\\+ ! i y n SPC C-h *\\'" toast))
       (should (rmc--says-p (or card "") question)))
+    ;; The line that its keys follow shows, so its card has only what does not.
+    (pcase-let ((`(,toast ,card) (rmc-help-form-tests--key-question 2 '(68 40) [?\C-h ?n] 'read-char-choice "Two files changed.\ntides.org\nmoon.org\nharbour.org\nProceed? (y or n) " '(?y ?n ?q ?r))))
+      (should (string-match-p "\nProceed\\? +y · n · q · r" toast))
+      (should-not (string-search "Proceed" card)))
     ;; A caller's own `C-h' is named once.
     (let ((said (car (rmc-help-form-tests--key-question 1 '(50 26) [?n] 'read-char-choice "tides changed on disk; really edit the buffer? " '(?y ?n ?r ?? ?\C-h)))))
       (should (string-match-p "y · n · r · \\? · C-h *\\'" said)))))
 
 ;; Red when the keys take a long file name's question, or its help does not say it.
 (ert-deftest rmc-key-question-of-a-changed-file-keeps-its-words ()
-  (let* ((name "monthly-report-with-household-spending-for-the-last-quarter.txt") (whole (concat name " changed on disk; edit anyway?"))
+  (let* ((name "monthly-report-with-household-spending-for-the-last-quarter.txt") (whole (concat name " changed on disk; edit it?"))
          (ask (lambda (function &rest args)
                 (cl-letf (((symbol-function 'discard-input) #'ignore))
                   (apply #'rmc-help-form-tests--key-question 2 '(68 30) [?\C-h ?n]
                          (lambda (&rest args) (condition-case nil (apply function args) (file-supersession 'kept))) args))))
-         (says (lambda (said end)
-                 (should (string-match-p (concat "\\`monthly[^…]*…\\(?:.\\|\n\\)*edit[ \n]anyway\\?[ \n]+" end) (car said)))
-                 (should (rmc--says-p (or (nth 1 said) "") whole)))))
+         (says (lambda (said end &optional left)
+                 (should (string-match-p (concat "\\`mont[^…]*…\\(?:.\\|\n\\)*edit[ \n]it\\?[ \n]+" end) (car said)))
+                 (should (rmc--says-p (string-trim-left (nth 1 said) "\\(?:. +[a-z]+ .*\n\\)*\n") (or left whole))))))
     (let ((said (funcall ask #'ask-user-about-supersession-threat (concat "/srv/tides/" name))))
-      (funcall says said "(y, n, r or \\?) +C-h")
-      (should (string-search "You want to modify" (nth 1 said))))
+      (funcall says said "y · n · r · \\?" name)
+      ;; The name alone gives way: why it asks stays.
+      (should (string-search "…rter.txt changed on disk;" (car said)))
+      (should (string-match-p "\\`y +edit +Keep your text\nn +cancel +Change nothing\nr +revert +Load the file\n\nmonthly" (nth 1 said))))
     ;; A caller that names some of its keys has them once, in the line of all.
     (funcall says (funcall ask #'read-char-choice (concat whole " (y, n, r or C-h) ") '(?y ?n ?r ??)) "y · n · r · \\? · C-h")
     ;; An end that says what its keys do is of the question: cut, and in the help.
@@ -232,6 +239,77 @@ texts of its toast at the first key and of its card, nil for none."
            (said (funcall ask #'read-char-choice question '(?y ?n ?q))))
       (should (string-match-p "\\`Pick one (y[^…]*…\\(?:.\\|\n\\)*y · n · q · C-h" (car said)))
       (should (rmc--says-p (or (nth 1 said) "") question)))))
+
+;; Red when a small pane has what an answer does on a later page of the help.
+(ert-deftest rmc-question-of-a-changed-file-has-its-answers-on-one-page ()
+  (let ((noninteractive nil) (max-mini-window-height 2)
+        (rmc-tests--asker (lambda (file) (condition-case nil (ask-user-about-supersession-threat file) (file-supersession 'kept)))))
+    (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'romacs-popup-room) (lambda (_) '(28 . 30))))
+      (pcase-dolist (`(,rmc-tests--rows . ,name) '((3) (6 . "\n\nSeminar on series")))
+        (pcase-let ((`(,answer ,_ (,asked ,helped) ,_) (rmc-tests--ask [f8 ?? f8 ?n] "/srv/Seminar on series and limits.org")))
+          (should (eq answer 'kept))
+          (should (string-match-p "\\`Sem.*….*\\.org changed on disk;\nedit it\\? |y · n · r · \\?" (nth 3 asked)))
+          (should (string-match-p (concat "\\`y .*Keep your text\nn .*Change nothing\nr .*Load the file" (or name "\\'")) (car (nth 2 helped)))))))))
+
+;; Red when the question of a locked file names keys without what they do, or answers otherwise.
+(ert-deftest rmc-question-of-a-locked-file-names-its-answers ()
+  (let ((noninteractive nil) (rmc-tests--rows 60)
+        (rmc-tests--asker (lambda (&rest args) (condition-case nil (apply #'ask-user-about-lock args) (file-locked 'locked)))))
+    (cl-letf (((symbol-function 'discard-input) #'ignore))
+      (pcase-dolist (`(,key . ,answer) '((?s . t) (?p) (?q . locked) (?\C-g . locked)))
+        (let ((said (rmc-tests--ask-wide (vector 'f8 key) "/srv/tides.txt" "moon@harbour")))
+          (should (eq (car said) answer))
+          (should (equal (string-replace "\n" "" (nth 3 (car (nth 2 said))))
+                         "tides.txt is locked by moon@harbour; edit it? |s steal · p proceed · q quit · ? help")))))))
+
+(defun rmc-help-form-tests--boxes ()
+  "The boxes of the card that shows and of its question, and the card's text."
+  (when-let* ((card (seq-find (lambda (layer) (eq (plist-get layer :kind) 'card)) (romacs-layers))) (root (romacs-chrome-root-frame)))
+    (list (romacs-layer--box (romacs-layer--frame-of (plist-get card :buffer) root)) (car (rmc--boxes root)) (car (rmc-tests--cards)))))
+
+;; Red when a key ends the question without an answer, or that lets the edit through.
+(ert-deftest rmc-question-of-a-file-without-an-answer-changes-nothing ()
+  (let* ((noninteractive nil) (rmc-tests--rows 60) (create-lockfiles nil) (file (make-temp-file "changed-file" nil ".txt" "tides\n"))
+         (buffer (find-file-noselect file)) (edit (lambda (ask &rest args) (with-current-buffer buffer (apply ask args) (insert "X")))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'ding) #'ignore))
+          (pcase-dolist (`(,key ,signal . ,question) `((?n file-supersession ask-user-about-supersession-threat ,file)
+                                                       (?q file-locked ask-user-about-lock ,file "moon@harbour")))
+            (pcase-let* ((rmc-tests--asker (lambda (&rest question) (condition-case err (apply edit question) (file-error (car err)))))
+                         (`(,said ,_ (,refused) ,_) (apply #'rmc-tests--ask-wide (vector ?\C-\M-c 'f8 key) question)))
+              ;; The question is still there after the key that would leave it.
+              (should (string-search "not a choice" (nth 3 refused)))
+              (should (eq said signal))
+              (should (equal (with-current-buffer buffer (buffer-string)) "tides\n")))))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file file))))
+
+;; Red when a question and its help have two widths, an empty row between them or a line twice.
+(ert-deftest rmc-question-and-its-help-have-one-outline ()
+  (let ((map (current-global-map)) (read (symbol-function 'read-key)) (noninteractive nil) (help-char ?\C-h) (rmc-tests--rows 60)
+        (read-char-choice-use-read-key t) (y-or-n-p-use-read-key t) (rmc-tests--asker #'read-string) asker seen)
+    (define-key map [f9] (lambda () (interactive) (apply asker)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(50 . 30)))
+                  ((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 80 200 50)))
+                  ((symbol-function 'read-key)
+                   (lambda (&rest args)
+                     (push (cons (substring-no-properties (nth 1 (car romacs-layer--toasts))) (rmc-help-form-tests--boxes)) seen)
+                     (apply read args))))
+          (pcase-dolist (`(,help-form . ,question)
+                         `((nil read-multiple-choice "Use it?" ((?y "yes" "Load the newer text of the list") (?n "no" "Keep the copy in memory"))
+                                "A newer revision of the reading list is on disk.")
+                           ("It loads the newer text of the list, which is on disk." y-or-n-p "Use it?")))
+            (setq asker question seen nil)
+            (rmc-tests--ask [f9 ?? ?n ?\r] "Name?")
+            (pcase-let ((`((,said ,card ,asks ,text) (,alone . ,_)) seen))
+              (should (equal (list (car card) (nth 2 card)) (list (car asks) (nth 2 asks))))
+              (should (string-prefix-p "Use it?" said))
+              (should-not (seq-some #'string-blank-p (split-string said "\n")))
+              (should-not (string-search "Use it?" text))
+              (should (<= (length (split-string said "\n")) (length (split-string alone "\n")))))))
+      (define-key map [f9] nil))))
 
 ;; Red when the help of a question that the minibuffer cuts does not say it.
 (ert-deftest rmc-help-form-says-the-question-that-the-minibuffer-cuts ()
@@ -331,7 +409,7 @@ texts of its toast at the first key and of its card, nil for none."
         (rmc--with-help "Outer?" choices nil nil say
                         (lambda (_)
                           (let ((asked (progn (funcall say nil) romacs-layer--question)))
-                            (should (eq (rmc--read-key-by-card "Take it?" "Take it?" "Within" ?\C-h) ?n))
+                            (should (eq (rmc--read-key-by-card "Take it?" "Take it?" "Within" '(?\C-h)) ?n))
                             (should (equal during '("Take it?")))
                             (should (string-search "Outer?" romacs-layer--question))
                             (should (equal romacs-layer--question asked)))))))))
