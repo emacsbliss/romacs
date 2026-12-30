@@ -207,3 +207,204 @@ fn a_refused_print_leaves_no_labels() {
  check("(let* ((s (propertize \"hunter2\" 'romacs-secret t)) (print-circle t) (print-continuous-numbering t) (print-number-table nil) (print-secrets nil) (shared (list 1))) \
         (list (condition-case nil (prin1-to-string (list shared shared s)) (print-secret 'refused)) (prin1-to-string (list shared shared))))", "(refused \"(#1=(1) #1#)\")");
 }
+
+#[test]
+fn continuous_numbering_parity_across_tables_gc_and_preprocess() {
+    // Gensyms, shared conses, traversal order, and no Once-only clutter on !keep_once.
+    check(
+        r#"(let ((print-circle t) (print-gensym t) (print-continuous-numbering t) (print-number-table nil)
+                 (g1 (make-symbol "g1")) (g2 (make-symbol "g2")) (a (list 1)) (b (list 2)))
+             (let* ((p1 (prin1-to-string (list g1 a b b a (list 99))))
+                    (p2 (prin1-to-string (list g1 g2 a)))
+                    (keys nil) (named nil))
+               (maphash (lambda (k v) (setq keys (cons (cons k v) keys))) print-number-table)
+               (setq keys (nreverse keys))
+               (while keys
+                 (let ((kv (car keys)))
+                   (setq named (cons (cons (if (eq (car kv) g1) 'g1
+                                             (if (eq (car kv) g2) 'g2
+                                               (if (eq (car kv) a) 'a 'b)))
+                                           (cdr kv))
+                                     named)
+                         keys (cdr keys))))
+               (list p1 p2 (hash-table-count print-number-table) (nreverse named))))"#,
+        r#"("(#1=#:g1 #3=(1) #2=(2) #2# #3# (99))" "(#1# #4=#:g2 #3#)" 4 ((g1 . 1) (a . 3) (b . 2) (g2 . 4)))"#,
+    );
+    // Pre-existing Pending parent with Pending/Printed/Text child and dotted shared cdr.
+    check(
+        r#"(let* ((print-circle t) (print-continuous-numbering t)
+                  (print-number-table (make-hash-table :test 'eq))
+                  (child (list 'c)) (tail (list 't)) (parent (cons child tail)) (custom (list 'x)))
+             (puthash parent -5 print-number-table)
+             (puthash child -6 print-number-table)
+             (puthash tail -7 print-number-table)
+             (puthash custom "CUSTOM" print-number-table)
+             (let ((p1 (prin1-to-string (list parent custom)))
+                   (p2 (prin1-to-string (list parent child tail))))
+               (list p1 p2
+                     (gethash parent print-number-table)
+                     (gethash child print-number-table)
+                     (gethash tail print-number-table))))"#,
+        r#"("(#5=(#6=(c) . #7=(t)) CUSTOM)" "(#5# #6# #7#)" 5 6 7)"#,
+    );
+    // Non-eq hash table (:test 'equal): Pending, Once, symbol Other, string Other, and t sweep.
+    check(
+        r#"(let* ((print-circle t) (print-continuous-numbering t)
+                  (print-number-table (make-hash-table :test 'equal))
+                  (p (list 'p)) (o (list 'o)) (s (list 's)) (u (list 'u)) (txt (list 'txt)))
+             (puthash p -3 print-number-table)
+             (puthash o t print-number-table)
+             (puthash s 'marker print-number-table)
+             (puthash u t print-number-table)
+             (puthash txt "REPL" print-number-table)
+             (let ((out (prin1-to-string (list p o s txt))))
+               (list out
+                     (gethash p print-number-table)
+                     (gethash o print-number-table)
+                     (gethash s print-number-table)
+                     (gethash u print-number-table)
+                     (gethash txt print-number-table))))"#,
+        r#"("(#3=(p) #1=(o) #2=(s) REPL)" 3 1 2 nil "REPL")"#,
+    );
+    // Stale eq table after moving GC compaction must rehash and stay exact.
+    check(
+        r"(let ((print-circle t) (print-continuous-numbering t) (print-number-table nil)
+                (kept nil) (first nil))
+             (dotimes (i 200)
+               (let ((cell (list i (make-vector 2 i))))
+                 (prin1-to-string (list cell cell))
+                 (when (= i 0) (setq first cell))
+                 (setq kept (cons cell kept))))
+             (dotimes (_ 500) (make-list 40 0))
+             (garbage-collect)
+             (let* ((last-cell (car kept))
+                    (fresh (list 'fresh)))
+               (list (prin1-to-string first)
+                     (prin1-to-string last-cell)
+                     (prin1-to-string (list fresh fresh))
+                     (hash-table-count print-number-table))))",
+        r##"("#1#" "#200#" "(#201=(fresh) #201#)" 201)"##,
+    );
+    // `print--preprocess` keeps `t` marks; a subsequent print upgrades seen `t` and sweeps untouched `t`.
+    check(
+        r"(let ((print-circle t) (print-continuous-numbering t) (print-number-table nil)
+                 (a (list 1)) (b (list 2)) (c (list 3)))
+             (print--preprocess (list a a b c))
+             (let ((pre-a (gethash a print-number-table))
+                   (pre-b (gethash b print-number-table))
+                   (pre-c (gethash c print-number-table)))
+               (puthash 'non-candidate t print-number-table)
+               (let ((out (prin1-to-string (list a b))))
+                 (list pre-a pre-b pre-c out
+                       (gethash a print-number-table)
+                       (gethash b print-number-table)
+                       (gethash c print-number-table)
+                       (gethash 'non-candidate print-number-table)
+                       (hash-table-count print-number-table)))))",
+        r#"(-1 t t "(#1=(1) #2=(2))" 1 2 nil nil 2)"#,
+    );
+}
+
+#[test]
+fn continuous_numbering_atomic_rollback_on_error_and_unreadable() {
+    // Print failure (nesting limit) must not mutate print-number-table or advance print-number-index.
+    check(
+        r#"(let* ((print-circle t) (print-gensym t) (print-continuous-numbering t)
+                  (print-number-table (make-hash-table :test 'eq))
+                  (pending (list 'p)) (g1 (make-symbol "g1")) (g2 (make-symbol "g2"))
+                  (deep 'end))
+             (puthash pending -7 print-number-table)
+             (dotimes (_ 120) (setq deep (list deep)))
+             (let ((err (condition-case nil (prin1-to-string (list g1 pending deep)) (error 'failed))))
+               (list err
+                     (gethash pending print-number-table)
+                     (gethash g1 print-number-table)
+                     (prin1-to-string g2)
+                     (gethash g2 print-number-table))))"#,
+        r##"(failed -7 nil "#1=#:g2" 1)"##,
+    );
+    // `print-unreadable-function` runs `Unreadable::Met(_)` discovery first; it must not advance numbering.
+    let helper = "(defun romacs--print-unreadable (function objects escape)
+                    (let ((print-unreadable-function nil) (answers nil))
+                      (while objects
+                        (setq answers (cons (funcall function (car objects) escape) answers)
+                              objects (cdr objects)))
+                      (nreverse answers)))";
+    check(
+        &format!(
+            r#"(progn {helper}
+                 (let ((print-circle t) (print-gensym t) (print-continuous-numbering t) (print-number-table nil)
+                       (print-unreadable-function (lambda (_obj _noescape) "<U>"))
+                       (g1 (make-symbol "g1")) (g2 (make-symbol "g2")))
+                   (let ((p1 (prin1-to-string (list g1 (current-buffer) g1)))
+                         (p2 (prin1-to-string g2)))
+                     (list p1 p2 (gethash g1 print-number-table) (gethash g2 print-number-table)))))"#
+        ),
+        r##"("(#1=#:g1 <U> #1#)" "#2=#:g2" 1 2)"##,
+    );
+    // Error inside `print-unreadable-function` leaves table and index untouched.
+    check(
+        &format!(
+            r#"(progn {helper}
+                 (let ((print-circle t) (print-gensym t) (print-continuous-numbering t) (print-number-table nil)
+                       (g1 (make-symbol "g1")) (g2 (make-symbol "g2")))
+                   (let ((err (let ((print-unreadable-function (lambda (_obj _noescape) (error "boom"))))
+                                (condition-case nil (prin1-to-string (list g1 (current-buffer))) (error 'aborted)))))
+                     (list err print-number-table (prin1-to-string g2)))))"#
+        ),
+        r##"(aborted nil "#1=#:g2")"##,
+    );
+}
+
+#[test]
+fn print_string_properties_parity_across_encodings_and_boundaries() {
+    // ASCII, unibyte with 0x80..0xbf raw bytes, and mixed-width multibyte UTF-8 + byte8.
+    check(
+        r#"(let ((ascii (concat (propertize "ab" 'p 1) "cd" (propertize "ef" 'q 2)))
+                 (raw (concat (unibyte-string 128 160 191) (unibyte-string 200 255)))
+                 (multi (concat (propertize "a" 'k 0)
+                                "éλ"
+                                (propertize "中😀" 'k 1)
+                                (propertize "z" 'k 2)
+                                (string #x3fff80)
+                                (propertize "Ω" 'k 3))))
+             (put-text-property 0 2 'u 'a raw)
+             (put-text-property 2 5 'u 'b raw)
+             (list (prin1-to-string ascii)
+                   (let ((print-escape-nonascii t)) (prin1-to-string raw))
+                   (equal-including-properties multi (read (prin1-to-string multi)))
+                   (prin1-to-string (propertize "é中😀" 'all t))))"#,
+        r##"("#(\"abcdef\" 0 2 (p 1) 4 6 (q 2))" "#(\"\\200\\240\\277\\310\\377\" 0 2 (u a) 2 5 (u b))" t "#(\"é中😀\" 0 3 (all t))")"##,
+    );
+}
+
+#[test]
+fn continuous_numbering_and_string_properties_scale_linearly() {
+    let mut vm = Vm::new();
+    let before = romacs_vm::declaration_stores();
+    let got = vm.eval_source(
+        r#"(let ((print-circle t) (print-gensym t) (print-continuous-numbering t) (print-number-table nil)
+                 (first nil) (last nil) (first-sym nil))
+             (dotimes (i 2000)
+               (let* ((sym (make-symbol (format "g%d" i)))
+                      (printed (prin1-to-string sym)))
+                 (when (= i 0) (setq first printed first-sym sym))
+                 (when (= i 1999) (setq last printed))))
+             (list first last (prin1-to-string first-sym) (hash-table-count print-number-table)))"#,
+    ).unwrap().display().unwrap();
+    let stores = romacs_vm::declaration_stores() - before;
+    assert_eq!(got, r##"("#1=#:g0" "#2000=#:g1999" "#1#" 2000)"##);
+    // O(N) delta publishing: 1 store per newly numbered gensym, 0 on re-print (old O(N^2) was ~2,000,000).
+    assert_eq!(stores, 2000, "expected linear declaration_stores for 2000 continuous gensyms, got {stores}");
+    // Large multibyte string with boundary property runs prints exact char coordinates without allocating an offset table.
+    check(
+        r#"(let ((s (make-string 50000 ?λ))
+                 (suffix " 0 1 (a 1) 25000 25001 (b 2) 49999 50000 (c 3))"))
+             (put-text-property 0 1 'a 1 s)
+             (put-text-property 25000 25001 'b 2 s)
+             (put-text-property 49999 50000 'c 3 s)
+             (let ((printed (prin1-to-string s)))
+               (equal (substring printed (- (length printed) (length suffix))) suffix)))"#,
+        "t",
+    );
+}

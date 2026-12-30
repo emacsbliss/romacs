@@ -28,8 +28,10 @@ pub(super) enum CallKind {
 const KIND_SHIFT: u32 = 29;
 /// The bits of `Inst::tag` below its `CallKind`, which hold its index.
 const AT_MASK: u32 = (1 << KIND_SHIFT) - 1;
+/// Sentinel `Inst::site` for instructions with no entry cache (non-calls and `K_CODE`).
+pub(super) const NO_SITE: u32 = u32::MAX;
 /// `K_CODE`'s site: no entry cache's index.
-pub(super) const K_SITE: usize = u32::MAX as usize;
+pub(super) const K_SITE: usize = NO_SITE as usize;
 /// The most instructions one function's code may have: `at` fills the bits
 /// below its `CallKind`.
 pub(super) const MAX_LEN: usize = AT_MASK as usize + 1;
@@ -47,7 +49,7 @@ pub(super) struct Inst {
     pub(super) handler: Handler,
     /// Its index in its code, below `MAX_LEN`, and its `CallKind` above.
     tag: u32,
-    /// Its entry cache (`Program::entries`); `K_SITE` in `K_CODE`.
+    /// Its entry cache (`Program::entries`), or `NO_SITE` for non-calls and `K_CODE`.
     pub(super) site: u32,
     pub(super) a: u32,
     pub(super) b: u32,
@@ -65,7 +67,7 @@ impl Inst {
     /// `K_CODE`'s instruction AT, running HANDLER on the continuation's result register.
     #[expect(clippy::cast_possible_truncation, reason = "K_RES is a register of the continuation's small frame")]
     pub(super) const fn k(handler: Handler, at: usize) -> Inst {
-        let mut inst = Inst::new(at, CallKind::None, u32::MAX);
+        let mut inst = Inst::new(at, CallKind::None, NO_SITE);
         inst.handler = handler;
         inst.a = K_RES as u32;
         inst
@@ -177,7 +179,7 @@ pub(super) fn lower(vm: &Vm, op: Op) -> Lowered {
         }
         _ => {}
     }
-    Lowered { site: 0, cold }
+    Lowered { site: NO_SITE as usize, cold }
 }
 
 impl Engine<'_> {
