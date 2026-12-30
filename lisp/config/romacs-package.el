@@ -300,7 +300,7 @@ worker, whose errors are the caller's, and goes on when it has them."
 
 ;;;; The menu's columns
 
-(defconst romacs-package--description-room 21
+(defconst romacs-package--description-room 20
   "Columns the package menu's description has before another column goes.")
 
 (defun romacs-package--menu-width ()
@@ -313,10 +313,14 @@ worker, whose errors are the caller's, and goes on when it has them."
 
 (defun romacs-package--size-menu (_remember suffix)
   "Fit the name column to this listing, including its heading and SUFFIX."
-  (let ((width (+ (length "Package") 2 (if suffix (+ 2 (string-width suffix)) 0))))
+  ;; Leave a space and two cells for the sort triangle in a fallback font.
+  (let ((heading (+ (length "Package") 3 (if suffix (+ 2 (string-width suffix)) 0)))
+        (column (aref tabulated-list-format 0))
+        (width 0))
     (dolist (entry tabulated-list-entries)
       (setq width (max width (string-width (symbol-name (package-desc-name (car entry)))))))
-    (setf (cadr (aref tabulated-list-format 0)) (min package-name-column-width width)))
+    (setf (cadr column) (max heading (min package-name-column-width width))
+          (nthcdr 3 column) (plist-put (nthcdr 3 column) :pad-right 2)))
   (romacs-package--fit-columns))
 
 (defun romacs-package--fit-columns ()
@@ -329,7 +333,8 @@ the same.  One that is back is as wide as it was."
       (let ((column (aref tabulated-list-format n)))
         (when-let* ((shown (plist-get (nthcdr 3 column) :shown))) (setf (nthcdr 1 column) shown))))
     (seq-doseq (column tabulated-list-format)
-      (unless (eql (nth 1 column) 0) (cl-decf spare (1+ (nth 1 column)))))
+      (unless (eql (nth 1 column) 0)
+        (cl-decf spare (+ (nth 1 column) (or (plist-get (nthcdr 3 column) :pad-right) 1)))))
     (dolist (n romacs-package--spare-columns)
       (when (< spare 0)
         (let ((column (aref tabulated-list-format n)))

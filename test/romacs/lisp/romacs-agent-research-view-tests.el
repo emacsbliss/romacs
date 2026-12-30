@@ -260,6 +260,8 @@
      (lambda ()
        (funcall reply (list :project "original" :items (vector (list :id old :kind "finding" :excerpt "Measured"))) nil)
        (should truncate-lines)
+       (should (equal (and buffer-display-table (char-table-extra-slot buffer-display-table 0))
+                      (string-to-char (truncate-string-ellipsis))))
        (should-not cursor-type)
        (should (seq-some (lambda (ov) (overlay-get ov 'romacs-block)) (overlays-at (point))))
        (romacs-agent-research-test--key "RET")

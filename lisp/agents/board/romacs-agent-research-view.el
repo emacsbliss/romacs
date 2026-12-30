@@ -14,7 +14,7 @@
 (require 'romacs-agent-research-org)
 (require 'romacs-agent-rpc)
 (require 'romacs-view-keys)
-(require 'romacs-list-select)
+(require 'romacs-list)
 
 (defvar-local romacs-agent-research-view--cwd nil)
 (defvar-local romacs-agent-research-view--project t "Initial search binds the journal ID.")
@@ -339,6 +339,7 @@
   :interactive nil
   (setq-local truncate-lines nil word-wrap t
               header-line-format '((:eval (romacs-agent-research-view--header))))
+  (romacs-list-mark-cuts)
   (romacs-list-select-lines
    (lambda () (unless (plist-get romacs-agent-research-view--page :id)
                 (get-text-property (point) 'romacs-research-id))))
