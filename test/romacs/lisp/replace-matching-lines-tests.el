@@ -25,6 +25,26 @@
                     (should (equal (buffer-string) before)))))
             (when (get-buffer name) (kill-buffer name))))))))
 
+;; Red when an edit in Occur joins two lines, whose text then goes to one of them.
+(ert-deftest occur-edit-keeps-lines-apart ()
+  (let ((source (generate-new-buffer "source")) (text "hit first\ntail second\nhit third\ntail fourth\n"))
+    (unwind-protect
+        (save-window-excursion
+          (with-current-buffer source (insert text) (occur "hit .*\ntail .*"))
+          (with-current-buffer "*Occur*"
+            (occur-edit-mode)
+            (goto-char (point-min)) (search-forward "1:")
+            (should-error (upcase-region (point) (search-forward "tail")) :type 'text-read-only)
+            (dolist (row '("first" "second"))
+              (goto-char (point-min)) (search-forward row)
+              (should-error (delete-char 1) :type 'text-read-only))
+            (goto-char (point-min)) (search-forward "1:hit") (insert "s")
+            (end-of-line) (insert "!"))
+          (should (equal (with-current-buffer source (buffer-string))
+                         "hits first!\ntail second\nhit third\ntail fourth\n")))
+      (kill-buffer source)
+      (when (get-buffer "*Occur*") (kill-buffer "*Occur*")))))
+
 (ert-deftest occur-empty-match-boundaries ()
   "An empty match cannot start a row beyond the searched lines."
   (with-temp-buffer

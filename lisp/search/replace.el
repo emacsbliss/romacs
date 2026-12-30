@@ -2748,11 +2748,11 @@ See also `multi-occur'."
                          '(occur-prefix t front-sticky t rear-nonsticky t read-only t) prefix)
     (concat
      (string-replace
-      "\n" (propertize (occur--prefix "\n       :" prefix-face) 'occur-target targets)
+      "\n" (propertize (occur--prefix "\n       :" prefix-face) 'occur-target targets 'read-only t 'rear-nonsticky t)
       (propertize (concat prefix text)
                   'occur-target targets 'follow-link t 'mouse-face 'highlight
                   'help-echo "mouse-2: go to this occurrence"))
-     (propertize "\n" 'occur-target targets))))
+     (propertize "\n" 'occur-target targets 'read-only t))))
 
 (defun occur--context-line (out current keep-props face)
   (let ((text (occur--line (point) (line-end-position) keep-props current)))
