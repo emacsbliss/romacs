@@ -61,8 +61,16 @@ files that were let go."
      (should (equal (romacs-dired-drop-tests--tree from) before))
      (should (equal (romacs-dired-drop-tests--tree to)
                     (sort (cons '("sub/old.txt" . "old") before) (lambda (a b) (string< (car a) (car b))))))
-     (dolist (name '("a%20b.txt" "α ώ.txt" "folder"))
-       (should (save-excursion (dired-goto-file (concat to name))))))))
+     ;; In the listing's order, each marked, not as they were let go.
+     (should (equal (save-excursion
+                      (goto-char (point-min))
+                      (let (rows)
+                        (while (re-search-forward "^C.*" (save-excursion (dired-goto-subdir (concat to "sub/")) (point)) t)
+                          (push (dired-get-filename 'no-dir) rows))
+                        (nreverse rows)))
+                    (directory-files to nil "\\`[^.s]")))
+     ;; Point is where it was.
+     (should (equal (dired-get-filename) (concat to "sub/old.txt"))))))
 
 (ert-deftest romacs-dired-drop-asks-before-it-overwrites ()
   "One refused does not keep the later ones, `!' is for all that follow, and
@@ -103,10 +111,71 @@ copied."
        (should (= (cl-count-if (lambda (line) (string-prefix-p "Not copied: " line)) (split-string log "\n")) 9))
        (should (string-match-p "9 of 10 files skipped" log))))))
 
+(ert-deftest romacs-dired-drop-keeps-every-file-let-go ()
+  "The name of one is not overwritten with another, though the user would
+have it, nor what shares its text; of a name twice there, the one replaced
+is only that name."
+  (romacs-dired-drop-tests--with
+   (dolist (name '("a" "b" "c")) (romacs-dired-drop-tests--write (concat from name) (concat "source " name)))
+   (add-name-to-file (concat from "b") (concat to "a"))
+   (romacs-dired-drop-tests--write (concat to "c") "target c")
+   (add-name-to-file (concat to "c") (concat root "other"))
+   (should-not (romacs-dired-drop-tests--drop '(?!) (concat from "a") (concat from "b") (concat from "c")))
+   (should (equal (romacs-dired-drop-tests--tree from) '(("a" . "source a") ("b" . "source b") ("c" . "source c"))))
+   (should (equal (romacs-dired-drop-tests--tree to) '(("a" . "source b") ("b" . "source b") ("c" . "source c"))))
+   (should (equal (with-temp-buffer (insert-file-contents (concat root "other")) (buffer-string)) "target c"))
+   (should (string-match-p "one of the files let go" (romacs-dired-drop-tests--log)))))
+
+(ert-deftest romacs-dired-drop-writes-into-nothing-that-is-no-file ()
+  "A pipe has no reader: opened to be written, it held the program for good.
+One that comes while the question waits is left alone too, and so is what
+a link put there then leads to."
+  (romacs-dired-drop-tests--with
+   (dolist (name '("pipe" "a" "b" "c")) (romacs-dired-drop-tests--write (concat from name) "new"))
+   (dolist (name '("a" "b" "c")) (romacs-dired-drop-tests--write (concat to name) "old"))
+   (romacs-dired-drop-tests--write (concat root "precious") "old")
+   (let ((pipe (lambda (name) (delete-file (concat to name)) (call-process "mkfifo" nil nil nil (concat to name)))) asked)
+     (funcall pipe "pipe")
+     (cl-letf (((symbol-function 'read-char-choice)
+                (lambda (&rest _)
+                  (pcase (push t asked)
+                    ('(t) (funcall pipe "a"))
+                    ('(t t) (delete-file (concat to "b")) (make-symbolic-link (concat root "precious") (concat to "b"))))
+                  ?y)))
+       (funcall #'romacs-drop-files `(romacs-drop-files (,(selected-window) nil (0 . 0) 0) ,(current-buffer)
+                                                        ,(mapcar (lambda (name) (concat from name)) '("pipe" "a" "b" "c")) nil)))
+     (should (= (length asked) 3)))
+   (should (equal (with-temp-buffer (insert-file-contents (concat root "precious")) (buffer-string)) "old"))
+   (should (equal (file-symlink-p (concat to "b")) (concat root "precious")))
+   (should (equal (with-temp-buffer (insert-file-contents (concat to "c")) (buffer-string)) "new"))
+   (dolist (name '("pipe" "a"))
+     (should (string-prefix-p "p" (file-attribute-modes (file-attributes (concat to name))))))
+   ;; No half of a copy is left there.
+   (should (equal (directory-files to) '("." ".." "a" "b" "c" "pipe")))))
+
+(ert-deftest romacs-dired-drop-replaces-the-very-name-it-asked-about ()
+  "Defect: a link put there after the last look was followed, and what it
+leads to overwritten.  A copy that fails leaves what was there."
+  (romacs-dired-drop-tests--with
+   (dolist (name '("a" "b")) (romacs-dired-drop-tests--write (concat from name) "new") (romacs-dired-drop-tests--write (concat to name) "old"))
+   (romacs-dired-drop-tests--write (concat root "precious") "old")
+   (let ((copy (symbol-function 'dired-copy-file-recursive)))
+     (cl-letf (((symbol-function 'dired-copy-file-recursive)
+                (lambda (source target &rest arguments)
+                  (when (string-suffix-p "b" source) (signal 'file-error '("Disk full")))
+                  (delete-file (concat to "a"))
+                  (make-symbolic-link (concat root "precious") (concat to "a"))
+                  (apply copy source target arguments))))
+       (should-not (romacs-dired-drop-tests--drop '(?!) (concat from "a") (concat from "b")))))
+   (should (equal (with-temp-buffer (insert-file-contents (concat root "precious")) (buffer-string)) "old"))
+   (should (equal (romacs-dired-drop-tests--tree to) '(("a" . "new") ("b" . "old"))))))
+
 (ert-deftest romacs-dired-drop-where-no-file-can-go ()
   "The label says so before, and nothing is copied."
   (romacs-dired-drop-tests--with
    (romacs-dired-drop-tests--write (concat from "a") "new")
+   ;; However `default-directory' is written, it names a directory.
+   (let ((default-directory (directory-file-name to))) (should (equal (romacs-dired-drop--directory) to)))
    (let ((refused (lambda (says)
                     (should (string-match-p says (romacs-drop--says (selected-window) (list (concat from "a")) 1 0)))
                     (should-error (romacs-dired-drop-tests--drop nil (concat from "a")) :type 'user-error))))
