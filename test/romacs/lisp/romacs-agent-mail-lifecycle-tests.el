@@ -306,5 +306,24 @@ before the part comes it writes no file."
           (should (eq (eq end 'wanted) (file-exists-p (file-name-directory saved))))
           (when (eq end 'wanted) (should (equal saved (gethash "path" (car (funcall (nth 1 call))))))))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-an-account-has-the-folders-of-now ()
+  "Mail that made a new folder since the folders were read is found by its account."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (dolist (arguments '(("mail_search") ("mail_tag" "action" "flag" "dry_run" t)))
+      (let ((romacs-mail--folders '("Work/Inbox")) (romacs-mail--tags-stale nil)
+            (romacs-mail-changed-functions '(romacs-mail--tags-changed)))
+        (cl-flet ((ask () (apply #'romacs-agent-mail-lifecycle-tests--call (car arguments) "account" "Work" (cdr arguments)))
+                  (asked () (pcase-let ((`(,method ,params) (pop romacs-agent-mail-lifecycle-tests--asked)))
+                              (should (equal "search" method))
+                              (or (gethash "query" params) (gethash "change" params)))))
+          (ask)
+          (should (string-search "folder:Work/Inbox" (asked)))
+          (romacs-mail--handle-event "changed" (romacs-mcp--object))
+          (ask)
+          (should (equal '("tags") (mapcar #'car romacs-agent-mail-lifecycle-tests--asked)))
+          (funcall (nth 2 (pop romacs-agent-mail-lifecycle-tests--asked))
+                   (romacs-mcp--object "folders" ["Work/Inbox" "Work/New"]) nil)
+          (should (string-search "folder:Work/Inbox or folder:Work/New" (asked))))))))
+
 (provide 'romacs-agent-mail-lifecycle-tests)
 ;;; romacs-agent-mail-lifecycle-tests.el ends here
