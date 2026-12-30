@@ -294,7 +294,12 @@ normalizes before updating the floater."
   "Automatic popup dismissal removes hooks and leaves visibility checks side-effect free."
   (romacs-calendar-floater-tests--on (12 3 2026)
     (add-hook 'minibuffer-setup-hook #'calendar-floater--follow-prompt 90)
-    (calendar-floater--keys-ended)
+    (with-current-buffer (calendar-floater--buffer)
+      (setq calendar-floater--hints t)
+      (calendar-floater--draw '(12 3 2026))
+      (should (string-search "RET" (buffer-string)))
+      (calendar-floater--keys-ended)
+      (should-not (string-search "RET" (buffer-string))))
     (should-not (memq #'calendar-floater--follow-prompt minibuffer-setup-hook))
     (when (get-buffer calendar-buffer) (kill-buffer calendar-buffer))
     (should-not (calendar-floater--shown-p))

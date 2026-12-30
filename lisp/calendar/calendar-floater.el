@@ -331,7 +331,8 @@ prompt open, make it take its keys and show their hints."
   (remove-hook 'post-command-hook #'calendar-floater--take-keys)
   (when-let* ((buffer (get-buffer calendar-buffer)))
     (with-current-buffer buffer
-      (setq calendar-floater--hints nil))))
+      (setq calendar-floater--hints nil)
+      (calendar-floater--draw (calendar-floater--date)))))
 
 (defun calendar-floater--show (date)
   "Draw DATE's month and show the floater, when it can show."

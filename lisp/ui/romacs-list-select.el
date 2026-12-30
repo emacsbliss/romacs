@@ -148,6 +148,7 @@ which runs in WINDOW's buffer."
 NAME is called at the start of a line.  It returns what names the row there,
 or nil where the line is none, such as a heading.  For a row spanning
 several lines, BOUNDS returns its (START . END) at the same position.
+With the cursor hidden, keep point on a row beside a heading or footer.
 An explicit local choice of Hl-Line mode, on or off, takes precedence."
   (romacs-list--select-lines name bounds nil))
 
@@ -168,18 +169,28 @@ Leave the extra space after each line number behind when copying."
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-list--copy-results)
   (romacs-list--select-lines (lambda () (text-property-not-all (point) (pos-eol) property nil)) nil t))
 
+(defun romacs-list--line-id (name focused)
+  "Ask NAME for this line's ID.  Where the band is the only cursor,
+step off a heading or footer in the FOCUSED window onto an adjacent row."
+  (or (save-excursion (goto-char (pos-bol)) (funcall name))
+      (when (and focused (local-variable-p 'cursor-type) (null cursor-type)
+                 (not (region-active-p)) (not (bound-and-true-p isearch-mode)))
+        (cl-loop for step in '(1 -1)
+                 for at = (save-excursion (when (zerop (forward-line step)) (point)))
+                 for id = (and at (save-excursion (goto-char at) (funcall name)))
+                 when id return (progn (goto-char at) id)))))
+
 (defun romacs-list--select-lines (name bounds box-only)
   (romacs-list-select-setup
    (lambda (focused _window)
-     (save-excursion
-       (goto-char (pos-bol))
-       (when-let* (((not (local-variable-p 'hl-line-mode)))
-                   ((not (and (bound-and-true-p global-hl-line-mode)
-                              (buffer-match-p global-hl-line-buffers (current-buffer)))))
-                   (id (save-excursion (funcall name)))
-                   (span (if bounds (funcall bounds) (cons (point) (min (point-max) (1+ (pos-eol))))))
-                   (face (if focused 'romacs-list-row 'romacs-list-row-inactive)))
-         (list (car span) (cdr span) (romacs-ui-band id face) (unless box-only face)))))))
+     (when-let* (((not (local-variable-p 'hl-line-mode)))
+                 ((not (and (bound-and-true-p global-hl-line-mode)
+                            (buffer-match-p global-hl-line-buffers (current-buffer)))))
+                 (id (romacs-list--line-id name focused))
+                 (span (if bounds (save-excursion (goto-char (pos-bol)) (funcall bounds))
+                         (cons (pos-bol) (min (point-max) (1+ (pos-eol))))))
+                 (face (if focused 'romacs-list-row 'romacs-list-row-inactive)))
+       (list (car span) (cdr span) (romacs-ui-band id face) (unless box-only face))))))
 
 ;;;; Moving by lines
 

@@ -38,6 +38,27 @@
     (and (stringp key) (<= 1 (length key) 128)
          (string-match-p "\\`[-A-Za-z0-9._:]+\\'" key))))
 
+(ert-deftest romacs-agent-research-view-stays-on-results ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (romacs-agent-research-mode)
+      (let ((first (make-string 64 ?a)) (last (make-string 64 ?b)))
+        (romacs-agent-research-view--draw
+         (list :items (vector (list :id first :kind "finding" :excerpt "One")
+                              (list :id last :kind "finding" :excerpt "Two"))))
+        (let (rows)
+          (pcase-dolist (`(,start ,key) '((2 "C-p") (3 "C-n") (3 "<down>") (3 "M-<") (2 "M->") (3 click)))
+            (goto-char (point-min))
+            (forward-line (1- start))
+            (if (eq key 'click)
+                (execute-kbd-macro (vector `(mouse-1 (,(selected-window) 3 (0 . 0) 0 nil 3))))
+              (execute-kbd-macro (kbd key)))
+            (push (and (seq-some (lambda (ov) (overlay-get ov 'romacs-block)) (overlays-at (point)))
+                       (line-number-at-pos))
+                  rows))
+          (should (equal (nreverse rows) '(2 3 3 2 3 2))))))))
+
 (ert-deftest romacs-agent-research-view-link-follows-the-row ()
   (require 'romacs-link-commands)
   (require 'org)
@@ -49,8 +70,12 @@
        (funcall done (list :project "original"
                            :items (vector (list :id id :kind "finding" :excerpt "One")
                                           (list :id other :kind "finding" :excerpt "Two"))) nil)
+       ;; If no post-command hook ran between the two commands, n starts on the heading.
+       (romacs-agent-research-test--key "M-<")
+       (romacs-agent-research-test--key "n")
+       (should (equal id (get-text-property (point) 'romacs-research-id)))
        (dolist (move (list (cons "p" id) (cons "n" other) (cons "n" other) (cons "p" id)))
-         (romacs-agent-research-test--key (car move))
+         (execute-kbd-macro (kbd (car move)))
          (should (equal (get-text-property (point) 'romacs-research-id) (cdr move))))
        (search-forward "Two")
        (romacs-link-copy)
@@ -272,6 +297,10 @@
        (should-not truncate-lines)
        (should-not (local-variable-p 'cursor-type))
        (should (equal cursor-type (default-value 'cursor-type)))
+       (execute-kbd-macro (kbd "M->"))
+       (should (eobp))
+       (execute-kbd-macro (kbd "M-<"))
+       (should (bobp))
        (romacs-agent-research-test--key "e" "decision" "Repeat" "trace")
        (let ((first-key (plist-get sent :requestId)))
          (should (romacs-agent-research-test--valid-request-id-p first-key))
