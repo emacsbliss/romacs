@@ -10,9 +10,10 @@ function cell of a symbol the code names: `cl-letf' and `cl-letf*' of a
 macro's backquoted template is. One whose symbol is computed is `dynamic': the
 census counts it, and no check judges it.
 
-A symbol belongs to the file of lisp/ that defines it (`owners', from
-tools/lib/ert_index.py), as a function rather than a structure or variable, so a primitive or a test's own function belongs to
-none. What a change adds since its merge-base with ROMACS_BASE (default beta)
+A symbol belongs to the file of lisp/ that defines it as a function (`owners'),
+those a structure or class makes for itself among them. A variable, a primitive or a test's own function belongs to none.
+
+What a change adds since its merge-base with ROMACS_BASE (default beta)
 is counted by symbol over the ERT files it touches: a test that moves adds
 nothing. No record is kept in the tree.
 
@@ -50,8 +51,15 @@ MARK = re.compile(r'\bSMELL\(test-stub\):[ \t]*\S')
 DECLARE = 'declare it with `;; SMELL(test-stub): reason` in the comment lines directly above it'
 NAMING = frozenset(('fset', 'defalias', 'advice-add'))  # Their first argument is the symbol itself.
 style = lisp_functions.style
-# The definitions of a function itself. A method, structure or variable of the name is no owner before one.
-FUNCTIONS = (style.DEFINERS - {'cl-defmethod'}) | {'defalias'}
+STRUCT, CLASS, METHOD = 'cl-defstruct', 'defclass', 'cl-defmethod'
+ALIASES = ('defalias', 'define-obsolete-function-alias')  # Their name is quoted.
+# The forms that define functions.
+DEFINERS = style.DEFINERS | {
+    STRUCT, CLASS, *ALIASES, 'define-generic-mode', 'define-skeleton', 'evil-define-command', 'evil-define-motion',
+    'evil-define-operator', 'evil-define-text-object'}
+# Those tools/lib/ert_index.py does not name: a file with one that makes several is always read.
+MAKERS = (f'({STRUCT}', f'({CLASS}')
+UNINDEXED = re.compile(r"\((?:define-obsolete-function-alias|define-skeleton)\s+'?([^\s()]+)")
 
 
 class Stub(NamedTuple):
@@ -144,25 +152,97 @@ def private(name):
     return '--' in name
 
 
-def functions(text):
-    """The symbols the Lisp TEXT defines as functions."""
-    found = (ert_index.definition(how, form.kids) for top in style.read(text) for form in forms(top)
-             if (how := ert_index.call_head(form)) in FUNCTIONS)
-    return {name.removeprefix("#'") for name in found if name}
+class Struct(NamedTuple):
+    """What a `cl-defstruct' form makes functions of. PREDICATE is '' for the default one."""
+    parent: str | None
+    slots: tuple[str, ...]
+    prefix: str
+    made: tuple[str, ...]  # Its constructors and copier.
+    predicate: str
+    typed: bool  # A list or vector, which has a predicate only when NAMED.
+    named: bool
+
+
+def constructors(name, given):
+    """The constructors of the structure NAME, GIVEN the arguments of each `:constructor' option."""
+    renamed = [made for made, *arguments in given if not arguments]  # With arguments it is one more.
+    added = [made for made, *arguments in given if arguments]
+    return [made for made in ((renamed or [f'make-{name}'])[-1], *added) if made != 'nil']
+
+
+def struct(form):
+    """(name, Struct) of the `cl-defstruct' FORM."""
+    named = form.kids[1]
+    name, options = (named.kids[0].text, named.kids[1:]) if named.kids else (named.text, ())
+    given = {}
+    for key, *arguments in ([kid.text for kid in option.kids] or [option.text] for option in options):
+        given.setdefault(key, []).extend([arguments] if arguments else [])
+
+    def last(key, default):
+        return given[key][-1][0] if given.get(key) else default
+
+    prefix, copier = last(':conc-name', f'{name}-'), last(':copier', f'copy-{name}')
+    return name, Struct(last(':include', None), tuple((slot.kids[0] if slot.kids else slot).text
+                                                      for slot in form.kids[2:] if slot.kind != 'string'),
+                        '' if prefix == 'nil' else prefix,
+                        (*constructors(name, given.get(':constructor', ())), *([copier] if copier != 'nil' else [])),
+                        last(':predicate', ''), ':type' in given, ':named' in given)
+
+
+def struct_functions(name, made, structs):
+    """The functions the Struct MADE of NAME defines, its parents looked up in STRUCTS."""
+    line, parent = [made], structs.get(made.parent)
+    while parent and parent not in line:
+        line.append(parent)
+        parent = structs.get(parent.parent)
+    named = any(each.named for each in line) or not any(each.typed for each in line)
+    predicate = {'': f'{name}-p', 'nil': f'cl--struct-{name}-p'}.get(made.predicate, made.predicate)
+    return {*made.made, *([predicate] if named else []), *(made.prefix + slot for each in line for slot in each.slots)}
+
+
+def class_functions(name, form):
+    """The functions the `defclass' FORM of NAME defines."""
+    slots = [slot.kids for slot in (form.kids[3].kids if len(form.kids) > 3 else ())]
+    return [name, f'{name}-p', *(value.text for slot in slots for key, value in zip(slot, slot[1:])
+                                 if key.text in (':accessor', ':reader', ':writer'))]
+
+
+def definitions(text):
+    """({function: its definer}, {structure: Struct}) of the Lisp TEXT, a method the least of definers."""
+    found, structs = {}, {}
+    for how, form in ((ert_index.call_head(form), form) for top in style.read(text) for form in forms(top)):
+        if how not in DEFINERS or len(form.kids) < 2:
+            continue
+        named = form.kids[1].kids[0] if how == STRUCT and form.kids[1].kids else form.kids[1]
+        name = symbol(named) if how in ALIASES else named.text if named.kind == 'atom' and not named.prefix else None
+        if name and how == STRUCT:
+            structs.update([struct(form)])
+        elif name and how == CLASS:
+            found.update(dict.fromkeys(class_functions(name, form), CLASS))
+        elif name and len(form.kids) > 2 and found.get(name, METHOD) == METHOD:
+            found[name] = how
+    return found, structs
 
 
 def owners(root, names):
-    """{symbol of NAMES: the file of lisp/, from ROOT, that defines it}, generated files aside. Of
-    several files the first that defines it as a function has it, else the first."""
-    generated, places = lisp_layout.generated_files(root), {}
+    """{function of NAMES: the file of lisp/, from ROOT, that defines it}, generated files aside. Of several
+    files the first has it that defines it by itself, else as a part of a structure, else as a method."""
+    generated, read = lisp_layout.generated_files(root), {}
     for path, info in ert_index.index_root(root / 'lisp', include_symbols=False).items():
-        if (place := path.relative_to(root).as_posix()) not in generated:
-            for name in names & {each.removeprefix("#'") for each in info.definitions}:
-                places.setdefault(name, []).append(place)
-    defined = {place: functions(lisp_functions.read_file(root / place))
-               for place in {place for files in places.values() if len(files) > 1 for place in files}}
-    return {name: min(files, key=lambda place: (name not in defined.get(place, ()), place))
-            for name, files in places.items()}
+        place, text = path.relative_to(root).as_posix(), lisp_functions.read_file(path)
+        named = {name.removeprefix("#'") for name in info.definitions}.union(UNINDEXED.findall(text))
+        if place not in generated and (names & named or any(maker in text for maker in MAKERS)):
+            read[place] = definitions(text)
+    structs = {name: made for _, own in read.values() for name, made in own.items()}
+    ranked = [(name, (2 if how == METHOD else 0, place)) for place, (found, _) in read.items()
+              for name, how in found.items()]
+    ranked += [(name, (1, place)) for place, (_, own) in read.items() for of, made in own.items()
+               for name in struct_functions(of, made, structs)]
+    best = {}
+    for name, rank in ranked:
+        if name in names:
+            best[name] = min(rank, best.get(name, rank))
+    return {name: place for name, (_, place) in best.items()}
 
 
 def under(path, places):
@@ -275,11 +355,23 @@ def arguments():
     return parser.parse_args()
 
 
+def named_paths(root, commit, paths):
+    """PATHS from ROOT, and those of them neither its tree nor COMMIT has."""
+    places = [os.path.relpath(Path(root, path), root) for path in paths]
+    return places, [place for place in places if place.startswith('..') or not (
+        Path(root, place).exists() or git_changes.resolves(root, f'{commit}:{place}'))]
+
+
 def main():
     args = arguments()
     if args.command == 'check':
         commit = git_changes.merge_base(args.root, args.base)
-        found = held_to_base(args.root, commit, (*STRICT_PATHS, *args.strict_paths))
+        strict, missing = named_paths(Path(args.root).resolve(), commit, args.strict_paths)
+        if missing:
+            print(f'test_stub_ratchet: --strict-paths: no {", ".join(missing)} in the tree or its merge-base',
+                  file=sys.stderr)
+            return 2
+        found = held_to_base(args.root, commit, (*STRICT_PATHS, *strict))
         for finding in found:
             print(f'test_stub_ratchet: {finding}', file=sys.stderr)
         return int(any(finding.startswith(f'{STRICT}:') for finding in found))
