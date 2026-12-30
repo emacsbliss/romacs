@@ -218,6 +218,8 @@
       (push '("@zero" "file") rows)
       (romacs-agent-complete-refresh)
       (check 2)
+      (with-current-buffer menu
+        (should (string-search "@two   file" (buffer-string))))
       (should (equal (car (romacs-capf--candidate)) "@two"))
       (setq rows (butlast rows))
       (romacs-agent-complete-refresh)

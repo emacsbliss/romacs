@@ -693,27 +693,24 @@ Beyond moving point, FUN should not modify the current buffer."
   (let* ((end (completion-preview--get 'completion-preview-end))
          (aft (completion-preview--get 'after-string))
          (eoc (+ end (length aft))))
-    ;; Keep region active, if it is already.  This lets commands that
-    ;; call this function interact correctly with `shift-select-mode'.
-    (let ((deactivate-mark nil))
-      ;; Partially insert current completion candidate.
+    ;; Keep the region active for shift selection.
+    (let ((deactivate-mark nil) kept)
       (catch 'abort-atomic-change
-        (atomic-change-group
-          (let ((change-group (prepare-change-group)))
-            (save-excursion
-              (goto-char end)
-              ;; Temporarily insert the full completion candidate.
-              (insert-and-inherit (substring-no-properties aft)))
-            ;; Set point to the end of the prefix that we want to keep.
-            (apply fun args)
-            (unless (< end (point))
-              ;; Point didn't advance into the completion, so abort change
-              ;; to avoid littering `buffer-undo-list' with a nop entry.
-              (throw 'abort-atomic-change nil))
-            ;; Delete the rest.
-            (delete-region (min (point) eoc) eoc)
-            ;; Combine into one change group.
-            (undo-amalgamate-change-group change-group)))))
+        (unwind-protect
+            (atomic-change-group
+              (let ((change-group (prepare-change-group)))
+                (save-excursion
+                  (goto-char end)
+                  (insert-and-inherit (substring-no-properties aft)))
+                (apply fun args)
+                ;; Roll back an empty move without leaving a no-op undo entry.
+                (unless (< end (point)) (throw 'abort-atomic-change nil))
+                (delete-region (min (point) eoc) eoc)
+                (undo-amalgamate-change-group change-group)
+                (setq kept t)))
+          ;; Rollback advances the tick even when motion signalled.
+          (when (and (not kept) completion-preview--overlay)
+            (overlay-put completion-preview--overlay 'revision (buffer-chars-modified-tick))))))
     ;; Cleanup.
     (cond
      ;; If we kept the entire completion candidate, call :exit-function.
@@ -735,9 +732,7 @@ Beyond moving point, FUN should not modify the current buffer."
                     (point)
                     (completion-preview--propertize-for-mouse
                      (substring aft (- (point) end))))
-                   'completion-preview-end (point)))
-     ;; If we kept nothing, do nothing.
-     )))
+                   'completion-preview-end (point))))))
 
 (defun completion-preview-insert-word (&optional n)
   "Insert the first N words of the current completion preview candidate.
