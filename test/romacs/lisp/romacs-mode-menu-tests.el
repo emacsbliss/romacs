@@ -225,14 +225,19 @@
       (should (equal (keymap-popup--display-key (keymap-popup-alias-key keys)) (car keys))))))
 
 (ert-deftest romacs-mode-menu-mail-question-mark-opens-the-users-menu ()
-  (require 'romacs-mail-home)
-  (with-temp-buffer
-    (romacs-mail-home-mode)
-    (let ((romacs-mode-menu--modes (romacs-menu-registry-make)) menu)
-      (romacs-mode-menu-register major-mode (define-keymap "z" #'ignore))
-      (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
-        (call-interactively (key-binding "?")))
-      (should (eq (keymap-lookup menu "z") 'ignore)))))
+  (require 'romacs-mail-send)
+  (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))
+  (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode
+                  romacs-mail-show-mode romacs-mail-compose-minor-mode))
+    (ert-info ((symbol-name mode))
+      (with-temp-buffer
+        (let ((compose (eq mode 'romacs-mail-compose-minor-mode))
+              (romacs-mode-menu--modes (romacs-menu-registry-make)) menu)
+          (if compose (progn (message-mode) (romacs-mail-compose-minor-mode 1)) (funcall mode))
+          (romacs-mode-menu-register mode (define-keymap "z" #'ignore))
+          (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
+            (call-interactively (key-binding (kbd (if compose "C-c ?" "?")))))
+          (should (eq (keymap-lookup menu "z") 'ignore)))))))
 
 (ert-deftest romacs-mode-menu-mail-home-uses-the-headers-keys ()
   (require 'romacs-mail-home)
@@ -252,12 +257,12 @@
             (should (equal (plist-get state :docstring) "Mail"))
             (should (equal (plist-get state :exit-key) "C-g"))
             (should (string-search "? keys" header))
-            (should (string-search (concat key " refresh · U sync") header))
+            (should (string-search (concat key " refresh · G sync") header))
             (should (string-search (concat key "  Refresh") text))
-            (should (string-search "U  Sync" text))
-            (should-not (string-match-p "=  Refresh\\|G  Sync" text))
+            (should (string-search "G  Sync" text))
+            (should-not (string-match-p "=  Refresh\\|U  Sync" text))
             (should (eq (keymap-lookup menu "=") 'romacs-mail-home-refresh))
-            (should (eq (keymap-lookup menu "G") 'romacs-mail-sync))))))))
+            (should (eq (keymap-lookup menu "U") 'romacs-mail-sync))))))))
 
 (defvar calendar-pick-function)
 

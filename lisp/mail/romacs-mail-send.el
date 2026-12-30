@@ -89,7 +89,7 @@ Named as `message-romacs-mail-replied-id', to reach the send buffer too.")
 
 (defconst romacs-mail-send--header-hints
   '(message-send-and-exit mml-attach-file message-kill-buffer
-    (romacs-mail-compose-minor-mode-map-popup . "help"))
+    (romacs-mail-compose-minor-mode-map-popup . "keys"))
   "Commands the compose header line names as space permits, in order.")
 
 (defconst romacs-mail-send--face-remaps
@@ -317,6 +317,8 @@ in place of text a stretch is not drawn, but its characters, with gaps."
   "C-c RET s p" ("Sign PGP" mml-secure-message-sign-pgpmime)
   "C-c RET c p" ("Encrypt PGP" mml-secure-message-encrypt-pgpmime))
 
+;; Keep the launcher and its key, but honor a registered Compose menu.
+(defalias 'romacs-mail-compose-minor-mode-map-popup #'romacs-mode-menu)
 (put 'romacs-mail-compose-minor-mode-map-popup 'command-modes
      '(romacs-mail-compose-minor-mode))
 

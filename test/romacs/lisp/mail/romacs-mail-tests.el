@@ -2130,7 +2130,7 @@ clean Cc, and point on a dedicated blank reply line."
                   (should (string-match-p "Reply all" (substring-no-properties (romacs-mail-send--header-line))))
                   (should (string-match-p "C-c C-c" (substring-no-properties (romacs-mail-send--header-line))))
                   (romacs-mail-tests--draft-header-steps)
-                  (should (string-match-p "C-c \\? help"
+                  (should (string-match-p "C-c \\? keys"
                                           (substring-no-properties
                                            (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted))))
                   ;; Printable ASCII keys (including `h') must self-insert, never open the popup.
