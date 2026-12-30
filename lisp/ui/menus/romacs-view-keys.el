@@ -32,9 +32,10 @@ mode inherits the nearest registration unless it sets its own header."
 
 (defun romacs-view-keys--room (columns status-width taken)
   "Room for hints in COLUMNS beside STATUS-WIDTH and TAKEN indicator columns."
-  ;; Match pane_header/cut.rs embedded_name_budget and render.rs PROCESS_MAX.
+  ;; Match pane_header/cut.rs embedded_name_budget and process_budget.
+  ;; A status reaching half the pane already leaves no hint room below 80.
   ;; Leave two columns between tab and status, and two before the hints.
-  (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 24 status-width) taken 4)))
+  (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 40 status-width) taken 4)))
 
 (defun romacs-view-keys--hints (keys room)
   "Keep the last hint, the menu, as long as it fits in ROOM."
@@ -44,6 +45,18 @@ mode inherits the nearest registration unless it sets its own header."
          (actions (romacs-key-hints (butlast keys) 'romacs-ui-muted limit)))
     (if (and room (> (string-width menu) room)) ""
       (string-join (delete "" (list actions menu)) gap))))
+
+(defvar compilation-locs)
+
+(defun romacs-view-keys--build (keys)
+  "Offer actions from KEYS that apply to the build so far."
+  (let* ((proc (get-buffer-process (current-buffer)))
+         (running (and proc (process-live-p proc)))
+         (omit (unless (and (hash-table-p compilation-locs) (> (hash-table-count compilation-locs) 0))
+                 '(compile-goto-error grep-change-to-grep-edit-mode))))
+    (when running (push 'recompile omit))
+    (let ((actions (if omit (seq-remove (lambda (key) (memq (car key) omit)) keys) keys)))
+      (if running (cons '(kill-compilation . "stop") actions) actions))))
 
 (defun romacs-view-keys--header ()
   ;; Wdired changes the mode and map in place.
@@ -56,7 +69,8 @@ mode inherits the nearest registration unless it sets its own header."
                            ;; Selection icon, spaces and a count like "2L 39c".
                            (if (region-active-p) 10 0))
                       0))))
-           (hints (romacs-view-keys--hints keys room)))
+           (actions (if (eq (caar keys) 'compile-goto-error) (romacs-view-keys--build keys) keys))
+           (hints (romacs-view-keys--hints actions room)))
       (unless (equal hints "")
         (romacs-key-hint-escape-percent hints)))))
 

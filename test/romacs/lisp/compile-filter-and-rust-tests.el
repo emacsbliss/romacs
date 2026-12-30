@@ -60,10 +60,10 @@
   (with-temp-buffer
     (compilation-mode)
     (let ((noninteractive nil) (compilation--start-time (float-time)))
-      (setq-local compilation-mode-line-errors '("E=" (:eval (number-to-string compilation-num-errors-found)))
+      (setq-local compilation-mode-line-errors '("E=" (:eval (number-to-string compilation-num-errors-found)) " 100%%")
                   compilation-num-errors-found 2)
       (compilation-handle-exit 'exit 1 "failed")
-      (should (string-search "E=2" (format-mode-line mode-line-process nil nil (current-buffer))))
+      (should (string-search "E=2 100%" (format-mode-line mode-line-process nil nil (current-buffer))))
       (setq compilation-num-errors-found 3)
       (should (string-search "E=3" (format-mode-line mode-line-process nil nil (current-buffer)))))))
 
@@ -141,6 +141,8 @@
                    (concat (make-string 8192 ?Θ) "\na.c:2:2:"))
           (should (= compilation-num-warnings-found 1))
           (should (zerop compilation-num-errors-found))
+          (let ((noninteractive nil))
+            (should (equal (format-mode-line mode-line-process nil nil buffer) "running · 1 warning")))
           (delete-region (process-mark proc) (point-max))
           (funcall (process-filter proc) proc " warning: last")
           (should (= compilation-num-warnings-found 1))

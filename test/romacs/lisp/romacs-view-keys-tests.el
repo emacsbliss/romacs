@@ -45,14 +45,42 @@
         (setq-default header-line-format saved)))))
 
 (ert-deftest romacs-view-keys-room-beside-status ()
-  ;; The 18-column tab floor, a full status, and the 24-column cap.
+  ;; The 18-column tab floor, a full status, and the 40-column cap.
   (should (= (romacs-view-keys--room 29 8 0) 0))
   (should (= (romacs-view-keys--room 30 8 0) 0))
   (should (= (romacs-view-keys--room 31 8 0) 1))
   (should (= (romacs-view-keys--room 60 23 0) 5))
   (should (= (romacs-view-keys--room 60 24 0) 4))
-  (should (= (romacs-view-keys--room 60 25 0) 4))
+  (should (= (romacs-view-keys--room 60 25 0) 3))
+  (should (= (romacs-view-keys--room 100 39 0) 9))
+  (should (= (romacs-view-keys--room 100 40 0) 8))
+  (should (= (romacs-view-keys--room 100 41 0) 8))
   (should (= (romacs-view-keys--room 85 19 18) 4)))
+
+(ert-deftest romacs-view-keys-compile-actions-follow-output ()
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((proc (make-pipe-process :name "build" :buffer (current-buffer)
+                                   :sentinel #'ignore :noquery t)))
+      (unwind-protect
+          (progn
+            (should-not (string-search "open" (romacs-view-keys--header)))
+            (should (string-search "C-c C-k stop" (romacs-view-keys--header)))
+            (compilation-filter proc "main.c:4:2: warning: missing return\n")
+            (should (string-search "open" (romacs-view-keys--header))))
+        (delete-process proc))
+      (should-not (string-search "stop" (romacs-view-keys--header)))
+      (should (string-search "again" (romacs-view-keys--header))))))
+
+(ert-deftest romacs-view-keys-grep-needs-a-match-to-edit ()
+  (require 'grep)
+  (with-temp-buffer
+    (grep-mode)
+    (should-not (string-search "edit" (romacs-view-keys--header)))
+    (let ((inhibit-read-only t))
+      (insert "main.c:4:return 0;\n")
+      (compilation--ensure-parse (point-max)))
+    (should (string-search "edit" (romacs-view-keys--header)))))
 
 (ert-deftest romacs-view-keys-compile-fits-beside-status ()
   (save-window-excursion
@@ -60,6 +88,9 @@
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (compilation-mode)
+      (let ((inhibit-read-only t))
+        (insert "main.c:4:2: error: missing return\n")
+        (compilation--ensure-parse (point-max)))
       (setq-local mode-line-process "1 error · 1 warning")
       ;; Batch windows have no embedded header.
       (cl-letf (((symbol-function 'window-header-line-height) (lambda () 0)))

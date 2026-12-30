@@ -82,6 +82,7 @@
   dired-hide-details-mode "Toggle file details"
   dired-sort-toggle-or-edit "Change sort order"
   revert-buffer "Refresh listing"
+  quit-window "Close"
   :group "Subdirs & WDired"
   dired-maybe-insert-subdir "Insert subdirectory"
   dired-hide-subdir "Toggle subdirectory"
@@ -107,11 +108,12 @@
   ibuffer-do-sort-by-alphabetic "Sort by name"
   ibuffer-do-sort-by-recency "Sort by recency"
   ibuffer-jump-to-filter-group "Jump to group"
-  :group "Navigate"
+  :group "List"
   ibuffer-visit-buffer "Visit buffer"
   ibuffer-visit-buffer-other-window "Visit other window"
   ibuffer-jump-to-buffer "Jump to buffer"
-  ibuffer-update "Refresh buffer list")
+  ibuffer-update "Refresh buffer list"
+  quit-window "Close")
 (defvaralias 'romacs-menus-ibuffer-map 'ibuffer-mode-map
   "Curated menu on the Ibuffer keymap.")
 
@@ -150,11 +152,12 @@
   :group "Recompile & Stop"
   recompile ("Run compilation again" :c-u "Edit compile command")
   kill-compilation "Stop compilation"
-  :group "Filter & View"
+  :group "List"
   next-error-follow-minor-mode "Toggle source following"
   compilation-next-file "Next diagnostic file"
   compilation-previous-file "Previous diagnostic file"
-  scroll-up-command "Scroll output forward")
+  scroll-up-command "Scroll output forward"
+  quit-window "Close")
 (defvaralias 'romacs-menus-compilation-map 'compilation-mode-map
   "Curated menu on the Compilation keymap.")
 
@@ -169,11 +172,12 @@
   :group "Search & Rerun"
   recompile ("Run search again" :c-u "Edit search command")
   kill-compilation "Stop search"
-  :group "View"
+  :group "List"
   compilation-next-file "Next matching file"
   compilation-previous-file "Previous matching file"
   next-error-follow-minor-mode "Toggle source following"
-  grep-change-to-grep-edit-mode "Edit matching lines")
+  grep-change-to-grep-edit-mode "Edit matching lines"
+  quit-window "Close")
 (defvaralias 'romacs-menus-grep-map 'grep-mode-map
   "Curated menu on the Grep keymap.")
 
@@ -185,9 +189,10 @@
   occur-prev "Previous match"
   occur-mode-goto-occurrence "Jump to match"
   occur-mode-goto-occurrence-other-window "Jump in other window"
-  :group "Edit & Rerun"
+  :group "List"
   occur-edit-mode "Edit matching lines"
-  revert-buffer "Refresh matches")
+  revert-buffer "Refresh matches"
+  quit-window "Close")
 (defvaralias 'romacs-menus-occur-map 'occur-mode-map
   "Curated menu on the Occur keymap.")
 
@@ -207,7 +212,8 @@
   :group "View"
   scroll-up-command "Scroll help forward"
   scroll-down-command "Scroll help backward"
-  help-customize "Customize this option")
+  help-customize "Customize this option"
+  quit-window "Close")
 (defvaralias 'romacs-menus-help-mode-map 'help-mode-map
   "Curated menu on the Help keymap.")
 

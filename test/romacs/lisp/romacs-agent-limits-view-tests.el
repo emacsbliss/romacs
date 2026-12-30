@@ -66,10 +66,10 @@ in a private state root: claude2 spent with its token lapsed, claude at
     (should (eq (get-text-property 0 'face full) 'romacs-agent-limits-full)))
   ;; A tick on the stroke takes its colour; on the track, its own.
   (let ((on (romacs-agent-limits-bar 0.6 10 0.3)))
-    (should (equal (romacs-agent-limits-view-tests--text on) "▅▅▅⡇▅▅╌╌╌╌"))
+    (should (equal (romacs-agent-limits-view-tests--text on) "▅▅▅┋▅▅╌╌╌╌"))
     (should (eq (get-text-property 3 'face on) 'romacs-agent-limits-ok)))
   (let ((past (romacs-agent-limits-bar 0.2 10 0.5)))
-    (should (equal (romacs-agent-limits-view-tests--text past) "▅▅╌╌╌⡇╌╌╌╌"))
+    (should (equal (romacs-agent-limits-view-tests--text past) "▅▅╌╌╌┋╌╌╌╌"))
     (should (eq (get-text-property 5 'face past) 'romacs-agent-limits-tick)))
   ;; Thresholds: room, nearly used, used up.
   (should (equal (mapcar #'romacs-agent-limits--level-face '(0.5 0.8 1.0))
@@ -118,7 +118,7 @@ in a private state root: claude2 spent with its token lapsed, claude at
           (should (eq (get-text-property (string-match "▅" spent) 'face spent) 'romacs-agent-limits-track)))
         ;; 95% of its session, its time a fifth gone: ahead of its pace.
         (let ((hot (line '(window "claude" "five_hour"))))
-          (should (string-match-p "Session +[▅╌⡇]+  95%  ⠉  1h · [0-9:]+\\'" hot))
+          (should (string-match-p "Session +[▅╌┋]+  95%  ▔  1h · [0-9:]+\\'" hot))
           (should (equal (get-text-property (+ 6 romacs-agent-limits--label-width 2) 'face hot)
                          'romacs-agent-limits-warn)))
         (should (string-match-p "Codex   1/1 with room   mean  Weekly [▅╌]+ 41%" (line '(harness codex))))
@@ -157,7 +157,7 @@ in a private state root: claude2 spent with its token lapsed, claude at
                 (should (timerp romacs-agent-limits--soon))
                 (timer-event-handler romacs-agent-limits--soon)
                 (should (= drawn 1))
-                (should (string-match-p "Session +[▅╌⡇]+  40%" (buffer-string))))
+                (should (string-match-p "Session +[▅╌┋]+  40%" (buffer-string))))
             (advice-remove 'romacs-agent-limits--redraw 'count))
           ;; Point on an account: its sessions, or how to start one.
           (goto-char (point-min))

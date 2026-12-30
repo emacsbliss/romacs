@@ -63,7 +63,7 @@ is non-nil."
   "Face for idle terminal status badges in `romacs-term-attention-mode'."
   :group 'romacs-term-attention)
 
-(defconst romacs-term-attention-buffer-name "*romacs-term-attention*"
+(defconst romacs-term-attention-buffer-name "*Terminals*"
   "Buffer name for the terminal attention dashboard.")
 
 (defvar-local romacs-term-attention-state nil
@@ -382,12 +382,12 @@ session, also invoke `romacs-notify'."
   (propertize "No live terminals." 'face 'romacs-term-attention-detail))
 
 (defun romacs-term-attention--redraw (&optional _refresh)
-  "Redraw `*romacs-term-attention*' with all live terminals sorted by urgency."
+  "Redraw `*Terminals*' with all live terminals sorted by urgency."
   (romacs-list-render (current-buffer)
                       (mapcar #'romacs-term-attention--make-row (romacs-term-attention-entries))))
 
 (defun romacs-term-attention--redraw-if-open (&rest _)
-  "Redraw `*romacs-term-attention*' while a window has it.
+  "Redraw `*Terminals*' while a window has it.
 The list draws itself anew when a window shows it again."
   (when-let* ((buf (get-buffer romacs-term-attention-buffer-name))
               ;; A hidden frame's window too: showing that frame draws nothing.
@@ -436,7 +436,7 @@ Honors the terminal buffer's kill confirmation when its process is running."
   "k" #'romacs-term-attention-kill
   "q" #'quit-window)
 
-(define-derived-mode romacs-term-attention-mode romacs-list-mode "Term-Attention"
+(define-derived-mode romacs-term-attention-mode romacs-list-mode "Terminals"
   "Major mode listing live Romacs terminals sorted by attention urgency.
 \\{romacs-term-attention-mode-map}"
   :interactive nil
@@ -465,7 +465,7 @@ attention."
 
 ;;;###autoload
 (defun romacs-term-attention-list ()
-  "Display `*romacs-term-attention*' listing all live terminals by urgency."
+  "Display `*Terminals*' listing all live terminals by urgency."
   (interactive)
   (let ((buf (get-buffer-create romacs-term-attention-buffer-name)))
     (with-current-buffer buf
