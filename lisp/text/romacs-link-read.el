@@ -121,13 +121,17 @@ A stored TARGET is a pair of link and title, a type is a string."
       (complete-with-action action rows string predicate))))
 
 (defun romacs-link-read--matches (rows types directory input)
-  "Match INPUT in ROWS, preferring literals in TYPES or DIRECTORY."
-  (let ((literal (romacs-link-read--literal-p input types directory)))
-    (setq-local romacs-complete-preselect (if literal 'prompt 'first))
-    ;; Only now do we know that a bare title names a file.  Keep the
-    ;; stored row selectable without probing every title on entry.
-    (when-let* ((row (and literal (assoc input rows))) ((consp (nth 3 row))))
-      (setcar row (romacs-link-read--label (concat input " (stored)") rows))))
+  "Match INPUT in ROWS, preferring a picker prefix over a bare local name."
+  (let* ((picker (unless (or (string-empty-p input) (string-match-p "[./]" input))
+                   (cl-loop for (name _ _ target) in rows
+                            when (and (stringp target) (string-prefix-p input name t))
+                            return name)))
+         (literal (romacs-link-read--literal-p input types (unless picker directory))))
+    ;; Completion promotes the default and exact matches ahead of other rows.
+    (when-let* ((row (and (or literal picker) (assoc input rows))) ((consp (nth 3 row))))
+      (setcar row (romacs-link-read--label (concat input " (stored)") rows)))
+    (setq-local romacs-complete-preselect (if literal 'prompt 'first)
+                minibuffer-default (or picker (and (consp (nth 3 (car rows))) (caar rows)))))
   (let ((text (downcase input)))
     (cl-loop for (name _ _ target) in rows
              when (or (string-search text (downcase name))

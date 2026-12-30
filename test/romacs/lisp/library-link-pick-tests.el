@@ -304,6 +304,19 @@
                     (current-local-map)))
     (add-hook 'pre-command-hook #'romacs-complete--prepare nil t)))
 
+(ert-deftest library-link-pick-org-image ()
+  "An unwanted description turns an inline image into a text link."
+  (library-ui-tests--with nil
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (let ((default-directory (file-name-directory library-database))
+          (org-stored-links nil))
+      (write-region "" nil "img.png" nil 'silent)
+      (dolist (keys '("C-c C-l file:img.png RET RET" "C-c C-l File RET img.png RET RET"))
+        (execute-kbd-macro (kbd keys))
+        (should (equal (buffer-string) "[[file:img.png]]"))
+        (erase-buffer)))))
+
 (ert-deftest library-link-pick-relative-path ()
   "A stored guide must not replace a path or a fragment matching its title."
   (library-ui-tests--with nil
@@ -323,8 +336,8 @@
       (erase-buffer)
       (org-mode)
       (push '("https://unrelated.test" "notes.org") org-stored-links)
-      (execute-kbd-macro (kbd "C-c C-l notes.org RET C-e ! RET"))
-      (should (equal (buffer-string) "[[notes.org][notes.org!]]"))
+      (execute-kbd-macro (kbd "C-c C-l notes.org RET RET"))
+      (should (equal (buffer-string) "[[notes.org]]"))
       (erase-buffer)
       (execute-kbd-macro (kbd "C-c C-l notes.org C-n RET"))
       (should (equal (buffer-string) "[[https://unrelated.test][notes.org]]")))))
@@ -386,7 +399,13 @@
       (execute-kbd-macro (kbd "C-c C-l library: RET RET"))
       (should (equal (buffer-string)
                      (concat (apply #'concat (make-list 3 "[[https://a.test][Rust: ownership]] "))
-                             "[[WP:Emacs][wiki]] [[doc:index][manual]] [[library:" (library-ui-tests--id "demo:a") "][Atlas]]"))))))
+                             "[[WP:Emacs][wiki]] [[doc:index][manual]] [[library:" (library-ui-tests--id "demo:a") "][Atlas]]")))
+      (erase-buffer)
+      (let ((default-directory (file-name-directory library-database))
+            (org-stored-links '(("https://example.org" "Public library"))))
+        (make-directory "lib")
+        (execute-kbd-macro (kbd "C-c C-l lib RET RET"))
+        (should (equal (buffer-string) (format "[[library:%s][Atlas]]" (library-ui-tests--id "demo:a"))))))))
 
 (provide 'library-link-pick-tests)
 ;;; library-link-pick-tests.el ends here

@@ -2680,7 +2680,6 @@ METHOD defaults to the value of `org-link-file-path-type'."
 	(abbreviate-file-name (expand-file-name filename)))))))
 
 (autoload 'romacs-link-read "romacs-link-read")
-(declare-function romacs-link-read-file-name "romacs-link-read" (link))
 
 ;;;###autoload
 (defun org-insert-link (&optional complete-file link-location description)
@@ -2745,9 +2744,7 @@ non-interactively, don't allow editing the default description."
       (setq link (org-link-complete-file complete-file)))
      (t
       (pcase-let ((`(,target . ,title) (romacs-link-read)))
-        (setq link target picked title
-              desc (or desc title (cadr (assoc target org-stored-links))
-                       (romacs-link-read-file-name target)))
+        (setq link target picked title desc (or desc title (cadr (assoc target org-stored-links))))
         (unless (assoc link org-stored-links) (push link org-link--insert-history)))))
 
     (let (new-link)
