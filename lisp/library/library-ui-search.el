@@ -73,13 +73,10 @@ Else it stays, which is an answer too: no other style is asked."
        (cons (concat before after) (length before))))
     (_ (cons string point))))
 
-(defvar-local library-ui-search-suggest t "Whether to list words under the input.")
-
 (defun library-ui-search--all (string _table _pred point)
   "What may stand at POINT in STRING, whatever comes after it."
-  (when library-ui-search-suggest
-    (pcase (library-ui-search--ask string point)
-      (`(,beg ,_ ,(and candidates (pred consp))) (nconc (mapcar #'car candidates) beg)))))
+  (pcase (library-ui-search--ask string point)
+    (`(,beg ,_ ,(and candidates (pred consp))) (nconc (mapcar #'car candidates) beg))))
 
 (add-to-list 'completion-styles-alist
              '(library-ui-search library-ui-search--try library-ui-search--all
@@ -255,9 +252,10 @@ AT is where the cursor is in it while it is typed.  WIDTH and UNEVEN are
 
 ;;;; Typing it
 
-(defun library-ui-search-words ()
-  "The words offered at point in the search minibuffer."
-  (nth 2 (library-ui-search--ask (minibuffer-contents-no-properties) (- (point) (minibuffer-prompt-end)))))
+(defun library-ui-search-words (&optional bounds)
+  "Words offered at point.  With BOUNDS return (START END WORDS) in the input."
+  (let ((answer (library-ui-search--ask (minibuffer-contents-no-properties) (- (point) (minibuffer-prompt-end)))))
+    (if bounds answer (nth 2 answer))))
 
 (defun library-ui-search--typed-keys ()
   "The commands of this minibuffer to know where the cursor is, each with what

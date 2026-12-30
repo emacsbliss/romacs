@@ -15,7 +15,7 @@
 (require 'romacs-list-rows)
 (require 'romacs-truncate)
 
-(defvar-local library-ui-pick-commands nil "Function of an item returning picker commands, nil outside a picker.")
+(defvar-local library-ui-picking nil "Whether this screen is a link picker.")
 
 (defun library-ui-results-box (row)
   "The box of ROW when selected, its own: the row left glows a while.
@@ -158,7 +158,7 @@ out again, in a way that takes several times as long for each key."
                  (plist-get item :title) (max 10 (- end (string-width lead)))
                  (plist-get layout :words))))
     (library-ui-results--joined
-     lead (propertize title 'mouse-face 'highlight 'help-echo (if library-ui-pick-commands "Insert link" "Open"))
+     lead (propertize title 'mouse-face 'highlight 'help-echo (if library-ui-picking "Insert link" "Open"))
      (list (and place (cons (- place-end (string-width place)) place))
            (and year (cons year-at (library-ui--muted (number-to-string year))))
            (and chips (cons (+ year-at 7) chips))))))
@@ -208,14 +208,15 @@ out again, in a way that takes several times as long for each key."
   "The item of the row at point, or nil."
   (when-let* ((row (plist-get (romacs-list-row) :cells))) (and (vectorp row) (aref row 2))))
 
-(defun library-ui-results-count (stored held)
+(defun library-ui-results-count (stored held &optional all)
   "How many results there are, in words, or nil while nothing is known.
 STORED is the known count, nil or `recent' for the picker.  HELD is how many
-the list has, `romacs-list-rows-held''s: with more to come it says so."
+the list has.  ALL means the whole catalog in a picker."
   (pcase (if stored (cons stored t) held)
     ('nil nil)
     ('(recent . t) "recently opened")
-    ('(0 . t) "no results")
+    ((and `(,n . t) (guard all)) (format "%s %s" (romacs-grouped n) (if (= n 1) "item" "items")))
+    ('(0 . t) (unless library-ui-picking "no results"))
     ('(1 . t) "1 result")
     (`(,n . ,whole) (format "%s%s results" (romacs-grouped n) (if whole "" "+")))))
 

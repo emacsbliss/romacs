@@ -404,6 +404,14 @@ With prefix argument COPY, also copy the destination to the kill ring."
           (user-error "Cannot format valid Markdown link for %S" dest))
         escaped))))
 
+(defun romacs-markdown--read-link ()
+  "Read a link, keeping local Org file names as literal Markdown paths."
+  (pcase-let* ((`(,dest . ,title) (romacs-link-read))
+               (file (romacs-link-path "file" dest)))
+    (if (and file (not (string-prefix-p "//" file)) (not (file-remote-p file)))
+        (cons file (or title (file-name-nondirectory (directory-file-name file))))
+      (cons dest title))))
+
 (defun romacs-markdown-insert-link (&optional arg)
   "Insert a Markdown link, or edit the link at point (like Org `C-c C-l').
 When point is on a link in an editable buffer, prompt with its current
@@ -425,7 +433,7 @@ copy its destination)."
              (init-label (cond (link (nth 2 link))
                                (region (buffer-substring-no-properties (car region) (cdr region)))
                                (t "")))
-             (choice (unless link (romacs-link-read)))
+             (choice (unless link (romacs-markdown--read-link)))
              (dest (if link (read-string "Link: " init-dest) (car choice)))
              (label (if (cdr choice) (if region init-label (cdr choice))
                       (read-string "Description: " init-label))))

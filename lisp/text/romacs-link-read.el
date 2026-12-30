@@ -9,6 +9,10 @@
 (require 'ol)
 (require 'romacs-link)
 (require 'romacs-icons-roles)
+(require 'romacs-ui-card)
+(require 'url-parse)
+
+(defvar romacs-complete-preselect)
 
 (defconst romacs-link-read--names
   '(("library" "Library" library) ("id" "Note" library-paper)
@@ -37,6 +41,11 @@
                   (title (romacs-link-operation type :title)))
         (ignore-errors (org-string-nw-p (funcall title path))))))
 
+(defun romacs-link-read--literal-p (input types)
+  "Whether INPUT names a path or begins with a known prefix in TYPES."
+  (or (file-name-absolute-p input) (string-prefix-p "./" input) (string-prefix-p "../" input)
+      (member (or (car (romacs-link-split input)) input) types)))
+
 (defun romacs-link-read--rows (types)
   "Stored links and pickers in TYPES as (LABEL GROUP ICON TARGET) rows.
 A stored TARGET is a pair of link and title, a type is a string."
@@ -48,16 +57,27 @@ A stored TARGET is a pair of link and title, a type is a string."
                     (list label group (or (caddr (assoc type romacs-link-read--names)) 'text) target))))
       (dolist (type (romacs-link-read--pickers types))
         (let ((name (or (cadr (assoc type romacs-link-read--names)) (capitalize type))))
-          (push (row name type "Choose" type) kinds)))
+          (push (row name type "Link to" type) kinds)))
       (dolist (entry org-stored-links)
         (pcase-let* ((link (car entry)) (parts (romacs-link-split link))
                      (type (car parts)) (title (romacs-link-read--stored-title entry type (cdr parts)))
                      (name (string-clean-whitespace (substring-no-properties (or title link)))))
+          ;; A typed literal and the chosen label must have distinct answers.
+          (when (romacs-link-read--literal-p name types) (setq name (concat name " (stored)")))
           (push (row name type "Stored" (cons link title)) stored)))
       (nconc (nreverse stored) (nreverse kinds)))))
 
+(defun romacs-link-read--suffix (target)
+  "Show the host or file name of a stored TARGET at the right."
+  (or (when-let* (((consp target)) (link (car target))
+                  (note (if-let* ((file (romacs-link-path "file" link)))
+                            (file-name-nondirectory (directory-file-name file))
+                          (and (string-match-p "://" link) (url-host (url-generic-parse-url link))))))
+        (romacs-ui-at-right (propertize note 'face 'shadow) 1 2))
+      ""))
+
 (defun romacs-link-read--table (rows)
-  "Complete ROWS with their group headings and icons."
+  "Complete ROWS with their group headings, icons and origins."
   (lambda (string predicate action)
     (if (eq action 'metadata)
         `(metadata
@@ -67,15 +87,20 @@ A stored TARGET is a pair of link and title, a type is a string."
           (affixation-function
            . ,(lambda (names)
                 (mapcar (lambda (name)
-                          (let ((icon (caddr (assoc name rows))))
-                            (list name (concat (romacs-icon icon 'romacs-ui-accent) "  ") "")))
+                          (pcase-let ((`(,_ ,_ ,icon ,target) (assoc name rows)))
+                            (list name (concat (romacs-icon icon 'romacs-ui-accent) "  ")
+                                  (romacs-link-read--suffix target))))
                         names))))
-      ;; Flex completion can ask for all rows with an empty STRING even
-      ;; after a paste.  Never offer a fuzzy replacement for a literal.
-      (let ((input (if (minibufferp) (minibuffer-contents-no-properties) string)))
-        (unless (string-match-p (rx bos (or (seq alpha (* (any alnum "+.-")) ":")
-                                            "/" "~/" "./" "../")) input)
-          (complete-with-action action rows string predicate))))))
+      (complete-with-action action rows string predicate))))
+
+(defun romacs-link-read--matches (rows types input)
+  "Match INPUT in labels and stored URLs of ROWS, even for literal TYPES."
+  (setq-local romacs-complete-preselect (if (romacs-link-read--literal-p input types) 'prompt 'first))
+  (let ((text (downcase input)))
+    (cl-loop for (name _ _ target) in rows
+             when (or (string-search text (downcase name))
+                      (and (consp target) (string-search text (downcase (car target)))))
+             collect name)))
 
 (defun romacs-link-read--target (input rows types)
   "Resolve INPUT from ROWS, a bare prefix in TYPES, or a literal link."
@@ -93,12 +118,20 @@ A stored TARGET is a pair of link and title, a type is a string."
               (t (cons (read-string "Link: " (concat type ":")) nil))))))))
 
 (defun romacs-link-read ()
-  "Read (LINK . TITLE) for insertion.  A nil title invites a description."
+  "Read (LINK . TITLE) for insertion.  A nil title invites a description.
+Paths, known prefixes and URLs with known schemes select the prompt.
+Stored titles and destinations remain searchable even for literal input."
   (let* ((types (romacs-link-read--types))
          (rows (romacs-link-read--rows types))
          (org-link--history (append (mapcar #'car org-stored-links) org-link--insert-history))
-         (choice (org-completing-read "Insert link: " (romacs-link-read--table rows)
-                                      nil nil nil 'org-link--history (and org-stored-links (caar rows)))))
+         (matches (lambda (input _table _pred _point) (romacs-link-read--matches rows types input)))
+         (choice
+          (minibuffer-with-setup-hook
+              (lambda ()
+                (setq-local completion-styles-alist (cons (list 'romacs-link #'ignore matches) completion-styles-alist)
+                            completion-styles (cons 'romacs-link completion-styles)))
+            (org-completing-read "Insert link: " (romacs-link-read--table rows)
+                                 nil nil nil 'org-link--history (and org-stored-links (caar rows))))))
     (unless (org-string-nw-p choice) (user-error "No link selected"))
     (romacs-link-read--target choice rows types)))
 

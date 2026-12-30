@@ -55,6 +55,16 @@
       (execute-kbd-macro (kbd "C-c C-l RET C-e ! RET"))
       (should (equal (buffer-string) (format "Read [[library:%s::page=9][the maps!]]" id))))))
 
+(defun library-link-pick-tests--draft (mode)
+  "Start a Markdown draft or a composer for harness MODE."
+  (switch-to-buffer (generate-new-buffer " *Draft*"))
+  (if (eq mode 'romacs-markdown-mode) (romacs-markdown-mode)
+    (romacs-agent-log-mode)
+    (setq romacs-agent-log--session (romacs-agent--make :id (symbol-name mode) :harness mode
+                                                       :provider (symbol-name mode) :state 'idle :caught-up t)
+          romacs-agent-log--end (point-min-marker) romacs-agent-log--input (point-min-marker))
+    (switch-to-buffer (romacs-agent-composer-buffer (current-buffer)))))
+
 ;; Defect: the chat map inherits inspection from the transcript, or a
 ;; Markdown target goes through Org escaping instead of the shared formatter.
 (ert-deftest library-link-pick-markdown-and-chat ()
@@ -62,13 +72,7 @@
                             :place ((handler . library-link-pick-tests--visit) (page . 5))))
     (let ((id (library-ui-tests--id "demo:two")))
       (dolist (mode '(romacs-markdown-mode codex claude agy))
-        (switch-to-buffer (generate-new-buffer " *Draft*"))
-        (if (eq mode 'romacs-markdown-mode) (romacs-markdown-mode)
-          (romacs-agent-log-mode)
-          (setq romacs-agent-log--session (romacs-agent--make :id (symbol-name mode) :harness mode
-                                                             :provider (symbol-name mode) :state 'idle :caught-up t)
-                romacs-agent-log--end (point-min-marker) romacs-agent-log--input (point-min-marker))
-          (switch-to-buffer (romacs-agent-composer-buffer (current-buffer))))
+        (library-link-pick-tests--draft mode)
         (execute-kbd-macro (kbd "C-c C-l Library RET C-n RET"))
         (should (equal (buffer-string) (format "[Map \\] key](library:%s)" id)))
         (should (equal (nth 3 (romacs-markdown-link-at 2)) (concat "library:" id)))
@@ -229,6 +233,92 @@
                    (format "[[library:%s][Maps]] [[library:%s][Atlas]] [[library:%s::page=12][Voyages]]"
                            (library-ui-tests--id "demo:maps") (library-ui-tests--id "demo:atlas")
                            (library-ui-tests--id "demo:voyages"))))))
+
+;; Typed-ahead RET must accept a row even with completion display off.
+(ert-deftest library-link-pick-inline-tab ()
+  (library-ui-tests--with '(("demo:book" "Archives" :type book)
+                            ("demo:audio" "Voyage" :type audiobook))
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (let ((minibuffer-setup-hook (cdr minibuffer-setup-hook)))
+      (execute-kbd-macro (kbd "C-c C-l Library RET t TAB RET"))
+      (insert " ")
+      (execute-kbd-macro (kbd "C-c C-l Library RET t TAB a RET"))
+      (should (equal (buffer-string)
+                     (format "[[library:%s][Archives]] [[library:%s][Voyage]]"
+                             (library-ui-tests--id "demo:book") (library-ui-tests--id "demo:audio")))))))
+
+;; A package may already have registered its own ID completion at load time.
+(ert-deftest library-link-pick-package-id ()
+  (library-ui-tests--with nil
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (let ((org-link-parameters (copy-tree org-link-parameters)))
+      (org-link-set-parameters "id" :complete (lambda () "id:chosen"))
+      (romacs-link--org)
+      (execute-kbd-macro (kbd "C-c C-l Note RET reading RET"))
+      (should (equal (buffer-string) "[[id:chosen][reading]]")))))
+
+;; A row can disappear between painting and acceptance.  Recover in this read.
+(ert-deftest library-link-pick-deleted ()
+  (library-ui-tests--with '(("demo:a" "Atlas" :type book) ("demo:b" "Book" :type book))
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (let ((minibuffer-setup-hook
+           (cons (lambda ()
+                   (when (eq minibuffer-completion-table #'library-ui-search--table)
+                     (sqlite-execute (library--database) "DELETE FROM items WHERE path = 'demo:a'")))
+                 minibuffer-setup-hook)))
+      (ert-with-message-capture answer
+        (execute-kbd-macro (kbd "C-c C-l Library RET RET RET"))
+        (should (string-match-p "Atlas.*no longer" answer)))
+      (should (equal (buffer-string) (format "[[library:%s][Book]]" (library-ui-tests--id "demo:b")))))))
+
+;; A local Org file name is already literal.  Decoding %20 would open another file.
+(ert-deftest library-link-pick-local-file ()
+  (library-ui-tests--with nil
+    (let* ((name "Paper %20.txt") (dir (file-name-directory library-database))
+           (file (expand-file-name name dir)))
+      (write-region "example" nil file nil 'silent)
+      (dolist (mode '(romacs-markdown-mode codex))
+        (library-link-pick-tests--draft mode)
+        (let* ((default-directory dir) (path (if (eq mode 'codex) file name))
+               (org-stored-links (list (list (concat "file:" path) nil))))
+          (execute-kbd-macro (kbd "C-c C-l RET"))
+          (should (equal (buffer-string) (format "[%s](<%s>)" name path)))
+          (goto-char 2)
+          (romacs-markdown-follow-link)
+          (should (equal buffer-file-name file))
+          (kill-buffer (current-buffer)))))))
+
+;; A colon in a title is searchable, a bare abbreviation wins over Shortdoc,
+;; and a literal URL can still be used to find a stored row.
+(ert-deftest library-link-pick-title-or-prefix ()
+  (library-ui-tests--with '(("demo:a" "Atlas" :type book))
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (let ((org-stored-links '(("https://a.test" "Rust: ownership")))
+          (org-link-keep-stored-after-insertion t)
+          (org-link-abbrev-alist-local '(("doc" . "https://example.org/%s")))
+          (completion-styles '(flex))
+          (minibuffer-setup-hook
+           (cons (lambda ()
+                   (when (equal (completion-metadata-get (completion-metadata "" minibuffer-completion-table nil)
+                                                         'category) 'romacs-link)
+                     (use-local-map (make-composed-keymap
+                                     (define-keymap "RET" #'romacs-complete-exit "C-n" #'romacs-complete-next)
+                                     (current-local-map)))
+                     (add-hook 'pre-command-hook #'romacs-complete--prepare nil t)))
+                 minibuffer-setup-hook)))
+      (dolist (input '("Rust: SPC own" "https://a.t C-n" "a.test"))
+        (execute-kbd-macro (kbd (concat "C-c C-l " input " RET")))
+        (insert " "))
+      (execute-kbd-macro (kbd "C-c C-l doc RET index RET manual RET"))
+      (insert " ")
+      (execute-kbd-macro (kbd "C-c C-l library: RET RET"))
+      (should (equal (buffer-string)
+                     (concat (apply #'concat (make-list 3 "[[https://a.test][Rust: ownership]] "))
+                             "[[doc:index][manual]] [[library:" (library-ui-tests--id "demo:a") "][Atlas]]"))))))
 
 (provide 'library-link-pick-tests)
 ;;; library-link-pick-tests.el ends here

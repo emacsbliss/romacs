@@ -9,66 +9,56 @@
 
 (require 'library-ui)
 (require 'romacs-popup)
-(require 'romacs-complete)
 
 (defvar-local library-ui-pick--window nil "The Library window this minibuffer reads for.")
 (defvar-local library-ui-pick--choice nil "In the drawer, (ID . WHOLE) when accepted.")
 
 (defvar-local library-ui-pick--gap nil "Room for the input when its field has scrolled away.")
 
-(defun library-ui-pick--move (step)
-  "Move STEP rows.  Keep the selection clear of the floating search input."
-  (romacs-list-next step)
-  (when (and (display-graphic-p) (romacs-list-row))
-    (let* ((first (+ (point-min) (car library-ui--headed)))
-           ;; The input, with its padding, occupies three lines.
-           (rows (max 1 (- (floor (window-body-height nil t) (1+ (window-default-line-height))) 3)))
-           ;; Leave a row above point so its selection box never includes the gap.
-           (top (min (pos-bol (if (> rows 1) 0 1))
-                     (max (window-start) (save-excursion (forward-line (- 1 rows)) (point))))))
-      (if (<= top first)
-          (progn (when library-ui-pick--gap (delete-overlay library-ui-pick--gap))
-                 (set-window-start nil (point-min) t))
-        (unless library-ui-pick--gap
-          (setq library-ui-pick--gap (make-overlay top top))
-          (overlay-put library-ui-pick--gap 'before-string "\n\n\n"))
-        (move-overlay library-ui-pick--gap top top)
-        (set-window-start nil top t))))
-  (romacs-list-highlight)
-  (force-mode-line-update))
+(defun library-ui-pick--scroll ()
+  "Keep the selected row below the floating input, also after a redraw."
+  (when-let* (((display-graphic-p)) (window (get-buffer-window (current-buffer) t))
+              (head (car library-ui--headed)))
+    (with-selected-window window
+      (let* ((height (window-default-line-height))
+             ;; The field is a single unspaced line with two pads on each side.
+             (field (+ (* 4 (romacs-ui-space 'l)) (let ((line-spacing nil)) (default-line-height))))
+             (rows (max 1 (floor (- (window-body-height nil t) field) (1+ height))))
+             (top (min (pos-bol (if (> rows 1) 0 1))
+                       (max (window-start) (save-excursion (forward-line (- 1 rows)) (point))))))
+        (if (or (not (romacs-list-row)) (<= top (+ (point-min) head)))
+            (progn (when library-ui-pick--gap (delete-overlay library-ui-pick--gap))
+                   (set-window-start window (point-min) t)
+                   (set-window-vscroll window 0 t))
+          ;; Only whole lines fit in the overlay.  Scroll off their excess.
+          (let ((lines (ceiling field height)))
+            (unless library-ui-pick--gap (setq library-ui-pick--gap (make-overlay top top)))
+            (move-overlay library-ui-pick--gap top top)
+            (overlay-put library-ui-pick--gap 'before-string (make-string lines ?\n))
+            (set-window-start window top t)
+            (set-window-vscroll window (- (* lines height) field) t)))))))
 
-(defun library-ui-pick--actions (item)
-  "Insertion keys for ITEM, including its place when known."
-  (when item
-    (let ((place (library-place-text item)))
-      `((library-ui-pick-accept . "insert")
-        ,@(when place `((library-ui-pick-place . ,(concat "at " place))))))))
+(defvar-local library-ui-pick--cycle nil "Start of the word and remaining replacements, original last.")
 
-(defun library-ui-pick--suggest (start)
-  "Offer suggestions for the word at START, or hide them for nil."
-  (unless (eq start library-ui-search-suggest)
-    (setq library-ui-search-suggest start)
-    (romacs-complete-refresh (current-buffer))
-    (when (window-live-p library-ui-pick--window)
-      (with-current-buffer (window-buffer library-ui-pick--window) (force-mode-line-update)))))
-
-(defun library-ui-pick--word ()
-  "The span and suggestions for the current search word."
-  (library-ui-search--ask (minibuffer-contents-no-properties) (- (point) (minibuffer-prompt-end))))
-
-(defun library-ui-pick--leave-word ()
-  "Stop suggesting once point leaves the word TAB was pressed on."
-  (when (and library-ui-search-suggest (not (eq library-ui-search-suggest (car (library-ui-pick--word)))))
-    (library-ui-pick--suggest nil)))
-
-(defun library-ui-pick-suggest ()
-  "Show word suggestions, or insert the current suggestion."
+(defun library-ui-pick-complete ()
+  "Complete this search word in place.  Repeat to cycle back to the original."
   (interactive nil minibuffer-mode)
-  (if library-ui-search-suggest
-      (progn (romacs-complete-insert) (library-ui-pick--suggest nil))
-    (pcase (library-ui-pick--word)
-      (`(,start ,_ ,(pred consp)) (library-ui-pick--suggest start) (romacs-complete-next))
-      (_ (message "No completions here")))))
+  (unless (eq last-command this-command) (setq library-ui-pick--cycle nil))
+  (unless library-ui-pick--cycle
+    (pcase (library-ui-search-words t)
+      (`(,start ,end ,(and words (pred consp)))
+       (let ((beg (+ (minibuffer-prompt-end) start)) (to (+ (minibuffer-prompt-end) end)))
+         (setq library-ui-pick--cycle
+               (cons beg (append (mapcar #'car words) (list (buffer-substring-no-properties beg to)))))
+         (goto-char to)))))
+  (if (not library-ui-pick--cycle) (message "Nothing to complete")
+    (delete-region (car library-ui-pick--cycle) (point))
+    (insert (pop (cdr library-ui-pick--cycle)))
+    (unless (cdr library-ui-pick--cycle) (setq library-ui-pick--cycle nil))))
+
+(defun library-ui-pick--active-p (window)
+  "Whether WINDOW still shows a picker."
+  (and (window-live-p window) (buffer-local-value 'library-ui-picking (window-buffer window))))
 
 (defun library-ui-pick--choose (place)
   "Choose the result, with PLACE if requested.  Return nil to keep reading."
@@ -83,20 +73,18 @@
 
 (defun library-ui-pick--act (step &optional place)
   "Move STEP rows or, for nil STEP, choose the row, at PLACE if requested."
-  (when library-ui-pick-commands
+  (when library-ui-picking
     (when-let* ((active (active-minibuffer-window))
                 ((eq (selected-window) (buffer-local-value 'library-ui-pick--window (window-buffer active)))))
       (select-window active)))
   (let ((window library-ui-pick--window))
-    (unless (and (minibufferp) (window-live-p window)
-                 (buffer-local-value 'library-ui-pick-commands (window-buffer window)))
+    (unless (and (minibufferp) (library-ui-pick--active-p window))
       (user-error "No active Library picker"))
-    (library-ui-pick--suggest nil)
     (let ((text (minibuffer-contents-no-properties)) (at (- (point) (minibuffer-prompt-end))))
       (when (with-selected-window window
               (unless (equal text (library-ui--screen-text library-ui--now))
                 (library-ui--typed text at))
-              (if step (progn (library-ui-pick--move step) nil)
+              (if step (progn (romacs-list-next step) (romacs-list-highlight) (force-mode-line-update) nil)
                 (library-ui-pick--choose place)))
         (exit-minibuffer)))))
 
@@ -111,11 +99,14 @@
   (library-ui-pick--act -1))
 
 (defun library-ui-pick-accept ()
-  "Link to the selected item, or accept a word while completing."
+  "Link to the selected item."
   (interactive nil minibuffer-mode)
-  (if (and (minibufferp) library-ui-search-suggest (library-ui-search-words))
-      (library-ui-pick-suggest)
-    (library-ui-pick--act nil)))
+  (library-ui-pick--act nil))
+
+(defun library-ui-pick-cancel ()
+  "Cancel the picker."
+  (interactive nil minibuffer-mode)
+  (abort-minibuffers))
 
 (defun library-ui-pick-place ()
   "Link to the saved place, or the whole item if there is none."
@@ -143,22 +134,20 @@
   "C-n" #'library-ui-pick-next "<down>" #'library-ui-pick-next
   "C-p" #'library-ui-pick-previous "<up>" #'library-ui-pick-previous
   "RET" #'library-ui-pick-accept "M-RET" #'library-ui-pick-place "M-j" #'library-ui-pick-accept
-  "TAB" #'library-ui-pick-suggest
-  "M-n" #'romacs-complete-next "M-p" #'romacs-complete-previous)
+  "TAB" #'library-ui-pick-complete "<escape>" #'library-ui-pick-cancel)
 
 (defun library-ui-pick--keys ()
-  "The keys of the active search."
-  (let ((cancel '((abort-minibuffers . "cancel") (minibuffer-keyboard-quit . "cancel"))))
-    (if (and library-ui-search-suggest (library-ui-search-words))
-        `((library-ui-pick-accept . "complete word") ,@cancel
-          ((romacs-complete-next romacs-complete-previous) . "words") (library-ui-pick-next . "results"))
-      (let ((actions (when (window-live-p library-ui-pick--window)
-                       (let ((window library-ui-pick--window))
-                         (with-current-buffer (window-buffer window)
-                           (unless (or library-ui--telling (romacs-list-pending-p window))
-                             (library-ui-pick--actions (library-ui--item-in window))))))))
-        `(,@(seq-take actions 1) ,@cancel ,@(cdr actions)
-          ((library-ui-pick-next library-ui-pick-previous) . "move") (library-ui-pick-suggest . "words"))))))
+  "Insertion and navigation keys of the active search."
+  (let* ((window library-ui-pick--window)
+         (item (and (library-ui-pick--active-p window)
+                    (with-current-buffer (window-buffer window)
+                      (unless (romacs-list-pending-p window) (library-ui--item-in window)))))
+         (place (and item (library-place-text item))))
+    `(,@(when item '((library-ui-pick-accept . "insert")))
+      (library-ui-pick-cancel . "cancel")
+      ((library-ui-pick-next library-ui-pick-previous) . "move")
+      (library-ui-pick-complete . "complete")
+      ,@(when place `((library-ui-pick-place . ,(concat "insert at " place)))))))
 
 (defun library-ui-pick--field (window)
   "The search field of WINDOW in root frame pixels."
@@ -173,9 +162,8 @@
         (:append
          (lambda ()
            (setq-local library-ui-pick--window window
-                       library-ui-search-suggest nil
+                       completion-category-overrides '((library-query (styles)))
                        romacs-complete-position (lambda () (setq box (or (library-ui-pick--field window) box))))
-           (add-hook 'post-command-hook #'library-ui-pick--leave-word -50 t)
            (use-local-map (make-composed-keymap library-ui-pick--map (current-local-map)))))
       (library-ui-search-read
        "" (lambda (text at)
@@ -183,20 +171,32 @@
        (lambda () "Search the Library") #'library-ui-pick--keys))
     (or library-ui-pick--choice (signal 'quit nil))))
 
+(defun library-ui-pick--none ()
+  "Name the failed search and show how to clear the field."
+  (let* ((text (string-trim (library-ui--screen-text library-ui--now)))
+         (clear (when-let* ((active (active-minibuffer-window)))
+                  (with-current-buffer (window-buffer active)
+                    (romacs-key-hints '((kill-whole-line . "clear")) 'library-ui-muted))))
+         (room (max 10 (- (library-ui-width) 8 (string-width (or clear ""))))))
+    (concat "   " (library-ui--muted
+                   (if (string-empty-p text) "The Library is empty."
+                     (romacs-truncate (format "No matches for “%s”" text) room)))
+            (and clear (not (string-empty-p text)) (concat "   " clear)))))
+
 (defun library-ui-pick--show ()
   "Show the results and read a choice in the selected window."
-  (setq-local library-ui-pick-commands #'library-ui-pick--actions
+  (setq-local library-ui-picking t romacs-list-empty-function #'library-ui-pick--none
               desktop-save-buffer nil mode-line-format nil)
   (use-local-map (define-keymap "<down-mouse-1>" #'library-ui-pick-click "<mouse-1>" #'library-ui-pick-click
                                 "RET" #'library-ui-pick-accept "M-RET" #'library-ui-pick-place))
-  (add-hook 'romacs-list-rows-after-install-functions
-            (lambda (_stamp) (when library-ui-pick--gap (delete-overlay library-ui-pick--gap))) nil t)
+  (add-hook 'romacs-list-highlight-hook #'library-ui-pick--scroll 90 t)
   (library-ui--look-first)
   (library-ui--show t)
   (library-ui-pick--read))
 
 (defun library-ui-pick--drawer (screen)
   "Show SCREEN beside the note and return its window."
+  (romacs-popup-style-bands screen)
   (let ((width (frame-width (romacs-chrome-root-frame))))
     (frame-root-window
      (romacs-popup-show 'drawer screen :anchor 'right :columns (max 72 (min 112 (floor (* 0.6 width))))))))

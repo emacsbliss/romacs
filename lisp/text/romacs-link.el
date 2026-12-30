@@ -44,6 +44,7 @@
 (defvar gnosis-dir)
 (declare-function gnosis-journal-live-id-file "gnosis-journal" (id))
 (declare-function gnosis-nodes-path "gnosis-nodes-index" (id))
+(declare-function org-link-get-parameter "ol" (type key))
 (declare-function org-link-set-parameters "ol" (type &rest parameters))
 (declare-function org-mark-ring-push "org" (&optional pos buffer))
 (declare-function org-export-data "ox" (data info))
@@ -210,6 +211,9 @@ With EXPLAIN, let the view explain an unavailable selection."
 (defun romacs-link--register-picker (type)
   "Install TYPE's string completion and remember it to recognize overrides."
   (when-let* ((pick (romacs-link-operation type :pick))
+              ((if (and (equal type "id") (featurep 'org-id))
+                   (eq (org-link-get-parameter type :complete) 'org-id-complete)
+                 (not (org-link-get-parameter type :complete))))
               (complete (lambda (&optional _arg) (car (funcall pick)))))
     (org-link-set-parameters type :complete complete :romacs-picker complete)))
 

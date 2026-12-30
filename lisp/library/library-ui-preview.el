@@ -102,7 +102,7 @@ the notes' titles.")
 
 (defun library-ui-preview-lines (item width commands &optional whole)
   "What to tell of ITEM, lines WIDTH columns wide at most: its title first and
-last the keys, here, of COMMANDS, as `romacs-key-hints' has them.  WHOLE is
+last the keys of COMMANDS, if any, as `romacs-key-hints' has them.  WHOLE is
 to say as well what there is not, so that every item takes as many lines."
   (let* ((progress (if (and whole (plist-get item :done)) 1.0 (library-ui--progress item)))
          (place (or (library-ui-preview--place item)
@@ -121,8 +121,8 @@ to say as well what there is not, so that every item takes as many lines."
                         ;; A bar of nothing read would be one more rule: its room is here.
                         (and whole (not progress) "")
                         ;; The bar parts the keys from the rest as well.
-                        (and (or links (not progress)) (romacs-ui-rule :width (library-ui-drawn-width width)))
-                        (romacs-key-hints commands 'romacs-ui-card-note (max 20 width)))))))
+                        (and commands (or links (not progress)) (romacs-ui-rule :width (library-ui-drawn-width width)))
+                        (and commands (romacs-key-hints commands 'romacs-ui-card-note (max 20 width))))))))
 
 (defconst library-ui-preview--ends 12 "The pixels over the text of the card, and under it.")
 
