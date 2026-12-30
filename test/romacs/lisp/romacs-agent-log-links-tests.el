@@ -84,6 +84,17 @@
     (backward-char)
     (should (equal (romacs-agent-log-links-local-file (point)) "/tmp/shot#1.png"))))
 
+(ert-deftest romacs-agent-log-links-conversation-respects-other-window ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let ((target (split-window-below)) seen)
+      (cl-letf (((symbol-function 'romacs-agent-link-open)
+                 (lambda (id) (setq seen (cons id (selected-window))))))
+        (dolist (link '("conversation://S99" "agent:S99"))
+          (save-selected-window (romacs-markdown-open-link link nil t))
+          (should (equal seen (cons "S99" target)))
+          (setq seen nil))))))
+
 (ert-deftest romacs-agent-log-links-open-inline-file-and-conversation ()
   (let* ((dir (make-temp-file "romacs-chat-links-" t))
          (file (expand-file-name "sample.el" dir))

@@ -66,7 +66,8 @@ Call in a worker.  Return a result plist or signal a user error for bad input."
          (metadata (cl-loop for key in '(:project :id :kind :session :harness :time :supersedes :supersededBy)
                             for value = (plist-get entry key) when value append (list key value))))
     (romacs-agent-research-search--page
-     metadata (concat (plist-get entry :text) "\n\nEvidence\n" (plist-get entry :evidence))
+     (append (list :link (concat "research:" id)) metadata)
+     (concat (plist-get entry :text) "\n\nEvidence\n" (plist-get entry :evidence))
      (or (plist-get request :offset) 0))))
 
 (defun romacs-agent-research-search--query (db request)

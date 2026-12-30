@@ -359,7 +359,7 @@ stay where they were in their own message while it is there."
 
 (defun romacs-mail-show--fetch (&optional mark-read)
   "Ask for this view's mail.  MARK-READ begins a visit that a refresh can finish."
-  (when mark-read (setq romacs-mail-tag-visit (list 'read)))
+  (when mark-read (setq romacs-mail-tag-visit (list t)))
   (let ((visit romacs-mail-tag-visit))
     (romacs-mail-view-request
      "show" (romacs-mail-show--asks)
@@ -370,7 +370,8 @@ stay where they were in their own message while it is there."
               (error (or err (unless msgs (romacs-mail--error "not_found" "no messages")))))
          (unwind-protect
              (romacs-mail-show--take msgs error visit)
-           (when (and visit (or error (not romacs-mail-show--rendering))) (romacs-mail-tag-end-visit visit))))))))
+           (when (or error (not romacs-mail-show--rendering))
+             (romacs-mail-tag-end-visit visit error))))))))
 
 (defun romacs-mail-show--take (msgs err visit)
   "Show MSGS or report ERR.  Finish VISIT once, even if a refresh answered first."
@@ -387,11 +388,11 @@ stay where they were in their own message while it is there."
       (apply #'romacs-mail-rename-for-subject
              `(,@(if romacs-mail-show--message-id '("*romacs-mail-message:" "Message") '("*romacs-mail-thread:" "Thread"))
                ,(gethash "subject" (car msgs))))
-      (when (and (car visit) (eq visit romacs-mail-tag-visit)
-                 (or romacs-mail-show--tree (not romacs-mail-show--message-id) (get-buffer-window (current-buffer) t)))
-        (setcar visit nil)
-        (romacs-mail-show--mark-read msgs)
-        (when (eq visit romacs-mail-tag-visit) (romacs-mail-show--auto-open msgs)))))))
+      (romacs-mail-tag-on-display
+       visit (or romacs-mail-show--tree (not romacs-mail-show--message-id) (get-buffer-window (current-buffer) t))
+       (lambda ()
+         (romacs-mail-show--mark-read msgs)
+         (when (eq visit romacs-mail-tag-visit) (romacs-mail-show--auto-open msgs))))))))
 
 (defun romacs-mail-show--on-changed (params)
   "Refresh the threads named in PARAMS, or all if none are named."

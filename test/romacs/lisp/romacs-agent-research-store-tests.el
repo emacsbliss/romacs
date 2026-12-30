@@ -43,7 +43,12 @@
       (set-file-modes dir #o750)
       (cl-flet ((lookup (id &optional project)
                   (romacs-agent-research-run root nil "human" "human" (list :op "lookup" :id id) project)))
+        (let ((absent (expand-file-name "fresh/profile/research" root)))
+          (should (equal "Unknown research ID"
+                         (error-message-string (should-error (romacs-agent-research-store-find absent first nil)))))
+          (should-not (file-exists-p absent)))
         (let ((project (plist-get (lookup first) :project)))
+          (should-error (lookup second (make-string 64 ?0)) :type 'user-error)
           (should (equal project (file-name-nondirectory dir)))
           (should (equal second (plist-get (lookup first) :supersededBy)))
           (should (equal second (plist-get (lookup second project) :id)))

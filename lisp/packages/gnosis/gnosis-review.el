@@ -806,17 +806,18 @@ SUCCESS controls the face used when overriding a previous display."
 (defvar gnosis-link-view--entry nil
   "Entry occurrence consumed by the next source-view initialization.")
 
+(defvar romacs-pane-header-return nil)
 (defvar-local gnosis-link-view--owner nil
-  "Source-view occurrence with buffer, prior header and installed header.")
+  "Source-view occurrence with buffer, prior and installed return hints.")
 
 (defun gnosis-link-view--restore-header ()
-  "Retire the current source-view occurrence and restore its owned header."
+  "Retire this occurrence without overwriting a successor's pane header."
   (let ((owner gnosis-link-view--owner))
     (setq gnosis-link-view--owner nil)
-    (when (and owner (eq header-line-format (nth 3 owner)))
+    (when (and owner (eq romacs-pane-header-return (nth 3 owner)))
       (if (nth 1 owner)
-          (setq-local header-line-format (nth 2 owner))
-        (kill-local-variable 'header-line-format)))))
+          (setq-local romacs-pane-header-return (nth 2 owner))
+        (kill-local-variable 'romacs-pane-header-return)))))
 
 (defun gnosis-link-view--cleanup (owner)
   "Disable only the source-view occurrence identified by OWNER."
@@ -875,12 +876,10 @@ When non-nil, call VALIDATE before and after navigation callbacks."
         ;; Nested mode hooks must create their own occurrence.
         (setq gnosis-link-view--entry nil)
         (gnosis-link-view--restore-header)
-        (setcdr owner
-                (list (local-variable-p 'header-line-format) header-line-format
-                      (substitute-command-keys
-                       " Return to review with: \\[gnosis-link-view--exit]")))
+        (let ((hint (substitute-command-keys " \\[gnosis-link-view--exit] Return to review ")))
+          (setcdr owner (list (local-variable-p 'romacs-pane-header-return) romacs-pane-header-return hint)))
         (setq gnosis-link-view--owner owner)
-        (setq-local header-line-format (nth 3 owner)))
+        (setq-local romacs-pane-header-return (nth 3 owner)))
     (gnosis-link-view--restore-header)))
 
 ;;; Due/scheduling

@@ -301,6 +301,8 @@ A theme's own spec for one still wins, as does one set by hand
 record, overwrite and branch.")
 (defvar romacs-pane-header--icon-epoch 0 "Bumped whenever `romacs-pane-header--icons' changes.")
 (defvar-local romacs-pane-header--mode-icon "" "The current buffer's major mode glyph.")
+(defvar-local romacs-pane-header-return nil
+  "Return key hint for a temporary visit, independent of the view's header line.")
 (defvar-local romacs-pane-header-tab-buffer nil
   "The buffer whose icon, name, state and mode this one's header shows, not its
 own: that which it stands in for in the window, as what is found while a search
@@ -512,7 +514,7 @@ its middle, or at its end where it starts with `*' or holds a space."
   :type 'natnum :set (lambda (s v) (set-default-toplevel-value s v) (force-mode-line-update t)))
 
 (defcustom romacs-pane-header-segments
-  '(tab right-align
+  '(tab (return :var romacs-pane-header-return :priority 110) right-align
     (editing :function romacs-pane-header-editing-state :on (evil-state) :priority 95)
     state selection
     (search :function romacs-pane-header--search :on (lazy-count-update-hook isearch-mode-end-hook) :priority 90)

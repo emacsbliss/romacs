@@ -198,6 +198,8 @@ Select another window first when OTHER-WINDOW is non-nil."
 
 (defun romacs-markdown--open-scheme (dest other-window)
   "Open a registered DEST in OTHER-WINDOW if requested.  Report acceptance."
+  (when (string-prefix-p "conversation://" dest)
+    (setq dest (concat "agent:" (substring dest (length "conversation://")))))
   (when-let* ((parts (romacs-link-split dest))
               (type (car parts))
               (open (romacs-link-operation type :open)))
@@ -277,8 +279,7 @@ Runs `romacs-markdown-follow-link-functions' first.  Opens `file://'
 URLs and local paths (resolved against BASE-DIR or `default-directory')
 in Romacs, jumping to `#page=N' via `documents-open-link' or `#L<N>' /
 `:LINE[:COL]' anchors; dispatches registered URI schemes through
-`romacs-link-types' (`id:', `library:', `gnosis-lecture:',
-`gnosis-model:'); opens other URI schemes with `browse-url'.  Uses
+`romacs-link-types' and opens other URI schemes with `browse-url'.  Uses
 another window when OTHER-WINDOW is non-nil."
   (when (string-empty-p dest)
     (user-error "No definition for this link"))

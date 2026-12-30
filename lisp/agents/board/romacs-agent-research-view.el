@@ -18,16 +18,17 @@
 (defvar-local romacs-agent-research-view--search '(:op "search" :query ""))
 (defvar-local romacs-agent-research-view--page nil)
 (defvar-local romacs-agent-research-view--pending nil "Outstanding (REQUEST . CANCEL).")
+(defvar-local romacs-agent-research-view--retry nil "Failed journal lookup to repeat on refresh.")
 (defvar-local romacs-agent-research-view--draft nil "Last unsaved record request.")
 
 (defun romacs-agent-research-view--link (id label)
   (propertize label 'romacs-research-id id 'face 'link 'help-echo id))
 
 (defun romacs-agent-research-view--linkify (text)
-  "Propertize Org `[[id:HEX]]' links and bare 64-hex IDs in TEXT."
+  "Propertize Org `[[id:HEX]]' links and global research links or bare IDs in TEXT."
   (let ((case-fold-search nil))
     (replace-regexp-in-string
-     (concat romacs-agent-research-org-link-regexp "\\|\\b[0-9a-f]\\{64\\}\\b")
+     (concat romacs-agent-research-org-link-regexp "\\|\\b\\(?:research:\\)?[0-9a-f]\\{64\\}\\b")
      (lambda (match)
        (if (string-match romacs-agent-research-org-link-regexp match)
            (let* ((id (match-string 1 match))
@@ -134,7 +135,10 @@
       (when (eq ticket romacs-agent-research-view--pending)
         (setq romacs-agent-research-view--pending nil
               header-line-format (and failure (propertize (string-replace "%" "%%" failure) 'face 'error)))
-        (unless failure (romacs-agent-research-view--receive (car ticket) result))))))
+        (if failure
+            (when (equal (plist-get (car ticket) :op) "lookup")
+              (setq romacs-agent-research-view--retry (car ticket)))
+          (romacs-agent-research-view--receive (car ticket) result))))))
 
 (defun romacs-agent-research-view--check-idle ()
   (when (equal (plist-get (car romacs-agent-research-view--pending) :op) "record")
@@ -143,13 +147,14 @@
 (defun romacs-agent-research-view--request (request)
   (romacs-agent-research-view--check-idle)
   (unless romacs-agent-research-view--cwd
-    (unless (equal (plist-get request :op) "read")
+    (unless (member (plist-get request :op) '("read" "lookup"))
       (user-error "Open a project journal to search or record"))
     (setq request (plist-put (copy-sequence request) :op "lookup")))
   (romacs-agent-research-view--cancel)
   (let ((buffer (current-buffer))
         (ticket (cons request nil)))
-    (setq romacs-agent-research-view--pending ticket
+    (setq romacs-agent-research-view--retry nil
+          romacs-agent-research-view--pending ticket
           header-line-format (if (equal (plist-get request :op) "record") "Saving…" "Loading…"))
     (condition-case err
         (setcdr ticket
@@ -184,9 +189,11 @@
 (defun romacs-agent-research-refresh ()
   "Reload the current entry or restart the search."
   (interactive nil romacs-agent-research-mode)
-  (if-let* ((id (plist-get romacs-agent-research-view--page :id)))
-      (romacs-agent-research-view--request (list :op "read" :id id))
-    (romacs-agent-research-back)))
+  (cond (romacs-agent-research-view--retry
+         (romacs-agent-research-view--request romacs-agent-research-view--retry))
+        ((plist-get romacs-agent-research-view--page :id)
+         (romacs-agent-research-view--request (list :op "read" :id (plist-get romacs-agent-research-view--page :id))))
+        (t (romacs-agent-research-back))))
 
 (defun romacs-agent-research-next ()
   "Fetch more results or continue reading this entry."
@@ -206,7 +213,9 @@
   (interactive nil romacs-agent-research-mode)
   (let ((id (get-text-property (point) 'romacs-research-id)))
     (unless id (user-error "No journal reference here"))
-    (romacs-agent-research-view--request (list :op "read" :id id))))
+    (if (string-prefix-p "research:" id)
+        (romacs-agent-research-follow (string-remove-prefix "research:" id))
+      (romacs-agent-research-view--request (list :op "read" :id id)))))
 
 (defun romacs-agent-research-view--same-payload-p (draft kind text evidence supersedes)
   "Return non-nil when DRAFT has the same payload and target."
