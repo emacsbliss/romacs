@@ -23,6 +23,8 @@ use super::wire_images::Slice;
 #[derive(Clone, Copy)]
 pub(super) struct View<'a> {
     pub grid: &'a Grid<Cell>,
+    /// The screen not in use, which comes back as it was.
+    pub other: &'a Grid<Cell>,
     pub alternate: bool,
     pub epoch: Epoch,
     /// Pixels of a cell.
@@ -63,7 +65,7 @@ fn crop([x, y, width, height]: [u32; 4], [across, down]: [u32; 2]) -> Result<[u3
     kitty::inside(source, across, down).then_some(source).ok_or(INVALID)
 }
 
-/// An admitted placement for the tap to lay out, row by row.
+/// A placement for the tap to lay out, row by row, and then to settle.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Showing {
     pub fit: Fit,
@@ -71,6 +73,8 @@ pub(super) struct Showing {
     pub column: usize,
     alternate: bool,
     serial: u64,
+    /// The image it was placed from, held until then.
+    source: Option<TerminalImageKey>,
 }
 
 #[derive(Default)]
@@ -85,22 +89,19 @@ enum Step {
     Done(Option<Showing>),
 }
 
-/// What a request needs, and what it takes the place of.
-#[derive(Default)]
-struct Need<'a> {
-    bytes: usize,
-    rasters: usize,
-    cells: usize,
-    pinned: &'a [TerminalImageKey],
-    replaces: Old,
+/// Which limits what is kept goes over.
+#[derive(Clone, Copy)]
+struct Over {
+    /// Cells of one screen.
+    cells: bool,
+    /// Bytes or rasters, which both screens share.
+    shared: bool,
 }
 
-#[derive(Default)]
-enum Old {
-    #[default]
-    Nothing,
-    Image(u32),
-    Placement(Name),
+impl Over {
+    fn any(self) -> bool {
+        self.cells || self.shared
+    }
 }
 
 #[derive(Debug, Default)]
@@ -122,11 +123,6 @@ impl Images {
     #[cfg(test)]
     pub(super) fn used(&mut self) -> (usize, usize) {
         self.rasters.used()
-    }
-
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn cells(&self) -> usize {
-        self.screens.iter().map(Screen::len).sum()
     }
 
     pub(super) fn newest_rows(&self) -> [u64; 2] {
@@ -163,7 +159,7 @@ impl Images {
                 self.receive(draft, &command, &view, now, prune)
             }
             Ok(Action::Animate) => Err(UNSUPPORTED),
-            Ok(Action::Place(place)) => self.place(address, &place, &view, prune).map(|showing| Step::Done(Some(showing))),
+            Ok(Action::Place(place)) => self.place(address, &place, &view).map(|showing| Step::Done(Some(showing))),
             Ok(Action::Delete { visible, free }) => {
                 self.draft = None;
                 self.delete(address, visible, free, &view);
@@ -194,78 +190,71 @@ impl Images {
         let image = draft.decode()?;
         let showing = match place {
             None => self.store(id, image, view, prune).map(|()| None),
-            Some(place) => self.show(Name { image: id, name }, image, &place, view, prune).map(Some),
+            Some(place) => self.show(Name { image: id, name }, image, &place, view).map(Some),
         };
         showing.map(Step::Done)
     }
 
     fn store(&mut self, id: u32, image: Image, view: &View<'_>, prune: &mut bool) -> Result<()> {
         let bytes = geometry::stored_bytes(image.width, image.height)?;
-        let need = Need { bytes, rasters: 1, replaces: Old::Image(id), ..Need::default() };
-        self.admit(&need, view, prune)?;
-        self.rasters.add(image, id);
+        self.can_fit(bytes, 1, &[])?;
+        self.forget(id);
+        let key = self.rasters.add(image, id);
+        self.rasters.hold(key);
+        self.make_room(usize::from(view.alternate), view, prune);
+        self.rasters.release(key);
         Ok(())
     }
 
     /// Show an image just sent. Only what is drawn is sure to stay.
-    fn show(&mut self, name: Name, image: Image, place: &Placement, view: &View<'_>, prune: &mut bool) -> Result<Showing> {
+    fn show(&mut self, name: Name, image: Image, place: &Placement, view: &View<'_>) -> Result<Showing> {
         let (request, fit) = view.fit(place, &Raster { size: [image.width, image.height], opaque: image.opaque })?;
         let (pixels, original) = if fit.direct { (image, None) } else { (draw(&image.rgba, image.width, &request, &fit), Some(image)) };
-        let need = Need { bytes: pixels.rgba.len(), rasters: 1, cells: cells(&fit), replaces: Old::Image(name.image), ..Need::default() };
-        self.admit(&need, view, prune)?;
+        self.can_fit(pixels.rgba.len(), 1, &[])?;
+        self.forget(name.image);
         let key = self.rasters.add(pixels, if fit.direct { name.image } else { 0 });
         let showing = self.begin(key, name, fit, place.still, view);
-        if let Some(original) = original.filter(|_| name.image != 0)
-            && geometry::stored_bytes(original.width, original.height).is_ok_and(|bytes| self.rasters.make_room(bytes))
-        {
+        let stored = |image: &Image| geometry::stored_bytes(image.width, image.height).is_ok();
+        if let Some(original) = original.filter(|original| name.image != 0 && stored(original)) {
+            // Nothing shows it, so it goes again before any picture has to.
             let original = self.rasters.add(original, name.image);
             self.rasters.drawn_from(key, Origin { original: original.0, source: request.source, fit });
         }
         Ok(showing)
     }
 
-    fn place(&mut self, address: Address, place: &Placement, view: &View<'_>, prune: &mut bool) -> Result<Showing> {
+    fn place(&mut self, address: Address, place: &Placement, view: &View<'_>) -> Result<Showing> {
         let name = Name { image: address.id, name: address.placement };
         let source = self.rasters.named(name.image).ok_or("ENOENT:unknown image")?;
         let (raster, opaque) = self.rasters.get(source).ok_or("ENOENT:unknown image")?;
         let (request, fit) = view.fit(place, &Raster { size: [raster.width, raster.height], opaque })?;
         let origin = Origin { original: source.0, source: request.source, fit };
-        let (live, canvas) = if fit.direct {
-            (source, None)
+        let key = if fit.direct {
+            source
         } else if let Some(live) = self.rasters.canvas(&origin) {
-            (live, None)
+            live
         } else {
-            (source, Some(draw(&raster.rgba, raster.width, &request, &fit)))
+            let canvas = draw(&raster.rgba, raster.width, &request, &fit);
+            self.can_fit(canvas.rgba.len(), 1, &[source])?;
+            let key = self.rasters.add(canvas, 0);
+            self.rasters.drawn_from(key, origin);
+            key
         };
-        let need = Need {
-            bytes: canvas.as_ref().map_or(0, |canvas| canvas.rgba.len()),
-            rasters: usize::from(canvas.is_some()),
-            cells: cells(&fit),
-            pinned: &[source, live],
-            replaces: Old::Placement(name),
-        };
-        for key in need.pinned {
-            self.rasters.hold(*key);
+        // The placement of this name may be all that holds them.
+        self.rasters.hold(source);
+        self.rasters.hold(key);
+        if name.name != 0 {
+            self.end_image(usize::from(view.alternate), name);
         }
-        let admitted = self.admit(&need, view, prune);
-        let showing = admitted.map(|()| {
-            let key = canvas.map_or(live, |canvas| {
-                let key = self.rasters.add(canvas, 0);
-                self.rasters.drawn_from(key, origin);
-                key
-            });
-            self.begin(key, name, fit, place.still, view)
-        });
-        for key in need.pinned {
-            self.rasters.release(*key);
-        }
-        showing
+        let showing = self.begin(key, name, fit, place.still, view);
+        self.rasters.release(key);
+        Ok(Showing { source: Some(source), ..showing })
     }
 
     fn begin(&mut self, key: TerminalImageKey, name: Name, fit: Fit, still: bool, view: &View<'_>) -> Showing {
         self.last += 1;
         self.screens[usize::from(view.alternate)].begin(self.last, Placed { key, name }, &mut self.rasters);
-        Showing { fit, still, column: view.column(still), alternate: view.alternate, serial: self.last }
+        Showing { fit, still, column: view.column(still), alternate: view.alternate, serial: self.last, source: None }
     }
 
     /// Give SHOWING the cells of its logical row ROW, on the grid's row ID.
@@ -277,51 +266,78 @@ impl Images {
         }
     }
 
-    pub(super) fn covered(&mut self, showing: &Showing) {
-        self.screens[usize::from(showing.alternate)].end_if_empty(showing.serial, &mut self.rasters);
+    /// Make room for SHOWING, now that it covers its cells. What it covered
+    /// has ended by itself, so a frame drawn over the last one takes nothing.
+    pub(super) fn settle(&mut self, showing: &Showing, view: &View<'_>, prune: &mut bool) {
+        let target = usize::from(showing.alternate);
+        self.screens[target].end_if_empty(showing.serial, &mut self.rasters);
+        self.make_room(target, view, prune);
+        if let Some(source) = showing.source {
+            self.rasters.release(source);
+        }
     }
 
-    /// Make room for NEED or change nothing. The newest picture wins: spare
-    /// rasters go first, then rows the grid no longer has, then whole
-    /// placements by age.
-    fn admit(&mut self, need: &Need<'_>, view: &View<'_>, prune: &mut bool) -> Result<()> {
-        let target = usize::from(view.alternate);
-        if need.cells > MAX_CELLS || !self.rasters.could_fit(need.bytes, need.rasters, need.pinned) {
-            return Err(LIMIT);
+    /// Whether more pixels fit once everything but PINNED is gone. Nothing is
+    /// changed for a request that cannot.
+    fn can_fit(&mut self, bytes: usize, rasters: usize, pinned: &[TerminalImageKey]) -> Result<()> {
+        self.rasters.could_fit(bytes, rasters, pinned).then_some(()).ok_or(LIMIT)
+    }
+
+    /// Bring everything back under its limit. The newest is the last to go and
+    /// fits alone, so it stays. The session gets every line after a picture
+    /// that goes once more, so once one has to, others nobody sees go too,
+    /// down to three quarters.
+    fn make_room(&mut self, target: usize, view: &View<'_>, prune: &mut bool) {
+        if !self.over(target, 4).any() {
+            return;
         }
-        self.replace(&need.replaces, target);
+        if std::mem::replace(prune, false) {
+            self.prune_lost_rows(view);
+        }
+        if self.evict(target, 4, |_, _| false) {
+            let grids = if target == 1 { [view.other, view.grid] } else { [view.grid, view.other] };
+            let seen = [0, 1].map(|screen| self.screens[screen].in_rows(visible_rows(grids[screen])));
+            self.evict(target, 3, |screen, serial| seen[screen].contains(&serial));
+        }
+    }
+
+    /// Whether anything is over QUARTERS of its limit.
+    fn over(&mut self, target: usize, quarters: usize) -> Over {
+        let cells = self.screens[target].len() > MAX_CELLS / 4 * quarters;
+        Over { cells, shared: self.rasters.over(quarters) }
+    }
+
+    /// End placements by age until nothing is over QUARTERS of its limit,
+    /// except those SPARED by screen and serial. Return whether any ended.
+    /// Bytes are shared, cells are counted for each screen.
+    fn evict(&mut self, target: usize, quarters: usize, spared: impl Fn(usize, u64) -> bool) -> bool {
+        let (mut last, mut ended) = (0, false);
         loop {
-            let short = !self.rasters.fits(need.bytes, need.rasters);
-            if !short && self.screens[target].len() + need.cells <= MAX_CELLS {
-                return Ok(());
-            }
-            if short && self.rasters.drop_spare() {
+            let over = self.over(target, quarters);
+            if over.shared && self.rasters.drop_spare() {
                 continue;
             }
-            if std::mem::replace(prune, false) {
-                self.prune_lost_rows(view);
-                continue;
+            if !over.any() {
+                return ended;
             }
-            // Bytes are shared. Cells are counted for each screen.
-            let oldest = |i: usize| self.screens[i].oldest().map(|serial| (serial, i));
-            let candidates = [oldest(target), if short { oldest(1 - target) } else { None }];
-            let (serial, screen) = candidates.into_iter().flatten().min().ok_or(LIMIT)?;
-            self.screens[screen].end(serial, &mut self.rasters);
+            let next = |screen: usize| self.screens[screen].after(last).map(|serial| (serial, screen));
+            let other = if over.shared { next(1 - target) } else { None };
+            let Some((serial, screen)) = next(target).into_iter().chain(other).min() else { return ended };
+            last = serial;
+            if !spared(screen, serial) {
+                self.screens[screen].end(serial, &mut self.rasters);
+                ended = true;
+            }
         }
     }
 
-    fn replace(&mut self, old: &Old, target: usize) {
-        match *old {
-            Old::Image(id) if id != 0 => {
-                for screen in 0..2 {
-                    self.end_image(screen, Name { image: id, name: 0 });
-                }
-                self.rasters.unname(id);
+    /// End what an upload under the id IMAGE takes the place of.
+    fn forget(&mut self, image: u32) {
+        if image != 0 {
+            for screen in 0..2 {
+                self.end_image(screen, Name { image, name: 0 });
             }
-            Old::Placement(name) if name.name != 0 => {
-                self.end_image(target, name);
-            }
-            _ => {}
+            self.rasters.unname(image);
         }
     }
 
@@ -349,8 +365,7 @@ impl Images {
         let target = usize::from(view.alternate);
         let mut images = BTreeSet::new();
         if visible {
-            let rows = (0..view.grid.screen_lines()).map(|i| view.grid[Line::from(i)].row_stamp().0);
-            for serial in self.screens[target].in_rows(rows) {
+            for serial in self.screens[target].in_rows(visible_rows(view.grid)) {
                 images.insert(self.screens[target].image_of(serial));
                 self.screens[target].end(serial, &mut self.rasters);
             }
@@ -422,6 +437,6 @@ fn draw(rgba: &[u8], width: u32, request: &Request, fit: &Fit) -> Image {
     Image { width, height, rgba, opaque: false }
 }
 
-fn cells(fit: &Fit) -> usize {
-    fit.shown as usize * fit.shown_rows as usize
+fn visible_rows(grid: &Grid<Cell>) -> impl Iterator<Item = u64> + '_ {
+    (0..grid.screen_lines()).map(|line| grid[Line::from(line)].row_stamp().0)
 }

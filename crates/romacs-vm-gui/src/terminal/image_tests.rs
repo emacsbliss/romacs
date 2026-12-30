@@ -474,7 +474,7 @@ fn chunk_deadline_follows_progress() {
     let mut side = lock(&h.tap.shared);
     let at = Instant::now();
     for (offset, piece) in [(0, &b"a=t,i=7,f=24,s=3,v=1,m=1;AQID"[..]), (20, b"m=1;BAUG"), (40, b"m=0;BwgJ")] {
-        let outcome = side.images.execute(piece, view(&h.term, CELL), at + Duration::from_secs(offset), &mut true);
+        let outcome = side.images.execute(piece, view_of(&h.term, CELL), at + Duration::from_secs(offset), &mut true);
         if offset == 40 {
             assert_eq!(outcome.reply.as_deref(), Some("\x1b_Gi=7;OK\x1b\\"));
         }
@@ -562,7 +562,8 @@ fn full_table_prunes_at_most_once_per_parse_or_release() {
     let mut h = Harness::new();
     h.term = Term::new(
         Config { scrolling_history: 1000, ..Config::default() },
-        &TermSize::new(128, 64),
+        // All of it is visible, so no more goes than has to.
+        &TermSize::new(128, 520),
         h.tap.listener.clone(),
     );
     h.send(UPLOAD);

@@ -54,10 +54,12 @@ impl<U: EventListener> Tap<U> {
         self.clears(term);
         let alternate = term.mode().contains(TermMode::ALT_SCREEN);
         let mut side = lock(&self.shared);
-        let view = view(term, side.cell);
+        let view = view_of(term, side.cell);
         let outcome = side.images.execute(command, view, Instant::now(), &mut allow_prune[usize::from(alternate)]);
         if let Some(showing) = outcome.showing {
             lay_out(term, &mut side.images, &showing);
+            let view = view_of(term, side.cell);
+            side.images.settle(&showing, &view, &mut allow_prune[usize::from(alternate)]);
         }
         term.track_image_clears(side.images.newest_rows());
         outcome.reply
@@ -131,10 +133,12 @@ impl<U: EventListener> Tap<U> {
     }
 }
 
-fn view<U: EventListener>(term: &Term<U>, cell: [u32; 2]) -> View<'_> {
+fn view_of<U: EventListener>(term: &Term<U>, cell: [u32; 2]) -> View<'_> {
+    let alternate = term.mode().contains(TermMode::ALT_SCREEN);
     View {
         grid: term.grid(),
-        alternate: term.mode().contains(TermMode::ALT_SCREEN),
+        other: term.grid_for(!alternate),
+        alternate,
         epoch: (term.screen_gen(), term.resets()),
         cell,
         wraps: term.wraps_next(),
@@ -169,7 +173,6 @@ fn lay_out<U: EventListener>(term: &mut Term<U>, images: &mut Images, showing: &
             }
         }
     }
-    images.covered(showing);
     let after = showing.column + columns as usize;
     term.set_cursor_column(if after < term.columns() { after } else { 0 });
     if after >= term.columns() {

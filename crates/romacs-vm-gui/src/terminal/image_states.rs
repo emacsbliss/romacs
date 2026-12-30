@@ -114,15 +114,46 @@ fn too_many_cells_keep_the_bottom_or_what_is_on_screen() {
 #[test]
 fn the_newest_pictures_win_when_cells_run_out() {
     let mut h = terminal();
-    // 1,040 cells each, so 63 fit.
+    // 1,040 cells each, so 63 fit. The next one leaves 47, three quarters.
     for value in 0..70 {
         h.send(&block(80, 13, value, ""));
     }
     let seen = Seen::of(&mut h);
     let cells = cells_by_raster(&seen);
     assert!(cells.values().all(|&cells| cells == 1040), "an image is whole or gone");
-    assert_eq!(cells.len(), 63);
+    assert_eq!(cells.len(), 53);
     assert_eq!(seen.pixel(400, 440), Some([69, 69, 69, 255]));
+}
+
+/// The lines each of COUNT more pictures makes the terminal send.
+fn sent_lines(h: &mut Harness, count: u8, picture: &str) -> Vec<usize> {
+    let mut lines = |_| {
+        h.send(picture);
+        h.capture().unwrap().grids[0].rows.len()
+    };
+    (0..count).map(&mut lines).collect()
+}
+
+#[test]
+fn a_full_terminal_sends_its_history_again_for_one_picture_in_many() {
+    let mut h = terminal();
+    let picture = block(80, 13, 1, "");
+    h.send(&picture.repeat(63));
+    h.capture();
+    let again = sent_lines(&mut h, 48, &picture).into_iter().filter(|&lines| lines > 100).count();
+    assert_eq!(again, 3);
+}
+
+#[test]
+fn a_frame_over_the_last_one_takes_no_other_picture() {
+    let mut h = terminal();
+    let picture = block(80, 13, 1, "");
+    h.send(&picture.repeat(63));
+    h.capture();
+    // The last picture starts here. No more cells are free than one line.
+    let frame = format!("\x1b[11;1H{picture}");
+    assert_eq!(sent_lines(&mut h, 3, &frame), [13; 3]);
+    assert_eq!(used(&h).1, 63);
 }
 
 #[test]
@@ -181,6 +212,19 @@ fn the_other_screen_gives_up_its_pictures_for_the_one_in_use() {
 }
 
 #[test]
+fn cells_of_one_screen_take_no_picture_of_the_other() {
+    let mut h = terminal();
+    h.dimensions(128, 600);
+    h.send(&format!("{}\x1b[?1049h", block(4, 2, 1, "")));
+    for line in [1, 257, 513] {
+        h.send(&format!("\x1b[{line}H{}", block(128, 256, 2, ",C=1")));
+    }
+    assert_eq!(used(&h).1, 3);
+    h.send("\x1b[?1049l");
+    assert_eq!(Seen::of(&mut h).extent(), Some([0, 0, 4, 2]));
+}
+
+#[test]
 fn originals_nobody_shows_go_before_pictures() {
     let mut h = terminal();
     // 32 MB each as sent. No whole number of cells, so what is drawn is a
@@ -211,10 +255,12 @@ fn there_are_never_more_rasters_than_a_session_takes() {
     for i in 0..MAX_IMAGES + 5 {
         h.send(&format!("{}\r\n", block(2, 1, u8::try_from(i % 251).unwrap(), "")));
     }
-    assert_eq!(used(&h).1, MAX_IMAGES);
+    // The first one too many leaves three quarters, and four more came.
+    let left = MAX_IMAGES / 4 * 3 + 4;
+    assert_eq!(used(&h).1, left);
     let seen = Seen::of(&mut h);
     let newest = u8::try_from((MAX_IMAGES + 4) % 251).unwrap();
-    assert_eq!((seen.rasters.len(), seen.pixel(0, 440)), (MAX_IMAGES, Some([newest, newest, newest, 255])));
+    assert_eq!((seen.rasters.len(), seen.pixel(0, 440)), (left, Some([newest, newest, newest, 255])));
 }
 
 #[test]
@@ -428,7 +474,7 @@ fn empty_chunks_do_not_keep_an_upload_open() {
     let mut side = lock(&h.tap.shared);
     let at = Instant::now();
     for (offset, piece) in [(0, &b"a=t,i=7,f=24,s=1,v=1,m=1;"[..]), (20, b"m=1;"), (31, b"m=0;AQID")] {
-        let outcome = side.images.execute(piece, view(&h.term, [10, 20]), at + Duration::from_secs(offset), &mut true);
+        let outcome = side.images.execute(piece, view_of(&h.term, [10, 20]), at + Duration::from_secs(offset), &mut true);
         assert!(outcome.reply.is_none(), "after {offset} seconds");
     }
     assert!(side.images.deadline().is_none());

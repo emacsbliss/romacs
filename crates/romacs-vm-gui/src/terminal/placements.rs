@@ -84,8 +84,9 @@ impl Screen {
         self.cells.last_key_value().map_or(0, |(&(row, _), _)| row)
     }
 
-    pub(super) fn oldest(&self) -> Option<u64> {
-        self.placements.first_key_value().map(|(&serial, _)| serial)
+    /// The next younger placement than SERIAL.
+    pub(super) fn after(&self, serial: u64) -> Option<u64> {
+        self.placements.range(serial + 1..).next().map(|(&serial, _)| serial)
     }
 
     /// Start a placement that covers no cell yet.
@@ -183,7 +184,7 @@ impl Screen {
         match rows {
             Some(rows) => rows.into_iter().for_each(|row| self.clear_row(row, rasters)),
             None => {
-                while let Some(serial) = self.oldest() {
+                while let Some(serial) = self.after(0) {
                     self.end(serial, rasters);
                 }
             }

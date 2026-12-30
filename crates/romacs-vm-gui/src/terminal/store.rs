@@ -129,24 +129,23 @@ impl Rasters {
         (self.bytes + writing, self.kept.len() + self.writing.len())
     }
 
-    /// Whether COUNT more rasters of BYTES together fit as things are.
-    pub(super) fn fits(&mut self, bytes: usize, count: usize) -> bool {
+    /// Whether they are over QUARTERS of their limits.
+    pub(super) fn over(&mut self, quarters: usize) -> bool {
         let used = self.used();
-        used.0 + bytes <= MAX_TERMINAL_IMAGE_BYTES && used.1 + count <= MAX_IMAGES
+        used.0 > MAX_TERMINAL_IMAGE_BYTES / 4 * quarters || used.1 > MAX_IMAGES / 4 * quarters
     }
 
-    /// Whether they would fit without the rasters GOING picks.
-    fn would_fit(&mut self, bytes: usize, count: usize, going: impl Fn(&Self, u64) -> bool) -> bool {
+    /// Whether COUNT more rasters of BYTES together could fit once everything
+    /// but PINNED is gone.
+    pub(super) fn could_fit(&mut self, bytes: usize, count: usize, pinned: &[TerminalImageKey]) -> bool {
+        let fits = |used: (usize, usize)| used.0 + bytes <= MAX_TERMINAL_IMAGE_BYTES && used.1 + count <= MAX_IMAGES;
         let used = self.used();
         // What a writer holds stays in memory when it is dropped here.
-        let freed = self.kept.iter().filter(|(key, kept)| Arc::strong_count(&kept.pixels) == 1 && going(self, **key));
-        let freed = freed.fold((0, 0), |sum, (_, kept)| (sum.0 + kept.pixels.rgba.len(), sum.1 + 1));
-        used.0 - freed.0 + bytes <= MAX_TERMINAL_IMAGE_BYTES && used.1 - freed.1 + count <= MAX_IMAGES
-    }
-
-    /// Whether they could fit once everything but PINNED is gone.
-    pub(super) fn could_fit(&mut self, bytes: usize, count: usize, pinned: &[TerminalImageKey]) -> bool {
-        self.fits(bytes, count) || self.would_fit(bytes, count, |_, key| !pinned.contains(&TerminalImageKey(key)))
+        let goes = |key: u64, kept: &Kept| Arc::strong_count(&kept.pixels) == 1 && !pinned.contains(&TerminalImageKey(key));
+        fits(used) || {
+            let going = self.kept.iter().filter(|(key, kept)| goes(**key, kept));
+            fits(going.fold(used, |left, (_, kept)| (left.0 - kept.pixels.rgba.len(), left.1 - 1)))
+        }
     }
 
     /// Drop the oldest raster nothing shows.
@@ -155,15 +154,6 @@ impl Rasters {
         let image = self.kept.get(&key).map_or(0, |kept| kept.image);
         self.names.remove(&image);
         self.discard(key);
-        true
-    }
-
-    /// Make room for one more raster at the cost of spare ones only.
-    pub(super) fn make_room(&mut self, bytes: usize) -> bool {
-        if !self.fits(bytes, 1) && !self.would_fit(bytes, 1, |rasters, key| rasters.spare.contains(&key)) {
-            return false;
-        }
-        while !self.fits(bytes, 1) && self.drop_spare() {}
         true
     }
 }

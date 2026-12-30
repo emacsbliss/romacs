@@ -1,11 +1,10 @@
 ;;; terminal-image-churn.el --- scaling probe  -*- lexical-binding: t -*-
 
 ;; A terminal with all the image cells it may have: N one-cell placements,
-;; one to a line, then a large image. Each step places two more on a new
-;; line, which ends the two oldest, and deletes one of its own. The helper
-;; then sends every line after the oldest change again. This holds what the
-;; session does with them. What the helper does is held by
-;; `many_placements_do_not_slow_the_next_one' in terminal/image_costs.rs.
+;; one to a line, then a large image. Each step deletes the oldest and places
+;; another on a new line, so the helper sends every line after the oldest
+;; again. This holds what the session does with them. What the helper does is
+;; held by the tests in terminal/image_costs.rs.
 (defvar scaling--churned 0)
 (scaling-probe terminal-image-churn :gui t :n 512 :k 8 :steps 8 :budget 0.20
   :setup (progn
@@ -19,9 +18,9 @@
                      "place() { printf '\\033_Ga=p,i=1,p=%%d,c=1,r=1,C=1,q=2;\\033\\\\' \"$1\"; }; "
                      "j=1; while [ $j -le %d ]; do place $j; echo; j=$((j+1)); done; "
                      "printf '\\033_Ga=T,f=32,s=1,v=1,c=64,r=%d,q=2;AP8A/w==\\033\\\\\\nstep 0'; "
-                     "s=0; while read -r go; do s=$((s+1)); printf '\\nstep %%d ' $s; "
-                     "place $((j+2*s)); printf '\\033[C'; place $((j+2*s+1)); "
-                     "printf '\\033_Ga=d,d=i,i=1,p=%%d,q=2\\033\\\\' $((j+2*s)); done\n")
+                     "s=0; while read -r go; do s=$((s+1)); "
+                     "printf '\\033_Ga=d,d=i,i=1,p=%%d,q=2\\033\\\\' $s; "
+                     "printf '\\nstep %%d ' $s; place $((j+s)); done\n")
              n (/ (- 65536 n) 64)))
            (setq scaling--churned 0)
            (current-buffer))
