@@ -289,8 +289,8 @@ and after a question within; the prompt stays whole."
     ;; By a card the question alone, each time in as many columns and rows.
     (pcase-let ((`(,full ,alone ,refused ,cut ,marked) (nreverse asked)))
       (should (equal (mapcar #'string-trim-right (list full alone cut)) (list bare "Use this command?" "Lecture.org has changes. Close it\nnow?  n · y · SPC · ! · ? help")))
-      (should (string-match-p "\\`Use this command\\?  [^ ] *\n \\'" refused))
-      (should (string-match-p "help [^ ] *\\'" marked))
+      (should (string-match-p "\\`Use this command\\? +[^ ]\n \\'" refused))
+      (should (string-match-p "help +[^ ] *\\'" marked))
       (pcase-dolist (`(,one . ,other) `((,full . ,alone) (,full . ,refused) (,cut . ,marked)))
         (should (= (rmc--widest (split-string one "\n")) (rmc--widest (split-string other "\n"))))
         (should (= (length (split-string one "\n")) (length (split-string other "\n"))))))))
@@ -738,7 +738,22 @@ The card is back as its own question is read on, however the other ended."
     (cl-letf (((symbol-function 'rmc--lay-out) (lambda (&rest args) (cl-incf tries) (apply lay args))))
       (let ((said (rmc--question (apply #'concat (make-list 400 "ab\n")) rmc-tests--choices '(80 8))))
         (should (<= (length (split-string said "\n")) 8))
-        (should (< tries 15))))))
+        (should (< tries 30))))))
+
+;; Red when a question that leaves no column to itself hides its keys, or the
+;; search for its width stops at the first that does not fit.
+(ert-deftest rmc-question-gives-up-no-more-than-it-must ()
+  (let ((large "File long-file-name-full-of-dashes-0123456789.json is large (50M), really open?") (three '((?y "yes") (?n "no") (?l "literally"))))
+    (let ((tiny (rmc--question large three '(17 1))))
+      (should (rmc--fits-p tiny 17 1))
+      (dolist (key '("y" "n" "l")) (should (string-search key tiny))))
+    (dolist (columns '(24 25 26 27 28))
+      (let* ((said (car (split-string (rmc--question large three (list columns 3)) " \\? "))) (best 0))
+        (dotimes (width (string-width large))
+          (cl-letf (((symbol-function 'rmc--most) (lambda (&rest _) width)))
+            (when (rmc--fits-p (rmc--question large three (list columns 3)) columns 3) (setq best width))))
+        (should (equal said (cl-letf (((symbol-function 'rmc--most) (lambda (&rest _) best)))
+                              (car (split-string (rmc--question large three (list columns 3)) " \\? ")))))))))
 
 (ert-deftest rmc-return-is-no-answer ()
   "Where nothing takes nil for an answer, Return and \\`C-j' are refused."

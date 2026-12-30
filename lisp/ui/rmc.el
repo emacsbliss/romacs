@@ -167,17 +167,19 @@ answer's text, holds both.  Else in the mark alone, or in neither if REFUSED is
     (concat (substring question 0 end)
             (and refused (or (>= room rmc--refusal-room) (not (eq refused 'foot)))
                  (if (>= room rmc--refusal-room) (rmc--refusal-said)
-                   (concat (and (> end (1+ (rmc--cursor question))) (propertize " " 'rmc-gap t)) (rmc--refusal-mark)))))))
+                   (concat (and (>= (- (length question) end) rmc--sign-room) (propertize " " 'rmc-gap t)) (rmc--refusal-mark)))))))
 
 (defun rmc--refusal-mark () "The mark of a refused key." (romacs-icon 'agent-failed '(:inherit warning :weight normal)))
 (defun rmc--refusal-said () "That mark and what it means."
   (concat (propertize "   " 'rmc-gap t) (rmc--refusal-mark) " " rmc--refusal))
 
 (defun rmc--at-edge (text)
-  "TEXT, with the refusal it ends in, if any, at its window's far edge."
+  "TEXT, with the refusal it ends in, if any, at its window's far edge.
+It is for the current buffer, in the font of that."
   (when-let* ((gap (text-property-any 0 (length text) 'rmc-gap t text)) (end (next-single-property-change gap 'rmc-gap text)))
     ;; Off a layer's last column, its continuation glyph's.
-    (put-text-property gap end 'display `(space :align-to (- right ,(1+ (- (length text) end)))) text))
+    (let ((width (string-pixel-width (concat (substring text end) " ") (current-buffer))))
+      (put-text-property gap end 'display `(space :align-to (- right (,width))) text)))
   text)
 
 (defun rmc--card-foot (card)
@@ -199,15 +201,18 @@ answer's text, holds both.  Else in the mark alone, or in neither if REFUSED is
   "Whether ROWS rows of COLUMNS hold TEXT."
   (not (length> (rmc--card-rows (split-string text "\n") columns) rows)))
 
+(defconst rmc--most-near 12 "How many numbers past a boundary `rmc--most' tries.")
+
 (defun rmc--most (fits most)
   "MOST if FITS, a predicate, holds for it, else a smaller number that does.
-It is by a boundary, found by halves, or 1."
-  (if (or (<= most 1) (funcall fits most)) most
-    (let ((low 1) (high most))
+It is by a boundary, found by halves, or 0.  Rows end between words, so some
+numbers a little past one that does not fit may."
+  (if (or (<= most 0) (funcall fits most)) most
+    (let ((low 0) (high most))
       (while (> (- high low) 1)
         (let ((middle (/ (+ low high) 2)))
           (if (funcall fits middle) (setq low middle) (setq high middle))))
-      low)))
+      (or (seq-find fits (number-sequence (min (1- most) (+ low rmc--most-near)) (1+ low) -1)) low))))
 
 (defun rmc--prompt-room ()
   "The (COLUMNS ROWS) a question in this minibuffer can have, in its font.
@@ -399,10 +404,11 @@ Usage example:
            t)))
 
 (defun rmc--sized (text full)
-  "TEXT with blanks to the columns and rows of FULL."
+  "TEXT with blanks to the columns and rows of FULL, before a refusal in it."
   (let* ((lines (split-string text "\n")) (rows (split-string full "\n"))
-         (columns (max 0 (- (rmc--widest rows) (rmc--widest (last lines))))))
-    (concat text (make-string columns ?\s)
+         (columns (max 0 (- (rmc--widest rows) (rmc--widest (last lines)))))
+         (at (or (text-property-any 0 (length text) 'rmc-gap t text) (length text))))
+    (concat (substring text 0 at) (make-string columns ?\s) (substring text at)
             (string-join (make-list (max 0 (- (length rows) (length lines))) "\n ")))))
 
 (defun rmc--say-in-toast (prompt choices)
