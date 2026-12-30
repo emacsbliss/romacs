@@ -313,15 +313,33 @@ HOW is as in `rmc--question'."
          (say (lambda (say) (mapcar (lambda (help) (append (mapcar say choices) help)) helps))))
     (cons (unless (memq how '(alone keys)) (funcall say named)) (unless (eq how 'alone) (funcall say key)))))
 
-(defun rmc--cut (question width)
-  "QUESTION in at most WIDTH columns, its middle elided.
-A cut over lines leaves out whole ones: never the start of one by another's end."
+(defun rmc--cut-over-lines (question from to dots columns)
+  "QUESTION without FROM to TO, which has a line's end in it.
+No row joins two lines.  One cut short is left out, and DOTS have a row of their
+own, but for the outer two and any wider than COLUMNS: what is left of those
+stands with DOTS where it was cut."
+  (let* ((above (split-string (substring question 0 from) "\n")) (below (split-string (substring question to) "\n"))
+         (start (car (last above))) (end (car below))
+         (left (lambda (part whole outer marked)
+                 (cond ((equal part whole) part)
+                       ((and (not (string-empty-p part)) (or outer (> (string-width whole) columns))) marked))))
+         (first (funcall left start (substring question (- from (length start)) (string-search "\n" question from))
+                         (not (cdr above)) (concat start dots)))
+         (last (funcall left end (concat (car (last (split-string (substring question 0 to) "\n"))) end)
+                        (not (cdr below)) (concat dots end))))
+    (string-join (append (butlast above) (and first (list first))
+                         (and (member first (list nil start)) (member last (list nil end)) (list dots))
+                         (and last (list last)) (cdr below))
+                 "\n")))
+
+(defun rmc--cut (question width columns)
+  "QUESTION in at most WIDTH columns, its middle elided, for rows of COLUMNS."
   (pcase (romacs-truncate-middle-part question width)
     (`(,from . ,to)
-     (when (string-search "\n" (substring question from to))
-       (setq from (if-let* ((line (string-match-p "\n[^\n]*\\'" (substring question 0 from)))) (1+ line) from)
-             to (or (string-search "\n" question to) to)))
-     (concat (substring question 0 from) (romacs-truncate--dots width) (substring question to)))
+     (let ((dots (romacs-truncate--dots width)))
+       (if (and (string-search "\n" (substring question from to)) (not (string-empty-p dots)))
+           (rmc--cut-over-lines question from to dots columns)
+         (concat (substring question 0 from) dots (substring question to)))))
     (_ question)))
 
 (defun rmc--question (prompt choices &optional room how)
@@ -332,12 +350,16 @@ after it stays.  Without ROOM they are in one.  HOW is what a card leaves to
 say: `alone' no key, `named' all but the help's, `keys' those without names, or
 `full', the default."
   (pcase-let* ((`(,columns ,rows) room) (question (copy-sequence (string-trim-right prompt)))
+               ;; One row has only its first line, and says there is more.
+               (question (if (and (eql rows 1) (string-search "\n" question))
+                             (concat (substring question 0 (string-search "\n" question)) (truncate-string-ellipsis))
+                           question))
                (lay (lambda (question how)
                       (pcase-let ((`(,named . ,keys) (rmc--ways choices how))) (rmc--lay-out question named keys columns rows)))))
     (add-face-text-property 0 (length question) 'minibuffer-prompt t question)
     (if (not columns)
         (concat question " " (propertize " " 'cursor t) (car (rmc--item-rows (caar (rmc--ways choices how)) most-positive-fixnum)))
-      (let* ((cut (lambda (width) (rmc--cut question width)))
+      (let* ((cut (lambda (width) (rmc--cut question width columns)))
              (fits (lambda (width) (rmc--fits-p (funcall lay (funcall cut width) 'full) columns rows))))
         (funcall lay (funcall cut (rmc--most fits (min (string-width question) (* columns rows)))) how)))))
 
