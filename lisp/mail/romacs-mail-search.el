@@ -24,6 +24,7 @@
 (require 'romacs-mail-desktop)
 (require 'romacs-desktop-view)
 (require 'romacs-mail-find)
+(require 'romacs-mail-search-core)
 (require 'romacs-mail-search-field)
 (require 'romacs-mail-search-format)
 (require 'romacs-mail-search-rows)
@@ -173,8 +174,9 @@ list's filter stay.  The list is QUERY's once its rows show."
      source shown (gethash "seen" result) terms hits
      (romacs-mail-search-state-answered
       romacs-mail-search--state (or total (if (romacs-mail-search--none-p) 0))
-      (and romacs-mail-search--slot total (nth 2 (romacs-mail-search-state-asked romacs-mail-search--state))
-           (> total romacs-mail-search-live-limit))))
+      (romacs-mail-search-core-partial-p
+       romacs-mail-search--slot total (nth 2 (romacs-mail-search-state-asked romacs-mail-search--state))
+       romacs-mail-search-live-limit)))
     (romacs-desktop-view-settle)))
 
 (defun romacs-mail-search--shows (source shown seen terms hits state)
@@ -696,10 +698,10 @@ nothing was changed."
 of BASE, narrowed to FILTER unless nil, and return whether it does."
   (when (buffer-live-p preview)
     (unwind-protect
-        (when-let* ((state (romacs-mail-search-state-adopted (buffer-local-value 'romacs-mail-search--state preview)
-                                                             (romacs-mail-find-combine-query base filter) base filter)))
-          (romacs-mail-search--take preview state)
-          t)
+        (let ((state (romacs-mail-search-state-adopted (buffer-local-value 'romacs-mail-search--state preview)
+                                                       (romacs-mail-find-combine-query base filter) base filter)))
+          (pcase (romacs-mail-search-core-accept state t)
+            (`(transfer . ,whole) (romacs-mail-search--take preview state whole) t)))
       (kill-buffer preview))))
 
 (defun romacs-mail-search--adopt-preview (preview query name)
@@ -714,20 +716,21 @@ that is to be asked for: PREVIEW does not show it yet."
 (defun romacs-mail-search--name-preview (preview state query name)
   "Have PREVIEW be the list of QUERY named NAME, STATE what it shows of that, or
 nil.  What it shows of another query is only painted until the answer comes."
-  (with-current-buffer preview
-    (unless state
-      ;; The daemon goes on keeping this list's rows in the one place.
-      (let ((slot (romacs-mail-search-slot-give preview)))
-        (romacs-mail-search-mode)
-        (romacs-mail-search-slot-set slot)))
-    (setq romacs-mail-search--follower nil romacs-mail-search-typing-over nil)
-    (romacs-mail-search--become (or state (romacs-mail-search-state-new :base query)))
-    (rename-buffer name)
-    (when (or (null state) (romacs-mail-search-state-partial state)) (romacs-mail-search--run query)))
+  (pcase-let ((`(,action . ,whole) (romacs-mail-search-core-accept state nil)))
+    (with-current-buffer preview
+      (when (eq action 'reset)
+        ;; The daemon goes on keeping this list's rows in the one place.
+        (let ((slot (romacs-mail-search-slot-give preview)))
+          (romacs-mail-search-mode)
+          (romacs-mail-search-slot-set slot)))
+      (setq romacs-mail-search--follower nil romacs-mail-search-typing-over nil)
+      (romacs-mail-search--become (or state (romacs-mail-search-state-new :base query)))
+      (rename-buffer name)
+      (when whole (romacs-mail-search--run query))))
   preview)
 
-(defun romacs-mail-search--take (preview state)
-  "Have this list show the rows that PREVIEW does, as STATE says."
+(defun romacs-mail-search--take (preview state whole)
+  "Show PREVIEW rows as STATE says, then request all rows if WHOLE."
   (romacs-mail-search--enter)
   (pcase-let* ((`(,query ,filter . ,_) (romacs-mail-search-state-wanted state))
                (`(,shown ,seen ,terms) (with-current-buffer preview
@@ -742,7 +745,7 @@ nil.  What it shows of another query is only painted until the answer comes."
         (romacs-mail-search--shows (romacs-mail-search--show-source shown terms hits how) shown seen terms hits state)
       (when (romacs-mail-search-state-asked romacs-mail-search--state)
         (romacs-mail-search--become (romacs-mail-search-state-interrupted romacs-mail-search--state))))
-    (when (romacs-mail-search-state-partial state) (romacs-mail-search--run query filter))))
+    (when whole (romacs-mail-search--run query filter))))
 
 (defun romacs-mail-search--taken (size new)
   "Have this list, taken for what was typed, be as that was in the selected

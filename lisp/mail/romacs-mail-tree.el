@@ -14,6 +14,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-menu-registry)
+(require 'romacs-mail-buffer)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
@@ -199,7 +200,7 @@ tree has not read it, or found it gone."
             romacs-mail-tree--descendant-counts (romacs-mail-tree--descendant-counts rows)
             romacs-mail-tree--summary-cache nil)
       (when (> (length rows) 0)
-        (romacs-mail-rename-for-subject "*romacs-mail-tree:" "Mail" (gethash "subject" (aref rows 0))))
+        (romacs-mail-buffer-rename "*romacs-mail-tree:" "Mail" (aref rows 0)))
       (setq-local romacs-mail-author-palette (romacs-mail-author-palette rows))
       (if in-place
           (romacs-mail-tree--refresh-in-place)
@@ -266,11 +267,10 @@ tree has not read it, or found it gone."
 ;;; Opening messages
 
 (defun romacs-mail-tree--viewer-buffer ()
-  "Return this tree's message buffer, made again when it was killed."
-  (unless (buffer-live-p romacs-mail-tree--viewer)
+  "Return this tree's message buffer, found or made again when it was killed."
+  (if (buffer-live-p romacs-mail-tree--viewer) romacs-mail-tree--viewer
     (setq romacs-mail-tree--viewer
-          (get-buffer-create (format "*romacs-mail-message: %s*" romacs-mail-tree--thread-id))))
-  romacs-mail-tree--viewer)
+          (romacs-mail-buffer-for-tree romacs-mail-tree--thread-id romacs-mail-desktop-members))))
 
 (defun romacs-mail-tree--mark-read-locally (row &optional restore)
   "Show ROW read immediately, or RESTORE its previous tags on failure."

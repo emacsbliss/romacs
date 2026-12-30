@@ -16,6 +16,9 @@ host side.
   started before its first pass. Reaching that takes a debugger or a race.
 
 ## Traps
+- Derive clicks from measured layout and check a second face height.
+  Probe the fixture filesystem for case folding. For locale replay, clear
+  `TERM_PROGRAM` and use alias-free locales (`C`, `en_US.UTF-8`, `UTF-8`).
 - A key a test types is the event `native::translate` makes of a host key,
   not one written by hand: Return is `return`, Tab `tab`, Ctrl+m `C-m`, so
   `Character(13)` or `Character(9)` is no key a user can press.

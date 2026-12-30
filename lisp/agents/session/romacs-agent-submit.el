@@ -11,6 +11,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-core)
+(require 'romacs-agent-delivery-state)
 (require 'romacs-agent-queue)
 
 ;;; Submitting a draft
@@ -158,14 +159,13 @@ draft this editor has, DRAFT (`romacs-agent--submit-drafts'): a step of
 `romacs-agent--submit-step'.  Another session's or other text is a
 `conflict'; one being admitted, waited on; one cut short as it was sent,
 unconfirmed again; else accepted again, nothing sent."
-  (cond ((not (and (equal (nth 1 draft) session-id) (equal (nth 2 draft) digest)))
-         (cons 'answer (romacs-agent--submit-conflict intent)))
-        ((eq (car draft) 'pending) (cons 'wait draft))
-        ((eq (car draft) 'unconfirmed) (cons 'answer (romacs-agent-submit-unconfirmed intent)))
-        ;; A slash command ran: its answer again, nothing run twice.
-        ((eq (car draft) 'command) (cons 'answer (nth 3 draft)))
-        (t (cons 'answer (romacs-agent--submit-placed (romacs-agent-loaded session-id) id
-                                                      (plist-get intent :draft-id))))))
+  (pcase (romacs-agent--draft-retry (car draft) (nth 1 draft) (nth 2 draft) session-id digest)
+    ('conflict (cons 'answer (romacs-agent--submit-conflict intent)))
+    ('wait (cons 'wait draft))
+    ('unconfirmed (cons 'answer (romacs-agent-submit-unconfirmed intent)))
+    ('command (cons 'answer (nth 3 draft)))
+    ('accepted (cons 'answer (romacs-agent--submit-placed (romacs-agent-loaded session-id) id
+                                                          (plist-get intent :draft-id))))))
 
 (defun romacs-agent--submit-session (session-id intent)
   "The session SESSION-ID names, loaded if it must be, as (session .

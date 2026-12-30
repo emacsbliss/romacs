@@ -182,13 +182,12 @@ fn filename_case_special_file_answers_as_gnu() {
         "nil"
     );
 }
-/// No directory is listed, so a directory beyond any listing bound answers
-/// as an ordinary one does; on a filesystem that does not fold case the
-/// measurement is nil.
+/// A directory beyond any listing bound answers as an ordinary one does.
 #[test]
-fn filename_case_is_nil_beside_a_huge_directory() {
+fn filename_case_beside_a_huge_directory() {
     let fixture = Fixture::new();
     std::fs::write(fixture.probe.join("a"), b"unchanged").unwrap();
+    let folds = if fixture.probe.join("A").exists() { "t" } else { "nil" };
     let huge = fixture.probe.join("huge");
     std::fs::create_dir(&huge).unwrap();
     for index in 0..4100 {
@@ -200,12 +199,13 @@ fn filename_case_is_nil_beside_a_huge_directory() {
         serde_json::to_string(&fixture.probe.join(name)).unwrap())).collect();
     let source = format!("(list {})", calls.join(" "));
     let mut vm = Vm::new();
-    assert_eq!(eval(&mut vm, &source), "(nil nil nil nil nil nil nil)", "HUGE_DIRECTORY");
+    let expected = names.map(|_| folds).join(" ");
+    assert_eq!(eval(&mut vm, &source), format!("({expected})"), "HUGE_DIRECTORY");
     // A relative name under the huge directory, as startup asks.
     let relative = format!(
         "(let ((default-directory {})) (file-name-case-insensitive-p \"entry-7\"))",
         serde_json::to_string(&format!("{}/", huge.display())).unwrap());
-    assert_eq!(eval(&mut vm, &relative), "nil", "RELATIVE_UNDER_HUGE_DIRECTORY");
+    assert_eq!(eval(&mut vm, &relative), folds, "RELATIVE_UNDER_HUGE_DIRECTORY");
 }
 /// A real casefold directory, made without root: a tmpfs mounted with
 /// casefold in a private user and mount namespace (Linux 6.13), where this

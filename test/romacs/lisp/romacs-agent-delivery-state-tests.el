@@ -1,0 +1,190 @@
+;;; romacs-agent-delivery-state-tests.el --- Queue order and delivery evidence -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+;; Exercise delivery decisions on plain data, then check the queue's clock,
+;; edited draft identity and release timer on private items.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
+(require 'romacs-agent-delivery-state)
+
+(ert-deftest romacs-agent-delivery-state-open-turn ()
+  (dolist (state '(idle running waiting-approval starting detached))
+    (dolist (input '(nil 3 4 5))
+      (should (eq (and (romacs-agent--delivery-turn-p state input 4) t)
+                  (if (memq state '(running waiting-approval)) t (eql input 5)))))))
+
+(ert-deftest romacs-agent-delivery-state-results ()
+  (should-not (romacs-agent--result-messages-p nil))
+  (should-not (romacs-agent--result-messages-p '((:id "one") (:wake nil))))
+  ;; The grouping comparison uses eq even for different wake payloads.
+  (should (eq t (romacs-agent--result-messages-p '((:id "one") (:wake "two")))))
+  (should (eq t (romacs-agent--result-messages-p '((:wake "three") (:id "four"))))))
+
+(ert-deftest romacs-agent-delivery-state-steering ()
+  (dolist (state '(idle running waiting-approval starting detached))
+    (pcase-dolist (`(,messages ,result) '((nil nil) (((:id "one")) nil)
+                                         (((:id "one") (:wake "two")) t)))
+      (let ((before (copy-tree messages)))
+        (should (romacs-agent--steer-candidate-p state messages 3 3))
+        (dolist (turn '(nil 2))
+          (should (eq (romacs-agent--steer-candidate-p state messages turn 3)
+                      (and (eq state 'running) result))))
+        (should (equal messages before))))))
+
+(defun romacs-agent-delivery-state-tests--positions (positions clock step depth)
+  "Try every prepend and append through DEPTH under a clock moving by STEP."
+  (when (> depth 0)
+    (dolist (front '(nil t))
+      (let* ((before (copy-sequence positions))
+             (end (if front (car positions) (car (last positions))))
+             (now (unless (and front positions) clock))
+             (pos (romacs-agent--queue-position front end now))
+             (next (if front (cons pos positions) (append positions (list pos)))))
+        (should (apply #'< next))
+        (cond ((null positions) (should (= pos clock)))
+              (front (should (= pos (- end 0.001))))
+              ((> clock end) (should (= pos clock)))
+              (t (should (= pos (+ end 0.001)))))
+        (romacs-agent-delivery-state-tests--positions next (+ clock step) step (1- depth))
+        (should (equal positions before))))))
+
+(ert-deftest romacs-agent-delivery-state-positions ()
+  (dolist (step '(0 2 -2))
+    (romacs-agent-delivery-state-tests--positions nil 1700000000.0 step 5)))
+
+(ert-deftest romacs-agent-delivery-state-id-index ()
+  (should-not (romacs-agent--queued-id-set nil))
+  (let* ((ids (list "a" "b" "a"))
+         (one (romacs-agent--queued-id-set ids))
+         (two (romacs-agent--queued-id-set ids)))
+    (should (eq t (gethash (copy-sequence "a") one)))
+    (should (eq t (gethash "b" one)))
+    (should (= 2 (hash-table-count one)))
+    (remhash "a" one)
+    (should (gethash "a" two))
+    (should (equal ids '("a" "b" "a")))))
+
+(ert-deftest romacs-agent-delivery-state-draft-key ()
+  (dolist (images '(nil ("a") ("a" "b") ("b" "a") ("a" "a")))
+    (let* ((intent (list :text "λόγος\n二" :attachments (copy-sequence images) :kind 'send))
+           (before (copy-tree intent))
+           (key (romacs-agent--draft-key "session" intent)))
+      (should (equal key (list "session" "λόγος\n二" images)))
+      (should (equal before intent))
+      (setf (plist-get intent :kind) 'queue)
+      (let ((again (romacs-agent--draft-key "session" intent)))
+        (should (equal key again))
+        (should-not (eq key again))))))
+
+(ert-deftest romacs-agent-delivery-state-retry ()
+  (pcase-dolist (`(,state ,answer) '((pending wait) (unconfirmed unconfirmed) (command command)
+                                    (queued accepted) (written accepted) (other accepted)))
+    (dolist (session '("one" "two"))
+      (dolist (digest '("abc" "xyz"))
+        (should (eq (romacs-agent--draft-retry state "one" "abc"
+                                               (copy-sequence session) (copy-sequence digest))
+                    (if (equal (list session digest) '("one" "abc")) answer 'conflict)))))))
+
+(ert-deftest romacs-agent-delivery-state-write-error ()
+  (pcase-dolist (`(,echo ,same ,answer) '((t t confirmed) (t nil confirmed)
+                                         (nil t raise) (nil nil interrupted)))
+    (should (eq answer (romacs-agent--write-error-action echo same)))))
+
+(ert-deftest romacs-agent-delivery-state-absence ()
+  (should (romacs-agent--absence-proven-p 7 t 6))
+  (dolist (counter '(nil 7 8))
+    (should-not (romacs-agent--absence-proven-p 7 t counter)))
+  (should-not (romacs-agent--absence-proven-p nil t 6))
+  (should (romacs-agent--absence-proven-p 7 nil (list t)))
+  (dolist (scan '(nil (nil) (nil "part") (t "part")))
+    (should-not (romacs-agent--absence-proven-p 7 nil scan)))
+  (should-not (romacs-agent--absence-proven-p nil nil '(t))))
+
+(ert-deftest romacs-agent-delivery-state-reactivation ()
+  (dolist (settled '(nil 0 42 -1))
+    (should-not (romacs-agent--reactivate-p nil nil settled -1))
+    (dolist (user '(nil t))
+      (should (eq (romacs-agent--reactivate-p user '((:id "peer")) settled -1) (eql settled -1))))
+    (should (eq (romacs-agent--reactivate-p t nil settled -1) (eql settled -1))))
+  (should (romacs-agent--reactivate-p t nil 'inactive 'inactive)))
+
+;;; Queue and draft integration
+
+(require 'romacs-agent-queue)
+
+(ert-deftest romacs-agent-delivery-state-clock-sampling ()
+  (let ((session (romacs-agent--make :id "clock"))
+        (romacs-agent--queue-quiet t)
+        (samples 0))
+    (cl-letf (((symbol-function 'float-time) (lambda () (cl-incf samples) 10.0)))
+      (romacs-agent--enqueue-first session (romacs-agent-item "first" :kept t))
+      (romacs-agent--enqueue-first session (romacs-agent-item "front" :kept t))
+      (romacs-agent--enqueue session (romacs-agent-item "last" :kept t))
+      (romacs-agent--enqueue session (romacs-agent-item "restored" :kept t :position 12.0)))
+    (should (= samples 2))
+    (should (equal (mapcar #'romacs-agent-item-position (romacs-agent-queue session))
+                   '(9.999 10.0 10.001 12.0)))
+    ;; A missing position on a waiting item must not look like an empty queue.
+    (setf (romacs-agent-item-position (car (romacs-agent-queue session))) nil)
+    (should-error (romacs-agent--enqueue-first session (romacs-agent-item "new" :kept t))
+                  :type 'wrong-type-argument)))
+
+(ert-deftest romacs-agent-delivery-state-edited-draft ()
+  (let* ((romacs-agent--submit-drafts (make-hash-table :test #'equal))
+         (session (romacs-agent--make :id "s"))
+         (item (romacs-agent-item "νέο\n二" :id "d" :images '("a" "b")))
+         (draft (list 'queued "s" "old"))
+         (expected (let ((print-length nil) (print-level nil))
+                     (secure-hash 'sha1 (encode-coding-string
+                                         (prin1-to-string '("s" "νέο\n二" ("a" "b"))) 'utf-8)))))
+    (puthash "d" draft romacs-agent--submit-drafts)
+    (let ((print-length 1) (print-level 1))
+      (romacs-agent--draft-edited session item))
+    (should (equal (nth 2 draft) expected))
+    (dolist (intent '((:text "old" :attachments ("a" "b"))
+                      (:text "νέο\n二") (:text "νέο\n二" :attachments ("b" "a"))))
+      (should-not (equal (nth 2 draft) (romacs-agent--submit-digest "s" intent))))))
+
+(ert-deftest romacs-agent-delivery-state-release ()
+  (let* ((romacs-agent--dispatching nil)
+         (romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-agent--summaries (make-hash-table :test #'equal))
+         (romacs-agent--held nil)
+         (item (romacs-agent-item "held" :user t :held t))
+         (queue (list item))
+         (session (romacs-agent--make :id "held" :queue queue :queue-tail queue :queue-length 1))
+         timers observed
+         (romacs-agent-event-functions
+          (list (lambda (s event)
+                  (when (and (eq s session) (eq (plist-get event :type) 'changed))
+                    (push (length timers) observed))))))
+    (puthash "held" session romacs-agent--sessions)
+    (cl-letf (((symbol-function 'run-at-time)
+               (lambda (delay repeat callback &rest args)
+                 (should (equal (list delay repeat) '(0 nil)))
+                 (push (cons callback args) timers))))
+      (dotimes (round 2)
+        ;; Reentrant dispatch asks the busy dispatcher for another pass.
+        (setf (romacs-agent-dispatch session) 'busy)
+        (when (> round 0) (should (romacs-agent-queue-hold session item t)))
+        (should-not timers)
+        (should (romacs-agent-queue-hold session item nil))
+        (should-not (romacs-agent-item-held item))
+        (should (eql (car observed) 1))
+        (should (romacs-agent-queue-hold session item nil))
+        (should (= (length timers) 1))
+        (should (eq (car romacs-agent--dispatching) session))
+        (should (eq (romacs-agent-dispatch session) 'busy))
+        (let ((timer (pop timers))) (apply (car timer) (cdr timer)))
+        (should (eq (romacs-agent-dispatch session) 'again))
+        (should-not romacs-agent--dispatching)))))
+
+(provide 'romacs-agent-delivery-state-tests)
+;;; romacs-agent-delivery-state-tests.el ends here
