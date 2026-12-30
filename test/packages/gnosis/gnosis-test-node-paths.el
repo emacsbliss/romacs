@@ -41,6 +41,31 @@
                (let ((kill-buffer-query-functions nil))
                  (kill-buffer buffer)))))))))
 
+(ert-deftest gnosis-test-node-paths-save-reuses-only-own-parse ()
+  "A prose save parses once and keeps relations, even with a namesake."
+  (gnosis-test-node-paths--with-vault
+    (gnosis-nodes-db-sync t)
+    (let ((parse (symbol-function 'gnosis-nodes--file-info))
+          (changes (lambda () (caar (sqlite-select gnosis-db "SELECT total_changes()"))))
+          reads)
+      (cl-letf (((symbol-function 'gnosis-nodes--file-info)
+                 (lambda (file &rest args)
+                   (push file reads)
+                   (apply parse file args))))
+        (dolist (file (list a b))
+          (with-current-buffer (find-file-noselect file)
+            (goto-char (point-max))
+            (insert "More prose.\n")
+            (setq reads nil)
+            (let ((before (funcall changes)))
+              (save-buffer)
+              (should (equal reads (if (equal file a) (list a) (list a b))))
+              (should (= 1 (- (funcall changes) before)))
+              (should (equal (gnosis-nodes--file-hash file)
+                             (car (gnosis-select 'hash 'nodes
+                                                 `(= file ,(file-relative-name
+                                                            file gnosis-nodes-dir)) t)))))))))))
+
 (defun gnosis-test-node-paths--bytes (file)
   "Return literal bytes of FILE."
   (with-temp-buffer

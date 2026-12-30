@@ -20,6 +20,7 @@
 (require 'gnosis-db)
 (require 'gnosis-sqlite)
 (require 'gnosis-nodes-settle)
+(require 'gnosis-nodes-rows)
 (declare-function gnosis-journal--directory "gnosis-journal")
 (declare-function gnosis-journal--configured-file "gnosis-journal")
 (declare-function gnosis-journal--file-p "gnosis-journal")
@@ -41,12 +42,6 @@
 Optional argument FLATTEN, when non-nil, flattens the result.
 Delegates to `gnosis-select'."
   (gnosis-select value table restrictions flatten))
-
-(defun gnosis-nodes--insert-into (table values &optional or-ignore)
-  "Insert VALUES to TABLE.
-Delegates to `gnosis--insert-into' (unified DB).
-When OR-IGNORE, skip rows that violate UNIQUE constraints."
-  (gnosis--insert-into table values or-ignore))
 
 (defun gnosis-nodes--delete (table value)
   "From TABLE use where to delete VALUE.
@@ -214,8 +209,9 @@ snapshot has no unambiguous owner, require an index-only full rebuild."
         (cl-loop for (id hash) in rows
                  when (member hash hashes) collect id)))))
 
-(defun gnosis-nodes--check-node-ownership (file &optional excluded cleanup)
+(defun gnosis-nodes--check-node-ownership (file &optional excluded cleanup replacement)
   "Require unambiguous ordinary basename rows before acting on FILE.
+REPLACEMENT is the parse for FILE alone.
 EXCLUDED contains IDs already assigned to the configured journal.
 Old descendant saves used basenames: a surviving root ID identifies its
 whole snapshot, including removed headings.  Unidentified snapshots need
@@ -228,19 +224,20 @@ same-basename source survives.  Never use a successor buffer as evidence."
                 (gnosis-nodes-select '[id hash] 'nodes `(= file ,basename)))))
     (when rows
       (let* ((root (expand-file-name basename gnosis-nodes-dir))
-             (buffer (gnosis-nodes--file-buffer root))
-             (info (when (or buffer (file-exists-p root))
-                     (gnosis-nodes--file-info root buffer)))
-             (ids (mapcar (lambda (item) (plist-get item :id))
-                          (butlast info 2)))
+             (info (or (and (equal (expand-file-name file) root) replacement)
+                       (let ((buffer (gnosis-nodes--file-buffer root)))
+                         (when (or buffer (file-exists-p root))
+                           (gnosis-nodes--file-info root buffer)))))
+             (ids (make-hash-table :test #'equal))
+             (_ (dolist (id (gnosis-nodes--info-ids info)) (puthash id t ids)))
              (hashes (cl-loop for (id hash) in rows
-                              when (and (member id ids)
+                              when (and (gethash id ids)
                                         (stringp hash)
                                         (not (string-empty-p hash)))
                               collect hash)))
         (unless (or (seq-every-p
                      (lambda (row)
-                       (or (member (car row) ids)
+                       (or (gethash (car row) ids)
                            (member (cadr row) hashes)))
                      rows)
                     (and cleanup (not info)
@@ -317,34 +314,11 @@ Only filesystem identity, never shared IDs or hashes, establishes an alias."
   "Counts the writes to the node index.
 A sync that read notes while another turn wrote starts over.")
 
-(defun gnosis-nodes--insert-file-data (table filename mtime info)
-  "Insert parsed INFO for FILENAME with MTIME into TABLE and its indexes."
-  (let ((hash (car (last info))))
-    (dolist (item (butlast info 2))
-      (when-let* ((id (plist-get item :id)))
-        (gnosis-nodes--insert-into
-         table `([,id ,filename ,(plist-get item :title)
-                      ,(plist-get item :level)
-                      ;; Preserve the nested Lisp-string tag representation.
-                      ,(gnosis-sqlite--serialize (plist-get item :tags))
-                      ,mtime ,hash]))
-        ;; The junction table references nodes, not journal entries.
-        (when (eq table 'nodes)
-          (dolist (tag (plist-get item :tags))
-            (gnosis-nodes--insert-into 'node-tag `([,id ,tag]) t)))
-        (when (and (eq table 'nodes) (stringp (plist-get item :master)))
-          (gnosis-nodes--insert-into
-           'node-links `([,id ,(romacs-link-node-key (plist-get item :master))]) t))))
-    (when (eq table 'nodes)
-      (dolist (link (car (last (butlast info))))
-        (gnosis-nodes--insert-into
-         'node-links `[,(cdr link) ,(car link)] t)))))
-
 (defun gnosis-nodes--delete-file (&optional file info journal-owner)
   "Delete contents for FILE in database.
 Removes node rows, their tags and the links they make.  Links from other
 notes stay in the index, broken or not, as they stay in those notes.
-INFO, when non-nil, is FILE's parsed replacement for journal adoption.
+With INFO, keep existing ordinary rows for comparison with the replacement.
 JOURNAL-OWNER is (FILENAMES ROWS), captured before physical deletion.
 Reconcile journal ownership and check ordinary basename ownership before
 erasing evidence; refuse unresolved ownership without changing the index."
@@ -374,15 +348,16 @@ erasing evidence; refuse unresolved ownership without changing the index."
         ;; Resolve rows only after adoption, so an ordinary namesake cannot
         ;; delete the journal rows or their surviving incoming links.
         (unless journal-p
-          (gnosis-nodes--check-node-ownership file nil (not info)))
+          (gnosis-nodes--check-node-ownership file nil (not info) info))
         ;; A node's tags and links cascade.  A journal entry has none: those
         ;; of its ID are of a note with the same one.
-        (gnosis-nodes--delete (if journal-p 'journal 'nodes)
-                              `(in file ,(vconcat filenames)))
+        (when (or journal-p (not info))
+          (gnosis-nodes--delete (if journal-p 'journal 'nodes)
+                                `(in file ,(vconcat filenames))))
         (cl-incf gnosis-nodes--generation)))))
 
-(defun gnosis-nodes--insert-settled (parsed owners)
-  "Insert PARSED, ((KEY MTIME . INFO) ...), whose old rows are gone.
+(defun gnosis-nodes--insert-settled (parsed owners &optional existing)
+  "Insert PARSED, ((KEY MTIME . INFO) ...), keeping old rows if EXISTING.
 OWNERS is as for `gnosis-nodes--settle-ids'.  Return its problems."
   (let ((times (make-hash-table :test #'equal)))
     (pcase-let ((`(,settled . ,problems)
@@ -396,7 +371,7 @@ OWNERS is as for `gnosis-nodes--settle-ids'.  Return its problems."
         (gnosis-nodes--insert-file-data
          'nodes key
          (if (assoc key problems) gnosis-nodes--unsettled (gethash key times))
-         info))
+         info existing))
       problems)))
 
 (defun gnosis-nodes--mtime (file)
@@ -432,12 +407,12 @@ Say which IDs of a note stay out because another note has them."
                      (gnosis-sqlite-with-transaction (gnosis--ensure-db)
                        (gnosis-nodes--delete-file path info)
                        (gnosis-nodes--insert-settled
-                        (list parsed) (gnosis-nodes-select '[id file] 'nodes)))))
+                        (list parsed) (gnosis-nodes-select '[id file] 'nodes) t))))
           (message "Gnosis: %s" (gnosis-nodes--problems-text problems)))))))
 
 (defun gnosis-nodes-update-file (&optional file index-only)
   "Update contents of FILE in database.
-Removes all contents of FILE in database, adding them anew.
+Reconcile changed rows of an ordinary note or replace journal entries.
 When FILE is the current buffer's file, parses the buffer directly
 instead of re-reading from disk (avoids re-decrypting .gpg files).
 INDEX-ONLY is accepted for compatibility and ignored; journal

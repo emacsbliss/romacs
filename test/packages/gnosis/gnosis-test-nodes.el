@@ -179,7 +179,7 @@ Content with [[id:other-node][a link]].
         (dolist (failure '(parse insert))
           (with-temp-file file
             (insert ":PROPERTIES:\n:ID: root\n:END:\n"
-                    (if (eq failure 'parse) "" "#+title: New\n")))
+                    (if (eq failure 'parse) "" "#+title: New\n* Added\n:PROPERTIES:\n:ID: new\n:END:\n")))
           (when (eq failure 'insert)
             (gnosis-sqlite-execute
              gnosis-db
