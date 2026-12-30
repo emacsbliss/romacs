@@ -30,6 +30,8 @@ The tap can track row IDs cleared by ED 2 and ED 3 before scrolling or
 recycling, and whole-grid invalidations on alternate entry and reset.
 Only grids with placements track clears, up to the newest placed row ID.
 It also counts resets, so an upload that was open at one is dropped.
+The terminal remembers that it wrote an image placeholder, U+10EEEE, until
+a reset. Only then does the helper read the text for images.
 To lay an image out the tap starts a pending line as the next character
 would, feeds lines one by one and sets the cursor's column directly,
 since `goto` follows origin mode and `newline` the linefeed mode.
