@@ -43,6 +43,7 @@ WRAPPERS = {
     'Cursor.new': ('walk',), 'Cursor.node': ('node',), 'Cursor.parent': ('goto_parent',),
     'Cursor.first_child': ('goto_first_child',), 'Cursor.next_sibling': ('goto_next_sibling',),
     'Cursor.previous_sibling': ('goto_previous_sibling',),
+    'Cursor.field_name': ('field_name',),
     'Cursor.first_child_for_byte': ('goto_first_child_for_byte',),
 }
 

@@ -22,7 +22,7 @@ fn node_index_in(root: native::Node, target: native::Node, named: bool, stop: &N
         }
         if !cursor.parent() { return Ok(Some(0)); }
         if !named && target.start() < target.end()
-            && let Some(index) = cursor.first_child_for_byte_index(target.start())
+            && let Some(index) = cursor.first_child_for_byte(target.start())
         {
             if cursor.node().same(target) {
                 return Ok(Some(i64::try_from(index).unwrap_or(i64::MAX)));
@@ -224,7 +224,7 @@ impl Leaf<'_> {
         let named = named != Value::NIL;
         // treesit_cursor_first_child_for_byte (bug#60127).
         let child = native::with_scratch_cursor(ts_node, |cursor| {
-            if !cursor.first_child_for_byte(target) && !cursor.first_child() { return None; }
+            if cursor.first_child_for_byte(target).is_none() && !cursor.first_child() { return None; }
             while i64::from(cursor.node().end()) <= delta { if !cursor.next_sibling() { return None; } }
             while named && !cursor.node().is_named() { if !cursor.next_sibling() { return None; } }
             Some(cursor.node())
@@ -400,5 +400,44 @@ mod tests {
         let fld_doc = eval_text(&mut vm, "(internal-subr-documentation (symbol-function 'treesit-node-field-name))");
         assert!(idx_doc.contains("Return the index of NODE in its parent.") && idx_doc.contains("(fn NODE &optional NAMED)"));
         assert!(fld_doc.contains("Return the field name of NODE as a child of its parent.") && fld_doc.contains("(fn NODE)"));
+    }
+
+    #[test]
+    fn node_index_handles_mid_production_missing_and_deep_fallback() {
+        let mut vm = Vm::new();
+        let mid = eval_text(&mut vm, r#"(progn
+            (insert "void f(){for(i=0;i<10 i++){}}")
+            (let* ((root (treesit-parser-root-node (treesit-parser-create 'c)))
+                   (loop (treesit-search-subtree root "for_statement"))
+                   (n (treesit-node-child-count loop)) (saw-missing nil) (bad nil) (i 0))
+              (while (< i n)
+                (let* ((c (treesit-node-child loop i)) (cur c) (all 0) (named 0))
+                  (when (treesit-node-check c 'missing) (setq saw-missing t))
+                  (while (setq cur (treesit-node-prev-sibling cur nil)) (setq all (1+ all)))
+                  (setq cur c)
+                  (while (setq cur (treesit-node-prev-sibling cur t)) (setq named (1+ named)))
+                  (unless (and (= (treesit-node-index c) all) (= (treesit-node-index c t) named)
+                               (equal (treesit-node-field-name c) (treesit-node-field-name-for-child loop all)))
+                    (setq bad (cons i bad))))
+                (setq i (1+ i)))
+              (list saw-missing bad)))"#);
+        assert_eq!(mid, "(t nil)");
+        let deep = format!(r#"(progn
+            (erase-buffer) (insert "void f(){{{0}int x = 1;{1}}}")
+            (let* ((root (treesit-parser-root-node (treesit-parser-create 'c)))
+                   (node (treesit-node-child-by-field-name (treesit-node-child root 0) "body")) (d 0))
+              (while (< d 1010) (setq node (treesit-node-child node 0 t) d (1+ d)))
+              (let ((init (treesit-node-child (treesit-node-child node 0 t) 1))
+                    (all nil) (named nil) (parents nil) (fields nil) (i 0))
+                (while (< i (treesit-node-child-count init))
+                  (let ((c (treesit-node-child init i)))
+                    (setq all (cons (treesit-node-index c) all)
+                          named (cons (treesit-node-index c t) named)
+                          parents (cons (treesit-node-parent c) parents)
+                          fields (cons (treesit-node-field-name c) fields)
+                          i (1+ i))))
+                (list (treesit-node-type init) (nreverse all) (nreverse named) parents fields))))"#,
+            "{".repeat(1010), "}".repeat(1010));
+        assert_eq!(eval_text(&mut vm, &deep), "(\"init_declarator\" (0 1 2) (0 1 1) (nil nil nil) (nil nil nil))");
     }
 }
