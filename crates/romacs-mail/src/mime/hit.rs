@@ -521,9 +521,11 @@ mod tests {
         // Own phrase beats quoted phrase even when quoted phrase appears first.
         let body2 = "> Quoted release date!\nOwn release only.\nOwn release date here.\n";
         assert_eq!(find(body2, &needles).unwrap().snippet, "Own release date here.");
-        // First match within the same tier wins.
+        // First match within the same tier wins (both quoted and own phrase).
         let body3 = "> Quoted first release date\n> Quoted second release date\n";
         assert_eq!(find(body3, &needles).unwrap().snippet, "> Quoted first release date");
+        let body4 = "Own first release date\nOwn second release date\n";
+        assert_eq!(find(body4, &needles).unwrap().snippet, "Own first release date");
         // Substring with whitespace matches across collapsed tabs/spaces.
         let sub = Needles::new(&["foo bar"], Mode::Substring);
         assert_eq!(find("  foo\t  bar  ", &sub).unwrap().spans, [(0, 7)]);
