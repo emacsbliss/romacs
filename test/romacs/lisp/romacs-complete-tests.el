@@ -226,6 +226,12 @@
         (romacs-complete--lay-out)
         (should-not romacs-complete--lines)))))
 
+(ert-deftest romacs-complete-count-on-the-typed-path ()
+  (let ((romacs-complete--total 8) (romacs-complete--index -1) (romacs-complete--allow-prompt t))
+    (should (equal (romacs-complete--format-count) "8"))
+    (let ((romacs-complete-count-format '("[%s]" . "%s of %s")))
+      (should (equal (romacs-complete--format-count) "[* of 8]")))))
+
 (ert-deftest romacs-complete-empty-count-has-no-selection ()
   (let ((romacs-complete--total 0) (romacs-complete--index -1))
     (dolist (romacs-complete--allow-prompt '(nil t))
