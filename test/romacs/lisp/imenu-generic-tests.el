@@ -37,4 +37,14 @@
       (should (equal (imenu--completion-buffer (list heading)) heading))
       (should (equal shown '("Seeds to order"))))))
 
+(ert-deftest imenu-suffix-tells-children-of-long-sections-apart ()
+  "A name comes before the sections it is in, which are dimmed."
+  (let* ((imenu-flatten 'suffix) (imenu-space-replacement nil)
+         (section "What the beds need before the first warm week of spring")
+         (names (mapcar #'car (imenu--flatten-index-alist
+                               `((,section . 1) (,section ("Sowing" . 2) ("Autumn" ("Sowing" . 3)))) t))))
+    (should (equal names (list section (concat "Sowing  " section) (concat "Sowing  " section ":Autumn"))))
+    (should (eq (get-text-property 6 'face (nth 2 names)) 'completions-annotations))
+    (should-not (get-text-property 0 'face (nth 2 names)))))
+
 ;;; imenu-generic-tests.el ends here

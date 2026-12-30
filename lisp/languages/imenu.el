@@ -156,6 +156,9 @@ flattened menu where section names are prepended to completion
 candidates as prefixes.
 If the value is `annotation', annotate each completion candidate
 with a suffix that is the section name to which it belongs.
+If the value is `suffix', show each name first and after it, quietly,
+the sections it is in.  They are part of the candidate: typing one finds
+what it holds.
 If the value is `group', split completion candidates into groups
 according to the sections.
 Any other value is treated as `prefix'.
@@ -176,6 +179,7 @@ names from different flattened levels, such as section names, from the
 names of completion candidates."
   :type '(choice (const :tag "Show nested list" nil)
                  (const :tag "Flat list with sections as prefix" prefix)
+                 (const :tag "Flat list with sections as suffix" suffix)
                  (const :tag "Flat list annotated with sections" annotation)
                  (const :tag "Flat list grouped by sections" group))
   :version "30.1")
@@ -845,6 +849,10 @@ Returns t for rescan and otherwise an element or subelement of INDEX-ALIST."
                                            menu)))))
     (popup-menu map event)))
 
+(defun imenu--name-in (name sections)
+  "Return NAME followed by SECTIONS, the names of those it is in, dimmed."
+  (concat name (propertize (concat "  " sections) 'face 'completions-annotations)))
+
 (defun imenu--flatten-index-alist (index-alist &optional concat-names prefix)
   ;; Takes a nested INDEX-ALIST and returns a flat index alist.
   ;; If optional CONCAT-NAMES is non-nil, then a nested index has its
@@ -870,6 +878,7 @@ Returns t for rescan and otherwise an element or subelement of INDEX-ALIST."
                        ('group (propertize name
                                            'imenu-section (or prefix "*")
                                            'imenu-choice item))
+                       ((and 'suffix (guard prefix)) (imenu--name-in name prefix))
                        (_ new-prefix))
 		     pos)))
 	(t

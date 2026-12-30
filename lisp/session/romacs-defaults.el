@@ -215,7 +215,8 @@ there stops it from merging what another session saved.")
     ;; command.
     (next-error-highlight-no-select t)
     (imenu-auto-rescan t)
-    (imenu-flatten 'prefix)
+    (imenu-flatten 'suffix)
+    (imenu-max-item-length nil)
     (imenu-space-replacement nil)
     ;; `use-package' forms in a Lisp buffer's imenu, under "Packages".
     (use-package-enable-imenu-support t)
