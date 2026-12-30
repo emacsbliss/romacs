@@ -29,7 +29,8 @@
 (defconst romacs-lint-match--matchers
   '((string-match . 4) (posix-string-match . 4) (looking-at . 2) (posix-looking-at . 2)
     (re-search-forward) (re-search-backward) (search-forward) (search-backward)
-    (search-forward-regexp) (search-backward-regexp) (looking-back))
+    (search-forward-regexp) (search-backward-regexp) (looking-back)
+    (romacs--split-string))
   "Functions that match, and which argument keeps the match data.")
 
 (defconst romacs-lint-match--readers

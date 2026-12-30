@@ -123,6 +123,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (effect json-parse-string "(x) (json-parse-string x :object-type 'alist)")
             (effect json-parse-string "(x y) (json-parse-string x :null-object nil :object-type y)")
             (effect json-parse-string "(x y) (apply #'json-parse-string x y)")
+            (effect current-buffer "(x) (replace-regexp-in-string \"a\" #'current-buffer x)")
             (effect current-buffer "(x) (secure-hash x (current-buffer))")
             (effect last-coding-system-used "(x) (secure-hash 'sha256 'iv-auto x)")
             (effect last-coding-system-used "(x) (apply #'secure-hash x)")
@@ -147,6 +148,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (argument subst-char-in-string "(x) (subst-char-in-string ?a ?b x t)")
             (argument subst-char-in-string "(x y) (subst-char-in-string ?a ?b x y)")
             (argument aset "(x) (let ((y (subst-char-in-string ?a ?b x))) (aset y 0 ?c) y)")
+            (argument aset "(x) (let ((y (string-replace \"a\" \"b\" x))) (aset y 0 ?c) y)")
             ;; What a fresh value holds may still be the caller's.
             (argument nreverse "(x) (nreverse (cons 1 x))")
             (argument nreverse "(x) (nreverse (gethash 1 (make-hash-table) x))")
@@ -251,6 +253,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     "(defun trial-address (x) (format-network-address x t))"
     "(defun trial-exactly (x) (let ((case-fold-search nil)) (string-match-p \"a\" x)))"
     "(defun trial-replaced (x) (replace-regexp-in-string \"a\" \"b\" (string-trim x)))"
+    "(defun trial-styled (x) (let ((y (replace-regexp-in-string \"a\" \"b\" x))) (put-text-property 0 1 'face 'bold y) y))"
     "(defun trial-kind (x) (or (plist-get x :kind) (alist-get x trial-kinds)))"
     "(defun trial-kept (x) (list x #'point))"
     "(defun trial-copied (x) (let ((new (copy-tree x t))) (setf (trial-item-width new) 3) new))"

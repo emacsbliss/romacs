@@ -175,6 +175,7 @@ after `romacs-icons-file-prefixes'."
     ("babelrc" "nf-md-babel" romacs-icons-yellow)
     ("bashrc" "nf-md-bash" romacs-icons-magenta)
     ("bowerrc" "nf-dev-bower" romacs-icons-dim)
+    ("blood" "nf-fa-droplet" romacs-icons-red)
     ("cr" "nf-seti-crystal" romacs-icons-yellow)
     ("ecr" "nf-seti-crystal" romacs-icons-yellow)
     ("ini" "nf-cod-settings" romacs-icons-yellow)
