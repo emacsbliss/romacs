@@ -253,11 +253,23 @@ leaves the question as it is, in the place it had."
   (should (equal (rmc--card-pages '("a" "b" "c" "d" "e") 3) '(("a" "b" "c") ("c" "d" "e"))))
   (should (equal (rmc--card-pages '("a" "" "") 2) '(("a")))))
 
-(ert-deftest rmc-disabled-command-says-the-answers-first ()
-  (let ((lines (split-string (rmc-tests--plain (disabled-command--help 'narrow-to-region (kbd "C-x n n"))) "\n")))
-    (should (equal (car lines) "C-x n n runs narrow-to-region, which is disabled."))
-    (should (equal (mapcar (lambda (line) (car (split-string line))) (take 4 (cdr lines))) '("n" "y" "SPC" "!")))
-    (should (seq-some (lambda (line) (string-search "Restrict editing" line)) (nthcdr 5 lines))))
+(ert-deftest rmc-disabled-command-says-what-each-answer-does ()
+  "Then what was typed and the documentation, with the keys once."
+  (let ((map (current-global-map)) card asked)
+    (define-key map [f9] (lambda () (interactive)
+                           (disabled-command-function 'narrow-to-region (kbd "C-x n n"))))
+    (define-key map [f10] (lambda () (interactive)
+                            (setq card (car (rmc-tests--cards)) asked (rmc-tests--plain (rmc-tests--shown)))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(80 . 30))))
+          (rmc-tests--ask [f9 f10 ?n ?a] "Outer?" rmc-tests--choices))
+      (define-key map [f9] nil) (define-key map [f10] nil))
+    (should (equal asked "Use this command? "))
+    (let ((lines (split-string card "\n")))
+      (should (equal (mapcar (lambda (line) (car (split-string line))) (take 5 lines)) '("n" "y" "SPC" "!" nil)))
+      (should (string-match-p "\\`n +no +leave it disabled\\'" (car lines)))
+      (should (equal (nth 5 lines) "C-x n n runs narrow-to-region, which is disabled."))
+      (should (seq-some (lambda (line) (string-search "Restrict editing" line)) (nthcdr 6 lines)))))
   (should (string-prefix-p "The command narrow-to-region is disabled."
                            (disabled-command--help 'narrow-to-region (kbd "M-x n a r RET")))))
 
