@@ -5,16 +5,23 @@
 (require 'romacs-fontify)
 
 (defun romacs-fontify-inc-tests--stop-workers ()
-  (isolate-kill-all)
-  (let ((deadline (+ (float-time) 10)))
-    (while (and (isolate-list) (< (float-time) deadline))
-      (romacs--isolate-pump 0.1))
-    (should-not (isolate-list))))
+  (unwind-protect
+      (isolate-kill-all)
+    (romacs-fontify-inc-tests--cancel-fontify-timers)
+    (let ((deadline (+ (float-time) 10)))
+      (while (and (isolate-list) (< (float-time) deadline))
+        (romacs--isolate-pump 0.1))
+      (should-not (isolate-list)))))
+
+(defun romacs-fontify-inc-tests--batch-host-p ()
+  "Non-nil when running inside a dedicated batch ERT suite host."
+  (and noninteractive
+       (bound-and-true-p ert-scoreboard--suite-file)
+       t))
 
 (defun romacs-fontify-inc-tests--keep-zygote-p ()
   "Non-nil when this dedicated batch ERT host may keep the source zygote."
-  (and noninteractive
-       (bound-and-true-p ert-scoreboard--suite-file)
+  (and (romacs-fontify-inc-tests--batch-host-p)
        (romacs--isolate-zygotes-p)))
 
 (defun romacs-fontify-inc-tests--kept-isolates ()
@@ -46,24 +53,27 @@
 
 (defun romacs-fontify-inc-tests--drain-non-zygotes ()
   "Cancel and reap all non-zygote jobs while keeping the prepared zygote."
-  (dolist (future (copy-sequence romacs--isolate-waiting))
-    (isolate-future-cancel future))
-  (dolist (iso (romacs-fontify-inc-tests--extra-isolates))
-    (when (isolate-live-p iso)
-      (isolate-kill iso)))
-  (romacs-fontify-inc-tests--cancel-fontify-timers)
-  (let ((deadline (+ (float-time) 15)))
-    (while (and (romacs-fontify-inc-tests--extra-isolates)
-                (< (float-time) deadline))
-      (romacs--isolate-pump 0.05)))
-  (when (romacs-fontify-inc-tests--extra-isolates)
-    (romacs-fontify-inc-tests--stop-workers)))
+  (let ((drained nil))
+    (unwind-protect
+        (progn
+          (dolist (future (copy-sequence romacs--isolate-waiting))
+            (isolate-future-cancel future))
+          (dolist (iso (romacs-fontify-inc-tests--extra-isolates))
+            (when (isolate-live-p iso)
+              (isolate-kill iso)))
+          (romacs-fontify-inc-tests--cancel-fontify-timers)
+          (let ((deadline (+ (float-time) 15)))
+            (while (and (romacs-fontify-inc-tests--extra-isolates)
+                        (< (float-time) deadline))
+              (romacs--isolate-pump 0.05)))
+          (setq drained (null (romacs-fontify-inc-tests--extra-isolates))))
+      (unless drained
+        (romacs-fontify-inc-tests--stop-workers)))))
 
 (defun romacs-fontify-inc-tests--cleanup-workers ()
   "Clean up worker jobs after a test, keeping the zygote in batch hosts."
   (if (romacs-fontify-inc-tests--keep-zygote-p)
       (romacs-fontify-inc-tests--drain-non-zygotes)
-    (romacs-fontify-inc-tests--cancel-fontify-timers)
     (romacs-fontify-inc-tests--stop-workers)))
 
 (defun romacs-fontify-inc-tests--runs (buffer)
@@ -130,7 +140,8 @@
 (defmacro romacs-fontify-inc-tests--with-worker-env (&rest body)
   (declare (indent 0))
   `(let ((isolate-boot 'source)
-         (isolate-zygotes (and isolate-zygotes t))
+         (isolate-zygotes (and (romacs-fontify-inc-tests--batch-host-p)
+                               isolate-zygotes t))
          (romacs-fontify-isolate t)
          (romacs-fontify-isolate-size 1)
          (romacs-fontify-isolate-delay 60))
