@@ -122,6 +122,25 @@
                   (should (equal (funcall title) "General"))))
             (setcdr own old) (setcdr (symbol-value map) above)))))))
 
+;; Red when a menu on an ancestor's keymap opens with that map's keys, not this view's.
+(ert-deftest romacs-mode-menu-inherited-menu-has-the-keys-of-the-view ()
+  (dolist (lib '(package compile checkdoc)) (require lib))
+  (pcase-dolist (`(,mode ,above ,command ,key) '((checkdoc-output-mode compilation-mode-map recompile "g")
+                                                 (romacs-mode-menu-test-packages-mode package-menu-mode-map package-menu-describe-package "RET")))
+    (let ((old (cdr (symbol-value above))))
+      (with-temp-buffer
+        (delay-mode-hooks (funcall mode))
+        (let ((own (current-local-map)))
+          (use-local-map (define-keymap :parent own "Z" command key #'ignore)))
+        (unwind-protect
+            (progn
+              (keymap-popup-attach (symbol-value above) (list :group "Harbour" key (list "Unload" command)))
+              (let ((menu (romacs-mode-menu-test--opened)))
+                (should (romacs-mode-menu--local-annotated-p menu))
+                (should (eq (keymap-lookup menu "Z") command))
+                (should (eq (keymap-lookup menu key) #'ignore))))
+          (setcdr (symbol-value above) old))))))
+
 (ert-deftest romacs-mode-menu-registered-prefix-wins-over-ours ()
   "Whether it is registered before ours load or after ours were shown."
   (let ((romacs-mode-menu--prefixes (romacs-menu-registry-make))

@@ -303,14 +303,15 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
 
 (defun romacs-mode-menu--attached (mode default &optional prefix)
   "Return MODE's keymap, or its map at PREFIX, if a menu of its own is there.
-One its parent mode has is not its own.  One of ours does not win over DEFAULT."
+One its parent mode has is not its own.  One of ours does not win over DEFAULT.
+Where the local map inherits the menu it is that map, with the live keys."
   (let* ((at (lambda (mode)
                (when-let* ((map (and mode (romacs-mode-menu--own-map mode)))) (if prefix (lookup-key map prefix t) map))))
          (rows (lambda (map) (and (keymapp map) (keymap-popup--meta map 'descriptions))))
-         (map (funcall at mode)) (own (funcall rows map)))
+         (map (funcall at mode)) (own (funcall rows map)) (live (funcall at major-mode)))
     (and own (not (eq own (funcall rows (funcall at (get mode 'derived-mode-parent)))))
          (not (and default (gethash own romacs-mode-menu--own-rows)))
-         map)))
+         (if (eq own (funcall rows live)) live map))))
 
 (defun romacs-mode-menu--registered-major ()
   "Return the menu target of `major-mode' or its nearest ancestor with one, or nil."
@@ -330,9 +331,9 @@ One its parent mode has is not its own.  One of ours does not win over DEFAULT."
 
 (defun romacs-mode-menu--open-target (target)
   "Open mode menu TARGET (keymap symbol, command, function, or lazy pair).
-Return t if something opened."
+Return non-nil if something opened, the menu if it can."
   (if-let* ((map (romacs-mode-menu--target-keymap target)))
-      (progn (keymap-popup map) t)
+      (or (keymap-popup map) t)
     (let ((command (romacs-mode-menu--resolve-target target)))
       (when (commandp command) (call-interactively command) t))))
 
