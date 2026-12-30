@@ -1932,6 +1932,9 @@ to `compilation-error-regexp-alist' if RULES is nil."
   (save-excursion
     (goto-char limit)
     (setq limit (pos-bol 2))
+    ;; Font lock can reach past the process mark into unsent input.
+    (when-let* ((proc (and compilation-shell-minor-mode (get-buffer-process (current-buffer)))))
+      (setq limit (min limit (process-mark proc))))
     (unless (markerp compilation--parsed)
       ;; We use a marker for compilation--parsed so that users (such as
       ;; grep.el) don't need to flush-parse when they modify the buffer
@@ -2691,15 +2694,20 @@ commands of Compilation major mode are available.  See
                              (list 'quote (or (compilation--counts)
                                               (unless (zerop code) (list (format "exit %d" code))))))))))
 
-(defun compilation-handle-exit (process-status exit-status msg)
-  "Write MSG in the current buffer and hack its `mode-line-process'."
+(defun compilation-handle-exit (process-status exit-status msg &optional output-end)
+  "Report MSG and update `mode-line-process'.  Pending input starts at OUTPUT-END."
   (let ((inhibit-read-only t) (omax (point-max)) (opoint (point))
         (cur-buffer (current-buffer)) status)
     (goto-char omax)
     ;; Finish an unterminated line before the exit function reads the counts.
     (unless (bolp) (compilation-insert-annotation ?\n))
     (when (or compilation-shell-minor-mode (not (eq (cadr compilation-arguments) t)))
-      (compilation--ensure-parse (point-max)))
+      (save-restriction
+        (when (and output-end (< output-end omax))
+          (narrow-to-region (point-min) output-end)
+          (goto-char output-end)
+          (unless (bolp) (compilation--flush-parse (pos-bol) output-end)))
+        (compilation--ensure-parse (point-max))))
     (setq status (if compilation-exit-message-function
                      (funcall compilation-exit-message-function process-status exit-status msg)
                    (cons msg exit-status)))
@@ -2739,7 +2747,7 @@ commands of Compilation major mode are available.  See
               (with-current-buffer buffer
                 (compilation-handle-exit (process-status proc)
                                          (process-exit-status proc)
-                                         msg))))
+                                         msg (and compilation-shell-minor-mode (process-mark proc))))))
         (setq compilation-in-progress (delq proc compilation-in-progress))
         (compilation--update-in-progress-mode-line)
         ;; Since the buffer and mode line will show that the

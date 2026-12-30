@@ -138,7 +138,7 @@
     (unwind-protect
         (with-current-buffer buffer
           (goto-char (point-max))
-          (insert " warning: unsent input\n")
+          (insert " warning: unsent input\nfake.c:1:2: error: unsent")
           (goto-char (point-min))
           (funcall (process-filter proc) proc "a.c:1:2: warning: first\n")
           (should (zerop compilation-num-warnings-found))
@@ -148,8 +148,8 @@
           (should (zerop compilation-num-errors-found))
           (let ((noninteractive nil))
             (should (equal (format-mode-line mode-line-process nil nil buffer) "running · 1 warning")))
-          (delete-region (process-mark proc) (point-max))
-          (funcall (process-filter proc) proc " warning: last")
+          (funcall (process-filter proc) proc (concat " warning: last" (make-string 16384 ?x)))
+          (font-lock-ensure)
           (should (= compilation-num-warnings-found 1))
           (process-send-eof proc)
           (while (get-buffer-process buffer) (accept-process-output proc))
