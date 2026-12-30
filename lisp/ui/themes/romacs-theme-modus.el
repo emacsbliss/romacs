@@ -236,8 +236,9 @@ buffer has none."
   ;; colours, as here, are some themes' error red.
   (romacs-theme-modus--replace "^ *`(package-\\(?:name\\|\\(?:mark\\|status\\)-[a-z-]+\\) .*\n" "" "package-name")
   ;; Lists give names and source locations their own weight and contrast.
+  ;; The failed build inherits its error count's colour.
   (dolist (face '("bookmark-menu-bookmark" "xref-file-header"
-                  "compilation-line-number" "compilation-column-number"))
+                  "compilation-line-number" "compilation-column-number" "compilation-mode-line-fail"))
     (romacs-theme-modus--replace (concat "^ *`(" face " .*\n") "" face t))
   ;; An Org block stands on a rounded surface of its own
   ;; (`org-presentation-blocks-surface'), not on bands.

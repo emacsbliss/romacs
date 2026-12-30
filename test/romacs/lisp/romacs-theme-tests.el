@@ -37,4 +37,16 @@
         (should-not (plist-get spec :foreground))
         (should (eq (plist-get spec :inherit) 'romacs-ui-muted))))))
 
+(ert-deftest romacs-theme-failure-matches-the-error-count ()
+  (require 'compile)
+  (let ((enabled custom-enabled-themes) (stock romacs-theme--stock))
+    (unwind-protect
+        (dolist (theme '(default rum))
+          (load-theme theme t)
+          (should (equal (face-foreground 'compilation-mode-line-fail nil t)
+                         (face-foreground 'compilation-error nil t))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled))
+      (setq romacs-theme--stock stock))))
+
 ;;; romacs-theme-tests.el ends here
