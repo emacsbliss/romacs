@@ -419,12 +419,15 @@ the wave under each, and the glyph beside its text."
 
 (defun romacs-ui-faces--rules (colours)
   "The rule faces' attributes from COLOURS."
-  (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass)))
+  (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
+         (grounds (list bg (plist-get colours :glass)))
+         (label (romacs-color-mix fg bg 0.4)))
     `((romacs-ui-rule :foreground ,(romacs-ui-faces--hairline colours))
-      (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg glass) 3.0))
-      (romacs-ui-rule-label :foreground ,(romacs-ui-faces--on (romacs-color-mix fg bg 0.4) (list bg glass) 4.5))
-      ;; Keep the label quieter even where the theme's text falls below 4.5 on glass.
-      (romacs-complete-name :foreground ,(romacs-ui-faces--on fg (list bg glass) (/ 4.5 0.85))))))
+      (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) grounds 3.0))
+      (romacs-ui-rule-label :foreground ,(romacs-ui-faces--quiet label colours grounds))
+      ;; On glass we can lift the names and input along with the group title.
+      (romacs-complete-group-title :foreground ,(romacs-ui-faces--on label grounds 4.5))
+      (romacs-complete-name :foreground ,(romacs-ui-faces--on fg grounds (/ 4.5 0.85))))))
 
 (defun romacs-ui-faces--pills (colours)
   "The pill faces' attributes from COLOURS: tone text on a lifted surface,

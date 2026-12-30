@@ -1207,7 +1207,9 @@ red.
 - Text: =romacs-ui-{accent,info,success,warning,error,muted}= (4.5:1;
   muted 3.5:1), for state words and indicators outside a pill.
 - Rules: =romacs-ui-rule= (1.6:1), =romacs-ui-rule-accent= (3:1),
-  =romacs-ui-rule-label= (4.5:1).
+  =romacs-ui-rule-label= targets 4.5:1 or 85% of body text contrast,
+  whichever is lower.  On glass, completion group titles keep 4.5:1
+  and the names and input have stronger contrast.
 - Pills: =romacs-ui-pill= (a band off the background, text 7:1, inset a
   pixel all round in the background so pills on adjacent lines stand
   apart) and =romacs-ui-pill-{accent,info,success,warning,error,muted}=
