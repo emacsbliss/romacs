@@ -158,8 +158,8 @@ choice the question gives it up, else keeps it, and drawn again both stay."
   "In its last row, that of the pages or one more, and nothing moves."
   (dolist (read-char-choice-use-read-key '(nil t))
     (pcase-dolist (`(,rows ,help ,page)
-                   '((3 "1\n2\n3\n4\n5" "\\`1\n2\n1/3 · \\? next · z is not a choice\\'")
-                     (6 "1\n2\n3\n4\n5" "\\`1\n2\n3\n4\n5\nz is not a choice\\'")
+                   '((3 "1\n2\n3\n4\n5" "\\`1\n2\n1/3 · \\? next · not a choice\\'")
+                     (6 "1\n2\n3\n4\n5" "\\`1\n2\n3\n4\n5\nnot a choice\\'")
                      ;; No row left.
                      (5 "1\n2\n3\n4\n5" "\\`1\n2\n3\n4\n5\\'")))
       (let ((rmc-tests--rows rows) (show (symbol-function 'romacs-popup-show)) shown asked)
@@ -168,7 +168,7 @@ choice the question gives it up, else keeps it, and drawn again both stay."
                      (prog1 (apply show args)
                        (push (list (plist-get (cddr args) :anchor) (substring-no-properties (car (rmc-tests--cards)))) shown))))
                   ((symbol-function 'minibuffer-message) (lambda (&rest _) (push 'message asked)))
-                  ((symbol-function 'romacs-layer-question) (lambda (text) (push text asked))))
+                  ((symbol-function 'romacs-layer-question) (lambda (text) (setq romacs-layer--question text) (push text asked))))
           (rmc-tests--ask [?? ?z ?n] "Which?" '((?a "all") (?n "none")) help))
         (should (equal (caar shown) (car (cadr shown))))
         (should (string-match-p page (cadar shown)))
@@ -358,22 +358,41 @@ without, and in a wide one again the names are back."
                              (list named bare named))))))
       (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil)))))
 
-(ert-deftest rmc-card-is-as-wide-as-its-last-row-from-the-start ()
-  "A key refused later is said whole, in a card of the same width."
+(ert-deftest rmc-no-key-moves-or-widens-the-card ()
+  "Whatever its page and the key refused, its last row fits from the start."
   (dolist (read-char-choice-use-read-key '(nil t))
     (dolist (rmc-tests--rows '(100 3))
-      (let ((show (symbol-function 'romacs-popup-show)) widths last)
+      (let ((show (symbol-function 'romacs-popup-show)) places widest)
         (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(80 . 30)))
                   ((symbol-function 'romacs-popup-show)
                    (lambda (&rest args)
                      (prog1 (apply show args)
-                       (push (plist-get (cddr args) :columns) widths)
-                       (setq last (car (last (split-string (car (rmc-tests--cards)) "\n"))))))))
-          (rmc-tests--ask [?? ?z ?n] "Q?" '((?a "A") (?n "N")) "a\nb\nc\nd\ne"))
-        (should (length= widths 2))
-        (should (string-suffix-p "z is not a choice" last))
-        (should (<= (string-width last) (cadr widths)))
-        (should (= (car widths) (cadr widths)))))))
+                       (push (cons (plist-get (cddr args) :columns) (car (plist-get (cddr args) :anchor))) places)
+                       (push (apply #'max (mapcar #'string-width (split-string (car (rmc-tests--cards)) "\n"))) widest)))))
+          (rmc-tests--ask (if read-char-choice-use-read-key [?? ?z ?? down delete C-M-f5 ?? ?z ?n] [?? ?z ?? ?z ?? ?z ?n])
+                          "Q?" '((?a "") (?n "")) "a\nb\nc\nd\ne"))
+        (should (length> places 5))
+        (should (= (length (seq-uniq places)) 1))
+        (should (<= (apply #'max widest) (caar places)))))))
+
+(ert-deftest rmc-question-is-asked-again-after-a-recursive-edit ()
+  "What was asked there and how that ended leave its toast and its help."
+  (let ((map (current-global-map)) (read-char-choice-use-read-key t) (toast (symbol-function 'romacs-layer-toast)) said)
+    (define-key map [f9] (lambda () (interactive) (read-multiple-choice "Inner?" '((?i "in")))))
+    ;; As isearch and `perform-replace' do when they end.
+    (define-key map [f10] (lambda () (interactive) (romacs-layer-question "Search") (romacs-layer-question nil)))
+    (define-key map [f11] (lambda () (interactive) (let ((read-char-choice-use-read-key t)) (read-multiple-choice "Outer?" rmc-tests--choices))))
+    (define-key map [f12] (lambda () (interactive) (condition-case nil (read-multiple-choice "Inner?" '((?i "in"))) (quit nil))))
+    (unwind-protect
+        (dolist (inner '([f9 ?i] [f10] [f9 ?? ?i f10] [f12 ?\C-g]))
+          (setq said nil)
+          (cl-letf (((symbol-function 'romacs-layer-toast)
+                     (lambda (text &rest args) (push (list (rmc-tests--plain text) (equal text romacs-layer--question)) said) (apply toast text args))))
+            (let ((read-char-choice-use-read-key nil))
+              (rmc-tests--ask (vconcat [f11 ?\C-r] inner [?\C-\M-c ?? ?n ?a]) "First?" rmc-tests--choices)))
+          (should (equal (car said) '("Outer?  a all · n none · ? help" t)))
+          (should-not romacs-layer--question))
+      (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil)))))
 
 (ert-deftest rmc-question-in-a-toast-keeps-its-keys ()
   "A card that opens leaves the question as it is, in the place it had."
