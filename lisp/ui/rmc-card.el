@@ -98,10 +98,10 @@ Descriptions keep to COLUMNS as in `rmc--choice-lines'."
 A file name too long for one loses its start unless WHOLE."
   (mapcan (lambda (line) (romacs-layer--toast-line (romacs-layer--untab line) columns nil whole)) lines))
 
-(defun rmc--fits-p (text columns rows &optional height buffer)
+(defun rmc--fits-p (text columns rows &optional height buffer whole)
   "Whether ROWS rows of COLUMNS hold TEXT, and HEIGHT pixels if not nil.
-It is painted as in BUFFER.  No room is too low for a single row."
-  (let ((laid (rmc--card-rows (split-string text "\n") columns)))
+It is painted as in BUFFER, with its file names WHOLE as in `rmc--card-rows'.  No room is too low for a single row."
+  (let ((laid (rmc--card-rows (split-string text "\n") columns whole)))
     (and (not (length> laid rows))
          (or (not height) (length= laid 1) (<= (romacs-layer--painted-height laid buffer) height)))))
 
@@ -122,24 +122,36 @@ numbers a little past one that does not fit may."
   "Whether a toast has a room that says all of PROMPT."
   (seq-some (lambda (room) (apply #'rmc--told-p prompt prompt room)) (rmc--toast-rooms)))
 
+(defun rmc--keys-at (prompt choices)
+  "Where the keys that PROMPT ends in begin, or nil if it does not name them so.
+They are in brackets, with the keys of CHOICES alone or in one word, and nothing
+of what they do: that is of the question."
+  (when-let* ((at (string-match rmc--keys-regexp prompt)))
+    (let ((words (split-string (substring prompt at) "[] \t:,/|()[`']+" t)))
+      (and words (seq-every-p (lambda (word) (or (member word '("Type" "type" "or" "and" "?")) (key-valid-p word)
+                                                 (seq-every-p (lambda (key) (assq key choices)) word)))
+                              words)
+           at))))
+
 (defun rmc--keys-lost-p (prompt choices)
   "Whether PROMPT is cut and its end, which stays, does not name all CHOICES.
 Not counted are the keys that a text has no letter for, and a capital is named
 by its small letter."
   (when (and choices (not (rmc--whole-in-toast-p prompt)))
-    (let* ((at (string-match-p rmc--keys-regexp prompt)) (end (and at (append (substring prompt at) nil))))
-      (seq-some (lambda (choice) (and (characterp (car choice)) (> (car choice) ?\s) (/= (car choice) ?\d) (not (memq (car choice) end)) (not (memq (downcase (car choice)) end)))) choices))))
+    (let* ((at (rmc--keys-at prompt choices)) (end (and at (append (substring prompt at) nil)))
+           (lost (lambda (key) (and (characterp key) (> key ?\s) (/= key ?\d) (not (memq key end)) (not (memq (downcase key) end))))))
+      (seq-some (lambda (choice) (funcall lost (car choice))) choices))))
 
 (defun rmc--without-keys (prompt choices)
-  "PROMPT without its end where that names two of CHOICES: a line of all follows."
-  (let* ((at (string-match-p rmc--keys-regexp prompt)) (end (and at (append (substring prompt at) nil))))
-    (if (length> (seq-filter (lambda (choice) (memq (car choice) end)) choices) 1) (substring prompt 0 at) prompt)))
+  "PROMPT without the keys of CHOICES it ends in: a line of all follows."
+  (substring prompt 0 (rmc--keys-at prompt choices)))
 
-(defun rmc--cut-for-toast (prompt help)
+(defun rmc--cut-for-toast (prompt help &optional choices)
   "PROMPT, or as much of its start and end as its toast holds with its keys.
+Those are of CHOICES, as `rmc--keys-at' takes them.
 What is cut names the key HELP too, if not nil."
   (if (rmc--whole-in-toast-p prompt) prompt
-    (pcase-let* ((`(,columns ,rows . ,more) (car (last (rmc--toast-rooms)))) (at (string-match-p rmc--keys-regexp prompt))
+    (pcase-let* ((`(,columns ,rows . ,more) (car (last (rmc--toast-rooms)))) (at (rmc--keys-at prompt choices))
                  (question (substring prompt 0 at)) (keys (if at (substring prompt at) " ")) (key (if help (key-description (vector help)) ""))
                  (help (if (string-search key keys) "" (propertize key 'face 'help-key-binding)))
                  (fits (lambda (text) (apply #'rmc--fits-p text columns rows more)))

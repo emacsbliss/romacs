@@ -226,7 +226,12 @@ texts of its toast at the first key and of its card, nil for none."
       (funcall says said "(y, n, r or \\?) +C-h")
       (should (string-search "You want to modify" (nth 1 said))))
     ;; A caller that names some of its keys has them once, in the line of all.
-    (funcall says (funcall ask #'read-char-choice (concat whole " (y, n, r or C-h) ") '(?y ?n ?r ??)) "y · n · r · \\? · C-h")))
+    (funcall says (funcall ask #'read-char-choice (concat whole " (y, n, r or C-h) ") '(?y ?n ?r ??)) "y · n · r · \\? · C-h")
+    ;; An end that says what its keys do is of the question: cut, and in the help.
+    (let* ((question "Pick one (y = save the new data and replace all previous copies, n = keep the older version, C-v to scroll) ")
+           (said (funcall ask #'read-char-choice question '(?y ?n ?q))))
+      (should (string-match-p "\\`Pick one (y[^…]*…\\(?:.\\|\n\\)*y · n · q · C-h" (car said)))
+      (should (rmc--says-p (or (nth 1 said) "") question)))))
 
 ;; Red when the help of a question that the minibuffer cuts does not say it.
 (ert-deftest rmc-help-form-says-the-question-that-the-minibuffer-cuts ()
@@ -236,7 +241,10 @@ texts of its toast at the first key and of its card, nil for none."
       (dolist (question (list "Edit anyway?" long))
         (let ((card (rmc-tests--plain (car (nth 2 (car (nth 2 (rmc-tests--ask [?\C-h f8 ?n] question '(?y ?n)))))))))
           (should (string-search "Within" card))
-          (should (eq (rmc--says-p card question) (eq question long))))))))
+          (should (eq (rmc--says-p card question) (eq question long)))))
+      ;; It shows a path whole, which so takes more rows than one shortened does.
+      (let ((question "Rename '/srv/tides/archive/december/harbour/notes.txt' to '/srv/tides/archive/january/harbour/notes.txt'? ") (max-mini-window-height 4))
+        (should (rmc--says-p (rmc-tests--plain (car (nth 2 (car (nth 2 (rmc-tests--ask [?\C-h f8 ?n] question '(?y ?n))))))) question))))))
 
 ;; Red when a file name that lost its directories passes for one said whole.
 (ert-deftest rmc-key-question-card-says-a-path-whole ()

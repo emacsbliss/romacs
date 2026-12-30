@@ -133,7 +133,7 @@ nothing shown, where no minibuffer asks or no card can show."
     (unless rmc--form-help
       (pcase-let* ((asks (current-buffer)) (prompt (string-trim-right (or (minibuffer-prompt) ""))) (help (list prompt nil))
                    (say (lambda (&rest _)
-                          (with-current-buffer asks (if (apply #'rmc--fits-p prompt (rmc--prompt-room)) prompt ""))))
+                          (with-current-buffer asks (if (apply #'rmc--fits-p prompt `(,@(rmc--prompt-room) t)) prompt ""))))
                    (`(,show ,draw ,hide . ,done) (rmc--open-help help " *Char Help*" help-char say))
                    (end (progn (rmc--make-way) (rmc--follow-question draw hide))))
         (setq rmc--form-help (cons help show))
@@ -165,7 +165,7 @@ whole it ends in its keys, and in one that is free, whose card does."
          (asked (cond ((car-safe (cdar choices)) (cdr (rmc--lay-in-toast prompt choices 'full refused)))
                       ((and layers (rmc--keys-lost-p prompt choices))
                        (cdr (rmc--lay-in-toast (rmc--without-keys prompt choices) choices 'full refused)))
-                      (layers (rmc--cut-for-toast prompt help)) (prompt)))
+                      (layers (rmc--cut-for-toast prompt help choices)) (prompt)))
          (asked (copy-sequence asked)) me)
     (if (not layers) (rmc--read-key-or-help asked prompt help)
       (rmc--make-way)
