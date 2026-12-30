@@ -157,6 +157,44 @@
       (condition-case nil (call-interactively this-command) (quit nil))
       (should-not (region-active-p)))))
 
+(defun romacs-mode-menu-test--commands (map)
+  "The commands MAP's typed keys run, those under its prefixes too."
+  (mapcan (pcase-lambda (`(_ _ _ _ ,binding))
+            (if (keymapp binding) (romacs-mode-menu-test--commands binding) (list binding)))
+          (romacs-mode-menu--collect-entries map)))
+
+(declare-function recentf-digit-shortcut-command-name "recentf" (n))
+
+(defun romacs-mode-menu-test--rows (menu)
+  "The commands MENU names, those of its submenus too."
+  (cl-loop for group in (apply #'append (keymap-popup--collect-descriptions menu))
+           append (cl-loop for entry in (plist-get group :entries)
+                           for target = (plist-get entry :target)
+                           append (if target (romacs-mode-menu-test--rows target)
+                                    (list (plist-get entry :command))))))
+
+(ert-deftest romacs-mode-menu-written-menus-are-whole ()
+  "A written menu names each command its view binds, and no other."
+  (pcase-dolist (`(,mode ,feature . ,unnamed)
+                 '((package-menu-mode package) (romacs-remote-mode romacs-remote-ui)
+                   (recentf-dialog-mode recentf 0 2 3 4 5 6 7 8 9) ; The list shows these.
+                   (vc-log-graph-mode vc-log-graph) (vc-review-mode vc-review)
+                   (vc-change-mode vc-change) (debugger-mode debug)
+                   (romacs-agent-history-mode romacs-agent-history)))
+    (require feature)
+    (with-temp-buffer
+      (delay-mode-hooks (funcall mode))
+      (let ((rows (let (menu)
+                    (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
+                      (romacs-mode-menu))
+                    (romacs-mode-menu-test--rows menu)))
+            (bound (seq-filter (lambda (command) (where-is-internal command (list (current-local-map)) t))
+                               (romacs-mode-menu-test--commands (current-local-map)))))
+        (ert-info ((symbol-name mode))
+          (should-not (seq-difference rows bound))
+          (should-not (seq-difference bound (append (mapcar #'recentf-digit-shortcut-command-name unnamed)
+                                                    rows))))))))
+
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."
   (require 'bookmark)
