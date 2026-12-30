@@ -226,6 +226,27 @@ chrome's bottom layers end and `window' has no placement."
             (should-not (romacs-complete--preview-image file (selected-frame) 20 8))))
       (delete-file file))))
 
+(ert-deftest romacs-complete-placement-image-card-fits-its-picture ()
+  "The card has no empty rows below a wide picture, nor columns beside a tall one."
+  (let ((size '(30.0 . 4.2)) (kind 'png) shown)
+    (cl-letf (((symbol-function 'frame-parent) (lambda (_) (selected-frame)))
+              ((symbol-function 'image-size) (lambda (&rest _) size))
+              ((symbol-function 'romacs-complete--preview-file) (lambda (_) "/a"))
+              ((symbol-function 'romacs-complete--metadata-get) #'ignore)
+              ((symbol-function 'romacs-complete--preview-placement) (lambda (_) '((20 . 20) 40 14)))
+              ((symbol-function 'romacs-complete--preview-image) (lambda (&rest _) (list 'image :type kind :file "/a")))
+              ((symbol-function 'romacs-popup-show)
+               (lambda (&rest args) (setq shown (list (plist-get (cddr args) :columns) (plist-get (cddr args) :lines))))))
+      (cl-flet ((card () (let ((romacs-complete--file-preview t) romacs-complete--preview-state)
+                           (romacs-complete--preview (selected-frame))
+                           shown)))
+        (should (equal (card) '(31 5)))
+        (setq size '(9.5 . 14.0))
+        (should (equal (card) '(11 14)))
+        ;; A GIF's key is under it, whole.
+        (setq size '(3.0 . 2.0) kind 'gif)
+        (should (equal (card) (list (1+ (string-width (romacs-complete--preview-hint))) 3)))))))
+
 (ert-deftest romacs-complete-placement-retains-gif-until-selection-changes ()
   (with-temp-buffer
     (let ((romacs-complete--preview-buffer (buffer-name))
