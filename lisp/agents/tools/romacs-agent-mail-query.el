@@ -86,7 +86,10 @@ which may be other mail by now: search again" field)
              for name = (string-trim item)
              unless (member name '("" "<>")) collect
              (if-let* ((path (romacs-link-path "mail" name)))
-                 (or (romacs-mail-link-name path) (user-error "Invalid mail link"))
+                 (cond ((and (string-prefix-p "mail:" name) (equal path (romacs-mail-link-target path)))
+                        (romacs-mail-link-name path))
+                       ((romacs-mail-link name) name)
+                       (t (user-error "Invalid mail link")))
                (romacs-mail-reference name)))))
 
 (defun romacs-agent-mail--seen (names)
