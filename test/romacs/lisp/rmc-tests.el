@@ -142,7 +142,7 @@ choice the question gives it up, else keeps it, and drawn again both stay."
                      (pcase-let ((`((,left ,top ,right ,bottom) . ,_) (funcall boxes root))
                                  (keys (with-current-buffer (window-buffer (minibuffer-window)) (string-search "help" (rmc-tests--shown)))))
                        (list (list left top right (+ bottom (if keys 1 0))))))))
-          (pcase-dolist (`(,rows ,said) '((3 "Which? ") (2 "Which?  a one · n two · s three · ? help ")))
+          (pcase-dolist (`(,rows ,said) '((3 "Which? ") (2 "Which?  a one · n two\ns three · ? help ")))
             (let* ((rmc-tests--rows rows)
                    (states (mapcar #'cddr (nth 2 (rmc-tests--ask [?? f8 f9 f8 f9 f8 ?n] "Which?" choices)))))
               (should (equal (nth 1 (car states)) said))
@@ -238,7 +238,7 @@ and after a question within; the prompt stays whole."
 
 (ert-deftest rmc-toast-short-of-rows-has-every-key ()
   "The names go together, never a choice, and a refused key takes none away."
-  (let ((bare "Use this command?  n · y · SPC · ! · ? help") (long "Lecture.org has changes. Close it now?")
+  (let ((bare "Use this command?  n · y · SPC\n! · ? help") (long "Lecture.org has changes. Close it now?")
         (read-char-choice-use-read-key t) (question (symbol-function 'romacs-layer-question)) asked)
     (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 200 38)))
               ((symbol-function 'romacs-layer-question)
@@ -247,7 +247,20 @@ and after a question within; the prompt stays whole."
       ;; Every key goes before what is said of the refused one.
       (rmc-tests--ask [?z ?n] long rmc-tests--disabled))
     (should (equal (nreverse asked)
-                   (list bare (concat "Invalid choice.  " bare) (concat long "  n · y · SPC · ! · ? help"))))))
+                   (list bare (concat long "\nn · y · SPC · ! · ? help"))))))
+
+(ert-deftest rmc-choices-wrap-between-choices ()
+  "No row ends in a dot or parts a key from its name, and the help has a mate
+where a choice leaves it one."
+  (pcase-dolist (`(,columns ,rows)
+                 '((86 ("narrow-to-region is disabled. Use it?  n no · y yes · SPC once · ! enable all · ? help"))
+                   (60 ("narrow-to-region is disabled. Use it?  n no · y yes" "SPC once · ! enable all · ? help"))
+                   (78 ("narrow-to-region is disabled. Use it?  n no · y yes · SPC once" "! enable all · ? help"))
+                   (38 ("narrow-to-region is disabled. Use it?" "n no · y yes · SPC once" "! enable all · ? help"))
+                   (30 ("narrow-to-region is disabled." "Use it?  n no · y yes" "SPC once" "! enable all · ? help"))))
+    (let ((text (rmc-tests--plain (rmc--question "narrow-to-region is disabled. Use it?"
+                                                 '((?n "no") (?y "yes") (?\s "once") (?! "enable all")) columns 9))))
+      (should (equal (split-string text "\n") rows)))))
 
 (ert-deftest rmc-question-too-long-gives-up-its-middle ()
   "Every key stands after a question no room holds, in a toast and in the
@@ -256,7 +269,7 @@ minibuffer, also after a refused key, and the help says it whole."
          (keys "  y · n · l · ? help") (question (symbol-function 'romacs-layer-question)) asked toast)
     (cl-flet ((ask (typed) (nth 2 (rmc-tests--ask typed "Outer?" rmc-tests--choices)))
               (cut-p (text) (and (string-prefix-p "File project-archive" text) (string-search "…" text)
-                                 (string-search (concat "really open?" keys) text))))
+                                 (string-search "really open?" text) (string-suffix-p keys (string-replace "\n" " · " (string-trim-right text))))))
       (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 30)))
                 ((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 200 38)))
                 ((symbol-function 'sit-for) #'ignore)
@@ -283,8 +296,8 @@ minibuffer, also after a refused key, and the help says it whole."
 (ert-deftest rmc-prompt-short-of-rows-has-every-key ()
   "A minibuffer that cannot hold the names has all the keys, also by a card."
   (pcase-dolist (`(,max-mini-window-height ,said)
-                 '((2 "Use this command?  n · y · SPC · ! · ? help ")
-                   (4 "Use this command?  n no · y yes · SPC only once · ! use and enable all · ? help ")))
+                 '((2 "Use this command?  n · y · SPC\n! · ? help ")
+                   (4 "Use this command?  n no · y yes\nSPC only once\n! use and enable all · ? help ")))
     (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 30))))
       (let ((rmc-tests--rows 2))
         (should (equal (mapcar (lambda (state) (nth 3 state))

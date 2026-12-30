@@ -316,7 +316,7 @@ takes SAY, as in `rmc--card', and whether to turn to the next page."
   (let* ((name (if (stringp show-help) show-help "*Multiple Choice Help*"))
          (text (and (stringp help-string) (not (string-blank-p help-string)) help-string))
          (question (apply #'rmc--question prompt choices room))
-         (whole (and (not (string-prefix-p (string-trim-right prompt) question)) prompt))
+         (whole (and (not (rmc--says-p question prompt)) prompt))
          (help `(,whole ,(and (or (not text) (seq-some #'caddr choices)) choices) . ,text))
          buffer
          (show (lambda (say &optional turn)
@@ -385,12 +385,38 @@ A card open by it is as wide, and takes none of the rows."
   "The (COLUMNS ROWS) a question in a toast can have."
   (list (nth 4 (romacs-layer--toast-area)) (max 1 romacs-layer-toast-lines)))
 
+(defun rmc--item-rows (items room columns)
+  "ITEMS, strings, in rows of COLUMNS, each a list, with ROOM on the first.
+A row ends between two of them, and the last is alone only where the one
+before it leaves no room for both.  The first row is empty without room."
+  (let* ((width (lambda (items) (+ (apply #'+ (mapcar #'romacs-layer--toast-width items)) (* 3 (1- (length items))))))
+         (fits (lambda (items room) (<= (funcall width items) room)))
+         (rows (list nil)))
+    (dolist (item items)
+      (let ((row (append (car rows) (list item))))
+        (if (funcall fits row (if (cdr rows) columns room)) (setcar rows row) (push (list item) rows))))
+    (pcase rows
+      ((and `((,last) ,before . ,_) (guard before) (guard (funcall fits (append (last before) (list last)) columns)))
+       (setcar rows (append (last before) (list last)))
+       (setcar (cdr rows) (butlast before))))
+    (nreverse rows)))
+
+(defun rmc--lay-out (question items columns)
+  "QUESTION and then ITEMS, in rows of COLUMNS where that is non-nil.
+ITEMS and what parts them have the property `rmc-keys'."
+  (let* ((lines (split-string question "\n"))
+         (lines (if columns (rmc--card-rows lines columns) lines))
+         (rows (if columns (rmc--item-rows items (- columns (romacs-layer--toast-width (car (last lines))) 2) columns)
+                 (list items)))
+         (dot (propertize " · " 'face '(:inherit default :weight normal)))
+         (keys (mapconcat (lambda (row) (string-join row dot)) rows "\n")))
+    (concat (string-join lines "\n") (propertize (if (car rows) (concat "  " keys) keys) 'rmc-keys t))))
+
 (defun rmc--question (prompt choices &optional columns rows)
   "PROMPT, the keys and names of CHOICES and the key of the help, if any.
-Where ROWS rows of COLUMNS do not hold that and `rmc--refusal', the keys are
-all there without the names, which the help says.  Where it does not hold
-the keys either, PROMPT gives up its middle.  A row ends between two
-choices: a key stays with its name."
+In COLUMNS they are in rows (`rmc--lay-out').  Where ROWS do not hold them the
+keys are all there without the names, which the help says, and where they do
+not hold the keys either, PROMPT gives up its middle."
   (let* ((question (copy-sequence (string-trim-right prompt)))
          (help (rmc--help-key choices))
          (plain (lambda (text) (propertize text 'face '(:inherit default :weight normal))))
@@ -399,17 +425,18 @@ choices: a key stays with its name."
          (key (lambda (choice) (propertize (key-description (vector (car choice))) 'face face)))
          (named (lambda (choice) (concat (funcall key choice) stay (funcall plain (cadr choice)))))
          (ask (lambda (question say)
-                (concat question
-                        (propertize (concat "  " (string-join `(,@(mapcar say choices)
-                                                                ,@(and help (list (funcall named (list help "help")))))
-                                                              (concat stay (funcall plain "·") " ")))
-                                    'rmc-keys t)))))
+                (rmc--lay-out question `(,@(mapcar say choices) ,@(and help (list (funcall named (list help "help"))))) columns))))
     (add-face-text-property 0 (length question) 'minibuffer-prompt t question)
     (let ((full (funcall ask question named)))
-      (if (or (not columns) (rmc--fits-p (format "%s  [%s]" full rmc--refusal) columns rows)) full
+      (if (or (not columns) (rmc--fits-p full columns rows)) full
         (cl-loop for width downfrom (min (string-width question) (* columns rows)) to 1
                  for text = (funcall ask question key) then (funcall ask (romacs-truncate-middle question width) key)
                  until (rmc--fits-p text columns rows) finally return text)))))
+
+(defun rmc--says-p (question prompt)
+  "Whether QUESTION, in rows of its own, begins with all of PROMPT."
+  (let ((words (lambda (text) (replace-regexp-in-string "[ \n]+" "" text))))
+    (string-prefix-p (funcall words prompt) (funcall words question))))
 
 (defun rmc--refused-question (question room)
   "QUESTION in ROOM after a refused key, which it says if all still fits."
