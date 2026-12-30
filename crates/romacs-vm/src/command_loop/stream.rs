@@ -247,6 +247,8 @@ pub(super) enum Prompt {
     Prefix,
     First,
     HandOff,
+    /// The host can idle again. No prompt or prefix needs parking.
+    Consumed,
 }
 
 impl Act {
@@ -307,8 +309,14 @@ impl Reads {
     pub(super) fn peer_suffix(&self) -> bool {
         self.prompt == Prompt::Prefix && self.outermost()
     }
+    pub(super) fn first_key(&self) -> bool {
+        matches!(self.acts.as_slice(), [act] if act.keyseq.as_ref().is_some_and(KeyseqFrame::untouched))
+    }
     pub(crate) fn first_prompt_key(&self) -> bool {
-        self.prompt == Prompt::First && matches!(self.acts.as_slice(), [act] if act.keyseq.as_ref().is_some_and(KeyseqFrame::untouched))
+        self.prompt == Prompt::First && self.first_key()
+    }
+    pub(super) fn returning_to_host(&self, at: usize) -> bool {
+        at == 0 && matches!(self.prompt, Prompt::HandOff | Prompt::Consumed)
     }
     pub(super) fn take_handoff(&mut self) -> bool {
         self.idle() && std::mem::take(&mut self.prompt) == Prompt::HandOff

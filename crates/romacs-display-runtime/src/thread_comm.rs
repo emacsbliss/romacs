@@ -51,7 +51,7 @@ pub enum ScrollDelta {
 }
 
 /// Pointer action interpreted at one [`PointerPosition`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PointerAction {
     Button {
         button: u32,
@@ -68,6 +68,8 @@ pub enum PointerAction {
         delta: ScrollDelta,
         modifiers: u32,
     },
+    /// Files of another program let go here.
+    Drop(romacs_display_protocol::dropped_files::FileDrop),
 }
 
 /// Window realization request (zero for bootstrap), then the last Lisp
@@ -82,7 +84,7 @@ pub struct SizeVersion {
 ///
 /// The transport has one variant for native move, button, and scroll actions,
 /// so target qualification cannot be sent, reordered, or forgotten separately.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PositionedPointerInput {
     pub position: PointerPosition,
     pub target: PointerTarget,
@@ -188,6 +190,9 @@ pub enum Fact {
     /// display answers GNU's `mouse_position_hook` with.  Nothing once the
     /// pointer left that window.
     PointerOver { frame: u64, at: Option<crate::input_bridge::PointerPlace> },
+    /// Files another program drags over FRAME's window, or None: they left,
+    /// were let go, or are no files.
+    FileDrag { frame: u64, over: Option<crate::input_bridge::DragOver> },
     /// FRAME's window is now WIDTH by HEIGHT logical pixels: its resize,
     /// told as a fact too, for a painter that draws before the evaluator
     /// reads input (the launch screen).
@@ -629,6 +634,7 @@ impl RenderComms {
                 PointerAction::Button { .. } => "positioned-pointer-button",
                 PointerAction::Move { .. } => "positioned-pointer-move",
                 PointerAction::Scroll { .. } => "positioned-pointer-scroll",
+                PointerAction::Drop(_) => "positioned-pointer-drop",
             },
             InputEvent::WindowResize { .. } => "window-resize",
             InputEvent::WindowFailed { .. } => "window-failed",
