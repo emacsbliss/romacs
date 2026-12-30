@@ -17,8 +17,12 @@
 
 (defun romacs-service-hello-tests--phases (on-hello &optional before-hello)
   "Return the phases a greeting takes a service with gate ON-HELLO through.
-Call BEFORE-HELLO, if any, between registration and the greeting."
+Call BEFORE-HELLO, if any, between registration and the greeting.
+The session's own services and their observers see nothing of it."
   (let* ((romacs-service--registry (make-hash-table :test #'eq))
+         (romacs-service-registry-hook nil)
+         (romacs-service-change-hook nil)
+         (romacs-service-activity-hook nil)
          (phases nil)
          (svc (romacs-service-register
                'hello-test :on-hello on-hello
