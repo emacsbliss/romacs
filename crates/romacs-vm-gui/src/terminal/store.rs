@@ -135,23 +135,21 @@ impl Rasters {
         used.0 > MAX_TERMINAL_IMAGE_BYTES / 4 * quarters || used.1 > MAX_IMAGES / 4 * quarters
     }
 
-    /// Whether COUNT more rasters of BYTES together fit as it is.
-    pub(super) fn fits(&mut self, bytes: usize, count: usize) -> bool {
-        fits(self.used(), bytes, count)
-    }
-
     /// Whether COUNT more rasters of BYTES together could fit once everything
     /// but PINNED is gone.
     pub(super) fn could_fit(&mut self, bytes: usize, count: usize, pinned: &[TerminalImageKey]) -> bool {
-        let left = self.used();
-        // What a writer holds stays in memory when it is dropped here.
-        let goes = |key: u64, kept: &Kept| Arc::strong_count(&kept.pixels) == 1 && !pinned.contains(&TerminalImageKey(key));
-        let mut going = self.kept.iter().filter(|(key, kept)| goes(**key, kept));
-        let least = going.try_fold(left, |left, (_, kept)| {
-            let less = (left.0 - kept.pixels.rgba.len(), left.1 - 1);
-            (!fits(left, bytes, count)).then_some(less)
-        });
-        least.is_none_or(|left| fits(left, bytes, count))
+        let used = self.used();
+        let going = self.kept.iter().filter(|(key, _)| !pinned.contains(&TerminalImageKey(**key)));
+        fit_without(used, going.map(|(_, kept)| kept), bytes, count)
+    }
+
+    /// Make room for a raster of BYTES by dropping what nothing shows, oldest
+    /// first. If all of that is not enough, drop nothing and return false.
+    pub(super) fn spare_room(&mut self, bytes: usize) -> bool {
+        let used = self.used();
+        let fits_then = fit_without(used, self.spare.iter().filter_map(|key| self.kept.get(key)), bytes, 1);
+        while fits_then && !fits(self.used(), bytes, 1) && self.drop_spare() {}
+        fits_then
     }
 
     /// Drop the oldest raster nothing shows.
@@ -162,6 +160,17 @@ impl Rasters {
         self.discard(key);
         true
     }
+}
+
+/// Whether it fits once enough of GOING is gone.
+fn fit_without<'a>(used: (usize, usize), going: impl Iterator<Item = &'a Kept>, bytes: usize, count: usize) -> bool {
+    // What a writer holds stays in memory when it is dropped here.
+    let mut going = going.filter(|kept| Arc::strong_count(&kept.pixels) == 1);
+    let least = going.try_fold(used, |left, kept| {
+        let less = (left.0 - kept.pixels.rgba.len(), left.1 - 1);
+        (!fits(left, bytes, count)).then_some(less)
+    });
+    least.is_none_or(|left| fits(left, bytes, count))
 }
 
 fn fits(used: (usize, usize), bytes: usize, count: usize) -> bool {

@@ -255,8 +255,7 @@ fn cells_of_one_screen_take_no_picture_of_the_other() {
 fn originals_nobody_shows_go_before_pictures() {
     let mut h = terminal();
     // 32 MB each as sent. No whole number of cells, so what is drawn is a
-    // canvas, 6.4 MB as cut by the right edge. The sixth takes the first
-    // original, and none sent after it has room.
+    // canvas, 6.4 MB as cut by the right edge.
     for id in 1..=8 {
         h.send(&blank(&format!("q=2,a=T,i={id}"), 3995, 2000));
     }
@@ -267,16 +266,20 @@ fn originals_nobody_shows_go_before_pictures() {
         h.send(&format!("\x1b_Ga=p,i={id},c=1,r=1\x1b\\"));
         h.replies.try_recv().unwrap().contains(";OK")
     });
-    assert_eq!(known.collect::<Vec<_>>(), [2, 3, 4]);
+    assert_eq!(known.collect::<Vec<_>>(), [6, 7, 8]);
 
-    // Beside pictures of 154 MB there is room for a canvas, not its original.
+    // Beside pictures of 154 MB there is room for a canvas, not its original,
+    // which then takes no older one either.
     let mut h = terminal();
     for _ in 0..12 {
         h.send(&blank("q=2,a=T,c=1,r=1", 800, 4000));
     }
-    h.send(&format!("\r\n{}", blank("q=2,a=T,i=9", 3995, 400)));
+    h.send(&format!("{}\r\n{}", blank("q=2,a=t,i=8", 500, 500), blank("q=2,a=T,i=9", 3995, 400)));
     let seen = Seen::of(&mut h);
-    assert_eq!((seen.line(0).len(), seen.line(1).len(), used(&h).1), (12, 80, 13));
+    assert_eq!((seen.line(0).len(), seen.line(1).len(), used(&h).1), (12, 80, 14));
+    h.send("\x1b_Ga=p,i=8\x1b\\\x1b_Ga=p,i=9\x1b\\");
+    let replies: Vec<_> = h.replies.try_iter().collect();
+    assert!(replies[0].contains(";OK") && replies[1].contains("ENOENT"), "{replies:?}");
 }
 
 #[test]

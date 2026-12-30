@@ -300,10 +300,10 @@ impl Images {
         }
     }
 
-    /// Nothing shows an original, so it takes the place of nothing.
+    /// Nothing shows an original, so it only takes the place of older ones.
     fn keep(&mut self, original: Original, fit: Fit) {
         let Original { image, id, canvas, source } = original;
-        if geometry::stored_bytes(image.width, image.height).is_ok_and(|bytes| self.rasters.fits(bytes, 1)) {
+        if geometry::stored_bytes(image.width, image.height).is_ok_and(|bytes| self.rasters.spare_room(bytes)) {
             let key = self.rasters.add(image, id);
             self.rasters.drawn_from(canvas, Origin { original: key.0, source, fit });
         }
