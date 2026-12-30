@@ -28,8 +28,8 @@ fn costs(n: u32) -> [u64; 3] {
     let small = n.next_multiple_of(80);
     h.send(&placed(0..small));
     let placing = cost(&mut h, &placed(small..small + STEPS));
-    let deleted: String = (small..small + STEPS).map(|p| format!("\x1b_Gq=2,a=d,d=i,i=7,p={p}\x1b\\")).collect();
-    let deleting = cost(&mut h, &deleted);
+    let delete = |p| format!("\x1b_Gq=2,a=d,d=i,i=7,p={p}\x1b\\");
+    let deleting = cost(&mut h, &(small..small + STEPS).map(delete).collect::<String>());
     // Large images take the cells that are left, so the small ones, which are
     // older, have to make room.
     let left = MAX_CELLS - small as usize;
