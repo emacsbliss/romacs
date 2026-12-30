@@ -22,6 +22,7 @@
             (with-current-buffer origin
               (gnosis-mode)
               (setq own-key (key-binding "?"))
+              (should (commandp own-key))
               (should-not (eq own-key 'gnosis-review-edit-pending-menu)))
             (cl-letf (((symbol-function 'recursive-edit)
                        (lambda ()
