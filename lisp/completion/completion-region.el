@@ -32,13 +32,14 @@
   "Keys for PHASE and the last MOVEMENT since the field changed.
 Movement and TAB require a ready row.  Return normally runs the
 source command.  A trigger that REQUESTED a choice holds Return
-until the rows are shown."
+until a row is chosen."
   (cond
    ((null phase) nil)
    ((eq phase 'searching) romacs-capf--cancel-map)
+   ;; Keep the same map through an edit.  Accept itself requires ready rows.
    ((or (and (eq phase 'shown) (eq movement 'chosen))
         (and requested (not (eq phase 'shown)))) romacs-capf--chosen-map)
-   (movement romacs-capf--missed-map)
+   ((or movement requested) romacs-capf--missed-map)
    (t romacs-capf--offer-map)))
 
 (defvar romacs-capf--map nil)
@@ -53,10 +54,7 @@ until the rows are shown."
        (eq (nth 2 (romacs-capf--candidate)) #'ignore)))
 
 (defun completion-region--keys (phase &optional missed)
-  (let* ((movement (cond (missed)
-                         ((not (eq phase 'shown)) nil)
-                         ((romacs-capf--chosen-p) 'chosen)
-                         ((completion-region--notice-p) 'notice)))
+  (let* ((movement (or missed (and (eq phase 'shown) (romacs-capf--chosen-p) 'chosen)))
          (map (completion-region--keymap phase movement (plist-get romacs-capf--properties :romacs-choose))))
     (setq completion-region--missed missed)
     (unless (eq map romacs-capf--map)
@@ -212,7 +210,10 @@ until the rows are shown."
          ('wait
           (romacs-capf--waiting)
           (unless romacs-capf--frame (completion-region--defer 0.3)))
-         ('retry (completion-region--defer)))))))
+         ('retry (completion-region--defer)))
+       (when-let* ((hint (plist-get romacs-capf--properties :romacs-hint)))
+         (funcall hint (if (and (eq (car next) 'shown) (eq romacs-capf--map romacs-capf--chosen-map))
+                           romacs-capf--map 'held)))))))
 
 (defun completion-region-step (event)
   "Run one EVENT, including the lifetime check, under the same session guard."
@@ -424,6 +425,7 @@ until the rows are shown."
       (when (and (romacs-capf--ready)
                  (with-current-buffer romacs-capf--card
                    (romacs-complete--scroll-by (romacs-floater-wheel-lines event) (count-lines (point-min) (point-max)))))
+        (setq completion-region--missed nil)
         (romacs-capf--refit)))))
 
 (defvar romacs-capf--mouse-map
@@ -471,17 +473,18 @@ until the rows are shown."
   "Whether the current buffer owns a card with handler CHOOSE."
   (and (eq (current-buffer) romacs-capf--source) (eq choose (plist-get romacs-capf--properties :romacs-choose))))
 
-(defun completion-region-offer (start rows choose top)
+(defun completion-region-offer (start rows choose top &optional hint)
   "Offer already ranked ROWS from START to point, anchored above TOP.
 The trigger chose the first row.  CHOOSE takes a (LABEL NOTE ACTION)
-row instead of inserting its label.  A sole ignore action is a notice."
+row instead of inserting its label.  A sole ignore action is a notice.
+HINT receives the active choice map or `held' while Return is ignored."
   (if (completion-region-offering-p choose)
       (progn
         (set-marker (car completion-in-region--data) start)
         (set-marker (cadr completion-in-region--data) (point))
         (setf (nth 2 completion-in-region--data) rows)
         (completion-region-step 'replace))
-    (let ((completion-extra-properties (list :romacs-choose choose :romacs-top top))
+    (let ((completion-extra-properties (list :romacs-choose choose :romacs-top top :romacs-hint hint))
           (completion-in-region-mode-predicate #'always))
       (romacs-capf--begin start (point) rows nil))))
 

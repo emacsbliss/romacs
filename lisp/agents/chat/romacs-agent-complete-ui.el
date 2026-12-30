@@ -15,11 +15,19 @@
 (defvar-local romacs-agent-complete-ui--stamp nil)
 (defvar-local romacs-agent-complete-ui--dismissed nil)
 
+(defvar-local romacs-agent-complete-ui--hint nil
+  "The card binding shown in the foot, or `held' while Return waits.")
+
+(defun romacs-agent-complete-ui--foot (hint)
+  (unless (eq hint romacs-agent-complete-ui--hint)
+    (setq romacs-agent-complete-ui--hint hint)
+    (when (buffer-live-p romacs-agent-composer--chat)
+      (romacs-agent-composer-refresh-foot romacs-agent-composer--chat))))
+
 (defun romacs-agent-complete-ui--mode ()
   (when (and (not completion-in-region-mode) (eq this-command 'romacs-capf-cancel))
     (setq romacs-agent-complete-ui--dismissed t))
-  (when (buffer-live-p romacs-agent-composer--chat)
-    (romacs-agent-composer-refresh-foot romacs-agent-composer--chat)))
+  (unless completion-in-region-mode (romacs-agent-complete-ui--foot nil)))
 
 (defun romacs-agent-complete-ui--state ()
   (cons (buffer-chars-modified-tick) (point)))
@@ -47,7 +55,8 @@
                          (romacs-agent-complete-candidates token)))
               ((not (romacs-agent-complete-ui--submitted-p (car rows)))))
         (completion-region-offer (car token) rows
-                                 #'romacs-agent-complete-accept #'romacs-agent-composer-tray-top)
+                                 #'romacs-agent-complete-accept #'romacs-agent-composer-tray-top
+                                 #'romacs-agent-complete-ui--foot)
       (when (completion-region-offering-p #'romacs-agent-complete-accept) (romacs-capf-cancel)))))
 
 (defun romacs-agent-complete-ui--after-command ()

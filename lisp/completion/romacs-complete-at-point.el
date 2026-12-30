@@ -62,14 +62,16 @@
          (edge (- (funcall top) romacs-floater-card-gap))
          ;; The frame cells can lag a font change.  Fit the measured glyphs.
          (width (frame-char-width root))
-         (columns (/ (- (frame-pixel-width) (* 2 border)) width))
-         (body (/ (* columns width) (max 1 (string-pixel-width "0"))))
+         (pixels (- (frame-pixel-width) (* 2 border)))
+         (columns (/ pixels (float width)))
+         (body (/ pixels (max 1 (string-pixel-width "0"))))
          (row (max 1 (default-font-height)))
          (cells (/ (- edge (romacs-chrome-top root) (* 2 border)) line))
          (count (min 6 (/ (* cells line) row))))
     (when (and (> columns 12) (> count 0))
       (setq romacs-capf--side 'above)
-      (list (car (frame-position)) edge columns count line border body row))))
+      (list (car (frame-position)) edge columns count line border body row
+            (- (car (window-edges nil t nil t)) border)))))
 
 (defun romacs-capf--room ()
   (if-let* ((top (plist-get romacs-capf--properties :romacs-top)))
@@ -93,12 +95,14 @@
       (let* ((down (eq romacs-capf--side 'below))
              (count (min romacs-complete-count (/ (- (if down below above) (* 2 border)) line))))
         (when (> count 0)
-          (list (romacs-capf--left root (- x border) (+ (* 2 border) (* columns (frame-char-width root))))
+          (list (romacs-capf--left root (- x border (frame-char-width root))
+                                   (+ (* 2 border) (* columns (frame-char-width root))))
                 (if down bottom top) columns count line border))))))
 
 (defun romacs-capf--waiting ()
   "Leave old rows visible but remove their selection and highlight."
   (when romacs-capf--frame
+    (when (framep romacs-capf--frame) (set-frame-parameter romacs-capf--frame 'romacs-layer-selection nil))
     (with-current-buffer romacs-capf--card
       (set-text-properties (point-min) (point-max) '(face romacs-ui-muted)))))
 
@@ -110,8 +114,10 @@
 
 (defun romacs-capf--paint (room rows held)
   (pcase-let* ((`(,left ,edge ,columns ,count ,line ,border . ,metrics) room)
-               (layout (romacs-complete--arrange-candidates rows count (or romacs-complete--index -1)
-                                                             (- (or (car metrics) columns) 2) 0 nil (and held romacs-capf--titles)))
+               (index (or romacs-complete--index -1))
+               (selection (unless (and (< index 0) (plist-get romacs-capf--properties :romacs-choose)) index))
+               (layout (romacs-complete--arrange-candidates rows count selection
+                                                             (- (or (car metrics) columns) 2) 1 nil (and held romacs-capf--titles)))
                (lines (cddr layout))
                (height (if metrics (ceiling (* (length lines) (cadr metrics)) line) (length lines)))
                (top (if (eq romacs-capf--side 'below) edge (- edge (* 2 border) (* height line)))))
@@ -119,9 +125,16 @@
       (setq romacs-capf--titles (cadr layout))
       (romacs-complete-mouse--show)
       (erase-buffer)
+      ;; In a tray the input inset can be a fraction of a cell.
+      (when (and metrics (> (nth 2 metrics) 0))
+        (dolist (text lines)
+          (put-text-property 0 1 'display (list 'space :width (list (nth 2 metrics))) text)))
       (insert (apply #'concat lines))
       (goto-char (point-min))
-      (romacs-popup-show 'card (current-buffer) :columns columns :lines height :anchor (cons left top)))))
+      (let ((frame (romacs-popup-show 'card (current-buffer) :columns columns :lines height :anchor (cons left top))))
+        (when (and (framep frame) (not (eq (frame-parameter frame 'romacs-layer-selection) (car layout))))
+          (set-frame-parameter frame 'romacs-layer-selection (car layout)))
+        frame))))
 
 (defun romacs-capf--cell (text)
   (if (or (string-search "\n" text) (string-search "\r" text) (string-search "\t" text))

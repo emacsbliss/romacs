@@ -30,7 +30,7 @@
 (require 'romacs-agent-log-foot)
 (require 'romacs-agent-composer-tray)
 (autoload 'romacs-agent-complete-ui-setup "romacs-agent-complete-ui")
-(declare-function completion-region-offering-p "completion-region" (choose))
+(defvar romacs-agent-complete-ui--hint)
 
 (autoload 'romacs-agent-log--submit "romacs-agent-log-draft")
 (autoload 'romacs-agent-log-interrupt "romacs-agent-log")
@@ -603,7 +603,7 @@ window hooks run, each frame in turn is the selected one.")
            :sending (buffer-local-value 'romacs-agent-log--sending chat)
            :slash (and (buffer-live-p comp) (romacs-agent-composer-slash-match comp))
            :fx (buffer-local-value 'romacs-agent-composer--fx chat)
-           :menu (and (buffer-live-p comp) (with-current-buffer comp (completion-region-offering-p 'romacs-agent-complete-accept)))
+           :menu (and (buffer-live-p comp) romacs-agent-complete-ui--hint)
            :away (not romacs-agent-composer--focused)))))))
 
 (defun romacs-agent-composer-refresh-foot (chat)

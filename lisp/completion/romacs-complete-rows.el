@@ -225,13 +225,13 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
   (setq cand (concat cand suffix))
   (when indent (setq cand (concat (make-string indent ?\s) cand)))
   ;; In a field, where RET keeps what is typed, the row has the key that takes it.
-  (when (and (= index (max 0 selected)) hint)
+  (when (and hint (= index (max 0 selected)))
     (setq cand (concat cand (romacs-complete--key-mark cand width hint))))
   (setq cand (concat cand "\n"))
-  (when (or (= index selected) (and (= index 0) indent (< selected 0)))
+  (when (or (eql index selected) (and (= index 0) indent (eql selected -1)))
     ;; On a box in a field: the ground of its text would reach over the room there.
-    ;; Only a chosen one has an outline: RET takes that, and not what is offered.
-    (if indent
+    ;; Fields outline a choice.  Cards and panels fill the selected line.
+    (if (and indent (or hint (< selected 0)))
         (setq cand (romacs-ui-block cand :id 'current :face 'romacs-complete-current :radius 7 :edge (= index selected)))
       (add-face-text-property 0 (length cand) 'romacs-complete-current 'append cand)))
   ;; The row a click is on (`romacs-complete-mouse-press').
@@ -255,15 +255,16 @@ Return (FILE-P . ROWS), each row a title or (INDEX NAME PREFIX SUFFIX)."
 
 (defun romacs-complete--arrange-candidates (prepared count selected width indent hint &optional held-above)
   "Fit PREPARED rows in COUNT lines of WIDTH, keeping SELECTED in sight.
+SELECTED is a row number, -1 for an offer, or nil for neither.
 INDENT and HINT are as in `romacs-complete--format-candidate'.
 HELD-ABOVE freezes the top while a mouse button is down.
 Return (CURRENT-LINE TITLES-ABOVE . LINES)."
   (let* ((rows (cdr prepared))
          (column (unless (car prepared) (min (/ width 2) (romacs-complete--column rows))))
-         (current (or (cl-position (if (= count 1) (max 0 selected) selected) rows :key #'car-safe) 0))
+         (current (or (cl-position (if (= count 1) (max 0 (or selected -1)) selected) rows :key #'car-safe) 0))
          (extra (max 0 (- (length rows) count)))
          (above (min extra (or held-above (max 0 (- current (/ (1- count) 2)))))))
-    (cons (and (>= selected 0) (- current above))
+    (cons (and selected (>= selected 0) (- current above))
           (cons above
                 (cl-loop for row in (nthcdr above rows) repeat count
                          collect
