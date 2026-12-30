@@ -114,11 +114,9 @@
 	      (if a (org-latex-export-to-pdf t s v b)
 		(org-open-file (org-latex-export-to-pdf nil s v b)))))))
   :filters-alist '((:filter-options . org-latex-math-block-options-filter)
-		   (:filter-paragraph . org-latex-clean-invalid-line-breaks)
 		   (:filter-parse-tree org-latex-math-block-tree-filter
 				       org-latex-matrices-tree-filter
-				       org-latex-image-link-filter)
-		   (:filter-verse-block . org-latex-clean-invalid-line-breaks))
+				       org-latex-image-link-filter))
   :options-alist
   '((:latex-class "LATEX_CLASS" nil org-latex-default-class t)
     (:latex-class-options "LATEX_CLASS_OPTIONS" nil nil t)
@@ -2269,6 +2267,22 @@ CONTENTS is nil.  INFO is a plist holding contextual information."
 
 ;;;; Footnote Reference
 
+(defun org-latex--footnote-reference-table (info)
+  "Return hash table indexing `footnote-reference' labels for INFO.
+Each label maps to its sole non-ignored `footnote-reference' node, or t
+when referenced more than once."
+  (org-export--tree-memo
+   info 'ox-latex-footnote-refs
+   (lambda ()
+     (let ((table (make-hash-table :test #'equal)))
+       (org-element-map (plist-get info :parse-tree) 'footnote-reference
+         (lambda (f)
+           (when-let* ((lbl (org-element-property :label f)))
+             (puthash lbl (if (gethash lbl table) t f) table))
+           nil)
+         info)
+       table))))
+
 (defun org-latex-footnote-reference (footnote-reference _contents info)
   "Transcode a FOOTNOTE-REFERENCE element from Org to LaTeX.
 CONTENTS is nil.  INFO is a plist holding contextual information."
@@ -2296,20 +2310,20 @@ CONTENTS is nil.  INFO is a plist holding contextual information."
        "\\footnotemark")
       ;; Otherwise, define it with \footnote command.
       (t
-       (let ((def (org-export-get-footnote-definition footnote-reference info)))
+       (let* ((def (org-export-get-footnote-definition footnote-reference info))
+              (seen (and label
+                         (gethash label
+                                  (org-latex--footnote-reference-table info)))))
 	 (concat
-	  (format (plist-get info :latex-default-footnote-command) (org-trim (org-export-data def info))
-		  ;; Only insert a \label if there exist another
+	  (format (plist-get info :latex-default-footnote-command)
+                  (org-trim (org-export-data def info))
+		  ;; Only insert a \label if there exists another
 		  ;; reference to def.
-		  (cond ((not label) "")
-			((org-element-map (plist-get info :parse-tree)
-			     'footnote-reference
-			   (lambda (f)
-			     (and (not (eq f footnote-reference))
-				  (equal (org-element-property :label f) label)
-				  (org-trim (org-latex--label def info t t))))
-			   info t))
-			(t "")))
+		  (if (and seen
+                           (or (eq seen t)
+                               (not (eq seen footnote-reference))))
+		      (org-trim (org-latex--label def info t t))
+		    ""))
 	  ;; Retrieve all footnote references within the footnote and
 	  ;; add their definition after it, since LaTeX doesn't support
 	  ;; them inside.
@@ -3162,7 +3176,7 @@ information."
 
 ;;;; Paragraph
 
-(defun org-latex-paragraph (_paragraph contents _info)
+(defun org-latex-paragraph (_paragraph contents info)
   "Transcode a PARAGRAPH element from Org to LaTeX.
 CONTENTS is the contents of the paragraph, as a string.  INFO is
 the plist used as a communication channel."
@@ -3171,7 +3185,8 @@ the plist used as a communication channel."
   ;; Multiple newlines may appear in CONTENTS, for example, when
   ;; certain objects are stripped from export, leaving single newlines
   ;; before and after.
-  (org-remove-blank-lines contents))
+  (org-latex-clean-invalid-line-breaks
+   (org-remove-blank-lines contents) 'latex info))
 
 
 ;;;; Plain List
@@ -4369,19 +4384,21 @@ contextual information."
          (versewidth (org-export-read-attribute :attr_latex verse-block :versewidth))
          (vwidth (if versewidth (format "\\settowidth{\\versewidth}{%s}\n" versewidth) ""))
          (linreset (if lin "\n\\poemlines{0}" "")))
-    (org-latex--wrap-label
-     verse-block
-     (format "%s\\begin{verse}%s\n%s\\end{verse}%s"
-             vwidth attr
-             ;; If the `:literal' attribute is used, all blank lines
-             ;; are preserved and exported as
-             ;; `\\vspace*{\\baselineskip}', including the blank lines
-             ;; before or after CONTENTS.
-             (if (not lit)
-	         (concat (org-trim contents t) "\n")
-	       contents)
-             linreset)
-     info)))
+    (org-latex-clean-invalid-line-breaks
+     (org-latex--wrap-label
+      verse-block
+      (format "%s\\begin{verse}%s\n%s\\end{verse}%s"
+              vwidth attr
+              ;; If the `:literal' attribute is used, all blank lines
+              ;; are preserved and exported as
+              ;; `\\vspace*{\\baselineskip}', including the blank lines
+              ;; before or after CONTENTS.
+              (if (not lit)
+                  (concat (org-trim contents t) "\n")
+                contents)
+              linreset)
+      info)
+     'latex info)))
 
 
 ;;; End-user functions
