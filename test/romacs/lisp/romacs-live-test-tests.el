@@ -13,6 +13,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-live-test)
+(require 'romacs-live-test-json)
 
 (defvar romacs-live-ledger)
 
