@@ -100,7 +100,7 @@ fn read<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, own: &RootFrame, m
         let mut taken = Taken::unpack(if source == UNREAD { m.leaf(own, unread_entry) } else { packed });
         if source == HOST {
             super::idle::host_input(m, gc.by_ref(), at, args.seconds)?;
-            if m.leaf(at, |vm, at| vm.reads.handing_off(at)) { return Ok(false); }
+            if m.leaf(at, |vm, at| vm.reads.returning_to_host(at)) { return Ok(false); }
             let keyboard_quit;
             (taken, keyboard_quit) = host_event(m, gc.by_ref(), at, own)?;
             quit = keyboard_quit;

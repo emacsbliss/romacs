@@ -1152,3 +1152,216 @@ fn verify_mode_poisons_and_quarantines_freed_entries() {
     assert_eq!((vm.conses.len(), vm.cells.len(), vm.objects.len()), (2, 1, 1), "never cut");
     assert_eq!(vm.alloc_cons(Value::NIL, Value::NIL), Value::reference(2, 3), "never reused");
 }
+
+/// Every weakness kind (`key`, `value`, `key-or-value`, `key-and-value`),
+/// chained ephemerons feeding a `key-and-value` table, minor + major GC
+/// (with `verify_mark` across 2 threads), and a twin mark (`keep_weak=true`).
+#[test]
+fn weak_tables_parity_across_weakness_kinds_minor_major_verify_and_twin() {
+    let _alone = gc_mark::test::alone();
+    let mut vm = Vm::new();
+    vm.set_gc_stress(0);
+    vm.set_gc_verify(true);
+    vm.set_gc_threads(2);
+    vm.eval_source_raw(
+        "(progn
+           (setq gc-cons-threshold 1000000000)
+           (setq p-key (make-hash-table :test 'eq :weakness 'key))
+           (setq p-val (make-hash-table :test 'eq :weakness 'value))
+           (setq p-korv (make-hash-table :test 'eq :weakness 'key-or-value))
+           (setq p-kav-root (make-hash-table :test 'eq :weakness 'key-and-value))
+           (setq p-resolved (make-hash-table :test 'eq :weakness 'key))
+           (setq p-empty (make-hash-table :test 'eq :weakness 'key))
+           ;; Empty table with tombstones (non-zero slot vec, zero count).
+           (puthash (list 'tomb) (list 'v) p-empty)
+           (remhash (car (let ((ks nil)) (maphash (lambda (k _) (setq ks (cons k ks))) p-empty) ks)) p-empty)
+           ;; Resolved table whose only key is rooted immediately.
+           (setq p-res-key (list 'res-k))
+           (puthash p-res-key (list 'res-v) p-resolved)
+           ;; Chained ephemeron across Key -> Value -> KeyOrValue -> Key(late) -> late KeyAndValue.
+           (setq p-seed (list 'seed))
+           (let* ((hop1 (list 'hop1))
+                  (hop2 (list 'hop2))
+                  (hop3 (list 'hop3))
+                  (late-kav (make-hash-table :test 'eq :weakness 'key-and-value))
+                  (both-k (list 'both-k))
+                  (both-v (list 'both-v))
+                  (only-k (list 'only-k))
+                  (only-v (list 'only-v)))
+             (puthash p-seed hop1 p-key)
+             (puthash hop2 hop1 p-val)
+             (puthash hop2 hop3 p-korv)
+             ;; Entry initially (!k && !v) in p-key, resolved only after hop3 is marked.
+             (puthash hop3 (list late-kav both-k both-v only-k only-v) p-key)
+             ;; Dead entries in each ephemeron table.
+             (puthash (list 'dead-k) (list 'dead-v) p-key)
+             (puthash (list 'dead-k) (list 'dead-v) p-val)
+             (puthash (list 'dead-k) (list 'dead-v) p-korv)
+             ;; KeyOrValue entry kept by value alone.
+             (setq p-korv-val (list 'korv-v))
+             (puthash (list 'korv-k) p-korv-val p-korv)
+             ;; Rooted and late-discovered KeyAndValue tables: all 4 liveness combinations.
+             (dolist (tbl (list p-kav-root late-kav))
+               (puthash both-k both-v tbl)
+               (puthash only-k (list 'dead-v) tbl)
+               (puthash (list 'dead-k) only-v tbl)
+               (puthash (list 'dead-k) (list 'dead-v) tbl))))",
+    )
+    .unwrap();
+    vm.collect(&mut []);
+    let major_ok = vm
+        .eval_source_raw(
+            "(let* ((hop1 (gethash p-seed p-key))
+                    (hop3 (gethash (car (let ((ks nil)) (maphash (lambda (k _) (setq ks (cons k ks))) p-val) ks)) p-korv))
+                    (pack (gethash hop3 p-key))
+                    (late-kav (car pack))
+                    (both-k (car (cdr pack)))
+                    (both-v (car (cdr (cdr pack)))))
+               (and (= (hash-table-count p-key) 2)
+                    (= (hash-table-count p-val) 1)
+                    (= (hash-table-count p-korv) 2)
+                    (= (hash-table-count p-kav-root) 1)
+                    (= (hash-table-count late-kav) 1)
+                    (= (hash-table-count p-resolved) 1)
+                    (= (hash-table-count p-empty) 0)
+                    (eq (gethash both-k p-kav-root) both-v)
+                    (eq (gethash both-k late-kav) both-v)
+                    (equal (gethash p-res-key p-resolved) '(res-v))
+                    (equal hop1 '(hop1))))",
+        )
+        .unwrap();
+    assert_eq!(major_ok, Value::TRUE, "major GC parity across all weakness kinds");
+    assert_minor_gc_weak_tables_parity(&mut vm);
+    assert_twin_mark_keeps_nested_key_and_value(&mut vm);
+}
+
+fn assert_minor_gc_weak_tables_parity(vm: &mut Vm) {
+    // Minor GC: young entries in old and young KeyAndValue + Key tables.
+    vm.eval_source_raw(
+        "(progn
+           (setq p-minor-keep-k (list 'mk))
+           (setq p-minor-keep-v (list 'mv))
+           (setq p-minor-kav-young (make-hash-table :test 'eq :weakness 'key-and-value))
+           (dolist (tbl (list p-kav-root p-minor-kav-young))
+             (puthash p-minor-keep-k p-minor-keep-v tbl)
+             (puthash p-seed (list 'dead-young-v) tbl)
+             (puthash (list 'dead-young-k) p-seed tbl)
+             (puthash (list 'dead-young-k) (list 'dead-young-v) tbl))
+           (puthash p-minor-keep-k (list 'minor-ephem-v) p-key)
+           (puthash (list 'dead-ephem-k) (list 'dead-ephem-v) p-key))",
+    )
+    .unwrap();
+    assert!(vm.collect_minor(&[]));
+    let minor_ok = vm
+        .eval_source_raw(
+            "(and (= (hash-table-count p-kav-root) 2)
+                  (= (hash-table-count p-minor-kav-young) 1)
+                  (eq (gethash p-minor-keep-k p-kav-root) p-minor-keep-v)
+                  (eq (gethash p-minor-keep-k p-minor-kav-young) p-minor-keep-v)
+                  (= (hash-table-count p-key) 3)
+                  (equal (gethash p-minor-keep-k p-key) '(minor-ephem-v)))",
+        )
+        .unwrap();
+    assert_eq!(minor_ok, Value::TRUE, "minor GC parity for old and young KeyAndValue tables");
+}
+
+fn assert_twin_mark_keeps_nested_key_and_value(vm: &mut Vm) {
+    // Twin mark (`keep_weak=true`): KeyAndValue entries and nested KeyAndValue tables stay kept.
+    vm.set_gc_verify(false);
+    let outer_kav = vm
+        .eval_source_raw(
+            "(let ((outer (make-hash-table :test 'eq :weakness 'key-and-value))
+                   (inner (make-hash-table :test 'eq :weakness 'key-and-value)))
+               (puthash (list 'inner-dead-k) (list 'inner-dead-v) inner)
+               (puthash (list 'outer-dead-k) inner outer)
+               outer)",
+        )
+        .unwrap();
+    let (outer_k, inner_tbl) = match vm.object(outer_kav).unwrap() {
+        data::Object::HashTable(t) => t.entries().map(|(_, k, v)| (k, v)).next().unwrap(),
+        _ => unreachable!("outer KeyAndValue table"),
+    };
+    let (inner_k, inner_v) = match vm.object(inner_tbl).unwrap() {
+        data::Object::HashTable(t) => t.entries().map(|(_, k, v)| (k, v)).next().unwrap(),
+        _ => unreachable!("inner KeyAndValue table"),
+    };
+    let empty_twin = vm.mark_only(&[], true).weak_visits;
+    vm.clear_marks();
+    let visits = vm.mark_only(&[outer_kav], true).weak_visits - empty_twin;
+    assert_eq!(visits, 2, "twin mark visits both outer and nested KeyAndValue tables once");
+    assert!(vm.conses.marked(outer_k.payload()), "twin mark keeps KeyAndValue key");
+    assert!(vm.objects.marked(inner_tbl.payload() - 1), "twin mark keeps nested KeyAndValue table");
+    assert!(vm.conses.marked(inner_k.payload()), "twin mark keeps nested KeyAndValue key");
+    assert!(vm.conses.marked(inner_v.payload()), "twin mark keeps nested KeyAndValue value");
+    vm.clear_marks();
+}
+
+/// Real collections (`!keep_all`) never scan `KeyAndValue` or empty weak tables
+/// during ephemeron fixpoint rounds, and retire resolved ephemeron tables after
+/// one scan, while `keep_all=true` (twin mark) still visits every weak table once.
+#[test]
+fn key_and_value_tables_are_not_scanned_in_ephemeron_rounds() {
+    let mut vm = Vm::new();
+    vm.set_gc_stress(0);
+    vm.set_gc_verify(false);
+    let pack = vm
+        .eval_source_raw(
+            "(let* ((chain (make-hash-table :test 'eq :weakness 'key))
+                    (head (list 'head))
+                    (k head)
+                    (kavs nil)
+                    (resolved (make-hash-table :test 'eq :weakness 'key))
+                    (res-key (list 'res-k))
+                    (empty (make-hash-table :test 'eq :weakness 'key)))
+               (dotimes (_ 40)
+                 (let ((next (list 'node)))
+                   (puthash k next chain)
+                   (setq k next)))
+               (dotimes (i 10)
+                 (let ((h (make-hash-table :test 'eq :weakness 'key-and-value)))
+                   (puthash (list i) (list i) h)
+                   (setq kavs (cons h kavs))))
+               (puthash res-key (list 'res-v) resolved)
+               (vector chain head kavs resolved res-key empty))",
+        )
+        .unwrap();
+    let elems = match vm.object(pack).unwrap() {
+        data::Object::Vector(v) => v.clone(),
+        _ => unreachable!("vector"),
+    };
+    let [chain, head, kavs, resolved, res_key, empty] = elems[..] else { unreachable!() };
+
+    let base_false = vm.mark_only(&[chain, head], false).weak_visits;
+    vm.clear_marks();
+    let with_kav_false = vm.mark_only(&[chain, head, kavs], false).weak_visits;
+    vm.clear_marks();
+    assert_eq!(with_kav_false, base_false, "KeyAndValue tables must not be visited in !keep_all rounds");
+
+    let with_empty_false = vm.mark_only(&[chain, head, empty], false).weak_visits;
+    vm.clear_marks();
+    assert_eq!(with_empty_false, base_false, "empty weak tables must not be visited in !keep_all rounds");
+
+    let with_resolved_false = vm.mark_only(&[chain, head, resolved, res_key], false).weak_visits;
+    vm.clear_marks();
+    assert_eq!(with_resolved_false, base_false + 1, "resolved ephemeron table is scanned once and retired");
+
+    let base_true = vm.mark_only(&[chain, head], true).weak_visits;
+    vm.clear_marks();
+    let with_kav_true = vm.mark_only(&[chain, head, kavs], true).weak_visits;
+    vm.clear_marks();
+    assert_eq!(with_kav_true, base_true + 10, "keep_all=true still visits every KeyAndValue table once");
+
+    // Collection mark still records all 10 KeyAndValue tables in state.weak_tables for sweeping.
+    let in_obarray: Vec<_> = vm.slots.iter().map(|s| s.home.reclaimable()).collect();
+    let base_col = vm
+        .mark_heap(&[chain, head], &in_obarray, super::MarkFor::Collection { until_key: false }, 1, &mut super::Lap(None))
+        .unwrap();
+    let (base_tables, base_visits) = (base_col.state.weak_tables.len(), base_col.state.weak_visits);
+    vm.clear_marks();
+    let kav_col = vm
+        .mark_heap(&[chain, head, kavs], &in_obarray, super::MarkFor::Collection { until_key: false }, 1, &mut super::Lap(None))
+        .unwrap();
+    assert_eq!(kav_col.state.weak_tables.len(), base_tables + 10, "state.weak_tables still records all KeyAndValue tables");
+    assert_eq!(kav_col.state.weak_visits, base_visits, "collection mark performs 0 KeyAndValue visits");
+    vm.clear_marks();
+}

@@ -50,6 +50,7 @@ What counts, summed over the workspace (`report` shows each crate's share):
   wide_structs  Rust structs and `cl-defstruct's over 15 fields: one that is
               new or gains a field is a warning, which fails no check
               (tools/lib/state_census.py says what either counts).
+  test_stubs  functions of lisp/ an ERT file replaces: a new private one warns (tools/lib/test_stub_ratchet.py).
 
 A deliberate new instance is declared where it occurs, and a declared one is
 not counted:
@@ -119,11 +120,12 @@ import rust_functions  # noqa: E402
 import primitive_index  # noqa: E402
 import source_census  # noqa: E402
 import state_census  # noqa: E402
+import test_stub_ratchet  # noqa: E402
 import unsafe_census  # noqa: E402
 
 LONG_FILE_LINES = long_files.LONG_FILE_LINES
 # The findings, by kind, that are printed as warnings and fail no check.
-WARNINGS = ('wide_structs',)
+WARNINGS = ('wide_structs', test_stub_ratchet.WARNING)
 CRATE_SMELLS = ('allows', 'todos')
 RUNTIME_DATA = 'etc/'
 GENERATED_LIST = 'lisp/GENERATED'
@@ -612,7 +614,8 @@ def functions_held_to_base(root, rev):
             keep(path, used)
         except OSError:
             pass   # measured again next time
-    return unread(tree['unread']) + failures(source_census.rises(base, tree))
+    return unread(tree['unread']) + failures(
+        source_census.rises(base, tree) + test_stub_ratchet.held_to_base(root, commit))
 
 
 def unread(errors):

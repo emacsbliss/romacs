@@ -335,6 +335,19 @@ impl RenderApp {
         }
     }
 
+    /// Where POSITION of a window, in its surface's pixels, is on what that
+    /// shows now. The pointer is there: a drag's motion is told apart.
+    pub(super) fn place_in(&mut self, window_id: WindowId, position: PhysicalPosition<f64>) -> Option<(PointerPosition, PointerTarget)> {
+        let window_state = self.frame_windows.get_by_winit_mut(window_id)?;
+        let scale = window_state.scale_factor();
+        window_state.render.set_mouse_pos((px::narrow(position.x / scale), px::narrow(position.y / scale)));
+        let at = self.pointer_at(window_id, false)?;
+        let render = &self.frame_windows.get_by_winit(window_id)?.render;
+        let (x, y, target_frame_id) = at.place;
+        let position = PointerPosition { x, y, target_frame_id, root_frame_id: render.emacs_frame_id };
+        Some((position, Self::positioned_pointer_target(render, at.owner, position)))
+    }
+
     /// ACTION at AT, the window's pointer, as the event Lisp's mouse reads.
     fn positioned(&self, window_id: WindowId, at: &PointerAt, action: PointerAction) -> Option<InputEvent> {
         let window_state = self.frame_windows.get_by_winit(window_id)?;

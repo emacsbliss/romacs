@@ -88,6 +88,18 @@ impl Vm {
         self.run_background_turn(id, "(and (fboundp 'romacs--pointer-look) (romacs--pointer-look romacs--pointer-place))")
     }
 
+    /// Look at the files dragged OVER a pane, or that none are, for what
+    /// letting them go would do (lisp/ui/mouse/romacs-drop.el). None when
+    /// what it says is as it was.
+    ///
+    /// # Errors
+    /// As `run_turn`'s.
+    pub fn run_drag_turn(&mut self, id: TurnId, over: Option<&crate::FilesOver>) -> Result<Option<Step>> {
+        let files = over.map_or(Ok(Value::NIL), |over| over.value(self))?;
+        Leaf::new(self).set_hidden_value("romacs--drag-files", files);
+        self.run_background_turn(id, "(and (fboundp 'romacs--drag-look) (romacs--drag-look romacs--drag-files))")
+    }
+
     fn run_background_turn(&mut self, id: TurnId, source: &str) -> Result<Option<Step>> {
         self.begin_turn()?;
         let outer = self.mutator.quit.busy_state();

@@ -42,7 +42,6 @@ plan of seq 43."
        (puthash id session romacs-agent--sessions)
        (cl-letf (((symbol-function 'romacs-agent--note) #'ignore)
                  ((symbol-function 'romacs-agent--manifest-put) #'ignore)
-                 ((symbol-function 'romacs-agent--keep-soon) #'ignore)
                  ((symbol-function 'romacs-agent-history-items) #'ignore))
          ,@body))))
 

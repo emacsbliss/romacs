@@ -45,7 +45,7 @@
 ;; - `case-fold-search', which every match reads, and the session's preferred
 ;;   coding, by which `secure-hash' takes the characters outside ASCII;
 ;; - a regexp that no string in the code spells, as `rx-to-string' makes;
-;; - a marker lost as its file is renamed, moved or split;
+;; - a marker lost as a core is split, or renamed with most of its text changed;
 ;; - a parameter that holds a buffer, given to a function that takes a string too;
 ;; - a value that another function stores in its argument, as `ring-insert' does;
 ;; - a key changed through the plist or the table that has it;
@@ -705,7 +705,7 @@ What it signals and the matches it makes are its own affair."
                (names (delete-dups (mapcar (lambda (cause) (car (last cause))) causes)))
                (name (car (last path))))
     (list (romacs-lint-pure--function-line function)
-          (if (memq kind '(purity-shared purity-unresolved)) 'warning 'error)
+          (if (eq kind 'purity-shared) 'warning 'error)
           (format "in %s: [%s] `%s' %s%s%s; fix: %s" (romacs-lint-pure--function-name function) kind name
                   (cond ((stringp words) words)
                         ((eq kind 'purity-argument) (format "changes the argument `%s'" words))

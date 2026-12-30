@@ -74,6 +74,7 @@ impl RenderApp {
     pub(super) fn retire_window(&mut self, frame: u64) {
         self.comms.focus(frame, false);
         self.frame_opacity.focus(frame, false);
+        self.end_file_drag(frame);
         let captured = self.surface_pointers.capture.is_some_and(|capture| {
             self.frame_windows.event_frame_for_winit(capture.window_id) == Some(frame)
         });

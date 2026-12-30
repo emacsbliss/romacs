@@ -164,7 +164,6 @@ session as (SESSION . TEXT)."
        (process-put (romacs-agent-connection session) 'romacs-agent-watch-bytes-tests t))
      (romacs-agent--index child)
      (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () caller))
-               ((symbol-function 'romacs-agent--fold-now) #'ignore)
                ((symbol-function 'romacs-agent--continue) (lambda (session &optional _) session))
                ((symbol-function 'romacs-agent-interrupt) #'ignore)
                ((symbol-function 'run-at-time) (lambda (&rest _) (timer-create)))

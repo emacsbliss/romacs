@@ -105,7 +105,7 @@ fn empty_box_is_a_cell_wide_box() {
 fn an_outline_and_a_relief_are_ink_and_a_cell_is_not() {
     let mut snapshot = frame(&format!("a \tb{NONE}"), NoFont::EmptyBox);
     std::sync::Arc::make_mut(&mut snapshot.windows[0].snapshot).images.push(romacs_layout_input::InlineImage {
-        byte: 1, image: 0, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 32, ascent: 24, descent: 8, body_x: 2, body_y: 2,
+        byte: 1, image: 0, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 32, ascent: 24, descent: 8, body_x: 2, body_y: 2, fit_cell: false,
         source: (0, 0, 28, 28), full: (28, 28), relief: 2, relief_background: None,
     });
     let laid = LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(snapshot), 1, None).unwrap().0;

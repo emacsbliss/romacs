@@ -103,6 +103,7 @@ for a name Romacs Icons lacks."
   '((modified "nf-md-content_save_edit" "●" "*") (saved "nf-md-content_save_outline" "○" "-")
     (read-only "nf-md-lock" "⊘" "%") (remote "nf-md-earth" "⊕" "@")
     (narrow "nf-md-unfold_less_horizontal" "⧖" "N") (branch "nf-dev-git_branch" "⎇" "~")
+    (copy "nf-md-content_copy" "⧉" "+")
     (tag "nf-md-tag_outline" "⌗" "#") (commit "nf-oct-git_commit" "●" "o") (error "nf-md-alert_circle_outline" "✖" "!")
     (warning "nf-md-alert_outline" "⚠" "!") (note "nf-md-information_outline" "ⓘ" "i")
     (check "nf-md-check_circle_outline" "✔" "+") (lsp "nf-oct-rocket" "⇄" "L")

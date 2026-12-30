@@ -6,18 +6,18 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use alacritty_terminal::event::EventListener;
-use alacritty_terminal::event_loop::PtyTap;
-use alacritty_terminal::grid::ReflowedRow;
-use alacritty_terminal::term::{Term, TermMode};
-use alacritty_terminal::vte::ansi::Processor;
+use alacritty_terminal::grid::{Dimensions, ReflowedRow};
+use alacritty_terminal::term::{ResizeLineage, Term, TermMode};
+
 use romacs_vm::{TerminalNotification, TerminalProgramStatus, TerminalProgress, TerminalResume};
 
-use super::osc::{Decoder, Mark, Osc, Scanner};
+use super::osc::{Mark, Osc};
 use super::wire_sideband::{CommandMarks, MAX_COMMANDS, MAX_NOTIFICATIONS, MarkAt, SideState};
 
 /// What the program reported, shared by the tap and the helper.
 #[derive(Debug, Default)]
 pub(crate) struct Sideband {
+    pub(super) images: super::images::Images,
     /// The last OSC 7 report (path, host) the helper has not taken.
     pub(crate) reported_cwd: Option<(String, Option<String>)>,
     pub(crate) status: Option<TerminalProgramStatus>,
@@ -37,6 +37,23 @@ pub(crate) fn lock(shared: &Shared) -> std::sync::MutexGuard<'_, Sideband> {
 }
 
 impl Sideband {
+    pub(super) fn resize<U: EventListener>(&mut self, term: &mut Term<U>, size: impl Dimensions) -> ResizeLineage {
+        let width_changed = term.columns() != size.columns();
+        if width_changed {
+            for alternate in [false, true] {
+                self.images.before_resize(alternate, term.grid_for(alternate));
+            }
+        }
+        let lineage = term.resize_with_lineage(size);
+        self.reflowed(&lineage.primary);
+        if width_changed {
+            self.images.reflow(false, &lineage.primary);
+            self.images.reflow(true, &lineage.alternate);
+            term.track_image_clears(self.images.newest_rows());
+        }
+        lineage
+    }
+
     /// Record shell MARK at AT.
     pub(crate) fn mark(&mut self, mark: Mark, at: MarkAt) {
         let last = self.commands.back_mut();
@@ -104,7 +121,7 @@ impl Sideband {
         }
     }
 
-    fn apply(&mut self, osc: Osc, token: Option<&str>, cursor: Option<MarkAt>) {
+    pub(super) fn apply(&mut self, osc: Osc, token: Option<&str>, cursor: Option<MarkAt>) {
         match osc {
             Osc::Cwd { path, host } => self.reported_cwd = Some((path, host)),
             Osc::Mark(mark) => {
@@ -143,23 +160,9 @@ fn remap(at: MarkAt, moved: &HashMap<u64, Vec<(u64, usize, usize, usize)>>, brea
     breaks.get(&at.row).map_or(at, |&row| MarkAt { row, column: 0 })
 }
 
-/// Parses PTY output into the terminal, reading sideband OSCs on the way.
-pub(crate) struct Tap {
-    scanner: Scanner,
-    decoder: Decoder,
-    token: Option<String>,
-    shared: Shared,
-}
-
-impl Tap {
-    pub(crate) fn new(token: Option<String>, shared: Shared) -> Self {
-        Self { scanner: Scanner::default(), decoder: Decoder::default(), token, shared }
-    }
-}
-
 /// The primary grid's cursor, or None on the alternate screen. A cursor
 /// waiting to wrap is past its row's last cell, where the next text goes.
-fn cursor<U: EventListener>(term: &Term<U>) -> Option<MarkAt> {
+pub(super) fn cursor<U: EventListener>(term: &Term<U>) -> Option<MarkAt> {
     if term.mode().contains(TermMode::ALT_SCREEN) {
         return None;
     }
@@ -168,26 +171,6 @@ fn cursor<U: EventListener>(term: &Term<U>) -> Option<MarkAt> {
     let column = point.column.0 + usize::from(grid.cursor.input_needs_wrap);
     let column = u16::try_from(column).unwrap_or(u16::MAX);
     Some(MarkAt { row: grid[point.line].row_stamp().0, column })
-}
-
-impl<U: EventListener> PtyTap<U> for Tap {
-    fn parse(&mut self, parser: &mut Processor, term: &mut Term<U>, mut bytes: &[u8]) {
-        while let Some((end, payload)) = self.scanner.scan(bytes) {
-            parser.advance(term, &bytes[..end]);
-            bytes = &bytes[end..];
-            if let Some(osc) = self.decoder.decode(&payload) {
-                let mark = matches!(osc, Osc::Mark(_));
-                if mark && parser.sync_bytes_count() > 0 {
-                    // A synchronized update (mode 2026) holds the text before
-                    // the mark: end it, so the cursor is where the mark is.
-                    parser.stop_sync(term);
-                }
-                let at = mark.then(|| cursor(term)).flatten();
-                lock(&self.shared).apply(osc, self.token.as_deref(), at);
-            }
-        }
-        parser.advance(term, bytes);
-    }
 }
 
 /// The working directory and who owns it: the foreground process's
@@ -244,6 +227,9 @@ impl Directory {
 
 #[cfg(test)]
 mod tests {
+    use crate::terminal::tap::Tap;
+    use alacritty_terminal::event_loop::PtyTap;
+    use alacritty_terminal::vte::ansi::Processor;
     use super::*;
     use alacritty_terminal::grid::SourceSpan;
 
@@ -351,7 +337,7 @@ mod tests {
 
     fn tapped(columns: usize, chunks: &[&[u8]]) -> (Sideband, Term<alacritty_terminal::event::VoidListener>) {
         let shared = Shared::default();
-        let (mut tap, mut parser, mut term) = (Tap::new(None, shared.clone()), Processor::new(), term(columns));
+        let (mut tap, mut parser, mut term) = (Tap::new(None, shared.clone(), alacritty_terminal::event::VoidListener), Processor::new(), term(columns));
         for chunk in chunks {
             tap.parse(&mut parser, &mut term, chunk);
         }
@@ -371,6 +357,13 @@ mod tests {
         let (side, term) = tapped(8, &[b"\x1b[?2026hone\r\n", b"two\x1b]133;C\x07out\x1b[?2026l"]);
         let row = term.grid()[alacritty_terminal::index::Line(1)].row_stamp().0;
         assert_eq!(side.commands[0].output, Some(at(row, 3)));
+    }
+
+    #[test]
+    fn a_mark_does_not_publish_an_unfinished_synchronized_update() {
+        let (side, term) = tapped(8, &[b"\x1b[?25;2026hone\x1b]133;C\x07out"]);
+        assert!(side.commands.is_empty());
+        assert_eq!(term.grid().cursor.point.column.0, 0);
     }
 
     #[test]
