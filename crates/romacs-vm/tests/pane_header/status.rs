@@ -145,3 +145,29 @@ fn a_key_face_does_not_make_cancel_the_menu() {
     let text = shown(&mut vm);
     assert!(text.ends_with("C-c C-c commit"), "{text}");
 }
+
+#[test]
+fn packages_keeps_its_actions_before_its_mode_label() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn
+        (setq romacs-pane-header-segments '(tab right-align
+               (view-first :var primary :priority 45) (view-second :var secondary :priority 44)
+               (view-third :var rest-keys :priority 43) (view-help :var menu :priority 50))
+              romacs-pane-header--icons ["" "" "L" "" "" "" ""])
+        (setq romacs-pane-header--icon-epoch (1+ (if (boundp 'romacs-pane-header--icon-epoch) romacs-pane-header--icon-epoch 0)))
+        (rename-buffer "*Packages*")
+        (setq-local mode-name "Package Menu" romacs-pane-header--mode-icon "P " buffer-read-only t
+                    primary "  RET open ·" secondary " i mark ·" rest-keys " x execute · S sort ·" menu " ? keys"))"#);
+    for (width, columns, actions) in [
+        (430, 40, "RET open · ? keys"),
+        (630, 60, "RET open · i mark · ? keys"),
+        (830, 80, "RET open · i mark · x execute · S sort · ? keys"),
+    ] {
+        vm.set_frame_geometry(width, 876, 25, 10).unwrap();
+        let header = vm.frame_snapshot(width, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+        assert_eq!(romacs_layout_input::band_columns(header.width, 10), columns);
+        let text = header.text.utf8;
+        assert!(text.contains("*Packages* L") && text.ends_with(actions), "{columns}: {text}");
+        assert_eq!(text.contains("Package Menu"), columns == 80, "{columns}: {text}");
+    }
+}
