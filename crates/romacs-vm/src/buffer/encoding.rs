@@ -30,12 +30,44 @@ pub(super) fn append_properties(
     into.append_runs_at(base, romacs_store::Runs::from_runs(runs), source.has_uninterned_key());
 }
 
+fn ascii_multibyte_storage(b: &bytes::ByteBuffer) -> Result<crate::annotations::AnnotatedBuffer> {
+    let mut a: crate::annotations::AnnotatedBuffer = Text::from_ascii_bytes(b)?.into();
+    a.per_buffer = b.per_buffer.clone();
+    a.case_tables = b.case_tables;
+    a.local_keymap = b.local_keymap;
+    Ok(a)
+}
+
+fn ascii_unibyte_storage(t: &crate::annotations::AnnotatedBuffer) -> Result<bytes::ByteBuffer> {
+    let mut store = crate::text::recode_ascii_store(t.store(), false)?;
+    if !store.overlays().is_empty() {
+        let _ = crate::text::apply_store_overlay(
+            &mut store,
+            romacs_store::AnchorId { origin: 0, serial: 0 },
+            romacs_store::OverlayEdit::ClearOwner(t.overlay_owner),
+        )?;
+    }
+    let mut b = bytes::ByteBuffer::from_store(t.state.clone(), t.per_buffer.clone(), store);
+    b.syntax_table = t.syntax_table;
+    b.category_table = t.category_table;
+    b.case_tables = t.case_tables;
+    b.local_keymap = t.local_keymap;
+    b.point = t.point;
+    b.restriction = t.accessible();
+    b.had_intervals = t.has_intervals();
+    b.has_uninterned_key = t.has_uninterned_key;
+    Ok(b)
+}
+
 /// B decoded to a multibyte buffer, advancing its markers, pins and OVERLAYS
 /// past any character a raw byte's expansion leaves them inside.
 pub(super) fn multibyte_storage(b: &bytes::ByteBuffer, combine: bool, overlays: &mut [(Value, usize, usize)]) -> Result<crate::annotations::AnnotatedBuffer> {
     // VM2-IFC-HELD1: insert-file-contents holds its text buffer.
     if b.held.is_some() {
         return Err("cannot decode buffer while insert-file-contents decides its coding".into());
+    }
+    if b.store_text().is_ascii() {
+        return ascii_multibyte_storage(b);
     }
     let (text, grown) = Text::multibyte_from_bytes(b, combine)?;
     let mut a: crate::annotations::AnnotatedBuffer = text.into();
@@ -72,6 +104,9 @@ pub(super) fn unibyte_storage(
     // ledger/divergences VM2-INDIRECT1.
     if t.base != Value::NIL || !t.indirect.is_empty() {
         return Err("Romacs VM cannot make a buffer sharing its text unibyte".into());
+    }
+    if t.store_text().is_ascii() {
+        return ascii_unibyte_storage(t);
     }
     let (mut b, raw_bytes) = t.binary();
     b.per_buffer = t.per_buffer.clone();
