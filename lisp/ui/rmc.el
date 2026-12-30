@@ -36,6 +36,7 @@
 (declare-function romacs-complete--given-placement "romacs-complete-panel" (frame rows))
 (declare-function romacs-complete--measure-prompt "romacs-complete-panel" (buffer column room))
 (declare-function romacs-complete--prompt-box "romacs-complete-panel" (widest room column))
+(declare-function romacs-complete--room "romacs-complete-panel" (frame root ch))
 (declare-function romacs-complete--prompt-room "romacs-complete-panel" (frame))
 (declare-function romacs-complete--window-placement "romacs-complete-panel" (frame rows))
 (declare-function romacs-layer--toast-area "romacs-layer" ())
@@ -168,15 +169,17 @@ whole it ends in its keys, and in one that is free, whose card does."
          ;; Its choices say the keys that its end has no room for.
          (lost (and layers (not named) (not (rmc--whole-in-toast-p prompt)) (rmc--keys-lost-p prompt choices)))
          (prompt (if lost (rmc--without-keys prompt choices) prompt))
-         (asked (cond ((or named lost) (cdr (rmc--lay-in-toast prompt choices 'full refused)))
-                      (layers (rmc--cut-to-keys prompt help choices)) (prompt)))
-         (asked (copy-sequence asked)) me)
-    (if (not layers) (rmc--read-key-or-help asked prompt helps)
+         (lay (lambda (how)
+                (let ((full (eq how 'full)))
+                  (cond ((or named lost) (cdr (rmc--lay-in-toast prompt choices how (and full refused))))
+                        (layers (rmc--cut-to-keys prompt (and full help) choices)) (prompt)))))
+         (asked (copy-sequence (funcall lay 'full))) (read (lambda () (rmc--read-key-or-help asked prompt helps lay))) me)
+    (if (not layers) (funcall read)
       (rmc--make-way)
       ;; Another over it took its toast down: that is back once nothing is over it.
       (setq me (lambda (&optional look) (when (and look (not (rmc--under-p me))) (rmc--put-toast asked asked 'same))))
       (rmc--while-asking #'ignore me
-                         (lambda () (rmc--put-toast asked asked) (rmc--read-key-or-help asked prompt helps))
+                         (lambda () (rmc--put-toast asked asked) (funcall read))
                          (lambda () (rmc--take-toast asked))))))
 
 (defun rmc--key-choices (choices)
@@ -189,11 +192,12 @@ whole it ends in its keys, and in one that is free, whose card does."
 A prompt that names its own keys can have a use for it."
   (and (eq (lookup-key map [??] t) 'help) (not (assq ?? choices)) (not (rmc--nameless-p choices))))
 
-(defun rmc--read-key-or-help (asked prompt helps)
+(defun rmc--read-key-or-help (asked prompt helps lay)
   "Read a key with ASKED, and for one of HELPS, keys, show the help until another.
-That is `help-form', and PROMPT where ASKED, as its toast says it, is cut."
+That is `help-form', and PROMPT where ASKED, as its toast says it, is cut.
+LAY is as in `rmc--read-key-by-card'."
   (let* ((key (read-key asked)) (helped (and key (memq key helps))) (text (and helped help-form (eval help-form t))) (text (and (stringp text) text)))
-    (cond ((and helped (rmc--card-p) (or text (not (rmc--told-p asked prompt)))) (rmc--read-key-by-card asked prompt text helps))
+    (cond ((and helped (rmc--card-p) (or text (not (rmc--told-p asked prompt)))) (rmc--read-key-by-card asked prompt text helps lay))
           ((not text) key)
           (t (save-window-excursion
                ;; Made once: another time it can say something else, or fail.
@@ -201,17 +205,19 @@ That is `help-form', and PROMPT where ASKED, as its toast says it, is cut."
                (unwind-protect (rmc-read-key prompt)
                  (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*"))))))))
 
-(defun rmc--read-key-by-card (asked prompt text helps)
+(defun rmc--read-key-by-card (asked prompt text helps lay)
   "Ask ASKED with TEXT in a card by it, and return the key that answers.
-HELPS turn its pages, which name the first.
+HELPS turn its pages, which name the first.  LAY returns the question by HOW, as
+in `rmc--question': by the card it has no key of the help.
 ASKED is a string of this question alone, as `rmc--put-toast' takes it: PROMPT,
 of which the card says what is cut there.  By the card it is as wide as that."
-  (let* ((alone asked) gone key
+  (let* ((full asked) (columns (rmc--widest (split-string asked "\n"))) gone key
+         (by (lambda (wide) (rmc--sized (funcall lay 'named) (max columns (or wide 0)) 1)))
          (say (lambda (how &optional refused)
                 (if (eq refused 'under) (when (rmc--take-toast asked) (setq gone t) nil)
                   (let ((back gone))
                     (when (or gone (not how) (eq asked romacs-layer--question))
-                      (setq gone nil asked (rmc--put-toast (cond ((consp how) (rmc--sized alone (cdr how) 1)) ((memq how '(nil same)) asked) (alone))
+                      (setq gone nil asked (rmc--put-toast (cond ((memq how '(nil same)) asked) ((eq how 'full) full) ((funcall by (cdr-safe how))))
                                                            asked how)))
                     (unless (and back (eq how 'same))
                       (with-local-quit (if (rmc--told-p asked prompt) (rmc--number prompt)
@@ -270,7 +276,9 @@ That it is, or no more, is said first, and laid out if its room changed then."
         (overlay-put over 'invisible t)
         (dolist (overlay (list over end)) (overlay-put overlay 'evaporate t))
         ;; A Chinese question has wide blanks, no mistyped ones to mark.
-        (with-current-buffer (overlay-buffer over) (setq-local nobreak-char-display nil)))
+        (with-current-buffer (overlay-buffer over)
+          (setq-local nobreak-char-display nil)
+          (rmc--grow-room)))
       (when (and over (overlay-buffer over))
         (with-current-buffer (overlay-buffer over)
           (unless (memq how '(nil same)) (setq now how))
@@ -288,7 +296,7 @@ That it is, or no more, is said first, and laid out if its room changed then."
   "Lay out PROMPT and CHOICES by the overlays OVER and END, and return that.
 HOW is as in `rmc--question', or `under' for its words alone, dim; REFUSED as
 in `rmc--refuse'."
-  (let* ((room (rmc--prompt-room)) (under (eq how 'under)) (nameless (rmc--nameless-p choices))
+  (let* ((room (rmc--prompt-room prompt)) (under (eq how 'under)) (nameless (rmc--nameless-p choices))
          (cut (and nameless (rmc--cut-in room prompt choices)))
          (said (rmc--at-edge (rmc--refuse (cond (cut) (nameless (concat (rmc--number prompt) (propertize " " 'cursor t)))
                                                 (t (rmc--question-in room prompt choices (if under 'alone how))))
@@ -375,9 +383,9 @@ With CHOICES without names only that key is new, and only where PROMPT is cut."
        (define-key map (vector key)
                    (if (rmc--nameless-p choices)
                        `(menu-item "" ,(lambda () (interactive) (funcall show t))
-                                   :filter ,(lambda (command) (if (rmc--cut-in (rmc--prompt-room) prompt choices) command (lookup-key keys (vector key)))))
+                                   :filter ,(lambda (command) (if (rmc--cut-in (rmc--prompt-room prompt) prompt choices) command (lookup-key keys (vector key)))))
                      (lambda () (interactive)
-                       (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room)) prompt choices) (funcall show t)
+                       (if (rmc--hides-p (rmc--question prompt choices (rmc--prompt-room prompt)) prompt choices) (funcall show t)
                          (funcall refuse)))))))
     (when-let* (((rmc--asks-help-p keys choices)) (key (cadr (assq 'help choices))))
       (define-key map [??] (lookup-key map (vector key))))
@@ -422,16 +430,42 @@ it goes by the prompt it has, COLUMN pixels a character."
       (let ((room (romacs-complete--prompt-room host)))
         (romacs-complete--prompt-box (romacs-complete--measure-prompt (current-buffer) column room) room column))))
 
-(defun rmc--prompt-room ()
+(defconst rmc--prompt-share 0.25 "What `max-mini-window-height' is where nobody has another.")
+(defconst rmc--question-share 0.5 "What it is for a question: its card has the rest of the frame.")
+
+(defvar-local rmc--grown nil "Whether `max-mini-window-height' here is of `rmc--grow-room'.")
+
+(defun rmc--grow-room ()
+  "Let the question of this minibuffer have more of the frame than a prompt has.
+A `max-mini-window-height' of the user's own stays."
+  (when (equal max-mini-window-height rmc--prompt-share)
+    (setq-local max-mini-window-height rmc--question-share rmc--grown t)))
+
+(defun rmc--question-height (root host)
+  "The pixels of `rmc--question-share' on ROOT, less where its card has no rows.
+HOST is the minibuffer's layer, if any: two rows of its room under the top are
+the card's."
+  (let ((ch (frame-char-height root)) (half (floor (* rmc--question-share (frame-native-height root)))))
+    (if (not (and host (fboundp 'romacs-complete--room))) half
+      (max (* ch 2) (min half (- (romacs-complete--room host root ch) rmc--card-gap rmc--card-air (* 2 (romacs-popup-padding 'card))
+                                 romacs-layer-margin (* 2 ch)))))))
+
+(defun rmc--prompt-room (&optional prompt)
   "The room a question in this minibuffer can have: (COLUMNS ROWS HEIGHT BUFFER).
 COLUMNS and ROWS are of plain text in its font and HEIGHT is in pixels, as
-`rmc--fits-p' takes them.  A card open by it is as wide, and takes no height."
-  (let* ((root (romacs-chrome-root-frame)) (most (or max-mini-window-height 0.25))
+`rmc--fits-p' takes them.  A card open by it is as wide, and takes no height.
+A PROMPT of one line with names (`rmc--parts') has no more than another prompt:
+they give way before the card does."
+  (let* ((root (romacs-chrome-root-frame))
+         (names (and prompt (not (string-search "\n" prompt)) (text-property-not-all 0 (length prompt) 'rmc-name nil prompt)))
+         (most (or (if (and rmc--grown names) rmc--prompt-share max-mini-window-height) rmc--prompt-share))
          (host (romacs--minibuffer-host root))
          ;; The box goes by this buffer's text, which the question hides.
          (width (if (and host (fboundp 'romacs-complete--prompt-room)) (rmc--prompt-width host (frame-char-width root))
                   (* (frame-char-width root) (car (romacs-popup-room 'card)))))
-         (height (if (integerp most) (* most (frame-char-height root)) (floor (* most (frame-native-height root))))))
+         (height (cond ((integerp most) (* most (frame-char-height root)))
+                       ((and rmc--grown (not names)) (rmc--question-height root host))
+                       ((floor (* most (frame-native-height root)))))))
     (list (max 1 (1- (floor width (if face-remapping-alist (default-font-width) (frame-char-width root)))))
           (max 1 (floor height (if face-remapping-alist (default-font-height) (frame-char-height root))))
           height (current-buffer))))

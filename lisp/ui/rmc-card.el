@@ -40,6 +40,7 @@
 (declare-function romacs-layer-toast-hide-text "romacs-layer" (text))
 (declare-function romacs-popup-padding "romacs-popup" (kind))
 (declare-function romacs-popup-clear-drawers "romacs-popup-view" (root left width))
+(declare-function romacs-popup-dim-menus "romacs-popup-view" ())
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
 (declare-function romacs-popup-kind-p "romacs-popup" (kind buffer))
 (declare-function romacs-popup-room "romacs-popup" (kind))
@@ -291,7 +292,8 @@ neither side has two rows clear of PROMPT, the card goes over PROMPT."
 
 (defun rmc--parts (line)
   "LINE in parts, each (TEXT FROM . NAME), NAME if it is one, as of a file.
-A name has the property `rmc-name'."
+A name has the property `rmc-name', which can be a string: what the help says
+before the name, to tell whose it is."
   (let ((at 0) parts)
     (while (< at (length line))
       (let ((end (or (next-single-property-change at 'rmc-name line) (length line))))
@@ -344,7 +346,7 @@ numbers that `rmc--number' gave the characters of PROMPT."
 SHOWN has how much shows of each part by its number, from FIRST by STEP."
   (let ((parts (rmc--parts line)) names whole)
     (pcase-dolist (`(,text ,_ . ,name) parts)
-      (when (if-let* ((some (gethash first shown))) (< some (rmc--weight text)) (not (string-blank-p text))) (if name (push text names) (setq whole t)))
+      (when (if-let* ((some (gethash first shown))) (< some (rmc--weight text)) (not (string-blank-p text))) (if name (push (if (stringp name) (concat name " " text) text) names) (setq whole t)))
       (cl-incf first step))
     (cond (whole line) (names (string-join (nreverse names) "\n")))))
 
@@ -369,7 +371,7 @@ SHOWN has how much shows of each part by its number, from FIRST by STEP."
   "The mark of COUNT lines left out in a list, or nil for none."
   (when (> count 0) (list (propertize (format "%s %d more" (truncate-string-ellipsis) count) 'face rmc--more-face))))
 
-(defconst rmc--more-face '(:inherit shadow :weight normal) "The face of what a question leaves out.")
+(defconst rmc--more-face '(:inherit romacs-ui-muted :weight normal) "The face of what a question leaves out.")
 
 (defun rmc--cut-lines (lines columns rows fits)
   "As many of LINES as FITS holds for, how many more there are and the last.
@@ -476,19 +478,10 @@ the two have one outline."
          (plan (funcall by how)) (wide (rmc--card-outgrows plan)))
     (if wide (funcall by (cons how wide)) plan)))
 
-(defun rmc--turned-above (rows page alone plan)
-  "PAGE of ROWS and its plan, a cons, where the question says what turns it.
-It does where the first page, of ALONE lines, has a row for every choice but
-none to turn it.  Else return nil.  PLAN takes how the question is said, as in
-`rmc--draw-card'."
-  (when (rmc--card-tells-p rows (rmc--card-first rows alone))
-    (let* ((at (funcall plan 'full)) (pages (and (nth 4 at) (rmc--card-pages rows (nth 4 at)))) (page (and pages (mod page (length pages)))))
-      (when (and pages (rmc--card-tells-p rows (car pages)))
-        (cons (nth page pages) (if (= page 0) (funcall plan 'more) at))))))
-
 (defun rmc--turned-in-card (rows page alone plan)
   "PAGES of ROWS, the number of PAGE and its plan, a list, as `rmc--draw-card'.
-The card says what turns them.  ALONE and PLAN are as in `rmc--turned-above'."
+The card says what turns them.  It has ALONE rows by a question alone, or nil,
+and PLAN takes how that is said."
   (let* ((at (funcall plan 'named)) (at (if (nth 4 at) at (funcall plan 'keys)))
          (rows (if alone rows (car at))) (pages (rmc--card-turns rows alone (or (nth 4 at) 1))) (page (mod page (length pages))))
     (list pages page (if (and alone (rmc--card-tells-p rows (nth page pages))) (funcall plan 'alone) at))))
@@ -498,10 +491,6 @@ The card says what turns them.  ALONE and PLAN are as in `rmc--turned-above'."
 A question is alone by a page that tells every choice (`rmc--card-tells-p')."
   (pcase-let* ((at (funcall plan 'alone)) (`(,rows ,_ ,_ ,_ ,alone . ,_) at) (alone (and (rmc--card-tells-p rows rows) alone)))
     (cond ((and alone (not (nthcdr (rmc--card-fill rows alone) rows))) (list (list rows) 0 at))
-          ((and alone (not (rmc--card-tells-p rows (rmc--card-first rows (max 1 (1- alone))))))
-           (pcase (rmc--turned-above rows page alone plan)
-             (`(,shown . ,at) (list (list shown) 0 at))
-             (_ (rmc--turned-in-card rows page alone plan))))
           ((rmc--turned-in-card rows page alone plan)))))
 
 (defvar rmc--known nil
@@ -714,10 +703,12 @@ No error of the drawing of that question is one of what asks."
 
 (defun rmc--follow-question (draw hide)
   "Call DRAW when the room of the question changes and HIDE as another asks.
-Return a function that ends that."
+A menu under it is dim meanwhile.  Return a function that ends that."
   (let* ((root (romacs-chrome-root-frame))
          ;; After the question's own layer has moved.
-         (follow (lambda (frame) (when (eq frame root) (run-at-time 0 nil draw)))))
+         (follow (lambda (frame) (when (eq frame root) (run-at-time 0 nil draw))))
+         ;; Before the hooks: were it to fail, none would stay.
+         (undim (romacs-popup-dim-menus)))
     (add-hook 'window-size-change-functions follow)
     (add-hook 'text-scale-mode-hook draw)
     (add-hook 'minibuffer-setup-hook #'rmc--make-way)
@@ -725,6 +716,7 @@ Return a function that ends that."
     (push hide rmc--asking)
     (lambda ()
       (setq rmc--asking (delq hide rmc--asking))
+      (funcall undim)
       (remove-hook 'window-size-change-functions follow)
       (remove-hook 'text-scale-mode-hook draw)
       (unless rmc--asking
