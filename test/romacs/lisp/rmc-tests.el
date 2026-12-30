@@ -44,7 +44,7 @@ DURING those at each <f8>, the oldest first."
       (cl-letf (((symbol-function 'display-graphic-p) #'always)
                 ((symbol-function 'frame-creation-function) #'romacs--create-frame)
                 ((symbol-function 'romacs-chrome-bottom)
-                 (lambda (&rest _) (+ (romacs-chrome-top) (* 2 rmc--card-gap) (* 2 (romacs-popup--padding 'card)) rmc-tests--rows))))
+                 (lambda (&rest _) (+ (romacs-chrome-top) (* 2 romacs-floater-card-gap) (* 2 (romacs-popup--padding 'card)) rmc-tests--rows))))
         (unwind-protect
             (progn (use-global-map map)
                    (execute-kbd-macro (vconcat [f7] keys)))

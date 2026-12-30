@@ -51,10 +51,19 @@
                 (cursor (posn-at-point (point) win)))
       (let ((top (+ (or (cdr offset) 0) (nth 1 body))))
         (list (+ (or (car offset) 0) (car body) (car (posn-x-y start)))
-              (if host (cdr (frame-position host)) (+ top (cdr (posn-x-y start))))
-              (if host (+ (cdr (frame-position host)) (frame-pixel-height host))
+              (if host (- (cdr (frame-position host)) romacs-floater-card-gap) (+ top (cdr (posn-x-y start))))
+              (if host (+ (cdr (frame-position host)) (frame-pixel-height host) romacs-floater-card-gap)
                 (+ top (cdr (posn-x-y cursor)) (max (window-default-line-height win)
                                                      (cdr (posn-object-width-height cursor))))))))))
+
+(defun romacs-capf--left (root x width)
+  "Keep WIDTH pixels inside ROOT and, when possible, under the prompt at X."
+  (let* ((margin (max romacs-layer-margin (frame-internal-border-width root)))
+         (right (- (frame-native-width root) margin))
+         (host (and (window-minibuffer-p romacs-capf--window) (romacs--minibuffer-host root))))
+    (when (and host (<= width (frame-pixel-width host)))
+      (setq right (min right (+ (car (frame-position host)) (frame-pixel-width host)))))
+    (max margin (min x (- right width)))))
 
 (defun romacs-capf--room ()
   "Return (LEFT EDGE COLUMNS CAPACITY LINE BORDER) for the chosen side."
@@ -72,7 +81,8 @@
       (let* ((down (eq romacs-capf--side 'below))
              (count (min romacs-complete-count (/ (- (if down below above) (* 2 border)) line))))
         (when (> count 0)
-          (list (- x border) (if down bottom top) columns count line border))))))
+          (list (romacs-capf--left root (- x border) (+ (* 2 border) (* columns (frame-char-width root))))
+                (if down bottom top) columns count line border))))))
 
 (defun romacs-capf--paint (room rows held)
   (pcase-let* ((`(,left ,edge ,columns ,count ,line ,border) room)
@@ -311,7 +321,13 @@
         (progn
           (with-current-buffer romacs-capf--card
             (use-local-map romacs-capf--mouse-map)
-            (setq-local truncate-lines t cursor-type nil mode-line-format nil
+            (setq-local romacs-layer-choice t
+                        face-remapping-alist '((shadow romacs-ui-muted)
+                                               (completions-annotations romacs-ui-muted italic)
+                                               (romacs-complete-group-title romacs-ui-muted italic)
+                                               (romacs-complete-directory romacs-ui-muted)
+                                               (romacs-complete-multiline romacs-ui-muted))
+                        truncate-lines t cursor-type nil mode-line-format nil
                         header-line-format nil tab-line-format nil buffer-undo-list t))
           (completion-in-region-mode 1)
           (romacs-capf--hooks t)

@@ -152,7 +152,7 @@
 (defvar romacs-layer--question)
 (defvar romacs-layer--toasts)
 
-(defconst rmc--card-gap 8 "Pixels between a question and the card by it.")
+(defvar romacs-floater-card-gap)
 
 (defvar-local rmc--card nil
   "What this buffer's card says, (HELP KEY PAGE): a string or the choices,
@@ -221,8 +221,8 @@ PROMPT, the card goes over PROMPT."
                (`(,_ ,start ,_ ,end) (or prompt (list 0 0 0 0)))
                (least (min 2 rows))
                (fit (lambda (pixels) (/ (max 0 (- pixels edges)) line)))
-               (under (lambda (floor) (funcall fit (- floor bottom (* 2 rmc--card-gap)))))
-               (over (lambda (ceiling) (funcall fit (- top rmc--card-gap ceiling))))
+               (under (lambda (floor) (funcall fit (- floor bottom (* 2 romacs-floater-card-gap)))))
+               (over (lambda (ceiling) (funcall fit (- top romacs-floater-card-gap ceiling))))
                (clear-under (funcall under (if (< top start) (min floor start) floor)))
                (clear-over (funcall over (if (< top start) ceiling (max ceiling end))))
                (clear (max clear-under clear-over)))
@@ -246,7 +246,7 @@ hides where it has no room (`rmc--card-place')."
        (room (cons (romacs-chrome-top root) (romacs-chrome-bottom root (romacs--minibuffer-host root))))
        ;; As wide on every page.
        (width (max (- right left) (+ edges (* cw (1+ (apply #'max (mapcar #'romacs-layer--toast-width rows)))))))
-       (left (max 0 (min (/ (- (+ left right) width) 2) (- (max right (- (frame-native-width root) rmc--card-gap)) width))))
+       (left (max 0 (min (/ (- (+ left right) width) 2) (- (max right (- (frame-native-width root) romacs-floater-card-gap)) width))))
        (prompt (and prompt (< left (nth 2 prompt)) (< (car prompt) (+ left width)) prompt))
        (place (rmc--card-place question prompt room edges ch (length rows)))
        (`(,below . ,most) place))
@@ -257,8 +257,8 @@ hides where it has no room (`rmc--card-place')."
       (let ((lines (cdr (romacs-layer-text-size buffer (/ width cw) most root))))
         (romacs-popup-show 'card buffer :columns (/ (- width edges) (float cw)) :lines lines
                            :anchor (cons (romacs-popup-clear-drawers root left width)
-                                         (if below (+ bottom rmc--card-gap)
-                                           (- top rmc--card-gap edges (* ch lines)))))))))
+                                         (if below (+ bottom romacs-floater-card-gap)
+                                           (- top romacs-floater-card-gap edges (* ch lines)))))))))
 
 (defun rmc--follow-question (buffer)
   "Until BUFFER is killed, move its card with the question.
