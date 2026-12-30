@@ -81,12 +81,13 @@ impl Source<'_, '_> {
     }
 
     /// Control sequences and escapes show in their display table slot's
-    /// face or `escape-glyph`. No-break characters of the buffer's text can
-    /// have their own face; a string shows the ones Lisp chose as they are.
+    /// face or `escape-glyph`. No-break characters can have their own face.
+    /// A figure space in a string Lisp shows is there to keep it on one row.
     fn escape(&mut self, c: u32, origin: Origin) -> Option<(Vec<u32>, Value)> {
         let control = (c < 0x20 && c != 0x0a && c != 0x09) || c == 0x7f;
         let category = char::from_u32(c).map(get_general_category);
-        let nobreak = c >= 0x80 && origin.string == Value::NIL && self.look.nobreak != NoBreak::Literal;
+        let chosen = c == 0x2007 && origin.string != Value::NIL;
+        let nobreak = c >= 0x80 && !chosen && self.look.nobreak != NoBreak::Literal;
         let space = nobreak && category == Some(Category::SpaceSeparator);
         let hyphen = nobreak && matches!(c, 0xad | 0x2010 | 0x2011);
         let slot_face = |source: &mut Self, slot| {
