@@ -664,6 +664,7 @@ forking; one still held was never written and the new one takes its place."
                    (romacs-agent--check-message-run session t))
                  (when (and (romacs-agent--cwd-gone-p session) (not (romacs-agent--live-message-turn-p session)))
                    (romacs-agent--check-resume session)))
+      ('restart (romacs-agent--check-message-worktree session))
       ('attach (if (romacs-agent--listening-p (romacs-agent-host-socket session))
                    (romacs-agent--check-message-worktree session)
                  (romacs-agent--check-resume session)))

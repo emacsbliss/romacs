@@ -159,17 +159,32 @@ the replay has finished."
   (and (memq (romacs-agent-state session) '(ended unstarted))
        (or (not attached) (romacs-agent-caught-up session))))
 
+(defun romacs-agent--after-stop (session function &rest args)
+  "Run FUNCTION on SESSION and ARGS after a stop, reporting a refused resume.
+The original caller has returned, so the error belongs on SESSION."
+  (condition-case err (apply function session args)
+    (user-error (romacs-agent--raise session (list :type 'error :text (error-message-string err))))))
+
+(defun romacs-agent--detached-turn-p (session)
+  "Whether SESSION's supervisor still has a turn open.
+An approval can outlive its turn.  For older reports without both
+sequence numbers, use the last input here or an explicit running state."
+  (let* ((status (romacs-agent--read-status session))
+         (state (and status (gethash "state" status)))
+         (turn (and status (gethash "turnSeq" status)))
+         (done (and status (gethash "doneSeq" status))))
+    (and (not (member state '("exited" "unstarted")))
+         (or (> (if (integerp turn) turn (or (romacs-agent-input-seq session) 0))
+                (max (romacs-agent-completed-seq session) (if (integerp done) done 0)))
+             (and (not (and (integerp turn) (integerp done))) (equal state "running"))))))
+
 (defun romacs-agent--live-message-turn-p (session)
-  "Whether SESSION can take a message while its current turn finishes.
-A detached supervisor may have finished the last input or started a
-new turn since the last record this editor saw."
-  (let* ((status (and (eq (romacs-agent-state session) 'detached) (romacs-agent--read-status session)))
-         (done (and status (gethash "doneSeq" status)))
-         (attached (process-live-p (romacs-agent-connection session))))
+  "Whether SESSION can take a message while its current turn finishes."
+  (let ((attached (process-live-p (romacs-agent-connection session))))
     (and (not (romacs-agent--records-ended-p session attached))
-         (or (romacs-agent--status-active-p status)
-             (and (romacs-agent--turn-under-way-p session)
-                  (or (not (integerp done)) (> (or (romacs-agent-input-seq session) 0) done))))
+         (if (eq (romacs-agent-state session) 'detached)
+             (romacs-agent--detached-turn-p session)
+           (romacs-agent--turn-under-way-p session))
          (or attached (when-let* ((socket (romacs-agent-host-socket session)))
                         (romacs-agent--listening-p socket))))))
 
@@ -177,6 +192,7 @@ new turn since the last record this editor saw."
   "Check SESSION's worktree before admitting a message for a new run."
   (when (and (plist-get (romacs-agent-options session) :worktree)
              (not (eq (romacs-agent-state session) 'starting))
+             (romacs-agent--cwd-gone-p session)
              (not (romacs-agent--live-message-turn-p session)))
     (romacs-agent--check-worktree-cwd session)))
 

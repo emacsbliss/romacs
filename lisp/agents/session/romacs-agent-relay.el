@@ -469,7 +469,8 @@ keep counting down TRIES even if the attachment disappears."
         ((or tries expected) (1- (or tries limit)))))
 
 (defvar romacs-agent--settle-function nil
-  "Function called with (SESSION) at points where a waiting selection may apply.")
+  "Settle a selection or dispatch for SESSION with optional LATER.
+LATER defers both until after the current record.")
 
 (defvar romacs-agent--stop-event-function nil
   "Report supervisor stop status or failure to the session.")

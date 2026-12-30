@@ -150,14 +150,15 @@ holds SESSION: its harness is run anew by those."
       (if (eq state 'applying) (romacs-agent--restart session) (romacs-agent--settle session))
       t)))
 
-(defun romacs-agent--settle (session)
-  "A point where SESSION's new selection may apply; with none waiting, its
-next message goes."
+(defun romacs-agent--settle (session &optional later)
+  "Apply SESSION's waiting selection or dispatch its next message.
+With LATER, wait for the record's observers before doing either."
   (let ((switch (romacs-agent-pending-selection session)))
     (pcase (plist-get switch :state)
-      ('nil (romacs-agent--dispatch session))
+      ('nil (if later (romacs-agent--dispatch-soon session) (romacs-agent--dispatch session)))
+      ((guard later) (run-at-time 0 nil #'romacs-agent--settle session))
       ('armed (when (romacs-agent--harness-free-p session) (romacs-agent--apply-switch session)))
-      ('restarting (romacs-agent--restarted session))
+      ('restarting (romacs-agent--after-stop session #'romacs-agent--restarted))
       ;; Attached to the new harness: what waited goes, after a cut turn
       ;; it takes up, if any.
       ('resuming
@@ -327,7 +328,7 @@ Asked to another account while at its limit, it goes on there first
                            (romacs-agent--release-restart session restart)
                          (setf (romacs-agent-pending-selection session) (plist-put switch :stopped t))
                          (romacs-agent--changed session)
-                         (romacs-agent--restarted session))))))
+                         (romacs-agent--after-stop session #'romacs-agent--restarted))))))
       ((error quit)
        (romacs-agent--release-restart session restart)
        (signal (car err) (cdr err))))))
@@ -346,7 +347,7 @@ A live attachment owns the next settle, however late it closes."
          (or (and (eq (plist-get (romacs-agent-pending-selection session) :restart) restart)
                   (romacs-agent--goes-on-p session))
              (progn (romacs-agent--release-restart session restart) nil)))
-       (lambda () (romacs-agent--restarted session))
+       (lambda () (romacs-agent--after-stop session #'romacs-agent--restarted))
        (lambda ()
          (if (process-live-p (romacs-agent-connection session))
              (setf (plist-get (romacs-agent-pending-selection session) :awaiting) nil)

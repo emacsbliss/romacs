@@ -345,7 +345,8 @@ Return `sent' or `steered' for a write, `interrupting' or `queued' if
 waiting, `discarded' if dropped, and nil for empty text."
   (romacs-agent-tools--check-message-target child)
   (unless (string-empty-p (string-trim text))
-    (let* ((delivery (romacs-agent-tools--delivery child mode messages))
+    (let* ((state (romacs-agent-state child))
+           (delivery (romacs-agent-tools--delivery child mode messages))
            (item (pcase delivery
                    ('steered (romacs-agent-send child text nil valid nil messages))
                    ('interrupting (romacs-agent-send-later child text t nil valid messages))
@@ -359,7 +360,10 @@ waiting, `discarded' if dropped, and nil for empty text."
                 'queued)))
             (t
              (when (and explain (eq mode 'interrupt))
-               (funcall explain (if (eq delivery 'queued) "Session is starting" "No active turn to interrupt")))
+               (funcall explain (pcase state
+                                  ('detached "Session is reconnecting and could not be interrupted yet")
+                                  ('starting "Session is starting")
+                                  (_ "No active turn to interrupt"))))
              'queued)))))
 
 (defun romacs-agent-tools--auto-steer-p (child &optional messages)
