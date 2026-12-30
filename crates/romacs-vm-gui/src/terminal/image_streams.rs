@@ -331,3 +331,44 @@ fn icat_goes_on_after_the_device_attributes() {
     let replies: Vec<_> = h.replies.try_iter().collect();
     assert_eq!(replies, ["\x1b_Gi=1;OK\x1b\\", "\x1b[?62;22c"]);
 }
+
+/// FILE in chunks of 4,096 bytes that all have the same KEYS.
+fn repeated(keys: &str, file: &[u8]) -> Vec<String> {
+    let data = STANDARD.encode(file);
+    let chunks = data.as_bytes().chunks(4096).map(|chunk| std::str::from_utf8(chunk).unwrap());
+    let last = data.len().div_ceil(4096) - 1;
+    chunks.enumerate().map(|(i, chunk)| command(&format!("{keys},m={}", u8::from(i < last)), chunk)).collect()
+}
+
+#[test]
+fn euporie_and_textual_image_repeat_their_keys_with_every_chunk() {
+    let file = deep_png(100, 40);
+    let euporie = "\x1b_Ga=p,i=1,p=1,m=0,q=2,c=10,r=2,C=1,x=0,y=0,w=100,h=40\x1b\\";
+    let textual = format!("\x1b_Gq=2,a=p,U=1,i=1,c=10,r=2\x1b\\{}", super::text::text(1, 10, 2));
+    for (keys, shown) in [("a=t,t=d,i=1,p=1,q=2,f=100,C=1", euporie), ("i=1,f=100,q=2", textual.as_str())] {
+        let chunks = repeated(keys, &file);
+        // An upload is cut off anywhere and the program started again.
+        for cut in 0..chunks.len() {
+            let mut h = terminal();
+            h.send(&chunks[..cut].concat());
+            h.send(&(chunks.concat() + shown));
+            let seen = Seen::of(&mut h);
+            assert_eq!(seen.extent(), Some([0, 0, 10, 2]), "{keys} after {cut} chunks");
+            assert_eq!(seen.pixel(70, 30), Some(paint(70, 30)), "{keys} after {cut} chunks");
+        }
+    }
+}
+
+#[test]
+fn raw_pixels_cut_off_after_any_chunk_start_over() {
+    let keys = "a=T,q=2,f=32,s=100,v=40,m=1";
+    let data = STANDARD.encode(picture(100, 40, 4, paint));
+    let chunks = data.as_bytes().chunks(4096).map(|chunk| std::str::from_utf8(chunk).unwrap());
+    let chunks: Vec<_> = chunks.enumerate().map(|(i, chunk)| command(if i == 0 { keys } else { "m=1" }, chunk)).collect();
+    for cut in 1..chunks.len() {
+        let mut h = terminal();
+        h.send(&format!("{}{}{}", chunks[..cut].concat(), chunks.concat(), command("m=0", "")));
+        let seen = Seen::of(&mut h);
+        assert_eq!((seen.extent(), seen.pixel(70, 30)), (Some([0, 0, 10, 2]), Some(paint(70, 30))), "after {cut} chunks");
+    }
+}

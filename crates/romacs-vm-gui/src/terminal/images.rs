@@ -198,16 +198,17 @@ impl Images {
         let command = kitty::parse(bytes);
         let mut address = command.address;
         let result = match command.action {
+            _ if self.draft.as_ref().is_some_and(|draft| draft.goes_on(&command)) => {
+                let Some(draft) = self.draft.take() else { return Outcome::default() };
+                address = address.of_upload(draft.address);
+                self.receive(draft, &command, &view, now, prune)
+            }
+            Ok(Action::Continue) => return Outcome::default(),
             Ok(Action::Query(encoding)) => draft::probe(&encoding, command.payload).map(|()| Step::Done(None)),
             Ok(Action::Transmit { encoding, place }) => {
                 self.draft = None;
                 Draft::open(address, encoding, place, view.epoch, now)
                     .and_then(|draft| self.receive(draft, &command, &view, now, prune))
-            }
-            Ok(Action::Continue) => {
-                let Some(draft) = self.draft.take() else { return Outcome::default() };
-                address = address.of_upload(draft.address);
-                self.receive(draft, &command, &view, now, prune)
             }
             Ok(Action::Animate) => Err(UNSUPPORTED),
             Ok(Action::Place(place)) => self.place(address, &place, &view).map(|showing| Step::Done(Some(showing))),
@@ -233,7 +234,7 @@ impl Images {
     }
 
     fn receive(&mut self, mut draft: Draft, command: &Command<'_>, view: &View<'_>, now: Instant, prune: &mut bool) -> Result<Step> {
-        if !draft.append(command.payload, command.more, now)? {
+        if !draft.append(command, now)? {
             self.draft = Some(draft);
             return Ok(Step::Open);
         }

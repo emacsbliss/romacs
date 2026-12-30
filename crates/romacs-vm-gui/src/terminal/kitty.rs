@@ -188,7 +188,7 @@ impl<'a> Fields<'a> {
             }
             Some(b"p") if payload.is_empty() => {
                 named?;
-                self.only(const { set(b"aqipIxywhcrXYzCU") })?;
+                self.only(const { set(b"aqmipIxywhcrXYzCU") })?;
                 Ok(Action::Place(self.placement()?))
             }
             _ => Err(UNSUPPORTED),
