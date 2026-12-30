@@ -2366,9 +2366,6 @@ mode when reading the command name."
 		          (if def
 		              (cons def (delete def all))
 		            all)))))
-      ;; Read a string, completing from and restricting to the set of
-      ;; all defined commands.  Save the command read on the
-      ;; extended-command history list.
       (completing-read
        (concat (cond
 	        ((eq current-prefix-arg '-) "- ")
@@ -2513,12 +2510,15 @@ or (if one of MODES is a minor mode), if it is switched on in BUFFER."
               (propertize (concat "  " (key-description binding)) 'face 'romacs-popup-key)))))
 
 (defun read-extended-command--affixation (command-names)
-  "Reuse the invoking window's notes for this read, with fresh match faces."
+  "Reuse notes while the invoking buffer's bindings remain unchanged."
+  (require 'romacs-key-hint)
   (let ((notes (or read-extended-command--notes (make-hash-table :test #'equal))))
     (with-selected-window (or (minibuffer-selected-window) (selected-window))
-      (cl-loop for name in command-names
-               collect (list name "" (or (gethash name notes)
-                                         (puthash name (read-extended-command--note (intern-soft name)) notes)))))))
+      (cl-loop with generation = (romacs-key-hint-generation)
+               for name in command-names
+               for key = (cons generation name)
+               collect (list name "" (or (gethash key notes)
+                                         (puthash key (read-extended-command--note (intern-soft name)) notes)))))))
 
 (defcustom suggest-key-bindings t
   "Non-nil means show the equivalent keybinding when \

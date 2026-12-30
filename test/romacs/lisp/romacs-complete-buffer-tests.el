@@ -246,6 +246,20 @@
                                 (romacs-complete--compute '("a" . 1) '("aZ" "ab") nil nil t nil t))
                      ["ab" "aZ"])))))
 
+(ert-deftest romacs-complete-command-key-changes-during-read ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (use-local-map (make-sparse-keymap))
+      (cl-letf (((symbol-function 'romacs-test-command) (lambda () (interactive))))
+        (local-set-key [f7] 'romacs-test-command)
+        (read-extended-command-mode 1)
+        (cl-flet ((note () (caddar (read-extended-command--affixation '("romacs-test-command")))))
+          (should (string-search "f7" (note)))
+          (local-unset-key [f7])
+          (local-set-key [f8] 'romacs-test-command)
+          (should (string-search "f8" (note))))))))
+
 (ert-deftest romacs-complete-command-quotes ()
   (with-temp-buffer
     (let ((text-quoting-style 'curve) (calls 0)
