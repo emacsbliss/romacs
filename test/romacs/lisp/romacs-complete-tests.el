@@ -14,6 +14,13 @@
   (expand-file-name "../../../crates/romacs-vm-gui/harness/fixtures/vertico-c60d802/vertico.el"
                     (file-name-directory (or load-file-name buffer-file-name))))
 
+(ert-deftest romacs-complete-asks-computed-tables-after-an-empty-listing ()
+  (let ((completion-styles '(fzf))
+        (candidates (lambda (input) (when (equal input "b") '("blue")))))
+    (dolist (table (list (completion-table-dynamic candidates)
+                         (completion-table-with-cache candidates)))
+      (should (equal (car (completion-all-completions "b" table nil 1)) "blue")))))
+
 (ert-deftest romacs-complete-and-vertico-transfer-minibuffer-ownership ()
   (unwind-protect
       (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
