@@ -50,11 +50,11 @@
        (samples (with-temp-buffer
                   (insert-file-contents (expand-file-name "samples.json" directory))
                   (json-parse-buffer)))
-       (modes '((bash . bash-ts-mode) (c . c-ts-mode) (cpp . c++-ts-mode)
+       (modes '((bash . bash-ts-mode) (blood . blood-mode) (c . c-ts-mode) (cpp . c++-ts-mode)
                 (css . css-ts-mode) (go . go-ts-mode) (html . mhtml-ts-mode)
                 (java . java-ts-mode) (javascript . js-ts-mode)
                 (json . json-ts-mode) (kotlin . kotlin-ts-mode)
-                (python . python-ts-mode)
+                (nix . nix-mode) (python . python-ts-mode)
                 (rust . rust-ts-mode) (toml . toml-ts-mode)
                 (tsx . tsx-ts-mode) (typescript . typescript-ts-mode)
                 (yaml . yaml-ts-mode))))

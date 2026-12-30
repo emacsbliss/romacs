@@ -10,6 +10,17 @@
   },
   "url": "https://github.com/tree-sitter/tree-sitter-bash"
  },
+ "blood": {
+  "commit": "53868306130cb4039580b2d12bf9d57684f93ab8",
+  "files": {
+   "src/parser.c": "c334a62616b50f25513569ee4f4c17a46d62a5b19cec4b4b37934076c1586382",
+   "src/scanner.c": "5a9f8a20f6c41bb36380d03a175ca1c5d92e6e1a74e4da47ddfd1d2a3eb5c054",
+   "src/tree_sitter/alloc.h": "b29c1c9fb7cc82f58c84b376df1297d6e2737a1d655fd356db0859e3c29c2fea",
+   "src/tree_sitter/array.h": "5bdf6ed1a78e3409fd443e085ca967a64c188a5d082aaf7f819bccd53a471c94",
+   "src/tree_sitter/parser.h": "11b654fbba7770b1c710cc14b169be2deb5d89c0f87233d4605037c26c1ff657"
+  },
+  "url": "https://github.com/anomalyco/tree-sitter-blood"
+ },
  "c": {
   "commit": "3aa2995549d5d8b26928e8d3fa2770fd4327414e",
   "files": {
@@ -116,6 +127,15 @@
    "src/tree_sitter/parser.h": "a1f6ef161fbaf48a0e10fca90ef5290a062462b307b3898aa562993853b9f80a"
   },
   "url": "https://github.com/tree-sitter-grammars/tree-sitter-kotlin"
+ },
+ "nix": {
+  "commit": "ea1d87f7996be1329ef6555dcacfa63a69bd55c6",
+  "files": {
+   "src/parser.c": "2b1d7945441b83e324cd225663481d35e51cd9ae84189cc7e69f58a11ecb85ad",
+   "src/scanner.c": "45e12521e8be62ea47525417c64d9372fa34e9e12bff643c430b8b3607be9d56",
+   "src/tree_sitter/parser.h": "8e819abdeba5866bf1aaf6e7b97522241c903d94a18395c6a75ed02984270ee8"
+  },
+  "url": "https://github.com/nix-community/tree-sitter-nix"
  },
  "python": {
   "commit": "bffb65a8cfe4e46290331dfef0dbf0ef3679de11",

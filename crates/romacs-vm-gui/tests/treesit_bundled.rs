@@ -80,7 +80,7 @@ fn bundled_grammars_load_unless_overridden_and_before_the_systems() {
     });
     assert_eq!(report, [
         "t",
-        "(bash c cpp css go html java javascript jsdoc json kotlin python rust toml tsx typescript yaml)",
+        "(bash blood c cpp css go html java javascript jsdoc json kotlin nix python rust toml tsx typescript yaml)",
         "nil",
         "t",
         r#"("program" "class_declaration")"#,
