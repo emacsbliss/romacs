@@ -33,6 +33,40 @@ They are the Lisp of a tree of their own, each below a first line."
                                                 (format "%d %s: %s" line level (car (split-string text "; fix: ")))))))
       (delete-directory root t))))
 
+(ert-deftest romacs-lint-own-tests-phantom-stubs ()
+  "A missing function can be rebound without ever being called."
+  (let ((hits (romacs-lint-own-tests--said
+               "phantom-stub"
+               '("test/romacs/lisp/fixture.el"
+                 "(ert-deftest fixture ()"
+                 "  (cl-letf (((symbol-function 'romacs-missing) #'ignore)"
+                 "            ((symbol-function 'romacs-local) #'ignore)"
+                 "            ((symbol-function 'romacs-neighbor) #'ignore)"
+                 "            ((symbol-function 'romacs-box-value) #'ignore)"
+                 "            ((symbol-function (intern \"romacs-dynamic\")) #'ignore))"
+                 "    (cl-letf* (((symbol-function #'romacs-gone) #'ignore)) t))"
+                 "  (defun romacs-nested () t)"
+                 "  (fset 'romacs-nested #'ignore)"
+                 "  (fset 'romacs-lost #'ignore)"
+                 "  (advice-add 'romacs-neighbor :override #'ignore)"
+                 "  (fset 'romacs-native #'ignore)"
+                 "  (advice-add 'romacs-removed :override #'ignore))"
+                 "(defalias 'romacs-retired #'ignore)"
+                 "(defun romacs-local () t)"
+                 "(fmakunbound 'romacs-retired)"
+                 "(cl-defstruct romacs-box value)"
+                 "(defun fixture-accessor () (fset 'romacs-record-field #'ignore))"
+                 ";; SMELL(phantom-stub): simulates a previous version"
+                 "(defun fixture-legacy () (fset 'romacs-legacy #'ignore))"
+                 ";; SMELL(phantom-stub):"
+                 "(defun fixture-typo () (fset 'romacs-typo #'ignore))")
+               '("lisp/ui/romacs-record.el" "(cl-defstruct romacs-record field)")
+               '("crates/vm/src/native.rs" "defsubr! { name = \"romacs-native\", gnu = \"romacs:example\" }")
+               '("lisp/ui/romacs-neighbor.el" "(defun romacs-neighbor () \"Present.\" t)"))))
+    (should (= (length hits) 6))
+    (dolist (name '(romacs-missing romacs-gone romacs-lost romacs-retired romacs-removed romacs-typo))
+      (should (cl-some (lambda (hit) (string-search (symbol-name name) (cadr hit))) hits)))))
+
 (ert-deftest romacs-lint-own-tests-harness-name ()
   (let* ((bad "(defun romacs-demo-route (h) (eq h 'codex))")
          (hits (romacs-lint-own-tests--said

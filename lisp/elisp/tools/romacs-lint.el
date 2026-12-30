@@ -650,6 +650,15 @@ functions and own definitions."
                ((equal cookie "nil")
                 (list 1 'warning "lexical-binding: nil asks for dynamic binding, which nothing else here uses; fix: set it to t and `defvar' the variables callees read"))))))
 
+(defun romacs-lint--source-findings (forms text root file special)
+  "Check FILE's unexpanded FORMS and TEXT under ROOT with SPECIAL variables."
+  (let ((flat (romacs-lint-modules-flatten forms)))
+    (append (romacs-lint-modules-source-findings forms)
+            (romacs-lint-own-stubs flat text root file)
+            (romacs-lint-reach-findings flat)
+            (romacs-lint-match-findings flat)
+            (romacs-lint-restore-findings flat special))))
+
 (defun romacs-lint-file (file &optional base-revision load-error)
   "The findings for FILE, each (LINE LEVEL TEXT), in line order.
 A Lisp FILE is taken as loaded: `romacs-lint-files' loads it first, and
@@ -677,10 +686,7 @@ revision its struct layouts are held to."
         (sort
          (append
           pins
-          (romacs-lint-modules-source-findings forms)
-          (romacs-lint-reach-findings (romacs-lint-modules-flatten forms))
-          (romacs-lint-match-findings (romacs-lint-modules-flatten forms))
-          (romacs-lint-restore-findings (romacs-lint-modules-flatten forms) special)
+          (romacs-lint--source-findings forms text root file special)
           (romacs-lint-pure-findings text base forms special root)
           (romacs-lint--header-findings unread load-error cookie)
           (cl-loop for (line function library arglist) in declarations
