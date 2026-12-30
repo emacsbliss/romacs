@@ -15,6 +15,8 @@
 (require 'romacs-list-rows)
 (require 'romacs-truncate)
 
+(defvar-local library-ui-picking nil "Whether this screen is a link picker.")
+
 (defun library-ui-results-box (row)
   "The box of ROW when selected, its own: the row left glows a while.
 It is as wide as the search line, and looks as what is selected on Home."
@@ -156,7 +158,7 @@ out again, in a way that takes several times as long for each key."
                  (plist-get item :title) (max 10 (- end (string-width lead)))
                  (plist-get layout :words))))
     (library-ui-results--joined
-     lead (propertize title 'mouse-face 'highlight 'help-echo "Open")
+     lead (propertize title 'mouse-face 'highlight 'help-echo (if library-ui-picking "Insert link" "Open"))
      (list (and place (cons (- place-end (string-width place)) place))
            (and year (cons year-at (library-ui--muted (number-to-string year))))
            (and chips (cons (+ year-at 7) chips))))))
@@ -172,6 +174,16 @@ out again, in a way that takes several times as long for each key."
        `(at ,(cadr key) . ,key)))
     (_ anchor)))
 
+(defun library-ui-results--row (item layout &optional row)
+  "A result for ITEM in LAYOUT, keeping its source ROW for paging when present."
+  (vector (plist-get item :id) (library-ui-results-line item layout) item row))
+
+(defun library-ui-results-recent ()
+  "The last 50 unfinished items opened, newest first, or nil if none."
+  (when-let* ((items (library-continue 50))
+              (layout (library-ui-results--layout nil (library-ui-width))))
+    (romacs-rows-sequence (vconcat (mapcar (lambda (item) (library-ui-results--row item layout)) items)))))
+
 (defun library-ui-results-source (query)
   "The items QUERY finds as the rows of the current buffer's list, each
 [ID LINE ITEM ROW], ROW being `library-rows''s."
@@ -183,10 +195,7 @@ out again, in a way that takes several times as long for each key."
        (let ((page (romacs-rows-ask items view (library-ui-results--anchor anchor)
                                     (min n (library-ui-height)) land)))
          (plist-put (copy-sequence page) :rows
-                    (mapcar (lambda (row)
-                              (let ((item (library-row-item row)))
-                                (vector (plist-get item :id)
-                                        (library-ui-results-line item layout) item row)))
+                    (mapcar (lambda (row) (library-ui-results--row (library-row-item row) layout row))
                             (plist-get page :rows)))))
      :filters t
      :key (and key (lambda (row first index) (funcall key (aref row 3) first index)))
@@ -199,13 +208,15 @@ out again, in a way that takes several times as long for each key."
   "The item of the row at point, or nil."
   (when-let* ((row (plist-get (romacs-list-row) :cells))) (and (vectorp row) (aref row 2))))
 
-(defun library-ui-results-count (stored held)
+(defun library-ui-results-count (stored held &optional all)
   "How many results there are, in words, or nil while nothing is known.
-STORED is how many the Library knows there are, or nil, and HELD how many
-the list has, `romacs-list-rows-held''s: with more to come it says so."
+STORED is the known count, nil or `recent' for the picker.  HELD is how many
+the list has.  ALL means the whole catalog in a picker."
   (pcase (if stored (cons stored t) held)
     ('nil nil)
-    ('(0 . t) "no results")
+    ('(recent . t) "recently opened")
+    ((and `(,n . t) (guard all)) (format "%s %s" (romacs-grouped n) (if (= n 1) "item" "items")))
+    ('(0 . t) (unless library-ui-picking "no results"))
     ('(1 . t) "1 result")
     (`(,n . ,whole) (format "%s%s results" (romacs-grouped n) (if whole "" "+")))))
 

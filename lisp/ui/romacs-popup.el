@@ -778,16 +778,16 @@ A drawer resized while the window change functions run would miss its own."
   "Show BUFFER as a floating glass side `drawer' taking its keys
 \(`romacs-popup-take-keys'): a `display-buffer' action.  ALIST's `side'
 is `left' (default) or `right', `window-width' is a column count or
-fraction of the frame's width (default 56, clamped to the frame), and
-non-nil `footer' keeps BUFFER's `mode-line-format' pinned at the bottom
-as a glass footer (otherwise hidden).  Return its window, or nil."
+fraction of the frame's width (default 56, clamped to the frame).
+`footer' keeps the mode line.  With `passive' a prompt takes the keys
+instead of the drawer.  Return its window, or nil."
   (romacs-popup-style-bands buffer)
   (let* ((side (or (alist-get 'side alist) 'left)) (width (or (alist-get 'window-width alist) 56))
          (columns (romacs-popup--drawer-columns (romacs-chrome-root-frame) width)))
     (when-let* ((frame (romacs-popup-show 'drawer buffer :anchor side :columns columns)))
       (set-frame-parameter frame 'romacs-popup-drawer (cons side width))
       (add-hook 'window-size-change-functions #'romacs-popup--drawers-follow)
-      (romacs-popup-take-keys buffer)
+      (unless (alist-get 'passive alist) (romacs-popup-take-keys buffer))
       (let* ((win (frame-root-window frame))
              (footer (or (alist-get 'footer alist)
                          (with-current-buffer buffer

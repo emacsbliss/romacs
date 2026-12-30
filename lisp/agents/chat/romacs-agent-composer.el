@@ -331,6 +331,8 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
 (with-eval-after-load 'romacs-mode-menu
   (romacs-mode-menu-register 'romacs-agent-composer-mode 'romacs-agent-composer-menu))
 
+(autoload 'romacs-markdown-insert-link "romacs-markdown-links" nil t)
+
 (defvar-keymap romacs-agent-composer-mode-map
   :doc "Keys of the floating agent composer."
   :parent romacs-floater-text-mouse-map
@@ -347,6 +349,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
   "C-c C-q" #'romacs-agent-composer-queue "C-c C-s" #'romacs-agent-composer-send
   "C-c C-v" #'romacs-agent-log-attach-view
   "C-c C-a" #'romacs-agent-composer-attach "C-c ?" #'romacs-mode-menu
+  "C-c C-l" #'romacs-markdown-insert-link
   "C-c C-m" #'romacs-agent-composer-switch
   "<remap> <romacs-agent-chat-switch>" #'romacs-agent-composer-switch
   "M-p" #'romacs-agent-composer-history-previous

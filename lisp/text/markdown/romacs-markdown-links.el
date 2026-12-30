@@ -15,6 +15,9 @@
 
 (require 'romacs-markdown)
 (require 'romacs-link)
+(autoload 'org-link-open-as-file "ol")
+(autoload 'romacs-link-read "romacs-link-read")
+(declare-function romacs-link-read-file-name "romacs-link-read" (link))
 (require 'romacs-key-hint)
 (require 'seq)
 (require 'subr-x)
@@ -258,10 +261,19 @@ With LOCAL-ONLY, return nil before probing a decoded remote path."
     (when (and col (> col 0))
       (move-to-column (1- col)))))
 
+(defun romacs-markdown--org-search (dest)
+  "Return the local Org path with search option in DEST, if any."
+  (let ((path (or (romacs-link-path "file" dest) dest)))
+    (and (not (string-prefix-p "//" path))
+         (string-match-p "\\`[^:]+\\.org\\(?:\\.gpg\\)?::." path)
+         path)))
+
 (defun romacs-markdown-local-file (dest &optional base-dir)
   "Return the local file named by DEST relative to BASE-DIR, without its anchor."
-  (let ((dir (or base-dir default-directory)))
+  (let ((dir (or base-dir default-directory)) (search (romacs-markdown--org-search dest)))
     (cond
+     (search (unless (file-remote-p dir)
+               (expand-file-name (substring search 0 (string-search "::" search)) dir)))
      ((string-prefix-p "file:" dest t)
       (when-let* ((parts (romacs-markdown--file-url-parts dest t)))
         (if (eq (car parts) :page) (cadr parts) (car parts))))
@@ -285,6 +297,12 @@ another window when OTHER-WINDOW is non-nil."
     (user-error "No definition for this link"))
   (unless (run-hook-with-args-until-success 'romacs-markdown-follow-link-functions dest)
     (cond
+     ((when-let* ((path (romacs-markdown--org-search dest)))
+        (romacs-markdown--in-target-window
+         other-window (lambda ()
+                        (let ((default-directory (or base-dir default-directory)))
+                          (org-link-open-as-file path t))))
+        t))
      ((string-prefix-p "file:" dest t)
       (let ((parts (romacs-markdown--file-url-parts dest)))
         (if (eq (car parts) :page)
@@ -403,6 +421,11 @@ With prefix argument COPY, also copy the destination to the kill ring."
           (user-error "Cannot format valid Markdown link for %S" dest))
         escaped))))
 
+(defun romacs-markdown--destination (link)
+  "Keep local Org file names in LINK as literal Markdown paths."
+  (let ((file (romacs-link-path "file" link)))
+    (if (and file (not (string-prefix-p "//" file)) (not (file-remote-p file))) file link)))
+
 (defun romacs-markdown-insert-link (&optional arg)
   "Insert a Markdown link, or edit the link at point (like Org `C-c C-l').
 When point is on a link in an editable buffer, prompt with its current
@@ -424,8 +447,11 @@ copy its destination)."
              (init-label (cond (link (nth 2 link))
                                (region (buffer-substring-no-properties (car region) (cdr region)))
                                (t "")))
-             (dest (read-string "Link: " init-dest))
-             (label (read-string "Description: " init-label)))
+             (choice (unless link (romacs-link-read)))
+             (dest (if link (read-string "Link: " init-dest) (romacs-markdown--destination (car choice))))
+             (label (if (cdr choice) (if region init-label (cdr choice))
+                      (read-string "Description: "
+                                   (if (or link region) init-label (romacs-link-read-file-name (car choice)))))))
         (unless (and link (equal dest init-dest) (equal label init-label))
           (when (string-empty-p dest)
             (user-error "Link destination is empty"))
