@@ -99,7 +99,9 @@
       (should (eq (and own t) (and (get-text-property (point-min) 'compilation-message) t))))))
 
 ;; Red when a row can be joined to the next, whose text then went to the file,
-;; or when a line of context can be edited, which no file gets.
+;; or when a line of context can be edited, which no file gets.  A narrowed
+;; buffer is no way round it, and a replacement passes context by and keeps to
+;; one line.
 (ert-deftest grep-edit-keeps-each-row-to-itself ()
   (require 'grep)
   (let* ((dir (file-name-as-directory (make-temp-file "grep-edit" t)))
@@ -113,7 +115,9 @@
           (grep-mode)
           (let ((inhibit-read-only t)) (insert rows))
           (compilation--ensure-parse (point-max))
+          (narrow-to-region (point-min) (+ (point-min) (length "one.txt:2:needle a")))
           (grep-change-to-grep-edit-mode)
+          (widen)
           (dolist (row '("needle a" "needle b" "last"))
             (goto-char (point-min)) (search-forward row)
             (should-error (delete-char 1) :type 'text-read-only))
@@ -123,7 +127,16 @@
           (dolist (row '("needle a" "needle b"))
             (goto-char (point-min)) (search-forward row)
             (insert "!"))
-          (should (equal (with-current-buffer source (buffer-string)) "first\nneedle a!\nneedle b!\nlast\n")))
+          (should (equal (with-current-buffer source (buffer-string)) "first\nneedle a!\nneedle b!\nlast\n"))
+          (goto-char (point-min)) (search-forward "needle")
+          (save-restriction
+            (narrow-to-region (point-min) (point))
+            (insert "s"))
+          (should (equal (with-current-buffer source (buffer-string)) "first\nneedles a!\nneedle b!\nlast\n"))
+          (goto-char (point-min))
+          (perform-replace "\\(needle\\|last\\)" "pin\nX" nil t nil)
+          (should (equal (with-current-buffer source (buffer-string)) "first\npins a!\npin b!\nlast\n"))
+          (should (string-suffix-p "last\n" (buffer-string))))
       (with-current-buffer source (set-buffer-modified-p nil))
       (kill-buffer source)
       (delete-directory dir t))))

@@ -2082,7 +2082,7 @@ To return to ordinary Occur mode, use \\[occur-cease-edit]."
 	   col)
       (when (and (get-text-property line-beg 'occur-prefix)
 		 (not (get-text-property end 'occur-prefix)))
-	(when (and (= length 0) (not undo-in-progress)) ; undo inserts what was there
+	(unless undo-in-progress        ; undo inserts what was there
 	  ;; Apply occur-target property to inserted (e.g. yanked) text.
 	  (put-text-property beg end 'occur-target targets)
 	  ;; Did we insert a newline?  Occur Edit mode can't create new
