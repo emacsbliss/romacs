@@ -1,0 +1,51 @@
+;;; romacs-view-keys.el --- A view's keys in its pane header  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'romacs-key-hint)
+(require 'seq)
+
+(defvar romacs-view-keys--modes nil
+  "Alist of major modes and their header hints, most important first.")
+
+(defvar romacs-view-keys-menu nil
+  "Menu hint to append to each view's keys.")
+
+(defun romacs-view-keys-register (mode keys)
+  "Show KEYS in MODE's pane header, followed by the mode menu key.
+KEYS are command and label pairs as in `romacs-key-hints'.  A derived
+mode inherits the nearest registration unless it sets its own header."
+  (setf (alist-get mode romacs-view-keys--modes)
+        (append keys romacs-view-keys-menu)))
+
+(defun romacs-view-keys--current ()
+  (seq-some (lambda (mode) (alist-get mode romacs-view-keys--modes))
+            (derived-mode-all-parents major-mode)))
+
+(defun romacs-view-keys--header ()
+  ;; Wdired changes the mode and map in place.
+  (when-let* ((keys (romacs-view-keys--current)))
+    (romacs-key-hint-escape-percent (romacs-key-hints keys))))
+
+(defun romacs-view-keys--setup ()
+  (unless (or (local-variable-p 'header-line-format)
+              (default-value 'header-line-format))
+    (when (romacs-view-keys--current)
+      (setq-local header-line-format '(:eval (romacs-view-keys--header))))))
+
+(add-hook 'after-change-major-mode-hook #'romacs-view-keys--setup)
+
+(declare-function romacs-list-highlight "romacs-list-select" ())
+
+(defun romacs-view-keys--next-error ()
+  ;; From a source window the list gets no post-command hook.
+  (when (and (buffer-live-p next-error-last-buffer)
+             (fboundp 'romacs-list-highlight))
+    (with-current-buffer next-error-last-buffer
+      (romacs-list-highlight))))
+
+(add-hook 'next-error-hook #'romacs-view-keys--next-error)
+
+(provide 'romacs-view-keys)
+;;; romacs-view-keys.el ends here
