@@ -379,13 +379,26 @@
                            append (if target (romacs-mode-menu-test--rows target)
                                     (list (plist-get entry :command))))))
 
+(ert-deftest romacs-mode-menu-vc-status-keeps-quit-for-the-view ()
+  (require 'vc-status)
+  (with-temp-buffer
+    (use-local-map vc-status-mode-map)
+    (setq major-mode 'vc-status-mode)
+    (let ((state (keymap-popup--state-for-keymap (romacs-mode-menu-test--opened))))
+      (should (equal (plist-get state :exit-key) "C-g")))))
+
 (ert-deftest romacs-mode-menu-written-menus-are-whole ()
   "A written menu names each command its view binds, and no other."
   (pcase-dolist (`(,mode ,feature . ,unnamed)
                  '((package-menu-mode package) (romacs-remote-mode romacs-remote-ui)
                    (recentf-dialog-mode recentf 0 2 3 4 5 6 7 8 9) ; The list shows these.
                    (vc-log-graph-mode vc-log-graph) (vc-reflog-mode vc-reflog) (vc-review-mode vc-review)
-                   (vc-change-mode vc-change) (debugger-mode debug)
+                   (vc-change-mode vc-change) (debugger-mode debug) (backtrace-mode backtrace)
+                   (romacs-agent-limits-mode romacs-agent-limits-view)
+                   (romacs-term-attention-mode romacs-term-attention)
+                   (romacs-services-mode romacs-services-ui)
+                   (romacs-pass-menu-mode romacs-pass-menu)
+                   (romacs-authenticator-mode romacs-authenticator)
                    (romacs-agent-history-mode romacs-agent-history)))
     (require feature)
     (with-temp-buffer
@@ -394,6 +407,7 @@
             (bound (seq-filter (lambda (command) (where-is-internal command (list (current-local-map)) t))
                                (romacs-mode-menu-test--commands (current-local-map)))))
         (ert-info ((symbol-name mode))
+          (should (romacs-mode-menu--registered-major))
           (should-not (seq-difference rows bound))
           (should-not (seq-difference bound (append (mapcar #'recentf-digit-shortcut-command-name unnamed)
                                                     rows))))))))

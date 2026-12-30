@@ -385,13 +385,96 @@ The digits stand beside the files in the list; the first is here for all."
      describe-mode "Describe mode"
      quit-window "Close view")))
 
+(defun romacs-menus-views--list (title groups &optional refresh)
+  "Return the list menu TITLE with GROUPS and its REFRESH command."
+  (romacs-menus-views--map
+   title (append groups
+                 `(:group "List"
+                   romacs-list-next "Next row"
+                   romacs-list-previous "Previous row"
+                   ,(or refresh 'revert-buffer) "Refresh"
+                   describe-mode "Describe mode"
+                   quit-window "Close view"))))
+
+(defun romacs-menus-views-limits ()
+  "Return the account limits menu."
+  (romacs-menus-views--list
+   "Limits" '(:group "Account"
+              romacs-agent-limits-open "Open session"
+              romacs-agent-limits-start "Start session")
+   'romacs-agent-limits-refresh))
+
+(defun romacs-menus-views-terminals ()
+  "Return the terminal list menu."
+  (romacs-menus-views--list
+   "Terminals" '(:group "Terminal"
+                 romacs-term-attention-visit "Open terminal"
+                 romacs-term-attention-kill "Kill terminal")
+   'romacs-term-attention-refresh))
+
+(defun romacs-menus-views-services ()
+  "Return the services menu."
+  (romacs-menus-views--list
+   "Services" '(:group "Service"
+                romacs-services-connect "Connect"
+                romacs-services-close "Disconnect"
+                romacs-services-restart "Restart service")))
+
+(defun romacs-menus-views-authenticator ()
+  "Return the authenticator menu."
+  (romacs-menus-views--list
+   "Authenticator" '(:group "Account"
+                     romacs-authenticator-copy "Copy code"
+                     romacs-authenticator-reveal "Show or hide code"
+                     romacs-authenticator-add "Add account"
+                     romacs-authenticator-scan "Scan QR code")))
+
+(defun romacs-menus-views-pass ()
+  "Return the password store menu."
+  (romacs-menus-views--list
+   "Passwords" '(:group "Entry"
+                 romacs-pass-menu-visit "Copy password or toggle folder"
+                 romacs-pass-menu-copy "Copy password"
+                 romacs-pass-menu-otp "Copy one-time code"
+                 romacs-pass-menu-autotype "Type username and password"
+                 romacs-pass-menu-edit "Edit entry"
+                 romacs-pass-menu-generate "Generate password"
+                 romacs-pass-menu-insert "Add password"
+                 :group "Folder"
+                 romacs-pass-menu-open "Expand folder"
+                 romacs-pass-menu-close "Collapse folder")))
+
+(defconst romacs-menus-views--print
+  '(:group "Print"
+    backtrace-expand-ellipses "Expand \"...\""
+    backtrace-multi-line "On many lines"
+    backtrace-single-line "On one line"
+    backtrace-toggle-print-circle "Show or hide shared parts"
+    backtrace-toggle-print-gensym "Show or hide uninterned"))
+
+(defun romacs-menus-views-backtrace ()
+  "Return the backtrace menu."
+  (romacs-menus-views--map
+   "Backtrace"
+   `(:group "Frame"
+     backtrace-forward-frame "Next frame"
+     backtrace-backward-frame "Previous frame"
+     backtrace-toggle-locals "Show or hide locals"
+     backtrace-help-follow-symbol "Describe symbol"
+     abort-recursive-edit "Abort this level"
+     ,@romacs-menus-views--print
+     :group "View"
+     revert-buffer "Refresh backtrace"
+     describe-mode "Describe mode"
+     quit-window "Close view")))
+
 ;;; Debugger
 
 (defun romacs-menus-views-debugger ()
   "Return the debugger's menu."
   (romacs-menus-views--map
    "Debugger"
-   '(:group "Run"
+   `(:group "Run"
      debugger-continue "Continue"
      debugger-step-through "Step through"
      debugger-jump "Run until frame exits"
@@ -409,12 +492,7 @@ The digits stand beside the files in the list; the first is here for all."
      backtrace-forward-frame "Next frame"
      backtrace-backward-frame "Previous frame"
      debugger-list-functions "List debugged functions"
-     :group "Print"
-     backtrace-expand-ellipses "Expand \"...\""
-     backtrace-multi-line "On many lines"
-     backtrace-single-line "On one line"
-     backtrace-toggle-print-circle "Show or hide shared parts"
-     backtrace-toggle-print-gensym "Show or hide uninterned"
+     ,@romacs-menus-views--print
      :group "View"
      revert-buffer "Refresh backtrace"
      describe-mode "Describe mode")))

@@ -669,7 +669,7 @@ a file's line, the full review dashboard, or toggle a section."
 
 (romacs-mode-menu-define-default vc-status-mode-map
   "Status"
-  :description "VC status"
+  :description "VC status" :exit-key "C-g"
   :parent vc-change-files-mode-map
   :group "Stage"
   "s" ("Stage" vc-status-stage)
