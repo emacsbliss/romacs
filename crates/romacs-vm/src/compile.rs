@@ -470,3 +470,40 @@ impl Vm {
 
 #[cfg(test)]
 mod capture_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::Binding;
+
+    #[test]
+    fn expr_inner_err_rollback_restores_env_and_local_specials() {
+        let mut vm = Vm::new();
+        vm.mutator.regime.dynamic_scope = false;
+        vm.mutator.regime.defer_errors = true;
+        let mut b = Builder::new(LocalSpecials::default(), false, false);
+        let outer_reg = b.reg();
+        let x = Name::Source("x".into());
+        let a = Name::Source("a".into());
+        b.env_insert(x.clone(), Binding { reg: outer_reg, cell: false, late: false, shadow: None });
+        let form = Form::List(vec![
+            Form::Sym("let*".into()),
+            Form::List(vec![
+                Form::List(vec![Form::Sym("x".into()), Form::Int(99)]),
+                Form::List(vec![
+                    Form::Sym("a".into()),
+                    Form::List(vec![
+                        Form::Sym("progn".into()),
+                        Form::List(vec![Form::Sym("defvar".into()), Form::Sym("s".into())]),
+                        Form::Int(1),
+                    ]),
+                ]),
+            ]),
+            Form::Int(i64::MAX),
+        ]);
+        let _ = vm.expr_inner(&mut b, &form);
+        assert_eq!(b.env().get(&x).map(|binding| binding.reg), Some(outer_reg));
+        assert!(!b.env().contains_key(&a));
+        assert!(!b.local_specials().contains("s"));
+    }
+}

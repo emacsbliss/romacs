@@ -16,15 +16,16 @@ fn load_file_with(vm: &mut Vm, filename: &str, source: &str, eager: bool) -> rom
 
 #[test]
 fn defer_errors_rollback_unwinds_inner_env_and_local_specials_only_on_failure() {
-    // Test both lazy (Form::List through expr_inner with defer_errors=true)
-    // and eager (Node::V) loading regimes:
+    // Test both lazy (Form::List under defer_errors=true) and eager (Node::V)
+    // loading regimes:
     // 1. In `(let* ((x 99) (a (progn (defvar s) 1)) (nil 2)) a)`:
-    //    `(progn (defvar s) 1)` succeeds (must NOT unwind `s` on Ok), `x` and `a`
-    //    enter `env`, then `(nil 2)` fails `check_parameter()`. The enclosing
-    //    `expr_inner` rollback must restore outer `x = 10` and remove `s` from
-    //    `local_specials` so the following `(let ((s 1)) (read-s))` is lexical.
+    //    `malformed_let` rewrites the invalid `(nil 2)` binding into a valid
+    //    inner `let*` whose body signals `setting-constant`. `(progn (defvar s) 1)`
+    //    persists across the inner bindings and `expr_let`'s `restore_scope`
+    //    restores outer `x = 10` and removes `s` from `local_specials`.
     // 2. A succeeding `(progn (defvar k))` inside a `let` persists across
     //    sibling forms in that `let` and unwinds when the `let` exits.
+    // (Direct `expr_inner` Err(_) rollback at `compile.rs` is tested in `compile::tests`.)
     let source = ";;; -*- lexical-binding: t -*-\n\
         (defun read-s () (if (boundp 's) (symbol-value 's) 'unbound))\n\
         (defun read-k () (if (boundp 'k) (symbol-value 'k) 'unbound))\n\
