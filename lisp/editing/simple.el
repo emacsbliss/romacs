@@ -8091,7 +8091,7 @@ selected frame."
 If the default font is remapped (see `face-remapping-alist'), the
 function returns the width of the remapped face.
 This function uses the definition of the default face for the currently
-selected frame.  Without a font to open it is the frame's width."
+selected frame.  Without a font to open it is the frame's character width."
   (let ((default-font (face-font 'default)) info)
     (cond
      ((and (display-multi-font-p)
