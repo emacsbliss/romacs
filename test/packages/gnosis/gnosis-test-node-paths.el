@@ -139,5 +139,35 @@
       (should (equal a (gnosis-nodes--node-file-owner sym)))
       (should (equal a (gnosis-nodes--node-file-owner hard))))))
 
+(defun gnosis-test-node-paths--saved-rows ()
+  "Read all saved node and relation columns in deterministic order."
+  (mapcar (lambda (table)
+            (sqlite-select gnosis-db (format "SELECT * FROM %s ORDER BY 1,2" table)))
+          '(nodes node_tag node_links)))
+
+(ert-deftest gnosis-test-node-paths-save-matches-rebuild ()
+  "Compare real saves with a rebuild through tag, link, parent and ID changes."
+  (gnosis-test-node-paths--with-vault
+    (gnosis-nodes-db-sync t)
+    (cl-flet ((save-as (file body)
+                (with-current-buffer (find-file-noselect file)
+                  (goto-char (point-min))
+                  (search-forward "Needle ")
+                  (forward-line 1)
+                  (delete-region (point) (point-max))
+                  (insert body)
+                  (save-buffer))
+                (let ((rows (gnosis-test-node-paths--saved-rows)))
+                  (gnosis-nodes-db-sync t)
+                  (should (equal rows (gnosis-test-node-paths--saved-rows))))))
+      (let ((child "\n:PROPERTIES:\n:ID: child\n:END:\n")
+            (parent "* Tree\n:PROPERTIES:\n:ID: tree\n:END:\n"))
+        (save-as a (concat "* Bud :spring:" child "[[id:root]] [[id:root]]\n"))
+        (save-as a (concat "* Bud :summer:" child "[[id:root]] [[id:root]]\n"))
+        (save-as a (concat parent "** Leaf :summer:" child "[[id:nested]]\n"))
+        (save-as a parent)
+        (save-as b (concat "* Leaf" child "[[id:tree]]\n"))
+        (save-as a "")))))
+
 (provide 'gnosis-test-node-paths)
 ;;; gnosis-test-node-paths.el ends here
