@@ -62,5 +62,23 @@ Return (SETTLED . PROBLEMS): PARSED without the IDs others own, and
                    parsed)))
       (cons settled (nreverse problems)))))
 
+(defun gnosis-nodes--settle-journal (kept entries problems owners)
+  "Keep a journal file intact when one of its IDs is taken.
+ENTRIES are (KEY MTIME INFO), OWNERS the journal's previous (ID KEY) rows.
+Return (KEPT ENTRIES PROBLEMS) with conflicting files moved to KEPT.
+Recheck survivors since a retained file gets all its old IDs back."
+  (let ((keys (make-hash-table :test #'equal)) conflicts)
+    (dolist (key kept) (puthash key t keys))
+    (dolist (entry entries) (puthash (car entry) t keys))
+    (setq owners (seq-filter (lambda (row) (gethash (cadr row) keys)) owners))
+    (while (setq conflicts
+                 (cdr (gnosis-nodes--settle-ids
+                       (mapcar (pcase-lambda (`(,key ,_ ,info)) (cons key info)) entries)
+                       owners)))
+      (setq kept (append (mapcar #'car conflicts) kept)
+            entries (seq-remove (lambda (row) (assoc (car row) conflicts)) entries)
+            problems (append conflicts problems)))
+    (list kept entries problems)))
+
 (provide 'gnosis-nodes-settle)
 ;;; gnosis-nodes-settle.el ends here

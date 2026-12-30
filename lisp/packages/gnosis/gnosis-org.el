@@ -217,11 +217,13 @@ PARENT-TAGS are the inherited tags from ancestors."
                   headline parent-id parent-title combined-tags))))
            nil nil 'headline)))
 
-(defun gnosis-org-buffer-data (&optional data)
+(defun gnosis-org-buffer-data (&optional data journal)
   "Parse DATA in current buffer for topics & headlines.
-Extracts their ID, tags, and links."
+A JOURNAL without a file ID takes its titles from headings alone."
   (let* ((parsed-data (or data (org-element-parse-buffer)))
-         (topic-info (gnosis-org-get-data--topic parsed-data))
+         (topic-info (if (and journal (not (gnosis-org--root-id parsed-data)))
+                         (list nil (gnosis-org-get-filetags parsed-data))
+                       (gnosis-org-get-data--topic parsed-data)))
          (topic-title (nth 0 topic-info))
          (topic-tags (nth 1 topic-info))
          (topic-id (nth 2 topic-info))
@@ -287,8 +289,8 @@ When NODE-IDS is non-nil, return only IDs in that list."
               (push id matches))))
         (nreverse matches)))))
 
-(defun gnosis-org-get-buffer-info ()
-  "Parse current buffer for node data, links, and content hash.
+(defun gnosis-org-get-buffer-info (&optional journal)
+  "Parse current buffer for node data, links, and hash, or JOURNAL entries.
 The buffer must already be in `org-mode' or contain raw org text.
 Returns file data whose last two elements are the link list and
 the SHA1 hash of the buffer content."
@@ -298,8 +300,8 @@ the SHA1 hash of the buffer content."
         (delay-mode-hooks (org-mode)))
       (setq-local org-element-use-cache nil))
     (let* ((parsed-data (org-element-parse-buffer))
-           (data (gnosis-org-buffer-data parsed-data))
-           (links (gnosis-org-collect-id-links parsed-data)))
+           (data (gnosis-org-buffer-data parsed-data journal))
+           (links (unless journal (gnosis-org-collect-id-links parsed-data))))
       (append data (list links hash)))))
 
 (defconst gnosis-org--buffer-options-re

@@ -213,7 +213,7 @@ An ID given as (ID LINK) also links to the node LINK."
     (should (gnosis-get 'file 'nodes '(= id "c")))))
 
 (ert-deftest gnosis-test-node-sync-rebuild-with-journal ()
-  "A rebuild writes notes and journal together, or neither."
+  "A rebuild retries stale snapshots and sets conflicting journals aside."
   (gnosis-test-node-sync--with-vault
     (cl-flet ((day (&rest args)
                 (let ((gnosis-nodes-dir gnosis-journal-dir))
@@ -250,12 +250,12 @@ An ID given as (ID LINK) also links to the node LINK."
       (let ((gnosis-nodes-timestring nil))
         (ignore-errors (gnosis-nodes--create-file "2026/12/29" gnosis-journal-dir)))
       (should-not (file-exists-p (expand-file-name "2026" gnosis-journal-dir)))
-      ;; Two entries with one ID: the notes stay as they were too.
+      ;; A duplicate journal ID cannot stop an unrelated note deletion.
       (day "day2.org" "d")
       (gnosis-test-node-sync--remove "b.org")
-      (let ((before (gnosis-test-node-sync--index)))
-        (should-error (gnosis-nodes-db-sync t))
-        (should (equal before (gnosis-test-node-sync--index)))
+      (let ((report (gnosis-nodes-db-sync t)))
+        (should (assoc "day2.org" (plist-get report :problems)))
+        (should-not (gnosis-select 'id 'nodes '(= file "b.org")))
         (should (equal '("d" "new") (entries)))))))
 
 (ert-deftest gnosis-test-node-sync-other-turn-while-reading ()

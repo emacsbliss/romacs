@@ -464,7 +464,7 @@ Try `gnosis-nodes-db-force-sync' to resolve this" title file))
                                (lambda (node)
                                  (and (equal (plist-get node :id) id)
                                       (equal (plist-get node :title) title)))
-                               (gnosis-org-buffer-data)))
+                               (gnosis-org-buffer-data nil t)))
                     (user-error "Journal entry %s is missing from %s.  \
 Try `gnosis-nodes-db-force-sync' to resolve this" title file))))))
         (t

@@ -99,13 +99,15 @@ FILE, so an ordinary save cannot silently recreate the deleted file.")
                                 (list (expand-file-name file) gnosis-db)))))
                 (buffer-list))))
 
-(defun gnosis-nodes--file-info (file &optional buffer)
-  "Parse FILE, or the widened contents of BUFFER when non-nil."
-  (if buffer
+(defun gnosis-nodes--file-info (file &optional buffer journal)
+  "Parse FILE or its widened BUFFER, applying JOURNAL title rules if set."
+  (if (or buffer journal)
       (with-temp-buffer
-        (insert (with-current-buffer buffer
-                  (save-restriction (widen) (buffer-string))))
-        (gnosis-org-get-buffer-info))
+        (if buffer
+            (insert (with-current-buffer buffer
+                      (save-restriction (widen) (buffer-string))))
+          (insert-file-contents file))
+        (gnosis-org-get-buffer-info journal))
     (gnosis-org-get-file-info file)))
 
 (defun gnosis-nodes--attributes (file)
@@ -278,7 +280,7 @@ JOURNAL retains FILE's journal classification across physical deletion."
                       (when (or (gnosis-nodes--file-buffer journal-file)
                                 (file-exists-p journal-file))
                         (gnosis-nodes--file-info
-                         journal-file (gnosis-nodes--file-buffer journal-file)))))
+                         journal-file (gnosis-nodes--file-buffer journal-file) t))))
                  (ids (mapcar (lambda (item) (plist-get item :id))
                               (butlast journal-info 2)))
                  (owned (append explicit
@@ -396,7 +398,7 @@ If JOURNAL is non-nil, index journal entries instead of regular nodes.
 When BUFFER is non-nil, parse its widened contents instead of reading FILE.
 Signal parsing or storage errors without changing the previous index.
 Say which IDs of a note stay out because another note has them."
-  (let ((info (gnosis-nodes--file-info file buffer)))
+  (let ((info (gnosis-nodes--file-info file buffer journal)))
     (if journal
         (gnosis-nodes--update-journal
          (expand-file-name file (gnosis-nodes--journal-dir)) info)
@@ -559,7 +561,10 @@ A file without IDs is in both: its old rows go."
     (gnosis-org-with-parse-buffer
       (dolist (file files)
         (pcase-let ((`(,info . ,reason) (gnosis-nodes--read-note file live)))
-          (when info (push (gnosis-nodes--parsed file info) parsed))
+          (when info
+            (condition-case err
+                (push (gnosis-nodes--parsed file info) parsed)
+              (error (setq reason (error-message-string err)))))
           (when reason
             (push (cons (gnosis-nodes--file-key file nil) reason) problems)))))
     (cons (nreverse parsed) (nreverse problems))))
@@ -570,17 +575,28 @@ A file without IDs is in both: its old rows go."
         (gnosis-nodes--journal-dir) (gnosis-journal--configured-file)))
 
 (defun gnosis-nodes--read-journal ()
-  "Parse all journal files.  Return (KEPT . ENTRIES), ENTRIES (KEY MTIME INFO).
-KEPT are the index filenames without a file, if none is left at all: the
-journal can be unmounted."
-  (if-let* ((files (gnosis-journal--source-files)))
-      (cons nil (mapcar (lambda (file)
-                          (list (gnosis-nodes--file-key file t) (gnosis-nodes--mtime file)
-                                (gnosis-nodes--file-info file (find-buffer-visiting file))))
-                        files))
-    (list (seq-remove (lambda (key)
-                        (file-exists-p (expand-file-name key (gnosis-nodes--journal-dir))))
-                      (delete-dups (gnosis-nodes-select 'file 'journal nil t))))))
+  "Return (KEPT ENTRIES PROBLEMS) for a forced journal rebuild.
+Keep failed files and their aliases, or missing files if the journal
+is unmounted.  Each entry is (KEY MTIME INFO)."
+  (let ((files (gnosis-journal--source-files)) kept entries problems)
+    (unless files
+      (setq kept (seq-remove
+                  (lambda (key)
+                    (file-exists-p (expand-file-name key (gnosis-nodes--journal-dir))))
+                  (delete-dups (gnosis-nodes-select 'file 'journal nil t)))))
+    (dolist (file files)
+      (let ((key (gnosis-nodes--file-key file t)))
+        (condition-case err
+            (let* ((mtime (gnosis-nodes--mtime file))
+                   (info (gnosis-nodes--file-info file (find-buffer-visiting file) t)))
+              (unless (gnosis-nodes--info-ids info) (error "No ID property"))
+              (push (list key mtime info) entries))
+          (error
+           (setq kept (append (gnosis-nodes--journal-index-files file) kept))
+           (push (cons key (error-message-string err)) problems)))))
+    (gnosis-nodes--settle-journal
+     kept (nreverse entries) (nreverse problems)
+     (gnosis-nodes-select '[id file] 'journal))))
 
 (defun gnosis-nodes--index-journal (kept entries)
   "Replace the journal's rows, but those of the files KEPT, with ENTRIES."
@@ -635,7 +651,7 @@ written, if `gnosis-nodes--snapshot' is no longer SNAPSHOT."
           (gnosis-nodes--delete 'nodes `(= file ,key)))
         (prog1 (gnosis-nodes--insert-settled parsed owners)
           (when journal
-            (gnosis-nodes--index-journal (car journal) (cdr journal))))))))
+            (gnosis-nodes--index-journal (car journal) (cadr journal))))))))
 
 (defun gnosis-nodes--scan (plain)
   "Return (FILES . INDEXED), the notes there are and the index of them.
@@ -676,7 +692,7 @@ One bad note never keeps the others out."
                                    (mapcar (lambda (file) (gnosis-nodes--file-key file nil))
                                            changed))
               :removed gone
-              :problems problems)))))
+              :problems (append (nth 2 journal) problems))))))
 
 (defun gnosis-nodes--problems-text (problems)
   "Describe PROBLEMS, ((KEY . REASON) ...), in one line."
