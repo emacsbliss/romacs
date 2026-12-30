@@ -1,6 +1,6 @@
 """Schedule independent ERT hosts and remember whole-suite durations."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 import json
 import math
 import os
@@ -12,34 +12,37 @@ from threading import Event
 import time
 from typing import Callable
 
-SUCCESS = ('pass', 'skip', 'empty')
+from ert_report import SUCCESS
+
+PS_TIMEOUT = 2.0
 
 
-def descendants(root: int) -> list[int]:
-    """Live descendant PIDs of ROOT via POSIX ps (covers separate sessions on macOS)."""
-    try:
-        out = subprocess.check_output(['ps', '-eo', 'pid=,ppid='], text=True, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        return []
+def descendants(root: int, previous=()) -> list[int]:
+    """Include previously observed children still alive after reparenting."""
+    out = subprocess.check_output(['ps', '-eo', 'pid=,ppid='], text=True, errors='replace',
+                                  stderr=subprocess.DEVNULL, timeout=PS_TIMEOUT)
     children: dict[int, list[int]] = {}
+    live = set()
     for line in out.splitlines():
         parts = line.split()
         if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-            children.setdefault(int(parts[1]), []).append(int(parts[0]))
-    found, stack = [], [root]
+            pid, parent = map(int, parts)
+            children.setdefault(parent, []).append(pid)
+            live.add(pid)
+    found = dict.fromkeys(pid for pid in previous if pid in live)
+    stack = [root, *found]
     while stack:
         for child in children.get(stack.pop(), ()):
-            found.append(child)
-            stack.append(child)
-    return found
+            if child not in found:
+                found[child] = None
+                stack.append(child)
+    return list(found)
 
 
 def tagged(tag: str) -> list[int]:
     """PIDs carrying ROMACS_ERT_RUN=TAG via BSD/procps ps ewwx (catches reparented orphans)."""
-    try:
-        out = subprocess.check_output(['ps', 'ewwx'], text=True, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        return []
+    out = subprocess.check_output(['ps', 'ewwx'], text=True, errors='replace', stderr=subprocess.DEVNULL,
+                                  timeout=PS_TIMEOUT)
     marker, me, found = f'ROMACS_ERT_RUN={tag}', os.getpid(), []
     for line in out.splitlines():
         if marker in line:
@@ -59,19 +62,46 @@ def _alive(pid: int) -> bool:
         return True
 
 
-def end_tree(process: subprocess.Popen, tag: str = '') -> None:
-    """Terminate PROCESS's group and any separate-session descendants on non-Linux hosts."""
-    seen = descendants(process.pid) + (tagged(tag) if tag else [])
+class ChildWatch:
+    """Keep the last live snapshot, avoiding stale PIDs from long-finished children."""
+
+    def __init__(self):
+        self.pids: list[int] = []
+        self.warnings: set[str] = set()
+
+    @contextmanager
+    def scan(self, name):
+        try:
+            yield
+        except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as error:
+            self.warnings.add(f'ps scan for {name} failed: {error}')
+
+    def poll(self, pid: int) -> None:
+        with self.scan('descendants'):
+            self.pids = descendants(pid, self.pids)
+
+    def collect_tagged(self, tag: str) -> None:
+        if tag:
+            with self.scan('tagged children'):
+                self.pids.extend(tagged(tag))
+
+
+def end_tree(process: subprocess.Popen, tag: str = '', watch: ChildWatch | None = None) -> list[str]:
+    """Terminate PROCESS's group and separate sessions, returning cleanup warnings.
+    Without Linux's subreaper, a detached child that clears ROMACS_ERT_RUN before any poll can escape.
+    """
+    watch = watch or ChildWatch()
+    watch.poll(process.pid)
+    watch.collect_tagged(tag)
     with suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGKILL)
     if process.returncode is None:
-        seen.extend(descendants(process.pid))
+        watch.poll(process.pid)
         with suppress(ProcessLookupError, PermissionError):
             process.kill()
         process.wait()
-    if tag:
-        seen.extend(tagged(tag))
-    targets = list(dict.fromkeys(reversed(seen)))
+    watch.collect_tagged(tag)
+    targets = list(dict.fromkeys(reversed(watch.pids)))
     for pid in targets:
         with suppress(ProcessLookupError, PermissionError):
             os.kill(pid, signal.SIGKILL)
@@ -80,6 +110,9 @@ def end_tree(process: subprocess.Popen, tag: str = '') -> None:
         targets = [pid for pid in targets if _alive(pid)]
         if targets:
             time.sleep(0.01)
+    if remaining := [pid for pid in targets if _alive(pid)]:
+        watch.warnings.add(f'descendant PIDs still alive after cleanup deadline: {remaining}')
+    return sorted(watch.warnings)
 
 
 def default_jobs() -> int:
@@ -152,28 +185,3 @@ def dispatch(jobs: int, files: list[Path], order: list[int], run: Callable,
                 results[pending[future]] = result
                 report(result)
     return [result for result in results if result is not None]
-
-
-def json_summary(results, args, files, counts, elapsed, slow, code, caught, fault,
-                 shown, nothing, prefix):
-    completed = {r['path'] for r in results}
-    unstarted = [str(shown(p)) for p in files if p not in completed]
-    rows, failures = [], []
-    for result in results:
-        path = str(shown(result['path']))
-        row = dict(file=path, counts={k: result[k] for k in nothing})
-        row.update({k: result[k] for k in ('status', 'reason', 'elapsed', 'log') if k in result})
-        if result['status'] not in SUCCESS and 'log' not in row:
-            tail = '\n'.join(l for l in result.get('output', '').split('\n') if not l.startswith(prefix)).strip()
-            if tail:
-                row['output'] = tail[-4000:]
-        rows.append(row)
-        failures.extend(dict(file=path, **item) for item in result.get('failures', ()))
-    verdict = {0: 'passed', 1: 'failed', 2: 'incomplete'}.get(code, 'interrupted')
-    if code == 2 and not fault:
-        fault = next((r['reason'] for r in results if r.get('log_error')), None)
-    return dict(verdict=verdict, exit=code, partial=bool(caught or unstarted), reason=fault, counts=counts, elapsed=elapsed,
-                selected_files=len(files), completed_files=len(rows), files=rows, failures=failures,
-                unstarted_files=unstarted,
-                module_files=getattr(args, 'module_files', {}),
-                slow=[dict(file=str(shown(p)), test=name, cpu=cpu) for cpu, name, p in slow])
