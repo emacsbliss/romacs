@@ -233,6 +233,37 @@ texts of its toast at the first key and of its card, nil for none."
       (should (string-match-p "\\`Pick one (y[^…]*…\\(?:.\\|\n\\)*y · n · q · C-h" (car said)))
       (should (rmc--says-p (or (nth 1 said) "") question)))))
 
+(defun rmc-help-form-tests--boxes ()
+  "The boxes of the card that shows and of its question, and the card's text."
+  (when-let* ((card (seq-find (lambda (layer) (eq (plist-get layer :kind) 'card)) (romacs-layers))) (root (romacs-chrome-root-frame)))
+    (list (romacs-layer--box (romacs-layer--frame-of (plist-get card :buffer) root)) (car (rmc--boxes root)) (car (rmc-tests--cards)))))
+
+;; Red when a question and its help have two widths, an empty row between them or a line twice.
+(ert-deftest rmc-question-and-its-help-have-one-outline ()
+  (let ((map (current-global-map)) (read (symbol-function 'read-key)) (noninteractive nil) (help-char ?\C-h) (rmc-tests--rows 60)
+        (read-char-choice-use-read-key t) (y-or-n-p-use-read-key t) (rmc-tests--asker #'read-string) asker seen)
+    (define-key map [f9] (lambda () (interactive) (apply asker)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(50 . 30)))
+                  ((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 80 200 50)))
+                  ((symbol-function 'read-key)
+                   (lambda (&rest args)
+                     (push (cons (substring-no-properties (nth 1 (car romacs-layer--toasts))) (rmc-help-form-tests--boxes)) seen)
+                     (apply read args))))
+          (pcase-dolist (`(,help-form . ,question)
+                         `((nil read-multiple-choice "Use it?" ((?y "yes" "Load the newer text of the list") (?n "no" "Keep the copy in memory"))
+                                "A newer revision of the reading list is on disk.")
+                           ("It loads the newer text of the list, which is on disk." y-or-n-p "Use it?")))
+            (setq asker question seen nil)
+            (rmc-tests--ask [f9 ?? ?n ?\r] "Name?")
+            (pcase-let ((`((,said ,card ,asks ,text) (,alone . ,_)) seen))
+              (should (equal (list (car card) (nth 2 card)) (list (car asks) (nth 2 asks))))
+              (should (string-prefix-p "Use it?" said))
+              (should-not (seq-some #'string-blank-p (split-string said "\n")))
+              (should-not (string-search "Use it?" text))
+              (should (<= (length (split-string said "\n")) (length (split-string alone "\n")))))))
+      (define-key map [f9] nil))))
+
 ;; Red when the help of a question that the minibuffer cuts does not say it.
 (ert-deftest rmc-help-form-says-the-question-that-the-minibuffer-cuts ()
   (let ((help-form "Within") (help-char ?\C-h) (noninteractive nil) (rmc-tests--rows 60) (max-mini-window-height 2)

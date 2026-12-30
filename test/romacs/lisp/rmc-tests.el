@@ -218,15 +218,16 @@ and after a question within; the prompt stays whole."
               ((symbol-function 'romacs-layer-question)
                (lambda (text) (when text (push (rmc-tests--plain text) asked)) (funcall question text))))
       (rmc-tests--ask [?? ?z ?n] "Use this command?" rmc-tests--disabled)
+      (setq asked `(,(nth 1 asked) ,(car asked) ,(car (last asked))))
       (rmc-tests--ask [?z ?n] long rmc-tests--disabled))
-    ;; By a card the question alone, each time in as many columns and rows.
-    (pcase-let ((`(,full ,alone ,refused ,cut ,marked) (nreverse asked)))
+    ;; By a card the question alone, in no row more, each time in as many columns.
+    (pcase-let ((`(,marked ,cut ,alone ,refused ,full) asked))
       (should (equal (mapcar #'string-trim-right (list full alone cut)) (list bare "Use this command?" "Lecture.org has changes. Close it\nnow?  n · y · SPC · ! · ? help")))
-      (should (string-match-p "\\`Use this command\\? +[^ ]\n \\'" refused))
+      (should (string-match-p "\\`Use this command\\? +[^ ]\\'" refused))
       (should (string-match-p "help +[^ ] *\\'" marked))
       (pcase-dolist (`(,one . ,other) `((,full . ,alone) (,full . ,refused) (,cut . ,marked)))
-        (should (= (rmc--widest (split-string one "\n")) (rmc--widest (split-string other "\n"))))
-        (should (= (length (split-string one "\n")) (length (split-string other "\n"))))))))
+        (should (= (rmc--widest (split-string one "\n")) (rmc--widest (split-string other "\n")))))
+      (should (= (length (split-string cut "\n")) (length (split-string marked "\n")))))))
 
 (defconst rmc-tests--questions
   '(("Restore a revision?" ((?r "restore") (?v "view") (?c "cancel")))
@@ -368,7 +369,7 @@ minibuffer, also after a refused key, and the help says it whole."
                 (dolist (state states)
                   (should (cut-p (nth 3 state) (car (nth 2 state)))))
                 ;; The card's rows break inside the name.
-                (should (string-prefix-p (concat "File" name "islarge") (replace-regexp-in-string "[ \n]" "" (car (nth 2 (nth 1 states)))))))
+                (should (string-search (concat "File" name "islarge") (replace-regexp-in-string "[ \n]" "" (car (nth 2 (nth 1 states)))))))
               (setq toast t)
               (ask [f9 ?? ?z ?n ?a])
               (should asked)

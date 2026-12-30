@@ -72,8 +72,8 @@
     (let* ((steps (cl-loop for i from 1 to 14 collect (format "  at step%d (file%d.js:%d)" i (* 7 i) (* 31 i))))
            (trace (concat "Provider error:\n" (string-join steps "\n") "\nRetry?")))
       (cl-loop for rows from 4 to 12 for lines = (said trace 60 rows)
-               do (should (member "…" lines))
-               do (dolist (line lines) (should (or (member line steps) (string-match-p "\\`\\(?:Provider error:\\'\\|…\\'\\|Retry\\? \\)" line))))))
+               do (should (string-match-p "\n… [0-9]+ more\nRetry" (string-join lines "\n")))
+               do (dolist (line lines) (should (or (member line steps) (string-match-p "\\`\\(?:Provider error:\\'\\|… [0-9]+ more\\'\\|Retry\\? \\)" line))))))
     ;; The outer lines are cut where they are, also with none between them.
     (let ((two "Delete prod/2026/december/billing/items.db\n       test/2026/december/billing/cache.db?"))
       (pcase-let ((`(,above ,below) (said two 42 2)))
@@ -271,8 +271,8 @@
                    '(minibuffer-prompt (:inherit default :weight normal) (:inherit default :weight normal) minibuffer-prompt)))))
 
 ;; Red when a line wider than the box is left out whole, and rows stay empty.
-(ert-deftest rmc-tall-question-keeps-the-ends-of-long-lines ()
-  "In rows of their own, whatever is left out between them."
+(ert-deftest rmc-tall-question-keeps-the-start-of-a-long-line ()
+  "In rows of its own, whatever is left out after it."
   (let ((word (lambda (letter length) (substring (mapconcat (lambda (n) (format "%c%d" letter n)) (number-sequence 1 length) " ") 0 length))))
     (pcase-dolist (`(,count . ,length) '((2 . 900) (3 . 500) (2 . 300)))
       (let* ((lines (cl-loop for i below count collect (funcall word (+ ?a i) length)))
@@ -280,13 +280,16 @@
         (should (length= said 9))
         (should (equal (car said) "Provider error:"))
         (should (string-prefix-p (cadr said) (car lines)))
-        (should (string-suffix-p (nth 7 said) (car (last lines))))
+        (should (string-search (string-remove-suffix "…" (nth 5 said)) (car lines)))
+        ;; One that the room has all of is whole.
+        (should (string-suffix-p (if (= length 300) (car (last (split-string (car lines)))) "…") (nth 6 said)))
+        (should (equal (nth 7 said) (format "… %d more" (1- count))))
         (should (string-prefix-p "Retry? " (nth 8 said)))
         ;; No row has words of two lines.
         (dolist (row said) (should-not (string-match-p "a[0-9]+ .*[bc][0-9]\\|b[0-9]+ .*c[0-9]" row))))))
   ;; In a toast, of two rows, an end that needs less leaves its rest to the other.
-  (pcase-dolist (`(,question . ,rows) '(("Provider error:\nOne thing.\nAnother.\nRetry?" "Provider error:…" "Retry? ")
-                                        ("Mail\nOne thing.\nAnother.\nSend it with no subject?" "Mail…" "Send it with no subject? ")))
+  (pcase-dolist (`(,question . ,rows) '(("Provider error:\nOne thing.\nAnother.\nRetry?" "Provider error: … 2 more" "Retry? ")
+                                        ("Mail\nOne thing.\nAnother.\nSend it with no subject?" "Mail … 2 more" "Send it with no subject? ")))
     (should (cl-every #'string-prefix-p rows (split-string (rmc--question question '((?y "yes") (?n "no")) '(37 2)) "\n")))))
 
 (defmacro rmc-card-tests--painted (&rest body)

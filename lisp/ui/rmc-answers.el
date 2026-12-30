@@ -134,8 +134,8 @@ HOW is as in `rmc--question'."
 (defun rmc--question (prompt choices &optional room how)
   "PROMPT, the keys and names of CHOICES and the key of the help, if any.
 In ROOM, (COLUMNS ROWS . MORE) as `rmc--fits-p' takes it, they are in rows
-\(`rmc--lay-out').  Where it does not hold them all PROMPT gives up its
-middle, whatever is said: the text cursor after it stays.
+\(`rmc--lay-out').  Where it does not hold them all PROMPT is cut
+\(`rmc--cut'), whatever is said: the text cursor after it stays.
 Without ROOM they are in one.  HOW is what a card leaves to
 say: `alone' no key, `named' all but the help's, `keys' those without names, or
 `full', the default."
@@ -149,16 +149,11 @@ say: `alone' no key, `named' all but the help's, `keys' those without names, or
     (rmc--dress question)
     (if (not columns)
         (concat question " " (propertize " " 'cursor t) (car (rmc--item-rows (caar (rmc--ways choices how)) most-positive-fixnum)))
-      (let* ((wide (min (string-width question) (* columns rows)))
-             (fitted (lambda (cut) (funcall cut (rmc--most (lambda (width) (apply #'rmc--fits-p (funcall lay (funcall cut width) 'full) columns rows more)) wide))))
-             (said (funcall fitted (lambda (width) (rmc--cut question width columns)))))
-        ;; Two lines alone of more: each has the room that the other leaves.
-        (when (and (string-match-p "\\`[^\n]*\n[^\n]*\\'" said) (string-match-p "\n[^\n]*\n" question))
-          (setq said (funcall fitted (lambda (width) (rmc--cut-to-ends question width)))))
-        (let ((laid (funcall lay said how)))
-          (if (rmc--hides-p laid prompt choices)
-              (rmc--question prompt `((help ,(cadr (assq 'help choices)) . t) . ,choices) room how)
-            laid))))))
+      (let* ((fits (lambda (text) (apply #'rmc--fits-p (funcall lay text 'full) columns rows more)))
+             (laid (funcall lay (rmc--cut question (* columns rows) fits) how)))
+        (if (rmc--hides-p laid prompt choices)
+            (rmc--question prompt `((help ,(cadr (assq 'help choices)) . t) . ,choices) room how)
+          laid)))))
 
 (defun rmc--question-in (room prompt choices how)
   "PROMPT and CHOICES as `rmc--question' has them in ROOM and HOW.

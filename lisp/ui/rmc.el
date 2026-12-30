@@ -203,15 +203,16 @@ That is `help-form', and PROMPT where ASKED, as its toast says it, is cut."
   "Ask ASKED with TEXT in a card by it, and return the key that answers.
 HELPS turn its pages, which name the first.
 ASKED is a string of this question alone, as `rmc--put-toast' takes it: PROMPT,
-which the card says whole where that is cut."
-  (let* (gone key
+of which the card says what is cut there.  By the card it is as wide as that."
+  (let* ((alone asked) gone key
          (say (lambda (how &optional refused)
                 (if (eq refused 'under) (when (rmc--take-toast asked) (setq gone t) nil)
                   (let ((back gone))
-                    (when (or gone (not how) (eq asked romacs-layer--question)) (setq gone nil) (rmc--put-toast asked asked how))
+                    (when (or gone (not how) (eq asked romacs-layer--question))
+                      (setq gone nil asked (rmc--put-toast (cond ((consp how) (rmc--sized alone (cdr how) 1)) ((memq how '(nil same)) asked) (alone))
+                                                           asked how)))
                     (unless (and back (eq how 'same))
-                      ;; Cut there, the card says it whole.
-                      (with-local-quit (if (rmc--told-p asked prompt) asked ""))))))))
+                      (with-local-quit (if (rmc--told-p asked prompt) prompt asked))))))))
     (rmc--ask-by-help
      `(,prompt nil . ,text) " *Char Help*" (car helps) say
      (lambda (show)
@@ -537,13 +538,13 @@ Usage example:
     (unwind-protect (save-match-data (save-excursion (recursive-edit)))
       (when (rmc--card-p) (romacs-layer-toast-hide-text rmc--edit-said)))))
 
-(defun rmc--sized (text full)
-  "TEXT with blanks to the columns and rows of FULL, before a refusal in it."
-  (let* ((lines (split-string text "\n")) (rows (split-string full "\n"))
-         (columns (max 0 (- (rmc--widest rows) (rmc--widest (last lines)))))
+(defun rmc--sized (text columns rows)
+  "TEXT with blanks to COLUMNS and ROWS, before a refusal in it."
+  (let* ((lines (split-string text "\n"))
+         (columns (max 0 (- columns (rmc--widest (last lines)))))
          (at (or (text-property-any 0 (length text) 'rmc-gap t text) (length text))))
     (concat (substring text 0 at) (make-string columns ?\s) (substring text at)
-            (string-join (make-list (max 0 (- (length rows) (length lines))) "\n ")))))
+            (string-join (make-list (max 0 (- rows (length lines))) "\n ")))))
 
 (defun rmc--put-toast (text &optional asked how)
   "Ask TEXT in the toast of the question asked, and return it, or ASKED.
@@ -561,15 +562,17 @@ With HOW it is only drawn again: a message since, maybe a prompt, stays."
   text)
 
 (defun rmc--lay-in-toast (prompt choices how refused)
-  "PROMPT and CHOICES, laid out for a toast: (SAID . TEXT), TEXT of its full size.
-HOW is as in `rmc--question' and REFUSED as in `rmc--refuse'."
-  (let* ((room (rmc--card-p)) (rooms (if room (rmc--toast-rooms) '(nil)))
-         (full (or (seq-some (lambda (room) (let ((full (rmc--question prompt choices room))) (and (rmc--says-p full prompt) full))) (butlast rooms))
-                   (rmc--question-in (car (last rooms)) prompt choices nil)))
-         (rows (split-string full "\n"))
-         (laid (if (and room (not (memq how '(nil full)))) (rmc--question-in (list (rmc--widest rows) (length rows)) prompt choices how) full))
-         (said (rmc--refuse laid refused)))
-    (cons said (if room (rmc--sized said full) (copy-sequence said)))))
+  "PROMPT and CHOICES, laid out for a toast: (SAID . TEXT), TEXT of its size.
+That is of the question with all it says, but by a card as many rows as it has.
+HOW is as in `rmc--card' and REFUSED as in `rmc--refuse'."
+  (pcase-let* ((`(,how . ,wide) (if (consp how) how (list how)))
+               (room (rmc--card-p)) (rooms (if room (rmc--toast-rooms) '(nil)))
+               (full (or (seq-some (lambda (room) (let ((full (rmc--question prompt choices room))) (and (rmc--says-p full prompt) full))) (butlast rooms))
+                         (rmc--question-in (car (last rooms)) prompt choices nil)))
+               (rows (split-string full "\n")) (columns (max (or wide 0) (rmc--widest rows))) (by-card (and room (not (memq how '(nil full)))))
+               (laid (if by-card (rmc--question-in (list columns (length rows)) prompt choices how) full))
+               (said (rmc--refuse laid refused)))
+    (cons said (if room (rmc--sized said columns (if by-card 1 (length rows))) (copy-sequence said)))))
 
 (defun rmc--take-toast (asked)
   "Take down the toast of ASKED, a question's very string, and return if it was up."
@@ -577,9 +580,9 @@ HOW is as in `rmc--question' and REFUSED as in `rmc--refuse'."
 
 (defun rmc--say-in-toast (prompt choices)
   "A function that asks PROMPT and CHOICES in a toast, as in `rmc--card'.
-A toast that shrank could move: it keeps the size of the full question.  When
-the read calls it this is the question asked, whatever was asked or searched
-in a recursive edit.  Else it is only laid out again, if it is still asked.
+When the read calls it this is the question asked, whatever was asked or
+searched in a recursive edit.  Else it is only laid out again, if it is still
+asked.
 REFUSED `under' takes its toast down, which is back once nothing is over it:
 as it was, and laid out if its room changed then."
   (let (asked gone (now 'full))

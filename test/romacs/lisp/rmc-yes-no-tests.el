@@ -168,8 +168,9 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
       (should (equal (funcall shown said) (concat question "|y Yes · n No"))))
     (let ((said (funcall ask [f8 ?\C-h f8 ?y] 4 question '("Yes" . act) '("No" . skip))))
       (should (eq (car said) 'act))
-      (should (string-match-p "\\`Server wants to:\n\\(?:.\\|\n\\)*…\\(?:.\\|\n\\)*Proceed\\? *|y Yes · n No · C-h\\(?: help\\)?\\'" (funcall shown said)))
-      (should (string-search files (car (nth 2 (nth 1 (nth 2 said)))))))
+      (should (string-match-p "\\`Server wants to:\n  Delete `01.txt'\n… 11 more\nProceed\\? *|y Yes · n No · C-h\\(?: help\\)?\\'" (funcall shown said)))
+      ;; What is left out there, and that alone.
+      (should (equal (substring-no-properties (car (nth 2 (nth 1 (nth 2 said))))) (substring files (1+ (string-search "\n" files))))))
     ;; Answers whose names have no room are told by the help.
     (let ((said (funcall ask [f8 ?\C-h f8 ?d] 1 "Unsaved" '("Keep all of the changes" . keep) '("Discard all of the changes" . discard)
                          '("Look at the changes" . look))))
@@ -178,8 +179,6 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
       (should (string-search "Discard all of the changes" (rmc-tests--plain (car (nth 2 (nth 1 (nth 2 said))))))))
     (should (eq (car (funcall ask [?\C-g] 4 question '("Yes" . act))) 'quit))))
 
-(provide 'rmc-yes-no-tests)
-;;; rmc-yes-no-tests.el ends here
 ;; Red when the wide blanks of a Chinese question are marked as if mistyped.
 (ert-deftest rmc-question-draws-its-text-in-its-own-colour ()
   (let ((marks (lambda () (mapcar (lambda (buffer) (buffer-local-value 'nobreak-char-display buffer))
@@ -196,3 +195,5 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
     ;; In a plain prompt they are still marked: what is typed there can be a mistake.
     (should (default-value 'nobreak-char-display))))
 
+(provide 'rmc-yes-no-tests)
+;;; rmc-yes-no-tests.el ends here
