@@ -62,19 +62,21 @@ which wins whichever comes first."
   "Fit KEYS as in `romacs-key-hints' in ROOM columns, labels in FACE.
 Reserve the last key for the menu, dropping other actions from the end."
   (let* ((face (or face 'romacs-ui-muted))
-         (menu (romacs-key-hints (last keys) face))
+         (menu (romacs-key-hints (last keys) face room))
          (gap (propertize " · " 'face face))
          (limit (and room (- room (string-width menu) (if (equal menu "") 0 3))))
          (actions (romacs-key-hints (butlast keys) face limit)))
     (string-join (delete "" (list actions (propertize menu 'romacs-pane-reserve t))) gap)))
 
 ;;;###autoload
-(defun romacs-view-keys-after (prefix keys)
+(defun romacs-view-keys-after (prefix keys &optional all)
   "PREFIX, then those of KEYS that fit after it, the menu's the last to go.
 For the local header of a view that says more than its keys, or whose keys
-change with what it shows.  With no menu, a command no key runs stands for it."
-  (concat prefix (romacs-view-keys-hints (append keys (or romacs-view-keys-menu '(romacs-view-keys-no-menu)))
-                                          (max 0 (- (window-width) (string-width prefix))))))
+change with what it shows.  With ALL, leave fitting to the pane header."
+  (let ((room (unless all
+                (max 0 (- (window-width (unless (eq (window-buffer) (current-buffer)) (get-buffer-window)))
+                          (string-width prefix))))))
+    (concat prefix (romacs-view-keys-hints (append keys (or romacs-view-keys-menu '(romacs-view-keys-no-menu))) room))))
 
 (defvar compilation-locs)
 

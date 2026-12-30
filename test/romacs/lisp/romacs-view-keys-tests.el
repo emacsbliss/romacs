@@ -132,11 +132,53 @@
             (should (string-suffix-p "? keys" line))
             (should (<= (string-width line) 42))))))))
 
+(ert-deftest romacs-view-keys-status-keeps-repository-before-actions ()
+  (require 'vc-status)
+  (with-temp-buffer
+    (vc-status-mode)
+    (dolist (name '("a" "ui-lang-b2r3-menus"))
+      (let* ((root (concat "/tmp/" name "/"))
+             (data (list :branch name :ahead 4 :files '((:file "x" :section unstaged :added 120 :deleted 34))))
+             (before (vc-status-render-header-line root data nil nil nil (romacs-view-keys-after " · " nil))))
+        (setq vc-change--change (vc-change--make :root root :backend-name 'Git) vc-status--data data)
+        (let ((after (vc-status--header-line)))
+          (cl-flet ((fit (line width)
+                      (while (and (> (string-width line) width) (get-text-property 0 'romacs-header-narrower line))
+                        (setq line (get-text-property 0 'romacs-header-narrower line)))
+                      (substring-no-properties line)))
+            (cl-loop for width from 20 to 120 do
+                     (let ((was (fit before width)) (now (fit after width)))
+                       (ert-info ((format "%s at %d" name width))
+                         (should (string-prefix-p (string-remove-suffix " · ? keys" was) now))
+                         (should (string-suffix-p "? keys" now)))))))))))
+
+(ert-deftest romacs-view-keys-status-stage-needs-files ()
+  (require 'vc-status)
+  (with-temp-buffer
+    (vc-status-mode)
+    (dolist (section '(nil staged untracked unstaged conflict))
+      (setq vc-status--data (list :branch "main" :files (and section (list (list :file "x" :section section)))))
+      (should (eq (not (null (string-search "s stage" (vc-status--header-line))))
+                  (not (memq section '(nil staged))))))))
+
+(ert-deftest romacs-view-keys-status-refresh-in-another-window ()
+  (require 'vc-status)
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (vc-status-mode)
+      (setq vc-status--data '(:branch "main" :files ((:file "x" :section unstaged))))
+      (set-window-buffer (split-window-right 25) (current-buffer))
+      (vc-status--show-header-line)
+      (should (string-search "s stage" header-line-format))
+      (should (string-search "s stage" (romacs-view-keys-after "Working tree · " '((vc-status-stage . "stage"))))))))
+
 (ert-deftest romacs-view-keys-status-follows-stage-binding ()
   (require 'vc-status)
   (with-temp-buffer
     (vc-status-mode)
     (use-local-map (copy-keymap (current-local-map)))
+    (setq vc-status--data '(:branch "main" :files ((:file "x" :section unstaged))))
     (vc-status--show-header-line)
     (should (string-search "s stage" header-line-format))
     (keymap-local-unset "s")

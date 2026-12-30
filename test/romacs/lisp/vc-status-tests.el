@@ -326,7 +326,7 @@ that holds the git whose command line has the word `hold' names, until
         (hold "status")
         (vc-status-refresh)
         (wait (lambda () (and vc-status--slow (equal (held) "status") (not (vc-status-worktrees-busy-p)))))
-        (should (string-suffix-p "... · RET visit · s stage · ? keys" header-line-format))
+        (should (string-suffix-p "... · RET visit · ? keys" header-line-format))
         (rename-file (directory-file-name root) moved)
         (unwind-protect (should-error (vc-status-refresh))
           (rename-file moved (directory-file-name root)))
@@ -1906,7 +1906,7 @@ rows of the old width: the next resize fits them."
                                     (list :section 'unstaged :file "a.el" :added 2 :deleted 0)
                                     (list :section 'conflict :file "b.el" :added 0 :deleted 4))))
            (expected (vc-status-render-header-line "/tmp/vc-status-cache/" data nil nil nil
-                                                  (romacs-view-keys-after (propertize " · " 'face 'romacs-ui-muted) vc-status--hints))))
+                                                  (vc-status--hint-forms t))))
       (cl-letf (((symbol-function 'vc-change-fingerprint) (lambda (entry _root) entry))
                 ((symbol-function 'vc-status-render-tree-summary-data)
                  (lambda (d) (setq calls (1+ calls)) (funcall orig d))))

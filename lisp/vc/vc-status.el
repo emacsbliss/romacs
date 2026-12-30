@@ -115,16 +115,20 @@ Recent commits exclude commits already listed in Unpushed."
       (vc-status--cache-tree-summary vc-status--data))
     (cddr vc-status--tree-summary)))
 
-(defconst vc-status--hints
-  '((vc-status-visit . "visit") (vc-status-stage . "stage")))
+(defun vc-status--hint-forms (stageable)
+  "Header suffixes from the menu alone up to Stage when STAGEABLE."
+  (let ((gap (propertize " · " 'face 'romacs-ui-muted))
+        (keys `((vc-status-visit . "visit") ,@(when stageable '((vc-status-stage . "stage"))))))
+    (cl-loop for n from 0 to (length keys)
+             collect (romacs-view-keys-after gap (take n keys) t))))
 
 (defun vc-status--header-line ()
   "Compute the persistent status header line, the menu's key its end."
-  (vc-status-render-header-line (vc-status--root) vc-status--data
-                                (vc-status-worktrees-summary)
-                                (or vc-status--reading (vc-status-worktrees-busy-p))
-                                (vc-status--tree-summary)
-                                (romacs-view-keys-after (propertize " · " 'face 'romacs-ui-muted) vc-status--hints)))
+  (let ((tree (vc-status--tree-summary)))
+    (vc-status-render-header-line
+     (vc-status--root) vc-status--data (vc-status-worktrees-summary)
+     (or vc-status--reading (vc-status-worktrees-busy-p)) tree
+     (vc-status--hint-forms (plist-get tree :stageable)))))
 
 (defvar-local vc-status--header-keys nil
   "Key hint generation of the displayed status header.")

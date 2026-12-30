@@ -499,6 +499,13 @@ SAY takes how it is said, of PROMPT and CHOICES."
                   (should (= (nth 3 (romacs-layer--toast-area)) pane))
                   (should (<= (nth 3 box) pane))
                   (should (= (nth 2 box) (- (frame-native-width) 8 12)))
+                  (let ((romacs-layer--question "Continue?"))
+                    (unwind-protect
+                        (progn
+                          (romacs-layer-toast romacs-layer--question)
+                          (should (frame-visible-p frame))
+                          (should (> (nth 3 (romacs-layer--box frame)) pane)))
+                      (romacs-layer--toast-time-up (caar romacs-layer--toasts))))
                   (setq pane 60)
                   (should (= (nth 3 (romacs-layer--toast-area)) (* 4 plain)))
                   (setq pane 84)))

@@ -502,14 +502,19 @@ size, a place), when FRAME is the root frame and where they go moved."
 
 (defun romacs-layer--toast-stack ()
   "Stack toasts from the top right, question first, then newest.
-A toast past the bottom waits hidden.  The question can extend as far
-as the native window allows."
-  (pcase-let* ((root (romacs-chrome-root-frame))
-               (cw (frame-char-width root))
-               ((and area `(,_ ,area-top ,right ,bottom ,most)) (romacs-layer--toast-area))
-               (margin 12) (gap 8) (top (+ area-top margin)))
+If the pane would hide an error, use the whole frame."
+  (let ((root (romacs-chrome-root-frame)) (area (romacs-layer--toast-area)))
     (romacs-layer--toast-hooks romacs-layer--toasts)
     (setq romacs-layer--toast-placed (cons root (cons area romacs-layer--toasts)))
+    (when (romacs-layer--toast-place root area)
+      (let ((romacs-layer-toast-position 'frame))
+        (romacs-layer--toast-place root (romacs-layer--toast-area))))))
+
+(cl-defun romacs-layer--toast-place (root area)
+  "Place toasts in AREA of ROOT.  Return t if an error needs the frame."
+  (pcase-let* ((`(,_ ,area-top ,right ,bottom ,most) area)
+               (cw (frame-char-width root))
+               (margin 12) (gap 8) (top (+ area-top margin)))
     (dolist (toast (append (seq-filter #'romacs-layer--question-p romacs-layer--toasts)
                            (seq-remove #'romacs-layer--question-p romacs-layer--toasts)))
       (let* ((frame (romacs-layer--frame (car toast) root))
@@ -536,7 +541,9 @@ as the native window allows."
           (setq top (nth 1 (romacs-layer--clamp 0 top width height border root))))
         (set-frame-position frame (- right width (* 2 border) margin) top)
         (if (and (> (+ top height (* 2 border)) bottom) (not (romacs-layer--question-p toast)))
-            (when (frame-visible-p frame) (make-frame-invisible frame))
+            (if (and face (eq romacs-layer-toast-position 'window))
+                (cl-return-from romacs-layer--toast-place t)
+              (when (frame-visible-p frame) (make-frame-invisible frame)))
           ;; A new toast shows above every other layer, the panel too.
           (unless (frame-visible-p frame) (make-frame-visible frame) (raise-frame frame)))
         (setq top (+ top height (* 2 border) gap))))))
