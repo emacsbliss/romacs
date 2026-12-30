@@ -300,7 +300,7 @@ Then call DONE, if given, with the error or nil."
   (romacs-mail-home--fetch-mail done))
 
 (romacs-mode-menu-define-default romacs-mail-home-mode-map
-  "Mail" :description "Mail" :exit-key "C-g"
+  "Mail" :description "Mail" :exit-key keymap-popup-cancel-with-q
   :parent special-mode-map
   :group "Navigate"
   "RET" ("Open search or tag" romacs-page-open)
@@ -315,13 +315,13 @@ Then call DONE, if given, with the error or nil."
   :group "Actions"
   "m" ("Compose" romacs-mail-compose)
   "g" ("Refresh" romacs-mail-home-refresh)
-  "U" ("Sync" romacs-mail-sync)
+  "G" ("Sync" romacs-mail-sync)
   "?" ("Keys" romacs-mail-home-help)
   "q" ("Close view" quit-window))
 (put 'romacs-mail-home-refresh :advertised-binding [?g])
-(put 'romacs-mail-sync :advertised-binding [?U])
+(put 'romacs-mail-sync :advertised-binding [?G])
 (keymap-set romacs-mail-home-mode-map "=" #'romacs-mail-home-refresh)
-(keymap-set romacs-mail-home-mode-map "G" #'romacs-mail-sync)
+(keymap-set romacs-mail-home-mode-map "U" #'romacs-mail-sync)
 
 (defun romacs-mail-home-help ()
   "Open the floating glass command menu for `romacs-mail-home-mode'."

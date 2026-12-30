@@ -327,7 +327,7 @@ With a prefix argument, read a PNG from the clipboard instead."
   (romacs-view-keys-register-default
    'romacs-authenticator-mode '((romacs-authenticator-copy . "copy") (romacs-authenticator-reveal . "show/hide")
                                 (romacs-authenticator-add . "add") (romacs-authenticator-scan . "scan QR")
-                                (revert-buffer . "reload"))))
+                                (revert-buffer . "refresh"))))
 
 (define-derived-mode romacs-authenticator-mode romacs-list-mode "Authenticator"
   "Encrypted time-based accounts.  Search with isearch.

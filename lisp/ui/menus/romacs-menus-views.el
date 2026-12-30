@@ -408,7 +408,7 @@ The digits stand beside the files in the list; the first is here for all."
   "Return the terminal list menu."
   (romacs-menus-views--list
    "Terminals" '(:group "Terminal"
-                 romacs-term-attention-visit "Open terminal"
+                 romacs-term-attention-visit "Visit terminal"
                  romacs-term-attention-kill "Kill terminal")
    'romacs-term-attention-refresh))
 
@@ -461,7 +461,7 @@ The digits stand beside the files in the list; the first is here for all."
      backtrace-backward-frame "Previous frame"
      backtrace-toggle-locals "Show or hide locals"
      backtrace-help-follow-symbol "Describe symbol"
-     abort-recursive-edit "Abort this level"
+     ,@(when (> (recursion-depth) 0) '(abort-recursive-edit "Abort this level"))
      ,@romacs-menus-views--print
      :group "View"
      revert-buffer "Refresh backtrace"

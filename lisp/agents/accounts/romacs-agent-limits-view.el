@@ -427,8 +427,8 @@ asked again."
 
 (with-eval-after-load 'romacs-mode-menu
   (romacs-view-keys-register-default
-   'romacs-agent-limits-mode '((romacs-agent-limits-refresh . "check now")
-                               (romacs-agent-limits-open . "sessions")
+   'romacs-agent-limits-mode '((romacs-agent-limits-refresh . "refresh")
+                               (romacs-agent-limits-open . "open")
                                (romacs-agent-limits-start . "start"))))
 
 (provide 'romacs-agent-limits-view)

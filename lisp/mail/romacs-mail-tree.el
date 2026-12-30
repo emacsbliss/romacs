@@ -29,7 +29,6 @@
 (declare-function romacs-mail-reply "romacs-mail-send" (message &optional all))
 (declare-function romacs-mail-forward "romacs-mail-send" (message))
 (declare-function romacs-mail-search "romacs-mail-search" (query))
-
 (defvar romacs-complete-preselect)
 
 (defconst romacs-mail-tree--header-hints
@@ -653,7 +652,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (romacs-mail-show-flat (romacs-mail-tree--thread) t))
 
 (romacs-mode-menu-define-default romacs-mail-tree-mode-map
-  "Mail Tree" :description "Mail Tree" :exit-key "C-g"
+  "Mail Tree" :description "Mail Tree" :exit-key keymap-popup-cancel-with-q
   :parent romacs-list-rows-mode-map
   :group "Move"
   "n" ("Next matching" romacs-mail-tree-next-matching)
@@ -700,13 +699,14 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "s" ("Search" romacs-mail-search)
   "j" ("Saved search" romacs-mail-jump)
   "G" ("Sync" romacs-mail-sync)
-  "=" ("Refresh" romacs-mail-tree-refresh)
+  "g" ("Refresh" romacs-mail-tree-refresh)
   "?" ("Keys" romacs-mail-tree-help)
   "q" ("Close view" quit-window))
 (put 'romacs-mail-tree-toggle-subtree :advertised-binding [9])
 (keymap-set romacs-mail-tree-mode-map "l" #'romacs-mail-tree-filter)
 (keymap-set romacs-mail-tree-mode-map "<remap> <isearch-forward>" #'isearch-forward)
-(keymap-set romacs-mail-tree-mode-map "g" #'romacs-mail-tree-refresh)
+(put 'romacs-mail-tree-refresh :advertised-binding [?g])
+(keymap-set romacs-mail-tree-mode-map "=" #'romacs-mail-tree-refresh)
 (keymap-set romacs-mail-tree-mode-map "H" #'romacs-mail-tree-toggle-subtree)
 
 (defun romacs-mail-tree-help ()
