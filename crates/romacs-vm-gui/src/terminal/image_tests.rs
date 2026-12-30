@@ -306,7 +306,7 @@ fn malformed_oversized_and_unfinished_uploads_never_replace_a_raster() {
         "a=p,i=7,p=2,x=4294967295,y=0,w=2,h=1,c=1,r=1,C=1",
         "a=d,d=c,i=7",
         &format!("a=t,i=7,s=1,v=1,{};AAAA", "x".repeat(1025)),
-        &format!("a=t,i=7,s=10000,v=1,m=1;{}", "A".repeat(4100)),
+        &format!("a=t,i=7,s=10000,v=1,m=1;{}", "A".repeat(131_076)),
     ] {
         h.send(&format!("\x1b_G{command}\x1b\\"));
         let reply = h.replies.try_recv().unwrap();

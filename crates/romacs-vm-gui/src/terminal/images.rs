@@ -10,17 +10,41 @@ use alacritty_terminal::term::cell::Cell;
 use romacs_vm::{TerminalImageKey, TerminalRaster};
 
 use super::kitty::{
-    self, Action, Address, Format, INVALID, LIMIT, MAX_CELLS, MAX_IMAGES, MAX_TERMINAL_IMAGE_BYTES, Result,
+    self, Action, Address, Encoding, INVALID, LIMIT, MAX_CELLS, MAX_IMAGES, MAX_TERMINAL_IMAGE_BYTES, Placement, Result,
+    UNSUPPORTED,
 };
 use super::wire_images::Slice;
 
 const LIFETIME: Duration = Duration::from_secs(30);
 const MAX_CHUNKS: usize = 131_072;
 
+/// Uncompressed pixels, the only encoding stored so far.
+#[derive(Debug)]
+struct Format {
+    width: u32,
+    height: u32,
+    rgb: bool,
+}
+
+impl Format {
+    fn of(encoding: Encoding) -> Result<Self> {
+        match encoding {
+            Encoding::Raw { width, height, rgb, zlib: false } => Ok(Self { width, height, rgb }),
+            _ => Err(UNSUPPORTED),
+        }
+    }
+
+    fn raw_bytes(&self) -> Result<usize> {
+        let len = kitty::raster_bytes(self.width, self.height)?;
+        Ok(if self.rgb { len / 4 * 3 } else { len })
+    }
+}
+
 #[derive(Debug)]
 struct Draft {
     address: Address,
     format: Format,
+    ended: bool,
     expires: Instant,
     chunks: usize,
     raw: Vec<u8>,
@@ -185,18 +209,30 @@ impl Images {
         let command = kitty::parse(bytes);
         let mut address = command.address;
         let result = match command.action {
-            Ok(Action::Query) => Ok(()),
-            Ok(Action::Upload(format)) => {
-                let draft = Draft { address, format, expires: now + LIFETIME, chunks: 0, raw: Vec::new() };
+            Ok(Action::Query(encoding)) => Self::query(encoding, command.payload),
+            Ok(Action::Animate) => Err(UNSUPPORTED),
+            Ok(Action::Transmit { encoding, place: None }) => {
                 self.draft = None;
-                return self.upload(draft, command.payload, command.more);
+                match Format::of(encoding) {
+                    Ok(format) => {
+                        let draft = Draft { address, format, ended: false, expires: now + LIFETIME, chunks: 0, raw: Vec::new() };
+                        return self.upload(draft, command.payload, command.more);
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            Ok(Action::Transmit { place: Some(_), .. }) => {
+                self.draft = None;
+                Err(UNSUPPORTED)
             }
             Ok(Action::Continue) => {
                 let mut draft = self.draft.take()?;
-                draft.expires = now + LIFETIME;
+                if !command.payload.is_empty() {
+                    draft.expires = now + LIFETIME;
+                }
                 return self.upload(draft, command.payload, command.more);
             }
-            Ok(Action::Place(source)) => self.place(address, source, grid, alternate, allow_prune),
+            Ok(Action::Place(place)) => self.place(address, place, grid, alternate, allow_prune),
             Ok(Action::Delete { visible, free }) => {
                 self.draft = None;
                 self.delete(address, visible, free, grid, alternate);
@@ -214,11 +250,17 @@ impl Images {
         address.reply(result)
     }
 
+    fn query(encoding: Encoding, payload: &[u8]) -> Result<()> {
+        let expected = Format::of(encoding)?.raw_bytes()?;
+        (kitty::decode(payload)?.len() == expected).then_some(()).ok_or(INVALID)
+    }
+
     fn append(&mut self, draft: &mut Draft, payload: &[u8], more: bool) -> Result<()> {
         draft.chunks += 1;
-        if draft.chunks > MAX_CHUNKS || (more && (payload.is_empty() || payload.ends_with(b"="))) {
+        if draft.chunks > MAX_CHUNKS || (draft.ended && !payload.is_empty()) {
             return Err(INVALID);
         }
+        draft.ended |= !kitty::whole_groups(payload);
         let limit = draft.format.raw_bytes()?;
         let bytes = kitty::decode(payload)?;
         let len = draft.raw.len().checked_add(bytes.len()).ok_or(LIMIT)?;
@@ -308,14 +350,17 @@ impl Images {
     fn place(
         &mut self,
         address: Address,
-        source: [u32; 4],
+        place: Placement,
         grid: &Grid<Cell>,
         alternate: bool,
         allow_prune: &mut bool,
     ) -> Result<()> {
         let Address { id, placement, .. } = address;
+        if placement == 0 || place != (Placement { source: place.source, columns: 1, rows: 1, offset: [0, 0], still: true }) {
+            return Err(UNSUPPORTED);
+        }
         let raster = self.rasters.get(&id).ok_or("ENOENT:unknown image")?;
-        let [x, y, width, height] = source;
+        let [x, y, width, height] = place.source;
         let source = [
             x,
             y,
