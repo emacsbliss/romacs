@@ -347,6 +347,23 @@ fn treesit_node_field_name_for_child(cx, node: Value, n: Value) {
     cx.ts_node_field_name_for_child(node, n)
 }}
 
+// Return the index of NODE in its parent.
+// If NAMED is non-nil, count named child only.
+//
+// (fn NODE &optional NAMED)
+defsubr! { name = "treesit-node-index", gnu = "romacs:treesit", effect = Reads,
+fn treesit_node_index(cx, node: Value; optional named: Value) {
+    cx.ts_node_index(node, named)
+}}
+
+// Return the field name of NODE as a child of its parent.
+//
+// (fn NODE)
+defsubr! { name = "treesit-node-field-name", gnu = "romacs:treesit", effect = Reads,
+fn treesit_node_field_name(cx, node: Value) {
+    cx.ts_node_field_name(node)
+}}
+
 defsubr! { name = "treesit-node-child-count", gnu = "treesit.c:3241", effect = Reads,
 fn treesit_node_child_count(cx, node: Value; optional named: Value) {
     cx.ts_node_child_count(node, named)

@@ -1,0 +1,1 @@
+treesit-node-index and treesit-node-field-name moved from treesit.el to native Rust primitives.
