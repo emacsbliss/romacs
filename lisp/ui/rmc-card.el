@@ -327,8 +327,10 @@ No error of its drawing is one of the question over it, and a quit waits."
 
 (defun rmc--make-way (&optional _ by-key &rest watched)
   "Put away the card of the question that waits: something else asks now.
-What asks for a key binds `cursor-in-echo-area': WATCHED, that it is BY-KEY."
-  (when (and rmc--asking (or by-key (not watched))) (funcall (car rmc--asking))))
+What asks for a key binds `cursor-in-echo-area': WATCHED, that it is BY-KEY.
+No error of the drawing of that question is one of what asks."
+  (when (and rmc--asking (or by-key (not watched)))
+    (with-demoted-errors "Question: %S" (funcall (car rmc--asking)))))
 
 (defun rmc--follow-question (draw hide)
   "Call DRAW when the room of the question changes and HIDE as another asks.

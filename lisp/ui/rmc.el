@@ -103,7 +103,7 @@ too."
                  (let ((was refused) (card (and (not look) (funcall stands))))
                    (setq refused nil)
                    (cond (card (setq aside t) (rmc--hide-card buffer))
-                         (was (with-demoted-errors "Question: %S" (funcall say 'same))))
+                         (was (funcall say 'same)))
                    (when look (funcall keep 'same))))))
     (setq me hide)
     `(,show ,draw ,hide . ,(lambda () (when (buffer-live-p buffer) (rmc--close-card buffer))))))
