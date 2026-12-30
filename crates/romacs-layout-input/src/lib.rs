@@ -632,6 +632,8 @@ pub struct InlineImage {
     pub descent: i64,
     pub body_x: i64,
     pub body_y: i64,
+    /// Draw the source across one text cell using the placeholder space’s metrics.
+    pub fit_cell: bool,
     pub source: (i64, i64, i64, i64),
     pub full: (i64, i64),
     pub relief: i64,

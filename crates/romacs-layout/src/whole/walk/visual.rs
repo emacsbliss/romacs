@@ -15,6 +15,7 @@ struct Cell {
     /// The room before and after it as the line is read.
     free: (f32, f32),
     height: f32,
+    spans_row: bool,
     ascent: Option<f32>,
     mixed: bool,
     open: bool,
@@ -73,7 +74,7 @@ impl<'a> Walk<'a> {
             let width = tree::rule_fit(self.width(frame, &item), self.pen.x + item.free.0, rule.then_some(self.ends.last_x + self.pen.shift));
             let (ascent, height, ..) = self.metrics[item.index];
             let mixed = (item.ascent, item.height) != (ascent, height);
-            cells.push(Cell { byte, end, width, free: item.free, height: item.height, ascent: item.baseline(), mixed, open, first });
+            cells.push(Cell { byte, end, width, free: item.free, height: item.height, spans_row: item.shown.fits_cell(), ascent: item.baseline(), mixed, open, first });
             self.pen.x += item.free.0 + width + item.free.1;
             if self.mode != LineWrap::Truncate && before > origin && self.pen.x > self.ends.last_x && self.pen.x > before {
                 let parts = Parts::of(self.chrome, range.start);
@@ -262,7 +263,8 @@ impl Walk<'_> {
     fn draw_cell(&mut self, frame: &mut FrameGlyphBuilder<'_>, resolver: &mut FontResolver, script: &Script, cell: &Cell, raw: f32, cell_rtl: bool) {
         let snapshot = self.chrome.snapshot;
         let screen = self.screen(raw);
-        let visible = self.in_view(screen, cell.width) && self.pen.y < self.chrome.area.height && self.pen.y + cell.height > 0.0;
+        let height = if cell.spans_row { self.pen.height } else { cell.height };
+        let visible = self.in_view(screen, cell.width) && self.pen.y < self.chrome.area.height && self.pen.y + height > 0.0;
         let point = (cell.byte..cell.end).contains(&snapshot.point_byte);
         if !visible && !point { return; }
         let Some(ch) = snapshot.text.utf8[cell.byte..].chars().next() else { return };
@@ -280,7 +282,7 @@ impl Walk<'_> {
             let byte = cell.byte.checked_sub(self.pen.start).and_then(|b| u32::try_from(b).ok());
             let glyph = shows_glyphs(&item.shown).then_some(CharCell { x: screen, width: cursor, byte });
             self.visual_point(raw, cursor, item.ascent, glyph, false, cell_rtl);
-            self.cursor.own = super::own_height(&item.shown);
+            self.cursor.own = item.shown.own_height();
         }
     }
 }

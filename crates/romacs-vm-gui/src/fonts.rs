@@ -363,6 +363,9 @@ impl romacs_vm::DisplayHost for Display {
         // Sent after the next frame, which no longer draws it (residency.rs).
         self.images.pixels.borrow_mut().free_surface(id);
     }
+    fn register_rgba(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> Result<u64, String> {
+        self.images.register_rgba(width, height, rgba)
+    }
     fn release_image(&mut self, id: u64) {
         if let Ok(id) = u32::try_from(id) { self.images.release_image(id); }
     }

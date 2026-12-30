@@ -6,7 +6,8 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Condvar, Mutex};
 
 use crossbeam_channel::{Receiver, Select, Sender, TryRecvError, TrySendError, bounded};
-use romacs_record::record;
+use romacs_record::{Writer, record};
+use romacs_vm::TerminalSize;
 use rustix::net::{SendFlags, send};
 
 use super::proto::{CLASS, kind};
@@ -30,12 +31,22 @@ fn packet(kind: u16, payload: &[u8]) -> Vec<u8> {
     wire
 }
 
+pub(super) fn open(size: TerminalSize, version: u16) -> Vec<u8> {
+    let mut writer = Writer::default().u16(size.columns).u16(size.rows);
+    if version >= 5 {
+        writer = writer.u16(size.cell_width.max(1)).u16(size.cell_height.max(1));
+    }
+    writer.finish()
+}
+
 enum Command {
+    Resize(TerminalSize),
     Record(u16, Vec<u8>),
     Flush,
 }
 
 struct Wire {
+    version: u16,
     stream: UnixStream,
     tail: Vec<u8>,
 }
@@ -68,6 +79,10 @@ impl Wire {
                 }
                 self.stream.write_all(&packet(kind, &bytes))?;
                 Ok(kind != kind::CLOSE)
+            }
+            Command::Resize(size) => {
+                self.stream.write_all(&packet(kind::OPEN, &open(size, self.version)))?;
+                Ok(true)
             }
             Command::Flush => Ok(true),
         }
@@ -113,10 +128,10 @@ impl Commands {
     }
 
     /// Attach the connected conversation stream after the handshake finishes.
-    pub(crate) fn connect(&self, stream: UnixStream) {
+    pub(crate) fn connect(&self, stream: UnixStream, version: u16) {
         let mut guard = self.wire.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if matches!(*guard, WireState::Pending) {
-            *guard = WireState::Connected(Wire { stream, tail: Vec::new() });
+            *guard = WireState::Connected(Wire { version, stream, tail: Vec::new() });
             self.wire.1.notify_all();
         }
     }
@@ -128,6 +143,10 @@ impl Commands {
             *guard = WireState::Closed;
             self.wire.1.notify_all();
         }
+    }
+
+    pub(super) fn resize(&self, size: TerminalSize) -> Result<(), String> {
+        queue(&self.input, Command::Resize(size))
     }
 
     pub(crate) fn send(&self, kind: u16, bytes: Vec<u8>) -> Result<(), String> {
@@ -225,7 +244,7 @@ mod tests {
         peer.set_read_timeout(Some(std::time::Duration::from_secs(1))).unwrap();
         let commands = Commands::start_pending(1).unwrap();
         commands.send(kind::INPUT, b"a".to_vec()).unwrap();
-        commands.connect(stream);
+        commands.connect(stream, 5);
         let expected = packet(kind::INPUT, b"a");
         let mut got = vec![0; expected.len()];
         peer.read_exact(&mut got).unwrap();
@@ -239,9 +258,9 @@ mod tests {
     #[test]
     fn queued_resizes_cannot_starve_control_acks() {
         let (stream, _) = UnixStream::pair().unwrap();
-        let (commands, keys, updates) = Commands::channels(WireState::Connected(Wire { stream, tail: Vec::new() }));
+        let (commands, keys, updates) = Commands::channels(WireState::Connected(Wire { version: 5, stream, tail: Vec::new() }));
         for _ in 0..64 {
-            commands.send(kind::OPEN, vec![1]).unwrap();
+            commands.resize(TerminalSize { columns: 8, rows: 4, cell_width: 8, cell_height: 16 }).unwrap();
         }
         commands.send(kind::ACK, vec![3]).unwrap();
         assert!(matches!(updates.try_recv(), Ok(Command::Record(kind::ACK, payload)) if payload == [3]));
@@ -253,7 +272,7 @@ mod tests {
         let (stream, mut peer) = UnixStream::pair().unwrap();
         peer.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
         let commands = Commands::start_pending(2).unwrap();
-        commands.connect(stream);
+        commands.connect(stream, 5);
         let total = 17 << 20;
         let big = vec![b'x'; total];
         let reader = std::thread::spawn(move || {

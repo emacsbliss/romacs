@@ -470,9 +470,9 @@ fn images_take_their_slots_on_the_rows_baseline() {
     use romacs_layout_input::InlineImage;
     let mut snapshot = scene();
     snapshot.text = support::slice("a b\nc d\nz").into();
-    let image = InlineImage { byte: 1, image: 7, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 48, ascent: 40, descent: 10, body_x: 4, body_y: 5,
+    let image = InlineImage { byte: 1, image: 7, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 48, ascent: 40, descent: 10, body_x: 4, body_y: 5, fit_cell: false,
         source: (10, 0, 40, 40), full: (80, 40), relief: 2, relief_background: None };
-    snapshot.images = vec![image, InlineImage { byte: 5, image: 0, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 30, ascent: 15, descent: 15, body_x: 0, body_y: 0,
+    snapshot.images = vec![image, InlineImage { byte: 5, image: 0, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 30, ascent: 15, descent: 15, body_x: 0, body_y: 0, fit_cell: false,
         source: (0, 0, 30, 30), full: (30, 30), relief: 0, relief_background: None }];
     let frame = romacs_layout::layout(&snapshot, 1).unwrap();
     let images: Vec<_> = frame.glyph_list().iter().filter_map(|g| match g {
@@ -520,7 +520,7 @@ fn a_surface_takes_its_slot_on_the_rows_baseline() {
     snapshot.text = support::slice("a b").into();
     let presentation = SurfacePresentation { fit: SurfaceFit::Contain, aspect: Some(4.0 / 3.0), filter: SurfaceFilter::Nearest };
     snapshot.images = vec![InlineImage { byte: 1, image: 0, surface: 9, presentation, width: 64, ascent: 48, descent: 0, body_x: 0,
-        body_y: 0, source: (0, 0, 64, 48), full: (64, 48), relief: 0, relief_background: None }];
+        body_y: 0, fit_cell: false, source: (0, 0, 64, 48), full: (64, 48), relief: 0, relief_background: None }];
     let frame = romacs_layout::layout(&snapshot, 1).unwrap();
     let surfaces: Vec<_> = frame.glyph_list().iter().filter_map(|g| match g {
         FrameGlyph::Surface { surface_id, presentation: shown, x, y, width, height, .. } => {

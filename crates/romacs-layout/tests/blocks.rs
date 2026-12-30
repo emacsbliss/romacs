@@ -218,7 +218,7 @@ fn a_box_in_a_line_is_open_where_a_row_breaks_it() {
 fn a_picture_wider_than_its_room_is_cut_at_the_pad() {
     let (line, _) = cell();
     let image = InlineImage { byte: 0, image: 7, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 90, ascent: 12, descent: 0,
-        body_x: 2, body_y: 2, source: (0, 0, 86, 8), full: (86, 8), relief: 2, relief_background: None };
+        body_x: 2, body_y: 2, fit_cell: false, source: (0, 0, 86, 8), full: (86, 8), relief: 2, relief_background: None };
     for (text, wrap, shift, whole) in [(" \n", LineWrap::Truncate, 0, 90.0), (" \n", LineWrap::Truncate, 5, 85.0), (" ab\n", LineWrap::default(), 0, 90.0), (" \u{5d0}\u{5d1}\n", LineWrap::default(), 0, 100.0)] {
         let paints = |right| {
             let padded = Block { room: BoxRoom { pad: Sides { left: 0, top: 0, right, bottom: 0 }, ..BoxRoom::default() }, face: None, ..block(0..text.len(), Extent::Full) };

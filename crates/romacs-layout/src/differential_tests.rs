@@ -140,7 +140,7 @@ pub(super) fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
             0 => stretches.push(Stretch { byte, width: *rng.pick(&[StretchWidth::Width { width: 30, zero_ok: false }, StretchWidth::Width { width: 0, zero_ok: true },
                 StretchWidth::AlignTo(200, AlignEdge::Left), StretchWidth::AlignTo(250, AlignEdge::Right), StretchWidth::Width { width: 900, zero_ok: true },
                 StretchWidth::Sized { width: 30, height: 6, ascent: Some(0) }]), tree: rng.chance(50).then(|| tree(rng)), rule: None }),
-            1 => images.push(InlineImage { byte, image: 1 + small(rng.below(2)), surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 40, ascent: *rng.pick(&[10, 30, 50]), descent: 4, body_x: 1, body_y: 1,
+            1 => images.push(InlineImage { byte, image: 1 + small(rng.below(2)), surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 40, ascent: *rng.pick(&[10, 30, 50]), descent: 4, body_x: 1, body_y: 1, fit_cell: false,
                 source: (0, 0, 38, 30), full: (38, 30), relief: *rng.pick(&[0, 0, 2, -1]), relief_background: None }),
             _ => {}
         }

@@ -11,9 +11,9 @@ struct State { sent: Vec<Vec<u8>>, alternate: bool, bracketed: bool }
 #[derive(Clone)]
 struct Host(Rc<RefCell<State>>);
 impl TerminalHost for Host {
-    fn create(&mut self, _: &str, _: &str, _: u16, _: u16) -> Result<u64, String> { Ok(1) }
+    fn create(&mut self, _: &str, _: &str, _: romacs_vm::TerminalSize) -> Result<u64, String> { Ok(1) }
     fn send(&mut self, _: u64, bytes: &[u8]) -> Result<(), String> { self.0.borrow_mut().sent.push(bytes.to_vec()); Ok(()) }
-    fn resize(&mut self, _: u64, _: u16, _: u16) -> Result<(), String> { Ok(()) }
+    fn resize(&mut self, _: u64, _: romacs_vm::TerminalSize) -> Result<(), String> { Ok(()) }
     fn close(&mut self, _: u64) -> Result<(), String> { Ok(()) }
     fn input_state(&mut self, _: u64) -> Result<TerminalInputState, String> {
         let s = self.0.borrow();
@@ -25,9 +25,9 @@ impl TerminalHost for Host {
         Ok(TerminalPublication::Delta(Box::new(TerminalBatch {
             base: 0, revision: 1, alternate_screen: s.alternate, screen_gen: 0, cursor_shape: TerminalCursorShape::Block,
             default_colors: [None; 2], palette: std::sync::Arc::from([]), title: None, cwd: None, bell: 0, clipboard: None,
-            sideband: TerminalSideband::default(), grids: vec![TerminalDelta {
+            sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 0..0, text: "$ ".into() }],
-                keep_styles: 0..0, styles: Vec::new(), links: Vec::new(), cursor_byte: 2, screen_start_byte: 0, alternate_screen: s.alternate,
+                keep_styles: 0..0, styles: Vec::new(), links: Vec::new(), images: Vec::new(), cursor_byte: 2, screen_start_byte: 0, alternate_screen: s.alternate,
             }],
         })))
     }
