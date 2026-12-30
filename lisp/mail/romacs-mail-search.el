@@ -393,7 +393,7 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
          (wanting (romacs-mail-search-state-wanting romacs-mail-search--state (list whole filter nil))))
     (when (and had-view romacs-mail-search--source)
       (romacs-list-rows-show romacs-mail-search--source))
-    (if (romacs-mail-search-core-reuse-p wanting)
+    (if (and (romacs-mail-search-core-reuse-p wanting) (funcall (romacs-mail-search--readable)))
         (progn (romacs-mail-search--become (romacs-mail-search-state-taken wanting))
                (romacs-mail-point-chosen))
       (romacs-mail-search--run whole filter)
@@ -698,8 +698,10 @@ nothing was changed."
 of BASE, narrowed to FILTER unless nil, and return whether it does."
   (when (buffer-live-p preview)
     (unwind-protect
-        (let ((state (romacs-mail-search-state-adopted (buffer-local-value 'romacs-mail-search--state preview)
-                                                       (romacs-mail-find-combine-query base filter) base filter)))
+        (let* ((typed (buffer-local-value 'romacs-mail-search--state preview))
+               (state (and (romacs-mail-search-state-readable-p typed (romacs-mail-search-state-kept typed)
+                                                                (and (romacs-mail-connected-p) romacs-mail--conn))
+                           (romacs-mail-search-state-adopted typed (romacs-mail-find-combine-query base filter) base filter))))
           (pcase (romacs-mail-search-core-accept state t)
             (`(transfer . ,whole) (romacs-mail-search--take preview state whole) t)))
       (kill-buffer preview))))

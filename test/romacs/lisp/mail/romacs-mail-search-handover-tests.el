@@ -274,5 +274,61 @@
 (ert-deftest romacs-mail-handover-peer-drop-replays-only-when-ready ()
   (romacs-mail-handover--with 4 (romacs-mail-handover--disconnect t)))
 
+(defun romacs-mail-handover--occupy (number)
+  "Fill slots through NUMBER on the new daemon with a different result."
+  (let (slot)
+    (while (or (null slot) (< slot number))
+      (let (answer)
+        (romacs-mail-request "search" (romacs-agent-rpc-object "query" "boats")
+                             (lambda (result err) (setq answer (or result err))))
+        (should (romacs-mail-e2e--wait (lambda () answer)))
+        (should (eql 1 (gethash "total" answer)))
+        (setq slot (gethash "search" answer))
+        (should (integerp slot))))
+    (should (eql slot number))))
+
+(ert-deftest romacs-mail-handover-disconnected-preview-needs-fresh-search ()
+  (romacs-mail-handover--with 4
+    (let ((send (symbol-function 'romacs-mail-request)) old donor queued)
+      (cl-letf (((symbol-function 'romacs-mail-request)
+                 (lambda (method params &optional callback admit)
+                   (if (and old (equal method "search"))
+                       (progn (push (list method params callback) queued) nil)
+                     (funcall send method params callback admit)))))
+        (romacs-mail-handover--type
+         "/ lamps <f5> <f6> RET"
+         (lambda ()
+           (setq donor (window-buffer (minibuffer-selected-window))
+                 old (buffer-local-value 'romacs-mail-search--slot donor))
+           (should old)
+           (romacs-mail-disconnect))))
+      (should-not (buffer-live-p donor))
+      (should (length= queued 1))
+      (let ((params (cadar queued)))
+        (should (equal "lamps" (gethash "query" params)))
+        (should-not (gethash "replace" params))
+        (should-not (gethash "limit" params)))
+      (should-error (romacs-mail-search--all) :type 'user-error)
+      (romacs-mail-handover--index
+       5 (lambda ()
+           (romacs-mail-handover--occupy (cdr old))
+           (apply #'romacs-mail-request (car queued))
+           (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+           (should (eq (car romacs-mail-search--slot) romacs-mail--conn))
+           (should-not (eql (cdr old) (romacs-mail-search-slot-number)))
+           (romacs-mail-handover--complete 4))))))
+
+(ert-deftest romacs-mail-handover-repeated-filter-needs-readable-rows ()
+  (romacs-mail-handover--with 4
+    (romacs-mail-search-filter "lamps")
+    (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+    (should romacs-mail-search--slot)
+    (romacs-mail-disconnect)
+    (romacs-mail-search-filter "lamps")
+    (should (romacs-mail-view-asked-p "search"))
+    (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+    (should (eq (car romacs-mail-search--slot) romacs-mail--conn))
+    (romacs-mail-handover--complete 3)))
+
 (provide 'romacs-mail-search-handover-tests)
 ;;; romacs-mail-search-handover-tests.el ends here
