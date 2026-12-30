@@ -570,15 +570,28 @@ directory above it that holds a Cargo.lock."
       (let ((root (locate-dominating-file file "Cargo.lock")))
         (and root (expand-file-name root)))))
 
+(defun romacs-lint--git (root &rest arguments)
+  "What git prints for ARGUMENTS in the tree at ROOT, or nil when it fails."
+  (with-temp-buffer
+    (let ((process-environment (append vc-git-redirecting-variables process-environment)))
+      (and (eql 0 (ignore-errors (apply #'call-process "git" nil '(t nil) nil "-C" root arguments)))
+           (buffer-string)))))
+
+(defun romacs-lint--renamed-from (name root revision)
+  "The path that NAME, one of the tree at ROOT, had at git REVISION, or nil.
+Git tells a rename by the likeness of the two texts, once NAME is added."
+  (cl-loop for (_ old new) on (split-string (or (romacs-lint--git root "diff" "-z" "-M" "--diff-filter=R" "--name-status" revision) "") "\0")
+           by #'cdddr
+           when (equal new name) return old))
+
 (defun romacs-lint--base-text (file root revision)
-  "FILE's text at git REVISION of the tree at ROOT, or nil."
-  (and root revision
-       (with-temp-buffer
-         (let ((process-environment (append vc-git-redirecting-variables process-environment)))
-           (and (eql 0 (ignore-errors
-                         (call-process "git" nil t nil "-C" root "show"
-                                       (format "%s:%s" revision (file-relative-name file root)))))
-                (buffer-string))))))
+  "FILE's text at git REVISION of the tree at ROOT, or nil.
+A file renamed since then has the text of its old path."
+  (when (and root revision)
+    (let ((name (file-relative-name file root)))
+      (cl-flet ((text (path) (romacs-lint--git root "show" (format "%s:%s" revision path))))
+        (or (text name)
+            (when-let* ((old (romacs-lint--renamed-from name root revision))) (text old)))))))
 
 ;;;; One file
 
