@@ -224,36 +224,35 @@ from url-current-object; falling back to domain: %s" domain)
 
 (defun url-cookie-retrieve (host &optional localpart secure)
   "Retrieve all cookies for a specified HOST and LOCALPART."
-  (let ((storage (if secure
-		     (append url-cookie-secure-storage url-cookie-storage)
-		   url-cookie-storage))
-	(case-fold-search t)
+  (let ((stores (if secure
+                    (list url-cookie-secure-storage url-cookie-storage)
+                  (list url-cookie-storage)))
         retval localpart-match)
-    (dolist (cur storage)
-      (and-let* ((cookies (cdr cur))
-                 ;; Remove the dot from wildcard hosts before matching.
-                 (found-host (string-remove-prefix "." (car cur))))
-        (if (string-match
-             (concat "^.*" (regexp-quote found-host) "$")
-             host)
+    (dolist (storage stores)
+      (dolist (cur storage)
+        (and-let* ((cookies (cdr cur))
+                   ;; Remove the dot from wildcard hosts before matching.
+                   (found-host (string-remove-prefix "." (car cur))))
+          (when (string-suffix-p found-host host t)
             ;; The hosts match - a possible hit!
-            (dolist (cur cookies)
-              (and (if (and (stringp
-                             (setq localpart-match (url-cookie-localpart cur)))
-                            (stringp localpart))
-                       (string-match (concat "^" (regexp-quote localpart-match))
-                                     localpart)
-                     (equal localpart localpart-match))
-                   (not (url-cookie-expired-p cur))
-                   ;; Host-only cookies require exact match for host.
-                   (or (not (string-empty-p (url-cookie-domain cur)))
-                       (string= host found-host))
-                   (setq retval (cons cur retval)))))))
+            (dolist (cookie cookies)
+              (when (and (if (and (stringp
+                                   (setq localpart-match
+                                         (url-cookie-localpart cookie)))
+                                  (stringp localpart))
+                             (string-prefix-p localpart-match localpart t)
+                           (equal localpart localpart-match))
+                         (not (url-cookie-expired-p cookie))
+                         ;; Host-only cookies require exact match for host.
+                         (or (not (string-empty-p (url-cookie-domain cookie)))
+                             (string= host found-host)))
+                (push cookie retval)))))))
     retval))
 
 (defun url-cookie-generate-header-lines (host localpart secure)
   (let ((cookies (url-cookie-retrieve host localpart secure))
-	retval chunk)
+        (total-len 0)
+        parts)
     ;; Have to sort this for sending most specific cookies first.
     (setq cookies (and cookies
 		       (sort cookies
@@ -261,15 +260,18 @@ from url-current-object; falling back to domain: %s" domain)
 			       (> (length (url-cookie-localpart x))
 				  (length (url-cookie-localpart y)))))))
     (dolist (cur cookies)
-      (setq chunk (format "%s=%s" (url-cookie-name cur) (url-cookie-value cur))
-	    retval (if (and url-cookie-multiple-line
-			    (< 80 (+ (length retval) (length chunk) 4)))
-		       (concat retval "\r\nCookie: " chunk)
-		     (if retval
-			 (concat retval "; " chunk)
-		       (concat "Cookie: " chunk)))))
-    (if retval
-	(concat retval "\r\n")
+      (let* ((chunk (format "%s=%s" (url-cookie-name cur) (url-cookie-value cur)))
+             (prefix (cond
+                      ((and url-cookie-multiple-line
+                            (< 80 (+ total-len (length chunk) 4)))
+                       "\r\nCookie: ")
+                      (parts "; ")
+                      (t "Cookie: "))))
+        (push prefix parts)
+        (push chunk parts)
+        (setq total-len (+ total-len (length prefix) (length chunk)))))
+    (if parts
+        (apply #'concat (nreverse (cons "\r\n" parts)))
       "")))
 
 (defcustom url-cookie-trusted-urls nil

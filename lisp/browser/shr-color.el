@@ -195,6 +195,21 @@ absolute value without any unit."
   "Alist of HTML colors.
 Each entry should have the form (COLOR-NAME . HEXADECIMAL-COLOR).")
 
+(defconst shr-color--html-colors-table
+  (let ((table (make-hash-table :test 'equal
+                                :size (length shr-color-html-colors-alist))))
+    (dolist (entry shr-color-html-colors-alist)
+      (let ((key (downcase (car entry))))
+        (unless (gethash key table)
+          (puthash key (cdr entry) table))))
+    table)
+  "Hash table mapping downcased HTML color names to hexadecimal colors.")
+
+(defvar shr-color--visible-cache (make-hash-table :test 'equal :size 64)
+  "Bounded cache for `shr-color-visible' results.")
+
+(defconst shr-color--visible-cache-limit 512)
+
 (defun shr-color-relative-to-absolute (number)
   "Convert a relative NUMBER to absolute.
 If NUMBER is absolute, return NUMBER.
@@ -259,7 +274,7 @@ Like rgb() or hsl()."
         (pcase-let ((`(,r ,g ,b) (shr-color-hsl-to-rgb-fractions h s l)))
           (color-rgb-to-hex r g b 2))))
      ;; Color names
-     ((cdr (assoc-string color shr-color-html-colors-alist t)))
+     ((gethash (downcase color) shr-color--html-colors-table))
      ;; Unrecognized color :(
      (t
       nil))))
@@ -316,13 +331,7 @@ If FIXED is t, then VAL1 will not be touched."
                      (setq val1 (- val1 missing)))))))))
     (list val1 val2)))
 
-(defun shr-color-visible (bg fg &optional fixed-background)
-  "Check that BG and FG colors are visible if they are drawn on each other.
-Return (bg fg) if they are.  If they are too similar, two new
-colors are returned instead.
-If FIXED-BACKGROUND is set, and if the color are not visible, a
-new background color will not be computed.  Only the foreground
-color will be adapted to be visible on BG."
+(defun shr-color--compute-visible (bg fg fixed-background)
   ;; Convert fg and bg to CIE Lab
   (let ((fg-norm (color-name-to-rgb fg))
 	(bg-norm (color-name-to-rgb bg)))
@@ -354,6 +363,28 @@ color will be adapted to be visible on BG."
 	     (apply #'format "#%02x%02x%02x"
 		    (mapcar (lambda (x) (* (max (min 1 x) 0) 255))
 			    (apply #'color-lab-to-srgb fg-lab))))))))))
+
+(defun shr-color-visible (bg fg &optional fixed-background)
+  "Check that BG and FG colors are visible if they are drawn on each other.
+Return (bg fg) if they are.  If they are too similar, two new
+colors are returned instead.
+If FIXED-BACKGROUND is set, and if the color are not visible, a
+new background color will not be computed.  Only the foreground
+color will be adapted to be visible on BG."
+  (if (not (and (stringp bg) (stringp fg)))
+      (shr-color--compute-visible bg fg fixed-background)
+    (let* ((key (list bg fg (not (null fixed-background))
+                      shr-color-visible-distance-min
+                      shr-color-visible-luminance-min))
+           (cached (gethash key shr-color--visible-cache)))
+      (if cached
+          (copy-sequence cached)
+        (let ((result (shr-color--compute-visible bg fg fixed-background)))
+          (when (>= (hash-table-count shr-color--visible-cache)
+                    shr-color--visible-cache-limit)
+            (clrhash shr-color--visible-cache))
+          (puthash key result shr-color--visible-cache)
+          (copy-sequence result))))))
 
 (provide 'shr-color)
 
