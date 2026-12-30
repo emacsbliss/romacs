@@ -156,21 +156,54 @@ call `romacs-complete-refresh' on the minibuffer.")
 (defvar-local romacs-complete--count-ov nil
   "Overlay aligning the prompt and the count on the first input line.")
 
+(defun romacs-complete--count-gap (text width column)
+  "Spaces left for TEXT in WIDTH pixels, reserving one COLUMN for wrapping.
+The mini-window sizes itself in columns even when a font paints the
+line narrower.  Omit the count if padding to the edge would add a row."
+  (let ((room (- (/ width column) 1 (string-width text))))
+    (when (>= room 2)
+      (if (and (not face-remapping-alist) (= (length text) (string-bytes text))
+               (not (text-property-not-all 0 (length text) 'display nil text))
+               (not (text-property-not-all 0 (length text) 'invisible nil text)))
+          room
+        (let ((inhibit-read-only t))
+          (when-let* ((paint (ignore-errors (string-pixel-width text (current-buffer))))
+                      (space (ignore-errors (string-pixel-width " " (current-buffer))))
+                      ((and (> paint 0) (> space 0)))
+                      (gap (/ (- width column paint) space)))
+            (and (<= 2 gap room) gap)))))))
+
 (defun romacs-complete--count-suffix ()
-  "The count at the right edge, or nil if it would crowd the input.
-Point is at the end of the first line.  Include the icon indent and
-any depth indicator.  Leave the last column for the continuation glyph."
-  (when romacs-complete-count-format
-    (let* ((count (romacs-complete--format-count))
-           (gap (- (window-width (minibuffer-window)) 1 (current-column) (string-width count))))
+  "The count on the first input line, unless it would crowd the input.
+Point is at the line's end.  Include the icon indent and depth indicator."
+  (when-let* ((romacs-complete-count-format)
+              (width (window-body-width (minibuffer-window) t))
+              (column (if face-remapping-alist (default-font-width) (frame-char-width)))
+              ((and (> column 0) (<= (- (point) (point-min)) (/ width column)))))
+    (let* ((count (propertize (string-trim-right (romacs-complete--format-count)) 'face 'romacs-ui-muted))
+           (parts (list (buffer-substring (point-min) (point)) count)))
       (dolist (ov (overlays-in (point-min) (point)))
         (when-let* ((prefix (overlay-get ov 'before-string)))
-          (setq gap (- gap (string-width prefix))))
+          (push prefix parts))
         (when (and (not (eq ov romacs-complete--count-ov)) (overlay-get ov 'after-string))
-          (setq gap 0)))
-      (when (and (>= gap 2) (not (string-search "\n" count)))
-        (concat (propertize " " 'cursor t) (make-string (1- gap) ?\s)
-                (propertize count 'face 'romacs-ui-muted))))))
+          (setq count "")))
+      (when-let* (((not (string-empty-p count)))
+                  (line (apply #'concat parts))
+                  ((not (string-match-p "[\n\t]" line)))
+                  (gap (romacs-complete--count-gap line width column)))
+        (concat (propertize " " 'cursor t) (make-string (1- gap) ?\s) count)))))
+
+(defun romacs-complete--align-count (indent)
+  "Show INDENT before the prompt and the count after the first input line."
+  (let ((ov romacs-complete--count-ov) (inhibit-field-text-motion t))
+    (save-excursion
+      (goto-char (point-min))
+      (end-of-line)
+      (move-overlay ov (point-min) (point))
+      (overlay-put ov 'before-string indent)
+      (overlay-put ov 'after-string (romacs-complete--count-suffix))
+      (when (and (eq (char-after) ?\n) (>= (point) (minibuffer-prompt-end)) (overlay-get ov 'after-string))
+        (romacs-complete--remove-face (point) (1+ (point)) 'romacs-complete-current)))))
 
 ;;;; Completion table
 

@@ -217,17 +217,12 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
 
 (defun romacs-complete--display-count ()
   "Align the prompt with candidate names and the count with the right edge."
-  (let ((ov romacs-complete--count-ov) (inhibit-field-text-motion t))
-    (save-excursion
-      (goto-char (point-min))
-      (end-of-line)
-      (move-overlay ov (point-min) (point))
-      (overlay-put ov 'before-string
-                   (and (romacs-icons-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
-                        (romacs-icons-for-completion (romacs-complete--metadata-get 'category) "") "  "))
-      (overlay-put ov 'after-string (romacs-complete--count-suffix))
-      (when (and (eq (char-after) ?\n) (>= (point) (minibuffer-prompt-end)) (overlay-get ov 'after-string))
-        (romacs-complete--remove-face (point) (1+ (point)) 'romacs-complete-current)))))
+  (let ((category (romacs-complete--metadata-get 'category)))
+    (romacs-complete--align-count
+     (and (romacs-icons-p 'completion) (not (bound-and-true-p nerd-icons-completion-mode))
+          (romacs-icons-for-completion category (if (and (eq category 'multi-category) (> romacs-complete--total 0))
+                                                    (aref romacs-complete--candidates 0) ""))
+          "  "))))
 
 (defun romacs-complete--prompt-selection ()
   "Highlight the prompt if selected, but for one in a box it was given: that

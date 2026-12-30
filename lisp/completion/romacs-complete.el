@@ -236,6 +236,15 @@ The stack trace of an error is shown in the *Messages* buffer."
     (handler-bind ((error #'romacs-complete--debug))
       (funcall fun))))
 
+(defun romacs-complete--count-message (_symbol value operation _where)
+  "Give a temporary message the count's space, even between commands.
+When the message overlay goes away, restore the count at once."
+  (when-let* (((eq operation 'set)) (window (active-minibuffer-window)))
+    (with-selected-window window
+      (when romacs-complete--count-ov
+        (if value (overlay-put romacs-complete--count-ov 'after-string nil)
+          (romacs-complete--display-count))))))
+
 (defun romacs-complete--exhibit ()
   "Exhibit completion UI."
   (romacs-complete--protect
@@ -728,6 +737,9 @@ placed by `romacs-complete-position', and messages show briefly as toasts in the
 frame's top-right corner (`romacs-layer-toast').  Turning it on turns
 Fido, Icomplete and Vertico off.  Enabling Vertico turns this mode off."
   :global t :group 'romacs-complete
+  (dolist (variable '(minibuffer--message-overlay minibuffer-message-overlay))
+    (funcall (if romacs-complete-mode #'add-variable-watcher #'remove-variable-watcher)
+             variable #'romacs-complete--count-message))
   (dolist (fun '(completing-read-default completing-read-multiple))
     (if romacs-complete-mode
         (advice-add fun :around #'romacs-complete--advice)
