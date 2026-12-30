@@ -189,7 +189,7 @@ ASKED is a string of this question alone, as `rmc--put-toast' takes it."
          (say (lambda (how &optional refused)
                 (if (eq refused 'under) (when (rmc--take-toast asked) (setq gone t) nil)
                   (let ((back gone))
-                    (when (or gone (not how) (eq asked romacs-layer--question)) (setq gone nil) (rmc--put-toast asked asked))
+                    (when (or gone (not how) (eq asked romacs-layer--question)) (setq gone nil) (rmc--put-toast asked asked how))
                     (unless (and back (eq how 'same))
                       ;; Cut there, the card says it whole.
                       (with-local-quit (if (apply #'rmc--fits-p asked (rmc--toast-room)) asked ""))))))))
@@ -653,17 +653,19 @@ Usage example:
     (concat (substring text 0 at) (make-string columns ?\s) (substring text at)
             (string-join (make-list (max 0 (- (length rows) (length lines))) "\n ")))))
 
-(defun rmc--put-toast (text &optional asked)
+(defun rmc--put-toast (text &optional asked how)
   "Ask TEXT in the toast of the question asked, and return it, or ASKED.
 That is the string this question has asked, still up if it says the same.
-Whose the toast is goes by the very string: another can say the same too."
-  (if (and asked (eq asked (bound-and-true-p romacs-layer--question)) (equal-including-properties text asked)) (setq text asked)
-    (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
-  (message "%s" text)
-  ;; Its toast now, not at the next wait: the card goes by it.
-  ;; The echo area shows nothing while a minibuffer is active.
-  (cond ((and (> (minibuffer-depth) 0) (rmc--card-p)) (romacs-layer-toast text))
-        ((fboundp 'romacs--echo-sync) (romacs--echo-sync)))
+Whose the toast is goes by the very string: another can say the same too.
+With HOW it is only drawn again: a message since, maybe a prompt, stays."
+  (let ((since (and how asked (rmc--card-p) (not (member (current-message) (list nil asked))))))
+    (if (and asked (eq asked (bound-and-true-p romacs-layer--question)) (equal-including-properties text asked)) (setq text asked)
+      (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
+    (unless since (message "%s" text))
+    ;; Its toast now, not at the next wait: the card goes by it.
+    ;; The echo area shows nothing while a minibuffer is active.
+    (cond ((or since (and (> (minibuffer-depth) 0) (rmc--card-p))) (romacs-layer-toast text))
+          ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))
   text)
 
 (defun rmc--lay-in-toast (prompt choices how refused)
@@ -701,7 +703,7 @@ as it was, and laid out if its room changed then."
             (with-local-quit
               (pcase-let ((`(,said . ,text) (rmc--lay-in-toast prompt choices now refused)))
                 ;; Asked anew, a question takes down the toast of the last one.
-                (setq asked (rmc--put-toast text asked))
+                (setq asked (rmc--put-toast text asked how))
                 said)))))))))
 
 (defun rmc--ask-with-keys (choices say show help)

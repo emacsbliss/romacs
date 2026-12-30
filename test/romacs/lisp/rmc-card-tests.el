@@ -132,6 +132,32 @@
       (should (equal refused '(t ?\C-v)))
       (should (equal obeyed '(nil ?y))))))
 
+;; Red when a refused question, drawn again, hides the prompt that the next key answers.
+(ert-deftest rmc-refused-question-leaves-another-prompt-up ()
+  "One that shows its prompt with `message' and reads, as from a timer."
+  (let* ((choices '((?y "yes") (?n "no"))) (romacs-layer--question nil) echo toast seen
+         (say (rmc--say-in-toast "Sure?" choices))
+         (keys (list (lambda () ?x)
+                     (lambda ()
+                       (push toast seen)
+                       (message "Old style prompt (x) ")
+                       (let ((cursor-in-echo-area t)) (push echo seen) (push toast seen))
+                       ?y))))
+    (cl-letf (((symbol-function 'rmc--card-p) #'always) ((symbol-function 'ding) #'ignore)
+              ((symbol-function 'rmc--toast-room) (lambda () '(60 2)))
+              ((symbol-function 'message) (lambda (format &rest args) (setq echo (and format (apply #'format format args)))))
+              ((symbol-function 'current-message) (lambda () echo))
+              ((symbol-function 'romacs--echo-sync) (lambda () (setq toast echo)))
+              ((symbol-function 'romacs-layer-toast) (lambda (text &rest _) (setq toast text)))
+              ((symbol-function 'romacs-layer-question) (lambda (text) (setq romacs-layer--question text)))
+              ((symbol-function 'rmc--read-key) (lambda (_) (funcall (pop keys)))))
+      (rmc--with-help "Sure?" choices nil nil say (lambda (show) (rmc--ask-with-keys choices say show nil))))
+    (pcase-let ((`(,refused ,prompt ,again) (reverse seen)))
+      (should (string-search "not a choice" refused))
+      (should (equal prompt "Old style prompt (x) "))
+      (should (string-prefix-p "Sure?" again))
+      (should-not (string-search "not a choice" again)))))
+
 ;; Red when a question's recursive edit says how it ends by a question that waits.
 (ert-deftest rmc-edit-hint-waits-for-the-first-question ()
   (let ((rmc--edit-said "C-M-c returns") log)
