@@ -681,15 +681,41 @@ is open."
     (romacs-pass)
     (with-current-buffer "*Password Store*"
       (should (equal (romacs-pass-menu--at) '(folder . "email/")))
-      (romacs-pass-menu-next 10)
+      (romacs-list-next 10)
       (should (equal (romacs-pass-menu--at) '(folder . "xmpp/")))
-      (romacs-pass-menu-previous 10)
+      (romacs-list-previous 10)
       (romacs-pass-menu-open)
       (should (equal (romacs-pass-menu--at) '(entry . "email/work")))
       (romacs-pass-menu-close)
       (should (equal (romacs-pass-menu--at) '(folder . "email/")))
       (should-not (string-search "work" (buffer-string)))
       (kill-buffer))))
+
+(ert-deftest romacs-pass-menu-is-a-list-like-the-others ()
+  "It keeps the row at point over a refresh, cuts a name to its window, and says
+what to do where there is none."
+  (let ((entries '("bank/a-name-longer-than-the-window-it-is-shown-in" "forum")) (store temporary-file-directory))
+    (cl-letf (((symbol-function 'romacs-pass-entries) (lambda () entries))
+              ((symbol-function 'romacs-pass-directory) (lambda () store)))
+      (save-window-excursion
+        (romacs-pass)
+        (unwind-protect
+            (progn
+              (should (derived-mode-p 'romacs-list-mode))
+              (romacs-pass-menu-open)
+              (romacs-list-next)
+              (should (equal (romacs-pass-menu--at) '(entry . "forum")))
+              (push "atlas" entries)
+              (revert-buffer)
+              (should (equal (romacs-pass-menu--at) '(entry . "forum")))
+              (should (string-suffix-p "…" (romacs-pass-menu--line '(:id "bank/a-long-name" :kind entry :depth 1) 12)))
+              (setq entries nil)
+              (revert-buffer)
+              (should (equal (string-trim (buffer-string)) "No passwords yet. Insert one or generate it."))
+              (setq store "/nowhere/store/")
+              (revert-buffer)
+              (should (equal (string-trim (buffer-string)) "No password store in /nowhere/store. Make one with pass init.")))
+          (kill-buffer "*Password Store*"))))))
 
 (ert-deftest romacs-pass-secrets-stay-out-of-session-images ()
   "A session image keeps the kill ring's other strings, not its secrets."
