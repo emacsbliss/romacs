@@ -392,11 +392,25 @@ It is beside the index and, unlike the outbox, outlasts the login."
   "The `kind' of ERR, a request's error, or nil."
   (and (hash-table-p err) (hash-table-p (gethash "data" err)) (gethash "kind" (gethash "data" err))))
 
-(defun romacs-mail--fail-callbacks (callbacks err)
-  "Invoke every callback in CALLBACKS with nil and ERR."
-  (dolist (cb callbacks)
-    (when (functionp cb)
-      (ignore-errors (funcall cb nil err)))))
+(defvar-local romacs-mail-reader-errors nil
+  "When local, the causes this reader has heard.")
+(defvar romacs-mail--announced nil)
+
+(defun romacs-mail-report-error (err)
+  "Tell this reader once per cause, counting connection announcements."
+  (let* ((text (romacs-mail-error-text err))
+         (cause (cons (romacs-mail-error-kind err) text)))
+    (unless (member cause romacs-mail-reader-errors)
+      (when (local-variable-p 'romacs-mail-reader-errors) (push cause romacs-mail-reader-errors))
+      (unless (eq err romacs-mail--announced)
+        (if noninteractive (message "%s" text) (romacs-mail--notify text 'error))))))
+
+(defun romacs-mail--fail-callbacks (callbacks err &optional announced)
+  "Invoke CALLBACKS with nil and ERR, already shown if ANNOUNCED."
+  (let ((romacs-mail--announced (and announced err)))
+    (dolist (cb callbacks)
+      (when (functionp cb)
+        (ignore-errors (funcall cb nil err))))))
 
 (defun romacs-mail--take-queued (conn)
   "Remove and return CONN's requests in the order they were queued."
@@ -476,8 +490,10 @@ process this one starts and does not keep.  Nil: its directory is not private."
   (when (eq conn romacs-mail--conn)
     (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn))))
       (setq romacs-mail--conn nil)
-      (romacs-mail--notify why 'error)
-      (romacs-mail--fail-callbacks queued (romacs-mail--error "unavailable" why)))))
+      (let ((err (romacs-mail--error "unavailable" why)))
+        (setf (romacs-mail--conn-refused conn) err)
+        (romacs-mail-report-error err)
+        (romacs-mail--fail-callbacks queued err t)))))
 
 (defun romacs-mail--open-socket (conn)
   "Connect CONN to the daemon, unless CONN is given up meanwhile."
@@ -559,7 +575,8 @@ an error of kind `withdrawn'."
     (cond
      ((not (eq conn romacs-mail--conn))
       (romacs-mail--fail-callbacks
-       (list callback) (romacs-mail--error "unavailable" "Mail daemon disconnected")))
+       (list callback) (or (romacs-mail--conn-refused conn)
+                           (romacs-mail--error "unavailable" "Mail daemon disconnected"))))
      ((romacs-mail-connected-p) (romacs-mail--dispatch-request conn method params callback admit))
      ((romacs-mail--conn-refused conn)
       (when callback (funcall callback nil (romacs-mail--conn-refused conn)))
@@ -615,21 +632,21 @@ A daemon that cannot take that is asked for nothing."
                (t (romacs-mail--ready conn)))))
     (romacs-mail--refuse conn "outdated" romacs-mail--outdated)))
 
-(defun romacs-mail--refuse (conn kind why)
-  "Answer every request on CONN with WHY, of KIND, until it is ready."
+(defun romacs-mail--refuse (conn kind why &optional announced)
+  "Answer requests on CONN with WHY of KIND, already shown if ANNOUNCED."
   (let ((err (romacs-mail--error kind why)))
     (setf (romacs-mail--conn-refused conn) err)
     (setq romacs-mail--was-connected t) ; Views read once it is ready or replaced.
-    (romacs-mail--fail-callbacks (mapcar #'caddr (romacs-mail--take-queued conn)) err)))
+    (romacs-mail--fail-callbacks (mapcar #'caddr (romacs-mail--take-queued conn)) err announced)))
 
 (defun romacs-mail--handle-early (conn method params)
   "Take METHOD with PARAMS, what the daemon on CONN says before its `hello'.
 It upgrades the index, or cannot: each request is then answered with that."
   (if (equal method "upgrading")
-      (progn (romacs-mail--refuse conn "upgrading" romacs-mail--upgrading)
+      (progn (romacs-mail--refuse conn "upgrading" romacs-mail--upgrading t)
              (romacs-mail--notify "The mail index is being upgraded.  Mail is back when that is done"))
     (romacs-mail--handle-event method params)
-    (romacs-mail--refuse conn "unavailable" (format "Mail %s failed: %s" (gethash "op" params) (gethash "message" params)))))
+    (romacs-mail--refuse conn "unavailable" (format "Mail %s failed: %s" (gethash "op" params) (gethash "message" params)) t)))
 
 (defun romacs-mail--ready (conn)
   "Send `configure' and the queued calls on CONN, which takes them now."
