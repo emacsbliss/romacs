@@ -26,7 +26,8 @@
 ;;; Code:
 
 ;; A question measures its text without layers too, in batch.
-(dolist (function '(romacs-layer--painted-height romacs-layer--toast-line romacs-layer--toast-width romacs-layer--untab))
+(dolist (function '(romacs-layer--painted-height romacs-layer--toast-abbreviate romacs-layer--toast-line romacs-layer--toast-text
+                    romacs-layer--toast-width romacs-layer--untab))
   (autoload function "romacs-layer-text"))
 (declare-function romacs-chrome-bottom "romacs-chrome" (&optional frame except))
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
@@ -91,9 +92,9 @@ Descriptions keep to COLUMNS as in `rmc--choice-lines'."
                (lines (and text (split-string (string-trim-right text) "\n"))))
     (append (and prompt (append (split-string prompt "\n") '(""))) (rmc--choice-lines choices columns) (and choices text '("")) lines)))
 
-(defun rmc--card-rows (lines columns)
-  "LINES as rows of at most COLUMNS."
-  (mapcan (lambda (line) (romacs-layer--toast-line (romacs-layer--untab line) columns nil)) lines))
+(defun rmc--card-rows (lines columns &optional whole)
+  "LINES as rows of at most COLUMNS, without the start of a long file name unless WHOLE."
+  (mapcan (lambda (line) (romacs-layer--toast-line (romacs-layer--untab line) columns nil whole)) lines))
 
 (defun rmc--fits-p (text columns rows &optional height buffer)
   "Whether ROWS rows of COLUMNS hold TEXT, and HEIGHT pixels if not nil.
@@ -228,8 +229,18 @@ neither side has two rows clear of PROMPT, the card goes over PROMPT."
 
 (defun rmc--says-p (question prompt)
   "Whether QUESTION, in rows of its own, begins with all of PROMPT."
-  (let ((words (lambda (text) (replace-regexp-in-string "[ \n]+" "" text))))
+  (let ((words (lambda (text) (replace-regexp-in-string "[ \t\n]+" "" text))))
     (string-prefix-p (funcall words prompt) (funcall words question))))
+
+(defconst rmc--keys-regexp " *\\(?:([^()\n]*)\\|\\[[^][\n]*]\\)[?:]? *\\'"
+  "The keys that answer a question, as the end of its prompt names them.")
+
+(defun rmc--told-p (asked prompt &optional columns rows height)
+  "Whether a toast that asks ASKED says all of PROMPT, a home directory by its `~'.
+It has COLUMNS, or those of now, and with ROWS those rows and HEIGHT pixels."
+  (let ((columns (or columns (caar (rmc--toast-rooms)))) (said (romacs-layer--toast-abbreviate prompt)))
+    (and (or (not rows) (and (<= (string-width said) (* columns rows)) (rmc--fits-p said columns rows height)))
+         (rmc--says-p (romacs-layer--toast-text asked columns (1+ (length asked))) said))))
 
 (defun rmc--draw-card (buffer)
   "Show BUFFER's `rmc--card' by the question, or hide it.
@@ -262,10 +273,10 @@ full.  The card says it whole where it is cut."
 columns.  A line has COLUMNS, but one with the property `rmc-prose' no more
 than the question and the other rows need, nor than `rmc--prose-most'."
   (let* ((rows (mapcar (lambda (line)
-                         (if (and (length> line 0) (get-text-property 0 'rmc-prose line)) line (rmc--card-rows (list line) columns)))
+                         (if (and (length> line 0) (get-text-property 0 'rmc-prose line)) line (rmc--card-rows (list line) columns t)))
                        (rmc--help-lines help columns)))
          (present (min columns rmc--prose-most (max question (rmc--widest (apply #'append (seq-filter #'listp rows)))))))
-    (mapcan (lambda (rows) (if (stringp rows) (rmc--card-rows (list rows) present) rows)) rows)))
+    (mapcan (lambda (rows) (if (stringp rows) (rmc--card-rows (list rows) present t) rows)) rows)))
 
 (defun rmc--widest (rows)
   "The columns of the widest of ROWS."

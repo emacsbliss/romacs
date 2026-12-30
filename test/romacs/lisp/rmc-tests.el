@@ -351,7 +351,7 @@ minibuffer, also after a refused key, and the help says it whole."
                                  (string-prefix-p "File project-archive" text) (string-search "…" text)
                                  (string-search "really open?" text))))
       (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 30)))
-                ((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 200 38)))
+                ((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 60 38)))
                 ((symbol-function 'sit-for) #'ignore)
                 ((symbol-function 'romacs-layer-question)
                  (lambda (text) (when text (push (rmc-tests--plain text) asked)) (funcall question text))))

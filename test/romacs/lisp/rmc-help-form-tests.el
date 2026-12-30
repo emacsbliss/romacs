@@ -83,7 +83,7 @@ goes with an answer or a quit."
             (pcase-let ((`(,answer ,before ,_ ,after) (rmc-tests--ask [?? ?z ?\C-r f9 ?\C-h ?n ?\C-\M-c ?n] "Which?" choices)))
               (should (equal inner no))
               (should (eq (car answer) ?n))
-              (should (equal shown '(("Take" "Within"))))
+              (should (equal shown '(("Take" "Within") ("Take"))))
               (should (equal after before))
               (should-not (or rmc--asking (get-buffer " *Char Help*") romacs-layer--question))))
           (setq shown nil inner 'none)
@@ -99,7 +99,7 @@ goes with an answer or a quit."
                (lambda (&rest args) (prog1 (apply show args) (push (car (rmc-tests--cards)) shown)))))
       (pcase-dolist (`(,room . ,card) '(((40 2) . "Within") ((12 2) . "Overwrite the old tide table?\n\nWithin")))
         (setq shown nil)
-        (cl-letf (((symbol-function 'rmc--toast-room) (lambda () room)))
+        (cl-letf (((symbol-function 'rmc--toast-rooms) (lambda () (list room))))
           (rmc-tests--ask [?\C-h ?n] "Overwrite the old tide table?" '(?y ?n)))
         (should (equal (substring-no-properties (car shown)) card))))))
 
@@ -145,6 +145,69 @@ One too long for its toast has the keys that answer it."
             (should-not inner)))
       (dolist (key '([f9] [f10])) (define-key map key nil)))))
 
+(defun rmc-help-form-tests--key-question (lines room keys &rest question)
+  "Type KEYS at QUESTION, a function and its arguments, by key over a minibuffer.
+Its toast has LINES as an option and the ROOM (BOTTOM COLUMNS).  Return the
+texts of its toast at the first key and of its card, nil for none."
+  (let ((read (symbol-function 'read-key)) (show (symbol-function 'romacs-popup-show)) (romacs-layer-toast-lines lines)
+        (y-or-n-p-use-read-key t) (read-char-choice-use-read-key t) (help-char ?\C-h) (rmc-tests--rows 60) (noninteractive nil)
+        (rmc-tests--asker #'read-string) (map (current-global-map)) said card)
+    (define-key map [f9] (lambda () (interactive) (apply question)))
+    (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () `(0 0 420 . ,room)))
+              ((symbol-function 'ding) #'ignore)
+              ((symbol-function 'read-key)
+               (lambda (&rest args)
+                 (unless said (setq said (substring-no-properties (nth 1 (car romacs-layer--toasts)))))
+                 (apply read args)))
+              ((symbol-function 'romacs-popup-show)
+               (lambda (&rest args) (prog1 (apply show args) (setq card (substring-no-properties (car (rmc-tests--cards))))))))
+      (unwind-protect (rmc-tests--ask (vconcat [f9] keys [?\r]) "Name?") (define-key map [f9] nil)))
+    (list said card)))
+
+(defconst rmc-help-form-tests--server
+  "[eglot] Server wants to:\n  Rename `tides.el' to `moon.el'\n  Delete `foo.txt'\nProceed? "
+  "A question of more lines than a toast has.")
+
+;; Red when a question read by key asks to confirm what it does not show.
+(ert-deftest rmc-key-question-has-the-rows-it-needs ()
+  (dolist (lines '(1 2))
+    (should (equal (car (rmc-help-form-tests--key-question lines '(200 34) [?n] 'y-or-n-p rmc-help-form-tests--server))
+                   (concat rmc-help-form-tests--server "(y or n) ")))
+    (should (equal (car (rmc-help-form-tests--key-question lines '(200 24) [?n] 'read-char-choice "Overwrite the table of tides? [Type y, n, q or !] " '(?y ?n)))
+                   "Overwrite the table of\ntides? [Type y, n, q or\n!] "))))
+
+;; Red when a question with no room loses a key that answers, or is nowhere to be read whole.
+(ert-deftest rmc-key-question-without-room-has-its-keys-and-help ()
+  (let ((long (concat "Overwrite " (string-join (make-list 20 "this and") " ") " that?")))
+    (pcase-dolist (`(,lines ,columns ,said . ,question)
+                   `((1 30 "\\`\\[.*… ?(y or n) C-h help \\'" y-or-n-p ,rmc-help-form-tests--server)
+                     (1 18 "\\`.*(y or n) C-h \\'" y-or-n-p ,rmc-help-form-tests--server)
+                     (1 12 "\\`.*(y or n) *\\'" y-or-n-p ,rmc-help-form-tests--server)
+                     (2 24 "\\`Ov\\(?:.\\|\n\\)*…\\(?:.\\|\n\\)*\\[Type y, n, q or !] *C-h\\(?: help\\)? *\\'"
+                        read-char-choice ,(concat long " [Type y, n, q or !] ") (?y ?n))))
+      (pcase-let ((`(,toast ,card) (apply #'rmc-help-form-tests--key-question lines (list 50 columns) [?\C-h ?n] question)))
+        (ert-info ((format "%s %s %S" lines columns toast))
+          (should (string-match-p said toast))
+          (should (length< (split-string toast "\n") (1+ lines)))
+          (should (rmc--says-p (or card "") (nth 1 question))))))))
+
+;; Red when a file name that lost its directories passes for one said whole.
+(ert-deftest rmc-key-question-card-says-a-path-whole ()
+  (let* ((help-form "Within") (question "Overwrite /srv/tides/archive/2026/december/harbour/measurements/notes.txt? ")
+         (said (rmc-help-form-tests--key-question 2 '(200 40) [?\C-h ?n] 'y-or-n-p question)))
+    (should (string-search "/…/" (car said)))
+    (should (rmc--says-p (nth 1 said) question))
+    (should (string-suffix-p "\n\nWithin" (nth 1 said)))))
+
+;; Red when a question's cost grows with text that no toast shows.
+(ert-deftest rmc-key-question-measures-what-can-show ()
+  (let ((wrap (symbol-function 'romacs-layer--toast-line)) (measured 0))
+    (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 50 40)))
+              ((symbol-function 'romacs-layer--toast-line)
+               (lambda (line &rest args) (cl-incf measured (length line)) (apply wrap line args))))
+      (rmc--cut-for-toast (concat (make-string 32000 ?x) "? (y or n) "))
+      (should (< 0 measured 10000)))))
+
 ;; Red when a toast that fails as it shows leaves its question on the screen.
 (ert-deftest rmc-key-question-whose-toast-fails-is-gone ()
   (let ((map (current-global-map)) (toast (symbol-function 'romacs-layer-toast)) (noninteractive nil) failed)
@@ -163,7 +226,7 @@ One too long for its toast has the keys that answer it."
 (ert-deftest rmc-help-form-gives-the-toast-back-to-the-question-under-it ()
   (let ((romacs-layer--question nil) (choices '((?y "yes") (?n "no"))) (inhibit-message t) during)
     (cl-letf (((symbol-function 'rmc--card-p) #'always) ((symbol-function 'rmc--show-card) #'ignore)
-              ((symbol-function 'rmc--toast-room) (lambda () '(60 2)))
+              ((symbol-function 'rmc--toast-rooms) (lambda () '((60 2))))
               ((symbol-function 'romacs-layer-question) (lambda (text) (setq romacs-layer--question text)))
               ((symbol-function 'read-key) (lambda (&rest _) (push romacs-layer--question during) ?n)))
       (let ((say (rmc--say-in-toast "Outer?" choices)))
@@ -183,7 +246,7 @@ One too long for its toast has the keys that answer it."
     (let ((romacs-layer--question nil) (inhibit-message t) (help-char ?\C-h) (help-form "Within") (prompt "Take it?") (outer nil) (keys nil))
       (cl-letf (((symbol-function 'rmc--card-p) #'always) ((symbol-function 'rmc--show-card) #'ignore)
                 ((symbol-function 'minibuffer-depth) (lambda () 1)) ((symbol-function 'romacs-layer-toast) #'ignore)
-                ((symbol-function 'rmc--toast-room) (lambda () '(60 2)))
+                ((symbol-function 'rmc--toast-rooms) (lambda () '((60 2))))
                 ((symbol-function 'romacs-layer-question) (lambda (text) (setq romacs-layer--question text)))
                 ((symbol-function 'read-key) (lambda (&rest _) (funcall (or (pop keys) (error "No key"))))))
         (let ((inner (lambda (key)

@@ -154,10 +154,11 @@ PROMPT shows over an open minibuffer too, in a toast, where the echo area says
 nothing.  For `help-char' a string from `help-form' shows, and stays until
 another key, which is the answer: in a card by the question, whose pages
 `help-char' turns, or without layers in a window.
-A toast too small for PROMPT leaves out its middle: it ends in its keys."
+A toast has the rows PROMPT needs, up to the pane's.  Where those do not say it
+whole it ends in its keys, and in `help-char', whose card does."
   ;; Its toast is its own by this very string: another can ask the same words.
-  (let* ((asked (copy-sequence (if (rmc--card-p) (rmc--cut-for-toast prompt) prompt))) me)
-    (if (not (and (> (minibuffer-depth) 0) (rmc--card-p))) (rmc--read-key-or-help asked prompt)
+  (let* ((layers (rmc--card-p)) (asked (copy-sequence (if layers (rmc--cut-for-toast prompt) prompt))) me)
+    (if (not layers) (rmc--read-key-or-help asked prompt)
       (rmc--make-way)
       ;; Another over it took its toast down: that is back once nothing is over it.
       (setq me (lambda (&optional look) (when (and look (not (rmc--under-p me))) (rmc--put-toast asked asked 'same))))
@@ -166,11 +167,11 @@ A toast too small for PROMPT leaves out its middle: it ends in its keys."
                          (lambda () (rmc--take-toast asked))))))
 
 (defun rmc--read-key-or-help (asked prompt)
-  "Read a key with ASKED, and for `help-char' show `help-form' until another.
-ASKED is PROMPT as its toast says it."
-  (let* ((key (read-key asked)) (text (and help-form (eq key help-char) (eval help-form t))))
-    (cond ((not (stringp text)) key)
-          ((rmc--card-p) (rmc--read-key-by-card asked prompt text))
+  "Read a key with ASKED, and for `help-char' show the help until another.
+That is `help-form', and PROMPT where ASKED, as its toast says it, is cut."
+  (let* ((key (read-key asked)) (help (eq key help-char)) (text (and help help-form (eval help-form t))) (text (and (stringp text) text)))
+    (cond ((and help (rmc--card-p) (or text (not (rmc--told-p asked prompt)))) (rmc--read-key-by-card asked prompt text))
+          ((not text) key)
           (t (save-window-excursion
                ;; Made once: another time it can say something else, or fail.
                (let ((help-form text)) (help-form-show))
@@ -188,7 +189,7 @@ which the card says whole where that is cut."
                     (when (or gone (not how) (eq asked romacs-layer--question)) (setq gone nil) (rmc--put-toast asked asked how))
                     (unless (and back (eq how 'same))
                       ;; Cut there, the card says it whole.
-                      (with-local-quit (if (apply #'rmc--fits-p asked (rmc--toast-room)) asked ""))))))))
+                      (with-local-quit (if (rmc--told-p asked prompt) asked ""))))))))
     (rmc--ask-by-help
      `(,prompt nil . ,text) " *Char Help*" help-char say
      (lambda (show)
@@ -373,10 +374,16 @@ COLUMNS and ROWS are of plain text in its font and HEIGHT is in pixels, as
           (max 1 (floor height (if face-remapping-alist (default-font-height) (frame-char-height root))))
           height (current-buffer))))
 
-(defun rmc--toast-room ()
-  "The (COLUMNS ROWS) a question in a toast can have.
-A toast is as high as its rows are painted."
-  (list (nth 4 (romacs-layer--toast-area)) (max 1 romacs-layer-toast-lines)))
+(defun rmc--toast-rooms ()
+  "The rooms, (COLUMNS ROWS . HEIGHT), a question in a toast can have.
+The first that says it whole is its own: `romacs-layer-toast-lines', else all
+that the pane has but two rows for the card by it.  The last is for one that
+none does, half of those: its card says it whole."
+  (pcase-let* ((`(,_ ,top ,_ ,bottom ,columns) (romacs-layer--toast-area)) (line (frame-char-height (romacs-chrome-root-frame)))
+               (few (max 1 romacs-layer-toast-lines))
+               (height (- bottom top rmc--card-gap rmc--card-air (* 4 romacs-layer--toast-padding) (* 2 (+ romacs-layer-margin line))))
+               (most (/ height line)))
+    `((,columns ,few) ,@(when (> most few) `((,columns ,most ,height) (,columns ,(max few (/ most 2)) ,height))))))
 
 (defun rmc--form (columns rows question named keys)
   "How a question says its choices, (PLACE . ITEMS).
@@ -484,9 +491,16 @@ They share WIDTH, and the one that needs less leaves its rest to the other."
     (_ question)))
 
 (defun rmc--cut-for-toast (prompt)
-  "PROMPT, or as much of its start and end as a question's toast holds."
-  (pcase-let* ((`(,columns ,rows) (rmc--toast-room)) (cut (lambda (width) (rmc--cut prompt width columns))))
-    (funcall cut (rmc--most (lambda (width) (rmc--fits-p (funcall cut width) columns rows)) (string-width prompt)))))
+  "PROMPT, or its keys, the help's and as much of its start and end as its toast holds."
+  (let ((rooms (rmc--toast-rooms)))
+    (if (seq-some (lambda (room) (apply #'rmc--told-p prompt prompt room)) rooms) prompt
+      (pcase-let* ((`(,columns ,rows . ,more) (car (last rooms))) (at (string-match-p rmc--keys-regexp prompt))
+                   (question (substring prompt 0 at)) (keys (if at (substring prompt at) " ")) (key (key-description (vector help-char)))
+                   (help (if (string-search key keys) "" (propertize key 'face 'help-key-binding)))
+                   (fits (lambda (text) (apply #'rmc--fits-p text columns rows more)))
+                   (ends (or (seq-find fits `(,@(unless (equal help "") (list (concat keys help " help ") (concat keys help " "))) ,keys)) keys))
+                   (cut (lambda (width) (concat (rmc--cut question width columns) ends))))
+        (funcall cut (rmc--most (lambda (width) (funcall fits (funcall cut width))) (min (string-width question) (* columns rows))))))))
 
 (defun rmc--dress (question)
   "Give QUESTION its faces: its first and last lines ask, those between tell."
@@ -652,7 +666,9 @@ With HOW it is only drawn again: a message since, maybe a prompt, stays."
 (defun rmc--lay-in-toast (prompt choices how refused)
   "PROMPT and CHOICES, laid out for a toast: (SAID . TEXT), TEXT of its full size.
 HOW is as in `rmc--question' and REFUSED as in `rmc--refuse'."
-  (let* ((room (and (rmc--card-p) (rmc--toast-room))) (full (rmc--question prompt choices room))
+  (let* ((room (rmc--card-p)) (rooms (if room (rmc--toast-rooms) '(nil)))
+         (full (seq-some (lambda (tail) (let ((full (rmc--question prompt choices (car tail)))) (and (or (not (cdr tail)) (rmc--says-p full prompt)) full)))
+                         (list rooms (cdr rooms) (cddr rooms))))
          (rows (split-string full "\n"))
          (laid (if room (rmc--question prompt choices (list (rmc--widest rows) (length rows)) how) full))
          (said (rmc--refuse laid refused)))

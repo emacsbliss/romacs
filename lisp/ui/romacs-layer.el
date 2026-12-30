@@ -648,7 +648,8 @@ place, and shows once wherever it is."
              (columns (nth 4 (romacs-layer--toast-area)))
              ;; An error leads with the error glyph, shaped with its text in
              ;; one budget; the text keeps the toast's foreground.
-             (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns)))
+             ;; A question was cut for its room, which can be more, by what asks it.
+             (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns (and question (1+ (length text))))))
         (with-current-buffer buffer
           (let ((inhibit-read-only t)) (erase-buffer) (insert shown)))
         (push (list buffer shown (run-at-time romacs-layer-toast-timeout nil #'romacs-layer--toast-time-up buffer) text

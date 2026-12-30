@@ -597,3 +597,28 @@ nil when WINDOW has none."
       (should-not (cdr (window-margins)))
       (tabulated-list-mode)
       (should (eql (cdr (window-margins)) 1)))))
+
+(ert-deftest romacs-list-tabulated-leaves-a-window-its-own-sides ()
+  "Its margins and fringes were set for it, for whatever it shows."
+  (with-temp-buffer
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (set-window-margins nil 4 5)
+      (tabulated-list-mode)
+      (should (equal (window-margins) '(4 . 5)))
+      (set-window-margins nil nil nil)
+      (let (set)
+        (cl-letf (((symbol-function 'display-graphic-p) #'always) ((symbol-function 'window-fringes) (lambda (&rest _) '(21 19 t t)))
+                  ((symbol-function 'set-window-fringes) (lambda (&rest args) (push args set))))
+          (tabulated-list-mode))
+        (should-not (or set (cdr (window-margins))))))))
+
+(ert-deftest romacs-list-tabulated-keeps-the-display-table ()
+  (let ((standard-display-table (romacs-layer-make-display-table 4 ?|)))
+    (aset standard-display-table ?E [?Z])
+    (with-temp-buffer
+      (tabulated-list-mode)
+      (should (equal (aref buffer-display-table ?E) [?Z]))
+      (should (eql (char-table-extra-slot buffer-display-table 4) ?|))
+      (should (eql (char-table-extra-slot buffer-display-table 0) ?…)))
+    (should-not (char-table-extra-slot standard-display-table 0))))
