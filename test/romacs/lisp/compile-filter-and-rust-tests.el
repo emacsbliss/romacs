@@ -108,6 +108,34 @@
     (search-forward "before")
     (delete-char -1)))
 
+;; Red when a row that is not its file's line any more is written over that line.
+(ert-deftest grep-edit-changes-only-rows-as-in-their-file ()
+  (require 'grep)
+  (let* ((dir (file-name-as-directory (make-temp-file "grep-edit" t)))
+         (file (expand-file-name "one.txt" dir)) said)
+    (write-region "first\nneedle here\nneedle now\n" nil file nil 'quiet)
+    (unwind-protect
+        (dolist (case '((nil "needle here!") ((gnu) "needle here")))
+          (with-current-buffer (find-file-noselect file)
+            (erase-buffer) (insert "first\nneedle here\nneedle now\n") (set-buffer-modified-p nil))
+          (with-temp-buffer
+            (setq default-directory dir)
+            (let ((grep-regexp-alist (or (car case) grep-regexp-alist))) (grep-mode))
+            (let ((inhibit-read-only t)) (insert "one.txt:2:needle here\none.txt:3:needle then\n"))
+            (compilation--ensure-parse (point-max))
+            (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+              (grep-change-to-grep-edit-mode))
+            (dolist (row '("needle here" "needle then"))
+              (goto-char (point-min))
+              (search-forward row)
+              (condition-case nil (insert "!") (text-read-only nil))))
+          (should (equal (with-current-buffer (find-file-noselect file) (buffer-string))
+                         (format "first\n%s\nneedle now\n" (cadr case))))
+          (should (string-search (if (car case) "2 rows" "1 row ") said)))
+      (when-let* ((buffer (find-buffer-visiting file)))
+        (with-current-buffer buffer (set-buffer-modified-p nil)) (kill-buffer buffer))
+      (delete-directory dir t))))
+
 (ert-deftest compile-finished-has-the-status-face ()
   (with-temp-buffer
     (compilation-mode)

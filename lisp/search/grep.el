@@ -1054,13 +1054,24 @@ list is empty)."
 		       command-args)
 		     #'grep-mode))
 
+(defun grep-edit--of-source-p (start marker)
+  "Whether the row's text from START is still the line of MARKER."
+  (let ((text (save-excursion (goto-char start) (buffer-substring-no-properties start (pos-eol)))))
+    (with-current-buffer (marker-buffer marker)
+      (save-excursion
+        (without-restriction
+          (goto-char marker)
+          (equal (string-remove-suffix "\r" text) (buffer-substring-no-properties (pos-bol) (pos-eol))))))))
+
 (defun grep-edit--prepare-buffer ()
-  "Mark relevant regions read-only, and add relevant occur text-properties."
+  "Mark relevant regions read-only, and add relevant occur text-properties.
+A row that is not its file's line, as after a change there, stays read-only.
+Return how many are."
   (save-excursion
     (goto-char (point-min))
     (let ((inhibit-read-only t)
           (dummy (make-marker))
-          match)
+          (kept 0) match)
       (while (setq match (text-property-search-forward 'compilation-annotation))
         (add-text-properties (prop-match-beginning match) (prop-match-end match)
                              '(read-only t front-sticky t)))
@@ -1079,12 +1090,16 @@ list is empty)."
                        (marker-buffer (compilation--loc->marker loc)))
             (compilation--update-markers loc dummy compilation-error-screen-columns compilation-first-column))
           (setq m (compilation--loc->marker loc))
-          (add-text-properties (prop-match-beginning match)
-                               (or (next-single-property-change
-                                    (prop-match-end match)
-                                    'compilation-message)
-                                   (1+ (pos-eol)))
-                               `(occur-target ((,m . ,m)))))))))
+          (if (grep-edit--of-source-p (prop-match-end match) m)
+              (add-text-properties (prop-match-beginning match)
+                                   (or (next-single-property-change
+                                        (prop-match-end match)
+                                        'compilation-message)
+                                       (1+ (pos-eol)))
+                                   `(occur-target ((,m . ,m))))
+            (cl-incf kept)
+            (put-text-property (prop-match-end match) (min (point-max) (1+ (pos-eol))) 'read-only t))))
+      kept)))
 
 (defvar-keymap grep-edit-mode-map
   :doc "Keymap for `grep-edit-mode'."
@@ -1118,17 +1133,19 @@ The only editable texts in a Grep-Edit buffer are the match results."
     (error "Cannot switch when grep is running"))
   (setq-local grep-edit-original-mode-map (current-local-map))
   (use-local-map grep-edit-mode-map)
-  (grep-edit--prepare-buffer)
-  (setq buffer-read-only nil)
-  (setq major-mode 'grep-edit-mode)
-  (setq mode-name "Grep-Edit")
-  (buffer-enable-undo)
-  (set-buffer-modified-p nil)
-  (setq buffer-undo-list nil)
-  (add-hook 'after-change-functions #'occur-after-change-function nil t)
-  (run-mode-hooks 'grep-edit-mode-hook)
-  (message (substitute-command-keys
-            "Editing: Type \\[grep-edit-save-changes] to return to Grep mode")))
+  (let ((kept (grep-edit--prepare-buffer)))
+    (setq buffer-read-only nil)
+    (setq major-mode 'grep-edit-mode)
+    (setq mode-name "Grep-Edit")
+    (buffer-enable-undo)
+    (set-buffer-modified-p nil)
+    (setq buffer-undo-list nil)
+    (add-hook 'after-change-functions #'occur-after-change-function nil t)
+    (run-mode-hooks 'grep-edit-mode-hook)
+    (message "%s%s" (substitute-command-keys
+                     "Editing: Type \\[grep-edit-save-changes] to return to Grep mode")
+             (if (zerop kept) ""
+               (format ".  %s not as in the file: read-only" (romacs-counted kept "row"))))))
 
 (defun grep-edit-save-changes ()
   "Switch back to Grep mode."
