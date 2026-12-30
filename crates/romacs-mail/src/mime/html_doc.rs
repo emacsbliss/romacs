@@ -5,6 +5,7 @@
 use super::{part_mime_type, percent_decode};
 use base64::Engine as _;
 use mail_parser::{Message, MessageParser, MimeHeaders, PartType};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Largest single `cid:` part inlined, in decoded bytes.
@@ -52,8 +53,13 @@ pub fn extract_html_document(raw: &[u8], policy: HtmlPrivacyPolicy) -> Option<St
     if html.is_empty() {
         return None;
     }
-    let hardened = harden(&html, policy);
-    let inlined = rewrite_cids(&hardened, &cid_media(&msg, policy));
+    let hardened = harden_cow(&html, policy);
+    let media = cid_media(&msg, policy);
+    let inlined = if media.is_empty() {
+        hardened
+    } else {
+        Cow::Owned(rewrite_cids(&hardened, &media))
+    };
     Some(inject_preamble(&inlined, &preamble(policy)))
 }
 
@@ -112,27 +118,41 @@ fn rewrite_cids_capped(html: &str, media: &HashMap<String, String>, max_inserted
     if media.is_empty() {
         return html.to_owned();
     }
-    let lower = html.to_ascii_lowercase();
-    let mut out = String::with_capacity(html.len());
+    let bytes = html.as_bytes();
+    let mut out: Option<String> = None;
     let mut last = 0;
+    let mut scan = 0;
     let mut inserted = 0usize;
-    for (pos, _) in lower.match_indices("cid:") {
-        if pos < last || !opens_url(lower.as_bytes(), pos) {
+    while let Some(off) = memchr::memchr(b':', &bytes[scan..]) {
+        let colon = scan + off;
+        scan = colon + 1;
+        if colon < 3 {
             continue;
         }
-        let end = url_end(lower.as_bytes(), pos + 4);
-        if let Some(uri) = media.get(&cid_key(&percent_decode(&html[pos + 4..end]))) {
+        let pos = colon - 3;
+        if pos < last || !bytes[pos..colon].eq_ignore_ascii_case(b"cid") || !opens_url(bytes, pos) {
+            continue;
+        }
+        let end = url_end(bytes, colon + 1);
+        if let Some(uri) = media.get(&cid_key(&percent_decode(&html[colon + 1..end]))) {
             if inserted.saturating_add(uri.len()) > max_inserted {
                 continue;
             }
             inserted += uri.len();
-            out.push_str(&html[last..pos]);
-            out.push_str(uri);
+            let buf = out.get_or_insert_with(|| String::with_capacity(html.len()));
+            buf.push_str(&html[last..pos]);
+            buf.push_str(uri);
             last = end;
+            scan = end;
         }
     }
-    out.push_str(&html[last..]);
-    out
+    match out {
+        Some(mut buf) => {
+            buf.push_str(&html[last..]);
+            buf
+        }
+        None => html.to_owned(),
+    }
 }
 
 /// Whether the text before `pos` opens a URL: a quote, `=` or `(`.
@@ -157,74 +177,115 @@ fn url_end(bytes: &[u8], from: usize) -> usize {
 /// the sender chooses how many.
 const STRIP_PASSES: usize = 8;
 
-/// The tags `policy` refuses, and whether what they enclose goes with them:
-/// `<base>`, every `<meta>`, every `<link>` when remote media is blocked
-/// (prevents preconnect/dns-prefetch leaks outside CSP), and unless allowed,
-/// `<script>` blocks.
-fn refused_tags(policy: HtmlPrivacyPolicy) -> impl Iterator<Item = (&'static str, bool)> + Clone {
-    [("base", false, true), ("meta", false, true), ("link", false, !policy.allow_remote_media), ("script", true, !policy.allow_scripts)]
-        .into_iter()
-        .filter_map(|(name, block, refused)| refused.then_some((name, block)))
+#[derive(Clone, Copy)]
+enum RefusedTag {
+    Single,
+    Block(&'static str),
+}
+
+/// Match a refused tag name right after `<` (ASCII case-insensitive):
+/// single tags (`<base>`, `<meta>`, and `<link>` when remote media is blocked)
+/// or block tags (`<script>` through `</script>`).
+fn match_refused_tag(after_lt: &[u8], policy: HtmlPrivacyPolicy) -> Option<RefusedTag> {
+    let &first = after_lt.first()?;
+    match first.to_ascii_lowercase() {
+        b'b' if tag_name_matches(after_lt, b"base") => Some(RefusedTag::Single),
+        b'm' if tag_name_matches(after_lt, b"meta") => Some(RefusedTag::Single),
+        b'l' if !policy.allow_remote_media && tag_name_matches(after_lt, b"link") => {
+            Some(RefusedTag::Single)
+        }
+        b's' if !policy.allow_scripts && tag_name_matches(after_lt, b"script") => {
+            Some(RefusedTag::Block("/script"))
+        }
+        _ => None,
+    }
 }
 
 /// `html` stripped of the tags `policy` refuses until nothing more strips;
 /// what is left of them after `STRIP_PASSES` becomes text.
-fn harden(html: &str, policy: HtmlPrivacyPolicy) -> String {
-    let refused = refused_tags(policy);
-    let mut cur = html.to_owned();
+fn harden_cow(html: &str, policy: HtmlPrivacyPolicy) -> Cow<'_, str> {
+    let mut cur = Cow::Borrowed(html);
     for _ in 0..STRIP_PASSES {
-        let next = refused.clone().fold(cur.clone(), |html, (name, block)| strip_tags(&html, name, block));
-        if next == cur {
+        let Some(next) = strip_refused_once(&cur, policy) else {
             return cur;
-        }
-        cur = next;
+        };
+        cur = Cow::Owned(next);
     }
-    refused.fold(cur, |html, (name, _)| escape_tags(&html, name))
+    match escape_refused_tags(&cur, policy) {
+        Some(escaped) => Cow::Owned(escaped),
+        None => cur,
+    }
 }
 
-/// `html` with each `<name ...>` tag made text.
-fn escape_tags(html: &str, name: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    let mut out = String::with_capacity(html.len());
-    let mut last = 0;
-    while let Some(start) = find_tag(lower.as_bytes(), last, name) {
-        out.push_str(&html[last..start]);
-        out.push_str("&lt;");
-        last = start + 1;
-    }
-    out.push_str(&html[last..]);
-    out
+#[cfg(test)]
+fn harden(html: &str, policy: HtmlPrivacyPolicy) -> String {
+    harden_cow(html, policy).into_owned()
 }
 
-/// `html` without each `<name ...>` tag, through its `</name ...>` (or
-/// the end) when `block`.
-fn strip_tags(html: &str, name: &str, block: bool) -> String {
-    let lower = html.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    let mut out = String::with_capacity(html.len());
+/// Single-pass `memchr(b'<', ...)` strip of every refused tag under `policy`.
+/// Returns `None` when nothing matched (zero allocation on clean passes).
+fn strip_refused_once(html: &str, policy: HtmlPrivacyPolicy) -> Option<String> {
+    let bytes = html.as_bytes();
+    let mut out: Option<String> = None;
     let (mut last, mut from) = (0, 0);
-    while let Some(start) = find_tag(bytes, from, name) {
+    while let Some(off) = memchr::memchr(b'<', &bytes[from..]) {
+        let start = from + off;
+        let Some(tag) = match_refused_tag(&bytes[start + 1..], policy) else {
+            from = start + 1;
+            continue;
+        };
         let mut end = tag_end(bytes, start);
-        if block {
-            let close = format!("/{name}");
-            end = find_tag(bytes, end, &close).map_or(bytes.len(), |c| tag_end(bytes, c));
+        if let RefusedTag::Block(close_name) = tag {
+            end = find_tag(bytes, end, close_name).map_or(bytes.len(), |c| tag_end(bytes, c));
         }
-        from = end;
-        out.push_str(&html[last..start]);
+        let buf = out.get_or_insert_with(|| String::with_capacity(html.len()));
+        buf.push_str(&html[last..start]);
         last = end;
+        from = end;
     }
-    out.push_str(&html[last..]);
-    out
+    out.map(|mut buf| {
+        buf.push_str(&html[last..]);
+        buf
+    })
 }
 
-/// Offset of the next `<name` at or after `from` that ends its tag name.
-fn find_tag(lower: &[u8], from: usize, name: &str) -> Option<usize> {
-    let pat = format!("<{name}");
+/// Single-pass escape of any remaining refused `<tag` openers into `&lt;tag`.
+fn escape_refused_tags(html: &str, policy: HtmlPrivacyPolicy) -> Option<String> {
+    let bytes = html.as_bytes();
+    let mut out: Option<String> = None;
+    let (mut last, mut from) = (0, 0);
+    while let Some(off) = memchr::memchr(b'<', &bytes[from..]) {
+        let start = from + off;
+        from = start + 1;
+        if match_refused_tag(&bytes[start + 1..], policy).is_some() {
+            let buf = out.get_or_insert_with(|| String::with_capacity(html.len() + 16));
+            buf.push_str(&html[last..start]);
+            buf.push_str("&lt;");
+            last = start + 1;
+        }
+    }
+    out.map(|mut buf| {
+        buf.push_str(&html[last..]);
+        buf
+    })
+}
+
+fn tag_name_matches(after_lt: &[u8], name: &[u8]) -> bool {
+    after_lt.len() >= name.len()
+        && after_lt[..name.len()].eq_ignore_ascii_case(name)
+        && after_lt
+            .get(name.len())
+            .is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'))
+}
+
+/// Offset of the next `<name` (ASCII case-insensitive) at or after `from`
+/// that ends its tag name.
+fn find_tag(bytes: &[u8], from: usize, name: &str) -> Option<usize> {
+    let pat = name.as_bytes();
     let mut at = from;
-    while let Some(p) = memchr::memmem::find(&lower[at..], pat.as_bytes()) {
-        let start = at + p;
-        let after = lower.get(start + pat.len()).copied();
-        if after.is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>')) {
+    while let Some(off) = memchr::memchr(b'<', &bytes[at..]) {
+        let start = at + off;
+        if tag_name_matches(&bytes[start + 1..], pat) {
             return Some(start);
         }
         at = start + 1;
@@ -296,26 +357,43 @@ fn preamble(policy: HtmlPrivacyPolicy) -> String {
 /// fragment wrapped in a document.  Never "after `<head>`": a `<head>` in a
 /// comment or attribute would put the policy in the body.
 fn inject_preamble(html: &str, preamble: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    let lead = lower.len()
-        - lower
-            .trim_start_matches(|c: char| c.is_ascii_whitespace())
-            .len();
-    let doctype_end = lower[lead..]
-        .starts_with("<!doctype")
-        .then(|| lower[lead..].find('>').map(|p| lead + p + 1))
-        .flatten()
-        .filter(|&end| !lower[lead..end].contains(['"', '\'']));
+    let bytes = html.as_bytes();
+    let lead = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    let doctype_end = (bytes[lead..].len() >= 9
+        && bytes[lead..lead + 9].eq_ignore_ascii_case(b"<!doctype"))
+    .then(|| memchr::memchr(b'>', &bytes[lead..]).map(|p| lead + p + 1))
+    .flatten()
+    .filter(|&end| !bytes[lead..end].iter().any(|&b| matches!(b, b'"' | b'\'')));
     if let Some(end) = doctype_end {
         return format!("{}{preamble}{}", &html[..end], &html[end..]);
     }
-    let document = ["html", "head", "body"]
-        .iter()
-        .any(|t| find_tag(lower.as_bytes(), 0, t).is_some());
-    if document {
+    if has_document_tag(bytes) {
         return format!("{preamble}{html}");
     }
     format!("<!doctype html><html><head>{preamble}</head><body>{html}</body></html>")
+}
+
+fn has_document_tag(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    while let Some(off) = memchr::memchr(b'<', &bytes[at..]) {
+        let start = at + off;
+        let rest = &bytes[start + 1..];
+        if let Some(&first) = rest.first() {
+            let matched = match first.to_ascii_lowercase() {
+                b'h' => tag_name_matches(rest, b"html") || tag_name_matches(rest, b"head"),
+                b'b' => tag_name_matches(rest, b"body"),
+                _ => false,
+            };
+            if matched {
+                return true;
+            }
+        }
+        at = start + 1;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -609,5 +687,36 @@ mod tests {
         let out = rewrite_cids_capped(html, &media, 70);
         assert_eq!(out.matches("data:image/png;base64,AAAAAAAAAA").count(), 2);
         assert_eq!(out.matches("cid:big").count(), 1);
+    }
+
+    #[test]
+    fn strip_passes_boundary_strips_at_limit_and_escapes_beyond() {
+        let policy = HtmlPrivacyPolicy::default();
+        let make = |depth: usize| format!("{}<meta>{}", "<me".repeat(depth - 1), "ta>".repeat(depth - 1));
+        assert_eq!(harden(&make(STRIP_PASSES), policy), "");
+        let beyond = harden(&make(STRIP_PASSES + 2), policy);
+        assert!(find_tag(beyond.as_bytes(), 0, "meta").is_none());
+        assert!(beyond.contains("&lt;meta>"), "{beyond}");
+    }
+
+    #[test]
+    fn mixed_case_nested_tags_and_large_html_harden_cleanly() {
+        let policy = HtmlPrivacyPolicy::default();
+        let nested = "<p>ok</p><SC<LiNk href=x>RiPt>alert(1)</ScRiPt><Ba<mEtA>Se href=x><p>end</p>";
+        assert_eq!(harden(nested, policy), "<p>ok</p><p>end</p>");
+        let mut big = String::with_capacity(260_000);
+        big.push_str("<!DoCtYpE html><HTML><HEAD><META charset=utf-8></HEAD><BODY>");
+        for _ in 0..4_000 {
+            big.push_str("<div class=\"row\"><p>Ordinary paragraph content.</p></div>");
+        }
+        big.push_str("<img src=\"CID:pic@ex\"></BODY></HTML>");
+        let mut media = HashMap::new();
+        media.insert("pic@ex".to_owned(), "data:image/png;base64,AA==".to_owned());
+        let hardened = harden_cow(&big, policy);
+        let inlined = rewrite_cids(&hardened, &media);
+        let full = inject_preamble(&inlined, &preamble(policy));
+        assert!(full.starts_with("<!DoCtYpE html><meta charset=\"utf-8\">"));
+        assert!(full.contains("data:image/png;base64,AA=="));
+        assert_eq!(full.to_ascii_lowercase().matches("<meta").count(), 3);
     }
 }
