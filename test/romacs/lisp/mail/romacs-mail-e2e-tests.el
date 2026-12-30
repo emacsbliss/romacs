@@ -6,138 +6,10 @@
 
 ;;; Code:
 
-(require 'ert)
-(require 'ert-x)
-(require 'cl-lib)
-(require 'romacs-agent-rpc)
-(require 'romacs-mail)
-(require 'romacs-mail-home)
-(require 'romacs-mail-search)
-(require 'romacs-mail-show)
-(require 'romacs-mail-tree)
-(require 'romacs-mail-send)
-(require 'romacs-desktop-view)
-(let ((load-path (cons (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))) load-path)))
-  (require 'romacs-test-socket))
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-daemon-test-support))
 
 (defvar desktop-buffer-major-mode)
-
-(defun romacs-mail-e2e--write-msg (root rel-dir name content)
-  "Write RFC 5322 CONTENT to ROOT/REL-DIR/NAME."
-  (let ((dir (expand-file-name rel-dir root)))
-    (make-directory dir t)
-    (let ((path (expand-file-name name dir)))
-      (with-temp-file path
-        (set-buffer-multibyte nil)
-        (insert content))
-      path)))
-
-(defun romacs-mail-e2e--seed-maildir (root)
-  "Populate scratch Maildir ROOT with synthetic test threads."
-  (romacs-mail-e2e--write-msg
-   root "Work/Inbox/cur" "1000.1:2,"
-   (concat "Message-ID: <e2e-root-1@example.org>\r\n"
-           "From: Alice <alice@example.org>\r\n"
-           "To: Me <me@example.org>\r\n"
-           "Subject: Alpha Thread\r\n"
-           "Date: Thu, 03 Dec 2026 10:00:00 +0000\r\n\r\n"
-           "First message body with unique_e2e_token.\r\n"))
-  (romacs-mail-e2e--write-msg
-   root "Work/Inbox/cur" "1001.2:2,S"
-   (concat "Message-ID: <e2e-reply-1@example.org>\r\n"
-           "In-Reply-To: <e2e-root-1@example.org>\r\n"
-           "From: Bob <bob@example.org>\r\n"
-           "To: Alice <alice@example.org>\r\n"
-           "Subject: Re: Alpha Thread\r\n"
-           "Date: Thu, 03 Dec 2026 11:00:00 +0000\r\n\r\n"
-           "Reply in Alpha Thread.\r\n"))
-  (romacs-mail-e2e--write-msg
-   root "Work/Inbox/cur" "1002.3:2,S"
-   (concat "Message-ID: <e2e-beta@example.org>\r\n"
-           "From: Carol <carol@example.org>\r\n"
-           "To: Me <me@example.org>\r\n"
-           "Subject: Beta Thread\r\n"
-           "Date: Fri, 04 Dec 2026 12:00:00 +0000\r\n\r\n"
-           "Second thread body without the special token.\r\n")))
-
-(defun romacs-mail-e2e--wait (pred &optional timeout)
-  "Pump process output and timers until PRED returns non-nil or TIMEOUT elapses."
-  (let ((deadline (+ (float-time) (or timeout 20.0))))
-    (while (and (not (funcall pred)) (< (float-time) deadline))
-      (accept-process-output nil 0.02)
-      (sleep-for 0.01)))
-  (funcall pred))
-
-(defun romacs-mail-e2e--wait-indexed (count)
-  "Wait until the daemon has indexed COUNT messages and is done.
-On a busy machine an answer can come after the next question."
-  (let ((done nil))
-    (romacs-mail-e2e--wait
-     (lambda ()
-       (romacs-mail-request
-        "status" (romacs-agent-rpc-object)
-        (lambda (res _err)
-          (let ((index (and (hash-table-p res) (gethash "index" res))))
-            (when (and index (eql (gethash "messages" index) count) (eq (gethash "indexing" index) :null))
-              (setq done t)))))
-       (romacs-mail-e2e--wait (lambda () done) 0.3))
-     20)))
-
-(defun romacs-mail-e2e--program ()
-  "Check and return the named daemon or the one beside this host."
-  (let* ((named (getenv "ROMACS_MAIL_PROGRAM"))
-         (prog (if (and named (not (string-empty-p named))) (file-truename named)
-                 (and invocation-directory (expand-file-name "romacs-mail" invocation-directory)))))
-    (with-temp-buffer
-      (or (and prog (file-executable-p prog) (eql 0 (ignore-errors (call-process prog nil t nil "--help")))
-               (string-match-p "serve" (buffer-string)) prog)
-          (error "No romacs-mail beside this host or in ROMACS_MAIL_PROGRAM: build it with -p romacs-mail")))))
-
-(defmacro romacs-mail-e2e--with-daemon (mail-root allow-rcpt &rest body)
-  "Run BODY against a real `romacs-mail serve' daemon indexing MAIL-ROOT.
-Sets `ROMACS_MAIL_ALLOW_RCPT' to ALLOW-RCPT and isolates XDG dirs.
-Binds `e2e-toasts' and `e2e-changed-events'."
-  (declare (indent 2) (debug t))
-  `(let* ((prog (romacs-mail-e2e--program))
-          (tmp (romacs-test-socket-directory "rmail-e2e-"))
-          (run-dir (expand-file-name "run" tmp))
-          (data-dir (expand-file-name "data" tmp))
-          (sock (expand-file-name "romacs/services/mail.sock" run-dir))
-          (process-environment
-           (append (list (concat "XDG_RUNTIME_DIR=" run-dir)
-                         (concat "XDG_DATA_HOME=" data-dir)
-                         (concat "ROMACS_MAIL_ALLOW_RCPT=" ,allow-rcpt))
-                   process-environment))
-          (romacs-mail-program prog) (romacs-mail-root ,mail-root)
-          (romacs-mail-ignore '(".notmuch" "bin" "git")) (romacs-mail-readonly nil)
-          (romacs-mail-accounts
-           (list (list "Work" :address "me@example.org" :name "Me"
-                       :maildir "Work" :smtp "nonexistent.invalid:587")))
-          (romacs-mail--conn nil) (e2e-toasts nil) (e2e-changed-events nil) (daemon-proc nil)
-          (on-changed (lambda (params) (push params e2e-changed-events))))
-     (make-directory run-dir t)
-     (make-directory data-dir t)
-     (cl-letf (((symbol-function 'romacs-layer-notify)
-                (lambda (text &optional kind) (push (cons text kind) e2e-toasts))))
-       (add-hook 'romacs-mail-changed-functions on-changed)
-       (unwind-protect
-           (progn
-             (setq daemon-proc
-                   (make-process :name "romacs-mail-e2e-daemon" :command (list prog "serve")
-                                 :connection-type 'pipe :noquery t :buffer nil))
-             (should (romacs-mail-e2e--wait (lambda () (file-exists-p sock)) 5.0))
-             ,@body)
-         (remove-hook 'romacs-mail-changed-functions on-changed)
-         (romacs-mail-disconnect)
-         (when (and daemon-proc (process-live-p daemon-proc))
-           (delete-process daemon-proc))
-         (dolist (b (buffer-list))
-           ;; A view left open would be found by the next test's thread.
-           (when (or (string-match-p "\\`\\*\\(?:romacs-mail\\|Mail HTML: \\|Mail: \\|Thread: \\|Message: \\)" (buffer-name b))
-                     (string-prefix-p "*unsent mail" (buffer-name b)))
-             (let ((kill-buffer-query-functions nil))
-               (kill-buffer b))))
-         (delete-directory tmp t)))))
 
 (ert-deftest romacs-mail-e2e-search-show-archive-fts-count ()
   (let ((mail-root (make-temp-file "rmail-e2e-root-" t)))
@@ -462,11 +334,6 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
 
 ;;; Across a restart
 
-(defun romacs-mail-e2e--indexed (count)
-  "Connect and wait until the daemon has indexed COUNT messages."
-  (romacs-mail-connect)
-  (should (romacs-mail-e2e--wait-indexed count)))
-
 (defun romacs-mail-e2e--thread (query)
   "The thread holding the message QUERY finds."
   (let ((id nil))
@@ -529,16 +396,6 @@ WAY is `flat', `tree' for one mail opened from a tree, `row' for its row there."
       (delete-directory root t)
       (delete-directory other t))))
 
-(defun romacs-mail-e2e--message (root file id subject &rest headers)
-  "Write FILE in ROOT's inbox: message ID with SUBJECT and HEADERS.
-FILE starts with a number, the minute it is from: later ones come later."
-  (romacs-mail-e2e--write-msg
-   root "Work/Inbox/cur" (concat file ":2,S")
-   (concat "Message-ID: <" id "@example.org>\r\nFrom: Ann <ann@example.org>\r\nTo: Me <me@example.org>\r\n"
-           (mapconcat (lambda (h) (concat h "\r\n")) headers)
-           "Subject: " subject
-           (format "\r\nDate: Fri, 04 Dec 2026 12:%02d:00 +0000\r\n\r\nText.\r\n" (mod (truncate (string-to-number file)) 60)))))
-
 (defun romacs-mail-e2e--hold-filter-refresh ()
   "Refresh this tree and return a function delivering its filter reply or an error."
   (let ((request (symbol-function 'romacs-mail-request)) reply)
@@ -554,20 +411,6 @@ FILE starts with a number, the minute it is from: later ones come later."
       (romacs-mail-tree-refresh)
       (should (romacs-mail-e2e--wait (lambda () reply)))
       reply)))
-
-(defmacro romacs-mail-e2e--with-seeded-tree (root &rest body)
-  "Run BODY on the open two-message thread in a private Maildir ROOT."
-  (declare (indent 1))
-  `(let ((,root (make-temp-file "rmail-e2e-root-" t)))
-     (unwind-protect
-         (save-window-excursion
-           (romacs-mail-e2e--seed-maildir ,root)
-           (romacs-mail-e2e--with-daemon ,root "allowed@example.org"
-             (romacs-mail-e2e--indexed 3)
-             (set-buffer (romacs-mail-tree "e2e-root-1@example.org"))
-             (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
-             ,@body))
-       (delete-directory ,root t))))
 
 (ert-deftest romacs-mail-e2e-tree-filter-finds-new-replies ()
   "A refreshed tree keeps the selected match and can step to a new one."

@@ -11,7 +11,7 @@
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-place-tests))
+  (require 'romacs-mail-place-test-support))
 
 (defun romacs-mail-seen-tests--asks ()
   "The key that deletes asks which mail, and deletes none."
