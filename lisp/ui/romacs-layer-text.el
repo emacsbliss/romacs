@@ -196,11 +196,13 @@ as painted."
 (defun romacs-layer--painted-height (rows &optional buffer)
   "The pixels of ROWS, strings one under another, painted as in BUFFER.
 Without one it is in the frame's font.
-A glyph of another font can make a row taller than plain text is."
+A glyph of another font can make a row taller than plain text is.  Without a
+host's layout to measure it is a line for each."
   (with-work-buffer
     (work-buffer--prepare-pixelwise (string-join rows "\n") buffer)
     (setq-local line-spacing (if buffer (buffer-local-value 'line-spacing buffer) 0))
-    (cdr (buffer-text-pixel-size nil nil t))))
+    (condition-case nil (cdr (buffer-text-pixel-size nil nil t))
+      (error (* (frame-char-height) (length rows))))))
 
 (defun romacs-layer--toast-height (frame text columns)
   "The pixels TEXT, cut to its rows, takes in toast FRAME as its window wraps it.

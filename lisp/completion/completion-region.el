@@ -429,7 +429,7 @@ for a retry, or whether the user caused a failure or opened a search."
 
 (defun romacs-capf-cancel ()
   "Close the card, keeping the text as typed."
-  (interactive)
+  (interactive nil completion-in-region-mode)
   (when romacs-capf--source
     (with-current-buffer (if (buffer-live-p romacs-capf--source) romacs-capf--source (current-buffer))
       (completion-in-region-mode -1))))
@@ -516,7 +516,7 @@ for a retry, or whether the user caused a failure or opened a search."
 
 (defun romacs-capf-next (&optional n)
   "Choose the next row, moving N rows."
-  (interactive "p")
+  (interactive "p" completion-in-region-mode)
   (when (romacs-capf--command-ready 'move)
     (with-current-buffer romacs-capf--card
       (romacs-complete--goto (mod (romacs-capf--row (or n 1)) romacs-complete--total)))
@@ -524,12 +524,12 @@ for a retry, or whether the user caused a failure or opened a search."
 
 (defun romacs-capf-previous (&optional n)
   "Choose the preceding row, moving N rows."
-  (interactive "p")
+  (interactive "p" completion-in-region-mode)
   (romacs-capf-next (- (or n 1))))
 
 (defun romacs-capf-accept ()
   "Take the chosen row or, with TAB, the offered row."
-  (interactive)
+  (interactive nil completion-in-region-mode)
   (when (romacs-capf--command-ready (if (memq last-command-event '(13 return)) 'return 'tab))
     (completion-region-step 'accept)))
 

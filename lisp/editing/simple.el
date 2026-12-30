@@ -8091,16 +8091,17 @@ selected frame."
 If the default font is remapped (see `face-remapping-alist'), the
 function returns the width of the remapped face.
 This function uses the definition of the default face for the currently
-selected frame."
-  (let ((default-font (face-font 'default)))
+selected frame.  Without a font to open it is the frame's character width."
+  (let ((default-font (face-font 'default)) info)
     (cond
      ((and (display-multi-font-p)
 	   ;; Avoid calling font-info if the frame's default font was
 	   ;; not changed since the frame was created.  That's because
 	   ;; font-info is expensive for some fonts, see bug #14838.
-	   (not (string= (frame-parameter nil 'font) default-font)))
-      (let* ((info (font-info (face-font 'default)))
-	     (width (aref info 11)))
+	   default-font
+	   (not (string= (frame-parameter nil 'font) default-font))
+	   (setq info (font-info default-font)))
+      (let ((width (aref info 11)))
 	(if (> width 0)
 	    width
 	  (aref info 10))))
