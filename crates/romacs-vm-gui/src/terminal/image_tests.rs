@@ -466,12 +466,21 @@ fn chunk_deadline_follows_progress() {
 }
 
 #[test]
-fn shrinking_the_alternate_screen_retires_its_lost_row() {
+fn resizing_the_alternate_screen_updates_surviving_and_lost_images() {
     let mut h = Harness::new();
     h.dimensions(8, 4);
     let mut projection = Projection::default();
-    h.send(&format!("\x1b[?1049h{UPLOAD}{PLACE}\x1b[4;1H"));
+    h.send(&format!("\x1b[?1049h{UPLOAD}\x1b[1;2H{PLACE}\x1b[1;6H{}\x1b[4;1H", PLACE.replace("p=1", "p=2")));
     let (_, first) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+    h.dimensions(4, 4);
+    let (deltas, pixels) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+    assert!(deltas[0].alternate_screen && pixels.retired.is_empty());
+    assert_eq!(deltas[0].images.len(), 1);
+    assert_eq!(deltas[0].images[0].byte, 1);
+    h.dimensions(8, 4);
+    let (deltas, _) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+    assert_eq!(deltas[0].images.len(), 1);
+    assert_eq!(deltas[0].images[0].byte, 1);
     h.dimensions(8, 3);
     let (deltas, pixels) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
     assert!(deltas[0].alternate_screen);

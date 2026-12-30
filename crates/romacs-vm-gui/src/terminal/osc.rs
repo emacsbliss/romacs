@@ -58,16 +58,26 @@ enum State {
     Apc,
     Graphics,
     GraphicsEscape,
-    CellSize(usize),
+    Csi(u8),
     /// Inside a DCS, SOS, PM or APC string.
     Ignore,
     IgnoreEscape,
+}
+
+fn find_escape(bytes: &[u8]) -> Option<usize> {
+    // Check a short prefix inline so dense SGR streams avoid SIMD setup per ESC.
+    let head = bytes.len().min(32);
+    if let Some(pos) = bytes[..head].iter().position(|&b| b == 0x1b) {
+        return Some(pos);
+    }
+    memchr::memchr(0x1b, &bytes[head..]).map(|pos| head + pos)
 }
 
 pub(super) enum Sequence {
     Osc(Vec<u8>),
     Graphics(Vec<u8>),
     CellSize,
+    SetMode,
 }
 
 /// Finds the sideband OSC sequences of a byte stream fed in chunks.
@@ -82,7 +92,8 @@ pub struct Scanner {
 impl Scanner {
     /// Scan BYTES up to the end of the next sideband OSC: the offset just past
     /// its terminator and its payload, or None once BYTES are all read.
-    pub fn scan(&mut self, bytes: &[u8]) -> Option<(usize, Vec<u8>)> {
+    #[cfg(test)]
+    fn scan(&mut self, bytes: &[u8]) -> Option<(usize, Vec<u8>)> {
         let mut at = 0;
         while let Some((end, sequence)) = self.next(&bytes[at..]) {
             at += end;
@@ -96,52 +107,103 @@ impl Scanner {
     pub(super) fn next(&mut self, bytes: &[u8]) -> Option<(usize, Sequence)> {
         let mut at = 0;
         while at < bytes.len() {
-            let byte = bytes[at];
-            at += 1;
-            match (self.state, byte) {
-                (State::Ground | State::Escape, 0x1b) => self.state = State::Escape,
-                (State::Escape, b']') => self.open(),
-                (State::Escape, b'[') => self.state = State::CellSize(0),
-                (State::Escape, b'_') => self.state = State::Apc,
-                (State::Escape, b'P' | b'X' | b'^') => self.state = State::Ignore,
-                (State::CellSize(i), b) if b == b"16t"[i] => {
-                    if i == 2 {
-                        self.state = State::Ground;
-                        return Some((at, Sequence::CellSize));
-                    }
-                    self.state = State::CellSize(i + 1);
+            let found = match self.state {
+                State::Ground => self.scan_ground(bytes, &mut at),
+                State::Csi(matched) => self.scan_csi(matched, bytes, &mut at),
+                _ => {
+                    let byte = bytes[at];
+                    at += 1;
+                    self.step(byte, bytes, &mut at)
                 }
-                (State::CellSize(_), _) => {
-                    self.state = State::Ground;
-                    at -= 1;
-                }
-                (State::Apc, b'G') => {
-                    self.payload.clear();
-                    self.state = State::Graphics;
-                }
-                (State::Apc, _) => {
-                    self.state = State::Ignore;
-                    at -= 1;
-                }
-                (State::Graphics | State::GraphicsEscape, _) => {
-                    if let Some(sequence) = self.graphics(byte) {
-                        return Some((at, sequence));
-                    }
-                }
-                (State::Ignore, 0x1b) => self.state = State::IgnoreEscape,
-                (State::Ground | State::Escape, _)
-                | (State::Ignore | State::IgnoreEscape, 0x18 | 0x1a)
-                | (State::IgnoreEscape, b'\\') => self.state = State::Ground,
-                (State::Ignore, _) => {}
-                // ESC ESC is an escaped ESC: the string goes on.
-                (State::IgnoreEscape, _) => self.state = State::Ignore,
-                (State::Osc | State::OscEscape, _) => {
-                    if let Some(payload) = self.osc(byte, &mut at) {
-                        return Some((at, Sequence::Osc(payload)));
-                    }
-                }
+            };
+            if let Some(sequence) = found {
+                return Some((at, sequence));
             }
         }
+        None
+    }
+
+    fn step(&mut self, byte: u8, bytes: &[u8], at: &mut usize) -> Option<Sequence> {
+        match (self.state, byte) {
+            (State::Escape, 0x1b) => {}
+            (State::Escape, b']') => self.open(),
+            (State::Escape, b'[') => return self.scan_csi(0, bytes, at),
+            (State::Escape, b'_') => self.state = State::Apc,
+            (State::Escape, b'P' | b'X' | b'^') => self.state = State::Ignore,
+            (State::Apc, b'G') => {
+                self.payload.clear();
+                self.state = State::Graphics;
+            }
+            (State::Apc, _) => {
+                self.state = State::Ignore;
+                *at -= 1;
+            }
+            (State::Graphics | State::GraphicsEscape, _) => return self.graphics(byte),
+            (State::Ignore, 0x1b) => self.state = State::IgnoreEscape,
+            (State::Ground | State::Escape | State::Csi(_), _)
+            | (State::Ignore | State::IgnoreEscape, 0x18 | 0x1a)
+            | (State::IgnoreEscape, b'\\') => self.state = State::Ground,
+            (State::Ignore, _) => {}
+            // ESC ESC is an escaped ESC: the string goes on.
+            (State::IgnoreEscape, _) => self.state = State::Ignore,
+            (State::Osc | State::OscEscape, _) => return self.osc(byte, at).map(Sequence::Osc),
+        }
+        None
+    }
+
+    fn scan_ground(&mut self, bytes: &[u8], at: &mut usize) -> Option<Sequence> {
+        while let Some(pos) = find_escape(&bytes[*at..]) {
+            *at += pos + 1;
+            let Some(&next) = bytes.get(*at) else {
+                self.state = State::Escape;
+                return None;
+            };
+            if next == b'[' {
+                *at += 1;
+                if let Some(sequence) = self.scan_csi(0, bytes, at) {
+                    return Some(sequence);
+                }
+                if self.state != State::Ground {
+                    return None;
+                }
+                continue;
+            }
+            self.state = State::Escape;
+            return None;
+        }
+        *at = bytes.len();
+        None
+    }
+
+    // Stop at a possible DECSET final. VTE decides whether it starts mode 2026.
+    #[inline]
+    fn scan_csi(&mut self, mut matched: u8, bytes: &[u8], at: &mut usize) -> Option<Sequence> {
+        while *at < bytes.len() {
+            let byte = bytes[*at];
+            *at += 1;
+            match byte {
+                0x40..=0x7e => {
+                    self.state = State::Ground;
+                    return match byte {
+                        b'h' => Some(Sequence::SetMode),
+                        b't' if matched == 2 => Some(Sequence::CellSize),
+                        _ => None,
+                    };
+                }
+                0x1b => {
+                    self.state = State::Escape;
+                    return None;
+                }
+                0x18 | 0x1a => {
+                    self.state = State::Ground;
+                    return None;
+                }
+                b'1' if matched == 0 => matched = 1,
+                b'6' if matched == 1 => matched = 2,
+                _ => matched = 3,
+            }
+        }
+        self.state = State::Csi(matched);
         None
     }
 
@@ -521,6 +583,27 @@ mod tests {
             assert_eq!(found, ["133;A"], "split at {split}");
         }
         assert_eq!(all(&mut Scanner::default(), b"\x1bPq\x18\x1b]133;B\x07"), ["133;B"], "CAN ends the string");
+    }
+
+    #[test]
+    fn scanner_stops_at_csi_set_mode_and_cell_size_across_splits() {
+        let stream = b"\x1b[32mchecking\x1b[0m\x1b[32\x1b[16t\x1b[16\x18t\x1b[?25;2026h\x1b[16;1t";
+        let tag = |sequence| match sequence {
+            Sequence::CellSize => 't',
+            Sequence::SetMode => 'h',
+            _ => '?',
+        };
+        for split in 0..=stream.len() {
+            let mut scanner = Scanner::default();
+            let mut found = Vec::new();
+            for mut chunk in [&stream[..split], &stream[split..]] {
+                while let Some((end, sequence)) = scanner.next(chunk) {
+                    found.push(tag(sequence));
+                    chunk = &chunk[end..];
+                }
+            }
+            assert_eq!(found, ['t', 'h'], "split at {split}");
+        }
     }
 
     #[test]

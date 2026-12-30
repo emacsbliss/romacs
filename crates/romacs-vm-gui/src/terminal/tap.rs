@@ -47,8 +47,19 @@ impl<U: EventListener> Tap<U> {
         }
     }
 
-    fn dispatch(&mut self, term: &mut Term<U>, sequence: Sequence) {
+    fn segment<'a>(&mut self, parser: &mut Processor, term: &mut Term<U>, bytes: &'a [u8]) -> &'a [u8] {
+        let Some((end, sequence)) = self.scanner.next(bytes) else {
+            parser.advance(term, bytes);
+            return &[];
+        };
+        parser.advance(term, &bytes[..end]);
         match sequence {
+            Sequence::SetMode => {
+                if let Some(until) = parser.sync_timeout().sync_timeout() {
+                    parser.stop_sync(term);
+                    self.until = Some(until);
+                }
+            }
             Sequence::Osc(payload) => {
                 if let Some(osc) = self.decoder.decode(&payload) {
                     let at = matches!(osc, Osc::Mark(_)).then(|| cursor(term)).flatten();
@@ -74,26 +85,15 @@ impl<U: EventListener> Tap<U> {
                 })));
             }
         }
-    }
-
-    fn segment(&mut self, parser: &mut Processor, term: &mut Term<U>, mut bytes: &[u8]) {
-        while let Some((end, sequence)) = self.scanner.next(bytes) {
-            parser.advance(term, &bytes[..end]);
-            bytes = &bytes[end..];
-            self.dispatch(term, sequence);
-        }
-        parser.advance(term, bytes);
-        if let Some(until) = parser.sync_timeout().sync_timeout() {
-            parser.stop_sync(term);
-            self.until = Some(until);
-        }
+        &bytes[end..]
     }
 
     fn replay(&mut self, parser: &mut Processor, term: &mut Term<U>) {
         self.until = None;
         let mut bytes = std::mem::take(&mut self.held);
-        for segment in bytes.split_inclusive(|&b| b == b'h') {
-            self.segment(parser, term, segment);
+        let mut rest = bytes.as_slice();
+        while !rest.is_empty() {
+            rest = self.segment(parser, term, rest);
         }
         self.until = None;
         bytes.clear();
@@ -115,15 +115,15 @@ impl<U: EventListener> Tap<U> {
 }
 
 impl<U: EventListener + Send> PtyTap<U> for Tap<U> {
-    fn parse(&mut self, parser: &mut Processor, term: &mut Term<U>, bytes: &[u8]) {
-        // VTE can arm on a combined DECSET. Stop at every possible final.
-        for mut segment in bytes.split_inclusive(|&b| b == b'h') {
+    fn parse(&mut self, parser: &mut Processor, term: &mut Term<U>, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
             if self.until.is_some() {
-                let Some(end) = self.hold(segment) else { continue };
+                let Some(end) = self.hold(bytes) else { break };
                 self.replay(parser, term);
-                segment = &segment[end..];
+                bytes = &bytes[end..];
+            } else {
+                bytes = self.segment(parser, term, bytes);
             }
-            self.segment(parser, term, segment);
         }
         self.clears(term);
     }

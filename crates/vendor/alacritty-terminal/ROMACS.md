@@ -21,10 +21,14 @@ graphics APC, so marks and image placements read the cursor at that point.
 VTE recognizes the start of mode 2026. The tap immediately takes over its
 empty buffer and deadline, then replays held bytes through the same parser
 on end, overflow, timeout or child exit. Repeated starts extend the deadline.
-Without a tap the processor still owns synchronization.
+Without a tap the processor still owns synchronization. The event loop
+checks the actual deadline after polling, including when input is ready.
+This removes the need to peek at the receiver to infer a timeout from an
+empty event list. The channel now drains directly with `try_recv`.
 
 The tap can track row IDs cleared by ED 2 and ED 3 before scrolling or
 recycling, and whole-grid invalidations on alternate entry and reset.
+Only grids with placements track clears, up to the newest placed row ID.
 Placements live outside grid cells. A row with pending column moves has
 ambiguous resize provenance, so the helper drops its placements.
 The helper uses one comparable `WindowSize` for grid dimensions and the
