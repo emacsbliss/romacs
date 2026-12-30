@@ -196,6 +196,18 @@
         (aset typical i (max 1 (or (nth (min (max 0 (1- len)) (floor (* 0.75 len))) sorted) 1)))))
     (cons (append maxw nil) (append typical nil))))
 
+;; `romacs-org-table-wrap-cell' breaks rows at the same spaces.
+(defun romacs-org-table--longest-words (rows ncols)
+  "Return the width of the longest word of each of NCOLS columns in ROWS."
+  (let ((longest (make-vector ncols 1)))
+    (dolist (row rows)
+      (unless (eq row 'hline)
+        (cl-loop for cell in row for i from 0
+                 when (> (romacs-org-table--display-width cell) (aref longest i))
+                 do (dolist (word (split-string cell "[ \t]+" t))
+                      (aset longest i (max (aref longest i) (romacs-org-table--display-width word)))))))
+    (append longest nil)))
+
 (defun romacs-org-table--distribute-open (widths natural typical open rem)
   "Distribute REM columns proportionally across OPEN column indices."
   (let* ((nat (vconcat natural)) (typ (vconcat typical))
@@ -236,31 +248,69 @@
   "Return padding and gutter width for NCOLS columns."
   (+ 2 (* (length (romacs-org-table--gutter ncols)) (max 0 (1- ncols)))))
 
-(defun romacs-org-table-solve-widths (natural typical budget)
+(defun romacs-org-table--fit-tallest (natural floors avail)
+  "Return column widths filling AVAIL with the tallest cell as low as can be.
+No column is narrower than its width in FLOORS, which fit; the NATURAL
+widths, of cells one line tall, do not."
+  (cl-flet ((widths (tall) (cl-mapcar (lambda (width floor) (max floor (ceiling width tall)))
+                                      natural floors))
+            (sum (widths) (apply #'+ widths)))
+    (let ((tall (max 2 (ceiling (sum natural) avail))) (enough (apply #'max natural)))
+      (while (< tall enough)
+        (let ((half (/ (+ tall enough) 2)))
+          (if (> (sum (widths half)) avail) (setq tall (1+ half)) (setq enough half))))
+      ;; What is over goes to the columns that are as tall as that.
+      (let* ((fit (widths tall)) (spare (- avail (sum fit))))
+        (cl-mapcar (lambda (width wanted)
+                     (let ((more (min spare (- wanted width))))
+                       (cl-decf spare more)
+                       (+ width more)))
+                   fit (widths (1- tall)))))))
+
+(defun romacs-org-table--floors (natural words avail)
+  "Return the least widths for columns of NATURAL widths, or nil if none fit AVAIL.
+A column no wider than its share keeps its cells on one line where there is
+room for that too, and else its longest word, in WORDS, whole."
+  (let ((share (/ avail (length natural))))
+    (cl-find-if (lambda (floors) (<= (apply #'+ floors) avail))
+                (list (cl-mapcar (lambda (width word) (if (<= width share) width word)) natural words)
+                      words))))
+
+(defun romacs-org-table--share-widths (natural typical avail)
+  "Return AVAIL shared among columns weighted by NATURAL and TYPICAL widths."
+  (let* ((nat (vconcat natural)) (ncols (length nat))
+         (widths (make-vector ncols nil)) (rem avail)
+         (open (number-sequence 0 (1- ncols))) (changed t))
+    (while (and changed open)
+      (setq changed nil)
+      (let ((share (/ rem (length open))) (keep nil))
+        (dolist (i open)
+          (if (<= (aref nat i) share)
+              (progn (aset widths i (aref nat i)) (setq rem (- rem (aref nat i)) changed t))
+            (push i keep)))
+        (setq open (nreverse keep))))
+    (when open
+      (romacs-org-table--distribute-open widths natural typical open rem)
+      (when (> (cl-loop for i in open sum (aref widths i)) rem)
+        (let ((n (length open)))
+          (cl-loop for i in open for j from 0
+                   do (aset widths i (+ (/ rem n) (if (< j (% rem n)) 1 0)))))))
+    (append widths nil)))
+
+(defun romacs-org-table-solve-widths (natural typical budget &optional words)
   "Compute column widths fitting BUDGET from NATURAL and TYPICAL widths.
 Columns that fit their natural width keep it; overflowing columns share
-remaining space weighted by their typical and max widths."
-  (let* ((nat (vconcat natural)) (ncols (length nat))
-         (overhead (romacs-org-table--overhead ncols))
-         (avail (max ncols (- budget overhead))))
+remaining space weighted by their typical and max widths.  WORDS are the
+widths of the columns' longest words: where that would break one and BUDGET
+has room for them all, each is whole, and the tallest cells get what is over."
+  (let* ((ncols (length natural))
+         (avail (max ncols (- budget (romacs-org-table--overhead ncols)))))
     (if (<= (apply #'+ natural) avail) (copy-sequence natural)
-      (let ((widths (make-vector ncols nil)) (rem avail)
-            (open (number-sequence 0 (1- ncols))) (changed t))
-        (while (and changed open)
-          (setq changed nil)
-          (let ((share (/ rem (length open))) (keep nil))
-            (dolist (i open)
-              (if (<= (aref nat i) share)
-                  (progn (aset widths i (aref nat i)) (setq rem (- rem (aref nat i)) changed t))
-                (push i keep)))
-            (setq open (nreverse keep))))
-        (when open
-          (romacs-org-table--distribute-open widths natural typical open rem)
-          (when (> (cl-loop for i in open sum (aref widths i)) rem)
-            (let ((n (length open)))
-              (cl-loop for i in open for j from 0
-                       do (aset widths i (+ (/ rem n) (if (< j (% rem n)) 1 0)))))))
-        (append widths nil)))))
+      (let ((shared (romacs-org-table--share-widths natural typical avail)))
+        (if-let* (((not (cl-every #'<= words shared)))
+                  (floors (romacs-org-table--floors natural words avail)))
+            (romacs-org-table--fit-tallest natural floors avail)
+          shared)))))
 
 (defun romacs-org-table--simple-token-p (token len full-w)
   "Non-nil when TOKEN's display width is strictly additive per character."

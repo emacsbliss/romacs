@@ -15,7 +15,7 @@ use super::fontify_runs::{
 };
 use super::list_rows::{ListRows, checkbox_state, item_contents, leading_paragraph_end, parse_item_elements, siblings};
 use super::objects::{EmphasisKind, LinkKind, Object, ObjectKind, parse_objects_polled};
-use super::presentation::{PresentationSpan, block_span, properties_span};
+use super::presentation::{PresentationSpan, block_span};
 use super::scanner::{RangeStart, parse_elements_in_range};
 use super::scanner_cache::ScanCache;
 use super::{Config, OrgInterrupted, OrgPoll};
@@ -59,7 +59,6 @@ pub(crate) fn fontify_runs_in_polled(
         src_blocks: Vec::new(),
         links: Vec::new(),
         presentation: Vec::new(),
-        leading: start == RangeStart::Document,
         outer_block_end: 0,
         has_overlap: false,
         last_end: 0,
@@ -90,8 +89,6 @@ struct EmitCtx<'a, 'p, 's> {
     src_blocks: Vec<SrcBlockSpan>,
     links: Vec<LinkSpan>,
     presentation: Vec<PresentationSpan>,
-    /// No headline seen yet in a parse from the zeroth section.
-    leading: bool,
     /// End of the last block seen; GNU's block search skips what it encloses.
     outer_block_end: usize,
     has_overlap: bool,
@@ -160,9 +157,6 @@ impl EmitCtx<'_, '_, '_> {
     }
 
     fn emit_element(&mut self, elem: Element, depth: u16) -> Result<(), OrgInterrupted> {
-        if matches!(elem.kind, ElementKind::Headline(_)) {
-            self.leading = false;
-        }
         if elem.end <= self.clip.start || elem.begin >= self.clip.end {
             return Ok(());
         }
@@ -274,12 +268,6 @@ impl EmitCtx<'_, '_, '_> {
     ) -> Result<(), OrgInterrupted> {
         let open_end = self.line_end_abs(post_aff);
         self.push(post_aff..open_end, depth, FaceKind::Drawer, RunFlags::NONE);
-        if self.leading
-            && self.meets_clip(post_aff..self.line_end_with_nl_abs(post_aff))
-            && let Some(span) = properties_span(self.bytes, self.base, post_aff)
-        {
-            self.presentation.push(span);
-        }
         for prop in properties {
             self.poll.tick()?;
             if let ElementKind::NodeProperty { key, value } = &prop.kind {
@@ -427,6 +415,9 @@ impl EmitCtx<'_, '_, '_> {
         } else {
             let line_end = self.line_end_abs(post_aff);
             self.push(post_aff..line_end, depth, FaceKind::MetaLine, RunFlags::NONE);
+            if key_bytes.eq_ignore_ascii_case(b"filetags") {
+                self.note_info(key, value.start, post_aff..val_end);
+            }
         }
     }
 

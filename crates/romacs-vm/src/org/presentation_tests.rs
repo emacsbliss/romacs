@@ -3,7 +3,7 @@
 use super::presentation::PresentationSpan;
 use super::{Config, FontifyOptions, fontify_runs};
 
-const DOC: &str = ":PROPERTIES:\n:ID: x\n:END:\n#+TITLE: Notes\n#+author:\n\
+const DOC: &str = ":PROPERTIES:\n:ID: x\n:END:\n#+TITLE: Notes\n#+author:\n#+FileTags: :a:b:\n#+startup: showall\n\
 #+begin_src rust :tangle no\nfn main() {}\n#+end_src\n\
 #+BEGIN_NOTE\nRead\n#+begin_example\nx\n#+end_example\n#+END_NOTE\n\
 #+begin: clocktable\n#+end:\n#+begin_quote\nopen\n\
@@ -54,12 +54,12 @@ fn presentation_spans_need_the_option() {
 }
 
 #[test]
-fn presentation_spans_cover_blocks_info_and_leading_drawer() {
+fn presentation_spans_cover_blocks_and_info() {
     let res = fontify_runs(DOC.as_bytes(), 0, 0..DOC.len(), &presentation());
     let want = [
-        PresentationSpan::Properties { open: 0..":PROPERTIES:".len(), line_end: ":PROPERTIES:".len() },
         info("#+TITLE", 5, at("Notes")),
         info("#+author", 6, after("#+author:")),
+        info("#+FileTags", 8, at(":a:b:")),
         block("begin_src", "#+begin_src", Some("rust"), "#+end_src", after("#+end_src\n")),
         block("BEGIN_NOTE", "#+BEGIN_NOTE", None, "#+END_NOTE", after("#+END_NOTE\n")),
         info("#+title: late", 5, at("late")),
@@ -77,7 +77,7 @@ fn presentation_block_end_follows_the_delimiter_option() {
         .iter()
         .filter_map(|s| match s {
             PresentationSpan::Block { end, .. } => Some(*end),
-            _ => None,
+            PresentationSpan::Info { .. } => None,
         })
         .collect();
     assert_eq!(ends, [after("#+end_src"), after("#+END_NOTE")]);
@@ -88,13 +88,6 @@ fn presentation_spans_keep_whole_positions_under_a_clip() {
     let clip = at("fn main")..at("#+BEGIN_NOTE");
     let res = fontify_runs(DOC.as_bytes(), 0, clip, &presentation());
     assert_eq!(res.presentation, [block("begin_src", "#+begin_src", Some("rust"), "#+end_src", after("#+end_src\n"))]);
-}
-
-#[test]
-fn presentation_skips_drawers_after_a_headline_outside_the_clip() {
-    let clip = at(":A: b")..DOC.len();
-    let res = fontify_runs(DOC.as_bytes(), 0, clip, &presentation());
-    assert_eq!(res.presentation, [info("#+title: late", 5, at("late"))]);
 }
 
 #[test]
@@ -120,7 +113,7 @@ fn presentation_reports_no_block_inside_another_block() {
         .iter()
         .filter_map(|s| match s {
             PresentationSpan::Block { name, .. } => Some(&doc[name.clone()]),
-            _ => None,
+            PresentationSpan::Info { .. } => None,
         })
         .collect();
     assert_eq!(names, ["quote", "src"], "{:?}", res.presentation);
