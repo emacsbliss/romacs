@@ -143,5 +143,63 @@ Its files go to `dir', a directory of its own."
       (should (equal "noop" (gethash "status" (romacs-agent-mail-lifecycle-tests--call "mail_sync"))))
       (should-not romacs-agent-mail-lifecycle-tests--asked))))
 
+(defmacro romacs-agent-mail-lifecycle-tests--with-index (&rest body)
+  "Run BODY with real requests to daemons that index one thread.
+In it (connect READY) is a connection to a new one, which takes requests if
+READY, and `written' has the messages it was sent, newest first."
+  (declare (indent 0) (debug t))
+  `(let ((index (sqlite-open)) (request (symbol-function 'romacs-mail-request)) (pipes nil) (written nil))
+     (unwind-protect
+         (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+           (let ((romacs-mail-reconnect-functions nil) (romacs-mail--was-connected t))
+             (sqlite-execute index "CREATE TABLE found (id, newest, subject, authors, total, unread, tags, attach, mail, mails)")
+             (sqlite-execute index "INSERT INTO found VALUES (1, 1, 's', 'a', 1, 0, '', 0, 'a@example.org', '[\"a@example.org\"]')")
+             (cl-letf (((symbol-function 'romacs-mail-request) request)
+                       ((symbol-function 'romacs-agent-rpc-send) (lambda (_rpc message) (push message written))))
+               (cl-flet ((connect (ready)
+                           (push (make-pipe-process :name "mail-daemon" :buffer nil :noquery t :sentinel #'ignore) pipes)
+                           (setq romacs-mail--conn
+                                 (romacs-mail--conn-make :rpc (romacs-agent-rpc-make (car pipes))
+                                                         :index-path dir :db index :ready ready))))
+                 ,@body))))
+       (mapc #'delete-process pipes)
+       (sqlite-close index))))
+
+(defun romacs-agent-mail-lifecycle-tests--find (conn message slot)
+  "Answer MESSAGE, a search written on CONN, with rows kept in SLOT."
+  (romacs-mail--receive
+   conn (romacs-mcp--object "id" (gethash "id" message)
+                            "result" (romacs-mcp--object "search" slot "from" "found" "mail" "mail" "mails" "mails"
+                                                         "total" 1 "terms" [] "seen" "1.0000000000000001"))))
+
+(ert-deftest romacs-agent-mail-lifecycle-a-search-slot-is-its-daemon-s-own ()
+  "A daemon is never asked to replace rows that another one kept."
+  (romacs-agent-mail-lifecycle-tests--with-index
+    (cl-flet ((replaced () (mapcar (lambda (message) (gethash "replace" (gethash "params" message)))
+                                   (cl-remove "search" written :key (lambda (message) (gethash "method" message)) :test-not #'equal)))
+              (search () (romacs-agent-mail-lifecycle-tests--call "mail_search" "query" "plans"))
+              (preview () (romacs-agent-mail-lifecycle-tests--call "mail_tag" "query" "plans" "action" "flag" "dry_run" t)))
+      (let ((old (connect t)) (new nil))
+        (search)
+        (romacs-agent-mail-lifecycle-tests--find old (car written) 7)
+        (preview)
+        ;; Its rows can be replaced while nobody reads them, by whatever searches next.
+        (should (equal '(7 nil) (replaced)))
+        (romacs-agent-mail-lifecycle-tests--find old (car written) 7)
+        ;; One is free and one still asked for as the daemon goes.
+        (search) (search)
+        (should (equal '(nil 7 7 nil) (replaced)))
+        (romacs-agent-mail-lifecycle-tests--find old (car written) 8)
+        (setq romacs-mail--conn nil written nil)
+        (romacs-mail--teardown old nil)
+        (setq new (connect nil))
+        (search) (preview)
+        (should-not written)
+        (romacs-mail--ready new)
+        (should (equal '(nil nil) (replaced)))
+        (romacs-agent-mail-lifecycle-tests--find new (car written) 1)
+        (search)
+        (should (equal '(1 nil nil) (replaced)))))))
+
 (provide 'romacs-agent-mail-lifecycle-tests)
 ;;; romacs-agent-mail-lifecycle-tests.el ends here

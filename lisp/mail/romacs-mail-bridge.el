@@ -3,7 +3,7 @@
 
 ;;; Commentary:
 ;; Public entry points into the `mail' subsystem for external callers such
-;; as `romacs-agent-mail': account maildir resolution, cached folders,
+;; as `romacs-agent-mail': account maildir resolution, the connection, cached folders,
 ;; body/crypto decoding, and opening and inspecting mail views.
 
 ;;; Code:
@@ -37,6 +37,11 @@
   "Return KEY from account PLIST, falling back to its `:provider' defaults."
   (romacs-mail--plist-get-or
    plist key (romacs-mail--provider-defaults (plist-get plist :provider)) fallback))
+
+(defun romacs-mail-connection ()
+  "The connection to the daemon that takes requests now, or nil.
+Compare it by `eq': what a daemon numbers is its own, and another's differs."
+  (and (romacs-mail-connected-p) romacs-mail--conn))
 
 (defun romacs-mail-known-folders ()
   "Return cached daemon mail folders list, or nil when not fetched yet."

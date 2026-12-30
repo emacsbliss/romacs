@@ -32,13 +32,13 @@
 (declare-function romacs-mail-send-draft-unconfirmed "romacs-mail-send" (draft unconfirmed))
 (declare-function romacs-mail-account-maildir "romacs-mail-bridge" (name maildir &optional root))
 (declare-function romacs-mail-account-get "romacs-mail-bridge" (plist key &optional fallback))
+(declare-function romacs-mail-connection "romacs-mail-bridge" ())
 (declare-function romacs-mail-known-folders "romacs-mail-bridge" ())
 (declare-function romacs-mail-view-context "romacs-mail-bridge" (buffer))
 
 (defvar romacs-mail-accounts)
 (defvar romacs-mail-root)
 (defvar romacs-mail-saved-searches)
-(defvar romacs-mail-reconnect-functions)
 
 (defconst romacs-agent-mail--rpc-timeout 30
   "Default timeout in seconds for a `romacs-mail' daemon RPC.")
@@ -47,23 +47,20 @@
   "Timeout in seconds for network RPCs (`send' and `sync' dry-run).")
 
 (defvar romacs-agent-mail--free-slots nil
-  "Reusable daemon `search_results' slot ids for agent searches.")
+  "(CONNECTION . NUMBERS) of the search slots nobody reads, or nil.
+A daemon numbers its own: another one's CONNECTION has none of them.")
 
-(defun romacs-agent-mail--reset-slots ()
-  "Forget pooled daemon search slots after a daemon reconnect."
-  (setq romacs-agent-mail--free-slots nil))
+(defun romacs-agent-mail--acquire-slot (connection)
+  "Take the number of a search slot free on CONNECTION, or nil."
+  (when (and connection (eq connection (car romacs-agent-mail--free-slots)))
+    (pop (cdr romacs-agent-mail--free-slots))))
 
-(with-eval-after-load 'romacs-mail
-  (add-hook 'romacs-mail-reconnect-functions #'romacs-agent-mail--reset-slots))
-
-(defun romacs-agent-mail--acquire-slot ()
-  "Pop a reusable daemon search slot id, or nil."
-  (pop romacs-agent-mail--free-slots))
-
-(defun romacs-agent-mail--release-slot (slot)
-  "Return integer daemon search SLOT to the free pool."
-  (when (and (integerp slot) (not (memq slot romacs-agent-mail--free-slots)))
-    (push slot romacs-agent-mail--free-slots)))
+(defun romacs-agent-mail--release-slot (connection slot)
+  "Let SLOT, a number of CONNECTION's or nil, be used again while that lasts."
+  (when (and slot connection (eq connection (romacs-mail-connection)))
+    (unless (eq connection (car romacs-agent-mail--free-slots))
+      (setq romacs-agent-mail--free-slots (list connection)))
+    (cl-pushnew slot (cdr romacs-agent-mail--free-slots))))
 
 (defun romacs-agent-mail--utc-offset ()
   "Return local UTC offset in seconds east of UTC."
@@ -129,6 +126,22 @@ ADMIT is checked by `romacs-mail-request' just before dispatch."
            (funcall on-ok result)
          ((error quit) (funcall on-err (error-message-string failure))))))
    admit))
+
+(defun romacs-agent-mail--search-rpc (on-ok on-err &rest params)
+  "Ask the daemon to `search' with PARAMS, its rows in a slot no other needs.
+ON-OK reads them, then the slot is free again.  ON-ERR is as in
+`romacs-agent-mail--rpc'."
+  (require 'romacs-mail-bridge)
+  (let* ((asked (romacs-mail-connection))
+         (slot (romacs-agent-mail--acquire-slot asked)))
+    (romacs-agent-mail--rpc
+     "search" (apply #'romacs-agent-rpc-object (append params (and slot (list "replace" slot))))
+     (lambda (res)
+       ;; The one that answers, which can be gone once ON-OK has read it.
+       (let ((answered (romacs-mail-connection)) (used (gethash "search" res)))
+         (unwind-protect (funcall on-ok res)
+           (romacs-agent-mail--release-slot answered (if (integerp used) used slot)))))
+     (lambda (err) (romacs-agent-mail--release-slot asked slot) (funcall on-err err)))))
 
 ;;;; Live view inspection
 
@@ -275,27 +288,19 @@ Never loads `romacs-mail' when it is not already loaded."
          (lambda (res)
            (funcall resolve (romacs-mcp--object "query" query "total" (or (gethash "count" res) 0))))
          reject)
-      (let* ((slot (romacs-agent-mail--acquire-slot))
-             (params (apply #'romacs-agent-rpc-object
-                            "query" query "utc_offset" (romacs-agent-mail--utc-offset)
-                            (append (and (integerp slot) (list "replace" slot))
-                                    (and (null has-attach) (not count-only)
-                                         (list "limit" (+ offset limit)))))))
-        (romacs-agent-mail--rpc
-         "search" params
-         (lambda (res)
-           (let ((used (or (and (integerp (gethash "search" res)) (gethash "search" res)) slot)))
-             (unwind-protect
-                 (pcase-let ((`(,rows . ,total)
-                              (romacs-agent-mail--read-search-page
-                               (romacs-mail-index-db) res offset (if count-only 0 limit) has-attach)))
-                   (if count-only
-                       (funcall resolve (romacs-mcp--object "query" query "total" total))
-                     (romacs-agent-mail--finish-search
-                      query rows total offset limit (gethash "terms" res)
-                      (plist-get opts :want-hits) (plist-get opts :show) resolve)))
-               (romacs-agent-mail--release-slot used))))
-         (lambda (err) (romacs-agent-mail--release-slot slot) (funcall reject err)))))))
+      (apply
+       #'romacs-agent-mail--search-rpc
+       (lambda (res)
+         (pcase-let ((`(,rows . ,total)
+                      (romacs-agent-mail--read-search-page
+                       (romacs-mail-index-db) res offset (if count-only 0 limit) has-attach)))
+           (if count-only
+               (funcall resolve (romacs-mcp--object "query" query "total" total))
+             (romacs-agent-mail--finish-search
+              query rows total offset limit (gethash "terms" res)
+              (plist-get opts :want-hits) (plist-get opts :show) resolve))))
+       reject "query" query "utc_offset" (romacs-agent-mail--utc-offset)
+       (and (null has-attach) (not count-only) (list "limit" (+ offset limit)))))))
 
 (defun romacs-agent-mail--search (arguments)
   "Search, filter, or count mail threads according to ARGUMENTS."
@@ -359,33 +364,26 @@ BY-NAME when QUERY names each message, so that it can reach no other."
 
 (defun romacs-agent-mail--tag-dry-run (query shown add remove resolve reject)
   "Preview threads matching QUERY for `mail_tag' dry-run without mutating tags."
-  (let* ((slot (romacs-agent-mail--acquire-slot))
-         (params (apply #'romacs-agent-rpc-object
-                        ;; What `tag' would change, hidden mail too unless SHOWN.
-                        "change" (if shown query (format "(%s) and %s" query romacs-agent-mail--any-excluded))
-                        "utc_offset" (romacs-agent-mail--utc-offset)
-                        (and (integerp slot) (list "replace" slot)))))
-    (romacs-agent-mail--rpc
-     "search" params
-     (lambda (res)
-       (let ((used (or (and (integerp (gethash "search" res)) (gethash "search" res)) slot)))
-         (unwind-protect
-             (pcase-let ((`(,rows . ,total)
-                          (romacs-agent-mail--read-search-page (romacs-mail-index-db) res 0 10 nil)))
-               (funcall resolve
-                        (romacs-mcp--object
-                         "dry_run" t "query" query "shown" (if shown t :false)
-                         "add" (vconcat add) "remove" (vconcat remove)
-                         "matching_threads" total
-                         "matching_messages" (string-to-number (car (split-string (or (gethash "seen" res) "") "\\.")))
-                         "note" (if (> total (length rows))
-                                    (format "Only the newest %d of %d matching threads are shown here: a change with this seen is of all %d"
-                                            (length rows) total total)
-                                  :null)
-                         "seen" (gethash "seen" res)
-                         "preview" (vconcat (mapcar #'romacs-agent-mail--format-thread rows)))))
-           (romacs-agent-mail--release-slot used))))
-     (lambda (err) (romacs-agent-mail--release-slot slot) (funcall reject err)))))
+  (romacs-agent-mail--search-rpc
+   (lambda (res)
+     (pcase-let ((`(,rows . ,total)
+                  (romacs-agent-mail--read-search-page (romacs-mail-index-db) res 0 10 nil)))
+       (funcall resolve
+                (romacs-mcp--object
+                 "dry_run" t "query" query "shown" (if shown t :false)
+                 "add" (vconcat add) "remove" (vconcat remove)
+                 "matching_threads" total
+                 "matching_messages" (string-to-number (car (split-string (or (gethash "seen" res) "") "\\.")))
+                 "note" (if (> total (length rows))
+                            (format "Only the newest %d of %d matching threads are shown here: a change with this seen is of all %d"
+                                    (length rows) total total)
+                          :null)
+                 "seen" (gethash "seen" res)
+                 "preview" (vconcat (mapcar #'romacs-agent-mail--format-thread rows))))))
+   reject
+   ;; What `tag' would change, hidden mail too unless SHOWN.
+   "change" (if shown query (format "(%s) and %s" query romacs-agent-mail--any-excluded))
+   "utc_offset" (romacs-agent-mail--utc-offset)))
 
 (defun romacs-agent-mail--tag (arguments)
   "Apply tag actions or add/remove lists to matching mail, with optional dry-run."
