@@ -33,60 +33,57 @@
 (defun grep-edit--after-change (beg end length)
   "Write the row changed from BEG to END, LENGTH before, to its file.
 A line that has changed there since the row was read is left alone."
-  (when-let* ((marker (caar (get-text-property (save-excursion (goto-char beg) (pos-bol)) 'occur-target))))
-    (let ((line (grep-edit--source-line marker))
-          (rows (current-buffer)))
-      (if (not (and line (equal line (gethash marker grep-edit--lines))))
-          (message "Not written: the line has changed in its file since")
-        (with-current-buffer (marker-buffer marker)
-          (without-restriction
-            (with-current-buffer rows (occur-after-change-function beg end length))))
-        (puthash marker (grep-edit--source-line marker) grep-edit--lines)))))
+  (without-restriction
+    (when-let* ((marker (caar (get-text-property (save-excursion (goto-char beg) (pos-bol)) 'occur-target))))
+      (let ((line (grep-edit--source-line marker))
+            (rows (current-buffer)))
+        (if (not (and line (equal line (gethash marker grep-edit--lines))))
+            (message "Not written: the line has changed in its file since")
+          (with-current-buffer (marker-buffer marker)
+            (without-restriction
+              (with-current-buffer rows (occur-after-change-function beg end length))))
+          (puthash marker (grep-edit--source-line marker) grep-edit--lines))))))
 
 (defun grep-edit--prepare-buffer ()
-  "Mark relevant regions read-only, and add relevant occur text-properties.
-A row that is not its file's line, as after a change there, stays read-only.
-Return how many are."
+  "Leave only the text of hits to edit, and give those their occur properties.
+The end of a row is read-only too: joined to the next, that would be written.
+So is a row that is not its file's line, as after a change there.  Return how
+many such rows there are."
   (save-excursion
-    (goto-char (point-min))
-    (setq grep-edit--lines (make-hash-table :test 'eq))
-    (let ((inhibit-read-only t)
-          (dummy (make-marker))
-          (kept 0) match)
-      ;; What an earlier edit left: its targets and its read-only rows.
-      (remove-list-of-text-properties (point-min) (point-max) '(occur-target read-only front-sticky))
-      (while (setq match (text-property-search-forward 'compilation-annotation))
-        (add-text-properties (prop-match-beginning match) (prop-match-end match)
-                             '(read-only t front-sticky t)))
+    (without-restriction
       (goto-char (point-min))
-      (while (setq match (text-property-search-forward 'compilation-message))
-        (add-text-properties (prop-match-beginning match) (prop-match-end match)
-                             '( read-only t occur-prefix t
-                                ;; Allow insertion of text right
-                                ;; after prefix, but not before.
-                                front-sticky t
-                                rear-nonsticky t))
-        (let ((loc (compilation--message->loc (prop-match-value match)))
-              m)
-          ;; Update the markers if necessary.
-          (unless (and (compilation--loc->marker loc)
-                       (marker-buffer (compilation--loc->marker loc)))
-            (compilation--update-markers loc dummy compilation-error-screen-columns compilation-first-column))
-          ;; A marker of its own: two rows can show one line, as of a file named twice.
-          (setq m (copy-marker (compilation--loc->marker loc)))
-          (if (grep-edit--of-source-p (prop-match-end match) m)
-              (progn
-                (puthash m (grep-edit--source-line m) grep-edit--lines)
-                (add-text-properties (prop-match-beginning match)
-                                     (or (next-single-property-change
-                                          (prop-match-end match)
-                                          'compilation-message)
-                                         (1+ (pos-eol)))
-                                     `(occur-target ((,m . ,m)))))
-            (cl-incf kept)
-            (add-text-properties (prop-match-end match) (min (point-max) (1+ (pos-eol)))
-                                 '(read-only t front-sticky t)))))
-      kept)))
+      (setq grep-edit--lines (make-hash-table :test 'eq))
+      (let ((inhibit-read-only t)
+            (dummy (make-marker))
+            (kept 0) match)
+        ;; What an earlier edit left: its targets and its read-only rows.
+        (remove-list-of-text-properties (point-min) (point-max) '(occur-target read-only front-sticky))
+        (add-text-properties (point-min) (point-max) '(read-only t front-sticky t))
+        (while (setq match (text-property-search-forward 'compilation-message))
+          (add-text-properties (prop-match-beginning match) (prop-match-end match)
+                               '( read-only t occur-prefix t
+                                  ;; Allow insertion of text right
+                                  ;; after prefix, but not before.
+                                  front-sticky t
+                                  rear-nonsticky t))
+          (let ((loc (compilation--message->loc (prop-match-value match)))
+                (end (pos-eol))
+                m)
+            ;; Update the markers if necessary.
+            (unless (and (compilation--loc->marker loc)
+                         (marker-buffer (compilation--loc->marker loc)))
+              (compilation--update-markers loc dummy compilation-error-screen-columns compilation-first-column))
+            ;; A marker of its own: two rows can show one line, as of a file named twice.
+            (setq m (copy-marker (compilation--loc->marker loc)))
+            (if (grep-edit--of-source-p (prop-match-end match) m)
+                (progn
+                  (puthash m (grep-edit--source-line m) grep-edit--lines)
+                  (put-text-property (prop-match-beginning match) end 'occur-target `((,m . ,m)))
+                  (remove-list-of-text-properties (prop-match-end match) end '(read-only front-sticky))
+                  ;; Text can still be added before the end of the row.
+                  (remove-list-of-text-properties end (min (point-max) (1+ end)) '(front-sticky)))
+              (cl-incf kept))))
+        kept))))
 
 (defvar-keymap grep-edit-mode-map
   :doc "Keymap for `grep-edit-mode'."
@@ -128,6 +125,7 @@ The only editable texts in a Grep-Edit buffer are the match results."
     (set-buffer-modified-p nil)
     (setq buffer-undo-list nil)
     (add-hook 'after-change-functions #'grep-edit--after-change nil t)
+    (setq-local query-replace-skip-read-only t)
     (run-mode-hooks 'grep-edit-mode-hook)
     (message "%s%s" (substitute-command-keys
                      "Editing: Type \\[grep-edit-save-changes] to return to Grep mode")
@@ -140,6 +138,11 @@ The only editable texts in a Grep-Edit buffer are the match results."
   (unless (derived-mode-p 'grep-edit-mode)
     (error "Not a Grep-Edit buffer"))
   (remove-hook 'after-change-functions #'grep-edit--after-change t)
+  (kill-local-variable 'query-replace-skip-read-only)
+  ;; What is copied from the rows is not protected with them.
+  (with-silent-modifications
+    (without-restriction
+      (remove-list-of-text-properties (point-min) (point-max) '(read-only front-sticky rear-nonsticky))))
   (use-local-map grep-edit-original-mode-map)
   (setq buffer-read-only t)
   (setq major-mode 'grep-mode)
