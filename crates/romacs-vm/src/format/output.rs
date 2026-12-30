@@ -1,5 +1,5 @@
-//! Assemble format fields in their original encoding. If a Unicode
-//! character occurs, promote raw octets and move property spans with them.
+//! Assemble format fields in their original encoding. For multibyte
+//! results, promote raw octets and move property spans with them.
 use super::properties::Placement;
 use crate::{Value, lstring};
 use std::ops::Range;
@@ -7,16 +7,16 @@ use std::ops::Range;
 pub(super) struct Output {
     bytes: Vec<u8>,
     raw: Vec<Range<usize>>,
-    unicode: bool,
+    pub(super) multibyte: bool,
     placement: Placement,
 }
 
 impl Output {
-    pub(super) fn new(template: usize, styled: bool) -> Self {
+    pub(super) fn new(template: usize, styled: bool, multibyte: bool) -> Self {
         Self {
             bytes: Vec::new(),
             raw: Vec::new(),
-            unicode: false,
+            multibyte,
             placement: Placement::new(template, styled),
         }
     }
@@ -37,13 +37,13 @@ impl Output {
 
     /// Keep a leading printed field in its own storage. Copying an entire
     /// string again here would follow the printer's last quit check.
-    pub(super) fn append_field(&mut self, bytes: Vec<u8>) {
+    pub(super) fn append_field(&mut self, bytes: Vec<u8>, multibyte: bool) {
+        self.multibyte |= multibyte;
         // Precision may have truncated a very large field to a few bytes.
         if self.bytes.is_empty() && bytes.capacity() / 2 <= bytes.len() {
-            self.unicode = !bytes.is_ascii();
             self.bytes = bytes;
         } else {
-            self.append(&bytes, false);
+            self.bytes.extend_from_slice(&bytes);
         }
     }
 
@@ -58,7 +58,7 @@ impl Output {
                 self.raw.push(start..self.bytes.len());
             }
         } else {
-            self.unicode = true;
+            self.multibyte = true;
         }
     }
 
@@ -70,12 +70,9 @@ impl Output {
         }
     }
 
-    pub(super) fn finish(mut self, multibyte: bool) -> (Vec<u8>, bool, Placement) {
-        if self.raw.is_empty() {
-            return (self.bytes, multibyte || self.unicode, self.placement);
-        }
-        if !self.unicode {
-            return (self.bytes, false, self.placement);
+    pub(super) fn finish(mut self) -> (Vec<u8>, bool, Placement) {
+        if !self.multibyte || self.raw.is_empty() {
+            return (self.bytes, self.multibyte, self.placement);
         }
         let bytes = promote(&self.bytes, &self.raw, &mut self.placement);
         (bytes, true, self.placement)
