@@ -120,10 +120,13 @@
 
 (defvar romacs-layer--question)
 
+(defvar rmc-tests--choices)
+(declare-function rmc-tests--ask-wide "ext:rmc-tests" (&rest question))
+
 ;; Red when what a setup hook asks first, in a minibuffer or by key, shows this
 ;; question's words or keys, or this one lacks them after or is left in a buffer.
 (ert-deftest rmc-question-waits-for-its-own-setup ()
-  (load (expand-file-name "rmc-tests" (file-name-directory (ert-test-file-name (ert-running-test)))) nil t)
+  (require 'rmc-tests (expand-file-name "rmc-tests" (file-name-directory (ert-test-file-name (ert-running-test)))))
   (dolist (inner (list (lambda () (read-string "Name: "))
                        (lambda () (read-multiple-choice "Inner?" '((?n "no") (?y "yes"))))
                        (lambda ()
