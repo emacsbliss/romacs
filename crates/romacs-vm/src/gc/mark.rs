@@ -12,6 +12,23 @@ use std::sync::atomic::AtomicBool;
 /// and few enough page faults where the system swapped the heap out.
 const KEY_POLL: usize = 2_048;
 
+/// How `Vm::weak_round` walks reached weak hash tables: a mark twin keeps
+/// every entry once (`KeepAll`), while a collection scans only non-empty
+/// ephemeron tables (`Key`, `Value`, `KeyOrValue`) that still hold an unmarked
+/// `(!k && !v)` entry. `KeyAndValue` (`keep(k, v) = k && v`) can never mark an
+/// unmarked half, so real collections skip it while still recording it in
+/// `MarkState::weak_tables` for sweeping and `verify_mark`.
+enum WeakScan {
+    KeepAll,
+    Ephemerons { tables: Vec<usize>, seen: usize },
+}
+
+impl WeakScan {
+    fn for_mark(keep_all: bool) -> Self {
+        if keep_all { Self::KeepAll } else { Self::Ephemerons { tables: Vec::new(), seen: 0 } }
+    }
+}
+
 impl Marked {
     fn new(marking: gc_mark::Marking, own: gc_mark::Worker, doomed: Vec<Value>,
            code_marks: Vec<AtomicBool>, state: MarkState) -> Self {
@@ -72,7 +89,7 @@ impl Vm {
             if let Some(ids) = changed { own.trace_changed(&view, ids); }
             this.lowered_roots(changed, &mut |v| if traced(v, in_obarray) { pending.push(v) });
             let mut key_pending = || host.as_mut().is_some_and(|host| host.key_pending());
-            let mut properties = !minor;
+            let (mut properties, mut weak_scan) = (!minor, WeakScan::for_mark(keep_weak));
             loop {
                 own.add(&mut pending);
                 let drained = marking.round(&view, &mut own, KEY_POLL,
@@ -92,7 +109,7 @@ impl Vm {
                 if !std::mem::replace(&mut finalizers_doomed, true) && this.aftermath.find_unreachable(minor, &this.objects, &mut pending, &mut doomed) {
                     continue;
                 }
-                let Some(more) = this.weak_round(&mut state, &mut lists, keep_weak, &mut pending, &mut key_pending) else { return false };
+                let Some(more) = this.weak_round(&mut state, &mut weak_scan, &mut lists, &mut pending, &mut key_pending) else { return false };
                 if !more { return true; }
             }
         })));
@@ -222,10 +239,10 @@ impl Vm {
     /// GNU `sweep_weak_table (h, false)`, run whenever the worklist drains:
     /// an entry whose keep rule already holds makes its other half live.
     /// LISTS, `lambda_lists` lent to the mark, is an ephemeron table too: a
-    /// live list keeps what its entry holds. With `KEEP_ALL` (a mark twin's,
-    /// `Vm::mark_only`), every weak hash table entry is kept, its key live
-    /// from then on, so each table's entries go once, in the round after it
-    /// is reached: a chain of weak tables costs its length. LISTS stays an
+    /// live list keeps what its entry holds. With `WeakScan::KeepAll` (a mark
+    /// twin's, `Vm::mark_only`), every weak hash table entry is kept, its key
+    /// live from then on, so each table's entries go once, in the round after
+    /// it is reached: a chain of weak tables costs its length. LISTS stays an
     /// ephemeron table, since a collection reads it only by a live list.
     /// Marking only grows, so the rounds reach a fixpoint; weak tables
     /// reached by the new marks join the next round. Whether anything was
@@ -234,39 +251,20 @@ impl Vm {
     fn weak_round(
         &self,
         state: &mut MarkState,
+        scan: &mut WeakScan,
         lists: &mut std::collections::HashMap<u64, source_cache::LambdaList>,
-        keep_all: bool,
         pending: &mut Vec<Value>,
         key_pressed: &mut dyn FnMut() -> bool,
     ) -> Option<bool> {
         #[cfg(test)]
         { state.last_mark.0 += 1; }
-        let (symbols, regions) = (&state.obarray_symbols_live, &state.region_marks);
-        let from = if keep_all { state.weak_kept } else { 0 };
-        let mut seen = 0usize;
-        for &t in &state.weak_tables[from..] {
-            let data::Object::HashTable(table) = &self.objects[t] else {
-                unreachable!("weak table index");
-            };
-            #[cfg(test)]
-            { state.weak_visits += 1; }
-            for (_, key, value) in table.entries() {
-                seen += 1;
-                if seen.is_multiple_of(KEY_POLL) && key_pressed() { return None; }
-                let (k, v) = (self.survives(symbols, regions, key), self.survives(symbols, regions, value));
-                if keep_all || table.weakness.keep(k, v) {
-                    if !k {
-                        pending.push(key);
-                    }
-                    if !v {
-                        pending.push(value);
-                    }
-                }
+        match scan {
+            WeakScan::KeepAll => self.keep_all_weak_tables(state, pending, key_pressed)?,
+            WeakScan::Ephemerons { tables, seen } => {
+                self.scan_ephemeron_tables(state, tables, seen, pending, key_pressed)?;
             }
         }
-        if keep_all {
-            state.weak_kept = state.weak_tables.len();
-        }
+        let (symbols, regions) = (&state.obarray_symbols_live, &state.region_marks);
         // Traced once: what an entry pushes stays marked.
         state.untraced_lists.retain(|&list| {
             let live = self.survives(symbols, regions, Value(list));
@@ -278,6 +276,80 @@ impl Vm {
             !live
         });
         Some(!pending.is_empty())
+    }
+
+    fn keep_all_weak_tables(
+        &self,
+        state: &mut MarkState,
+        pending: &mut Vec<Value>,
+        key_pressed: &mut dyn FnMut() -> bool,
+    ) -> Option<()> {
+        let (symbols, regions) = (&state.obarray_symbols_live, &state.region_marks);
+        let mut seen = 0usize;
+        for &t in &state.weak_tables[state.weak_kept..] {
+            let data::Object::HashTable(table) = &self.objects[t] else {
+                unreachable!("weak table index");
+            };
+            #[cfg(test)]
+            { state.weak_visits += 1; }
+            if table.count() == 0 { continue; }
+            for (_, key, value) in table.entries() {
+                seen += 1;
+                if seen.is_multiple_of(KEY_POLL) && key_pressed() { return None; }
+                if !self.survives(symbols, regions, key) { pending.push(key); }
+                if !self.survives(symbols, regions, value) { pending.push(value); }
+            }
+        }
+        state.weak_kept = state.weak_tables.len();
+        Some(())
+    }
+
+    fn scan_ephemeron_tables(
+        &self,
+        state: &mut MarkState,
+        tables: &mut Vec<usize>,
+        seen_weak: &mut usize,
+        pending: &mut Vec<Value>,
+        key_pressed: &mut dyn FnMut() -> bool,
+    ) -> Option<()> {
+        let (symbols, regions) = (&state.obarray_symbols_live, &state.region_marks);
+        for &t in &state.weak_tables[*seen_weak..] {
+            let data::Object::HashTable(table) = &self.objects[t] else {
+                unreachable!("weak table index");
+            };
+            if table.weakness != hash::Weakness::KeyAndValue && table.count() > 0 {
+                tables.push(t);
+            }
+        }
+        *seen_weak = state.weak_tables.len();
+        let mut entries_seen = 0usize;
+        let mut keep = 0usize;
+        for read in 0..tables.len() {
+            let t = tables[read];
+            let data::Object::HashTable(table) = &self.objects[t] else {
+                unreachable!("weak table index");
+            };
+            #[cfg(test)]
+            { state.weak_visits += 1; }
+            let mut unresolved = false;
+            for (_, key, value) in table.entries() {
+                entries_seen += 1;
+                if entries_seen.is_multiple_of(KEY_POLL) && key_pressed() { return None; }
+                let (k, v) = (self.survives(symbols, regions, key), self.survives(symbols, regions, value));
+                if !k && !v {
+                    unresolved = true;
+                } else if table.weakness.keep(k, v) {
+                    if !k { pending.push(key); }
+                    if !v { pending.push(value); }
+                }
+            }
+            if unresolved {
+                tables[keep] = t;
+                keep += 1;
+            }
+        }
+        tables.truncate(keep);
+        Some(())
     }
     /// `ROMACS_GC_VERIFY`: mark again, alone, from nothing, and require the
     /// threads' answer: every colour, function, symbol and region, the doomed
