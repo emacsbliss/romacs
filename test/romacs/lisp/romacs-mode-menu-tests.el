@@ -121,7 +121,13 @@
 (ert-deftest romacs-mode-menu-prefix-escape-if-quit-occupied ()
   (with-temp-buffer
     (use-local-map (define-keymap "C-x C-g" #'forward-char))
-    (should (string-search "ESC  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))))
+    (let ((local-function-key-map (define-keymap "<escape>" #'romacs-mode-menu--escape)))
+      (should (string-search "ESC  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))
+      (local-set-key [24 escape] #'forward-char)
+      (should-not (string-search "cancel" (romacs-mode-menu--prefix-header [24] nil 40)))
+      (local-unset-key [24 escape])
+      (define-key local-function-key-map [escape] [f8])
+      (should-not (string-search "cancel" (romacs-mode-menu--prefix-header [24] nil 40))))))
 
 (ert-deftest romacs-mode-menu-cancel-only-the-displayed-key ()
   (with-temp-buffer
