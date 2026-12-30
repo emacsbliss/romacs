@@ -14,6 +14,7 @@
 (require 'subr-x)
 (require 'romacs-mcp)
 (require 'romacs-display)
+(require 'romacs-agent-mail-core)
 (require 'romacs-agent-mail-query)
 (require 'romacs-agent-mail-compose)
 
@@ -237,7 +238,7 @@ Never loads `romacs-mail' when it is not already loaded."
   (when show
     (require 'romacs-mail-search)
     (romacs-display-buffer-beside (save-window-excursion (romacs-mail-search query))))
-  (let ((next-off (if (< (+ offset (length rows)) total) (+ offset (length rows)) :null)))
+  (let ((next-off (romacs-agent-mail-core-next-offset offset (length rows) total)))
     (cl-flet ((answer (hit-map)
                 (funcall resolve
                          (romacs-mcp--object

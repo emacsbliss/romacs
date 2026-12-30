@@ -14,6 +14,7 @@
 (require 'subr-x)
 (require 'romacs-mcp)
 (require 'romacs-display)
+(require 'romacs-agent-mail-core)
 (require 'romacs-agent-mail-query)
 (require 'romacs-agent-mail-compose)
 (require 'romacs-agent-mail-ops)
@@ -54,27 +55,11 @@
     (when (buffer-live-p buf)
       (romacs-display-buffer-beside buf))))
 
-(defun romacs-agent-mail--row-unread-p (row)
-  "Return non-nil when message or tree ROW carries the `unread' tag."
-  (let ((tags (gethash "tags" row)))
-    (and (vectorp tags) (seq-contains-p tags "unread" #'equal))))
-
 (defun romacs-agent-mail--by-name (matches)
   "A hash table of a daemon `filter' reply's MATCHES by their mails."
   (let ((map (make-hash-table :test #'equal)))
     (seq-doseq (match (or matches [])) (puthash (gethash "mail" match) match map))
     map))
-
-(defun romacs-agent-mail--slice-messages (msgs unread-only matches offset limit)
-  "Filter MSGS by UNREAD-ONLY and the table MATCHES, then return `(SLICE . TOTAL)'."
-  (let* ((filtered
-          (cl-loop for m in msgs
-                   when (and (or (null matches) (gethash (gethash "mail" m) matches))
-                             (or (not unread-only) (romacs-agent-mail--row-unread-p m)))
-                   collect m))
-         (total (length filtered))
-         (tail (if (< offset total) (nthcdr offset filtered) nil)))
-    (cons (take limit tail) total)))
 
 (defun romacs-agent-mail--read-slice (slice max-body decrypt show-p)
   "Decode SLICE according to DECRYPT, capping each reply at MAX-BODY.
@@ -83,7 +68,7 @@ For a single message SHOW-P requests a view of the same full body."
   (let ((budget romacs-agent-mail--total-body-budget)
         (out nil))
     (dolist (m slice)
-      (let* ((cap (max 1 (min max-body budget)))
+      (let* ((cap (romacs-agent-mail-core-body-cap max-body budget))
              (data (romacs-mail-decode-body m (not decrypt)))
              (formatted (romacs-agent-mail--format-message m cap data)))
         (when-let* (show-p (buf (romacs-mail-open-message-buffer m data show-p)))
@@ -101,17 +86,13 @@ For a single message SHOW-P requests a view of the same full body."
 
 (defun romacs-agent-mail--tree-reply (tid rows res match-map only-matches unread-only offset limit)
   "Format a `mail_read' tree response for TID from ROWS, RES, and MATCH-MAP."
-  (let* ((kept (cl-loop for r in rows
-                        when (and (or (not only-matches) (gethash (gethash "mail" r) match-map))
-                                  (or (not unread-only) (romacs-agent-mail--row-unread-p r)))
-                        collect r))
-         (total (length kept))
-         (slice (take limit (if (< offset total) (nthcdr offset kept) nil))))
+  (pcase-let ((`(,page ,total ,next) (romacs-agent-mail-core-page
+                                      rows (and only-matches match-map) unread-only offset limit)))
     (romacs-mcp--object
      "mode" "tree" "thread" tid "total" total "offset" offset "limit" limit
-     "next_offset" (if (< (+ offset (length slice)) total) (+ offset (length slice)) :null)
+     "next_offset" next
      "truncated" (if (eq (gethash "truncated" res) t) t :false)
-     "rows" (vconcat (mapcar (lambda (r) (romacs-agent-mail--format-tree-row r match-map)) slice)))))
+     "rows" (vconcat (mapcar (lambda (r) (romacs-agent-mail--format-tree-row r match-map)) page)))))
 
 (defun romacs-agent-mail--await-snippets (thread rows on-ready)
   "Wait briefly for the daemon's `snippets' event of THREAD, merge into its
@@ -171,18 +152,19 @@ ROWS, and call ON-READY."
      reject)))
 
 (defun romacs-agent-mail--message-reply (tid msgs matches opts show-p)
-  "Format MSGS for TID with MATCHES and OPTS.  SHOW-P requests one reply beside the user."
+  "Format MSGS for TID with MATCHES and OPTS.
+SHOW-P requests one reply beside the user."
   (pcase-let* ((offset (plist-get opts :offset))
                (limit (plist-get opts :limit))
-               (`(,slice . ,total) (romacs-agent-mail--slice-messages
-                                   msgs (plist-get opts :unread-only) matches offset limit))
-               (cap (max 1 (or (plist-get opts :max-body) (if (= (length slice) 1) 32000 8000))))
+               (`(,page ,total ,next) (romacs-agent-mail-core-page
+                                       msgs matches (plist-get opts :unread-only) offset limit))
+               (cap (max 1 (or (plist-get opts :max-body) (if (length= page 1) 32000 8000))))
                (decrypt (plist-get opts :decrypt))
-               (messages (romacs-agent-mail--read-slice slice cap decrypt (and (null (cdr msgs)) show-p))))
+               (messages (romacs-agent-mail--read-slice page cap decrypt (and (null (cdr msgs)) show-p))))
     (romacs-mcp--object
      "mode" "messages" "thread" (or tid :null)
      "total" total "offset" offset "limit" limit
-     "next_offset" (if (< (+ offset (length slice)) total) (+ offset (length slice)) :null)
+     "next_offset" next
      "messages" messages)))
 
 (defun romacs-agent-mail--workspace ()
