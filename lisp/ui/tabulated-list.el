@@ -722,8 +722,8 @@ where Lisp prints: `tabulated-list--native' nil, or a negative :pad-right."
 
 (defun tabulated-list--columns ()
   "The columns of `tabulated-list-format', after `tabulated-list-padding',
-as `romacs-insert-rows' takes them for rows of `tabulated-list--row';
-nil where a column's :pad-right is negative."
+as `romacs-insert-rows' takes them for rows of `tabulated-list--row'.
+One of no width before the last shows nothing.  Nil if a :pad-right < 0."
   (let* ((n (length tabulated-list-format))
          (padding (max tabulated-list-padding 0))
          (x padding)
@@ -735,7 +735,7 @@ nil where a column's :pad-right is negative."
                (pad (or (plist-get (nthcdr 3 col) :pad-right) 1)))
           (when (< pad 0) (throw 'lisp nil))
           (setq x (+ x pad (nth 1 col)))
-          (push (tabulated-list--column i col (and (< i (1- n)) x)) columns)))
+          (unless (and (< i (1- n)) (eql (nth 1 col) 0)) (push (tabulated-list--column i col (and (< i (1- n)) x)) columns))))
       (vconcat (nreverse columns)))))
 
 (defun tabulated-list--column (i col next-x)
@@ -918,7 +918,7 @@ Return the column number after insertion."
 	       (> label-width available-space))
       (setq label (tabulated-list--elide label available-space)
             ;; Romacs: a cell cut without an ellipsis is as wide as what is left.
-	    label-width (if (get-text-property (1- (length label)) 'display label)
+	    label-width (if (get-text-property (max 0 (1- (length label))) 'display label)
                             available-space
                           (string-width label))))
     (setq label (bidi-string-mark-left-to-right label))

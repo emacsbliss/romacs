@@ -297,6 +297,30 @@ worker, whose errors are the caller's, and goes on when it has them."
       (romacs-package--settled (isolate-await (romacs-package--refresh)))))
   (funcall original))
 
+;;;; The menu's columns
+
+(defconst romacs-package--description-room 30
+  "Columns the package menu's description has before another column goes.")
+
+(defun romacs-package--fit-columns (&rest _)
+  "Leave out the package menu's Archive, then its Version, for the description.
+They go where its window is too narrow as the menu is drawn, and are
+sorted and filtered by all the same."
+  (let* ((widths `((3 . ,package-archive-column-width) (1 . ,package-version-column-width)))
+         (spare (- (window-body-width (get-buffer-window)) tabulated-list-padding romacs-package--description-room)))
+    (pcase-dolist (`(,n . ,width) widths)
+      (let ((column (aref tabulated-list-format n)))
+        (when (eql (nth 1 column) 0) (setf (nthcdr 1 column) (list width (nth 2 column))))))
+    (seq-doseq (column tabulated-list-format)
+      (unless (eql (nth 1 column) 0) (cl-decf spare (1+ (nth 1 column)))))
+    (pcase-dolist (`(,n . ,_) widths)
+      (when (< spare 0)
+        (let ((column (aref tabulated-list-format n)))
+          (cl-incf spare (1+ (nth 1 column)))
+          (setf (nthcdr 1 column) (list 0 (nth 2 column) :pad-right 0)))))))
+
+(advice-add 'package-menu--display :before #'romacs-package--fit-columns)
+
 (dolist (command '(package-install package-upgrade package-upgrade-all package-vc-install
                    package-menu--perform-transaction))
   (advice-add command :around (apply-partially #'romacs-package--dispatch command)))

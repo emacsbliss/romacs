@@ -224,6 +224,25 @@ A worker needs a world to adopt: harness/packages_live.py runs the session."
         (should (= (count-lines (point-min) (point-max)) 1))
         (should (equal (funcall shown) '(?I package-mark-install-line)))))))
 
+(ert-deftest romacs-package-menu-narrow-window-keeps-the-description ()
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (package-menu-mode)
+      (let (width)
+        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+          (cl-flet ((shown (columns)
+                      (setq width columns)
+                      (package-menu--generate nil '(simple-single))
+                      (let ((text (concat (nth 2 header-line-format) (buffer-string))))
+                        (mapcar (lambda (said) (and (string-search said text) t))
+                                '("Archive" "test" "Version" "1.3" "Status" "available" "A single-file package")))))
+            (should (equal (shown 120) '(t t t t t t t)))
+            (should (equal (shown 95) '(nil nil t t t t t)))
+            (should (equal (shown 80) '(nil nil nil nil t t t)))
+            ;; What is not shown still sorts, and is back with the room.
+            (tabulated-list--sort-by-column-name "Version")
+            (should (equal (shown 120) '(t t t t t t t)))))))))
+
 ;; The commands that mark stay on the last row, and the loop that calls them
 ;; ends past it.
 (ert-deftest romacs-package-menu-marks-an-upgrade-on-the-last-row ()

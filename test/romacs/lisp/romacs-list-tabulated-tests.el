@@ -161,6 +161,15 @@ rows LISP names take Lisp."
    [("Name" 4 t) ("Note" 3 nil)] 0
    (list (list 1 ["ab" "a long last column"]) (list 2 ["abcdefgh" "x"]))))
 
+(ert-deftest romacs-list-tabulated-a-column-of-no-width-shows-nothing ()
+  (let ((tabulated-list-padding 2))
+    (dolist (tabulated-list--native '(t nil))
+      (romacs-list-tabulated-tests--with nil
+        (setq tabulated-list-format [("Name" 6 t) ("Colour" 0 t :pad-right 0) ("Size" 0 t)]
+              tabulated-list-entries (list (list 'fig ["fig" "purple" "small"])))
+        (tabulated-list-print)
+        (should (equal (buffer-substring-no-properties (point-min) (point-max)) "  fig    small\n"))))))
+
 (ert-deftest romacs-list-tabulated-native-ellipses-and-dots ()
   (dolist (ellipsis '("…" "..." ""))
     (let ((truncate-string-ellipsis ellipsis))
