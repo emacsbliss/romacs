@@ -57,7 +57,7 @@ pub(super) struct MediaBatch<Key> {
     pub(super) vertices: Vec<[GlyphVertex; 6]>,
 }
 
-impl<Key: Copy> MediaBatch<Key> {
+impl<Key: Copy + PartialEq> MediaBatch<Key> {
     fn new() -> Self {
         Self {
             keys: Vec::new(),
@@ -74,10 +74,12 @@ impl<Key: Copy> MediaBatch<Key> {
     }
 
     fn draws(&self) -> impl Iterator<Item = (Key, std::ops::Range<u32>)> + '_ {
-        self.keys
-            .iter()
-            .copied()
-            .zip((0u32..).step_by(6).map(|start| start..start + 6))
+        // A later quad can overlap an earlier one, so only join neighbours.
+        self.keys.chunk_by(|a, b| a == b).scan(0u32, |start, run| {
+            let from = *start;
+            *start += u32::try_from(run.len()).ok()? * 6;
+            Some((run[0], from..*start))
+        })
     }
 }
 
@@ -350,7 +352,9 @@ mod tests {
         let mut batch = MediaBatch::new();
         batch.push(7, placement, (8.0, -2.0));
         batch.push(2, placement, (0.0, 0.0));
-        assert_eq!(batch.draws().collect::<Vec<_>>(), [(7, 0..6), (2, 6..12)]);
+        batch.push(2, placement, (1.0, 0.0));
+        batch.push(7, placement, (1.0, 0.0));
+        assert_eq!(batch.draws().collect::<Vec<_>>(), [(7, 0..6), (2, 6..18), (7, 18..24)]);
         assert_eq!(
             batch.vertices[0][0],
             GlyphVertex { position: [9.0, 1.0], tex_coords: [0.25, 0.0], color: [1.0; 4] }

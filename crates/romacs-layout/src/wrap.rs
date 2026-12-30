@@ -241,7 +241,7 @@ pub(crate) enum Op {
     /// TREE the connector a `(tree ...)' stretch draws in it, RULE the rule a `(space ... :rule STYLE)' draws.
     Stretch { x: f32, y: f32, dy: f32, width: f32, height: f32, fill: Fill, ink: Ink, edges: Edges, tree: Option<Box<TreeConnector>>, rule: Option<RuleStyle> },
     /// An image in its slot; SLOT is the slot's x, y, width and height.
-    Image { image: u32, x: f32, y: f32, dy: f32, width: f32, height: f32, source: [f32; 4], slot: [f32; 4], face: u16 },
+    Image { image: u32, x: f32, y: f32, dy: f32, width: f32, height: f32, source: romacs_display_protocol::ImageSourceRect, slot: [f32; 4], face: u16 },
     Surface { surface: (u32, romacs_display_protocol::SurfacePresentation), x: f32, y: f32, dy: f32, width: f32, height: f32, face: u16 },
 }
 
@@ -426,7 +426,7 @@ impl Character {
 
     /// Its ascent for `Baseline::meet`.
     fn baseline(&self) -> Option<f32> {
-        (!matches!(self.shown, Shown::Image(_))).then_some(self.ascent)
+        (!matches!(self.shown, Shown::Image(i) if !i.fit_cell)).then_some(self.ascent)
     }
 }
 
@@ -493,6 +493,7 @@ impl Walk<'_> {
                 let representative = representative_char_for_cluster(&self.line.text[byte..*end]).unwrap_or(ch);
                 if representative.is_ascii() { face } else { real.rise(representative, self.faces, &mut self.fonts) }
             }
+            Shown::Image(image) if image.fit_cell => face,
             Shown::Image(image) => (px::signed(image.ascent), px::signed(image.ascent + image.descent)),
             Shown::Stretch(width) => width.rise(face),
             Shown::Inside => return cluster,
@@ -513,6 +514,7 @@ impl Walk<'_> {
                 let last_x = (context.mode != Mode::Truncate).then_some(f64::from(context.last_x));
                 px::narrow(stretch_advance(width.inside(context.room.sides), f64::from(x), f64::from(line_x), last_x))
             }
+            Shown::Image(image) if image.fit_cell => self.advance(slot, ' '),
             Shown::Image(image) => px::signed(image.width),
             Shown::Glyphs(glyphs) => glyphs.chars().map(|glyph| self.advance(slot, glyph)).sum(),
             Shown::Composed { advance, .. } => *advance,

@@ -293,7 +293,7 @@ impl Leaf<'_> {
         let presentation = self.surface_presentation(plist)?;
         self.vm.ui.read(|ui| ui.display.as_ref().and_then(|d| d.surfaces.meshes(id))).flatten()?;
         Some(romacs_layout_input::InlineImage {
-            byte: 0, image: 0, surface: id, presentation, width, ascent: height, descent: 0, body_x: 0, body_y: 0,
+            byte: 0, image: 0, surface: id, presentation, width, ascent: height, descent: 0, body_x: 0, body_y: 0, fit_cell: false,
             source: (0, 0, width, height), full: (width, height), relief: 0, relief_background: None,
         })
     }

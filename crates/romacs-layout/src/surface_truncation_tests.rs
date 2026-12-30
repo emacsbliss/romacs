@@ -21,7 +21,7 @@ fn window(text: &str, images: Vec<InlineImage>) -> WindowSnapshot {
 /// A WIDTH by 20 slot at BYTE: surface 9 when SURFACE, else image 7.
 fn slot(byte: usize, width: i64, surface: bool) -> InlineImage {
     InlineImage { byte, image: if surface { 0 } else { 7 }, surface: if surface { 9 } else { 0 }, presentation: romacs_display_protocol::SurfacePresentation::default(),
-        width, ascent: 20, descent: 0, body_x: 0, body_y: 0, source: (0, 0, width, 20), full: (width, 20), relief: 0, relief_background: None }
+        width, ascent: 20, descent: 0, body_x: 0, body_y: 0, fit_cell: false, source: (0, 0, width, 20), full: (width, 20), relief: 0, relief_background: None }
 }
 
 /// The surface glyphs SNAPSHOT shows, `(x, width, clip)`, and its characters.

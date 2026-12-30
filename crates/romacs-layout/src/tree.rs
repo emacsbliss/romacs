@@ -1,7 +1,7 @@
-//! A `(tree ...)` stretch's connector as a frame carries it on its
-//! `FrameGlyph::Stretch`: the snapshot's, its colours resolved; and how a
-//! ruled stretch fits its row.
-use romacs_display_protocol::frame_glyphs::TreeConnector;
+//! Resolve tree connector colours and fit connectors and image slices to each settled row.
+use crate::ink::Mark;
+use crate::wrap::Op;
+use romacs_display_protocol::{FrameGlyph, FrameGlyphBuffer, frame_glyphs::TreeConnector};
 use romacs_layout_input::TreeConnector as Snapshot;
 
 /// ADVANCE at X, cut to end at EDGE when given: a ruled stretch's on a
@@ -22,30 +22,56 @@ pub(crate) fn connector(tree: &Snapshot) -> TreeConnector {
     }
 }
 
-/// Stretch every tree connector in the row FROM.. to span the full settled
-/// row [TOP, TOP + HEIGHT] when VISIBLE, or drop ones whose settled row
-/// stayed scrolled above the viewport.
-pub(crate) fn extend_stretches(frame: &mut romacs_display_protocol::FrameGlyphBuffer, from: usize, top: f32, height: f32, visible: bool) {
+/// Both row representations visit glyphs in order, including each
+/// image's background and body. Only cell slices grow with the row.
+fn cell_marks(images: &[Mark], mut at: usize) -> impl FnMut() -> bool {
+    let mut cells = images.iter().filter(|m| m.fit_cell).map(|m| m.at).peekable();
+    move || {
+        if images.is_empty() { return false; }
+        let fit = cells.next_if_eq(&at).is_some();
+        at += 1;
+        fit
+    }
+}
+
+/// A connector or slice fills the settled row or leaves with it when
+/// the entire row has scrolled out.
+pub(crate) fn extend_stretches(frame: &mut FrameGlyphBuffer, from: usize, images: &[Mark], top: f32, height: f32, visible: bool) {
+    let mut cell = cell_marks(images, from);
     if !visible {
-        frame.rows.retain_from(from, |glyph| !matches!(glyph, romacs_display_protocol::FrameGlyph::Stretch { tree: Some(_), .. }));
+        frame.rows.retain_from(from, |glyph| !cell() && !matches!(glyph, FrameGlyph::Stretch { tree: Some(_), .. }));
         return;
     }
-    frame.rows.update(from..frame.rows.len(), |_, glyph| if let romacs_display_protocol::FrameGlyph::Stretch { y, height: h, tree: Some(_), .. } = glyph {
-        (*y, *h) = (top, height);
+    frame.rows.update(from..frame.rows.len(), |_, glyph| match (cell(), glyph) {
+        (fit, FrameGlyph::Stretch { y, height: h, tree, .. }) if fit || tree.is_some() => {
+            (*y, *h) = (top, height);
+        }
+        (true, FrameGlyph::Image { y, height: h, slot_rect, box_rect, .. }) => {
+            (*y, *h) = (top, height);
+            (slot_rect.y, slot_rect.height) = (top, height);
+            (box_rect.y, box_rect.height) = (top, height);
+        }
+        _ => {}
     });
 }
 
-/// Stretch every tree connector in OPS to span the row's full HEIGHT from
-/// its top when VISIBLE, or drop ones whose settled row stayed above the
-/// viewport, matching `extend_stretches`.
-pub(crate) fn extend_ops(ops: &mut Vec<crate::wrap::Op>, height: f32, visible: bool) {
+/// As `extend_stretches`, before freezing a wrapped row.
+pub(crate) fn extend_ops(ops: &mut Vec<Op>, images: &[Mark], height: f32, visible: bool) {
+    let mut cell = cell_marks(images, 0);
     if !visible {
-        ops.retain(|op| !matches!(op, crate::wrap::Op::Stretch { tree: Some(_), .. }));
+        ops.retain(|op| !cell() && !matches!(op, Op::Stretch { tree: Some(_), .. }));
         return;
     }
     for op in ops {
-        if let crate::wrap::Op::Stretch { y, dy, height: h, tree: Some(_), .. } = op {
-            (*y, *dy, *h) = (0.0, 0.0, height);
+        match (cell(), op) {
+            (fit, Op::Stretch { y, dy, height: h, tree, .. }) if fit || tree.is_some() => {
+                (*y, *dy, *h) = (0.0, 0.0, height);
+            }
+            (true, Op::Image { y, dy, height: h, slot, .. }) => {
+                (*y, *dy, *h) = (0.0, 0.0, height);
+                (slot[1], slot[3]) = (0.0, height);
+            }
+            _ => {}
         }
     }
 }

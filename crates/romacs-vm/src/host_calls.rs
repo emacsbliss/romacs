@@ -66,7 +66,7 @@ const SIDES: &[(&str, Side)] = &[
     // fonts.rs: the decoder and channels shared with the decode worker
     // (`finish_decode` blocks on its results), and image files read
     // outside host.rs.
-    ("display.decode_image", Cross), ("display.release_image", Cross), ("display.begin_decode", Cross),
+    ("display.decode_image", Cross), ("display.register_rgba", Cross), ("display.release_image", Cross), ("display.begin_decode", Cross),
     ("display.finish_decode", Cross), ("display.image_header_size", Cross),
     // fonts.rs: looks at the worker's results (`decode.results`) only
     // once the worker has sent one.
@@ -223,6 +223,7 @@ impl DisplayHost for Counted<Box<dyn DisplayHost>> {
         fn lose_device(&mut self) -> bool;
         fn startup_progress(&mut self, stage: &str, label: &str, failed: bool, count: Option<(u32, u32)>) -> bool;
         fn decode_image(&mut self, query: ImageQuery) -> Result<ImageFacts, String>;
+        fn register_rgba(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> Result<u64, String>;
         fn release_image(&mut self, id: u64);
         fn begin_decode(&mut self, query: ImageQuery) -> Result<ImageFacts, String>;
         fn finish_decode(&mut self, id: u64, quit: &dyn Fn() -> bool) -> Result<ImageFacts, String>;
@@ -284,11 +285,11 @@ impl HostInput for Counted<Box<dyn HostInput>> {
 
 impl TerminalHost for Counted<Box<dyn TerminalHost>> {
     counted! { "terminal";
-        fn create(&mut self, shell: &str, directory: &str, columns: u16, rows: u16) -> Result<u64, String>;
-        fn adopt(&mut self, control: std::os::fd::OwnedFd, pty: Option<std::os::fd::OwnedFd>, columns: u16, rows: u16) -> Result<u64, String>;
+        fn create(&mut self, shell: &str, directory: &str, size: crate::TerminalSize) -> Result<u64, String>;
+        fn adopt(&mut self, control: std::os::fd::OwnedFd, pty: Option<std::os::fd::OwnedFd>, size: crate::TerminalSize) -> Result<u64, String>;
         fn send(&mut self, session: u64, bytes: &[u8]) -> Result<(), String>;
         fn send_on_screen(&mut self, session: u64, alternate: bool, screen_gen: u64, bytes: &[u8]) -> Result<bool, String>;
-        fn resize(&mut self, session: u64, columns: u16, rows: u16) -> Result<(), String>;
+        fn resize(&mut self, session: u64, size: crate::TerminalSize) -> Result<(), String>;
         fn input_state(&mut self, session: u64) -> Result<TerminalInputState, String>;
         fn changed_sessions(&mut self) -> Vec<u64>;
         fn publication(&mut self, session: u64) -> Result<crate::TerminalPublication, String>;
@@ -361,9 +362,9 @@ mod tests {
     fn a_counted_host_counts_and_forwards() {
         struct Terminals;
         impl TerminalHost for Terminals {
-            fn create(&mut self, _: &str, _: &str, _: u16, _: u16) -> Result<u64, String> { Err("none".into()) }
+            fn create(&mut self, _: &str, _: &str, _: crate::TerminalSize) -> Result<u64, String> { Err("none".into()) }
             fn send(&mut self, _: u64, _: &[u8]) -> Result<(), String> { Err("none".into()) }
-            fn resize(&mut self, _: u64, _: u16, _: u16) -> Result<(), String> { Err("none".into()) }
+            fn resize(&mut self, _: u64, _: crate::TerminalSize) -> Result<(), String> { Err("none".into()) }
             fn input_state(&mut self, _: u64) -> Result<TerminalInputState, String> { Err("none".into()) }
             fn changed_sessions(&mut self) -> Vec<u64> { vec![7] }
             fn publication(&mut self, _: u64) -> Result<crate::TerminalPublication, String> { Ok(crate::TerminalPublication::Pending) }

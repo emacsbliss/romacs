@@ -502,3 +502,28 @@ fn frames_drawn_in_one_submission_each_draw_their_own_rows() {
         assert!(differing(&whole(&mut h, frame, 1.0, false), &drawn).is_empty(), "the frame {label} draws its own rows");
     }
 }
+
+#[test]
+fn adjacent_slices_fill_cells_and_overlapping_layers_keep_their_order() {
+    let mut h = try_harness().expect("offscreen image compositing needs an adapter");
+    let red = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    upload_test_image(&mut h.renderer, 1, (4, 2), red.repeat(8));
+    upload_test_image(&mut h.renderer, 2, (64, 32), green.repeat(2048));
+    let half = ImageSourceRect::new(0.5, 0.0, 0.5, 1.0).unwrap();
+    for scale in [1.25, 1.5, 1.6667] {
+        let mut frame = band_frame(scale, 12.0, 0, 0, false);
+        let mut builder = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+        builder.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+        let row = builder.slot_row(0.0);
+        for (id, x) in [(1, 0.0), (1, 8.4), (2, 8.4), (2, 16.8), (1, 16.8)] {
+            builder.add_image((ImageId::new(id), half), (x, 0.0, row), (8.4, 12.0), Rect::new(x, 0.0, 8.4, 12.0), FaceId::new(0));
+        }
+        let pixels = whole(&mut h, &frame, scale, false);
+        for x in 0..31 {
+            let colour = px(&pixels, x, 5);
+            assert!(colour == red || colour == green, "gap at {x}, scale {scale}");
+        }
+        assert_eq!([4, 16, 29].map(|x| px(&pixels, x, 5)), [red, green, red]);
+    }
+}

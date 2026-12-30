@@ -13,7 +13,6 @@ use crate::line::LineText;
 use crate::wrap::{Fill, Ink, Op};
 use romacs_display_protocol::display_rows::{DisplayRow, Look, PlacedRow, RowExtra, RowGlyph, RowInk, RowKind};
 use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, GlyphRowRole};
-use romacs_display_protocol::image::ImageSourceRect;
 use romacs_display_protocol::{BoxVerticalEdges, Color, DisplayWindowId, FaceId, ImageId, Rect, SurfaceId};
 
 /// The face ids a window's table takes in its frame: BASE its first, LEN
@@ -89,8 +88,7 @@ pub(crate) fn freeze(ops: &[Op], line: &LineText, start: usize) -> DisplayRow {
             ..frozen(RowKind::Stretch, (*x, *y, *dy), (*width, *height, 0.0), (*ink, *edges))
         },
         Op::Image { image, x, y, dy, width, height, source, slot, face } => {
-            let source = ImageSourceRect::new(source[0], source[1], source[2], source[3]).unwrap_or(ImageSourceRect::FULL);
-            RowGlyph { ch: extra(RowExtra::Image { image: ImageId::new(*image), source, slot: *slot }),
+            RowGlyph { ch: extra(RowExtra::Image { image: ImageId::new(*image), source: *source, slot: *slot }),
                 ..frozen(RowKind::Image, (*x, *y, *dy), (*width, *height, 0.0), (Ink::Face(*face), BoxVerticalEdges::Both)) }
         }
         Op::Surface { surface, x, y, dy, width, height, face } => RowGlyph {

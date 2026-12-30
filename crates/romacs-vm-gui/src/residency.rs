@@ -145,11 +145,13 @@ impl Images {
         !self.resident.is_empty() && sink.lost_pending(&|id| self.roots.values().any(|done| done.drawn.contains(&id)))
     }
 
-    /// Send SINK the images FRAMES draw that it lacks, then retire the
-    /// released ones, at most `ASSETS_PER_PUBLICATION` in all; what does
-    /// not go waits for the next publication, the scene's root (that of
-    /// the first frame) marked to go again.  A frame drawing an image the
-    /// renderer lacks draws nothing there.
+    /// Queue released images' retirements before new loads, at most
+    /// `ASSETS_PER_PUBLICATION` commands in all. Between paints the channel
+    /// cancels retired loads, so successive replacements leave at most one
+    /// live set of pixels in each such stretch of the queue.
+    ///
+    /// An unsent load leaves its slot blank and the scene's root (the first
+    /// frame) due for another publication. Any root can retry retirements.
     ///
     /// # Errors
     /// Propagates a sink error while uploading or retiring images.
@@ -158,9 +160,11 @@ impl Images {
         let mut frames = frames.into_iter().peekable();
         let root = frames.peek().map(|frame| frame.frame_placement.frame().get());
         let mut budget = ASSETS_PER_PUBLICATION;
+        self.retiring = !self.retire_released(sink, &mut budget)?;
+        // A slot that opens after a refused retirement must stay available for it.
+        if self.retiring { budget = 0; }
         let mut drawn = HashSet::new();
         let loaded = self.load_drawn(sink, frames, &mut budget, &mut drawn)?;
-        self.retiring = !self.retire_released(sink, &mut budget)?;
         if let Some(root) = root { self.roots.insert(root, Publication { epoch: loaded.then_some(self.epoch), drawn }); }
         Ok(())
     }
@@ -232,17 +236,22 @@ impl Images {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     /// A renderer that records what it is sent and loses what it is told,
     /// its channel full after `room` commands when that is set.
     #[derive(Default)]
-    struct Renderer { sent: RefCell<Vec<String>>, lost: RefCell<(Vec<u32>, bool)>, room: std::cell::Cell<Option<usize>> }
+    struct Renderer {
+        sent: RefCell<Vec<String>>,
+        lost: RefCell<(Vec<u32>, bool)>,
+        room: Cell<Option<usize>>,
+        room_after_refusal: Cell<usize>,
+    }
 
     impl Renderer {
         fn take(&self) -> bool {
             match self.room.get() {
-                Some(0) => false,
+                Some(0) => { self.room.set(Some(self.room_after_refusal.take())); false }
                 Some(n) => { self.room.set(Some(n - 1)); true }
                 None => true,
             }
@@ -336,6 +345,29 @@ mod tests {
     }
 
     #[test]
+    fn raw_pixels_move_into_residency_reload_and_retire() {
+        use romacs_vm::DisplayHost;
+        let mut host = super::super::Display::new().unwrap();
+        let pixels = host.images.pixels.clone();
+        let renderer = Renderer::default();
+        for (width, height, len) in [(0, 3, 0), (u32::MAX, u32::MAX, 4), (4, 3, 47)] {
+            assert!(host.register_rgba(width, height, vec![0; len]).is_err());
+        }
+        let data = vec![40; 48];
+        let allocation = data.as_ptr();
+        let id = u32::try_from(host.register_rgba(4, 3, data).unwrap()).unwrap();
+        assert_eq!(pixels.borrow().decoded[&id].data.as_ptr(), allocation);
+        let frame = drawing(&[id, id]);
+        pixels.borrow_mut().publish(&renderer, [&frame]).unwrap();
+        *renderer.lost.borrow_mut() = (vec![id], false);
+        pixels.borrow_mut().publish(&renderer, [&frame]).unwrap();
+        host.release_image(u64::from(id));
+        assert!(pixels.borrow().decoded.is_empty());
+        pixels.borrow_mut().publish(&renderer, [&drawing(&[])]).unwrap();
+        assert_eq!(*renderer.sent.borrow(), [format!("load {id}"), format!("load {id}"), format!("retire {id}")]);
+    }
+
+    #[test]
     fn an_image_goes_once_when_drawn_and_retires_when_released() {
         let (mut images, renderer) = (Images::default(), Renderer::default());
         images.hold(1, decoded());
@@ -366,6 +398,47 @@ mod tests {
         assert_eq!(*renderer.sent.borrow(), ["load 1", "load 2", "load 1", "load 2", "load 1"]);
     }
 
+    #[test]
+    fn one_free_slot_retires_the_previous_image_before_loading_its_replacement() {
+        let (mut images, renderer) = (Images::default(), Renderer::default());
+        images.hold(1, decoded());
+        images.publish(&renderer, [&drawing(&[1])]).unwrap();
+        for id in 2..=3 {
+            images.release(id - 1);
+            images.hold(id, decoded());
+            let frame = drawing(&[id]);
+            renderer.room.set(Some(1));
+            images.publish(&renderer, [&frame]).unwrap();
+            assert_eq!(renderer.sent.borrow().last(), Some(&format!("retire {}", id - 1)));
+            assert!(images.must_repaint(&renderer, 0));
+            renderer.room.set(Some(1));
+            images.publish(&renderer, [&frame]).unwrap();
+            assert_eq!(renderer.sent.borrow().last(), Some(&format!("load {id}")));
+            assert!(!images.must_repaint(&renderer, 0));
+        }
+    }
+
+    #[test]
+    fn a_load_cannot_take_a_slot_that_opens_after_a_refused_retirement() {
+        let (mut images, renderer) = (Images::default(), Renderer::default());
+        for id in 1..=3 { images.hold(id, decoded()); }
+        images.publish(&renderer, [&drawing(&[1, 2])]).unwrap();
+        images.release(1);
+        renderer.room.set(Some(0));
+        renderer.room_after_refusal.set(1);
+        let frame = drawing(&[2, 3]);
+        images.publish(&renderer, [&frame]).unwrap();
+        assert_eq!(*renderer.sent.borrow(), ["load 1", "load 2"]);
+        assert_eq!(images.roots[&0].drawn, HashSet::from([2]));
+        assert_eq!(images.roots[&0].epoch, None);
+        images.publish(&renderer, [&frame]).unwrap();
+        assert!(images.must_repaint(&renderer, 0));
+        renderer.room.set(Some(1));
+        images.publish(&renderer, [&frame]).unwrap();
+        assert_eq!(*renderer.sent.borrow(), ["load 1", "load 2", "retire 1", "load 3"]);
+        assert!(!images.behind(&renderer));
+    }
+
     /// Forty new images in one frame go sixteen at a time, the frame marked
     /// to go again until all are sent; a full channel sends nothing more
     /// and keeps the retirements for later.
@@ -388,15 +461,15 @@ mod tests {
         renderer.room.set(Some(0));
         images.publish(&renderer, [&drawing(&[41])]).unwrap();
         assert!(images.must_repaint(&renderer, 0));
-        // Room for one: the image; the retirements wait, and go next.
+        // One retirement fits. The rest and the load go next.
         renderer.room.set(Some(1));
         images.publish(&renderer, [&drawing(&[41])]).unwrap();
         assert!(images.must_repaint(&renderer, 0));
         renderer.room.set(None);
         images.publish(&renderer, [&drawing(&[41])]).unwrap();
         assert!(!images.must_repaint(&renderer, 0));
-        assert_eq!(renderer.sent.borrow()[40..], ["load 41", "retire 1", "retire 2"]);
-        // Forty retirements go sixteen at a time too.
+        assert_eq!(renderer.sent.borrow()[40..], ["retire 1", "retire 2", "load 41"]);
+        // The 39 retirements also go sixteen at a time.
         for id in 3..=41 { images.release(id); }
         let mut publications = 0;
         loop {
@@ -405,6 +478,22 @@ mod tests {
             if !images.must_repaint(&renderer, 0) { break }
         }
         assert_eq!((publications, renderer.sent.borrow().len()), (3, 43 + 39));
+    }
+
+    #[test]
+    fn the_scene_retries_when_retirements_fill_even_the_last_publication() {
+        let (mut images, renderer) = (Images::default(), Renderer::default());
+        images.released.extend(1..=2000);
+        images.hold(2001, decoded());
+        let frame = drawing(&[2001]);
+        for _ in 0..125 {
+            images.publish(&renderer, [&frame]).unwrap();
+            assert!(images.behind(&renderer) && images.must_repaint(&renderer, 0));
+        }
+        assert_eq!(renderer.sent.borrow().len(), 2000);
+        images.publish(&renderer, [&frame]).unwrap();
+        assert_eq!(renderer.sent.borrow()[2000], "load 2001");
+        assert!(!images.behind(&renderer));
     }
 
     /// Thousands released at once go in order, each once, though every other

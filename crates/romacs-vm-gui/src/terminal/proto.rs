@@ -1,10 +1,11 @@
-//! Protocol v4 wire records exchanged between a terminal helper and a session.
+//! Protocol v4 and v5 wire records exchanged between a terminal helper and a session.
 //!
-//! Only Protocol v4 is spoken (`VERSIONS = 4..=4`): identified row-damage
+//! New helpers speak v5. Both versions use identified row-damage
 //! deltas, reflow lineage, full cell typography including underline colours
 //! and hyperlinks, cursor shape, window title, live working directory, bell,
 //! OSC 52 clipboard events, and the sideband of `wire_sideband.rs`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use alacritty_terminal::grid::{ReflowedRow, SourceSpan};
@@ -14,11 +15,13 @@ use romacs_record::{ClassRange, Error, Reader, Writer};
 use romacs_vm::{DEFAULT_ANSI, terminal_dim};
 
 use super::wire_sideband::SideState;
+use super::wire_images;
+pub use super::wire_images::{Pixels, Slice};
 
 pub const CLASS: u16 = 2;
 pub const NAME: &str = "terminal";
-pub const VERSION: u16 = 4;
-pub const VERSIONS: std::ops::RangeInclusive<u16> = VERSION..=VERSION;
+pub const VERSION: u16 = 5;
+pub const VERSIONS: std::ops::RangeInclusive<u16> = 4..=VERSION;
 
 /// Bounds reassembly of the row-order header; changed rows stream separately.
 pub const MAX_DAMAGE_BYTES: usize = 128 << 20;
@@ -30,7 +33,7 @@ pub const MAX_ROW_LINK_BYTES: usize = 64 << 10;
 
 #[must_use]
 pub fn helper_class() -> ClassRange {
-    ClassRange::new(CLASS, NAME, VERSIONS)
+    ClassRange::new(CLASS, NAME, VERSION..=VERSION)
 }
 
 #[must_use]
@@ -40,7 +43,7 @@ pub fn session_class() -> ClassRange {
 
 /// Record kinds for class [`CLASS`].
 pub mod kind {
-    /// Session: columns u16, rows u16 (starts or resizes shell).
+    /// Session: columns and rows, then in v5 cell width and height in pixels (all u16).
     pub const OPEN: u16 = 1;
     /// Session: raw bytes for the PTY.
     pub const INPUT: u16 = 2;
@@ -60,6 +63,8 @@ pub mod kind {
     pub const ROWS: u16 = 13;
     /// Helper: marks the current revision complete.
     pub const COMMIT: u16 = 14;
+    /// Helper: a chunk of one declared RGBA raster (v5).
+    pub const PIXELS: u16 = 15;
 }
 
 /// Number of Alacritty palette slots.
@@ -119,6 +124,7 @@ pub struct Damage {
     pub base: u64,
     pub state: State,
     pub grids: Vec<GridDamage>,
+    pub pixels: Pixels,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,6 +140,7 @@ pub struct GridDamage {
     pub cursor_column: u16,
     pub cursor_wraps: bool,
     pub rows: Vec<(u64, Row)>,
+    pub images: HashMap<u64, Vec<Slice>>,
     pub reflow: Vec<ReflowedRow>,
 }
 
@@ -344,7 +351,7 @@ impl State {
         self.side.write(w).finish()
     }
 
-    /// Decode a Protocol v4 [`State`] payload.
+    /// Decode a Protocol [`State`] payload.
     ///
     /// # Errors
     /// Returns an error if the payload is truncated or has trailing bytes.
@@ -379,6 +386,7 @@ impl State {
 impl Damage {
     pub fn header_fits(&self) -> bool {
         let mut bytes = 1024
+            + self.pixels.uploads.len() * 16 + self.pixels.retired.len() * 8
             + self.state.colors.len() * 5
             + self.state.title.as_ref().map_or(0, String::len)
             + self.state.cwd.as_ref().map_or(0, String::len)
@@ -401,8 +409,8 @@ impl Damage {
         let header = Writer::default()
             .u32(count(rows.first().map_or(0, Vec::len)))
             .u32(count(rows.get(1).map_or(0, Vec::len)))
-            .bytes(&self.encode())
-            .finish();
+            .bytes(&self.encode());
+        let header = self.pixels.header(header).finish();
         if header.len() > MAX_DAMAGE_BYTES {
             return false;
         }
@@ -413,8 +421,11 @@ impl Damage {
                 return false;
             }
         }
+        if !self.pixels.send(PACKET, &mut send) {
+            return false;
+        }
         for (grid, rows) in rows.into_iter().enumerate() {
-            if !write_grid_rows(u8::try_from(grid).unwrap_or(0), rows, PACKET, &mut send) {
+            if !write_grid_rows(u8::try_from(grid).unwrap_or(0), rows, &self.grids[grid].images, PACKET, &mut send) {
                 return false;
             }
         }
@@ -454,19 +465,21 @@ impl Damage {
         {
             return Err(Error::Truncated);
         }
-        Ok(Self { base, state, grids })
+        Ok(Self { base, state, grids, pixels: Pixels::default() })
     }
 }
 
 fn write_grid_rows(
     index: u8,
     rows: Vec<(u64, Row)>,
+    images: &HashMap<u64, Vec<Slice>>,
     packet_size: usize,
     send: &mut impl FnMut(u16, &[u8]) -> bool,
 ) -> bool {
     let mut packet = Vec::new();
     for (id, row) in rows {
-        let bytes = write_row(Writer::default().u8(index).u64(id), &row).finish();
+        let row = write_row(Writer::default().u8(index).u64(id), &row);
+        let bytes = wire_images::write(row, images.get(&id).map_or(&[], Vec::as_slice)).finish();
         // One row is one record at most: refuse what no record can carry.
         if bytes.len() > romacs_record::record::MAX_PAYLOAD as usize {
             return false;
@@ -485,6 +498,9 @@ fn write_grid_rows(
 pub struct Incoming {
     damage: Damage,
     remaining: [u32; 2],
+    version: u16,
+    uploaded: usize,
+    image_cells: [usize; 2],
 }
 
 impl Incoming {
@@ -493,14 +509,23 @@ impl Incoming {
         self.damage.base == 0
     }
 
+    pub(super) fn descriptors(&self) -> &Pixels {
+        &self.damage.pixels
+    }
+
     /// Begin reassembling a streamed [`Damage`] from its header packet.
     ///
     /// # Errors
     /// Returns an error if the header or expected row counts are malformed.
-    pub fn start(bytes: &[u8]) -> Result<Self, Error> {
+    pub fn start(bytes: &[u8], version: u16) -> Result<Self, Error> {
         let mut reader = Reader(bytes);
         let remaining = [reader.u32()?, reader.u32()?];
-        let damage = Damage::decode(reader.bytes()?)?;
+        let mut damage = Damage::decode(reader.bytes()?)?;
+        if version == VERSION {
+            damage.pixels.start(&mut reader, damage.base == 0)?;
+        } else if version != 4 {
+            return Err(Error::Truncated);
+        }
         if !reader.is_empty() {
             return Err(Error::Truncated);
         }
@@ -510,7 +535,15 @@ impl Incoming {
                 return Err(Error::Truncated);
             }
         }
-        Ok(Self { damage, remaining })
+        Ok(Self { damage, remaining, version, uploaded: 0, image_cells: [0; 2] })
+    }
+
+    /// Append the next chunk in descriptor order.
+    ///
+    /// # Errors
+    /// Rejects extra pixels, empty chunks and overruns.
+    pub fn pixels(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.damage.pixels.push(&mut self.uploaded, bytes)
     }
 
     /// Append one `ROWS` packet to the in-flight [`Damage`].
@@ -518,6 +551,9 @@ impl Incoming {
     /// # Errors
     /// Returns an error if row counts overflow or any row is malformed.
     pub fn push(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        if self.uploaded != self.damage.pixels.uploads.len() {
+            return Err(Error::Truncated);
+        }
         let mut reader = Reader(bytes);
         while !reader.is_empty() {
             let index = usize::from(reader.u8()?);
@@ -531,6 +567,16 @@ impl Incoming {
             if row.len() > usize::from(self.damage.state.columns) {
                 return Err(Error::Truncated);
             }
+            if self.version == VERSION {
+                let images = wire_images::read(&mut reader, row.len())?;
+                self.image_cells[index] += images.len();
+                if self.image_cells[index] > super::kitty::MAX_CELLS {
+                    return Err(Error::Truncated);
+                }
+                if !images.is_empty() {
+                    grid.images.insert(id, images);
+                }
+            }
             grid.rows.push((id, row));
             *count -= 1;
         }
@@ -542,7 +588,7 @@ impl Incoming {
     /// # Errors
     /// Returns an error if any expected rows are missing.
     pub fn finish(self) -> Result<Damage, Error> {
-        if self.remaining != [0; 2] {
+        if self.remaining != [0; 2] || self.uploaded != self.damage.pixels.uploads.len() {
             return Err(Error::Truncated);
         }
         Ok(self.damage)
@@ -614,6 +660,7 @@ impl GridDamage {
             cursor_column,
             cursor_wraps,
             rows,
+            images: HashMap::new(),
             reflow,
         })
     }
@@ -626,6 +673,7 @@ mod tests {
     fn sample() -> Damage {
         Damage {
             base: 7,
+            pixels: Pixels::default(),
             state: State {
                 revision: 8,
                 screen_gen: 1,
@@ -644,6 +692,7 @@ mod tests {
             },
             grids: vec![GridDamage {
                 alternate: false,
+                images: HashMap::new(),
                 cleared: false,
                 reflowed: true,
                 drop_history: 1,
@@ -686,7 +735,7 @@ mod tests {
             frames.iter().map(|f| f.0).collect::<Vec<_>>(),
             [kind::DAMAGE, kind::ROWS, kind::COMMIT]
         );
-        let mut incoming = Incoming::start(&frames[0].1).unwrap();
+        let mut incoming = Incoming::start(&frames[0].1, VERSION).unwrap();
         incoming.push(&frames[1].1).unwrap();
         assert_eq!(incoming.finish(), Ok(damage));
     }
@@ -717,7 +766,7 @@ mod tests {
         assert!(linked > 0 && linked * 1000 <= MAX_ROW_LINK_BYTES, "{linked} linked cells");
         let huge: Row = (0..usize::from(u16::MAX)).map(|_| Cell { c: 'x', zero_width: vec!['\u{301}'; 255], ..Cell::default() }).collect();
         let mut sent = 0;
-        assert!(!write_grid_rows(0, vec![(1, huge)], PACKET, &mut |_, _| { sent += 1; true }), "refused, not panicked");
+        assert!(!write_grid_rows(0, vec![(1, huge)], &HashMap::new(), PACKET, &mut |_, _| { sent += 1; true }), "refused, not panicked");
         assert_eq!(sent, 0);
     }
 
