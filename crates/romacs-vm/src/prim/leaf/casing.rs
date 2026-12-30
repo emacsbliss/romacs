@@ -265,13 +265,13 @@ impl CaseReader<'_> {
         Ok(Leaf::byte_case_result(mapped, code, self.down))
     }
 
-    fn ascii_lut(&self) -> std::result::Result<([u32; 128], bool), Fault> {
+    fn ascii_lut(&self) -> Option<([u32; 128], bool)> {
         let (mut lut, mut all_ascii) = ([0u32; 128], true);
         for (i, slot) in lut.iter_mut().enumerate() {
-            *slot = self.ascii_mapped(u8::try_from(i).unwrap_or(0))?;
+            *slot = self.ascii_mapped(u8::try_from(i).unwrap_or(0)).ok()?;
             all_ascii &= *slot < 128;
         }
-        Ok((lut, all_ascii))
+        Some((lut, all_ascii))
     }
 
     /// casefiddle.c `do_casify_natnum` of N, a character with its event
@@ -432,29 +432,28 @@ impl Leaf<'_> {
 
     fn case_convert_bytes(&mut self, value: Value, len: usize, multibyte: bool, table: CaseTable) -> std::result::Result<data::StrBytes, Fault> {
         let mut out = data::StrBytes::with_capacity(len);
-        if len < if multibyte { 128 } else { 256 } {
-            let (reader, bytes) = (table.reader(self.vm), self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?.bytes);
-            if multibyte { for &b in bytes { push_multibyte_char(&mut out, reader.ascii_mapped(b)?); } }
-            else { for &b in bytes { out.push(reader.unibyte_byte(b)?); } }
-            return Ok(out);
-        }
-        let (wide, fast): (Option<[u32; 128]>, Option<[u8; 256]>) = {
-            let reader = table.reader(self.vm);
-            if multibyte {
-                let (lut, all_ascii) = reader.ascii_lut()?;
-                let fast = all_ascii.then(|| std::array::from_fn(|i| u8::try_from(lut[i.min(127)]).unwrap_or(0)));
-                ((!all_ascii).then_some(lut), fast)
-            } else {
-                let mut lut = [0u8; 256];
-                for (i, slot) in lut.iter_mut().enumerate() { *slot = reader.unibyte_byte(u8::try_from(i).unwrap_or(0))?; }
-                (None, Some(lut))
+        let (wide, fast) = if len < if multibyte { 128 } else { 256 } { (None, None) } else if multibyte {
+            match table.reader(self.vm).ascii_lut() {
+                Some((lut, true)) => (None, Some(std::array::from_fn(|i| u8::try_from(lut[i.min(127)]).unwrap_or(0)))),
+                Some((lut, false)) => (Some(lut), None),
+                None => (None, None),
             }
+        } else {
+            let reader = table.reader(self.vm);
+            let mut lut = [0u8; 256];
+            let ok = lut.iter_mut().enumerate().try_for_each(|(i, s)| { *s = reader.unibyte_byte(u8::try_from(i).unwrap_or(0)).ok()?; Some(()) });
+            (None, ok.map(|()| lut))
         };
         for start in (0..len).step_by(CASE_CHUNK) {
             if start > 0 { self.native_poll()?; }
             let bytes = &self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?.bytes[start..len.min(start + CASE_CHUNK)];
             if let Some(lut) = &fast { out.extend(bytes.iter().map(|&b| lut[usize::from(b)])); }
             else if let Some(lut) = &wide { for &b in bytes { push_multibyte_char(&mut out, lut[usize::from(b)]); } }
+            else {
+                let reader = table.reader(self.vm);
+                if multibyte { for &b in bytes { push_multibyte_char(&mut out, reader.ascii_mapped(b)?); } }
+                else { for &b in bytes { out.push(reader.unibyte_byte(b)?); } }
+            }
         }
         Ok(out)
     }
@@ -463,7 +462,7 @@ impl Leaf<'_> {
         let src_bytes = self.vm.str_view(value).ok_or_else(|| Fault::Wrong("char-or-string-p", value))?.bytes;
         let sigma = memchr::memchr_iter(SIGMA_UTF8[0], src_bytes).any(|i| src_bytes.get(i + 1) == Some(&SIGMA_UTF8[1]));
         let word_syntax = if sigma { Some(self.word_syntax()?) } else { None };
-        let ascii = if chars >= 128 { Some(table.reader(self.vm).ascii_lut()?.0) } else { None };
+        let ascii = if chars >= 128 { table.reader(self.vm).ascii_lut().map(|(lut, _)| lut) } else { None };
         let (mut cache, mut out, mut pos, mut prev) = (crate::HashMap::default(), data::StrBytes::with_capacity(byte_len), 0usize, None);
         while pos < byte_len {
             if pos > 0 { self.native_poll()?; }
@@ -889,5 +888,39 @@ mod tests {
             assert!(matches!(res, Err(Fault::Signal(sym, _)) if sym == quit), "{label} quit");
             vm.mutator.quit_ends();
         }
+    }
+
+    #[test]
+    fn case_convert_ignores_unreached_malformed_case_table_entries_and_signals_reached() {
+        let mut vm = crate::Vm::new();
+        let out = vm.eval_source_raw(
+            r#"(let* ((d (copy-sequence (standard-case-table)))
+                      (u (copy-sequence (char-table-extra-slot d 0))))
+                 (aset d ?z #x400000)
+                 (aset u ?Z #x400000)
+                 (set-char-table-extra-slot d 0 u)
+                 (with-temp-buffer
+                   (set-case-table d)
+                   (let ((ascii (string-to-multibyte (make-string 128 ?A)))
+                         (uni (string-as-unibyte (make-string 256 ?A)))
+                         (non-ascii (make-string 128 ?Ω))
+                         (hit-ascii (string-to-multibyte (concat (make-string 128 ?A) "z")))
+                         (hit-uni (string-as-unibyte (concat (make-string 256 ?A) "z"))))
+                     (list
+                       (length (downcase ascii))
+                       (aref (downcase ascii) 0)
+                       (length (downcase uni))
+                       (aref (downcase uni) 0)
+                       (length (downcase non-ascii))
+                       (length (upcase non-ascii))
+                       (condition-case e (downcase hit-ascii) (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))
+                       (condition-case e (downcase hit-uni) (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))
+                       (condition-case e (upcase (string-to-multibyte (make-string 128 ?Z)))
+                         (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))))))"#,
+        ).unwrap();
+        assert_eq!(
+            vm.display(out).unwrap(),
+            "(128 97 256 97 128 128 (wrong-type-argument characterp 4194304) (wrong-type-argument characterp 4194304) (wrong-type-argument characterp 4194304))"
+        );
     }
 }

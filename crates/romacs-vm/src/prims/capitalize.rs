@@ -49,8 +49,8 @@ enum CapOut {
 #[derive(Clone, Copy)]
 struct CapEntry {
     word: bool,
-    start: CapOut,
-    inside: CapOut,
+    start: Option<CapOut>,
+    inside: Option<CapOut>,
 }
 
 #[inline]
@@ -74,25 +74,19 @@ fn push_cap_out(bytes: &mut Vec<u8>, out: CapOut) {
     }
 }
 
-fn compute_cap_entry(
-    code: u32,
-    is_word: bool,
-    up: impl FnOnce(u32) -> std::result::Result<u32, Fault>,
-    down: Option<impl FnOnce(u32) -> std::result::Result<u32, Fault>>,
-) -> std::result::Result<CapEntry, Fault> {
-    let row = mapping(code);
-    let start = match row.filter(|r| r.2.len() > 1) {
-        Some(r) => CapOut::Many(r.2),
-        None => CapOut::One(word_start(code, up)?),
-    };
-    let inside = match down {
-        Some(down) => match row.filter(|r| r.3.len() > 1) {
-            Some(r) => CapOut::Many(r.3),
-            None => CapOut::One(down(code)?),
-        },
-        None => CapOut::One(code),
-    };
-    Ok(CapEntry { word: is_word, start, inside })
+fn cap_start(code: u32, up: impl FnOnce(u32) -> std::result::Result<u32, Fault>) -> std::result::Result<CapOut, Fault> {
+    if let Some(row) = mapping(code).filter(|r| r.2.len() > 1) {
+        return Ok(CapOut::Many(row.2));
+    }
+    Ok(CapOut::One(word_start(code, up)?))
+}
+
+fn cap_inside(code: u32, down: Option<impl FnOnce(u32) -> std::result::Result<u32, Fault>>) -> std::result::Result<CapOut, Fault> {
+    let Some(down) = down else { return Ok(CapOut::One(code)); };
+    if let Some(row) = mapping(code).filter(|r| r.3.len() > 1) {
+        return Ok(CapOut::Many(row.3));
+    }
+    Ok(CapOut::One(down(code)?))
 }
 
 struct AsciiCapLuts {
@@ -102,22 +96,21 @@ struct AsciiCapLuts {
     all_ascii: bool,
 }
 
-fn build_ascii_luts(cx: &mut Leaf<'_>, initials: bool) -> std::result::Result<AsciiCapLuts, Fault> {
-    let syntax = cx.word_syntax()?;
-    let up = cx.case_table(false)?;
-    let down = if initials { None } else { Some(cx.case_table(true)?) };
-    let (words, up_r, down_r) = cx.cap_readers(syntax, up, down);
-    let word = words.ascii_table();
+fn try_ascii_luts(
+    word: [bool; 128],
+    up: impl Fn(u32) -> std::result::Result<u32, Fault>,
+    down: Option<&impl Fn(u32) -> std::result::Result<u32, Fault>>,
+) -> Option<AsciiCapLuts> {
     let (mut start, mut inside, mut all_ascii) = ([0u32; 128], [0u32; 128], true);
     for i in 0..128usize {
         let code = u32::try_from(i).unwrap_or(0);
-        let s = word_start(code, |c| up_r.character(c, true))?;
-        let d = match &down_r { Some(d) => d.character(code, true)?, None => code };
+        let s = word_start(code, &up).ok()?;
+        let d = match down { Some(d) => d(code).ok()?, None => code };
         start[i] = s;
         inside[i] = d;
         all_ascii &= s < 128 && d < 128;
     }
-    Ok(AsciiCapLuts { word, start, inside, all_ascii })
+    Some(AsciiCapLuts { word, start, inside, all_ascii })
 }
 
 struct UnibyteCapLuts {
@@ -126,22 +119,22 @@ struct UnibyteCapLuts {
     inside: [u8; 256],
 }
 
-fn build_unibyte_luts(cx: &mut Leaf<'_>, initials: bool) -> std::result::Result<UnibyteCapLuts, Fault> {
-    let syntax = cx.word_syntax()?;
-    let up = cx.case_table(false)?;
-    let down = if initials { None } else { Some(cx.case_table(true)?) };
-    let (words, up_r, down_r) = cx.cap_readers(syntax, up, down);
+fn try_unibyte_luts(
+    is_word: impl Fn(u32) -> bool,
+    up: impl Fn(u32) -> std::result::Result<u32, Fault>,
+    down: Option<&impl Fn(u32) -> std::result::Result<u32, Fault>>,
+) -> Option<UnibyteCapLuts> {
     let (mut word, mut start, mut inside) = ([false; 256], [0u8; 256], [0u8; 256]);
     for i in 0..256usize {
         let orig = u32::try_from(i).unwrap_or(0);
         let code = if i >= 128 { orig + BYTE8_OFFSET } else { orig };
-        word[i] = words.is_word(code);
-        let s = word_start(code, |c| up_r.character(c, true))?;
+        word[i] = is_word(code);
+        let s = word_start(code, &up).ok()?;
         start[i] = Leaf::byte_case_result(s, orig, false);
-        let d = match &down_r { Some(d) => d.character(code, true)?, None => code };
+        let d = match down { Some(d) => d(code).ok()?, None => code };
         inside[i] = Leaf::byte_case_result(d, orig, false);
     }
-    Ok(UnibyteCapLuts { word, start, inside })
+    Some(UnibyteCapLuts { word, start, inside })
 }
 
 pub(crate) fn capitalized(cx: &mut Leaf<'_>, object: Value, initials: bool) -> Out {
@@ -177,82 +170,93 @@ pub(crate) fn capitalized(cx: &mut Leaf<'_>, object: Value, initials: bool) -> O
 }
 
 fn capitalize_unibyte(cx: &mut Leaf<'_>, object: Value, len: usize, initials: bool) -> std::result::Result<Vec<u8>, Fault> {
+    let syntax = cx.word_syntax()?;
+    let up = cx.case_table(false)?;
+    let down = if initials { None } else { Some(cx.case_table(true)?) };
+    let luts = if len >= 256 {
+        let (words, up_r, down_r) = cx.cap_readers(syntax, up, down);
+        let down_fn = down_r.as_ref().map(|d| move |c| d.character(c, true));
+        try_unibyte_luts(|c| words.is_word(c), |c| up_r.character(c, true), down_fn.as_ref())
+    } else {
+        None
+    };
     let mut bytes = Vec::with_capacity(len);
     let mut inword = false;
-    if len < 256 {
-        let syntax = cx.word_syntax()?;
-        let up = cx.case_table(false)?;
-        let down = if initials { None } else { Some(cx.case_table(true)?) };
-        let (words, up_r, down_r) = cx.cap_readers(syntax, up, down);
-        let src = cx.string_ref(object).ok_or_else(|| Fault::Wrong("char-or-string-p", object))?.bytes;
-        for &b in src {
-            let orig = u32::from(b);
-            let code = if b >= 128 { orig + BYTE8_OFFSET } else { orig };
-            let out = if inword {
-                match &down_r { Some(d) => d.character(code, true)?, None => code }
-            } else {
-                word_start(code, |c| up_r.character(c, true))?
-            };
-            bytes.push(Leaf::byte_case_result(out, orig, false));
-            inword = words.is_word(code);
-        }
-        return Ok(bytes);
-    }
-    let luts = build_unibyte_luts(cx, initials)?;
     for start in (0..len).step_by(CASE_CHUNK) {
         if start > 0 { cx.native_poll()?; }
         let end = len.min(start + CASE_CHUNK);
-        let src = &cx.string_ref(object).ok_or_else(|| Fault::Wrong("char-or-string-p", object))?.bytes[start..end];
-        for &b in src {
-            let idx = usize::from(b);
-            bytes.push(if inword { luts.inside[idx] } else { luts.start[idx] });
-            inword = luts.word[idx];
+        if let Some(luts) = &luts {
+            let src = &cx.string_ref(object).ok_or_else(|| Fault::Wrong("char-or-string-p", object))?.bytes[start..end];
+            for &b in src {
+                let idx = usize::from(b);
+                bytes.push(if inword { luts.inside[idx] } else { luts.start[idx] });
+                inword = luts.word[idx];
+            }
+        } else {
+            let (words, up_r, down_r) = cx.cap_readers(syntax, up, down);
+            let src = &cx.string_ref(object).ok_or_else(|| Fault::Wrong("char-or-string-p", object))?.bytes[start..end];
+            for &b in src {
+                let orig = u32::from(b);
+                let code = if b >= 128 { orig + BYTE8_OFFSET } else { orig };
+                let out = if inword {
+                    match &down_r { Some(d) => d.character(code, true)?, None => code }
+                } else {
+                    word_start(code, |c| up_r.character(c, true))?
+                };
+                bytes.push(Leaf::byte_case_result(out, orig, false));
+                inword = words.is_word(code);
+            }
         }
     }
     Ok(bytes)
 }
 
 fn capitalize_ascii(cx: &mut Leaf<'_>, object: Value, len: usize, initials: bool) -> std::result::Result<Vec<u8>, Fault> {
+    let syntax = cx.word_syntax()?;
+    let up = cx.case_table(false)?;
+    let down = if initials { None } else { Some(cx.case_table(true)?) };
+    let luts = if len >= 128 {
+        let (words, up_r, down_r) = cx.cap_readers(syntax, up, down);
+        let down_fn = down_r.as_ref().map(|d| move |c| d.character(c, true));
+        try_ascii_luts(words.ascii_table(), |c| up_r.character(c, true), down_fn.as_ref())
+    } else {
+        None
+    };
+    let fast = luts.as_ref().filter(|l| l.all_ascii).map(|l| (
+        l.start.map(|c| u8::try_from(c).unwrap_or(0)),
+        l.inside.map(|c| u8::try_from(c).unwrap_or(0)),
+    ));
     let mut bytes = Vec::with_capacity(len);
     let mut inword = false;
-    if len < 128 {
-        let syntax = cx.word_syntax()?;
-        let up = cx.case_table(false)?;
-        let down = if initials { None } else { Some(cx.case_table(true)?) };
-        let (words, up_r, down_r) = cx.cap_readers(syntax, up, down);
-        let src = cx.string_ref(object).ok_or_else(|| Fault::Wrong("char-or-string-p", object))?.bytes;
-        for &b in src {
-            let code = u32::from(b);
-            let out = if inword {
-                match &down_r { Some(d) => d.character(code, true)?, None => code }
-            } else {
-                word_start(code, |c| up_r.character(c, true))?
-            };
-            push_char_vec(&mut bytes, out);
-            inword = words.is_word(code);
-        }
-        return Ok(bytes);
-    }
-    let luts = build_ascii_luts(cx, initials)?;
-    let fast = luts.all_ascii.then(|| (
-        luts.start.map(|c| u8::try_from(c).unwrap_or(0)),
-        luts.inside.map(|c| u8::try_from(c).unwrap_or(0)),
-    ));
     for start in (0..len).step_by(CASE_CHUNK) {
         if start > 0 { cx.native_poll()?; }
         let end = len.min(start + CASE_CHUNK);
-        let src = &cx.string_ref(object).ok_or_else(|| Fault::Wrong("char-or-string-p", object))?.bytes[start..end];
-        if let Some((start_u8, inside_u8)) = &fast {
+        if let (Some(luts), Some((start_u8, inside_u8))) = (&luts, &fast) {
+            let src = &cx.string_ref(object).ok_or_else(|| Fault::Wrong("char-or-string-p", object))?.bytes[start..end];
             for &b in src {
                 let idx = usize::from(b);
                 bytes.push(if inword { inside_u8[idx] } else { start_u8[idx] });
                 inword = luts.word[idx];
             }
-        } else {
+        } else if let Some(luts) = &luts {
+            let src = &cx.string_ref(object).ok_or_else(|| Fault::Wrong("char-or-string-p", object))?.bytes[start..end];
             for &b in src {
                 let idx = usize::from(b);
                 push_char_vec(&mut bytes, if inword { luts.inside[idx] } else { luts.start[idx] });
                 inword = luts.word[idx];
+            }
+        } else {
+            let (words, up_r, down_r) = cx.cap_readers(syntax, up, down);
+            let src = &cx.string_ref(object).ok_or_else(|| Fault::Wrong("char-or-string-p", object))?.bytes[start..end];
+            for &b in src {
+                let code = u32::from(b);
+                let out = if inword {
+                    match &down_r { Some(d) => d.character(code, true)?, None => code }
+                } else {
+                    word_start(code, |c| up_r.character(c, true))?
+                };
+                push_char_vec(&mut bytes, out);
+                inword = words.is_word(code);
             }
         }
     }
@@ -263,7 +267,13 @@ fn capitalize_multibyte(cx: &mut Leaf<'_>, object: Value, chars: usize, byte_len
     let syntax = cx.word_syntax()?;
     let up = cx.case_table(false)?;
     let down = if initials { None } else { Some(cx.case_table(true)?) };
-    let luts = if chars >= 128 { Some(build_ascii_luts(cx, initials)?) } else { None };
+    let luts = if chars >= 128 {
+        let (words, up_r, down_r) = cx.cap_readers(syntax, up, down);
+        let down_fn = down_r.as_ref().map(|d| move |c| d.character(c, true));
+        try_ascii_luts(words.ascii_table(), |c| up_r.character(c, true), down_fn.as_ref())
+    } else {
+        None
+    };
     let mut cache: crate::HashMap<u32, CapEntry> = crate::HashMap::default();
     let mut bytes = Vec::with_capacity(byte_len);
     let (mut pos, mut inword) = (0usize, false);
@@ -281,10 +291,10 @@ fn capitalize_multibyte(cx: &mut Leaf<'_>, object: Value, chars: usize, byte_len
                 pos += 1;
             } else {
                 let (code, width) = crate::lstring::string_char(&src[pos..]);
-                let entry = lookup_cap_entry(&mut cache, chars > 64, code, |c| words.is_word(c), |c| up_r.character(c, true), down_r.as_ref().map(|d| move |c| d.character(c, true)))?;
+                let (is_word, out) = resolve_cap_out(&mut cache, chars > 64, code, inword, |c| words.is_word(c), |c| up_r.character(c, true), down_r.as_ref().map(|d| move |c| d.character(c, true)))?;
                 let next_pos = pos + width;
-                emit_multibyte_cap(&mut bytes, code, entry, inword, down_r.is_some(), |c| words.is_word(c), src, next_pos);
-                inword = entry.word;
+                emit_multibyte_cap(&mut bytes, code, out, inword, down_r.is_some(), |c| words.is_word(c), src, next_pos);
+                inword = is_word;
                 pos = next_pos;
             }
             taken += 1;
@@ -316,37 +326,49 @@ fn ascii_step(
 }
 
 #[inline]
-fn lookup_cap_entry(
+fn resolve_cap_out(
     cache: &mut crate::HashMap<u32, CapEntry>,
     use_cache: bool,
     code: u32,
+    inword: bool,
     is_word: impl FnOnce(u32) -> bool,
     up: impl FnOnce(u32) -> std::result::Result<u32, Fault>,
     down: Option<impl FnOnce(u32) -> std::result::Result<u32, Fault>>,
-) -> std::result::Result<CapEntry, Fault> {
-    if !use_cache { return compute_cap_entry(code, is_word(code), up, down); }
-    if let Some(&hit) = cache.get(&code) { return Ok(hit); }
-    let computed = compute_cap_entry(code, is_word(code), up, down)?;
-    cache.insert(code, computed);
-    Ok(computed)
+) -> std::result::Result<(bool, CapOut), Fault> {
+    if !use_cache {
+        let out = if inword { cap_inside(code, down)? } else { cap_start(code, up)? };
+        return Ok((is_word(code), out));
+    }
+    if let Some(entry) = cache.get_mut(&code) {
+        let slot = if inword { &mut entry.inside } else { &mut entry.start };
+        let out = if let Some(hit) = *slot {
+            hit
+        } else {
+            let computed = if inword { cap_inside(code, down)? } else { cap_start(code, up)? };
+            *slot = Some(computed);
+            computed
+        };
+        return Ok((entry.word, out));
+    }
+    let out = if inword { cap_inside(code, down)? } else { cap_start(code, up)? };
+    let word = is_word(code);
+    let entry = if inword { CapEntry { word, start: None, inside: Some(out) } } else { CapEntry { word, start: Some(out), inside: None } };
+    cache.insert(code, entry);
+    Ok((word, out))
 }
 
 #[expect(clippy::too_many_arguments, reason = "internal per-character emitter avoids intermediate allocation")]
 fn emit_multibyte_cap(
     bytes: &mut Vec<u8>,
     code: u32,
-    entry: CapEntry,
+    out: CapOut,
     inword: bool,
     downcase_inword: bool,
     is_word: impl FnOnce(u32) -> bool,
     src: &[u8],
     next_pos: usize,
 ) {
-    if !inword {
-        push_cap_out(bytes, entry.start);
-        return;
-    }
-    if downcase_inword && code == SIGMA && !matches!(entry.inside, CapOut::One(SIGMA)) {
+    if inword && downcase_inword && code == SIGMA && !matches!(out, CapOut::One(SIGMA)) {
         let next_is_word = next_pos < src.len() && {
             let (next_code, _) = if src[next_pos] < 0x80 {
                 (u32::from(src[next_pos]), 1)
@@ -360,7 +382,7 @@ fn emit_multibyte_cap(
             return;
         }
     }
-    push_cap_out(bytes, entry.inside);
+    push_cap_out(bytes, out);
 }
 
 /// `case_character` over CHARS for `capitalize`, or `upcase-initials` when
@@ -517,5 +539,50 @@ mod tests {
             assert!(matches!(res, Err(Fault::Signal(sym, _)) if sym == quit), "{label} quit");
             vm.mutator.quit_ends();
         }
+    }
+
+    #[test]
+    fn capitalize_ignores_unreached_malformed_case_entries_and_signals_reached() {
+        let mut vm = crate::Vm::new();
+        let out = vm.eval_source_raw(
+            r#"(let* ((d (copy-sequence (standard-case-table)))
+                      (u (copy-sequence (char-table-extra-slot d 0))))
+                 (aset d ?z #x400000)
+                 (aset u ?Z #x400000)
+                 (aset u ?Ω #x400000)
+                 (aset d ?Δ #x400000)
+                 (set-char-table-extra-slot d 0 u)
+                 (with-temp-buffer
+                   (set-case-table d)
+                   (let ((ascii (string-to-multibyte (make-string 128 ?A)))
+                         (uni (string-as-unibyte (make-string 256 ?A)))
+                         (long-inword-omega (concat (make-string 128 ?a) "Ω"))
+                         (long-start-delta (concat (make-string 128 ? ) "Δ")))
+                     (list
+                       (length (capitalize ascii))
+                       (aref (capitalize ascii) 0)
+                       (aref (capitalize ascii) 1)
+                       (length (capitalize uni))
+                       (aref (capitalize uni) 0)
+                       (aref (capitalize uni) 1)
+                       ;; Single-direction non-ASCII: short & long (cached) ignore unreached opposite direction.
+                       (capitalize "aΩ")
+                       (capitalize "Δ")
+                       (aref (capitalize long-inword-omega) 128)
+                       (aref (capitalize long-start-delta) 128)
+                       ;; Reached malformed entries still signal wrong-type-argument characterp 4194304.
+                       (condition-case e (capitalize "Ω") (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))
+                       (condition-case e (capitalize "aΔ") (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))
+                       (condition-case e (capitalize (concat long-inword-omega " Ω"))
+                         (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))
+                       (condition-case e (capitalize (string-to-multibyte (concat (make-string 128 ?A) "z")))
+                         (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))
+                       (condition-case e (capitalize (string-as-unibyte (concat (make-string 256 ?A) "z")))
+                         (wrong-type-argument (list (car e) (nth 1 e) (nth 2 e))))))))"#,
+        ).unwrap();
+        assert_eq!(
+            vm.display(out).unwrap(),
+            r#"(128 65 97 256 65 97 "AΩ" "Δ" 937 916 (wrong-type-argument characterp 4194304) (wrong-type-argument characterp 4194304) (wrong-type-argument characterp 4194304) (wrong-type-argument characterp 4194304) (wrong-type-argument characterp 4194304))"#
+        );
     }
 }
