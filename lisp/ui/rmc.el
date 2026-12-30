@@ -414,8 +414,8 @@ next page."
               (setq asked text)
               (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
             (message "%s" text)
-            ;; Its toast now, not once the display is idle: the card goes by it.
-            (run-hook-with-args 'romacs-echo-area-functions text))
+            ;; Its toast now, not at the next wait: the card goes by it.
+            (when (fboundp 'romacs--echo-sync) (romacs--echo-sync)))
           (when help (funcall show (eq help 'turn)))
           (setq help nil)
           (let ((key (rmc--read-key (append choices '((??))))))
@@ -456,14 +456,15 @@ next page."
 
 (defun rmc--minibuffer-map (choices show answer own-help)
   "The keys of a question in the minibuffer.
-Those of CHOICES call ANSWER with the key.  `help-char', and `?' unless
-OWN-HELP, call SHOW for the help's next page.  Another key is refused."
+Those of CHOICES but \\`C-g', which quits, call ANSWER with the key.
+`help-char', and `?' unless OWN-HELP, call SHOW for the help's next page.
+Another key is refused."
   (let ((map (make-sparse-keymap))
         (help (lambda () (interactive) (funcall show t))))
     (set-keymap-parent map minibuffer-local-map)
     (pcase-dolist (`(,key . ,_) choices)
       (let ((pick (lambda () (interactive) (funcall answer key))))
-        (define-key map (vector key) pick)
+        (unless (eq key ?\C-g) (define-key map (vector key) pick))
         ;; The parent quits with the key itself.
         (when (eq key ?\e) (define-key map [escape] pick))))
     (define-key map (vector help-char) help)

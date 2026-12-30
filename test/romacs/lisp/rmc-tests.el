@@ -94,8 +94,7 @@ in the minibuffer and in a dialog, where a click asked."
 
 (ert-deftest rmc-escape-can-answer-and-control-g-cannot ()
   (dolist (read-char-choice-use-read-key '(nil t))
-    (should (equal (car (rmc-tests--ask [escape] "Which?" '((?\e "leave") (?n "none")))) '(?\e "leave"))))
-  (let ((read-char-choice-use-read-key t))
+    (should (equal (car (rmc-tests--ask [escape] "Which?" '((?\e "leave") (?n "none")))) '(?\e "leave")))
     (should (eq (car (rmc-tests--ask [?\C-g] "Which?" '((?\C-g "bell") (?n "none")))) 'quit))))
 
 (ert-deftest rmc-help-belongs-to-its-question ()
