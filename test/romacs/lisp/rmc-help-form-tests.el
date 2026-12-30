@@ -189,7 +189,8 @@ texts of its toast at the first key and of its card, nil for none."
         (ert-info ((format "%s %s %S" lines columns toast))
           (should (string-match-p said (string-replace "\n" " " toast)))
           (should (length< (split-string toast "\n") (1+ lines)))
-          (should (rmc--says-p (or card "") (nth 1 question))))))))
+          ;; The question's last line shows, and what is cut is in the card.
+          (should (rmc--says-p (concat card "\nProceed?") (string-trim-right (nth 1 question)))))))))
 
 ;; Red when an option for more rows than the pane has takes the room of the keys or of the help.
 (ert-deftest rmc-key-question-leaves-the-pane-room-for-its-help ()
@@ -262,7 +263,6 @@ texts of its toast at the first key and of its card, nil for none."
   (when-let* ((card (seq-find (lambda (layer) (eq (plist-get layer :kind) 'card)) (romacs-layers))) (root (romacs-chrome-root-frame)))
     (list (romacs-layer--box (romacs-layer--frame-of (plist-get card :buffer) root)) (car (rmc--boxes root)) (car (rmc-tests--cards)))))
 
-;; Red when a question and its help have two widths, an empty row between them or a line twice.
 ;; Red when a question that ends without an answer lets the edit through.
 (ert-deftest rmc-question-of-a-file-without-an-answer-changes-nothing ()
   (let* ((noninteractive nil) (rmc-tests--rows 60) (create-lockfiles nil) (file (make-temp-file "changed-file" nil ".txt" "tides\n"))
@@ -279,6 +279,7 @@ texts of its toast at the first key and of its card, nil for none."
       (kill-buffer buffer)
       (delete-file file))))
 
+;; Red when a question and its help have two widths, an empty row between them or a line twice.
 (ert-deftest rmc-question-and-its-help-have-one-outline ()
   (let ((map (current-global-map)) (read (symbol-function 'read-key)) (noninteractive nil) (help-char ?\C-h) (rmc-tests--rows 60)
         (read-char-choice-use-read-key t) (y-or-n-p-use-read-key t) (rmc-tests--asker #'read-string) asker seen)

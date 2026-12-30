@@ -72,13 +72,13 @@ whatever was typed, asked in between or closed by hand."
 
 (ert-deftest rmc-every-answer-has-its-key-on-screen ()
   "A page that tells every choice has the question alone over it, one of more
-too.  The others have it with the names.  The help's key is for the card's last
+too, or with what turns it where the page has no row for that.  The others have it with the names.  The help's key is for the card's last
 row to say."
   (let ((words "Which? |a all · n none") (alone "Which? |") (named '((?a "all") (?n "none"))))
     (pcase-dolist (`(,rows ,choices ,help . ,said)
                    `((100 ,rmc-tests--choices nil ,alone ,alone) (1 ,rmc-tests--choices nil ,words ,words)
                      (100 ,rmc-tests--choices "Why" ,alone ,alone) (3 ,rmc-tests--choices "Why" ,alone ,words ,alone)
-                     (2 ,rmc-tests--choices "Why" ,words ,words)
+                     (2 ,rmc-tests--choices "Why" "Which? |? more" ,(concat words " · ? help"))
                      (100 ,named "Why" ,words ,words) (2 ,named "1\n2\n3" ,words ,words)))
       (let ((rmc-tests--rows rows))
         (cl-loop for state in (nth 2 (rmc-tests--ask [?? f8 ?? f8 ?? f8 ?n] "Which?" choices help))
@@ -272,7 +272,7 @@ too, where one row holds the names."
           (pcase-dolist (`(,_ ,_ (,page . ,_) ,asked)
                          (nth 2 (rmc-tests--ask (vector ?? 'f8 ?? 'f8 ?? 'f8 (caar choices)) prompt
                                                 (mapcar (lambda (choice) (append choice '("Does"))) choices) "1\n2\n3\n4\n5\n6\n7\n8\n9")))
-            (let ((told (string-remove-prefix prompt (replace-regexp-in-string "[ |\n]+" " " asked))))
+            (let ((told (string-remove-prefix prompt (replace-regexp-in-string "\\? more\\'" "" (replace-regexp-in-string "[ |\n]+" " " asked)))))
               ;; Told once: by the one or the other.
               (ert-info ((format "%S rows of %S columns: %S over %S" rmc-tests--rows columns asked page))
                 (should (eq (string-blank-p told) (and (seq-every-p (lambda (choice) (string-search (cadr choice) page)) choices) 0))))

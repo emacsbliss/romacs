@@ -212,7 +212,8 @@ of which the card says what is cut there.  By the card it is as wide as that."
                       (setq gone nil asked (rmc--put-toast (cond ((consp how) (rmc--sized alone (cdr how) 1)) ((memq how '(nil same)) asked) (alone))
                                                            asked how)))
                     (unless (and back (eq how 'same))
-                      (with-local-quit (if (rmc--told-p asked prompt) prompt asked))))))))
+                      (with-local-quit (if (rmc--told-p asked prompt) prompt
+                                         (romacs-layer--toast-text asked (caar (rmc--toast-rooms)) (1+ (length asked)))))))))))
     (rmc--ask-by-help
      `(,prompt nil . ,text) " *Char Help*" (car helps) say
      (lambda (show)

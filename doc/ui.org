@@ -106,6 +106,7 @@ A module says what it has.  The shared parts show it.
 - Help hangs beside the innermost prompt.  Press =?= to open it and page ahead.
   It shares one outline with its question, starts with what each key does and
   repeats nothing that the question says, but for a line cut in its middle.
+  It has all that the question leaves out, on a later page if need be.
 - Prose wraps to the card's width.  A page never ends inside a choice.
 
 ** Lists

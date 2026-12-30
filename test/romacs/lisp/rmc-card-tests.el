@@ -84,6 +84,12 @@
     (let ((lines (said (concat "Provider error:\n" (make-string 900 ?a) "\n" (make-string 900 ?b) "\nRetry?") 134 9)))
       (should (< 700 (length (string-join lines))))
       (dolist (line lines) (should-not (string-match-p "a.*b" line))))
+    ;; One that no room holds takes no short one with it, and leaves no row empty.
+    (let ((long (make-string 1200 ?a)))
+      (pcase-let ((`(,_ ,one ,two ,start . ,_) (said (concat "Provider error:\n  at step1\n  at step2\n" long "\n  at step3\nRetry?") 60 6)))
+        (should (equal (list one two) '("  at step1" "  at step2")))
+        (should (string-match-p "\\`a+…\\'" start)))
+      (should (length= (said (concat "Provider error:\n" long "\n  at step2\nRetry?") 60 9) 9)))
     ;; One long line still keeps both its ends.
     (should (string-match-p "\\`File projx+…x* ?open\\? +y"
                             (string-join (said (concat "File proj" (make-string 90 ?x) " open?") 30 2) " ")))))
@@ -283,7 +289,8 @@
         (should (string-search (string-remove-suffix "…" (nth 5 said)) (car lines)))
         ;; One that the room has all of is whole.
         (should (string-suffix-p (if (= length 300) (car (last (split-string (car lines)))) "…") (nth 6 said)))
-        (should (equal (nth 7 said) (format "… %d more" (1- count))))
+        ;; The row after a whole one has the start of the next.
+        (should (string-match-p (if (= length 300) "\\`b1 b2.*…\\'" (format "\\`… %d more\\'" (1- count))) (nth 7 said)))
         (should (string-prefix-p "Retry? " (nth 8 said)))
         ;; No row has words of two lines.
         (dolist (row said) (should-not (string-match-p "a[0-9]+ .*[bc][0-9]\\|b[0-9]+ .*c[0-9]" row))))))
@@ -291,6 +298,56 @@
   (pcase-dolist (`(,question . ,rows) '(("Provider error:\nOne thing.\nAnother.\nRetry?" "Provider error: … 2 more" "Retry? ")
                                         ("Mail\nOne thing.\nAnother.\nSend it with no subject?" "Mail … 2 more" "Send it with no subject? ")))
     (should (cl-every #'string-prefix-p rows (split-string (rmc--question question '((?y "yes") (?n "no")) '(37 2)) "\n")))))
+
+;; Red when any way to cut a question loses a part of it, or takes a row it has not.
+(defconst rmc-card-tests--prompts
+  (list "Overwrite the old table of the tides in the harbour of the island?"
+        "Provider error:\n  at step1\n\n  at step2\n  at step3\n\nRetry?" "Sure?\n\n\n\n" "Delete it?\n\n\nReally?"
+        (concat "Provider error:\n  at step1\n  at step2\n" (mapconcat #'number-to-string (number-sequence 1000 1099)) "\n  at step3\nRetry?")
+        (concat "Provider error:\n" (mapconcat #'number-to-string (number-sequence 1000 1099)) "\n  at step2\nRetry?")
+        "Delete /srv/builds/production/important/private/alpha/TARGET\nOther 1\nOther 2\nOther 3\nOther 4\nOther 5\nOther 6\nConfirm?"
+        "Remove these files?\nfile1\nfile2\nContinue?"
+        (concat (propertize "Seminar on series and limits of functions.org" 'rmc-name t) " changed on disk; edit it?")
+        (concat (propertize "Seminar on series.org" 'rmc-name t) " is locked by " (propertize "reader@harbour (pid 4242)" 'rmc-name t) "; edit it?"))
+  "Prompts of each kind that a room can be too small for.")
+
+(defun rmc-card-tests--solid (rows)
+  "ROWS as one text without blanks."
+  (replace-regexp-in-string "[ \n]+" "" (string-join rows)))
+
+(defun rmc-card-tests--told (say prompt choices columns most)
+  "The rows, page after page, of a card of COLUMNS and MOST rows by a question.
+SAY takes how it is said, of PROMPT and CHOICES."
+  (let* ((plans nil) (first nil)
+         (plan (lambda (how)
+                 (cdr (or (assq how plans)
+                          (car (push `(,how ,(rmc--help-rows (list (rmc--left-out (funcall say how) prompt) choices) columns columns) 0 0 t ,most . 0) plans)))))))
+    (cl-loop for turn from 0 for page = (pcase-let ((`(,pages ,page) (rmc--card-shown turn plan))) (nth page pages))
+             until (equal page first) append page do (unless first (setq first page)))))
+
+(ert-deftest rmc-question-in-any-room-loses-nothing ()
+  (let ((named '((?y "edit" "Keep your text") (?n "cancel" "Change nothing") (?r "revert" "Load the file"))) (nameless '((?y) (?n) (help ?\C-h . cut))))
+    (cl-loop
+     for prompt in rmc-card-tests--prompts do
+     (dolist (columns '(20 28 42 80))
+       (cl-loop
+        for rows from 1 to 9 for room = (list columns rows nil nil) do
+        (dolist (choices (list named nameless))
+          (let* ((asked (if (eq choices named) prompt (concat prompt " (y/n)? ")))
+                 (cut (and (eq choices nameless) (or (rmc--cut-in room asked choices) asked))) (saids nil)
+                 (say (lambda (how)
+                        (or cut (cdr (assq how saids)) (cdar (push (cons how (rmc--question-in room prompt choices how)) saids)))))
+                 (said (funcall say 'full)) (shown (rmc-card-tests--solid (split-string said "\n"))))
+            (ert-info ((format "%S in %S of %S: %s" (substring prompt 0 (min 60 (length prompt))) rows columns said))
+              (should (rmc--fits-p said columns rows))
+              (should-not (string-search " 0 more" said))
+              (should (seq-every-p (lambda (choice) (or (eq (car choice) 'help) (string-search (string (car choice)) said) (string-search "?" said))) choices))
+              (dolist (most '(2 3))
+                (let* ((told (rmc-card-tests--told say asked (and (eq choices named) named) columns most)) (card (rmc-card-tests--solid told)))
+                  (dolist (piece (if (rmc--names prompt) (mapcar #'car (rmc--names prompt)) (seq-remove #'string-blank-p (split-string asked "\n"))))
+                    (let ((piece (rmc-card-tests--solid (list piece)))) (should (or (string-search piece shown) (string-search piece card)))))
+                  (when (eq choices named)
+                    (dolist (choice named) (should (string-search (rmc-card-tests--solid (list (caddr choice))) card))))))))))))))
 
 (defmacro rmc-card-tests--painted (&rest body)
   "Run BODY where plain rows are painted 25 pixels high and Chinese ones 29."
