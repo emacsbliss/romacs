@@ -8,6 +8,19 @@
 
 (defvar buffer-name-history)
 
+(ert-deftest romacs-complete-history-belongs-to-the-reader ()
+  (with-temp-buffer
+    (let ((minibuffer-completion-table '("a" "long"))
+          (minibuffer-history-variable 'buffer-name-history)
+          (buffer-name-history '("long"))
+          (minibuffer-default nil))
+      (should (equal (alist-get 'romacs-complete--candidates
+                                (romacs-complete--reader-compute '("" . 0))) ["long" "a"]))
+      (should (equal (alist-get 'romacs-complete--candidates
+                                (romacs-complete--compute '("" . 0) minibuffer-completion-table nil nil t))
+                     ["a" "long"])))))
+
+
 (ert-deftest romacs-complete-rows-travel-without-their-table ()
   (with-temp-buffer
     (let* ((source (current-buffer))
@@ -26,6 +39,10 @@
         (let ((completion-extra-properties (append fn (list :group-function group))))
           (dolist (pair (romacs-complete--compute '("" . 0) table nil nil t))
             (set (car pair) (cdr pair)))
+          (should (equal (cddr (romacs-complete--arrange-candidates
+                                (romacs-complete--prepare-rows 0 2) 2 0 40 nil nil 0))
+                         (if (eq (car fn) :annotation-function)
+                             (list "[Names]\n" "one!\n") (list "[Names]\n" "> one!\n"))))
           (let* ((rows (romacs-complete--prepare-rows 0 1))
                  (draw (lambda () (romacs-complete--arrange-candidates rows 2 0 40 nil nil))))
             (setq drawing t)
