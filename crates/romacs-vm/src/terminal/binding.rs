@@ -81,8 +81,8 @@ pub(crate) struct TerminalBinding {
     pub(crate) dormant: Option<DormantScreen>,
     /// Windows showing the buffer that do not follow the terminal cursor.
     pub(crate) away: Vec<Value>,
-    pub(crate) columns: u16,
-    pub(crate) rows: u16,
+    pub(crate) size: super::TerminalSize,
+    pub(crate) pictures: super::pictures::Pictures,
     pub(crate) styles: TerminalStyles,
     pub(crate) default_colors: [Option<[u8; 3]>; 2],
     pub(crate) palette: TerminalPalette,
@@ -104,7 +104,7 @@ pub(crate) struct TerminalBinding {
 }
 
 impl TerminalBinding {
-    pub(crate) fn new(buffer: Value, session: u64, columns: u16, rows: u16) -> Self {
+    pub(crate) fn new(buffer: Value, session: u64, size: super::TerminalSize) -> Self {
         Self {
             buffer,
             session,
@@ -113,8 +113,8 @@ impl TerminalBinding {
             text_revision: None,
             dormant: None,
             away: Vec::new(),
-            columns,
-            rows,
+            size,
+            pictures: super::pictures::Pictures::default(),
             styles: TerminalStyles::default(),
             default_colors: [None; 2],
             palette: Arc::from([]),
@@ -167,6 +167,7 @@ impl TerminalBinding {
     }
 
     fn record_grid(&mut self, grid: TerminalDelta, revision: u64) -> Result<(), String> {
+        self.pictures.replace(grid.alternate_screen, grid.keep_styles.clone(), grid.images);
         if grid.alternate_screen == self.alternate {
             self.cursor_byte = grid.cursor_byte;
             self.screen_start_byte = grid.screen_start_byte;
@@ -408,15 +409,22 @@ impl Vm {
         self.ui.with_terminal(|host| host.send_on_screen(session, alternate, screen_gen, bytes))?
     }
 
+    /// COLUMNS by ROWS of the frame's character cells. A cell too large for
+    /// the wire is sent as none.
+    pub(crate) fn terminal_size(&self, columns: u16, rows: u16) -> super::TerminalSize {
+        let (height, width) = self.canonical_cell();
+        let pixels = |length: u32| u16::try_from(length).unwrap_or(0);
+        super::TerminalSize { columns, rows, cell_width: pixels(width), cell_height: pixels(height) }
+    }
+
     /// Resize the terminal grid and PTY as one native operation.
     ///
     /// # Errors
-    /// Returns an error if dimensions are zero or the host rejects the resize.
+    /// Returns an error if dimensions are invalid or the host rejects the resize.
     pub fn terminal_resize(&mut self, session: u64, columns: u16, rows: u16) -> Result<(), String> {
-        if columns == 0 || rows == 0 {
-            return Err("Invalid terminal geometry".into());
-        }
-        self.ui.with_terminal(|host| host.resize(session, columns, rows))?
+        super::check_terminal_size(columns, rows)?;
+        let size = self.terminal_size(columns, rows);
+        self.ui.with_terminal(|host| host.resize(session, size))?
     }
 
     pub(crate) fn close_terminal_binding(&mut self, session: u64) -> Result<(), String> {
@@ -431,7 +439,8 @@ impl Vm {
         {
             self.switch_terminal_screen(index)?;
         }
-        let binding = self.terminal_bindings.remove_at(index);
+        let mut binding = self.terminal_bindings.remove_at(index);
+        binding.pictures.clear(&mut self.ui);
         self.terminal_ended(session, binding.buffer);
         if let Some(screen) = binding.dormant
             && self.live_buffer_value(screen.buffer)
@@ -469,18 +478,21 @@ impl Vm {
         if batch.base != 0 && binding.revision != Some(batch.base) {
             return Ok(false);
         }
-        if binding.dormant.is_none() && (batch.alternate_screen || batch.grids.iter().any(|g| g.alternate_screen)) {
-            self.create_dormant_buffer(index)?;
-        }
-        // Check every delta against the text it describes before swapping either screen.
+        let mut seen = [false; 2];
         for grid in &mut batch.grids {
-            if !self.validate_terminal_grid(index, batch.base, grid)? {
+            if std::mem::replace(&mut seen[usize::from(grid.alternate_screen)], true)
+                || !self.validate_terminal_grid(index, batch.base, grid)? {
                 return Ok(false);
             }
+        }
+        if !binding.pictures.accepts(&batch) { return Ok(false); }
+        if binding.dormant.is_none() && (batch.alternate_screen || seen[1]) {
+            self.create_dormant_buffer(index)?;
         }
         if batch.alternate_screen != self.terminal_bindings.bindings[index].alternate {
             self.switch_terminal_screen(index)?;
         }
+        self.terminal_bindings.bindings[index].pictures.apply_rasters(batch.base, std::mem::take(&mut batch.images), &mut self.ui);
         let mut updated_inactive = false;
         let mut output = false;
         for grid in std::mem::take(&mut batch.grids) {
@@ -514,7 +526,11 @@ impl Vm {
         let (buffer, revision) = if delta.alternate_screen == binding.alternate {
             (binding.buffer, binding.text_revision)
         } else {
-            let Some(screen) = &binding.dormant else { return Ok(false) };
+            let Some(screen) = &binding.dormant else {
+                // A first alternate grid must stand alone, even before its buffer exists.
+                return Ok(matches!(delta.edits.as_slice(), [edit] if edit.bytes == (0..0))
+                    && delta.validate(&crate::text::Text::empty().into()).is_ok());
+            };
             (screen.buffer, screen.text_revision)
         };
         let Object::Buffer(text) = self.object(buffer)? else { return Ok(false) };
@@ -523,7 +539,7 @@ impl Vm {
             if edit.bytes != (0..0) {
                 return Ok(false);
             }
-            delta.keep_styles = 0..0;
+            if delta.keep_styles != (0..0) { return Ok(false); }
             if !narrow_full_replace(text, edit) {
                 delta.edits.clear();
             }
@@ -729,7 +745,7 @@ mod tests {
     fn a_full_batch_only_invalidates_the_screen_it_omits() -> crate::Result<()> {
         let mut vm = Vm::new();
         let buffer = vm.create_named_buffer("terminal", false)?;
-        vm.terminal_bindings.push(TerminalBinding::new(buffer, 1, 80, 24));
+        vm.terminal_bindings.push(TerminalBinding::new(buffer, 1, vm.terminal_size(80, 24)));
         let mut both = TerminalBatch::full(1, "main", 4, 0);
         both.alternate_screen = true;
         let mut alt = TerminalBatch::full(1, "alt", 3, 0).grids.remove(0);

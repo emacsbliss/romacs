@@ -54,6 +54,9 @@ pub(crate) struct TopGeometry {
     pub device_scale: f32,
     /// The native window's size. The host clips a layout larger than it.
     pub host: (u32, u32),
+    /// Last real Lisp request per axis, local to this session.
+    #[snapshot(fresh)]
+    pub asked: [u64; 2],
     /// The size its windows are laid out and painted at (`window/resize.rs`).
     pub width: u32,
     pub height: u32,
@@ -76,7 +79,7 @@ impl TopGeometry {
 }
 impl Default for TopGeometry {
     fn default() -> Self {
-        Self { device_scale: 1.0, host: (640, 480), width: 640, height: 480, failed: None, mini: MiniHeight::LINE, mini_reserved: 0, text_area: [640, 480], header_height: 0 }
+        Self { asked: [0; 2], device_scale: 1.0, host: (640, 480), width: 640, height: 480, failed: None, mini: MiniHeight::LINE, mini_reserved: 0, text_area: [640, 480], header_height: 0 }
     }
 }
 

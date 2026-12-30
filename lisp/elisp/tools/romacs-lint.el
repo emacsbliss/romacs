@@ -570,15 +570,28 @@ directory above it that holds a Cargo.lock."
       (let ((root (locate-dominating-file file "Cargo.lock")))
         (and root (expand-file-name root)))))
 
+(defun romacs-lint--git (root &rest arguments)
+  "What git prints for ARGUMENTS in the tree at ROOT, or nil when it fails."
+  (with-temp-buffer
+    (let ((process-environment (append vc-git-redirecting-variables process-environment)))
+      (and (eql 0 (ignore-errors (apply #'call-process "git" nil '(t nil) nil "-C" root arguments)))
+           (buffer-string)))))
+
+(defun romacs-lint--renamed-from (name root revision)
+  "The path that NAME, one of the tree at ROOT, had at git REVISION, or nil.
+Git tells a rename by the likeness of the two texts, once NAME is added."
+  (cl-loop for (_ old new) on (split-string (or (romacs-lint--git root "diff" "-z" "-M" "--diff-filter=R" "--name-status" revision) "") "\0")
+           by #'cdddr
+           when (equal new name) return old))
+
 (defun romacs-lint--base-text (file root revision)
-  "FILE's text at git REVISION of the tree at ROOT, or nil."
-  (and root revision
-       (with-temp-buffer
-         (let ((process-environment (append vc-git-redirecting-variables process-environment)))
-           (and (eql 0 (ignore-errors
-                         (call-process "git" nil t nil "-C" root "show"
-                                       (format "%s:%s" revision (file-relative-name file root)))))
-                (buffer-string))))))
+  "FILE's text at git REVISION of the tree at ROOT, or nil.
+A file renamed since then has the text of its old path."
+  (when (and root revision)
+    (let ((name (file-relative-name file root)))
+      (cl-flet ((text (path) (romacs-lint--git root "show" (format "%s:%s" revision path))))
+        (or (text name)
+            (when-let* ((old (romacs-lint--renamed-from name root revision))) (text old)))))))
 
 ;;;; One file
 
@@ -650,6 +663,15 @@ functions and own definitions."
                ((equal cookie "nil")
                 (list 1 'warning "lexical-binding: nil asks for dynamic binding, which nothing else here uses; fix: set it to t and `defvar' the variables callees read"))))))
 
+(defun romacs-lint--source-findings (forms text root file special)
+  "Check FILE's unexpanded FORMS and TEXT under ROOT with SPECIAL variables."
+  (let ((flat (romacs-lint-modules-flatten forms)))
+    (append (romacs-lint-modules-source-findings forms)
+            (romacs-lint-own-stubs flat text root file)
+            (romacs-lint-reach-findings flat)
+            (romacs-lint-match-findings flat)
+            (romacs-lint-restore-findings flat special))))
+
 (defun romacs-lint-file (file &optional base-revision load-error)
   "The findings for FILE, each (LINE LEVEL TEXT), in line order.
 A Lisp FILE is taken as loaded: `romacs-lint-files' loads it first, and
@@ -677,10 +699,7 @@ revision its struct layouts are held to."
         (sort
          (append
           pins
-          (romacs-lint-modules-source-findings forms)
-          (romacs-lint-reach-findings (romacs-lint-modules-flatten forms))
-          (romacs-lint-match-findings (romacs-lint-modules-flatten forms))
-          (romacs-lint-restore-findings (romacs-lint-modules-flatten forms) special)
+          (romacs-lint--source-findings forms text root file special)
           (romacs-lint-pure-findings text base forms special root)
           (romacs-lint--header-findings unread load-error cookie)
           (cl-loop for (line function library arglist) in declarations

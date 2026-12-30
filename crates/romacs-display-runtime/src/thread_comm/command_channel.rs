@@ -11,7 +11,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{LifecycleCommand, RenderCommand, WindowCommand};
+use super::{AssetCommand, LifecycleCommand, RenderCommand, WindowCommand};
 use crossbeam_channel::{SendError, TryRecvError, TrySendError};
 #[cfg(test)]
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -19,7 +19,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use crossbeam_channel::{RecvError, RecvTimeoutError};
 #[cfg(test)]
 use std::time::{Duration, Instant};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 #[cfg(test)]
 use std::sync::Weak;
@@ -133,10 +133,12 @@ impl CommandSender {
             if full && !exempt_from_capacity(&command) {
                 return Err(TrySendError::Full(command));
             }
+            let before = pending.queue.len();
             if let Some(index) = superseded { carry_input(pending.queue.remove(index), &mut command); }
-            if frame.is_none() { replaced = supersede(&mut pending.queue, &command); }
+            if frame.is_none() { replaced = supersede(&mut pending.queue, &mut command); }
             pending.queue.push_back(command);
-            coalesce_exempt(&mut pending.queue);
+            coalesce(&mut pending.queue, superseded.is_some());
+            if pending.queue.len() < before { self.shared.space.notify_all(); }
         }
         // Publish and notify under the same lock.
         #[cfg(test)]
@@ -180,11 +182,33 @@ fn paint_frame(command: &RenderCommand) -> Option<u64> {
     }
 }
 
+fn fold_size(queue: &mut VecDeque<RenderCommand>, command: &mut WindowCommand) {
+    use WindowCommand::{DestroyWindow, RealizeFrame, SetFrameSize};
+    let id = match command {
+        DestroyWindow { frame } | RealizeFrame { frame, .. } => frame.raw_id(),
+        SetFrameSize { frame, .. } => *frame,
+        _ => return,
+    };
+    queue.retain(|old| {
+        let RenderCommand::Window(SetFrameSize { frame, version, width, height }) = old else { return true };
+        if *frame != id { return true; }
+        if let SetFrameSize { version: new, width: w, height: h, .. } = command
+            && new.window == version.window {
+            *w = w.or(*width);
+            *h = h.or(*height);
+        }
+        false
+    });
+}
+
 /// Keep the latest request per native root. An untaken realization
 /// has no window yet, so only its reply needs retiring.
-fn supersede(queue: &mut VecDeque<RenderCommand>, command: &RenderCommand) -> Option<RenderCommand> {
+fn supersede(queue: &mut VecDeque<RenderCommand>, command: &mut RenderCommand) -> Option<RenderCommand> {
     use WindowCommand::{RealizeFrame, SetMinimized, SetWindowTitle};
-    let index = match command {
+    if let RenderCommand::Window(window) = command {
+        fold_size(queue, window);
+    }
+    let index = match &*command {
         RenderCommand::Window(RealizeFrame { frame, .. }) => queue.iter().position(|old|
             matches!(old, RenderCommand::Window(RealizeFrame { frame: id, .. }) if id == frame)),
         RenderCommand::Window(SetMinimized { frame, .. }) => queue.iter().position(|old|
@@ -202,13 +226,27 @@ fn supersede(queue: &mut VecDeque<RenderCommand>, command: &RenderCommand) -> Op
 fn exempt_from_capacity(command: &RenderCommand) -> bool {
     use WindowCommand::{DestroyWindow, RealizeFrame, SetFrameAlpha, SetMinimized, SetWindowTitle};
     matches!(command, RenderCommand::Window(
-        DestroyWindow { .. } | RealizeFrame { .. } | SetFrameAlpha { .. }
+        DestroyWindow { .. } | RealizeFrame { .. } | WindowCommand::SetFrameSize { .. } | SetFrameAlpha { .. }
         | SetMinimized { .. } | SetWindowTitle { .. }
     )) || is_capture(command)
 }
 
 fn is_capture(command: &RenderCommand) -> bool {
     matches!(command, RenderCommand::Config(super::ConfigCommand::Pointer(crate::render_thread::PointerCommand::Capture { .. })))
+}
+
+/// Walk backwards so only a later retirement cancels a load. Any root's
+/// paint may use earlier pixels. Retirements still evict older GPU copies.
+fn discard_unused_loads(queue: &VecDeque<RenderCommand>, keep: &mut [bool]) {
+    let mut retired = HashSet::new();
+    for (command, keep) in queue.iter().zip(keep).rev() {
+        match command {
+            RenderCommand::Paint(_) => retired = HashSet::new(),
+            RenderCommand::Asset(AssetCommand::ImageRetire { image }) => { retired.insert(*image); }
+            RenderCommand::Asset(AssetCommand::ImageLoadDecoded { image, .. }) => *keep = !retired.contains(image),
+            _ => {}
+        }
+    }
 }
 
 /// Keep the exempt commands bounded without changing what they do, after
@@ -218,9 +256,15 @@ fn is_capture(command: &RenderCommand) -> bool {
 /// which decide the scalar applied whatever its focus (a negative alpha,
 /// GNU's nil, keeps the scalar the setter before applied).  At most three
 /// setters and one destruction wait per frame however fast Lisp sets them.
-fn coalesce_exempt(queue: &mut VecDeque<RenderCommand>) {
+fn coalesce(queue: &mut VecDeque<RenderCommand>, replaced_paint: bool) {
     use super::WindowCommand::{DestroyWindow, SetFrameAlpha};
-    let keep: Vec<bool> = (0..queue.len()).map(|index| match &queue[index] {
+    let mut check_loads = false;
+    let mut keep: Vec<bool> = (0..queue.len()).map(|index| match &queue[index] {
+        RenderCommand::Asset(AssetCommand::ImageRetire { .. }) => {
+            // Only a new retirement or removing an intervening paint can obsolete a load.
+            check_loads |= replaced_paint || index + 1 == queue.len();
+            true
+        }
         RenderCommand::Window(DestroyWindow { frame }) => !queue.iter().skip(index + 1)
             .any(|later| matches!(later, RenderCommand::Window(DestroyWindow { frame: other }) if other == frame)),
         RenderCommand::Window(SetFrameAlpha { frame, alpha, .. }) => {
@@ -232,6 +276,7 @@ fn coalesce_exempt(queue: &mut VecDeque<RenderCommand>) {
         }
         _ => true,
     }).collect();
+    if check_loads { discard_unused_loads(queue, &mut keep); }
     if keep.iter().all(|kept| *kept) { return; }
     let mut keep = keep.into_iter();
     queue.retain(|_| keep.next().unwrap_or(true));

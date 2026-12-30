@@ -7,11 +7,16 @@ use crate::thread_comm::{
     EmacsComms, FrameRef, LifecycleCommand, RenderCommand,
     RenderComms, Reply, ThreadComms, WindowCommand,
 };
-use romacs_display_protocol::{FrameGlyphBuffer, Px};
+use romacs_display_protocol::FrameGlyphBuffer;
+
+mod validate;
+pub(crate) use validate::{validate_children, validate_frame};
 
 /// The id of the evaluator's initial frame, `F1`: the frame a session's
 /// first window shows. Every other frame has the id the evaluator gave it.
 pub const INITIAL_FRAME: u64 = 1;
+/// Completion of a native window realization.
+pub type Opening = crossbeam_channel::Receiver<Result<(), String>>;
 
 /// A pending window closed by the user. Its reply can beat the close event.
 pub const STARTUP_CLOSED: &str = "Native window closed during GPU startup";
@@ -129,7 +134,7 @@ impl PaintHost {
     pub fn launch(&mut self, sender: &PaintSender, title: String)
         -> Result<crossbeam_channel::Receiver<Result<(), String>>, String> {
         self.render.launching_server = self.render.keep_alive_without_frames;
-        sender.realize(INITIAL_FRAME, self.size.width, self.size.height, title)
+        sender.realize(INITIAL_FRAME, self.size.width, self.size.height, title, None).map(|(_, ready)| ready)
     }
 
     /// Let the render thread take the quit character out of band while the
@@ -514,10 +519,12 @@ impl PaintSender {
         width: u32,
         height: u32,
         title: String,
-    ) -> Result<crossbeam_channel::Receiver<Result<(), String>>, String> {
+        baseline: Option<u64>,
+    ) -> Result<(crate::thread_comm::SizeVersion, Opening), String> {
         romacs_display_protocol::call_count::count("sender.realize");
         let (reply, ready) = crossbeam_channel::bounded(1);
         let request = self.next_request();
+        let version = baseline.map_or_else(Default::default, |stamp| crate::thread_comm::SizeVersion { window: request, stamp });
         // A window made after its waiter gave up is destroyed, not left.
         let (commands, proxy) = (self.commands.clone(), self.proxy.clone());
         self.facts.expect_window(request, Box::new(move |answer| {
@@ -531,7 +538,7 @@ impl PaintSender {
             }
         }));
         let result = self.commands
-            .try_send_superseding(RenderCommand::Window(WindowCommand::RealizeFrame {
+            .try_send_superseding(RenderCommand::Window(WindowCommand::RealizeFrame { version,
                 frame: FrameRef::Frame(frame),
                 width,
                 height,
@@ -546,7 +553,14 @@ impl PaintSender {
             _ => {}
         }
         self.proxy.wake_up();
-        result.map(|_| ready)
+        result.map(|_| (version, ready))
+    }
+
+    /// # Errors
+    /// The render channel closed.
+    pub fn set_frame_size(&self, frame: u64, version: crate::thread_comm::SizeVersion, width: Option<u32>, height: Option<u32>) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.set_frame_size");
+        self.try_send(RenderCommand::Window(WindowCommand::SetFrameSize { frame, version, width, height }))
     }
 
     /// The monitors and the native root frames on each, in the editor's
@@ -579,6 +593,14 @@ impl PaintSender {
     /// Whether the pointer moved since the last call, however far.
     #[must_use]
     pub fn pointer_moved(&self) -> bool { self.facts.pointer_moved() }
+
+    /// The files another program drags over a window.
+    #[must_use]
+    pub fn drag(&self) -> Option<crate::input_bridge::DragOver> { self.facts.drag() }
+
+    /// Whether files were dragged since the last call, or are no more.
+    #[must_use]
+    pub fn drag_moved(&self) -> bool { self.facts.drag_moved() }
 
     /// What the render thread saw of native key repeat since the last take.
     #[must_use]
@@ -736,51 +758,4 @@ impl Drop for PaintSender {
     fn drop(&mut self) {
         let _ = self.shutdown();
     }
-}
-
-/// Children of ROOT, distinct and none ROOT itself, each parented to ROOT
-/// or to a child before it: the scene lists them lowest first, and a
-/// child is drawn above its parent.
-pub(crate) fn validate_children(root: &FrameGlyphBuffer, children: &[FrameGlyphBuffer]) -> Result<(), String> {
-    let root_id = root.frame_placement.frame().get();
-    let mut ids = std::collections::HashSet::new();
-    for child in children {
-        let placement = child.frame_placement;
-        let id = placement.frame().get();
-        let parented = placement.parent().map(romacs_display_protocol::DisplayFrameId::get).is_some_and(|p| p == root_id || ids.contains(&p));
-        if id == root_id
-            || !parented
-            || !ids.insert(id)
-            || child.presentation_id != root.presentation_id
-            || placement.presentation() != root.presentation_id
-            || !(child.width.is_finite() && child.height.is_finite() && child.width > 0.0 && child.height > 0.0)
-        {
-            return Err("paint host requires distinct child frames of the root presentation".into());
-        }
-    }
-    Ok(())
-}
-
-/// ROOT is a top-level frame: no parent, at its own origin, a positive
-/// size, and a nonzero presentation it carries.
-pub(crate) fn validate_frame(frame: &FrameGlyphBuffer) -> Result<(), String> {
-    let rect = frame.frame_placement.outer_in_parent();
-    if !frame.width.is_finite()
-        || !frame.height.is_finite()
-        || frame.width <= 0.0
-        || frame.height <= 0.0
-        || rect.x() != 0.0
-        || rect.y() != 0.0
-        || Px(rect.width()) != Px(frame.width)
-        || Px(rect.height()) != Px(frame.height)
-    {
-        return Err("paint host requires coherent positive root geometry".into());
-    }
-    if frame.frame_placement.parent().is_some()
-        || frame.presentation_id.get() == 0
-        || frame.frame_placement.presentation() != frame.presentation_id
-    {
-        return Err("paint host requires a coherent nonzero top-level presentation".into());
-    }
-    Ok(())
 }

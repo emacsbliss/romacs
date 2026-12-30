@@ -41,8 +41,7 @@
             (notes nil))
        (cl-letf (((symbol-function 'romacs-agent--note)
                   (lambda (_owner note) (push note notes)))
-                 ((symbol-function 'romacs-agent-history-items) #'ignore)
-                 ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+                 ((symbol-function 'romacs-agent-history-items) #'ignore))
          ,@body))))
 
 (defun romacs-agent-plan-offer-tests--offer (session seq)

@@ -165,8 +165,8 @@ fn end_hooks<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, escaping: bool) -> Done<()> 
     })
 }
 
-/// No Lisp values travel between leaves. A handoff lends the untouched
-/// prompt to a parked turn and skips all the normal result writes.
+/// No Lisp values travel between leaves. A handoff returns to the host
+/// without publishing a command, to park a read or idle after a pointer.
 enum Next {
     Read,
     Replay,
@@ -334,7 +334,7 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, depth: usize) -> Done<Arrival
     let before = m.leaf(depth, prepare_read);
     let method = m.leaf((), |vm, ()| var(vm, Known::LastNonmenuEvent) == Value::NIL);
     let read = read_char::read_char(m, gc.by_ref(), depth, CharArgs { seconds: None, method, keymap_read: true });
-    if read.is_ok() && m.leaf(depth, |vm, depth| vm.reads.handing_off(depth)) {
+    if read.is_ok() && m.leaf(depth, |vm, depth| vm.reads.returning_to_host(depth)) {
         m.leaf(before, Vm::drop_frame);
         return Ok(Arrival::HandOff);
     }

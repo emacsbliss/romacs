@@ -74,6 +74,7 @@ impl RenderApp {
     pub(super) fn retire_window(&mut self, frame: u64) {
         self.comms.focus(frame, false);
         self.frame_opacity.focus(frame, false);
+        self.end_file_drag(frame);
         let captured = self.surface_pointers.capture.is_some_and(|capture| {
             self.frame_windows.event_frame_for_winit(capture.window_id) == Some(frame)
         });
@@ -122,7 +123,7 @@ impl RenderApp {
     }
 
     /// The primary native window is `EMACS_FRAME_ID`'s from now on.
-    fn adopt_primary_frame(&mut self, emacs_frame_id: u64) {
+    pub(super) fn adopt_primary_frame(&mut self, emacs_frame_id: u64) {
         tracing::info!("AdoptPrimaryFrame request: frame_id=0x{:x}", emacs_frame_id);
         self.frame_windows.adopt_primary_frame_id(emacs_frame_id);
         // The window's monitor now lists its frame.
@@ -153,7 +154,9 @@ impl RenderApp {
                 self.replay_pending_primary(frame);
             }
             WindowCommand::RequestAttention { frame } => self.request_attention(frame.raw_id()),
+            WindowCommand::SetFrameSize { frame, version, width, height } => self.request_size(frame, version, width, height),
             WindowCommand::RealizeFrame {
+                version,
                 frame,
                 width,
                 height,
@@ -163,6 +166,7 @@ impl RenderApp {
             } => {
                 let id = frame.raw_id();
                 self.prepare_frame(id, width, height, title, adopt_primary);
+                if let Some(state) = self.frame_windows.get_mut(id) { state.version = version; }
                 if let Some(request) = request {
                     self.frame_windows.await_ready(id, request);
                 }

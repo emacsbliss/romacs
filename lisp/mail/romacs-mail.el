@@ -14,6 +14,7 @@
 (require 'romacs-agent-rpc)
 (require 'romacs-icons-roles)
 (require 'romacs-key-hint)
+(require 'romacs-mail-core)
 (require 'romacs-mail-look)
 (require 'romacs-mail-runtime)
 
@@ -307,20 +308,17 @@ Nothing was done: ask again when it is finished"
 Only one does: two editors with different programs would take turns.")
 
 (defun romacs-mail--schedule-retry (conn)
-  "Schedule another socket attempt for CONN while startup is pending."
-  ;; Poll quickly for ten seconds.  The daemon before can take minutes to
-  ;; send its last message and leave, so allow five more at 1 Hz.
-  (let* ((attempt (cl-incf (romacs-mail--conn-attempts conn)))
-         (delay (cond ((<= attempt 200) 0.05)
-                      ((and (romacs-mail--conn-spawned conn) (<= attempt 500)) 1))))
-    (when delay
-      (setf (romacs-mail--conn-retry-timer conn)
-            (run-at-time delay nil (lambda ()
-                                     (when (eq conn romacs-mail--conn)
-                                       (romacs-mail--retry-connect)))))
-      (when (= attempt 201)
-        (romacs-mail--notify "Waiting for the mail daemon to start"))
-      t)))
+  "Schedule another socket attempt for CONN while startup is pending.
+Nil when it had its last."
+  (cl-incf (romacs-mail--conn-attempts conn))
+  (romacs-mail--step conn '(absent)))
+
+(defun romacs-mail--retry-in (conn delay)
+  "Try the socket again for CONN in DELAY seconds."
+  (setf (romacs-mail--conn-retry-timer conn)
+        (run-at-time delay nil (lambda ()
+                                 (when (eq conn romacs-mail--conn)
+                                   (romacs-mail--retry-connect))))))
 
 (defun romacs-mail-unsaved-dir ()
   "Return the directory for sent messages that have no Sent copy.
@@ -592,28 +590,68 @@ so this asks before: a message it is sending could be cut short."
                                             'error)))
                    (romacs-mail-connect))))))
 
+;;; What becomes of the connection
+
+(defun romacs-mail--facts (conn)
+  "What `romacs-mail-core-transition' is told of CONN, as it is now."
+  (list :hello (and (romacs-mail--conn-hello conn) t)
+        :refused (romacs-mail-error-kind (romacs-mail--conn-refused conn))
+        :retiring (romacs-mail--conn-retiring conn)
+        :attempts (romacs-mail--conn-attempts conn)
+        :spawned (romacs-mail--conn-spawned conn)
+        :known romacs-mail--was-connected))
+
+(defun romacs-mail--step (conn event)
+  "Do what EVENT on CONN calls for, and return that: nil for nothing."
+  (let ((effects (romacs-mail-core-transition (romacs-mail--facts conn) event)))
+    (dolist (effect effects effects)
+      (romacs-mail--run-effect conn effect))))
+
+(defun romacs-mail--run-effect (conn effect)
+  "Do EFFECT, one of `romacs-mail-core-transition', on CONN."
+  (pcase effect
+    (`(retry ,delay) (romacs-mail--retry-in conn delay))
+    ('(say-waiting) (romacs-mail--notify "Waiting for the mail daemon to start"))
+    ('(introduce) (romacs-mail--introduce conn))
+    ('(refuse-outdated) (romacs-mail--refuse conn "outdated" romacs-mail--outdated))
+    ('(retire) (setq romacs-mail--replaced t)
+               (setf (romacs-mail--conn-retiring conn) t))
+    ('(say-upgraded) (romacs-mail--notify "The mail index is upgraded"))
+    ('(ready) (setf (romacs-mail--conn-ready conn) t
+                    (romacs-mail--conn-refused conn) nil)
+              (setq romacs-mail--was-connected t
+                    romacs-mail--reconnect-delay 0.25))
+    ('(configure) (romacs-mail--dispatch-request conn "configure" (romacs-mail--configure-params) nil))
+    ('(send-queued) (dolist (req (romacs-mail--take-queued conn))
+                      (apply #'romacs-mail--dispatch-request conn req)))
+    ('(announce) (run-hooks 'romacs-mail-reconnect-functions))
+    (`(leave ,how) (romacs-mail--leave conn how))))
+
 ;;; What the daemon says
 
 (defun romacs-mail--handle-hello (conn msg)
-  "Process daemon welcome MSG on CONN: say this client gives no numbers.
-A daemon that cannot take that is asked for nothing."
+  "Process daemon welcome MSG on CONN.
+A daemon that cannot take `client' is asked for nothing."
   (let ((index (gethash "index" msg)))
     (setf (romacs-mail--conn-hello conn) msg
           (romacs-mail--conn-index-path conn) (and (stringp index) index)))
-  (if (seq-contains-p (gethash "capabilities" msg) "client" #'equal)
-      (romacs-mail--dispatch-request
-       conn "client"
-       (unless romacs-mail--replaced
-         (romacs-agent-rpc-object "program" (or (romacs-mail--program) :null)))
-       (lambda (result err)
-         (cond ((and (null err) (eq t (gethash "retiring" result)))
-                (setq romacs-mail--replaced t)
-                (setf (romacs-mail--conn-retiring conn) t))
-               ;; It would change what came since a list or thread was shown.
-               ((or err (not (seq-contains-p (gethash "capabilities" msg) "seen" #'equal)))
-                (romacs-mail--refuse conn "outdated" romacs-mail--outdated))
-               (t (romacs-mail--ready conn)))))
-    (romacs-mail--refuse conn "outdated" romacs-mail--outdated)))
+  (romacs-mail--step
+   conn (list 'greeted (seq-contains-p (gethash "capabilities" msg) "client" #'equal))))
+
+(defun romacs-mail--introduce (conn)
+  "Say to the daemon on CONN that this client gives no numbers."
+  (let ((capabilities (gethash "capabilities" (romacs-mail--conn-hello conn))))
+    (romacs-mail--dispatch-request
+     conn "client"
+     (unless romacs-mail--replaced
+       (romacs-agent-rpc-object "program" (or (romacs-mail--program) :null)))
+     (lambda (result err)
+       (cond ((and (null err) (eq t (gethash "retiring" result)))
+              (romacs-mail--step conn '(taken retires)))
+             ;; It would change what came since a list or thread was shown.
+             ((or err (not (seq-contains-p capabilities "seen" #'equal)))
+              (romacs-mail--step conn '(taken failed)))
+             (t (romacs-mail--ready conn)))))))
 
 (defun romacs-mail--refuse (conn kind why)
   "Answer every request on CONN with WHY, of KIND, until it is ready."
@@ -633,18 +671,7 @@ It upgrades the index, or cannot: each request is then answered with that."
 
 (defun romacs-mail--ready (conn)
   "Send `configure' and the queued calls on CONN, which takes them now."
-  (let ((reconnected romacs-mail--was-connected))
-    (when (romacs-mail--conn-refused conn)
-      (romacs-mail--notify "The mail index is upgraded"))
-    (setf (romacs-mail--conn-ready conn) t
-          (romacs-mail--conn-refused conn) nil)
-    (setq romacs-mail--was-connected t
-          romacs-mail--reconnect-delay 0.25)
-    (romacs-mail--dispatch-request conn "configure" (romacs-mail--configure-params) nil)
-    (dolist (req (romacs-mail--take-queued conn))
-      (apply #'romacs-mail--dispatch-request conn req))
-    (when reconnected
-      (run-hooks 'romacs-mail-reconnect-functions))))
+  (romacs-mail--step conn '(taken served)))
 
 (defun romacs-mail--notify-arrived (params)
   "Show a notification toast with mail icon for `arrived' event PARAMS."
@@ -686,29 +713,34 @@ It upgrades the index, or cannot: each request is then answered with that."
           (romacs-mail--handle-early conn method params)))))))
 
 (defun romacs-mail--drop (conn)
-  "Handle an unexpected drop on CONN: keep open SQLite handles and reconnect.
-What waited for a daemon that retires is asked of the next one.  One that
-ended before it was ready would end so again: the next request starts it."
+  "Handle an unexpected drop on CONN: keep open SQLite handles."
   (when (eq conn romacs-mail--conn)
-    (let* ((unready (and (not (romacs-mail--conn-hello conn)) (romacs-mail--conn-refused conn)))
-           (retiring (romacs-mail--conn-retiring conn))
-           (waiting (and retiring (romacs-mail--take-queued conn))))
-      (setq romacs-mail--conn nil)
-      (romacs-mail--teardown conn nil)
-      (cond
-       (retiring
-        (let ((next (romacs-mail-connect)))
-          (if (eq next romacs-mail--conn)
-              (setf (romacs-mail--conn-queued next)
-                    (append (romacs-mail--conn-queued next) (nreverse waiting)))
-            ;; It was given up while its connect waited.
-            (romacs-mail--fail-callbacks
-             (mapcar #'caddr waiting) (romacs-mail--error "unavailable" "Mail daemon disconnected")))))
-       ((null unready) (romacs-mail--schedule-reconnect))
-       ((equal "upgrading" (gethash "kind" (gethash "data" unready)))
-        (romacs-mail--notify "The mail daemon ended before the index was upgraded.  Nothing is lost: the next mail command tries again"
-                             'error)))
-      (run-hook-with-args 'romacs-mail-status-functions (romacs-agent-rpc-object)))))
+    (romacs-mail--step conn '(dropped))))
+
+(defun romacs-mail--leave (conn how)
+  "Give CONN up and go on as HOW says.
+That is `hand-over' to the next daemon, `reconnect', `interrupted' for an
+upgrade that did not finish, or nil to wait for the next request."
+  (let ((waiting (and (eq how 'hand-over) (romacs-mail--take-queued conn))))
+    (setq romacs-mail--conn nil)
+    (romacs-mail--teardown conn nil)
+    (pcase how
+      ('hand-over (romacs-mail--hand-over waiting))
+      ('reconnect (romacs-mail--schedule-reconnect))
+      ('interrupted
+       (romacs-mail--notify "The mail daemon ended before the index was upgraded.  Nothing is lost: the next mail command tries again"
+                            'error)))
+    (run-hook-with-args 'romacs-mail-status-functions (romacs-agent-rpc-object))))
+
+(defun romacs-mail--hand-over (waiting)
+  "Queue WAITING, requests in the order they were made, on the next daemon."
+  (let ((next (romacs-mail-connect)))
+    (if (eq next romacs-mail--conn)
+        (setf (romacs-mail--conn-queued next)
+              (append (romacs-mail--conn-queued next) (nreverse waiting)))
+      ;; It was given up while its connect waited.
+      (romacs-mail--fail-callbacks
+       (mapcar #'caddr waiting) (romacs-mail--error "unavailable" "Mail daemon disconnected")))))
 
 (defun romacs-mail--filter (process chunk)
   "Process filter for the `romacs-mail' socket PROCESS receiving CHUNK."

@@ -90,6 +90,8 @@ mod browser_keys;
 mod process_jobs;
 mod session_writer;
 mod subprocess;
+mod file_drag;
+pub use file_drag::{FilesOver, PaneAt, Showing};
 mod file_watch;
 mod framing;
 mod tls;
@@ -118,7 +120,8 @@ pub use browser_host::{
     BrowserButton, BrowserCallError, BrowserDownloadAction, BrowserEvent, BrowserEventKind, BrowserField, BrowserGo, BrowserHost, BrowserKey, BrowserMouse, BrowserOpen, BrowserPageState, BrowserPointer,
     BrowserStatus, BrowserTicket,
 };
-pub use terminal::{DEFAULT_ANSI, KITTY_DISAMBIGUATE, KITTY_REPORT_ALL_KEYS, KITTY_REPORT_ALTERNATE, KITTY_REPORT_EVENTS, KITTY_REPORT_TEXT, MOUSE_DRAG, MOUSE_MOTION, MOUSE_REPORT_CLICK, MOUSE_SGR, TerminalAttachStatus, TerminalBatch, TerminalColor, TerminalCommand, TerminalCursorShape, TerminalDelta, TerminalEdit, TerminalFallback, TerminalHost, TerminalInputState, TerminalKeyMode, TerminalLinkRun, TerminalNotification, TerminalPalette, TerminalProgramState, TerminalProgramStatus, TerminalProgress, TerminalProgressState, TerminalPublication, TerminalResume, TerminalSideband, TerminalStyle, TerminalStyleRun, TerminalUnderline, dim as terminal_dim};
+pub use terminal::{TERMINAL_HISTORY, check_terminal_size};
+pub use terminal::{DEFAULT_ANSI, KITTY_DISAMBIGUATE, KITTY_REPORT_ALL_KEYS, KITTY_REPORT_ALTERNATE, KITTY_REPORT_EVENTS, KITTY_REPORT_TEXT, MOUSE_DRAG, MOUSE_MOTION, MOUSE_REPORT_CLICK, MOUSE_SGR, TerminalAttachStatus, TerminalBatch, TerminalColor, TerminalCommand, TerminalCursorShape, TerminalDelta, TerminalEdit, TerminalFallback, TerminalHost, TerminalImageCell, TerminalImageKey, TerminalImages, TerminalInputState, TerminalKeyMode, TerminalLinkRun, TerminalNotification, TerminalPalette, TerminalProgramState, TerminalProgramStatus, TerminalProgress, TerminalProgressState, TerminalPublication, TerminalRaster, TerminalResume, TerminalSideband, TerminalSize, TerminalStyle, TerminalStyleRun, TerminalUnderline, dim as terminal_dim};
 // Maps keyed by slots and ids the VM allocates use FxHash. Maps keyed by
 // names, which Lisp, files and the network supply, use foldhash with a random
 // seed per map, so a precomputed set of colliding names cannot make their

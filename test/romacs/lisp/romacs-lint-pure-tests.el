@@ -11,13 +11,16 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-lint)
+(require 'vc-git-environment)
 
 (defvar romacs-lint-pure-tests--root nil "The source tree of the test that runs.")
 
 (defmacro romacs-lint-pure-tests--with-tree (&rest body)
-  "Run BODY with an empty source tree at `romacs-lint-pure-tests--root'."
+  "Run BODY with an empty source tree at `romacs-lint-pure-tests--root'.
+Git works in that tree, though a hook that runs the tests names another."
   (declare (indent 0))
-  `(let ((romacs-lint-pure-tests--root (file-name-as-directory (make-temp-file "romacs-lint-pure-" t))))
+  `(let ((romacs-lint-pure-tests--root (file-name-as-directory (make-temp-file "romacs-lint-pure-" t)))
+         (process-environment (append vc-git-redirecting-variables process-environment)))
      (unwind-protect
          (progn
            (make-directory (expand-file-name "lisp/trial" romacs-lint-pure-tests--root) t)
@@ -203,6 +206,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
              for mine = (cl-remove-if-not (lambda (text) (string-search (format "in trial-planted-%d:" i) text)) found)
              do (ert-info ((format "%s: %S" code mine))
                   (should (= (length mine) 1))
+                  (should (string-prefix-p (if (eq kind 'shared) "warning: " "error: ") (car mine)))
                   (should (string-search (format "[purity-%s]" kind) (car mine)))
                   (should (string-search (format "] `%s' " name) (car mine)))))
     (should (cl-some (lambda (text) (string-search "in trial-kind: [purity-effect]" text)) found))
@@ -365,6 +369,20 @@ Two functions that store through each other are both judged."
                   steps)))
       (ert-info (store) (should (<= 1 (steps 16) (steps 64) (* 4 (steps 16))))))))
 
+;; What cannot be followed may do anything, so a core may not call it.
+(ert-deftest romacs-lint-pure-tests-no-source ()
+  "A core that calls a function without source is in error, defined or not."
+  (let ((found (romacs-lint-pure-tests--core
+                "(fset 'trial-bare (lambda (x) x))"
+                "(defun trial-calls-bare (x) (trial-bare x))"
+                "(defun trial-calls-absent (x) (trial-absent x))"
+                "(defun trial-known (x) (1+ x))"
+                "(defun trial-calls-known (x) (list (trial-known x) (string-remove-prefix \"a\" \"ab\")))")))
+    (should (= (length found) 2))
+    (cl-loop for text in found for name in '("bare" "absent")
+             do (should (string-prefix-p (format "error: in trial-calls-%s: [purity-unresolved] `trial-%s' has no source to follow;" name name)
+                                         text)))))
+
 (ert-deftest romacs-lint-pure-tests-other-files ()
   "A core may call another core with a pure function; of an undeclared file nothing is known."
   (dolist (marker '(";; Purity: core" nil))
@@ -376,7 +394,7 @@ Two functions that store through each other are both judged."
                                                    "(defun trial-b (x) (romacs-trial-other-each #'get-buffer x))"))))
         (unload-feature 'romacs-trial-other t)
         (should (string-match-p (if marker "in trial-b: \\[purity-effect\\] `get-buffer'"
-                                  "\\`warning: in trial-a: \\[purity-unresolved\\].*romacs-trial-other\\.el")
+                                  "\\`error: in trial-a: \\[purity-unresolved\\].*romacs-trial-other\\.el")
                                 (car found)))
         (should (= (length found) (if marker 1 2)))))))
 
@@ -416,6 +434,31 @@ Two functions that store through each other are both judged."
       ;; One that is not read would hold the file to nothing.
       (should (string-match-p "\\[purity-marker\\] this declares nothing"
                               (car (romacs-lint-pure-tests--lint (core ";; Purity: pure"))))))))
+
+;; A new name must not hide the text that the file had under the old one.
+(ert-deftest romacs-lint-pure-tests-marker-rename ()
+  "A file that drops its marker as it is renamed says so against its old text."
+  (romacs-lint-pure-tests--with-tree
+    (cl-flet ((git (&rest arguments)
+                (should (eql 0 (apply #'call-process "git" nil nil nil "-C" romacs-lint-pure-tests--root
+                                      "-c" "user.name=Trial" "-c" "user.email=trial@example.invalid"
+                                      "-c" "commit.gpgsign=false" "-c" "core.hooksPath=/dev/null" arguments))))
+              (core (name marker)
+                (romacs-lint-pure-tests--write name marker "(defun trial-a (x) x)"
+                                               "(defun trial-b (x y) (list (trial-a x) (trial-a y)))"
+                                               "(defun trial-c (items) (mapcar #'trial-a (reverse items)))"
+                                               "(defun trial-d (items) (apply #'+ (trial-c items)))")))
+      (let ((old (core "romacs-trial-core" ";; Purity: core")))
+        (git "init" "-q")
+        (git "add" ".")
+        (git "commit" "-q" "-m" "Trial")
+        (delete-file old))
+      (let ((moved (core "romacs-trial-moved" ";; Purity: core")))
+        (git "add" "-A")
+        (should-not (romacs-lint-pure-tests--lint moved "HEAD")))
+      (let ((found (romacs-lint-pure-tests--lint (core "romacs-trial-moved" nil) "HEAD")))
+        (should (= (length found) 1))
+        (should (string-match-p "\\`warning: \\[purity-marker\\] the file is no longer" (car found)))))))
 
 (provide 'romacs-lint-pure-tests)
 ;;; romacs-lint-pure-tests.el ends here

@@ -69,8 +69,14 @@ impl Vm {
     pub fn frame_snapshot_once(&mut self, width: u32, height: u32) -> Result<romacs_layout_input::FrameSnapshot> {
         self.ensure_windows()?;
         let frame = self.selected_root_id();
+        let before = self.top_geometry(self.selected_top_frame())?;
         self.publish_input_wishes()?;
         self.prepare_redisplay()?;
+        // A setter or native event in a hook supersedes the caller's size.
+        let now = self.top_geometry(self.frame_of_id(frame)?)?;
+        let (width, height) = if (before.host, before.asked) == (now.host, now.asked) {
+            (width, height)
+        } else { now.host };
         // REENTRY(frame_snapshot_of, clean): only a native id and dimensions survive the callbacks
         self.frame_snapshot_of(frame, width, height)
     }
@@ -93,6 +99,8 @@ impl Vm {
         // took another height than the last.
         let mut pane_headers = self.pane_headers_snapshot(frame, &windows, false)?;
         if self.refit_pane_headers(self.frame_of_id(frame)?, pane_headers.as_ref())? {
+            // The first pass ran mode lines and headers, which can resize.
+            let (width, height) = self.host_size(frame).ok_or("the frame is gone")?;
             windows = self.frame_window_snapshots(frame, width, height)?;
             pane_headers = self.pane_headers_snapshot(frame, &windows, true)?;
         }
@@ -317,6 +325,7 @@ impl Vm {
         let shadow = self.frame_parameter_of(frame, "romacs-layer-shadow")?.is_some_and(|v| v != Value::NIL);
         let ground = self.frame_parameter_of(frame, "romacs-layer-ground")?.and_then(|value| self.layer_ground(value));
         let pointer_passthrough = self.frame_parameter_of(frame, "romacs-layer-pointer-passthrough")? == Some(Value::TRUE);
+        let anchor = self.frame_parameter_of(frame, "romacs-layer-anchor")?.and_then(|window| self.window(window).ok()).map(|window| window.id);
         let outline = match self.frame_parameter_of(frame, "romacs-layer-outline-face")?.and_then(|v| self.symbol_name_of(v)) {
             Some(face) if face != "nil" => Some(self.display_face(&face)?.foreground),
             _ => None,
@@ -343,7 +352,7 @@ impl Vm {
         Ok(Some(romacs_layout_input::ChildFrameSnapshot {
             id, x, y, width, height, border, border_color,
             background, background_alpha, windows,
-            selection, radius, glow, shadow, ground, pointer_passthrough, outline, cursor_color,
+            selection, radius, glow, shadow, ground, pointer_passthrough, anchor, outline, cursor_color,
         }))
     }
     /// The exact list returned by the family setter, held in a lazy traced slot.

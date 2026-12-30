@@ -3,14 +3,14 @@
 
 ;;; Commentary:
 ;; What the home view asks and shows as mail changes and the daemon comes
-;; and goes, with the fake daemon of romacs-mail-tests.el.
+;; and goes, with the fake daemon of romacs-mail-test-support.el.
 
 ;;; Code:
 
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-tests))
+  (require 'romacs-mail-test-support))
 
 (defvar romacs-complete-position)
 
@@ -417,43 +417,6 @@ page stays until something is, and the cursor is after a query had again."
   "Show BUFFER in the selected window, as redisplay notices it."
   (set-window-buffer (selected-window) buffer)
   (romacs--run-window-change-functions))
-
-(defmacro romacs-mail-home-tests--with-search (&rest body)
-  "Run BODY on Mail's home in WINDOW, the one there is, its tags `mid' and `work'.
-\(search KEYS DO ...) types a search by KEYS, where <f5> waits until its list is
-there and each <f6> does the next DO, a function.  An error ends no search: the
-rest of KEYS would go, and the prompt wait for ever."
-  (declare (indent 0))
-  `(let ((romacs-mail-find-live-delay 0) (romacs-mail-query-history nil) (enable-recursive-minibuffers t)
-         (romacs-mail--tag-counts '(("mid" . 1) ("work" . 2))))
-     (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
-       (save-window-excursion
-         (delete-other-windows)
-         (romacs-mail)
-         (should (romacs-mail-tests--wait (lambda () (and (romacs-mail-connected-p) (romacs-mail-status)))))
-         (setq romacs-mail--tag-counts '(("mid" . 1) ("work" . 2)))
-         (romacs-mail-home--draw)
-         (let ((window (selected-window)) (home (current-buffer)) (dos nil) (wrong nil))
-           (cl-labels ((preview () (get-buffer "*romacs-mail-search*"))
-                       (found () (let ((typed (minibuffer-contents-no-properties)))
-                                  (and (preview)
-                                       (with-current-buffer (preview)
-                                         (and (equal typed (romacs-mail-search--query))
-                                              (romacs-mail-search-state-settled-p romacs-mail-search--state) (romacs-list-shown-rows))))))
-                       (key (do) (lambda () (interactive) (condition-case err (funcall do) (error (push err wrong)))))
-                       (search (keys &rest does)
-                         ;; One within another has its keys in the same map.
-                         (setq dos (append does dos))
-                         (minibuffer-with-setup-hook
-                             (lambda ()
-                               (local-set-key [f5] (key (lambda () (should (romacs-mail-tests--wait #'found)))))
-                               (local-set-key [f6] (key (lambda () (funcall (pop dos))))))
-                           (condition-case nil (execute-kbd-macro (kbd keys)) (quit nil)))
-                         (should-not wrong))
-                       (left () (list (preview) (buffer-local-value 'romacs-desktop-view--held home)
-                                      (with-current-buffer home (romacs-ui-field-typed-p window)))))
-             (ignore #'search #'left)
-             ,@body))))))
 
 ;; Red when what the user showed there is replaced, or a list, a hold or a
 ;; reading outlives a search whose window or list went its own way.

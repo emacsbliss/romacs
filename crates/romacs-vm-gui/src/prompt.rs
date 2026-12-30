@@ -11,7 +11,7 @@
 //! held across a dispatch would panic the moment a prompt waits: a re-entry
 //! is loud, never silent.
 use romacs_display_runtime::paint_host::PaintSender;
-use romacs_display_runtime::thread_comm::{InputCutoff, InputEvent};
+use romacs_display_runtime::thread_comm::{InputCutoff, InputEvent, SizeVersion};
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, PointerAction};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -95,7 +95,7 @@ pub struct ServerWindow {
 pub enum ServerState {
     Starting { frame: bool },
     Hidden,
-    Opening { root: u64, ready: crate::Opening, watched: bool },
+    Opening { version: SizeVersion, root: u64, ready: crate::Opening, watched: bool },
     Shown,
 }
 
@@ -141,8 +141,8 @@ impl Shared {
         Ok(())
     }
 
-    pub fn open_server(&mut self, root: u64, ready: crate::Opening) {
-        self.begin_window(ServerState::Opening { root, ready, watched: false });
+    pub fn open_server(&mut self, root: u64, ready: crate::Opening, version: SizeVersion) {
+        self.begin_window(ServerState::Opening { version, root, ready, watched: false });
     }
 
     pub fn begin_window(&mut self, state: ServerState) {
@@ -168,13 +168,13 @@ impl Shared {
         // Even a reopened initial root can still have cancelled replies.
         self.roots.retire_closing();
         let Some(server) = &mut self.server else { return false };
-        let ServerState::Opening { root, ready, watched } = &server.state else { return false };
+        let ServerState::Opening { version, root, ready, watched } = &server.state else { return false };
         let error = match ready.try_recv() {
             Ok(Ok(())) => {
                 // Until a second frame appears, Roots already represents
                 // the initial window without a per-pass reconciliation.
-                if self.roots.active() || *root != romacs_display_runtime::paint_host::INITIAL_FRAME {
-                    self.roots.opened(*root);
+                if version.window != 0 || self.roots.active() || *root != romacs_display_runtime::paint_host::INITIAL_FRAME {
+                    self.roots.opened(*root, *version);
                 }
                 if *watched { self.window_results.push((self.opening_id, Ok(()))); }
                 server.state = ServerState::Shown;
@@ -203,6 +203,21 @@ impl Shared {
             self.roots.closing(ready);
         }
         Ok(())
+    }
+
+    pub fn current_window(&self, event: &InputEvent) -> bool {
+        let (version, id) = match event {
+            InputEvent::Tracked { event, .. } => return self.current_window(event),
+            InputEvent::WindowResize { version, .. } => (version, crate::native::event_root(event)),
+            _ => return true,
+        };
+        let Some(id) = id else { return false };
+        let current = match self.server.as_ref().map(|s| &s.state) {
+            Some(ServerState::Hidden) => None,
+            Some(ServerState::Opening { root, version, .. }) => (*root == id).then_some(version.window),
+            _ => self.roots.incarnation(id),
+        };
+        current == Some(version.window)
     }
 
     pub fn can_paint(&self) -> bool {
@@ -318,8 +333,8 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
         &InputEvent::KeyEdge(edge) => Some(HostEvent::KeyEdge(edge)),
         &InputEvent::SurfaceStreamEnded { stream_id, reason } => Some(HostEvent::SurfaceStreamEnded { stream_id, reason }),
         &InputEvent::SurfacePointer(pointer) => Some(HostEvent::SurfacePointer(pointer)),
-        &InputEvent::WindowResize { width, height, scale_factor, .. } if width > 0 && height > 0 => {
-            Some(HostEvent::Resize { width, height, scale: device_scale(scale_factor) })
+        &InputEvent::WindowResize { version, width, height, scale_factor, .. } if width > 0 && height > 0 => {
+            Some(HostEvent::Resize { stamp: version.stamp, width, height, scale: device_scale(scale_factor) })
         }
         &InputEvent::Key { ref key, modifiers, pressed, emacs_frame_id } => crate::native::translate(
             InputEvent::Key { key: *key, modifiers, pressed, emacs_frame_id },
@@ -376,7 +391,7 @@ fn note(shared: &mut Shared, event: &HostEvent) {
         HostEvent::Key(CommandEvent::Pointer(ref event)) | HostEvent::NativeKey(CommandEvent::Pointer(ref event), _) => match event.action {
             PointerAction::Press(button) => shared.held.press(button),
             PointerAction::Release { button, .. } => shared.held.release(button),
-            PointerAction::Move | PointerAction::Wheel { .. } => {}
+            PointerAction::Move | PointerAction::Wheel { .. } | PointerAction::LetGo { .. } | PointerAction::Named { .. } => {}
         },
         HostEvent::Resize { .. } | HostEvent::Focus(_) | HostEvent::WindowFailed | HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background
         | HostEvent::Process | HostEvent::Timeout
@@ -387,7 +402,7 @@ fn note(shared: &mut Shared, event: &HostEvent) {
 /// A prompt's next event within TIMEOUT: a queued one, else what INPUT
 /// brings, a terminal's or a process's readiness, or the timeout.  Events a
 /// prompt ignores (releases, lone modifiers) go on waiting, on PROCESSES too.
-fn next_event(shared: &std::cell::RefCell<Shared>, input: &crossbeam_channel::Receiver<InputEvent>,
+pub(super) fn next_event(shared: &std::cell::RefCell<Shared>, input: &crossbeam_channel::Receiver<InputEvent>,
               cutoff: Option<&InputCutoff>, native: &crossbeam_channel::Receiver<()>, timeout: Option<Duration>,
               processes: &[(std::os::fd::RawFd, i16)]) -> Result<HostEvent, String> {
     let deadline = timeout.map(|timeout| std::time::Instant::now() + timeout);
@@ -429,6 +444,7 @@ fn next_event(shared: &std::cell::RefCell<Shared>, input: &crossbeam_channel::Re
         };
         let (classified, frame) = {
             let shared = shared.borrow();
+            if !shared.current_window(&event) { continue; }
             let painted = pointer_snapshot(&shared, &event);
             (classify(&event, painted, shared.held).map(|read| shared.roots.panels.dated(&event, read)), event_frame_of(&event, painted))
         };
@@ -482,7 +498,7 @@ impl GuiHost {
         if frame.roots.is_none() && !shared.roots.active() { return Ok(true); }
         let first = romacs_vm::NativeRoot {
             id: romacs_display_runtime::paint_host::INITIAL_FRAME, width: frame.frame.width, height: frame.frame.height,
-            visible: true, iconified: false,
+            visible: true, iconified: false, asked: [0; 2],
         };
         let roots = frame.roots.as_deref().unwrap_or(std::slice::from_ref(&first));
         shared.roots.reconcile(roots, &self.sender, &self.images)?;
@@ -638,10 +654,10 @@ impl HostInput for GuiHost {
             NativeWindow::Show { .. } if shown => self.sender.raise(root),
             NativeWindow::Hide if !shown || shared.server.is_none() => return Some(shown),
             NativeWindow::Query => return Some(shown),
-            NativeWindow::Show { width, height } => {
+            NativeWindow::Show { width, height, stamp } => {
                 let server = shared.server.as_ref()?;
-                self.sender.realize(root, width, height, server.title.clone())
-                    .map(|ready| shared.open_server(root, ready))
+                self.sender.realize(root, width, height, server.title.clone(), Some(stamp))
+                    .map(|(version, ready)| shared.open_server(root, ready, version))
             }
             NativeWindow::Hide => shared.hide_server(&self.sender, &self.images),
         };
@@ -689,9 +705,9 @@ impl HostInput for GuiHost {
         shared.roots.peer_scene(id)
     }
 
-    fn redisplay_peer(&mut self, snapshot: romacs_layout_input::FrameSnapshot, title: Option<String>, accepted: romacs_vm::DisplayAcceptance) -> Result<Rc<[romacs_vm::WindowEnd]>, String> {
+    fn redisplay_peer(&mut self, root: romacs_vm::NativeRoot, snapshot: romacs_layout_input::FrameSnapshot, title: Option<String>, accepted: romacs_vm::DisplayAcceptance) -> Result<Rc<[romacs_vm::WindowEnd]>, String> {
         let id = snapshot.id;
-        self.shared.borrow_mut().roots.ensure(id, snapshot.width, snapshot.height, &self.sender)?;
+        self.shared.borrow_mut().roots.ensure(&root, &self.sender)?;
         if let Some(title) = title && self.shared.borrow_mut().roots.update_title(id, &title) {
             crate::title::publish(&self.sender, id, title);
         }
@@ -777,5 +793,7 @@ impl HostInput for GuiHost {
     }
 }
 
+#[cfg(test)]
+mod drop_tests;
 #[cfg(test)]
 mod tests;

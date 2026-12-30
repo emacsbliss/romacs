@@ -1,0 +1,168 @@
+//! PTY byte ordering. VTE recognizes mode 2026, but the tap must replay
+//! synchronized bytes so every sideband operation sees its own cursor.
+
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::event_loop::PtyTap;
+use alacritty_terminal::term::{Term, TermMode};
+use alacritty_terminal::vte::ansi::Processor;
+
+use super::osc::{Decoder, Osc, Scanner, Sequence};
+use super::sideband::{Shared, cursor, lock};
+
+const MAX_HELD: usize = 2 << 20;
+const EXTEND: Duration = Duration::from_millis(150);
+
+pub(super) struct Tap<U> {
+    scanner: Scanner,
+    decoder: Decoder,
+    token: Option<String>,
+    shared: Shared,
+    listener: U,
+    held: Vec<u8>,
+    until: Option<Instant>,
+}
+
+impl<U: EventListener> Tap<U> {
+    pub(super) fn new(token: Option<String>, shared: Shared, listener: U) -> Self {
+        Self {
+            scanner: Scanner::default(),
+            decoder: Decoder::default(),
+            token,
+            shared,
+            listener,
+            held: Vec::new(),
+            until: None,
+        }
+    }
+
+    fn clears(&self, term: &mut Term<U>) {
+        if let Some(rows) = term.take_image_clears() {
+            let mut side = lock(&self.shared);
+            for (index, cleared) in rows.into_iter().enumerate() {
+                side.images.clear(index == 1, cleared);
+            }
+            term.track_image_clears(side.images.newest_rows());
+        }
+    }
+
+    fn advance(&mut self, parser: &mut Processor, term: &mut Term<U>, bytes: &[u8]) {
+        parser.advance(term, bytes);
+        if let Some(until) = parser.sync_timeout().sync_timeout() {
+            parser.stop_sync(term);
+            self.until = Some(until);
+        }
+    }
+
+    fn segment<'a>(
+        &mut self,
+        parser: &mut Processor,
+        term: &mut Term<U>,
+        bytes: &'a [u8],
+        allow_prune: &mut [bool; 2],
+    ) -> &'a [u8] {
+        let Some((end, sequence)) = self.scanner.next(bytes) else {
+            self.advance(parser, term, bytes);
+            return &[];
+        };
+        self.advance(parser, term, &bytes[..end]);
+        match sequence {
+            Sequence::SetMode => {}
+            Sequence::Osc(payload) => {
+                if let Some(osc) = self.decoder.decode(&payload) {
+                    let at = matches!(osc, Osc::Mark(_)).then(|| cursor(term)).flatten();
+                    lock(&self.shared).apply(osc, self.token.as_deref(), at);
+                }
+            }
+            Sequence::Graphics(payload) => {
+                self.clears(term);
+                let alt = term.mode().contains(TermMode::ALT_SCREEN);
+                let reply = {
+                    let mut side = lock(&self.shared);
+                    let reply = side.images.execute(
+                        &payload,
+                        term.grid(),
+                        alt,
+                        Instant::now(),
+                        &mut allow_prune[usize::from(alt)],
+                    );
+                    term.track_image_clears(side.images.newest_rows());
+                    reply
+                };
+                if let Some(reply) = reply {
+                    self.listener.send_event(Event::PtyWrite(reply));
+                }
+            }
+            Sequence::CellSize => {
+                self.listener.send_event(Event::TextAreaSizeRequest(std::sync::Arc::new(|size| {
+                    format!("\x1b[6;{};{}t", size.cell_height, size.cell_width)
+                })));
+            }
+        }
+        &bytes[end..]
+    }
+
+    fn replay(&mut self, parser: &mut Processor, term: &mut Term<U>, allow_prune: &mut [bool; 2]) {
+        self.until = None;
+        let mut bytes = std::mem::take(&mut self.held);
+        let mut rest = bytes.as_slice();
+        while !rest.is_empty() {
+            rest = self.segment(parser, term, rest, allow_prune);
+        }
+        self.until = None;
+        bytes.clear();
+        self.held = bytes;
+    }
+
+    fn hold(&mut self, bytes: &[u8]) -> Option<usize> {
+        for (i, &byte) in bytes.iter().enumerate() {
+            self.held.push(byte);
+            if byte == b'h' && self.held.ends_with(b"\x1b[?2026h") {
+                self.until = Some(Instant::now() + EXTEND);
+            }
+            if self.held.len() >= MAX_HELD || (byte == b'l' && self.held.ends_with(b"\x1b[?2026l")) {
+                return Some(i + 1);
+            }
+        }
+        None
+    }
+}
+
+impl<U: EventListener + Send> PtyTap<U> for Tap<U> {
+    fn parse(&mut self, parser: &mut Processor, term: &mut Term<U>, mut bytes: &[u8]) {
+        let mut allow_prune = [true; 2];
+        while !bytes.is_empty() {
+            if self.until.is_some() {
+                let Some(end) = self.hold(bytes) else { break };
+                self.replay(parser, term, &mut allow_prune);
+                bytes = &bytes[end..];
+            } else {
+                bytes = self.segment(parser, term, bytes, &mut allow_prune);
+            }
+        }
+        self.clears(term);
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.until.into_iter().chain(lock(&self.shared).images.deadline()).min()
+    }
+
+    fn held(&self) -> usize {
+        self.held.len()
+    }
+
+    fn release(&mut self, parser: &mut Processor, term: &mut Term<U>, exiting: bool) {
+        let now = Instant::now();
+        if exiting || self.until.is_some_and(|until| now >= until) {
+            let mut allow_prune = [true; 2];
+            self.replay(parser, term, &mut allow_prune);
+            self.clears(term);
+        }
+        lock(&self.shared).images.expire(now, exiting);
+    }
+}
+
+#[cfg(test)]
+#[path = "image_tests.rs"]
+mod tests;

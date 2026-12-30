@@ -13,7 +13,8 @@ use romacs_display_runtime::backend::wgpu::{
 };
 use romacs_display_runtime::host_types::FrontendKey;
 use romacs_display_runtime::thread_comm::{InputEvent, PointerAction, PointerPosition, PositionedPointerInput, ScrollDelta};
-use romacs_vm::{CommandEvent, PointerAction as Action, PointerEvent, PointerPanel};
+use romacs_display_protocol::dropped_files::DropStep;
+use romacs_vm::{CommandEvent, PaneAt, PointerAction as Action, PointerEvent, PointerPanel};
 
 /// GNU's modifier bits on a character event (lisp.h `CHAR_ALT` ... `CHAR_META`).
 const CHAR_SHIFT: i64 = 1 << 25;
@@ -39,12 +40,12 @@ pub fn is_typed(event: &InputEvent) -> bool {
 }
 
 /// The id of the top-level frame EVENT came from, None for sentinel 0 or an
-/// event without a frame (model, document, key edge, surface).
+/// event without a frame. A resize before adoption belongs to the initial frame.
 #[must_use]
 pub fn event_root(event: &InputEvent) -> Option<u64> {
     let id = match unwrap_ref(event) {
+        InputEvent::WindowResize { emacs_frame_id, .. } => (*emacs_frame_id).max(romacs_display_runtime::paint_host::INITIAL_FRAME),
         InputEvent::Key { emacs_frame_id, .. }
-        | InputEvent::WindowResize { emacs_frame_id, .. }
         | InputEvent::WindowClose { emacs_frame_id } | InputEvent::WindowFailed { emacs_frame_id }
         | InputEvent::WindowFocus { emacs_frame_id, .. }
         | InputEvent::PresentationActivated { emacs_frame_id, .. } => *emacs_frame_id,
@@ -141,10 +142,16 @@ fn lisp_button(button: u32) -> u32 { if button <= 3 { button } else { button + 4
 fn pointer(input: &PositionedPointerInput, over: Over) -> Option<CommandEvent> {
     let position = input.position;
     let outside = over == Over::Nothing;
-    // A release on no frame still ends its press.
-    if outside && !matches!(input.action, PointerAction::Button { pressed: false, .. }) { return None; }
+    // A release on no frame still ends its press, and files let go on a
+    // panel that went are refused aloud.
+    if outside && !matches!(input.action, PointerAction::Button { pressed: false, .. } | PointerAction::Drop(_)) { return None; }
     let (x, y) = if outside { (-1, -1) } else { (px::whole(position.x.trunc()), px::whole(position.y.trunc())) };
     let (modifiers, action) = match input.action {
+        PointerAction::Drop(ref drop) => (0, match &drop.step {
+            // Its pane is told where the screen's are known (`Panels::dated`).
+            DropStep::LetGo => Action::LetGo { number: drop.number, pane: PaneAt::None },
+            DropStep::Named(files) => Action::Named { number: drop.number, files: files.clone() },
+        }),
         PointerAction::Move { .. } => (0, Action::Move),
         PointerAction::Button { button, pressed: true, modifiers, .. } => (modifiers, Action::Press(lisp_button(button))),
         PointerAction::Button { button, pressed: false, travel, modifiers } => (modifiers, Action::Release { button: lisp_button(button), travel }),
@@ -179,10 +186,11 @@ fn wheel([x, y]: [f32; 2], [across, along]: [f32; 2]) -> Option<Action> {
 /// Whether EVENT is a pointer's on the windows of PAINTED, the top-level
 /// frame on screen, their pane headers included, or on its floating panels:
 /// the tab bar's clicks are the loop's own, and nothing is on screen before
-/// its first paint.
+/// its first paint. Files let go anywhere on that frame are.
 #[must_use]
 pub fn on_window(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>) -> bool {
     let (InputEvent::PositionedPointer(input), Some(frame)) = (unwrap_ref(event), painted) else { return false };
+    if matches!(input.action, PointerAction::Drop(_)) { return frame.id == input.position.root_frame_id; }
     match Over::painted(input.position, Some(frame)) {
         Over::Nothing => false,
         Over::Window => frame.tab_bar.as_ref().is_none_or(|bar| input.position.y >= px::of(bar.height)),
@@ -302,6 +310,7 @@ fn prefix(modifiers: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    use romacs_display_runtime::thread_comm::SizeVersion;
     use super::*;
     fn key(key: FrontendKey, modifiers: u32, pressed: bool) -> InputEvent {
         InputEvent::Key { key, modifiers, pressed, emacs_frame_id: 0 }
@@ -440,7 +449,7 @@ mod tests {
     fn event_root_extracts_frame_ids_across_tracked_and_window_events() {
         let k = InputEvent::Key { key: FrontendKey::Character('a'), modifiers: 0, pressed: true, emacs_frame_id: 2 };
         let p = pointer_event(4, 10.0, 20.0, PointerAction::Button { button: 1, pressed: true, travel: 0, modifiers: 0 });
-        let resize = InputEvent::WindowResize { width: 500, height: 400, scale_factor: 1.0, emacs_frame_id: 3 };
+        let resize = InputEvent::WindowResize { version: SizeVersion::default(), width: 500, height: 400, scale_factor: 1.0, emacs_frame_id: 3 };
         let close = InputEvent::WindowClose { emacs_frame_id: 5 };
         let focus = InputEvent::WindowFocus { focused: true, emacs_frame_id: 6 };
         let activated = InputEvent::PresentationActivated { presentation: 1, emacs_frame_id: 7 };
@@ -509,7 +518,7 @@ mod tests {
         let hidden = shown.clone();
         shown.children.push(romacs_layout_input::ChildFrameSnapshot {
             id: 3, x: 0, y: 0, width: 80, height: 40, border: 0, border_color: [0; 3], background: [0; 3], background_alpha: 1.0,
-            windows: vec![], selection: None, radius: 0, glow: None, shadow: false, ground: None, pointer_passthrough: false, outline: None, cursor_color: None,
+            windows: vec![], selection: None, radius: 0, glow: None, shadow: false, ground: None, pointer_passthrough: false, anchor: None, outline: None, cursor_color: None,
         });
         let on_panel = |pressed| {
             let InputEvent::PositionedPointer(mut input) = pointer_event(3, 40.0, 5.0, PointerAction::Button { button: 1, pressed, travel: 0, modifiers: 0 })

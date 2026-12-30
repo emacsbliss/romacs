@@ -178,13 +178,15 @@ side, in the root frame's pixels, (LEFT TOP RIGHT BOTTOM)."
 
 (defun romacs-popup-clear-drawers (root left width)
   "Move a popup at LEFT of outer WIDTH clear of ROOT's visible drawers.
-Return its new left edge, or LEFT when it cannot fit beside them."
+Keep a field wholly inside a drawer there.  Return the new left edge,
+or LEFT when the popup cannot fit beside the drawers."
   (let* ((total (frame-native-width root)) (lo 0) (hi total))
     (dolist (frame (romacs-popup-drawers root))
       (let* ((x (car (frame-position frame))) (end (+ x (frame-native-width frame))))
-        (if (< x (- total end))
-            (setq lo (max lo end))
-          (setq hi (min hi x)))))
+        (unless (<= x left (+ left width) end)
+          (if (< x (- total end))
+              (setq lo (max lo end))
+            (setq hi (min hi x))))))
     (cond ((or (< (- hi lo) width) (and (>= left lo) (<= (+ left width) hi))) left)
           (t (+ lo (/ (- hi lo width) 2))))))
 

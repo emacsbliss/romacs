@@ -142,6 +142,18 @@ fn a_key_from_another_frame_is_read_after_its_switch_frame() {
                "(switch-frame t 97 98 t t)");
 }
 
+/// Files let go on another frame are for one of its panes, or for none, and
+/// leave the frame, and what is typed in it, to the user.
+#[test]
+fn files_let_go_on_another_frame_do_not_select_it() {
+    use romacs_vm::{PaneAt, PointerAction, PointerEvent};
+    let action = PointerAction::LetGo { number: 7, pane: PaneAt::None };
+    let drop = HostEvent::Key(CommandEvent::Pointer(PointerEvent { panel: None, x: 1, y: 1, modifiers: String::new(), action }));
+    let mut vm = two_frames(|f, g| vec![(drop, g), (key('a'), f)]);
+    vm.eval_source("(defalias 'romacs--pointer-event (lambda (pointer) (setq seen (nth 5 pointer)) nil))").unwrap();
+    assert_eq!(eval(&mut vm, "(list (read-event) seen (eq last-event-frame G) (eq (selected-frame) F))"), "(97 (7 nil) nil t)");
+}
+
 fn select_child(vm: &mut Vm) {
     vm.eval_source("(setq C (romacs--create-frame `((parent-frame . ,F) (width . 20) (height . 4))))
                     (select-frame C)").unwrap();
@@ -225,7 +237,7 @@ fn handle_switch_frame_selects_the_frame() {
 /// are laid out anew.
 #[test]
 fn a_resize_lays_out_the_frame_it_names() {
-    let mut vm = two_frames(|_, g| vec![(HostEvent::Resize { width: 500, height: 300, scale: 1.0 }, g), (key('x'), 1)]);
+    let mut vm = two_frames(|_, g| vec![(HostEvent::Resize { stamp: 0, width: 500, height: 300, scale: 1.0 }, g), (key('x'), 1)]);
     let before = eval(&mut vm, "(list (frame-native-width F) (frame-native-height F))");
     assert_eq!(eval(&mut vm, "(read-event)"), "120");
     assert_eq!(eval(&mut vm, "(list (frame-native-width G) (frame-native-height G))"), "(500 300)");
@@ -421,7 +433,7 @@ fn queued_input_and_repeat_close_die_with_their_frame() {
 #[test]
 fn a_peer_resize_during_a_read_changes_only_its_own_scale() {
     let mut vm = two_frames(|a, b| vec![
-        (HostEvent::Resize { width: 800, height: 500, scale: 2.0 }, b), (key('z'), a),
+        (HostEvent::Resize { stamp: 0, width: 800, height: 500, scale: 2.0 }, b), (key('z'), a),
     ]);
     assert_eq!(eval(&mut vm, "(read-event)"), "122");
     assert_eq!(eval(&mut vm, "(list (= (romacs-device-scale F) 1) (= (romacs-device-scale G) 2) (eq F (selected-frame)))"), "(t t t)");

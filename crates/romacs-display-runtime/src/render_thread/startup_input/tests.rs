@@ -122,7 +122,7 @@ fn a_key_typed_as_the_window_opens_is_heard_once() {
 fn a_frame_deleted_while_starting_leaves_its_input_to_no_other() {
     let (mut app, emacs) = app();
     ask(&emacs, RenderCommand::Window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(FRAME) }));
-    ask(&emacs, RenderCommand::Window(WindowCommand::RealizeFrame {
+    ask(&emacs, RenderCommand::Window(WindowCommand::RealizeFrame { version: crate::thread_comm::SizeVersion::default(),
         frame: FrameRef::Frame(FRAME + 1), width: 640, height: 480, title: "replacement".into(),
         adopt_primary: false, request: None,
     }));

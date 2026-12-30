@@ -32,7 +32,7 @@ pub enum HostEvent {
     /// (`InputDelivery::ingress`): the command step reading it claims it.
     NativeKey(CommandEvent, romacs_display_protocol::frame_time::EventTime),
     /// The frame was resized, or its device scale changed; the read redisplays and keeps waiting.
-    Resize { width: u32, height: u32, scale: f32 },
+    Resize { stamp: u64, width: u32, height: u32, scale: f32 },
     /// The frame is gone: the read signals `quit` so every level unwinds.
     Closed,
     /// An exit hook is already running and no prompt can be answered.
@@ -89,7 +89,7 @@ pub trait HostInput {
     ///
     /// # Errors
     /// Returns an error if the host cannot lay out or publish the peer.
-    fn redisplay_peer(&mut self, _frame: romacs_layout_input::FrameSnapshot, _title: Option<String>, _accepted: crate::DisplayAcceptance) -> Result<std::rc::Rc<[crate::WindowEnd]>> {
+    fn redisplay_peer(&mut self, _root: crate::NativeRoot, _frame: romacs_layout_input::FrameSnapshot, _title: Option<String>, _accepted: crate::DisplayAcceptance) -> Result<std::rc::Rc<[crate::WindowEnd]>> {
         Ok(std::rc::Rc::default())
     }
     /// The read that begins asks with the prompt numbered PROMPT, None
@@ -205,7 +205,7 @@ pub enum NativeWindow {
     /// Whether the window shows.
     Query,
     /// Show it, made anew at this size when it was closed, and ask for the focus.
-    Show { width: u32, height: u32 },
+    Show { width: u32, height: u32, stamp: u64 },
     /// Close it and keep the session.
     Hide,
 }
@@ -536,7 +536,7 @@ fn wait<'b>(m: &mut Mx<'_, 'b, Vm>, mut gc: Gc<'_, 'b>, display: bool) -> Result
         m.leaf((), |vm, ()| if vm.take_debug_event() { vm.poll_quit() } else { Ok(()) })?;
         let (resize, done) = m.leaf((), next_event)?;
         if let Some((frame, width, height)) = resize {
-            crate::command_loop::non_command_scope(m, gc.by_ref(), |m, gc| threaded::resize(m, gc, (frame, width, height)))?;
+            crate::command_loop::non_command_scope(m, gc.by_ref(), |m, gc| threaded::resize(m, gc, (frame, width, height), false))?;
             redraw = true;
         }
         if done {
@@ -664,9 +664,9 @@ fn next_event(vm: &mut Vm, (): ()) -> Result<(Option<crate::threaded::Resize>, b
         return Ok((None, false));
     }
     Ok(match event {
-        HostEvent::Resize { width, height, scale } => {
-            vm.set_root_scale(frame.unwrap_or_else(|| vm.selected_root_id()), scale);
-            (Some((frame, width, height)), false)
+        HostEvent::Resize { stamp, width, height, scale } => {
+            let id = frame.unwrap_or_else(|| vm.selected_root_id());
+            (vm.admit_resize(id, scale, stamp).then_some((id, width, height)), false)
         }
         // A completed background command ends the wait as a timeout does:
         // Lisp may run its callback between commands
@@ -715,7 +715,8 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
     let (event, frame) = vm.ui.restore_keyboard(waited)?;
     // kbd_buffer_get_event: a key from a frame neither the last event's
     // nor selected is read after the `switch-frame' event it brings.
-    if let (HostEvent::Key(_) | HostEvent::NativeKey(..), Some(id)) = (&event, frame)
+    if let (HostEvent::Key(key) | HostEvent::NativeKey(key, _), Some(id)) = (&event, frame)
+        && !key.is_drop()
         && let Some(switch) = vm.note_event_frame(id)
     {
         vm.ui.deferred_key = Some((event, id));

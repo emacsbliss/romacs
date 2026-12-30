@@ -57,6 +57,12 @@ use romacs_display_protocol::px;
 /// Make an RGBA raster resident as image `image`, the way a finished
 /// off-thread decode arrives.
 fn upload_test_image(renderer: &mut WgpuRenderer, image: u32, (width, height): (u32, u32), rgba: Vec<u8>) {
+    let decoded = test_raster(width, height, rgba);
+    renderer.upload_semantic_image(ImageId::new(image), &decoded);
+    assert!(renderer.is_image_ready(ImageId::new(image)), "test image must be resident");
+}
+
+fn test_raster(width: u32, height: u32, rgba: Vec<u8>) -> romacs_renderer_wgpu::image_cache::SemanticImageDecoded {
     let geometry = ImageRealization::default().resolve_geometry(
         ImageSizeSpec::default(),
         romacs_display_protocol::ImageNativeExtent::new(width, height),
@@ -68,9 +74,17 @@ fn upload_test_image(renderer: &mut WgpuRenderer, image: u32, (width, height): (
         romacs_display_protocol::ImageMaskKind::None,
         romacs_display_protocol::ImageEmbeddedMetadata::default(),
     );
-    let decoded = romacs_renderer_wgpu::image_cache::SemanticImageDecoded { metadata, geometry, data: rgba };
-    renderer.upload_semantic_image(ImageId::new(image), &decoded);
-    assert!(renderer.is_image_ready(ImageId::new(image)), "test image must be resident");
+    romacs_renderer_wgpu::image_cache::SemanticImageDecoded { metadata, geometry, data: rgba }
+}
+
+#[test]
+fn a_raster_wider_than_the_device_limit_is_refused_before_texture_creation() {
+    let mut h = try_harness().expect("offscreen texture admission needs an adapter");
+    let width = h.renderer.device().limits().max_texture_dimension_2d + 1;
+    let decoded = test_raster(width, 1, vec![255; width as usize * 4]);
+    let id = ImageId::new(17);
+    h.renderer.upload_semantic_image(id, &decoded);
+    assert!(!h.renderer.is_image_ready(id));
 }
 
 struct Harness {

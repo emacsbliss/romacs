@@ -201,7 +201,7 @@ impl CommandLoop<'_> {
         if live && (key.is_some() || timers::ends_idle(&event, Some(&self.previous.frame.snapshot))) { vm.timer_stop_idle(); }
         let command_start = Instant::now();
         if live && roots::handles_window_event(&event) {
-            return self.run_hook(vm, |vm, _| roots::window_event(vm, &event, root));
+            return self.run_hook(vm, |vm, _| roots::window_event(vm, &event, root, host));
         }
         // A click on the tab bar runs its binding there and then; a
         // window's press, a pane header's among them, ends in its release.
@@ -322,7 +322,7 @@ mod tests {
         queue(&host).extend([true, false].map(|focused| InputEvent::WindowFocus { focused, emacs_frame_id: root }));
         let next = |vm: &mut Vm| {
             let event = queue(&host).pop_front().unwrap();
-            roots::window_event(vm, &event, root)
+            roots::window_event(vm, &event, root, &host)
         };
         let error = next(&mut vm).unwrap_err();
         assert!(error.to_lowercase().contains("quit"), "{error}");

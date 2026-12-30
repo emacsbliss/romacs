@@ -2,14 +2,17 @@
 
 pub(crate) mod binding;
 pub(crate) mod edits;
+pub(crate) mod images;
 pub(crate) mod keys;
 pub(crate) mod links;
 pub(crate) mod passthrough;
+pub(crate) mod pictures;
 pub(crate) mod sideband;
 pub(crate) mod style;
 pub(crate) mod viewport;
 
 pub use edits::{TerminalBatch, TerminalDelta, TerminalEdit, TerminalPublication};
+pub use images::{TerminalImageCell, TerminalImageKey, TerminalImages, TerminalRaster, TerminalSize};
 pub use sideband::{
     TerminalCommand, TerminalLinkRun, TerminalNotification, TerminalProgramState, TerminalProgramStatus, TerminalProgress,
     TerminalProgressState, TerminalResume, TerminalSideband,
@@ -54,13 +57,35 @@ impl TerminalInputState {
     }
 }
 
+/// Scrollback rows retained by the primary grid.
+pub const TERMINAL_HISTORY: usize = 10_000;
+
+/// Bound Alacritty's two visible grids and its full-width scrollback. At
+/// 24 bytes per cell these budgets allow 48 MiB for both screens together
+/// and 384 MiB for a full history, excluding attachments and row metadata.
+///
+/// # Errors
+/// Returns an error for an empty, one-column or over-budget terminal.
+pub fn check_terminal_size(columns: u16, rows: u16) -> Result<(), &'static str> {
+    const SCREEN_CELLS: usize = 1 << 20;
+    const HISTORY_CELLS: usize = 1 << 24;
+    if columns < 2 || rows == 0 {
+        return Err("Terminal dimensions require at least two columns and one row");
+    }
+    let columns = usize::from(columns);
+    if columns * usize::from(rows) > SCREEN_CELLS || columns * TERMINAL_HISTORY > HISTORY_CELLS {
+        return Err("Terminal grid exceeds its cell budget");
+    }
+    Ok(())
+}
+
 /// Per-evaluator native terminal service. Calls must not evaluate Lisp.
 pub trait TerminalHost {
-    /// Start a terminal running SHELL in DIRECTORY with COLUMNS by ROWS.
+    /// Start a terminal of SIZE running SHELL in DIRECTORY.
     ///
     /// # Errors
     /// Returns an error if dimensions are invalid or spawning the helper fails.
-    fn create(&mut self, shell: &str, directory: &str, columns: u16, rows: u16) -> Result<u64, String>;
+    fn create(&mut self, shell: &str, directory: &str, size: TerminalSize) -> Result<u64, String>;
 
     /// Adopt a terminal running behind its helper's control socket (and optional PTY master).
     ///
@@ -70,8 +95,7 @@ pub trait TerminalHost {
         &mut self,
         _control: std::os::fd::OwnedFd,
         _pty: Option<std::os::fd::OwnedFd>,
-        _columns: u16,
-        _rows: u16,
+        _size: TerminalSize,
     ) -> Result<u64, String> {
         Err("This terminal host adopts no helper process".into())
     }
@@ -95,11 +119,11 @@ pub trait TerminalHost {
         Ok(true)
     }
 
-    /// Resize SESSION's PTY to COLUMNS by ROWS.
+    /// Resize SESSION's PTY to SIZE.
     ///
     /// # Errors
     /// Returns an error if SESSION is unknown or dimensions are invalid.
-    fn resize(&mut self, session: u64, columns: u16, rows: u16) -> Result<(), String>;
+    fn resize(&mut self, session: u64, size: TerminalSize) -> Result<(), String>;
 
     /// Snapshot SESSION's lightweight input state.
     ///

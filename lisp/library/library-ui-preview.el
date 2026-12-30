@@ -90,9 +90,19 @@ the notes' titles.")
 
 (defconst library-ui-preview-whole 7 "The lines a card tells of an item on, when WHOLE.")
 
+(defun library-ui-preview--title (title icon width whole)
+  "Head lines for TITLE with ICON in WIDTH columns.  A fixed WHOLE card has one."
+  (let* ((room (max 8 (- width 3)))
+         (cut (and (not whole) (romacs--string-cut title room)))
+         (split (and cut (string-match-p " [^ ]*\\'" (substring title 0 (1+ cut))))))
+    (list (romacs-ui-card-head (if split (substring title 0 split) (romacs-truncate title room))
+                               :look 'accent :icon (unless (string-empty-p icon) icon))
+          (and split (romacs-ui-card-head (romacs-truncate (substring title (1+ split)) room)
+                                         :look 'accent :icon (unless (string-empty-p icon) " "))))))
+
 (defun library-ui-preview-lines (item width commands &optional whole)
   "What to tell of ITEM, lines WIDTH columns wide at most: its title first and
-last the keys, here, of COMMANDS, as `romacs-key-hints' has them.  WHOLE is
+last the keys of COMMANDS, if any, as `romacs-key-hints' has them.  WHOLE is
 to say as well what there is not, so that every item takes as many lines."
   (let* ((progress (if (and whole (plist-get item :done)) 1.0 (library-ui--progress item)))
          (place (or (library-ui-preview--place item)
@@ -103,17 +113,16 @@ to say as well what there is not, so that every item takes as many lines."
                     (and whole (library-ui--muted "No notes or cards"))))
          (icon (library-ui--icon (plist-get item :type))))
     (delq nil
-          (list (romacs-ui-card-head (romacs-truncate (plist-get item :title) (max 8 (- width 3)))
-                                     :look 'accent :icon (unless (string-empty-p icon) icon))
-                fields
-                (and place (romacs-truncate place width))
-                (and progress (romacs-ui-progress progress (library-ui-drawn-width width)))
-                links
-                ;; A bar of nothing read would be one more rule: its room is here.
-                (and whole (not progress) "")
-                ;; The bar parts the keys from the rest as well.
-                (and (or links (not progress)) (romacs-ui-rule :width (library-ui-drawn-width width)))
-                (romacs-key-hints commands 'romacs-ui-card-note (max 20 width))))))
+          (append (library-ui-preview--title (plist-get item :title) icon width whole)
+                  (list fields
+                        (and place (romacs-truncate place width))
+                        (and progress (romacs-ui-progress progress (library-ui-drawn-width width)))
+                        links
+                        ;; A bar of nothing read would be one more rule: its room is here.
+                        (and whole (not progress) "")
+                        ;; The bar parts the keys from the rest as well.
+                        (and commands (or links (not progress)) (romacs-ui-rule :width (library-ui-drawn-width width)))
+                        (and commands (romacs-key-hints commands 'romacs-ui-card-note (max 20 width))))))))
 
 (defconst library-ui-preview--ends 12 "The pixels over the text of the card, and under it.")
 

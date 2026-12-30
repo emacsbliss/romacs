@@ -589,7 +589,8 @@ for has redisplay draw them again."
     ;; Inserting with an empty description produces an autolink.
     (goto-char (point-max))
     (let ((answers '("https://bare.example" "")))
-      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
         (romacs-markdown-insert-link)))
     (should (string-suffix-p "<https://bare.example>" (buffer-string))))
   ;; Active region becomes the default description.
@@ -598,7 +599,8 @@ for has redisplay draw them again."
     (let ((answers '("https://docs.example" "manual")))
       (set-mark (match-beginning 0))
       (activate-mark)
-      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
         (romacs-markdown-insert-link)))
     (should (equal (buffer-string) "Open [manual](https://docs.example) now.\n")))
   ;; In read-only view mode, C-c C-l inspects (or copies with prefix) instead of editing.
@@ -671,13 +673,15 @@ for has redisplay draw them again."
     (should (equal (buffer-string) "Read [show `]` here](https://example.test).\n")))
   (romacs-markdown-mode-tests--with ""
     (let ((answers '("new.txt" "")))
-      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
         (romacs-markdown-insert-link)))
     (should (equal (buffer-string) "[new.txt](new.txt)"))
     (should (= (length (romacs-markdown-links-in-string (buffer-string))) 1)))
   (romacs-markdown-mode-tests--with ""
     (let ((answers '("https://x.test" "a ] b")))
-      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'read-string) (lambda (&rest _) (pop answers))))
         (romacs-markdown-insert-link)))
     (should (equal (buffer-string) "[a \\] b](https://x.test)"))
     (should (= (length (romacs-markdown-links-in-string (buffer-string))) 1)))

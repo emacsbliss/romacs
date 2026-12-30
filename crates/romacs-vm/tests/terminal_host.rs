@@ -1,5 +1,7 @@
 #[path = "support/cells.rs"]
 mod cells;
+#[path = "terminal_host/images.rs"]
+mod images;
 use romacs_vm::{
     TerminalBatch, TerminalColor, TerminalCursorShape, TerminalDelta, TerminalEdit, TerminalHost,
     TerminalInputState, TerminalPublication, TerminalSideband, TerminalStyle, TerminalStyleRun, TerminalUnderline, Vm,
@@ -37,10 +39,10 @@ impl FakeTerm {
             cwd: self.cwd.clone(),
             bell: self.bell,
             clipboard: self.clipboard.clone(),
-            sideband: TerminalSideband::default(), grids: vec![TerminalDelta {
+            sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 0..0, text: self.text.clone() }],
                 keep_styles: 0..0,
-                styles: self.styles.clone(), links: Vec::new(),
+                styles: self.styles.clone(), links: Vec::new(), images: Vec::new(),
                 cursor_byte: self.cursor_byte,
                 screen_start_byte: self.screen_start_byte,
                 alternate_screen: self.input.alternate_screen,
@@ -59,13 +61,19 @@ struct State {
     closed: Vec<u64>,
     publication_reads: usize,
     pending: bool,
+    last_size: romacs_vm::TerminalSize,
     resized: Vec<(u16, u16)>,
 }
 
 impl TerminalHost for Host {
-    fn create(&mut self, _: &str, _: &str, _: u16, _: u16) -> Result<u64, String> { Ok(1) }
+    fn create(&mut self, _: &str, _: &str, _: romacs_vm::TerminalSize) -> Result<u64, String> { Ok(1) }
     fn send(&mut self, _: u64, bytes: &[u8]) -> Result<(), String> { self.0.borrow_mut().sent.push(bytes.to_vec()); Ok(()) }
-    fn resize(&mut self, _: u64, columns: u16, rows: u16) -> Result<(), String> { self.0.borrow_mut().resized.push((columns, rows)); Ok(()) }
+    fn resize(&mut self, _: u64, size: romacs_vm::TerminalSize) -> Result<(), String> {
+        let mut state = self.0.borrow_mut();
+        state.last_size = size;
+        state.resized.push((size.columns, size.rows));
+        Ok(())
+    }
     fn input_state(&mut self, _: u64) -> Result<TerminalInputState, String> { Ok(self.0.borrow().screen.input) }
     fn changed_sessions(&mut self) -> Vec<u64> { if std::mem::take(&mut self.0.borrow_mut().pending) { vec![1] } else { vec![] } }
     fn publication(&mut self, _: u64) -> Result<TerminalPublication, String> {
@@ -113,6 +121,7 @@ fn setup() -> (Vm, Rc<RefCell<State>>) {
         closed: vec![],
         publication_reads: 0,
         pending: false,
+        last_size: romacs_vm::TerminalSize::default(),
         resized: vec![],
     }));
     let mut vm = Vm::new();
@@ -145,10 +154,10 @@ fn output_updates_only_owned_buffer_and_survives_moving_gc() {
             cwd: None,
             bell: 0,
             clipboard: None,
-            sideband: TerminalSideband::default(), grids: vec![TerminalDelta {
+            sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 9..9, text: "\nTAIL".into() }],
                 keep_styles: 0..9,
-                styles: Vec::new(), links: Vec::new(),
+                styles: Vec::new(), links: Vec::new(), images: Vec::new(),
                 cursor_byte: 14,
                 screen_start_byte: 0,
                 alternate_screen: false,
@@ -222,14 +231,14 @@ fn full_scrollback_keeps_positions_on_retained_lines() {
                 cwd: None,
                 bell: 0,
                 clipboard: None,
-                sideband: TerminalSideband::default(), grids: vec![TerminalDelta {
+                sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: vec![TerminalDelta {
                     alternate_screen: false,
                     edits: vec![
                         TerminalEdit { bytes: 0..trim_bytes, text: String::new() },
                         TerminalEdit { bytes: old_len..old_len, text: appended },
                     ],
                     keep_styles: trim_bytes..old_len,
-                    styles: Vec::new(), links: Vec::new(),
+                    styles: Vec::new(), links: Vec::new(), images: Vec::new(),
                     cursor_byte: len,
                     screen_start_byte: len,
                 }],
@@ -280,7 +289,7 @@ fn alternate_round_trip_keeps_buffer_identity_and_primary_view() {
         cwd: None,
         bell: 0,
         clipboard: None,
-        sideband: TerminalSideband::default(),
+        sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(),
         grids,
     };
     {
@@ -290,7 +299,7 @@ fn alternate_round_trip_keeps_buffer_identity_and_primary_view() {
             edits: vec![TerminalEdit { bytes: 0..0, text: "ALT".into() }],
             keep_styles: 0..0,
             styles: Vec::new(),
-            links: Vec::new(),
+            links: Vec::new(), images: Vec::new(),
             cursor_byte: 3,
             screen_start_byte: 0,
             alternate_screen: true,
@@ -422,9 +431,9 @@ fn terminal_sessions_keep_independent_buffers_and_close_ownership() {
         reads: Rc<RefCell<Vec<u64>>>,
     }
     impl TerminalHost for Sessions {
-        fn create(&mut self, _: &str, _: &str, _: u16, _: u16) -> Result<u64, String> { self.next += 1; Ok(self.next) }
+        fn create(&mut self, _: &str, _: &str, _: romacs_vm::TerminalSize) -> Result<u64, String> { self.next += 1; Ok(self.next) }
         fn send(&mut self, _: u64, _: &[u8]) -> Result<(), String> { Ok(()) }
-        fn resize(&mut self, _: u64, _: u16, _: u16) -> Result<(), String> { Ok(()) }
+        fn resize(&mut self, _: u64, _: romacs_vm::TerminalSize) -> Result<(), String> { Ok(()) }
         fn input_state(&mut self, id: u64) -> Result<TerminalInputState, String> { Ok(self.values.borrow()[usize::try_from(id).unwrap() - 1].input) }
         fn changed_sessions(&mut self) -> Vec<u64> { std::mem::take(&mut *self.pending.borrow_mut()) }
         fn publication(&mut self, id: u64) -> Result<TerminalPublication, String> {
@@ -681,20 +690,10 @@ fn a_grown_mini_window_never_resizes_the_pty() {
     assert_eq!(state.borrow().resized, vec![(80, 28)], "MINI_WINDOW_GROWTH_MUST_NOT_RESIZE_THE_PTY");
 }
 
-struct Pgtk;
-impl romacs_vm::DisplayHost for Pgtk {
-    fn window_system(&self) -> &'static str { "pgtk" }
-    fn display_name(&self) -> String { String::new() }
-    fn list_fonts(&mut self, _: &romacs_vm::FontQuery) -> Vec<romacs_vm::FontEntity> { vec![] }
-    fn font_families(&mut self) -> Vec<String> { vec![] }
-    fn open_font(&mut self, _: &romacs_vm::FontEntity, _: i64) -> Option<romacs_vm::OpenedFont> { None }
-    fn char_font(&mut self, _: &romacs_vm::FaceFont, _: char) -> Option<(romacs_vm::OpenedFont, u32)> { None }
-}
-
 #[test]
 fn the_pty_excludes_the_bottom_divider() {
     let (mut vm, state) = setup();
-    vm.set_display_host(Some(Box::new(Pgtk)));
+    vm.set_display_host(Some(Box::new(images::Pgtk::default())));
     assert!(vm.open_display());
     vm.eval_source("(modify-frame-parameters nil '((right-divider-width . 6) (bottom-divider-width . 6) (internal-border-width . 6)))").unwrap();
     publish(&mut vm);
@@ -722,7 +721,7 @@ impl romacs_vm::HostInput for Frames {
 #[test]
 fn a_terminal_fills_a_frame_that_borrows_its_minibuffer() {
     let (mut vm, state) = setup();
-    vm.set_display_host(Some(Box::new(Pgtk)));
+    vm.set_display_host(Some(Box::new(images::Pgtk::default())));
     assert!(vm.open_display());
     vm.set_host_input(Some(Box::new(Frames)));
     vm.eval_source("(select-frame (romacs--create-frame (list (cons 'minibuffer (minibuffer-window))))) (set-window-buffer (selected-window) terminal-buffer)").unwrap();
@@ -730,6 +729,32 @@ fn a_terminal_fills_a_frame_that_borrows_its_minibuffer() {
     let body = eval(&mut vm, "(list (window-body-width) (window-body-height))");
     let (columns, rows) = *state.borrow().resized.last().unwrap();
     assert_eq!(format!("({columns} {rows})"), body, "THE_PTY_FILLS_THE_BODY");
+}
+
+#[test]
+fn oversized_provisional_frame_keeps_the_pty_until_native_resize() {
+    let (mut vm, state) = setup();
+    publish(&mut vm);
+    vm.eval_source("(set-frame-size nil 2000000 2000000 t)").unwrap();
+    let (width, height) = vm.host_size(vm.selected_root_id()).unwrap();
+    assert_eq!((width, height), (2_000_000, 2_000_000));
+    vm.frame_snapshot(width, height).unwrap();
+    assert_eq!(state.borrow().resized, [(80, 28)]);
+    vm.set_frame_geometry(1000, 800, 20, 10).unwrap();
+    vm.frame_snapshot(1000, 800).unwrap();
+    assert_eq!(state.borrow().resized, [(80, 28), (100, 38)]);
+}
+
+#[test]
+fn pty_budget_includes_scrollback_and_rows_grown_at_the_old_width() {
+    let (mut vm, state) = setup();
+    // Each final visible grid fits. The second width would expand all
+    // history, and growing the third height first would overflow the screen.
+    for (width, height) in [(12_800, 600), (20_000, 600), (800, 20_520), (800, 600)] {
+        vm.set_frame_geometry(width, height, 20, 10).unwrap();
+        vm.frame_snapshot(width, height).unwrap();
+    }
+    assert_eq!(state.borrow().resized, [(1280, 28), (80, 28)]);
 }
 
 #[test]
@@ -1057,10 +1082,10 @@ fn indirect_clone_view_and_window_track_dormant_resize() {
             cwd: None,
             bell: 0,
             clipboard: None,
-            sideband: TerminalSideband::default(), grids: vec![TerminalDelta {
+            sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 0..0, text: "VIM".into() }],
                 keep_styles: 0..0,
-                styles: Vec::new(), links: Vec::new(),
+                styles: Vec::new(), links: Vec::new(), images: Vec::new(),
                 cursor_byte: 3,
                 screen_start_byte: 0,
                 alternate_screen: true,
@@ -1084,10 +1109,10 @@ fn indirect_clone_view_and_window_track_dormant_resize() {
             cwd: None,
             bell: 0,
             clipboard: None,
-            sideband: TerminalSideband::default(), grids: vec![TerminalDelta {
+            sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 0..0, text: "prefix1\nprefix2\n".into() }],
                 keep_styles: 0..0,
-                styles: Vec::new(), links: Vec::new(),
+                styles: Vec::new(), links: Vec::new(), images: Vec::new(),
                 cursor_byte: 39,
                 screen_start_byte: 0,
                 alternate_screen: false,
@@ -1112,7 +1137,7 @@ fn indirect_clone_view_and_window_track_dormant_resize() {
             cwd: None,
             bell: 0,
             clipboard: None,
-            sideband: TerminalSideband::default(), grids: Vec::new(),
+            sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: Vec::new(),
         });
         s.pending = true;
     }
@@ -1158,10 +1183,10 @@ fn killing_indirect_clone_on_alternate_screen_detaches_its_annotations() {
             cwd: None,
             bell: 0,
             clipboard: None,
-            sideband: TerminalSideband::default(), grids: vec![TerminalDelta {
+            sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 0..0, text: "VIM".into() }],
                 keep_styles: 0..0,
-                styles: Vec::new(), links: Vec::new(),
+                styles: Vec::new(), links: Vec::new(), images: Vec::new(),
                 cursor_byte: 3,
                 screen_start_byte: 0,
                 alternate_screen: true,
@@ -1192,7 +1217,7 @@ fn killing_indirect_clone_on_alternate_screen_detaches_its_annotations() {
             cwd: None,
             bell: 0,
             clipboard: None,
-            sideband: TerminalSideband::default(), grids: Vec::new(),
+            sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: Vec::new(),
         });
         s.pending = true;
     }

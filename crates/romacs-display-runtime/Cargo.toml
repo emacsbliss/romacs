@@ -27,6 +27,7 @@ strum.workspace = true
 enumset.workspace = true
 enum-map.workspace = true
 thiserror.workspace = true
+rustix = { workspace = true, features = ["system"] }
 tempfile.workspace = true
 
 # Thread communication

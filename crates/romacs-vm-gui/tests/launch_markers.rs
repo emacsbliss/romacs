@@ -83,7 +83,7 @@ fn the_terminal_shell_inherits_no_launch_marker() {
         return;
     }
     let mut service = Service::new();
-    let id = service.create("/bin/sh", "/", 200, 60).unwrap();
+    let id = service.create("/bin/sh", "/", romacs_vm::TerminalSize { columns: 200, rows: 60, cell_width: 8, cell_height: 16 }).unwrap();
     service.send(id, b"stty -echo; env | grep ^ROMACS_; exit\n").unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
     let text = loop {

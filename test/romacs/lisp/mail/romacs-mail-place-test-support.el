@@ -11,7 +11,8 @@
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-identity-tests))
+  (require 'romacs-mail-daemon-test-support)
+  (require 'romacs-mail-desktop-test-support))
 (require 'romacs-editing-style)
 
 (defconst romacs-mail-place-tests--twins '(("100" "one" "One") ("160" "two" "Two"))
