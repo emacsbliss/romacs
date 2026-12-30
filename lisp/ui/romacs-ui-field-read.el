@@ -50,12 +50,27 @@ each, WINDOW being the one whose field that is over; or nil.")
   "Whether the field of WINDOW, which shows this buffer, is typed in."
   (and window (assq window romacs-ui-field-readings) t))
 
+(defun romacs-ui-field--drawer (window)
+  "The field at the top of WINDOW, in its drawer even as its rows scroll."
+  (when-let* ((block (get-text-property (point-min) 'romacs-block))
+              (boxes (if (eq (car block) 'romacs-block) (list block) block))
+              (body (window-edges window t nil t))
+              (top (apply #'+ (cadr body) (mapcar (lambda (box) (cadr (romacs-ui-box--pads box))) boxes))))
+    (romacs-ui-box--bounds boxes body (cons top (window-default-line-height window))
+                           (frame-char-width (window-frame window)))))
+
 (defun romacs-ui-field-place (window)
-  "Where the field at the top of WINDOW's buffer is, or nil if out of sight:
-a `romacs-complete-position'."
+  "The place for input over WINDOW's field in root pixels, nil if out of sight."
   (when (window-live-p window)
     (with-current-buffer (window-buffer window)
-      (when-let* (((< (point-min) (point-max))) (place (romacs-ui-box-place (point-min) window)))
+      (when-let* (((< (point-min) (point-max)))
+                  (frame (window-frame window))
+                  (place (if (eq (frame-parameter frame 'romacs-popup-kind) 'drawer)
+                             (romacs-ui-field--drawer window)
+                           (romacs-ui-box-place (point-min) window))))
+        (when (frame-parent frame)
+          (pcase-let ((`(,x . ,y) (frame-position frame)))
+            (setq place (cons (+ x (car place)) (cons (+ y (cadr place)) (cddr place))))))
         `(,@place ,(romacs-ui-space 'l))))))
 
 (defvar-local romacs-ui-field-reach-function nil
@@ -92,7 +107,10 @@ line; nil without that, and while another prompt is over it."
   (when-let* ((active (active-minibuffer-window)) (minibuffer (window-buffer active))
               ((eq (selected-window) (car (rassq minibuffer romacs-ui-field-readings)))))
     (with-current-buffer minibuffer
-      (romacs-key-hints-after " " (romacs-ui-field--ask :keys) face))))
+      (let ((lead (if (eq (frame-parameter (window-frame (selected-window)) 'romacs-popup-kind) 'drawer)
+                      (propertize " " 'display `(space :width (,(romacs-ui-space 'l))))
+                    " ")))
+        (romacs-key-hints-after lead (romacs-ui-field--ask :keys) face)))))
 
 ;;;; How it is drawn
 
@@ -288,15 +306,20 @@ hook: that runs for a window that only moved too, and for no mere selection."
          (draw (lambda ()
                  (when (buffer-live-p minibuffer)
                    (with-current-buffer minibuffer (romacs-ui-field-draw-room)))))
+         (moved (lambda (frame kind)
+                  (when (and (eq kind 'drawer) (eq window (frame-root-window frame)))
+                    (romacs-ui-field--zoomed minibuffer window))))
          (zoomed (lambda ()
                    (when (and (window-live-p window) (eq (current-buffer) (window-buffer window)))
                      (run-at-time 0 nil #'romacs-ui-field--zoomed minibuffer window)))))
     (add-hook 'window-configuration-change-hook clear -90)
     (add-hook 'window-configuration-change-hook draw 90)
+    (add-hook 'romacs-floater-show-functions moved)
     (add-hook 'text-scale-mode-hook zoomed)
     (lambda ()
       (remove-hook 'window-configuration-change-hook clear)
       (remove-hook 'window-configuration-change-hook draw)
+      (remove-hook 'romacs-floater-show-functions moved)
       (remove-hook 'text-scale-mode-hook zoomed))))
 
 ;;;; Typing

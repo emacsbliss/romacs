@@ -138,7 +138,7 @@ Its popup description, lower-cased as a hint reads, else words from its name."
           text)
       (romacs-key-hint--derived command))))
 
-(defconst romacs-key-hint--names '(("<backtab>" . "S-TAB"))
+(defconst romacs-key-hint--names '(("<backtab>" . "S-TAB") ("<escape>" . "ESC"))
   "Function keys `key-description' names as no keyboard is labelled, and
 the names a hint shows for them.")
 
