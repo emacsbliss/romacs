@@ -159,7 +159,8 @@
 (defvar-local rmc--card nil
   "What this buffer's card says, (HELP KEY PAGE SAY): a string or the choices,
 the key that turns its pages, the page shown, and a function that says the
-question, alone with a non-nil argument, else with its keys.")
+question, alone with a non-nil argument, else with its keys, where it owns
+the prompt.")
 
 (defun rmc--card-p ()
   "Whether help shows in a card: on a display with layers."
@@ -252,8 +253,8 @@ neither side has two rows clear of PROMPT, the card goes over PROMPT."
 (defun rmc--draw-card (buffer)
   "Show BUFFER's `rmc--card' by the question, at least as wide.
 It goes below where it fits or where there is no more room above, and
-hides where it has no room (`rmc--card-place').  The question is said
-alone first, for its keys are in the card and its box is what is left."
+hides where it has no room (`rmc--card-place').  A question in the prompt is
+said alone first: its keys are in the card, and its box is what is left."
   (unless (romacs-popup-kind-p 'card buffer) (funcall (nth 3 (buffer-local-value 'rmc--card buffer)) t))
   (pcase-let*
       ((`(,help ,key ,page) (buffer-local-value 'rmc--card buffer))
@@ -381,8 +382,8 @@ A card is shown once the question is, for its place is by it, and
                    (funcall show)))
       (funcall read))))
 
-(defun rmc--question (prompt choices &optional alone most)
-  "PROMPT and, unless ALONE, the keys of CHOICES and of the help.
+(defun rmc--question (prompt choices &optional most)
+  "PROMPT and the keys of CHOICES and of the help.
 With MOST, only the first MOST of CHOICES and a mark that more follow.
 A row ends between two choices: a key stays with its name."
   (let* ((question (string-trim-right prompt))
@@ -392,25 +393,19 @@ A row ends between two choices: a key stays with its name."
          (say (lambda (choice)
                 (concat (propertize (key-description (vector (car choice))) 'face key) stay (funcall plain (cadr choice))))))
     (add-face-text-property 0 (length question) 'minibuffer-prompt t question)
-    (if alone question
-      (concat question
-              (propertize (concat "  " (string-join `(,@(mapcar say (if most (take most choices) choices))
-                                                      ,@(and most (length> choices most) (list (funcall plain "…")))
-                                                      ,(funcall say (list (rmc--help-key choices) "help")))
-                                                    (concat stay (funcall plain "·") " ")))
-                          'rmc-keys t)))))
+    (concat question
+            (propertize (concat "  " (string-join `(,@(mapcar say (if most (take most choices) choices))
+                                                    ,@(and most (length> choices most) (list (funcall plain "…")))
+                                                    ,(funcall say (list (rmc--help-key choices) "help")))
+                                                  (concat stay (funcall plain "·") " ")))
+                        'rmc-keys t))))
 
-(defun rmc--toast-question (prompt choices alone)
-  "What `rmc--question' says, with as many of CHOICES as a toast has rows for.
-ALONE, it is as wide as with them: its toast stays where it is."
-  (let* ((columns (nth 4 (romacs-layer--toast-area)))
-         (rows (lambda (text) (rmc--card-rows text columns)))
-         (said (cl-loop for most downfrom (length choices)
-                        for text = (rmc--question prompt choices nil most)
-                        when (or (= most 0) (not (length> (funcall rows text) romacs-layer-toast-lines))) return text)))
-    (if (not alone) said
-      (string-pad (rmc--question prompt choices t)
-                  (apply #'max (mapcar #'romacs-layer--toast-width (funcall rows said)))))))
+(defun rmc--toast-question (prompt choices)
+  "What `rmc--question' says, with as many of CHOICES as a toast has rows for."
+  (let ((columns (nth 4 (romacs-layer--toast-area))))
+    (cl-loop for most downfrom (length choices)
+             for text = (rmc--question prompt choices most)
+             when (or (= most 0) (not (length> (rmc--card-rows text columns) romacs-layer-toast-lines))) return text)))
 
 ;;;###autoload
 (defun read-multiple-choice (prompt choices &optional help-string show-help
@@ -514,35 +509,25 @@ Usage example:
                (recursive-edit)))
            t)))
 
-(defun rmc--say-by-message ()
-  "A function that shows a text as the question the next key answers."
-  (let (asked)
-    (lambda (text)
-      ;; Asked anew, a question takes down the toast of the last one.
-      (unless (equal text asked)
-        (setq asked text)
-        (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
-      (message "%s" text)
-      ;; Its toast now, not at the next wait: the card goes by it.
-      ;; The echo area shows nothing while a minibuffer is active.
-      (cond ((and (> (minibuffer-depth) 0) (rmc--card-p)) (romacs-layer-toast text))
-            ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))))
-
 (defun rmc--ask-with-keys (prompt choices show help)
   "Ask PROMPT until a key of one of CHOICES is read, and return the key.
-SHOW shows the help, first of all with HELP (`rmc--with-help')."
-  (let* (answer wrong short (depth (minibuffer-depth)) (tell (rmc--say-by-message))
-         (say (lambda (alone)
-                (setq short alone)
-                ;; Not over a prompt that has come since.
-                (unless (> (minibuffer-depth) depth)
-                  (funcall tell (funcall (if (rmc--card-p) #'rmc--toast-question #'rmc--question)
-                                         (concat (and wrong "Invalid choice.  ") prompt) choices alone))))))
+SHOW shows the help, first of all with HELP (`rmc--with-help').  The
+question keeps its keys meanwhile: a toast that shrank could move."
+  (let (answer wrong asked)
     (unwind-protect
         (while (not answer)
-          ;; A card that opens says it itself.
-          (unless (and help (not short) (rmc--card-p)) (funcall say short))
-          (when help (funcall show say (eq help 'turn)))
+          (let ((text (funcall (if (rmc--card-p) #'rmc--toast-question #'rmc--question)
+                               (concat (and wrong "Invalid choice.  ") prompt) choices)))
+            ;; Asked anew, a question takes down the toast of the last one.
+            (unless (equal text asked)
+              (setq asked text)
+              (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
+            (message "%s" text)
+            ;; Its toast now, not at the next wait: the card goes by it.
+            ;; The echo area shows nothing while a minibuffer is active.
+            (cond ((and (> (minibuffer-depth) 0) (rmc--card-p)) (romacs-layer-toast text))
+                  ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))
+          (when help (funcall show #'ignore (eq help 'turn)))
           (setq help nil)
           (let ((key (rmc--read-key (append choices '((??))))))
             (cond ((null key))

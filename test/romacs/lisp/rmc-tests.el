@@ -111,15 +111,18 @@ whatever was typed, asked in between or closed by hand."
                          (list full "Which? typed" "Inner?  i in · ? help " (concat full "typed") "Which? typed" (concat full "typed")))))
       (dolist (key '([f9] [f10] [f11])) (define-key map key nil)))))
 
-(ert-deftest rmc-question-in-a-toast-keeps-its-help-key ()
-  "Choices a toast has no rows for go before `?', and alone it is as wide."
+(ert-deftest rmc-question-in-a-toast-keeps-its-keys ()
+  "Choices a toast has no rows for go before `?', and a card that opens
+leaves the question as it is, in the place it had."
   (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 370 200 35))))
-    (let* ((choices '((?s "save") (?d "discard") (?v "view") (?c "cancel")))
-           (said (rmc--toast-question "Lecture.org has changes. Close it?" choices nil))
-           (alone (rmc--toast-question "Αποθήκευση αλλαγών;" choices t)))
-      (should (equal (rmc-tests--plain said) "Lecture.org has changes. Close it?  s save · d discard · … · ? help"))
-      (should (equal (string-trim-right alone) "Αποθήκευση αλλαγών;"))
-      (should (> (string-width alone) 30)))))
+    (should (equal (rmc-tests--plain (rmc--toast-question "Lecture.org has changes. Close it?"
+                                                          '((?s "save") (?d "discard") (?v "view") (?c "cancel"))))
+                   "Lecture.org has changes. Close it?  s save · d discard · … · ? help")))
+  (let ((read-char-choice-use-read-key t) (question (symbol-function 'romacs-layer-question)) asked)
+    (cl-letf (((symbol-function 'romacs-layer-question) (lambda (text) (push text asked) (funcall question text))))
+      (rmc-tests--ask [?? ?? ?n] "Which?" rmc-tests--choices))
+    (should (equal (mapcar (lambda (text) (and text (rmc-tests--plain text))) (nreverse asked))
+                   '("Which?  a all · n none · ? help" nil)))))
 
 (ert-deftest rmc-card-pages-have-no-empty-edge ()
   (should (equal (rmc--card-pages '("" "a" "" "b" "c" "" "" "d" "e" "") 3)
