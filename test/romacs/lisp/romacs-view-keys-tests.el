@@ -57,6 +57,24 @@
   (should (= (romacs-view-keys--room 100 41 0) 8))
   (should (= (romacs-view-keys--room 85 19 18) 4)))
 
+;; Dired lost its menu key beside a visit's way back, and on a line of
+;; its own in a pane narrower than its keys.
+(ert-deftest romacs-view-keys-menu-key-stays-in-narrow-panes ()
+  (with-temp-buffer
+    (dired-mode)
+    (let ((width 0) (line 0))
+      (cl-letf (((symbol-function 'window-width) (lambda (&rest _) width))
+                ((symbol-function 'window-header-line-height) (lambda (&rest _) line))
+                ((symbol-function 'mode-line-window-selected-p) #'always))
+        (pcase-dolist (`(,columns ,below ,back ,limit)
+                       '((65 0 "C-c C-c back  " 20) (41 0 "C-c C-c back  " 10) (32 0 "C-c C-c back  " 10)
+                         (65 0 nil 30) (32 25 nil 32) (41 25 nil 41)))
+          (setq width columns line below)
+          (setq-local romacs-pane-header-return back)
+          (let ((keys (romacs-view-keys--header)))
+            (should (string-suffix-p "? keys" keys))
+            (should (<= (string-width keys) limit))))))))
+
 (ert-deftest romacs-view-keys-compile-actions-follow-output ()
   (with-temp-buffer
     (compilation-mode)
