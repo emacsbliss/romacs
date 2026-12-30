@@ -630,16 +630,15 @@ def check_indicators(args, output, report, env, process, state, keys, glyphs):
     report['checks'].append({'name': [first, last, left_edge], 'right_start': right_start})
     # A name too long for the header: cut in its middle, nothing overlapping.
     keys('-k', 'F9')
-    scenes.wait(lambda: '...' in bar() and 'middle.el' in bar(), args.timeout, 'long name cut in its middle', process)
+    scenes.wait(lambda: '…' in bar() and 'middle.el' in bar(), args.timeout, 'long name cut in its middle', process)
     time.sleep(.5)
     scenes.shot(output / 'long-name.png', env, report)
     zones('middle.el', setup)
     report['captures'].append({'name': 'long-name', 'bar': bar()})
     # The compilation buffer selected: its process state.
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', 'o')
-    # Its own pane's header, which the source pane's edges do not cover.
     every = lambda: ' '.join(text for _, text, _ in rows(glyphs(), 'TabLine'))
-    scenes.wait(lambda: ':run' in every(), args.timeout, 'process state with *compilation* selected', process)
+    scenes.wait(lambda: 'running' in every(), args.timeout, 'process state with *compilation* selected', process)
     time.sleep(.5)
     scenes.shot(output / 'process.png', env, report)
     report['captures'].append({'name': 'process', 'bar': every()})
@@ -693,17 +692,18 @@ def check_which_key(args, output, report, env, process, state, keys, glyphs):
     keys('-M', 'ctrl', 'g', '-m', 'ctrl')
     keys('-k', 'F8')
     time.sleep(.5)
-    keys('-M', 'ctrl', 'x', '-m', 'ctrl')
-    scenes.wait(lambda: read().get('shown') and read().get('kind') == 'panel' and card_rows(),
-             args.timeout, 'grouped C-x panel', process)
-    panel = card_rows()
-    report['captures'].append({'name': 'grouped C-x', 'rows': panel, 'state': read()})
-    scenes.shot(output / 'panel-cx.png', env, report)
-    if (not panel[0].startswith('C-x  Workspace') or not panel[0].endswith('C-g  Dismiss')
-            or not all(label in '\n'.join(panel[1:]) for label in ('Files', 'Buffers', 'Switch buffer'))):
-        raise AssertionError(f'grouped C-x panel rows {panel}')
-    keys('-M', 'ctrl', 'g', '-m', 'ctrl')
-    gone('grouped C-x C-g')
+    for dismiss in (('-M', 'ctrl', 'g', '-m', 'ctrl'), ('-k', 'Escape')):
+        keys('-M', 'ctrl', 'x', '-m', 'ctrl')
+        scenes.wait(lambda: read().get('shown') and read().get('kind') == 'panel' and card_rows(),
+                    args.timeout, 'grouped C-x panel', process)
+        panel = card_rows()
+        report['captures'].append({'name': 'grouped C-x', 'rows': panel, 'state': read()})
+        scenes.shot(output / 'panel-cx.png', env, report)
+        if (not panel[0].startswith('C-x  Workspace') or not panel[0].endswith('C-g  cancel')
+                or not all(label in '\n'.join(panel[1:]) for label in ('Files', 'Buffers', 'Switch buffer'))):
+            raise AssertionError(f'grouped C-x panel rows {panel}')
+        keys(*dismiss)
+        gone(f'grouped C-x {dismiss}')
     keys('-k', 'F9')
     keys('-M', 'ctrl', 'x', '-m', 'ctrl')
     cx = card('C-x')
@@ -852,10 +852,10 @@ def romacs_menu(gnu):
     """GNU's runs as Romacs's menu deliberately draws them
     (ledger/divergences/VM2-MENU-LAYERS.md): the title row is the menu's
     description in `keymap-popup-title' and, right-aligned, the exit hint
-    from GNU's footer (`Dismiss menu' becomes a dim `Dismiss');
+    from GNU's footer (`Dismiss menu' becomes a dim `cancel');
     a submenu's label ends in ` ›' instead of a syntax face's colour."""
     exit_key = next(text for text, faces in gnu['title'] if faces == ['keymap-popup-key'])
-    hint = [[exit_key, ['keymap-popup-key']], ['Dismiss', ['romacs-popup-also']]]
+    hint = [[exit_key, ['keymap-popup-key']], ['cancel', ['romacs-popup-also']]]
     title = [[text, ['keymap-popup-title']] for text, faces in gnu['title'] if faces != ['keymap-popup-key']] + hint
     body = list(gnu['body'])
     body.remove([exit_key, ['keymap-popup-key']])
@@ -864,7 +864,7 @@ def romacs_menu(gnu):
     return {'title': title, 'body': body}
 
 
-EXIT_HINT = 'q  Dismiss'
+EXIT_HINT = 'q  cancel'
 
 
 def _hint_x(right, column, text):
@@ -986,7 +986,7 @@ def check_child_frame(args, output, report, env, process, state, keys, glyphs, l
         if not lines or not lines[0].strip().startswith(probe['description']) or not lines[0].rstrip().endswith(EXIT_HINT):
             raise AssertionError(f'title row {lines[:1]}, description {probe["description"]!r} then the exit hint')
         bar = ' '.join(t for _, t in shown['root_mode_lines'])
-        if 'Dismiss' in bar or probe['description'] in bar:
+        if 'cancel' in bar or probe['description'] in bar:
             raise AssertionError(f'a pane header shows the popup: {bar!r}')
         report['checks'].append({'panel_title': lines[0], 'panel_rows': len(lines)})
     # The root frame's windows are as they were with the popup gone.

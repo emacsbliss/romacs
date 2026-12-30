@@ -26,6 +26,7 @@
 (declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
 (declare-function romacs-list-columns "romacs-list" (buffer))
 (defvar romacs-complete-preselect)
+(defvar romacs-complete-loading)
 (defvar romacs-complete-position)
 (defvar romacs-complete-count-format)
 (defvar romacs-mail-query-history)
@@ -253,32 +254,34 @@ adds no column to it."
 ;;; People, fetched as they are typed
 
 (defvar-local romacs-mail-find--people nil
-  "In a query minibuffer: hash table from (FIELD . TEXT), as typed, to the
-people found for it, `wait' while asked, or, with none found, the buffer's
-modified tick then.")
+  "Map (FIELD . TEXT) to people, `wait', or the edit tick of a miss.")
+
+(defun romacs-mail-find--people-reply (mini table asked result err)
+  "Cache RESULT or ERR for ASKED in TABLE.  Refresh MINI only for its own reply."
+  (when (and (buffer-live-p mini) (eq table (buffer-local-value 'romacs-mail-find--people mini)))
+    (with-current-buffer mini
+      (let ((people (and (not err) (hash-table-p result) (gethash "addresses" result))))
+        (puthash asked (if (length> people 0) people (buffer-chars-modified-tick)) table))
+      (when (or (car asked) (equal asked romacs-complete-loading))
+        (unless (car asked) (setq-local romacs-complete-loading nil))
+        (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh mini))))))
 
 (defun romacs-mail-find--people (field text minibuffer)
-  "The people for TEXT, as hash tables, or nil until the daemon answers;
-then MINIBUFFER's completions are shown again.  FIELD, \"from\" or \"to\", says
-where they are to be, or nil for anywhere.  The daemon also finds none before
-it has read its address book: it is asked again once what is typed changes."
+  "People matching TEXT for FIELD (from, to or nil for any), or nil until
+the daemon answers and refreshes MINIBUFFER.  Retry misses on the next
+edit since the address book itself may still be loading."
   (with-current-buffer minibuffer
-    (let* ((table (or romacs-mail-find--people
-                      (setq romacs-mail-find--people (make-hash-table :test #'equal))))
-           (asked (cons field text)) (found (gethash asked table)))
-      (cond
-       ((vectorp found) (append found nil))
-       ((or (eq found 'wait) (eql found (buffer-chars-modified-tick))) nil)
-       (t
+    (unless romacs-mail-find--people (setq romacs-mail-find--people (make-hash-table :test #'equal)))
+    (let* ((table romacs-mail-find--people) (asked (cons field text)) (found (gethash asked table))
+           (ready (or (vectorp found) (eql found (buffer-chars-modified-tick)))))
+      (unless field (setq-local romacs-complete-loading (unless ready asked)))
+      (unless (or ready (eq found 'wait))
         (puthash asked 'wait table)
-        (romacs-mail-request
-         "addresses" (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))
-         (lambda (result err)
-           (when (buffer-live-p minibuffer)
-             (let ((people (and (not err) (hash-table-p result) (gethash "addresses" result))))
-               (puthash asked (if (length> people 0) people (buffer-chars-modified-tick minibuffer)) table))
-             (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh minibuffer)))))
-        nil)))))
+        (let ((reply (apply-partially #'romacs-mail-find--people-reply minibuffer table asked))
+              (params (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))))
+          (condition-case err (romacs-mail-request "addresses" params reply)
+            (error (funcall reply nil err)))))
+      (when (vectorp found) (append found nil)))))
 
 ;;; The completion table
 

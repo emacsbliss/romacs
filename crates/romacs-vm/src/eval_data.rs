@@ -1,7 +1,7 @@
 //! Ordinary data calls. No allocation here is a collector safepoint: transient
 //! Values live only inside this synchronous call; returned graphs use the
 //! existing traced cons/object arenas and the caller's register roots.
-use super::{HashMap, Known, Result, Value, Vm, char_table, coordinates, data, hash, lstring, prim};
+use super::{HashMap, Known, Result, Value, Vm, char_table, data, hash, prim};
 mod print_body;
 mod print_options;
 mod print_shorthand;
@@ -182,7 +182,9 @@ impl Vm {
             .and_then(|()| self.print_object(value, quoted, &options, 0))
             .inspect_err(|_| self.print_number_index = index)?;
         // Listing the unreadable objects is not the print itself.
-        if !matches!(options.unreadable, Unreadable::Met(_)) {
+        if matches!(options.unreadable, Unreadable::Met(_)) {
+            self.print_number_index = index;
+        } else {
             let slot = if bound_table.is_none() { Some(table_slot) } else { None };
             self.publish_print_number_table(slot, table, options.graph.get_mut(), false)?;
         }
@@ -219,16 +221,54 @@ impl Vm {
         self.print_body(value, false, &options, 0)
     }
 
-    /// Reuse numbering from an existing table only for circle candidates.
+    /// Reuse numbering from an existing non-`eq` table only for circle candidates.
     fn seed_print_marks(&self, table: Value, gensym: bool, graph: &mut PrintGraph) {
         let Some(data::Object::HashTable(table)) = self.object_if(table) else { return };
         for (_, key, mark) in table.entries() {
-            if mark == Value::NIL || !self.circle_candidate(key, gensym) { continue; }
-            let mark = if mark == Value::TRUE { CircleMark::Once }
-                else if let Some(n) = mark.integer_value() { if n < 0 { CircleMark::Pending(-n) } else { CircleMark::Printed(n) } }
-                else { CircleMark::Other(mark) };
-            graph.marks.insert((0, key.0), mark);
+            if !self.circle_candidate(key, gensym) { continue; }
+            if let Some(mark) = decode_table_mark(mark) {
+                graph.marks.insert((0, key.0), mark);
+            }
         }
+    }
+
+    /// Overlay TABLE on GRAPH: freshen a stale `eq` table once for O(1) lazy
+    /// lookups; fall back to eager seeding for non-`eq` tables.
+    fn prepare_print_graph(&mut self, table: Value, gensym: bool, graph: &mut PrintGraph) {
+        match self.object_if(table) {
+            Some(data::Object::HashTable(t)) if t.test == hash::Test::Eq => {
+                self.freshen_table(table);
+                graph.backing = BackingTable::LazyEq(table);
+            }
+            Some(data::Object::HashTable(_)) => {
+                self.seed_print_marks(table, gensym, graph);
+                graph.backing = BackingTable::Seeded;
+            }
+            _ => graph.backing = BackingTable::None,
+        }
+    }
+
+    fn lookup_print_mark(&self, graph: &PrintGraph, v: Value) -> (Option<CircleMark>, bool) {
+        if let Some(&mark) = graph.marks.get(&(0, v.0)) {
+            return (Some(mark), false);
+        }
+        match graph.backing {
+            BackingTable::LazyEq(backing) => (self.eq_hash_get(backing, v).and_then(decode_table_mark), true),
+            BackingTable::None | BackingTable::Seeded => (None, false),
+        }
+    }
+
+    fn preprocess_node(&mut self, node: &char_table::CharTableNodeHandle, graph: &mut PrintGraph, pending: &mut Vec<char_table::CharTableSlot>) -> Result<()> {
+        let key = (1, char_table::char_table_node_id(node) as u64);
+        match graph.marks.get(&key) {
+            None => {
+                graph.marks.insert(key, CircleMark::Once);
+                pending.extend(node.slots().iter().rev().cloned());
+            }
+            Some(CircleMark::Once) => graph.number(key, &mut self.print_number_index)?,
+            Some(_) => {}
+        }
+        Ok(())
     }
 
     /// GNU `print_preprocess`: mark each circle candidate in OBJECT's
@@ -237,7 +277,7 @@ impl Vm {
         use char_table::CharTableSlot;
         let gensym = options.enabled(PrintFlag::Gensym);
         let graph = options.graph.get_mut();
-        self.seed_print_marks(table, gensym, graph);
+        self.prepare_print_graph(table, gensym, graph);
         let mut pending = vec![CharTableSlot::value(value)];
         // Polled as the print is (`PRINT_STOPPED`, its caller polling and
         // printing again), the numbering it advanced given back.
@@ -249,20 +289,7 @@ impl Vm {
                 return Err(PRINT_STOPPED.into());
             }
             let v = match slot {
-                CharTableSlot::Node(node) => {
-                    let key = (1, char_table::char_table_node_id(&node) as u64);
-                    match graph.marks.get(&key) {
-                        None => {
-                            graph.marks.insert(key, CircleMark::Once);
-                            pending.extend(node.slots().iter().rev().cloned());
-                        }
-                        Some(CircleMark::Once) => {
-                            graph.number(key, &mut self.print_number_index)?;
-                        }
-                        Some(_) => {}
-                    }
-                    continue;
-                }
+                CharTableSlot::Node(node) => { self.preprocess_node(&node, graph, &mut pending)?; continue; }
                 CharTableSlot::Value(v) => v.get(),
             };
             if let Some(data::Object::SubCharTable(node)) = self.object_if(v) {
@@ -271,12 +298,13 @@ impl Vm {
             }
             if !self.circle_candidate(v, gensym) { continue; }
             let key = (0, v.0);
-            let mark = graph.marks.get(&key).copied();
+            let (mark, from_backing) = self.lookup_print_mark(graph, v);
             // A gensym under continuous numbering is always numbered, for
             // bytecomp's byte-compile-output-docform.
             if mark.is_some() || (continuous && v.tag() == 7) {
                 if matches!(mark, None | Some(CircleMark::Once)) || matches!(mark, Some(CircleMark::Other(m)) if m.tag() == 7) {
                     if mark.is_none() { graph.inserted.push(v); }
+                    else if from_backing || matches!(graph.backing, BackingTable::Seeded) { graph.updated.push(v); }
                     graph.number(key, &mut self.print_number_index)?;
                 }
                 continue;
@@ -324,25 +352,36 @@ impl Vm {
 
     /// Store the marks in print-number-table as print.c does: entries keep
     /// the insertion order of the traversal, and objects seen once are
-    /// removed, unless `KEEP_ONCE`. Sub-char-tables have no Lisp key and stay
-    /// private. A new table goes to the variable's SLOT; without one (an
-    /// overriding binding) nothing outlives the call to see it.
+    /// omitted or swept, unless `KEEP_ONCE`. Sub-char-tables have no Lisp key
+    /// and stay private. A new table goes to the variable's SLOT; without one
+    /// (an overriding binding) nothing outlives the call to see it.
     fn publish_print_number_table(&mut self, slot: Option<usize>, mut table: Value, graph: &PrintGraph, keep_once: bool) -> Result<()> {
         if !matches!(self.object_if(table), Some(data::Object::HashTable(_))) {
             let Some(slot) = slot.filter(|_| !graph.inserted.is_empty()) else { return Ok(()) };
             table = self.allocate_object(data::Object::HashTable(Box::new(hash::HashTable::new(hash::Test::Eq, hash::Weakness::None, 0))));
             self.set_print_number_table(slot, table)?;
         }
-        for &key in &graph.inserted { self.declaration_hash_put(table, key, Value::TRUE)?; }
-        let Some(data::Object::HashTable(t)) = self.object_if(table) else { unreachable!() };
-        let entries: Vec<(Value, Value)> = t.entries().map(|(_, key, mark)| (key, mark)).collect();
-        for (key, mark) in entries {
-            match graph.marks.get(&(0, key.0)) {
-                Some(CircleMark::Pending(n)) => self.declaration_hash_put(table, key, Value::integer(-n)?)?,
-                Some(CircleMark::Printed(n)) => self.declaration_hash_put(table, key, Value::integer(*n)?)?,
-                Some(CircleMark::Other(_)) => {}
-                Some(CircleMark::Once) | None => if mark == Value::TRUE && !keep_once { self.declaration_hash_remove(table, key)? },
-            }
+        for &key in &graph.inserted {
+            self.publish_print_mark(table, key, graph.marks.get(&(0, key.0)).copied(), keep_once)?;
+        }
+        for &key in &graph.updated {
+            self.publish_print_mark(table, key, graph.marks.get(&(0, key.0)).copied(), false)?;
+        }
+        if !keep_once && matches!(self.object_if(table), Some(data::Object::HashTable(t)) if t.may_hold_true()) {
+            let Some(data::Object::HashTable(t)) = self.object_if(table) else { unreachable!() };
+            let stale_once: Vec<Value> = t.entries().filter_map(|(_, key, mark)| (mark == Value::TRUE).then_some(key)).collect();
+            for key in stale_once { self.declaration_hash_remove(table, key)?; }
+            self.clear_table_may_hold_true(table);
+        }
+        Ok(())
+    }
+
+    fn publish_print_mark(&mut self, table: Value, key: Value, mark: Option<CircleMark>, keep_once: bool) -> Result<()> {
+        match mark {
+            Some(CircleMark::Pending(n)) => self.declaration_hash_put(table, key, Value::integer(-n)?)?,
+            Some(CircleMark::Printed(n)) => self.declaration_hash_put(table, key, Value::integer(n)?)?,
+            Some(CircleMark::Other(_)) => {}
+            Some(CircleMark::Once) | None => if keep_once { self.declaration_hash_put(table, key, Value::TRUE)?; }
         }
         Ok(())
     }
@@ -392,21 +431,41 @@ impl Vm {
         self.print_char_table_slots("#^^", &slots, quoted, options, depth)
     }
 
-    // Properties use byte coordinates; printed intervals use Lisp characters.
-    // This snapshot copies keys and Values without allocating Lisp data.
-    fn print_string_properties(&self, value: Value) -> Vec<crate::properties::Interval> {
-        let Some(data::Object::String(s) | data::Object::RawString(s)) = self.object_if(value) else { return Vec::new(); };
-        if s.properties.is_empty() { return Vec::new(); }
-        let offsets: Vec<_> = (0..=s.len()).map(|i| s.byte_offset(coordinates::CharOffset(i)).unwrap()).collect();
-        let mut runs = Vec::new();
-        for (range, set) in s.properties.runs().iter(0..s.bytes().len()) {
-            if set.is_empty() { continue; }
-            let start = offsets.partition_point(|&b| b < range.start);
-            let end = offsets.partition_point(|&b| b < range.end).max(start + 1).min(s.len());
-            let properties = set.props().iter().map(|p| (crate::store_val::key_from_store(p.key), self.store_pool.resolve(&p.value))).collect();
-            runs.push((start, end, properties));
+    fn print_label(&self, value: Value, key: (u8, u64), options: &PrintOptions, graph: &mut PrintGraph) -> Label {
+        if let Some(mark) = graph.marks.get(&key).copied() {
+            return match mark {
+                CircleMark::Pending(n) => {
+                    graph.marks.insert(key, CircleMark::Printed(n));
+                    if key.0 == 0 && matches!(graph.backing, BackingTable::Seeded) { graph.updated.push(value); }
+                    Label::Define(n)
+                }
+                CircleMark::Printed(n) => Label::Refer(n),
+                CircleMark::Other(v) => Label::Text(v),
+                CircleMark::Once => Label::Plain,
+            };
         }
-        runs
+        if key.0 != 0 { return Label::Plain; }
+        let BackingTable::LazyEq(backing) = graph.backing else { return Label::Plain; };
+        if !self.circle_candidate(value, options.enabled(PrintFlag::Gensym)) { return Label::Plain; }
+        match self.eq_hash_get(backing, value).and_then(decode_table_mark) {
+            Some(CircleMark::Pending(n)) => {
+                graph.marks.insert(key, CircleMark::Printed(n));
+                graph.updated.push(value);
+                Label::Define(n)
+            }
+            Some(CircleMark::Printed(n)) => Label::Refer(n),
+            Some(CircleMark::Other(v)) => Label::Text(v),
+            Some(CircleMark::Once) | None => Label::Plain,
+        }
+    }
+
+    fn print_cdr_shared(&self, cdr: Value, options: &PrintOptions) -> bool {
+        let graph = options.graph.borrow();
+        let mark = graph.marks.get(&(0, cdr.0)).copied().or_else(|| match graph.backing {
+            BackingTable::LazyEq(backing) => self.eq_hash_get(backing, cdr).and_then(decode_table_mark),
+            BackingTable::None | BackingTable::Seeded => None,
+        });
+        matches!(mark, Some(CircleMark::Pending(_) | CircleMark::Printed(_) | CircleMark::Other(_)))
     }
 
     /// A symbol print-gensym marks with `#:`: one not interned in the
@@ -432,7 +491,7 @@ impl Vm {
             if !options.enabled(PrintFlag::Circle) && container && let Some(depth) = graph.path.iter().position(|&p| p == value.0) {
                 return Ok(format!("#{depth}"));
             }
-            match graph.label(key) {
+            match self.print_label(value, key, options, &mut graph) {
                 Label::Refer(id) => return Ok(format!("#{id}#")),
                 Label::Define(id) => format!("#{id}="),
                 // A caller's string entry prints in place of the object.
@@ -455,51 +514,6 @@ impl Vm {
             graph.path.pop();
         }
         if prefix.is_empty() { body } else { body.map(|body| prefix + &body) }
-    }
-
-    /// VIEW's text printed, its characters CODES.
-    fn print_string_text(&self, view: lstring::StrView<'_>, codes: impl Iterator<Item = u32>, quoted: bool, options: &PrintOptions) -> Result<String> {
-        let mut out = if quoted { String::from("\"") } else { String::new() };
-        let mut codes = codes.peekable();
-        let mut hex = false;
-        // Only an octal escape needs the next code, even across a poll.
-        for start in (0..view.len()).step_by(KERNEL_CHUNK) {
-            if start != 0 && self.native_stop_due() { return Err(PRINT_STOPPED.into()); }
-            for _ in 0..KERNEL_CHUNK {
-                let Some(code) = codes.next() else { break };
-                // print.c: a unibyte string's raw byte is an octal escape
-                // under print-escape-nonascii, else its raw-byte character;
-                // princ to a function passes the byte itself (print_string_1).
-                let raw = !view.is_multibyte() && code >= 128 && (quoted || options.target != PrintTarget::Callback);
-                if code > lstring::MAX_5_BYTE_CHAR || (raw && options.enabled(PrintFlag::Nonascii)) {
-                    let byte = if code > lstring::MAX_5_BYTE_CHAR { code - lstring::BYTE8_OFFSET } else { code };
-                    write!(out, "\\{byte:03o}").unwrap();
-                    hex = false;
-                } else if raw {
-                    crate::symkey::push_char(&mut out, lstring::BYTE8_OFFSET + code);
-                    hex = false;
-                } else if quoted && options.enabled(PrintFlag::Multibyte) && code >= 128 {
-                    write!(out, "\\x{code:04x}").unwrap(); hex = true;
-                } else if let Some(c) = char::from_u32(code) {
-                    if hex && c.is_ascii_hexdigit() { out.push_str("\\ "); }
-                    hex = false;
-                    match c {
-                        '\"' | '\\' if quoted => { out.push('\\'); out.push(c); }
-                        '\n' if quoted && options.enabled(PrintFlag::Newlines) => out.push_str("\\n"),
-                        '\u{c}' if quoted && options.enabled(PrintFlag::Newlines) => out.push_str("\\f"),
-                        _ if quoted && options.enabled(PrintFlag::Controls) && (code < 32 || code == 127) => {
-                            let width = if code > 63 || codes.peek().is_some_and(|c| (48..=55).contains(c)) { 3 } else if code > 7 { 2 } else { 1 };
-                            write!(out, "\\{code:0width$o}").unwrap();
-                        }
-                        // Printed text is decoded as a symbol key (symkey.rs).
-                        crate::symkey::ESC => { out.push(c); out.push(c); }
-                        _ => out.push(c),
-                    }
-                } else { crate::symkey::push_char(&mut out, code); hex = false; }
-            }
-        }
-        if quoted { out.push('\"'); }
-        Ok(out)
     }
 
     /// print.c `PVEC_PROCESS`: VALUE's name if it is a process, inside
@@ -584,20 +598,47 @@ impl Vm {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+enum BackingTable {
+    #[default]
+    None,
+    /// Non-stale `eq` hash table queried lazily on `marks` miss.
+    LazyEq(Value),
+    /// Non-`eq` hash table eagerly copied into `marks` before preprocessing.
+    Seeded,
+}
+
 #[derive(Default)]
 /// NESTING is the print depth; PATH the objects being printed at each depth
 /// (print.c `being_printed`), which a container met again prints as #DEPTH
 /// without print-circle; QUOTES counts the quote shorthands in progress,
 /// which take no depth of their own but still bound the recursion;
 /// BACKQUOTES the backquotes being printed (print.c `new_backquote_output`).
-/// MARKS is print.c's number table for print-circle; INSERTED lists the
-/// Lisp keys preprocessing added to it, in order.
-struct PrintGraph { marks: HashMap<(u8, u64), CircleMark>, inserted: Vec<Value>, nesting: usize, path: Vec<u64>, quotes: usize, backquotes: usize }
+/// MARKS is the per-call delta overlay over BACKING for print-circle;
+/// INSERTED lists new Lisp keys in traversal order and UPDATED lists
+/// pre-existing table keys whose marks changed during this call.
+struct PrintGraph {
+    marks: HashMap<(u8, u64), CircleMark>,
+    inserted: Vec<Value>,
+    updated: Vec<Value>,
+    backing: BackingTable,
+    nesting: usize,
+    path: Vec<u64>,
+    quotes: usize,
+    backquotes: usize,
+}
 /// A `Vprint_number_table` value: `t` seen once, -N shared and unprinted,
 /// N printed, or any other value a caller stored.
 #[derive(Clone, Copy, PartialEq)]
 enum CircleMark { Once, Pending(i64), Printed(i64), Other(Value) }
 enum Label { Plain, Define(i64), Refer(i64), Text(Value) }
+fn decode_table_mark(mark: Value) -> Option<CircleMark> {
+    if mark == Value::NIL { None }
+    else if mark == Value::TRUE { Some(CircleMark::Once) }
+    else if let Some(n) = mark.integer_value() {
+        Some(if n < 0 { CircleMark::Pending(-n) } else { CircleMark::Printed(n) })
+    } else { Some(CircleMark::Other(mark)) }
+}
 impl PrintGraph {
     fn number(&mut self, key: (u8, u64), index: &mut usize) -> Result<()> {
         let next = index.checked_add(1).ok_or("print number overflow")?;
@@ -607,8 +648,8 @@ impl PrintGraph {
         Ok(())
     }
 
-    /// `print_object`'s table step: `#N=` the first time a shared object
-    /// prints, `#N#` after.
+    /// `print_object`'s table step for private sub-char-table keys: `#N=` the
+    /// first time a shared object prints, `#N#` after.
     fn label(&mut self, key: (u8, u64)) -> Label {
         match self.marks.get(&key).copied() {
             Some(CircleMark::Pending(n)) => { self.marks.insert(key, CircleMark::Printed(n)); Label::Define(n) }
@@ -616,10 +657,6 @@ impl PrintGraph {
             Some(CircleMark::Other(v)) => Label::Text(v),
             Some(CircleMark::Once) | None => Label::Plain,
         }
-    }
-    /// A list tail with a table entry prints as a dotted cdr.
-    fn shared(&self, key: (u8, u64)) -> bool {
-        matches!(self.marks.get(&key), Some(CircleMark::Pending(_) | CircleMark::Printed(_) | CircleMark::Other(_)))
     }
 }
 /// What a print does with an unreadable object (print.c

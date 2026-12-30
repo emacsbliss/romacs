@@ -11,7 +11,7 @@
 //! `byte-compile-get-constant` coalesces a constant vector's.
 use super::codec::{Reader, Writer};
 use crate::data::Object;
-use crate::function_codec::{self, BodyRefs, CodeRefs, Ref, Symbols, read_ref, read_refs, write_ref};
+use crate::function_codec::{self, BodyRefs, Bucket, CodeRefs, ConstantPool, Ref, Symbols, read_ref, read_refs, write_ref};
 use crate::{Arc, Closure, Function, HashMap, Result, Value, Vm, data};
 
 /// The artifact's interned symbol names, shared by its units.
@@ -305,15 +305,11 @@ impl<'a> Encoder<'a> {
     }
     /// A constant of the function being encoded: an earlier constant of
     /// that function `equal-including-properties` to V when there is one.
-    fn constant(&mut self, consts: &mut Vec<Value>, v: Value) -> Result<Ref> {
+    fn constant(&mut self, consts: &mut ConstantPool, v: Value) -> Result<Ref> {
         // A char-table is mutable, and two equal ones stay two: by identity.
         if matches!(v.tag(), 0 | 3) && v != Value::NIL && !matches!(self.vm.object(v), Ok(Object::CharTable(_))) {
-            for &earlier in consts.iter() {
-                if earlier != v && self.vm.equal_including_properties(earlier, v).unwrap_or(false) {
-                    return self.value(earlier);
-                }
-            }
-            consts.push(v);
+            let representative = intern_constant(self.vm, consts, v);
+            return self.value(representative);
         }
         self.value(v)
     }
@@ -330,7 +326,7 @@ impl CodeRefs for Encoder<'_> {
     fn value(&mut self, v: Value) -> Result<Ref> {
         Encoder::value(self, v)
     }
-    fn constant(&mut self, consts: &mut Vec<Value>, v: Value) -> Result<Ref> {
+    fn constant(&mut self, consts: &mut ConstantPool, v: Value) -> Result<Ref> {
         Encoder::constant(self, consts, v)
     }
     fn name(&mut self, name: &str) -> usize {
@@ -342,6 +338,162 @@ impl CodeRefs for Encoder<'_> {
     }
     fn function(&mut self, id: usize) -> Result<usize> {
         Encoder::function(self, id)
+    }
+}
+
+const SMALL_CONSTANTS: usize = 8;
+const MAX_HASH_NODES: usize = 64;
+const MAX_HASH_DEPTH: usize = 6;
+const MAX_HASH_ELEMS: usize = 8;
+const MAX_SAMPLE_EDGE: usize = 32;
+
+/// Return the earliest constant in CONSTS `equal-including-properties` to V,
+/// or record and return V. Keeps a linear scan up to `SMALL_CONSTANTS`
+/// entries so small functions avoid hashing and table allocation.
+fn intern_constant(vm: &Vm, consts: &mut ConstantPool, v: Value) -> Value {
+    let same = |earlier: Value| earlier == v || vm.equal_including_properties(earlier, v).unwrap_or(false);
+    match consts {
+        ConstantPool::Small(entries) => {
+            if let Some(&earlier) = entries.iter().find(|&&e| same(e)) {
+                return earlier;
+            }
+            if entries.len() < SMALL_CONSTANTS {
+                entries.push(v);
+                return v;
+            }
+            let mut map: HashMap<u64, Bucket> = HashMap::default();
+            for existing in entries.drain(..).chain(std::iter::once(v)) {
+                let h = constant_hash(vm, existing);
+                map.entry(h)
+                    .and_modify(|b| push_bucket(b, existing))
+                    .or_insert(Bucket::One(existing));
+            }
+            *consts = ConstantPool::Hashed(map);
+            v
+        }
+        ConstantPool::Hashed(map) => {
+            let h = constant_hash(vm, v);
+            match map.entry(h) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(Bucket::One(v));
+                    v
+                }
+                std::collections::hash_map::Entry::Occupied(mut e) => find_or_push_bucket(e.get_mut(), v, same),
+            }
+        }
+    }
+}
+
+/// O(1)-bounded `equal`-coherent hash for constant-pool bucketing: caps total
+/// visited nodes and samples at most 64 edge bytes/8 limbs per string/bignum
+/// so shared DAGs and large payloads never cause unpolled repeated hashing.
+fn constant_hash(vm: &Vm, v: Value) -> u64 {
+    let mut budget = MAX_HASH_NODES;
+    hash_constant_value(vm, v, MAX_HASH_DEPTH, &mut budget)
+}
+
+#[cfg(test)]
+pub(super) fn constant_hash_counted(vm: &Vm, v: Value) -> (u64, usize) {
+    let mut budget = MAX_HASH_NODES;
+    let hash = hash_constant_value(vm, v, MAX_HASH_DEPTH, &mut budget);
+    (hash, MAX_HASH_NODES - budget)
+}
+
+#[inline]
+fn mix_hash(a: u64, b: u64) -> u64 {
+    a.rotate_left(5).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ b
+}
+
+fn hash_sample_bytes(bytes: &[u8]) -> u64 {
+    let mut h = bytes.len() as u64;
+    let fold = |mut acc: u64, slice: &[u8]| {
+        for &b in slice { acc = acc.wrapping_mul(0x100_0000_01b3) ^ u64::from(b); }
+        acc
+    };
+    if bytes.len() <= MAX_SAMPLE_EDGE * 2 {
+        fold(h, bytes)
+    } else {
+        h = fold(h, &bytes[..MAX_SAMPLE_EDGE]);
+        fold(h, &bytes[bytes.len() - MAX_SAMPLE_EDGE..])
+    }
+}
+
+fn hash_sample_limbs(negative: bool, limbs: &[u64]) -> u64 {
+    let mut h = mix_hash(u64::from(negative), limbs.len() as u64);
+    let fold = |mut acc: u64, slice: &[u64]| {
+        for &w in slice { acc = mix_hash(acc, w); }
+        acc
+    };
+    if limbs.len() <= 8 {
+        fold(h, limbs)
+    } else {
+        h = fold(h, &limbs[..4]);
+        fold(h, &limbs[limbs.len() - 4..])
+    }
+}
+
+fn hash_constant_value(vm: &Vm, v: Value, depth: usize, budget: &mut usize) -> u64 {
+    if *budget == 0 || depth == 0 { return 0; }
+    *budget -= 1;
+    let v = vm.sympos_bare(v);
+    if v == Value::NIL || matches!(v.tag(), 1 | 7) { return v.0; }
+    if v.tag() == 3 {
+        let mut h = 0x43u64;
+        let mut tail = v;
+        for _ in 0..MAX_HASH_ELEMS {
+            if *budget == 0 { break; }
+            let Some((car, cdr)) = vm.cons_pair_if(tail) else { break };
+            h = mix_hash(h, hash_constant_value(vm, car, depth - 1, budget));
+            tail = cdr;
+        }
+        return if vm.sympos_bare(tail) == Value::NIL { h } else { mix_hash(h, hash_constant_value(vm, tail, depth - 1, budget)) };
+    }
+    if v.tag() != 0 { return v.tag(); }
+    match vm.object_if(v) {
+        Some(Object::Float(f)) => f.to_bits(),
+        Some(Object::String(s) | Object::RawString(s)) => mix_hash(0x53, hash_sample_bytes(s.bytes())),
+        Some(Object::Bytes(b)) => mix_hash(0x53, hash_sample_bytes(b)),
+        Some(Object::Bignum(n)) => mix_hash(0x42, hash_sample_limbs(n.is_negative(), n.limbs())),
+        Some(Object::BoolVector(bv)) => mix_hash(bv.len as u64, hash_sample_bytes(&bv.bytes)),
+        Some(Object::Vector(items)) => hash_constant_seq(vm, 0x56, items, depth - 1, budget),
+        Some(Object::Record(items)) => hash_constant_seq(vm, 0x52, items, depth - 1, budget),
+        _ => 0x4fu64,
+    }
+}
+
+fn hash_constant_seq(vm: &Vm, tag: u64, items: &[Value], depth: usize, budget: &mut usize) -> u64 {
+    let mut h = mix_hash(tag, items.len() as u64);
+    for &item in items.iter().take(MAX_HASH_ELEMS) {
+        if *budget == 0 { break; }
+        h = mix_hash(h, hash_constant_value(vm, item, depth, budget));
+    }
+    h
+}
+
+fn push_bucket(bucket: &mut Bucket, v: Value) {
+    match bucket {
+        Bucket::One(first) => *bucket = Bucket::Many(vec![*first, v]),
+        Bucket::Many(xs) => xs.push(v),
+    }
+}
+
+fn find_or_push_bucket(bucket: &mut Bucket, v: Value, same: impl Fn(Value) -> bool) -> Value {
+    match bucket {
+        Bucket::One(first) => {
+            let first = *first;
+            if same(first) {
+                return first;
+            }
+            *bucket = Bucket::Many(vec![first, v]);
+            v
+        }
+        Bucket::Many(xs) => {
+            if let Some(&earlier) = xs.iter().find(|&&x| same(x)) {
+                return earlier;
+            }
+            xs.push(v);
+            v
+        }
     }
 }
 

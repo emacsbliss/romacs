@@ -1,0 +1,116 @@
+;;; romacs-view-keys.el --- A view's keys in its pane header  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; Show live key bindings in the pane header for commands registered by
+;; romacs-mode-menu.el.  Keep any buffer-local header-line-format, even
+;; nil, and leave a non-nil default in place.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'romacs-key-hint)
+(require 'seq)
+
+(defvar romacs-view-keys--modes nil
+  "Alist of major modes and their header hints, most important first.")
+
+(defvar romacs-view-keys-menu nil
+  "Default menu hint to append to each view's keys.")
+
+(defun romacs-view-keys-register (mode keys &optional menu)
+  "Show KEYS in MODE's pane header, followed by the key for MENU.
+Pass a MENU command if MODE has its own way to open the menu.
+KEYS are command and label pairs as in `romacs-key-hints'.  A derived
+mode inherits the nearest registration unless it sets its own header."
+  (setf (alist-get mode romacs-view-keys--modes)
+        (append keys (if menu (list (cons menu "keys")) romacs-view-keys-menu))))
+
+(defun romacs-view-keys--current ()
+  (seq-some (lambda (mode) (alist-get mode romacs-view-keys--modes))
+            (derived-mode-all-parents major-mode)))
+
+(defun romacs-view-keys-binding (command)
+  "Return the key description for COMMAND if advertised in this view's header."
+  (when-let* ((entry (assq command (romacs-view-keys--current)))
+              (key (romacs-key-hint-key command)))
+    (key-description key)))
+
+(defun romacs-view-keys--hints (keys room)
+  "Keep the menu key and fill the rest of ROOM with whole actions."
+  (let* ((menu (romacs-key-hints (last keys) 'romacs-ui-muted))
+         (gap (propertize " · " 'face 'romacs-ui-muted))
+         (limit (and room (- room (string-width menu) (if (equal menu "") 0 3))))
+         (actions (romacs-key-hints (butlast keys) 'romacs-ui-muted limit)))
+    (string-join (delete "" (list actions (propertize menu 'romacs-pane-reserve t))) gap)))
+
+(defvar compilation-locs)
+
+(defun romacs-view-keys--build (keys)
+  "Offer actions from KEYS that apply to the build so far."
+  (let* ((proc (get-buffer-process (current-buffer)))
+         (running (and proc (process-live-p proc)))
+         (omit (unless (and (hash-table-p compilation-locs) (> (hash-table-count compilation-locs) 0))
+                 '(compile-goto-error grep-change-to-grep-edit-mode))))
+    (when running (push 'recompile omit))
+    (let ((actions (if omit (seq-remove (lambda (key) (memq (car key) omit)) keys) keys)))
+      (if running (cons '(kill-compilation . "stop") actions) actions))))
+
+(defun romacs-view-keys--header ()
+  ;; Wdired changes the mode and map in place.
+  (when-let* ((keys (romacs-view-keys--current)))
+    ;; The pane fits embedded hints beside the actual tab and process.
+    (let* ((room (unless (zerop (window-header-line-height)) (window-width)))
+           (actions (if (eq (caar keys) 'compile-goto-error) (romacs-view-keys--build keys) keys))
+           (hints (romacs-view-keys--hints actions room)))
+      (unless (equal hints "")
+        (romacs-key-hint-escape-percent hints)))))
+
+;; A column line stays below the tab.  Give the renderer one segment
+;; per hint so two windows can keep different subsets of the same keys.
+(defvar-local romacs-view-keys-first nil "Primary action beside a column header.")
+(defvar-local romacs-view-keys-second nil "Second action beside a column header.")
+(defvar-local romacs-view-keys-third nil "Remaining actions beside a column header.")
+(defvar-local romacs-view-keys-help nil "Menu key beside a column header.")
+(defvar-local romacs-view-keys--generation nil)
+
+(defun romacs-view-keys--columns (&rest _)
+  "Refresh a column view's pane segments when its bindings change."
+  (let ((generation (romacs-key-hint-generation)))
+    (unless (eql generation romacs-view-keys--generation)
+      (let* ((keys (romacs-view-keys--current))
+             (menu (romacs-key-hints (last keys) 'romacs-ui-muted))
+             (dot (unless (equal menu "") (propertize " ·" 'face 'romacs-ui-muted)))
+             (hints (cl-loop for spec in (butlast keys)
+                             for text = (romacs-key-hints (list spec) 'romacs-ui-muted)
+                             unless (equal text "") collect text)))
+        (setq romacs-view-keys--generation generation
+              romacs-view-keys-first (when hints (concat "  " (pop hints) dot))
+              romacs-view-keys-second (when hints (concat " " (pop hints) dot))
+              romacs-view-keys-third (when hints (concat " " (string-join hints " ") dot))
+              romacs-view-keys-help (unless (equal menu "") (concat " " menu)))))))
+
+(defun romacs-view-keys--setup ()
+  (when (romacs-view-keys--current)
+    (cond
+     ((and (boundp 'romacs-pane-header-column-modes)
+           (apply #'derived-mode-p romacs-pane-header-column-modes))
+      (add-hook 'pre-redisplay-functions #'romacs-view-keys--columns nil t))
+     ((not (or (local-variable-p 'header-line-format) (default-value 'header-line-format)))
+      (setq-local header-line-format '(:eval (romacs-view-keys--header)))))))
+
+(add-hook 'after-change-major-mode-hook #'romacs-view-keys--setup)
+
+(declare-function romacs-list-highlight "romacs-list-select" ())
+
+(defun romacs-view-keys--next-error ()
+  ;; From a source window the list gets no post-command hook.
+  (when (and (buffer-live-p next-error-last-buffer)
+             (fboundp 'romacs-list-highlight))
+    (with-current-buffer next-error-last-buffer
+      (romacs-list-highlight))))
+
+(add-hook 'next-error-hook #'romacs-view-keys--next-error)
+
+(provide 'romacs-view-keys)
+;;; romacs-view-keys.el ends here

@@ -17,6 +17,7 @@ use romacs_layout_input::HeaderShape;
 pub(crate) struct HeaderLook {
     pub(super) active: bool,
     pub(super) focused: bool,
+    pub(super) pane_dimmed: bool,
     pub(super) host: bool,
     pub(super) shape: HeaderShape,
 }
@@ -35,11 +36,12 @@ pub(super) enum Builtin {
     State, Position, Selection, Buffer, ModeIcon, BufferName, Narrow, Modified,
     Vc, MajorMode, Process, MinorModes, GlobalMode, CentreAlign, RightAlign, Tab, HeaderLine,
 }
+pub(super) const PROCESS_PRIORITY: i64 = 55;
 pub(super) const BUILTINS: [(&str, Builtin, Option<i64>); 17] = [
     ("state", Builtin::State, None), ("position", Builtin::Position, Some(80)), ("selection", Builtin::Selection, Some(75)),
     ("buffer", Builtin::Buffer, None), ("mode-icon", Builtin::ModeIcon, None), ("buffer-name", Builtin::BufferName, None),
     ("narrow", Builtin::Narrow, None), ("modified", Builtin::Modified, None), ("vc", Builtin::Vc, Some(60)),
-    ("major-mode", Builtin::MajorMode, None), ("process", Builtin::Process, Some(55)), ("minor-modes", Builtin::MinorModes, Some(50)),
+    ("major-mode", Builtin::MajorMode, None), ("process", Builtin::Process, Some(PROCESS_PRIORITY)), ("minor-modes", Builtin::MinorModes, Some(50)),
     ("global-mode", Builtin::GlobalMode, Some(40)), ("centre-align", Builtin::CentreAlign, None), ("right-align", Builtin::RightAlign, None),
     ("tab", Builtin::Tab, None), ("header-line", Builtin::HeaderLine, Some(85)),
 ];
@@ -58,6 +60,18 @@ pub(super) enum BarItem {
 
 pub(super) fn has_builtin(spec: &[BarItem], which: Builtin) -> bool {
     spec.iter().any(|item| matches!(item, BarItem::Builtin(b, _) if *b == which))
+}
+
+/// The items a band of LOOK renders from SPEC: a mode line's all; a
+/// pane header's but the frame-wide ones unless it is their host, the
+/// active pane's header or, where that has none, another's that holds them
+/// for it then (`HeaderLook::host`) whatever its own segments name.
+pub(super) fn header_items(spec: &[BarItem], look: Option<HeaderLook>) -> impl Iterator<Item = &BarItem> {
+    static FRAME_WIDE: [BarItem; 2] = [BarItem::Builtin(Builtin::State, None), BarItem::Builtin(Builtin::GlobalMode, None)];
+    let host = look.is_none_or(|l| l.host);
+    let borrowed = look.is_some_and(|l| l.host && !l.active);
+    let extra = FRAME_WIDE.iter().filter(move |w| borrowed && matches!(w, BarItem::Builtin(b, _) if !has_builtin(spec, *b)));
+    spec.iter().filter(move |i| host || !i.frame_wide()).chain(extra)
 }
 
 impl BarItem {

@@ -210,6 +210,19 @@ name and the empty query are answered at once."
                (gethash field (gethash "properties" schema))))
     schema))
 
+(defun romacs-mcp-dev--live-test-schema ()
+  "Describe `romacs_live_test' arguments for all clients."
+  (let ((schema (romacs-mcp--schema
+                 '(("instance" . "string") ("worktree" . "string") ("modules" . "array")
+                   ("changed" . "boolean") ("base" . "string") ("related" . "array")
+                   ("files" . "array") ("transitive" . "boolean") ("selector" . "string")
+                   ("failFast" . "boolean") ("jobs" . "integer") ("binary" . "string"))
+                 nil)))
+    (dolist (field '("modules" "related" "files"))
+      (puthash "items" (romacs-mcp--object "type" "string")
+               (gethash field (gethash "properties" schema))))
+    schema))
+
 (defun romacs-mcp-dev--lint (arguments)
   "Check the Lisp snippet in ARGUMENTS without evaluating it."
   (romacs-mcp-check-instance arguments)
@@ -258,8 +271,8 @@ name and the empty query are answered at once."
    #'romacs-live-mcp-update)
   (romacs-mcp-register-tool
    "romacs_live_test"
-   "Run the ERT suites of the Lisp this Romacs runs live (romacs_live_update's ledger), from the source tree it came from, with the tree's own runner (tools/test ert): each suite file in its own process with a private HOME, files in parallel, as the merge queue's Lisp check runs them; nothing runs in this session. worktree: the source tree (default: the last update's worktree); modules: library names (default: the ledger's), each running NAME-tests.el and NAME-*-tests.el or its package's suites. Answers when done: summary, passed, files (file, status, tests), failed (test names), logs (each file's output)."
-   (romacs-mcp--schema '(("instance" . "string") ("worktree" . "string") ("modules" . "array")) nil)
+   "Run ERT suites from a Romacs source tree with its own runner (tools/test ert) in fresh isolated processes; nothing runs in this session. worktree: source tree (default: last live update's worktree). Choose at most one selection: modules (library names, default: live ledger), changed (true: diff since base, default beta), related (Lisp paths), or files (suite paths). Optional: base (with changed), transitive (with changed or related), selector (ERT selector expression), failFast (stop starting suites after a failure), jobs (parallel workers; omitted uses runner default), binary (host executable override). Answers when done with summary, passed, exit, verdict, counts, elapsedMs, partial, files, failed, failures, unstartedFiles, logs and truncated."
+   (romacs-mcp-dev--live-test-schema)
    #'romacs-live-test-mcp))
 
 (provide 'romacs-mcp-dev)

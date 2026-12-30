@@ -67,6 +67,7 @@ With a prefix, limit to errors and warnings.  See `flymake-wrap-around'."
 
 (defvar flymake-diagnostics-buffer-mode-map
   (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map tabulated-list-mode-map)
     (define-key map (kbd "RET") #'flymake-goto-diagnostic)
     (define-key map (kbd "SPC") #'flymake-show-diagnostic)
     (define-key map (kbd "C-o") #'flymake-show-diagnostic)

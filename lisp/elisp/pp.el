@@ -155,38 +155,74 @@ Optional argument PP-FUNCTION overrides `pp-default-function'."
           "^\\|\n" (max (point-min) (- (point) fill-column)) t))
        (<= (current-column) fill-column)))
 
-(defun pp-fill (beg &optional end)
-  "Break lines in Lisp code between BEG and END so it fits within `fill-column'.
-Presumes the current buffer has syntax and indentation properly
-configured for that.
-Designed under the assumption that the region occupies a single line,
-tho it should also work if that's not the case.
-Can also be called with a single argument, in which case
-it inserts and pretty-prints that arg at point."
-  (interactive "r")
-  (if (null end) (pp--object beg #'pp-fill)
+(defun pp--fill-avoid-unbreakable ()
+  "Move point before any unbreakable `#', `#s', or `#f' prefix."
+  (and (memq (char-before) '(?# ?s ?f))
+       (memq (char-after) '(?\[ ?\())
+       (looking-back "#[sf]?" (- (point) 2))
+       (goto-char (match-beginning 0))))
+
+(defun pp--fill-newline ()
+  "Insert a newline and indent unless already at end of line."
+  (skip-chars-forward ")]}")
+  (unless (save-excursion (skip-chars-forward " \t") (eolp))
+    (pp--fill-avoid-unbreakable)
+    (insert "\n")
+    (indent-according-to-mode)))
+
+(defun pp--fill-indent-subparts (beg)
+  "Insert a newline after leading arguments of a form starting at BEG."
+  (save-excursion
     (goto-char beg)
-    (let* ((end (copy-marker end t))
-           (avoid-unbreakable
-            (lambda ()
-              (and (memq (char-before) '(?# ?s ?f))
-                   (memq (char-after) '(?\[ ?\())
-                   (looking-back "#[sf]?" (- (point) 2))
-                   (goto-char (match-beginning 0)))))
-           (newline (lambda ()
-                      (skip-chars-forward ")]}")
-                      (unless (save-excursion (skip-chars-forward " \t") (eolp))
-                        (funcall avoid-unbreakable)
-                        (insert "\n")
-                        (indent-according-to-mode)))))
-      (while (progn (forward-comment (point-max))
-                    (< (point) end))
-        (let ((beg (point))
-              ;; Whether we're in front of an element with paired delimiters.
-              ;; Can be something funky like #'(lambda ..) or ,'#s(...)
-              ;; Or also #^[..].
-              (paired (when (looking-at "['`,#]*[[:alpha:]^]*\\([({[\"]\\)")
-                        (match-beginning 1))))
+    (when (looking-at "(\\([^][()\" \t\n;']+\\)")
+      ;; Inside an expression of the form (SYM ARG1 ARG2 ... ARGn)
+      ;; where SYM has a `lisp-indent-function' property that's a
+      ;; number, insert a newline after the corresponding ARGi,
+      ;; because it tends to lead to more natural and less indented
+      ;; code.
+      (let* ((sym (intern-soft (match-string 1)))
+             (lif (and sym (get sym 'lisp-indent-function))))
+        (if (eq lif 'defun) (setq lif 2))
+        (when (natnump lif)
+          (goto-char (match-end 0))
+          ;; Do nothing if there aren't enough args.
+          (ignore-error scan-error
+            (forward-sexp lif)
+            (pp--fill-newline)))))))
+
+(defun pp--fill-to-line-start (beg)
+  "Skip back from BEG over openers; return non-nil if not already at bol."
+  (goto-char beg)
+  ;; We skip backward over open parens because cutting the line right
+  ;; after an open paren does not help reduce the indentation depth.
+  ;; Similarly, we prefer to cut before a "." than after it because it
+  ;; reduces the indentation depth.
+  (while
+      (progn
+        (pp--fill-avoid-unbreakable)
+        (let ((pos (point)))
+          (skip-chars-backward " \t({[',.")
+          (while (and (memq (char-after) '(?\. ?\{))
+                      (not (memq (char-before)
+                                 '(nil ?\n ?\) \" ?\]))))
+            ;; `.' and `{' within symbols?  (Bug#76715)
+            (forward-char 1))
+          (not (eql pos (point))))))
+  (if (bolp)
+      ;; The sexp already starts on its own line.
+      (progn (goto-char beg) nil)
+    t))
+
+(defun pp--fill-sexp (end)
+  "Fill the single sexp at point before marker END."
+  (let ((beg (point))
+        ;; Whether we're in front of an element with paired delimiters.
+        ;; Can be something funky like #'(lambda ..) or ,'#s(...)
+        ;; Or also #^[..].
+        (paired (when (looking-at "['`,#]*[[:alpha:]^]*\\([({[\"]\\)")
+                  (match-beginning 1))))
+    (unwind-protect
+        (progn
           ;; Go to the end of the sexp.
           (goto-char (or (scan-sexps (or paired (point)) 1) end))
           (unless
@@ -199,26 +235,7 @@ it inserts and pretty-prints that arg at point."
                    ;; try to move the sexp to its own line.
                    (and
                     (save-excursion
-                      (goto-char beg)
-                      ;; We skip backward over open parens because cutting
-                      ;; the line right after an open paren does not help
-                      ;; reduce the indentation depth.
-                      ;; Similarly, we prefer to cut before a "." than after
-                      ;; it because it reduces the indentation depth.
-                      (while
-                          (progn
-                            (funcall avoid-unbreakable)
-                            (let ((pos (point)))
-                              (skip-chars-backward " \t({[',.")
-                              (while (and (memq (char-after) '(?\. ?\{))
-                                          (not (memq (char-before)
-                                                     '(nil ?\n ?\) \" ?\]))))
-                                ;; `.' and `{' within symbols?  (Bug#76715)
-                                (forward-char 1))
-                              (not (eql pos (point))))))
-                      (if (bolp)
-                          ;; The sexp already starts on its own line.
-                          (progn (goto-char beg) nil)
+                      (when (pp--fill-to-line-start beg)
                         (setq beg (copy-marker beg t))
                         (if paired (setq paired (copy-marker paired t)))
                         ;; We could try to undo this insertion if it
@@ -233,29 +250,33 @@ it inserts and pretty-prints that arg at point."
             (when (and paired (not (eq ?\" (char-after paired))))
               ;; The sexp has sub-parts, so let's try and spread
               ;; them over several lines.
-              (save-excursion
-                (goto-char beg)
-                (when (looking-at "(\\([^][()\" \t\n;']+\\)")
-                  ;; Inside an expression of the form (SYM ARG1
-                  ;; ARG2 ... ARGn) where SYM has a `lisp-indent-function'
-                  ;; property that's a number, insert a newline after
-                  ;; the corresponding ARGi, because it tends to lead to
-                  ;; more natural and less indented code.
-                  (let* ((sym (intern-soft (match-string 1)))
-                         (lif (and sym (get sym 'lisp-indent-function))))
-                    (if (eq lif 'defun) (setq lif 2))
-                    (when (natnump lif)
-                      (goto-char (match-end 0))
-                      ;; Do nothing if there aren't enough args.
-                      (ignore-error scan-error
-                        (forward-sexp lif)
-                        (funcall newline))))))
+              (pp--fill-indent-subparts beg)
               (save-excursion
                 (pp-fill (1+ paired) (1- (point)))))
             ;; Now the sexp either ends beyond `fill-column' or is
             ;; spread over several lines (or both).  Either way, the
             ;; rest of the line should be moved to its own line.
-            (funcall newline)))))))
+            (pp--fill-newline)))
+      (when (markerp beg) (set-marker beg nil))
+      (when (markerp paired) (set-marker paired nil)))))
+
+(defun pp-fill (beg &optional end)
+  "Break lines in Lisp code between BEG and END so it fits within `fill-column'.
+Presumes the current buffer has syntax and indentation properly
+configured for that.
+Designed under the assumption that the region occupies a single line,
+tho it should also work if that's not the case.
+Can also be called with a single argument, in which case
+it inserts and pretty-prints that arg at point."
+  (interactive "r")
+  (if (null end) (pp--object beg #'pp-fill)
+    (goto-char beg)
+    (let ((end (copy-marker end t)))
+      (unwind-protect
+          (while (progn (forward-comment (point-max))
+                        (< (point) end))
+            (pp--fill-sexp end))
+        (set-marker end nil)))))
 
 ;;;###autoload
 (defun pp-buffer ()

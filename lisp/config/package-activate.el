@@ -608,12 +608,9 @@ be used to indicate what command to invoke to enable the package."
          (looking-at-p mag))))
     (`(,_ interpreter-mode-alist ,intr . ,_)
      (without-restriction
-       (save-excursion
-         (goto-char (point-min))
-         (and (looking-at auto-mode-interpreter-regexp)
-              (string-match-p
-               (concat "\\`" (file-name-nondirectory (match-string 2)) "\\'")
-               intr)))))))
+       (when-let* ((interpreter (auto-mode-interpreter)))
+         (string-match-p
+          (concat "\\`" (file-name-nondirectory interpreter) "\\'") intr))))))
 
 (defun package--autosuggest-find-candidates ()
   "Return a list of suggestions that might be interesting for the current buffer.

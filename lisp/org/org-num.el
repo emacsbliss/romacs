@@ -201,6 +201,13 @@ Update `org-num--invalid-flag' accordingly."
   (mapc #'delete-overlay org-num--overlays)
   (setq org-num--overlays nil))
 
+(defun org-num--overlay-modified (o &rest _)
+  "Invalidate overlay O on modification."
+  (org-num--invalidate-overlay o))
+
+(defconst org-num--after-edit-functions (list #'org-num--overlay-modified)
+  "Modification hook list shared by numbering overlays.")
+
 (defun org-num--make-overlay (numbering level skip)
   "Return overlay for numbering headline at point.
 
@@ -209,9 +216,7 @@ if nothing should be displayed.  LEVEL is the level of the
 headline.  SKIP is its skip value.
 
 Assume point is at a headline."
-  (let ((after-edit-functions
-         (list (lambda (o &rest _) (org-num--invalidate-overlay o))))
-        (o (save-excursion
+  (let ((o (save-excursion
              (forward-line 0)
              (skip-chars-forward "*")
              (make-overlay (line-beginning-position) (1+ (point))))))
@@ -228,8 +233,8 @@ Assume point is at a headline."
                               (% (1- level) org-n-level-faces)
                             (1- (min level org-n-level-faces)))
                           org-level-faces)))
-    (overlay-put o 'modification-hooks after-edit-functions)
-    (overlay-put o 'insert-in-front-hooks after-edit-functions)
+    (overlay-put o 'modification-hooks org-num--after-edit-functions)
+    (overlay-put o 'insert-in-front-hooks org-num--after-edit-functions)
     (org-num--refresh-display o numbering)
     o))
 
@@ -237,11 +242,22 @@ Assume point is at a headline."
   "Refresh OVERLAY's display.
 NUMBERING specifies the new numbering, as a list of integers, or
 nil if nothing should be displayed.  Assume OVERLAY is valid."
-  (let ((display (and numbering
-                      (funcall org-num-format-function (reverse numbering)))))
-    (when (and display (not (get-text-property 0 'face display)))
-      (org-add-props display `(face ,(overlay-get overlay 'numbering-face))))
-    (overlay-put overlay 'after-string display)))
+  (let ((default-p (eq org-num-format-function #'org-num-default-format)))
+    (unless (and default-p
+                 (eq (overlay-get overlay 'org-num--format-fn)
+                     #'org-num-default-format)
+                 (equal (overlay-get overlay 'org-num--numbering) numbering))
+      (let ((display (and numbering
+                          (funcall org-num-format-function
+                                   (reverse numbering)))))
+        (when (and display (not (get-text-property 0 'face display)))
+          (org-add-props display `(face ,(overlay-get overlay 'numbering-face))))
+        (unless (equal-including-properties
+                 display (overlay-get overlay 'after-string))
+          (overlay-put overlay 'after-string display))
+        (overlay-put overlay 'org-num--numbering numbering)
+        (overlay-put overlay 'org-num--format-fn
+                     (and default-p #'org-num-default-format))))))
 
 (defun org-num--skip-value ()
   "Return skip value for headline at point.
@@ -392,33 +408,32 @@ See this variable for the meaning of BEG and END."
   (setq org-num--missing-overlay nil)
   (save-match-data
     (org-with-point-at beg
-      (let ((regexp (org-num--headline-regexp)))
-        ;; At this point, directly altered overlays between BEG and
-        ;; END are marked as invalid and will trigger a full update.
-        ;; However, there are still two cases to handle.
-        ;;
-        ;; First, some valid overlays may need to be invalidated, due
-        ;; to an indirect change.  That happens when the skip value --
-        ;; see `org-num--skip-value' -- of the heading BEG belongs to
-        ;; is altered, or when deleting the newline character right
-        ;; before the next headline.
-        (save-excursion
-          ;; Bail out if we're before first headline or within
-          ;; a headline too deep to be numbered.
-          (when (and (org-with-limited-levels
-                      (ignore-errors (org-back-to-heading t)))
-                     (looking-at regexp))
-            (pcase (get-char-property-and-overlay (point) 'org-num)
-              (`(nil)
-               ;; At a headline, without a numbering overlay: change
-               ;; just created one.  Mark it for parsing.
-               (setq org-num--missing-overlay (point)))
-              (`(t . ,o)
-               ;; Check if skip value changed.  Invalidate overlay
-               ;; accordingly.
-               (unless (eq (org-num--skip-value) (overlay-get o 'skip))
-                 (org-num--invalidate-overlay o)))
-              (_ nil))))
+      (let ((single-line (<= end (line-end-position)))
+            regexp)
+        ;; Skip ancestor heading scan on single-line edits outside
+        ;; headings when `:UNNUMBERED:' drawer changes cannot affect
+        ;; skip state.
+        (unless (and (null org-num-skip-unnumbered)
+                     single-line
+                     (not (org-at-heading-p)))
+          (setq regexp (org-num--headline-regexp))
+          (save-excursion
+            ;; Bail out if we're before first headline or within
+            ;; a headline too deep to be numbered.
+            (when (and (org-with-limited-levels
+                        (ignore-errors (org-back-to-heading t)))
+                       (looking-at regexp))
+              (pcase (get-char-property-and-overlay (point) 'org-num)
+                (`(nil)
+                 ;; At a headline, without a numbering overlay: change
+                 ;; just created one.  Mark it for parsing.
+                 (setq org-num--missing-overlay (point)))
+                (`(t . ,o)
+                 ;; Check if skip value changed.  Invalidate overlay
+                 ;; accordingly.
+                 (unless (eq (org-num--skip-value) (overlay-get o 'skip))
+                   (org-num--invalidate-overlay o)))
+                (_ nil)))))
         ;; Deleting the newline character before a numbering overlay
         ;; doesn't invalidate it, even though it could land in the
         ;; middle of a line.  Be sure to catch this case.
@@ -428,12 +443,11 @@ See this variable for the meaning of BEG and END."
             (_ nil)))
         ;; Second, if nothing is marked as invalid, and therefore if
         ;; no full update is due so far, changes may still have
-        ;; created new headlines, at BEG -- which is actually handled
-        ;; by the previous phase --, or, in case of a multi-line
-        ;; insertion, at END, or in-between.
+        ;; created new headlines in a multi-line insertion.
         (unless (or org-num--invalid-flag
                     org-num--missing-overlay
-                    (<= end (line-end-position))) ;single line change
+                    single-line)
+          (setq regexp (or regexp (org-num--headline-regexp)))
           (forward-line)
           (when (or (re-search-forward regexp end 'move)
                     ;; Check if change created a headline after END.

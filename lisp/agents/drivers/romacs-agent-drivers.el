@@ -129,6 +129,8 @@ instances) is derived again when it changes.")
       (`romacs-agent--background-waiting-p');
   :clear-background-waiting (SESSION)   optional: clear SESSION's parked
       background-waiting state immediately when a waiting turn resumes;
+  :turn-confirmed (SESSION)   optional, whether the harness acknowledged
+      the active turn.
   :interrupt (SESSION)   the object interrupting its turn, `signal' (the
       run ends by SIGTERM), or nil when there is no turn to interrupt;
   :respond (SESSION REQUEST-ID ALLOW MESSAGE)   the object answering an
@@ -353,6 +355,12 @@ that `require' can locate on `load-path'."
   (or (romacs-agent-driver session)
       (setf (romacs-agent-driver session) (romacs-agent--driver-of (romacs-agent-harness session)))))
 
+(defun romacs-agent--known-driver (session)
+  "Return SESSION's driver or nil if the session or its harness is absent."
+  (when session
+    (or (romacs-agent-driver session)
+        (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))))
+
 (defun romacs-agent--harness-get (session key)
   (plist-get (romacs-agent--driver session) key))
 
@@ -546,9 +554,7 @@ A command cannot carry IMAGES."
 
 (defun romacs-agent--idle-compact-prompt (session)
   "SESSION's harness prompt for idle compaction, if it has one."
-  (plist-get (or (romacs-agent-driver session)
-                 (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))
-             :idle-compact-prompt))
+  (plist-get (romacs-agent--known-driver session) :idle-compact-prompt))
 
 (defun romacs-agent--next-request-id (session)
   "The id SESSION can use next, without reserving it during preparation."
@@ -677,16 +683,12 @@ keeps across runs, including the renewal kind until its first request."
 (defun romacs-agent--steer-deferred-p (session)
   "Whether SESSION's driver places steers from journal order instead of
 drawing them optimistically on submit."
-  (when-let* ((session)
-              (driver (or (romacs-agent-driver session)
-                          (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))))
+  (when-let* ((driver (romacs-agent--known-driver session)))
     (and (plist-get driver :steer-deferred) t)))
 
 (defun romacs-agent--held-messages (session)
   "The user's messages held by SESSION's driver and those awaiting intake."
-  (when-let* ((session)
-              (driver (or (romacs-agent-driver session)
-                          (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))))
+  (when-let* ((driver (romacs-agent--known-driver session)))
     (append (when-let* ((held (plist-get driver :held-messages))) (funcall held session))
             (cl-loop for event in (plist-get (romacs-agent-driver-state session) :deferred-steers)
                      unless (or (plist-get event :messages) (plist-get event :own)) collect (plist-get event :text)))))
@@ -694,9 +696,7 @@ drawing them optimistically on submit."
 (defun romacs-agent--background-waiting-p (session)
   "Whether SESSION's open turn is parked waiting on background workers.
 Its driver's `:background-waiting' predicate says; nil when absent."
-  (when-let* ((session)
-              (driver (or (romacs-agent-driver session)
-                          (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table))))
+  (when-let* ((driver (romacs-agent--known-driver session))
               (pred (plist-get driver :background-waiting)))
     (and (funcall pred session) t)))
 

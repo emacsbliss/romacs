@@ -412,12 +412,12 @@ factor, the two commands behave similarly."
               (_ inc))))
       (text-scale-increase step)
       (set-transient-map
-       (let ((map (make-sparse-keymap)))
-         (dolist (mods '(() (control)))
-           (dolist (key '(?+ ?= ?- ?0)) ;; = is often unshifted +.
-             (define-key map (vector (append mods (list key)))
-               (lambda () (interactive) (text-scale-adjust (abs inc))))))
-         map)
+       (let ((larger (lambda () "Larger" (interactive) (text-scale-adjust (abs inc))))
+             (smaller (lambda () "Smaller" (interactive) (text-scale-adjust (abs inc))))
+             (reset (lambda () "Reset" (interactive) (text-scale-adjust (abs inc)))))
+         (define-keymap
+           "+" larger "=" larger "-" smaller "0" reset
+           "C-+" larger "C-=" larger "C--" smaller "C-0" reset))
        nil nil
        "Use %k for further adjustment"))))
 

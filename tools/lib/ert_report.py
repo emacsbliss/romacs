@@ -13,6 +13,9 @@ import re
 import subprocess
 
 PREFIX = 'ERT-SCOREBOARD '
+SUCCESS = ('pass', 'skip', 'empty')
+NOTHING = dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0)
+DIAGNOSTICS = {'condition': str, 'backtrace': str, 'truncated': bool}
 SUMMARY = re.compile(
     r'^Ran (\d+) tests, (\d+) results as expected, (\d+) unexpected'
     r'(?:, (\d+) skipped)? \([^\n]+, [0-9.]+ sec\)$')
@@ -65,24 +68,71 @@ def _record(row, started, results, require):
     if 'cpu' in row:
         require(type(row['cpu']) in (int, float), 'invalid ERT CPU time')
         result['cpu'] = row['cpu']
+    for key, kind in DIAGNOSTICS.items():
+        if key in row:
+            require(type(row[key]) is kind, f'invalid ERT {key}')
+            result[key] = row[key]
     if vacuous:
         result['vacuous_void_function'] = vacuous
     results[name] = result
 
 
+def outcome_counts(results: dict) -> dict[str, int]:
+    """Raw outcomes of the validated terminal rows, even if the host stopped."""
+    return dict(passed=sum(row['outcome'] == 'passed' for row in results.values()),
+                failed=sum(row['outcome'] in ('failed', 'quit') for row in results.values()),
+                skipped=sum(row['outcome'] == 'skipped' for row in results.values()))
+
+
+def unexpected(results: dict, output: str):
+    """An expected failure counts as failed, but only unexpected outcomes fail the suite."""
+    conditions = dict(re.findall(r'^Test (.+) condition:\n[ \t]+(.+)$', output, re.MULTILINE))
+    for name, row in results.items():
+        if not row['as_expected'] and row['outcome'] != 'skipped':
+            detail = {k: row[k] for k in DIAGNOSTICS if k in row}
+            reason = row.get('condition') or conditions.get(name) or f"unexpected {row['outcome']}"
+            yield dict(test=name, outcome=row['outcome'], reason=reason, **detail)
+
+
+def json_summary(results, files, counts, elapsed, slow, code, fault, shown, module_files) -> dict:
+    """Describe completed and interrupted files without exposing protocol lines."""
+    completed = {r['path'] for r in results}
+    unstarted = [str(shown(p)) for p in files if p not in completed]
+    rows, failures = [], []
+    for result in results:
+        path = str(shown(result['path']))
+        row = dict(file=path, counts={k: result[k] for k in NOTHING})
+        row.update({k: result[k] for k in ('status', 'reason', 'elapsed', 'log') if k in result})
+        if result['status'] not in SUCCESS and 'log' not in row:
+            tail = '\n'.join(l for l in result.get('output', '').split('\n') if not l.startswith(PREFIX)).strip()
+            if tail:
+                row['output'] = tail[-4000:]
+        rows.append(row)
+        failures.extend(dict(file=path, **item) for item in result.get('failures', ()))
+    verdict = {0: 'passed', 1: 'failed', 2: 'incomplete'}.get(code, 'interrupted')
+    if code == 2 and not fault:
+        fault = next((r['reason'] for r in results if r.get('log_error')), None)
+    warnings = [w for r in results for w in r.get('warnings', ())]
+    return dict(verdict=verdict, exit=code, partial=bool(verdict == 'interrupted' or unstarted),
+                reason=fault, warnings=warnings, counts=counts, elapsed=elapsed,
+                selected_files=len(files), completed_files=len(rows), files=rows, failures=failures,
+                unstarted_files=unstarted,
+                module_files=module_files,
+                slow=[dict(file=str(shown(p)), test=name, cpu=cpu) for cpu, name, p in slow])
+
+
 def _summary(native_summary, results, returncode, require):
     total, expected, unexpected, skipped = native_summary
     require(total == len(results), 'native summary total differs from inventory')
-    actual_skipped = sum(row['outcome'] == 'skipped' for row in results.values())
+    counts = outcome_counts(results)
+    actual_skipped = counts['skipped']
     actual_expected = sum(row['as_expected'] and row['outcome'] != 'skipped'
                           for row in results.values())
     actual_unexpected = len(results) - actual_expected - actual_skipped
     require((expected, unexpected, skipped) == (actual_expected, actual_unexpected, actual_skipped),
             'native summary differs from result rows')
     require(returncode == int(unexpected > 0), 'exit status differs from native summary')
-    return dict(passed=sum(row['outcome'] == 'passed' for row in results.values()),
-                failed=sum(row['outcome'] in ('failed', 'quit') for row in results.values()),
-                skipped=actual_skipped, total=total)
+    return dict(counts, total=total)
 
 
 def _events(output, evidence):

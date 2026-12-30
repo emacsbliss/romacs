@@ -99,7 +99,14 @@ impl Scan<'_, '_> {
         if self.matcher.filters_off() { return self.every(start); }
         match program.anchor {
             StartAnchor::Text => return if start == 0 { self.candidate(0) } else { None },
-            StartAnchor::Line => return self.lines(start),
+            StartAnchor::Line => {
+                if self.last - start >= LITERAL_SCAN_SPAN
+                    && let Some(scan) = pattern.literals.line_forward(pattern)
+                {
+                    return self.line_literals(start, scan);
+                }
+                return self.lines(start);
+            }
             StartAnchor::None => {}
         }
         if let Some(lead) = &program.lead { return self.syntax(start, lead); }
@@ -123,6 +130,37 @@ impl Scan<'_, '_> {
             pos += memchr::memchr(b'\n', &text[pos..self.last])? + 1;
             at_start = true;
         }
+    }
+
+    fn line_literals(&mut self, start: usize, scan: &LiteralScan) -> Option<End> {
+        if start == 0 && !self.inside_char(0) && let Some(end) = self.candidate(0) {
+            return Some(end);
+        }
+        let first_pos = start.max(1);
+        if first_pos > self.last {
+            return None;
+        }
+        let text = self.subject.text;
+        // `scan.longest` includes the leading `\n`, so the longest prefix is `scan.longest - 1`.
+        // From `cut` on, a prefix can be cut short by the chunk horizon: fall back to `lines`.
+        let cut = if self.subject.more {
+            self.subject.stop.saturating_sub(scan.longest - 2).max(first_pos)
+        } else {
+            usize::MAX
+        };
+        let tail = cut.min(self.last + 1);
+        let mut window = Span {
+            start: first_pos - 1,
+            end: self.last.saturating_add(scan.longest - 1).min(self.subject.stop),
+        };
+        while window.start < window.end && let Some(hit) = scan.find(text, window) {
+            gap::pass((hit - window.start) / 16);
+            let pos = hit + 1;
+            if pos >= tail { break; }
+            window.start = pos;
+            if !self.inside_char(pos) && let Some(end) = self.candidate(pos) { return Some(end); }
+        }
+        if tail > self.last { None } else { self.lines(tail) }
     }
 
     /// The starts LEAD admits, over each stretch with the classes of one table.

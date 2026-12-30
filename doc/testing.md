@@ -146,6 +146,27 @@ Check new lint findings with
   that used over a second of CPU in its own process. The broader targets are
   `make check-expensive` (includes expensive tests) and `make check-all`
   (also includes unstable tests).
+- Repeat `--module` to run a union of suites once. Explicit modules override
+  `MODULE`. Files report and write logs as they finish. `--jobs` overrides
+  `JOBS`, defaulting to the CPU count capped at 16. One job preserves input
+  order. Parallel queues start longer suites first using whole-suite times
+  from `--store DIR` in `DIR/timings.json`, then unseen files by size.
+- `--fail-fast` stops starting files on failure, timeout or incomplete output.
+  Running files finish and the summary counts unstarted files. `--quiet`
+  keeps failures, slow tests and the summary. `--json` writes one object
+  with the verdict, exit code, partial flag, selected and completed file
+  counts, unstarted paths, module membership, per-file results, failures
+  and slow tests. Diagnostics go to stderr. With `--list` or `--plan`,
+  JSON output is an array of names or paths.
+- From a live Romacs session, agents can run suites through the
+  `romacs_live_test` MCP tool without running tests in-session. It invokes
+  `tools/test ert --json` once in the target `worktree` (defaulting to the
+  last live update's worktree), accepts one selection among `modules`
+  (defaulting to the live ledger), `changed` (with optional `base`),
+  `related`, or `files`, plus `transitive`, `selector`, `failFast`, `jobs`
+  (omitted uses the runner default), and `binary`, and returns a bounded
+  structured summary with counts, per-file statuses, failure details, and
+  log paths while rendering cards into `*romacs-live-tests*`.
 - Check the runner with `make check-runner`, which needs a built Romacs as the
   ERT command does. `tools/test full` runs that suite through
   `crates/romacs-vm-gui/tests/module_ert.rs`. Check the ERT report parser with

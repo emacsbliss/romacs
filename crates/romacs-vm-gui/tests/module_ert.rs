@@ -11,7 +11,7 @@ fn the_module_ert_runner_passes_its_suite() {
     let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("module-ert-home");
     std::fs::create_dir_all(&home).unwrap();
     let output = Command::new("python3")
-        .args(["-B", "-m", "unittest", "test_module_ert"])
+        .args(["-B", "-m", "unittest", "test_module_ert", "test_ert_report"])
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/tests"))
         .env("ROMACS_TEST_BINARY", env!("CARGO_BIN_EXE_romacs-vm-gui"))
         .env("HOME", &home)

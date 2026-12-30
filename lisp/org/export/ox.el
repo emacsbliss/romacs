@@ -2694,6 +2694,16 @@ Invalidated when `:parse-tree' or `:ignore-list' changes or a filter runs."
         (aset entry 3 (funcall build)))
       (aref entry 3))))
 
+(defun org-export--pure-filters-p (filters)
+  "Return non-nil when every function in FILTERS is an unmodified pure filter."
+  (let ((pure t))
+    (while (and pure filters)
+      (let* ((f (pop filters))
+             (orig (and (symbolp f) (get f 'org-export--pure-filter))))
+        (unless (and orig (fboundp f) (eq orig (symbol-function f)))
+          (setq pure nil))))
+    pure))
+
 (defun org-export-filter-apply-functions (filters value info)
   "Call every function in FILTERS.
 
@@ -2710,8 +2720,10 @@ Call is done in a LIFO fashion, to be sure that developer
 specified filters, if any, are called first."
   (if (not filters)
       value
-    (let ((was-transcoding (and info (plist-get info :org-export--transcoding))))
-      (when was-transcoding
+    (let ((invalidate (and info
+                           (plist-get info :org-export--transcoding)
+                           (not (org-export--pure-filters-p filters)))))
+      (when invalidate
         (org-export--invalidate-transcoding-caches info)
         (plist-put info :org-export--transcoding nil))
       (unwind-protect
@@ -2723,7 +2735,7 @@ specified filters, if any, are called first."
 	          (cond ((not result))
 		        ((equal result "") (throw :exit ""))
 		        (t (setq value result)))))))
-        (when was-transcoding
+        (when invalidate
           (org-export--invalidate-transcoding-caches info)
           (plist-put info :org-export--transcoding t))))))
 

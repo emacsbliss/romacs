@@ -1,0 +1,1 @@
+Native core string primitives romacs--string-replace, romacs--subst-char-in-string, romacs--split-string, and romacs--replace-regexp-in-string for subr.el.

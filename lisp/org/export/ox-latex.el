@@ -2008,6 +2008,10 @@ The default behavior is to typeset with the Roman font family."
    "\\(\\\\end{[A-Za-z0-9*]+}\\|^\\)[ \t]*\\\\\\\\[ \t]*$" "\\1"
    data))
 
+(put 'org-latex-clean-invalid-line-breaks
+     'org-export--pure-filter
+     (symbol-function 'org-latex-clean-invalid-line-breaks))
+
 
 ;;; Template
 
@@ -2269,6 +2273,22 @@ CONTENTS is nil.  INFO is a plist holding contextual information."
 
 ;;;; Footnote Reference
 
+(defun org-latex--footnote-reference-table (info)
+  "Return hash table indexing `footnote-reference' labels for INFO.
+Each label maps to its sole non-ignored `footnote-reference' node, or t
+when referenced more than once."
+  (org-export--tree-memo
+   info 'ox-latex-footnote-refs
+   (lambda ()
+     (let ((table (make-hash-table :test #'equal)))
+       (org-element-map (plist-get info :parse-tree) 'footnote-reference
+         (lambda (f)
+           (when-let* ((lbl (org-element-property :label f)))
+             (puthash lbl (if (gethash lbl table) t f) table))
+           nil)
+         info)
+       table))))
+
 (defun org-latex-footnote-reference (footnote-reference _contents info)
   "Transcode a FOOTNOTE-REFERENCE element from Org to LaTeX.
 CONTENTS is nil.  INFO is a plist holding contextual information."
@@ -2296,20 +2316,20 @@ CONTENTS is nil.  INFO is a plist holding contextual information."
        "\\footnotemark")
       ;; Otherwise, define it with \footnote command.
       (t
-       (let ((def (org-export-get-footnote-definition footnote-reference info)))
+       (let* ((def (org-export-get-footnote-definition footnote-reference info))
+              (seen (and label
+                         (gethash label
+                                  (org-latex--footnote-reference-table info)))))
 	 (concat
-	  (format (plist-get info :latex-default-footnote-command) (org-trim (org-export-data def info))
-		  ;; Only insert a \label if there exist another
+	  (format (plist-get info :latex-default-footnote-command)
+                  (org-trim (org-export-data def info))
+		  ;; Only insert a \label if there exists another
 		  ;; reference to def.
-		  (cond ((not label) "")
-			((org-element-map (plist-get info :parse-tree)
-			     'footnote-reference
-			   (lambda (f)
-			     (and (not (eq f footnote-reference))
-				  (equal (org-element-property :label f) label)
-				  (org-trim (org-latex--label def info t t))))
-			   info t))
-			(t "")))
+		  (if (and seen
+                           (or (eq seen t)
+                               (not (eq seen footnote-reference))))
+		      (org-trim (org-latex--label def info t t))
+		    ""))
 	  ;; Retrieve all footnote references within the footnote and
 	  ;; add their definition after it, since LaTeX doesn't support
 	  ;; them inside.
