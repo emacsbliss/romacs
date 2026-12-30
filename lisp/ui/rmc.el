@@ -606,11 +606,9 @@ Usage example:
 (defun rmc--sized (text full)
   "TEXT with blanks to the columns and rows of FULL."
   (let* ((lines (split-string text "\n")) (rows (split-string full "\n"))
-         (columns (max 0 (- (rmc--widest rows) (rmc--widest (last lines)))))
-         ;; Not all spaces: the echo area takes the faces from a message all ASCII.
-         (blank (lambda (columns) (concat (make-string (1- columns) ?\s) (propertize "\u00a0" 'display '(space :width 1))))))
-    (concat text (and (> columns 0) (funcall blank columns))
-            (string-join (make-list (max 0 (- (length rows) (length lines))) (concat "\n" (funcall blank 1)))))))
+         (columns (max 0 (- (rmc--widest rows) (rmc--widest (last lines))))))
+    (concat text (make-string columns ?\s)
+            (string-join (make-list (max 0 (- (length rows) (length lines))) "\n ")))))
 
 (defun rmc--say-in-toast (prompt choices)
   "A function that asks PROMPT and CHOICES in a toast, as in `rmc--card'.

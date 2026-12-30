@@ -395,8 +395,6 @@ without, and in a wide one again the names are back."
   (let ((read-char-choice-use-read-key t) (question (symbol-function 'romacs-layer-question)) (rmc-tests--rows 3) asked)
     (cl-letf (((symbol-function 'romacs-layer-question) (lambda (text) (when text (push text asked)) (funcall question text))))
       (rmc-tests--ask [?? ?? ?n] "Which?" rmc-tests--choices "1\n2\n3"))
-    ;; The echo area takes the faces from a text all ASCII.
-    (should-not (seq-some (lambda (text) (string-match-p "\\`[[:ascii:]]*\\'" text)) asked))
     (setq asked (mapcar #'rmc-tests--plain (nreverse asked)))
     (should (equal (string-trim-right (car asked)) "Which?  a all · n none · ? help"))
     (should (equal (string-trim-right (car (last asked))) "Which?  a · n"))
