@@ -186,7 +186,9 @@
             (should (eq (keymap-lookup shown "K") 'romacs-mail-tag-jump)))
           (should (eq (keymap-lookup shown "G") 'romacs-mail-sync))
           (pcase-dolist (`(,key . ,label) '(("?" . "Keys") ("g" . "Refresh") ("G" . "Sync")))
-            (should (equal (plist-get (romacs-evil-views-tests--menu-entry shown key) :description) label))))))))
+            (let ((entry (romacs-evil-views-tests--menu-entry shown key)))
+              (should (equal (plist-get entry :description) label))
+              (should (equal (romacs-key-hint-key (plist-get entry :command)) (vconcat (kbd key)))))))))))
 
 (ert-deftest romacs-evil-views-agent-views ()
   "Agent board and limits views gain list navigation and move Stop to K."

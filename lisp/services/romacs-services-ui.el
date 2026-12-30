@@ -277,7 +277,7 @@ Rows of daemons Romacs runs itself are read-only.
 
 (with-eval-after-load 'romacs-mode-menu
   (romacs-view-keys-register-default
-   'romacs-services-mode '((romacs-services-connect . "connect") (romacs-services-close . "close")
+   'romacs-services-mode '((romacs-services-connect . "connect") (romacs-services-close . "disconnect")
                            (romacs-services-restart . "restart"))))
 
 (provide 'romacs-services-ui)

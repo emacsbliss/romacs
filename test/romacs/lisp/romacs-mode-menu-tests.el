@@ -393,7 +393,7 @@
       (should (equal (plist-get state :exit-key) "C-g")))))
 
 (ert-deftest romacs-mode-menu-written-menus-are-whole ()
-  "A written menu names each command its view binds, and no other."
+  "A written menu names each available command in the words its header uses."
   (pcase-dolist (`(,mode ,feature . ,unnamed)
                  '((package-menu-mode package) (romacs-remote-mode romacs-remote-ui)
                    (recentf-dialog-mode recentf 0 2 3 4 5 6 7 8 9) ; The list shows these.
@@ -408,11 +408,20 @@
     (require feature)
     (with-temp-buffer
       (delay-mode-hooks (funcall mode))
-      (let ((rows (romacs-mode-menu-test--rows (romacs-mode-menu-test--opened)))
-            (bound (seq-filter (lambda (command) (where-is-internal command (list (current-local-map)) t))
-                               (romacs-mode-menu-test--commands (current-local-map)))))
+      (let* ((menu (romacs-mode-menu-test--opened))
+             (rows (romacs-mode-menu-test--rows menu))
+             (bound (seq-filter (lambda (command) (where-is-internal command (list (current-local-map)) t))
+                                (romacs-mode-menu-test--commands (current-local-map)))))
         (ert-info ((symbol-name mode))
           (should (romacs-mode-menu--registered-major))
+          (when (and (eq mode 'backtrace-mode) (zerop (recursion-depth)))
+            (setq bound (remq 'abort-recursive-edit bound)))
+          ;; A short hint such as "eval" can stand for "Evaluate expression".
+          (pcase-dolist (`(,command . ,hint) (romacs-view-keys--current))
+            (when-let* ((label (keymap-popup-command-description menu command))
+                        (word (car (split-string hint "[ /]"))))
+              (ert-info ((symbol-name command))
+                (should (string-match-p (concat "\\b" (regexp-quote word)) (downcase label))))))
           (should-not (seq-difference rows bound))
           (should-not (seq-difference bound (append (mapcar #'recentf-digit-shortcut-command-name unnamed)
                                                     rows))))))))

@@ -525,7 +525,7 @@ persists in the image, as `romacs-option-save' does."
 ;;; Mode and entry point
 
 (romacs-mode-menu-define-default romacs-mail-search-mode-map
-  "Mail Search" :description "Mail Search" :exit-key "C-g"
+  "Mail Search" :description "Mail Search" :exit-key keymap-popup-cancel-with-q
   :parent romacs-list-rows-mode-map
   :group "Read"
   "RET" ("Open thread" romacs-mail-search-show-thread)
@@ -566,6 +566,7 @@ persists in the image, as `romacs-option-save' does."
 (keymap-set romacs-mail-search-mode-map "<remap> <isearch-forward>" #'isearch-forward)
 (keymap-set romacs-mail-search-mode-map "b" #'scroll-down-command)
 (keymap-set romacs-mail-search-mode-map "u" #'romacs-mail-search-refresh)
+(put 'romacs-mail-search-refresh :advertised-binding [?g])
 (keymap-set romacs-mail-search-mode-map "=" #'romacs-mail-search-refresh)
 (keymap-set romacs-mail-search-mode-map "x" #'quit-window)
 

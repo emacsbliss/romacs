@@ -301,7 +301,7 @@ in place of text a stretch is not drawn, but its characters, with gaps."
     (message "From set to %s" from)))
 
 (romacs-mode-menu-define-default romacs-mail-compose-minor-mode-map
-  "Mail Compose" :description "Mail Compose" :exit-key "C-g"
+  "Mail Compose" :description "Mail Compose" :exit-key keymap-popup-cancel-with-q
   :popup-key "C-c ?"
   :group "Send"
   "C-c C-c" ("Send" message-send-and-exit)
