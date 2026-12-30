@@ -171,9 +171,11 @@ Omit the count if padding to the painted edge would add a row."
              (> paint 0) (>= gap 2) (< (+ (string-width text) gap) (/ width column)) gap)))))
 
 (defun romacs-complete--count-suffix ()
-  "The count on the first input line, unless it would crowd the input.
+  "The count on the first input line, unless it would crowd the input or
+\"No match\" says it (`romacs-complete--unmatched-p').
 Point is at the line's end.  Include the icon indent and depth indicator."
   (when-let* ((romacs-complete-count-format)
+              ((not (and (zerop romacs-complete--total) (romacs-complete--unmatched-p))))
               (width (window-body-width (minibuffer-window) t))
               (column (if face-remapping-alist (default-font-width) (frame-char-width)))
               ((and (> column 0) (<= (- (point) (point-min)) (/ width column)))))
