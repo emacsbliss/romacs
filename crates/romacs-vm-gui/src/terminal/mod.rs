@@ -1,7 +1,11 @@
-//! Terminal helper process, Protocol v4 wire framing, incremental row
+//! Terminal helper process, Protocol v4/v5 wire framing, incremental row
 //! projection, and the GUI session's `TerminalHost` implementation.
 
 mod commands;
+mod images;
+mod kitty;
+mod tap;
+mod wire_images;
 pub mod helper;
 pub mod osc;
 mod projection;

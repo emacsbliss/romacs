@@ -61,17 +61,18 @@ impl Leaf<'_> {
         &mut self,
         columns: Value,
         rows: Value,
-        start: impl FnOnce(&mut dyn crate::TerminalHost, u16, u16) -> std::result::Result<u64, String>,
+        start: impl FnOnce(&mut dyn crate::TerminalHost, crate::TerminalSize) -> std::result::Result<u64, String>,
     ) -> Out {
         let buffer = self.current_buffer()?;
         let (columns, rows) = self.terminal_start_size(buffer, columns, rows)?;
         if self.vm.terminal_binding_for_buffer(buffer).is_some() {
             return Err(Fault::Error("Buffer already owns a terminal".into()));
         }
+        let size = self.vm.terminal_size(columns, rows);
         let (session, value) = self
             .vm
             .ui.with_terminal(|host| {
-                let session = start(host, columns, rows)?;
+                let session = start(host, size)?;
                 let Some(value) = Value::fixnum(session) else {
                     let _ = host.close(session);
                     return Err("Terminal session identity exhausted".to_owned());
@@ -80,7 +81,7 @@ impl Leaf<'_> {
             })
             .and_then(|started| started)
             .map_err(Fault::Error)?;
-        self.vm.terminal_bindings.push(TerminalBinding::new(buffer, session, columns, rows));
+        self.vm.terminal_bindings.push(TerminalBinding::new(buffer, session, size));
         self.vm.buffer_state_mut(buffer).map_err(Fault::Error)?.terminal = Some(session);
         Ok(value)
     }
@@ -88,7 +89,7 @@ impl Leaf<'_> {
     pub(crate) fn terminal_create(&mut self, shell: Value, directory: Value, columns: Value, rows: Value) -> Out {
         let shell = self.string_text(shell)?;
         let directory = self.string_text(directory)?;
-        self.terminal_bind(columns, rows, |host, columns, rows| host.create(&shell, &directory, columns, rows))
+        self.terminal_bind(columns, rows, |host, size| host.create(&shell, &directory, size))
     }
 
     pub(crate) fn terminal_adopt(&mut self, handle: i64, columns: Value, rows: Value) -> Out {
@@ -99,9 +100,9 @@ impl Leaf<'_> {
             .as_ref()
             .ok_or_else(|| "This session has no keeper attached".to_owned())
             .and_then(|keeper| Ok((keeper.duplicate(handle, 0)?, keeper.duplicate(handle, 1).ok())));
-        self.terminal_bind(columns, rows, |host, columns, rows| {
+        self.terminal_bind(columns, rows, |host, size| {
             let (control, pty) = fds?;
-            host.adopt(control, pty, columns, rows)
+            host.adopt(control, pty, size)
         })
     }
 

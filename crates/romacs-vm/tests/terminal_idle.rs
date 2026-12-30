@@ -16,7 +16,7 @@ struct State {
 struct Host(Rc<RefCell<State>>);
 
 impl TerminalHost for Host {
-    fn create(&mut self, _: &str, _: &str, _: u16, _: u16) -> Result<u64, String> {
+    fn create(&mut self, _: &str, _: &str, _: romacs_vm::TerminalSize) -> Result<u64, String> {
         let mut state = self.0.borrow_mut();
         state.created += 1;
         Ok(state.created)
@@ -24,7 +24,7 @@ impl TerminalHost for Host {
 
     fn send(&mut self, _: u64, _: &[u8]) -> Result<(), String> { Ok(()) }
 
-    fn resize(&mut self, _: u64, _: u16, _: u16) -> Result<(), String> { Ok(()) }
+    fn resize(&mut self, _: u64, _: romacs_vm::TerminalSize) -> Result<(), String> { Ok(()) }
 
     fn input_state(&mut self, id: u64) -> Result<TerminalInputState, String> {
         self.0.borrow_mut().queried.push(id);

@@ -141,6 +141,11 @@ impl<T> Row<T> {
         self.column_sources = Some(sources);
     }
 
+    /// Pending moves predate the next resize and may predate a placement.
+    pub fn has_column_moves(&self) -> bool {
+        self.column_sources.is_some()
+    }
+
     /// The change of column coordinates since this row's last publication.
     pub fn take_column_sources(&mut self) -> Option<Vec<SourceSpan>> {
         self.column_sources.take()

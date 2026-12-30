@@ -130,6 +130,7 @@ fn shown_advance(frame: &FrameGlyphBuffer, shown: &Shown, id: FaceId, (_, _, cel
     match shown {
         Shown::Tab => px::narrow(tab_advance(f64::from(line_x - x0), f64::from(space), tab_width)),
         Shown::Stretch(width) => px::narrow(stretch_advance(*width, f64::from(x), f64::from(line_x), last_x.map(f64::from))),
+        Shown::Image(image) if image.fit_cell => advance(frame, id, ' ', cell),
         Shown::Image(image) => px::signed(image.width),
         Shown::Glyphs(glyphs) => glyphs.chars().map(|glyph| advance(frame, id, glyph, cell)).sum(),
         Shown::Composed { advance, .. } => *advance,

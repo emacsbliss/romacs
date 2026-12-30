@@ -523,14 +523,14 @@ fn add_cursor(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, (ox, oy, 
 /// stretch shorter than the row moves down by that ascent less its own
 /// (the ascent `metrics[face - face_base]` gives a stretch); the row's new height.  Only a
 /// row with a box or characters of another font's metrics (BOXED) is settled.
-fn settle_row(frame: &mut FrameGlyphBuffer, from: usize, (top, height): (f32, f32), boxed: bool, images: &[(usize, f32)],
+fn settle_row(frame: &mut FrameGlyphBuffer, from: usize, (top, height): (f32, f32), boxed: bool, images: &[ink::Mark],
               (metrics, face_base): (&[Metrics], u32), (cursor, row_y): (&mut Option<CursorRect>, f32)) -> f32 {
     use romacs_display_protocol::FrameGlyph;
-    if !boxed && images.is_empty() { tree::extend_stretches(frame, from, top, height, row_y + height > 0.0); return height; }
+    if !boxed && images.is_empty() { tree::extend_stretches(frame, from, images, top, height, row_y + height > 0.0); return height; }
     // An image's slot and the image in it rise to its own ascent.
     // IMAGES are in glyph order.
-    let ascent_of = |at: usize, glyph: &FrameGlyph| match images.binary_search_by_key(&at, |&(i, _)| i) {
-        Ok(k) => Some(images[k].1),
+    let ascent_of = |at: usize, glyph: &FrameGlyph| match images.binary_search_by_key(&at, |m| m.at) {
+        Ok(k) => Some(images[k].ascent),
         Err(_) => match glyph {
             FrameGlyph::Char { ascent, .. } | FrameGlyph::Shaped { ascent, .. } => Some(*ascent),
             FrameGlyph::Stretch { height: h, face_id, tree: None, .. } if *h < height =>
@@ -564,7 +564,7 @@ fn settle_row(frame: &mut FrameGlyphBuffer, from: usize, (top, height): (f32, f3
         cursor.1 += shift;
         cursor.3 = cursor.3.min(bottom - shift);
     }
-    tree::extend_stretches(frame, from, top, bottom, row_y + bottom > 0.0); bottom
+    tree::extend_stretches(frame, from, images, top, bottom, row_y + bottom > 0.0); bottom
 }
 
 /// `pgtk_draw_image_relief`'s strips around IMAGE's slice, its slot at X,
