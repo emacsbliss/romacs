@@ -507,28 +507,29 @@ see the progress.  If REDISPLAY-NOW is non-nil, call `redisplay' for
 interactive output even if the throttle would otherwise prevent it."
   (ignore
    (when eshell--buffered-print-queue
-     (eshell-print (apply #'concat eshell--buffered-print-queue))
-     ;; When printing interactively (see `eshell-with-buffered-print'),
-     ;; periodically redisplay so the user can see some progress.
-     (when (and eshell--buffered-print-next-redisplay
-                (or redisplay-now
-                    (time-less-p eshell--buffered-print-next-redisplay
-                                 (current-time))))
-       (redisplay)
-       (setq eshell--buffered-print-next-redisplay
-             (time-add eshell--buffered-print-next-redisplay
-                       eshell-buffered-print-redisplay-throttle)))
-     (setq eshell--buffered-print-queue nil
-           eshell--buffered-print-current-size 0))))
+     (let ((queue (nreverse eshell--buffered-print-queue)))
+       (setq eshell--buffered-print-queue nil
+             eshell--buffered-print-current-size 0)
+       (eshell-print (apply #'concat queue))
+       ;; When printing interactively (see `eshell-with-buffered-print'),
+       ;; periodically redisplay so the user can see some progress.
+       (when (and eshell--buffered-print-next-redisplay
+                  (or redisplay-now
+                      (time-less-p eshell--buffered-print-next-redisplay
+                                   (current-time))))
+         (redisplay)
+         (setq eshell--buffered-print-next-redisplay
+               (time-add eshell--buffered-print-next-redisplay
+                         eshell-buffered-print-redisplay-throttle)))))))
 
 (defun eshell-buffered-print (&rest strings)
   "A buffered print -- *for strings only*.
 When the buffer exceeds `eshell-buffered-print-size' in characters, this
 will flush it using `eshell-flush' (which see)."
-  (setq eshell--buffered-print-queue
-        (nconc eshell--buffered-print-queue strings))
-  (incf eshell--buffered-print-current-size
-        (apply #'+ (mapcar #'length strings)))
+  (dolist (str strings)
+    (push str eshell--buffered-print-queue)
+    (setq eshell--buffered-print-current-size
+          (+ eshell--buffered-print-current-size (length str))))
   (when (> eshell--buffered-print-current-size eshell-buffered-print-size)
     (eshell-flush)))
 

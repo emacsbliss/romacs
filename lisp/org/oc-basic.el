@@ -348,12 +348,38 @@ Optional argument INFO is the export state, as a property list."
       (when info (plist-put info :cite-basic/bibliography results))
       results)))
 
+(defun org-cite-basic--sorted-key-numbers (info)
+  "Return cached hash table mapping cited keys to 1-based sorted ordinals.
+Validated on INFO against citations, `org-cite-basic-sorting-field', and
+the parsed bibliography."
+  (let* ((citations (org-cite-list-citations info))
+         (field org-cite-basic-sorting-field)
+         (bib (org-cite-basic--parse-bibliography info))
+         (cached (and info (plist-get info :cite-basic/key-number-cache))))
+    (if (and cached
+             (eq (aref cached 0) citations)
+             (eq (aref cached 1) field)
+             (eq (aref cached 2) bib))
+        (aref cached 3)
+      (let* ((predicate (org-cite-basic--field-less-p field info))
+             (sorted (sort (org-cite-list-keys info) predicate))
+             (table (make-hash-table :test #'equal :size (length sorted)))
+             (pos 0))
+        (dolist (k sorted)
+          (setq pos (1+ pos))
+          (puthash k pos table))
+        (when info
+          (plist-put info :cite-basic/key-number-cache
+                     (vector citations field bib table)))
+        table))))
+
 (defun org-cite-basic--key-number (key info)
   "Return number associated to cited KEY.
 INFO is the export state, as a property list."
-  (let ((predicate
-         (org-cite-basic--field-less-p org-cite-basic-sorting-field info)))
-    (org-cite-key-number key info predicate)))
+  (if org-cite-basic-sorting-field
+      (gethash (if (symbolp key) (symbol-name key) key)
+               (org-cite-basic--sorted-key-numbers info))
+    (org-cite-key-number key info)))
 
 (defun org-cite-basic--all-keys ()
   "List all keys available in current bibliography."
@@ -609,6 +635,18 @@ substitutes for the unknown key.  Finally, it may be the symbol
                                  suggestions nil t))))))))
     (put-text-property beg end 'keymap km)))
 
+(defun org-cite-basic--activate-unknown-key (beg end key keys)
+  "Fontify unknown citation KEY between BEG and END using known KEYS."
+  (add-face-text-property beg end 'error)
+  (let ((close-keys (org-cite-basic--close-keys key keys)))
+    (when close-keys
+      (put-text-property beg end 'help-echo
+                         (concat "Suggestions (mouse-1 to substitute): "
+                                 (mapconcat #'identity close-keys " "))))
+    ;; When there are close known keys, <mouse-1> provides completion to fix
+    ;; the current one.  Otherwise, call `org-cite-insert'.
+    (org-cite-basic--set-keymap beg end (or close-keys 'all))))
+
 (defun org-cite-basic-activate (citation)
   "Set various text properties on CITATION object.
 
@@ -619,39 +657,35 @@ Moreover, when mouse is on a known key, display the corresponding bibliography.
 On a wrong key, suggest a list of possible keys, and offer to substitute one of
 them with a mouse click."
   (pcase-let ((`(,beg . ,end) (org-cite-boundaries citation))
-              (keys (org-cite-basic--all-keys)))
+              (bib-info (list :cite-basic/bibliography
+                              (org-cite-basic--parse-bibliography)))
+              (all-keys nil)
+              (all-keys-ready nil))
     (put-text-property beg end 'font-lock-multiline t)
     (add-face-text-property beg end 'org-cite)
     (dolist (reference (org-cite-get-references citation))
       (pcase-let* ((`(,beg . ,end) (org-cite-key-boundaries reference))
-                   (key (org-element-property :key reference)))
+                   (key (org-element-property :key reference))
+                   (entry (org-cite-basic--get-entry key bib-info)))
         ;; Highlight key on mouse over.
         (put-text-property beg end
                            'mouse-face
                            org-cite-basic-mouse-over-key-face)
-        (if (member key keys)
+        (if entry
             ;; Activate a correct key.  Face is `org-cite-key' and
             ;; `help-echo' displays bibliography entry, for reference.
             ;; <mouse-1> calls `org-open-at-point'.
-            (let* ((entry (org-cite-basic--get-entry key))
-                   (bibliography-entry
-                    (org-element-interpret-data
-                     (org-cite-basic--print-entry entry "plain"))))
+            (let ((bibliography-entry
+                   (org-element-interpret-data
+                    (org-cite-basic--print-entry entry "plain"))))
               (add-face-text-property beg end 'org-cite-key)
               (put-text-property beg end 'help-echo bibliography-entry)
               (org-cite-basic--set-keymap beg end nil))
-          ;; Activate a wrong key.  Face is `error', `help-echo'
-          ;; displays possible suggestions.
-          (add-face-text-property beg end 'error)
-          (let ((close-keys (org-cite-basic--close-keys key keys)))
-            (when close-keys
-              (put-text-property beg end 'help-echo
-                                 (concat "Suggestions (mouse-1 to substitute): "
-                                         (mapconcat #'identity close-keys " "))))
-            ;; When the are close know keys, <mouse-1> provides
-            ;; completion to fix the current one.  Otherwise, call
-            ;; `org-cite-insert'.
-            (org-cite-basic--set-keymap beg end (or close-keys 'all))))))))
+          ;; Activate a wrong key lazily computing known keys for suggestions.
+          (unless all-keys-ready
+            (setq all-keys (org-cite-basic--all-keys)
+                  all-keys-ready t))
+          (org-cite-basic--activate-unknown-key beg end key all-keys))))))
 
 
 ;;; "Export" capability

@@ -755,50 +755,64 @@ assume it did."
 
 ;;; Completion at point for Elisp
 
+(defun elisp--reverse-proper-prefix (list)
+  "Return elements of LIST in reverse order, stopping at any dotted cdr."
+  (let (acc)
+    (while (consp list)
+      (push (pop list) acc))
+    acc))
+
+(defun elisp--local-variables-seq (vars forms)
+  "Find witness in FORMS from last to first with VARS in scope."
+  (let ((rev (elisp--reverse-proper-prefix forms))
+        res)
+    (while (and rev (not res))
+      (setq res (elisp--local-variables-1 vars (pop rev))))
+    res))
+
+(defun elisp--local-variables-let (vars kind bindings body)
+  "Find witness inside a `let' or `let*' form."
+  (or (when (consp body)
+        (let ((bvars vars)
+              (bs bindings))
+          (while (consp bs)
+            (let ((binding (pop bs)))
+              (push (or (car-safe binding) binding) bvars)))
+          (elisp--local-variables-seq bvars body)))
+      (when (consp bindings)
+        (let ((bvars vars)
+              (rev (elisp--reverse-proper-prefix bindings)))
+          (when (eq 'let* kind)
+            (dolist (binding (cdr rev))
+              (push (or (car-safe binding) binding) bvars)))
+          (elisp--local-variables-1
+           bvars (car (cdr-safe (car rev))))))))
+
 (defun elisp--local-variables-1 (vars sexp)
   "Return VARS locally bound around the witness, or nil if not found."
-  (let (res)
-    (while
-        (unless
-            (setq res
-                  (pcase sexp
-                    (`(,(or 'let 'let*) ,bindings)
-                     (let ((vars vars))
-                       (when (eq 'let* (car sexp))
-                         (dolist (binding (cdr (reverse bindings)))
-                           (push (or (car-safe binding) binding) vars)))
-                       (elisp--local-variables-1
-                        vars (car (cdr-safe (car (last bindings)))))))
-                    (`(,(or 'let 'let*) ,bindings . ,body)
-                     (let ((vars vars))
-                       (dolist (binding bindings)
-                         (push (or (car-safe binding) binding) vars))
-                       (elisp--local-variables-1 vars (car (last body)))))
-                    (`(lambda ,_args)
-                     ;; FIXME: Look for the witness inside `args'.
-                     (setq sexp nil))
-                    (`(lambda ,args . ,body)
-                     (elisp--local-variables-1
-                      (let ((args (if (listp args) args)))
-                        ;; FIXME: Exit the loop if witness is in args.
-                        (append (remq '&optional (remq '&rest args)) vars))
-                      (car (last body))))
-                    (`(condition-case ,_ ,e) (elisp--local-variables-1 vars e))
-                    (`(condition-case ,v ,_ . ,catches)
-                     (elisp--local-variables-1
-                      (cons v vars) (cdr (car (last catches)))))
-                    (`(quote . ,_)
-                     ;; FIXME: Look for the witness inside sexp.
-                     (setq sexp nil))
-                    ;; FIXME: Handle `cond'.
-                    (`(,_ . ,_)
-                     (elisp--local-variables-1 vars (car (last sexp))))
-                    ('elisp--witness--lisp (or vars '(nil)))
-                    (_ nil)))
-          ;; We didn't find the witness in the last element so we try to
-          ;; backtrack to the last-but-one.
-          (setq sexp (ignore-errors (butlast sexp)))))
-    res))
+  (pcase sexp
+    ('elisp--witness--lisp (or vars '(nil)))
+    (`(quote . ,_) nil)
+    (`(,(and (or 'let 'let*) kind) ,bindings . ,body)
+     (elisp--local-variables-let vars kind bindings body))
+    (`(lambda ,args . ,body)
+     (when (consp body)
+       (let ((arg-list (nreverse (elisp--reverse-proper-prefix args))))
+         (elisp--local-variables-seq
+          (append (remq '&optional (remq '&rest arg-list)) vars)
+          body))))
+    (`(condition-case ,v ,e . ,catches)
+     (or (let ((rev (elisp--reverse-proper-prefix catches))
+               (cvars (cons v vars))
+               res)
+           (while (and rev (not res))
+             (setq res (elisp--local-variables-1 cvars (cdr-safe (pop rev)))))
+           res)
+         (elisp--local-variables-1 vars e)
+         (elisp--local-variables-1 vars v)))
+    (`(,_ . ,_)
+     (elisp--local-variables-seq vars sexp))
+    (_ nil)))
 
 (defvar warning-minimum-log-level)
 
