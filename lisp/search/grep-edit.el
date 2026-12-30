@@ -44,9 +44,10 @@ A line that has changed there since the row was read is left alone."
         (puthash marker (grep-edit--source-line marker) grep-edit--lines)))))
 
 (defun grep-edit--prepare-buffer ()
-  "Mark relevant regions read-only, and add relevant occur text-properties.
-A row that is not its file's line, as after a change there, stays read-only.
-Return how many are."
+  "Leave only the text of hits to edit, and give those their occur properties.
+The end of a row is read-only too: joined to the next, that would be written.
+So is a row that is not its file's line, as after a change there.  Return how
+many such rows there are."
   (save-excursion
     (goto-char (point-min))
     (setq grep-edit--lines (make-hash-table :test 'eq))
@@ -55,10 +56,7 @@ Return how many are."
           (kept 0) match)
       ;; What an earlier edit left: its targets and its read-only rows.
       (remove-list-of-text-properties (point-min) (point-max) '(occur-target read-only front-sticky))
-      (while (setq match (text-property-search-forward 'compilation-annotation))
-        (add-text-properties (prop-match-beginning match) (prop-match-end match)
-                             '(read-only t front-sticky t)))
-      (goto-char (point-min))
+      (add-text-properties (point-min) (point-max) '(read-only t front-sticky t))
       (while (setq match (text-property-search-forward 'compilation-message))
         (add-text-properties (prop-match-beginning match) (prop-match-end match)
                              '( read-only t occur-prefix t
@@ -67,6 +65,7 @@ Return how many are."
                                 front-sticky t
                                 rear-nonsticky t))
         (let ((loc (compilation--message->loc (prop-match-value match)))
+              (end (pos-eol))
               m)
           ;; Update the markers if necessary.
           (unless (and (compilation--loc->marker loc)
@@ -77,15 +76,11 @@ Return how many are."
           (if (grep-edit--of-source-p (prop-match-end match) m)
               (progn
                 (puthash m (grep-edit--source-line m) grep-edit--lines)
-                (add-text-properties (prop-match-beginning match)
-                                     (or (next-single-property-change
-                                          (prop-match-end match)
-                                          'compilation-message)
-                                         (1+ (pos-eol)))
-                                     `(occur-target ((,m . ,m)))))
-            (cl-incf kept)
-            (add-text-properties (prop-match-end match) (min (point-max) (1+ (pos-eol)))
-                                 '(read-only t front-sticky t)))))
+                (put-text-property (prop-match-beginning match) end 'occur-target `((,m . ,m)))
+                (remove-list-of-text-properties (prop-match-end match) end '(read-only front-sticky))
+                ;; Text can still be added before the end of the row.
+                (remove-list-of-text-properties end (min (point-max) (1+ end)) '(front-sticky)))
+            (cl-incf kept))))
       kept)))
 
 (defvar-keymap grep-edit-mode-map

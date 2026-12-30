@@ -98,15 +98,35 @@
       (compilation--ensure-parse (point-max))
       (should (eq (and own t) (and (get-text-property (point-min) 'compilation-message) t))))))
 
-(ert-deftest grep-edit-context-has-no-source-marker ()
+;; Red when a row can be joined to the next, whose text then went to the file,
+;; or when a line of context can be edited, which no file gets.
+(ert-deftest grep-edit-keeps-each-row-to-itself ()
   (require 'grep)
-  (with-temp-buffer
-    (grep-mode)
-    (let ((inhibit-read-only t)) (insert "file.txt-6-before\n"))
-    (grep-change-to-grep-edit-mode)
-    (goto-char (point-min))
-    (search-forward "before")
-    (delete-char -1)))
+  (let* ((dir (file-name-as-directory (make-temp-file "grep-edit" t)))
+         (file (expand-file-name "one.txt" dir))
+         (source (progn (write-region "first\nneedle a\nneedle b\nlast\n" nil file nil 'quiet)
+                        (find-file-noselect file)))
+         (rows "one.txt:2:needle a\none.txt:3:needle b\none.txt-4-last\n"))
+    (unwind-protect
+        (with-temp-buffer
+          (setq default-directory dir)
+          (grep-mode)
+          (let ((inhibit-read-only t)) (insert rows))
+          (compilation--ensure-parse (point-max))
+          (grep-change-to-grep-edit-mode)
+          (dolist (row '("needle a" "needle b" "last"))
+            (goto-char (point-min)) (search-forward row)
+            (should-error (delete-char 1) :type 'text-read-only))
+          (should-error (delete-char -1) :type 'text-read-only)
+          (should-error (delete-region (point-min) (point-max)) :type 'text-read-only)
+          (should (equal (buffer-substring-no-properties (point-min) (point-max)) rows))
+          (dolist (row '("needle a" "needle b"))
+            (goto-char (point-min)) (search-forward row)
+            (insert "!"))
+          (should (equal (with-current-buffer source (buffer-string)) "first\nneedle a!\nneedle b!\nlast\n")))
+      (with-current-buffer source (set-buffer-modified-p nil))
+      (kill-buffer source)
+      (delete-directory dir t))))
 
 ;; Red when a row that is not its file's line any more is written over that line.
 (ert-deftest grep-edit-changes-only-rows-as-in-their-file ()
