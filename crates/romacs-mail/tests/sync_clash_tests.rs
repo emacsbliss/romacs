@@ -8,7 +8,8 @@ use romacs_mail::net::{ImapClient, SyncMode};
 use romacs_mail::sync::SyncHost;
 use romacs_mail::sync::flags::Flags;
 use romacs_mail::sync::folder::{FolderError, FolderJob, Run, sync_folder};
-use romacs_mail::sync::store::{CommitOutcome, SyncCommit, apply_commit, load_folder};
+use romacs_mail::sync::plan::Pair;
+use romacs_mail::sync::store::{CommitOutcome, FlagPull, SyncCommit, apply_commit, load_folder};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -359,4 +360,82 @@ fn a_folder_that_gives_no_mail_is_not_asked_for_all_of_it() {
     let (done, asked) = World::new(SyncMode::Pull, &[], &server).try_pass();
     assert!(matches!(done, Err(FolderError::Folder(_))), "{done:?}");
     assert_eq!(asked.len(), 10);
+}
+
+fn inbox_flag_commit(
+    rows: Vec<Pair>,
+    new_files: Vec<PathBuf>,
+    flag_pulls: Vec<FlagPull>,
+) -> SyncCommit {
+    SyncCommit {
+        account: "A".into(),
+        folder: "INBOX".into(),
+        local_folder: "Acct/Inbox".into(),
+        uidvalidity: 1,
+        highest: rows.iter().map(|p| p.uid).max().unwrap_or(0),
+        rows,
+        new_files,
+        flag_pulls,
+        ..SyncCommit::default()
+    }
+}
+
+#[test]
+fn bulk_flag_pull_mid_batch_error_undoes_earlier_renames_and_db() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut conn = open_writer(&dir.path().join("i.sqlite")).expect("open");
+    let cur = dir.path().join("Acct/Inbox/cur");
+    std::fs::create_dir_all(&cur).expect("cur");
+    let (p1, p2) = (cur.join("m1:2,"), cur.join("m2:2,"));
+    for (i, p) in [(1, &p1), (2, &p2)] {
+        std::fs::write(p, format!("Message-ID: <m{i}@ex>\r\nFrom: a@ex\r\nSubject: s\r\n\r\nb\r\n")).expect("w");
+    }
+    let seed = vec![Pair { uid: 1, base: "m1".into(), flags: Flags::EMPTY }, Pair { uid: 2, base: "m2".into(), flags: Flags::EMPTY }];
+    apply_commit(&mut conn, &MailConfig::default(), &mut inbox_flag_commit(seed, vec![p1.clone(), p2.clone()], Vec::new())).expect("seed");
+    conn.execute_batch(
+        "CREATE TEMP TRIGGER fail_m2 BEFORE INSERT ON tags
+         WHEN NEW.message_id = (SELECT id FROM messages WHERE message_id = 'm2@ex')
+         BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+    ).expect("trigger");
+    let fs = Flags::from_letters("FS");
+    let pulls = vec![
+        FlagPull { agreed: Pair { uid: 1, base: "m1".into(), flags: fs }, path: p1.clone(), flags: fs },
+        FlagPull { agreed: Pair { uid: 2, base: "m2".into(), flags: fs }, path: p2, flags: fs },
+    ];
+    let err = apply_commit(&mut conn, &MailConfig::default(), &mut inbox_flag_commit(Vec::new(), Vec::new(), pulls));
+    assert!(err.is_err(), "mid-batch DB error must abort the batch");
+    assert!(p1.is_file() && !cur.join("m1:2,FS").exists(), "BatchRenames::drop must undo m1 rename");
+    let st = load_folder(&conn, "A", "INBOX").expect("load").expect("st");
+    assert_eq!(st.pairs.iter().find(|p| p.base == "m1").unwrap().flags, Flags::EMPTY);
+    let tags: String = conn.query_row("SELECT group_concat(tag, ' ') FROM (SELECT t.tag FROM tags t JOIN messages m ON m.id = t.message_id WHERE m.message_id = 'm1@ex' ORDER BY t.tag)", [], |r| r.get(0)).expect("tags");
+    assert_eq!(tags, "inbox unread");
+}
+
+#[test]
+fn bulk_flag_pull_two_copy_collision_rolls_back_first_copy_rename() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let mut conn = open_writer(&dir.path().join("i.sqlite")).expect("open");
+    let (inbox, all) = (dir.path().join("Acct/Inbox/cur"), dir.path().join("Acct/All/cur"));
+    std::fs::create_dir_all(&inbox).expect("inbox");
+    std::fs::create_dir_all(&all).expect("all");
+    let dup = "Message-ID: <dup@ex>\r\nFrom: a@ex\r\nSubject: s\r\n\r\nb\r\n";
+    let (a1, a2, b1) = (inbox.join("a1:2,"), all.join("a2:2,"), inbox.join("b1:2,"));
+    std::fs::write(&a1, dup).expect("a1");
+    std::fs::write(&a2, dup).expect("a2");
+    std::fs::write(&b1, "Message-ID: <ok@ex>\r\nFrom: a@ex\r\nSubject: s\r\n\r\nb\r\n").expect("b1");
+    let seed = vec![Pair { uid: 1, base: "a1".into(), flags: Flags::EMPTY }, Pair { uid: 2, base: "b1".into(), flags: Flags::EMPTY }];
+    apply_commit(&mut conn, &MailConfig::default(), &mut inbox_flag_commit(seed, vec![a1.clone(), a2.clone(), b1.clone()], Vec::new())).expect("seed");
+    std::fs::write(all.join("a2:2,FS"), "blocker").expect("blocker");
+    let fs = Flags::from_letters("FS");
+    let pulls = vec![
+        FlagPull { agreed: Pair { uid: 1, base: "a1".into(), flags: fs }, path: a1.clone(), flags: fs },
+        FlagPull { agreed: Pair { uid: 2, base: "b1".into(), flags: fs }, path: b1, flags: fs },
+    ];
+    let out = apply_commit(&mut conn, &MailConfig::default(), &mut inbox_flag_commit(Vec::new(), Vec::new(), pulls)).expect("batch");
+    assert_eq!(out.changed_threads.len(), 1);
+    assert!(a1.is_file() && !inbox.join("a1:2,FS").exists(), "first copy must roll back when second copy collides");
+    assert!(a2.is_file() && inbox.join("b1:2,FS").is_file());
+    let st = load_folder(&conn, "A", "INBOX").expect("load").expect("st");
+    let flag_of = |b: &str| st.pairs.iter().find(|p| p.base == b).unwrap().flags;
+    assert_eq!((flag_of("a1"), flag_of("b1")), (Flags::EMPTY, fs));
 }
