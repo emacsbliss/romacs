@@ -134,8 +134,8 @@ mod tests {
     fn read(queue: &VecDeque<InputEvent>) -> Vec<In> {
         let whole = romacs_display_protocol::px::whole;
         queue.clone().iter_mut().map(|event| {
-            let Some(&mut PositionedPointerInput { position, action, .. }) = pointer(event) else { return Key };
-            match action {
+            let Some(PositionedPointerInput { position, action, .. }) = pointer(event) else { return Key };
+            match *action {
                 PointerAction::Scroll { delta: ScrollDelta::Pixels { x, y, lines }, modifiers } =>
                     F((whole(position.x), position.target_frame_id, modifiers), [x, y].map(whole), lines.map(whole)),
                 PointerAction::Scroll { delta: ScrollDelta::Lines { y, .. }, .. } => Wheel(whole(y)),

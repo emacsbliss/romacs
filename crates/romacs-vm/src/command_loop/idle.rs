@@ -395,8 +395,8 @@ fn host_input_in<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, own: &Roo
 }
 
 /// The host wait's event in OWN's `EVENT`, a pointer's host event made a
-/// mouse event (`romacs--pointer-event`); one outside every window is no
-/// input, and the wait goes on for what is left of SECONDS.
+/// mouse event (`romacs--pointer-event`). A pointer consumed without a key
+/// leaves an untouched command read to the host. Other reads wait on.
 fn pointer_input<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Option<f64>, sit: Option<f64>) -> Done<()> {
     // Under a host that parks turns, a read that waits is a fallback block:
     // a timed one is `sit-for''s (`read-event' with SECONDS).
@@ -418,13 +418,23 @@ fn pointer_input<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, sec
         })?;
         if !pointer { return Ok(()); }
         call_into(m, gc.by_ref(), own, Known::RomacsPointerEvent, own, |vm, own| Args::one(vm.rooted(own, EVENT)))?;
-        let event = m.leaf(own, |vm, own| {
+        if m.leaf(own, |vm, own| {
             let event = vm.rooted(own, VALUE);
             vm.set_rooted(own, EVENT, event);
-            event != Value::NIL
-        });
-        if event { return Ok(()); }
+            event != Value::NIL || yield_after_pointer(vm)
+        }) { return Ok(()); }
     }
+}
+
+/// The idle loop owns drag looks and resuming parked turns. Waiting here
+/// for the next key after a drop would keep both from running.
+fn yield_after_pointer(vm: &mut Vm) -> bool {
+    use super::stream::Prompt;
+    if vm.reads.prompt != Prompt::Ordinary || !vm.reads.first_key() || !host_loop_reads(vm) || input_waits(vm) {
+        return false;
+    }
+    vm.reads.prompt = Prompt::Consumed;
+    true
 }
 
 fn duration(seconds: f64) -> Duration {

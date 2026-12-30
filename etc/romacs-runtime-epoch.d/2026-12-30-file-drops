@@ -1,0 +1,1 @@
+Files dragged over a pane reach Lisp as romacs--drag-look. Let go, they are two pointer events: romacs-files-let-go with the pane, then romacs-files-named with their names.

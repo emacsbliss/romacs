@@ -9,6 +9,7 @@
 ;;   - the XDG base directories are read in xdg.el, which knows that an empty
 ;;     or relative value counts as unset;
 ;;   - a harness decision outside its driver uses a driver property;
+;;   - a function stub names a function the tree defines;
 ;;   - a predicate, whose name ends in -p, writes nothing.
 ;;
 ;; A memo is the one thing a predicate may write.  `with-memoization' says so
@@ -20,6 +21,7 @@
 
 ;;; Code:
 (require 'cl-lib)
+(require 'vc-git-environment)
 (let ((file (and load-file-name (expand-file-name "romacs-lint-modules.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-modules (and file (file-exists-p file) file)))
 (let ((file (and load-file-name (expand-file-name "romacs-lint-writes.el" (file-name-directory load-file-name)))))
@@ -149,6 +151,122 @@ DEPTH is the number of enclosing backquotes still quoting FORM."
      (cl-loop for clause in (cddr call) for pattern = (car-safe clause)
               thereis (romacs-lint-own--harness-test
                        (if (memq (car call) '(cl-case cl-ecase)) (list 'quote pattern) pattern) t)))))
+
+;;;; Function stubs
+
+(defun romacs-lint-own--stub-name (target)
+  "Literal Romacs function named by TARGET.  Computed names are unknown."
+  (pcase target
+    (`(,(or 'quote 'function) ,(and name (pred symbolp)))
+     (and (string-prefix-p "romacs-" (symbol-name name)) name))))
+
+(defun romacs-lint-own--stub-targets (call test)
+  "Literal function cells CALL replaces, excluding commands a TEST creates."
+  (pcase call
+    (`(,(or 'cl-letf 'cl-letf*) ,(and bindings (pred proper-list-p)) . ,_)
+     (cl-loop for binding in bindings
+              for name = (pcase binding
+                           (`((symbol-function ,target) ,_) (romacs-lint-own--stub-name target)))
+              when (and name (not (and test (eq (car-safe (cadr binding)) 'lambda)
+                                       (string-prefix-p "romacs-test-" (symbol-name name)))))
+              collect name))
+    (`(,(or 'advice-add 'fset 'defalias) ,target ,_ . ,_)
+     (when-let* ((name (romacs-lint-own--stub-name target))) (list name)))))
+
+(defun romacs-lint-own--functions (forms test)
+  "Function definitions in flattened FORMS, including generated accessors.
+In a TEST file, an alias may itself be the replacement under review."
+  (cl-loop for (_ . form) in forms
+           append (pcase (car-safe form)
+                    ('cl-defstruct (mapcar #'car (romacs-lint-modules-generated form)))
+                    ('defalias (unless test (romacs-lint-modules--defined form)))
+                    ((or 'defun 'defsubst 'defmacro 'cl-defun 'cl-defsubst 'cl-defmacro
+                         'cl-defgeneric 'cl-defmethod 'define-inline 'define-derived-mode
+                         'define-minor-mode 'define-globalized-minor-mode)
+                     (list (cadr form))))))
+
+(defun romacs-lint-own--patterns (name)
+  "Text that can define NAME, including a struct whose accessors it generates."
+  (let ((text (symbol-name name)))
+    (cons text
+          (cl-loop for at = (string-search "-" text 7) then (string-search "-" text (1+ at))
+                   while at
+                   for prefix = (substring text 0 at)
+                   append (list (concat "(cl-defstruct (" prefix)
+                                (concat "(cl-defstruct " prefix))))))
+
+(defun romacs-lint-own--sources (names root)
+  "Files under ROOT mentioning any of NAMES, including untracked sources."
+  (with-temp-buffer
+    (let* ((process-environment (append vc-git-redirecting-variables process-environment))
+           (patterns (delete-dups (mapcan #'romacs-lint-own--patterns names)))
+           (status (apply #'call-process "git" nil t nil "-C" root "grep" "--no-index" "--exclude-standard"
+                          "--threads=2" "-l" "-z" "-F"
+                          (append (cl-loop for pattern in patterns append (list "-e" pattern))
+                                  '("--" "*.el" "*.rs")))))
+      (unless (memq status '(0 1)) (error "Cannot check stub definitions: git grep exited %s" status))
+      (split-string (buffer-string) "\0" t))))
+
+(defun romacs-lint-own--primitives (file)
+  "Names registered in Rust FILE by defsubr or the legacy registry."
+  (with-temp-buffer
+    (insert-file-contents file)
+    (cl-loop while (re-search-forward
+                    (rx (or (seq symbol-start "name") (seq bol (* blank) (+ alnum)))
+                        (* blank) "=" (* blank) "\"" (group "romacs-" (+ (not "\""))) "\"" (* blank) ","
+                        (* blank) (or "gnu" "("))
+                    nil t)
+             collect (intern-soft (match-string 1)))))
+
+(defun romacs-lint-own--missing (names root)
+  "Which NAMES no Lisp or Rust source under ROOT defines.
+Search once for the file's unresolved targets.  A mention alone is no
+definition, in particular the stub itself."
+  (when names
+    (let ((paths (romacs-lint-own--sources names root)))
+      (while (and names paths)
+        (let* ((path (pop paths))
+               (file (expand-file-name path root))
+               (defined (if (string-suffix-p ".rs" path)
+                            (romacs-lint-own--primitives file)
+                          (romacs-lint-own--functions
+                           (romacs-lint-modules-flatten (romacs-lint-modules--file-forms file))
+                           (string-prefix-p "test/" path)))))
+          (setq names (cl-set-difference names defined))))
+      names)))
+
+(defun romacs-lint-own--stub-sites (forms lines file)
+  "Unresolved (LINE . NAME) stubs in flattened FORMS of FILE with LINES.
+Tests also install their own functions under their private prefix and
+temporary commands under romacs-test-.  Only trust a loaded binding for
+cl-letf: an fset, defalias or advice-add can itself have installed one."
+  (let* ((test (string-match-p "/test/" file))
+         (private (concat (file-name-base file) "--"))
+         (local (romacs-lint-own--functions forms test)) sites)
+    (pcase-dolist (`(,line . ,form) forms)
+      (unless (or (and (not test) (memq (car-safe form) '(defalias fset)))
+                  (string-match-p (rx "SMELL(phantom-stub):" (* blank) (not space))
+                                  (romacs-lint-modules-comment line lines)))
+        (romacs-lint-modules-each-call
+         form (lambda (call)
+                (when (memq (car call) '(defun cl-defun)) (push (cadr call) local))
+                (dolist (name (romacs-lint-own--stub-targets call test))
+                  (unless (or (and test (string-suffix-p "-tests--" private)
+                                   (string-prefix-p private (symbol-name name)))
+                              (and (memq (car call) '(cl-letf cl-letf*)) (fboundp name)
+                                   (not (autoloadp (symbol-function name)))))
+                    (push (cons line name) sites)))))))
+    (cl-remove-if (lambda (site) (memq (cdr site) local)) (nreverse sites))))
+
+(defun romacs-lint-own-stubs (forms text root file)
+  "Warn about stubs of absent functions in FILE's flat FORMS under ROOT.
+TEXT holds exceptions above the enclosing top-level form."
+  (when (and root (string-match-p (rx "(" (* space) (or "cl-letf" "advice-add" "fset" "defalias")) text))
+    (let* ((sites (romacs-lint-own--stub-sites forms (vconcat (split-string text "\n")) file))
+           (missing (romacs-lint-own--missing (delete-dups (mapcar #'cdr sites)) root)))
+      (cl-loop for (line . name) in sites when (memq name missing)
+               collect (list line 'warning
+                             (format "[phantom-stub] no function definition for `%s'; fix: remove the stub or target the function actually called, or explain above the form with SMELL(phantom-stub): REASON" name))))))
 
 ;;;; One file
 

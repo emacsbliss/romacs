@@ -2551,7 +2551,7 @@ unless OK-IF-ALREADY-EXISTS is non-nil."
           (dired-goto-file file))))))))
 
 (defun dired-create-files (file-creator operation fn-list name-constructor
-					&optional marker-char)
+					&optional marker-char on-success)
   "Create one or more new files from a list of existing files FN-LIST.
 This function also handles querying the user, updating Dired
 buffers, and displaying a success or failure message.
@@ -2573,7 +2573,9 @@ corresponding new file name or nil to skip.
 
 If optional argument MARKER-CHAR is non-nil, mark each
 newly-created file's Dired entry with the character MARKER-CHAR,
-or with the current marker character if MARKER-CHAR is t."
+or with the current marker character if MARKER-CHAR is t.
+If ON-SUCCESS is given, call it with the count instead of displaying
+the success message when all files were created."
   (let (dired-create-files-failures failures
 	skipped (success-count 0) (total (length fn-list))
 	(line-info (and (nthcdr 8 fn-list) (dired--build-file-line-index)))
@@ -2697,11 +2699,9 @@ Type \\`SPC' or \\`y' to overwrite file `%s',
 			 total)
 	       operation (length skipped) total)
        skipped))
-     (t
-      (message (ngettext "%s: %d file done"
-			 "%s: %d files done"
-			 success-count)
-	       operation success-count))))
+     (on-success (funcall on-success success-count))
+     (t (message (ngettext "%s: %d file done" "%s: %d files done" success-count)
+                 operation success-count))))
   (dired-move-to-filename))
 
 

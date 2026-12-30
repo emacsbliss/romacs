@@ -1383,8 +1383,7 @@ replacement prompt branching from the first."
         (seg-a "aa123456-7706-4111-8111-111111111111"))
     (romacs-agent-history-tests--with-stored sid seg-a
       (let ((session (romacs-agent-get sid)) wire-uuid rec-uuid)
-        (cl-letf (((symbol-function 'romacs-agent--fold-now) #'ignore)
-                  ((symbol-function 'romacs-agent--line)
+        (cl-letf (((symbol-function 'romacs-agent--line)
                    (lambda (_s wire &optional record)
                      (when record
                        (setq wire-uuid (gethash "uuid" wire)

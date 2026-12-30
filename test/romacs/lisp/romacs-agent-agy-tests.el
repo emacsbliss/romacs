@@ -628,7 +628,6 @@ assistant message chunk) or :tool (a tool call run and ended)."
                   ((symbol-function 'romacs-agent--keep-room) (lambda (then) (funcall then nil)))
                   ((symbol-function 'romacs-agent--manifest-put) #'ignore)
                   ((symbol-function 'romacs-agent-mark) #'ignore)
-                  ((symbol-function 'romacs-agent--keep-soon) #'ignore)
                   ((symbol-function 'romacs-agent--step) #'ignore)
                   ((symbol-function 'romacs-agent--dispatch-soon) #'ignore)
                   ((symbol-function 'run-at-time)
