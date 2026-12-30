@@ -617,6 +617,7 @@ one records no prompt width."
 (defun romacs-complete--minibuffer-exit ()
   "Release this prompt's candidates before its caller can park.
 Restore the outer panel before its minibuffer becomes current again."
+  (kill-local-variable 'romacs-complete-loading)
   (romacs-complete--late-off)
   (let ((depth (minibuffer-depth)))
     (romacs-complete--release-candidates depth)

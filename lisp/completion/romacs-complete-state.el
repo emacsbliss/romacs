@@ -129,11 +129,16 @@ The value should lie between 0 and romacs-complete-count/2."
   "The current input and point within it."
   (cons (minibuffer-contents-no-properties) (max 0 (- (point) (minibuffer-prompt-end)))))
 
+(defvar-local romacs-complete-loading nil
+  "Non-nil while the minibuffer's table awaits matches for this input.
+An asynchronous reader can set this to the pending request to suppress
+the no-match note.  On reply or error for that request, clear it and
+call `romacs-complete-refresh' on the minibuffer.")
+
 (defun romacs-complete--unmatched-p ()
-  "Whether an empty result merits a note for the current query.
-A table that returns nil while loading looks like an empty one.
-Only report a result for text we have already checked."
-  (and minibuffer-completion-table (not (eq romacs-complete-preselect 'prompt))
+  "Whether an empty result merits a note for the current query."
+  (and minibuffer-completion-table (not romacs-complete-loading)
+       (not (eq romacs-complete-preselect 'prompt))
        (length> (car-safe romacs-complete--input) 0)
        (equal romacs-complete--input (romacs-complete--query))))
 

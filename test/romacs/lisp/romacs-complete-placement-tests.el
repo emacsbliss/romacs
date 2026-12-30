@@ -351,6 +351,13 @@ each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
         (should (< top 500))
         (should (<= (+ top height) 600))))))
 
+(ert-deftest romacs-complete-tall-minibuffer-limit-keeps-the-normal-top ()
+  (romacs-complete-placement-tests--in-prompt
+    (let* ((romacs-complete-position 'top) (resize-mini-windows t) (max-mini-window-height 0.25)
+           (top (cadr (romacs-complete-placement-tests--placed 1))))
+      (dolist (max-mini-window-height '(0.9 40))
+        (should (= top (cadr (romacs-complete-placement-tests--placed 1))))))))
+
 (ert-deftest romacs-complete-tiny-frame-allows-the-input-to-wrap ()
   (romacs-complete-placement-tests--in-prompt
     (let ((romacs-complete-position 'top) (resize-mini-windows t) (max-mini-window-height 0.6) (input 25))

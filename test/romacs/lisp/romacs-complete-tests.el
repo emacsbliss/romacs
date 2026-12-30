@@ -135,10 +135,36 @@
       (romacs-complete-insert)
       (should (equal (buffer-string) name)))))
 
+(ert-deftest romacs-complete-kill-folds-displayed-newlines-and-indentation ()
+  (let ((kill (concat "two" (propertize "\n" 'display "^J") "   lines")))
+    (should (equal (romacs-complete--format-candidate kill nil nil 0 60)
+                   (concat "two" (car romacs-complete-multiline) "lines\n")))))
+
 (ert-deftest romacs-complete-annotation-gives-way-to-a-name-that-fits ()
   (let ((name (make-string 45 ?a)) (note (make-string 60 ?b)))
     (should (string-prefix-p name (romacs-complete--format-candidate name "" note 0 58)))
     (should (equal (romacs-complete--format-candidate name nil nil 0 58) (concat name "\n")))))
+
+(ert-deftest romacs-complete-waits-for-revision-names-before-reporting-no-match ()
+  (require 'vc-change-root)
+  (let ((on romacs-complete-mode) (romacs-complete-map (copy-keymap romacs-complete-map))
+        (executing-kbd-macro t) (unread-command-events (list ?x 'f7 ?\r)) answer seen)
+    (define-key romacs-complete-map [f7]
+      (lambda () (interactive)
+        (dotimes (step 2)
+          (when (= step 1) (funcall answer nil "offline"))
+          (romacs-complete--update)
+          (romacs-complete--lay-out)
+          (push (length romacs-complete--lines) seen))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame)
+                  ((symbol-function 'vc-responsible-backend) (lambda (_) 'Git))
+                  ((symbol-function 'vc-call-backend)
+                   (lambda (_backend _fn _root callback) (setq answer callback) #'ignore)))
+          (romacs-complete-mode 1)
+          (should (equal (vc-change-read-revision "Revision: " "/") "x"))
+          (should (equal (nreverse seen) '(0 1))))
+      (unless on (romacs-complete-mode -1)))))
 
 (ert-deftest romacs-complete-no-note-before-a-query-or-a-table ()
   (with-temp-buffer

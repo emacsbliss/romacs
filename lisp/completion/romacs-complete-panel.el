@@ -257,11 +257,12 @@ WIDTH columns."
 (defun romacs-complete--format-candidate (cand prefix suffix index width)
   "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
 In a field it is `romacs-complete-indent' in."
+  ;; A kill can have a display string on each newline.
+  (when (string-search "\n" cand)
+    (setq cand (romacs-complete--truncate-multiline cand width)))
   (setq cand (romacs-complete--display-string cand)
         prefix (romacs-complete--display-string (or prefix ""))
         suffix (romacs-complete--display-string (or suffix "")))
-  (when (string-search "\n" cand)
-    (setq cand (romacs-complete--truncate-multiline cand width)))
   (let ((room (max 1 (- width (if (romacs-complete--given) romacs-complete-indent 0)
                         (string-width prefix)))))
     ;; File rows share the space with attributes.  Other annotations give
@@ -585,12 +586,12 @@ input line so wrapping takes room from below without moving the prompt."
       ('bottom (- (romacs-complete--mode-line-top root) ch borders text-height))
       ;; Below the top row's pane headers (`romacs-chrome-top') by a line.
       (_
-       ;; Leave room for the input to grow even on a very short frame.
+       ;; Reserve up to three input lines on very short frames.
        (let* ((native (frame-native-height root))
               (limit (cond ((not resize-mini-windows) ch)
                            ((integerp max-mini-window-height) (* ch max-mini-window-height))
                            (t (ceiling (* native (or max-mini-window-height 0.25)))))))
-         (min (- native borders (max ch limit))
+         (min (- native borders (min (* 3 ch) (max ch limit)))
               (max (+ (romacs-chrome-top root) ch) (+ inset (max (* 2 ch) (round (* 0.11 height)))))))))))
 
 (defun romacs-complete--below (frame root)
