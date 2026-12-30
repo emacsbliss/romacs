@@ -12,6 +12,14 @@
     (should (string-suffix-p " …\n" line))
     (should (<= (string-width (string-trim-right line)) 20))))
 
+(ert-deftest romacs-complete-plain-group-heading ()
+  (let ((romacs-complete--candidates ["Notes: Air"])
+        (romacs-complete--total 1)
+        (completion-extra-properties
+         (list :group-function (lambda (_ transform) (if transform "Air" "Notes")))))
+    (cl-letf (((symbol-function 'romacs-complete--window-width) (lambda () 40)))
+      (should (equal (romacs-complete--panel-lines) '("Notes\n" "Air\n"))))))
+
 (defvar buffer-name-history)
 
 (ert-deftest romacs-complete-help-sees-new-definitions ()

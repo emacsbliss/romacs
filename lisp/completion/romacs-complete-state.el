@@ -47,10 +47,7 @@ The inner format takes the selection and total.  The outer format takes
 that result, or just zero when there are no matches."
   :type '(choice (const :tag "No candidate count" nil) (cons string string)))
 
-(defcustom romacs-complete-group-format
-  (concat #("    " 0 4 (face romacs-complete-group-separator))
-          #(" %s " 0 4 (face romacs-complete-group-title))
-          #(" " 0 1 (face romacs-complete-group-separator)))
+(defcustom romacs-complete-group-format "%s"
   "Format string used for the group title."
   :type '(choice (const :tag "No group titles" nil) string))
 
