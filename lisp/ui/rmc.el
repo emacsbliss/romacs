@@ -127,11 +127,14 @@ Both are as in `rmc--open-help'.")
 (defun rmc-help-form (text)
   "Show TEXT, a `help-form''s, in a card by the question this minibuffer asks.
 Called again it turns to the card's next page.  The card goes with the
-question.  Return nil, with nothing shown, where no minibuffer asks or no
-card can show."
+question, and says it whole where the minibuffer does not.  Return nil, with
+nothing shown, where no minibuffer asks or no card can show."
   (when (and (minibufferp nil t) (rmc--card-p))
     (unless rmc--form-help
-      (pcase-let* ((help (list nil nil)) (`(,show ,draw ,hide . ,done) (rmc--open-help help " *Char Help*" help-char #'ignore))
+      (pcase-let* ((asks (current-buffer)) (prompt (string-trim-right (or (minibuffer-prompt) ""))) (help (list prompt nil))
+                   (say (lambda (&rest _)
+                          (with-current-buffer asks (if (apply #'rmc--fits-p prompt (rmc--prompt-room)) prompt ""))))
+                   (`(,show ,draw ,hide . ,done) (rmc--open-help help " *Char Help*" help-char say))
                    (end (progn (rmc--make-way) (rmc--follow-question draw hide))))
         (setq rmc--form-help (cons help show))
         (rmc--look-again (cdr rmc--asking))
@@ -150,7 +153,7 @@ card can show."
   "Read a key as `read-key' does with PROMPT, for a question.
 CHOICES, as in `rmc-yes-no-choices', show after it, and REFUSED says that the
 last key was none.  Those of a PROMPT that names its keys, each (KEY), show only
-where it is cut and its end does not name them all.
+where it is cut and its end does not name them all, in place of that end.
 PROMPT shows over an open minibuffer too, in a toast, where the echo area says
 nothing.  For `help-char' a string from `help-form' shows, and stays until
 another key, which is the answer: in a card by the question, whose pages
@@ -159,8 +162,9 @@ A toast has the rows PROMPT needs, up to the pane's.  Where those do not say it
 whole it ends in its keys, and in one that is free, whose card does."
   ;; Its toast is its own by this very string: another can ask the same words.
   (let* ((layers (rmc--card-p)) (choices (rmc--key-choices choices)) (help (cadr (assq 'help choices)))
-         (asked (cond ((or (car-safe (cdar choices)) (and layers (rmc--keys-lost-p prompt choices)))
-                       (cdr (rmc--lay-in-toast prompt choices 'full refused)))
+         (asked (cond ((car-safe (cdar choices)) (cdr (rmc--lay-in-toast prompt choices 'full refused)))
+                      ((and layers (rmc--keys-lost-p prompt choices))
+                       (cdr (rmc--lay-in-toast (rmc--without-keys prompt choices) choices 'full refused)))
                       (layers (rmc--cut-for-toast prompt help)) (prompt)))
          (asked (copy-sequence asked)) me)
     (if (not layers) (rmc--read-key-or-help asked prompt help)

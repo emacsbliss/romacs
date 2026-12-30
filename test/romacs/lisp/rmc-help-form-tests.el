@@ -212,6 +212,32 @@ texts of its toast at the first key and of its card, nil for none."
     (let ((said (car (rmc-help-form-tests--key-question 1 '(50 26) [?n] 'read-char-choice "tides changed on disk; really edit the buffer? " '(?y ?n ?r ?? ?\C-h)))))
       (should (string-match-p "y · n · r · \\? · C-h *\\'" said)))))
 
+;; Red when the keys take a long file name's question, or its help does not say it.
+(ert-deftest rmc-key-question-of-a-changed-file-keeps-its-words ()
+  (let* ((name "monthly-report-with-household-spending-for-the-last-quarter.txt") (whole (concat name " changed on disk; edit anyway?"))
+         (ask (lambda (function &rest args)
+                (cl-letf (((symbol-function 'discard-input) #'ignore))
+                  (apply #'rmc-help-form-tests--key-question 2 '(68 30) [?\C-h ?n]
+                         (lambda (&rest args) (condition-case nil (apply function args) (file-supersession 'kept))) args))))
+         (says (lambda (said end)
+                 (should (string-match-p (concat "\\`monthly[^…]*…\\(?:.\\|\n\\)*edit[ \n]anyway\\?[ \n]+" end) (car said)))
+                 (should (rmc--says-p (or (nth 1 said) "") whole)))))
+    (let ((said (funcall ask #'ask-user-about-supersession-threat (concat "/srv/tides/" name))))
+      (funcall says said "(y, n, r or \\?) +C-h")
+      (should (string-search "You want to modify" (nth 1 said))))
+    ;; A caller that names some of its keys has them once, in the line of all.
+    (funcall says (funcall ask #'read-char-choice (concat whole " (y, n, r or C-h) ") '(?y ?n ?r ??)) "y · n · r · \\? · C-h")))
+
+;; Red when the help of a question that the minibuffer cuts does not say it.
+(ert-deftest rmc-help-form-says-the-question-that-the-minibuffer-cuts ()
+  (let ((help-form "Within") (help-char ?\C-h) (noninteractive nil) (rmc-tests--rows 60) (max-mini-window-height 2)
+        (rmc-tests--asker #'read-char-choice) (long (concat (string-join (make-list 20 "tide") " ") " changed; edit anyway?")))
+    (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(36 . 30))))
+      (dolist (question (list "Edit anyway?" long))
+        (let ((card (rmc-tests--plain (car (nth 2 (car (nth 2 (rmc-tests--ask [?\C-h f8 ?n] question '(?y ?n)))))))))
+          (should (string-search "Within" card))
+          (should (eq (rmc--says-p card question) (eq question long))))))))
+
 ;; Red when a file name that lost its directories passes for one said whole.
 (ert-deftest rmc-key-question-card-says-a-path-whole ()
   (let* ((help-form "Within") (question "Overwrite /srv/tides/archive/2026/december/harbour/measurements/notes.txt? ")

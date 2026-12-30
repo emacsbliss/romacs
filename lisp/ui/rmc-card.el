@@ -124,10 +124,16 @@ numbers a little past one that does not fit may."
 
 (defun rmc--keys-lost-p (prompt choices)
   "Whether PROMPT is cut and its end, which stays, does not name all CHOICES.
-Not counted are the keys that a text has no letter for."
+Not counted are the keys that a text has no letter for, and a capital is named
+by its small letter."
   (when (and choices (not (rmc--whole-in-toast-p prompt)))
     (let* ((at (string-match-p rmc--keys-regexp prompt)) (end (and at (append (substring prompt at) nil))))
-      (seq-some (lambda (choice) (and (characterp (car choice)) (> (car choice) ?\s) (/= (car choice) ?\d) (not (memq (car choice) end)))) choices))))
+      (seq-some (lambda (choice) (and (characterp (car choice)) (> (car choice) ?\s) (/= (car choice) ?\d) (not (memq (car choice) end)) (not (memq (downcase (car choice)) end)))) choices))))
+
+(defun rmc--without-keys (prompt choices)
+  "PROMPT without its end where that names two of CHOICES: a line of all follows."
+  (let* ((at (string-match-p rmc--keys-regexp prompt)) (end (and at (append (substring prompt at) nil))))
+    (if (length> (seq-filter (lambda (choice) (memq (car choice) end)) choices) 1) (substring prompt 0 at) prompt)))
 
 (defun rmc--cut-for-toast (prompt help)
   "PROMPT, or as much of its start and end as its toast holds with its keys.

@@ -51,7 +51,7 @@ You can redefine this function to choose among those three alternatives
 in any way you like."
   (discard-input)
   (save-window-excursion
-    (let ((choices `(?s ?q ?p ?S ?Q ?P ?\C-g ?? ,help-char))
+    (let ((choices `(?s ?q ?p ?S ?Q ?P ?\C-g ??))
           prompt short-opponent short-file answer)
       (setq short-file
 	    (if (> (length file) 22)
@@ -71,40 +71,44 @@ in any way you like."
       (while (null answer)
 	(when noninteractive
           (signal 'file-locked (list file opponent "Cannot resolve lock conflict in batch mode")))
-        (let ((tem (prog1 (downcase (read-char-choice prompt choices t))
+        (let ((tem (prog1 (downcase (let ((help-form '(userlock--lock-help))) (read-char-choice prompt choices t)))
 		     (setq quit-flag nil))))
-	  (if (= tem help-char)
-	      (ask-user-about-lock-help)
-	    (setq answer (assoc tem '((?s . t)
-				      (?q . yield)
-				      (?\C-g . yield)
-				      (?p . nil)
-				      (?? . help))))
-	    (cond ((null answer)
-		   (beep)
-                   ;; FIXME: Why do we use "?" here and "C-h" below?
-                   (message (substitute-command-keys
-                             "Please type \\`q', \\`s', or \\`p'; or \\`?' for help"))
-		   (sit-for 3))
-		  ((eq (cdr answer) 'help)
-		   (ask-user-about-lock-help)
-		   (setq answer nil))
-		  ((eq (cdr answer) 'yield)
-		   (signal 'file-locked (list file opponent)))))))
+	  (setq answer (assoc tem '((?s . t)
+				    (?q . yield)
+				    (?\C-g . yield)
+				    (?p . nil)
+				    (?? . help))))
+	  (cond ((null answer)
+		 (beep)
+                 (message (substitute-command-keys
+                           "Please type \\`q', \\`s', or \\`p'; or \\`?' for help"))
+		 (sit-for 3))
+		((eq (cdr answer) 'help)
+		 (ask-user-about-lock-help)
+		 (setq answer nil))
+		((eq (cdr answer) 'yield)
+		 (signal 'file-locked (list file opponent))))))
       (cdr answer))))
 
-(defun ask-user-about-lock-help ()
-  (with-output-to-temp-buffer "*Help*"
-    (with-current-buffer standard-output
-      (insert
-       (substitute-command-keys
-        "It has been detected that you want to modify a file that someone else has
+(defun userlock--lock-help ()
+  "What the answers to `ask-user-about-lock' do."
+  (substitute-command-keys
+   "It has been detected that you want to modify a file that someone else has
 already started modifying in Romacs.
 
 You can <\\`s'>teal the file; the other user becomes the
   intruder if (s)he ever unmodifies the file and then changes it again.
 You can <\\`p'>roceed; you edit at your own (and the other user's) risk.
 You can <\\`q'>uit; don't modify this file."))
+
+(defun ask-user-about-lock-help ()
+  (userlock--show-help (userlock--lock-help)))
+
+(defun userlock--show-help (text)
+  "Show TEXT in the help window."
+  (with-output-to-temp-buffer "*Help*"
+    (with-current-buffer standard-output
+      (insert text)
       (help-mode))))
 
 (defvar userlock-inhibit-questions nil
@@ -229,16 +233,16 @@ The buffer in question is current when this function is called."
 Return if so, else signal `file-supersession'."
   (save-window-excursion
     (let ((prompt
-           ;; FIXME: Why do we use "C-h" here and "?" above?
            (format (substitute-command-keys
                     "%s changed on disk; \
-really edit the buffer? (\\`y', \\`n', \\`r' or \\`C-h') ")
+edit anyway? (\\`y', \\`n', \\`r' or \\`?') ")
                    (file-name-nondirectory filename)))
-          (choices '(?y ?n ?r ?? ?\C-h))
+          (choices '(?y ?n ?r ??))
           answer)
       (while (null answer)
-        (setq answer (read-char-choice prompt choices))
-        (cond ((memq answer '(?? ?\C-h))
+        ;; `help-char' says this over the whole question, however long the name.
+        (setq answer (let ((help-form '(userlock--supersession-help))) (read-char-choice prompt choices)))
+        (cond ((eq answer ??)
                (ask-user-about-supersession-help)
                (setq answer nil))
               ((eq answer ?r)
@@ -255,12 +259,10 @@ really edit the buffer? (\\`y', \\`n', \\`r' or \\`C-h') ")
        "File on disk now will become a backup file if you save these changes.")
       (setq buffer-backed-up nil))))
 
-(defun ask-user-about-supersession-help ()
-  (with-output-to-temp-buffer "*Help*"
-    (with-current-buffer standard-output
-      (insert
-       (substitute-command-keys
-        "You want to modify a buffer whose disk file has changed
+(defun userlock--supersession-help ()
+  "What the answers to `userlock--ask-about-supersession' do."
+  (substitute-command-keys
+   "You want to modify a buffer whose disk file has changed
 since you last read it in or saved it with this buffer.
 
 If you say \\`y' to go ahead and modify this buffer,
@@ -271,7 +273,9 @@ If you say \\`n', the change you started to make will be aborted.
 
 Usually, you should type \\`r' to get the latest version of the
 file, then make the change again."))
-      (help-mode))))
+
+(defun ask-user-about-supersession-help ()
+  (userlock--show-help (userlock--supersession-help)))
 
 ;;;###autoload
 (defun userlock--handle-unlock-error (error)
