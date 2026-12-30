@@ -15,6 +15,7 @@
 
 (require 'cl-lib)
 (require 'org-element)
+(require 'romacs-link)
 (require 'subr-x)
 
 (defun gnosis-org-adjust-title (input)
@@ -60,39 +61,47 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
       (setq parent (org-element-property :parent parent)))
     (or found root-id)))
 
-(declare-function library-link-parts "library" (link))
+(defconst gnosis-org--citation
+  (rx-to-string
+   `(seq "[["
+         (or (seq "id:" (group (+ (not (any "[]\\:" space)))))
+             (group (or ,@(mapcar #'car romacs-link-types)) ":"
+                    (+ (or (not (any "[]\\")) (seq "\\" anything)))))
+         "]" (opt "[" (+? anything) "]") "]"))
+  "Group one is an already bare ID.  Group two needs decoding.")
 
-(defun gnosis-org-library-link (type path)
-  "Return the Library target of an Org link with TYPE and PATH, if valid.
-Before registration Org represents Library links as fuzzy links."
-  (when-let* ((link (cond ((equal type "library") path)
-                          ((and (equal type "fuzzy") (string-prefix-p "library:" path))
-                           (string-remove-prefix "library:" path)))))
-    (require 'library)
-    (library-link-parts link)))
+(defun gnosis-org-bracket-links (text &optional start indexed)
+  "Read bracket links in TEXT from START, or just their keys if INDEXED."
+  (let ((regexp (if indexed gnosis-org--citation org-link-bracket-re))
+        (case-fold-search t) links)
+    (while (and text (string-match regexp text start))
+      (setq start (match-end 0))
+      (if (and indexed (match-beginning 1))
+          (push (match-string-no-properties 1 text) links)
+        (let ((raw (match-string-no-properties (if indexed 2 1) text)))
+          (when (string-search "\n" raw)
+            (setq raw (replace-regexp-in-string "[ \t]*\n[ \t]*" " " raw)))
+          (when (string-search "\\" raw) (setq raw (org-link-unescape raw)))
+          (when-let* ((link (if indexed (romacs-link-destination raw) raw)))
+            (push link links)))))
+    (nreverse links)))
 
-(defun gnosis-org--link-target-id (link)
-  "Return the node ID or Library item ID targeted by LINK."
-  (let ((type (org-element-property :type link))
-        (path (org-element-property :path link)))
-    (if (equal type "id") path (car (gnosis-org-library-link type path)))))
+(defun gnosis-extract-id-links (input &optional start)
+  "Return indexed keys of bracket links in INPUT from START."
+  (gnosis-org-bracket-links input start t))
 
-;; Org keeps the value of a property as text, so links in it are parsed here.
 (defun gnosis-org--element-links (element)
-  "Return ELEMENT if it is a link, or the bracket links of a property."
-  (if (eq (org-element-type element) 'link) (list element)
-    (let ((value (org-element-property :value element)))
-      (when (and value (string-search "[[" value))
-        (org-element-map (org-element-parse-secondary-string value '(link)) 'link
-          (lambda (link)
-            (when (eq (org-element-property :format link) 'bracket) link)))))))
+  "Return indexed destinations of a link or property ELEMENT."
+  (if (eq (org-element-type element) 'node-property)
+      (gnosis-extract-id-links (org-element-property :value element))
+    (when (or (eq (org-element-property :format element) 'bracket)
+              (equal (org-element-property :type element) "id"))
+      (when-let* ((key (romacs-link-destination (org-element-property :raw-link element))))
+        (list key)))))
 
 (defun gnosis-org-collect-id-links (&optional parsed-data)
-  "Collect ID links as (target-id . source-id) pairs from PARSED-DATA.
-Parse the current buffer when PARSED-DATA is nil.  Each source is the
-nearest enclosing ID at the link's beginning.  A `library' link
-counts as a link to its library source's ID, and a bracket link in a
-property as one from the node that has the property."
+  "Collect (key . source-id) pairs in PARSED-DATA or the current buffer.
+A property belongs to the node that has it."
   (let* ((ast (or parsed-data (org-element-parse-buffer)))
          (narrowed (buffer-narrowed-p))
          (root-id (unless narrowed (gnosis-org--root-id ast))))
@@ -101,8 +110,7 @@ property as one from the node that has the property."
        #'append
        (org-element-map ast '(link node-property)
          (lambda (element)
-           (when-let* ((targets (delq nil (mapcar #'gnosis-org--link-target-id
-                                                  (gnosis-org--element-links element))))
+           (when-let* ((targets (gnosis-org--element-links element))
                        (source-id
                         (if narrowed
                             (progn

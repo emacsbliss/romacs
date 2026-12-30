@@ -795,16 +795,13 @@ SUCCESS controls the face used when overriding a previous display."
 
 (defun gnosis-get-linked-nodes (id)
   "Return the title of linked node(s) for thema ID."
-  (let ((links (gnosis-select 'dest 'thema-links `(= source ,id) t)))
+  (let ((links (gnosis-linked-node-ids (list id))))
     (when links
       (mapcar #'car
 	      (gnosis-sqlite-select-batch (gnosis--ensure-db)
 					  "SELECT title FROM nodes WHERE id IN (%s)"
 					  links)))))
 
-(declare-function gnosis-lecture-sources "gnosis-lecture" (text))
-(declare-function gnosis-lecture-open "gnosis-lecture" (path &optional argument validate))
-(declare-function gnosis-lecture-open-item "gnosis-lecture" (id fields validate))
 
 (defvar gnosis-link-view--entry nil
   "Entry occurrence consumed by the next source-view initialization.")
@@ -828,37 +825,13 @@ SUCCESS controls the face used when overriding a previous display."
       (when (eq owner gnosis-link-view--owner)
         (gnosis-link-view-mode -1)))))
 
-(defun gnosis-link-view--sources (id)
-  "Return external sources cited in the question or explanation of thema ID."
-  (require 'gnosis-lecture)
-  (gnosis-lecture-sources
-   (concat (gnosis-get 'keimenon 'themata `(= id ,id)) "\n"
-           (gnosis-get 'parathema 'extras `(= id ,id)))))
-
-(defun gnosis-link-view--visit (target validate)
-  "Visit source TARGET: a lecture path, a library citation or a node ID.
-Pass VALIDATE to the document navigation."
-  (pcase target
-    (`(lecture . ,path) (gnosis-lecture-open path nil validate))
-    (`(library ,id ,fields) (gnosis-lecture-open-item id fields validate))
-    (_ (gnosis-nodes-goto-id target))))
-
 (defun gnosis-view-linked-node (id &optional validate)
   "Visit linked nodes or external lecture sources for thema ID.
 When there is one source, visit it directly; otherwise ask with completion.
 A cited library source is offered at its page, not again as a node.
 When non-nil, call VALIDATE before and after navigation callbacks."
   (when validate (funcall validate))
-  (let* ((cited (gnosis-link-view--sources id))
-         (items (cl-loop for (_label . target) in cited
-                         when (eq (car-safe target) 'library) collect (cadr target)))
-         (ids (seq-difference (gnosis-select 'dest 'thema-links `(= source ,id) t) items))
-         (sources (delete-dups
-                   (append (and ids (gnosis-study-topic-candidates ids)) cited)))
-         (labels (mapcar #'car sources))
-         (candidates (if (= (length labels) (length (delete-dups labels))) sources
-                       (cl-loop for (label . target) in sources for index from 1
-                                collect (cons (format "[%d] %s" index label) target)))))
+  (let ((candidates (gnosis-study-sources id)))
     (unless candidates (user-error "No indexed source for this thema"))
     (let ((node (if (null (cdr candidates))
                     (cdar candidates)
@@ -869,7 +842,7 @@ When non-nil, call VALIDATE before and after navigation callbacks."
       (when validate (funcall validate))
       (window-configuration-to-register :gnosis-link-view)
       (when validate (funcall validate))
-      (gnosis-link-view--visit node validate)
+      (gnosis-study-visit-source node validate)
       (when validate (funcall validate))
       (let* ((entry (list (current-buffer)))
              (gnosis-link-view--entry entry)
@@ -3520,20 +3493,16 @@ Return unchanged (SUCCESS . RESULT) after source navigation."
                        (with-current-buffer origin
 			 (gnosis-review--check-result-content thema result)))))
       (funcall validate)
-      (if (or (gnosis-get-linked-nodes thema)
-              (gnosis-link-view--sources thema))
-          (condition-case err
-              (save-window-excursion
-                (let ((entry (gnosis-view-linked-node thema validate)))
-                  (unwind-protect
-                      (progn
-                        (funcall validate)
-                        (gnosis-review--wait-for-edit origin (current-buffer) t validate))
-                    (gnosis-link-view--cleanup entry))))
-            ((gnosis-lecture-error user-error quit)
-             (message "%s" (error-message-string err))))
-	(message "No linked nodes for thema: %d" thema)
-	(sleep-for 0.5))
+      (condition-case err
+          (save-window-excursion
+            (let ((entry (gnosis-view-linked-node thema validate)))
+              (unwind-protect
+                  (progn
+                    (funcall validate)
+                    (gnosis-review--wait-for-edit origin (current-buffer) t validate))
+                (gnosis-link-view--cleanup entry))))
+        ((gnosis-lecture-error user-error quit)
+         (message "%s" (error-message-string err))))
       (funcall validate)
       (cons success result))))
 

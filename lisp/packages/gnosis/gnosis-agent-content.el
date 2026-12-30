@@ -166,7 +166,7 @@ Preserve request order and duplicates; missing IDs have status \"missing\".
 Empty IDS returns an empty :items vector.  Found records contain :id,
 :revision, :type, authored :question, initial :recall-question, :answers,
 :hypothesis, :hints, :accepted-aliases, :rubric, :parathema, :review-image,
-:tags, indexed :source-ids and :authored-source-ids (including missing nodes).
+:tags, indexed :source-ids and :authored-source-ids (destination keys).
 Cloze recall text uses the native blank/hint renderer before Org fontification;
 media fields describe stored references, not rendered pixels.  MCQ hypothesis
 contains choices; model/image hypothesis retains its native field strings.
@@ -272,19 +272,20 @@ LIMIT and CURSOR follow the same conservative continuation contract."
       (gnosis-agent-content--page
        (mapcar (lambda (row)
                  (if (equal kind "tags") (car row)
-                   (list :id (car row) :title (nth 1 row) :file (nth 2 row)
+                   (list :id (romacs-link-node-key (car row)) :title (nth 1 row) :file (nth 2 row)
                          :kind (format "%s" (nth 3 row))))) page)
        (> (length rows) limit) (caar (last page)) scope))))
 
-(defun gnosis-agent-content-source (id)
-  "Read indexed source ID's saved Org subtree without visiting or syncing it.
+(defun gnosis-agent-content-source (key)
+  "Read node KEY's saved Org subtree without visiting or syncing it.
 Return :status \"found\" and :text, or \"missing\", \"ambiguous\",
 \"unavailable\", \"dirty\" or \"stale\" with no text.  A changed whole-file hash
 or absent ID is stale.  Root IDs return the full file.  Dirty visiting buffers
 are never disclosed or saved; clean visiting buffers are ignored in favor of
 disk.  This reads local indexed sources only; remote/encrypted paths refuse."
-  (unless (and (stringp id) (not (string-empty-p id))) (user-error "Source ID must be a string"))
-  (let* ((rows (append
+  (let* ((id (romacs-link-node-id key))
+         (_ (unless (and id (not (string-empty-p id))) (user-error "Expected a node key")))
+         (rows (append
                 (mapcar (lambda (r) (cons 'nodes r))
                         (gnosis-select '[file hash] 'nodes `(= id ,id)))
                 (mapcar (lambda (r) (cons 'journal r))
@@ -307,22 +308,22 @@ disk.  This reads local indexed sources only; remote/encrypted paths refuse."
                               (equal (seq-take gnosis-nodes--deleted-file 2)
                                      (list file gnosis-db))))))
                    (buffer-list)) "dirty"))))
-      (if status (list :id id :status status :text nil)
+      (if status (list :id key :status status :text nil)
         (condition-case nil
             (with-temp-buffer
               (insert-file-contents file)
               (if (not (equal (nth 2 row) (secure-hash 'sha1 (current-buffer))))
-                  (list :id id :status "stale" :text nil)
+                  (list :id key :status "stale" :text nil)
                 (delay-mode-hooks (org-mode))
                 (goto-char (point-min))
                 (if-let* ((position (org-find-property "ID" id)))
                     (progn
                       (goto-char position)
                       (unless (org-before-first-heading-p) (org-narrow-to-subtree))
-                      (list :id id :status "found"
+                      (list :id key :status "found"
                             :text (buffer-substring-no-properties (point-min) (point-max))))
-                  (list :id id :status "stale" :text nil))))
-          (file-error (list :id id :status "unavailable" :text nil)))))))
+                  (list :id key :status "stale" :text nil))))
+          (file-error (list :id key :status "unavailable" :text nil)))))))
 
 (defun gnosis-agent-content-encounter ()
   "Return read-only native encounter metadata without learner answers.
@@ -359,12 +360,12 @@ No buffer names, input text or grading results are exposed."
          (buffer-list))
     (user-error "Thema %s has an open native draft" id)))
 
-(defun gnosis-agent-content--source-proof (id)
-  "Qualify saved source ID and return metadata and a content digest."
-  (let ((source (gnosis-agent-content-source id)))
+(defun gnosis-agent-content--source-proof (key)
+  "Qualify saved source KEY and return metadata and a content digest."
+  (let ((source (gnosis-agent-content-source key)) (id (romacs-link-node-id key)))
     (unless (equal (plist-get source :status) "found")
       (user-error "Source %s is not a current saved source" id))
-    (list :id id :digest (secure-hash 'sha256 (plist-get source :text))
+    (list :id key :digest (secure-hash 'sha256 (plist-get source :text))
           :nodes (vconcat (mapcar #'vconcat (gnosis-select '[file title hash] 'nodes `(= id ,id))))
           :journal (vconcat (mapcar #'vconcat (gnosis-select '[file title hash] 'journal `(= id ,id)))))))
 
@@ -379,7 +380,7 @@ Refuse ambiguous markup rather than rewriting unrelated authored prose."
     (dolist (link (reverse (org-element-map (org-element-parse-buffer) 'link
                             (lambda (link)
                               (when (and (equal (org-element-property :type link) "id")
-                                         (member (org-element-property :path link) ids))
+                                         (member (romacs-link-node-key (org-element-property :path link)) ids))
                                 link)))))
       (let* ((begin (org-element-property :begin link))
              (end (- (org-element-property :end link)
@@ -395,14 +396,25 @@ Refuse ambiguous markup rather than rewriting unrelated authored prose."
       (user-error "Cannot safely remove literal or complex source link markup"))
     (buffer-string)))
 
+(defun gnosis-agent-content--check-change (change)
+  "Reject unknown or duplicate keys in CHANGE."
+  (let ((keys (and (proper-list-p change) (cl-evenp (length change))
+                   (cl-loop for (key _) on change by #'cddr collect key))))
+    (unless (and keys (= (length keys) (length (delete-dups (copy-sequence keys))))
+                 (not (seq-difference keys '(:id :revision :add-tags :remove-tags :add-sources :remove-sources))))
+      (user-error "Malformed organization change"))))
+
+(defun gnosis-agent-content--added-source (source)
+  "Check SOURCE and return its proof."
+  (unless (and (proper-list-p source) (= (length source) 4)
+               (seq-every-p (lambda (s) (and (stringp s) (string-match-p "\\`[^][\n\r]+\\'" s)))
+                            (list (plist-get source :id) (plist-get source :label))))
+    (user-error "Each source needs a plain nonempty :id and :label"))
+  (gnosis-agent-content--source-proof (plist-get source :id)))
+
 (defun gnosis-agent-content--change (change)
   "Validate CHANGE and return its exact proposed content receipt."
-  (let* ((allowed '(:id :revision :add-tags :remove-tags :add-sources :remove-sources))
-         (keys (and (proper-list-p change) (cl-evenp (length change))
-                    (cl-loop for (key _) on change by #'cddr collect key))))
-    (unless (and keys (= (length keys) (length (delete-dups (copy-sequence keys))))
-                 (seq-every-p (lambda (key) (memq key allowed)) keys))
-      (user-error "Malformed organization change")))
+  (gnosis-agent-content--check-change change)
   (let* ((id (gnosis-agent-content--id (plist-get change :id)))
          (add (gnosis-agent-content--strings (or (plist-get change :add-tags) [])))
          (remove (gnosis-agent-content--strings (or (plist-get change :remove-tags) [])))
@@ -415,38 +427,25 @@ Refuse ambiguous markup rather than rewriting unrelated authored prose."
       (user-error "Provide at most 100 source operations per thema"))
     (let* ((before (gnosis-agent-content--record id))
            (question (plist-get before :question))
-           (old (or (plist-get before :parathema) ""))
-           (proofs
-            (mapcar
-             (lambda (source)
-               (unless (and (proper-list-p source) (= (length source) 4)
-                            (plist-member source :id) (plist-member source :label)
-                            (seq-every-p
-                             (lambda (s) (and (stringp s) (not (string-empty-p s))
-                                              (not (string-match-p "[][\n\r]" s))))
-                             (list (plist-get source :id) (plist-get source :label))))
-                 (user-error "Each source needs a plain nonempty :id and :label"))
-               (gnosis-agent-content--source-proof (plist-get source :id))) sources))
+           (proofs (mapcar #'gnosis-agent-content--added-source sources))
            (add-ids (mapcar (lambda (s) (plist-get s :id)) sources))
            (tags (sort (seq-union (seq-difference (append (plist-get before :tags) nil) remove) add) #'string<)))
       (unless (= (length add-ids) (length (delete-dups (copy-sequence add-ids))))
         (user-error "Duplicate added source"))
+      (unless (seq-every-p #'romacs-link-node-id unlink)
+        (user-error "Only node links can be removed"))
       (when (seq-intersection unlink (gnosis-extract-id-links question))
         (user-error "Source occurs in recall question; use the native content editor"))
-      (let* ((stripped (gnosis-agent-content--unlink old unlink))
-             (parathema (concat stripped
-                                (mapconcat (lambda (s)
-                                             (format "\n[[id:%s][%s]]" (plist-get s :id) (plist-get s :label)))
-                                           sources "")))
-             (links (sort (seq-union
-                           (seq-difference (append (plist-get before :source-ids) nil) unlink)
-                           add-ids) #'string<)))
+      (let ((text (plist-get before :parathema))
+            (links (seq-difference (append (plist-get before :source-ids) nil) unlink)))
+        (when (or (plist-member change :add-sources) (plist-member change :remove-sources))
+          (setq text (concat (gnosis-agent-content--unlink (or text "") unlink)
+                             (mapconcat (lambda (s)
+                                          (format "\n[[id:%s][%s]]" (romacs-link-node-id (plist-get s :id))
+                                                  (plist-get s :label))) sources ""))))
         (list :id (number-to-string id) :status "ready" :before before
-              :tags (vconcat tags) :question question
-              :parathema (if (or (plist-member change :add-sources)
-                                 (plist-member change :remove-sources))
-                             parathema (plist-get before :parathema))
-              :sources (vconcat proofs) :source-ids (vconcat links))))))
+              :tags (vconcat tags) :question question :parathema text :sources (vconcat proofs)
+              :source-ids (vconcat (sort (seq-union links add-ids) #'string<)))))))
 
 (defun gnosis-agent-content-preview (owner changes)
   "Preview explicit organization on exact connection OWNER.

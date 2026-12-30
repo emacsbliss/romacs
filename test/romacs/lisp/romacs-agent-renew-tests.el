@@ -1167,4 +1167,5 @@ call and result, an answer and its result each."
     (cl-letf (((symbol-function 'romacs-agent--harness-get) (lambda (_ _key) nil)))
       (should-not (romacs-agent-renew-threshold session)))))
 
+(provide 'romacs-agent-renew-tests)
 ;;; romacs-agent-renew-tests.el ends here
