@@ -60,7 +60,7 @@ or the first paragraph of its documentation."
    (if (stringp (get cmd 'disabled))
        (disabled-command--prose (get cmd 'disabled))
      (concat
-      "It is disabled because new users often find it confusing.\n\n"
+      "It is disabled because it often confuses new users.\n\n"
       (disabled-command--prose
        (car (split-string (or (ignore-errors (documentation cmd)) "Not documented.") "\n\n")))))))
 
