@@ -33,7 +33,7 @@
    '(:group "Results"
      xref-goto-xref "Open match"
      xref-show-location-at-point "Preview match"
-     xref-quit-and-goto-xref "Open and close view"
+     xref-quit-and-goto-xref "Open match, close view"
      xref-query-replace-in-results "Replace in matches"
      xref-change-to-xref-edit-mode "Edit matches"
      :group "Navigate"
