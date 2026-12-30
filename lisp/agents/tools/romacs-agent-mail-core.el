@@ -38,7 +38,7 @@ unread ones if UNREAD-ONLY.  TOTAL counts the kept, NEXT is where to go on."
 
 (defun romacs-agent-mail-core-body-cap (max-body budget)
   "How many characters of a body to give: MAX-BODY, or what BUDGET has left."
-  (max 1 (min max-body budget)))
+  (min max-body budget))
 
 (provide 'romacs-agent-mail-core)
 ;;; romacs-agent-mail-core.el ends here

@@ -325,5 +325,21 @@ before the part comes it writes no file."
                    (romacs-mcp--object "folders" ["Work/Inbox" "Work/New"]) nil)
           (should (string-search "folder:Work/Inbox or folder:Work/New" (asked))))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-a-read-keeps-to-its-size ()
+  "Once the bodies of one answer are as long as they may be, the next is empty."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let* ((long (make-string romacs-agent-mail--total-body-budget ?x))
+           (call (romacs-agent-mail-lifecycle-tests--call "mail_read" "thread" "a@example.org" "max_body_chars" (* 2 (length long)))))
+      (funcall (nth 2 (pop romacs-agent-mail-lifecycle-tests--asked))
+               (romacs-mcp--object "messages" (vconcat (mapcar (lambda (body) (romacs-mcp--object "mail" "a@example.org" "body" body))
+                                                               (list long "Second." "Third."))))
+               nil)
+      (let ((answer (car (funcall (nth 1 call)))))
+        (should (equal '(3 :null) (list (gethash "total" answer) (gethash "next_offset" answer))))
+        (should (equal `((,(length long) ,(length long) :false) (0 7 t) (0 6 t))
+                       (mapcar (lambda (message) (list (length (gethash "body" message)) (gethash "body_length" message)
+                                                       (gethash "body_truncated" message)))
+                               (gethash "messages" answer))))))))
+
 (provide 'romacs-agent-mail-lifecycle-tests)
 ;;; romacs-agent-mail-lifecycle-tests.el ends here
