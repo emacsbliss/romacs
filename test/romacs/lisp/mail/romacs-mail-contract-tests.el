@@ -33,6 +33,7 @@
          (romacs-mail-accounts nil)
          (romacs-mail-status-functions nil)
          (timer-list nil)
+         (undo-auto-current-boundary-timer nil)
          (timer-idle-list nil)
          (existing (buffer-list))
          (runtime (make-temp-file "rmail" t))
@@ -111,9 +112,11 @@ Record writes, toasts and hooks in EVENTS."
             (insert "Unsent draft")
             (set-buffer-modified-p t))
           (should (memq timer timer-list))
-          (romacs-mail-contract--with-daemon
-            (should-not romacs-mail--autostart-timer)
-            (setq peer-buffer (process-buffer (romacs-agent-rpc-process fake-peer))))
+          (let ((undo-auto-current-boundary-timer nil))
+            (romacs-mail-contract--with-daemon
+              (should-not romacs-mail--autostart-timer)
+              (setq peer-buffer (process-buffer (romacs-agent-rpc-process fake-peer))))
+            (should-not undo-auto-current-boundary-timer))
           (should-not (buffer-live-p peer-buffer))
           (should (buffer-live-p draft))
           (with-current-buffer draft
