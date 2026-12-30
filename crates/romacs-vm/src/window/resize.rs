@@ -79,22 +79,32 @@ impl Vm {
     /// Returns an error for an unknown or child frame, or one deleted by the
     /// Lisp this runs. A size too small for the windows is none.
     pub fn resize_root(&mut self, id: u64, width: u32, height: u32) -> Result<()> {
+        // REENTRY(fit_size, clean): only native dimensions and identity
+        self.fit_size(id, width, height, false)
+    }
+
+    pub(crate) fn fit_size(&mut self, id: u64, width: u32, height: u32, pretend: bool) -> Result<()> {
         let (root, host) = (self.root_of_id(id)?, (width, height));
-        let before = std::mem::replace(&mut self.top_geometry_mut(root)?.host, host);
-        // A default face refused for want of room may have it now.
-        if before != host && let Some((revision, _)) = &mut self.window_state.measured { *revision = None; }
-        let native = self.top_geometry(root)?;
-        if native.laid_out() == host {
-            self.top_geometry_mut(root)?.failed = None;
-            return self.lay_out_root(root, host, self.cell_size());
+        if !pretend {
+            let before = std::mem::replace(&mut self.top_geometry_mut(root)?.host, host);
+            // A default face refused for want of room may have it now.
+            if before != host && let Some((revision, _)) = &mut self.window_state.measured { *revision = None; }
+            let native = self.top_geometry(root)?;
+            if native.laid_out() == host {
+                self.top_geometry_mut(root)?.failed = None;
+                return self.lay_out_root(root, host, self.cell_size());
+            }
+            if native.failed.is_some() && native.failed == Some(self.facts(root)?.frame) { return Ok(()); }
         }
-        if native.failed.is_some() && native.failed == Some(self.facts(root)?.frame) { return Ok(()); }
         let mini = self.shrink_mini(root)?;
         // REENTRY(fit_root, clean): the sizes are plain; the frame is found again by its id after it
         let failed = self.fit_root(id, host);
         let root = self.frame_of_id(id)?;
         if let Some(mini) = mini { self.regrow_mini(root, mini)?; }
-        self.top_geometry_mut(root)?.failed = if failed? { Some(self.facts(root)?.frame) } else { None };
+        let failed = failed?;
+        if !pretend {
+            self.top_geometry_mut(root)?.failed = if failed { Some(self.facts(root)?.frame) } else { None };
+        }
         Ok(())
     }
 
@@ -172,10 +182,10 @@ impl Vm {
         let mut failed = false;
         for horizontal in [true, false] {
             // REENTRY(fit_root_along, clean): the id and axis are plain
-            let mut went = self.fit_root_along(id, horizontal)?;
+            let mut went = self.fit_root_along(id, horizontal, host)?;
             if went == Along::Overtaken && self.host_size(id) == Some(host) {
                 // REENTRY(fit_root_along, clean): the id and axis are plain
-                went = self.fit_root_along(id, horizontal)?;
+                went = self.fit_root_along(id, horizontal, host)?;
             }
             if went == Along::Overtaken { return Ok(false); }
             failed |= went == Along::Failed;
@@ -185,11 +195,11 @@ impl Vm {
 
     /// Lay the frame whose id is ID out at its native window's extent along
     /// one axis, or as near as its windows fit.
-    fn fit_root_along(&mut self, id: u64, horizontal: bool) -> Result<Along> {
+    fn fit_root_along(&mut self, id: u64, horizontal: bool, target: (u32, u32)) -> Result<Along> {
         let (root, cell) = (self.frame_of_id(id)?, self.cell_size());
         let native = self.top_geometry(root)?;
         let laid = native.laid_out();
-        let wanted = if horizontal { (native.host.0, laid.1) } else { (laid.0, native.host.1) };
+        let wanted = if horizontal { (target.0, laid.1) } else { (laid.0, target.1) };
         let mut size = self.fitted_size(root, wanted, cell)?;
         let extent = self.root_window_rect(root, size, cell)?.extent(SplitAxis::from_horizontal(horizontal));
         let tree = self.frame(root)?.root;
@@ -241,7 +251,7 @@ impl Vm {
         let native = self.top_geometry(root)?;
         let (mut frame, mut edges) = (DefaultHasher::new(), DefaultHasher::new());
         let cell = self.cell_size();
-        (native.host, native.laid_out(), cell.line, cell.column, self.host_border(root), self.tab_bar_lines(root)).hash(&mut frame);
+        (native.host, native.asked, native.laid_out(), cell.line, cell.column, self.host_border(root), self.tab_bar_lines(root)).hash(&mut frame);
         let mut windows = vec![self.frame(root)?.root];
         while let Some(v) = windows.pop() {
             let w = self.window(v)?;

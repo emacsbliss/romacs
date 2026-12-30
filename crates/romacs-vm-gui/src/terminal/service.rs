@@ -472,9 +472,7 @@ impl Service {
     /// Non-blocking attach: starts handshake and reading on the session thread.
     fn attach(&mut self, control: UnixStream, pty: Option<OwnedFd>, size: TerminalSize, child: Option<Owned>) -> Result<u64, String> {
         let TerminalSize { columns, rows, .. } = size;
-        if columns < 2 || rows == 0 {
-            return Err("Terminal dimensions require at least two columns and one row".into());
-        }
+        romacs_vm::check_terminal_size(columns, rows)?;
         let id = self.next_id.checked_add(1).ok_or("Terminal session identifiers exhausted")?;
         let state = State { columns, rows, running: true, ..State::default() };
         let shared = Arc::new(Mutex::new(Shared {
@@ -524,9 +522,7 @@ impl TerminalHost for Service {
     fn create(&mut self, shell: &str, directory: &str, size: TerminalSize) -> Result<u64, String> {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
         let TerminalSize { columns, rows, .. } = size;
-        if columns < 2 || rows == 0 {
-            return Err("Terminal dimensions require at least two columns and one row".into());
-        }
+        romacs_vm::check_terminal_size(columns, rows)?;
         let env = romacs_vm::host::inherited_env()
             .into_iter()
             .map(|(name, value)| [name.into_vec(), b"=".to_vec(), value.into_vec()].concat())
@@ -558,10 +554,7 @@ impl TerminalHost for Service {
     }
 
     fn resize(&mut self, session: u64, size: TerminalSize) -> Result<(), String> {
-        let TerminalSize { columns, rows, .. } = size;
-        if columns < 2 || rows == 0 {
-            return Err("Terminal dimensions require at least two columns and one row".into());
-        }
+        romacs_vm::check_terminal_size(size.columns, size.rows)?;
         let session = self.session(session)?;
         if !session.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).state.running {
             return Ok(());

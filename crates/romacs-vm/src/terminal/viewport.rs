@@ -215,7 +215,9 @@ impl Vm {
             if let Some((columns, rows)) = self.stable_window_body(control)? {
                 let b = &self.terminal_bindings.bindings[index];
                 let size = self.terminal_size(columns, rows);
-                if b.size != size {
+                // Provisional frame sizes must not displace a usable grid.
+                // Alacritty changes the row count at the old width first.
+                if b.size != size && super::check_terminal_size(b.size.columns.max(columns), rows).is_ok() {
                     let session = b.session;
                     self.terminal_resize(session, columns, rows)?;
                     self.terminal_bindings.bindings[index].size = size;

@@ -135,7 +135,7 @@ impl CommandSender {
             }
             let before = pending.queue.len();
             if let Some(index) = superseded { carry_input(pending.queue.remove(index), &mut command); }
-            if frame.is_none() { replaced = supersede(&mut pending.queue, &command); }
+            if frame.is_none() { replaced = supersede(&mut pending.queue, &mut command); }
             pending.queue.push_back(command);
             coalesce(&mut pending.queue, superseded.is_some());
             if pending.queue.len() < before { self.shared.space.notify_all(); }
@@ -182,11 +182,33 @@ fn paint_frame(command: &RenderCommand) -> Option<u64> {
     }
 }
 
+fn fold_size(queue: &mut VecDeque<RenderCommand>, command: &mut WindowCommand) {
+    use WindowCommand::{DestroyWindow, RealizeFrame, SetFrameSize};
+    let id = match command {
+        DestroyWindow { frame } | RealizeFrame { frame, .. } => frame.raw_id(),
+        SetFrameSize { frame, .. } => *frame,
+        _ => return,
+    };
+    queue.retain(|old| {
+        let RenderCommand::Window(SetFrameSize { frame, version, width, height }) = old else { return true };
+        if *frame != id { return true; }
+        if let SetFrameSize { version: new, width: w, height: h, .. } = command
+            && new.window == version.window {
+            *w = w.or(*width);
+            *h = h.or(*height);
+        }
+        false
+    });
+}
+
 /// Keep the latest request per native root. An untaken realization
 /// has no window yet, so only its reply needs retiring.
-fn supersede(queue: &mut VecDeque<RenderCommand>, command: &RenderCommand) -> Option<RenderCommand> {
+fn supersede(queue: &mut VecDeque<RenderCommand>, command: &mut RenderCommand) -> Option<RenderCommand> {
     use WindowCommand::{RealizeFrame, SetMinimized, SetWindowTitle};
-    let index = match command {
+    if let RenderCommand::Window(window) = command {
+        fold_size(queue, window);
+    }
+    let index = match &*command {
         RenderCommand::Window(RealizeFrame { frame, .. }) => queue.iter().position(|old|
             matches!(old, RenderCommand::Window(RealizeFrame { frame: id, .. }) if id == frame)),
         RenderCommand::Window(SetMinimized { frame, .. }) => queue.iter().position(|old|
@@ -204,7 +226,7 @@ fn supersede(queue: &mut VecDeque<RenderCommand>, command: &RenderCommand) -> Op
 fn exempt_from_capacity(command: &RenderCommand) -> bool {
     use WindowCommand::{DestroyWindow, RealizeFrame, SetFrameAlpha, SetMinimized, SetWindowTitle};
     matches!(command, RenderCommand::Window(
-        DestroyWindow { .. } | RealizeFrame { .. } | SetFrameAlpha { .. }
+        DestroyWindow { .. } | RealizeFrame { .. } | WindowCommand::SetFrameSize { .. } | SetFrameAlpha { .. }
         | SetMinimized { .. } | SetWindowTitle { .. }
     )) || is_capture(command)
 }

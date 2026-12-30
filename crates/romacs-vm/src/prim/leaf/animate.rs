@@ -108,7 +108,7 @@ impl Leaf<'_> {
             Some("query") => crate::NativeWindow::Query,
             Some("show") => {
                 let (width, height) = self.vm.host_size(root).ok_or_else(|| crate::prim::Fault::Error("romacs--native-window: no frame to show".into()))?;
-                crate::NativeWindow::Show { width, height }
+                crate::NativeWindow::Show { width, height, stamp: self.vm.size_stamp(root).unwrap_or_default() }
             }
             Some("hide") => crate::NativeWindow::Hide,
             _ => return Err(crate::prim::Fault::Error("romacs--native-window: ACTION is query, opening, show or hide".into())),

@@ -133,19 +133,7 @@ impl RenderApp {
         // window was created; apply the next request regardless.
         self.frame_windows.populate_native(frame, self.comms.pixel_policy, native);
         let Some(state) = self.frame_windows.get_mut(frame) else { return };
-        if let FrameLifecycle::Active { native } = &state.lifecycle {
-            // Reconcile native resize/scale changes received while adapter or
-            // device acquisition was pending, including default-inset windows.
-            let (width, height) = native.content_size();
-            let (width, height) =
-                super::state::emacs_pixels_from_window_size(width, height, native.scale_factor);
-            self.comms.send_input(InputEvent::WindowResize {
-                width,
-                height,
-                scale_factor: native.scale_factor,
-                emacs_frame_id: state.render.emacs_frame_id,
-            });
-        }
+        self.comms.send_input(state.size_report(state.render.emacs_frame_id));
         state.render.populate_glyph_atlas(&gpu.device, scale_factor);
     }
 
@@ -185,14 +173,10 @@ impl RenderApp {
         else {
             return;
         };
-        let made = super::lifecycle::create_native_window(
-            self.comms.pixel_policy,
-            event_loop,
-            title,
-            (*width, *height),
-            false,
-        )
-        .and_then(|window| native_window_on(gpu, self.comms.pixel_policy, window));
+        let policy = self.comms.pixel_policy;
+        let size = policy.creation_size(*width, *height, policy.creation_scale(event_loop), policy.surface_limit(Some(gpu)));
+        let made = super::lifecycle::create_native_window(size, event_loop, title, false)
+            .and_then(|window| native_window_on(gpu, self.comms.pixel_policy, window));
         match made {
             Ok(native) => {
                 self.window_icon.apply(native.window.as_ref(), &event_loop.owned_display_handle());
@@ -323,6 +307,7 @@ fn configure_surface(
     device: &wgpu::Device,
     size: winit::dpi::PhysicalSize<u32>,
 ) -> Result<wgpu::SurfaceConfiguration, String> {
+    let size = super::state::surface_size(size, device.limits().max_texture_dimension_2d);
     let caps = surface.get_capabilities(adapter);
     let backend = adapter.get_info().backend;
     let (format, alpha_mode, live_size) = surface_settings(&caps, backend, size)?;

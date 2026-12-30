@@ -57,6 +57,28 @@ impl TerminalInputState {
     }
 }
 
+/// Scrollback rows retained by the primary grid.
+pub const TERMINAL_HISTORY: usize = 10_000;
+
+/// Bound Alacritty's two visible grids and its full-width scrollback. At
+/// 24 bytes per cell these budgets allow 48 MiB for both screens together
+/// and 384 MiB for a full history, excluding attachments and row metadata.
+///
+/// # Errors
+/// Returns an error for an empty, one-column or over-budget terminal.
+pub fn check_terminal_size(columns: u16, rows: u16) -> Result<(), &'static str> {
+    const SCREEN_CELLS: usize = 1 << 20;
+    const HISTORY_CELLS: usize = 1 << 24;
+    if columns < 2 || rows == 0 {
+        return Err("Terminal dimensions require at least two columns and one row");
+    }
+    let columns = usize::from(columns);
+    if columns * usize::from(rows) > SCREEN_CELLS || columns * TERMINAL_HISTORY > HISTORY_CELLS {
+        return Err("Terminal grid exceeds its cell budget");
+    }
+    Ok(())
+}
+
 /// Per-evaluator native terminal service. Calls must not evaluate Lisp.
 pub trait TerminalHost {
     /// Start a terminal of SIZE running SHELL in DIRECTORY.

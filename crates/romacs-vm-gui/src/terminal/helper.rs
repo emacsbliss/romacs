@@ -67,7 +67,8 @@ fn read_size(reader: &mut Reader<'_>) -> Option<WindowSize> {
         cell_width: reader.u16().ok()?,
         cell_height: reader.u16().ok()?,
     };
-    (size.num_cols >= 2 && size.num_lines != 0 && size.cell_width != 0 && size.cell_height != 0 && reader.is_empty())
+    let usable = romacs_vm::check_terminal_size(size.num_cols, size.num_lines).is_ok();
+    (usable && size.cell_width != 0 && size.cell_height != 0 && reader.is_empty())
         .then_some(size)
 }
 
@@ -194,7 +195,7 @@ impl Terminal {
         let listener = Listener(events_tx, wake.clone());
         let term = Arc::new(FairMutex::new(Term::new(
             Config {
-                scrolling_history: 10_000,
+                scrolling_history: romacs_vm::TERMINAL_HISTORY,
                 kitty_keyboard: true,
                 kitty_keyboard_mask: KeyboardModes::DISAMBIGUATE_ESC_CODES | KeyboardModes::REPORT_ALL_KEYS_AS_ESC,
                 ..Config::default()
@@ -286,7 +287,8 @@ impl Terminal {
     }
 
     fn resize(&mut self, size: WindowSize, publisher: Option<&mut Publisher>) {
-        if !self.running || size == self.size {
+        // Growing rows precedes column reflow, including on reattachment.
+        if !self.running || size == self.size || romacs_vm::check_terminal_size(self.size.num_cols, size.num_lines).is_err() {
             return;
         }
         let mut term = self.term.lock();

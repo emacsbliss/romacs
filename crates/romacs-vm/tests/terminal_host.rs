@@ -732,6 +732,32 @@ fn a_terminal_fills_a_frame_that_borrows_its_minibuffer() {
 }
 
 #[test]
+fn oversized_provisional_frame_keeps_the_pty_until_native_resize() {
+    let (mut vm, state) = setup();
+    publish(&mut vm);
+    vm.eval_source("(set-frame-size nil 2000000 2000000 t)").unwrap();
+    let (width, height) = vm.host_size(vm.selected_root_id()).unwrap();
+    assert_eq!((width, height), (2_000_000, 2_000_000));
+    vm.frame_snapshot(width, height).unwrap();
+    assert_eq!(state.borrow().resized, [(80, 28)]);
+    vm.set_frame_geometry(1000, 800, 20, 10).unwrap();
+    vm.frame_snapshot(1000, 800).unwrap();
+    assert_eq!(state.borrow().resized, [(80, 28), (100, 38)]);
+}
+
+#[test]
+fn pty_budget_includes_scrollback_and_rows_grown_at_the_old_width() {
+    let (mut vm, state) = setup();
+    // Each final visible grid fits. The second width would expand all
+    // history, and growing the third height first would overflow the screen.
+    for (width, height) in [(12_800, 600), (20_000, 600), (800, 20_520), (800, 600)] {
+        vm.set_frame_geometry(width, height, 20, 10).unwrap();
+        vm.frame_snapshot(width, height).unwrap();
+    }
+    assert_eq!(state.borrow().resized, [(1280, 28), (80, 28)]);
+}
+
+#[test]
 fn split_delete_and_host_resize_follow_the_controlling_window() {
     let (mut vm, state) = setup();
     publish(&mut vm);

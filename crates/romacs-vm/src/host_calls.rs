@@ -110,7 +110,7 @@ const SIDES: &[(&str, Side)] = &[
     ("sender.set_modifier_policy", Cross), ("sender.decline_quit", Cross),
     ("sender.shutdown", Cross), ("sender.on_render", Cross), ("sender.create_model", Cross), ("sender.update_model", Cross),
     ("sender.create_document", Cross), ("sender.update_document", Cross), ("sender.free_surface", Cross),
-    ("sender.set_minimized", Cross), ("sender.monitors", Cross),
+    ("sender.set_minimized", Cross), ("sender.set_frame_size", Cross), ("sender.monitors", Cross),
     // requests that block for the render thread's answer (a rendered
     // presentation, the clipboard, a window made):
     ("sender.wait_for_render", Cross), ("sender.read_selection_text", Cross), ("sender.offer_primary", Cross), ("sender.set_clipboard_text", Cross),
@@ -256,7 +256,7 @@ impl HostInput for Counted<Box<dyn HostInput>> {
         fn key_pending(&mut self) -> bool;
         fn redisplay(&mut self, frame: HostFrame) -> Result<Vec<WindowEnd>, String>;
         fn peer_scene(&mut self, id: u64) -> crate::PeerScene;
-        fn redisplay_peer(&mut self, frame: romacs_layout_input::FrameSnapshot, title: Option<String>, accepted: crate::DisplayAcceptance) -> Result<std::rc::Rc<[WindowEnd]>, String>;
+        fn redisplay_peer(&mut self, root: crate::NativeRoot, frame: romacs_layout_input::FrameSnapshot, title: Option<String>, accepted: crate::DisplayAcceptance) -> Result<std::rc::Rc<[WindowEnd]>, String>;
         fn next_event(&mut self, timeout: Option<Duration>) -> Result<HostEvent, String>;
         fn typing_settled(&mut self, outcomes: Vec<crate::KeyOutcome>) -> Vec<crate::KeyOutcome>;
         fn watch_processes(&mut self, fds: &[(std::os::fd::RawFd, i16)]);

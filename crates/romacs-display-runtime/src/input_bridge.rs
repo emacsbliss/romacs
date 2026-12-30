@@ -586,7 +586,7 @@ mod tests {
         // Fill `out` (capacity 1) with a blocker, then queue pre-cutoff C-c + resize in `held`.
         let (blocker, _) = stamped('b');
         let (pre_cc, pre_receipt) = stamped('c');
-        let resize = InputEvent::WindowResize { width: 800, height: 600, scale_factor: 1.0, emacs_frame_id: 1 };
+        let resize = InputEvent::WindowResize { version: crate::thread_comm::SizeVersion::default(), width: 800, height: 600, scale_factor: 1.0, emacs_frame_id: 1 };
         input.send(blocker).unwrap();
         input.send(pre_cc).unwrap();
         input.send(resize).unwrap();
