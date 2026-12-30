@@ -107,8 +107,9 @@ fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     decoder.set_ignore_iccp_chunk(true);
     let header = decoder.read_header_info().map_err(|_| INVALID)?;
     let (width, height) = (header.width, header.height);
-    let mut rgba = vec![0; rgba_size(width, height)?];
+    let size = rgba_size(width, height)?;
     let mut reader = decoder.read_info().map_err(|_| INVALID)?;
+    let mut rgba = vec![0; size];
     let frame = reader.next_frame(&mut rgba).map_err(|_| INVALID)?;
     reader.finish().map_err(|_| INVALID)?;
     match frame.color_type {
@@ -163,14 +164,40 @@ mod tests {
         png(png::ColorType::Rgb, png::BitDepth::Eight, [&[]; 2], &[&PIXELS])
     }
 
+    fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+        let named = [&kind[..], data].concat();
+        let mut checksum = flate2::Crc::new();
+        checksum.update(&named);
+        let length = u32::try_from(data.len()).unwrap();
+        [&length.to_be_bytes()[..], &named, &checksum.sum().to_be_bytes()].concat()
+    }
+
     /// The same file saying it is `size` large, with a valid checksum.
     fn claiming(mut bytes: Vec<u8>, size: [u32; 2]) -> Vec<u8> {
         bytes[16..20].copy_from_slice(&size[0].to_be_bytes());
         bytes[20..24].copy_from_slice(&size[1].to_be_bytes());
-        let mut checksum = flate2::Crc::new();
-        checksum.update(&bytes[12..29]);
-        bytes[29..33].copy_from_slice(&checksum.sum().to_be_bytes());
+        let header = chunk(*b"IHDR", &bytes[16..29]);
+        bytes[8..33].copy_from_slice(&header);
         bytes
+    }
+
+    /// The same file with `size` bytes of metadata after its header.
+    fn describing(mut bytes: Vec<u8>, kind: [u8; 4], size: usize) -> Vec<u8> {
+        bytes.splice(33..33, chunk(kind, &vec![b'a'; size]));
+        bytes
+    }
+
+    /// Grey 9, then grey 200 made transparent. Of the seven passes of an
+    /// interlaced image this small only the first and the sixth have a pixel.
+    fn interlaced() -> Vec<u8> {
+        [
+            b"\x89PNG\r\n\x1a\n".to_vec(),
+            chunk(*b"IHDR", &[0, 0, 0, 2, 0, 0, 0, 1, 8, 0, 0, 0, 1]),
+            chunk(*b"tRNS", &[0, 200]),
+            chunk(*b"IDAT", &deflate(&[0, 9, 0, 200])),
+            chunk(*b"IEND", &[]),
+        ]
+        .concat()
     }
 
     #[test]
@@ -199,6 +226,9 @@ mod tests {
                 png(ColorType::Grayscale, BitDepth::Sixteen, [&[]; 2], &[&[9, 0, 200, 0]]),
                 [9, 9, 9, 255, 200, 200, 200, 255],
             ),
+            ("interlaced grey with a transparent one", Encoding::Png, interlaced(), [9, 9, 9, 255, 200, 200, 200, 0]),
+            ("9 MB of text", Encoding::Png, describing(rgb_png(), *b"tEXt", 9_000_000), solid),
+            ("9 MB of colour profile", Encoding::Png, describing(rgb_png(), *b"iCCP", 9_000_000), solid),
             (
                 "animated: its first picture",
                 Encoding::Png,
@@ -227,6 +257,7 @@ mod tests {
             ("zlib, one byte less", ZLIB, deflate(&[0; 5]), INVALID),
             ("png, all pixels but no end", Encoding::Png, cut(&rgb_png(), 1), INVALID),
             ("png, larger than its pixels", Encoding::Png, claiming(rgb_png(), [2, 2]), INVALID),
+            ("png, 9 MB to keep", Encoding::Png, describing(rgb_png(), *b"eXIf", 9_000_000), INVALID),
             ("png, too wide", Encoding::Png, claiming(rgb_png(), [16_385, 1]), LIMIT),
             ("png, too many bytes", Encoding::Png, claiming(rgb_png(), [16_000, 16_001]), LIMIT),
             ("raw, too high", large(1, 16_385), zlib.clone(), LIMIT),
