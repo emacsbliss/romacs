@@ -220,6 +220,21 @@
         (execute-kbd-macro (kbd "z"))
         (should-not (keymap-popup--popup-buffer))))))
 
+(ert-deftest keymap-popup-input-single-group-named-by-title ()
+  (keymap-popup-input--with-source
+    (let ((keymap-popup-backend
+           (lambda () (plist-put (keymap-popup-backend-side-window) :title t)))
+          (map (define-keymap "a" #'ignore))
+          (title "Nodes"))
+      (keymap-popup-attach map '(:group "Nodes" "a" ("All" ignore)) :description (lambda () title))
+      (keymap-popup map)
+      (with-current-buffer (keymap-popup--popup-buffer)
+        (should (= (how-many "Nodes" (point-min) (point-max)) 1))
+        (should (string-search "All" (buffer-string)))
+        (setq title "Search")
+        (keymap-popup--refresh (current-buffer))
+        (should (string-search "Nodes" (buffer-string)))))))
+
 (ert-deftest keymap-popup-input-submenu-title-follows-the-drawn-row ()
   (keymap-popup-input--with-source
     (let* ((keymap-popup-backend
