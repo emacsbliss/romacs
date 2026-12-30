@@ -569,9 +569,9 @@ back as Org's own rebuild makes it."
   "Its later rows start where its words do, whatever is drawn before them."
   (let ((org-presentation t) (org-startup-folded 'nofold)
         (lines '(("Heading" . 2) ("Deep" . 2) ("bullet" . 2) ("nested" . 4) ("box" . 2) ("tenth" . 4)
-                 ("term" . 2) ("inside" . 2) ("moved" . 3) ("prose") ("I. Newton") ("code" space :width 2)))
+                 ("term" . 2) ("inside" . 2) ("moved" . 3) ("prose") ("I. Newton") ("code" space :width 2) ("indented" . 2)))
         (note "* Heading\n*** Deep\n- bullet\n  - nested\n- [ ] box\n10. tenth\n- term :: means\n   moved\n
-prose\nI. Newton\n#+begin_quote\n- inside\n#+end_quote\n#+begin_src sh\n- code\n#+end_src\n"))
+prose\nI. Newton\n#+begin_quote\n- inside\n#+end_quote\n#+begin_src sh\n- code\n#+end_src\n  #+begin_src sh\n  - indented\n  #+end_src\n"))
     (org-display-tests--shown
       (insert note)
       (org-mode)

@@ -83,7 +83,8 @@ That is a heading's marker, an item's bullet and checkbox, or the space a
 line is indented by."
   (let ((case-fold-search nil))
     (cond ((looking-at "\\*+ +") (org-display-headings-mark (match-string 0)))
-          ((and (looking-at-p (org-item-re)) (looking-at org-list-item-mark-re))
+          ((and (not (get-text-property (point) 'src-block))
+                (looking-at-p (org-item-re)) (looking-at org-list-item-mark-re))
            ;; A quotation's box moves all its rows in alike, and is no part
            ;; of the mark.
            (org-display--bare-text (buffer-substring (point) (match-end 0))))
@@ -125,7 +126,7 @@ worker shows nothing: how wide a mark is, only the session can tell."
 
 (defun org-display--bare-text (text)
   "Remove source line layout from the fresh string TEXT of a line."
-  (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-block) text)
+  (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-block visual-wrap--ours) text)
   text)
 
 (defun org-display--copied (string)
