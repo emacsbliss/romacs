@@ -2389,13 +2389,14 @@ otherwise tears down completely."
                 (keymap-popup--refresh buf))
             (keymap-popup--teardown buf)))))))
 
-(defun keymap-popup--state-for-keymap (keymap)
-  "Derive navigation state from KEYMAP."
+(defun keymap-popup--state-for-keymap (keymap &optional label)
+  "Derive navigation state from KEYMAP, using the parent row's LABEL
+as the title when KEYMAP has no description."
   (let ((candidates (keymap-popup--collect-descriptions keymap)))
     (keymap-popup--plist-with
      (keymap-popup--make-state
       keymap (keymap-popup--resolve-descriptions candidates keymap)
-      (keymap-popup--meta keymap 'description)
+      (or (keymap-popup--meta keymap 'description) label)
       (or (keymap-popup--meta keymap 'exit-key)
           keymap-popup-default-exit-key))
      :description-candidates candidates)))
@@ -2413,9 +2414,10 @@ otherwise tears down completely."
 (defun keymap-popup--push-submenu (buf target)
   "Resolve TARGET and activate its state in BUF if the parent still owns it."
   (let* ((parent (keymap-popup--session-get buf :active))
+         (label (plist-get (keymap-popup-entry) :description))
          (keymap (keymap-popup--resolve-submenu-target target)))
     (when (eq buf (keymap-popup--popup-buffer))
-      (let ((child (keymap-popup--state-for-keymap keymap))
+      (let ((child (keymap-popup--state-for-keymap keymap label))
             (session (keymap-popup--session-state buf)))
         (when (and (eq buf (keymap-popup--popup-buffer))
                    (eq parent (plist-get session :active)))

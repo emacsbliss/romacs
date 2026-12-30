@@ -181,6 +181,29 @@
 (ert-deftest keymap-popup-input-different-parent-submenu ()
   (keymap-popup-input--submenu-fallthrough "d"))
 
+(ert-deftest keymap-popup-input-submenu-title-follows-the-drawn-row ()
+  (keymap-popup-input--with-source
+    (let* ((keymap-popup-backend
+            (lambda () (plist-put (keymap-popup-backend-side-window) :title t)))
+           (label "Diff")
+           (root (make-sparse-keymap))
+           (child (make-sparse-keymap))
+           (leaf (define-keymap "a" #'ignore)))
+      (keymap-popup-attach leaf '("a" ("Action" ignore)) :description "Revision")
+      (keymap-popup-attach child (list "r" (list "Range" :keymap leaf)))
+      (keymap-popup-attach root (list "d" (list (lambda () label) :keymap child))
+                           :description "Status")
+      (keymap-popup root)
+      (setq label "Changed since display")
+      (let ((buf (keymap-popup--popup-buffer)))
+        (dolist (step '(("d" "Diff +q  back") ("r" "Revision +q  back")
+                        ("q" "Diff +q  back") ("q" "Status +q  cancel")))
+          (execute-kbd-macro (kbd (car step)))
+          (keymap-popup--refresh buf)
+          (with-current-buffer buf
+            (goto-char (point-min))
+            (should (looking-at (concat (cadr step) "$")))))))))
+
 (ert-deftest keymap-popup-input-child-binding-wins ()
   (keymap-popup-input--with-source
     (let ((child (make-sparse-keymap)) (root (make-sparse-keymap))
