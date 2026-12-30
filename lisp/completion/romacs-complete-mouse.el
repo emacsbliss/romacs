@@ -12,7 +12,7 @@
 
 ;;; Code:
 
-(require 'romacs-complete-state)
+(require 'romacs-complete-rows)
 (require 'romacs-floater)
 
 (declare-function romacs-complete--rows "romacs-complete-panel" ())

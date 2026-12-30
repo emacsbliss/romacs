@@ -1,0 +1,234 @@
+;;; romacs-complete-rows.el --- Completion rows  -*- lexical-binding: t -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; Portions Copyright (C) 2021-2026 Free Software Foundation, Inc.,
+;; from vertico.el by Daniel Mendler, kept as the GPL requires.
+
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+;; Keywords: convenience, files, matching, completion
+
+;; Romacs: derived from vertico.el by Daniel Mendler
+;; (https://github.com/minad/vertico), vertico commit c60d802 ("README:
+;; Remove old section about Tramp"), version 2.15.
+
+;; This program is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; Selection and layout shared by completion displays.  Prepare only the
+;; visible slice in the source buffer before arranging it in any buffer.
+
+;;; Code:
+
+(eval-when-compile
+  (require 'cl-lib)
+  (require 'subr-x))
+(require 'romacs-faces)
+(require 'romacs-icons)
+(require 'romacs-complete-state)
+(require 'romacs-truncate)
+(require 'romacs-ui-card)
+
+(defgroup romacs-complete-faces nil
+  "Faces used by `romacs-complete-mode'."
+  :group 'romacs-complete
+  :group 'faces)
+
+(defface romacs-complete-multiline '((t :inherit shadow))
+  "Face used to highlight multiline replacement characters.")
+
+(defface romacs-complete-group-title '((t :inherit shadow :slant italic))
+  "Face used for the title text of the candidate group headlines.")
+
+(defface romacs-complete-group-separator '((t :inherit romacs-complete-group-title :strike-through t))
+  "Face used for the separator lines of the candidate groups.")
+
+;; Romacs: the look of a picker's rows, after Zed's file finder (crates/picker,
+;; crates/file_finder, crates/ui ListItem and HighlightedLabel at 5a5fbe79;
+;; Apache-2.0 or GPL-3.0; ideas and values only, no code): the selected row a
+;; subtle tinted band, rounded and inset (the host draws it from the
+;; `romacs-layer-selection' parameter), matched characters in the accent
+;; colour, a file's directory muted beside its name.  The row, match and
+;; prompt faces are romacs-faces.el's; a theme colours them.
+(defface romacs-complete-directory '((t :inherit shadow))
+  "Face of the directory part of a file candidate, shown after its name;
+the name keeps the default face.")
+
+(defvar-local romacs-complete--scroll 0
+  "Scroll position.")
+
+(defun romacs-complete--goto (index)
+  "Select INDEX within the available candidates and prompt."
+  (romacs-complete--select
+   (max (if (or romacs-complete--allow-prompt (= 0 romacs-complete--total)) -1 0)
+        (min index (1- romacs-complete--total)))))
+
+(defun romacs-complete--compute-scroll (count)
+  "Scroll the selection into view in COUNT rows."
+  (let ((off (max (min romacs-complete-scroll-margin (/ count 2)) 0))
+        (corr (if (= romacs-complete-scroll-margin (/ count 2)) (1- (mod count 2)) 0)))
+    (setq romacs-complete--scroll (min (max 0 (- romacs-complete--total count))
+                                       (max 0 (+ romacs-complete--index off 1 (- count))
+                                            (min (- romacs-complete--index off corr) romacs-complete--scroll))))))
+
+;; Romacs: icons, before the prefix the table's affixation gives.
+(defun romacs-complete--icons (rows category)
+  "ROWS, each (CANDIDATE PREFIX SUFFIX), with each candidate's icon before
+its prefix, where its category has icons (`romacs-icons-for-completion').
+While nerd-icons-completion's mode is on, that package's show instead."
+  (if (or (not (romacs-icons-p 'completion)) (bound-and-true-p nerd-icons-completion-mode))
+      rows
+    (mapcar (lambda (row)
+              (if-let* ((icon (romacs-icons-for-completion category (car row))))
+                  (list (car row) (concat icon (nth 1 row)) (nth 2 row))
+                row))
+            rows)))
+
+;; Romacs: a file candidate shown as a file finder shows it, its name
+;; first and its directory muted after it.  Only the display changes: the
+;; candidate itself is what RET and TAB take.
+(defun romacs-complete--file-text (cand room)
+  "CAND, a file name, shown as its last component (a trailing separator
+kept) then its directory in `romacs-complete-directory'.  Names can differ
+only at their ends, so one wider than ROOM columns is cut in its middle."
+  (let ((slash (and (string-search "/" cand) (string-match-p "/[^/]+/?\\'" cand))))
+    (if (not slash)
+        (romacs-truncate-middle cand room)
+      (let ((dir (substring cand 0 (1+ slash))))
+        (add-face-text-property 0 (length dir) 'romacs-complete-directory 'append dir)
+        (concat (romacs-truncate-middle (substring cand (1+ slash)) room) "  " dir)))))
+
+(defun romacs-complete--display-string (str)
+  "Return display STR without display and invisible properties."
+  (if (or (text-property-not-all 0 (length str) 'display nil str)
+          (text-property-not-all 0 (length str) 'invisible nil str))
+      (romacs-complete--expand-display str)
+    str))
+
+(defun romacs-complete--expand-display (str)
+  "Expand the display runs in STR and remove invisible text."
+  (let ((end (length str)) (pos 0) chunks)
+    (while (< pos end)
+      (let ((nextd (next-single-property-change pos 'display str end))
+            (disp (get-text-property pos 'display str)))
+        (if (stringp disp)
+            (let ((face (get-text-property pos 'face str)))
+              (when face
+                (add-face-text-property
+                 0 (length disp) face t (setq disp (concat disp))))
+              (setq pos nextd chunks (cons disp chunks)))
+          (pcase disp (`(space :align-to . ,_) (push " " chunks)))
+          (while (< pos nextd)
+            (let ((nexti
+                   (next-single-property-change pos 'invisible str nextd)))
+              (unless (get-text-property pos 'invisible str)
+                (push (substring str pos nexti) chunks))
+              (setq pos nexti))))))
+    (apply #'concat (nreverse chunks))))
+
+(defun romacs-complete--truncate-multiline (str max)
+  "Truncate multiline STR to MAX."
+  (let ((pos 0) (size 0) parts)
+    (while (and (< size (* 2 max)) (string-match "\\(\\S-+\\)\\|\\s-+" str pos))
+      (let ((part (cond ((match-end 1) (match-string 0 str))
+                        ((string-search "\n" (match-string 0 str)) (car romacs-complete-multiline))
+                        (t " "))))
+        (push part parts)
+        (setq size (+ size (length part)) pos (match-end 0))))
+    (truncate-string-to-width (string-trim (apply #'concat (nreverse parts)))
+                              max 0 nil (cdr romacs-complete-multiline))))
+
+(defun romacs-complete--format-group-title (title cand)
+  "Format group TITLE given the current CAND."
+  ;; Copy candidate highlighting if title is a prefix of the candidate.
+  (when (string-prefix-p title cand)
+    (setq title (substring cand 0 (length title)))
+    (romacs-complete--remove-face 0 (length title) 'completions-first-difference title))
+  (setq title (substring title))
+  (add-face-text-property 0 (length title) 'romacs-complete-group-title t title)
+  (format (concat romacs-complete-group-format "\n") title))
+
+(defun romacs-complete--key-mark (row width hint)
+  "Right-align HINT after ROW if it fits within WIDTH."
+  (let ((key (car hint)) (unit (cdr hint)))
+    (if (or (string-empty-p key) (> (+ (string-width row) 3 (string-width key)) width)) ""
+      (romacs-ui-at-right (propertize key 'face 'shadow) unit (cons 1 unit)))))
+
+(defun romacs-complete--format-candidate (cand prefix suffix index width selected indent hint file)
+  "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
+INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
+  ;; A kill can have a display string on each newline.
+  (when (string-search "\n" cand)
+    (setq cand (romacs-complete--truncate-multiline cand width)))
+  (setq cand (romacs-complete--display-string cand)
+        prefix (romacs-complete--display-string (or prefix ""))
+        suffix (romacs-complete--display-string (or suffix "")))
+  (let ((room (max 1 (- width (or indent 0) (string-width prefix)))))
+    ;; File rows share the space with attributes.  Other annotations give
+    ;; way to the name and are clipped at the right edge.
+    (setq cand (if file
+                   (romacs-complete--file-text cand (max 1 (/ room 2) (- room (string-width suffix))))
+                 (romacs-truncate-middle cand room))))
+  (setq cand (concat prefix cand suffix))
+  (when indent (setq cand (concat (make-string indent ?\s) cand)))
+  ;; In a field, where RET keeps what is typed, the row has the key that takes it.
+  (when (and (= index (max 0 selected)) hint)
+    (setq cand (concat cand (romacs-complete--key-mark cand width hint))))
+  (setq cand (concat cand "\n"))
+  (when (or (= index selected) (and (= index 0) indent (< selected 0)))
+    ;; On a box in a field: the ground of its text would reach over the room there.
+    ;; Only a chosen one has an outline: RET takes that, and not what is offered.
+    (if indent
+        (setq cand (romacs-ui-block cand :id 'current :face 'romacs-complete-current :radius 7 :edge (= index selected)))
+      (add-face-text-property 0 (length cand) 'romacs-complete-current 'append cand)))
+  ;; The row a click is on (`romacs-complete-mouse-press').
+  (put-text-property 0 (length cand) 'romacs-complete-index index cand)
+  cand)
+
+(defun romacs-complete--prepare-rows (start count)
+  "In the source buffer, decorate COUNT candidates from START.
+Return (FILE-P . ROWS), each row a title or (INDEX NAME PREFIX SUFFIX)."
+  (pcase-let ((`(,category ,group ,affixes) (romacs-complete--visible-candidates start count))
+              (title nil) (rows nil))
+    (pcase-dolist (`(,str ,prefix ,suffix) (romacs-complete--icons affixes category))
+      (when-let* ((new-title (and group (funcall group str nil))))
+        (unless (equal title new-title)
+          (setq title new-title)
+          (push (romacs-complete--format-group-title title str) rows))
+        (setq str (funcall group str 'transform)))
+      (push (list start str prefix suffix) rows)
+      (incf start))
+    (cons (memq category '(file project-file)) (nreverse rows))))
+
+(defun romacs-complete--arrange-candidates (prepared count selected width indent hint &optional held-above)
+  "Fit PREPARED rows in COUNT lines of WIDTH, keeping SELECTED in sight.
+INDENT and HINT are as in `romacs-complete--format-candidate'.
+HELD-ABOVE freezes the top while a mouse button is down.
+Return (CURRENT-LINE TITLES-ABOVE . LINES)."
+  (let* ((rows (cdr prepared))
+         (current (or (cl-position selected rows :key #'car-safe) 0))
+         (extra (max 0 (- (length rows) count)))
+         (above (min extra (or held-above (max 0 (- current (/ (1- count) 2)))))))
+    (cons (and (>= selected 0) (- current above))
+          (cons above
+                (cl-loop for row in (nthcdr above rows) repeat count
+                         collect
+                         (pcase row
+                           (`(,index ,cand ,prefix ,suffix)
+                            (romacs-complete--format-candidate
+                             cand prefix suffix index width selected indent hint (car prepared)))
+                           (_ row)))))))
+
+(provide 'romacs-complete-rows)
+;;; romacs-complete-rows.el ends here

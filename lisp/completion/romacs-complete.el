@@ -42,10 +42,10 @@
 ;; as toasts in the frame's top-right corner and stay in *Messages*
 ;; (ledger/divergences VM2-MINI-COMPLETION-LAYER, VM2-ECHO-LAYER).
 ;;
-;; `romacs-complete-state' reads the reader's table and predicate with
-;; `completion-all-completions' and `completion-styles'.  It keeps the
-;; selection local to each minibuffer.  `romacs-complete-panel' formats
-;; the visible rows, places the layer and shows file previews.
+;; `romacs-complete-state' reads the table and keeps selection buffer-local.
+;; `romacs-complete-rows' prepares visible matches in the source buffer
+;; and formats them in any buffer.  `romacs-complete-panel' fits the rows
+;; to the layer and shows file previews.
 ;; The provided feature is `romacs-complete', so a vertico the user
 ;; installs is a separate package; enabling it turns this mode off.
 
@@ -135,17 +135,18 @@ For FILE completion filter ignored names first and prefer FIELD's directory."
       (romacs-complete--group-by group all)
     (list all)))
 
-(defun romacs-complete--compute (input)
-  "Return the state for INPUT without changing the displayed selection."
+(defun romacs-complete--compute (input table pred default rm &optional metadata history)
+  "Return completion state for INPUT in the source buffer.
+Use TABLE, PRED, DEFAULT and require-match RM.  Reuse METADATA if supplied.
+HISTORY is the reader's history variable, absent outside a reader.
+Bind `completion-extra-properties' here and when preparing visible rows."
   (pcase-let* ((`(,str . ,pt) input)
-               (table minibuffer-completion-table)
-               (pred minibuffer-completion-predicate)
+               (romacs-complete--metadata (or metadata (completion-metadata (substring str 0 pt) table pred)))
+               (minibuffer-history-variable (or history t))
                (field (romacs-complete--field str pt table pred))
                (file (eq 'file (romacs-complete--metadata-get 'category)))
                (`(,all ,base ,hilit) (romacs-complete--completions str pt table pred))
                (romacs-complete--base base)
-               (default (romacs-complete--default))
-               (rm minibuffer--require-match)
                (`(,candidates . ,groups) (romacs-complete--order-candidates all field file default))
                (missing (and default (equal str "") (not (member default candidates))))
                (allowed (romacs-complete--prompt-allowed-p str table pred rm missing))
@@ -167,6 +168,12 @@ For FILE completion filter ignored names first and prefer FIELD's directory."
                       (= (length romacs-complete--base) (length str))
                       (test-completion str table pred)) -1)
                 (t 0))))))
+
+(defun romacs-complete--reader-compute (input)
+  "Compute INPUT using the current reader's table and selection policy."
+  (romacs-complete--compute input minibuffer-completion-table minibuffer-completion-predicate
+                            (romacs-complete--default) minibuffer--require-match
+                            romacs-complete--metadata minibuffer-history-variable))
 
 (defvar-local romacs-complete--late nil
   "In a reader's minibuffer, the timer of its update that input put off.")
@@ -209,9 +216,9 @@ is nobody's does not.  A reader opened in this one is waited for."
                (if (or (not interruptible)
                        (and (eq 'file (romacs-complete--metadata-get 'category))
                             (or (romacs-complete--remote-p str) (romacs-complete--remote-p default-directory))))
-                   (romacs-complete--compute input)
+                   (romacs-complete--reader-compute input)
                  (let ((non-essential t))
-                   (while-no-input (romacs-complete--compute input)))))
+                   (while-no-input (romacs-complete--reader-compute input)))))
         ('nil (abort-recursive-edit))
         ((and state (pred consp))
          (dolist (s state) (set (car s) (cdr s))))
@@ -437,12 +444,14 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
 
 (defun romacs-complete-sort-history-length-alpha (candidates)
   "Sort CANDIDATES by history, length, alpha."
-  (let ((hhash (romacs-complete-sort--history)) hcands rest)
-    (dolist (cand candidates)
-      (if-let* ((idx (gethash cand hhash))) (push (cons idx cand) hcands) (push cand rest)))
-    (setq hcands (sort hcands #'car-less-than-car))
-    (cl-loop for item on hcands do (setcar item (cdar item)))
-    (nconc hcands (minibuffer--sort-by-length-alpha (nreverse rest)))))
+  (if (eq minibuffer-history-variable t)
+      (minibuffer--sort-by-length-alpha candidates)
+    (let ((hhash (romacs-complete-sort--history)) hcands rest)
+      (dolist (cand candidates)
+        (if-let* ((idx (gethash cand hhash))) (push (cons idx cand) hcands) (push cand rest)))
+      (setq hcands (sort hcands #'car-less-than-car))
+      (cl-loop for item on hcands do (setcar item (cdar item)))
+      (nconc hcands (minibuffer--sort-by-length-alpha (nreverse rest))))))
 
 (defun romacs-complete-sort-length-alpha (candidates)
   "Sort CANDIDATES by length, alpha."

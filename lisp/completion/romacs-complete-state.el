@@ -87,9 +87,6 @@ The value should lie between 0 and romacs-complete-count/2."
 (defvar-local romacs-complete--index -1
   "Index of current candidate or negative for prompt selection.")
 
-(defvar-local romacs-complete--scroll 0
-  "Scroll position.")
-
 (defvar-local romacs-complete--input nil
   "Cons of last minibuffer contents and point or t.")
 
@@ -261,20 +258,10 @@ MISSING means the default is absent from the candidates for empty input."
         (and allow-prompt -1)
       (seq-position all (aref romacs-complete--candidates romacs-complete--index)))))
 
-(defun romacs-complete--goto (index)
-  "Go to candidate with INDEX."
-  (setq romacs-complete--index
-        (max (if (or romacs-complete--allow-prompt (= 0 romacs-complete--total)) -1 0)
-             (min index (1- romacs-complete--total)))
-        romacs-complete--lock-candidate (or (>= romacs-complete--index 0) romacs-complete--allow-prompt)))
-
-(defun romacs-complete--compute-scroll ()
-  "Compute new scroll position."
-  (let ((off (max (min romacs-complete-scroll-margin (/ romacs-complete-count 2)) 0))
-        (corr (if (= romacs-complete-scroll-margin (/ romacs-complete-count 2)) (1- (mod romacs-complete-count 2)) 0)))
-    (setq romacs-complete--scroll (min (max 0 (- romacs-complete--total romacs-complete-count))
-                                       (max 0 (+ romacs-complete--index off 1 (- romacs-complete-count))
-                                            (min (- romacs-complete--index off corr) romacs-complete--scroll))))))
+(defun romacs-complete--select (index)
+  "Remember INDEX and lock the selection when it can be taken."
+  (setq romacs-complete--index index
+        romacs-complete--lock-candidate (or (>= index 0) romacs-complete--allow-prompt)))
 
 ;;;; Selected candidate and highlighting
 
@@ -312,6 +299,26 @@ MISSING means the default is absent from the candidates for empty input."
                              str))
         (setq pos next)))
     str))
+
+(defun romacs-complete--affixate (cands)
+  "Annotate CANDS using the table's affixes or annotations."
+  (if-let* ((aff (romacs-complete--metadata-get 'affixation-function)))
+      (funcall aff cands)
+    (let ((ann (romacs-complete--metadata-get 'annotation-function)))
+      (cl-loop for cand in cands
+               for text = (or (and ann (funcall ann cand)) "")
+               for suffix = (if (or (not ann) (text-property-not-all 0 (length text) 'face nil text))
+                                text
+                              (propertize text 'face 'completions-annotations))
+               collect (list cand "" suffix)))))
+
+(defun romacs-complete--visible-candidates (start count)
+  "Read the category, grouping function and affixed matches from START."
+  (let* ((group (and romacs-complete-group-format (romacs-complete--metadata-get 'group-function)))
+         (visible (cl-loop for i from start below (min romacs-complete--total (+ start count))
+                           collect (romacs-complete--hilit (aref romacs-complete--candidates i))))
+         (affixes (romacs-complete--affixate visible)))
+    (list (romacs-complete--metadata-get 'category) group affixes)))
 
 (defun romacs-complete--candidate (&optional hl)
   "Return current candidate string with optional highlighting if HL is non-nil."
