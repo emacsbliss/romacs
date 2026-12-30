@@ -93,13 +93,25 @@
       (should (= marker (+ (point-min) 4)))
       (should (equal (romacs-list-tabulated-tests--ids) '(fig kiwi lime))))))
 
-(ert-deftest romacs-list-tabulated-a-printer-of-its-own-prints-no-rows ()
+;; Red when the row at point of such a list shows no highlight, focused or in another window.
+(ert-deftest romacs-list-tabulated-a-printer-of-its-own-prints-rows ()
   (romacs-list-tabulated-tests--with nil
     (setq tabulated-list-entries (romacs-list-tabulated-tests--fruit)
           tabulated-list-printer (lambda (id cols) (insert (format "%s:%s\n" id (aref cols 1)))))
     (tabulated-list-print)
     (should (equal (buffer-substring-no-properties (point-min) (point-max)) "apple:red\nfig:purple\nlime:green\n"))
-    (should-not (romacs-list-shown-rows))))
+    (should (equal (romacs-list-shown-rows) '((:id apple :kind entry) (:id fig :kind entry) (:id lime :kind entry))))
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (split-window)
+      (forward-line 1)
+      (romacs-list-highlight)
+      (should (eq (overlay-get hl-line-overlay 'face) 'romacs-list-row))
+      (should (eq (car (romacs-list-tabulated-tests--row-in (next-window))) 'romacs-list-row-inactive)))
+    ;; A printer that says its rows keeps them.
+    (setq tabulated-list-printer (lambda (id _) (insert (propertize "x\n" 'romacs-list-row (list :id id :kind 'mine)))))
+    (tabulated-list-print)
+    (should (equal (car (romacs-list-shown-rows)) '(:id apple :kind mine)))))
 
 ;;; Native printing: the same as Lisp's
 

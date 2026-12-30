@@ -595,6 +595,14 @@ up, on the row of the level it came from."
   "<remap> <next-line>" #'romacs-list-next
   "<remap> <previous-line>" #'romacs-list-previous)
 
+(defun romacs-list-print-entry (printer id cols)
+  "Insert the entry ID with COLS by PRINTER, a `tabulated-list-printer'.
+What it inserts is a row of the list, unless PRINTER said which are."
+  (let ((start (point)) (inhibit-read-only t))
+    (funcall printer id cols)
+    (unless (text-property-not-all start (point) 'romacs-list-row nil)
+      (put-text-property start (point) 'romacs-list-row `(:id ,id :kind entry)))))
+
 (autoload 'romacs-layer-make-display-table "romacs-layer")
 
 (defun romacs-list--plain-window-p (window)
