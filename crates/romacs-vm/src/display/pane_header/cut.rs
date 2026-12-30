@@ -240,6 +240,7 @@ fn splice(p: &mut PieceOut, start: usize, end: usize, replacement: &str) {
     let shift = |at: usize| {
         if at <= start { at } else if at < end { start } else { at - (end - start) + replacement.len() }
     };
+    p.reserve = p.reserve.filter(|at| !(start..end).contains(at)).map(shift);
     p.runs.retain_mut(|r| {
         r.bytes = shift(r.bytes.start)..shift(r.bytes.end);
         !r.bytes.is_empty()
@@ -360,6 +361,19 @@ mod tests {
     }
 
     #[test]
+    fn a_capped_status_cannot_reserve_text_past_its_cut() {
+        for prefix in ["x", "λ", "漢", "a\u{301}"] {
+            let text = format!("{}failed", prefix.repeat(55));
+            let mut status = piece("process", &text, Some(55), Some("failed"));
+            status.cap(super::MAX_STATUS, None, None);
+            status.width = super::text_columns(&status.text, None);
+            fit(std::slice::from_mut(&mut status), 35, None);
+            assert_eq!(status.reserve, None);
+            assert!(status.width <= 35);
+        }
+    }
+
+    #[test]
     fn fit_keeps_ranked_indicators_ahead_of_counts_and_shortcuts() {
         for columns in 10..=160 {
             for marked in [false, true] {
@@ -377,6 +391,7 @@ mod tests {
                 let used: usize = row.iter().zip(&keep).filter(|(_, k)| **k).map(|(p, _)| p.width).sum();
                 assert!(used <= columns && row[0].text.ends_with(" • "), "{columns}");
                 assert!(row.iter().all(|p| p.clicks.iter().map(|c| c.len()).sum::<usize>() == p.text.len()));
+                assert_eq!(row[4].reserve, row[4].text.find("failed"));
                 assert_eq!(row[4].text.ends_with("failed"), columns >= 15);
                 if marked { assert_eq!(row[5].text.ends_with("? keys"), columns >= 23); }
                 else if row[5].text.contains("cancel") { assert!(row[5].text.contains("commit")); }

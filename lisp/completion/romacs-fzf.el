@@ -74,8 +74,14 @@ QUERY is as `romacs-fzf--query' gives it, CASE as `romacs-fzf--case'."
          (candidates (let ((romacs-completion--query query))
                        (romacs-completion-list prefix table pred))))
     (condition-case err
-        (romacs--fzf-filter (car candidates) query case romacs-fzf-parallel-threshold
-                            (cdr candidates))
+        (or (romacs--fzf-filter (car candidates) query case romacs-fzf-parallel-threshold
+                                (cdr candidates))
+            ;; Eshell adds Lisp names only when the typed command misses.
+            (and (functionp table) (not (string-empty-p query))
+                 (not (memq table '(read-file-name-internal completion-file-name-table)))
+                 (not (gethash table romacs-completion--snapshots))
+                 (romacs--fzf-filter (all-completions (concat prefix query) table pred)
+                                     query case romacs-fzf-parallel-threshold)))
       (wrong-type-argument
        (unless (romacs-completion-snapshot-p prefix table pred (car candidates))
          (signal (car err) (cdr err)))
@@ -100,12 +106,7 @@ This function is part of the `fzf' completion style."
                (case (romacs-fzf--case))
                (completions (romacs-fzf--filter prefix query case table pred)))
     (setq romacs-fzf--last (list query case table))
-    (if (not completions)
-        ;; A computed table may need the input before it offers any names.
-        (when (and (functionp table)
-                   (not (memq table '(read-file-name-internal completion-file-name-table)))
-                   (not (gethash table romacs-completion--snapshots)))
-          (completion-basic-all-completions string table pred point))
+    (when completions
       (if (completion-lazy-hilit-p)
           (setq completion-lazy-hilit-fn
                 (lambda (str) (car (romacs-fzf--highlight (list str) query case table nil))))

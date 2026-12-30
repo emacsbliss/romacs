@@ -66,7 +66,7 @@
        (apply #'romacs-menus-tools-tests--check-mode spec)))
    '((dired-mode romacs-menus-dired-map dired-mode-map
       (("Navigate & Open" . 5) ("Mark & Flag" . 4) ("File Operations" . 4)
-       ("View & Sort" . 4) ("Subdirs & WDired" . 3) ("Shell & Diff" . 3)))
+       ("View & Sort" . 2) ("Subdirs & WDired" . 3) ("Shell & Diff" . 3) ("List" . 2)))
      (ibuffer-mode romacs-menus-ibuffer-map ibuffer-mode-map
       (("Mark & Filter" . 4) ("Buffer Actions" . 3) ("Sort & Group" . 3)
        ("List" . 5)))

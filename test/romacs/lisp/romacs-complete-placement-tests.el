@@ -451,6 +451,20 @@ each is from the next one's top: (TOP HEIGHT STEP), or nil without lines.")
       (dolist (max-mini-window-height '(0.9 40))
         (should (= top (cadr (romacs-complete-placement-tests--placed 1))))))))
 
+(ert-deftest romacs-complete-short-frame-leaves-half-a-line-below-the-header ()
+  (romacs-complete-placement-tests--in-prompt
+    (let ((romacs-complete-position 'top) (height 340))
+      (cl-letf (((symbol-function 'frame-native-height) (lambda (_) height))
+                ((symbol-function 'frame-text-height) (lambda (_) (- height 12)))
+                ((symbol-function 'frame-internal-border-width) (lambda (_) 6))
+                ((symbol-function 'romacs-chrome-top) (lambda (_) 43)))
+        (pcase-let ((`(,_ ,top ,_ ,size) (romacs-complete-placement-tests--placed 12)))
+          (should (= top 55))
+          (should (>= (- height top size) 12)))
+        (dolist (pair '((170 . 55) (240 . 55) (399 . 55) (400 . 68)))
+          (setq height (car pair))
+          (should (= (cdr pair) (cadr (romacs-complete-placement-tests--placed 0)))))))))
+
 (ert-deftest romacs-complete-tiny-frame-allows-the-input-to-wrap ()
   (romacs-complete-placement-tests--in-prompt
     (let ((romacs-complete-position 'top) (resize-mini-windows t) (max-mini-window-height 0.6) (input 25))

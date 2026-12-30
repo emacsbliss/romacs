@@ -32,8 +32,8 @@
    "Xref"
    '(:group "Results"
      xref-goto-xref "Open match"
-     xref-show-location-at-point "Preview"
-     xref-quit-and-goto-xref "Open and close"
+     xref-show-location-at-point "Preview match"
+     xref-quit-and-goto-xref "Open match, close view"
      xref-query-replace-in-results "Replace in matches"
      xref-change-to-xref-edit-mode "Edit matches"
      :group "Navigate"
@@ -45,7 +45,7 @@
      :group "List"
      revert-buffer "Refresh matches"
      describe-mode "Describe mode"
-     quit-window "Close")))
+     quit-window "Close view")))
 
 (defun romacs-menus-views-proced ()
   "Return the current process list's menu."
@@ -80,7 +80,7 @@
      proced-sort-interactive "Choose sort field"
      :group "List"
      revert-buffer "Refresh processes"
-     quit-window "Close")))
+     quit-window "Close view")))
 
 (defun romacs-menus-views-bookmarks ()
   "Return the current bookmark list's menu."
@@ -120,7 +120,7 @@
      tabulated-list-widen-current-column "Widen column"
      tabulated-list-narrow-current-column "Narrow column"
      revert-buffer "Refresh list"
-     quit-window "Close")))
+     quit-window "Close view")))
 
 (defun romacs-menus-views-problems ()
   "Return the project diagnostics menu."
@@ -137,7 +137,7 @@
      tabulated-list-widen-current-column "Widen column"
      tabulated-list-narrow-current-column "Narrow column"
      revert-buffer "Refresh problems"
-     quit-window "Close")))
+     quit-window "Close view")))
 
 (provide 'romacs-menus-views)
 ;;; romacs-menus-views.el ends here

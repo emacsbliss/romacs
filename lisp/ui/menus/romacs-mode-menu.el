@@ -3,20 +3,10 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; One universal mode menu (`romacs-mode-menu', bound to `C-;' and
-;; `C-c ?' by `romacs-mode-menu-mode') and grouped prefix menus replacing
-;; which-key's flat key list.
-;;
-;; Both reuse `keymap-popup' descriptions and `romacs-grid' layout:
-;; - Pressing `C-;' or `C-c ?' opens the current buffer's registered menu, its
-;;   annotated local keymap, or an automatically grouped fallback of the
-;;   buffer's live local bindings.
-;; - Pausing after a prefix key (`C-x', `C-c', `C-h', `C-x p', ...)
-;;   renders curated groups from `keymap-popup' annotations on that
-;;   prefix (or derived from the mode's own annotated map), with live
-;;   mode/minor-mode additions kept visible and extra bindings paged via
-;;   `C-h'.  Unannotated prefixes auto-group into Mode, Submenus, and
-;;   Commands with humanised labels instead of raw symbol names.
+;; `romacs-mode-menu-mode' binds C-; and C-c ? to show a registered menu,
+;; an annotated local map, or groups of the buffer's live bindings.
+;; Pausing after a prefix shows its `keymap-popup' groups with live additions,
+;; or groups derived from its bindings.  Both use `romacs-grid' for layout.
 ;;
 ;; Domain packages register their own menus with
 ;; `romacs-mode-menu-register' and `romacs-mode-menu-register-prefix';
@@ -43,12 +33,17 @@
   "Universal mode menu and grouped prefix menus."
   :group 'romacs-popup)
 
+(declare-function which-key--hide-popup "which-key" ())
+
 (defun romacs-mode-menu--escape (_prompt)
   "Cancel a displayed prefix on unbound physical Escape, else translate to ESC."
   (if (and romacs-popup--card
            (not (member (car romacs-popup--card) '([27] [27 27]))) ; ESC ESC ESC quits
            (equal (this-single-command-keys) (vconcat (car romacs-popup--card) [escape])))
-      (keyboard-quit)
+      (progn
+        ;; Quitting in translation bypasses which-key's pre-command cleanup.
+        (when (bound-and-true-p which-key-mode) (which-key--hide-popup))
+        (keyboard-quit))
     [27]))
 
 (defun romacs-mode-menu--sync-prefix-renderer ()
@@ -269,7 +264,7 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
   '((tabulated-list-sort . "Sort by column") (tabulated-list-filter . "Filter rows")
     (tabulated-list-widen-current-column . "Widen column")
     (tabulated-list-narrow-current-column . "Narrow column")
-    (revert-buffer . "Refresh") (quit-window . "Close") (describe-mode . "Describe mode")))
+    (revert-buffer . "Refresh") (quit-window . "Close view") (describe-mode . "Describe mode")))
 
 (defun romacs-mode-menu--motion-p (command)
   "Recognize directional commands, excluding edits like backward deletion."
@@ -620,20 +615,25 @@ live replacements for any curated entry shadowed by a different command."
     (or (cl-loop for key in (where-is-internal 'keyboard-quit)
                  when (and (= (length key) 1) (not (key-binding (vconcat prefix key) t)))
                  return (aref key 0))
-        ?\e)))
+        (let ((binding (key-binding (vconcat prefix [escape]) t)))
+          (when (or (memq binding '(keyboard-quit ignore))
+                    (and (null binding) (not (member prefix '([27] [27 27])))
+                         (eq (lookup-key local-function-key-map [escape]) #'romacs-mode-menu--escape)))
+            ?\e)))))
 
 (defun romacs-mode-menu--prefix-header (prefix title body-width)
   "Format the prefix panel header with PREFIX, TITLE, and right-aligned quit hint."
   (let* ((left (concat (propertize (key-description prefix) 'face 'keymap-popup-key)
                        (unless (string-empty-p (or title ""))
                          (concat "  " (propertize title 'face 'keymap-popup-title)))))
-         (hint (keymap-popup-exit-hint (single-key-description (romacs-mode-menu--prefix-cancel-key prefix))))
+         (key (romacs-mode-menu--prefix-cancel-key prefix))
+         (hint (if key (keymap-popup-exit-hint (single-key-description key)) ""))
          (gap (propertize (make-string (max 7 (- body-width (string-width left) (string-width hint))) ?\s)
                           'display `(space :align-to (- right ,(1+ (string-width hint))))))
          (rule (when (display-graphic-p)
                  (concat "\n" (propertize " " 'display '(space :align-to right :rule hairline)
                                           'face 'romacs-popup-dim)))))
-    (concat left gap hint rule)))
+    (concat left (and key gap) hint rule)))
 
 (defun romacs-mode-menu--format-prefix-page (prefix title pages index)
   "Format page INDEX of PAGES for PREFIX and optional TITLE."
@@ -643,7 +643,7 @@ live replacements for any curated entry shadowed by a different command."
          (header (romacs-mode-menu--prefix-header prefix title body-width))
          (can-page (and (> count 1) (romacs-mode-menu--prefix-can-page-p prefix)))
          (footer (when can-page
-                   (concat (propertize (format "  %d/%d · " (1+ index) count) 'face 'romacs-popup-also)
+                   (concat (propertize (format "%d/%d · " (1+ index) count) 'face 'romacs-popup-also)
                            (propertize (key-description (vector help-char)) 'face 'keymap-popup-key)
                            (propertize (if (< (1+ index) count) " next" " first")
                                        'face 'romacs-popup-also)))))
@@ -653,7 +653,7 @@ live replacements for any curated entry shadowed by a different command."
 (defun romacs-mode-menu--render-prefix-panel (prefix page)
   "Render PREFIX's grouped menu at PAGE into a floating `panel'."
   (let* ((room (romacs-popup-room 'panel))
-         (cols (max 20 (1- (car room))))
+         (cols (max 20 (- (car room) 2))) ; left margin and continuation cell
          (rows (max 6 (cdr room)))
          (result (romacs-mode-menu--prefix-pages prefix rows cols)))
     (when result
@@ -661,10 +661,10 @@ live replacements for any curated entry shadowed by a different command."
                    (idx (mod page (length pages)))
                    (text (romacs-mode-menu--format-prefix-page prefix title pages idx))
                    (lines (split-string text "\n"))
-                   (width (1+ (seq-reduce (lambda (w l) (max w (romacs-layer--toast-width l))) lines 1)))
+                   (width (+ 2 (seq-reduce (lambda (w l) (max w (romacs-layer--toast-width l))) lines 1)))
                    (height (length lines)))
         (romacs-popup-show-prefix 'panel prefix idx pages text
-                                  :columns (min width cols) :lines height)))))
+                                  :columns (min width (car room)) :lines height)))))
 
 ;;; Global minor mode
 

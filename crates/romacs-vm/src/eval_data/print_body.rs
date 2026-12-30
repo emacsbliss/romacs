@@ -1,6 +1,6 @@
 //! The body of a printed Lisp value. Recursive elements go back through
 //! `print_object` for graph labels, nesting and quit checks.
-use super::{PRINT_SECRET, PrintFlag, PrintOptions, Secrets, Unreadable};
+use super::{KERNEL_CHUNK, PRINT_SECRET, PRINT_STOPPED, PrintFlag, PrintOptions, PrintTarget, Secrets, Unreadable};
 use crate::{Result, Value, Vm, data, lstring, properties::{Interval, Key}};
 use std::{fmt::Write, ops::Range};
 
@@ -71,6 +71,76 @@ impl Vm {
         Ok(out)
     }
 
+    /// Properties use byte coordinates; printed intervals use Lisp characters.
+    /// This snapshot copies keys and Values without allocating Lisp data.
+    pub(super) fn print_string_properties(&self, value: Value) -> Vec<Interval> {
+        let Some(data::Object::String(s) | data::Object::RawString(s)) = self.object_if(value) else { return Vec::new(); };
+        if s.properties.is_empty() { return Vec::new(); }
+        let (bytes, len, single_byte) = (s.bytes(), s.len(), !s.is_multibyte() || s.is_ascii());
+        let (mut byte_pos, mut char_pos) = (0usize, 0usize);
+        let mut char_at = |target: usize| -> usize {
+            if single_byte { return target; }
+            debug_assert!(target >= byte_pos);
+            char_pos += bytes[byte_pos..target].iter().filter(|&&b| b & 0xc0 != 0x80).count();
+            byte_pos = target;
+            char_pos
+        };
+        let mut runs = Vec::new();
+        for (range, set) in s.properties.runs().iter(0..bytes.len()) {
+            if set.is_empty() { continue; }
+            let start = char_at(range.start);
+            let end = char_at(range.end).max(start + 1).min(len);
+            let properties = set.props().iter().map(|p| (crate::store_val::key_from_store(p.key), self.store_pool.resolve(&p.value))).collect();
+            runs.push((start, end, properties));
+        }
+        runs
+    }
+
+    /// VIEW's text printed, its characters CODES.
+    fn print_string_text(&self, view: lstring::StrView<'_>, codes: impl Iterator<Item = u32>, quoted: bool, options: &PrintOptions) -> Result<String> {
+        let mut out = if quoted { String::from("\"") } else { String::new() };
+        let mut codes = codes.peekable();
+        let mut hex = false;
+        // Only an octal escape needs the next code, even across a poll.
+        for start in (0..view.len()).step_by(KERNEL_CHUNK) {
+            if start != 0 && self.native_stop_due() { return Err(PRINT_STOPPED.into()); }
+            for _ in 0..KERNEL_CHUNK {
+                let Some(code) = codes.next() else { break };
+                // print.c: a unibyte string's raw byte is an octal escape
+                // under print-escape-nonascii, else its raw-byte character;
+                // princ to a function passes the byte itself (print_string_1).
+                let raw = !view.is_multibyte() && code >= 128 && (quoted || options.target != PrintTarget::Callback);
+                if code > lstring::MAX_5_BYTE_CHAR || (raw && options.enabled(PrintFlag::Nonascii)) {
+                    let byte = if code > lstring::MAX_5_BYTE_CHAR { code - lstring::BYTE8_OFFSET } else { code };
+                    write!(out, "\\{byte:03o}").unwrap();
+                    hex = false;
+                } else if raw {
+                    crate::symkey::push_char(&mut out, lstring::BYTE8_OFFSET + code);
+                    hex = false;
+                } else if quoted && options.enabled(PrintFlag::Multibyte) && code >= 128 {
+                    write!(out, "\\x{code:04x}").unwrap(); hex = true;
+                } else if let Some(c) = char::from_u32(code) {
+                    if hex && c.is_ascii_hexdigit() { out.push_str("\\ "); }
+                    hex = false;
+                    match c {
+                        '\"' | '\\' if quoted => { out.push('\\'); out.push(c); }
+                        '\n' if quoted && options.enabled(PrintFlag::Newlines) => out.push_str("\\n"),
+                        '\u{c}' if quoted && options.enabled(PrintFlag::Newlines) => out.push_str("\\f"),
+                        _ if quoted && options.enabled(PrintFlag::Controls) && (code < 32 || code == 127) => {
+                            let width = if code > 63 || codes.peek().is_some_and(|c| (48..=55).contains(c)) { 3 } else if code > 7 { 2 } else { 1 };
+                            write!(out, "\\{code:0width$o}").unwrap();
+                        }
+                        // Printed text is decoded as a symbol key (symkey.rs).
+                        crate::symkey::ESC => { out.push(c); out.push(c); }
+                        _ => out.push(c),
+                    }
+                } else { crate::symkey::push_char(&mut out, code); hex = false; }
+            }
+        }
+        if quoted { out.push('\"'); }
+        Ok(out)
+    }
+
     /// The characters of string VALUE marked `romacs-secret`. With some, its
     /// PROPERTIES go too: a checksum of the secret, say, tells of it.
     pub(super) fn take_secrets(&self, value: Value, properties: &mut Vec<Interval>) -> Result<Vec<Range<usize>>> {
@@ -97,7 +167,7 @@ impl Vm {
             out.push_str(&self.print_object(car, quoted, options, depth + 1)?);
             if cdr == Value::NIL { break; }
             out.push(' ');
-            if !cdr.tag_is(3) || (circle && options.graph.borrow().shared((0, cdr.0))) {
+            if !cdr.tag_is(3) || (circle && self.print_cdr_shared(cdr, options)) {
                 out.push_str(". ");
                 out.push_str(&self.print_object(cdr, quoted, options, depth + 1)?);
                 break;

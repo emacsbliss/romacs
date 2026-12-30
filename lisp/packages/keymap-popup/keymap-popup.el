@@ -1506,7 +1506,7 @@ carries no mouse properties."
                                  (and previous (concat (funcall key previous) " previous")))))
          (short (delq nil (list (and exit (funcall key exit)) (and count (concat count " ·"))
                                 (and next (funcall key next)) (and previous (funcall key previous)))))
-         (line (lambda (parts) (and parts (concat (if exit "" "  ") (string-join parts "     "))))))
+         (line (lambda (parts) (and parts (string-join parts "     ")))))
     (cond ((or (null columns) (<= (string-width (or (funcall line full) "")) columns)) (funcall line full))
           ((<= (string-width (string-join medium " ")) columns) (string-join medium " "))
           (t (romacs-grid-cut (string-join short " ") columns)))))
@@ -1550,7 +1550,7 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
          ;; The widest footer any page has, so turning a page never
          ;; resizes the card.
          (width (apply #'max (romacs-grid-width pages)
-                       (if title (+ (string-width title) (if hint (+ 3 (string-width hint)) 0)) 0)
+                       (if title (+ (keymap-popup--key-width title) (if hint (+ 3 (string-width hint)) 0)) 0)
                        (mapcar (lambda (p) (string-width (or (keymap-popup--footer buf p (length pages) columns hint) "")))
                                (number-sequence 0 (1- (length pages)))))))
     (keymap-popup--set-session buf :page-menu menu :page page :pages (length pages)
@@ -1815,21 +1815,22 @@ popup buffer's margins and `keymap-popup--overrun'."
     (cons (max 1 (- columns (keymap-popup--margins (keymap-popup--popup-buffer)) keymap-popup--overrun)) rows)))
 
 (defun keymap-popup--place-layer (buf)
-  "Show BUF's panel sized to the widest and tallest of its pages, so
-turning a page moves nothing, and return its frame.  Its width is the
-text's as painted, the widest any shown page has painted: a glyph drawn
-wider than its `string-width' (an emoji) widens the card rather than
-spilling past it."
-  (pcase-let* ((`(,columns . ,lines) (or (keymap-popup--session-get buf :size) (cons 1 1)))
-               (columns (max columns (or (keymap-popup--session-get buf :painted) 0)))
+  "Show BUF's panel and return its frame.  Keep the largest size seen
+across pages and refreshes of this menu, separately for each submenu."
+  (pcase-let* ((`(,width . ,height) (keymap-popup--session-get buf :size))
+               (previous (keymap-popup--active-get buf :layer-size))
+               (columns (max width (or (car previous) 0)))
+               (lines (max height (or (cdr previous) 0)))
                (margins (keymap-popup--margins buf))
                (frame (romacs-popup-show 'panel buf :columns (+ columns margins) :lines lines))
-               (window (and frame (frame-root-window frame)))
-               (painted (and window (ceiling (car (window-text-pixel-size window nil nil most-positive-fixnum))
-                                             (frame-char-width frame)))))
-    (if (and painted (> painted columns))
-        (progn (keymap-popup--set-session buf :painted painted)
-               (romacs-popup-show 'panel buf :columns (+ painted margins) :lines lines))
+               ;; Measure wide glyphs in the body.  The title is already
+               ;; sized above and its rule stretches to the window's edge.
+               (start (with-current-buffer buf (when (keymap-popup--title buf) (line-beginning-position 3))))
+               (pixels (and frame (window-text-pixel-size (frame-root-window frame) start nil most-positive-fixnum)))
+               (painted (if pixels (max columns (ceiling (car pixels) (frame-char-width frame))) columns)))
+    (keymap-popup--set-active buf :layer-size (cons painted lines))
+    (if (> painted columns)
+        (romacs-popup-show 'panel buf :columns (+ painted margins) :lines lines)
       frame)))
 
 (defun keymap-popup--layer-follow (frame)

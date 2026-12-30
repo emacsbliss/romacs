@@ -131,6 +131,28 @@
       (compilation--ensure-parse (point-max))
       (should (= compilation-num-warnings-found 2)))))
 
+(ert-deftest compile-eshell-finds-diagnostics-while-running ()
+  "Eshell advances its own output marker while the process mark stays put."
+  (require 'esh-mode)
+  (require 'esh-proc)
+  (with-temp-buffer
+    (eshell-mode)
+    (compilation-shell-minor-mode 1)
+    (let ((proc (make-pipe-process :name "compile-eshell" :buffer (current-buffer)
+                                   :sentinel #'ignore :noquery t)))
+      (unwind-protect
+          (progn
+            (set-marker (process-mark proc) (point-max))
+            (eshell-interactive-process-filter proc "\na.c:3:4: error: x\nb.c:5:4: warning: y\n")
+            (should (process-live-p proc))
+            (should (< (process-mark proc) (point-max)))
+            (font-lock-ensure)
+            (should (= compilation-num-errors-found 1))
+            (should (= compilation-num-warnings-found 1))
+            (should (equal (compile-filter-and-rust-tests--first-message)
+                           '(gnu 2 "a.c" 3 4))))
+        (delete-process proc)))))
+
 (ert-deftest compile-comint-counts-complete-lines-before-exit ()
   "A hidden interactive build should have only its last line left at exit."
   (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
@@ -138,7 +160,7 @@
     (unwind-protect
         (with-current-buffer buffer
           (goto-char (point-max))
-          (insert " warning: unsent input\n")
+          (insert " warning: unsent input\nfake.c:1:2: error: unsent")
           (goto-char (point-min))
           (funcall (process-filter proc) proc "a.c:1:2: warning: first\n")
           (should (zerop compilation-num-warnings-found))
@@ -148,8 +170,8 @@
           (should (zerop compilation-num-errors-found))
           (let ((noninteractive nil))
             (should (equal (format-mode-line mode-line-process nil nil buffer) "running · 1 warning")))
-          (delete-region (process-mark proc) (point-max))
-          (funcall (process-filter proc) proc " warning: last")
+          (funcall (process-filter proc) proc (concat " warning: last" (make-string 16384 ?x)))
+          (font-lock-ensure)
           (should (= compilation-num-warnings-found 1))
           (process-send-eof proc)
           (while (get-buffer-process buffer) (accept-process-output proc))
@@ -175,21 +197,27 @@
       (when (process-live-p proc) (delete-process proc))
       (kill-buffer buffer))))
 
-(ert-deftest compile-comint-counts-truncated-output-once ()
-  "Truncating the top must not recount retained lines or lose earlier ones."
+(defun compile-filter-and-rust-tests--truncated-count (chunks)
+  "Count warnings in CHUNKS with a three-line comint scrollback."
   (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
          (proc (get-buffer-process buffer)))
     (unwind-protect
         (with-current-buffer buffer
           (setq-local comint-buffer-maximum-size 3)
           (add-hook 'comint-output-filter-functions #'comint-truncate-buffer nil t)
-          (dotimes (n 8)
-            (funcall (process-filter proc) proc (format "a.c:%d:2: warning: x\n" (1+ n))))
+          (dolist (chunk chunks)
+            (funcall (process-filter proc) proc chunk))
           (process-send-eof proc)
           (while (get-buffer-process buffer) (accept-process-output proc))
-          (should (= compilation-num-warnings-found 8)))
+          compilation-num-warnings-found)
       (when (process-live-p proc) (delete-process proc))
       (kill-buffer buffer))))
+
+(ert-deftest compile-comint-counts-truncated-output-once ()
+  "Truncating the top must not recount retained lines or lose earlier ones."
+  (let ((lines (mapcar (lambda (n) (format "a.c:%d:2: warning: x\n" n)) (number-sequence 1 8))))
+    (should (= (compile-filter-and-rust-tests--truncated-count lines) 8))
+    (should (= (compile-filter-and-rust-tests--truncated-count (list (string-join lines))) 8))))
 
 (ert-deftest compile-comint-ignores-output-after-kill ()
   "Output already queued for a killed build must be harmless."

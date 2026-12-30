@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from treesit_grammars import crate_dirs, table
 
 # Distinct individual, combined and indent queries observed from each mode.
-MODE_MINIMUM = dict(bash=20, c=24, cpp=23, css=17, go=21, html=9, java=17,
-                    javascript=26, jsdoc=9, json=12, kotlin=16, python=21, rust=22,
+MODE_MINIMUM = dict(bash=20, blood=15, c=24, cpp=23, css=17, go=21, html=9, java=17,
+                    javascript=26, jsdoc=9, json=12, kotlin=16, nix=18, python=21, rust=22,
                     toml=11, tsx=22, typescript=21, yaml=14)
 PROBES = [
     "(_) @named", "_ @any", "(ERROR) @error", "(MISSING) @missing",

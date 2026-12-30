@@ -588,7 +588,7 @@ input line so wrapping takes room from below without moving the prompt."
        (let ((lines (min (1+ romacs-complete-count) (/ (- height borders) ch))))
          (+ inset (/ (- height borders (* lines ch)) 2))))
       ('bottom (- (romacs-complete--mode-line-top root) ch borders text-height))
-      ;; Below the top row's pane headers (`romacs-chrome-top') by a line.
+      ;; Leave half a line below the headers on frames under 16 lines tall.
       (_
        ;; Reserve up to three input lines on very short frames.
        (let* ((native (frame-native-height root))
@@ -596,7 +596,10 @@ input line so wrapping takes room from below without moving the prompt."
                            ((integerp max-mini-window-height) (* ch max-mini-window-height))
                            (t (ceiling (* native (or max-mini-window-height 0.25)))))))
          (min (- native borders (min (* 3 ch) (max ch limit)))
-              (max (+ (romacs-chrome-top root) ch) (+ inset (max (* 2 ch) (round (* 0.11 height)))))))))))
+              (if (< native (* 16 ch))
+                  (+ (romacs-chrome-top root) (/ ch 2))
+                (max (+ (romacs-chrome-top root) ch)
+                     (+ inset (max (* 2 ch) (round (* 0.11 height))))))))))))
 
 (defun romacs-complete--below (frame root)
   "The pixels in ROOT for the text of FRAME, the panel, under the top of the

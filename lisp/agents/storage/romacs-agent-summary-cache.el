@@ -62,7 +62,7 @@
   ;; older layout lacks them.
   plan-offer-waits turns reply cancelled role worktree branch conversation
   requested-model wake-rule limited undelivered messages watches queued
-  turns-uncounted objective ask round-at call)
+  turns-uncounted objective ask round-at call turn-confirmed)
 
 ;; Expanded where it is called, as `romacs-agent-summary--make' would look
 ;; for each of its keywords at every call.

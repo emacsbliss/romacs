@@ -245,11 +245,12 @@ impl PieceOut {
         self.cut(ellipsis_cut(&self.text, max, rule, 55), face);
     }
 
-    /// Its text, runs and clicks cut at byte CUT, an ellipsis in FACE after
+    /// Its text, reservation, runs and clicks cut at CUT, an ellipsis in FACE after
     /// them where ELLIPSIS says.
     pub(super) fn cut(&mut self, (cut, ellipsis): (usize, bool), face: Option<FaceHandle>) {
         if cut == self.text.len() { return; }
         self.text.truncate(cut);
+        self.reserve = self.reserve.filter(|&at| at < cut);
         self.runs.retain_mut(|r| { r.bytes.end = r.bytes.end.min(cut); r.bytes.start < r.bytes.end });
         let mut at = 0;
         self.clicks = self.clicks.iter().filter_map(|&c| {
