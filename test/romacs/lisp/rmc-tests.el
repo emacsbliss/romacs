@@ -18,7 +18,7 @@
 
 (defvar rmc-tests--rows 100
   "The rows a card has room for under a question at the frame's top.
-A batch frame, 25 pixels high, has none.")
+A batch frame, 25 rows of a pixel, has none.")
 
 (defun rmc-tests--cards ()
   "The texts of the cards that show."
@@ -95,7 +95,7 @@ text, in the minibuffer and in a dialog, where a click asked.  So does
     (rmc-tests--turns (cdr (rmc-tests--pages ?? "Which?" '((?a "one") (?n "two") (?s "three")))) ?? said)
     (dolist (use-dialog-box-override '(nil t))
       (dolist (key '(?? ?\C-h))
-        (rmc-tests--turns (rmc-tests--pages key "Which?" rmc-tests--choices "one\ntwo\nthree" "*Rmc Help*") ?? said)))
+        (rmc-tests--turns (rmc-tests--pages key "Which?" '((?a "all") (?n "none")) "one\ntwo\nthree" "*Rmc Help*") ?? said)))
     (rmc-tests--turns (cdr (rmc-tests--pages ?\C-h "Which?" '((?? "one") (?n "two") (?s "three")))) ?\C-h said)
     (should (equal (caar (rmc-tests--ask [?\C-h ??] "Which?" '((?? "what") (?n "none")))) ??))))
 
@@ -114,6 +114,53 @@ whatever was typed, asked in between or closed by hand."
           (should (equal (mapcar (lambda (state) (nth 3 state)) states)
                          (list full "Which? typed" "Inner?  i in · ? help " (concat full "typed") "Which? typed" (concat full "typed")))))
       (dolist (key '([f9] [f10] [f11])) (define-key map key nil)))))
+
+(ert-deftest rmc-every-answer-has-its-key-on-screen ()
+  "The question keeps its keys unless one page tells every choice: on each
+page, and after a key that is no answer."
+  (let ((full "Which?  a all · n none · ? help ") (alone "Which? ") (named '((?a "all") (?n "none"))))
+    (pcase-dolist (`(,rows ,choices ,help ,said)
+                   `((100 ,rmc-tests--choices nil ,alone) (1 ,rmc-tests--choices nil ,full)
+                     (100 ,rmc-tests--choices "Why" ,alone) (3 ,rmc-tests--choices "Why" ,full)
+                     (100 ,named "Why" ,full)))
+      (let ((rmc-tests--rows rows))
+        (cl-letf (((symbol-function 'sit-for) #'ignore))
+          (dolist (state (nth 2 (rmc-tests--ask [?? f8 ?? f8 ?z f8 ?n] "Which?" choices help)))
+            (should (nth 2 state))
+            (should (string-prefix-p said (nth 3 state)))
+            (should (equal (string-search "help" (nth 3 state)) (string-search "help" said)))))))))
+
+(ert-deftest rmc-question-and-card-settle-at-once ()
+  "The keys take a row the card could have: where that row lets it tell every
+choice the question gives it up, else keeps it, and drawn again both stay."
+  (let ((map (current-global-map)) (choices '((?a "one") (?n "two") (?s "three"))) (boxes (symbol-function 'rmc--boxes)))
+    (define-key map [f9] (lambda () (interactive)
+                           (rmc--draw-card (seq-find (lambda (b) (buffer-local-value 'rmc--card b)) (buffer-list)))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'rmc--boxes)
+                   (lambda (root)
+                     (pcase-let ((`((,left ,top ,right ,bottom) . ,_) (funcall boxes root))
+                                 (keys (with-current-buffer (window-buffer (minibuffer-window)) (string-search "help" (rmc-tests--shown)))))
+                       (list (list left top right (+ bottom (if keys 1 0))))))))
+          (pcase-dolist (`(,rows ,said) '((3 "Which? ") (2 "Which?  a one · n two · s three · ? help ")))
+            (let* ((rmc-tests--rows rows)
+                   (states (mapcar #'cddr (nth 2 (rmc-tests--ask [?? f8 f9 f8 f9 f8 ?n] "Which?" choices)))))
+              (should (equal (nth 1 (car states)) said))
+              (should (equal (nth 1 states) (car states)))
+              (should (equal (nth 2 states) (car states))))))
+      (define-key map [f9] nil))))
+
+(ert-deftest rmc-card-leaves-a-refused-key-its-row ()
+  "The message can take a row: the card gives it up, then has it again."
+  (let ((rmc-tests--rows 4) (boxes (symbol-function 'rmc--boxes)) during)
+    (cl-letf (((symbol-function 'rmc--boxes)
+               (lambda (root)
+                 (pcase-let ((`((,left ,top ,right ,bottom) . ,_) (funcall boxes root)))
+                   (list (list left top right (+ bottom (if (and minibuffer--message-overlay (overlay-buffer minibuffer--message-overlay)) 1 0)))))))
+              ((symbol-function 'sit-for) (lambda (&rest _) (setq during (car (rmc-tests--cards))))))
+      (let ((after (car (nth 2 (car (nth 2 (rmc-tests--ask [?? ?z f8 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3\n4\n5")))))))
+        (should (string-search "1\n2\n1/3" during))
+        (should (string-search "1\n2\n3\n1/2" after))))))
 
 (ert-deftest rmc-help-leaves-typed-text-and-its-undo ()
   "Undo takes back what was typed, before the card opened or while it shows,
