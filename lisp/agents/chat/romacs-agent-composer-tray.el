@@ -85,10 +85,14 @@
   (when romacs-attach-items
     (romacs-attach-point-to (get-text-property (point) romacs-agent-log-attach--id))))
 
+(defun romacs-agent-composer-tray--link-p (at)
+  "Whether the character at AT is a link's that shows as a mark."
+  (or (get-text-property at romacs-agent-log-attach--id) (get-char-property at 'romacs-agent-log-image)))
+
 (defun romacs-agent-composer-tray--parens ()
   "The parentheses to match at point: none of a link's, which show as a mark."
-  (unless (or (get-text-property (point) romacs-agent-log-attach--id)
-              (and (> (point) (point-min)) (get-text-property (1- (point)) romacs-agent-log-attach--id)))
+  (unless (or (romacs-agent-composer-tray--link-p (point))
+              (and (> (point) (point-min)) (romacs-agent-composer-tray--link-p (1- (point)))))
     (show-paren--default)))
 
 (defun romacs-agent-composer-tray--closed (_frame buffer)

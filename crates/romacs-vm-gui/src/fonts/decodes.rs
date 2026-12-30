@@ -173,16 +173,35 @@ impl Decodes {
             Err(message) => { self.release_image(id); Err(message) }
         }
     }
+    fn allocate(&mut self) -> Result<u32, String> {
+        // The renderer's image ids are 32 bits; the VM's take the upper half,
+        // apart from those the renderer allocates for itself (its toolbar).
+        if self.next_image >= u32::MAX >> 1 { return Err("too many images loaded".into()); }
+        self.next_image += 1;
+        Ok((1u32 << 31) + self.next_image)
+    }
+
+    pub(super) fn register_rgba(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> Result<u64, String> {
+        use romacs_display_protocol::{ImageEmbeddedMetadata, ImageMaskKind, ImageNativeExtent, ImageRealization, ImageRotation, ImageSizeSpec};
+        let len = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4));
+        if width == 0 || height == 0 || len != Some(rgba.len()) { return Err("Invalid RGBA dimensions".into()); }
+        let geometry = ImageRealization::default().resolve_geometry(
+            ImageSizeSpec::default(), ImageNativeExtent::new(width, height), ImageRotation::None,
+        );
+        let metadata = romacs_imaging::decode::Decode::metadata_from_rgba(
+            geometry, &rgba, ImageMaskKind::None, ImageEmbeddedMetadata::default(),
+        );
+        let id = self.allocate()?;
+        self.pixels.borrow_mut().hold(id, SemanticImageDecoded { metadata, geometry, data: rgba });
+        Ok(u64::from(id))
+    }
+
     /// The image id, the decode request and its source for QUERY, or the
     /// error GNU's loader gives for bytes plainly of another type.
     fn prepare(&mut self, query: ImageQuery) -> Result<(u32, SemanticImageRequest), String> {
         use romacs_display_protocol::image_diagnostic::{ImageDiagnosticSubject, ImageFormatName, ImageLoadIdentity};
         use romacs_display_protocol::{EncodedBytes, ImageSequenceId};
-        // The renderer's image ids are 32 bits; the VM's take the upper half,
-        // apart from those the renderer allocates for itself (its toolbar).
-        if self.next_image >= u32::MAX >> 1 { return Err("too many images loaded".into()); }
-        self.next_image += 1;
-        let id = (1u32 << 31) + self.next_image;
+        let id = self.allocate()?;
         let (source, subject) = match query.source {
             romacs_vm::ImageSource::File(path) => {
                 let path = path.to_string_lossy().into_owned();

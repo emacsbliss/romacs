@@ -86,12 +86,26 @@ pub trait Notify {
     fn notify<B: Into<Cow<'static, [u8]>>>(&self, _: B);
 }
 
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct WindowSize {
     pub num_lines: u16,
     pub num_cols: u16,
     pub cell_width: u16,
     pub cell_height: u16,
+}
+
+impl crate::grid::Dimensions for WindowSize {
+    fn total_lines(&self) -> usize {
+        self.screen_lines()
+    }
+
+    fn screen_lines(&self) -> usize {
+        usize::from(self.num_lines)
+    }
+
+    fn columns(&self) -> usize {
+        usize::from(self.num_cols)
+    }
 }
 
 /// Types that are interested in when the display is resized.

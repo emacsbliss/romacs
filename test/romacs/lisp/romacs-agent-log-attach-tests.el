@@ -91,7 +91,7 @@ PNG files in a fresh directory, and `composer' its draft's text."
                    (file-name-nondirectory a))))
         (romacs-agent-chat-attach t)))
     (romacs-agent-log-attach-sync)
-    (should (equal (composer) (link a)))
+    (should (equal (composer) (concat (link a) " ")))
     (should (equal (files) (list a)))))
 
 (ert-deftest romacs-agent-log-attach-links-are-the-chips ()

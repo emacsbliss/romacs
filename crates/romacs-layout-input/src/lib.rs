@@ -267,6 +267,8 @@ pub struct ChildFrameSnapshot {
     pub ground: Option<[u32; 3]>,
     /// A decorative child leaves pointer input to the frame below.
     pub pointer_passthrough: bool,
+    /// The id of the window it belongs to (`romacs-layer-anchor`).
+    pub anchor: Option<u64>,
     /// A 1px hairline in the foreground of `romacs-layer-outline-face`.
     pub outline: Option<[u8; 3]>,
     /// The child frame's own `cursor-color` parameter, or None for root's.
@@ -630,6 +632,8 @@ pub struct InlineImage {
     pub descent: i64,
     pub body_x: i64,
     pub body_y: i64,
+    /// Draw the source across one text cell using the placeholder space’s metrics.
+    pub fit_cell: bool,
     pub source: (i64, i64, i64, i64),
     pub full: (i64, i64),
     pub relief: i64,

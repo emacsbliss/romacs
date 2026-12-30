@@ -39,9 +39,9 @@ impl State {
 #[derive(Clone)]
 struct Host(Shared);
 impl TerminalHost for Host {
-    fn create(&mut self, _: &str, _: &str, _: u16, _: u16) -> Result<u64,String> { let mut s = self.0.borrow_mut(); s.created += 1; Ok(s.created) }
+    fn create(&mut self, _: &str, _: &str, _: romacs_vm::TerminalSize) -> Result<u64,String> { let mut s = self.0.borrow_mut(); s.created += 1; Ok(s.created) }
     fn send(&mut self, id: u64, bytes: &[u8]) -> Result<(),String> { let mut s = self.0.borrow_mut(); s.sent.push(bytes.to_vec()); s.sent_by_session.push((id, bytes.to_vec())); Ok(()) }
-    fn resize(&mut self, _: u64, _: u16, _: u16) -> Result<(),String> { Ok(()) }
+    fn resize(&mut self, _: u64, _: romacs_vm::TerminalSize) -> Result<(),String> { Ok(()) }
     fn close(&mut self, _: u64) -> Result<(),String> { Ok(()) }
     fn input_state(&mut self, _: u64) -> Result<TerminalInputState,String> {
         Ok(self.0.borrow().input)
@@ -55,9 +55,9 @@ impl TerminalHost for Host {
         Ok(TerminalPublication::Delta(Box::new(TerminalBatch {
             base: 0, revision: s.revision, alternate_screen: s.input.alternate_screen, screen_gen: s.input.screen_gen, cursor_shape: TerminalCursorShape::Block,
             default_colors: [None; 2], palette: std::sync::Arc::from([]), title: s.title.clone(), cwd: None, bell: s.bell, clipboard,
-            sideband: TerminalSideband::default(), grids: vec![TerminalDelta {
+            sideband: TerminalSideband::default(), images: romacs_vm::TerminalImages::default(), grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 0..0, text: s.text.clone() }],
-                keep_styles: 0..0, styles, links: Vec::new(), cursor_byte: s.cursor, screen_start_byte: s.screen, alternate_screen: s.input.alternate_screen,
+                keep_styles: 0..0, styles, links: Vec::new(), images: Vec::new(), cursor_byte: s.cursor, screen_start_byte: s.screen, alternate_screen: s.input.alternate_screen,
             }],
         })))
     }

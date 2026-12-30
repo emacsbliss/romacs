@@ -236,10 +236,8 @@ ended session replays no event that would."
     (romacs-agent--unindex session)))
 
 (defun romacs-agent--unsupervised (session)
-  "SESSION has no supervisor to attach to: unless its records' state
-stands, it gives way to `romacs-agent--unsupervised-state''s, and its
-views are told.  What is kept stays its records' state
-\(`romacs-agent--keep-soon')."
+  "Apply `romacs-agent--unsupervised-state' to SESSION and notify its views.
+This leaves the state recorded in the journal unchanged."
   (when-let* ((state (romacs-agent--unsupervised-state session)))
     (setf (romacs-agent-state session) state)
     (romacs-agent--changed session)))

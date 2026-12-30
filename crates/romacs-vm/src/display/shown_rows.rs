@@ -26,6 +26,7 @@
 //! as their width depends on point).
 mod coverage;
 mod marks;
+use crate::terminal::binding::TerminalBinding;
 use coverage::Input;
 pub(super) use coverage::Screen;
 use marks::{CURSOR, Marks, OWN, REPLACES};
@@ -115,9 +116,9 @@ pub(super) struct Question {
 
 /// The faces a window's text shows in: its table's, with a terminal's
 /// default colours where its buffer shows a terminal.
-fn window_faces(vm: &Vm, ft: &FaceTable, buffer: Value) -> WindowFaces {
+fn window_faces(ft: &FaceTable, terminal: Option<&TerminalBinding>) -> WindowFaces {
     let mut faces = WindowFaces::new(ft);
-    if let Some(binding) = vm.terminal_binding_for_buffer(buffer) {
+    if let Some(binding) = terminal {
         if let Some(color) = binding.default_colors[0] { faces.default.foreground = color; }
         if let Some(color) = binding.default_colors[1] { faces.default.background = color; }
     }
@@ -278,7 +279,7 @@ impl Vm {
             if let Some(walk) = &mut joined { walk.extend(part); } else { joined = Some(part); }
         }
         let mut walk = joined.ok_or("empty row projection")?;
-        let faces = window_faces(self, self.face_table(&table), buffer);
+        let faces = window_faces(self.face_table(&table), self.terminal_binding_for_buffer(buffer));
         let len = walk.text.utf8.len();
         if question.at_zv && decorated(&faces.default) { walk.text.extends.push(Extend { byte: len, face: FaceHandle(0) }); }
         walk.segments.push(mini_window::Segment { display: len, buffer: question.shown.end, len: 1, string: false });
@@ -398,8 +399,8 @@ impl Vm {
     fn rows_in(&self, buffer: Value, table: &TableRef, shown: std::ops::Range<usize>, elements: Option<crate::prim::Elements>,
                highlight: &Highlight, mut sources: ElementFaces) -> Result<(Walk, films::Marks)> {
         let ft = self.face_table(table);
-        let faces = window_faces(self, ft, buffer);
         let terminal = self.terminal_binding_for_buffer(buffer);
+        let faces = window_faces(ft, terminal);
         let visible_styles = terminal.filter(|b| !b.styles.is_empty()).map_or_else(Vec::new, |b| b.styles.in_range(shown.clone()));
         let styles = visible_styles.as_slice();
         let Ok(b) = self.shown_text(buffer) else { return Err("Unicode display buffer required".into()) };
@@ -430,7 +431,9 @@ impl Vm {
         let published = walk.span_of(&question, to, question.shown.end >= b.accessible().end.0);
         let (from, end) = (published.from, published.end);
         let ft = self.face_table(&table);
-        let faces = window_faces(self, ft, buffer);
+        let terminal = self.terminal_binding_for_buffer(buffer);
+        let faces = window_faces(ft, terminal);
+        let pictures = terminal.filter(|t| t.pictures.showing(t.alternate) && t.text_revision == Some(b.edits_revision()));
         let mut text = TextSlice { utf8: walk.text.utf8[from..end].to_owned(), face_runs: vec![],
             raw: within(&walk.text.raw, from, end, |&r| r, |_, at| at), extends: vec![] };
         Runs::part((&walk.text.face_runs, &walk.text.extends), from..end).put(&mut text);
@@ -440,21 +443,24 @@ impl Vm {
         let region = walk.lit.as_ref().map(|lit| Region::new(&text, lit.within(from..end)));
         if !walk.elements {
             let base = question.shown.start;
+            let images = pictures.map_or_else(Vec::new, |t| t.pictures.visible(t.alternate, question.shown.clone())
+                .map(|i| InlineImage { byte: i.byte - base, ..i }).collect());
             let start_byte = question.start_byte.clamp(question.shown.start, question.shown.end) - base;
             // Point outside the published bytes is not shown: no glyph is at it.
             let point_byte = question.point_byte.checked_sub(base).filter(|&p| p <= len).unwrap_or(len);
             return Ok(ShownText { text, start_byte, point_byte, faces, base, range: question.shown, at_zv: question.at_zv, table: table.clone(), merged: walk.merged.iter().copied().collect(),
-                segments: None, stretches: vec![], images: vec![], indicators: vec![], wrap_flips: vec![], prefixes: vec![], strips: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: None, region });
+                segments: None, stretches: vec![], images, indicators: vec![], wrap_flips: vec![], prefixes: vec![], strips: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: None, region });
         }
         let start_byte = walk.marks.start_byte(published, question.start);
         let point_byte = walk.marks.point_byte(published, question.point);
         let mut segments = segments_in(&walk.segments, from, end);
+        let mut images = within(&walk.images, from, end, |i| i.byte, |i, at| InlineImage { byte: at, ..i });
+        if let Some(binding) = pictures { place_terminal_images(binding, &segments, &mut images); }
         // Past the last element: the end of the text published.
         segments.push(mini_window::Segment { display: len, buffer: question.shown.end, len: 1, string: false });
         let mut stretches = within(&walk.stretches, from, end, |s| s.byte, |s, at| Stretch { byte: at, ..s });
         let relative: Vec<_> = within(&walk.relative, from, end, |r| r.display, |r, at| Relative { display: at, ..r }).into_iter().map(|r| (r.display, r.face, r.c, r.factor)).collect();
-        let (images, wrap_flips) = (within(&walk.images, from, end, |i| i.byte, |i, at| InlineImage { byte: at, ..i }),
-                                    within(&walk.wrap_flips, from, end, |&w| w, |_, at| at));
+        let wrap_flips = within(&walk.wrap_flips, from, end, |&w| w, |_, at| at);
         if !relative.is_empty() {
             let published = faces.published(ft);
             self.relative_stretches(relative, published, &mut stretches)?;
@@ -464,6 +470,17 @@ impl Vm {
         Ok(ShownText { text, start_byte, point_byte, faces, base: 0, range: question.shown, at_zv: question.at_zv, table, merged: walk.merged.iter().copied().collect(),
             segments: Some(segments), stretches, images, indicators, wrap_flips, prefixes: vec![], strips: vec![], blocks: vec![], films: films::within(&walk.films, from, end), marks: walk.key.is_some().then_some(published), region })
     }
+}
+
+/// Buffer segments and display strings occupy disjoint bytes. Only the
+/// former can still show a terminal cell, in their original order.
+fn place_terminal_images(binding: &TerminalBinding, segments: &[mini_window::Segment], images: &mut Vec<InlineImage>) {
+    let merge = !images.is_empty();
+    for segment in segments.iter().filter(|s| !s.string) {
+        let cells = binding.pictures.visible(binding.alternate, segment.buffer..segment.buffer + segment.len);
+        images.extend(cells.map(|i| InlineImage { byte: segment.display + (i.byte - segment.buffer), ..i }));
+    }
+    if merge { images.sort_unstable_by_key(|i| i.byte); }
 }
 
 /// How many of BYTES, from their start, show as themselves in one face:

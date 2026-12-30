@@ -230,6 +230,11 @@ impl ImageCache {
         self.residency.cancel_retirement(image);
         self.release(image);
         let raster = decoded.geometry.raster();
+        // The device can change between a decode and a residency reload.
+        if raster.width().max(raster.height()) > device.limits().max_texture_dimension_2d {
+            tracing::warn!("Image {image} exceeds the device texture limit");
+            return;
+        }
         let (texture, view, bind_group) = self.create_image_texture(device, raster);
         write_raster(queue, &texture, raster, &decoded.data);
         let memory_size = raster.width() as usize * raster.height() as usize * 4;

@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -47,6 +47,9 @@ pub enum Msg {
 pub trait PtyTap<U: EventListener>: Send {
     /// Parse BYTES into TERM through PARSER, in as many pieces as the tap needs.
     fn parse(&mut self, parser: &mut ansi::Processor, term: &mut Term<U>, bytes: &[u8]);
+    fn deadline(&self) -> Option<Instant>;
+    fn held(&self) -> usize;
+    fn release(&mut self, parser: &mut ansi::Processor, term: &mut Term<U>, exiting: bool);
 }
 
 /// The main event loop.
@@ -56,7 +59,7 @@ pub trait PtyTap<U: EventListener>: Send {
 pub struct EventLoop<T: tty::EventedPty, U: EventListener> {
     poll: Arc<Poller>,
     pty: T,
-    rx: PeekableReceiver<Msg>,
+    rx: Receiver<Msg>,
     tx: Sender<Msg>,
     terminal: Arc<FairMutex<Term<U>>>,
     event_proxy: U,
@@ -84,7 +87,7 @@ where
             poll,
             pty,
             tx,
-            rx: PeekableReceiver::new(rx),
+            rx,
             terminal,
             event_proxy,
             drain_on_exit,
@@ -106,7 +109,7 @@ where
     ///
     /// Returns `false` when a shutdown message was received.
     fn drain_recv_channel(&mut self, state: &mut State) -> bool {
-        while let Some(msg) = self.rx.recv() {
+        while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Input(input) => {
                     state.write_list.push_back(QueuedWrite { source: input, screen_gen: None });
@@ -194,7 +197,8 @@ where
         }
 
         // Queue terminal redraw unless all processed bytes were synchronized.
-        if state.parser.sync_bytes_count() < processed && processed > 0 {
+        let held = self.tap.as_ref().map_or_else(|| state.parser.sync_bytes_count(), |tap| tap.held());
+        if held < processed && processed > 0 {
             self.event_proxy.send_event(Event::Wakeup);
         }
 
@@ -265,9 +269,11 @@ where
 
             'event_loop: loop {
                 // Wakeup the event loop when a synchronized update timeout was reached.
-                let handler = state.parser.sync_timeout();
-                let timeout =
-                    handler.sync_timeout().map(|st| st.saturating_duration_since(Instant::now()));
+                let deadline = self.tap.as_ref().map_or_else(
+                    || state.parser.sync_timeout().sync_timeout(),
+                    |tap| tap.deadline(),
+                );
+                let timeout = deadline.map(|st| st.saturating_duration_since(Instant::now()));
 
                 events.clear();
                 if let Err(err) = self.poll.wait(&mut events, timeout) {
@@ -281,10 +287,13 @@ where
                 }
 
                 // Handle synchronized update timeout.
-                if events.is_empty() && self.rx.peek().is_none() {
-                    state.parser.stop_sync(&mut *self.terminal.lock());
+                if deadline.is_some_and(|at| at <= Instant::now()) {
+                    let mut terminal = self.terminal.lock();
+                    match &mut self.tap {
+                        Some(tap) => tap.release(&mut state.parser, &mut terminal, false),
+                        None => state.parser.stop_sync(&mut *terminal),
+                    }
                     self.event_proxy.send_event(Event::Wakeup);
-                    continue;
                 }
 
                 // Handle channel events, if there are any.
@@ -306,7 +315,10 @@ where
                                 }
                                 // Romacs: no more output will end an open synchronized update.
                                 let mut terminal = self.terminal.lock();
-                                state.parser.stop_sync(&mut *terminal);
+                                match &mut self.tap {
+                                    Some(tap) => tap.release(&mut state.parser, &mut terminal, true),
+                                    None => state.parser.stop_sync(&mut *terminal),
+                                }
                                 terminal.exit();
                                 drop(terminal);
                                 self.event_proxy.send_event(Event::Wakeup);
@@ -501,35 +513,5 @@ impl Writing {
     #[inline]
     fn finished(&self) -> bool {
         self.written >= self.source.len()
-    }
-}
-
-struct PeekableReceiver<T> {
-    rx: Receiver<T>,
-    peeked: Option<T>,
-}
-
-impl<T> PeekableReceiver<T> {
-    fn new(rx: Receiver<T>) -> Self {
-        Self { rx, peeked: None }
-    }
-
-    fn peek(&mut self) -> Option<&T> {
-        if self.peeked.is_none() {
-            self.peeked = self.rx.try_recv().ok();
-        }
-
-        self.peeked.as_ref()
-    }
-
-    fn recv(&mut self) -> Option<T> {
-        if self.peeked.is_some() {
-            self.peeked.take()
-        } else {
-            match self.rx.try_recv() {
-                Err(TryRecvError::Disconnected) => panic!("event loop channel closed"),
-                res => res.ok(),
-            }
-        }
     }
 }

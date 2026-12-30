@@ -110,7 +110,7 @@ fn pointer_empty_scrolls_are_ignored() {
         },
     ] {
         assert!(
-            translate(at(72.0, 33.0, action)).is_none(),
+            translate(at(72.0, 33.0, action.clone())).is_none(),
             "empty input must not enqueue a Lisp event: {action:?}"
         );
     }
@@ -200,7 +200,7 @@ fn events(vm: &mut Vm, site: &str, actions: &[PointerAction]) -> VecDeque<Comman
     let y = pixels.next().unwrap().unwrap();
     actions
         .iter()
-        .filter_map(|&action| translate(at(x, y, action)))
+        .filter_map(|action| translate(at(x, y, action.clone())))
         .collect()
 }
 
@@ -309,9 +309,9 @@ fn pointer_drag_updates_region_before_release() {
         send(vm, "plain", &[button(1, true)]);
         let region = "(and (region-active-p) (list (region-beginning) (region-end)))";
         let motion = PointerAction::Move { modifiers: 0 };
-        send(vm, "past-eol", &[motion]);
+        send(vm, "past-eol", std::slice::from_ref(&motion));
         assert_eq!(printed(vm, region), "(4 7)");
-        send(vm, "fringe", &[motion]);
+        send(vm, "fringe", std::slice::from_ref(&motion));
         assert_ne!(printed(vm, "track-mouse"), "nil");
         send(vm, "wide", &[motion]);
         assert_eq!(printed(vm, region), "(4 12)");
@@ -378,7 +378,7 @@ fn pointer_lisp_binding_receives_both_positions_and_counts() {
                 (
                     "logged/double-click",
                     "plain",
-                    &[plain[0], plain[1], plain[0], plain[1]],
+                    &[&plain[..], &plain].concat(),
                 ),
                 ("logged/C-M-S-click", "plain", &modified),
                 ("logged/C-M-S-wheel", "plain", &[wheel(-1.0, mods)]),
@@ -420,10 +420,10 @@ fn pointer_bars_and_unshown_frames_are_not_windows() {
         let header = &frame.pane_headers.as_ref().expect("pane headers").headers[0];
         let tab = frame.tab_bar.as_ref().expect("a tab bar");
         for action in [button(1, true), button(1, false), wheel(-1.0, 0)] {
-            assert!(on(100.0, 300.0, action, 1), "text: {action:?}");
-            assert!(on(100.0, px::of(header.y + header.height / 2), action, 1), "pane header: {action:?}");
-            assert!(!on(100.0, px::of(tab.height) / 2.0, action, 1), "tab bar: {action:?}");
-            assert!(!on(100.0, 300.0, action, 2), "a frame not shown: {action:?}");
+            assert!(on(100.0, 300.0, action.clone(), 1), "text: {action:?}");
+            assert!(on(100.0, px::of(header.y + header.height / 2), action.clone(), 1), "pane header: {action:?}");
+            assert!(!on(100.0, px::of(tab.height) / 2.0, action.clone(), 1), "tab bar: {action:?}");
+            assert!(!on(100.0, 300.0, action.clone(), 2), "a frame not shown: {action:?}");
         }
         assert!(!super::on_window(&at(100.0, 300.0, button(1, true)), None), "before the first paint");
     });
@@ -454,7 +454,7 @@ fn pointer_unbound_repeat_click_events_match_gnu() {
             (global-set-key [down-mouse-1] #'wheel-fixture-log)
             (global-set-key [mouse-1] #'wheel-fixture-log)
             (add-hook 'post-command-hook #'wheel-fixture-note-input))").unwrap();
-        let actions = [button(1, true), button(1, false)].repeat(2);
+        let actions = [button(1, true), button(1, false), button(1, true), button(1, false)];
         let actual = command(vm, host, "plain", &actions);
         let mut differences = Differences::default();
         differences.compare("click-fallback", &actual, &oracle("regressions")["click-fallback"]);
@@ -641,7 +641,7 @@ fn queue_at_plain(vm: &mut Vm, actions: &[PointerAction]) {
     let pixels: Vec<f32> = coordinates.trim_matches(['(', ')']).split_whitespace()
         .map(|part| part.parse().unwrap()).collect();
     vm.set_host_input(Some(Box::new(PointerInput(actions.iter()
-        .map(|&action| translate(at(pixels[0], pixels[1], action)).unwrap())
+        .map(|action| translate(at(pixels[0], pixels[1], action.clone())).unwrap())
         .collect()))));
 }
 
@@ -658,7 +658,7 @@ fn pointer_readers_preserve_raw_repeat_and_skip_unbound_press() {
             ("read-key-sequence", "(aref (read-key-sequence-vector \"\") 0)"),
         ] {
             vm.eval_source("(setq romacs--pointer-last nil)").unwrap();
-            queue_at_plain(vm, &[wheel(-1.0, 0); 2]);
+            queue_at_plain(vm, &[wheel(-1.0, 0), wheel(-1.0, 0)]);
             let actual = printed(vm, &format!(
                 "(progn (read-event nil nil 1) (wheel-fixture-event {form}))"
             ));
