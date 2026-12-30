@@ -185,4 +185,45 @@ heading, where another marked all of that directory."
                 (should (equal (funcall marked) '("a/1" "a/2"))))
             (kill-buffer)))))))
 
+(ert-deftest romacs-list-select-only-result-lines ()
+  (require 'grep)
+  (require 'xref)
+  (save-window-excursion
+    (dolist (mode '(compilation-mode grep-mode xref--xref-buffer-mode))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (funcall mode)
+        (let ((inhibit-read-only t))
+          (if (eq mode 'xref--xref-buffer-mode)
+              (xref--insert-xrefs (list (list "main.c" (xref-make "hit" (xref-make-file-location "main.c" 3 0)))))
+            (insert "Checking sources\nmain.c:3:hit\n")
+            (compilation--ensure-parse (point-max))))
+        (goto-char (point-min))
+        (run-hooks 'post-command-hook)
+        (romacs-list-select-tests--rows)
+        (forward-line)
+        (run-hooks 'post-command-hook)
+        (romacs-list-select-tests--rows '("hit" . romacs-list-row))
+        (dolist (arg '(1 -1))
+          (hl-line-mode arg)
+          (run-hooks 'post-command-hook)
+          (romacs-list-select-tests--rows))))))
+
+(ert-deftest romacs-list-select-whole-frame-without-header ()
+  (require 'debug)
+  (save-window-excursion
+    (dolist (mode '(backtrace-mode debugger-mode))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (funcall mode)
+        (let ((inhibit-read-only t))
+          (insert "Debugger entered\n" (propertize "  check(\n    arg)\n" 'backtrace-index 0)
+                  (propertize "  caller()\n" 'backtrace-index 1)))
+        (goto-char (point-min))
+        (run-hooks 'post-command-hook)
+        (romacs-list-select-tests--rows)
+        (forward-line 2)
+        (run-hooks 'post-command-hook)
+        (should (equal (romacs-list-select-tests--shown) '(("  check(\n    arg)\n" . romacs-list-row))))))))
+
 ;;; romacs-list-select-tests.el ends here

@@ -23,6 +23,7 @@
 (declare-function romacs-ui-selection "romacs-ui-card" (block))
 (defvar hl-line-overlay)
 (defvar hl-line-face)
+(defvar global-hl-line-buffers)
 (defvar hl-line-overlay-buffer)
 
 ;;;; Any view's
@@ -142,17 +143,23 @@ which runs in WINDOW's buffer."
       (romacs-list--unfocus (romacs-list--other-windows)))))
 
 ;;;###autoload
-(defun romacs-list-select-lines (name)
+(defun romacs-list-select-lines (name &optional bounds)
   "Show the line at point of this buffer as a list shows its row.
 NAME is called at the start of a line.  It returns what names the row there,
-or nil where the line is none, such as a heading."
+or nil where the line is none, such as a heading.  For a row spanning
+several lines, BOUNDS returns its (START . END) at the same position.
+An explicit local choice of Hl-Line mode, on or off, takes precedence."
   (romacs-list-select-setup
    (lambda (focused _window)
      (save-excursion
        (goto-char (pos-bol))
-       (when-let* ((id (save-excursion (funcall name))))
-         (let ((face (if focused 'romacs-list-row 'romacs-list-row-inactive)))
-           (list (point) (min (point-max) (1+ (pos-eol))) (romacs-ui-band id face) face)))))))
+       (when-let* (((not (local-variable-p 'hl-line-mode)))
+                   ((not (and (bound-and-true-p global-hl-line-mode)
+                              (buffer-match-p global-hl-line-buffers (current-buffer)))))
+                   (id (save-excursion (funcall name)))
+                   (span (if bounds (funcall bounds) (cons (point) (min (point-max) (1+ (pos-eol))))))
+                   (face (if focused 'romacs-list-row 'romacs-list-row-inactive)))
+         (list (car span) (cdr span) (romacs-ui-band id face) face))))))
 
 ;;;; Moving by lines
 
