@@ -7,6 +7,21 @@
 (require 'romacs-ui-field-read)
 (require 'window-x)
 
+(ert-deftest romacs-complete-group-contrast ()
+  (require 'romacs-theme)
+  (require 'romacs-popup-view)
+  (let ((enabled custom-enabled-themes)
+        (custom-theme-load-path (list (expand-file-name "themes" data-directory))))
+    (unwind-protect
+        (dolist (row romacs-theme-bundled)
+          (load-theme (car row) t)
+          (let ((ink (face-foreground 'romacs-complete-group-title nil t)))
+            (dolist (surface '(romacs-layer-glass romacs-popup))
+              (ert-info ((format "%s %s" (car row) surface))
+                (should (>= (romacs-color-contrast ink (face-background surface nil t)) 4.5))))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled)))))
+
 (defconst romacs-complete-placement-tests--ch 20 "Line height.")
 (defconst romacs-complete-placement-tests--mini 20 "Minibuffer window height.")
 (defconst romacs-complete-placement-tests--border 8 "Layer border.")

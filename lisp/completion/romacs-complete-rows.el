@@ -48,9 +48,6 @@
 (defface romacs-complete-multiline '((t :inherit shadow))
   "Face used to highlight multiline replacement characters.")
 
-(defface romacs-complete-group-title '((t :inherit shadow :slant italic))
-  "Face used for the title text of the candidate group headlines.")
-
 (defface romacs-complete-group-separator '((t :inherit romacs-complete-group-title :strike-through t))
   "Face used for the separator lines of the candidate groups.")
 
