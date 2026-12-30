@@ -17,7 +17,6 @@
 (require 'romacs-keeper)
 (require 'romacs-service)
 (require 'romacs-list)
-(require 'romacs-key-hint)
 
 (declare-function romacs-mail-connected-p "romacs-mail" ())
 (declare-function romacs-agent-host-count "romacs-agent-relay" ())
@@ -41,7 +40,7 @@
   :group 'romacs-service)
 
 (defface romacs-services-stopped
-  '((t :inherit shadow))
+  '((t :inherit romacs-ui-row-muted))
   "Face for stopped services in `romacs-services-mode'."
   :group 'romacs-service)
 
@@ -51,12 +50,12 @@
   :group 'romacs-service)
 
 (defface romacs-services-detail
-  '((t :inherit shadow))
+  '((t :inherit romacs-ui-row-muted))
   "Face for secondary detail columns in `romacs-services-mode'."
   :group 'romacs-service)
 
 (defface romacs-services-builtin
-  '((t :inherit font-lock-builtin-face))
+  '((t :inherit romacs-ui-row-muted))
   "Face for the `built-in' label of daemons Romacs runs itself."
   :group 'romacs-service)
 
@@ -145,7 +144,7 @@ shows each as a read-only row, refreshed on each redraw.")
   (let* ((st (plist-get row :status))
          (pending (plist-get st :pending-count))
          (queued (plist-get st :queued-count)))
-    (propertize (if pending (format "%d/%d" pending queued) "-") 'face 'romacs-services-detail)))
+    (propertize (if pending (format "%d pending, %d queued" pending queued) "-") 'face 'romacs-services-detail)))
 
 (put 'romacs-services--cell-counts 'romacs-list-live t)
 
@@ -161,13 +160,14 @@ shows each as a read-only row, refreshed on each redraw.")
 
 (defun romacs-services--format-line (row width)
   "Render service ROW into a single line of WIDTH columns."
-  (romacs-list-cells
-   (list (cons #'romacs-services--cell-name 17)
-         (cons #'romacs-services--cell-phase 12)
-         (cons #'romacs-services--cell-version 14)
-         (cons #'romacs-services--cell-counts 6)
-         (cons #'romacs-services--cell-detail 'fill))
-   row width "  "))
+  (let ((compact (< width 88)))
+    (romacs-list-cells
+     (list (cons #'romacs-services--cell-name 17)
+           (cons #'romacs-services--cell-phase 12)
+           (cons #'romacs-services--cell-version (if compact 8 14))
+           (cons #'romacs-services--cell-counts 24)
+           (cons #'romacs-services--cell-detail 'fill))
+     row width "  ")))
 
 (defun romacs-services--live-p (rows)
   "Return non-nil if any row in ROWS is connecting or has active requests."
@@ -190,17 +190,6 @@ shows each as a read-only row, refreshed on each redraw.")
 (defun romacs-services--empty ()
   "Return the empty-state message when no service or built-in daemon shows."
   (propertize "No Romacs services registered." 'face 'romacs-services-detail))
-
-(defun romacs-services--hints (width)
-  "Build command-based key hint line fitted to WIDTH columns."
-  (romacs-key-hints
-   '(romacs-services-connect
-     romacs-services-close
-     romacs-services-restart
-     revert-buffer
-     quit-window)
-   'romacs-services-detail
-   width))
 
 (defun romacs-services--redraw (&optional _refresh)
   "Redraw `*Romacs Services*': registered services, then built-in daemons."
@@ -265,10 +254,9 @@ Rows of daemons Romacs runs itself are read-only.
   (setq-local romacs-list-redraw-function #'romacs-services--redraw
               romacs-list-line-function #'romacs-services--format-line
               romacs-list-empty-function #'romacs-services--empty
-              romacs-list-hint-function #'romacs-services--hints
               romacs-list-live-function #'romacs-services--live-p
               romacs-list-fresh-function #'romacs-services--fresh-row
-              romacs-list-banner t))
+              romacs-list-banner 'live))
 
 ;;;###autoload
 (defun romacs-services ()

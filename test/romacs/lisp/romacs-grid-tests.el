@@ -107,6 +107,11 @@ page."
     (should (= 1 (length (romacs-grid-pages (list (funcall block '(6 6 6 6 6 6 6 15 15 6))) 4 33 nil 4))))
     (should (= 1 (length (romacs-grid-pages (list (funcall block '(6 6 6 6 6 6 15 15 6 6))) 4 33 nil 4))))))
 
+(ert-deftest romacs-grid-title-stays-with-first-command ()
+  (let ((block '("Windows" "  1  Open in one window" "  2  Open beside previous buffer")))
+    (should (equal (romacs-grid-chunks block 2)
+                   (list (seq-take block 2) (last block))))))
+
 (ert-deftest romacs-grid-chunks-score-columns-as-drawn ()
   "A chunk is as wide as its widest item drawn beside the chunk's widest
 key, so long keys share a column where that is narrower: 3+2 here, where

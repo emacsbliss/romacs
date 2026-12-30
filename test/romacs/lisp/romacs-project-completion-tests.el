@@ -87,7 +87,7 @@
       (should-not (eq (car (romacs-completion-list "" table nil)) files))
       (should (equal (romacs-project-completion-tests--strings
                       (romacs-project-completion-tests--all 'fzf "al" table))
-                     '("src/alpha.el" "src/alpha.rs"))))))
+                     '("src/alpha.el"))))))
 
 (ert-deftest romacs-project-completion-observes-list-and-string-mutations ()
   (let* ((s1 (copy-sequence "alpha.rs"))

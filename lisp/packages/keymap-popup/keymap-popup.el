@@ -119,7 +119,7 @@ visibility) when creating the child frame."
     (header-line-format . nil)
     (tab-line-format . nil)
     (left-margin-width . 1)
-    (right-margin-width . 1))
+    (right-margin-width . 0))
   "Buffer-local parameters applied to the popup buffer.
 Each entry is (VARIABLE . VALUE).  Users can remove entries to
 keep defaults or change values to customize the popup appearance."
@@ -257,8 +257,8 @@ rather than mutate properties shared with a copied map."
 
 (defun keymap-popup--attach-meta (keymap rows &rest opts)
   "Attach popup descriptions ROWS and metadata OPTS to KEYMAP.
-OPTS is a plist accepting :exit-key, :description, and
-:persistent; other keys are ignored.  Reattaching replaces all
+OPTS accepts :exit-key, :description, :flow and :persistent.
+Other keys are ignored.  Reattaching replaces all
 previous metadata, so omitted options return to their defaults.
 :persistent is stored as `yes' or `no' to distinguish an explicit
 false value from an omitted option.
@@ -268,6 +268,7 @@ Returns KEYMAP."
     (setf (keymap-popup--meta keymap 'descriptions) rows
           (keymap-popup--meta keymap 'exit-key) (plist-get opts :exit-key)
           (keymap-popup--meta keymap 'description) (plist-get opts :description)
+          (keymap-popup--meta keymap 'flow) (plist-get opts :flow)
           (keymap-popup--meta keymap 'persistent) persistent))
   keymap)
 
@@ -837,7 +838,7 @@ is passed when PERSISTENT-P is non-nil."
   "Options accepted by `keymap-popup-annotate'.")
 
 (defconst keymap-popup--attach-options
-  '(:exit-key :description :persistent)
+  '(:exit-key :description :persistent :flow)
   "Options accepted by `keymap-popup-attach'.")
 
 (defun keymap-popup--parse-options (values allowed context)
@@ -1015,8 +1016,8 @@ BINDINGS is an evaluated list shaped like `keymap-popup-annotate'
 BODY: KEY (DESCRIPTION COMMAND . PROPS) or COMMAND-SYMBOL
 DESCRIPTION pairs, optionally grouped with :group.  Commands and
 predicates are actual objects, not forms.  OPTS is a plist
-accepting :exit-key, :description, and :persistent.  Returns
-KEYMAP.
+accepting :exit-key, :description, :persistent and :flow (balance
+groups instead of keeping declared rows).  Returns KEYMAP.
 
 Unlike the macros, this attaches descriptions computed from data,
 so it suits anonymous keymaps and menus built from runtime lists.
@@ -1179,14 +1180,6 @@ the label's text properties are kept."
     (and collapsed
          (romacs-grid-cut collapsed keymap-popup--max-description-width))))
 
-(defun keymap-popup--display-key (key)
-  "Compact display string for KEY (arrows and backtab shortened)."
-  (let ((s key))
-    (dolist (pair '(("<left>" . "←") ("<right>" . "→") ("<up>" . "↑")
-                    ("<down>" . "↓") ("<backtab>" . "S-TAB")) s)
-      (when (string-search (car pair) s)
-        (setq s (string-replace (car pair) (cdr pair) s))))))
-
 (defun keymap-popup--render-entry (entry &optional prefix-mode key-width)
   "Render ENTRY into a formatted line, or nil if :if hides it."
   (and-let* ((drawn (keymap-popup--drawn-label
@@ -1204,11 +1197,11 @@ the label's text properties are kept."
                    raw-desc))
            (c-u-desc (plist-get entry :c-u))
            (shown-key (keymap-popup--display-key (plist-get entry :key)))
-           (kw (max (or key-width 0) (string-width shown-key)))
-           (lead (make-string (- kw (string-width shown-key)) ?\s))
+           (kw (max (or key-width 0) (keymap-popup--key-width shown-key)))
+           (lead (make-string (- kw (keymap-popup--key-width shown-key)) ?\s))
            (mouse-props (unless inapt (list 'keymap-popup--entry entry 'mouse-face 'highlight)))
            (click-key (apply #'propertize shown-key mouse-props))
-           (key-str (concat lead (propertize click-key 'face 'keymap-popup-key)
+           (key-str (concat lead click-key
                             (propertize "  " 'romacs-grid-align (+ 4 kw))))
            (value-str (cond ((not (eq type 'switch)) "")
                             ((symbol-value (plist-get entry :variable))
@@ -1236,7 +1229,7 @@ the label's text properties are kept."
     (let* ((group-inapt (keymap-popup--inapt-active-p group))
            (entries (plist-get group :entries))
            (key-width (cl-loop for entry in entries
-                               maximize (string-width (keymap-popup--display-key (plist-get entry :key)))))
+                               maximize (keymap-popup--key-width (keymap-popup--display-key (plist-get entry :key)))))
            (header (and-let* ((name (car drawn)))
                      (propertize name 'face (if group-inapt 'keymap-popup-inapt 'keymap-popup-group-header))))
            (lines (cl-loop for entry in entries
@@ -1263,12 +1256,12 @@ Returns a list of ((col-lines ...) ...) per row, filtering empty groups."
                       row))
           rows))
 
-(defun keymap-popup--pages (rendered-rows rows columns)
+(defun keymap-popup--pages (rendered-rows rows columns &optional keymap)
   "RENDERED-ROWS laid out in pages of at most ROWS lines (nil for one
 page) and COLUMNS columns (nil for no limit): a list of pages, each a
-list of lines (`romacs-grid-pages')."
+list of lines.  Keep declared rows unless KEYMAP asks for flow."
   (romacs-grid-pages (apply #'append rendered-rows) rows (or columns most-positive-fixnum)
-                     (mapcar #'length rendered-rows)))
+                     (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows))))
 
 (defun keymap-popup--render-columns (rendered-rows &optional max-width)
   "RENDERED-ROWS within MAX-WIDTH columns as one popup string."
@@ -1481,11 +1474,9 @@ shadows."
          (substring-no-properties exit))))
 
 (defun keymap-popup--exit-hint (buf)
-  "BUF's exit key and what it does, `KEY  Dismiss' (`Back' in a submenu)."
+  "BUF's exit key and what it does, `KEY  cancel' (`back' in a submenu)."
   (when-let* ((exit (keymap-popup--exit-key buf)))
-    (concat (propertize exit 'face 'keymap-popup-key) "  "
-            (propertize (if (keymap-popup--session-get buf :stack) "Back" "Dismiss")
-                        'face (if (facep 'romacs-popup-also) 'romacs-popup-also 'shadow)))))
+    (keymap-popup-exit-hint exit (keymap-popup--session-get buf :stack))))
 
 (defun keymap-popup--footer (buf page pages columns &optional exit-shown)
   "BUF's footer line: its exit key and what it does, unless EXIT-SHOWN
@@ -1498,7 +1489,7 @@ count last.  It describes navigation, not a source binding, so it
 carries no mouse properties."
   (let* ((exit (and (not exit-shown) (keymap-popup--exit-key buf)))
          (key (lambda (k) (propertize k 'face 'keymap-popup-key)))
-         (hint (keymap-popup--paging-hint (keymap-popup--exit-key buf)))
+         (hint (keymap-popup--paging-hint (keymap-popup--active-get buf :exit-key)))
          (next (and (< (1+ page) pages) (car hint)))
          (previous (and (> page 0) (cadr hint)))
          (count (and (> pages 1) (format "%d/%d" (1+ page) pages)))
@@ -1515,7 +1506,7 @@ carries no mouse properties."
                                  (and previous (concat (funcall key previous) " previous")))))
          (short (delq nil (list (and exit (funcall key exit)) (and count (concat count " ·"))
                                 (and next (funcall key next)) (and previous (funcall key previous)))))
-         (line (lambda (parts) (and parts (concat (if exit "" "  ") (string-join parts "     "))))))
+         (line (lambda (parts) (and parts (string-join parts "     ")))))
     (cond ((or (null columns) (<= (string-width (or (funcall line full) "")) columns)) (funcall line full))
           ((<= (string-width (string-join medium " ")) columns) (string-join medium " "))
           (t (romacs-grid-cut (string-join short " ") columns)))))
@@ -1549,10 +1540,9 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
          ;; line, a blank line and the footer.
          (chrome (+ (if title 2 0) 2))
          (rows (and (cdr room) (max 1 (- (cdr room) chrome))))
-         (pages (keymap-popup--pages rendered-rows rows columns))
-         ;; The page shown, kept across a refresh of the same menu; another
-         ;; menu starts at its first.
-         (menu (plist-get (keymap-popup--session-get buf :active) :keymap))
+         (menu (keymap-popup--active-get buf :keymap))
+         (pages (keymap-popup--pages rendered-rows rows columns menu))
+         ;; Keep the page across refreshes of the same menu.
          (page (if (eq menu (keymap-popup--session-get buf :page-menu))
                    (min (or (keymap-popup--session-get buf :page) 0) (1- (length pages)))
                  0))
@@ -1560,7 +1550,7 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
          ;; The widest footer any page has, so turning a page never
          ;; resizes the card.
          (width (apply #'max (romacs-grid-width pages)
-                       (if title (+ (string-width title) (if hint (+ 3 (string-width hint)) 0)) 0)
+                       (if title (+ (keymap-popup--key-width title) (if hint (+ 3 (string-width hint)) 0)) 0)
                        (mapcar (lambda (p) (string-width (or (keymap-popup--footer buf p (length pages) columns hint) "")))
                                (number-sequence 0 (1- (length pages)))))))
     (keymap-popup--set-session buf :page-menu menu :page page :pages (length pages)
@@ -1825,21 +1815,22 @@ popup buffer's margins and `keymap-popup--overrun'."
     (cons (max 1 (- columns (keymap-popup--margins (keymap-popup--popup-buffer)) keymap-popup--overrun)) rows)))
 
 (defun keymap-popup--place-layer (buf)
-  "Show BUF's panel sized to the widest and tallest of its pages, so
-turning a page moves nothing, and return its frame.  Its width is the
-text's as painted, the widest any shown page has painted: a glyph drawn
-wider than its `string-width' (an emoji) widens the card rather than
-spilling past it."
-  (pcase-let* ((`(,columns . ,lines) (or (keymap-popup--session-get buf :size) (cons 1 1)))
-               (columns (max columns (or (keymap-popup--session-get buf :painted) 0)))
+  "Show BUF's panel and return its frame.  Keep the largest size seen
+across pages and refreshes of this menu, separately for each submenu."
+  (pcase-let* ((`(,width . ,height) (keymap-popup--session-get buf :size))
+               (previous (keymap-popup--active-get buf :layer-size))
+               (columns (max width (or (car previous) 0)))
+               (lines (max height (or (cdr previous) 0)))
                (margins (keymap-popup--margins buf))
                (frame (romacs-popup-show 'panel buf :columns (+ columns margins) :lines lines))
-               (window (and frame (frame-root-window frame)))
-               (painted (and window (ceiling (car (window-text-pixel-size window nil nil most-positive-fixnum))
-                                             (frame-char-width frame)))))
-    (if (and painted (> painted columns))
-        (progn (keymap-popup--set-session buf :painted painted)
-               (romacs-popup-show 'panel buf :columns (+ painted margins) :lines lines))
+               ;; Measure wide glyphs in the body.  The title is already
+               ;; sized above and its rule stretches to the window's edge.
+               (start (with-current-buffer buf (when (keymap-popup--title buf) (line-beginning-position 3))))
+               (pixels (and frame (window-text-pixel-size (frame-root-window frame) start nil most-positive-fixnum)))
+               (painted (if pixels (max columns (ceiling (car pixels) (frame-char-width frame))) columns)))
+    (keymap-popup--set-active buf :layer-size (cons painted lines))
+    (if (> painted columns)
+        (romacs-popup-show 'panel buf :columns (+ painted margins) :lines lines)
       frame)))
 
 (defun keymap-popup--layer-follow (frame)
@@ -2399,13 +2390,14 @@ otherwise tears down completely."
                 (keymap-popup--refresh buf))
             (keymap-popup--teardown buf)))))))
 
-(defun keymap-popup--state-for-keymap (keymap)
-  "Derive navigation state from KEYMAP."
+(defun keymap-popup--state-for-keymap (keymap &optional label)
+  "Derive navigation state from KEYMAP, using the parent row's LABEL
+as the title when KEYMAP has no description."
   (let ((candidates (keymap-popup--collect-descriptions keymap)))
     (keymap-popup--plist-with
      (keymap-popup--make-state
       keymap (keymap-popup--resolve-descriptions candidates keymap)
-      (keymap-popup--meta keymap 'description)
+      (or (keymap-popup--meta keymap 'description) label)
       (or (keymap-popup--meta keymap 'exit-key)
           keymap-popup-default-exit-key))
      :description-candidates candidates)))
@@ -2423,9 +2415,10 @@ otherwise tears down completely."
 (defun keymap-popup--push-submenu (buf target)
   "Resolve TARGET and activate its state in BUF if the parent still owns it."
   (let* ((parent (keymap-popup--session-get buf :active))
+         (label (plist-get (keymap-popup-entry) :description))
          (keymap (keymap-popup--resolve-submenu-target target)))
     (when (eq buf (keymap-popup--popup-buffer))
-      (let ((child (keymap-popup--state-for-keymap keymap))
+      (let ((child (keymap-popup--state-for-keymap keymap label))
             (session (keymap-popup--session-state buf)))
         (when (and (eq buf (keymap-popup--popup-buffer))
                    (eq parent (plist-get session :active)))
