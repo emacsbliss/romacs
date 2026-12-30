@@ -26,6 +26,7 @@
 (require 'romacs-agent-log-fill)
 (require 'romacs-agent-log-draft)
 (require 'romacs-agent-log-draft-keep)
+(require 'romacs-agent-log-drop)
 (require 'romacs-agent-log-links)
 (require 'romacs-agent-actions)
 (require 'romacs-agent-rows)
@@ -750,6 +751,7 @@ On the transcript's text:
   (romacs-agent-log-fit-setup)
   (romacs-agent-log-sides-setup #'romacs-agent-log--visit-worker)
   (romacs-agent-log-attach-setup)
+  (setq-local dnd-protocol-alist (cons '("^file:" . romacs-agent-log-drop) dnd-protocol-alist))
   (add-hook 'after-change-functions #'romacs-agent-log--composer-plain nil t)
   (add-hook 'after-change-functions #'romacs-agent-log--draft-emptied nil t))
 

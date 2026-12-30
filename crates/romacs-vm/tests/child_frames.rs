@@ -516,7 +516,7 @@ fn read_as_replaced(vm: &mut Vm, panel: u64, change: &str, action: romacs_vm::Po
         fn redisplay(&mut self, _: HostFrame) -> Result<Vec<WindowEnd>, String> { Ok(vec![]) }
         fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<HostEvent, String> {
             let panel = Some(PointerPanel { frame: self.0, replaced: false });
-            Ok(HostEvent::Key(CommandEvent::Pointer(PointerEvent { panel, x: 1, y: 1, modifiers: String::new(), action: self.1 })))
+            Ok(HostEvent::Key(CommandEvent::Pointer(PointerEvent { panel, x: 1, y: 1, modifiers: String::new(), action: self.1.clone() })))
         }
     }
     vm.eval_source("(defalias 'romacs--pointer-event (lambda (pointer) (setq seen (nth 8 pointer)) ?x))").unwrap();
@@ -541,11 +541,11 @@ fn a_press_on_rows_changed_since_the_redisplay_says_so() {
     let panel = vm.frame_snapshot(800, 600).unwrap().children[0].id;
     let mut replaced = |change: &str, action| read_as_replaced(&mut vm, panel, change, action);
     let (press, release) = (PointerAction::Press(1), PointerAction::Release { button: 1, travel: 0 });
-    assert_eq!(replaced("(set-window-point (frame-root-window panel) 5)", press), "nil");
+    assert_eq!(replaced("(set-window-point (frame-root-window panel) 5)", press.clone()), "nil");
     // Scrolled by part of a row and not painted since.
-    assert_eq!(replaced("(set-window-vscroll (frame-root-window panel) 15 t)", press), "t");
-    assert_eq!(replaced("(set-window-vscroll (frame-root-window panel) 0 t)", press), "nil");
-    assert_eq!(replaced("(with-current-buffer rows (goto-char 1) (insert \"new\n\"))", press), "t");
+    assert_eq!(replaced("(set-window-vscroll (frame-root-window panel) 15 t)", press.clone()), "t");
+    assert_eq!(replaced("(set-window-vscroll (frame-root-window panel) 0 t)", press.clone()), "nil");
+    assert_eq!(replaced("(with-current-buffer rows (goto-char 1) (insert \"new\n\"))", press.clone()), "t");
     assert_eq!(replaced("nil", release), "nil");
 }
 

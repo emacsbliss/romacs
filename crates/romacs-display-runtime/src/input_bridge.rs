@@ -48,6 +48,13 @@ pub struct PointerPlace {
     pub frame: Option<FramePlace>,
 }
 
+/// Files another program drags: where they are, and the files, once named.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DragOver {
+    pub position: crate::thread_comm::PointerPosition,
+    pub files: Option<Arc<romacs_display_protocol::dropped_files::DroppedFiles>>,
+}
+
 /// The facts as they stand.
 #[derive(Debug, Default)]
 pub(crate) struct State {
@@ -66,6 +73,8 @@ pub(crate) struct State {
     /// The frame whose window the pointer is over, and where, in logical
     /// pixels. The pointer is over one window at most.
     pointer: Option<(u64, PointerPlace)>,
+    /// The files dragged over a frame's window, one at most.
+    drag: Option<(u64, DragOver)>,
     /// Each frame's window size, in logical pixels, as its last resize said.
     sizes: HashMap<u64, (u32, u32)>,
     key_repeats: KeyRepeatLog,
@@ -84,6 +93,8 @@ pub(crate) struct Facts {
     state: Mutex<State>,
     /// `State::pointer` changed since `pointer_moved` last said so.
     pointer_moved: AtomicBool,
+    /// `State::drag` changed since `drag_moved` last said so.
+    drag_moved: AtomicBool,
     /// The requests waiting for their replies, by id.
     awaiting: Mutex<HashMap<u64, Answer>>,
     rendered: Condvar,
@@ -104,6 +115,8 @@ enum Notice {
     Lost,
     /// The pointer left the window it was over: no input says so.
     Left,
+    /// Files are dragged elsewhere, or no more: no input says so either.
+    Dragged,
 }
 
 /// Apply FACT to STATE: what the evaluator's waits must hear of it.
@@ -127,6 +140,10 @@ fn apply(state: &mut State, fact: Fact) -> Notice {
         Fact::PointerOver { frame, at: None } => {
             if state.pointer.take_if(|(over, _)| *over == frame).is_some() { Notice::Left } else { Notice::Nothing }
         }
+        Fact::FileDrag { frame, over: Some(over) } => { state.drag = Some((frame, over)); Notice::Dragged }
+        Fact::FileDrag { frame, over: None } => {
+            if state.drag.take_if(|(on, _)| *on == frame).is_some() { Notice::Dragged } else { Notice::Nothing }
+        }
         Fact::KeyRepeatTiming(RepeatTiming::Repeat(after)) => { state.key_repeats.repeat(after); Notice::Nothing }
         Fact::KeyRepeatTiming(RepeatTiming::Held(held)) => { state.key_repeats.released(held); Notice::Nothing }
         Fact::WindowSize { frame, width, height } => { state.sizes.insert(frame, (width, height)); Notice::Nothing }
@@ -134,7 +151,7 @@ fn apply(state: &mut State, fact: Fact) -> Notice {
             state.rendered.remove(&frame);
             state.sizes.remove(&frame);
             for monitor in &mut state.monitors { monitor.frames.retain(|on| *on != frame); }
-            Notice::Nothing
+            if state.drag.take_if(|(on, _)| *on == frame).is_some() { Notice::Dragged } else { Notice::Nothing }
         }
         Fact::BrowserDisplay(display) => { state.browser_display = display; Notice::Nothing }
         Fact::Monitors(monitors) => { state.monitors = monitors; Notice::Nothing }
@@ -197,7 +214,9 @@ impl Facts {
         let notice = apply(&mut self.state(), fact);
         if moved { self.pointer_moved.store(true, Ordering::Release); }
         if let Notice::Rendered(_) = notice { self.rendered.notify_all(); }
-        if matches!(notice, Notice::Rendered(_) | Notice::Lost | Notice::Left)
+        // One wake is enough for however many motions come before its look.
+        let dragged = notice == Notice::Dragged && !self.drag_moved.swap(true, Ordering::AcqRel);
+        if (dragged || matches!(notice, Notice::Rendered(_) | Notice::Lost | Notice::Left))
             && let Some(wake) = self.wake.get()
         {
             wake();
@@ -237,6 +256,13 @@ impl Facts {
     /// evaluator's every idle pass.
     pub(crate) fn pointer_moved(&self) -> bool {
         self.pointer_moved.load(Ordering::Relaxed) && self.pointer_moved.swap(false, Ordering::Acquire)
+    }
+
+    pub(crate) fn drag(&self) -> Option<DragOver> { self.state().drag.as_ref().map(|(_, over)| over.clone()) }
+
+    /// Whether files were dragged since the last call, as `pointer_moved`.
+    pub(crate) fn drag_moved(&self) -> bool {
+        self.drag_moved.load(Ordering::Relaxed) && self.drag_moved.swap(false, Ordering::AcqRel)
     }
 
     pub(crate) fn monitors(&self) -> Vec<romacs_display_protocol::Monitor> { self.state().monitors.clone() }
@@ -486,6 +512,30 @@ mod tests {
         kept.take(Fact::PointerOver { frame: 2, at: None });
         assert!(kept.pointer_moved(), "leaving is a move too");
         assert_eq!(kept.pointer(), None);
+    }
+
+    /// Files dragged over a window wake the evaluator once until it looks,
+    /// their leaving too, and a late leave of the window before does nothing.
+    #[test]
+    fn dragged_files_wake_once_for_each_look() {
+        let kept = Facts::default();
+        let wakes = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = wakes.clone();
+        assert!(kept.on_render(Arc::new(move || { counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed); })));
+        let over = |x| DragOver { position: crate::thread_comm::PointerPosition { x, y: 1.0, target_frame_id: 2, root_frame_id: 2 }, files: None };
+        let looked = |told: Vec<(u64, Option<DragOver>)>| {
+            for (frame, over) in told { kept.take(Fact::FileDrag { frame, over }); }
+            (kept.drag_moved(), kept.drag(), wakes.swap(0, std::sync::atomic::Ordering::Relaxed))
+        };
+        assert_eq!(looked(vec![(2, Some(over(1.0))), (2, Some(over(2.0))), (2, Some(over(3.0)))]), (true, Some(over(3.0)), 1));
+        assert_eq!(looked(vec![(1, None)]), (false, Some(over(3.0)), 0));
+        assert_eq!(looked(vec![(2, None), (2, None)]), (true, None, 1));
+        assert_eq!(looked(vec![]), (false, None, 0));
+        assert_eq!(looked(vec![(2, Some(over(4.0)))]), (true, Some(over(4.0)), 1));
+        kept.take(Fact::FrameClosed(1));
+        assert_eq!(looked(vec![]), (false, Some(over(4.0)), 0), "another frame's end");
+        kept.take(Fact::FrameClosed(2));
+        assert_eq!(looked(vec![]), (true, None, 1), "its own");
     }
 
     /// The latest report replaces the last whole; a closed frame leaves

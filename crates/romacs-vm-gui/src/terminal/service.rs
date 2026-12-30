@@ -1,5 +1,5 @@
 //! The GUI session's side of its terminals: implements `romacs_vm::TerminalHost`
-//! over Protocol v4 helper processes with non-blocking attach.
+//! over Protocol v4 or v5 helper processes with non-blocking attach.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
@@ -15,7 +15,7 @@ use romacs_record::{Decoder, Hello, Writer, channel, record};
 use romacs_vm::{
     KITTY_DISAMBIGUATE, KITTY_REPORT_ALL_KEYS, KITTY_REPORT_ALTERNATE, KITTY_REPORT_EVENTS, KITTY_REPORT_TEXT,
     TerminalAttachStatus, TerminalBatch, TerminalCursorShape, TerminalHost, TerminalInputState, TerminalPublication,
-    TerminalSideband,
+    TerminalSideband, TerminalSize,
 };
 
 use crate::host_wait::HostWake;
@@ -170,7 +170,7 @@ fn apply_damage(shared: &Mutex<Shared>, damage: Damage) -> Result<(), ()> {
     let result = projection.apply(damage);
     let mut shared = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     shared.projection = Some(projection);
-    let grids = result?;
+    let (grids, images) = result?;
     if let Some(marks) = state.side.marks.take() {
         shared.marks = marks;
     }
@@ -190,6 +190,7 @@ fn apply_damage(shared: &Mutex<Shared>, damage: Damage) -> Result<(), ()> {
         bell: state.bell,
         clipboard: state.clipboard.clone(),
         sideband: sideband_of(&mut state.side, commands),
+        images,
         grids,
     });
     if base == 0 {
@@ -204,14 +205,15 @@ fn apply_damage(shared: &Mutex<Shared>, damage: Damage) -> Result<(), ()> {
 
 #[derive(Default)]
 struct Reader {
+    version: u16,
     parts: Vec<u8>,
     incoming: Option<Incoming>,
     waiting_reset: bool,
 }
 
 impl Reader {
-    fn feed(&mut self, kind: u16, bytes: &[u8]) -> Result<Option<Damage>, ()> {
-        if self.waiting_reset && matches!(kind, kind::ROWS | kind::COMMIT) {
+    fn feed(&mut self, kind: u16, bytes: &[u8], shared: &Mutex<Shared>) -> Result<Option<Damage>, ()> {
+        if self.waiting_reset && matches!(kind, kind::PIXELS | kind::ROWS | kind::COMMIT) {
             return Ok(None);
         }
         match kind {
@@ -221,13 +223,21 @@ impl Reader {
                 }
                 self.parts.extend_from_slice(bytes);
                 if kind == kind::DAMAGE {
-                    let incoming = Incoming::start(&std::mem::take(&mut self.parts)).map_err(drop)?;
+                    let incoming = Incoming::start(&std::mem::take(&mut self.parts), self.version).map_err(drop)?;
                     if !self.waiting_reset || incoming.resets() {
+                        let guard = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if guard.unacked.is_some() {
+                            return Err(());
+                        }
+                        if let Some(projection) = &guard.projection {
+                            projection.pixel_bytes(incoming.descriptors(), incoming.resets())?;
+                        }
                         self.waiting_reset = false;
                         self.incoming = Some(incoming);
                     }
                 }
             }
+            kind::PIXELS => self.incoming.as_mut().ok_or(())?.pixels(bytes).map_err(drop)?,
             kind::ROWS => self.incoming.as_mut().ok_or(())?.push(bytes).map_err(drop)?,
             kind::COMMIT if bytes.is_empty() => {
                 return self.incoming.take().ok_or(())?.finish().map(Some).map_err(drop);
@@ -238,11 +248,11 @@ impl Reader {
     }
 
     fn handle(&mut self, kind: u16, bytes: &[u8], shared: &Mutex<Shared>, commands: &Commands) -> Result<bool, ()> {
-        if let Ok(published) = self.feed(kind, bytes).and_then(|d| d.map_or(Ok(false), |d| apply_damage(shared, d).map(|()| true))) {
+        if let Ok(published) = self.feed(kind, bytes, shared).and_then(|d| d.map_or(Ok(false), |d| apply_damage(shared, d).map(|()| true))) {
             return Ok(published);
         }
         let already = self.waiting_reset;
-        *self = Self { waiting_reset: true, ..Self::default() };
+        *self = Self { version: self.version, waiting_reset: true, ..Self::default() };
         if already {
             return Ok(false);
         }
@@ -257,8 +267,7 @@ impl Reader {
 fn handshake(
     control: &UnixStream,
     pty: Option<OwnedFd>,
-    columns: u16,
-    rows: u16,
+    size: TerminalSize,
 ) -> Result<(UnixStream, Decoder, u16), String> {
     let (ours, theirs) = UnixStream::pair().map_err(|e| format!("Terminal socket pair failed: {e}"))?;
     channel::send_all(control, b"c", &[theirs.as_fd()]).map_err(|e| format!("Terminal helper control send failed: {e}"))?;
@@ -293,7 +302,7 @@ fn handshake(
         .map_err(|e| format!("Incompatible terminal helper protocol: {e}"))?;
     ours.set_read_timeout(None).map_err(|e| format!("Terminal socket config failed: {e}"))?;
     let mut open = Vec::new();
-    record::encode(0, proto::CLASS, kind::OPEN, &Writer::default().u16(columns).u16(rows).finish(), &mut open);
+    record::encode(0, proto::CLASS, kind::OPEN, &super::commands::open(size, version), &mut open);
     let master: Vec<_> = pty.iter().map(AsFd::as_fd).collect();
     channel::send_all(&ours, &open, &master).map_err(|e| format!("Terminal open send failed: {e}"))?;
     drop(pty);
@@ -304,13 +313,13 @@ fn spawn_session_reader(
     id: u64,
     control: UnixStream,
     pty: Option<OwnedFd>,
-    size: (u16, u16),
+    size: TerminalSize,
     shared: Arc<Mutex<Shared>>,
     pending: PendingSessions,
     commands: Commands,
 ) -> std::io::Result<()> {
     std::thread::Builder::new().name(format!("term-read-{id}")).spawn(move || {
-        let (stream, mut decoder, version) = match handshake(&control, pty, size.0, size.1) {
+        let (stream, mut decoder, version) = match handshake(&control, pty, size) {
             Ok(connected) => connected,
             Err(err) => {
                 commands.fail();
@@ -323,8 +332,8 @@ fn spawn_session_reader(
             guard.version = version;
             guard.attach_state = TerminalAttachStatus::Connected;
             drop(guard);
-            commands.connect(writer_stream);
-            read_loop(id, &stream, &mut decoder, &shared, &pending, &commands);
+            commands.connect(writer_stream, version);
+            read_loop(id, &stream, &mut decoder, &shared, &pending, &commands, version);
             let _ = stream.shutdown(std::net::Shutdown::Both);
             drop(stream);
         } else {
@@ -344,8 +353,9 @@ fn read_loop(
     shared: &Mutex<Shared>,
     pending: &PendingSessions,
     commands: &Commands,
+    version: u16,
 ) {
-    let (mut buffer, mut reader) = (vec![0u8; 1 << 16], Reader::default());
+    let (mut buffer, mut reader) = (vec![0u8; 1 << 16], Reader { version, ..Reader::default() });
     'read: loop {
         loop {
             match decoder.pop() {
@@ -408,7 +418,7 @@ fn default_program() -> std::path::PathBuf {
     host.unwrap_or(own)
 }
 
-/// The session's terminals, each backed by a Protocol v4 helper process.
+/// The session's terminals, each backed by a terminal helper process.
 pub struct Service {
     sessions: HashMap<u64, Session>,
     next_id: u64,
@@ -460,7 +470,8 @@ impl Service {
     }
 
     /// Non-blocking attach: starts handshake and reading on the session thread.
-    fn attach(&mut self, control: UnixStream, pty: Option<OwnedFd>, columns: u16, rows: u16, child: Option<Owned>) -> Result<u64, String> {
+    fn attach(&mut self, control: UnixStream, pty: Option<OwnedFd>, size: TerminalSize, child: Option<Owned>) -> Result<u64, String> {
+        let TerminalSize { columns, rows, .. } = size;
         romacs_vm::check_terminal_size(columns, rows)?;
         let id = self.next_id.checked_add(1).ok_or("Terminal session identifiers exhausted")?;
         let state = State { columns, rows, running: true, ..State::default() };
@@ -474,7 +485,7 @@ impl Service {
             gone: false,
             fulls: 0,
             deltas: 0,
-            version: proto::VERSION,
+            version: 0,
             attach_state: TerminalAttachStatus::Pending,
             attach_error: None,
         }));
@@ -486,7 +497,7 @@ impl Service {
                 return Err(e.to_string());
             }
         };
-        if let Err(e) = spawn_session_reader(id, reader_control, pty, (columns, rows), shared.clone(), self.pending.clone(), commands.clone()) {
+        if let Err(e) = spawn_session_reader(id, reader_control, pty, size, shared.clone(), self.pending.clone(), commands.clone()) {
             commands.fail();
             return Err(e.to_string());
         }
@@ -508,8 +519,9 @@ impl Service {
 }
 
 impl TerminalHost for Service {
-    fn create(&mut self, shell: &str, directory: &str, columns: u16, rows: u16) -> Result<u64, String> {
+    fn create(&mut self, shell: &str, directory: &str, size: TerminalSize) -> Result<u64, String> {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let TerminalSize { columns, rows, .. } = size;
         romacs_vm::check_terminal_size(columns, rows)?;
         let env = romacs_vm::host::inherited_env()
             .into_iter()
@@ -526,11 +538,11 @@ impl TerminalHost for Service {
         };
         let mut child = spawn::spawn(&spec).map_err(|e| format!("Cannot start the terminal's helper {}: {e}", self.program.display()))?;
         let control = UnixStream::from(child.fds.remove(0));
-        self.attach(control, None, columns, rows, Some(Owned(Some(child))))
+        self.attach(control, None, size, Some(Owned(Some(child))))
     }
 
-    fn adopt(&mut self, control: OwnedFd, pty: Option<OwnedFd>, columns: u16, rows: u16) -> Result<u64, String> {
-        self.attach(UnixStream::from(control), pty, columns, rows, None)
+    fn adopt(&mut self, control: OwnedFd, pty: Option<OwnedFd>, size: TerminalSize) -> Result<u64, String> {
+        self.attach(UnixStream::from(control), pty, size, None)
     }
 
     fn send(&mut self, session: u64, bytes: &[u8]) -> Result<(), String> {
@@ -541,13 +553,13 @@ impl TerminalHost for Service {
         self.session(session)?.send_input(Some((alternate, screen_gen)), bytes)
     }
 
-    fn resize(&mut self, session: u64, columns: u16, rows: u16) -> Result<(), String> {
-        romacs_vm::check_terminal_size(columns, rows)?;
+    fn resize(&mut self, session: u64, size: TerminalSize) -> Result<(), String> {
+        romacs_vm::check_terminal_size(size.columns, size.rows)?;
         let session = self.session(session)?;
         if !session.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).state.running {
             return Ok(());
         }
-        session.commands.send(kind::OPEN, Writer::default().u16(columns).u16(rows).finish())
+        session.commands.resize(size)
     }
 
     fn input_state(&mut self, session: u64) -> Result<TerminalInputState, String> {
@@ -591,7 +603,8 @@ impl TerminalHost for Service {
     }
 
     fn helper_version(&mut self, session: u64) -> Option<u16> {
-        Some(self.sessions.get(&session)?.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).version)
+        let version = self.sessions.get(&session)?.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).version;
+        (version != 0).then_some(version)
     }
 
     fn attach_error(&mut self, session: u64) -> Option<String> {

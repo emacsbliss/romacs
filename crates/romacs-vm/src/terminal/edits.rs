@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use crate::annotations::AnnotatedBuffer;
 use crate::coordinates::ByteOffset;
+use super::images::{TerminalImageCell, TerminalImages};
 use super::sideband::{TerminalLinkRun, TerminalSideband};
 use super::style::{TerminalCursorShape, TerminalPalette, TerminalStyleRun};
 
@@ -32,6 +33,7 @@ pub struct TerminalBatch {
     pub bell: u64,
     pub clipboard: Option<String>,
     pub sideband: TerminalSideband,
+    pub images: TerminalImages,
     pub grids: Vec<TerminalDelta>,
 }
 
@@ -52,11 +54,13 @@ impl TerminalBatch {
             bell: 0,
             clipboard: None,
             sideband: TerminalSideband::default(),
+            images: TerminalImages::default(),
             grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 0..0, text: text.into() }],
                 keep_styles: 0..0,
                 styles: Vec::new(),
                 links: Vec::new(),
+                images: Vec::new(),
                 cursor_byte,
                 screen_start_byte,
                 alternate_screen: false,
@@ -81,6 +85,8 @@ pub struct TerminalDelta {
     pub styles: Vec<TerminalStyleRun>,
     /// Hyperlinks from `keep_styles.len()` on, in the new transcript's coordinates.
     pub links: Vec<TerminalLinkRun>,
+    /// Image cells from `keep_styles.len()` on, likewise, in byte order.
+    pub images: Vec<TerminalImageCell>,
     pub cursor_byte: usize,
     pub screen_start_byte: usize,
     pub alternate_screen: bool,
@@ -116,6 +122,14 @@ impl TerminalDelta {
         {
             return Err("Invalid terminal coordinates".into());
         }
+        if !self.keep_styles.is_empty() {
+            let tail = if self.keep_styles.start == 0 { &self.edits[..] } else {
+                let Some((head, tail)) = self.edits.split_first() else { return Err("Missing history trim".into()) };
+                if head.bytes != (0..self.keep_styles.start) || !head.text.is_empty() { return Err("Invalid history trim".into()); }
+                tail
+            };
+            if tail.first().is_some_and(|edit| edit.bytes.start < self.keep_styles.end) { return Err("Edited retained history".into()); }
+        }
         self.validate_positions(text)?;
         Ok(len)
     }
@@ -144,6 +158,14 @@ impl TerminalDelta {
             positions.check(run.bytes.end)?;
             end = run.bytes.end;
         }
+        positions = Positions::new(&self.edits, text);
+        end = self.keep_styles.len();
+        for cell in &self.images {
+            if cell.byte < end || positions.byte(cell.byte) != Some(b' ') {
+                return Err("Invalid terminal image placeholder".into());
+            }
+            end = cell.byte + 1;
+        }
         Ok(())
     }
 }
@@ -164,23 +186,30 @@ impl<'a> Positions<'a> {
         Self { text, edits, next, old: 0, new: 0 }
     }
 
-    fn check(&mut self, at: usize) -> Result<(), String> {
+    /// Advance through the splices until AT lies in an insertion or the
+    /// unchanged bytes before the next edit. At a boundary, prefer the right.
+    fn inserted(&mut self, at: usize) -> Option<(&'a str, usize)> {
         while let Some(edit) = self.next {
-            let start = self.new + edit.bytes.start - self.old;
-            if at < start {
-                break;
-            }
+            let start = self.new + (edit.bytes.start - self.old);
+            if at < start { break; }
             let end = start + edit.text.len();
-            if at <= end {
-                return edit
-                    .text
-                    .is_char_boundary(at - start)
-                    .then_some(())
-                    .ok_or_else(|| "Terminal coordinate splits a character".into());
-            }
+            if at < end { return Some((&edit.text, at - start)); }
             (self.old, self.new) = (edit.bytes.end, end);
             self.next = self.edits.next();
         }
-        self.text.char_of_byte(ByteOffset(self.old + at - self.new)).map(drop)
+        None
+    }
+
+    fn byte(&mut self, at: usize) -> Option<u8> {
+        if let Some((text, index)) = self.inserted(at) { return text.as_bytes().get(index).copied(); }
+        self.text.byte_at(self.old.checked_add(at - self.new)?)
+    }
+
+    fn check(&mut self, at: usize) -> Result<(), String> {
+        if let Some((text, index)) = self.inserted(at) {
+            return text.is_char_boundary(index).then_some(()).ok_or_else(|| "Terminal coordinate splits a character".into());
+        }
+        let old = self.old.checked_add(at - self.new).ok_or("Invalid terminal coordinate")?;
+        self.text.char_of_byte(ByteOffset(old)).map(drop)
     }
 }

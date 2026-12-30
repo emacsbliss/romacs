@@ -19,9 +19,9 @@ use crate::{BoxStep, CursorRect, Glyphs, Metrics, Shown, advance, box_step, colo
             glyph, ink, publish_selected_glyph, px, relief_strips, set_glyph_box_edges, settle_row,
             shows_glyphs, tree};
 use romacs_display_protocol::{BoxVerticalEdges as Edges, CharCell, Color, FaceId, FrameGlyphBuffer,
-                              FrameGlyphBuilder, ImageId, ImageSourceRect, Px, Rect, StretchLook, SurfaceId};
+                              FrameGlyphBuilder, ImageId, Px, Rect, StretchLook, SurfaceId};
 use romacs_font::FontResolver;
-use romacs_layout_input::{Face, InlineImage, LineWrap, PointPlace, Row, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{Face, InlineImage, LineWrap, PointPlace, Row, Sides, Stretch, WindowEnd, WindowSnapshot};
 
 /// Position on the row under construction. X includes the inset X0 and
 /// excludes CONTINUED, the width of earlier rows of this line. CUT is
@@ -64,7 +64,7 @@ struct Ink {
     first: usize,
     settle: bool,
     baseline: Baseline,
-    images: Vec<(usize, f32)>,
+    images: Vec<ink::Mark>,
     box_open: bool,
     inside: usize,
     cluster_rise: (f32, f32),
@@ -73,7 +73,7 @@ struct Ink {
 impl Ink {
     fn mark_stretch(&mut self, mark: usize, item: &Character<'_>) {
         if matches!(item.shown, Shown::Stretch(romacs_layout_input::StretchWidth::Sized { .. })) {
-            self.images.push((mark, item.ascent));
+            self.images.push(ink::Mark { at: mark, ascent: item.ascent, fit_cell: false });
         }
     }
 }
@@ -207,11 +207,6 @@ impl Walk<'_> {
         }
         true
     }
-}
-
-/// An image's height is its own, and so is a stretch's of a given one.
-fn own_height(shown: &Shown) -> bool {
-    matches!(shown, Shown::Image(_) | Shown::Stretch(StretchWidth::Sized { .. }))
 }
 
 /// A glyph's ascent and height with the window's room above and below it.
@@ -409,7 +404,7 @@ struct Character<'s> {
 
 impl Character<'_> {
     fn baseline(&self) -> Option<f32> {
-        (!matches!(self.shown, Shown::Image(_))).then_some(self.ascent)
+        (!matches!(self.shown, Shown::Image(i) if !i.fit_cell)).then_some(self.ascent)
     }
 }
 
@@ -426,11 +421,12 @@ impl Walk<'_> {
             None => shown_at(&snapshot.text, (byte, ch), stretch.map(|s| s.width.inside(self.sides)), &mut self.ink.inside, frame, id, cell),
         };
         let (ascent, height) = match &shown {
+            Shown::Image(i) if i.fit_cell => (ascent, height),
             Shown::Image(i) => (px::signed(i.ascent), px::signed(i.ascent + i.descent)),
             _ if escaped(&snapshot.text, byte, ch) => (ascent, height),
             _ => shown_rise(frame, id, (&snapshot.text.utf8, byte, ch), &shown, (ascent, height), &mut self.ink.cluster_rise),
         };
-        let (ascent, height) = if own_height(&shown) { (ascent, height) } else { roomy(snapshot, (ascent, height)) };
+        let (ascent, height) = if shown.own_height() { (ascent, height) } else { roomy(snapshot, (ascent, height)) };
         let opening = !self.ink.box_open;
         let step = if self.breaks.boxes {
             box_step(&snapshot.faces, &snapshot.text, (0, index), (byte, ch), shows_glyphs(&shown), self.ink.box_open, false)
@@ -482,7 +478,7 @@ impl Walk<'_> {
         let (ascent, height, ..) = self.metrics[item.index];
         self.ink.baseline.meet(item.baseline(), (item.ascent, item.height) != (ascent, height));
         let visible = pen.drawing && chrome.area.height > 0.0 && pen.y < chrome.area.height
-            && (pen.y + item.height > 0.0 || item.stretch.is_some_and(|s| s.tree.is_some())) && pen.x - pen.shift < self.ends.inner;
+            && (pen.y + item.height > 0.0 || item.shown.fits_cell() || item.stretch.is_some_and(|s| s.tree.is_some())) && pen.x - pen.shift < self.ends.inner;
         if truncate && pen.x + total > self.ends.last_x + pen.shift && item.shown.truncates(Px(pen.x) == Px(pen.x0)) {
             if visible && chrome.snapshot.chrome.right_fringe == 0 {
                 glyph(frame, self.special, chrome.area.x + pen.x - pen.shift, chrome.area.y + pen.y, self.metrics[0], FaceId::new(chrome.face_base));
@@ -493,7 +489,7 @@ impl Walk<'_> {
             pen.x += item.free.0;
             let x = pen.x;
             let panned = matches!(item.shown, Shown::Image(image) if image.image != 0) && x + width > pen.x0 + pen.shift;
-            let sized = own_height(&item.shown) && Px(x) == Px(self.pen.x0 + self.pen.shift);
+            let sized = item.shown.own_height() && Px(x) == Px(self.pen.x0 + self.pen.shift);
             self.paint(frame, resolver, item, width, visible && (panned || sized || self.in_from_left(x, width)), at_point);
             if !matches!(item.shown, Shown::Stretch(_)) || width > 0.0 { self.pen.hpos += 1; }
             self.pen.x += width + item.free.1;
@@ -568,7 +564,7 @@ impl Walk<'_> {
         let in_view = self.in_from_left(x, if inside { cursor } else { width });
         let mark = self.left_mark();
         let (_, height, cell, _) = self.metrics[0];
-        self.cursor.own = own_height(&item.shown) && (in_view || mark == 0.0);
+        self.cursor.own = item.shown.own_height() && (in_view || mark == 0.0);
         self.cursor.rect = Some(if !in_view && mark > 0.0 {
             (pen.x0, pen.y, mark, height, AT_ROW_TOP, Some(CharCell { x: pen.x0, width: mark, byte: None }), false)
         } else {
@@ -595,7 +591,7 @@ impl Walk<'_> {
             Shown::Tab | Shown::Stretch(_) => {
                 let tab = matches!(item.shown, Shown::Tab);
                 // One with a height of its own makes its row as high, however narrow.
-                if visible && (tab || own_height(&item.shown) || width > 0.0) {
+                if visible && (tab || item.shown.own_height() || width > 0.0) {
                     self.ink.mark_stretch(mark, item);
                     self.stretch(frame, item, width);
                 }
@@ -609,9 +605,9 @@ impl Walk<'_> {
                     // What is over the room right of the line.
                     let over = if self.sides.right > 0 { (pen.x - pen.shift + width - self.ends.inner).max(0.0) } else { 0.0 };
                     let slot = Rect::new(self.chrome.area.x - pen.shift + pen.x + cut, self.chrome.area.y + pen.y, width - cut - over, item.height);
-                    paint_image(frame, &ink::crop_image(*image, (cut, over)), slot, &self.chrome.snapshot.faces[item.index], item.id);
+                    paint_image(frame, &ink::fit(*image, (width, item.height), (cut, over)), slot, &self.chrome.snapshot.faces[item.index], item.id);
                     // The slot and every component of the image move together.
-                    self.ink.images.extend((mark..frame.rows.len()).map(|at| (at, item.ascent)));
+                    self.ink.images.extend((mark..frame.rows.len()).map(|at| ink::Mark { at, ascent: item.ascent, fit_cell: image.fit_cell }));
                 }
                 width
             }
@@ -628,7 +624,7 @@ impl Walk<'_> {
             self.ink.settle |= shows_glyphs(&item.shown) && item.step.top > 0.0;
             if self.cursor.first_in_view == Some(pen.start) {
                 self.cursor.first_in_view = None;
-                self.cursor.own = own_height(&item.shown);
+                self.cursor.own = item.shown.own_height();
                 if let Some(rect) = self.cursor.rect.as_mut() {
                     let cell = CharCell { x: pen.x - pen.shift, width: cursor, byte };
                     (rect.4, rect.5) = (item.ascent, shows_glyphs(&item.shown).then_some(cell));
@@ -709,17 +705,15 @@ impl Walk<'_> {
 
 /// The slot in the face's background, then its image, native surface or
 /// failed-image outline, and any relief around the slice.
-fn paint_image(frame: &mut FrameGlyphBuilder<'_>, image: &InlineImage, slot: Rect, face: &Face, id: FaceId) {
+fn paint_image(frame: &mut FrameGlyphBuilder<'_>, fitted: &ink::Fitted, slot: Rect, face: &Face, id: FaceId) {
     frame.add_stretch((slot.x, slot.y, frame.slot_row(slot.y)), (slot.width, slot.height), color(face.background), id, StretchLook::default());
-    let (sx, sy, sw, sh) = image.source;
+    let image = &fitted.image;
     let (left, top) = (slot.x + px::signed(image.body_x), slot.y + px::signed(image.body_y));
-    let (width, height) = (px::signed(sw), px::signed(sh));
+    let (width, height) = fitted.size;
     if image.image != 0 {
-        let full_width = px::signed(image.full.0.max(1));
-        let full_height = px::signed(image.full.1.max(1));
-        let source = ImageSourceRect::new(px::signed(sx) / full_width, px::signed(sy) / full_height, width / full_width, height / full_height)
-            .unwrap_or(ImageSourceRect::FULL);
-        frame.add_image((ImageId::new(image.image), source), (left, top, frame.slot_row(top)), (width, height), slot, id);
+        if let Some(source) = fitted.source {
+            frame.add_image((ImageId::new(image.image), source), (left, top, frame.slot_row(top)), (width, height), slot, id);
+        }
     } else if image.surface != 0 {
         frame.add_surface((SurfaceId::new(image.surface), image.presentation), (left, top, frame.slot_row(top)), (width, height), id);
     } else {

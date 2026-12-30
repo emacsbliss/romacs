@@ -2,13 +2,18 @@
 //! press names the presentation it was made on: read after a slow command, it
 //! may be on rows that are gone.
 use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, PlacedWindowSnapshot};
-use romacs_vm::{CommandEvent, HostEvent};
+use romacs_vm::{CommandEvent, FilesOver, HostEvent, PointerAction};
+use crate::panes::{Area, Panes};
+use romacs_display_runtime::input_bridge::DragOver;
 use romacs_display_runtime::thread_comm::{InputEvent, PointerTarget};
 
 /// The panels of the frames on screen, each last painted text's first
-/// presentation.
+/// presentation, and the panes files can be let go on.
 #[derive(Default)]
-pub struct Panels(Vec<Panel>);
+pub struct Panels {
+    texts: Vec<Panel>,
+    panes: Panes,
+}
 
 struct Panel {
     root: u64,
@@ -20,35 +25,47 @@ struct Panel {
 impl Panels {
     /// FRAME is painted as PRESENTATION.
     pub fn painted(&mut self, frame: &FrameSnapshot, presentation: u64) {
-        let before = std::mem::take(&mut self.0);
+        self.panes.painted(frame, presentation);
+        let before = std::mem::take(&mut self.texts);
         let of_frame = |child: &ChildFrameSnapshot| {
             let since = before.iter().find(|panel| panel.frame == child.id && same_text(&panel.windows, &child.windows))
                 .map_or(presentation, |panel| panel.since);
             Panel { root: frame.id, frame: child.id, since, windows: child.windows.clone() }
         };
-        self.0 = frame.children.iter().map(of_frame).collect();
-        self.0.extend(before.into_iter().filter(|panel| panel.root != frame.id));
+        self.texts = frame.children.iter().map(of_frame).collect();
+        self.texts.extend(before.into_iter().filter(|panel| panel.root != frame.id));
     }
 
     /// READ, what EVENT stands for, told whether the panel it is on has
-    /// shown other text since the presentation it was made on.
+    /// shown other text since the presentation it was made on, and files
+    /// told the pane they were let go on.
     pub fn dated(&self, event: &InputEvent, mut read: HostEvent) -> HostEvent {
         if let HostEvent::Key(CommandEvent::Pointer(pointer)) | HostEvent::NativeKey(CommandEvent::Pointer(pointer), _) = &mut read
-            && let Some(panel) = &mut pointer.panel
-            && let Some(made) = presentation(event)
+            && let Some((frame, made)) = made_on(event)
         {
-            panel.replaced = self.0.iter().any(|shown| shown.frame == panel.frame && made < shown.since);
+            if let PointerAction::LetGo { pane, .. } = &mut pointer.action { *pane = self.panes.at_since(frame, (pointer.x, pointer.y), made); }
+            if let Some(panel) = &mut pointer.panel {
+                panel.replaced = self.texts.iter().any(|shown| shown.frame == panel.frame && made < shown.since);
+            }
         }
         read
     }
+
+    /// The pane files are dragged OVER, and all of its place.
+    #[must_use]
+    pub fn dragged(&self, over: DragOver) -> (FilesOver, Option<Area>) {
+        let at = |pixel: f32| romacs_display_protocol::px::whole(pixel.trunc());
+        let (pane, area) = self.panes.at(over.position.target_frame_id, (at(over.position.x), at(over.position.y)));
+        (FilesOver { pane, files: over.files.unwrap_or_default() }, area)
+    }
 }
 
-/// The presentation a pointer EVENT was made on.
-fn presentation(event: &InputEvent) -> Option<u64> {
+/// The frame a pointer EVENT was made on, and its presentation then.
+fn made_on(event: &InputEvent) -> Option<(u64, u64)> {
     match event {
-        InputEvent::Tracked { event, .. } => presentation(event),
+        InputEvent::Tracked { event, .. } => made_on(event),
         InputEvent::PositionedPointer(input) => match input.target {
-            PointerTarget::Presented { presentation } => Some(presentation),
+            PointerTarget::Presented { presentation } => Some((input.position.target_frame_id, presentation)),
             PointerTarget::Unpresented => None,
         },
         _ => None,

@@ -230,7 +230,7 @@ pub(super) fn pointer_delivery(event: &InputEvent) -> Option<romacs_display_prot
 fn is_pointer_action(event: &InputEvent) -> bool {
     matches!(
         event,
-        InputEvent::PositionedPointer(PositionedPointerInput { action: PointerAction::Button { .. } | PointerAction::Scroll { .. }, .. })
+        InputEvent::PositionedPointer(PositionedPointerInput { action: PointerAction::Button { .. } | PointerAction::Scroll { .. } | PointerAction::Drop(_), .. })
     )
 }
 

@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Plant defects in Lisp, each alone in a temporary worktree, and say which ERT catches.
+
+    tools/plant-check PLANTS.json
+    tools/plant-check --plant-file lisp/a.el --original '(max 1 x)' --mutated 'x' --file test/romacs/lisp/a-tests.el
+
+PLANTS.json is a list of objects, all their paths from the root:
+
+    {"id": "P01", "file": "lisp/a.el", "original": "(max 1 x)", "mutated": "x",
+     "tests": {"file": "test/romacs/lisp/a-tests.el"}}
+
+`tests' takes `file', `module' or `related', each a name or a list of names.
+`original' is exact text its file holds once; an empty `mutated' deletes it.
+The plants are put on the commit --rev, never on uncommitted work, and your
+checkout is not written. The host is a prebuilt one for that commit.
+
+Outcomes, which tools/lib/plant_runner.py defines: killed, killed_error,
+survived, error_load, invalid. Exit 0 when every plant is caught, by an
+assertion or an error, 1 when one survives, 2 when one has no verdict or nothing could run.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'lib'))
+import plant_runner as runner  # noqa: E402
+
+
+def arguments(argv):
+    parser = argparse.ArgumentParser(prog='tools/plant-check', description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('plants', nargs='?', type=Path, help='the JSON list; - reads it from stdin')
+    parser.add_argument('--id', default='plant', help='the name of a plant given by options')
+    parser.add_argument('--plant-file', help='the file of a plant given by options')
+    parser.add_argument('--original', help='its text now')
+    parser.add_argument('--mutated', help='its text with the defect')
+    for selector in runner.SELECTORS:
+        parser.add_argument(f'--{selector}', action='append', help='the tests that judge it, as in tools/test ert')
+    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument('--rev', default='HEAD', help='the commit to plant in')
+    parser.add_argument('--binary', default=os.environ.get('ROMACS_TEST_BINARY'), help='the prebuilt host (ROMACS_TEST_BINARY)')
+    parser.add_argument('--timeout', type=float, default=300.0, help='seconds for each test file')
+    parser.add_argument('--tmp', type=Path, default=Path('/var/tmp'),
+                        help='where the worktree and its world go, some hundreds of MB: keep it off a /tmp in memory')
+    parser.add_argument('--json', action='store_true', help='write one JSON document to stdout, the table to stderr')
+    return parser.parse_args(argv)
+
+
+def requested(args):
+    """The plants ARGS name, by a list or by options."""
+    single = {'file': args.plant_file, 'original': args.original, 'mutated': args.mutated}
+    tests = {key: getattr(args, key) for key in runner.SELECTORS if getattr(args, key)}
+    if args.plants is None:
+        return runner.plants([{'id': args.id, 'tests': tests, **single}])
+    if tests or any(value is not None for value in single.values()):
+        raise runner.SpecError('give a plant list or one plant by options, not both')
+    text = sys.stdin.read() if str(args.plants) == '-' else args.plants.read_text(encoding='utf-8')
+    return runner.plants(json.loads(text))
+
+
+def host(named):
+    """The host's absolute path."""
+    binary = Path(named or '').expanduser().resolve()
+    if not named or not binary.is_file() or not os.access(binary, os.X_OK):
+        raise runner.SpecError('no prebuilt host: name its executable with --binary or ROMACS_TEST_BINARY')
+    return binary
+
+
+def stopped(number, _frame):
+    raise SystemExit(128 + number)
+
+
+def main(argv):
+    args = arguments(argv)
+    table = sys.stderr if args.json else sys.stdout
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, stopped)  # So the worktree is removed.
+    try:
+        found, binary = requested(args), host(args.binary)
+        commit = runner.git(args.root, 'rev-parse', '--verify', f'{args.rev}^{{commit}}')
+        if runner.git(args.root, 'status', '--porcelain'):
+            print(f'plant-check: uncommitted changes are not under test, only {commit[:12]}', file=sys.stderr)
+        results, controls = runner.check_all(
+            args.root, commit, found, args.tmp, lambda *run: runner.ert(binary, args.timeout, *run),
+            lambda result: print(runner.row(result), file=table, flush=True))
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f'plant-check: {error}', file=sys.stderr)
+        return 2
+    print(runner.summary(results), file=table)
+    if args.json:
+        print(json.dumps(runner.document(results, controls, commit, binary), indent=1))
+    return runner.exit_code(results)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

@@ -568,15 +568,6 @@ argument ALL, what every turn of the session did."
   (interactive nil romacs-agent-log-mode)
   (romacs-agent-tools--cancel-resume (romacs-agent-menu--session) "cancelled by hand"))
 
-(defun romacs-agent-menu--link (file)
-  "Put a link to FILE at the composer's end, the chat's current."
-  (romacs-agent-log--edit-draft
-   (lambda ()
-     (goto-char (point-max))
-     (unless (or (= (point) romacs-agent-log--input) (memq (char-before) '(?\s ?\n))) (insert " "))
-     (insert (romacs-agent-log-images-link file)))
-   :show 'open))
-
 (defun romacs-agent-chat-attach (&optional ask)
   "Link a file in the composer, [image](PATH) for an image: the agent
 reads it where it is, and the chat shows it.  Interactively the
@@ -595,7 +586,7 @@ session takes no commands from here, read a file name with media previews."
            (cwd (and (romacs-agent-log--commands-p) (romacs-agent-cwd romacs-agent-log--session)))
            (dir (file-name-as-directory
                  (if (and cwd (not (file-remote-p cwd)) (file-directory-p cwd)) cwd default-directory))))
-      (romacs-agent-menu--link (expand-file-name (read-file-name "Attach file: " dir nil t) dir)))))
+      (romacs-agent-log--link-files (list (expand-file-name (read-file-name "Attach file: " dir nil t) dir))))))
 
 (defun romacs-agent-menu--links-label ()
   "The view menu entry for Markdown link display."
