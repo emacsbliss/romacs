@@ -109,7 +109,7 @@ It inherits from `minibuffer-local-map'."
 (defun romacs-complete--reader-compute (input)
   "Compute INPUT using the current reader's table and selection policy."
   (romacs-complete--compute input minibuffer-completion-table minibuffer-completion-predicate
-                            (romacs-complete--default) minibuffer--require-match
+                            #'romacs-complete--default minibuffer--require-match
                             romacs-complete--metadata minibuffer-history-variable))
 
 (defvar-local romacs-complete--late nil

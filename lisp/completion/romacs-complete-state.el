@@ -528,6 +528,7 @@ For FILE completion filter ignored names first and prefer FIELD's directory."
 (defun romacs-complete--compute (input table pred default rm &optional metadata history)
   "Return completion state for INPUT in the source buffer.
 Use TABLE, PRED, DEFAULT and require-match RM.  Reuse METADATA if supplied.
+DEFAULT can be a function, called after matching, as a table may set it then.
 HISTORY is the reader's history variable, absent outside a reader.
 Bind `completion-extra-properties' here and when preparing visible rows."
   (pcase-let* ((`(,str . ,pt) input)
@@ -537,6 +538,7 @@ Bind `completion-extra-properties' here and when preparing visible rows."
                (file (eq 'file (romacs-complete--metadata-get 'category)))
                (romacs-complete--presorted nil)
                (`(,all ,base ,hilit) (romacs-complete--completions str pt table pred field history))
+               (default (if (functionp default) (funcall default) default))
                (romacs-complete--base base)
                (`(,candidates ,groups ,titles) (romacs-complete--order-candidates all field file default table))
                (missing (and default (equal str "") (not (member default candidates))))
