@@ -49,7 +49,12 @@
 (declare-function smie-config-set-indent "smie" ())
 (declare-function smie-config-show-indent "smie" (&optional arg))
 
+(autoload 'romacs-link-copy "romacs-link-commands" nil t)
+(autoload 'romacs-link-backlinks "romacs-link-commands" nil t)
+
 (defvaralias 'romacs-menus-org-map 'org-mode-map)
+(keymap-set org-mode-map "C-x M-l" #'romacs-link-copy)
+(keymap-set org-mode-map "C-x M-b" #'romacs-link-backlinks)
 
 (keymap-popup-annotate org-mode-map
   :description "Org" :exit-key "C-g"
@@ -67,6 +72,8 @@
   org-set-tags-command "Set tags"
   :group "Links & Attach"
   org-insert-link "Insert link"
+  romacs-link-copy "Copy link here"
+  romacs-link-backlinks "Backlinks"
   org-open-at-point "Open link"
   org-link-preview "Preview images"
   org-attach "Manage attachments"

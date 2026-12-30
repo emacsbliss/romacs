@@ -7,6 +7,8 @@
 
 ;;; Code:
 
+(autoload 'romacs-link-copy "romacs-link-commands" nil t)
+(autoload 'romacs-link-backlinks "romacs-link-commands" nil t)
 (require 'subr-x)
 (require 'romacs-agent-research)
 (require 'romacs-agent-research-org)
@@ -54,6 +56,18 @@
              (replace-regexp-in-string "[\n\r]+" " " (plist-get item :excerpt))
              'romacs-research-id id))))
 
+(defun romacs-agent-research-link-here ()
+  "Cite the displayed entry or the result row containing point."
+  (when (derived-mode-p 'romacs-agent-research-mode)
+    (let* ((page romacs-agent-research-view--page)
+           (id (get-text-property (pos-bol) 'romacs-research-id))
+           (item (if (plist-get page :id) page
+                   (seq-find (lambda (row) (equal (plist-get row :id) id))
+                             (plist-get page :items)))))
+      (when item
+        (cons (concat "research:" (plist-get item :id))
+              (truncate-string-to-width (or (plist-get item :excerpt) (plist-get item :text) "") 80 nil nil "…"))))))
+
 (defun romacs-agent-research-view--entry (page)
   (let ((harness (plist-get page :harness))
         (session (plist-get page :session))
@@ -72,6 +86,7 @@
   (romacs-key-hints
    (append (when (text-property-not-all 0 (length body) 'romacs-research-id nil body)
              '((romacs-agent-research-open . "Open")))
+           '((romacs-link-copy . "Copy link") (romacs-link-backlinks . "Backlinks"))
            (when (or (plist-get page :cursor) (plist-get page :nextOffset))
              '((romacs-agent-research-next . "More")))
            (when romacs-agent-research-view--cwd
@@ -297,6 +312,7 @@
 
 (defvar-keymap romacs-agent-research-mode-map
   :doc "Keys for browsing and updating the project research journal."
+  "C-x M-l" #'romacs-link-copy "C-x M-b" #'romacs-link-backlinks
   "RET" #'romacs-agent-research-open
   "/" #'romacs-agent-research-filter
   "h" #'romacs-agent-research-history

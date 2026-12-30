@@ -7,9 +7,27 @@
 
 ;;; Code:
 
+(require 'romacs-link-commands)
 (require 'gnosis-db)
 (autoload 'gnosis-org-plain "gnosis-org")
 (autoload 'gnosis-export--insert-themata "gnosis-export-import")
+
+(defvar-local gnosis-card--citation nil "Link and prompt of this read-only card.")
+(defvar gnosis-review--state)
+(declare-function gnosis-review-state-remaining "gnosis-review" (state))
+(declare-function gnosis-dashboard--row-id "gnosis-dashboard-core" ())
+
+(defun gnosis-card-link-here ()
+  "Return a citation to the card shown.  Never read an answer in review."
+  (or gnosis-card--citation
+      (when-let* ((state (bound-and-true-p gnosis-review--state))
+                  (id (car (gnosis-review-state-remaining state)))
+                  ((integerp id)))
+        (cons (format "card:%d" id) "Card in review"))
+      (when-let* (((derived-mode-p 'gnosis-dashboard-themata-mode))
+                  (id (gnosis-dashboard--row-id))
+                  (cells (plist-get (romacs-list-row) :cells)))
+        (cons (format "card:%d" id) (gnosis-org-plain (aref cells 1))))))
 
 (defun gnosis-card-id (id)
   "Validate canonical decimal string ID and return its SQLite integer."
@@ -66,7 +84,8 @@ database yet."
       (insert text)
       (goto-char (point-min))
       (org-mode)
-      (setq buffer-read-only t)
+      (setq gnosis-card--citation (cons (concat "card:" path) (gnosis-card-title path))
+            buffer-read-only t)
       (set-buffer-modified-p nil))))
 
 (provide 'gnosis-card)

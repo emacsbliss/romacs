@@ -7,6 +7,27 @@
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-mail-place-tests))
 
+(ert-deftest romacs-mail-place-link-opens-the-selected-message ()
+  (require 'romacs-link-commands)
+  (require 'romacs-markdown-mode)
+  (require 'romacs-markdown-links)
+  (dolist (view '(list tree thread))
+    (romacs-mail-place-tests--with-view view
+      (switch-to-buffer buffer)
+      (romacs-mail-place-tests--put (selected-window) two)
+      (romacs-mail-point-seen)
+      (let ((name (romacs-mail-identity-tests--name two)))
+        (romacs-link-copy)
+        (with-temp-buffer
+          (romacs-markdown-mode)
+          (yank)
+          (goto-char 2)
+          (romacs-markdown-follow-link)
+          (should (equal name romacs-mail-show--message-id))
+          (romacs-mail-place-tests--settled (current-buffer) 1)
+          (should (equal (car (romacs-link-here)) (romacs-mail-link name)))
+          (kill-buffer))))))
+
 (ert-deftest romacs-mail-place-a-filter-over-a-pending-row-keeps-its-thread ()
   "The row is still to come from one index when another gives it a new date."
   (romacs-mail-place-tests--with-view 'list

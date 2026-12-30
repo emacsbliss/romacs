@@ -80,6 +80,12 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
          "]" (opt "[" (+? anything) "]") "]"))
   "Group one is an already bare ID.  Group two needs decoding.")
 
+(defun gnosis-org--raw-link (raw)
+  "Decode wrapped and escaped RAW bracket targets as Org does."
+  (when (string-search "\n" raw)
+    (setq raw (replace-regexp-in-string "[ \t]*\n[ \t]*" " " raw)))
+  (if (string-search "\\" raw) (org-link-unescape raw) raw))
+
 (defun gnosis-org-bracket-links (text &optional start indexed)
   "Read bracket links in TEXT from START, or just their keys if INDEXED."
   (let ((regexp (if indexed gnosis-org--citation org-link-bracket-re))
@@ -88,10 +94,7 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
       (setq start (match-end 0))
       (if (and indexed (match-beginning 1))
           (push (match-string-no-properties 1 text) links)
-        (let ((raw (match-string-no-properties (if indexed 2 1) text)))
-          (when (string-search "\n" raw)
-            (setq raw (replace-regexp-in-string "[ \t]*\n[ \t]*" " " raw)))
-          (when (string-search "\\" raw) (setq raw (org-link-unescape raw)))
+        (let ((raw (gnosis-org--raw-link (match-string-no-properties (if indexed 2 1) text))))
           (when-let* ((link (if indexed (romacs-link-destination raw) raw)))
             (push link links)))))
     (nreverse links)))
@@ -111,15 +114,19 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
 
 (defun gnosis-org--property-link-position (property key)
   "Return the first link to KEY inside PROPERTY, preferring its label."
+  (gnosis-org-bracket-position key (org-element-property :begin property)
+                               (org-element-property :end property)))
+
+(defun gnosis-org-bracket-position (key begin end)
+  "Return the first bracket citation of KEY from BEGIN to END."
   (save-excursion
-    (goto-char (org-element-property :begin property))
-    (let ((end (org-element-property :end property)))
-      (catch 'found
-        (while (re-search-forward org-link-bracket-re end t)
-          (when (save-match-data
-                  (equal key (romacs-link-destination
-                              (org-link-unescape (match-string-no-properties 1)))))
-            (throw 'found (or (match-beginning 2) (match-beginning 1)))))))))
+    (goto-char begin)
+    (catch 'found
+      (while (re-search-forward org-link-bracket-re end t)
+        (when (save-match-data
+                (equal key (romacs-link-destination
+                            (gnosis-org--raw-link (match-string-no-properties 1)))))
+          (throw 'found (or (match-beginning 2) (match-beginning 1))))))))
 
 (defun gnosis-org-link-position (source key)
   "Return the first position in node SOURCE linking to index KEY."

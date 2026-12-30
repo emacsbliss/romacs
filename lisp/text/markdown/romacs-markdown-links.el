@@ -189,12 +189,12 @@ link openers never switch windows a second time."
     (funcall fn)))
 
 (defun romacs-markdown--open-document (path page other-window)
-  "Open document PATH at physical PAGE via `documents-open-link'.
+  "Open document PATH at physical PAGE, nil if PATH includes it.
 Select another window first when OTHER-WINDOW is non-nil."
   (require 'documents)
   (romacs-markdown--in-target-window
    other-window
-   (lambda () (documents-open-link (format "%s::%d" path page)))))
+   (lambda () (documents-open-link (if page (format "%s::%d" path page) path)))))
 
 (defun romacs-markdown--open-scheme (dest other-window)
   "Open a registered DEST in OTHER-WINDOW if requested.  Report acceptance."
@@ -290,6 +290,8 @@ another window when OTHER-WINDOW is non-nil."
         (if (eq (car parts) :page)
             (romacs-markdown--open-document (cadr parts) (cddr parts) other-window)
           (romacs-markdown--open-file (car parts) (cadr parts) (cddr parts) other-window))))
+     ((string-prefix-p "docview:" dest)
+      (romacs-markdown--open-document (substring dest 8) nil other-window))
      ((romacs-markdown--open-scheme dest other-window))
      ((string-match-p "\\`[a-zA-Z][a-zA-Z0-9+.-]*://" dest) (browse-url dest))
      ((when-let* ((colon (romacs-markdown--split-file-line-col dest base-dir)))

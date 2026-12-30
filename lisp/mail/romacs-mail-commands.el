@@ -10,9 +10,12 @@
 
 ;;; Code:
 
+(autoload 'romacs-link-copy "romacs-link-commands" nil t)
+(autoload 'romacs-link-backlinks "romacs-link-commands" nil t)
 (require 'cl-lib)
 (require 'subr-x)
 (require 'crm)
+(require 'romacs-mail-link)
 (require 'keymap-popup)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
@@ -33,7 +36,7 @@
                shows none, or refuses
 :with-message  a function calling its argument with the message, as `show'
                gives it (now, or once the daemon sent it)
-:stash         a plist of what `c' copies: :id :from :to :subject :path
+:stash         a plist of what `c' copies: :name :id :from :to :subject :path
                :tags :query.")
 
 (defvar-local romacs-mail-next-function #'ignore
@@ -186,6 +189,13 @@ when its drawing was interrupted, or not yet the filter ASKED."
 
 ;;; Copying (stash)
 
+(defun romacs-mail-link-here ()
+  "Cite the message at point.  A search row names its first message."
+  (when-let* ((target romacs-mail-target-function)
+              (stash (plist-get (funcall target) :stash))
+              (link (romacs-mail-link (plist-get stash :name))))
+    (cons link (plist-get stash :subject))))
+
 (defun romacs-mail--stash (key)
   "Copy the target's stash KEY to the kill ring."
   (let* ((value (plist-get (plist-get (romacs-mail--target) :stash) key))
@@ -232,6 +242,9 @@ when its drawing was interrupted, or not yet the filter ASKED."
 (keymap-popup-define romacs-mail-stash-map
   "Copy"
   :exit-key "C-g"
+  :group "Links"
+  "C-x M-l" ("Copy link" romacs-link-copy)
+  "C-x M-b" ("Backlinks" romacs-link-backlinks)
   :group "Copy to the kill ring"
   "i" ("Message-ID" romacs-mail-stash-id)
   "f" ("From" romacs-mail-stash-from)
