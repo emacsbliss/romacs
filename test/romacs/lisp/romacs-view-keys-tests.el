@@ -60,19 +60,20 @@
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (compilation-mode)
-      (setq-local mode-line-process ":exit [101] [3 0 0]")
+      (setq-local mode-line-process "1 error · 1 warning")
       ;; Batch windows have no embedded header.
       (cl-letf (((symbol-function 'window-header-line-height) (lambda () 0)))
         (let* ((noninteractive nil)
                (wide (format-mode-line header-line-format)))
           (split-window-right 60)
           (let ((narrow (format-mode-line header-line-format)))
-            (should (string-search "open" narrow))
-            (should (string-prefix-p narrow wide))
+            (should (string-search "open" wide))
+            (should (string-suffix-p "? keys" wide))
+            (should (equal narrow "? keys"))
             (should (< (string-width narrow) (string-width wide)))))))))
 
 (ert-deftest romacs-view-keys-registered-commands-have-keys ()
-  (dolist (library '(grep compile xref replace debug romacs-services-ui
+  (dolist (library '(grep ibuffer bookmark flymake romacs-problems-list xref replace debug romacs-services-ui
                      romacs-term-attention romacs-agent-limits-view))
     (require library))
   (should romacs-view-keys--modes)

@@ -753,6 +753,15 @@ live replacements for any curated entry shadowed by a different command."
 
 (setq romacs-view-keys-menu '((romacs-mode-menu . "keys")))
 
+(romacs-view-keys-register 'tabulated-list-mode '((tabulated-list-filter . "filter") (tabulated-list-sort . "sort")))
+(romacs-view-keys-register 'ibuffer-mode '((ibuffer-visit-buffer . "open") (ibuffer-mark-forward . "mark")))
+(romacs-view-keys-register 'proced-mode '((proced-mark . "mark") (proced-send-signal . "signal")
+                                         (proced-filter-interactive . "filter")) 'proced-help)
+(romacs-view-keys-register 'bookmark-bmenu-mode '((bookmark-bmenu-this-window . "open")
+                                                 (bookmark-bmenu-search . "search")
+                                                 (bookmark-bmenu-rename . "rename")))
+(romacs-view-keys-register 'flymake-project-diagnostics-mode
+                           '((flymake-goto-diagnostic . "open") (flymake-show-diagnostic . "preview")))
 (romacs-view-keys-register
  'dired-mode '((dired-find-file . "open") (dired-mark . "mark")
                (dired-do-rename . "rename") (dired-do-copy . "copy"))

@@ -8,6 +8,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'romacs-key-hint)
 (require 'seq)
 
@@ -35,26 +36,62 @@ mode inherits the nearest registration unless it sets its own header."
   ;; Leave two columns between tab and status, and two before the hints.
   (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 24 status-width) taken 4)))
 
+(defun romacs-view-keys--hints (keys room)
+  "Keep the last hint, the menu, as long as it fits in ROOM."
+  (let* ((menu (romacs-key-hints (last keys) 'romacs-ui-muted))
+         (gap (propertize " · " 'face 'romacs-ui-muted))
+         (limit (and room (- room (string-width menu) (if (equal menu "") 0 3))))
+         (actions (romacs-key-hints (butlast keys) 'romacs-ui-muted limit)))
+    (if (and room (> (string-width menu) room)) ""
+      (string-join (delete "" (list actions menu)) gap))))
+
 (defun romacs-view-keys--header ()
   ;; Wdired changes the mode and map in place.
   (when-let* ((keys (romacs-view-keys--current)))
-    (let* ((room (when (and mode-line-process (zerop (window-header-line-height)))
+    (let* ((room (when (zerop (window-header-line-height))
                    (romacs-view-keys--room
-                    (window-width) (string-width (format-mode-line mode-line-process))
+                    (window-width) (if mode-line-process (string-width (format-mode-line mode-line-process)) 0)
                     (if (mode-line-window-selected-p)
                         (+ (string-width (or (bound-and-true-p romacs-pane-header--seg-editing) ""))
                            ;; Selection icon, spaces and a count like "2L 39c".
                            (if (region-active-p) 10 0))
                       0))))
-           (hints (romacs-key-hints keys nil room)))
+           (hints (romacs-view-keys--hints keys room)))
       (unless (equal hints "")
         (romacs-key-hint-escape-percent hints)))))
 
+;; A column line stays below the tab.  Give the renderer one segment
+;; per hint so two windows can keep different subsets of the same keys.
+(defvar-local romacs-view-keys-first nil "Primary action beside a column header.")
+(defvar-local romacs-view-keys-second nil "Second action beside a column header.")
+(defvar-local romacs-view-keys-third nil "Remaining actions beside a column header.")
+(defvar-local romacs-view-keys-help nil "Menu key beside a column header.")
+(defvar-local romacs-view-keys--generation nil)
+
+(defun romacs-view-keys--columns (&rest _)
+  "Refresh a column view's pane segments when its bindings change."
+  (let ((generation (romacs-key-hint-generation)))
+    (unless (eql generation romacs-view-keys--generation)
+      (let* ((keys (romacs-view-keys--current))
+             (menu (romacs-key-hints (last keys) 'romacs-ui-muted))
+             (dot (unless (equal menu "") (propertize " ·" 'face 'romacs-ui-muted)))
+             (hints (cl-loop for spec in (butlast keys)
+                             for text = (romacs-key-hints (list spec) 'romacs-ui-muted)
+                             unless (equal text "") collect text)))
+        (setq romacs-view-keys--generation generation
+              romacs-view-keys-first (when hints (concat "  " (pop hints) dot))
+              romacs-view-keys-second (when hints (concat " " (pop hints) dot))
+              romacs-view-keys-third (when hints (concat " " (string-join hints " ") dot))
+              romacs-view-keys-help (unless (equal menu "") (concat " " menu)))))))
+
 (defun romacs-view-keys--setup ()
-  (unless (or (local-variable-p 'header-line-format)
-              (default-value 'header-line-format))
-    (when (romacs-view-keys--current)
-      (setq-local header-line-format '(:eval (romacs-view-keys--header))))))
+  (when (romacs-view-keys--current)
+    (cond
+     ((and (boundp 'romacs-pane-header-column-modes)
+           (apply #'derived-mode-p romacs-pane-header-column-modes))
+      (add-hook 'pre-redisplay-functions #'romacs-view-keys--columns nil t))
+     ((not (or (local-variable-p 'header-line-format) (default-value 'header-line-format)))
+      (setq-local header-line-format '(:eval (romacs-view-keys--header)))))))
 
 (add-hook 'after-change-major-mode-hook #'romacs-view-keys--setup)
 
