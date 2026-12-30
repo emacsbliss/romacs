@@ -30,7 +30,7 @@
   :group 'romacs-service)
 
 (defface romacs-services-ready
-  '((t :inherit success))
+  '((t :inherit romacs-ui-success))
   "Face for ready services in `romacs-services-mode'."
   :group 'romacs-service)
 
