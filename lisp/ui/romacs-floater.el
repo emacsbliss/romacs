@@ -69,6 +69,18 @@ as a drawer in view moves or changes size with the frame it is on.")
   "Functions called with a floater's FRAME and BUFFER as it hides
 \(`romacs-floater-hide-frame').")
 
+(defun romacs-floater--toasts-beside (frame _what)
+  "Place the toasts anew as FRAME, a card they keep off, shows or hides.
+Those over another top-level frame stay as they are."
+  (when (and romacs-layer--toasts (eq (frame-parameter frame 'romacs-popup-kind) 'card))
+    (let ((root (romacs-chrome-root-frame frame)))
+      (when (and (eq root (romacs-chrome-root-frame)) (romacs-layer--frame-of (caar romacs-layer--toasts) root)
+                 (romacs-layer--asked root))
+        (romacs-layer--toast-stack)))))
+
+(add-hook 'romacs-floater-show-functions #'romacs-floater--toasts-beside)
+(add-hook 'romacs-floater-hide-functions #'romacs-floater--toasts-beside)
+
 (defcustom romacs-floater-outside-display-function #'romacs-floater-display-in-workspace
   "How a buffer a menu's command shows, other than the menu's own, is
 shown: called with BUFFER, the `display-buffer' ALIST, the
