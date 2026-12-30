@@ -68,6 +68,20 @@ on a 1600x1000 frame with 20-pixel lines and its mode line at 900."
       (pcase-let ((`(,_ ,top ,_ ,height) (romacs-complete--placement 'panel rows)))
         (cons top (+ top height (* 2 border)))))))
 
+(ert-deftest romacs-complete-top-clears-the-line-in-the-window-above ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let* ((upper (selected-window))
+           (lower (split-window-below))
+           (edge (+ 5 (nth 1 (window-pixel-edges upper)))))
+      (select-window lower)
+      (cl-letf (((symbol-function 'minibuffer-selected-window) (lambda () lower))
+                ((symbol-function 'posn-at-x-y)
+                 (lambda (_x y window)
+                   (when (eq window upper)
+                     (list window 1 (cons 0 y) 0 nil 1 '(0 . 0) nil (cons 0 y) '(10 . 20))))))
+        (should (= 5 (romacs-complete--row-cut edge t)))))))
+
 (ert-deftest romacs-complete-top-clears-text-once ()
   "The initial top cuts ten pixels into a line.  Previewing moves the text."
   (with-temp-buffer
