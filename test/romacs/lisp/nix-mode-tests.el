@@ -87,24 +87,26 @@
     (should (equal (buffer-string)
                    "{\n  shellHook = ''\n    echo one\n\n    echo two\n  '';\n}"))))
 
-(ert-deftest nix-mode-kill-and-yank-indented-string ()
-  (dolist (literal '("''\n    cp -r dist/* $out\n  ''"
-                     "\"sum: ${toString (1 + 2)}\""
-                     "''echo ${lib.optionalString x ''nested''} done''"))
+(ert-deftest nix-mode-kill-and-yank-expression ()
+  (dolist (expr '("./file.nix" "./${x}/bin" "pkgs.hello"
+                  "pkgs.callPackage ./file.nix { }"
+                  "''\n    cp -r dist/* $out\n  ''"
+                  "\"sum: ${toString (1 + 2)}\""
+                  "''echo ${lib.optionalString x ''nested''} done''"))
     (dolist (command '(kill-sexp backward-kill-sexp))
       (with-temp-buffer
         (nix-mode)
         (let ((kill-ring nil) (kill-ring-yank-pointer nil) (last-command nil)
               (interprogram-cut-function nil) (interprogram-paste-function nil))
           (insert "{ script = ")
-          (save-excursion (insert literal "; }"))
+          (save-excursion (insert expr "; }"))
           (when (eq command 'backward-kill-sexp)
-            (forward-char (length literal)))
+            (forward-char (length expr)))
           (funcall command 1)
-          (should (equal (car kill-ring) literal))
+          (should (equal (car kill-ring) expr))
           (should (equal (buffer-string) "{ script = ; }"))
           (yank)
-          (should (equal (buffer-string) (concat "{ script = " literal "; }"))))))))
+          (should (equal (buffer-string) (concat "{ script = " expr "; }"))))))))
 
 (ert-deftest nix-mode-comment-after-shell-glob ()
   (with-temp-buffer
