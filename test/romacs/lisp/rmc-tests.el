@@ -181,7 +181,7 @@ choice the question gives it up, else keeps it, and drawn again both stay."
                 ((symbol-function 'romacs-popup-show) (lambda (&rest args) (cl-incf shown) (apply show args))))
         (should (equal (mapcar (lambda (state) (nth 3 state))
                                (nth 2 (rmc-tests--ask [?? ?z f8 ?? f8 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3\n4\n5")))
-                       (list (concat full help " " (romacs-icon 'agent-failed) " " rmc--refusal) (concat full help))))
+                       (list (concat full help "   " (romacs-icon 'agent-failed) " " rmc--refusal) (concat full help))))
         (should (= shown (if (< rmc-tests--rows 0) 0 2)))))))
 
 (ert-deftest rmc-refused-key-always-has-its-room ()
@@ -199,14 +199,14 @@ unless they would take one more row."
                  when (>= columns (+ (string-width question) 3)) do (should (string-prefix-p question said))
                  do (should (<= (rmc--widest (split-string refused "\n")) (rmc--widest (split-string said "\n"))))
                  do (should (or (string-suffix-p rmc--refusal refused)
-                                (not (rmc--fits-p (concat refused "  " rmc--refusal) columns (funcall rows keys)))))
+                                (not (rmc--fits-p (concat refused "    " rmc--refusal) columns (funcall rows keys)))))
                  do (cl-pushnew room forms))))
-    (should (equal (sort forms #'<) '(1 2 15)))))
+    (should (equal (sort forms #'<) '(1 2 17)))))
 
 (ert-deftest rmc-help-leaves-typed-text-and-its-undo ()
   "Undo takes back what was typed, before the card opened or while it shows,
 and after a question within; the prompt stays whole."
-  (let ((map (current-global-map)) (full (concat "Which?  a all · n none · ? help " (make-string 15 ?\s))) texts)
+  (let ((map (current-global-map)) (full (concat "Which?  a all · n none · ? help " (make-string 17 ?\s))) texts)
     (define-key map [f9] (lambda () (interactive) (insert "typed")))
     (define-key map [f10] (lambda () (interactive) (read-multiple-choice "Inner?" '((?i "in")))))
     (define-key map [f11] (lambda () (interactive) (push (rmc-tests--plain (buffer-string)) texts)))
@@ -289,8 +289,8 @@ and after a question within; the prompt stays whole."
     ;; By a card the question alone, each time in as many columns and rows.
     (pcase-let ((`(,full ,alone ,refused ,cut ,marked) (nreverse asked)))
       (should (equal (mapcar #'string-trim-right (list full alone cut)) (list bare "Use this command?" "Lecture.org has changes. Close it\nnow?  n · y · SPC · ! · ? help")))
-      (should (string-match-p "\\`Use this command\\?  [^ ] *\n \\'" refused))
-      (should (string-match-p "help [^ ] *\\'" marked))
+      (should (string-match-p "\\`Use this command\\? +[^ ]\n \\'" refused))
+      (should (string-match-p "help +[^ ] *\\'" marked))
       (pcase-dolist (`(,one . ,other) `((,full . ,alone) (,full . ,refused) (,cut . ,marked)))
         (should (= (rmc--widest (split-string one "\n")) (rmc--widest (split-string other "\n"))))
         (should (= (length (split-string one "\n")) (length (split-string other "\n"))))))))
@@ -358,7 +358,7 @@ mark and them, in one piece, until the help turns."
           (let ((rmc-tests--rows 2))
             (rmc-tests--ask [?? f9 ?z f9 ?z f9 ?? f9 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3")))
       (define-key map [f9] nil))
-    (let ((full "Which? |a all · n none") (refusal (concat " " (romacs-icon 'agent-failed) " not a choice")))
+    (let ((full "Which? |a all · n none") (refusal (concat "   " (romacs-icon 'agent-failed) " not a choice")))
       (should (equal (reverse said) `((,full "") (,full ,refusal) (,full ,refusal) (,full "")))))))
 
 ;; Red when a card's foot too short for the words cuts them, or an older refusal stays there.
@@ -722,11 +722,44 @@ The card is back as its own question is read on, however the other ended."
         (ignore-errors (rmc-tests--ask [?? ?n] "Which?" rmc-tests--choices)))
       (should (equal (funcall hooks) before)))))
 
-(ert-deftest rmc-help-in-batch-needs-no-layers ()
-  "A key that is no choice, after the help, asks again with no layer code loaded."
-  (cl-letf (((symbol-function 'romacs-popup-kind-p) nil))
-    (let ((read-char-choice-use-read-key t) (unread-command-events (list ?? ?z ?n)))
-      (should (eq (car (read-multiple-choice "Which?" rmc-tests--choices)) ?n)))))
+;; Red when a question calls what only a display has loaded; this file loads it too.
+(ert-deftest rmc-asks-in-a-batch-run-of-its-own ()
+  "The help, a key that is no choice and an answer, with nothing else loaded."
+  (with-temp-buffer
+    (let ((form '(let ((read-char-choice-use-read-key t) (unread-command-events (list ?? ?z ?n)))
+                   (message "Answer %s" (cadr (read-multiple-choice "Which?" '((?y "yes" "Do it") (?n "no")) "More"))))))
+      (should (eql 0 (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                                   "--batch" "-Q" "--eval" (prin1-to-string form))))
+      (should (string-search "Answer no" (buffer-string))))))
+
+;; Red when fitting tries one column at a time: over a second for 400 lines.
+(ert-deftest rmc-long-question-is-fitted-in-few-tries ()
+  (let ((tries 0) (lay (symbol-function 'rmc--lay-out)))
+    (cl-letf (((symbol-function 'rmc--lay-out) (lambda (&rest args) (cl-incf tries) (apply lay args))))
+      (let ((said (rmc--question (apply #'concat (make-list 400 "ab\n")) rmc-tests--choices '(80 8))))
+        (should (<= (length (split-string said "\n")) 8))
+        (should (< tries 30))))))
+
+;; Red when a question that leaves no column to itself hides its keys, or the
+;; search for its width stops at the first that does not fit.
+(ert-deftest rmc-question-gives-up-no-more-than-it-must ()
+  (let ((large "File long-file-name-full-of-dashes-0123456789.json is large (50M), really open?") (three '((?y "yes") (?n "no") (?l "literally"))))
+    (let ((tiny (rmc--question large three '(17 1))))
+      (should (rmc--fits-p tiny 17 1))
+      (dolist (key '("y" "n" "l")) (should (string-search key tiny))))
+    (dolist (columns '(24 25 26 27 28))
+      (let* ((said (car (split-string (rmc--question large three (list columns 3)) " \\? "))) (best 0))
+        (dotimes (width (string-width large))
+          (cl-letf (((symbol-function 'rmc--most) (lambda (&rest _) width)))
+            (when (rmc--fits-p (rmc--question large three (list columns 3)) columns 3) (setq best width))))
+        (should (equal said (cl-letf (((symbol-function 'rmc--most) (lambda (&rest _) best)))
+                              (car (split-string (rmc--question large three (list columns 3)) " \\? ")))))))))
+
+(ert-deftest rmc-return-is-no-answer ()
+  "Where nothing takes nil for an answer, Return and \\`C-j' are refused."
+  (dolist (key '(?\r ?\n))
+    (should (equal (car (car (rmc-tests--ask (vector key ?n) "Kill it?" '((?y "yes") (?n "no"))))) ?n)))
+  (should (equal (caar (rmc-tests--ask [?\r] "Kill it?" '((?\r "yes") (?n "no")))) ?\r)))
 
 (provide 'rmc-tests)
 ;;; rmc-tests.el ends here
