@@ -63,17 +63,17 @@ be this buffer's own.")
 
 (defun org-presentation-blocks--filetags (hash value)
   "Present a note's tags as a row like its author's.
-They start at VALUE, in the line at HASH."
+They start at VALUE, in the line at HASH, with colons or spaces between."
   (save-excursion
-    (goto-char value)
-    (put-text-property hash (pos-eol) 'face 'org-document-info-keyword)
-    (skip-chars-forward ":")
-    (org-presentation-blocks--delimiter hash (point) (org-presentation-blocks--row "tags"))
-    (let ((tag (point)))
-      (while (search-forward ":" (pos-eol) t)
-        (put-text-property tag (1- (point)) 'face 'org-document-info)
-        (setq tag (point))
-        (org-presentation-blocks--delimiter (1- tag) tag (if (looking-at-p "[ \t]*$") "" " · "))))))
+    (let ((end (progn (goto-char value) (pos-eol))))
+      (put-text-property hash end 'face 'org-document-info-keyword)
+      (skip-chars-forward ": \t" end)
+      (org-presentation-blocks--delimiter hash (point) (org-presentation-blocks--row "tags"))
+      (while (< (point) end)
+        (let ((tag (point)) (gap (+ (point) (skip-chars-forward "^: \t" end))))
+          (put-text-property tag gap 'face 'org-document-info)
+          (skip-chars-forward ": \t" end)
+          (org-presentation-blocks--delimiter gap (point) (if (= (point) end) "" " · ")))))))
 
 (defun org-presentation-blocks--fontify (type beg head-end lang body close)
   (save-excursion

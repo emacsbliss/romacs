@@ -486,7 +486,7 @@ that leaves Org takes none of the base's prefixes along."
                            concat (if (stringp display) display (buffer-substring-no-properties (point) next))
                            do (goto-char next))))
               (point-to (line) (goto-char (point-min)) (forward-line line) (org-presentation-blocks--reveal)))
-      (should (equal (shown) "Tags   garden · raised_beds "))
+      (should (equal (shown) "Tags   garden · raised_beds"))
       (should (eq (get-text-property (+ (string-search "garden" (buffer-string)) 1) 'face) 'org-document-info))
       (should (eq (get-text-property (pos-bol 2) 'face) 'org-document-info-keyword))
       (point-to 1)
@@ -499,6 +499,17 @@ that leaves Org takes none of the base's prefixes along."
       (should (equal (shown) "#+FILETAGS: :garden:raised_beds:new:"))
       (point-to 2)
       (should (equal (shown) "Tags   garden · raised_beds · new"))
+      ;; However they are set apart, and with no colons at all.
+      (dolist (tags '(":garden: :beds: " "garden beds"))
+        (goto-char (point-min))
+        (forward-line 1)
+        (delete-region (+ (point) 11) (pos-eol))
+        (goto-char (+ (point) 11))
+        (insert " " tags)
+        (font-lock-ensure)
+        (point-to 2)
+        (should (equal (shown) "Tags   garden · beds"))
+        (should (eq (get-text-property (1+ (string-search "beds" (buffer-string))) 'face) 'org-document-info)))
       ;; And the line that says how it opens is no louder than those labels.
       (should-not (text-property-not-all (point) (pos-eol) 'face 'org-document-info-keyword)))))
 
