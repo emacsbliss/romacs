@@ -261,6 +261,16 @@ its last row."
       (let ((row (if rows (concat (car rows) dot item))))
         (if (and row (<= (romacs-layer--toast-width row) columns)) (setcar rows row) (push item rows))))))
 
+(defun rmc--items-from (used items columns rows)
+  "ITEMS after a question whose last row has USED of COLUMNS: in rows under it.
+Where ROWS do not hold them they start beside it."
+  (let ((under (rmc--item-rows items columns)) beside)
+    (when (length> under rows)
+      (while (and items (<= (+ used (romacs-layer--toast-width (car (rmc--item-rows (append beside (list (car items))) most-positive-fixnum)))) columns))
+        (setq beside (append beside (list (pop items)))))
+      (setq under (rmc--item-rows items columns)))
+    (concat (car (rmc--item-rows beside most-positive-fixnum)) (and under "\n") (string-join under "\n"))))
+
 (defun rmc--lay-out (question named keys columns rows)
   "QUESTION and its choices, NAMED or by their KEYS, as `rmc--form' says.
 NAMED and KEYS are lists of ways to say them, each a list of strings, one for a
@@ -280,7 +290,7 @@ for its mark, and where the last row has it for its words too."
        (text (concat (string-join lines "\n") " " (propertize " " 'cursor t)
                      (cond ((not items) "")
                            ((eq place 'beside) (funcall one items))
-                           (t (concat "\n" (string-join (rmc--item-rows items (- columns rmc--sign-room)) "\n"))))))
+                           (t (rmc--items-from (+ 2 (rmc--widest (last lines))) items (- columns rmc--sign-room) (- rows (length lines)))))))
        (free (- columns (rmc--widest (last (split-string text "\n"))))))
     (concat text (make-string (if (>= free rmc--refusal-room) rmc--refusal-room (max 0 (min free rmc--sign-room))) ?\s))))
 

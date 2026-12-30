@@ -22,5 +22,17 @@
   (should (= (length (rmc--card-page '(("a" "b" "c") ("d")) 1 2 ??)) 2))
   (should (equal (rmc--card-page '(("a")) 0 5 ??) '("a"))))
 
+;; Red when a narrow room hides a key that answers, or all of the question.
+(ert-deftest rmc-narrow-question-says-every-key ()
+  (let ((kinds (mapcar (lambda (key) (list key (format "kind %c" key))) (string-to-list "fvgmnace"))))
+    (dolist (rows '(2 3))
+      (cl-loop for columns from 24 to 60
+               for said = (rmc--question "Find by kind" kinds (list columns rows))
+               for shown = (rmc--refuse said t)
+               do (should (string-match-p "\\`[^ \n]" said))
+               do (should (rmc--fits-p shown columns rows))
+               do (dolist (kind kinds) (should (string-match-p (format "\\_<%c\\_>" (car kind)) (substring shown (rmc--cursor shown)))))
+               do (should (string-match-p "\\?\\(?:.help\\)? *\\'" said))))))
+
 (provide 'rmc-card-tests)
 ;;; rmc-card-tests.el ends here
