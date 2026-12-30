@@ -6,6 +6,7 @@
 
 (require 'ert)
 (require 'calendar-floater)
+(require 'romacs-mode-menu)
 (require 'org)
 (require 'org-agenda)
 (require 'ox-icalendar)
@@ -243,6 +244,38 @@ and the months either side."
       (should (equal (romacs-calendar-floater-tests--fields stamp "SUMMARY") '("Alice turns 36")))
       (should (equal (romacs-calendar-floater-tests--fields stamp "DTEND;VALUE=DATE") '("20261204")))
       (should (equal (romacs-calendar-floater-tests--fields newline "SUMMARY") '("Line 1\\nLine 2"))))))
+
+(ert-deftest romacs-calendar-floater-menu-keeps-taking-keys ()
+  "Opening the menu returns focus to the workspace, with the day actions still available."
+  (require 'romacs-popup)
+  (romacs-calendar-floater-tests--on (12 3 2026)
+    (save-window-excursion
+      (let ((home (selected-window))
+            (keymap-popup-persistent nil)
+            (romacs-floater-outside-display-function #'ignore)
+            (keymap-popup-backend #'keymap-popup-backend-side-window))
+        (calendar)
+        (set-window-buffer (split-window home) calendar-buffer)
+        (unwind-protect
+            (progn
+              (romacs-popup-take-keys (get-buffer calendar-buffer))
+              (execute-kbd-macro (kbd "?"))
+              (should (eq (selected-window) home))
+              (should (keymap-popup--popup-buffer))
+              (execute-kbd-macro (kbd "C-f"))
+              (should (equal (calendar-cursor-to-date) '(12 4 2026)))
+              (should (eq (selected-window) home))
+              (execute-kbd-macro (kbd "?"))
+              (let* ((menu (keymap-popup--popup-buffer))
+                     (at (with-current-buffer menu
+                           (goto-char (point-min))
+                           (1- (search-forward "Next day"))))
+                     (pos (list (get-buffer-window menu) at '(2 . 1) 0)))
+                (execute-kbd-macro (vector (list 'down-mouse-1 pos) (list 'mouse-1 pos))))
+              (should (equal (calendar-cursor-to-date) '(12 5 2026)))
+              (should (eq (selected-window) home)))
+          (keymap-popup-dismiss)
+          (romacs-floater-dismiss (get-buffer calendar-buffer)))))))
 
 (ert-deftest romacs-calendar-floater-prefix-keys-through-popup ()
   "Prefix bindings (`C-x ]', `C-x [', `g d') run through popup key dispatch;
