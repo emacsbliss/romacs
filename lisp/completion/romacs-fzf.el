@@ -52,6 +52,12 @@ Nil always scores on one thread.  The order is the same either way."
 (defface romacs-fzf-match '((t :inherit completions-common-part))
   "Face for the characters an fzf query matches.")
 
+(defvar romacs-fzf-source nil
+  "When a cons, keep the current search lists in its car across GC.
+A prompt already holds them in the VM.  A session outside a prompt
+can bind this to keep the native index until the next search.
+Always ask the table again: its answer may have changed.")
+
 (defvar romacs-fzf--last nil
   "(QUERY CASE TABLE) of the last `romacs-fzf-all-completions'.
 `romacs-fzf--adjust-metadata' ranks by it.")
@@ -73,6 +79,7 @@ QUERY is as `romacs-fzf--query' gives it, CASE as `romacs-fzf--case'."
   (let* ((completion-ignore-case (if (eq case 'smart) (string= query (downcase query)) case))
          (candidates (let ((romacs-completion--query query))
                        (romacs-completion-list prefix table pred))))
+    (when romacs-fzf-source (setcar romacs-fzf-source candidates))
     (condition-case err
         (romacs--fzf-filter (car candidates) query case romacs-fzf-parallel-threshold
                             (cdr candidates))
