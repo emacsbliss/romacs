@@ -339,8 +339,28 @@ fn frame_size_adopts_the_unnamed_primary_and_updates_only_the_pending_incarnatio
     app.handle_window(WindowCommand::SetFrameSize { frame: 2, version, width: Some(900), height: None });
     let next = SizeVersion { window: 9, stamp: 2 };
     app.handle_window(WindowCommand::SetFrameSize { frame: 2, version: next, width: None, height: Some(500) });
+    app.frame_windows.clear_gpu_resident_state();
+    app.frame_windows.retire_native_surfaces();
     let peer = app.frame_windows.get(2).unwrap();
     assert_eq!(peer.native_size(), (800, 500));
     assert_eq!(peer.version, next);
     assert!(matches!(peer.size_report(2), crate::thread_comm::InputEvent::WindowResize { version, emacs_frame_id: 2, .. } if version == next));
+}
+
+#[test]
+fn frame_size_bounds_the_initial_and_pending_x11_window_in_physical_pixels() {
+    use super::PixelPolicy;
+    let mut app = make_test_app();
+    let version = crate::thread_comm::SizeVersion::default();
+    app.handle_window(WindowCommand::SetFrameSize { frame: 1, version, width: Some(65_536), height: None });
+    app.handle_window(WindowCommand::RealizeFrame { frame: FrameRef::Frame(2), version,
+        width: 900, height: 65_536, title: String::new(), adopt_primary: false, request: None });
+    for id in [1, 2] {
+        let (w, h) = app.frame_windows.get(id).unwrap().native_size();
+        let pixels = PixelPolicy::Physical;
+        let limit = pixels.surface_limit(None);
+        let size = pixels.creation_size(w, h, None).to_physical::<u32>(2.0);
+        assert!(u16::try_from(size.width).is_ok() && u16::try_from(size.height).is_ok());
+        assert_eq!((size.width, size.height), if id == 1 { (limit, 600) } else { (900, limit) });
+    }
 }

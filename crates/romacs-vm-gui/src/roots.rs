@@ -20,6 +20,17 @@ struct Window {
     title: Option<String>,
 }
 
+impl Window {
+    /// Reconcile only the axes asked for since the last successful send.
+    fn size_request(&self, root: &romacs_vm::NativeRoot) -> Option<(SizeVersion, [Option<u32>; 2])> {
+        let stamp = root.asked[0].max(root.asked[1]);
+        let sent = self.version.stamp;
+        if stamp <= sent { return None; }
+        let axes = [(root.asked[0] > sent).then_some(root.width), (root.asked[1] > sent).then_some(root.height)];
+        Some((SizeVersion { stamp, ..self.version }, axes))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Roots {
     /// Empty until Lisp first makes another frame.
@@ -109,16 +120,13 @@ impl Roots {
             }
         }
         for root in roots.iter().filter(|r| r.visible) {
-            let stamp = root.asked[0].max(root.asked[1]);
             self.ensure(root, sender)?;
-            if let Some(window) = self.windows.get_mut(&root.id) && stamp > window.version.stamp {
-                let sent = window.version.stamp;
-                let version = SizeVersion { stamp, ..window.version };
-                sender.set_frame_size(root.id, version, (root.asked[0] > sent).then_some(root.width),
-                    (root.asked[1] > sent).then_some(root.height))?;
+            let Some(window) = self.windows.get_mut(&root.id) else { continue };
+            if let Some((version, [width, height])) = window.size_request(root) {
+                sender.set_frame_size(root.id, version, width, height)?;
                 window.version = version;
             }
-            if let Some(window) = self.windows.get_mut(&root.id) && window.iconified != root.iconified {
+            if window.iconified != root.iconified {
                 sender.set_minimized(root.id, root.iconified)?;
                 window.iconified = root.iconified;
             }

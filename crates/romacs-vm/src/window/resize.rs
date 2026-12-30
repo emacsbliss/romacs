@@ -85,25 +85,26 @@ impl Vm {
 
     pub(crate) fn fit_size(&mut self, id: u64, width: u32, height: u32, pretend: bool) -> Result<()> {
         let (root, host) = (self.root_of_id(id)?, (width, height));
-        if pretend {
-            // REENTRY(fit_root, clean): an explicit target never replaces host facts
-            return self.fit_root(id, host).map(drop);
+        if !pretend {
+            let before = std::mem::replace(&mut self.top_geometry_mut(root)?.host, host);
+            // A default face refused for want of room may have it now.
+            if before != host && let Some((revision, _)) = &mut self.window_state.measured { *revision = None; }
+            let native = self.top_geometry(root)?;
+            if native.laid_out() == host {
+                self.top_geometry_mut(root)?.failed = None;
+                return self.lay_out_root(root, host, self.cell_size());
+            }
+            if native.failed.is_some() && native.failed == Some(self.facts(root)?.frame) { return Ok(()); }
         }
-        let before = std::mem::replace(&mut self.top_geometry_mut(root)?.host, host);
-        // A default face refused for want of room may have it now.
-        if before != host && let Some((revision, _)) = &mut self.window_state.measured { *revision = None; }
-        let native = self.top_geometry(root)?;
-        if native.laid_out() == host {
-            self.top_geometry_mut(root)?.failed = None;
-            return self.lay_out_root(root, host, self.cell_size());
-        }
-        if native.failed.is_some() && native.failed == Some(self.facts(root)?.frame) { return Ok(()); }
         let mini = self.shrink_mini(root)?;
         // REENTRY(fit_root, clean): the sizes are plain; the frame is found again by its id after it
         let failed = self.fit_root(id, host);
         let root = self.frame_of_id(id)?;
         if let Some(mini) = mini { self.regrow_mini(root, mini)?; }
-        self.top_geometry_mut(root)?.failed = if failed? { Some(self.facts(root)?.frame) } else { None };
+        let failed = failed?;
+        if !pretend {
+            self.top_geometry_mut(root)?.failed = if failed { Some(self.facts(root)?.frame) } else { None };
+        }
         Ok(())
     }
 

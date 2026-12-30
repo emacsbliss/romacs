@@ -277,6 +277,8 @@ fn frame_setters_invert_chrome_and_reject_overflow_atomically() {
         assert!(vm.eval_source(form).is_err());
         assert_eq!(vm.native_roots(), before);
     }
+    vm.eval_source("(progn (set-frame-width tested 65536 nil t) (make-frame-visible tested))").unwrap();
+    assert!(holds(&mut vm, "(and (frame-visible-p tested) (= (frame-text-width tested) 65536))"));
 }
 
 fn deliver(vm: &mut Vm, shared: &RefCell<crate::prompt::Shared>, event: InputEvent, prompt: bool) {
@@ -346,4 +348,103 @@ fn frame_size_follows_the_opening_server_root() {
     assert!(shared.poll_server());
     assert!(shared.current_window(&event(2)));
     assert!(!shared.current_window(&event(1)));
+}
+
+#[test]
+fn frame_setters_survive_the_prompt_pre_redisplay_hook() {
+    struct Paint;
+    impl HostInput for Paint {
+        fn input_pending(&mut self) -> bool { false }
+        fn redisplay(&mut self, paint: HostFrame<'_>) -> Result<Vec<WindowEnd>, String> {
+            let root = &paint.roots.unwrap()[0];
+            let (version, axes) = super::Window::default().size_request(root).unwrap();
+            assert_eq!((version.stamp, axes), (1, [Some(1400), None]));
+            assert_eq!(paint.frame.width, 1400);
+            Ok(Vec::new())
+        }
+        fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<HostEvent, String> {
+            Ok(HostEvent::Timeout)
+        }
+    }
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.set_host_input(Some(Box::new(Paint)));
+    vm.eval_source("(progn (setq pre-redisplay-function
+        (lambda (_) (setq pre-redisplay-function nil) (set-frame-width nil 140)))
+        (romacs--read-host-event))").unwrap();
+    assert_eq!(vm.host_size(vm.selected_root_id()), Some((1400, 600)));
+}
+
+#[test]
+fn frame_setters_reject_unrepresentable_split_sizes_before_either_axis_changes() {
+    let mut vm = session();
+    let root = arranged(&mut vm, "(split-window-right)");
+    let layout = vm.root_size(root);
+    let before = vm.native_roots();
+    for form in ["(set-frame-size nil 2147483648 700 t)", "(set-frame-size nil 900 2147483648 t)",
+                 "(set-frame-size nil 2147483647 700 t)"] {
+        let rejected = vm.eval_source(form).is_err();
+        assert_eq!(vm.native_roots(), before);
+        assert!(rejected);
+        assert_eq!(vm.root_size(root), layout);
+    }
+}
+
+#[test]
+fn frame_setters_normalize_nonpositive_child_requests() {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    let parent = vm.native_roots();
+    vm.eval_source("(setq child (romacs--create-frame (list (cons 'parent-frame (selected-frame)))))").unwrap();
+    vm.eval_source("(set-frame-size child 30 6)").unwrap();
+    assert!(holds(&mut vm, "(and (= (frame-text-width child) 300) (= (frame-text-height child) 120))"));
+    vm.eval_source("(progn (set-frame-width child 200 t t) (set-frame-height child 5 t))").unwrap();
+    assert!(vm.eval_source("(set-frame-size child 150 2147483648 t)").is_err());
+    assert!(holds(&mut vm, "(and (= (frame-text-width child) 200) (= (frame-text-height child) 100))"));
+    for form in ["(set-frame-size child 0 0 t)", "(set-frame-width child -1)", "(set-frame-height child -1)"] {
+        vm.eval_source(form).unwrap();
+        assert!(holds(&mut vm, "(and (= (frame-text-width child) 20) (= (frame-text-height child) 20))"));
+    }
+    assert_eq!(vm.native_roots(), parent);
+}
+
+#[test]
+fn frame_setters_pretend_preserves_fixed_height_under_a_grown_minibuffer() {
+    let mut vm = session();
+    let root = arranged(&mut vm, "(progn (set-frame-size nil 1000 800 t) (fixed-below 256)
+        (setq resize-mini-windows nil) (window--resize-mini-window (minibuffer-window) 300))");
+    let before = vm.native_roots();
+    for height in [900, 900, 800] {
+        vm.eval_source(&format!("(set-frame-height nil {height} t t)")).unwrap();
+        assert_eq!(vm.native_roots(), before);
+        assert_eq!(vm.root_size(root).unwrap().1, height);
+    }
+    vm.eval_source("(window--resize-mini-window (minibuffer-window) -300)").unwrap();
+    assert!(holds(&mut vm, "(fixed-kept)"), "{}", probe(&mut vm));
+}
+
+#[test]
+fn frame_setters_reconcile_separate_axes_and_same_turn_show_once() {
+    let mut vm = Vm::new();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.set_host_input(Some(Box::new(Windows::default())));
+    assert!(vm.initial_root_only());
+    let mut roots = super::Roots::default();
+    roots.bootstrap();
+    let window = roots.windows.get_mut(&vm.selected_root_id()).unwrap();
+    for (form, expected) in [
+        ("(set-frame-width nil 90)", [Some(900), None]),
+        ("(set-frame-height nil 25)", [None, Some(500)]),
+        ("(progn (make-frame-invisible nil t) (set-frame-width nil 70) (make-frame-visible))", [Some(700), None]),
+    ] {
+        vm.eval_source(form).unwrap();
+        assert!(!vm.initial_root_only());
+        let root = &vm.native_roots()[0];
+        assert!(root.visible);
+        let (version, axes) = window.size_request(root).unwrap();
+        assert_eq!(axes, expected);
+        window.version = version;
+        assert_eq!(window.size_request(root), None);
+    }
 }

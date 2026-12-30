@@ -68,6 +68,7 @@ fn close_and_recreate(owner: &dyn ActiveEventLoop, close: WindowEvent) {
     let version = crate::thread_comm::SizeVersion { window: 0, stamp: 1 };
     app.handle_window(WindowCommand::SetFrameSize { frame: 0x42, version, width: Some(701), height: None });
     assert_eq!(app.frame_windows.get(0x42).unwrap().version, version);
+    assert_eq!(app.pending_content_size.width, 701, "a synchronous resize survives startup cancellation");
     assert_eq!(app.gpu_startup.as_ref().unwrap().pending.window_id(), stale);
     assert!(emacs.input_rx.is_empty(), "only activation can confirm the pending window");
     app.window_event(owner, stale, close);

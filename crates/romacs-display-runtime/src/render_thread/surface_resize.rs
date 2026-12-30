@@ -82,7 +82,7 @@ impl RenderApp {
         if state.version.window != version.window { return; }
         state.version = version;
         let scale = state.scale_factor();
-        let limit = self.gpu.as_ref().map_or(u32::MAX, |gpu| gpu.device.limits().max_texture_dimension_2d);
+        let limit = self.comms.pixel_policy.surface_limit(self.gpu.as_ref());
         let physical = |n| px::extent64((f64::from(n) * scale).round()).clamp(1, limit);
         let window = match &mut state.lifecycle {
             FrameLifecycle::Pending { width: w, height: h, .. } => {
@@ -97,11 +97,16 @@ impl RenderApp {
             FrameLifecycle::Active { native } => native.window.as_ref(),
         };
         let id = window.id();
-        let actual = request_native(window, width.map(physical), height.map(physical));
-        if let Some(size) = actual && state.lifecycle.is_active() && self.gpu.is_some()
+        let actual = request_native(window, width.map(physical), height.map(physical),
+            #[cfg(target_os = "linux")] self.xlib.as_ref());
+        if !state.lifecycle.is_active() {
+            if let Some(size) = actual { self.observe_pending_content(size); }
+            return;
+        }
+        if let Some(size) = actual && self.gpu.is_some()
             && (state.pending_scale_factor.is_some() || state.native_size() != (size.width, size.height)) {
             self.apply_native_surface_resize(id, size);
-        } else if state.lifecycle.is_active() {
+        } else {
             // A silent refusal and delayed acceptance look alike. Settle
             // against the confirmed size until the next real notification.
             self.comms.send_input(state.size_report(frame));
@@ -109,16 +114,17 @@ impl RenderApp {
     }
 }
 
-fn request_native(window: &dyn Window, width: Option<u32>, height: Option<u32>) -> Option<PhysicalSize<u32>> {
+fn request_native(window: &dyn Window, width: Option<u32>, height: Option<u32>,
+    #[cfg(target_os = "linux")] xlib: Option<&x11_dl::xlib::Xlib>) -> Option<PhysicalSize<u32>> {
     #[cfg(target_os = "linux")]
-    if configure_x11(window, width, height) { return None; }
+    if configure_x11(window, width, height, xlib) { return None; }
     let size = window.surface_size();
     window.request_surface_size(PhysicalSize::new(width.unwrap_or(size.width), height.unwrap_or(size.height)).into())
 }
 
 #[cfg(target_os = "linux")]
 #[expect(unsafe_code, reason = "winit exposes the shared Xlib connection only as a raw handle")]
-fn configure_x11(window: &dyn Window, width: Option<u32>, height: Option<u32>) -> bool {
+fn configure_x11(window: &dyn Window, width: Option<u32>, height: Option<u32>, xlib: Option<&x11_dl::xlib::Xlib>) -> bool {
     use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
     use x11_dl::xlib;
     let Ok(handle) = window.window_handle() else { return false };
@@ -126,7 +132,7 @@ fn configure_x11(window: &dyn Window, width: Option<u32>, height: Option<u32>) -
     let Ok(owner) = window.display_handle() else { return true };
     let RawDisplayHandle::Xlib(display) = owner.as_raw() else { return true };
     let Some(display) = display.display else { return true };
-    let Ok(x) = xlib::Xlib::open() else { return true };
+    let Some(x) = xlib else { return true };
     let mask = if width.is_some() { xlib::CWWidth } else { 0 }
         | if height.is_some() { xlib::CWHeight } else { 0 };
     let extent = |n: Option<u32>| i32::from(u16::try_from(n.unwrap_or(1)).unwrap_or(u16::MAX));

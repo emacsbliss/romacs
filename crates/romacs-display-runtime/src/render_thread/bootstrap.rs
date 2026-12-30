@@ -173,14 +173,9 @@ impl RenderApp {
         else {
             return;
         };
-        let made = super::lifecycle::create_native_window(
-            self.comms.pixel_policy,
-            event_loop,
-            title,
-            (*width, *height),
-            false,
-        )
-        .and_then(|window| native_window_on(gpu, self.comms.pixel_policy, window));
+        let size = self.comms.pixel_policy.creation_size(*width, *height, Some(gpu));
+        let made = super::lifecycle::create_native_window(size, event_loop, title, false)
+            .and_then(|window| native_window_on(gpu, self.comms.pixel_policy, window));
         match made {
             Ok(native) => {
                 self.window_icon.apply(native.window.as_ref(), &event_loop.owned_display_handle());

@@ -12,15 +12,14 @@ use winit::window::Window;
 
 /// All top-level windows use the platform's identity and editor pixel policy.
 pub(super) fn create_native_window(
-    pixels: super::PixelPolicy,
+    size: winit::dpi::Size,
     event_loop: &dyn ActiveEventLoop,
     title: &str,
-    (width, height): (u32, u32),
     maximized: bool,
 ) -> Result<Arc<dyn Window>, String> {
     let attrs = winit::window::WindowAttributes::default()
         .with_title(title)
-        .with_surface_size(pixels.window_size(width, height))
+        .with_surface_size(size)
         .with_maximized(maximized)
         .with_transparent(super::frame_windows::SHOWS_BEHIND);
     let attrs = crate::window_identity::apply_platform_window_identity(attrs, event_loop);
@@ -54,9 +53,8 @@ impl RenderApp {
         let Some(primary) = self.frame_windows.primary_window_mut() else { return };
         let FrameLifecycle::Pending { width, height, scale_factor, title } = &mut primary.lifecycle else { return };
         tracing::info!("Render thread creating primary window: emacs_pixels={width}x{height} title={title:?}");
-        let window = match create_native_window(
-            self.comms.pixel_policy, event_loop, title, (*width, *height), self.comms.maximize_primary,
-        ) {
+        let size = self.comms.pixel_policy.creation_size(*width, *height, None);
+        let window = match create_native_window(size, event_loop, title, self.comms.maximize_primary) {
             Ok(window) => window,
             Err(error) => {
                 tracing::error!("Failed to create window: {error:?}");

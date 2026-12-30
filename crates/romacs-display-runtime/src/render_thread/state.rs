@@ -11,6 +11,22 @@ use super::frame_windows::{GuiFrameWindowManager, GuiFrameWindowState};
 use super::render_quality::{RenderBackendProfile, RenderQualityPolicy};
 
 impl super::PixelPolicy {
+    /// Before device acquisition use wgpu's default surface budget. X11
+    /// also requires each physical dimension to fit its CARD16 wire field.
+    pub(super) fn surface_limit(self, gpu: Option<&RenderGpuContext>) -> u32 {
+        let limits = gpu.map_or_else(wgpu::Limits::default, |gpu| gpu.device.limits());
+        let edge = limits.max_texture_dimension_2d;
+        match self {
+            Self::Physical => edge.min(u32::from(u16::MAX)),
+            Self::Logical => edge,
+        }
+    }
+
+    pub(super) fn creation_size(self, width: u32, height: u32, gpu: Option<&RenderGpuContext>) -> Size {
+        let limit = self.surface_limit(gpu);
+        self.window_size(width.clamp(1, limit), height.clamp(1, limit))
+    }
+
     pub(super) fn window_size(self, width: u32, height: u32) -> Size {
         match self {
             Self::Logical => Size::Logical(LogicalSize::new(f64::from(width), f64::from(height))),
@@ -58,6 +74,8 @@ pub(super) enum SceneDraw {
 
 pub(super) struct RenderApp {
     pub(super) comms: RenderComms,
+    #[cfg(target_os = "linux")]
+    pub(super) xlib: Option<x11_dl::xlib::Xlib>,
 
     /// Display-lifetime owner for decoded application icon data and native
     /// Wayland toplevel-icon protocol state.
@@ -247,6 +265,8 @@ impl RenderApp {
             RenderQualityPolicy::negotiate(backend_profile, &requested_visual_config);
 
         Self {
+            #[cfg(target_os = "linux")]
+            xlib: if comms.pixel_policy == super::PixelPolicy::Physical { x11_dl::xlib::Xlib::open().ok() } else { None },
             comms,
             window_icon: crate::window_icon::WindowIconService::new(),
             presentation_observer: crate::presentation_feedback::PresentationObserver::new(),

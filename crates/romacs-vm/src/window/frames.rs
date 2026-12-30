@@ -163,7 +163,9 @@ impl Windows<'_> {
         let (id, native) = (f.id, f.native);
         let [left, right] = self.vm.frame_fringes(frame).map_err(internal)?;
         let border = 2 * u64::from(f.border);
-        let outer = |n: u32, extra: u64| u32::try_from(u64::from(n).saturating_add(border).saturating_add(extra))
+        // window.el applies split sizes through set-window-new-pixel (i32).
+        let outer = |n: u32, extra: u64| i32::try_from(u64::from(n).saturating_add(border).saturating_add(extra))
+            .map(i32::cast_unsigned)
             .map_err(|_| Fault::Error("Frame size out of range".into()));
         let w = width.map(|w| outer(w, u64::from(left) + u64::from(right))).transpose()?;
         if let Some(mut child) = self.child_geometry(frame)? {

@@ -33,8 +33,10 @@ fn resize(call: ReadCall<'_, '_, '_, '_>, axes: [bool; 2]) -> bool {
 fn parse(cx: &mut Leaf<'_>, args: [Value; 4], [wide, high]: [bool; 2], pretend: bool)
     -> Result<Option<crate::threaded::Resize>, Fault> {
     let frame = cx.windows().decode_live_frame(args[0])?;
+    let child = cx.windows().is_child_frame(frame)?;
     let mut pixels = |v: Value, horizontal| {
         let n = v.integer_value().ok_or_else(|| Fault::Wrong("fixnump", v))?;
+        if child && n <= 0 { return Ok(0); }
         let unit = if args[3] == Value::NIL { char_size(cx, horizontal)? } else { 1 };
         u32::try_from(n).ok().and_then(|n| n.checked_mul(unit)).filter(|n| *n > 0)
             .ok_or_else(|| Fault::Range(v, Value::NIL))
