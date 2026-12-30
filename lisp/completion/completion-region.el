@@ -384,8 +384,7 @@ until a row is chosen."
   (if (or (not (romacs-capf--ready)) (completion-region--notice-p))
       (completion-region--keys completion-region--phase 'missed)
     (with-current-buffer romacs-capf--card
-      (romacs-complete--goto
-       (mod (+ (max 0 romacs-complete--index) n) romacs-complete--total)))
+      (romacs-complete--goto (mod (romacs-capf--row n) romacs-complete--total)))
     (setq completion-region--missed nil)
     (romacs-capf--refit)))
 

@@ -26,9 +26,17 @@
 (defvar romacs-capf--position nil)
 (defvar-local romacs-capf--titles 0)
 
+(defun romacs-capf--row (&optional step)
+  "Row to take or move to by STEP in the card.
+Without a choice, TAB and the first forward step use the first visible row."
+  (let ((n (or step 0)))
+    (if (>= romacs-complete--index 0)
+        (+ romacs-complete--index n)
+      (+ romacs-complete--scroll (if (> n 0) (1- n) n)))))
+
 (defun romacs-capf--candidate ()
   (with-current-buffer romacs-capf--card
-    (aref romacs-complete--candidates (max 0 romacs-complete--index))))
+    (aref romacs-complete--candidates (romacs-capf--row))))
 
 (defun romacs-capf--bounds ()
   "The token's X and the vertical interval to keep clear, in root pixels."

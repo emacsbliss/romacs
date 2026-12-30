@@ -238,7 +238,7 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
   (when (or (eql index selected) (and (= index 0) indent (eql selected -1)))
     ;; On a box in a field: the ground of its text would reach over the room there.
     ;; Fields outline a choice.  Cards and panels fill the selected line.
-    (if (and indent (or hint (< selected 0)))
+    (if (and indent hint)
         (setq cand (romacs-ui-block cand :id 'current :face 'romacs-complete-current :radius 7 :edge (= index selected)))
       (add-face-text-property 0 (length cand) 'romacs-complete-current 'append cand)))
   ;; The row a click is on (`romacs-complete-mouse-press').
@@ -268,7 +268,9 @@ HELD-ABOVE freezes the top while a mouse button is down.
 Return (CURRENT-LINE TITLES-ABOVE . LINES)."
   (let* ((rows (cdr prepared))
          (column (unless (car prepared) (min (/ width 2) (romacs-complete--column rows))))
-         (current (or (cl-position (if (= count 1) (max 0 (or selected -1)) selected) rows :key #'car-safe) 0))
+         (current (or (if (and (= count 1) (not (natnump selected)))
+                          (cl-position-if #'consp rows)
+                        (cl-position selected rows :key #'car-safe)) 0))
          (extra (max 0 (- (length rows) count)))
          (above (min extra (or held-above (max 0 (- current (/ (1- count) 2)))))))
     (cons (and selected (>= selected 0) (- current above))
