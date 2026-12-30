@@ -99,7 +99,8 @@
 
 (ert-deftest romacs-agent-contact-correspondence ()
   (romacs-agent-contact-tests--logging
-    (let* ((id (gethash "messageId" (romacs-agent-contact-tests--send peer)))
+    (let* ((ack (romacs-agent-contact-tests--send peer))
+           (id (gethash "messageId" ack))
            (romacs-mcp--active (list :peer (romacs-agent-connection peer)))
            (reply (romacs-agent-tools--reply (romacs-mcp--object "messageId" id "text" "You go first.")))
            (first (romacs-agent-contact-tests--messages "limit" 1))
@@ -108,6 +109,8 @@
            (original (aref (gethash "messages" rest) 0)))
       (should (equal (gethash "messageId" reply) (gethash "messageId" row)))
       (should (equal id (gethash "inReplyTo" row)))
+      (should (equal (gethash "link" ack) (concat "agent:" (romacs-agent-id peer))))
+      (should (equal (gethash "fromLink" row) (gethash "link" ack)))
       (should (equal (gethash "from" row) (romacs-agent-id peer)))
       (should (equal (gethash "to" row) (romacs-agent-id sender)))
       (should (equal (gethash "text" row) "You go first."))

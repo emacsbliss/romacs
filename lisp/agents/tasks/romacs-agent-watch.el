@@ -610,10 +610,10 @@ STOP means a watch was removed."
 
 (romacs-mcp-register-tool
  "romacs_task_watch"
- "Cite with link. Watch a systemd --user unit (a check, a build) a task waits on, instead of holding a waiter: when it ends, the \
+ "Watch a systemd --user unit (a check, a build) a task waits on, instead of holding a waiter: when it ends, the \
 task (taskId, default your own session) is sent the unit, its status from the matching invocation's record at \
 $XDG_RUNTIME_DIR/unit-exit/UNIT (the full unit name) or else from what systemd keeps of it, and the last 20 lines of output from a file the job writes, \
-relative to the task's directory, as its next message. Its parent is not \
+relative to the task's directory, as its next message. Cite with link. Its parent is not \
 woken for it; the task's own next end wakes its parent as usual. The unit must be running; taskId must be you or \
 a task you delegated. Or watch a file: file (relative to the task's directory), section (a heading's text; \
 default the whole file): notices show up to 20 newest new entries (16 KB), each known by its first word \
@@ -746,7 +746,7 @@ for a busy task, and watching or ending the unit again replaces it."
 
 (romacs-mcp-register-tool
  "romacs_task_schedule"
- "Cite with link. Schedule a prompt in your own chat or a direct child (taskId, default self). action: create with prompt and \
+ "Schedule a prompt in your own chat or a direct child (taskId, default self). Cite with link. action: create with prompt and \
 everySeconds (minimum 60, e.g. 1800), status, list, runNow or cancel. One per chat until stop, settlement or \
 restart. Identical creates preserve nextAt (Unix seconds). Busy chats and active workers skip a period. \
 runNow uses the same checks and resets the deadline. Cancel before changing the prompt or interval."

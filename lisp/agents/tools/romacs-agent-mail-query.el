@@ -12,6 +12,8 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-mcp)
+(require 'romacs-link)
+(autoload 'romacs-mail-link-name "romacs-mail-link")
 (autoload 'romacs-mail-link "romacs-mail-link")
 
 (declare-function sqlite-select "sqlite.c" (db query &optional values return-type))
@@ -82,7 +84,10 @@ A number is refused: by now it can be another mail's."
              do (user-error "%s takes the string that mail_search or mail_read gave, not a number, \
 which may be other mail by now: search again" field)
              for name = (string-trim item)
-             unless (member name '("" "<>")) collect (romacs-mail-reference name))))
+             unless (member name '("" "<>")) collect
+             (if-let* ((path (romacs-link-path "mail" name)))
+                 (or (romacs-mail-link-name path) (user-error "Invalid mail link"))
+               (romacs-mail-reference name)))))
 
 (defun romacs-agent-mail--seen (names)
   "Which mails NAMES are, a vector, as `seen' of doc/mail-protocol.org."
@@ -260,12 +265,19 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
       (format-time-string "%Y-%m-%dT%H:%M:%S%z" (seconds-to-time unix-seconds))
     :null))
 
+(defun romacs-agent-mail--linked (object)
+  "Add a citation to OBJECT only when it names a stable message."
+  (when-let* ((link (or (romacs-mail-link (gethash "message" object))
+                        (romacs-mail-link (gethash "thread" object)))))
+    (puthash "link" link object))
+  object)
+
 (defun romacs-agent-mail--format-thread (raw &optional hit)
   "Format SQLite thread row RAW and optional HIT hash table as a JSON object."
   (let* ((newest (nth 1 raw))
          (tags (vconcat (split-string (or (nth 6 raw) "") " " t)))
          (obj (romacs-mcp--object
-               "thread" (nth 8 raw) "link" (romacs-mail-link (nth 8 raw))
+               "thread" (nth 8 raw)
                "seen" (romacs-agent-mail--seen (json-parse-string (nth 9 raw)))
                "date" newest
                "date_iso" (romacs-agent-mail--iso-date newest)
@@ -277,20 +289,20 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
                "has_attachment" (if (and (integerp (nth 7 raw)) (> (nth 7 raw) 0)) t :false))))
     (when (hash-table-p hit)
       (puthash "hit"
-               (romacs-mcp--object
-                "message" (or (gethash "mail" hit) :null)
-                "link" (if-let* ((name (gethash "mail" hit))) (romacs-mail-link name) :null)
-                "author" (or (gethash "author" hit) :null)
-                "snippet" (or (gethash "snippet" hit) :null))
+               (romacs-agent-mail--linked
+                (romacs-mcp--object
+                 "message" (or (gethash "mail" hit) :null)
+                 "author" (or (gethash "author" hit) :null)
+                 "snippet" (or (gethash "snippet" hit) :null)))
                obj))
-    obj))
+    (romacs-agent-mail--linked obj)))
 
 (defun romacs-agent-mail--format-tree-row (row &optional match-map)
   "Format daemon `tree' ROW hash table for MCP output, noting MATCH-MAP hits."
   (let* ((name (gethash "mail" row))
          (date (gethash "date" row))
          (obj (romacs-mcp--object
-               "message" name "link" (romacs-mail-link name)
+               "message" name
                "parent" (gethash "parent" row)
                "depth" (or (gethash "depth" row) 0)
                "name" (or (gethash "name" row) "")
@@ -306,7 +318,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
         (puthash "matched" (if m t :false) obj)
         (when (and (hash-table-p m) (stringp (gethash "snippet" m)))
           (puthash "match_snippet" (gethash "snippet" m) obj))))
-    obj))
+    (romacs-agent-mail--linked obj)))
 
 (defun romacs-agent-mail--format-message (msg max-chars data)
   "Format daemon MSG with decoded DATA as JSON, capping its body at MAX-CHARS."
@@ -318,7 +330,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
          (sig-status (plist-get data :sig-status))
          (sig-info (plist-get data :sig-info))
          (obj (romacs-mcp--object
-               "message" (gethash "mail" msg) "link" (romacs-mail-link (gethash "mail" msg))
+               "message" (gethash "mail" msg)
                "date" date
                "date_iso" (romacs-agent-mail--iso-date date)
                "from" (or (gethash "from" msg) "")
@@ -336,7 +348,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
       (puthash "sig_status" (symbol-name sig-status) obj))
     (when (and (stringp sig-info) (not (string-empty-p sig-info)))
       (puthash "sig_info" sig-info obj))
-    obj))
+    (romacs-agent-mail--linked obj)))
 
 (provide 'romacs-agent-mail-query)
 ;;; romacs-agent-mail-query.el ends here

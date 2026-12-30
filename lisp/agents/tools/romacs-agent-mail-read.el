@@ -299,14 +299,14 @@ ROWS, and call ON-READY."
                        (user-error "%s exists already: save to another file" target)))
                     target)))
          (obj (romacs-mcp--object
-               "message" message "link" (romacs-mail-link message) "part" att-part "name" att-name "type" ctype
+               "message" message "part" att-part "name" att-name "type" ctype
                "size" (or (gethash "size" att) :null)
                "path" (or saved path) "temp_path" path)))
     (when (or (eq inc-text t) (and (null inc-text) (romacs-agent-mail--text-mime-p ctype)))
       (pcase-let ((`(,txt . ,trunc) (romacs-agent-mail--read-file-text path max-chars)))
         (puthash "text" txt obj)
         (puthash "text_truncated" (if trunc t :false) obj)))
-    obj))
+    (romacs-agent-mail--linked obj)))
 
 (defun romacs-agent-mail--attachment (arguments)
   "Extract an attachment from a message, optionally copying and returning text."

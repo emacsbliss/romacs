@@ -358,7 +358,7 @@ review history, so it is computed only for `fit'."
 
 (romacs-agent-gnosis--register
  "gnosis_study"
- "Cite cards with link or links. Manage Gnosis native practice and scheduled review sessions (never grades; human answers natively). \
+ "Manage Gnosis native practice and scheduled review sessions (never grades; human answers natively). Cite cards with link or links. \
 Topics use node keys from gnosis_content. Actions: start_practice (thema-ids or topic-ids, limit, optional policy), start_practice_groups (tags or \
 thema-groups, limit, optional policy), start_review_groups (due items from tags or thema-groups, limit), \
 current (active practice reservation or null), status (exact session-id: practice, due, or tutoring), \
@@ -404,7 +404,7 @@ up to limit (default 5) of weak-total, and with fit=true the FSRS fit report, sl
 
 (romacs-agent-gnosis--register
  "gnosis_tutor"
- "Cite cards with link or links. Run local Gnosis tutoring sessions (native answering owns acceptance; no themata or grades created). \
+ "Run local Gnosis tutoring sessions (native answering owns acceptance; no themata or grades created). Cite cards with link or links. \
 Actions: start (questions array up to 128 records {id, type, question, answer[], choices[], \
 reference-answer, rubric, hints[], parathema, tags[], source}, goal, source), status (session-id), \
 results (transcript and outcomes for session-id), save_question (save question-id from paused session-id \
@@ -449,7 +449,9 @@ as an ordinary thema on explicit request)."
     ("fetch"
      (let ((ids (gethash "ids" arguments)))
        (unless (vectorp ids) (user-error "ids must be an array"))
-       (gnosis-agent-content-fetch (vconcat (romacs-agent-gnosis--list ids #'stringp "ids")))))
+       (gnosis-agent-content-fetch
+        (vconcat (mapcar (lambda (id) (or (romacs-link-path "card" id) id))
+                         (romacs-agent-gnosis--list ids #'stringp "ids"))))))
     ("vocabulary"
      ;; Not between pages: a change would end the cursor.
      (unless (romacs-mcp-arg arguments "cursor") (gnosis-nodes-refresh))
@@ -470,10 +472,10 @@ as an ordinary thema on explicit request)."
 
 (romacs-agent-gnosis--register
  "gnosis_content"
- "Cite cards with link or links. Inspect and organize Gnosis content (tags, sources, search, atomic preview/apply). \
+ "Inspect and organize Gnosis content (tags, sources, search, atomic preview/apply). Cite cards with link or links. \
 Actions: sync (call after writing, moving or deleting notes: indexes what changed; optional files, else \
 the changed ones -> each note's nodes with the count of cards citing them, broken-links, problems such as \
-an ID another note has), search (cards: literal text, optional tag, source-id, limit, cursor token), fetch (decimal-string ids \
+an ID another note has), search (cards: literal text, optional tag, source-id, limit, cursor token), fetch (decimal-string ids or card: links \
 up to 500), vocabulary (kind \"tags\" or \"sources\", optional limit, cursor), source (indexed Org subtree \
 by node key), encounter (read-only metadata of running native encounter), preview (owner from fetch + changes \
 [{id, revision, add-tags?, remove-tags?, add-sources?, remove-sources?}] -> plan + plan-token), \
@@ -607,8 +609,8 @@ apply (atomically apply plan-token). Source IDs are destination keys. Only node 
 
 (romacs-agent-gnosis--register
  "gnosis_cards"
- "Cite cards with link or links. Author Gnosis cards directly or via the learner approval inbox (Gnosis has no decks: use tags; \
-model cards use gnosis_model). Actions: create (explicit user-authorized direct creation: cards array \
+ "Author Gnosis cards directly or via the learner approval inbox (Gnosis has no decks: use tags; \
+model cards use gnosis_model). Cite cards with link or links. Actions: create (explicit user-authorized direct creation: cards array \
 1..500 {type basic|double|mcq|cloze|mc-cloze|agent-eval|image-occlusion, question, answer[], choices[], \
 hints[], image, regions[], region, resource, policy, parathema, rubric, aliases[], tags[], key}, \
 optional dry-run; all-or-none and idempotent by key or content), propose (stage drafts array [{type, \
@@ -664,7 +666,7 @@ inbox (inspect pending/recent proposals: optional state pending|applied|rejected
 
 (romacs-agent-gnosis--register
  "gnosis_model"
- "Cite cards with link or links. Inspect 3D Gnosis model scenes, drive native viewers, and author model cards (never grades). \
+ "Inspect 3D Gnosis model scenes, drive native viewers, and author model cards (never grades). Cite cards with link or links. \
 Actions: status (renderer availability and open viewers), scenes (managed scenes list), describe \
 (validate resource HEX64/scene.json and list targets), show (open viewer for resource; optional view \
 [yaw,pitch,zoom], labels bool, highlight target ids; opens beside the learner's windows), aim (re-aim \

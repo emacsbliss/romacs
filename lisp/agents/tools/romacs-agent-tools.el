@@ -382,7 +382,7 @@ repeating) or `done' with its result."
 (defun romacs-agent-tools--delegate-description ()
   "romacs_delegate_task's description, naming the instances it accepts now."
   (concat
-   "Cite with link. Start a child agent session on TASK, as T3 Code's delegate_task. The child gets only TASK (and ROLE): none of \
+   "Start a child agent session on TASK, as T3 Code's delegate_task. Cite with link. The child gets only TASK (and ROLE): none of \
 your conversation, so write a complete brief: the goal, the files and facts it needs, constraints, and what done \
 means. target {provider, model, options {reasoningEffort|effort}}, role, cwd (default the caller's), title. \
 provider defaults to your own session's instance \
@@ -438,10 +438,10 @@ result. Talk to a running task with romacs_task_send; romacs_task_list finds you
 
 (romacs-mcp-register-tool
  "romacs_task_status"
- "Cite with link. A delegated task's status (running; waiting, waitingOn naming its user, watched units and files or queuedMessages; limited at its usage \
+ "Read a delegated task's status by taskId or agent: link. Status (running; waiting, waitingOn naming its user, watched units and files or queuedMessages; limited at its usage \
 limit, limit.resets when; completed once nothing remains; failed (failureReason when the provider said why); cancelled), provider, model, turns, cost and its last result \
 (result:false for length only, resultId and resultOffset=nextResultOffset to continue a large result): the \
-tools that act on a task answer only its length (resultChars). What it does now: stateKey (as its chat shows it: working, waiting, \
+tools that act on a task answer only its length (resultChars). Cite with link. What it does now: stateKey (as its chat shows it: working, waiting, \
 watching, limited, approval, question, completed, failed, idle...), activity, activeTool (its running turn's tool), turnStartedAt, \
 lastActivityAt, watchUnit, contextUsed of contextWindow, and workers: its delegated threads (taskId) and its harness's own subagents and \
 commands, each with kind, title, state and stateKey. sentMessages: your messages to it, waiting ones first, each {messageId, messageNumber, \
@@ -454,9 +454,9 @@ parent: lastMessageRead, the last its last result's turn had (null: none known),
 
 (romacs-mcp-register-tool
  "romacs_task_read"
- "Cite with link. Read a task's latest history (taskId, default your own session), as T3 Code's thread_read: task, its record \
+ "Read a task's latest history (taskId or agent: link, default your own session), as T3 Code's thread_read: task, its record \
 (romacs_task_status's, its result's length alone), and items, chronological, each {position, itemId, type, status, \
-title, text, textTruncated, nextTextOffset, time}. view messages (default): prompts, messages from other sessions, \
+title, text, textTruncated, nextTextOffset, time}. Cite with link. view messages (default): prompts, messages from other sessions, \
 wakes, assistant messages (one still streaming says so); activity adds tool calls (name and argument, status, output), \
 turn ends and notices (errors, compactions, renewals). The latest limit items (default 20, at most 100). Use beforeItemId with \
 earlierItemId for older items, afterItemId with nextItemId for newer items in the same view (after -1 from the start; hasMore: \
@@ -483,7 +483,7 @@ when records leave the window (historyCut) or the history source changes."
 
 (romacs-mcp-register-instance-tool
     "romacs_task_messages"
-  "Cite with fromLink or toLink. Explicit sends and replies in the last seven days, newest first. Defaults to external (independent chats). \
+  "Explicit sends and replies in the last seven days, newest first. Cite with fromLink or toLink. Defaults to external (independent chats). \
 Filter by session (full session ID, either endpoint), kind (external, parent, child, sibling, all), since (Unix seconds), or contains (literal). \
 Pass nextCursor as cursor with the same filters. Limit 1–10. Continue clipped text with messageId and nextTextOffset as textOffset. \
 Best effort from activation. incomplete flags gaps seen this run. lastObserved is no receipt. \
@@ -494,8 +494,8 @@ A missing reply link does not establish first contact. For delegation, results a
 
 (romacs-mcp-register-tool
  "romacs_task_send"
- "Cite with link. Delivery: mode auto (default) starts an idle task, steers a running steerable turn at its next tool \
-boundary, or queues behind it (while starting, waiting on approval, or unsteerable). Send a message to a task you delegated, or to another task of your own parent (your parent gets a copy with its \
+ "Delivery: mode auto (default) starts an idle task, steers a running steerable turn at its next tool \
+boundary, or queues behind it (while starting, waiting on approval, or unsteerable). Cite with link. Send a message to a task you delegated, or to another task of your own parent (your parent gets a copy with its \
 next wake, never woken for it). An independent root session may message another one about work they share (romacs_task_list with independent lists them), any mode but interrupt, unless the user \
 set romacs-agent-contact to nil: then only the user's final line /contact ID permits one \
 attempt for this request to that exact taskId, mode auto without inReplyTo, and a failed delivery spends it. \
@@ -521,8 +521,8 @@ results and wakes name the last they had), its delivery (steered into the runnin
 
 (romacs-mcp-register-tool
  "romacs_task_reply"
- "Cite with link. Answer a message another session sent you (a <romacs-message>, by its id): routed back to its sender, whatever \
-it is to you (parent, child, sibling or independent session), linked to the message it answers. When a message's last line says your \
+ "Answer a message another session sent you (a <romacs-message>, by its id): routed back to its sender, whatever \
+it is to you (parent, child, sibling or independent session), linked to the message it answers. Cite with link. When a message's last line says your \
 turn's reply answers it, use this only for an interim note to its sender while you work. mode as romacs_task_send's. \
 Answers the reply's messageId and the sender's short record, as romacs_task_send's."
  (romacs-mcp--object
@@ -538,10 +538,10 @@ Answers the reply's messageId and the sender's short record, as romacs_task_send
 
 (romacs-mcp-register-tool
  "romacs_task_list"
- "Cite with link. The tasks you delegated (with all, every session's; with parent, that task's own; with independent, the sessions no \
+ "The tasks you delegated (with all, every session's; with parent, that task's own; with independent, the sessions no \
 other delegated, your own among them), most recently active first: \
 each task's record with the first 300 characters of its result and resultChars, its whole length, its stateKey, \
-activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. status keeps those whose status or stateKey is \
+activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. Cite with link. status keeps those whose status or stateKey is \
 one given (active: running, waiting or watching); titleContains those whose title or objective (what the session \
 says it works on now, null when it said nothing or is not loaded since a restart) has it, in any case and with or without accents. \
 work: each worktree it changes, its branch and changedFiles since it left the trunk. sharedWithYou: where its changes \
@@ -569,8 +569,8 @@ romacs_task_status, its history with romacs_task_read; talk to one with romacs_t
 
 (romacs-mcp-register-tool
  "romacs_task_switch"
- "Cite with link. Change a task's model or effort, or go on with it under another provider instance (taskId, default your own \
-session), e.g. when its model or instance hits a usage limit. The same session and conversation go on, once its \
+ "Change a task's model or effort, or go on with it under another provider instance (taskId, default your own \
+session), for example when its model or instance hits a usage limit. Cite with link. The same session and conversation go on, once its \
 running turn ends (your own: end your turn): in place with model or effort alone (provider defaults to its own), \
 or moved as is to an instance of the same harness (claude to claude2); on another harness, the same task goes on \
 there in a new conversation that starts on a brief of this one. model and effort default to the task's; next is a message \
@@ -582,23 +582,23 @@ it is given. A task's record names its usage limit and the instances with room."
 
 (romacs-mcp-register-tool
  "romacs_task_renew"
- "Cite with link. Go on with a task (taskId, default your own session) in a new conversation of its harness, to free its \
+ "Go on with a task (taskId, default your own session) in a new conversation of its harness, to free its \
 context: the same task, parent, wake rule and worktree; its next message carries a brief of the conversation so \
-far (its first request, the latest turns, its tool calls). Now when it is idle, else once its running turn ends \
+far (its first request, the latest turns, its tool calls). Cite with link. Now when it is idle, else once its running turn ends \
 (your own: end your turn). The old conversation stays in its journal."
  (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("why" . "string")) nil)
  #'romacs-agent-tools--renew)
 
 (romacs-mcp-register-tool
  "romacs_task_cancel"
- "Cite with link. Cancel a delegated task: its session stops, with everything its harness started."
+ "Cancel a delegated task: its session stops, with everything its harness started. Cite with link."
  (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string")) '("taskId"))
  #'romacs-agent-tools--cancel)
 
 (romacs-mcp-register-tool
  "romacs_task_adopt"
- "Cite with link. Become a session's parent, as if you had delegated it: its turn ends wake you by wake (default its rule so far, \
-else end), and you may send it messages, answer or cancel it; its own tasks stay under it. Ends it had before wake no \
+ "Become a session's parent, as if you had delegated it: its turn ends wake you by wake (default its rule so far, \
+else end), and you may send it messages, answer or cancel it; its own tasks stay under it. Cite with link. Ends it had before wake no \
 one. A session another session owns is refused unless steal is true, which takes it over. Answers the task's short \
 record (taskId, status, title, provider, model, next, resultChars) with parent, previousParent and wake."
  (romacs-mcp--object
@@ -613,8 +613,8 @@ record (taskId, status, title, provider, model, next, resultChars) with parent, 
 
 (romacs-mcp-register-tool
  "romacs_task_answer"
- "Cite with link. Answer a request a task you delegated waits on (a question it asks, a plan it presents, a call it asks to run), \
-as its user would: you are told of each with its requestId. allow (default true) with answers, an object from each \
+ "Answer a request a task you delegated waits on (a question it asks, a plan it presents, a call it asks to run), \
+as its user would: you are told of each with its requestId. Cite with link. allow (default true) with answers, an object from each \
 question's text to the answer chosen; allow false denies. Romacs records message as the reason. Only Claude receives it. \
 The user may answer in the task's chat instead. A request answered already is refused."
  (romacs-mcp--object

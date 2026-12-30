@@ -33,8 +33,14 @@
 
 (defun romacs-agent-research-tests--decode (envelope)
   (let ((text (gethash "text" (aref (gethash "content" envelope) 0))))
-    (should (eq (gethash "isError" envelope) :false))
+    (unless (eq (gethash "isError" envelope) :false) (ert-fail text))
     (json-parse-string text :object-type 'plist)))
+
+(ert-deftest romacs-agent-help-leads-with-the-tool ()
+  (let* ((romacs-mcp-full-access t)
+         (index (romacs-mcp--help nil)))
+    (should (string-match-p "^  romacs_task_status  " index))
+    (should-not (string-match-p "^  [^ ]+  Cite " index))))
 
 (ert-deftest romacs-agent-research-across-harnesses ()
   "A record kept by Codex appears to Claude and opens from Agy.
@@ -57,6 +63,15 @@ Use the real pool: a missing worker feature or the wrong state root loses it."
                    (entry (romacs-agent-research-tests--call peer "agy" "romacs_research_read" "id" id)))
               (dolist (row (list record (aref (plist-get page :items) 0) entry))
                 (should (equal (plist-get row :link) (concat "research:" id))))
+              (let ((other (make-temp-file "other-project-" t)))
+                (unwind-protect
+                    (dolist (name '("codex" "claude" "agy"))
+                      (setf (romacs-agent-cwd (gethash name romacs-agent--sessions)) other)
+                      (let ((hit (romacs-agent-research-tests--call
+                                  peer name "romacs_research_read" "id" (plist-get entry :link))))
+                        (should (equal (plist-get hit :link) (plist-get entry :link)))
+                        (should (equal (plist-get hit :text) (plist-get entry :text)))))
+                  (delete-directory other t)))
               (should (equal id (plist-get record :id)))
               (should (equal "codex" (plist-get entry :harness)))
               (should (string-match-p "ß changes length" (plist-get entry :text)))
@@ -93,6 +108,11 @@ Use the real pool: a missing worker feature or the wrong state root loses it."
                          (row (aref (plist-get mail :messages) 0)))
                     (should (equal (plist-get task :link) (concat "agent:" id)))
                     (should (equal (plist-get (aref (plist-get cards :items) 0) :link) "card:123456789012345678"))
+                    (dolist (tool '("romacs_task_status" "romacs_task_read"))
+                      (let ((page (ask tool "taskId" (plist-get task :link))))
+                        (should (equal id (plist-get (or (plist-get page :task) page) :taskId)))))
+                    (should (equal cards (ask "gnosis_content" "action" "fetch" "ids" ["card:123456789012345678"])))
+                    (should (equal row (aref (plist-get (ask "mail_read" "message" (plist-get row :link)) :messages) 0)))
                     (should (equal (plist-get row :link)
                                    (concat "mail:" (url-hexify-string (plist-get row :message))))))))))
         (gnosis-sqlite-close gnosis-db)

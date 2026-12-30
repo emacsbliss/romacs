@@ -152,10 +152,7 @@ Never loads `romacs-mail' when it is not already loaded."
            (views (cl-loop for buf in bufs
                            for ctx = (romacs-mail-view-context buf)
                            when ctx collect
-                           (let ((view (romacs-agent-mail--plist-json ctx)))
-                             (when-let* ((name (or (plist-get ctx :message) (plist-get ctx :thread))))
-                               (puthash "link" (romacs-mail-link name) view))
-                             view))))
+                           (romacs-agent-mail--linked (romacs-agent-mail--plist-json ctx)))))
       (when views
         (romacs-mcp--object "active" (car views) "views" (vconcat views))))))
 

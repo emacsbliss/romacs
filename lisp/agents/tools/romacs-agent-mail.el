@@ -79,7 +79,7 @@ returns only total. Paginate with limit (default 20, max 100) and offset. show t
   nil #'romacs-agent-mail--search (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-instance-tool "mail_read"
-  "Cite with link. Read a thread or message (thread or message as mail_search gave it, or the user's visible mail view). \
+  "Read a thread or message (thread or message from mail_search, mail: link, or the user's visible mail view). Cite with link. \
 thread is any message in it; message_id is the same as message. \
 mode \"messages\" (default) returns decoded headers, bodies (bounded by max_body_chars), crypto verification, and \
 attachments; mode \"tree\" (requires thread) returns the reply graph with snippets. filter narrows to messages \
@@ -93,8 +93,8 @@ paginate with limit and offset. show true opens the view beside the user. Read-o
   nil #'romacs-agent-mail--read (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-instance-tool "mail_attachment"
-  "Cite with link. Extract an attachment from message into a file and \
-return its path. For text/JSON/XML attachments, also returns inline text (capped at max_chars, default 16000; set \
+  "Extract an attachment from message into a file and \
+return its path. Cite with link. For text/JSON/XML attachments, also returns inline text (capped at max_chars, default 16000; set \
 include_text false to omit or true to force). Pick by 1-based part number or filename name (optional when the \
 message has only one attachment). save_to copies it to a chosen destination file or directory."
   `(("message" . ,romacs-agent-mail--name) ("message_id" . "string") ("part" . "integer")

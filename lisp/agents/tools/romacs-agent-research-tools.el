@@ -9,6 +9,7 @@
 
 (require 'isolate)
 (require 'romacs-mcp)
+(require 'romacs-link)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-research)
 
@@ -51,9 +52,11 @@ independent result. Cite evidence and use supersedes to correct obsolete conclus
              (and (eq history t) '(:history t))))))
 
 (defun romacs-agent-research-tools--read (args)
-  (let ((offset (gethash "offset" args)))
+  (let* ((offset (gethash "offset" args))
+         (id (gethash "id" args))
+         (path (romacs-link-path "research" id)))
     (romacs-agent-research-tools--submit
-     (append (list :op "read" :id (gethash "id" args))
+     (append (list :op (if path "lookup" "read") :id (or path id))
              (and offset (list :offset offset))))))
 
 (defun romacs-agent-research-tools--record (args)
@@ -74,7 +77,7 @@ romacs_research_read. Search the bare ID for references. Cite outside journals w
   #'romacs-agent-research-tools--search (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-instance-tool "romacs_research_read"
-  "Read a project journal entry and its evidence by id. Pass nextOffset as offset (characters from zero) \
+  "Read a project journal entry and its evidence by id or research: link (any project). Pass nextOffset as offset (characters from zero) \
 to continue. Check supersededBy. Cite outside journals with link."
   '(("id" . "string") ("offset" . "integer")) '("id")
   #'romacs-agent-research-tools--read (romacs-mcp--object "readOnlyHint" t))
