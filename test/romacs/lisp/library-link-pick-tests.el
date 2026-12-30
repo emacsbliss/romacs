@@ -212,5 +212,23 @@
     (library-ui-tests--keys "C-c C-l Library RET t TAB h e SPC t RET")
     (should (equal (buffer-string) (format "[[library:%s][The Atlas]]" (library-ui-tests--id "demo:one"))))))
 
+;; The initial rows must be in opening order.  Searching only those rows
+;; would hide Atlas, and clearing the search must restore the latest book.
+(ert-deftest library-link-pick-recent ()
+  (library-ui-tests--with '(("demo:atlas" "Atlas" :type book)
+                            ("demo:maps" "Maps" :type book :opened 100.0)
+                            ("demo:voyages" "Voyages" :type book :opened 200.0 :place ((page . 12))))
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (execute-kbd-macro (kbd "C-c C-l Library RET C-n C-n RET"))
+    (insert " ")
+    (execute-kbd-macro (kbd "C-c C-l Library RET atlas RET"))
+    (insert " ")
+    (execute-kbd-macro (kbd "C-c C-l Library RET atlas C-a C-k M-RET"))
+    (should (equal (buffer-string)
+                   (format "[[library:%s][Maps]] [[library:%s][Atlas]] [[library:%s::page=12][Voyages]]"
+                           (library-ui-tests--id "demo:maps") (library-ui-tests--id "demo:atlas")
+                           (library-ui-tests--id "demo:voyages"))))))
+
 (provide 'library-link-pick-tests)
 ;;; library-link-pick-tests.el ends here

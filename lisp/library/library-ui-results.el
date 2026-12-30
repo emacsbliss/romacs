@@ -174,6 +174,16 @@ out again, in a way that takes several times as long for each key."
        `(at ,(cadr key) . ,key)))
     (_ anchor)))
 
+(defun library-ui-results--row (item layout &optional row)
+  "A result for ITEM in LAYOUT, keeping its source ROW for paging when present."
+  (vector (plist-get item :id) (library-ui-results-line item layout) item row))
+
+(defun library-ui-results-recent ()
+  "The last 50 unfinished items opened, newest first, or nil if none."
+  (when-let* ((items (library-continue 50))
+              (layout (library-ui-results--layout nil (library-ui-width))))
+    (romacs-rows-sequence (vconcat (mapcar (lambda (item) (library-ui-results--row item layout)) items)))))
+
 (defun library-ui-results-source (query)
   "The items QUERY finds as the rows of the current buffer's list, each
 [ID LINE ITEM ROW], ROW being `library-rows''s."
@@ -185,10 +195,7 @@ out again, in a way that takes several times as long for each key."
        (let ((page (romacs-rows-ask items view (library-ui-results--anchor anchor)
                                     (min n (library-ui-height)) land)))
          (plist-put (copy-sequence page) :rows
-                    (mapcar (lambda (row)
-                              (let ((item (library-row-item row)))
-                                (vector (plist-get item :id)
-                                        (library-ui-results-line item layout) item row)))
+                    (mapcar (lambda (row) (library-ui-results--row (library-row-item row) layout row))
                             (plist-get page :rows)))))
      :filters t
      :key (and key (lambda (row first index) (funcall key (aref row 3) first index)))
@@ -203,10 +210,11 @@ out again, in a way that takes several times as long for each key."
 
 (defun library-ui-results-count (stored held)
   "How many results there are, in words, or nil while nothing is known.
-STORED is how many the Library knows there are, or nil, and HELD how many
+STORED is the known count, nil or `recent' for the picker.  HELD is how many
 the list has, `romacs-list-rows-held''s: with more to come it says so."
   (pcase (if stored (cons stored t) held)
     ('nil nil)
+    ('(recent . t) "recently opened")
     ('(0 . t) "no results")
     ('(1 . t) "1 result")
     (`(,n . ,whole) (format "%s%s results" (romacs-grouped n) (if whole "" "+")))))
