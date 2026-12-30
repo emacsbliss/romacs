@@ -60,7 +60,7 @@ HELP is (PROMPT CHOICES . TEXT), any of them nil; KEY the key that turns the
 pages or nil; PAGE the one shown.  SAY is a function that shows the question
 as it fits now and returns what it shows, or nil where a dialog asks.  It
 takes how, as `rmc--question' does.  The read alone calls it with nil, for as
-it was, and whether a key was refused.")
+it was, and a redraw with `same'; then whether a key was refused.")
 
 (defun rmc--card-p ()
   "Whether help shows in a card: on a display with layers."

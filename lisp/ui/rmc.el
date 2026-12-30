@@ -66,19 +66,27 @@ SHOW takes whether to turn to the next page, or `again' for the card put away
 while another asked, or `refused' for that and to say that a key was no
 choice.  SAY is called when the room of the question changes too."
   (let* (buffer
-         aside
+         aside refused
          (stands (lambda () (and (buffer-live-p buffer) (romacs-popup-kind-p 'card buffer))))
+         ;; A refusal can take one more row: the card is laid out by the question with it.
+         (keep (lambda (how) (funcall say how refused)))
+         (refuse (lambda (how)
+                   (let ((card (and (funcall stands) buffer)))
+                     (setq refused (if (rmc--card-foot card) 'foot t))
+                     (when-let* ((said (funcall keep how))) (rmc--refuse-in-card said card)))))
          (show (lambda (&optional turn)
                  (if (memq turn '(again refused))
-                     (progn (when (and aside (buffer-live-p buffer)) (rmc--draw-card buffer))
-                            (when (eq turn 'refused)
-                              (let ((card (and (funcall stands) buffer)))
-                                (rmc--refuse-in-card (funcall say nil (if (rmc--card-foot card) 'foot t)) card))))
+                     (progn (when (and aside (buffer-live-p buffer))
+                              ;; The card's place is by the question: that has the screen first.
+                              (when (eq turn 'refused) (funcall keep nil))
+                              (rmc--draw-card buffer))
+                            (when (eq turn 'refused) (funcall refuse nil)))
+                   (setq refused nil)
                    (if (not (rmc--card-p)) (message "%s" (string-join (rmc--help-lines help 80) "\n"))
                      (unless (buffer-live-p buffer) (setq buffer (generate-new-buffer name)))
-                     (rmc--show-card buffer help key say turn)))
+                     (rmc--show-card buffer help key keep turn)))
                  (setq aside nil)))
-         (draw (lambda () (if (funcall stands) (rmc--draw-card buffer) (funcall say 'full))))
+         (draw (lambda () (if (funcall stands) (rmc--draw-card buffer) (funcall keep 'full)) (when refused (funcall refuse 'same))))
          (hide (lambda () (when (funcall stands) (setq aside t) (rmc--hide-card buffer))))
          (end (progn (rmc--make-way) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
     (cons show (lambda ()
@@ -137,7 +145,7 @@ another key, which is the answer: in a card by the question, whose pages
 
 (defun rmc--read-key-by-card (prompt text)
   "Ask PROMPT with TEXT in a card by it, and return the key that answers."
-  (pcase-let* ((say (lambda (how)
+  (pcase-let* ((say (lambda (how &optional _refused)
                       (when (or (not how) (equal prompt romacs-layer--question)) (rmc--ask-in-toast prompt))
                       nil))
                (`(,show . ,end) (rmc--open-help `(nil nil . ,text) " *Char Help*" help-char say))
@@ -170,7 +178,7 @@ undo and every position stay.  The keys and a refusal are after the cursor."
         (dolist (overlay (list over end)) (overlay-put overlay 'evaporate t)))
       (when (overlay-buffer over)
         (with-current-buffer (overlay-buffer over)
-          (setq now (or how now))
+          (unless (memq how '(nil same)) (setq now how))
           (let* ((room (rmc--prompt-room))
                  (said (rmc--at-edge (rmc--refuse (rmc--question prompt choices room now) refused (minibuffer-contents) (car room))))
                  (at (rmc--cursor said)))
@@ -477,7 +485,7 @@ the read calls it this is the question asked, whatever was asked or searched
 in a recursive edit.  Else it is only laid out again, if it is still asked."
   (let (asked (now 'full))
     (lambda (how &optional refused)
-      (setq now (or how now))
+      (unless (memq how '(nil same)) (setq now how))
       (when (or (not how) (equal asked (bound-and-true-p romacs-layer--question)))
         (pcase-let* ((room (and (rmc--card-p) (rmc--toast-room))) (full (rmc--question prompt choices room))
                      (rows (split-string full "\n"))

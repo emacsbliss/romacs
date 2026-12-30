@@ -696,6 +696,33 @@ The card is back as its own question is read on, however the other ended."
         (should (string-suffix-p (romacs-icon 'agent-failed) said))
         (should (eq (and (text-property-any 0 (length said) 'rmc-gap t said) t) (cdr case)))))))
 
+;; Red when the redraw after a refusal, which can take a row, forgets it.
+(ert-deftest rmc-refusal-stays-when-the-room-changes ()
+  (let ((map (current-global-map)) said)
+    (define-key map [f9] (lambda () (interactive) (run-hooks 'text-scale-mode-hook)
+                           (push (and (string-search (romacs-icon 'agent-failed) (rmc-tests--shown)) t) said)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(28 . 30))))
+          (rmc-tests--ask [?z f9 ?? f9 ?z f9 ?n] "Which?" '((?a "all") (?n "none")) "1\n2"))
+      (define-key map [f9] nil))
+    (should (equal (reverse said) '(t nil t)))))
+
+;; Red when a refused question's redraw takes the screen from one asked over it, or its card is back before it.
+(ert-deftest rmc-refused-question-leaves-the-screen-to-the-next ()
+  (let ((read-char-choice-use-read-key t) (map (current-global-map)) (question (symbol-function 'romacs-layer-question))
+        (draw (symbol-function 'rmc--draw-card)) (name (lambda () (car (split-string (or romacs-layer--question "none") "[ ?]")))) shown drawn)
+    (define-key map [f9] (lambda () (interactive) (read-multiple-choice "Inner?" rmc-tests--choices)))
+    (cl-letf (((symbol-function 'rmc--draw-card) (lambda (buffer) (push (funcall name) drawn) (funcall draw buffer)))
+              ((symbol-function 'romacs-layer-question)
+               (lambda (text)
+                 (funcall question text)
+                 (when (and text (not shown) (string-prefix-p "Inner?" text))
+                   (setq shown "" shown (progn (run-hooks 'text-scale-mode-hook) (funcall name)))))))
+      (should (equal (caar (rmc-tests--ask [?? ?z ?\C-r f9 ?a ?\C-\M-c ?n] "Which?" rmc-tests--choices)) ?n)))
+    (define-key map [f9] nil)
+    (should (equal shown "Inner"))
+    (should (equal drawn '("Which" "Which")))))
+
 (ert-deftest rmc-return-is-no-answer ()
   "Where nothing takes nil for an answer, Return and \\`C-j' are refused."
   (dolist (key '(?\r ?\n))
