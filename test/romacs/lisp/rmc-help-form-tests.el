@@ -141,5 +141,28 @@ goes with an answer or a quit."
             (should-not inner)))
       (dolist (key '([f9] [f10])) (define-key map key nil)))))
 
+;; Red when a toast that fails as it shows leaves its question on the screen.
+(ert-deftest rmc-key-question-whose-toast-fails-is-gone ()
+  (let ((map (current-global-map)) (toast (symbol-function 'romacs-layer-toast)) (noninteractive nil) failed)
+    (define-key map [f9] (lambda () (interactive)
+                           (setq failed (condition-case err (rmc-read-key "Take it?") (error (cadr err))))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-layer-toast) (lambda (&rest args) (apply toast args) (error "No room")))
+                  (rmc-tests--asker #'read-string))
+          (rmc-tests--ask [f9 ?\C-g] "Name?")
+          (should (equal failed "No room"))
+          (should-not (or romacs-layer--question romacs-layer--toasts)))
+      (romacs-layer-question nil)
+      (define-key map [f9] nil))))
+
+;; Red when a `help-form' is evaluated to know its text and again to show it.
+(ert-deftest rmc-help-form-is-evaluated-once-without-layers ()
+  (let* ((help-char ?\C-h) (read-char-choice-use-read-key t) (made 0) (rmc-tests--asker #'read-char-choice)
+         (help-form (lambda () (if (> (cl-incf made) 1) (error "Made again") "Within")))
+         (help-form `(funcall ,help-form)))
+    (cl-letf (((symbol-function 'rmc--card-p) #'ignore))
+      (should (eq (car (rmc-tests--ask [?\C-h ?n] "Take it?" '(?y ?n))) ?n)))
+    (should (= made 1))))
+
 (provide 'rmc-help-form-tests)
 ;;; rmc-help-form-tests.el ends here

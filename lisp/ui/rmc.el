@@ -138,13 +138,14 @@ nothing.  For `help-char' a string from `help-form' shows, and stays until
 another key, which is the answer: in a card by the question, whose pages
 `help-char' turns, or without layers in a window."
   (let ((asks (and (> (minibuffer-depth) 0) (rmc--card-p))))
-    (when asks (rmc--ask-in-toast prompt))
     (unwind-protect
-        (let* ((key (read-key prompt)) (text (and help-form (eq key help-char) (eval help-form t))))
+        (let* ((key (progn (when asks (rmc--ask-in-toast prompt)) (read-key prompt)))
+               (text (and help-form (eq key help-char) (eval help-form t))))
           (cond ((not (stringp text)) key)
                 ((rmc--card-p) (rmc--read-key-by-card prompt text))
                 (t (save-window-excursion
-                     (help-form-show)
+                     ;; Made once: another time it can say something else, or fail.
+                     (let ((help-form text)) (help-form-show))
                      (unwind-protect (rmc-read-key prompt)
                        (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*")))))))
       (when asks (romacs-layer-question nil)))))
