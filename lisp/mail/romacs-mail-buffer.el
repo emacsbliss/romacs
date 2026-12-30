@@ -76,7 +76,7 @@ A thread's is the message point was on."
 (defun romacs-mail-buffer-for-tree (thread names)
   "The message buffer for a tree of THREAD, whose mails are NAMES: one left, else new."
   (or (romacs-mail-buffer-left-by-tree names)
-      (get-buffer-create (format "*romacs-mail-message: %s*" thread))))
+      (generate-new-buffer (format "*romacs-mail-message: %s*" thread))))
 
 (provide 'romacs-mail-buffer)
 ;;; romacs-mail-buffer.el ends here

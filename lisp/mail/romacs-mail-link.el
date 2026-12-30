@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'url-util)
+(defvar romacs-mail-show--tree)
 (autoload 'romacs-mail-show-message-in "romacs-mail-show")
 (autoload 'romacs-mail-buffer-of-message "romacs-mail-buffer")
 
@@ -39,10 +40,10 @@
   "Show only the message named by percent-encoded PATH."
   (let ((name (or (romacs-mail-link-name path)
                   (user-error "Expected a percent-encoded mail name with its stamp"))))
-    (if-let* ((buffer (romacs-mail-buffer-of-message name)))
-        (switch-to-buffer buffer)
-      (switch-to-buffer (generate-new-buffer "*romacs-mail-message: link*"))
-      (romacs-mail-show-message-in (current-buffer) name nil))))
+    (switch-to-buffer (or (romacs-mail-buffer-of-message name)
+                          (generate-new-buffer "*romacs-mail-message: link*")))
+    ;; One opened from a tree stays that tree's.
+    (romacs-mail-show-message-in (current-buffer) name (bound-and-true-p romacs-mail-show--tree))))
 
 (provide 'romacs-mail-link)
 ;;; romacs-mail-link.el ends here

@@ -788,7 +788,8 @@ TERMS marked (`romacs-mail-show-terms').  OPS is the plist of tree callbacks
     (romacs-mail-desktop-enter 'romacs-mail-show-mode)
     (setq romacs-mail-show--tree tree romacs-mail-show-terms terms)
     (when ops (setq romacs-mail-show--tree-ops ops))
-    (unless (equal romacs-mail-show--message-id message)
+    (if (equal romacs-mail-show--message-id message)
+        (when romacs-mail-show--expanded (puthash message t romacs-mail-show--expanded))
       (romacs-mail-show--open message message))
     ;; This window chose MESSAGE even when another window already opened it.
     (romacs-mail-point-chosen)

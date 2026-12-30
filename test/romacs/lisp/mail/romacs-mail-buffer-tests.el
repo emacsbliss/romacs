@@ -5,6 +5,7 @@
 
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-mail-desktop-test-support))
+(require 'romacs-mail-bridge)
 (require 'romacs-mail-buffer)
 (require 'romacs-mail-link)
 (require 'romacs-agent-complete-paths)
@@ -77,5 +78,29 @@ opening that link goes to the buffer there is."
             (should (equal (given restored) (cited restored)))
             (romacs-mail-link-open (romacs-link-path "mail" (romacs-mail-link name)))
             (should (eq (window-buffer) restored))))))))
+
+(ert-deftest romacs-mail-buffer-found-again-opens-the-mail ()
+  "A mail left folded and unread, as an agent leaves one, is opened and read
+by its link and by RET, and a link takes no buffer from its tree."
+  (dolist (by '(link tree))
+    (romacs-mail-desktop-tests--with
+      (let* ((stamp "~0123456789abcdef0123456789abcdef") (name (concat "m2@example.org" stamp)))
+        (dolist (mail (append romacs-mail-desktop-tests--messages romacs-mail-desktop-tests--rows nil))
+          (puthash "mail" (concat (gethash "mail" mail) stamp) mail))
+        (let ((left (romacs-mail--new-message-buffer
+                     (seq-find (lambda (m) (equal (romacs-mail-name m) name)) romacs-mail-desktop-tests--messages)
+                     nil #'always)))
+          (should-not (string-search "body of" (with-current-buffer left (buffer-string))))
+          (romacs-mail-desktop-tests--tree)
+          (if (eq by 'tree) (romacs-mail-buffer-tests--open name)
+            (romacs-mail-link-open (romacs-link-path "mail" (romacs-mail-link name))))
+          (should (eq (window-buffer) left))
+          (should (romacs-mail-tests--wait (lambda () (assoc "tag" fake-requests))))
+          (with-current-buffer left
+            (should (string-search "body of" (buffer-string)))
+            (let ((tree romacs-mail-show--tree))
+              (should (eq (and tree t) (eq by 'tree)))
+              (romacs-mail-link-open (romacs-link-path "mail" (romacs-mail-link name)))
+              (should (eq romacs-mail-show--tree tree)))))))))
 
 ;;; romacs-mail-buffer-tests.el ends here
