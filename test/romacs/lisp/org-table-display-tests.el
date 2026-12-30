@@ -613,7 +613,13 @@ wide as it would be without that."
             (should (equal widths loose))
           (should (= (apply #'+ widths) (apply #'+ loose)))
           (should (cl-every #'<= words widths))
-          (should (cl-every #'<= widths natural)))))))
+          (should (cl-every #'<= widths natural))
+          ;; What is over makes the tallest cell lower, never higher.
+          (when (cl-every #'<= words loose)
+            (cl-flet ((tallest (widths) (apply #'max (cl-mapcar #'ceiling natural widths))))
+              (should (<= (tallest widths) (tallest loose))))))))
+    (should (equal (romacs-org-table-solve-widths '(4 20 90) '(4 20 90) (+ 74 (romacs-org-table--overhead 3)) '(4 8 9))
+                   '(4 20 50)))))
 
 (ert-deftest org-table-display-formats-inline-and-wraps-preserving-faces ()
   "Cells hide emphasis markers, prettify arrows, and keep faces when wrapped."
