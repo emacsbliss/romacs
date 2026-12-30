@@ -74,17 +74,24 @@ the name keeps the default face.")
    (max (if (or romacs-complete--allow-prompt (= 0 romacs-complete--total)) -1 0)
         (min index (1- romacs-complete--total)))))
 
-(defun romacs-complete--scroll-by (lines count)
-  "Scroll COUNT visible rows by LINES, keeping the choice in view."
+(defun romacs-complete--fit-scroll (&optional count)
+  "Keep COUNT rows in view without choosing, or reset for a new listing."
+  (setq romacs-complete--scroll
+        (if count (min romacs-complete--scroll (max 0 (- romacs-complete--total count))) 0)))
+
+(defun romacs-complete--scroll-by (lines count &optional keep-offer)
+  "Scroll COUNT visible rows by LINES, keeping the choice in view.
+With KEEP-OFFER, scrolling an unchosen list never makes a choice."
   (let* ((last (- romacs-complete--total count))
          (top (max 0 (min last (+ romacs-complete--scroll lines))))
          (margin (max 0 (min romacs-complete-scroll-margin (/ (1- count) 2))))
          (index romacs-complete--index))
     (when (> last 0)
       (setq romacs-complete--scroll top)
-      (when (< top last) (setq index (min index (- (+ top count) 1 margin))))
-      (when (> top 0) (setq index (max index (+ top margin))))
-      (romacs-complete--goto index)
+      (unless (and keep-offer (< index 0))
+        (when (< top last) (setq index (min index (- (+ top count) 1 margin))))
+        (when (> top 0) (setq index (max index (+ top margin))))
+        (romacs-complete--goto index))
       t)))
 
 (defun romacs-complete--compute-scroll (count)

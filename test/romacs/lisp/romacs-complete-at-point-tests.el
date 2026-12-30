@@ -118,6 +118,30 @@
       (should (equal sent "a"))
       (should-not completion-in-region-mode))))
 
+(ert-deftest romacs-capf-wheel-keeps-return-with-the-text-until-a-choice ()
+  (romacs-capf-tests--with-source
+    (setq completion-at-point-functions
+          (list (lambda () (list (line-beginning-position) (point) '("alpha" "bravo" "charlie" "delta" "echo" "foxtrot")))))
+    (execute-kbd-macro (kbd "C-M-i"))
+    (cl-flet ((wheel ()
+                (romacs-capf-mouse-wheel (list 'wheel-down (list (selected-window) 1 '(0 . 0) 0) 1 1)))
+              (check (top choice)
+                (should (eq (key-binding (kbd "RET")) (if choice #'romacs-capf-accept #'newline)))
+                (with-current-buffer (car shown)
+                  (should (= (get-text-property 1 'romacs-complete-index) top))
+                  (should-not (text-property-not-all 1 (point-max) 'romacs-block nil))
+                  (let ((pos (text-property-any 1 (point-max) 'face 'romacs-complete-current)))
+                    (should (equal choice (and pos (get-text-property pos 'romacs-complete-index))))))))
+      (wheel)
+      (check 1 nil)
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (buffer-string) "\n"))
+      (execute-kbd-macro (kbd "C-M-i C-n"))
+      (wheel)
+      (check 1 1)
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (buffer-string) "\nbravo")))))
+
 (ert-deftest romacs-capf-return-after-point-moves ()
   (romacs-capf-tests--with-source
     (insert "al")

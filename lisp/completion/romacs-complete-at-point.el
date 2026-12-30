@@ -114,8 +114,7 @@
 
 (defun romacs-capf--paint (room rows held)
   (pcase-let* ((`(,left ,edge ,columns ,count ,line ,border . ,metrics) room)
-               (index (or romacs-complete--index -1))
-               (selection (unless (and (< index 0) (plist-get romacs-capf--properties :romacs-choose)) index))
+               (selection (and (natnump romacs-complete--index) romacs-complete--index))
                (layout (romacs-complete--arrange-candidates rows count selection
                                                              (- (or (car metrics) columns) 2) 1 nil (and held romacs-capf--titles)))
                (lines (cddr layout))
@@ -157,7 +156,9 @@
            (count (nth 3 room))
            (held (with-current-buffer card (romacs-gesture-shows-p (list romacs-complete--candidates))))
            (start (with-current-buffer card
-                    (if held romacs-complete--scroll (romacs-complete--compute-scroll count))))
+                    (cond (held romacs-complete--scroll)
+                          ((< romacs-complete--index 0) (romacs-complete--fit-scroll count))
+                          (t (romacs-complete--compute-scroll count)))))
            (romacs-complete--metadata (buffer-local-value 'romacs-complete--metadata card))
            (romacs-complete--candidates (buffer-local-value 'romacs-complete--candidates card))
            (romacs-complete--hilit (buffer-local-value 'romacs-complete--hilit card))
@@ -182,6 +183,7 @@
 (defun romacs-capf--install (answer)
   (setq romacs-capf--ignored (car answer))
   (with-current-buffer romacs-capf--card
+    (romacs-complete--fit-scroll)
     (dolist (pair (cdr answer)) (set (car pair) (cdr pair)))))
 
 (provide 'romacs-complete-at-point)

@@ -72,6 +72,13 @@
                   (answer "a" "Ann")
                   (answer "" "Dan" "Joanna")
                   (wake)
+                  (should-not (eq (key-binding (kbd "RET")) #'romacs-capf-accept))
+                  (with-current-buffer romacs-capf--card
+                    (should-not (text-property-not-all 1 (point-max) 'romacs-block nil)))
+                  (execute-kbd-macro (kbd "C-n"))
+                  (should (eq (key-binding (kbd "RET")) #'romacs-capf-accept))
+                  (with-current-buffer romacs-capf--card
+                    (should (text-property-any 1 (point-max) 'face 'romacs-complete-current)))
                   (execute-kbd-macro (kbd "n <down> RET"))
                   (should (equal (buffer-string) "To: an\n\n"))
                   (answer "an" "Ann")

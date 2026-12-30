@@ -424,7 +424,8 @@ until a row is chosen."
     (let ((romacs-complete-scroll-margin 0))
       (when (and (romacs-capf--ready)
                  (with-current-buffer romacs-capf--card
-                   (romacs-complete--scroll-by (romacs-floater-wheel-lines event) (count-lines (point-min) (point-max)))))
+                   (romacs-complete--scroll-by (romacs-floater-wheel-lines event)
+                                               (count-lines (point-min) (point-max)) t)))
         (setq completion-region--missed nil)
         (romacs-capf--refit)))))
 
@@ -493,7 +494,9 @@ HINT receives the active choice map or `held' while Return is ignored."
         (rows (vconcat (nth 2 data))))
     (setq completion-region--field field completion-region--missed nil)
     (with-current-buffer romacs-capf--card
-      (unless same (setq romacs-complete--lock-candidate nil))
+      (unless same
+        (setq romacs-complete--lock-candidate nil)
+        (romacs-complete--fit-scroll))
       (setq romacs-complete--index
             (cond ((eq (nth 2 (aref rows 0)) #'ignore) -1)
                   ((not romacs-complete--lock-candidate) 0)
