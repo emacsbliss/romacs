@@ -495,5 +495,12 @@ SAY takes how it is said, of PROMPT and CHOICES."
                      (should (= (nth 3 (romacs-layer--toast-area)) (cdr case))))
             (romacs-layer--toast-time-up (caar romacs-layer--toasts))))))))
 
+;; Red when the count of what is approved unseen is as faint as a hint.
+(ert-deftest rmc-count-of-lines-left-out-is-in-secondary-text ()
+  (let* ((cut (rmc--cut "Server wants to:\none\ntwo\nthree\nProceed?" 24 2 (lambda (text) (length< (split-string text "\n") 3))))
+         (at (string-search "3 more" cut)))
+    (should at)
+    (should (memq 'romacs-ui-muted (ensure-list (plist-get (get-text-property at 'face cut) :inherit))))))
+
 (provide 'rmc-card-tests)
 ;;; rmc-card-tests.el ends here

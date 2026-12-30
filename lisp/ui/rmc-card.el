@@ -369,7 +369,7 @@ SHOWN has how much shows of each part by its number, from FIRST by STEP."
   "The mark of COUNT lines left out in a list, or nil for none."
   (when (> count 0) (list (propertize (format "%s %d more" (truncate-string-ellipsis) count) 'face rmc--more-face))))
 
-(defconst rmc--more-face '(:inherit shadow :weight normal) "The face of what a question leaves out.")
+(defconst rmc--more-face '(:inherit romacs-ui-muted :weight normal) "The face of what a question leaves out.")
 
 (defun rmc--cut-lines (lines columns rows fits)
   "As many of LINES as FITS holds for, how many more there are and the last.
