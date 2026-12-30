@@ -60,6 +60,7 @@ fn request_ime_cursor_area(window: &dyn Window, position: Position, size: Size) 
 /// holding what it is made with) or live ([`FrameLifecycle::Active`]); the
 /// input state the window keeps across that edge lives here, once.
 pub(crate) struct GuiFrameWindowState {
+    pub(super) version: crate::thread_comm::SizeVersion,
     pub(super) lifecycle: FrameLifecycle,
     pub(super) scene: super::state::SceneDraw,
     pub(super) scene_children: Vec<u64>,
@@ -147,6 +148,7 @@ impl GuiFrameWindowState {
             lifecycle: FrameLifecycle::Pending { width, height, scale_factor: 1.0, title },
             scene: super::state::SceneDraw::Drawn,
             scene_children: Vec::new(),
+            version: crate::thread_comm::SizeVersion::default(),
             pending_scale_factor: None,
             mouse_hidden_for_typing: false,
             pointer_captured: false,
@@ -202,7 +204,8 @@ impl GuiFrameWindowState {
         if let Some(scale_factor) = self.pending_scale_factor.take() {
             self.set_scale_factor(scale_factor);
         }
-        let SurfaceState::Drawable(surface) = self.observe_surface_size(width, height) else {
+        let size = super::state::surface_size(PhysicalSize::new(width, height), device.limits().max_texture_dimension_2d);
+        let SurfaceState::Drawable(surface) = self.observe_surface_size(size.width, size.height) else {
             return;
         };
         if let FrameLifecycle::Active { native } = &mut self.lifecycle {
