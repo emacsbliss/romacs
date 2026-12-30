@@ -164,3 +164,45 @@ printf '\033_Gm=0;%s\033\\\033_Gq=2,a=p,i=7,p=1,x=0,y=0,w=1,h=1,c=1,r=1,C=1\033\
     assert_eq!(batch.grids[0].images[0].key, image.key);
     service.close(id).unwrap();
 }
+
+#[test]
+fn real_helper_images_reach_vm_frame_and_disappear_on_delete() {
+    let mut vm = romacs_vm::Vm::new();
+    vm.set_frame_geometry(1000, 600, 20, 10).unwrap();
+    vm.set_display_host(Some(Box::new(romacs_vm_gui::fonts::Display::new().unwrap())));
+    assert!(vm.open_display());
+    vm.set_terminal_host(Some(Box::new(Service::new()))).unwrap();
+    vm.eval_source(
+        "(setq img-buf (get-buffer-create \"terminal-images\")) \
+         (set-buffer img-buf) (set-window-buffer (selected-window) img-buf) \
+         (setq img-id (romacs--term-create \"/bin/sh\" \"/\" 80 8))",
+    )
+    .unwrap();
+    let wait_frame = |vm: &mut romacs_vm::Vm, marker: &str| {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            vm.poll_terminal_output().unwrap();
+            let view = vm.frame_snapshot(1000, 600).unwrap().windows.into_iter().next().unwrap().snapshot;
+            if view.text.utf8.contains(marker) {
+                return view;
+            }
+            assert!(Instant::now() < deadline, "terminal image marker {marker:?} did not reach VM frame");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    vm.terminal_send(
+        1,
+        b"stty -echo; printf '\\033[2J\\033[HHi\\033_Gq=2,a=t,i=7,f=24,s=2,v=1,m=0;AQIDBAUG\\033\\\\\\033_Gq=2,a=p,i=7,p=1,x=0,y=0,w=2,h=1,c=1,r=1,C=1\\033\\\\\\nIMG_SHOWN\\n'; read go; printf '\\033_Gq=2,a=d,d=I,i=7\\033\\\\IMG_GONE\\n'; read stop\n",
+    )
+    .unwrap();
+    let shown = wait_frame(&mut vm, "IMG_SHOWN\n");
+    let hi = shown.text.utf8.rfind("Hi ").unwrap();
+    assert_eq!(shown.images.len(), 1);
+    assert_eq!(shown.images[0].byte, hi + 2);
+    assert!(shown.images[0].fit_cell);
+    assert_eq!((shown.images[0].source, shown.images[0].full), ((0, 0, 2, 1), (2, 1)));
+    vm.terminal_send(1, b"go\n").unwrap();
+    let gone = wait_frame(&mut vm, "IMG_GONE\n");
+    assert!(gone.images.is_empty());
+    vm.eval_source("(romacs--term-close img-id)").unwrap();
+}

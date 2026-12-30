@@ -599,3 +599,20 @@ fn default_source_extent_uses_remaining_raster_and_refuses_edges() {
     assert_eq!(slices[1].source, [1, 0, 3, 3]);
     assert_eq!(slices[2].source, [1, 1, 3, 2]);
 }
+
+#[test]
+fn shared_screen_uploads_deduplicate_and_last_removal_still_retires() {
+    let mut h = Harness::new();
+    h.send("hi");
+    assert!(h.capture().is_some());
+    let other = UPLOAD.replace("i=7", "i=8");
+    h.send(&format!("{UPLOAD}{other}{PLACE}\x1b[?1049h{PLACE}"));
+    let first = h.capture().unwrap();
+    assert_eq!(first.pixels.uploads.len(), 1);
+    let key = first.pixels.uploads[0].key;
+    h.send("\x1b_Gq=2,a=d,d=a\x1b\\");
+    assert!(h.capture().unwrap().pixels.retired.is_empty());
+    h.send("\x1b[?1049l\x1b_Gq=2,a=d,d=a\x1b\\");
+    assert_eq!(h.capture().unwrap().pixels.retired, [key]);
+    assert!(h.capture().is_none());
+}

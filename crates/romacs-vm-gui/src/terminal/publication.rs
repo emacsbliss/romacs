@@ -189,12 +189,15 @@ impl Publisher {
     }
 
     fn pixels(&mut self, images: &Images) -> Pixels {
-        let visible = |alt, id| if alt { self.alternate.known.contains(id) } else { self.primary.known.contains(id) };
+        if !images.has_placements() && self.announced.is_empty() {
+            return Pixels::default();
+        }
+        let (primary, alternate) = (&self.primary.known, &self.alternate.known);
+        let visible = |alt, id| if alt { alternate.contains(id) } else { primary.contains(id) };
         let mut current = HashSet::new();
         let mut uploads = Vec::new();
         for raster in images.placed_rasters(visible) {
-            current.insert(raster.key);
-            if !self.announced.contains(&raster.key) {
+            if current.insert(raster.key) && !self.announced.contains(&raster.key) {
                 uploads.push(raster.clone());
             }
         }

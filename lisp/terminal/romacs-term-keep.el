@@ -316,10 +316,11 @@ A terminal's own directory may be a remote host's: the program is not."
 (defun romacs-term--restart-blocker ()
   "Return a reason if this buffer's helper or keeper version blocks warm restart."
   (when (and romacs-term-handle romacs-term-session)
-    (let ((speaks (romacs--term-helper-version romacs-term-session))
+    (let ((speaks (or (romacs--term-helper-version romacs-term-session)
+                      (ignore-errors (plist-get (romacs-term-keep--row romacs-term-handle) :version))))
           (reads (romacs-term--successor-versions)))
       (cond
-       ((and speaks reads (not (<= (car reads) speaks (cdr reads))))
+       ((and (integerp speaks) reads (not (<= (car reads) speaks (cdr reads))))
         (format "terminal %s speaks helper version %d, and the build being started reads %d-%d; close it first"
                 (buffer-name) speaks (car reads) (cdr reads)))
        ((not (romacs-term-keep--ensure-release-support))

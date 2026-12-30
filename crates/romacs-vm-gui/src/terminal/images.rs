@@ -90,6 +90,15 @@ impl Screen {
         self.names.range((id, 0)..=(id, u32::MAX)).map(|(_, &at)| at)
     }
 
+    fn placed_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        let mut next = Some(0u32);
+        std::iter::from_fn(move || {
+            let (&(id, _), _) = self.names.range((next?, 0)..).next()?;
+            next = id.checked_add(1);
+            Some(id)
+        })
+    }
+
     fn remove_image(&mut self, id: u32, placement: u32) -> bool {
         if placement == 0 {
             for at in self.image(id).collect::<Vec<_>>() {
@@ -406,12 +415,19 @@ impl Images {
         });
     }
 
+    pub(super) fn has_placements(&self) -> bool {
+        self.screens.iter().any(|screen| !screen.names.is_empty())
+    }
+
     pub(super) fn placed_rasters(
         &self,
-        visible: impl Fn(bool, u64) -> bool,
+        visible: impl Copy + Fn(bool, u64) -> bool,
     ) -> impl Iterator<Item = &Arc<TerminalRaster>> {
-        self.rasters.iter().filter_map(move |(&id, raster)| {
-            self.screens.iter().enumerate().any(|(i, s)| s.image(id).any(|at| visible(i == 1, at.0))).then_some(raster)
+        self.screens.iter().enumerate().flat_map(move |(i, screen)| {
+            screen
+                .placed_ids()
+                .filter(move |&id| screen.image(id).any(|at| visible(i == 1, at.0)))
+                .filter_map(|id| self.rasters.get(&id))
         })
     }
 }
