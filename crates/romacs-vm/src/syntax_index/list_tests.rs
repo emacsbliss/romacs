@@ -329,3 +329,303 @@ fn backward_summary_invalidates_after_mutating_syntax_property_cons() {
         assert_eq!(vm.display(got).unwrap(), "(1 1 scan-error)", "gc={gc}");
     }
 }
+
+fn count_parse_in_range(node: &Node, start: usize, (lo, hi): (usize, usize)) -> usize {
+    let end = start + node.chars;
+    if end <= lo || start >= hi {
+        return 0;
+    }
+    let here = node.spans.iter().filter(|e| matches!(e, Entry::Parse(..))).count();
+    let mut at = start;
+    let mut total = here;
+    for child in &node.children {
+        total += count_parse_in_range(child, at, (lo, hi));
+        at += child.chars;
+    }
+    total
+}
+
+#[test]
+fn backward_top_level_matches_plain_across_comments_narrowing_edits_and_frontiers() {
+    let chunks: &[&[u8]] = &[
+        b"(a [b] {c}) ",
+        b"/* ) ( */ ",
+        b"/* ))) */ ",
+        b"\"/* not a comment */\" ",
+        b"\"a\\\"/*b*/c\" ",
+        b"((x /* ) */ y) \"/*\") ",
+    ];
+    let mut rng = Rng(0xc0de_b3b5_7001);
+    let ppss = BTreeMap::new();
+    let (mut top_level_cases, mut total_folds) = (0usize, 0u64);
+    for ignore_comments in [false, true] {
+        for case in 0..48 {
+            let mut body = Vec::new();
+            match case % 4 {
+                1 => body.extend_from_slice(b"/* unclosed comment "),
+                2 => body.extend_from_slice(b"\"unclosed string /* "),
+                _ => body.extend_from_slice(b"( "),
+            }
+            for _ in 0..24 {
+                body.extend_from_slice(chunks[rng.below(chunks.len())]);
+            }
+            body.extend_from_slice(b" /* end ) */ (tail) )");
+            let leaf = 10 + rng.below(14);
+            let mut index = SyntaxIndex { leaf, ..SyntaxIndex::default() };
+            let context = Context { table: 1, writes: 0, escaped_ends: false, properties: false, ..Context::default() };
+            for round in 0..4 {
+                if round == 2 {
+                    let at = rng.below(24.min(body.len()));
+                    let patch: &[u8] = match case % 3 {
+                        0 => b"/* ",
+                        1 => b"\" ",
+                        _ => b"*/ ",
+                    };
+                    body.splice(at..at, patch.iter().copied());
+                    index.edit(at, at, patch.len());
+                }
+                let text = Plain { text: body.clone(), table: dialect as fn(u8) -> i32 };
+                let len = body.len();
+                let end = position(len);
+                if round == 1 {
+                    let mut st = ParseState::default();
+                    let opts = scan::Options { ignore_comments, ..scan::Options::default() };
+                    let mut sc = Scanner { text: &text, begv: text.pos(1), zv: text.pos(end), options: opts, ppss: &ppss, defun_start: None, modiff: 0 };
+                    let _ = index.parse(&mut sc, len, context.clone(), (1, end, i64::MIN), &mut st);
+                }
+                let frontiers = [None, Some(i64::MAX), Some(position(len / 2))];
+                let aligned_begv = position((leaf * 2).min(len));
+                let unaligned_begv = position((leaf * 2 + leaf / 2).min(len));
+                for (begv, done) in [(1, frontiers[0]), (1, frontiers[1]), (1, frontiers[2]), (aligned_begv, frontiers[1]), (unaligned_begv, frontiers[1])] {
+                    let options = scan::Options { ignore_comments, propertize_done: done, ..scan::Options::default() };
+                    let mut scanner = Scanner { text: &text, begv: text.pos(begv), zv: text.pos(end), options, ppss: &ppss, defun_start: None, modiff: 0 };
+                    for (count, depth, sexpflag) in [(-1, 0, true), (-3, 0, true), (-1, 0, false), (-100, 1, false)] {
+                        let expected = scanner.scan_lists(end, count, depth, sexpflag).map_err(|s| s.halt);
+                        let actual = index.scan_lists(&mut scanner, len, context.clone(), None, (end, count, depth), sexpflag).map_err(|s| s.halt);
+                        assert_eq!(
+                            actual, expected,
+                            "ignore={ignore_comments} case={case} round={round} begv={begv} done={done:?} count={count} depth={depth} sexp={sexpflag}"
+                        );
+                    }
+                }
+            }
+            top_level_cases += usize::from(index.has_bwd_top_level);
+            total_folds += index.stats.folds[0] + index.stats.folds[1];
+        }
+    }
+    assert!(top_level_cases >= 30, "expected block-comment cases to set has_bwd_top_level, got {top_level_cases}");
+    assert!(total_folds > 50, "expected backward folds across top-level cases, got {total_folds}");
+}
+
+#[test]
+fn short_backward_scan_in_block_comment_buffer_skips_cold_prefix() {
+    let reads = std::cell::Cell::new(0usize);
+    let table = |c| {
+        reads.set(reads.get() + 1);
+        dialect(c)
+    };
+    let mut body = b"(                              \n".to_vec();
+    for _ in 0..3500 {
+        body.extend_from_slice(b"  (ab [cd] /* ) */ efghijklmno)\n");
+    }
+    body.extend_from_slice(b"  /* tail ) */ (xyz)\n)");
+    let mut text = Plain { text: body, table };
+    let mut index = SyntaxIndex::default();
+    let context = Context { table: 1, writes: 0, escaped_ends: false, properties: false, ..Context::default() };
+    let ppss = BTreeMap::new();
+    let options = scan::Options { ignore_comments: true, ..scan::Options::default() };
+
+    // Part 1: Cut and check the entire tree with ZERO Entry::Parse, then scan
+    // ~2 leaves near EOF so tail leaves record BwdExact with top_level = true.
+    let slot = index.prepare(text.text.len(), context.clone());
+    {
+        let end = text.pos(i64::MAX);
+        let scanner = Scanner { text: &text, begv: text.pos(1), zv: end, options, ppss: &ppss, defun_start: None, modiff: 0 };
+        index.cut_fresh(&scanner, slot).unwrap();
+    }
+    let short_from = text.pos(position(text.text.len() - 2)).char;
+    // -80 sexps (~2.5KB) crosses whole leaves near EOF so tail leaves record BwdExact(top_level=true).
+    let short_scan = |index: &mut SyntaxIndex, text: &Plain<_>, from: i64, count: i64| {
+        let end = text.pos(i64::MAX);
+        let mut scanner = Scanner { text, begv: text.pos(1), zv: end, options, ppss: &ppss, defun_start: None, modiff: 0 };
+        let expected = scanner.scan_lists(from, count, 0, true).map_err(|s| s.halt);
+        reads.set(0);
+        let actual = index.scan_lists(&mut scanner, text.text.len(), context.clone(), None, (from, count, 0), true).map_err(|s| s.halt);
+        assert_eq!(actual, expected);
+        actual
+    };
+    assert!(short_scan(&mut index, &text, short_from, -80).is_ok());
+    assert!(index.has_bwd_top_level, "tail block-comment leaves should set has_bwd_top_level");
+    assert!(short_scan(&mut index, &text, short_from, -80).is_ok());
+    let root = index.root.as_ref().unwrap();
+    assert_eq!(
+        count_parse_in_range(root, 0, (0, text.text.len() / 2)), 0,
+        "cold short backward-sexp near EOF must not parse left-prefix chunks"
+    );
+    assert!(reads.get() <= 16 * LEAF, "cold short backward-sexp read {} chars", reads.get());
+
+    // Part 2: Warm Entry::Parse + backward summaries, verify O(log N) warm full-buffer fold.
+    {
+        let end = text.pos(i64::MAX);
+        let mut st = ParseState::default();
+        let mut scanner = Scanner { text: &text, begv: text.pos(1), zv: end, options, ppss: &ppss, defun_start: None, modiff: 0 };
+        assert!(index.parse(&mut scanner, text.text.len(), context.clone(), (1, end.char, i64::MIN), &mut st).unwrap());
+    }
+    let full_scan = |index: &mut SyntaxIndex, text: &Plain<_>| {
+        let end = text.pos(i64::MAX);
+        let mut scanner = Scanner { text, begv: text.pos(1), zv: end, options, ppss: &ppss, defun_start: None, modiff: 0 };
+        index.scan_lists(&mut scanner, text.text.len(), context.clone(), None, (end.char, -1, 0), false).map_err(|s| s.halt)
+    };
+    assert_eq!(full_scan(&mut index, &text), Ok(Some(1)));
+    assert_eq!(full_scan(&mut index, &text), Ok(Some(1)));
+    let skipped_before = index.stats.skipped;
+    let folds_before = index.stats.folds[0] + index.stats.folds[1];
+    reads.set(0);
+    assert_eq!(full_scan(&mut index, &text), Ok(Some(1)));
+    assert!(index.stats.skipped - skipped_before >= 90_000, "warm top-level fold skipped {} chars", index.stats.skipped - skipped_before);
+    let warm_folds = (index.stats.folds[0] + index.stats.folds[1]) - folds_before;
+    assert!(warm_folds <= 25, "expected O(log N) warm top-level folds, got {warm_folds}");
+    assert!(reads.get() <= 8 * LEAF, "warm top-level scan read {} chars", reads.get());
+
+    // Part 3: Edit near BOF (invalidating Entry::Parse on leaf 0 / L1_0), re-check leaf 0's cut
+    // without parsing it, then verify a short backward-sexp near EOF does NOT re-parse leaf 0.
+    text.text.insert(10, b' ');
+    index.edit(10, 10, 1);
+    let short_from_after = short_from + 1;
+    for rechecked in [false, true] {
+        if rechecked {
+            let end = text.pos(i64::MAX);
+            let scanner = Scanner { text: &text, begv: text.pos(1), zv: end, options, ppss: &ppss, defun_start: None, modiff: 0 };
+            index.ready(&scanner, slot, (0, 2 * LEAF));
+        }
+        assert!(short_scan(&mut index, &text, short_from_after, -40).is_ok(), "rechecked={rechecked}");
+        let root = index.root.as_ref().unwrap();
+        assert_eq!(count_parse_in_range(root, 0, (0, LEAF)), 0, "rechecked={rechecked}: edited BOF leaf must not be parsed");
+        assert!(reads.get() <= 12 * LEAF, "rechecked={rechecked}: short scan after BOF edit read {} chars", reads.get());
+    }
+}
+
+struct PolledText<'a> {
+    bytes: &'a [u8],
+    /// Only trigger `stop_due` when scanning inside `[0..poll_below_byte)`.
+    poll_below_byte: usize,
+    poll_every: u64,
+    // CELL(Plain): test cursor position, no Value.
+    last_byte: std::cell::Cell<usize>,
+    // CELL(Plain): test step counter, no Value.
+    steps: std::cell::Cell<u64>,
+    // CELL(Plain): test uncounted poll counter, no Value.
+    uncounted: std::cell::Cell<u64>,
+    uncounted_every: Option<u64>,
+}
+
+impl Text for PolledText<'_> {
+    fn char_at(&self, at: scan::Pos) -> u32 { self.bytes.get(at.byte).copied().map_or(0, u32::from) }
+    fn inc(&self, at: scan::Pos) -> scan::Pos {
+        self.last_byte.set(at.byte);
+        scan::Pos { char: at.char + 1, byte: at.byte + 1 }
+    }
+    fn dec(&self, at: scan::Pos) -> scan::Pos {
+        self.last_byte.set(at.byte);
+        scan::Pos { char: at.char - 1, byte: at.byte - 1 }
+    }
+    fn pos(&self, charpos: i64) -> scan::Pos {
+        let c = charpos.clamp(1, i64::try_from(self.bytes.len()).expect("test text") + 1);
+        scan::Pos { char: c, byte: usize::try_from(c - 1).expect("test pos") }
+    }
+    fn syntax(&self, at: scan::Pos) -> i32 { self.table_syntax(self.char_at(at)) }
+    fn table_syntax(&self, c: u32) -> i32 { u8::try_from(c).map_or(scan::SWORD, dialect) }
+    fn stop_due(&self) -> bool {
+        if self.poll_every == 0 || self.last_byte.get() >= self.poll_below_byte {
+            return false;
+        }
+        let next = self.steps.get() + 1;
+        self.steps.set(next);
+        next.is_multiple_of(self.poll_every)
+    }
+    fn stop_uncounted(&self) -> bool {
+        let Some(every) = self.uncounted_every else { return false };
+        let next = self.uncounted.get() + 1;
+        self.uncounted.set(next);
+        next.is_multiple_of(every)
+    }
+}
+
+#[test]
+fn backward_top_level_poll_suspends_and_resumes_cleanly() {
+    let mut body = b"(\n".to_vec();
+    for _ in 0..600 {
+        body.extend_from_slice(b"  (ab [cd] /* ) */ ef)\n");
+    }
+    body.push(b')');
+    let ppss = BTreeMap::new();
+    let options = scan::Options { ignore_comments: true, ..scan::Options::default() };
+    let context = Context { table: 1, writes: 0, escaped_ends: false, properties: false, ..Context::default() };
+    let mut index = SyntaxIndex { leaf: 256, ..SyntaxIndex::default() };
+
+    // Cold backward pass populates BwdExcursion/BwdExact with top_level = true while Entry::Parse stays cold.
+    let quiet = PolledText {
+        bytes: &body, poll_below_byte: 0, poll_every: 0, last_byte: std::cell::Cell::new(0),
+        steps: std::cell::Cell::new(0), uncounted: std::cell::Cell::new(0), uncounted_every: None,
+    };
+    let end = quiet.pos(i64::MAX);
+    let mut sc = Scanner { text: &quiet, begv: quiet.pos(1), zv: end, options, ppss: &ppss, defun_start: None, modiff: 0 };
+    assert_eq!(index.scan_lists(&mut sc, body.len(), context.clone(), None, (end.char, -1, 0), false).map_err(|s| s.halt), Ok(Some(1)));
+    assert!(index.has_bwd_top_level);
+    assert_eq!(count_parse_in_range(index.root.as_ref().unwrap(), 0, (0, body.len())), 0);
+
+    // Second pass triggers Halt::Poll specifically inside preserves_top (SyntaxIndex::span)
+    // scanning the left prefix [0..len/4) while the backward scan is still near midpoint,
+    // suspends with Some(scan), and resumes cleanly to the exact result.
+    let polled = PolledText {
+        bytes: &body, poll_below_byte: body.len() / 4, poll_every: 400, last_byte: std::cell::Cell::new(body.len()),
+        steps: std::cell::Cell::new(0), uncounted: std::cell::Cell::new(0), uncounted_every: None,
+    };
+    let mut resume = None;
+    let (mut polls, mut saw_poll_in_prefix_parse) = (0usize, false);
+    let result = loop {
+        let mut scanner = Scanner { text: &polled, begv: polled.pos(1), zv: polled.pos(i64::MAX), options, ppss: &ppss, defun_start: None, modiff: 0 };
+        match index.scan_lists(&mut scanner, body.len(), context.clone(), resume.take(), (end.char, -1, 0), false) {
+            Ok(res) => break res,
+            Err(scan::Stopped { halt: scan::Halt::Poll, suspended }) => {
+                let scan = suspended.expect("poll inside fold_bwd_top must return suspended Scan");
+                polls += 1;
+                let parsed = count_parse_in_range(index.root.as_ref().unwrap(), 0, (0, body.len() / 4));
+                if parsed > 0 && offset(scan.from.char) > body.len() / 3 {
+                    saw_poll_in_prefix_parse = true;
+                }
+                resume = Some(*scan);
+            }
+            Err(other) => panic!("unexpected stop: {:?}", other.halt),
+        }
+    };
+    assert_eq!(result, Some(1));
+    assert!(
+        polls > 0 && saw_poll_in_prefix_parse,
+        "expected Halt::Poll inside preserves_top (polls={polls}, saw_poll_in_prefix_parse={saw_poll_in_prefix_parse})"
+    );
+    assert!(index.stats.list_declined[Decline::Quit as usize] > 0);
+
+    // Warm pass with stop_uncounted firing after folds inside fold_bwd_top also suspends and resumes.
+    let mut st = ParseState::default();
+    let mut sc = Scanner { text: &quiet, begv: quiet.pos(1), zv: end, options, ppss: &ppss, defun_start: None, modiff: 0 };
+    assert!(index.parse(&mut sc, body.len(), context.clone(), (1, end.char, i64::MIN), &mut st).unwrap());
+    let polled_warm = PolledText {
+        bytes: &body, poll_below_byte: 0, poll_every: 0, last_byte: std::cell::Cell::new(0),
+        steps: std::cell::Cell::new(0), uncounted: std::cell::Cell::new(0), uncounted_every: Some(2),
+    };
+    let (mut warm_resume, mut warm_polls) = (None, 0usize);
+    let warm_result = loop {
+        let mut scanner = Scanner { text: &polled_warm, begv: polled_warm.pos(1), zv: polled_warm.pos(i64::MAX), options, ppss: &ppss, defun_start: None, modiff: 0 };
+        match index.scan_lists(&mut scanner, body.len(), context.clone(), warm_resume.take(), (end.char, -1, 0), false) {
+            Ok(res) => break res,
+            Err(scan::Stopped { halt: scan::Halt::Poll, suspended }) => {
+                warm_polls += 1;
+                warm_resume = suspended.map(|s| *s);
+            }
+            Err(other) => panic!("unexpected warm stop: {:?}", other.halt),
+        }
+    };
+    assert_eq!(warm_result, Some(1));
+    assert!(warm_polls > 0, "expected uncounted poll inside warm fold_bwd_top");
+}
