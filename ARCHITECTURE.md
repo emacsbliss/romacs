@@ -81,7 +81,7 @@ Follow a row from left to right. Links to tests open the examples.
 | Crash recovery | [Writing checkpoints](lisp/session/restart/romacs-checkpoint-write.el) and [recovering one](lisp/session/restart/romacs-checkpoint.el) |
 | Child processes and timers | [Process state](crates/romacs-vm/src/subprocess.rs), [timers](crates/romacs-vm-gui/src/timers.rs), [`romacs-keeper`](crates/romacs-keeper/src/lib.rs) for children and descriptors that survive restart |
 | Process output | [Channel state](crates/romacs-vm/src/subprocess/channel.rs) → [reads and EOF](crates/romacs-vm/src/prim/leaf/process/io.rs) → [UTF-16 decoding and split surrogate tests](crates/romacs-vm/src/prim/leaf/coding_safe.rs) → [filters and sentinels](lisp/vm/subprocess.el) · [`process-read-carries-an-unfinished-character`](test/romacs/lisp/process-read-tests.el) |
-| Process boundaries | [`romacs-record`](crates/romacs-record/src/lib.rs) for binary records. External services use the [registry](lisp/services/romacs-service-core.el), [client](lisp/services/romacs-service.el), [socket](lisp/services/romacs-service-socket.el), [keeper adapter](lisp/services/romacs-service-keeper.el) and [service UI](lisp/services/romacs-services-ui.el). |
+| Process boundaries | [`romacs-record`](crates/romacs-record/src/lib.rs) for binary records. External services use the [registry](lisp/services/romacs-service-core.el), [paths and codec](lisp/services/romacs-service-host.el), [client](lisp/services/romacs-service.el), [socket](lisp/services/romacs-service-socket.el), [keeper adapter](lisp/services/romacs-service-keeper.el) and [service UI](lisp/services/romacs-services-ui.el). |
 
 ### Agents and services
 
