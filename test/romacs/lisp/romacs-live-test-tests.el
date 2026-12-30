@@ -13,6 +13,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-live-test)
+(require 'romacs-live-test-json)
 
 (defvar romacs-live-ledger)
 
@@ -223,6 +224,568 @@ failed suite's tests print themselves counts in none."
             (let ((json (json-parse-string (json-serialize (car value)))))
               (should (eq (gethash "passed" json) t))
               (should (equal (gethash "file" (aref (gethash "files" json) 0)) "test/romacs/lisp/alpha-tests.el")))))
+      (delete-directory tree t))))
+
+;;; Modern single-process JSON runner tests
+
+(defun romacs-live-test-tests--modern-tree (script &optional no-allow-missing)
+  "Create a fake modern Romacs tree whose tools/test ert runs Python SCRIPT.
+When NO-ALLOW-MISSING is non-nil, omit `--allow-missing-modules' (Batch 1)."
+  (let* ((tree (file-name-as-directory (make-temp-file "romacs-live-test-modern-" t)))
+         (tool (expand-file-name "tools/test" tree))
+         (runner (expand-file-name "tools/lib/ert_runner.py" tree)))
+    (make-directory (file-name-directory runner) t)
+    (with-temp-file runner
+      (insert "parser.add_argument('--json', action='store_true')\n")
+      (unless no-allow-missing
+        (insert "parser.add_argument('--allow-missing-modules', action='store_true')\n")))
+    (with-temp-file tool
+      (insert "import json, os, pathlib, sys\nassert sys.argv[1] == 'ert'\n"
+              "count = pathlib.Path(os.environ['ROMACS_RUNTIME_ROOT']) / 'invocations.txt'\n"
+              "with count.open('a') as f: f.write(json.dumps(sys.argv[2:]) + '\\n')\n"
+              "def mkrow(f, st='pass', sel=1, stn=None, comp=None, p=1, fl=0, sk=0, log=None):\n"
+              "    c = dict(selected=sel, started=sel if stn is None else stn, completed=sel if comp is None else comp, passed=p, failed=fl, skipped=sk)\n"
+              "    r = dict(file=f, status=st, elapsed=0.1, counts=c)\n"
+              "    if log: r['log'] = log\n"
+              "    return r\n"
+              "def emit(files, code=0, verdict='passed', failures=(), mf=None, reason=None, partial=False, unstarted=(), sel_files=None):\n"
+              "    ks = ('selected', 'started', 'completed', 'passed', 'failed', 'skipped')\n"
+              "    cnt = {k: sum(r['counts'][k] for r in files) for k in ks}\n"
+              "    cnt.update(failing_files=sum(r['status']=='fail' for r in files), timeouts=sum(r['status']=='timeout' for r in files), incomplete=sum(r['status']=='incomplete' for r in files))\n"
+              "    out = dict(verdict=verdict, exit=code, partial=partial, reason=reason, elapsed=0.1, selected_files=len(files) if sel_files is None else sel_files,\n"
+              "               completed_files=len(files), unstarted_files=list(unstarted), module_files=mf or {}, counts=cnt, files=files, failures=list(failures))\n"
+              "    print(json.dumps(out)); sys.exit(code)\n"
+              script))
+    tree))
+
+(defun romacs-live-test-tests--args (&rest pairs)
+  "Build an `equal' MCP arguments hash table from alternating PAIRS."
+  (let ((table (make-hash-table :test #'equal)))
+    (while pairs (puthash (pop pairs) (pop pairs) table))
+    table))
+
+(defun romacs-live-test-tests--mcp-run (arguments)
+  "Run `romacs-live-test-mcp' on ARGUMENTS, waiting for its parsed JSON."
+  (require 'romacs-mcp)
+  (let* ((deferred (romacs-live-test-mcp arguments))
+         (poll (nth 1 deferred))
+         (value nil))
+    (with-timeout (30 (error "Modern MCP run did not answer"))
+      (while (not (setq value (funcall poll))) (accept-process-output nil 0.05)))
+    (json-parse-string (json-serialize (car value) :false-object :false :null-object :null)
+                       :object-type 'hash-table :array-type 'array :null-object :null :false-object :false)))
+
+(defun romacs-live-test-tests--invocations (tree)
+  "Return list of argv vectors recorded by the fake modern runner in TREE."
+  (let ((file (expand-file-name "invocations.txt" tree)))
+    (when (file-readable-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (mapcar (lambda (line) (json-parse-string line :array-type 'list))
+                (split-string (buffer-string) "\n" t))))))
+
+(ert-deftest romacs-live-test-modern-multi-module-union-and-missing ()
+  "Multi-module runs invoke the runner once with `--allow-missing-modules'."
+  (let ((tree (romacs-live-test-tests--modern-tree
+               (concat
+                "mods = [sys.argv[i + 1] for i in range(len(sys.argv)) if sys.argv[i] == '--module']\n"
+                "assert '--json' in sys.argv and '--allow-missing-modules' in sys.argv\n"
+                "assert '--jobs' not in sys.argv\n"
+                "if mods == ['none', 'alpha']:\n"
+                "    out = dict(verdict='passed', exit=0, partial=False, reason=None, elapsed=0.25,\n"
+                "               selected_files=1, completed_files=1, unstarted_files=[],\n"
+                "               module_files={'none': [], 'alpha': ['test/alpha-tests.el']},\n"
+                "               counts=dict(selected=2, started=2, completed=2, passed=2, failed=0, skipped=0, failing_files=0, timeouts=0, incomplete=0),\n"
+                "               files=[dict(file='test/alpha-tests.el', status='pass', elapsed=0.2, log='/tmp/a.log',\n"
+                "                           counts=dict(selected=2, started=2, completed=2, passed=2, failed=0, skipped=0))],\n"
+                "               failures=[])\n"
+                "    print(json.dumps(out)); sys.exit(0)\n"
+                "if mods == ['odd', 'alpha']:\n"
+                "    out = dict(verdict='failed', exit=1, partial=False, reason=None, elapsed=0.3,\n"
+                "               selected_files=2, completed_files=2, unstarted_files=[],\n"
+                "               module_files={'odd': ['test/odd-tests.el'], 'alpha': ['test/alpha-tests.el']},\n"
+                "               counts=dict(selected=2, started=2, completed=2, passed=1, failed=1, skipped=0, failing_files=1, timeouts=0, incomplete=0),\n"
+                "               files=[dict(file='test/odd-tests.el', status='fail', elapsed=0.1, log='/tmp/odd.log',\n"
+                "                           counts=dict(selected=1, started=1, completed=1, passed=0, failed=1, skipped=0)),\n"
+                "                      dict(file='test/alpha-tests.el', status='pass', elapsed=0.1, log='/tmp/a.log',\n"
+                "                           counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0))],\n"
+                "               failures=[dict(file='test/odd-tests.el', test='odd-breaks', outcome='failed', reason='boom')])\n"
+                "    print(json.dumps(out)); sys.exit(1)\n"
+                "if mods == ['romacs-live-tour-none']:\n"
+                "    out = dict(verdict='incomplete', exit=2, partial=False, reason='No suites selected', elapsed=0.05,\n"
+                "               selected_files=0, completed_files=0, unstarted_files=[],\n"
+                "               module_files={'romacs-live-tour-none': []},\n"
+                "               counts=dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0, failing_files=0, timeouts=0, incomplete=0),\n"
+                "               files=[], failures=[])\n"
+                "    print(json.dumps(out)); sys.exit(2)\n"
+                "out = dict(verdict='incomplete', exit=2, partial=False, reason='Prebuilt host missing', elapsed=0.05,\n"
+                "           selected_files=1, completed_files=0, unstarted_files=['test/alpha-tests.el'],\n"
+                "           module_files={'alpha': ['test/alpha-tests.el']},\n"
+                "           counts=dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0, failing_files=0, timeouts=0, incomplete=0),\n"
+                "           files=[], failures=[])\n"
+                "print(json.dumps(out)); sys.exit(2)\n")))
+        (romacs-live-test--run nil)
+        (romacs-live-test-jobs nil))
+    (unwind-protect
+        (progn
+          (let ((json (romacs-live-test-tests--mcp-run
+                       (romacs-live-test-tests--args "worktree" tree "modules" ["none" "alpha"]))))
+            (should (= (length (romacs-live-test-tests--invocations tree)) 1))
+            (should (eq (gethash "passed" json) t))
+            (should (= (gethash "exit" json) 0))
+            (should (equal (gethash "verdict" json) "passed"))
+            (with-current-buffer "*romacs-live-tests*"
+              (should (= (line-number-at-pos) 2))
+              (should (string-match-p "^none   no suites" (buffer-string)))
+              (should (string-match-p "^alpha   ✓ passed" (buffer-string)))
+              (should (string-match-p "^PASS       test/alpha-tests.el" (buffer-string)))))
+          (let ((json (romacs-live-test-tests--mcp-run
+                       (romacs-live-test-tests--args "worktree" tree "modules" ["odd" "alpha"]))))
+            (should (eq (gethash "passed" json) :false))
+            (should (= (gethash "exit" json) 1))
+            (should (equal (gethash "verdict" json) "failed")))
+          (let ((json (romacs-live-test-tests--mcp-run
+                       (romacs-live-test-tests--args "worktree" tree "modules" ["romacs-live-tour-none"]))))
+            (should (eq (gethash "passed" json) :false))
+            (should (= (gethash "exit" json) 2))
+            (should (equal (gethash "summary" json) "No suite ran for romacs-live-tour-none")))
+          (let ((json (romacs-live-test-tests--mcp-run
+                       (romacs-live-test-tests--args "worktree" tree "modules" ["alpha"]))))
+            (should (eq (gethash "passed" json) :false))
+            (should (= (gethash "exit" json) 2))
+            (should (string-match-p "Prebuilt host missing" (gethash "summary" json)))
+            (should-not (string-prefix-p "No suite ran" (gethash "summary" json)))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-modern-selections-env-and-validation ()
+  "Selections, `:false' values, env scrubbing and pre-reservation validation."
+  (let ((tree (romacs-live-test-tests--modern-tree
+               (concat
+                "if '--changed' in sys.argv:\n"
+                "    for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'MODULE', 'TEST_FILES', 'SELECTOR'):\n"
+                "        assert k not in os.environ, k\n"
+                "assert os.environ['ROMACS_LISP_DIR'].endswith('/lisp')\n"
+                "out = dict(verdict='passed', exit=0, partial=False, reason=None, elapsed=0.1,\n"
+                "           selected_files=1, completed_files=1, unstarted_files=[], module_files={},\n"
+                "           counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0, failing_files=0, timeouts=0, incomplete=0),\n"
+                "           files=[dict(file='test/a-tests.el', status='pass', elapsed=0.1,\n"
+                "                       counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0))],\n"
+                "           failures=[])\n"
+                "print(json.dumps(out))\n")))
+        (legacy-tree (romacs-live-test-tests--tree
+                      "print('PASS       test/a-tests.el  1/1 skipped=0 0.1s')\n"))
+        (process-environment (append '("GIT_DIR=/bad" "GIT_WORK_TREE=/bad" "GIT_INDEX_FILE=/bad"
+                                       "MODULE=x" "TEST_FILES=y" "SELECTOR=z")
+                                     process-environment))
+        (romacs-live-test--run nil)
+        (romacs-live-ledger '(:entries ((:path "lisp/session/live/alpha.el")))))
+    (unwind-protect
+        (progn
+          (let ((json (romacs-live-test-tests--mcp-run
+                       (romacs-live-test-tests--args
+                        "worktree" tree "changed" t "base" "main" "transitive" t
+                        "selector" "(tag :fast)" "failFast" t "jobs" 3 "binary" "bin/fake-host"))))
+            (should (eq (gethash "passed" json) t))
+            (let ((argv (car (last (romacs-live-test-tests--invocations tree)))))
+              (should (member "--changed" argv))
+              (should (equal (cadr (member "--base" argv)) "main"))
+              (should (member "--transitive" argv))
+              (should (equal (cadr (member "--selector" argv)) "(tag :fast)"))
+              (should (member "--fail-fast" argv))
+              (should (equal (cadr (member "--jobs" argv)) "3"))
+              (should (equal (cadr (member "--binary" argv)) (expand-file-name "bin/fake-host" tree)))))
+          (should (eq (gethash "passed"
+                               (romacs-live-test-tests--mcp-run
+                                (romacs-live-test-tests--args "worktree" tree "related" ["lisp/a.el"] "transitive" t)))
+                      t))
+          (let ((argv (car (last (romacs-live-test-tests--invocations tree)))))
+            (should (equal (cadr (member "--related" argv)) (expand-file-name "lisp/a.el" tree)))
+            (should (member "--transitive" argv)))
+          (should (eq (gethash "passed"
+                               (romacs-live-test-tests--mcp-run
+                                (romacs-live-test-tests--args "worktree" tree "files" ["test/a-tests.el"] "transitive" :false)))
+                      t))
+          (should (eq (gethash "passed"
+                               (romacs-live-test-tests--mcp-run
+                                (romacs-live-test-tests--args "worktree" tree "changed" :false "failFast" :false)))
+                      t))
+          (should (eq (gethash "passed"
+                               (romacs-live-test-tests--mcp-run
+                                (romacs-live-test-tests--args "worktree" legacy-tree "modules" ["alpha"]
+                                                              "changed" :false "transitive" :false "failFast" :false)))
+                      t))
+          (with-current-buffer (get-buffer-create "*romacs-live-tests*")
+            (let ((inhibit-read-only t)) (erase-buffer) (insert "preserved")))
+          (dolist (bad (list (romacs-live-test-tests--args "worktree" tree "modules" [])
+                             (romacs-live-test-tests--args "worktree" tree "related" [])
+                             (romacs-live-test-tests--args "worktree" tree "files" [])
+                             (romacs-live-test-tests--args "worktree" tree "modules" ["a"] "changed" t)
+                             (romacs-live-test-tests--args "worktree" tree "related" ["lisp/a.el"] "files" ["test/a-tests.el"])
+                             (romacs-live-test-tests--args "worktree" tree "base" "main")
+                             (romacs-live-test-tests--args "worktree" tree "changed" :false "base" "main")
+                             (romacs-live-test-tests--args "worktree" tree "files" ["test/a-tests.el"] "transitive" t)
+                             (romacs-live-test-tests--args "worktree" tree "modules" ["a"] "jobs" 0)
+                             (romacs-live-test-tests--args "worktree" tree "modules" ["a"] "binary" "")
+                             (romacs-live-test-tests--args "worktree" tree "files" [""])
+                             (romacs-live-test-tests--args "worktree" legacy-tree "changed" t)
+                             (romacs-live-test-tests--args "worktree" legacy-tree "modules" ["a"] "selector" "t")
+                             (romacs-live-test-tests--args "worktree" legacy-tree "modules" ["a"] "failFast" t)
+                             (romacs-live-test-tests--args "worktree" legacy-tree "modules" ["a"] "binary" "/bin/true")))
+            (should-error (romacs-live-test-mcp bad) :type 'user-error)
+            (should-not romacs-live-test--run))
+          (should (equal (with-current-buffer "*romacs-live-tests*" (buffer-string)) "preserved")))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t)
+      (delete-directory legacy-tree t))))
+
+(ert-deftest romacs-live-test-modern-stderr-and-malformed-json ()
+  "Stderr noise never corrupts valid JSON; malformed JSON fails once without legacy fallback."
+  (let ((tree (romacs-live-test-tests--modern-tree
+               (concat
+                "mode = sys.argv[sys.argv.index('--module') + 1]\n"
+                "print('ERT WARNING: noisy stderr notice', file=sys.stderr)\n"
+                "if mode == 'noisy':\n"
+                "    out = dict(verdict='passed', exit=0, partial=False, reason=None, elapsed=0.1,\n"
+                "               selected_files=1, completed_files=1, unstarted_files=[],\n"
+                "               module_files={'noisy': ['test/n-tests.el']},\n"
+                "               counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0, failing_files=0, timeouts=0, incomplete=0),\n"
+                "               files=[dict(file='test/n-tests.el', status='pass', elapsed=0.1,\n"
+                "                           counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0))],\n"
+                "               failures=[])\n"
+                "    print(json.dumps(out)); sys.exit(0)\n"
+                "if mode == 'broken':\n"
+                "    print('{not-valid-json'); sys.exit(0)\n"
+                "out = dict(verdict='passed', exit=0, partial=False, reason=None, elapsed=0.1,\n"
+                "           selected_files=1, completed_files=1, unstarted_files=[], module_files={},\n"
+                "           counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0, failing_files=0, timeouts=0, incomplete=0),\n"
+                "           files=[dict(file='test/x-tests.el', status='pass', elapsed=0.1,\n"
+                "                       counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0))],\n"
+                "           failures=[])\n"
+                "print(json.dumps(out)); sys.exit(1)\n")))
+        (romacs-live-test--run nil))
+    (unwind-protect
+        (progn
+          (let ((json (romacs-live-test-tests--mcp-run
+                       (romacs-live-test-tests--args "worktree" tree "modules" ["noisy"]))))
+            (should (eq (gethash "passed" json) t)))
+          (let* ((before (length (romacs-live-test-tests--invocations tree)))
+                 (json (romacs-live-test-tests--mcp-run
+                        (romacs-live-test-tests--args "worktree" tree "modules" ["broken"]))))
+            (should (= (- (length (romacs-live-test-tests--invocations tree)) before) 1))
+            (should (eq (gethash "passed" json) :false))
+            (should (equal (gethash "verdict" json) "incomplete")))
+          (let ((json (romacs-live-test-tests--mcp-run
+                       (romacs-live-test-tests--args "worktree" tree "modules" ["mismatch"]))))
+            (should (eq (gethash "passed" json) :false))
+            (should (equal (gethash "verdict" json) "incomplete"))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-modern-verdicts-and-contradictory-pass-rejection ()
+  "Authoritative verdicts accept expected-fail/skip+pass and reject contradictory pass payloads."
+  (let ((tree (romacs-live-test-tests--modern-tree
+               (concat
+                "mode = sys.argv[sys.argv.index('--module') + 1]\n"
+                "ok_row = dict(file='test/a-tests.el', status='pass', elapsed=0.1,\n"
+                "              counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0))\n"
+                "base = dict(verdict='passed', exit=0, partial=False, reason=None, elapsed=0.1,\n"
+                "            selected_files=1, completed_files=1, unstarted_files=[], module_files={mode: ['test/a-tests.el']},\n"
+                "            counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0, failing_files=0, timeouts=0, incomplete=0),\n"
+                "            files=[ok_row], failures=[])\n"
+                "if mode == 'expected-fail':\n"
+                "    base['counts'] = dict(selected=2, started=2, completed=2, passed=0, failed=1, skipped=1, failing_files=0, timeouts=0, incomplete=0)\n"
+                "    base['files'] = [dict(file='test/a-tests.el', status='pass', elapsed=0.1, counts=dict(selected=1, started=1, completed=1, passed=0, failed=1, skipped=0)),\n"
+                "                     dict(file='test/b-tests.el', status='skip', elapsed=0.1, counts=dict(selected=1, started=1, completed=1, passed=0, failed=0, skipped=1)),\n"
+                "                     dict(file='test/c-tests.el', status='empty', elapsed=0.0, counts=dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0))]\n"
+                "    base['selected_files'] = base['completed_files'] = 3\n"
+                "    print(json.dumps(base)); sys.exit(0)\n"
+                "if mode == 'unexpected-pass':\n"
+                "    base.update(verdict='failed', exit=1,\n"
+                "                counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0, failing_files=1, timeouts=0, incomplete=0),\n"
+                "                files=[dict(file='test/a-tests.el', status='fail', elapsed=0.1, counts=dict(selected=1, started=1, completed=1, passed=1, failed=0, skipped=0))],\n"
+                "                failures=[dict(file='test/a-tests.el', test='upass', outcome='passed', reason='unexpected passed')])\n"
+                "    print(json.dumps(base)); sys.exit(1)\n"
+                "if mode == 'all-skipped':\n"
+                "    base.update(verdict='incomplete', exit=2,\n"
+                "                counts=dict(selected=2, started=2, completed=2, passed=0, failed=0, skipped=2, failing_files=0, timeouts=0, incomplete=0),\n"
+                "                files=[dict(file='test/a-tests.el', status='skip', elapsed=0.1, counts=dict(selected=2, started=2, completed=2, passed=0, failed=0, skipped=2))])\n"
+                "    print(json.dumps(base)); sys.exit(2)\n"
+                "if mode == 'fail-fast':\n"
+                "    base.update(verdict='failed', exit=1, partial=True, unstarted_files=['test/b-tests.el'],\n"
+                "                selected_files=2, completed_files=1, module_files={mode: ['test/a-tests.el', 'test/b-tests.el']},\n"
+                "                counts=dict(selected=1, started=1, completed=1, passed=0, failed=1, skipped=0, failing_files=1, timeouts=0, incomplete=0),\n"
+                "                files=[dict(file='test/a-tests.el', status='fail', elapsed=0.1, counts=dict(selected=1, started=1, completed=1, passed=0, failed=1, skipped=0))],\n"
+                "                failures=[dict(file='test/a-tests.el', test='ff-fail', outcome='failed', reason='boom')])\n"
+                "    print(json.dumps(base)); sys.exit(1)\n"
+                "if mode == 'bad-zero-files':\n"
+                "    base.update(selected_files=0, completed_files=0, files=[])\n"
+                "elif mode == 'bad-unstarted':\n"
+                "    base.update(unstarted_files=['test/b-tests.el'])\n"
+                "elif mode == 'bad-partial':\n"
+                "    base.update(partial=True)\n"
+                "elif mode == 'bad-failing-row':\n"
+                "    base['files'] = [dict(file='test/a-tests.el', status='fail', elapsed=0.1, counts=dict(selected=1, started=1, completed=1, passed=0, failed=1, skipped=0))]\n"
+                "elif mode == 'bad-incomplete-count':\n"
+                "    base['counts']['incomplete'] = 1\n"
+                "elif mode == 'bad-all-skipped-pass':\n"
+                "    base['counts']['skipped'] = base['counts']['selected']\n"
+                "elif mode == 'bad-selected-mismatch':\n"
+                "    base.update(selected_files=2, completed_files=1)\n"
+                "elif mode == 'bad-unstarted-row':\n"
+                "    zero = dict(selected=1, started=0, completed=0, passed=0, failed=0, skipped=0)\n"
+                "    base['counts'] = dict(zero, failing_files=0, timeouts=0, incomplete=0)\n"
+                "    base['files'] = [dict(file='test/a-tests.el', status='pass', elapsed=0.1, counts=zero)]\n"
+                "elif mode == 'bad-empty-row-vs-agg':\n"
+                "    base['files'] = [dict(file='test/a-tests.el', status='empty', elapsed=0.0,\n"
+                "                          counts=dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0))]\n"
+                "print(json.dumps(base)); sys.exit(0)\n")))
+        (romacs-live-test--run nil))
+    (unwind-protect
+        (progn
+          (should (eq (gethash "passed" (romacs-live-test-tests--mcp-run
+                                         (romacs-live-test-tests--args "worktree" tree "modules" ["expected-fail"]))) t))
+          (should (eq (gethash "passed" (romacs-live-test-tests--mcp-run
+                                         (romacs-live-test-tests--args "worktree" tree "modules" ["unexpected-pass"]))) :false))
+          (should (eq (gethash "passed" (romacs-live-test-tests--mcp-run
+                                         (romacs-live-test-tests--args "worktree" tree "modules" ["all-skipped"]))) :false))
+          (let ((ff (romacs-live-test-tests--mcp-run
+                     (romacs-live-test-tests--args "worktree" tree "modules" ["fail-fast"] "failFast" t))))
+            (should (eq (gethash "passed" ff) :false))
+            (should (eq (gethash "partial" ff) t))
+            (should (equal (gethash "unstartedFiles" ff) ["test/b-tests.el"]))
+            (with-current-buffer "*romacs-live-tests*"
+              (should (string-match-p "UNSTARTED  test/b-tests.el" (buffer-string)))))
+          (dolist (bad '("bad-zero-files" "bad-unstarted" "bad-partial" "bad-failing-row"
+                         "bad-incomplete-count" "bad-all-skipped-pass" "bad-selected-mismatch"
+                         "bad-unstarted-row" "bad-empty-row-vs-agg"))
+            (let ((json (romacs-live-test-tests--mcp-run
+                         (romacs-live-test-tests--args "worktree" tree "modules" (vector bad)))))
+              (should (eq (gethash "passed" json) :false))
+              (should (equal (gethash "verdict" json) "incomplete")))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-modern-shared-failure-and-envelope-bounds ()
+  "Distinct file failures render on both cards; oversized backtraces and file/failed lists stay < 131,072 wire bytes."
+  (require 'romacs-mcp)
+  (let ((tree (romacs-live-test-tests--modern-tree
+               (concat
+                "mode = sys.argv[sys.argv.index('--module') + 1]\n"
+                "if mode == 'shared':\n"
+                "    out = dict(verdict='failed', exit=1, partial=False, reason=None, elapsed=0.2,\n"
+                "               selected_files=2, completed_files=2, unstarted_files=[],\n"
+                "               module_files={'shared': ['test/a-tests.el'], 'other': ['test/b-tests.el']},\n"
+                "               counts=dict(selected=2, started=2, completed=2, passed=0, failed=2, skipped=0, failing_files=2, timeouts=0, incomplete=0),\n"
+                "               files=[dict(file='test/a-tests.el', status='fail', elapsed=0.1, log='/tmp/a.log',\n"
+                "                           counts=dict(selected=1, started=1, completed=1, passed=0, failed=1, skipped=0)),\n"
+                "                      dict(file='test/b-tests.el', status='fail', elapsed=0.1, log='/tmp/b.log',\n"
+                "                           counts=dict(selected=1, started=1, completed=1, passed=0, failed=1, skipped=0))],\n"
+                "               failures=[dict(file='test/a-tests.el', test='shared-name', outcome='failed', reason='err-a',\n"
+                "                              condition='(error \"a\")', backtrace='bt-a', truncated=True),\n"
+                "                         dict(file='test/b-tests.el', test='shared-name', outcome='failed', reason='err-b',\n"
+                "                              condition='(error \"b\")', backtrace='bt-b', truncated=False)])\n"
+                "    print(json.dumps(out)); sys.exit(1)\n"
+                "if mode == 'unicode-bt':\n"
+                "    bt = ('\\\"\\\\\\u001b\\n😀' * 8000)\n"
+                "    out = dict(verdict='failed', exit=1, partial=False, reason=None, elapsed=0.2,\n"
+                "               selected_files=1, completed_files=1, unstarted_files=[], module_files={'unicode-bt': ['test/u-tests.el']},\n"
+                "               counts=dict(selected=2, started=2, completed=2, passed=0, failed=2, skipped=0, failing_files=1, timeouts=0, incomplete=0),\n"
+                "               files=[dict(file='test/u-tests.el', status='fail', elapsed=0.1, log='/tmp/u.log',\n"
+                "                           counts=dict(selected=2, started=2, completed=2, passed=0, failed=2, skipped=0))],\n"
+                "               failures=[dict(file='test/u-tests.el', test='u-1', outcome='failed', reason='r', condition=bt, backtrace=bt),\n"
+                "                         dict(file='test/u-tests.el', test='u-2', outcome='failed', reason='r', condition=bt, backtrace=bt)])\n"
+                "    print(json.dumps(out)); sys.exit(1)\n"
+                "files = [dict(file=f'test/romacs/lisp/very-long-suite-name-{i:04d}-tests.el', status='fail', elapsed=0.1,\n"
+                "              counts=dict(selected=1, started=1, completed=1, passed=0, failed=1, skipped=0)) for i in range(1500)]\n"
+                "fails = [dict(file=f'test/romacs/lisp/very-long-suite-name-{i:04d}-tests.el',\n"
+                "              test=f'very-long-failing-test-name-{i:04d}', outcome='failed', reason='boom') for i in range(1500)]\n"
+                "out = dict(verdict='failed', exit=1, partial=False, reason=None, elapsed=1.0,\n"
+                "           selected_files=1500, completed_files=1500, unstarted_files=[], module_files={'huge-files': [r['file'] for r in files]},\n"
+                "           counts=dict(selected=1500, started=1500, completed=1500, passed=0, failed=1500, skipped=0, failing_files=1500, timeouts=0, incomplete=0),\n"
+                "           files=files, failures=fails)\n"
+                "print(json.dumps(out)); sys.exit(1)\n")))
+        (romacs-live-test--run nil))
+    (unwind-protect
+        (progn
+          (let ((json (romacs-live-test-tests--mcp-run
+                       (romacs-live-test-tests--args "worktree" tree "modules" ["shared" "other"]))))
+            (should (equal (gethash "failed" json) ["shared-name"]))
+            (should (= (length (gethash "failures" json)) 2))
+            (should (equal (gethash "log" (aref (gethash "failures" json) 0)) "/tmp/a.log"))
+            (should (equal (gethash "log" (aref (gethash "failures" json) 1)) "/tmp/b.log"))
+            (should (eq (gethash "truncated" json) t))
+            (with-current-buffer "*romacs-live-tests*"
+              (should (= (how-many "✗ shared-name" (point-min) (point-max)) 2))))
+          (dolist (case '("unicode-bt" "huge-files"))
+            (let* ((json (romacs-live-test-tests--mcp-run
+                          (romacs-live-test-tests--args "worktree" tree "modules" (vector case))))
+                   (rpc (romacs-agent-rpc-result 1 (romacs-mcp--result json nil t)))
+                   (wire (romacs-mcp--wire rpc t)))
+              (should (cdr wire))
+              (should (< (string-bytes (car wire)) romacs-mcp--output-limit))
+              (should (eq (gethash "truncated" json) t))
+              (should (eq (gethash "passed" json) :false))
+              (should (= (gethash "exit" json) 1))
+              (should (equal (gethash "verdict" json) "failed"))
+              (should (stringp (gethash "summary" json)))
+              (should (hash-table-p (gethash "counts" json)))
+              (should (stringp (gethash "logs" json))))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-cancellation-and-stale-sentinel-isolation ()
+  "Cancelling run 1 stops its process and cannot clobber run 2."
+  (require 'romacs-mcp)
+  (let ((tree (romacs-live-test-tests--modern-tree
+               (concat "import time\nmode = sys.argv[sys.argv.index('--module') + 1]\n"
+                       "if mode == 'slow': time.sleep(30)\n"
+                       "emit([mkrow('test/fast-tests.el')], mf={mode: ['test/fast-tests.el']})\n")))
+        (legacy-tree (romacs-live-test-tests--tree
+                      (concat "import os, pathlib, time\n"
+                              "p = pathlib.Path(os.environ['ROMACS_RUNTIME_ROOT']) / 'ran.txt'\n"
+                              "with p.open('a') as f:\n"
+                              "    f.write(module + '\\n')\n"
+                              "    f.flush()\n"
+                              "if module == 'first': time.sleep(30)\n")))
+        (romacs-live-test--run nil))
+    (unwind-protect
+        (progn
+          (let* ((d1 (romacs-live-test-mcp (romacs-live-test-tests--args "worktree" tree "modules" ["slow"])))
+                 (poll1 (nth 1 d1)) (cleanup1 (nth 3 d1))
+                 (proc1 (plist-get romacs-live-test--run :process)))
+            (should (functionp cleanup1))
+            (should (process-live-p proc1))
+            (funcall cleanup1)
+            (should-not romacs-live-test--run)
+            (let ((json2 (romacs-live-test-tests--mcp-run
+                          (romacs-live-test-tests--args "worktree" tree "modules" ["fast"]))))
+              (accept-process-output nil 0.1)
+              (should (eq (gethash "passed" json2) t))
+              (should-not (funcall poll1))
+              (should (equal (plist-get romacs-live-test-last :modules) '("fast")))
+              (with-current-buffer "*romacs-live-tests*"
+                (should (string-match-p "test/fast-tests.el" (buffer-string))))))
+          ;; Legacy multi-module cancellation: verify module 1 started, then cancel before module 2.
+          (let* ((d3 (romacs-live-test-mcp (romacs-live-test-tests--args "worktree" legacy-tree "modules" ["first" "second"])))
+                 (cleanup3 (nth 3 d3))
+                 (ran (expand-file-name "ran.txt" legacy-tree)))
+            (with-timeout (10 (error "Legacy first module never started"))
+              (while (not (and (file-readable-p ran)
+                               (string-match-p "first" (with-temp-buffer (insert-file-contents ran) (buffer-string)))))
+                (accept-process-output nil 0.05)))
+            (funcall cleanup3)
+            (accept-process-output nil 0.15)
+            (should-not romacs-live-test--run)
+            (let ((seen (with-temp-buffer (insert-file-contents ran) (buffer-string))))
+              (should (string-match-p "\\`first\n\\'" seen)))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t)
+      (delete-directory legacy-tree t))))
+
+(ert-deftest romacs-live-test-mcp-schema-and-killed-buffer ()
+  "Registered `romacs_live_test' schema is closed and tolerates a killed buffer."
+  (require 'romacs-mcp-dev)
+  (let ((romacs-mcp-tools nil) (romacs-live-test--run nil)
+        (tree (romacs-live-test-tests--modern-tree "emit([mkrow('test/a-tests.el')], mf={'a': ['test/a-tests.el']})\n")))
+    (unwind-protect
+        (progn
+          (romacs-mcp-enable-dev-tools)
+          (let* ((tool (alist-get "romacs_live_test" romacs-mcp-tools nil nil #'equal))
+                 (schema (plist-get tool :schema))
+                 (props (gethash "properties" schema)))
+            (should (eq (gethash "additionalProperties" schema) :false))
+            (should (= (hash-table-count props) 12))
+            (dolist (pair '(("instance" . "string") ("worktree" . "string") ("modules" . "array")
+                            ("changed" . "boolean") ("base" . "string") ("related" . "array")
+                            ("files" . "array") ("transitive" . "boolean") ("selector" . "string")
+                            ("failFast" . "boolean") ("jobs" . "integer") ("binary" . "string")))
+              (should (equal (gethash "type" (gethash (car pair) props)) (cdr pair))))
+            (dolist (arr '("modules" "related" "files"))
+              (should (equal (gethash "type" (gethash "items" (gethash arr props))) "string")))
+            (should-error
+             (romacs-mcp--call (romacs-live-test-tests--args
+                                "name" "romacs_live_test"
+                                "arguments" (romacs-live-test-tests--args "bogus" t)) t)
+             :type 'romacs-mcp-protocol-error)
+            (should-error
+             (romacs-mcp--call (romacs-live-test-tests--args
+                                "name" "romacs_live_test"
+                                "arguments" (romacs-live-test-tests--args "jobs" "4")) t)
+             :type 'romacs-mcp-protocol-error)
+            (let* ((deferred (romacs-mcp--call (romacs-live-test-tests--args
+                                                "name" "romacs_live_test"
+                                                "arguments" (romacs-live-test-tests--args "worktree" tree "modules" ["a"])) t))
+                   (poll (nth 1 deferred)) (value nil))
+              (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+              (with-timeout (30 (error "Dispatched MCP call did not finish"))
+                (while (not (setq value (funcall poll))) (accept-process-output nil 0.05)))
+              (should (eq (gethash "passed" (car value)) t)))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-batch1-json-only-runner ()
+  "Batch 1 `--json' runners stay modern and handle strict missing modules."
+  (let ((tree (romacs-live-test-tests--modern-tree
+               (concat
+                "assert '--json' in sys.argv and '--allow-missing-modules' not in sys.argv\n"
+                "mods = [sys.argv[i + 1] for i in range(len(sys.argv)) if sys.argv[i] == '--module']\n"
+                "if '--file' in sys.argv: emit([mkrow('test/f-tests.el')])\n"
+                "if 'subr-x' in mods:\n"
+                "    mf = {m: ([] if m == 'subr-x' else [f'test/{m}-tests.el']) for m in mods}\n"
+                "    emit([], code=2, verdict='incomplete', mf=mf,\n"
+                "         reason='No suites for module(s) subr-x; make check-list names the modules')\n"
+                "emit([mkrow(f'test/{m}-tests.el') for m in mods], mf={m: [f'test/{m}-tests.el'] for m in mods})\n")
+               t))
+        (romacs-live-test--run nil))
+    (unwind-protect
+        (progn
+          (let ((json (romacs-live-test-tests--mcp-run
+                       (romacs-live-test-tests--args "worktree" tree "files" ["test/f-tests.el"] "binary" "bin/host"))))
+            (should (eq (gethash "passed" json) t))
+            (let ((argv (car (last (romacs-live-test-tests--invocations tree)))))
+              (should (equal (cadr (member "--binary" argv)) (expand-file-name "bin/host" tree)))
+              (should-not (member "--allow-missing-modules" argv))))
+          (let ((json (romacs-live-test-tests--mcp-run
+                       (romacs-live-test-tests--args "worktree" tree "modules" ["alpha" "beta"]))))
+            (should (eq (gethash "passed" json) t))
+            (should (= (gethash "completed" (gethash "counts" json)) 2)))
+          (dolist (mods '(["subr-x"] ["subr-x" "alpha"]))
+            (let* ((before (length (romacs-live-test-tests--invocations tree)))
+                   (json (romacs-live-test-tests--mcp-run
+                          (romacs-live-test-tests--args "worktree" tree "modules" mods))))
+              (should (= (- (length (romacs-live-test-tests--invocations tree)) before) 1))
+              (should (eq (gethash "passed" json) :false))
+              (should (= (gethash "exit" json) 2))
+              (should (equal (gethash "summary" json) "No suite ran for subr-x")))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-reentrant-mode-hook-rejected ()
+  "Nested start from `romacs-live-test-mode-hook' is rejected as busy."
+  (let ((tree (romacs-live-test-tests--modern-tree
+               (concat "m = sys.argv[sys.argv.index('--module') + 1]\n"
+                       "emit([mkrow(f'test/{m}-tests.el')], mf={m: [f'test/{m}-tests.el']})\n")))
+        (romacs-live-test--run nil)
+        (nested-err nil))
+    (unwind-protect
+        (progn
+          (let ((romacs-live-test-mode-hook
+                 (list (lambda ()
+                         (condition-case err
+                             (romacs-live-test-start tree '("nested") #'ignore)
+                           (user-error (setq nested-err (error-message-string err))))))))
+            (let ((result (romacs-live-test-tests--run tree '("outer"))))
+              (should (equal nested-err "A test run is already going"))
+              (should (= (length (romacs-live-test-tests--invocations tree)) 1))
+              (should (equal (plist-get result :modules) '("outer")))
+              (should (equal (plist-get romacs-live-test-last :modules) '("outer")))))
+          ;; An uncaught hook error releases the reservation via unwind-protect.
+          (let ((romacs-live-test-mode-hook (list (lambda () (error "hook failed")))))
+            (should-error (romacs-live-test-start tree '("boom") #'ignore))
+            (should-not romacs-live-test--run))
+          (should (romacs-live-test-passed-p (romacs-live-test-tests--run tree '("after")))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
       (delete-directory tree t))))
 
 (provide 'romacs-live-test-tests)
