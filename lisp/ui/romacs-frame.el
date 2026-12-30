@@ -257,13 +257,13 @@ and in batch, use the display's geometry."
 
 (defun color-defined-p (color &optional frame)
   "Return non-nil if COLOR is supported on frame FRAME."
-  (unless (member color '(unspecified "unspecified-bg" "unspecified-fg"))
+  (unless (member color '(nil unspecified "unspecified-bg" "unspecified-fg"))
     (xw-color-defined-p color frame)))
 
 (defun color-values (color &optional frame)
   "Return a description of the color named COLOR on frame FRAME.
 The value is (RED GREEN BLUE), each between 0 and 65535, or nil."
-  (unless (member color '(unspecified "unspecified-fg" "unspecified-bg"))
+  (unless (member color '(nil unspecified "unspecified-fg" "unspecified-bg"))
     (xw-color-values color frame)))
 
 (defun romacs--color-rgb (color frame)
