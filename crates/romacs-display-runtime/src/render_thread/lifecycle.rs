@@ -329,7 +329,7 @@ impl RenderApp {
             self.model_deadline(instant),
             self.documents_deadline(now),
             self.surface_pointers.deadline().map(EventTime::into_instant),
-            self.file_drag.deadline().map(EventTime::into_instant),
+            self.file_drag.deadline(now).map(EventTime::into_instant),
             self.busy_toast_deadline().map(EventTime::into_instant),
             // Last, so the line counts this pass's requests.
             self.stats_lines.service(now).map(EventTime::into_instant),

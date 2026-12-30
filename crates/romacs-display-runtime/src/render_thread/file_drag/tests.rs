@@ -131,7 +131,7 @@ fn a_drop_waits_a_while_for_its_names() {
     drag.moves(30.0, 40.0);
     drag.drops();
     assert_eq!((drag.known(), drag.read()), (Known::Nothing, vec![Read::LetGo(1, (30.0, 40.0, 0x42))]));
-    assert_eq!(drag.app.file_drag.deadline(), Some(drag.now.plus(NAMES_WAIT)));
+    assert_eq!(drag.app.file_drag.deadline(drag.now), Some(drag.now.plus(NAMES_WAIT)));
     drag.passes(999);
     drag.serviced();
     assert_eq!(drag.read(), [], "it still waits");
@@ -139,7 +139,7 @@ fn a_drop_waits_a_while_for_its_names() {
     assert_eq!(drag.read(), [named(1, "/a")]);
     drag.passes(1);
     drag.serviced();
-    assert_eq!((drag.read(), drag.app.file_drag.deadline()), (vec![], None));
+    assert_eq!((drag.read(), drag.app.file_drag.deadline(drag.now)), (vec![], None));
 }
 
 /// Names that come too late are none, though the loop had not given them up
@@ -240,7 +240,7 @@ fn a_closed_frame_ends_its_drags() {
     assert_eq!(drag.read(), [Read::LetGo(1, (1.0, 1.0, 0x42))]);
     assert_eq!(drag.known(), Known::Unnamed);
     drag.app.retire_primary_window();
-    assert_eq!((drag.known(), drag.app.file_drag.deadline()), (Known::Nothing, None));
+    assert_eq!((drag.known(), drag.app.file_drag.deadline(drag.now)), (Known::Nothing, None));
     drag.passes(1000);
     drag.serviced();
     assert_eq!(drag.read(), []);
@@ -262,4 +262,23 @@ fn a_drag_is_over_one_window() {
     let (source, now) = (Source::default(), drag.now);
     drag.app.file_drag_event(&source, OTHER, &WindowEvent::DragEntered { id: ID, position: None }, now);
     assert_eq!(drag.known(), Known::Nothing);
+}
+
+#[test]
+fn closing_the_first_window_releases_a_named_drop_on_another() {
+    let mut drag = Drag::new();
+    drag.enters();
+    drag.moves(1.0, 1.0);
+    let place = drag.app.drag_place(WINDOW).unwrap();
+    let queue = &mut drag.app.file_drag;
+    queue.dropped(ID, Some(place), drag.now);
+    queue.entered(WindowId::from_raw(2), ID, true);
+    let serial = AsyncRequestSerial::get();
+    queue.asked(Some(serial));
+    queue.dropped(ID, Some(place), drag.now);
+    assert!(queue.came(serial, Arc::default(), drag.now).is_empty());
+    drag.app.retire_primary_window();
+    assert_eq!(drag.app.file_drag.deadline(drag.now), Some(drag.now));
+    drag.serviced();
+    assert_eq!(drag.read(), [Read::Named(2, vec![])]);
 }

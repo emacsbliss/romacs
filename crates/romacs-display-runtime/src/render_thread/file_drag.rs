@@ -142,8 +142,11 @@ impl FileDrag {
         self.over.take_if(|over| gone(over.window)).is_some()
     }
 
-    /// When the first drop waiting for its names is given up.
-    pub(super) fn deadline(&self) -> Option<EventTime> { self.waiting.front().map(|drop| drop.until) }
+    /// Closing a window may uncover a drop whose names already came.
+    pub(super) fn deadline(&self, now: EventTime) -> Option<EventTime> {
+        let first = self.waiting.front()?;
+        Some(if matches!(first.names, Names::Came(_)) { now } else { first.until })
+    }
 }
 
 /// What the window system does with a drag.
