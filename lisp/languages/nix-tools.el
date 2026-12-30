@@ -176,9 +176,10 @@ LINE is 1 when Nix knows none.  Nil when OUTPUT names no file."
 
 (defun nix-tools--edit-finish (origin buffer status)
   "Visit the definition nix edit wrote in BUFFER, asked for in ORIGIN.
-STATUS is how the run ended: a failed one shows BUFFER.  A stopped or
-replaced one does nothing."
-  (unless (buffer-local-value 'nix-tools--stopped buffer)
+STATUS is how the run ended: a failed one shows BUFFER.  An interrupted,
+replaced or killed one does nothing."
+  (when (and (not (buffer-local-value 'nix-tools--stopped buffer))
+             (string-match-p "\\`\\(?:finished\\|exited\\)" status))
     (if-let* (((equal status "finished\n"))
               (place (nix-tools--parse-edit (with-current-buffer buffer (buffer-string)))))
         (nix-tools--visit-from origin (car place) (cdr place))

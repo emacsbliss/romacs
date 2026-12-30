@@ -188,6 +188,12 @@ echo \"emacs +1 $PWD/$name.nix\"; wait"
         (nix-tools-tests--finish buffer)
         (should (equal (buffer-name (window-buffer)) "origin"))
         (should-not (get-buffer-window buffer)))
+      ;; As `list-processes' deletes one: no interrupt comes before it.
+      (let ((buffer (start-slow)))
+        (delete-process (get-buffer-process buffer))
+        (nix-tools-tests--finish buffer)
+        (should (equal (buffer-name (window-buffer)) "origin"))
+        (should-not (get-buffer-window buffer)))
       (start-slow)
       (let ((buffer (nix-edit "default.nix" "quick")))
         (should-not (get-buffer-window buffer))
