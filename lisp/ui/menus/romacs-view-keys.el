@@ -35,9 +35,7 @@ mode inherits the nearest registration unless it sets its own header."
   ;; Reserve the ordinary tab share only for optional counts and actions.
   ;; pane_header/cut.rs fits a visit's tab around the actual return, status
   ;; and menu.  Allow two columns on each side of the status.
-  (let ((tab (max 18 (/ (* columns 48) 100)))
-        (status (min status-width (max 24 (min 40 (/ columns 2))))))
-    (max 0 (- columns tab status taken 4))))
+  (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 40 status-width) taken 4)))
 
 (defun romacs-view-keys--hints (keys room)
   "Keep the menu key and fill the rest of ROOM with whole actions."
