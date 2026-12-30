@@ -1451,10 +1451,7 @@ When the region is active, send the region instead."
 (defun sh--guess-shell ()
   "Guess the shell used in the current buffer.
 Return the name of the shell suitable for `sh-set-shell'."
-  (cond ((save-excursion
-           (goto-char (point-min))
-           (looking-at auto-mode-interpreter-regexp))
-         (match-string 2))
+  (cond ((auto-mode-interpreter))
         ((not buffer-file-name) sh-shell-file)
         ;; Checks that use `buffer-file-name' follow.
         ((string-match "\\.m?spec\\'" buffer-file-name) "rpm")

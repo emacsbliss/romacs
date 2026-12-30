@@ -1,0 +1,10 @@
+struct Point { x: i32, y: i32 }
+
+/// Sum the two coordinates.
+fn Point.sum(p: Point) -> i32 {
+    p.x + p.y
+}
+
+fn origin() -> Point {
+    Point { x: 0, y: 0 }
+}
