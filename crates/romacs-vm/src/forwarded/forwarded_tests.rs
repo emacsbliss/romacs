@@ -316,6 +316,33 @@ fn module_file_suffix_is_bound_and_nil_without_modules() {
     assert_eq!(vm.display(v).unwrap(), "(t nil)");
 }
 
+/// Romacs has no long-line redisplay optimizations: `long-line-threshold` starts
+/// bound to nil as an ordinary special variable (respecting `setq`, dynamic
+/// `let`, and buffer-local bindings) while `long-line-optimizations-p` stays
+/// nil even when a threshold is set on a buffer with a longer line.
+#[test]
+fn long_line_threshold_starts_nil_and_stays_special_and_localizable() {
+    let mut vm = Vm::new();
+    let initial = vm
+        .eval_source("(list (boundp 'long-line-threshold) long-line-threshold (special-variable-p 'long-line-threshold) (long-line-optimizations-p))")
+        .unwrap()
+        .display()
+        .unwrap();
+    assert_eq!(initial, "(t nil t nil)");
+    let scoped = vm
+        .eval_source("(let ((read (lambda () long-line-threshold))) (list (let ((long-line-threshold 1000)) (list (funcall read) (long-line-optimizations-p))) long-line-threshold))")
+        .unwrap()
+        .display()
+        .unwrap();
+    assert_eq!(scoped, "((1000 nil) nil)");
+    let mutated = vm
+        .eval_source("(progn (setq long-line-threshold 10) (list long-line-threshold (local-variable-p 'long-line-threshold) (long-line-optimizations-p) (with-temp-buffer (insert (make-string 32 ?a)) (set (make-local-variable 'long-line-threshold) 20) (list (local-variable-p 'long-line-threshold) long-line-threshold (long-line-optimizations-p))) long-line-threshold (local-variable-p 'long-line-threshold)))")
+        .unwrap()
+        .display()
+        .unwrap();
+    assert_eq!(mutated, "(10 nil nil (t 20 nil) 10 nil)");
+}
+
 /// keyboard.c only sets `echo-area-clear-hook`: bound, not special.
 #[test]
 fn echo_area_clear_hook_is_bound_and_not_special() {
