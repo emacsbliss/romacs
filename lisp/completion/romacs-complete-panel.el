@@ -305,13 +305,25 @@ input from them is where the box ends."
 given: as many as its border has under the last."
   (if (romacs-complete--given) (romacs-complete--border frame) 0))
 
-(defun romacs-complete--row-cut (end)
-  "How many pixels under END, the bottom of a panel over a box it is given, the
-line of text ends that it would cut in the window under it: 0 for none."
-  (let* ((window (minibuffer-selected-window)) (y (- end (nth 1 (window-edges window nil nil t))))
-         (posn (and (< 0 y (window-pixel-height window)) (posn-at-x-y 0 y window)))
+(defun romacs-complete--row-cut (edge &optional above)
+  "Pixels from EDGE to the end of the line it cuts, or its start if ABOVE."
+  (let* ((window (minibuffer-selected-window))
+         (y (and window (- edge (nth 1 (window-edges window nil nil t)))))
+         (posn (and y (< 0 y (window-pixel-height window)) (posn-at-x-y 0 y window)))
          (in (cdr (posn-object-x-y posn))) (height (cdr (posn-object-width-height posn))))
-    (if (and in height (null (posn-area posn)) (< 0 in height)) (- height in) 0)))
+    (if (and in height (null (posn-area posn)) (< 0 in height))
+        (if above in (- height in))
+      0)))
+
+(defvar-local romacs-complete--snapped-top nil
+  "Requested and actual top, held while previews change the text underneath.")
+
+(defun romacs-complete--snap-top (top minimum)
+  "Move TOP up to a line boundary once, keeping the header clear."
+  (unless (eq top (car romacs-complete--snapped-top))
+    (let ((start (- top (romacs-complete--row-cut top t))))
+      (setq romacs-complete--snapped-top (cons top (if (>= start minimum) start top)))))
+  (cdr romacs-complete--snapped-top))
 
 (defun romacs-complete--cut-air (frame rows height)
   "`romacs-complete--air' of FRAME with ROWS as FRAME is HEIGHT pixels, less
@@ -431,8 +443,10 @@ input line so wrapping takes room from below without moving the prompt."
               (limit (cond ((not resize-mini-windows) ch)
                            ((integerp max-mini-window-height) (* ch max-mini-window-height))
                            (t (ceiling (* native (or max-mini-window-height 0.25)))))))
-         (min (- native borders (min (* 3 ch) (max ch limit)))
-              (max (+ (romacs-chrome-top root) ch) (+ inset (max (* 2 ch) (round (* 0.11 height)))))))))))
+         (let* ((minimum (+ (romacs-chrome-top root) ch))
+                (top (min (- native borders (min (* 3 ch) (max ch limit)))
+                          (max minimum (+ inset (max (* 2 ch) (round (* 0.11 height))))))))
+           (romacs-complete--snap-top top minimum)))))))
 
 (defun romacs-complete--below (frame root)
   "The pixels in ROOT for the text of FRAME, the panel, under the top of the

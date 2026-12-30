@@ -55,6 +55,15 @@ on a 1600x1000 frame with 20-pixel lines and its mode line at 900."
       (pcase-let ((`(,_ ,top ,_ ,height) (romacs-complete--placement 'panel rows)))
         (cons top (+ top height (* 2 border)))))))
 
+(ert-deftest romacs-complete-top-clears-text-once ()
+  "The initial top cuts ten pixels into a line.  Previewing moves the text."
+  (with-temp-buffer
+    (let ((cut 10))
+      (cl-letf (((symbol-function 'romacs-complete--row-cut) (lambda (&rest _) cut)))
+        (should (= 100 (car (romacs-complete-placement-tests--place 'top 4))))
+        (setq cut 3)
+        (should (= 100 (car (romacs-complete-placement-tests--place 'top 1))))))))
+
 (ert-deftest romacs-complete-bottom-panel-sits-on-the-mode-line ()
   "At `bottom' a prompt-only panel is one line tall and ends a line above
 the mode line, as one with four candidates does: the panel grows upward."
