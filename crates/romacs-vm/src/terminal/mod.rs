@@ -6,6 +6,7 @@ pub(crate) mod images;
 pub(crate) mod keys;
 pub(crate) mod links;
 pub(crate) mod passthrough;
+pub(crate) mod pictures;
 pub(crate) mod sideband;
 pub(crate) mod style;
 pub(crate) mod viewport;

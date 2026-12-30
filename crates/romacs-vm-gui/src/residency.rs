@@ -336,6 +336,29 @@ mod tests {
     }
 
     #[test]
+    fn raw_pixels_move_into_residency_reload_and_retire() {
+        use romacs_vm::DisplayHost;
+        let mut host = super::super::Display::new().unwrap();
+        let pixels = host.images.pixels.clone();
+        let renderer = Renderer::default();
+        for (width, height, len) in [(0, 3, 0), (u32::MAX, u32::MAX, 4), (4, 3, 47)] {
+            assert!(host.register_rgba(width, height, vec![0; len]).is_err());
+        }
+        let data = vec![40; 48];
+        let allocation = data.as_ptr();
+        let id = u32::try_from(host.register_rgba(4, 3, data).unwrap()).unwrap();
+        assert_eq!(pixels.borrow().decoded[&id].data.as_ptr(), allocation);
+        let frame = drawing(&[id, id]);
+        pixels.borrow_mut().publish(&renderer, [&frame]).unwrap();
+        *renderer.lost.borrow_mut() = (vec![id], false);
+        pixels.borrow_mut().publish(&renderer, [&frame]).unwrap();
+        host.release_image(u64::from(id));
+        assert!(pixels.borrow().decoded.is_empty());
+        pixels.borrow_mut().publish(&renderer, [&drawing(&[])]).unwrap();
+        assert_eq!(*renderer.sent.borrow(), [format!("load {id}"), format!("load {id}"), format!("retire {id}")]);
+    }
+
+    #[test]
     fn an_image_goes_once_when_drawn_and_retires_when_released() {
         let (mut images, renderer) = (Images::default(), Renderer::default());
         images.hold(1, decoded());

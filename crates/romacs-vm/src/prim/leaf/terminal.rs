@@ -81,7 +81,7 @@ impl Leaf<'_> {
             })
             .and_then(|started| started)
             .map_err(Fault::Error)?;
-        self.vm.terminal_bindings.push(TerminalBinding::new(buffer, session, columns, rows));
+        self.vm.terminal_bindings.push(TerminalBinding::new(buffer, session, size));
         self.vm.buffer_state_mut(buffer).map_err(Fault::Error)?.terminal = Some(session);
         Ok(value)
     }
