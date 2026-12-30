@@ -74,11 +74,12 @@ taking keys, and `home', the window the user was in."
       (should (equal unread-command-events '((no-record . escape)))))))
 
 (ert-deftest romacs-popup-keys-escape-cancels-pending-prefix ()
-  (romacs-popup-keys-tests--with
-    (let ((unread-command-events '(escape ?x)))
-      (romacs-floater--menu-key [?g])
-      (should (equal hidden (list menu)))
-      (should (equal unread-command-events '(?x))))))
+  (dolist (prefix '([?g] [8] [f1]))
+    (romacs-popup-keys-tests--with
+      (let ((unread-command-events '(escape ?x)))
+        (romacs-floater--menu-key prefix)
+        (should (equal hidden (list menu)))
+        (should (equal unread-command-events '(?x)))))))
 
 (ert-deftest romacs-popup-keys-another-key-hides-and-runs ()
   (romacs-popup-keys-tests--with

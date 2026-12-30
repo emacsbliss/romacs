@@ -252,6 +252,8 @@ to `help-command'."
   (let ((own (and map (lookup-key map keys)))
         (global (and map (lookup-key (current-global-map) keys))))
     (cond ((or (commandp own) (keymapp own)) own)
+          ;; Dismiss before translating Escape to the Meta prefix.
+          ((eq (aref keys (1- (length keys))) 'escape) #'quit-window)
           ((not map) nil)
           ((and (symbolp global) global (command-remapping global nil (list map))))
           ((and (or (commandp global) (keymapp global)) (funcall romacs-floater-help-prefix-predicate keys))
@@ -427,22 +429,17 @@ ends: for a caller that waits for its answer."
   "Run KEYS, typed, in the menu taking keys, shown in WINDOW, or hide it
 and requeue them unrecorded unless Escape dismissed the menu."
   (let* ((map (and window (with-current-buffer (window-buffer window) (current-local-map))))
-         ;; Translating Escape to ESC would start a menu's Meta prefix.
-         (resolve (lambda (sequence)
-                    (if (eq (aref sequence (1- (length sequence))) 'escape)
-                        (or (and map (lookup-key map sequence)) #'quit-window)
-                      (romacs-floater--menu-command sequence map))))
-         (takes (lambda (before) (lambda (key) (funcall resolve (vconcat before (vector key))))))
+         (takes (lambda (before) (lambda (key) (romacs-floater--menu-command (vconcat before (vector key)) map))))
          (typed keys)
          (command (when window
                     (when (length= keys 1)
                       (setq keys (vector (romacs-latin-if-taken (aref keys 0) (funcall takes nil)))))
-                    (funcall resolve keys))))
+                    (romacs-floater--menu-command keys map))))
     (while (keymapp command)
       (let ((key (read-event (concat (key-description keys) "-"))))
         (setq typed (vconcat typed (vector key))
               keys (vconcat keys (vector (romacs-latin-if-taken key (funcall takes keys))))
-              command (funcall resolve keys))))
+              command (romacs-floater--menu-command keys map))))
     (if command (romacs-record-keys-as (append typed nil) (append keys nil)) (setq keys typed))
     (cond ((not command)
            (romacs-floater--keys-done)
