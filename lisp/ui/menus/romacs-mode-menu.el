@@ -30,6 +30,7 @@
 (require 'romacs-grid)
 (require 'romacs-popup)
 (require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-truncate)
 (require 'romacs-view-keys)
 
@@ -125,12 +126,6 @@ Using `global-map' preserves modes that bind `C-c' as a direct command
   :set #'romacs-mode-menu--set-key
   :group 'romacs-mode-menu)
 
-(defvar romacs-mode-menu--modes (make-hash-table :test 'eq)
-  "Map of major or minor mode symbol to registered menu target.")
-
-(defvar romacs-mode-menu--prefixes (make-hash-table :test 'equal)
-  "Map of (PREFIX-VECTOR . MODE-OR-NIL) to registered prefix menu target.")
-
 (defconst romacs-mode-menu--ignored-commands
   '(self-insert-command undefined ignore digit-argument negative-argument
     universal-argument next-line previous-line forward-button backward-button
@@ -142,35 +137,6 @@ Using `global-map' preserves modes that bind `C-c' as a direct command
   '(menu-bar tool-bar tab-bar header-line mode-line remap keymap-popup
     t left-fringe right-fringe vertical-scroll-bar horizontal-scroll-bar)
   "Non-keyboard events omitted from automatically grouped fallback menus.")
-
-;;; Registration
-
-(defun romacs-mode-menu--normalize-prefix (prefix)
-  "Return PREFIX as a key vector."
-  (cond ((vectorp prefix) prefix)
-        ((stringp prefix) (key-parse prefix))
-        (t (error "Invalid prefix key: %S" prefix))))
-
-;;;###autoload
-(defun romacs-mode-menu-register (mode target)
-  "Register TARGET as the mode menu for major or minor MODE.
-TARGET is a keymap symbol, a command or zero-argument function returning
-a keymap, or a lazy `(FEATURE . SYMBOL)' pair loaded on first use."
-  (puthash mode target romacs-mode-menu--modes))
-
-;;;###autoload
-(defun romacs-mode-menu-register-prefix (prefix target &optional mode)
-  "Register TARGET as the grouped prefix menu for PREFIX.
-PREFIX is a key string (e.g. \"C-x\") or key vector.  When MODE is
-non-nil, apply to buffers derived from MODE.  TARGET is a keymap symbol,
-function returning a keymap, or a lazy `(FEATURE . SYMBOL)' pair."
-  (puthash (cons (romacs-mode-menu--normalize-prefix prefix) mode) target romacs-mode-menu--prefixes))
-
-(defun romacs-mode-menu--resolve-target (target)
-  "Resolve TARGET, loading its feature when it is a `(FEATURE . SYMBOL)' pair."
-  (if (and (consp target) (symbolp (car target)) (symbolp (cdr target)))
-      (and (require (car target) nil t) (cdr target))
-    target))
 
 ;;; Label helpers
 
