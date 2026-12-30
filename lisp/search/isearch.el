@@ -1396,6 +1396,8 @@ used to set the value of `isearch-regexp-function'."
 ;; Some high level utilities.  Others below.
 (defvar isearch--current-buffer nil)
 
+(declare-function romacs-layer-question "romacs-layer" (text))
+
 (defun isearch-update ()
   "This is called after every isearch command to update the display.
 The second last thing it does is to run `isearch-update-post-hook'.
@@ -1410,10 +1412,11 @@ The last thing is to trigger a new round of lazy highlighting."
     ;; even within intangible text.
     (push 'isearch cursor-sensor-inhibit))
 
-  (if (and (null unread-command-events)
-	   (null executing-kbd-macro))
+  (if (not (or unread-command-events executing-kbd-macro))
       (progn
-        (if (not (input-pending-p))
+        (unless (input-pending-p)
+          (when (and isearch-message-function (fboundp 'romacs-layer-question))
+            (romacs-layer-question nil))
           (funcall (or isearch-message-function #'isearch-message)))
         (if (and isearch-slow-terminal-mode
                  (not (or isearch-small-window
@@ -1457,17 +1460,13 @@ The last thing is to trigger a new round of lazy highlighting."
                 (isearch-highlight isearch-other-end (point) isearch-match-data)
               (isearch-highlight (point) isearch-other-end isearch-match-data))
           (isearch-dehighlight))))
-  (setq ;; quit-flag nil  not for isearch-mode
-   isearch-adjusted nil
-   isearch-yank-flag nil)
+  (setq isearch-adjusted nil isearch-yank-flag nil)
   ;; We must prevent the point moving to the end of composition when a
   ;; part of the composition has just been searched.
   (setq disable-point-adjustment t)
   (run-hooks 'isearch-update-post-hook)
   (when isearch-lazy-highlight
     (isearch-lazy-highlight-new-loop)))
-
-(declare-function romacs-layer-question "romacs-layer" (text))
 
 (defun isearch-done (&optional nopush edit)
   "Exit Isearch mode.
