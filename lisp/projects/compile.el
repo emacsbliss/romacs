@@ -2678,13 +2678,18 @@ commands of Compilation major mode are available.  See
 
 (defun compilation--result (state code label)
   "Summarize STATE and CODE, respecting a mode's own exit LABEL."
-  (cond ((eq state 'signal) "killed")
+  (cond ((eq state 'signal)
+         ;; Standard signals are contiguous from EXIT.  Real-time numbers can have gaps.
+         (if-let* ((name (and (<= 1 code 31) (nth code (reverse (signal-names))))))
+             (concat "killed · SIG" name)
+           (format "killed · signal %d" code)))
         ((stringp label) label)
         (t (list :eval (list 'compilation--status
                              (if (zerop code)
                                  (propertize "success" 'face 'compilation-mode-line-exit)
                                (propertize "failed" 'face 'compilation-mode-line-fail))
-                             (list 'quote (compilation--counts)))))))
+                             (list 'quote (or (compilation--counts)
+                                              (unless (zerop code) (list (format "exit %d" code))))))))))
 
 (defun compilation-handle-exit (process-status exit-status msg)
   "Write MSG in the current buffer and hack its `mode-line-process'."
@@ -2719,13 +2724,10 @@ commands of Compilation major mode are available.  See
       (message "%s" text)
       (setq mode-line-process
             (list :propertize (compilation--result process-status exit-status (cdr status)) 'help-echo text)))
-    ;; Force mode line redisplay soon.
     (force-mode-line-update)
-    (if (and opoint (< opoint omax))
-	(goto-char opoint))
+    (when (< opoint omax) (goto-char opoint))
     (run-hook-with-args 'compilation-finish-functions cur-buffer msg)))
 
-;; Called when compilation process changes state.
 (defun compilation-sentinel (proc msg)
   "Sentinel for compilation buffers."
   (if (memq (process-status proc) '(exit signal))
@@ -2735,8 +2737,6 @@ commands of Compilation major mode are available.  See
                 ;; buffer killed
                 (set-process-buffer proc nil)
               (with-current-buffer buffer
-                ;; Write something in the compilation buffer
-                ;; and hack its mode line.
                 (compilation-handle-exit (process-status proc)
                                          (process-exit-status proc)
                                          msg))))
