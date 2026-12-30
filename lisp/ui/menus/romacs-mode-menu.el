@@ -741,6 +741,7 @@ live replacements for any curated entry shadowed by a different command."
                 (package-menu-mode . (romacs-menus-views . romacs-menus-views-packages))
                 (recentf-dialog-mode . (romacs-menus-views . romacs-menus-views-recent-files))
                 (vc-log-graph-mode . (romacs-menus-views . romacs-menus-views-log))
+                (vc-reflog-mode . (romacs-menus-views . romacs-menus-views-reflog))
                 (vc-review-mode . (romacs-menus-views . romacs-menus-views-review))
                 (vc-change-mode . (romacs-menus-views . romacs-menus-views-change))
                 (debugger-mode . (romacs-menus-views . romacs-menus-views-debugger))

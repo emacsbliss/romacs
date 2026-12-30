@@ -259,6 +259,26 @@ The digits stand beside the files in the list; the first is here for all."
      describe-mode "Describe mode"
      quit-window "Close")))
 
+(defun romacs-menus-views-reflog ()
+  "Return the current reflog's menu, in the words of the log's."
+  (romacs-menus-views--map
+   "Reflog"
+   '(:group "Commit"
+     vc-reflog-show-commit "Show commit"
+     vc-reflog-copy-id "Copy commit ID"
+     :group "History"
+     vc-ops-branch-map-popup "Branch"
+     vc-ops-cherry-pick-map-popup "Cherry-pick"
+     vc-ops-reset-map-popup "Reset"
+     :group "Move"
+     romacs-list-next "Next entry"
+     romacs-list-previous "Previous entry"
+     :group "List"
+     romacs-list-rows-filter "Filter entries"
+     vc-reflog-refresh "Refresh reflog"
+     describe-mode "Describe mode"
+     quit-window "Close")))
+
 (defun romacs-menus-views-review ()
   "Return the current list of work in flight's menu."
   (romacs-menus-views--map

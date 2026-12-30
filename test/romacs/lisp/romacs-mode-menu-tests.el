@@ -178,7 +178,7 @@
   (pcase-dolist (`(,mode ,feature . ,unnamed)
                  '((package-menu-mode package) (romacs-remote-mode romacs-remote-ui)
                    (recentf-dialog-mode recentf 0 2 3 4 5 6 7 8 9) ; The list shows these.
-                   (vc-log-graph-mode vc-log-graph) (vc-review-mode vc-review)
+                   (vc-log-graph-mode vc-log-graph) (vc-reflog-mode vc-reflog) (vc-review-mode vc-review)
                    (vc-change-mode vc-change) (debugger-mode debug)
                    (romacs-agent-history-mode romacs-agent-history)))
     (require feature)
