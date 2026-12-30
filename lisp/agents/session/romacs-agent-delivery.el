@@ -159,6 +159,27 @@ the replay has finished."
   (and (memq (romacs-agent-state session) '(ended unstarted))
        (or (not attached) (romacs-agent-caught-up session))))
 
+(defun romacs-agent--live-message-turn-p (session)
+  "Whether SESSION can take a message while its current turn finishes.
+A detached supervisor may have finished the last input or started a
+new turn since the last record this editor saw."
+  (let* ((status (and (eq (romacs-agent-state session) 'detached) (romacs-agent--read-status session)))
+         (done (and status (gethash "doneSeq" status)))
+         (attached (process-live-p (romacs-agent-connection session))))
+    (and (not (romacs-agent--records-ended-p session attached))
+         (or (romacs-agent--status-active-p status)
+             (and (romacs-agent--turn-under-way-p session)
+                  (or (not (integerp done)) (> (or (romacs-agent-input-seq session) 0) done))))
+         (or attached (when-let* ((socket (romacs-agent-host-socket session)))
+                        (romacs-agent--listening-p socket))))))
+
+(defun romacs-agent--check-message-worktree (session)
+  "Check SESSION's worktree before admitting a message for a new run."
+  (when (and (plist-get (romacs-agent-options session) :worktree)
+             (not (eq (romacs-agent-state session) 'starting))
+             (not (romacs-agent--live-message-turn-p session)))
+    (romacs-agent--check-worktree-cwd session)))
+
 (defun romacs-agent--check-message-run (session attached)
   "Refuse a message to SESSION if its records say its harness ended.
 When ATTACHED, let the replay finish before deciding."

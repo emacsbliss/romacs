@@ -646,7 +646,11 @@ reset, once."
     (romacs-agent-tools--keep-resume session nil)
     (when (and (eq (romacs-agent-loaded (romacs-agent-id session)) session) (romacs-agent--limit-allowed-p session)
                (romacs-agent-limited session)
-               (<= (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session)))
+               (<= (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
+               (condition-case err (progn (romacs-agent--check-worktree-cwd session) t)
+                 (user-error
+                  (romacs-agent--raise session (list :type 'error :text (error-message-string err)))
+                  nil)))
       (let ((target (romacs-agent--next-account session t)))
         (if (not target)
             (romacs-agent-tools--schedule-resume session)

@@ -3,6 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
 (require 'cl-lib)
+(require 'romacs-agent-test-state)
 (require 'romacs-mcp)
 
 ;; Loading romacs-agent installs romacs-agent-tools: the endpoint's
@@ -12,6 +13,8 @@
   (require 'romacs-agent)
   (require 'romacs-agent-claude)
   (require 'romacs-agent-codex))
+
+(require 'romacs-agent-test-attached)
 
 (defconst romacs-agent-cwd-tests--id "cccccccc-0000-4000-8000-000000000000")
 
@@ -135,6 +138,45 @@ note, and the move is journaled, once."
           (should (string-search branch text))))
       (should (equal (romacs-agent-cwd session) gone))
       (should-not notes))))
+
+(ert-deftest romacs-agent-cwd-task-send-after-removal ()
+  (dolist (driver '(codex claude agy))
+    (romacs-agent-cwd-tests--with
+      (let ((sender (romacs-agent--make :id "parent" :harness driver))
+            (number-file (romacs-agent-sent--number-file session))
+            observed relaunched)
+        (setf (romacs-agent-harness session) driver
+              (romacs-agent-options session) (list :parent "parent" :worktree gone)
+              (romacs-agent-state session) 'idle)
+        (make-directory home)
+        (make-directory (romacs-agent-dir session))
+        (romacs-agent-test-attach session t)
+        (cl-letf (((symbol-function 'romacs-agent--check-companions) #'ignore)
+                  ((symbol-function 'romacs-agent-tools--ack) (lambda (_) (romacs-mcp--object)))
+                  ((symbol-function 'romacs-agent-messages--append) (lambda (entry) (push entry observed)))
+                  ((symbol-function 'romacs-agent--relaunch) (lambda (&rest _) (setq relaunched t))))
+          (cl-flet ((send (mode) (romacs-agent-tools--message-to sender session "go" mode)))
+            (let ((error-text (format "Cannot resume from the missing directory %s. Restore worktree %s (branch unrecorded) or relocate the session explicitly" gone gone)))
+              (should (equal (error-message-string (should-error (send "queue") :type 'user-error)) error-text))
+              (should-not (romacs-agent-queue session))
+              (should-not observed)
+              (should-not (gethash session romacs-agent-sent--numbers))
+              (should-not (file-exists-p number-file))
+              (setf (romacs-agent-state session) 'running)
+              (let ((accepted (send "queue")))
+                (should (equal (gethash "delivery" accepted) "queued"))
+                (should (eql (gethash "messageNumber" accepted) 1)))
+              (let ((original (car (romacs-agent-queue session))))
+                (dolist (state '(idle ended detached ended))
+                  (setf (romacs-agent-state session) state
+                        (romacs-agent-input-seq session) (if (eq state 'idle) 0 1))
+                  (when (eq state 'detached) (delete-process (romacs-agent-connection session)))
+                  (should (equal (error-message-string (should-error (send "replace") :type 'user-error)) error-text))
+                  (should (equal (romacs-agent-queue session) (list original)))
+                  (should (eql (gethash session romacs-agent-sent--numbers) 1))
+                  (should (eql (romacs-agent-sent--kept-number number-file) 1))
+                  (should (= (length observed) 1))
+                  (should-not relaunched))))))))))
 
 (ert-deftest romacs-agent-cwd-rehome-keeps-brief ()
   "A brief already waiting (a renewal's) keeps its place: the note
@@ -410,6 +452,176 @@ stop STOP (a function of the session and what follows the stop), and
                     (remhash (romacs-agent-id session) romacs-agent--resuming)
                     (cl-incf launches))))
          ,@body))))
+
+(ert-deftest romacs-agent-cwd-stranded-worktree-after-turn ()
+  (let (stop timers errors)
+    (romacs-agent-cwd-tests--relaunching (lambda (&rest _) (setq stop t))
+      (setf (romacs-agent-queue session) nil
+            (romacs-agent-options session) (list :worktree gone)
+            (romacs-agent-cwd session) gone
+            (romacs-agent-state session) 'running)
+      (romacs-agent--check-continuation session)
+      (should (eq (romacs-agent-tools--tell session "later" 'queue) 'queued))
+      (setf (romacs-agent-state session) 'idle)
+      (let ((romacs-agent--dispatching nil)
+            (romacs-agent-event-functions
+             (list (lambda (_ event) (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors))))))
+        (cl-letf (((symbol-function 'run-at-time) (lambda (_ _repeat fn &rest args) (push (cons fn args) timers))))
+          (romacs-agent--dispatch-soon session)
+          (let ((timer (pop timers))) (apply (car timer) (cdr timer)))
+          (should-not timers)))
+      (should-not stop)
+      (should (process-live-p (romacs-agent-connection session)))
+      (should-not (gethash session romacs-agent--relaunching))
+      (should-not (romacs-agent--held-p session))
+      (should (= (length (romacs-agent-queue session)) 1))
+      (should (= (length errors) 1))
+      (should (string-search gone (car errors))))))
+
+(ert-deftest romacs-agent-cwd-worktree-limit-reset ()
+  (romacs-agent-cwd-tests--with
+    (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+           (romacs-agent-tools--resumes (make-hash-table :test #'eq))
+           (errors nil)
+           (romacs-agent-event-functions
+            (list (lambda (_ event) (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors))))))
+      (make-directory (romacs-agent-dir session))
+      (puthash (romacs-agent-id session) session romacs-agent--sessions)
+      (setf (romacs-agent-state session) 'idle
+            (romacs-agent-options session) (list :worktree gone)
+            (romacs-agent-provider session) "claude"
+            (romacs-agent-limited session) '(:provider "claude"))
+      (romacs-agent-test-attach session t)
+      (romacs-agent-tools--put-resume session '(1 . timer))
+      (cl-letf (((symbol-function 'romacs-agent--next-account) (lambda (&rest _) "claude"))
+                ((symbol-function 'romacs-agent-tools--keep-resume) #'ignore)
+                ((symbol-function 'romacs-agent--stop-then) (lambda (&rest _) (ert-fail "Stopped a live task"))))
+        (romacs-agent-tools--resume session 1))
+      (should-not (romacs-agent-resume-time session))
+      (should-not (romacs-agent-queue session))
+      (should (string-search gone (car errors))))))
+
+(ert-deftest romacs-agent-cwd-worktree-removed-during-stop ()
+  (let (then errors)
+    (romacs-agent-cwd-tests--relaunching (lambda (_ next) (setq then next))
+      (setf (romacs-agent-options session) (list :worktree parent))
+      (romacs-agent--relaunch session)
+      (delete-directory parent)
+      (delete-process (romacs-agent-connection session))
+      (let ((romacs-agent-event-functions
+             (list (lambda (_ event) (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors))))))
+        (funcall then))
+      (should-not (gethash session romacs-agent--relaunching))
+      (should-not (romacs-agent--held-p session))
+      (should (zerop launches))
+      (should (string-search parent (car errors))))))
+
+(ert-deftest romacs-agent-cwd-worktree-owner-stopped-mid-turn ()
+  (romacs-agent-cwd-tests--with
+    (make-directory (romacs-agent-dir session))
+    (romacs-agent-test-attach session t)
+    (romacs-agent--set-stopped session t)
+    (setf (romacs-agent-state session) 'ended
+          (romacs-agent-input-seq session) 2
+          (romacs-agent-options session) (list :worktree gone))
+    (should (string-search gone (error-message-string
+                                 (should-error (romacs-agent--check-continuation session) :type 'user-error))))))
+
+(ert-deftest romacs-agent-cwd-worktree-leave-bypass ()
+  (let (then errors)
+    (romacs-agent-cwd-tests--relaunching (lambda (_ next) (setq then next))
+      (setf (romacs-agent-harness session) 'agy
+            (romacs-agent-state session) 'idle
+            (romacs-agent-options session) (list :mode "bypass" :worktree gone)
+            (romacs-agent-cwd session) gone
+            (romacs-agent-queue session) nil
+            (romacs-agent-driver-state session) '(:ready t :bypass t))
+      (romacs-agent-set-mode session "default")
+      (should (equal (gethash "mode" (car notes)) "default"))
+      (should (equal (plist-get (romacs-agent-options session) :mode) "default"))
+      (should then)
+      (should (romacs-agent--held-p session))
+      (delete-process (romacs-agent-connection session))
+      (let ((romacs-agent-event-functions
+             (list (lambda (_ event) (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors))))))
+        (funcall then))
+      (should (string-search gone (car errors)))
+      (should (zerop launches))
+      (should-not (romacs-agent--held-p session)))))
+
+(defmacro romacs-agent-cwd-tests--listening (sender &rest body)
+  "BODY with SESSION listening but unattached, ORIGINAL waiting from SENDER.
+`refuse' checks a failed send and the continuation check for the same task."
+  (declare (indent 1))
+  `(romacs-agent-cwd-tests--with
+     (let* ((socket (expand-file-name "host.sock" root))
+            (server (make-network-process :name "cwd-test" :family 'local :server t :service socket :noquery t))
+            (sender ,sender)
+            (status (expand-file-name "status.json" (romacs-agent-dir session)))
+            observed)
+       (make-directory (romacs-agent-dir session))
+       (setf (romacs-agent-host-socket session) socket
+             (romacs-agent-options session) (list :parent "lead" :worktree gone))
+       (let* ((previous (romacs-agent-tools--message (romacs-agent-tools--kind sender session) sender))
+              (original (romacs-agent-item "previous" :kind 'next :messages (list previous))))
+         (romacs-agent--enqueue session original)
+         (unwind-protect
+             (cl-letf (((symbol-function 'romacs-agent-tools--ack) (lambda (_) (romacs-mcp--object)))
+                       ((symbol-function 'romacs-agent-messages--append) (lambda (entry) (push entry observed))))
+               (cl-flet ((refuse (mode)
+                           (let ((err (should-error (romacs-agent-tools--message-to sender session "new" mode)
+                                                    :type 'user-error)))
+                             (should (string-search gone (error-message-string err)))
+                             (should (equal err (should-error (romacs-agent--check-continuation session) :type 'user-error))))
+                           (should-not (romacs-agent-connection session))
+                           (should (equal (romacs-agent-queue session) (list original)))
+                           (should-not observed)))
+                 ,@body))
+           (when-let* ((process (romacs-agent-connection session)))
+             (set-process-sentinel process nil)
+             (delete-process process))
+           (delete-process server))))))
+
+(ert-deftest romacs-agent-cwd-worktree-finished-while-detached ()
+  (romacs-agent-cwd-tests--listening (romacs-agent--make :id "lead" :harness 'claude)
+    (setf (romacs-agent-state session) 'detached
+          (romacs-agent-seq session) 3
+          (romacs-agent-input-seq session) 3)
+    (romacs-agent--write-json status (romacs-mcp--object "state" "idle" "seq" 6 "doneSeq" 6))
+    (dolist (mode '("queue" "replace"))
+      (refuse mode)
+      (should-not (gethash session romacs-agent-sent--numbers))
+      (should-not (file-exists-p (romacs-agent-sent--number-file session))))
+    (romacs-agent--write-json status (romacs-mcp--object "state" "running" "seq" 7 "turnSeq" 7 "doneSeq" 6))
+    (let ((answer (romacs-agent-tools--message-to sender session "new" "replace")))
+      (should (equal (gethash "delivery" answer) "queued"))
+      (should (eql (gethash "messageNumber" answer) 1)))
+    (should-not (memq original (romacs-agent-queue session)))))
+
+(ert-deftest romacs-agent-cwd-worktree-listening-socket ()
+  (romacs-agent-cwd-tests--listening (romacs-agent--make :id "peer" :harness 'claude :options '(:parent "lead"))
+    (dolist (state '(idle ended detached))
+      (setf (romacs-agent-state session) state
+            (romacs-agent-input-seq session) (when (eq state 'ended) 3))
+      (refuse "replace"))
+    (romacs-agent--write-json status (romacs-mcp--object "state" "running"))
+    (romacs-agent--check-continuation session)
+    (should (eq (romacs-agent-tools--tell session "later" 'queue) 'queued))
+    (should (process-live-p (romacs-agent-connection session)))
+    (romacs-agent--check-continuation session)))
+
+(ert-deftest romacs-agent-cwd-send-rehomes-ordinary-task ()
+  (let (then)
+    (romacs-agent-cwd-tests--relaunching (lambda (_session next) (setq then next))
+      (setf (romacs-agent-queue session) nil
+            (romacs-agent-cwd session) gone
+            (romacs-agent-state session) 'idle)
+      (should (eq (romacs-agent-tools--tell session "go" 'queue) 'queued))
+      (should then)
+      (delete-process (romacs-agent-connection session))
+      (funcall then)
+      (should (equal (romacs-agent-cwd session) parent))
+      (should (= launches 1)))))
 
 (ert-deftest romacs-agent-cwd-relaunch-tools ()
   "A surviving pre-catalog harness resumes once with its queued message."

@@ -235,7 +235,7 @@ nothing if the caller delegated it and refused otherwise."
 (defconst romacs-agent-tools--row-result 300
   "The most of a task's result a row of romacs_task_list carries.")
 
-(defconst romacs-agent-tools--row-dropped '("next" "activity" "turnStartedAt" "contextUsed" "contextWindow")
+(defconst romacs-agent-tools--row-dropped '("next" "activity" "turnStartedAt" "turnConfirmed" "contextUsed" "contextWindow")
   "The fields of a task's record (`romacs-agent-tools--task') a row of
 romacs_task_list leaves out: advice, and progress romacs_task_status has.")
 

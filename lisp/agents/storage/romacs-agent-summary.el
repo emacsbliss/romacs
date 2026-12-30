@@ -248,6 +248,13 @@ holds the head of an idle session's queue."
               ((equal (romacs-agent-model session) (car reported))))
     (cdr reported)))
 
+(defun romacs-agent-summary--turn-confirmed (session)
+  "Return t or :false for a loaded turn with an acknowledgment protocol, else nil."
+  (when-let* (((memq (romacs-agent-state session) '(running waiting-approval)))
+              ((romacs-agent-driver-state session))
+              (confirmed (plist-get (romacs-agent--known-driver session) :turn-confirmed)))
+    (or (funcall confirmed session) :false)))
+
 (defun romacs-agent-summary--of (source session known)
   "SOURCE's SESSION as a summary (`romacs-agent-summary'), KNOWN what is
 known of its parent."
@@ -273,6 +280,7 @@ known of its parent."
             :failed (romacs-agent-failed session) :permission-mode (romacs-agent-permission-mode session)
             :context-used (romacs-agent-context-used session)
             :context-window (romacs-agent-context-window session)
+            :turn-confirmed (romacs-agent-summary--turn-confirmed session)
             :activity doing :turn-start (romacs-agent-turn-start session)
             :children-summary (romacs-agent-children-summary session)
             :pending-selection (romacs-agent--without (romacs-agent-pending-selection session) '(:timer))

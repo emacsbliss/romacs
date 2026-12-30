@@ -500,10 +500,7 @@ copied where the harness looks for it from there (its driver's
 with the conversation it leaves, and its next message tells it
 \(`romacs-agent-brief').  A worktree task must stay in its recorded directory."
   (when (romacs-agent--cwd-gone-p session)
-    (when-let* ((options (romacs-agent-options session))
-                (worktree (plist-get options :worktree)))
-      (user-error "Cannot resume from the missing directory %s. Restore worktree %s (branch %s) or relocate the session explicitly"
-                  (romacs-agent-cwd session) worktree (or (plist-get options :branch) "unrecorded")))
+    (romacs-agent--check-worktree-cwd session)
     (let* ((from (expand-file-name (romacs-agent-cwd session)))
            (nearest (romacs-agent--nearest-directory from #'file-directory-p))
            (to (file-truename nearest))
@@ -595,7 +592,12 @@ settled one goes on, as a message to it does."
      (and token (eq token (gethash session romacs-agent--relaunching))
           (or (not (romacs-agent-cancelled session))
               (progn (remhash session romacs-agent--relaunching) nil))))
-   (lambda () (romacs-agent--resume-relaunch session token before))
+   (lambda ()
+     (condition-case err (romacs-agent--resume-relaunch session token before)
+       (user-error
+        (unless (gethash session romacs-agent--relaunching)
+          (romacs-agent--apply-driver-state session '(:relaunching nil)))
+        (romacs-agent--raise session (list :type 'error :text (error-message-string err))))))
    (lambda ()
      (when (eq token (gethash session romacs-agent--relaunching))
        (remhash session romacs-agent--relaunching)
@@ -660,10 +662,10 @@ forking; one still held was never written and the new one takes its place."
       ('turn (romacs-agent--check-session-config session))
       ('attached (unless (romacs-agent-stopped session)
                    (romacs-agent--check-message-run session t))
-                 ;; Its directory gone, it is resumed elsewhere.
-                 (when (romacs-agent--cwd-gone-p session)
+                 (when (and (romacs-agent--cwd-gone-p session) (not (romacs-agent--live-message-turn-p session)))
                    (romacs-agent--check-resume session)))
-      ('attach (unless (romacs-agent--listening-p (romacs-agent-host-socket session))
+      ('attach (if (romacs-agent--listening-p (romacs-agent-host-socket session))
+                   (romacs-agent--check-message-worktree session)
                  (romacs-agent--check-resume session)))
       ('resume (romacs-agent--check-resume session)))))
 
@@ -672,6 +674,7 @@ forking; one still held was never written and the new one takes its place."
 resumed, for a MESSAGE when non-nil (`romacs-agent-resume'); a per-turn
 harness goes on with its next message.  One a worker folds still goes on
 once it is folded."
+  (when message (romacs-agent--check-message-worktree session))
   (pcase (romacs-agent--continuation session)
     ('attached (when (and message (romacs-agent--records-ended-p session t))
                  (romacs-agent--check-resume session)
@@ -713,7 +716,8 @@ first it reads.  Else it takes that turn up again, where it can."
     (romacs-agent--resume-now session (or message (romacs-agent--message-resume-p session)))))
 
 (defun romacs-agent--check-resume (session)
-  "Check SESSION's configuration directory and launch companions."
+  "Check SESSION's worktree, configuration directory and launch companions."
+  (romacs-agent--check-worktree-cwd session)
   (romacs-agent--check-session-config session)
   (romacs-agent--check-companions))
 
