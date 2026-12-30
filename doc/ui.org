@@ -110,6 +110,10 @@ A module says what it has.  The shared parts show it.
   It shares one outline with its question, starts with what each key does and
   repeats nothing that the question says, but for a line cut in its middle.
   It has all that the question leaves out, on a later page if need be.
+- Help of more than one page ends in its count and the key that turns it,
+  “1/4 · ? next”.  While help shows, the question does not name that key.
+- Say what an answer does to the user's work, in a few words.
+- A menu under a question is dim until the question ends, however it does.
 - Prose wraps to the card's width.  A page never ends inside a choice.
 
 ** Lists

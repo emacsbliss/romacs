@@ -67,9 +67,9 @@ in any way you like."
                (userlock--ask-edit
                 '(?s ?p)
                 (format "%s is locked by %s; edit it?" (propertize (file-name-nondirectory file) 'rmc-name t)
-                        (propertize (userlock--short-opponent opponent) 'rmc-name t))
-                '((?s "steal" "Take the lock")
-                  (?p "proceed" "Leave the lock")
+                        (propertize (userlock--short-opponent opponent) 'rmc-name "Locked by"))
+                '((?s "steal" "Take the lock; they lose it")
+                  (?p "proceed" "Edit anyway; last save wins")
                   (?q "quit" "Change nothing")))
              (quit (setq quit-flag nil)))
       ('stale (signal 'file-locked (list file opponent "Buffer changed while asking about the edit")))
@@ -208,9 +208,9 @@ Return if so, else signal `file-supersession'."
     (pcase (userlock--ask-edit
             '(?y)
             (format "%s changed on disk; edit it?" (propertize (file-name-nondirectory filename) 'rmc-name t))
-            '((?y "edit" "Keep your text")
+            '((?y "edit" "Keep your text; it wins on save")
               (?n "cancel" "Change nothing")
-              (?r "revert" "Load the file")))
+              (?r "revert" "Load the file; drops any edits")))
       ('stale (signal 'file-supersession (list "Buffer changed while asking about the edit" filename)))
       (?y)
       (?r

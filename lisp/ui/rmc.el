@@ -169,15 +169,17 @@ whole it ends in its keys, and in one that is free, whose card does."
          ;; Its choices say the keys that its end has no room for.
          (lost (and layers (not named) (not (rmc--whole-in-toast-p prompt)) (rmc--keys-lost-p prompt choices)))
          (prompt (if lost (rmc--without-keys prompt choices) prompt))
-         (asked (cond ((or named lost) (cdr (rmc--lay-in-toast prompt choices 'full refused)))
-                      (layers (rmc--cut-to-keys prompt help choices)) (prompt)))
-         (asked (copy-sequence asked)) me)
-    (if (not layers) (rmc--read-key-or-help asked prompt helps)
+         (lay (lambda (how)
+                (let ((full (eq how 'full)))
+                  (cond ((or named lost) (cdr (rmc--lay-in-toast prompt choices how (and full refused))))
+                        (layers (rmc--cut-to-keys prompt (and full help) choices)) (prompt)))))
+         (asked (copy-sequence (funcall lay 'full))) (read (lambda () (rmc--read-key-or-help asked prompt helps lay))) me)
+    (if (not layers) (funcall read)
       (rmc--make-way)
       ;; Another over it took its toast down: that is back once nothing is over it.
       (setq me (lambda (&optional look) (when (and look (not (rmc--under-p me))) (rmc--put-toast asked asked 'same))))
       (rmc--while-asking #'ignore me
-                         (lambda () (rmc--put-toast asked asked) (rmc--read-key-or-help asked prompt helps))
+                         (lambda () (rmc--put-toast asked asked) (funcall read))
                          (lambda () (rmc--take-toast asked))))))
 
 (defun rmc--key-choices (choices)
@@ -190,11 +192,12 @@ whole it ends in its keys, and in one that is free, whose card does."
 A prompt that names its own keys can have a use for it."
   (and (eq (lookup-key map [??] t) 'help) (not (assq ?? choices)) (not (rmc--nameless-p choices))))
 
-(defun rmc--read-key-or-help (asked prompt helps)
+(defun rmc--read-key-or-help (asked prompt helps lay)
   "Read a key with ASKED, and for one of HELPS, keys, show the help until another.
-That is `help-form', and PROMPT where ASKED, as its toast says it, is cut."
+That is `help-form', and PROMPT where ASKED, as its toast says it, is cut.
+LAY is as in `rmc--read-key-by-card'."
   (let* ((key (read-key asked)) (helped (and key (memq key helps))) (text (and helped help-form (eval help-form t))) (text (and (stringp text) text)))
-    (cond ((and helped (rmc--card-p) (or text (not (rmc--told-p asked prompt)))) (rmc--read-key-by-card asked prompt text helps))
+    (cond ((and helped (rmc--card-p) (or text (not (rmc--told-p asked prompt)))) (rmc--read-key-by-card asked prompt text helps lay))
           ((not text) key)
           (t (save-window-excursion
                ;; Made once: another time it can say something else, or fail.
@@ -202,17 +205,19 @@ That is `help-form', and PROMPT where ASKED, as its toast says it, is cut."
                (unwind-protect (rmc-read-key prompt)
                  (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*"))))))))
 
-(defun rmc--read-key-by-card (asked prompt text helps)
+(defun rmc--read-key-by-card (asked prompt text helps lay)
   "Ask ASKED with TEXT in a card by it, and return the key that answers.
-HELPS turn its pages, which name the first.
+HELPS turn its pages, which name the first.  LAY returns the question by HOW, as
+in `rmc--question': by the card it has no key of the help.
 ASKED is a string of this question alone, as `rmc--put-toast' takes it: PROMPT,
 of which the card says what is cut there.  By the card it is as wide as that."
-  (let* ((alone asked) gone key
+  (let* ((full asked) (columns (rmc--widest (split-string asked "\n"))) gone key
+         (by (lambda (wide) (rmc--sized (funcall lay 'named) (max columns (or wide 0)) 1)))
          (say (lambda (how &optional refused)
                 (if (eq refused 'under) (when (rmc--take-toast asked) (setq gone t) nil)
                   (let ((back gone))
                     (when (or gone (not how) (eq asked romacs-layer--question))
-                      (setq gone nil asked (rmc--put-toast (cond ((consp how) (rmc--sized alone (cdr how) 1)) ((memq how '(nil same)) asked) (alone))
+                      (setq gone nil asked (rmc--put-toast (cond ((memq how '(nil same)) asked) ((eq how 'full) full) ((funcall by (cdr-safe how))))
                                                            asked how)))
                     (unless (and back (eq how 'same))
                       (with-local-quit (if (rmc--told-p asked prompt) (rmc--number prompt)
