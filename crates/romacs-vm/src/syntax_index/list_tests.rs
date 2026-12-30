@@ -629,3 +629,71 @@ fn backward_top_level_poll_suspends_and_resumes_cleanly() {
     assert_eq!(warm_result, Some(1));
     assert!(warm_polls > 0, "expected uncounted poll inside warm fold_bwd_top");
 }
+
+fn aligned_block_comment_buffer(lines: usize) -> Vec<u8> {
+    let mut body = b"(                              \n".to_vec();
+    for _ in 0..lines { body.extend_from_slice(b"  (ab [cd] /* ) */ efghijklmno)\n"); }
+    body.extend_from_slice(b"  /* tail ) */ (xyz)\n)");
+    body
+}
+
+#[test]
+fn height_three_block_comment_buffer_keeps_log_folds_and_cold_bof_bound() {
+    let reads = std::cell::Cell::new(0usize);
+    let mut text = Plain { text: aligned_block_comment_buffer(12_000), table: |c| { reads.set(reads.get() + 1); dialect(c) } };
+    let mut index = SyntaxIndex::default();
+    let ctx = Context { table: 1, writes: 0, escaped_ends: false, properties: false, ..Context::default() };
+    let ppss = BTreeMap::new();
+    let opts = scan::Options { ignore_comments: true, ..scan::Options::default() };
+    let slot = index.prepare(text.text.len(), ctx.clone());
+    let run_scan = |index: &mut SyntaxIndex, text: &Plain<_>, from: i64, count: i64, sexp: bool| {
+        let mut sc = Scanner { text, begv: text.pos(1), zv: text.pos(i64::MAX), options: opts, ppss: &ppss, defun_start: None, modiff: 0 };
+        index.scan_lists(&mut sc, text.text.len(), ctx.clone(), None, (from, count, 0), sexp).map_err(|s| s.halt)
+    };
+    // 1. Cold height-3 tree (>384 KB): short EOF scan skips cold prefix.
+    {
+        let sc = Scanner { text: &text, begv: text.pos(1), zv: text.pos(i64::MAX), options: opts, ppss: &ppss, defun_start: None, modiff: 0 };
+        index.cut_fresh(&sc, slot).unwrap();
+    }
+    let short_from = text.pos(position(text.text.len() - 2)).char;
+    assert!(run_scan(&mut index, &text, short_from, -80, true).is_ok() && index.has_bwd_top_level);
+    reads.set(0);
+    assert!(run_scan(&mut index, &text, short_from, -80, true).is_ok());
+    assert_eq!(count_parse_in_range(index.root.as_ref().unwrap(), 0, (0, text.text.len() / 2)), 0);
+    assert!(reads.get() <= 16 * LEAF, "cold height-3 short scan read {}", reads.get());
+    // 2. Warm parse(1..end) leaves L2_0 uncomposed; full backward scan composes L2_0 and folds in O(log N).
+    {
+        let mut st = ParseState::default();
+        let mut sc = Scanner { text: &text, begv: text.pos(1), zv: text.pos(i64::MAX), options: opts, ppss: &ppss, defun_start: None, modiff: 0 };
+        assert!(index.parse(&mut sc, text.text.len(), ctx.clone(), (1, text.pos(i64::MAX).char, i64::MIN), &mut st).unwrap());
+    }
+    let end = text.pos(i64::MAX).char;
+    assert_eq!(run_scan(&mut index, &text, end, -1, false), Ok(Some(1)));
+    assert_eq!(run_scan(&mut index, &text, end, -1, false), Ok(Some(1)));
+    let (skipped0, folds0) = (index.stats.skipped, index.stats.folds[0] + index.stats.folds[1]);
+    reads.set(0);
+    assert_eq!(run_scan(&mut index, &text, end, -1, false), Ok(Some(1)));
+    assert!(index.stats.skipped - skipped0 >= 350_000, "height-3 warm skipped {}", index.stats.skipped - skipped0);
+    let warm_folds = (index.stats.folds[0] + index.stats.folds[1]) - folds0;
+    assert!(warm_folds <= 50, "expected O(log N) height-3 folds (<= 3*FANOUT), got {warm_folds}");
+    assert!(reads.get() <= 8 * LEAF, "height-3 warm scan read {}", reads.get());
+    assert!(index.root.as_ref().unwrap().children[0].spans.iter().any(|e| matches!(e, Entry::Parse(..))), "L2_0 must compose");
+    // 3. 1-char BOF edit + ready(0..2*LEAF): short EOF scan skips leaf 0; full scan recovers O(log N).
+    text.text.insert(10, b' ');
+    index.edit(10, 10, 1);
+    {
+        let sc = Scanner { text: &text, begv: text.pos(1), zv: text.pos(i64::MAX), options: opts, ppss: &ppss, defun_start: None, modiff: 0 };
+        index.ready(&sc, slot, (0, 2 * LEAF));
+    }
+    reads.set(0);
+    assert!(run_scan(&mut index, &text, short_from + 1, -2, true).is_ok());
+    assert_eq!(count_parse_in_range(index.root.as_ref().unwrap(), 0, (0, LEAF)), 0);
+    assert!(reads.get() <= 8 * LEAF);
+    let end2 = text.pos(i64::MAX).char;
+    reads.set(0);
+    assert_eq!(run_scan(&mut index, &text, end2, -1, false), Ok(Some(1)));
+    assert!(reads.get() <= 16 * LEAF, "first full scan after BOF edit read {}", reads.get());
+    reads.set(0);
+    assert_eq!(run_scan(&mut index, &text, end2, -1, false), Ok(Some(1)));
+    assert!(reads.get() <= 8 * LEAF && index.root.as_ref().unwrap().children[0].spans.iter().any(|e| matches!(e, Entry::Parse(..))));
+}

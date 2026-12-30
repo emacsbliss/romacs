@@ -8,8 +8,8 @@
 
 use super::forward::{Look, READY, leaf_mut};
 use super::{
-    Context, Decline, Entry, FANOUT, Key, Node, ParseState, Scanner, Span, Stats, SyntaxIndex, Text,
-    offset, position,
+    Context, Decline, Entry, FANOUT, Key, Node, ParseState, Scanner, Span, Stats, Summary,
+    SyntaxIndex, Text, offset, position, summary,
 };
 use crate::syntax_scan::{Halt, Scan, ScanAt, Stopped};
 use crate::syntax_summary::lists::backward::{
@@ -19,23 +19,14 @@ use crate::syntax_summary::lists::backward::{
 type Run = Result<Option<i64>, Stopped<Box<Scan>>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Inspect {
-    Ready,
-    Cold(usize),
-    No,
-}
+enum Inspect { Ready, Cold(usize), No }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NodeInspect { Cached(Key), Cold(Option<Key>, usize), No }
 
 trait TopPrefix<T: Text> {
     fn inspect(&mut self, context: u8, scanner: &Scanner<'_, T>, key: Key, limit: usize) -> Inspect;
-    fn verify(
-        &mut self,
-        stats: &mut Stats,
-        context: u8,
-        scanner: &mut Scanner<'_, T>,
-        key: Key,
-        budget: &mut usize,
-        polled: &mut bool,
-    ) -> bool;
+    fn verify(&mut self, stats: &mut Stats, context: u8, scanner: &mut Scanner<'_, T>, key: Key, budget: &mut usize, polled: &mut bool) -> bool;
 }
 
 struct RootPrefix(bool);
@@ -44,10 +35,7 @@ impl<T: Text> TopPrefix<T> for RootPrefix {
     fn inspect(&mut self, _: u8, _: &Scanner<'_, T>, _: Key, _: usize) -> Inspect {
         if self.0 { Inspect::Ready } else { Inspect::No }
     }
-
-    fn verify(&mut self, _: &mut Stats, _: u8, _: &mut Scanner<'_, T>, _: Key, _: &mut usize, _: &mut bool) -> bool {
-        self.0
-    }
+    fn verify(&mut self, _: &mut Stats, _: u8, _: &mut Scanner<'_, T>, _: Key, _: &mut usize, _: &mut bool) -> bool { self.0 }
 }
 
 struct LevelPrefix<'a, T: Text> {
@@ -60,32 +48,19 @@ struct LevelPrefix<'a, T: Text> {
 }
 
 impl<T: Text> LevelPrefix<'_, T> {
-    fn cache_get(&self, idx: usize) -> Option<bool> {
-        self.cache.get(idx).copied().flatten()
-    }
-
+    fn cache_get(&self, idx: usize) -> Option<bool> { self.cache.get(idx).copied().flatten() }
     fn cache_set(&mut self, idx: usize, ok: bool) {
-        if let Some(slot) = self.cache.get_mut(idx) {
-            *slot = Some(ok);
-        }
+        if let Some(slot) = self.cache.get_mut(idx) { *slot = Some(ok); }
     }
 
     fn origin(&self) -> Option<(bool, usize, usize)> {
-        if self.child_start < self.from {
-            return None;
-        }
-        if self.child_start == self.from {
-            return Some((false, self.left.len(), self.child_start));
-        }
-        if self.level_start >= self.from {
-            return Some((self.level_start > self.from, 0, self.level_start));
-        }
+        if self.child_start < self.from { return None; }
+        if self.child_start == self.from { return Some((false, self.left.len(), self.child_start)); }
+        if self.level_start >= self.from { return Some((self.level_start > self.from, 0, self.level_start)); }
         let mut pos = self.level_start;
         for (i, child) in self.left.iter().enumerate() {
             pos += child.chars;
-            if pos == self.from {
-                return Some((false, i + 1, pos));
-            }
+            if pos == self.from { return Some((false, i + 1, pos)); }
         }
         None
     }
@@ -95,28 +70,15 @@ impl<T: Text> LevelPrefix<'_, T> {
             Some(true) => Inspect::Ready,
             Some(false) => Inspect::No,
             None => match self.parent.inspect(context, scanner, key, limit) {
-                Inspect::Ready => {
-                    self.cache_set(0, true);
-                    Inspect::Ready
-                }
+                Inspect::Ready => { self.cache_set(0, true); Inspect::Ready }
                 Inspect::Cold(n) => Inspect::Cold(n),
-                Inspect::No => {
-                    self.cache_set(0, false);
-                    Inspect::No
-                }
+                Inspect::No => { self.cache_set(0, false); Inspect::No }
             },
         }
     }
 
-    fn inspect_siblings(
-        &mut self,
-        (base, mut pos): (usize, usize),
-        (context, key, limit): (u8, Key, usize),
-        scanner: &Scanner<'_, T>,
-        (mut cold, mut any_cold): (usize, bool),
-    ) -> Inspect {
-        let idx = self.left.len();
-        for offset in 0..idx - base {
+    fn inspect_siblings(&mut self, (base, mut pos): (usize, usize), (context, key, limit): (u8, Key, usize), scanner: &Scanner<'_, T>, (mut cold, mut any_cold): (usize, bool)) -> Inspect {
+        for offset in 0..self.left.len() - base {
             let k = base + offset + 1;
             let end = pos + self.left[base + offset].chars;
             if let Some(ok) = self.cache_get(k) {
@@ -124,23 +86,12 @@ impl<T: Text> LevelPrefix<'_, T> {
                 pos = end;
                 continue;
             }
-            let child = &mut self.left[base + offset];
-            if !node_ready_for_top(child, end, context, scanner) {
-                self.cache_set(k, false);
-                return Inspect::No;
-            }
-            match cached_top(child, context, key) {
-                Some(true) if !any_cold => self.cache_set(k, true),
-                Some(true) => {}
-                Some(false) => {
-                    self.cache_set(k, false);
-                    return Inspect::No;
-                }
-                None => {
-                    any_cold = true;
-                    cold = cold.saturating_add(child.chars);
-                    if cold > limit { return Inspect::No; }
-                }
+            match inspect_node(&mut self.left[base + offset], pos, (context, key, limit), scanner, cold) {
+                NodeInspect::Cached(exit) if exit == key => if !any_cold { self.cache_set(k, true); },
+                NodeInspect::Cached(_) => { self.cache_set(k, false); return Inspect::No; }
+                NodeInspect::Cold(Some(exit), _) if exit != key => { self.cache_set(k, false); return Inspect::No; }
+                NodeInspect::Cold(_, n) => { any_cold = true; cold = n; }
+                NodeInspect::No => return Inspect::No,
             }
             pos = end;
         }
@@ -151,25 +102,15 @@ impl<T: Text> LevelPrefix<'_, T> {
 impl<T: Text> TopPrefix<T> for LevelPrefix<'_, T> {
     fn inspect(&mut self, context: u8, scanner: &Scanner<'_, T>, key: Key, limit: usize) -> Inspect {
         let idx = self.left.len();
-        if let Some(ok) = self.cache_get(idx) {
-            return if ok { Inspect::Ready } else { Inspect::No };
-        }
-        let Some((need_parent, base, pos)) = self.origin() else {
-            self.cache_set(idx, false);
-            return Inspect::No;
-        };
+        if let Some(ok) = self.cache_get(idx) { return if ok { Inspect::Ready } else { Inspect::No }; }
+        let Some((need_parent, base, pos)) = self.origin() else { self.cache_set(idx, false); return Inspect::No; };
         let state = if need_parent {
             match self.inspect_parent(context, scanner, key, limit) {
                 Inspect::Ready => (0, false),
                 Inspect::Cold(n) => (n, true),
-                Inspect::No => {
-                    self.cache_set(idx, false);
-                    return Inspect::No;
-                }
+                Inspect::No => { self.cache_set(idx, false); return Inspect::No; }
             }
-        } else {
-            (0, false)
-        };
+        } else { (0, false) };
         let result = self.inspect_siblings((base, pos), (context, key, limit), scanner, state);
         match result {
             Inspect::Ready => self.cache_set(idx, true),
@@ -179,52 +120,24 @@ impl<T: Text> TopPrefix<T> for LevelPrefix<'_, T> {
         result
     }
 
-    fn verify(
-        &mut self,
-        stats: &mut Stats,
-        context: u8,
-        scanner: &mut Scanner<'_, T>,
-        key: Key,
-        budget: &mut usize,
-        polled: &mut bool,
-    ) -> bool {
+    fn verify(&mut self, stats: &mut Stats, context: u8, scanner: &mut Scanner<'_, T>, key: Key, budget: &mut usize, polled: &mut bool) -> bool {
         let idx = self.left.len();
-        if let Some(ok) = self.cache_get(idx) {
-            return ok;
-        }
-        let Some((need_parent, base, mut pos)) = self.origin() else {
-            self.cache_set(idx, false);
-            return false;
-        };
+        if let Some(ok) = self.cache_get(idx) { return ok; }
+        let Some((need_parent, base, mut pos)) = self.origin() else { self.cache_set(idx, false); return false; };
         if need_parent && self.cache_get(0) != Some(true) {
             let ok = self.parent.verify(stats, context, scanner, key, budget, polled);
             self.cache_set(0, ok);
-            if !ok {
-                self.cache_set(idx, false);
-                return false;
-            }
+            if !ok { self.cache_set(idx, false); return false; }
         }
         for offset in 0..self.left.len() - base {
             let k = base + offset + 1;
             let end = pos + self.left[base + offset].chars;
-            if self.cache_get(k) == Some(true) {
-                pos = end;
-                continue;
-            }
+            if self.cache_get(k) == Some(true) { pos = end; continue; }
             let child = &mut self.left[base + offset];
-            let ok = match cached_top(child, context, key) {
-                Some(ok) => ok,
-                None if child.chars > *budget => false,
-                None => {
-                    *budget -= child.chars;
-                    parse_top(stats, context, scanner, (child, pos), key, polled)
-                }
-            };
+            let ok = span_bounded(stats, scanner, (child, pos, context), key, (budget, polled))
+                .is_some_and(|s| s.exit() == key);
             self.cache_set(k, ok);
-            if !ok {
-                self.cache_set(idx, false);
-                return false;
-            }
+            if !ok { self.cache_set(idx, false); return false; }
             pos = end;
         }
         self.cache_set(idx, true);
@@ -238,47 +151,34 @@ struct TopCtx<'a, T: Text> {
     from: usize,
     budget: &'a mut usize,
     polled: &'a mut bool,
-    compose_cap: Option<usize>,
+    #[expect(clippy::option_option, reason = "outer None is uncomputed, inner None means prefix is unavailable")]
+    compose_cap: Option<Option<usize>>,
 }
 
 impl<'a, T: Text> TopCtx<'a, T> {
-    fn new(
-        prefix: &'a mut dyn TopPrefix<T>,
-        node_start: usize,
-        from: usize,
-        budget: &'a mut usize,
-        polled: &'a mut bool,
-    ) -> Self {
+    fn new(prefix: &'a mut dyn TopPrefix<T>, node_start: usize, from: usize, budget: &'a mut usize, polled: &'a mut bool) -> Self {
         Self { prefix, node_start, from, budget, polled, compose_cap: None }
     }
 
-    fn reserve_compose(&mut self, context: u8, scanner: &Scanner<'_, T>, key: Key, chars: usize) -> bool {
-        let cap = *self.compose_cap.get_or_insert_with(|| {
-            if self.node_start == self.from {
-                *self.budget
-            } else {
-                match self.prefix.inspect(context, scanner, key, *self.budget) {
-                    Inspect::Ready => *self.budget,
-                    Inspect::Cold(cold) => self.budget.saturating_sub(cold),
-                    Inspect::No => 0,
-                }
+    fn compose_limit(&mut self, context: u8, scanner: &Scanner<'_, T>, key: Key) -> Option<usize> {
+        *self.compose_cap.get_or_insert_with(|| {
+            if self.node_start == self.from { return Some(*self.budget); }
+            match self.prefix.inspect(context, scanner, key, *self.budget) {
+                Inspect::Ready => Some(*self.budget),
+                Inspect::Cold(cold) => Some(self.budget.saturating_sub(cold)),
+                Inspect::No => None,
             }
-        });
-        if chars > cap || chars > *self.budget {
-            return false;
-        }
-        self.compose_cap = Some(cap - chars);
-        *self.budget -= chars;
-        true
+        })
+    }
+
+    fn charge_compose(&mut self, spent: usize) {
+        if let Some(Some(cap)) = &mut self.compose_cap { *cap = cap.saturating_sub(spent); }
+        *self.budget = self.budget.saturating_sub(spent);
     }
 
     fn check_prefix(&mut self, stats: &mut Stats, context: u8, scanner: &mut Scanner<'_, T>) -> bool {
-        if *self.polled {
-            return false;
-        }
-        if self.node_start == self.from {
-            return true;
-        }
+        if *self.polled { return false; }
+        if self.node_start == self.from { return true; }
         let key = top_key();
         match self.prefix.inspect(context, scanner, key, *self.budget) {
             Inspect::Ready => true,
@@ -297,69 +197,126 @@ fn bwd_flags<T: Text>(scanner: &Scanner<'_, T>, sexpflag: bool) -> BwdFlags {
     }
 }
 
-fn top_key() -> Key {
-    Key::of(&ParseState::default())
-}
+fn top_key() -> Key { Key::of(&ParseState::default()) }
 
 fn node_ready_for_top<T: Text>(node: &Node, end: usize, context: u8, scanner: &Scanner<'_, T>) -> bool {
-    if node.raw || node.unchecked & (1 << context) != 0 {
-        return false;
-    }
+    if node.raw || node.unchecked & (1 << context) != 0 { return false; }
     let end_pos = position(end);
-    if scanner.options.propertize_done.is_some_and(|done| done <= end_pos) {
-        return false;
-    }
+    if scanner.options.propertize_done.is_some_and(|done| done <= end_pos) { return false; }
     true
 }
 
-fn cached_top(node: &mut Node, context: u8, key: Key) -> Option<bool> {
+fn cached_parse_span(node: &mut Node, context: u8, key: Key) -> Option<&Span> {
     let slot = (key, None);
-    let at = node.spans.iter().position(|entry| {
-        matches!(entry, Entry::Parse(owner, kept, _) if *owner == context && *kept == slot)
-    })?;
+    let at = node.spans.iter().position(|e| matches!(e, Entry::Parse(owner, kept, _) if *owner == context && *kept == slot))?;
     let at = node.hit(at);
-    Some(matches!(node.parse_span(at), Span::Exact(summary) if summary.exit() == key))
+    Some(node.parse_span(at))
 }
 
-fn parse_top<T: Text>(
-    stats: &mut Stats,
-    context: u8,
-    scanner: &mut Scanner<'_, T>,
-    (node, start): (&mut Node, usize),
-    key: Key,
-    polled: &mut bool,
-) -> bool {
-    match SyntaxIndex::span(stats, scanner, (node, start, context), key, None) {
-        Ok(Span::Exact(summary)) => summary.exit() == key,
-        Err(Halt::Poll) => {
-            *polled = true;
-            false
-        }
-        Ok(Span::Deep) | Err(_) => false,
+#[expect(clippy::option_option, reason = "outer None is cache miss, inner None is cached Span::Deep")]
+fn cached_parse_exit(node: &mut Node, context: u8, key: Key) -> Option<Option<Key>> {
+    Some(match cached_parse_span(node, context, key)? {
+        Span::Exact(summary) => Some(summary.exit()),
+        Span::Deep => None,
+    })
+}
+
+/// Inspect `node` (at `[start, start + node.chars)`) for actual cold leaf chars
+/// needed to compute `Entry::Parse(context, (key, None))`, short-circuiting as
+/// soon as `cold > limit`.
+fn inspect_node<T: Text>(node: &mut Node, start: usize, (context, key, limit): (u8, Key, usize), scanner: &Scanner<'_, T>, mut cold: usize) -> NodeInspect {
+    if !node_ready_for_top(node, start + node.chars, context, scanner) { return NodeInspect::No; }
+    if let Some(exit) = cached_parse_exit(node, context, key) { return exit.map_or(NodeInspect::No, NodeInspect::Cached); }
+    if node.is_leaf() {
+        if node.unsafe_ends & (1 << context) != 0 { return NodeInspect::No; }
+        cold = cold.saturating_add(node.chars);
+        return if cold > limit { NodeInspect::No } else { NodeInspect::Cold(None, cold) };
     }
+    let (mut pos, mut cur_key) = (start, Some(key));
+    for child in &mut node.children {
+        let chars = child.chars;
+        match inspect_node(child, pos, (context, cur_key.unwrap_or(key), limit), scanner, cold) {
+            NodeInspect::Cached(next) => cur_key = cur_key.map(|_| next),
+            NodeInspect::Cold(next, n) => { cold = n; cur_key = cur_key.and(next); }
+            NodeInspect::No => return NodeInspect::No,
+        }
+        pos += chars;
+    }
+    NodeInspect::Cold(cur_key, cold)
+}
+
+fn span_bounded<T: Text>(stats: &mut Stats, scanner: &mut Scanner<'_, T>, (node, start, context): (&mut Node, usize, u8), key: Key, (budget, polled): (&mut usize, &mut bool)) -> Option<Summary> {
+    if *polled || !node_ready_for_top(node, start + node.chars, context, scanner) { return None; }
+    if let Some(span) = cached_parse_span(node, context, key) {
+        return match span { Span::Exact(s) => Some(s.clone()), Span::Deep => None };
+    }
+    if node.is_leaf() { return span_leaf_bounded(stats, scanner, (node, start, context), key, (budget, polled)); }
+    span_inner_bounded(stats, scanner, (node, start, context), key, (budget, polled))
+}
+
+fn span_leaf_bounded<T: Text>(stats: &mut Stats, scanner: &mut Scanner<'_, T>, (node, start, context): (&mut Node, usize, u8), key: Key, (budget, polled): (&mut usize, &mut bool)) -> Option<Summary> {
+    if node.unsafe_ends & (1 << context) != 0 {
+        SyntaxIndex::remember(stats, node, Entry::Parse(context, (key, None), Span::Deep));
+        return None;
+    }
+    if node.chars > *budget { return None; }
+    *budget -= node.chars;
+    stats.leaf_scans += 1;
+    let span = match summary::summarize(scanner, scanner.text.pos(position(start)), position(start + node.chars), key, None) {
+        Ok(span) => span,
+        Err(Halt::Poll) => { *polled = true; return None; }
+        Err(_) => return None,
+    };
+    let result = match &span { Span::Exact(s) => Some(s.clone()), Span::Deep => None };
+    SyntaxIndex::remember(stats, node, Entry::Parse(context, (key, None), span));
+    result
+}
+
+fn span_inner_bounded<T: Text>(stats: &mut Stats, scanner: &mut Scanner<'_, T>, (node, start, context): (&mut Node, usize, u8), key: Key, (budget, polled): (&mut usize, &mut bool)) -> Option<Summary> {
+    let (mut at, mut entry, mut whole) = (start, key, None::<Summary>);
+    for child in &mut node.children {
+        let chars = child.chars;
+        let next = span_bounded(stats, scanner, (child, at, context), entry, (budget, polled))?;
+        entry = next.exit();
+        whole = match whole {
+            None => Some(next),
+            Some(so_far) => {
+                stats.composed += 1;
+                let off = u32::try_from(at - start).ok()?;
+                let Some(joined) = summary::compose(&so_far, &next, off) else {
+                    SyntaxIndex::remember(stats, node, Entry::Parse(context, (key, None), Span::Deep));
+                    return None;
+                };
+                Some(joined)
+            }
+        };
+        at += chars;
+    }
+    let whole = whole?;
+    SyntaxIndex::remember(stats, node, Entry::Parse(context, (key, None), Span::Exact(whole.clone())));
+    Some(whole)
 }
 
 /// Whether `node` (at `[start, start + node.chars)`) preserves top-level
 /// `ParseState` (`TOP_KEY -> TOP_KEY`), consulting cached `Entry::Parse` first
-/// and bounding any cold parse by `top`'s remaining budget.
-fn preserves_top<T: Text>(
-    stats: &mut Stats,
-    context: u8,
-    scanner: &mut Scanner<'_, T>,
-    (node, start): (&mut Node, usize),
-    top: &mut TopCtx<'_, T>,
-) -> bool {
-    if *top.polled || !node_ready_for_top(node, start + node.chars, context, scanner) {
-        return false;
-    }
+/// and bounding actual cold leaf parses by `top`'s remaining compose budget.
+fn preserves_top<T: Text>(stats: &mut Stats, context: u8, scanner: &mut Scanner<'_, T>, (node, start): (&mut Node, usize), top: &mut TopCtx<'_, T>) -> bool {
+    if *top.polled || !node_ready_for_top(node, start + node.chars, context, scanner) { return false; }
     let key = top_key();
-    if let Some(ok) = cached_top(node, context, key) {
-        return ok;
+    if let Some(exit) = cached_parse_exit(node, context, key) { return exit == Some(key); }
+    let Some(cap) = top.compose_limit(context, scanner, key) else { return false; };
+    let cap = cap.min(*top.budget);
+    match inspect_node(node, start, (context, key, cap), scanner, 0) {
+        NodeInspect::No => return false,
+        NodeInspect::Cached(exit) => return exit == key,
+        NodeInspect::Cold(Some(exit), _) if exit != key => return false,
+        NodeInspect::Cold(..) => {}
     }
-    if !top.reserve_compose(context, scanner, key, node.chars) {
-        return false;
-    }
-    parse_top(stats, context, scanner, (node, start), key, top.polled)
+    let mut local = cap;
+    let ok = span_bounded(stats, scanner, (node, start, context), key, (&mut local, top.polled))
+        .is_some_and(|s| s.exit() == key);
+    top.charge_compose(cap - local);
+    ok
 }
 
 impl SyntaxIndex {
