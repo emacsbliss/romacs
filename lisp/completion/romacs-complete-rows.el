@@ -84,10 +84,13 @@ the name keeps the default face.")
         (min index (1- romacs-complete--total)))))
 
 (defvar-local romacs-complete--note-column nil
-  "Column for notes, measured once for this input.")
+  "Measured (WIDTH . COLUMN) for this set of candidates.")
+
+(defun romacs-complete--cached-column (width)
+  (and (eql width (car romacs-complete--note-column)) (cdr romacs-complete--note-column)))
 
 (defun romacs-complete--reset-column ()
-  "Measure the names again on a new input."
+  "Measure the names again when a new set arrives."
   (setq romacs-complete--note-column nil))
 
 (defun romacs-complete--capacity (titles count start step)
@@ -297,17 +300,17 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
 (defun romacs-complete--column (rows &optional names limit)
   "Allow two spaces after the widest name, up to LIMIT columns.
 Measure all NAMES but only the display text and prefixes in visible ROWS."
-  (let ((width 0))
+  (let ((width 0) (prefix 0))
     (dolist (row rows)
       (when (consp row)
-        (setq width (max width (+ (string-width (romacs-complete--display-string (nth 1 row)))
-                                  (string-width (romacs-complete--display-string (or (nth 2 row) ""))))))))
+        (setq width (max width (string-width (romacs-complete--display-string (nth 1 row))))
+              prefix (max prefix (string-width (romacs-complete--display-string (or (nth 2 row) "")))))))
     (catch 'full
       (mapc (lambda (item)
               (setq width (max width (string-width (if (consp item) (car item) item))))
-              (when (and limit (>= (+ width 2) limit)) (throw 'full limit)))
+              (when (and limit (>= (+ width prefix 2) limit)) (throw 'full limit)))
             names)
-      (+ width 2))))
+      (+ width prefix 2))))
 
 (defun romacs-complete--note (suffix column used room)
   "Fit SUFFIX at COLUMN, reserving room for a trailing key after USED."
@@ -397,11 +400,11 @@ TITLES gives the group of each candidate.  Repeat the top heading."
 
 (defun romacs-complete--layout (prepared count selected width indent hint held-above &optional last-gap names)
   "Keep notes in the same column while scrolling through NAMES."
-  (when (and (not romacs-complete--note-column) (not (car prepared)) (seq-some #'consp (cdr prepared)))
-    (setq romacs-complete--note-column
-          (romacs-complete--column (cdr prepared) names (and names (/ (* width 36) 100)))))
-  (romacs-complete--arrange-candidates prepared count selected width indent hint held-above
-                                       romacs-complete--note-column last-gap))
+  (let ((column (romacs-complete--cached-column width)))
+    (when (and (not column) (not (car prepared)) (seq-some #'consp (cdr prepared)))
+      (setq column (romacs-complete--column (cdr prepared) names (and names (/ (* width 36) 100)))
+            romacs-complete--note-column (cons width column)))
+    (romacs-complete--arrange-candidates prepared count selected width indent hint held-above column last-gap)))
 
 (defun romacs-complete--arrange-candidates (prepared count selected width indent hint
                                                      &optional held-above column last-gap)

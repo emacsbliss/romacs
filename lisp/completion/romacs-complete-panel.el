@@ -146,7 +146,7 @@ is a field, where such text would look marked."
          (layout (romacs-complete--layout
                   rows romacs-complete-count romacs-complete--index width indent hint
                   (and held romacs-complete--titles-above) nil
-                  (and (not romacs-complete--note-column) (romacs-complete--has-notes-p)
+                  (and (not (romacs-complete--cached-column width)) (romacs-complete--has-notes-p)
                        romacs-complete--candidates))))
     (setq romacs-complete--current-line (car layout)
           romacs-complete--titles-above (cadr layout))

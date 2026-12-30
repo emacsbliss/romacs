@@ -736,8 +736,8 @@ Beyond moving point, FUN should not modify the current buffer."
                     (completion-preview--propertize-for-mouse
                      (substring aft (- (point) end))))
                    'completion-preview-end (point)))
-     ;; If we kept nothing, do nothing.
-     )))
+     ;; Rolling back the temporary insertion also advances the buffer tick.
+     (t (overlay-put completion-preview--overlay 'revision (buffer-chars-modified-tick))))))
 
 (defun completion-preview-insert-word (&optional n)
   "Insert the first N words of the current completion preview candidate.

@@ -629,9 +629,8 @@ HINT receives the active choice map or `held' while Return is ignored."
     (unless same (setf (plist-get romacs-capf--properties :romacs-seen) nil))
     (setq completion-region--field field)
     (with-current-buffer romacs-capf--card
-      (unless same
-        (romacs-complete--reset-column)
-        (romacs-complete--fit-scroll))
+      (romacs-complete--reset-column)
+      (unless same (romacs-complete--fit-scroll))
       (setq romacs-complete--index
             (cond ((or (zerop (length rows)) (eq (nth 2 (aref rows 0)) #'ignore)) -1)
                   ((not (plist-get romacs-capf--properties :romacs-seen)) 0)

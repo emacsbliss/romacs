@@ -161,7 +161,7 @@ is nobody's does not.  A reader opened in this one is waited for."
                      (while-no-input (romacs-complete--reader-compute input))))))
         ('nil (abort-recursive-edit))
         ((and state (pred consp))
-         (unless (equal str (car-safe romacs-complete--input)) (romacs-complete--reset-column))
+         (romacs-complete--reset-column)
          (dolist (s state) (set (car s) (cdr s))))
         (_ (romacs-complete--update-late)))))))
 

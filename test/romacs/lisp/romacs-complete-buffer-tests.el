@@ -116,6 +116,27 @@
                      (name (aref romacs-complete--candidates index)))
                 (should (= (string-search "note" line) (max column (+ 2 (string-width name)))))))))))))
 
+(ert-deftest romacs-complete-note-column-after-refresh-and-resize ()
+  (with-temp-buffer
+    (let ((width 41) (romacs-complete-count 2)
+          (minibuffer-completion-table '("air" "ant"))
+          (completion-extra-properties
+           (list :affixation-function
+                 (lambda (names) (mapcar (lambda (s) (list s "* " "note")) names)))))
+      (cl-letf (((symbol-function 'romacs-complete--window-width) (lambda () width)))
+        (insert "a")
+        (romacs-complete--update)
+        (should (= (string-search "note" (car (romacs-complete--panel-lines))) 7))
+        (setq minibuffer-completion-table '("air" "ant" "arctic goose"))
+        (goto-char (point-min))
+        (romacs-complete--update)
+        (should (= (string-search "note" (car (romacs-complete--panel-lines))) 14))
+        (setq width 81)
+        (should (= (string-search "note" (car (romacs-complete--panel-lines))) 16))
+        (romacs-complete--goto 2)
+        (dolist (line (romacs-complete--panel-lines))
+          (should (= (string-search "note" line) 16)))))))
+
 (ert-deftest romacs-complete-note-column-stays-until-new-input ()
   (with-temp-buffer
     (let ((romacs-complete-count 2)
