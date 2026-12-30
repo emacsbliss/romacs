@@ -34,7 +34,7 @@
 (declare-function romacs-layer--box "romacs-layer-text" (frame))
 (declare-function romacs-layer--frame-of "romacs-layer" (buffer &optional root))
 (declare-function romacs-layer--question-p "romacs-layer" (toast))
-(declare-function romacs-popup--padding "romacs-popup" (kind))
+(declare-function romacs-popup-padding "romacs-popup" (kind))
 (declare-function romacs-popup-clear-drawers "romacs-popup-view" (root left width))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
 (declare-function romacs-popup-kind-p "romacs-popup" (kind buffer))
@@ -262,7 +262,7 @@ if that leaves it the margin at the frame's left.
 PLACE is `rmc--card-place''s."
   (pcase-let*
       ((root (romacs-chrome-root-frame)) (cw (frame-char-width root))
-       (edges (* 2 (romacs-popup--padding 'card)))
+       (edges (* 2 (romacs-popup-padding 'card)))
        (`(,(and question `(,start ,_ ,end ,_)) ,prompt) (rmc--boxes root))
        (host (romacs--minibuffer-host root)) (toast (not (memq (car (rmc--askers root)) (list nil host))))
        ;; A window's last column is its continuation glyph's.
@@ -283,7 +283,7 @@ where there is no room."
   (pcase-let* ((key (nth 1 (buffer-local-value 'rmc--card buffer)))
                (`(,_ ,left ,width ,below ,most . ,edge) plan) (rows (and most (rmc--card-page pages page most key)))
                (root (romacs-chrome-root-frame)) (cw (frame-char-width root)) (ch (frame-char-height root))
-               (edges (* 2 (romacs-popup--padding 'card))))
+               (edges (* 2 (romacs-popup-padding 'card))))
     (when most
       (with-current-buffer buffer
         (let ((inhibit-read-only t)) (erase-buffer) (insert (string-join rows "\n")) (goto-char (point-min))))

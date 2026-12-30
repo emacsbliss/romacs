@@ -28,8 +28,6 @@
 (defvaralias 'romacs-popup-look 'romacs-floater-kinds
   "Each menu kind's look: corner radius and padding in pixels.")
 
-(defalias 'romacs-popup--padding #'romacs-popup-padding)
-
 (defun romacs-popup-padding (kind)
   "The pixels between a KIND menu's edge and its text."
   (if romacs-layer-glass

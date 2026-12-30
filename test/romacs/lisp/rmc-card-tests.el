@@ -154,7 +154,7 @@
                        (shown (cl-loop for page below (length pages) collect (string-join (rmc--card-page pages page room ??) "\n"))))
             (dolist (page shown)
               (setq most (max most (rmc-card-tests--height page)))
-              (should (<= (+ edge rmc--card-gap rmc--card-air (* 2 (romacs-popup--padding 'card)) (rmc-card-tests--height page) romacs-layer-margin) bottom))
+              (should (<= (+ edge rmc--card-gap rmc--card-air (* 2 (romacs-popup-padding 'card)) (rmc-card-tests--height page) romacs-layer-margin) bottom))
               (should (eq (and (cdr pages) t) (and (string-match-p "/[0-9]+ · \\? " page) t))))
             (dolist (choice choices)
               (should (string-match-p (format "^%c " (car choice)) (string-join shown "\n"))))))))
