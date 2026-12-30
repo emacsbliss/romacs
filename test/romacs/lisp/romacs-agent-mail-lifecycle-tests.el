@@ -298,6 +298,19 @@ own.  It neither writes in the user's nor ends it."
         (should (equal (list "b@example.org" "Other" (vector plan))
                        (mapcar (lambda (key) (gethash key after)) '("to" "subject" "attachments"))))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-a-draft-that-is-read-keeps-its-place ()
+  "Whoever writes a draft finds the cursor where it was, whatever is asked of it."
+  (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+    (let* ((draft (romacs-agent-mail-lifecycle-tests--draft (expand-file-name "plan.txt" dir))) (name (buffer-name draft))
+           (at (with-current-buffer draft (message-goto-body) (forward-char 3) (point))))
+      (dolist (tool `(("mail_status") ("mail_draft" "action" "list") ("mail_draft" "action" "get" "draft" ,name)
+                      ("mail_send" "draft" ,name "dry_run" t)))
+        (ert-info ((format "%S" tool))
+          (should-not (eq 'error (car-safe (apply #'romacs-agent-mail-lifecycle-tests--call tool))))
+          (pcase-dolist (`(,_ ,_ ,reply) (cl-shiftf romacs-agent-mail-lifecycle-tests--asked nil))
+            (funcall reply (romacs-mcp--object) nil))
+          (should (= at (with-current-buffer draft (point)))))))))
+
 (defun romacs-agent-mail-lifecycle-tests--reply (method result)
   "Answer the last request, of METHOD, with RESULT."
   (let ((last (pop romacs-agent-mail-lifecycle-tests--asked)))

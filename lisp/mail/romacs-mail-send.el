@@ -543,14 +543,15 @@ When ALL is non-nil, compose a wide reply."
 (defun romacs-mail-send-extract-from (buf)
   "Return the bare sender email address from message buffer BUF."
   (with-current-buffer buf
-    (save-restriction
-      (message-narrow-to-headers)
-      (let* ((raw (mail-fetch-field "from"))
-             (parsed (and raw (car (mail-header-parse-addresses raw)))))
-        (or (car parsed)
-            (and romacs-mail-accounts (plist-get (cdar romacs-mail-accounts) :address))
-            user-mail-address
-            "")))))
+    (save-excursion
+      (save-restriction
+        (message-narrow-to-headers)
+        (let* ((raw (mail-fetch-field "from"))
+               (parsed (and raw (car (mail-header-parse-addresses raw)))))
+          (or (car parsed)
+              (and romacs-mail-accounts (plist-get (cdar romacs-mail-accounts) :address))
+              user-mail-address
+              ""))))))
 
 (defun romacs-mail-send--write-spool (mailbuf spool-path)
   "Write RFC 5322 encoded MAILBUF to SPOOL-PATH without Fcc or header separator."
@@ -773,15 +774,16 @@ Ask first when it may have gone.  Its reopened draft counts as sent."
 (defun romacs-mail-send-context (&optional buf)
   "Return a read-only plist describing compose buffer BUF (default current)."
   (with-current-buffer (or buf (current-buffer))
-    (save-restriction
-      (ignore-errors (message-narrow-to-headers))
-      (list :kind "compose"
-            :draft (buffer-name (current-buffer))
-            :mode (symbol-name (or romacs-mail-send--kind 'compose))
-            :from (ignore-errors (message-fetch-field "from"))
-            :to (ignore-errors (message-fetch-field "to"))
-            :subject (or (ignore-errors (message-fetch-field "subject")) "")
-            :replied-id message-romacs-mail-replied-id))))
+    (save-excursion
+      (save-restriction
+        (ignore-errors (message-narrow-to-headers))
+        (list :kind "compose"
+              :draft (buffer-name (current-buffer))
+              :mode (symbol-name (or romacs-mail-send--kind 'compose))
+              :from (ignore-errors (message-fetch-field "from"))
+              :to (ignore-errors (message-fetch-field "to"))
+              :subject (or (ignore-errors (message-fetch-field "subject")) "")
+              :replied-id message-romacs-mail-replied-id)))))
 
 (provide 'romacs-mail-send)
 ;;; romacs-mail-send.el ends here
