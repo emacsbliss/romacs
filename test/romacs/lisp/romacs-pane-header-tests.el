@@ -223,8 +223,15 @@
       (cl-letf (((symbol-function 'romacs-problems-counts) (lambda () (list 0 0 0))))
         (should-not (romacs-pane-header--diagnostics))))))
 
+(ert-deftest romacs-pane-header-narrow-selected-pane-keeps-its-name ()
+  (save-window-excursion
+    (delete-other-windows)
+    (switch-to-buffer "*scratch*")
+    (split-window-right 22)
+    (should (string-search "*scratch*" (romacs--pane-header-text)))))
+
 (ert-deftest romacs-pane-header-the-defaults-name-the-segments ()
-  (should (eq (car romacs-pane-header-segments) 'tab))
+  (should (equal (seq-take romacs-pane-header-segments 2) '((return :var romacs-pane-header-return) tab)))
   (should (eq (car romacs-pane-header-inactive-segments) 'tab))
   (dolist (name '(right-align state selection search repeat global-mode diagnostics vc))
     (should (cl-find name romacs-pane-header-segments :key (lambda (s) (if (consp s) (car s) s)))))

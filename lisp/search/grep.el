@@ -30,6 +30,7 @@
 ;;; Code:
 
 (require 'compile)
+(require 'romacs-quantity)
 
 (defgroup grep nil
   "Run `grep' and display the results."
@@ -451,7 +452,7 @@ See `compilation-error-regexp-alist' for format details.")
 (defun grep--match-count ()
   ;; Only highlighted output has match escapes.  Otherwise count parsed hits.
   (let ((n (max grep-num-matches-found compilation-num-errors-found)))
-    (when (> n 0) (format (ngettext "%d match" "%d matches" n) n))))
+    (when (> n 0) (romacs-counted n "match" "matches"))))
 
 (defconst grep-mode-line-matches '(:eval (grep--match-count)))
 
@@ -615,8 +616,7 @@ Set up `compilation-exit-message-function' and run `grep-setup-hook'."
     (setenv "GREP_COLOR" "01;31")
     ;; GREP_COLORS is used in GNU grep 2.5.2 and later versions
     (setenv "GREP_COLORS" "mt=01;31:fn=:ln=:bn=:se=:sl=:cx=:ne"))
-  (setq-local grep-num-matches-found 0)
-  (setq-local compilation-exit-message-function #'grep-exit-message)
+  (setq-local grep-num-matches-found 0 compilation-exit-message-function #'grep-exit-message)
   (run-hooks 'grep-setup-hook))
 
 (defun grep-exit-message (status code msg)
@@ -625,7 +625,7 @@ Set up `compilation-exit-message-function' and run `grep-setup-hook'."
    ((not (eq status 'exit)) (cons msg code))
    ((or (> code 1) (and (= code 1) (buffer-modified-p)))
     (cons msg (concat (when-let* ((hits (grep--match-count))) (concat hits " · "))
-                      (propertize "failed" 'face 'compilation-mode-line-fail))))
+                      (propertize "failed" 'face 'compilation-mode-line-fail 'romacs-pane-reserve t))))
    ((not (buffer-modified-p)) '("finished with no matches found\n" . "no matches"))
    (t (let ((hits (or (grep--match-count) "matches")))
         (cons (format "finished with %s found\n" hits) hits)))))

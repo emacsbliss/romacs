@@ -204,10 +204,11 @@ ended session replays no event that would."
         (romacs-agent-last-time session) (or (romacs-agent-last-time session) (romacs-agent-last-time row))
         (romacs-agent-model session) (or (romacs-agent-model session) (romacs-agent-model row))))
 
-(defun romacs-agent--load (dir)
-  "Load the session recorded in DIR, attaching when its supervisor runs."
+(defun romacs-agent--load (dir &optional expected)
+  "Restore DIR, attaching if running.  When given, require ID EXPECTED."
   (let ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
-    (when (and manifest (not (gethash (gethash "id" manifest) romacs-agent--sessions)))
+    (when (and manifest (or (not expected) (equal (gethash "id" manifest) expected))
+               (not (gethash (gethash "id" manifest) romacs-agent--sessions)))
       (let* ((session (romacs-agent--of-manifest dir manifest))
              ;; Looked for before the load, which removes a dead one.
              (untold (or (file-exists-p (romacs-agent-host-socket session)) (romacs-agent--owed-p session))))

@@ -201,15 +201,19 @@ and a string describing how the process finished.")
     (propertize (format "%d %s%s" n noun (if (= n 1) "" "s")) 'face face)))
 
 (defun compilation--counts ()
-  (string-join
-   (delq nil (list (compilation--count compilation-num-errors-found "error" 'compilation-error)
-                   (compilation--count compilation-num-warnings-found "warning" 'compilation-warning)
-                   (compilation--count compilation-num-infos-found "note" 'compilation-info)))
-   " · "))
+  (delq nil (list (compilation--count compilation-num-errors-found "error" 'compilation-error)
+                  (compilation--count compilation-num-warnings-found "warning" 'compilation-warning)
+                  (compilation--count compilation-num-infos-found "note" 'romacs-ui-muted))))
 
-(defconst compilation--default-errors '(:eval (compilation--counts)))
+(defconst compilation--default-errors '(:eval (string-join (compilation--counts) " · ")))
 (defvar compilation-mode-line-errors compilation--default-errors)
 (put 'compilation-mode-line-errors 'risky-local-variable t)
+
+(defun compilation--status (outcome &optional counts)
+  (if (equal compilation-mode-line-errors compilation--default-errors)
+      (string-join (cons outcome (or counts (compilation--counts))) " · ")
+    (let ((text (format-mode-line compilation-mode-line-errors nil nil (current-buffer))))
+      (if (equal text "") outcome (concat outcome " · " (string-replace "%" "%%" text))))))
 
 ;; If you make any changes to `compilation-error-regexp-alist-alist',
 ;; be sure to run the ERT test in test/lisp/progmodes/compile-tests.el.
@@ -1138,16 +1142,16 @@ starting the compilation process."
 (defface compilation-mode-line-run '((t :inherit shadow))
   "Face for a running compilation." :version "24.3")
 
-(defface compilation-mode-line-exit '((t :inherit success))
+(defface compilation-mode-line-exit '((t :inherit shadow))
   "Face for a successful compilation." :version "24.3")
 
 (defface compilation-line-number
-  '((t :inherit font-lock-keyword-face))
+  '((t :inherit romacs-ui-row-muted))
   "Face for displaying line numbers in compiler messages."
   :version "22.1")
 
 (defface compilation-column-number
-  '((t :inherit font-lock-doc-face))
+  '((t :inherit romacs-ui-row-muted))
   "Face for displaying column numbers in compiler messages."
   :version "22.1")
 
@@ -2042,7 +2046,6 @@ point on its location in the *compilation* buffer."
 		 (const :tag "Stop scrolling at the first error" first-error))
   :version "20.3")
 
-
 (defun compilation-buffer-name (name-of-mode _mode-command name-function)
   "Return the name of a compilation buffer to use.
 If NAME-FUNCTION is non-nil, call it with one argument NAME-OF-MODE
@@ -2301,9 +2304,7 @@ Returns the compilation buffer created."
 		 (start-file-process-shell-command
                   (compilation--downcase-mode-name mode-name)
 		  outbuf command))))
-          ;; Make the buffer's mode line show process state.
-          (setq mode-line-process
-                '((:propertize "running " face compilation-mode-line-run) compilation-mode-line-errors))
+          (setq mode-line-process '(:eval (compilation--status (propertize "running" 'face 'compilation-mode-line-run))))
 
           ;; Allow a new compilation to replace this one without prompting.
           (when compilation-always-kill
@@ -2540,7 +2541,6 @@ Runs `compilation-mode-hook' with `run-mode-hooks' (which see).
   (setq major-mode 'compilation-mode ; FIXME: Use define-derived-mode.
 	mode-name (or name-of-mode "Compilation"))
   (setq-local page-delimiter compilation-page-delimiter)
-  ;; (setq-local compilation-buffer-modtime nil)
   (compilation-setup)
   ;; Turn off deferred fontifications in the compilation buffer, if
   ;; the user turned them on globally.  This is because idle timers
@@ -2678,17 +2678,13 @@ commands of Compilation major mode are available.  See
 
 (defun compilation--result (state code label)
   "Summarize STATE and CODE, respecting a mode's own exit LABEL."
-  (cond ((eq state 'signal) (propertize "killed" 'face 'compilation-mode-line-fail))
+  (cond ((eq state 'signal) "killed")
         ((stringp label) label)
-        (t (let ((result (if (zerop code)
-                             (propertize "success" 'face 'compilation-mode-line-exit)
-                           (propertize "failed" 'face 'compilation-mode-line-fail)))
-                 (counts (and (equal compilation-mode-line-errors compilation--default-errors)
-                              (compilation--counts))))
-             (cond ((null counts) (list result " " 'compilation-mode-line-errors))
-                   ((equal counts "") result)
-                   ((> compilation-num-errors-found 0) counts)
-                   (t (concat result " · " counts)))))))
+        (t (list :eval (list 'compilation--status
+                             (if (zerop code)
+                                 (propertize "success" 'face 'compilation-mode-line-exit)
+                               (propertize "failed" 'face 'compilation-mode-line-fail))
+                             (list 'quote (compilation--counts)))))))
 
 (defun compilation-handle-exit (process-status exit-status msg)
   "Write MSG in the current buffer and hack its `mode-line-process'."
@@ -2704,11 +2700,8 @@ commands of Compilation major mode are available.  See
                    (cons msg exit-status)))
     (goto-char (point-max))
     (compilation-insert-annotation (if (= omax (point)) "\n" "") mode-name " " (car status))
-    (if (and (numberp compilation-window-height)
-	     (zerop compilation-window-height))
-	(message "%s" (cdr status)))
-    (if (bolp)
-	(forward-char -1))
+    (when (and (numberp compilation-window-height) (zerop compilation-window-height)) (message "%s" (cdr status)))
+    (when (bolp) (forward-char -1))
     (compilation-insert-annotation
      " at "
      (substring (current-time-string) 0 19)

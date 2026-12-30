@@ -30,33 +30,33 @@ mode inherits the nearest registration unless it sets its own header."
   (seq-some (lambda (mode) (alist-get mode romacs-view-keys--modes))
             (derived-mode-all-parents major-mode)))
 
-(defun romacs-view-keys--room (columns status-width taken)
-  "Room for hints in COLUMNS beside STATUS-WIDTH and TAKEN indicator columns."
-  ;; Match pane_header/cut.rs embedded_name_budget and render.rs PROCESS_MAX.
-  ;; Leave two columns between tab and status, and two before the hints.
-  (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 24 status-width) taken 4)))
-
 (defun romacs-view-keys--hints (keys room)
-  "Keep the last hint, the menu, as long as it fits in ROOM."
+  "Keep the menu key and fill the rest of ROOM with whole actions."
   (let* ((menu (romacs-key-hints (last keys) 'romacs-ui-muted))
          (gap (propertize " · " 'face 'romacs-ui-muted))
          (limit (and room (- room (string-width menu) (if (equal menu "") 0 3))))
          (actions (romacs-key-hints (butlast keys) 'romacs-ui-muted limit)))
-    (if (and room (> (string-width menu) room)) ""
-      (string-join (delete "" (list actions menu)) gap))))
+    (string-join (delete "" (list actions (propertize menu 'romacs-pane-reserve t))) gap)))
+
+(defvar compilation-locs)
+
+(defun romacs-view-keys--build (keys)
+  "Offer actions from KEYS that apply to the build so far."
+  (let* ((proc (get-buffer-process (current-buffer)))
+         (running (and proc (process-live-p proc)))
+         (omit (unless (and (hash-table-p compilation-locs) (> (hash-table-count compilation-locs) 0))
+                 '(compile-goto-error grep-change-to-grep-edit-mode))))
+    (when running (push 'recompile omit))
+    (let ((actions (if omit (seq-remove (lambda (key) (memq (car key) omit)) keys) keys)))
+      (if running (cons '(kill-compilation . "stop") actions) actions))))
 
 (defun romacs-view-keys--header ()
   ;; Wdired changes the mode and map in place.
   (when-let* ((keys (romacs-view-keys--current)))
-    (let* ((room (when (zerop (window-header-line-height))
-                   (romacs-view-keys--room
-                    (window-width) (if mode-line-process (string-width (format-mode-line mode-line-process)) 0)
-                    (if (mode-line-window-selected-p)
-                        (+ (string-width (or (bound-and-true-p romacs-pane-header--seg-editing) ""))
-                           ;; Selection icon, spaces and a count like "2L 39c".
-                           (if (region-active-p) 10 0))
-                      0))))
-           (hints (romacs-view-keys--hints keys room)))
+    ;; The pane fits embedded hints beside the actual tab and process.
+    (let* ((room (unless (zerop (window-header-line-height)) (window-width)))
+           (actions (if (eq (caar keys) 'compile-goto-error) (romacs-view-keys--build keys) keys))
+           (hints (romacs-view-keys--hints actions room)))
       (unless (equal hints "")
         (romacs-key-hint-escape-percent hints)))))
 

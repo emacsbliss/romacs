@@ -71,7 +71,8 @@ const LISP: &str = r#"(progn
           (string-to-multibyte
            (mapconcat (lambda (c) (if (> c #x10ffff) (format "\\%o" (logand c 255)) (string c)))
                       (substring-no-properties text) ""))
-        text)))
+        ;; Not TEXT: made from a unibyte string, it has no properties.
+        message)))
   (defun romacs--echo-sync ()
     (unless (romacs--echo-current-p)
       ;; Keep the Lisp checks when native reads cannot establish currency,
@@ -370,19 +371,22 @@ mod tests {
         assert_eq!(got.display().unwrap(), "signalled");
     }
 
-    /// A key hint's face reaches the echo area and what shows its messages.
+    /// A key hint's face reaches the echo area and what shows its messages,
+    /// from a unibyte string too.
     #[test]
     fn a_message_keeps_its_faces_to_the_echo_area() {
         let (mut vm, _, _) = workspace();
         vm.set_echo_area_host(true);
-        vm.eval_source("(setq seen nil romacs-echo-area-functions (list (lambda (text) (setq seen text))))
-                        (message \"%s\" (propertize \"C-c\" 'face 'help-key-binding))").unwrap();
-        show_current_message(&mut vm).unwrap();
         let printed = |vm: &mut Vm, source: &str| vm.eval_source(source).unwrap().display().unwrap();
-        assert_eq!(printed(&mut vm, "(list (substring-no-properties seen) (get-text-property 0 'face seen))"), "(\"C-c\" help-key-binding)");
-        assert_eq!(text(&mut vm).unwrap(), "C-c");
-        assert_eq!(printed(&mut vm, "(save-current-buffer (set-buffer (window-buffer (minibuffer-window))) (get-text-property 1 'face))"),
-                   "help-key-binding");
+        for make in ["string-to-multibyte", "string-to-unibyte"] {
+            vm.eval_source(&format!("(setq seen nil romacs-echo-area-functions (list (lambda (text) (setq seen text))))
+                            (message \"%s\" (propertize ({make} \"C-c\") 'face 'help-key-binding))")).unwrap();
+            show_current_message(&mut vm).unwrap();
+            assert_eq!(printed(&mut vm, "(list (substring-no-properties seen) (get-text-property 0 'face seen))"), "(\"C-c\" help-key-binding)", "{make}");
+            assert_eq!(text(&mut vm).unwrap(), "C-c");
+            assert_eq!(printed(&mut vm, "(save-current-buffer (set-buffer (window-buffer (minibuffer-window))) (get-text-property 1 'face))"),
+                       "help-key-binding", "{make}");
+        }
     }
 
     /// After each command the display follows the message it left. One that

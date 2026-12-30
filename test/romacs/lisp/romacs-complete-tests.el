@@ -132,6 +132,17 @@
       (romacs-complete--display-count)
       (should-not (overlay-get romacs-complete--count-ov 'after-string)))))
 
+(ert-deftest romacs-complete-no-match-has-no-count ()
+  "The note says it; a query still loading, which has no note, keeps its 0."
+  (with-temp-buffer
+    (insert "zeta")
+    (let ((romacs-complete--total 0) (romacs-complete--index -1) (minibuffer-completion-table '("alpha"))
+          (romacs-complete--count-ov (make-overlay 1 1)))
+      (setq romacs-complete--input (romacs-complete--query))
+      (dolist (romacs-complete-loading '(nil t))
+        (romacs-complete--display-count)
+        (should (eq (and (overlay-get romacs-complete--count-ov 'after-string) t) romacs-complete-loading))))))
+
 (ert-deftest romacs-complete-count-leaves-room-for-wide-glyphs ()
   (with-temp-buffer
     (insert "Find file: ①②③④ plan.txt")

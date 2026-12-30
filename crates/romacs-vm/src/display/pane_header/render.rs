@@ -9,8 +9,8 @@ use super::indicators::{BufferStatus, Indicators};
 use super::click::ClickPiece;
 use super::embed::{self, HEADER_LINE_BAND};
 use super::headers::LineDependency;
-use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, middle_cut, segment_cut, text_columns};
-use super::spec::{BarItem, Builtin, BUILTINS, HeaderLook, has_builtin};
+use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, kept_pieces, middle_cut, needs_fit, text_columns, fit, MAX_STATUS};
+use super::spec::{BarItem, Builtin, BUILTINS, HeaderLook, has_builtin, header_items};
 use super::mode_line::{Band, Target};
 use crate::{data::Object, width_rule::WidthRule, Form, Known, Result, Value, Vm};
 use romacs_layout_input::{BandMarks, Face, FaceHandle, FaceRun, HeaderShape, Pill, Segment, TextSlice};
@@ -57,14 +57,13 @@ impl BarFaces {
         self.colors.push((name.to_owned(), c));
         c
     }
-    /// HANDLE's face with its foreground `DIM_PERCENT` of the way to the
-    /// band's background: a header line's own colours, kept recognisable,
-    /// receding off the active pane. Text in the band's own colour, bold or
-    /// slanted, has PLAIN's, as the words beside it.
-    fn dimmed(&mut self, handle: FaceHandle, plain: Option<FaceHandle>) -> FaceHandle {
-        if let Some(&(_, d)) = self.dimmed.iter().find(|(h, _)| *h == handle) { return d; }
+    /// Keep a header line's colours for the pane tint, blending them here
+    /// only without one. A word with no colour of its own follows PLAIN.
+    fn dimmed(&mut self, handle: FaceHandle, plain: Option<FaceHandle>, pane_dimmed: bool) -> FaceHandle {
         let own = &self.palette[0];
         let Some(face) = self.palette.get(handle.0 as usize) else { return handle };
+        if pane_dimmed && face.foreground != own.foreground { return handle; }
+        if let Some(&(_, d)) = self.dimmed.iter().find(|(h, _)| *h == handle) { return d; }
         let foreground = if face.foreground == own.foreground {
             plain.and_then(|p| self.palette.get(p.0 as usize)).unwrap_or(own).foreground
         } else { blend(face.foreground, own.background, DIM_PERCENT) };
@@ -96,7 +95,7 @@ fn blend(from: [u8; 3], to: [u8; 3], percent: u16) -> [u8; 3] {
 type ProcKey = (u64, u64, (u64, u64));
 type SlowKey = (u64, u64, u64, u64, usize);
 type MajorKey = (u64, u64, u64, u64, u64, u64);
-type ProcessKey = (u64, u64, u64, ProcKey, u64, u64);
+type ProcessKey = (u64, u64, u64, ProcKey, u64, u64, usize, bool);
 /// Foreground and background, as RGB.
 type ColorPair = ([u8; 3], [u8; 3]);
 
@@ -159,7 +158,7 @@ struct Render<'a> {
     palette: BarFaces,
     slow: &'a mut SlowCache,
     embedded: bool,
-    left: usize,
+    used: usize,
     right_text: bool,
     icons: &'a [String; 7],
     indicators: Indicators,
@@ -181,14 +180,14 @@ impl Render<'_> {
     }
 }
 
-pub(super) struct PieceOut { pub(super) text: String, pub(super) runs: Vec<FaceRun>, width: usize, pub(super) name: Option<String>, pill: Option<Pill>, priority: Option<i64>, pub(super) clicks: Vec<ClickPiece> }
+pub(super) struct PieceOut { pub(super) reserve: Option<usize>, pub(super) text: String, pub(super) runs: Vec<FaceRun>, pub(super) width: usize, pub(super) name: Option<String>, pill: Option<Pill>, pub(super) priority: Option<i64>, pub(super) clicks: Vec<ClickPiece> }
 impl PieceOut {
     pub(super) fn new(name: Option<String>, priority: Option<i64>) -> Self {
-        Self { text: String::new(), runs: vec![], width: 0, name, pill: None, priority, clicks: vec![] }
+        Self { reserve: None, text: String::new(), runs: vec![], width: 0, name, pill: None, priority, clicks: vec![] }
     }
     /// One unnamed blank, a column wide.
     pub(super) fn blank() -> Self { let mut blank = Self::new(None, None); blank.push_plain(" ", None); blank.width = 1; blank }
-    fn push_plain(&mut self, t: &str, f: Option<FaceHandle>) {
+    pub(super) fn push_plain(&mut self, t: &str, f: Option<FaceHandle>) {
         if t.is_empty() { return; }
         let a = self.text.len();
         self.text.push_str(t);
@@ -204,6 +203,9 @@ impl PieceOut {
         self.push_plain(prefix, None);
         let base = self.text.len();
         self.text.push_str(&band.text);
+        self.reserve = band.props.iter().find_map(|(range, props)| {
+            props.iter().any(|(name, _)| *name == "romacs-pane-reserve").then_some(base + range.start)
+        });
         let mut own: Vec<_> = band.runs.iter().filter(|(r, _)| !r.is_empty())
             .filter_map(|(r, name)| resolve(name).map(|face| (r, face))).collect();
         own.sort_by_key(|(r, _)| r.start);
@@ -243,15 +245,9 @@ impl PieceOut {
         self.cut(ellipsis_cut(&self.text, max, rule, 55), face);
     }
 
-    /// Its text, a header line, cut to MAX columns under RULE after its
-    /// last whole segment that fits (`segment_cut`).
-    fn cap_segments(&mut self, max: usize, face: Option<FaceHandle>, rule: Option<&WidthRule>) {
-        self.cut(segment_cut(&self.text, max, rule), face);
-    }
-
     /// Its text, runs and clicks cut at byte CUT, an ellipsis in FACE after
     /// them where ELLIPSIS says.
-    fn cut(&mut self, (cut, ellipsis): (usize, bool), face: Option<FaceHandle>) {
+    pub(super) fn cut(&mut self, (cut, ellipsis): (usize, bool), face: Option<FaceHandle>) {
         if cut == self.text.len() { return; }
         self.text.truncate(cut);
         self.runs.retain_mut(|r| { r.bytes.end = r.bytes.end.min(cut); r.bytes.start < r.bytes.end });
@@ -265,9 +261,6 @@ impl PieceOut {
     }
 }
 
-/// The most characters the `process` segment shows.
-const PROCESS_MAX: usize = 24;
-
 /// A region of LINES lines and CHARS characters as the `selection` segment
 /// shows it: `42c` within a line, `4L 326c` across lines.
 fn selection_text(lines: usize, chars: usize) -> String {
@@ -278,17 +271,6 @@ fn strip_vc_backend(vc: &str) -> &str {
     let s = vc.trim();
     let i = s.bytes().take_while(u8::is_ascii_alphabetic).count();
     if i > 0 && s.as_bytes().get(i).is_some_and(|b| matches!(b, b'-' | b':' | b'@' | b'!' | b'?')) { &s[i + 1..] } else { s }
-}
-
-pub(super) fn kept_pieces(pieces: &[PieceOut], columns: usize) -> Vec<bool> {
-    let mut width: usize = pieces.iter().map(|p| p.width).sum();
-    let mut keep = vec![true; pieces.len()];
-    if width > columns {
-        let mut ranked: Vec<(i64, usize)> = pieces.iter().enumerate().filter_map(|(i, p)| Some((p.priority?, i))).collect();
-        ranked.sort_by_key(|&(prio, i)| (prio, std::cmp::Reverse(i)));
-        for (_, i) in ranked { if width <= columns { break; } keep[i] = false; width -= pieces[i].width; }
-    }
-    keep
 }
 
 /// The PIECES COLUMNS keep (`kept_pieces`) as one band in PALETTE, and
@@ -319,18 +301,6 @@ fn assemble(pieces: &[PieceOut], columns: usize, palette: Vec<Face>, rule: Optio
     }
     HeaderBand { text: TextSlice { extends: vec![], utf8, face_runs, raw: vec![] }, faces: palette,
                  marks: BandMarks { segments, icons: vec![] }, rule, clicks }
-}
-
-/// The items a band of LOOK renders from SPEC: a mode line's all; a
-/// pane header's but the frame-wide ones unless it is their host, the
-/// active pane's header or, where that has none, another's that holds them
-/// for it then (`HeaderLook::host`) whatever its own segments name.
-fn header_items(spec: &[BarItem], look: Option<HeaderLook>) -> impl Iterator<Item = &BarItem> {
-    static FRAME_WIDE: [BarItem; 2] = [BarItem::Builtin(Builtin::State, None), BarItem::Builtin(Builtin::GlobalMode, None)];
-    let host = look.is_none_or(|l| l.host);
-    let borrowed = look.is_some_and(|l| l.host && !l.active);
-    let extra = FRAME_WIDE.iter().filter(move |w| borrowed && matches!(w, BarItem::Builtin(b, _) if !has_builtin(spec, *b)));
-    spec.iter().filter(move |i| host || !i.frame_wide()).chain(extra)
 }
 
 fn humanise_mode_name(form: Form) -> Form {
@@ -422,11 +392,10 @@ impl Vm {
     }
 
     /// Add the header line to the right of the pane's other segments,
-    /// dim its own colours off the active pane, and keep whole segments
-    /// that fit in the remaining columns.
+    /// dimming its own colours off the active pane. Fit after expansion.
     fn push_header_line(&mut self, bar: &mut Render<'_>, plain: Option<FaceHandle>, out: &mut PieceOut) -> Result<()> {
-        let room = bar.columns.saturating_sub(bar.left + embed::ROOM);
-        if !bar.embedded || room < 4 { return Ok(()); }
+        let room = bar.columns.saturating_sub(bar.used + embed::ROOM);
+        if !bar.embedded { return Ok(()); }
         let format = self.raw_header_line_format(bar.owner)?;
         let format = self.header_form(bar.buffer, format, room)?;
         let key = if self.header_line_reads_lisp(format) {
@@ -443,11 +412,11 @@ impl Vm {
         let first = out.runs.len();
         let ft = self.face_table(bar.table);
         out.push_band(band, if bar.right_text { "  " } else { "" }, plain, |n| ClickPiece::Band(HEADER_LINE_BAND, n), |name| bar.palette.resolve(self, ft, name));
-        if bar.look.is_some_and(|look| !look.active) {
-            for run in out.runs[first..].iter_mut().filter(|r| Some(r.face) != plain) { run.face = bar.palette.dimmed(run.face, plain); }
+        if let Some(look) = bar.look.filter(|look| !look.active) {
+            for run in out.runs[first..].iter_mut().filter(|r| Some(r.face) != plain) {
+                run.face = bar.palette.dimmed(run.face, plain, look.pane_dimmed);
+            }
         }
-        let rule = (!out.text.is_ascii() || out.text.len() > room).then(|| self.buffer_width_rule(bar.buffer)).transpose()?;
-        out.cap_segments(room, plain, rule.as_ref());
         Ok(())
     }
 
@@ -474,18 +443,27 @@ impl Vm {
                 && let Some(name) = self.sym_str(status) {
                 out.push_plain(&format!(":{name}"), dim);
             }
-        } else if let Some(s) = self.str_view(val) && !s.bytes().contains(&b'%') {
+        } else if let Some(Object::String(s)) = self.object_if(val)
+            && !s.properties.has_intervals() && !s.bytes().contains(&b'%') {
             let n = self.append_lisp_str(val, dim, bar, out)?;
             if n > 0 { out.clicks.push(ClickPiece::Plain(n)); }
         } else {
-            let key = (bar.window, bar.buffer.0, val.0, self.buffer_process_key(bar.buffer), self.mode_line_stamp(bar.buffer), self.gc.stats.collections);
+            let key = (bar.window, bar.buffer.0, val.0, self.buffer_process_key(bar.buffer), self.mode_line_stamp(bar.buffer),
+                       self.gc.stats.collections, bar.columns, bar.look.is_none_or(|look| look.active));
             let band = self.cached_band(&mut bar.slow.process, key, &mut bar.owner, &mut bar.buffer, bar.columns,
                 |vm, b| { let v = vm.bar_known(Known::ModeLineProcess, b)?; Ok(Some(vm.mode_line_form(v))) })?;
             let ft = self.face_table(bar.table);
             out.push_band(band, "", dim, |n| ClickPiece::Band(3, n), |name| bar.palette.resolve(self, ft, name));
         }
-        let rule = (!out.text.is_ascii() || out.text.len() > PROCESS_MAX).then(|| self.buffer_width_rule(bar.buffer)).transpose()?;
-        out.cap(PROCESS_MAX, dim, rule.as_ref());
+        if bar.right_text && !out.text.is_empty() && !out.text.starts_with(' ') {
+            out.text.insert(0, ' ');
+            out.clicks.insert(0, ClickPiece::Plain(1));
+            for r in &mut out.runs { r.bytes = r.bytes.start + 1..r.bytes.end + 1; }
+            if let Some(at) = &mut out.reserve { *at += 1; }
+        }
+        if bar.look.is_some_and(|look| !look.floating()) && out.text.contains(" · ") { return Ok(()); }
+        let rule = (!out.text.is_ascii() || out.text.len() > MAX_STATUS).then(|| self.buffer_width_rule(bar.buffer)).transpose()?;
+        out.cap(MAX_STATUS, dim, rule.as_ref());
         Ok(())
     }
 
@@ -758,7 +736,7 @@ impl Vm {
         let indicators = self.bar_indicators(owner, buf, text_height, need_pos, need_sel)?;
         let palette = self.bar_faces(state.faces.take(), table, face_key, state.look)?;
         let mut bar = Render {
-            owner, buffer: buf, window, columns, look: state.look, table, palette, slow: &mut state.slow, embedded, left: 0,
+            owner, buffer: buf, window, columns, look: state.look, table, palette, slow: &mut state.slow, embedded, used: 0,
             right_text: false, icons: &state.icons, indicators, rule: None,
         };
         let mut pieces = Vec::with_capacity(state.spec.len() + 2);
@@ -770,9 +748,14 @@ impl Vm {
             if floating && align { pieces.push(PieceOut::new(None, None)); continue; }
             right |= align;
             let piece = self.render_item(item, &mut bar)?;
-            if !right { bar.left += piece.width; }
+            if !align { bar.used += piece.width; }
             bar.right_text |= right && !align && !piece.text.trim().is_empty();
             pieces.push(piece);
+        }
+        if bar.look.is_some() && !floating && needs_fit(&pieces, columns) {
+            // Even an ASCII line can acquire a double-width ellipsis.
+            if bar.rule.is_none() { bar.rule = Some(self.buffer_width_rule(bar.buffer)?); }
+            fit(&mut pieces, columns, bar.rule.as_ref());
         }
         Ok((pieces, bar.palette))
     }

@@ -44,33 +44,64 @@
             (should-not (local-variable-p 'header-line-format)))
         (setq-default header-line-format saved)))))
 
-(ert-deftest romacs-view-keys-room-beside-status ()
-  ;; The 18-column tab floor, a full status, and the 24-column cap.
-  (should (= (romacs-view-keys--room 29 8 0) 0))
-  (should (= (romacs-view-keys--room 30 8 0) 0))
-  (should (= (romacs-view-keys--room 31 8 0) 1))
-  (should (= (romacs-view-keys--room 60 23 0) 5))
-  (should (= (romacs-view-keys--room 60 24 0) 4))
-  (should (= (romacs-view-keys--room 60 25 0) 4))
-  (should (= (romacs-view-keys--room 85 19 18) 4)))
+(ert-deftest romacs-view-keys-standalone-line-fits-its-window ()
+  (with-temp-buffer
+    (dired-mode)
+    (setq-local romacs-pane-header-return "C-c C-c back  ")
+    (cl-letf (((symbol-function 'window-header-line-height) (lambda () 25)))
+      (dolist (width '(32 41))
+        (cl-letf (((symbol-function 'window-width) (lambda () width)))
+          (let ((keys (romacs-view-keys--header)))
+            (should (string-suffix-p "? keys" keys))
+            (should (<= (string-width keys) width))
+            (when (= width 41) (should (string-search "rename" keys)))))))))
 
-(ert-deftest romacs-view-keys-compile-fits-beside-status ()
+(ert-deftest romacs-view-keys-compile-actions-follow-output ()
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((proc (make-pipe-process :name "build" :buffer (current-buffer)
+                                   :sentinel #'ignore :noquery t)))
+      (unwind-protect
+          (progn
+            (should-not (string-search "open" (romacs-view-keys--header)))
+            (should (string-search "C-c C-k stop" (romacs-view-keys--header)))
+            (compilation-filter proc "main.c:4:2: warning: missing return\n")
+            (should (string-search "open" (romacs-view-keys--header))))
+        (delete-process proc))
+      (should-not (string-search "stop" (romacs-view-keys--header)))
+      (should (string-search "again" (romacs-view-keys--header))))))
+
+(ert-deftest romacs-view-keys-grep-needs-a-match-to-edit ()
+  (require 'grep)
+  (with-temp-buffer
+    (grep-mode)
+    (should-not (string-search "edit" (romacs-view-keys--header)))
+    (let ((inhibit-read-only t))
+      (insert "main.c:4:return 0;\n")
+      (compilation--ensure-parse (point-max)))
+    (should (string-search "edit" (romacs-view-keys--header)))))
+
+(ert-deftest romacs-view-keys-gives-embedded-header-all-build-segments ()
+  ;; The renderer needs all the counts and keys to fit the actual tab.
   (save-window-excursion
-    (delete-other-windows)
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (compilation-mode)
-      (setq-local mode-line-process "1 error · 1 warning")
-      ;; Batch windows have no embedded header.
-      (cl-letf (((symbol-function 'window-header-line-height) (lambda () 0)))
-        (let* ((noninteractive nil)
-               (wide (format-mode-line header-line-format)))
-          (split-window-right 60)
-          (let ((narrow (format-mode-line header-line-format)))
-            (should (string-search "open" wide))
-            (should (string-suffix-p "? keys" wide))
-            (should (equal narrow "? keys"))
-            (should (< (string-width narrow) (string-width wide)))))))))
+      (let ((noninteractive nil) (compilation--start-time (float-time)) (inhibit-read-only t))
+        (insert "main.c:4:2: error: missing return\nmain.c:5:2: warning: unused\n")
+        (compilation-handle-exit 'exit 1 "failed")
+        (setq-local romacs-pane-header-return "C-c C-c back  ")
+        (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 31))
+                  ((symbol-function 'window-header-line-height) (lambda () 0)))
+          (should (equal (format-mode-line mode-line-process) "failed · 1 error · 1 warning"))
+          (let ((hints (format-mode-line header-line-format)))
+            (should (string-search "open" hints))
+            (should (string-search "again" hints))
+            (should (string-suffix-p "? keys" hints))
+            (let ((raw (romacs-view-keys--header)))
+              (should-not (get-text-property 0 'romacs-pane-reserve raw))
+              (should (get-text-property (string-search "? keys" raw) 'romacs-pane-reserve raw)))
+            (should (eq (get-text-property 0 'face hints) 'help-key-binding))))))))
 
 (ert-deftest romacs-view-keys-registered-commands-have-keys ()
   (dolist (library '(grep ibuffer bookmark flymake romacs-problems-list xref replace debug romacs-services-ui

@@ -54,6 +54,15 @@ store is not read yet and this turn cannot wait for it."
   (when-let* ((row (romacs-agent-index-one id)))
     (romacs-agent-store--row-of row)))
 
+(defun romacs-agent-link-check (id)
+  "Report a known session ID without restoring it.  A miss is inconclusive."
+  (when (or (romacs-agent-loaded id) (romacs-agent-index-one id)) 'found))
+
+(defun romacs-agent-link-title (id)
+  "Return the recorded title of ID without opening its chat."
+  (when-let* ((session (or (romacs-agent-loaded id) (romacs-agent-index-session id))))
+    (romacs-agent-title session)))
+
 (defvar romacs-agent-index-held nil
   "Bound non-nil, a window, a listing and a name are answered as the store
 was last read, never waiting; before the first read, they are unread.")

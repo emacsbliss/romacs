@@ -46,6 +46,11 @@ object still sorts: named as which-key names a binding to one."
                               (list (which-key--compute-binding 'find-file)))))
       (use-global-map old))))
 
+(ert-deftest romacs-popup-card-uses-the-theme-key-colour ()
+  (romacs-popup--key-spec)
+  (should (equal (face-foreground 'romacs-popup-key nil t)
+                 (romacs-popup-legible (face-foreground 'help-key-binding nil t)))))
+
 (ert-deftest romacs-popup-card-legible-on-the-glass ()
   "A caller's colour moved until it reads on the menus' glass at AA; one
 that reads already, or an unknown one, unchanged."

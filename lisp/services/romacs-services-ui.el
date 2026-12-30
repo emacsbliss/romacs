@@ -40,7 +40,7 @@
   :group 'romacs-service)
 
 (defface romacs-services-stopped
-  '((t :inherit shadow))
+  '((t :inherit romacs-ui-row-muted))
   "Face for stopped services in `romacs-services-mode'."
   :group 'romacs-service)
 
@@ -50,12 +50,12 @@
   :group 'romacs-service)
 
 (defface romacs-services-detail
-  '((t :inherit shadow))
+  '((t :inherit romacs-ui-row-muted))
   "Face for secondary detail columns in `romacs-services-mode'."
   :group 'romacs-service)
 
 (defface romacs-services-builtin
-  '((t :inherit shadow))
+  '((t :inherit romacs-ui-row-muted))
   "Face for the `built-in' label of daemons Romacs runs itself."
   :group 'romacs-service)
 
@@ -144,7 +144,7 @@ shows each as a read-only row, refreshed on each redraw.")
   (let* ((st (plist-get row :status))
          (pending (plist-get st :pending-count))
          (queued (plist-get st :queued-count)))
-    (propertize (if pending (format "%d/%d" pending queued) "-") 'face 'romacs-services-detail)))
+    (propertize (if pending (format "%d pending, %d queued" pending queued) "-") 'face 'romacs-services-detail)))
 
 (put 'romacs-services--cell-counts 'romacs-list-live t)
 
@@ -160,13 +160,14 @@ shows each as a read-only row, refreshed on each redraw.")
 
 (defun romacs-services--format-line (row width)
   "Render service ROW into a single line of WIDTH columns."
-  (romacs-list-cells
-   (list (cons #'romacs-services--cell-name 17)
-         (cons #'romacs-services--cell-phase 12)
-         (cons #'romacs-services--cell-version 14)
-         (cons #'romacs-services--cell-counts 6)
-         (cons #'romacs-services--cell-detail 'fill))
-   row width "  "))
+  (let ((compact (< width 88)))
+    (romacs-list-cells
+     (list (cons #'romacs-services--cell-name 17)
+           (cons #'romacs-services--cell-phase 12)
+           (cons #'romacs-services--cell-version (if compact 8 14))
+           (cons #'romacs-services--cell-counts 24)
+           (cons #'romacs-services--cell-detail 'fill))
+     row width "  ")))
 
 (defun romacs-services--live-p (rows)
   "Return non-nil if any row in ROWS is connecting or has active requests."

@@ -120,7 +120,7 @@ fn gnu_completion_reads_commands_files_and_buffers_through_icomplete() {
         // Fido completes with fzf: its first candidate is fzf's best.
         vm.eval_source("(progn (dolist (c '(xzqab zq-alpha-beta zqab-x)) (defalias c (lambda () (interactive) (setq fzf-probe-ran c))))
             (add-hook 'minibuffer-setup-hook (lambda () (add-hook 'post-command-hook
-              (lambda () (setq fzf-probe (list (completion--styles (completion--field-metadata (minibuffer-prompt-end))) (let ((l (completion-all-sorted-completions))) (list (nth 0 l) (nth 1 l) (nth 2 l))))))
+              (lambda () (setq fzf-probe (list (completion--styles (completion--field-metadata (minibuffer-prompt-end))) (cl-loop for l on (completion-all-sorted-completions) repeat 3 collect (car l)))))
               90 t))))").unwrap();
         attach(&mut vm, "zqab\n");
         let outcome = keys(&mut vm, &[(1 << 27) | 'x' as i64]);

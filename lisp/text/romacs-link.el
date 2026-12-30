@@ -11,6 +11,16 @@
 ;;; Code:
 
 (require 'subr-x)
+(autoload 'gnosis-card-target "gnosis-card")
+(autoload 'romacs-mail-link-target "romacs-mail-link")
+(autoload 'gnosis-card-open "gnosis-card")
+(autoload 'gnosis-card-check "gnosis-card")
+(autoload 'gnosis-card-title "gnosis-card")
+(autoload 'romacs-agent-link-open "romacs-agent-session")
+(autoload 'romacs-agent-link-title "romacs-agent-index")
+(autoload 'romacs-agent-link-check "romacs-agent-index")
+(autoload 'romacs-agent-research-follow "romacs-agent-research-view")
+(autoload 'romacs-mail-link-open "romacs-mail-link")
 (autoload 'gnosis-lecture-open "gnosis-lecture")
 (autoload 'gnosis-model-follow "gnosis-model-explore")
 (autoload 'gnosis-link-title "gnosis-links")
@@ -38,7 +48,11 @@
     ("gnosis-lecture" :open gnosis-lecture-open :title romacs-link-lecture-title
      :target romacs-link-lecture-file)
     ("gnosis-model" :open gnosis-model-follow :title romacs-link-model-resource
-     :target romacs-link-model-resource))
+     :target romacs-link-model-resource)
+    ("research" :open romacs-agent-research-follow)
+    ("agent" :open romacs-agent-link-open :title romacs-agent-link-title :check romacs-agent-link-check)
+    ("mail" :open romacs-mail-link-open :target romacs-mail-link-target)
+    ("card" :open gnosis-card-open :target gnosis-card-target :title gnosis-card-title :check gnosis-card-check))
   "Link operations by scheme.  A missing checker means unknown.")
 
 (defconst romacs-link-prefixes
@@ -49,6 +63,11 @@
   "Split LINK at its first colon into (TYPE . PATH), or return nil."
   (when-let* ((i (string-search ":" link)))
     (cons (downcase (substring link 0 i)) (substring link (1+ i)))))
+
+(defun romacs-link-path (type value)
+  "Return the path if VALUE is a TYPE link, nil for a bare argument."
+  (when-let* ((parts (and (stringp value) (romacs-link-split value))))
+    (and (equal (car parts) type) (cdr parts))))
 
 (defun romacs-link-operation (type operation)
   "Return TYPE's function for OPERATION, if any."

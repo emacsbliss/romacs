@@ -33,13 +33,38 @@
 (declare-function keymap-popup-previous-page "keymap-popup" ())
 (declare-function keymap-popup--prefix-argument "keymap-popup" ())
 
+(defun keymap-popup--alias-width (key)
+  "Return the display width of KEY, ranking named keys first."
+  (if (member key '("RET" "SPC" "DEL" "TAB")) 0 (string-width key)))
+
 (defun keymap-popup-alias-key (keys)
-  "Return one binding from KEYS that shows all its aliases in the popup.
+  "Show up to two of KEYS requiring the fewest keystrokes.
 Only the label changes.  The underlying map keeps every binding."
-  (let ((sorted (sort (copy-sequence keys) #'string-lessp)))
-    (if (cdr sorted)
-        (propertize (car sorted) 'keymap-popup-aliases (string-join sorted " "))
-      (car sorted))))
+  (if (not (cdr keys)) (car keys)
+    (let* ((strokes (lambda (key) (cl-count ?\s key)))
+           (fewest (seq-min (mapcar strokes keys)))
+           (short (seq-filter (lambda (key) (= (funcall strokes key) fewest)) keys))
+           (sorted (sort short (lambda (a b)
+                                 (let ((x (keymap-popup--alias-width a))
+                                       (y (keymap-popup--alias-width b)))
+                                   (if (= x y) (string-lessp a b) (< x y)))))))
+      (if (or (null (cdr sorted)) (seq-some (lambda (key) (string-suffix-p "/" key)) (seq-take sorted 2)))
+          (car sorted)
+        (propertize (car sorted) 'keymap-popup-aliases (seq-take sorted 2))))))
+
+(defun keymap-popup--compact-key (key)
+  "Compact display string for KEY (arrows and backtab shortened)."
+  (dolist (pair '(("<left>" . "←") ("<right>" . "→") ("<up>" . "↑")
+                  ("<down>" . "↓") ("<backtab>" . "S-TAB")))
+    (when (string-search (car pair) key)
+      (setq key (string-replace (car pair) (cdr pair) key))))
+  (propertize key 'face 'keymap-popup-key))
+
+(defun keymap-popup--display-key (key)
+  "Show KEY and its alternative, distinguishing the latter from a sequence."
+  (if-let* ((keys (get-text-property 0 'keymap-popup-aliases key)))
+      (mapconcat #'keymap-popup--compact-key keys (propertize " / " 'face 'romacs-popup-also))
+    (keymap-popup--compact-key key)))
 
 (defun keymap-popup--key-width (key)
   "Columns painted by KEY, including arrows wider than a cell."

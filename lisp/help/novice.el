@@ -39,20 +39,30 @@
   "Function to call to handle disabled commands.
 If nil, the feature is disabled, i.e., all commands work normally.")
 
+(defun disabled-command--prose (text)
+  "TEXT, its paragraphs each on one line, which a card fills (`rmc-prose').
+Lines that are indented, items or in columns stay as they are."
+  (let (lines joins)
+    (dolist (line (split-string text "\n"))
+      (let ((prose (not (string-match-p "\\`\\'\\|\\`[ \t|*-]\\|\t\\|[^.?!:] \\{2\\}" line))))
+        (if (and prose joins) (setcar lines (concat (car lines) " " line)) (push line lines))
+        (when prose (put-text-property 0 (length (car lines)) 'rmc-prose t (car lines)))
+        (setq joins prose)))
+    (string-join (nreverse lines) "\n")))
+
 (defun disabled-command--help (cmd keys)
   "What a question about the disabled CMD, invoked by KEYS, explains.
-What was asked for comes first, then why CMD is disabled or the first
-paragraph of its documentation."
+What KEYS, unless they name CMD, ran comes first, then why CMD is disabled
+or the first paragraph of its documentation."
   (concat
-   (if (string-prefix-p "M-x" (key-description keys))
-       (format "The command %s is disabled.\n\n" cmd)
-     (substitute-command-keys
-      (format "\\`%s' runs %s, which is disabled.\n\n" (key-description keys) cmd)))
+   (unless (string-prefix-p "M-x" (key-description keys))
+     (substitute-command-keys (format "\\`%s' runs %s.\n\n" (key-description keys) cmd)))
    (if (stringp (get cmd 'disabled))
-       (get cmd 'disabled)
+       (disabled-command--prose (get cmd 'disabled))
      (concat
       "It is disabled because new users often find it confusing.\n\n"
-      (car (split-string (or (ignore-errors (documentation cmd)) "Not documented.") "\n\n"))))))
+      (disabled-command--prose
+       (car (split-string (or (ignore-errors (documentation cmd)) "Not documented.") "\n\n")))))))
 
 ;; It is ok here to assume that this-command is a symbol
 ;; because we won't get called otherwise.
@@ -61,11 +71,11 @@ paragraph of its documentation."
   (let* ((cmd (or cmd this-command))
          (keys (or keys (this-command-keys)))
          (help-string (disabled-command--help cmd keys))
-         (char (car (read-multiple-choice "Use this command?"
-                                          '((?n "no" "leave it disabled")
-                                            (?y "yes" "enable it, and never ask again")
-                                            (?\s "only once" "use it this once, and leave it disabled")
-                                            (?! "use and enable all" "use it, and enable all disabled commands this session"))
+         (char (car (read-multiple-choice (format "%s is disabled. Use it?" cmd)
+                                          '((?n "no" "Leave it disabled")
+                                            (?y "yes" "Enable it, and never ask again")
+                                            (?\s "once" "Use it this once, and leave it disabled")
+                                            (?! "enable all" "Use it, and enable all disabled commands this session"))
                                           help-string
                                           "*Disabled Command*"))))
     (pcase char

@@ -191,7 +191,7 @@ function returning a keymap, or a lazy `(FEATURE . SYMBOL)' pair."
          (clean (replace-regexp-in-string "\\`ctl-x-" "" clean))
          (words (romacs-mode-menu--strip-mode-prefix
                  (split-string clean "-" t) mode))
-         (joined (mapconcat #'identity words " ")))
+         (joined (mapconcat (lambda (w) (if (equal w "prev") "previous" w)) words " ")))
     (if (string-empty-p joined) name
       (concat (upcase (substring joined 0 1)) (substring joined 1)))))
 
@@ -226,13 +226,9 @@ function returning a keymap, or a lazy `(FEATURE . SYMBOL)' pair."
 
 (defun romacs-mode-menu--event-typed-p (event)
   "Return non-nil when keymap EVENT is a keyboard event."
-  (cond
-   ((integerp event) t)
-   ((consp event) (and (integerp (car event)) (integerp (cdr event))))
-   ((symbolp event)
-    (and (not (memq event romacs-mode-menu--ignored-events))
-         (not (string-match-p "mouse\\|wheel\\|drag\\|touch"
-                              (symbol-name event)))))))
+  (or (integerp event)
+      (and (symbolp event) (not (memq event romacs-mode-menu--ignored-events))
+           (not (string-match-p "mouse\\|wheel\\|drag\\|touch" (symbol-name event))))))
 
 (defun romacs-mode-menu--effective-binding (binding)
   "Unwrap a `menu-item' BINDING to its real command or keymap."
@@ -248,7 +244,6 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
      (lambda (event binding)
        (let ((eff (romacs-mode-menu--effective-binding binding)))
          (when (and eff (romacs-mode-menu--event-typed-p event)
-                    (not (consp event))
                     (not (memq eff romacs-mode-menu--ignored-commands)))
            (let* ((vec (if prefix (vconcat prefix (vector event)) (vector event)))
                   (key-str (key-description vec)))
@@ -261,19 +256,12 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
                  (setq out (nconc (nreverse (romacs-mode-menu--collect-entries
                                              eff (vector event)))
                                   out)))
-                ((keymapp eff)
-                 (push (list key-str (romacs-mode-menu--binding-label binding major-mode)
-                             t 'submenus eff)
-                       out))
-                ((commandp eff)
-                 (let ((bucket (cond
-                                ((and prefix (eql (aref prefix 0) ?\C-c)) 'mode)
-                                (prefix 'keys)
-                                ((and (integerp event) (>= event ?\s) (< event 127))
-                                 'actions)
-                                (t 'keys))))
+                ((or (keymapp eff) (commandp eff))
+                 (let ((bucket (cond ((keymapp eff) 'submenus)
+                                     ((and prefix (eql (aref prefix 0) ?\C-c)) 'mode)
+                                     (t 'commands))))
                    (push (list key-str (romacs-mode-menu--binding-label binding major-mode)
-                               nil bucket eff)
+                               (eq bucket 'submenus) bucket eff)
                          out)))))))))
      map)
     (nreverse out)))
@@ -284,17 +272,29 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
     (tabulated-list-narrow-current-column . "Narrow column")
     (revert-buffer . "Refresh") (quit-window . "Close") (describe-mode . "Describe mode")))
 
+(defun romacs-mode-menu--motion-p (command)
+  "Recognize directional commands, excluding edits like backward deletion."
+  (when (symbolp command)
+    (let ((words (romacs-mode-menu--strip-mode-prefix
+                  (split-string (symbol-name command) "-" t) major-mode)))
+      (and (member (car words) '("previous" "prev" "next" "forward" "backward"))
+           (not (member (cadr words) '("delete" "kill")))))))
+
 (defun romacs-mode-menu--group-entries (entries)
   "Group aliases by command, keeping the real key for dispatch."
-  (let (out)
-    (dolist (group (seq-group-by (lambda (entry) (nth 4 entry)) entries))
-      (let* ((keys (mapcar #'car (cdr group)))
-             (item (cadr group))
+  ;; `seq-group-by' orders groups by their last occurrence.  Walk backwards
+  ;; so the first binding determines each command's position.
+  (let (out motion)
+    (dolist (group (seq-group-by (lambda (entry) (nth 4 entry)) (reverse entries)))
+      (let* ((key (keymap-popup-alias-key (mapcar #'car (cdr group))))
+             (item (assoc key (cdr group)))
              (label (alist-get (car group) romacs-mode-menu--list-labels)))
-        (setcar item (keymap-popup-alias-key keys))
+        (setcar item key)
         (when label (setf (nth 1 item) label (nth 3 item) 'list))
-        (push item out)))
-    (nreverse out)))
+        (if (and (eq (nth 3 item) 'commands) (romacs-mode-menu--motion-p (car group)))
+            (push item motion)
+          (push item out))))
+    (nconc out motion)))
 
 (defun romacs-mode-menu--bucket-specs (entries bucket title)
   "Build `keymap-popup-attach' specs for BUCKET entries under TITLE."
@@ -307,9 +307,8 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
   "Build a grouped menu from MAP or the current buffer's local map."
   (let* ((local (or map (current-local-map) (current-global-map)))
          (entries (romacs-mode-menu--group-entries (romacs-mode-menu--collect-entries local)))
-         (specs (append (romacs-mode-menu--bucket-specs entries 'actions "Actions")
-                        (romacs-mode-menu--bucket-specs entries 'mode "Mode (C-c)")
-                        (romacs-mode-menu--bucket-specs entries 'keys "Keys")
+         (specs (append (romacs-mode-menu--bucket-specs entries 'commands "Commands")
+                        (romacs-mode-menu--bucket-specs entries 'mode "Mode")
                         (romacs-mode-menu--bucket-specs entries 'submenus "Submenus")
                         (romacs-mode-menu--bucket-specs entries 'list "List")))
          (map (make-sparse-keymap))
@@ -459,7 +458,7 @@ is enabled."
          (width (keymap-popup--key-width shown))
          (kw (max key-width width))
          (lead (make-string (- kw width) ?\s))
-         (key-str (concat lead (propertize shown 'face 'keymap-popup-key)
+         (key-str (concat lead shown
                           (propertize "  " 'romacs-grid-align (+ 4 kw))))
          (text (if prefix-p
                    (propertize (concat label " ›") 'face 'keymap-popup-submenu)
@@ -735,6 +734,7 @@ live replacements for any curated entry shadowed by a different command."
                 (bash-ts-mode . (romacs-menus-editing . romacs-menus-sh-map))
                 (romacs-browser-mode . (romacs-browser-mode . romacs-browser-mode-map))
                 (image-mode . (romacs-menus-tools . image-mode-map))
+                (xref--xref-buffer-mode . (romacs-menus-views . romacs-menus-views-xref))
                 (proced-mode . (romacs-menus-views . romacs-menus-views-proced))
                 (bookmark-bmenu-mode . (romacs-menus-views . romacs-menus-views-bookmarks))
                 (flymake-project-diagnostics-mode . (romacs-menus-views . romacs-menus-views-problems))

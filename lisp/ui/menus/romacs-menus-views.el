@@ -1,4 +1,4 @@
-;;; romacs-menus-views.el --- Menus for column views  -*- lexical-binding: t; -*-
+;;; romacs-menus-views.el --- Menus for list views  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
@@ -25,6 +25,27 @@
           (push label specs))))
     (keymap-popup-attach map (nreverse specs) :description title :exit-key "C-g" :flow t)))
 
+(defun romacs-menus-views-xref ()
+  "Return the current cross-reference list's menu."
+  (romacs-menus-views--map
+   "Xref"
+   '(:group "Results"
+     xref-goto-xref "Open match"
+     xref-show-location-at-point "Preview"
+     xref-quit-and-goto-xref "Open and close"
+     xref-query-replace-in-results "Replace in matches"
+     xref-change-to-xref-edit-mode "Edit matches"
+     :group "Navigate"
+     xref-next-line "Next match"
+     xref-prev-line "Previous match"
+     xref-next-group "Next group"
+     xref-prev-group "Previous group"
+     xref-quit-and-pop-marker-stack "Go back and close"
+     :group "List"
+     revert-buffer "Refresh matches"
+     describe-mode "Describe mode"
+     quit-window "Close")))
+
 (defun romacs-menus-views-proced ()
   "Return the current process list's menu."
   (romacs-menus-views--map
@@ -33,7 +54,6 @@
      proced-send-signal "Send signal"
      proced-renice "Change priority"
      proced-omit-processes "Hide processes"
-     revert-buffer "Refresh processes"
      :group "Mark"
      proced-mark "Mark process"
      proced-mark-all "Mark all"
@@ -56,7 +76,10 @@
      proced-sort-start "Sort by start time"
      proced-sort-time "Sort by CPU time"
      proced-sort-user "Sort by user"
-     proced-sort-interactive "Choose sort field")))
+     proced-sort-interactive "Choose sort field"
+     :group "List"
+     revert-buffer "Refresh processes"
+     quit-window "Close")))
 
 (defun romacs-menus-views-bookmarks ()
   "Return the current bookmark list's menu."
@@ -95,7 +118,8 @@
      tabulated-list-sort "Sort by column"
      tabulated-list-widen-current-column "Widen column"
      tabulated-list-narrow-current-column "Narrow column"
-     revert-buffer "Refresh list")))
+     revert-buffer "Refresh list"
+     quit-window "Close")))
 
 (defun romacs-menus-views-problems ()
   "Return the project diagnostics menu."
@@ -111,7 +135,8 @@
      tabulated-list-sort "Sort by column"
      tabulated-list-widen-current-column "Widen column"
      tabulated-list-narrow-current-column "Narrow column"
-     revert-buffer "Refresh problems")))
+     revert-buffer "Refresh problems"
+     quit-window "Close")))
 
 (provide 'romacs-menus-views)
 ;;; romacs-menus-views.el ends here
