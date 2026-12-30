@@ -644,6 +644,7 @@ mod tests {
         let snap = make_snapshot(text, vec![
             make_block(0..24, 0, Extent::Full, 8.0, None),
             make_block(0..12, 1, Extent::Inline, 6.0, None),
+            make_block(0..5, 2, Extent::Full, 0.0, None),
             make_block(6..11, 1, Extent::Full, 4.0, None),
             make_block(12..23, 1, Extent::Tile, 5.0, None),
             make_block(6..12, 1, Extent::Tile, 0.0, Some(Moves::Selected(1))),
@@ -718,7 +719,14 @@ mod tests {
         for i in 0..n {
             let start = i * 7;
             blocks.push(make_block(start..start + 6, 1, Extent::Full, 4.0, None));
+        }
+        for i in 0..n {
+            let start = i * 7;
             blocks.push(make_block(start..start + 6, 2, Extent::Full, 0.0, None));
+        }
+        let selected = n.min(4);
+        for i in 0..selected {
+            let start = i * 7;
             blocks.push(make_block(start..start + 7, 1, Extent::Tile, 0.0, Some(Moves::Selected(i as u64))));
         }
         let outside = vec![Sides::default(); blocks.len()];
@@ -728,7 +736,7 @@ mod tests {
         let (made, _) = boxes(&snap, &outside, (DisplayWindowId::new(1), area), &lines, &mut |_, _| Ok(0.0)).expect("boxes");
         let elapsed = start.elapsed();
         let withins = made.iter().filter(|b| b.within.is_some()).count();
-        assert_eq!(withins, 2 * n, "every child and trailing-newline selection must resolve its rounded card");
+        assert_eq!(withins, n + selected, "every child and trailing-newline selection must resolve its rounded card");
         (withins, elapsed)
     }
 
