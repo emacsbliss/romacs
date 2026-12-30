@@ -4,8 +4,9 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Prepare instructions and options for a harness. Encode messages, check
-;; and read their images. Write editor events to romacs.jsonl.
+;; Prepare instructions, extra MCP servers and options for a harness.
+;; Encode messages, check and read their images. Write editor events to
+;; romacs.jsonl.
 
 ;;; Code:
 (require 'cl-lib)
@@ -42,6 +43,45 @@ its brief."
              (cons romacs-agent--runtime-note
                    (seq-filter #'stringp (romacs-agent--directory-extras session :note)))
              "\n\n"))
+
+(defun romacs-agent--extra-mcp-env (env session-id)
+  "Return ENV with `ROMACS_AGENT_SESSION' set to SESSION-ID, or ENV.
+When SESSION-ID is a non-empty string, return a fresh alist preserving
+other entries' order, dropping any `ROMACS_AGENT_SESSION' entry and
+appending (\"ROMACS_AGENT_SESSION\" . SESSION-ID) at the end."
+  (if (and (stringp session-id) (not (string-empty-p session-id)))
+      (append (cl-remove "ROMACS_AGENT_SESSION" env :key #'car :test #'equal)
+              (list (cons "ROMACS_AGENT_SESSION" session-id)))
+    env))
+
+(defun romacs-agent--extra-mcp-servers (session)
+  "`romacs-agent-extra-mcp-servers', then the servers SESSION's directory
+calls for (`romacs-agent-directory-functions'), as (NAME COMMAND ARGS ENV),
+each part checked: the ones not of its shape, one named romacs, and a
+second of one name left out.  When SESSION has a non-empty id, each
+server's ENV is returned as a fresh alist with any `ROMACS_AGENT_SESSION'
+entry replaced by (\"ROMACS_AGENT_SESSION\" . ID) at the end."
+  (let ((session-id (and (romacs-agent-p session) (romacs-agent-id session)))
+        (seen (make-hash-table :test #'equal))
+        servers)
+    (dolist (entry (append romacs-agent-extra-mcp-servers
+                           (apply #'append (seq-filter #'proper-list-p
+                                                       (romacs-agent--directory-extras session :mcp-servers))))
+                   (nreverse servers))
+      (let* ((name (car-safe entry)) (spec (cdr-safe entry))
+             (command (and (proper-list-p spec) (plist-get spec :command)))
+             (args (and (proper-list-p spec) (plist-get spec :args)))
+             (env (and (proper-list-p spec) (plist-get spec :env))))
+        (when (and (stringp name) (string-match-p "\\`[A-Za-z0-9_-]+\\'" name) (not (equal name "romacs"))
+                   (not (gethash name seen))
+                   (stringp command) (proper-list-p args) (cl-every #'stringp args)
+                   (proper-list-p env)
+                   (cl-every (lambda (pair)
+                               (and (consp pair) (stringp (car pair)) (stringp (cdr pair))
+                                    (string-match-p "\\`[A-Za-z_][A-Za-z0-9_]*\\'" (car pair))))
+                             env))
+          (puthash name t seen)
+          (push (list name command args (romacs-agent--extra-mcp-env env session-id)) servers))))))
 
 (defun romacs-agent--option-words (session model-flag effort-flag)
   "SESSION's model and effort as MODEL-FLAG and EFFORT-FLAG words."

@@ -73,6 +73,7 @@ and, unless BRIEF, its workers (`romacs-agent-task-read--worker')."
      "stateKey" (romacs-agent-task-read--name (romacs-agent-summary-state-key summary))
      "activity" (romacs-agent-task-read--name (romacs-agent-summary-activity summary))
      "activeTool" (romacs-agent-task-read--name (romacs-agent-summary-active-tool summary))
+     "turnConfirmed" (funcall null (romacs-agent-summary-turn-confirmed summary))
      "turnStartedAt" (funcall null (romacs-agent-summary-turn-start summary))
      "lastActivityAt" (funcall null (romacs-agent-summary-last-time summary))
      "watchUnit" (romacs-agent-task-read--name (romacs-agent-summary-watch-unit summary))
