@@ -257,7 +257,9 @@ That it is, or no more, is said first, and laid out if its room changed then."
         (let ((at (if (rmc--nameless-p choices) (minibuffer-prompt-end) (max (point-min) (1- (minibuffer-prompt-end))))))
           (setq over (make-overlay (point-min) at) end (make-overlay at (point-max) nil nil t)))
         (overlay-put over 'invisible t)
-        (dolist (overlay (list over end)) (overlay-put overlay 'evaporate t)))
+        (dolist (overlay (list over end)) (overlay-put overlay 'evaporate t))
+        ;; A Chinese question has wide blanks, no mistyped ones to mark.
+        (with-current-buffer (overlay-buffer over) (setq-local nobreak-char-display nil)))
       (when (and over (overlay-buffer over))
         (with-current-buffer (overlay-buffer over)
           (unless (memq how '(nil same)) (setq now how))

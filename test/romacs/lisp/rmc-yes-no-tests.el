@@ -163,3 +163,19 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
 
 (provide 'rmc-yes-no-tests)
 ;;; rmc-yes-no-tests.el ends here
+;; Red when the wide blanks of a Chinese question are marked as if mistyped.
+(ert-deftest rmc-question-draws-its-text-in-its-own-colour ()
+  (let ((marks (lambda () (mapcar (lambda (buffer) (buffer-local-value 'nobreak-char-display buffer))
+                                  `(,@(and (minibufferp) (list (current-buffer))) ,@(mapcar #'car romacs-layer--toasts)
+                                    ,@(seq-filter (lambda (buffer) (buffer-local-value 'rmc--card buffer)) (buffer-list))))))
+        (map (current-global-map)) (question "文件　已改动？") (noninteractive nil) (rmc-tests--rows 60) (help-form "帮助　文字") said)
+    (define-key map [f9] (lambda () (interactive) (setq said (funcall marks))))
+    (unwind-protect
+        (let ((rmc-tests--asker #'y-or-n-p))
+          (rmc-tests--ask-wide [?\C-h f9 ?n] question)
+          (should (equal said '(nil nil))))
+      (define-key map [f9] nil))
+    (should-not (buffer-local-value 'nobreak-char-display (romacs-layer--toast-buffer)))
+    ;; In a plain prompt they are still marked: what is typed there can be a mistake.
+    (should (default-value 'nobreak-char-display))))
+

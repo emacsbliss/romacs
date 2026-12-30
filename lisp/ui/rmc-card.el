@@ -568,7 +568,7 @@ SAY are as in `rmc--card'."
   (with-current-buffer buffer
     (unless rmc--card
       ;; One colour for the keys of a floater, those in a caller's text too.
-      (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t
+      (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t nobreak-char-display nil
                   face-remapping-alist '((help-key-binding romacs-popup-key)))
       (add-hook 'kill-buffer-hook (lambda () (rmc--hide-card buffer)) nil t))
     (setq rmc--card (list help key (cond ((not (romacs-popup-kind-p 'card buffer)) 0)
