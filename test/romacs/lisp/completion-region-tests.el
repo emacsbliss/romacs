@@ -234,6 +234,29 @@
       (should (< (plist-get (cdr shown) :columns) width))
       (should (< (plist-get (cdr shown) :columns) 20)))))
 
+(ert-deftest romacs-capf-late-row-text ()
+  (romacs-capf-tests--with-source
+    (let ((note "x") label)
+      (insert "$ n")
+      (setq completion-at-point-functions
+            (list (lambda ()
+                    (list (1- (point)) (point) '("n0" "n1")
+                          :affixation-function
+                          (lambda (names)
+                            (mapcar (lambda (s)
+                                      (list (if label (propertize s 'display label) s) "" note))
+                                    names))))))
+      (execute-kbd-macro (kbd "C-M-i"))
+      (should (string-search "n0  x" (with-current-buffer (car shown) (buffer-string))))
+      (setq note "a useful description")
+      (save-excursion (goto-char 1) (insert "output\n"))
+      (timer-event-handler completion-region--timer)
+      (should (string-search "n0  a useful description" (with-current-buffer (car shown) (buffer-string))))
+      (setq label "new label")
+      (save-excursion (goto-char 1) (insert "more\n"))
+      (timer-event-handler completion-region--timer)
+      (should (string-search "new label  a useful description" (with-current-buffer (car shown) (buffer-string)))))))
+
 (ert-deftest romacs-capf-short-notes-fit ()
   (romacs-capf-tests--with-source
     (insert "a")
