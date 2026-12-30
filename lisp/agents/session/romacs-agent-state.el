@@ -285,7 +285,7 @@ this one, given to its parent."
              (or (romacs-agent-queue session) (romacs-agent-pending-selection session))
              (not (romacs-agent--per-turn-p session))
              (process-live-p (romacs-agent-connection session)))
-    (run-at-time 0 nil romacs-agent--settle-function session)))
+    (funcall romacs-agent--settle-function session 'later)))
 
 (defun romacs-agent--sign-in-seen (session event)
   "A live turn end (EVENT) says whether the instance SESSION's run was
