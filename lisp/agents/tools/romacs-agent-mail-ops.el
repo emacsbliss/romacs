@@ -566,11 +566,24 @@ RELEASE is called when DRAFT-BUF may be sent again."
            (romacs-agent-mail--sent result encoded (or owned-buf draft-buf) resolve)))
        admit))))
 
+(defun romacs-agent-mail--draft-to-send (arguments)
+  "The name of the draft that ARGUMENTS have sent, or nil when they compose.
+A draft says itself what goes to whom: one given blank, or with anything
+that composes, is refused."
+  (romacs-agent-mail--refuse-blank arguments '("draft"))
+  (when-let* ((draft (romacs-agent-mail--nonempty-arg arguments "draft")))
+    (let ((more (cl-loop for key being the hash-keys of arguments
+                         when (and (romacs-mcp-arg arguments key) (not (member key '("draft" "dry_run" "instance"))))
+                         collect key)))
+      (when more
+        (user-error "The draft %S is sent as it is, not with %s: update it with mail_draft, or leave draft out; nothing was sent"
+                    draft (string-join more ", "))))
+    draft))
+
 (defun romacs-agent-mail--send (arguments)
   "Send a draft buffer or compose/reply/forward and send through `romacs-mail'."
   (require 'romacs-mail-send)
-  (romacs-agent-mail--refuse-blank arguments '("draft"))
-  (let* ((draft-name (romacs-agent-mail--nonempty-arg arguments "draft"))
+  (let* ((draft-name (romacs-agent-mail--draft-to-send arguments))
          (mode (or (romacs-mcp-arg arguments "mode") "compose"))
          (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t))
          (dispatched nil) (claimed nil)
