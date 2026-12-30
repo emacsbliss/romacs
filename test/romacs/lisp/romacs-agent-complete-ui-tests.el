@@ -25,6 +25,21 @@
                    ((symbol-function 'romacs-agent-complete-accept) (lambda (row) (push (car row) accepted))))
            (unwind-protect (progn ,@body) (romacs-capf-cancel)))))))
 
+(ert-deftest romacs-agent-complete-ui-cached-choice ()
+  (dolist (kept '(nil t))
+    (romacs-agent-complete-ui-tests--draft
+      (setq rows '(("@zqx1" "file") ("@zqx2" "file")))
+      (execute-kbd-macro "@zqx")
+      (should (equal (car (romacs-capf--candidate)) "@zqx1"))
+      (setq rows (list '("@zqx2" "file") (list (if kept "@zqx1" "@zqx3") "file")))
+      (romacs-agent-complete-refresh)
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal accepted (when kept '("@zqx1"))))
+      (unless kept
+        (should (equal (buffer-string) "@zqx"))
+        (execute-kbd-macro (kbd "RET"))
+        (should (equal (buffer-string) "@zqx\n"))))))
+
 (ert-deftest romacs-agent-complete-ui-font-change ()
   (cl-letf (((symbol-function 'frame-pixel-width) (lambda (&rest _) 820))
             ((symbol-function 'frame-char-width) (lambda (&rest _) 10))

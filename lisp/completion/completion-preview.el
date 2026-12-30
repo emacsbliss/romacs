@@ -411,6 +411,7 @@ Completion Preview mode avoids updating the preview after these commands.")
                  completion-preview-overlay-priority)
     (overlay-put completion-preview--overlay 'window (selected-window)))
   (add-text-properties 0 1 '(cursor 1) string)
+  (overlay-put completion-preview--overlay 'revision (buffer-chars-modified-tick))
   (overlay-put completion-preview--overlay 'after-string string)
   (mapc #'face-remap-remove-relative completion-preview--face-remap-cookie-jar)
   (setq completion-preview--face-remap-cookie-jar
@@ -597,13 +598,7 @@ suggested candidate remains a valid completion for the text at
 point.  If so, update the preview according the new text at
 point, otherwise hide it."
   (when completion-preview-active-mode
-    ;; We were already showing a preview before this command, so we
-    ;; check if the text before point is still a prefix of the
-    ;; candidate that the preview suggested, and if so we first update
-    ;; existing preview according to the changes made by this command,
-    ;; and only then try to get a new candidate.  This ensures that we
-    ;; never display a stale preview and that the preview doesn't
-    ;; flicker, even with slow completion backends.
+    ;; Keep a matching prefix visible while waiting for the new candidate.
     (let* ((beg (completion-preview--get 'completion-preview-beg))
            (end (max (point) (overlay-start completion-preview--overlay)))
            (sufs (completion-preview--get 'completion-preview-suffixes))
@@ -661,6 +656,10 @@ point, otherwise hide it."
 
 (defun completion-preview--barf-if-no-preview ()
   "Signal a `user-error' if completion preview is not active."
+  (when (and completion-preview-active-mode
+             (not (eql (completion-preview--get 'revision) (buffer-chars-modified-tick))))
+    ;; Both the insertion point and the provider's edits belong to the old text.
+    (completion-preview-active-mode -1))
   (unless completion-preview-active-mode
     (user-error "No current completion preview")))
 
@@ -836,6 +835,7 @@ If N is negative, cycle -N candidates backward.  Interactively, N is the
 prefix argument and defaults to 1."
   (interactive "p" completion-preview-active-mode)
   (when completion-preview-active-mode
+    (completion-preview--barf-if-no-preview)
     (let* ((beg (completion-preview--get 'completion-preview-beg))
            (end (completion-preview--get 'completion-preview-end))
            (all (completion-preview--get 'completion-preview-suffixes))

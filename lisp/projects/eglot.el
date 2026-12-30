@@ -3914,6 +3914,15 @@ for which LSP on-type-formatting should be requested."
 (add-to-list 'completion-category-defaults '(eglot-capf (styles eglot--dumb-flex)))
 (add-to-list 'completion-styles-alist '(eglot--dumb-flex eglot--dumb-tryc eglot--dumb-allc))
 
+(defun eglot--completion-request (server method params &rest options)
+  "Discard replies whose edit ranges refer to an earlier revision."
+  (let* ((tick (buffer-chars-modified-tick))
+         (reply (apply #'eglot--request server method params options)))
+    (if (= tick (buffer-chars-modified-tick)) reply
+      (when (and (eq method :completionItem/resolve) (not (plist-get options :cancel-on-input)))
+        (message "Eglot skipped completion edits because the buffer changed"))
+      nil)))
+
 (cl-defun eglot-completion-at-point (&aux completion-capability)
   "Eglot's `completion-at-point' function."
   ;; Commit logs for this function help understand what's going on.
@@ -3936,10 +3945,8 @@ for which LSP on-type-formatting should be requested."
                             :sortText))))
          (proxies ()
            (if (listp local-cache) local-cache
-             (let* ((resp (eglot--request server
-                                          :textDocument/completion
-                                          (eglot--CompletionParams)
-                                          :cancel-on-input t))
+             (let* ((resp (eglot--completion-request server :textDocument/completion
+                                                     (eglot--CompletionParams) :cancel-on-input t))
                     (items (append
                             (if (vectorp resp) resp (plist-get resp :items))
                             nil))
@@ -3982,10 +3989,9 @@ for which LSP on-type-formatting should be requested."
                      (if (and (eglot-server-capable :completionProvider
                                                     :resolveProvider)
                               (plist-get lsp-comp :data))
-                         (eglot--request server :completionItem/resolve
-                                         lsp-comp :cancel-on-input
-                                         (not dont-cancel-on-input)
-                                         :immediate t)
+                         (eglot--completion-request server :completionItem/resolve lsp-comp
+                                                    :cancel-on-input (not dont-cancel-on-input)
+                                                    :immediate t)
                        lsp-comp)))))
       (when (and (consp eglot--capf-session)
                  (= (car bounds) (car (nth 0 eglot--capf-session)))
@@ -4084,61 +4090,52 @@ for which LSP on-type-formatting should be requested."
        (lambda (proxy status)
          (eglot--capf-session-flush)
          (when (memq status '(finished exact))
-           ;; To assist in using this whole `completion-at-point'
-           ;; function inside `completion-in-region', ensure the exit
-           ;; function runs in the buffer where the completion was
-           ;; triggered from.  This should probably be in Emacs itself.
-           ;; (github#505)
+           ;; Apply completion edits in the source buffer even from a minibuffer (github#505).
            (with-current-buffer (if (minibufferp)
                                     (window-buffer (minibuffer-selected-window))
                                   (current-buffer))
-             (eglot--dbind ((CompletionItem) insertTextFormat
-                            insertText textEdit additionalTextEdits label)
-                 (ensure-resolved
-                  (or (get-text-property 0 'eglot--lsp-item proxy)
-                      ;; When selecting from the *Completions*
-                      ;; buffer, `proxy' won't have any properties.
-                      ;; A lookup should fix that (github#148)
-                      (get-text-property
-                       0 'eglot--lsp-item
-                       (cl-find proxy (proxies) :test #'string=)))
-                  ;; Be sure to pass non-nil here since we don't want
-                  ;; any quick typing after the soon-to-be-undone
-                  ;; insertion to potentially cancel an essential
-                  ;; resolution request (github#1474).
-                  'dont-cancel-on-input)
-               (let* ((snippet-fn (and (eql insertTextFormat 2)
-                                       (eglot--snippet-expansion-fn)))
-                      (apply-edit
-                       (lambda (range text)
-                         (pcase-let ((`(,beg . ,end)
-                                      (eglot-range-region range)))
-                           (delete-region beg end)
-                           (goto-char beg)
-                           (funcall (or snippet-fn #'insert) text)))))
-                 (cond (textEdit
-                        ;; Revert buffer back to state when the edit
-                        ;; was obtained from server. If a `proxy'
-                        ;; "bar" was obtained from a buffer with
-                        ;; "foo.b", the LSP edit applies to that
-                        ;; state, _not_ the current "foo.bar".
-                        (delete-region orig-pos (point))
-                        (insert (substring bounds-string (- orig-pos (car bounds))))
-                        (eglot--dcase textEdit
-                          (((TextEdit) range newText)
-                           (funcall apply-edit range newText))
-                          (((InsertReplaceEdit) newText replace)
-                           (funcall apply-edit replace newText))))
-                       (snippet-fn
-                        ;; A snippet should be inserted, but using plain
-                        ;; `insertText'.  This requires us to delete the
-                        ;; whole completion, since `insertText' is the full
-                        ;; completion's text.
-                        (delete-region (- (point) (length proxy)) (point))
-                        (funcall snippet-fn (or insertText label))))
-                 (when (cl-plusp (length additionalTextEdits))
-                   (eglot--apply-text-edits additionalTextEdits)))
-               (eglot--signal-textDocument/didChange)))))))))
+             ;; *Completions* may have stripped the item's properties.
+             ;; Resolve even with input pending, but never undo the plain
+             ;; insertion to apply an edit invalidated during the wait.
+             (when-let* ((item (or (get-text-property 0 'eglot--lsp-item proxy)
+                                   (when-let* ((match (cl-find proxy (proxies) :test #'string=)))
+                                     (get-text-property 0 'eglot--lsp-item match))))
+                         (reply (ensure-resolved item 'dont-cancel-on-input)))
+               (eglot--dbind ((CompletionItem) insertTextFormat
+                              insertText textEdit additionalTextEdits label)
+                   reply
+                 (let* ((snippet-fn (and (eql insertTextFormat 2)
+                                         (eglot--snippet-expansion-fn)))
+                        (apply-edit
+                         (lambda (range text)
+                           (pcase-let ((`(,beg . ,end)
+                                        (eglot-range-region range)))
+                             (delete-region beg end)
+                             (goto-char beg)
+                             (funcall (or snippet-fn #'insert) text)))))
+                   (cond (textEdit
+                          ;; Revert buffer back to state when the edit
+                          ;; was obtained from server. If a `proxy'
+                          ;; "bar" was obtained from a buffer with
+                          ;; "foo.b", the LSP edit applies to that
+                          ;; state, _not_ the current "foo.bar".
+                          (delete-region orig-pos (point))
+                          (insert (substring bounds-string (- orig-pos (car bounds))))
+                          (eglot--dcase textEdit
+                            (((TextEdit) range newText)
+                             (funcall apply-edit range newText))
+                            (((InsertReplaceEdit) newText replace)
+                             (funcall apply-edit replace newText))))
+                         (snippet-fn
+                          ;; A snippet should be inserted, but using plain
+                          ;; `insertText'.  This requires us to delete the
+                          ;; whole completion, since `insertText' is the full
+                          ;; completion's text.
+                          (delete-region (- (point) (length proxy)) (point))
+                          (funcall snippet-fn (or insertText label))))
+                   (when (cl-plusp (length additionalTextEdits))
+                     (eglot--apply-text-edits additionalTextEdits))))
+             (eglot--signal-textDocument/didChange)))))))))
 
 
 ;;; Eldoc integration

@@ -83,12 +83,12 @@ the name keeps the default face.")
    (max (if (or romacs-complete--allow-prompt (= 0 romacs-complete--total)) -1 0)
         (min index (1- romacs-complete--total)))))
 
-(defvar-local romacs-complete--note-column 0
-  "Widest name column seen for this input.")
+(defvar-local romacs-complete--note-column nil
+  "Column for notes, measured once for this input.")
 
 (defun romacs-complete--reset-column ()
-  "Let notes move left on a new input."
-  (setq romacs-complete--note-column 0))
+  "Measure the names again on a new input."
+  (setq romacs-complete--note-column nil))
 
 (defun romacs-complete--capacity (titles count start step)
   "How many candidates fit in COUNT lines from START walking by STEP?
@@ -294,14 +294,20 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
     (if (or (string-empty-p key) (> (+ (string-width row) 3 (string-width key)) width)) ""
       (romacs-ui-at-right (propertize key 'face 'shadow) unit (cons 1 unit)))))
 
-(defun romacs-complete--column (rows)
-  "First column after the widest visible name and prefix in ROWS."
+(defun romacs-complete--column (rows &optional names limit)
+  "Allow two spaces after the widest name, up to LIMIT columns.
+Measure all NAMES but only the display text and prefixes in visible ROWS."
   (let ((width 0))
     (dolist (row rows)
       (when (consp row)
         (setq width (max width (+ (string-width (romacs-complete--display-string (nth 1 row)))
                                   (string-width (romacs-complete--display-string (or (nth 2 row) ""))))))))
-    (+ width 2)))
+    (catch 'full
+      (mapc (lambda (item)
+              (setq width (max width (string-width (if (consp item) (car item) item))))
+              (when (and limit (>= (+ width 2) limit)) (throw 'full limit)))
+            names)
+      (+ width 2))))
 
 (defun romacs-complete--note (suffix column used room)
   "Fit SUFFIX at COLUMN, reserving room for a trailing key after USED."
@@ -311,8 +317,9 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
          (note (cond (at (string-trim (substring suffix 0 at)))
                      ((string-match-p "\\`[ \t\n\r]\\|[ \t\n\r]\\'" suffix) (string-trim suffix))
                      (t suffix)))
+         (column (max column (+ used 2)))
          (available (- room column cost)))
-    (concat (when (and (> column used) (not (string-empty-p note))
+    (concat (when (and (not (string-empty-p note))
                        (>= available (min 8 (string-width note))))
               (concat (make-string (- column used) ?\s) (romacs-complete--cut note available t)))
             (when (> cost 0) (romacs-ui-at-right key 1 1)))))
@@ -388,19 +395,21 @@ TITLES gives the group of each candidate.  Repeat the top heading."
             (romacs-complete--cut (string-remove-suffix "\n" line) (- width (or indent 0)) t)
             "\n")))
 
-(defun romacs-complete--layout (prepared count selected width indent hint held-above)
-  "Keep the note column as wide as on previous screens of this input."
-  (unless (car prepared)
+(defun romacs-complete--layout (prepared count selected width indent hint held-above &optional last-gap names)
+  "Keep notes in the same column while scrolling through NAMES."
+  (when (and (not romacs-complete--note-column) (not (car prepared)) (seq-some #'consp (cdr prepared)))
     (setq romacs-complete--note-column
-          (max romacs-complete--note-column (romacs-complete--column (cdr prepared)))))
+          (romacs-complete--column (cdr prepared) names (and names (/ (* width 36) 100)))))
   (romacs-complete--arrange-candidates prepared count selected width indent hint held-above
-                                       romacs-complete--note-column))
+                                       romacs-complete--note-column last-gap))
 
-(defun romacs-complete--arrange-candidates (prepared count selected width indent hint &optional held-above column)
+(defun romacs-complete--arrange-candidates (prepared count selected width indent hint
+                                                     &optional held-above column last-gap)
   "Fit PREPARED rows in COUNT lines of WIDTH, keeping SELECTED in sight.
 SELECTED is a row number, -1 for an offer, or nil for neither.
 INDENT and HINT are as in `romacs-complete--format-candidate'.
 HELD-ABOVE freezes the top while a mouse button is down.
+LAST-GAP reserves columns at the right of the final line for a count.
 Return (CURRENT-LINE TITLES-ABOVE . LINES)."
   (let* ((rows (cdr prepared))
          (column (unless (car prepared) (min (/ width 2) (or column (romacs-complete--column rows)))))
@@ -411,13 +420,15 @@ Return (CURRENT-LINE TITLES-ABOVE . LINES)."
          (above (min extra (or held-above (max 0 (- current (/ (1- count) 2)))))))
     (cons (and selected (>= selected 0) (- current above))
           (cons above
-                (cl-loop for row in (nthcdr above rows) repeat count
+                (cl-loop for row in (nthcdr above rows)
+                         for remaining downfrom (min count (- (length rows) above)) to 1
+                         for room = (if (and last-gap (= remaining 1)) (- width last-gap) width)
                          collect
                          (pcase row
                            (`(,index ,cand ,prefix ,suffix)
                             (romacs-complete--format-candidate
-                             cand prefix suffix index width selected indent hint (car prepared) column))
-                           (_ (romacs-complete--heading row width indent))))))))
+                             cand prefix suffix index room selected indent hint (car prepared) column))
+                           (_ (romacs-complete--heading row room indent))))))))
 
 (provide 'romacs-complete-rows)
 ;;; romacs-complete-rows.el ends here
