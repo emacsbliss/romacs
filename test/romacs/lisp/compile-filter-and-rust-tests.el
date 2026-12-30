@@ -141,6 +141,8 @@
                    (concat (make-string 8192 ?Θ) "\na.c:2:2:"))
           (should (= compilation-num-warnings-found 1))
           (should (zerop compilation-num-errors-found))
+          (let ((noninteractive nil))
+            (should (equal (format-mode-line mode-line-process nil nil buffer) "running · 1 warning")))
           (delete-region (process-mark proc) (point-max))
           (funcall (process-filter proc) proc " warning: last")
           (should (= compilation-num-warnings-found 1))

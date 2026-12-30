@@ -34,7 +34,7 @@ mode inherits the nearest registration unless it sets its own header."
   "Room for hints in COLUMNS beside STATUS-WIDTH and TAKEN indicator columns."
   ;; Match pane_header/cut.rs embedded_name_budget and render.rs PROCESS_MAX.
   ;; Leave two columns between tab and status, and two before the hints.
-  (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 24 status-width) taken 4)))
+  (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 40 status-width) taken 4)))
 
 (defun romacs-view-keys--hints (keys room)
   "Keep the last hint, the menu, as long as it fits in ROOM."

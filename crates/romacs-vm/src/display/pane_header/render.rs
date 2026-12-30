@@ -266,7 +266,7 @@ impl PieceOut {
 }
 
 /// The most characters the `process` segment shows.
-const PROCESS_MAX: usize = 24;
+const PROCESS_MAX: usize = 40;
 
 /// A region of LINES lines and CHARS characters as the `selection` segment
 /// shows it: `42c` within a line, `4L 326c` across lines.

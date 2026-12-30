@@ -213,7 +213,7 @@ and a string describing how the process finished.")
 
 (defconst compilation--details
   '(:eval (let ((text (format-mode-line compilation-mode-line-errors nil nil (current-buffer))))
-            (unless (equal text "") (concat " " (string-replace "%" "%%" text))))))
+            (unless (equal text "") (concat " · " (string-replace "%" "%%" text))))))
 (put 'compilation--details 'risky-local-variable t)
 
 ;; If you make any changes to `compilation-error-regexp-alist-alist',

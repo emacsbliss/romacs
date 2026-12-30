@@ -45,13 +45,16 @@
         (setq-default header-line-format saved)))))
 
 (ert-deftest romacs-view-keys-room-beside-status ()
-  ;; The 18-column tab floor, a full status, and the 24-column cap.
+  ;; The 18-column tab floor, a full status, and the 40-column cap.
   (should (= (romacs-view-keys--room 29 8 0) 0))
   (should (= (romacs-view-keys--room 30 8 0) 0))
   (should (= (romacs-view-keys--room 31 8 0) 1))
   (should (= (romacs-view-keys--room 60 23 0) 5))
   (should (= (romacs-view-keys--room 60 24 0) 4))
-  (should (= (romacs-view-keys--room 60 25 0) 4))
+  (should (= (romacs-view-keys--room 60 25 0) 3))
+  (should (= (romacs-view-keys--room 100 39 0) 9))
+  (should (= (romacs-view-keys--room 100 40 0) 8))
+  (should (= (romacs-view-keys--room 100 41 0) 8))
   (should (= (romacs-view-keys--room 85 19 18) 4)))
 
 (ert-deftest romacs-view-keys-compile-actions-follow-output ()

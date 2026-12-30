@@ -554,14 +554,13 @@ fn moving_the_mark_alone_counts_the_region_again() {
 #[test]
 fn a_long_process_status_never_takes_the_tab() {
     let mut vm = session("pill");
-    eval(&mut vm, "(progn (setq romacs-pane-header-segments '(tab right-align process (vc :priority 40)))
-                     (setq-local mode-name \"M\" vc-mode \" Git:main\"
-                                 mode-line-process (make-string 60 ?p)))");
-    let header = headers(&mut vm).headers.remove(0);
-    let process = header.marks.segments.iter().find(|s| s.name == "process").expect("process shows on a wide pane");
-    let text = &header.text.utf8[process.bytes.clone()];
-    assert_eq!(text.chars().count(), 24, "{text:?}");
-    assert!(text.ends_with('…'), "{text:?}");
+    eval(&mut vm, "(progn (setq romacs-pane-header-segments '(tab right-align process (view-help :var hints :priority 50) (vc :priority 40)))
+                     (setq-local mode-name \"M\" vc-mode \" Git:main\" hints \"  RET open · ? keys\" mode-line-process (make-string 60 ?p)))");
+    assert_eq!(segment_text(&mut vm, "process"), format!("{}…", "p".repeat(39)));
+    assert!(shown(&mut vm).contains("RET open"));
+    vm.set_frame_geometry(620, 876, 25, 10).unwrap();
+    let names = segments(&vm.frame_snapshot(620, 876).unwrap().pane_headers.unwrap().headers[0]);
+    assert!(names.contains(&"process".into()) && !names.contains(&"view-help".into()), "{names:?}");
     vm.set_frame_geometry(300, 876, 25, 10).unwrap();
     let header = vm.frame_snapshot(300, 876).unwrap().pane_headers.unwrap().headers.remove(0);
     let names = segments(&header);
@@ -1174,7 +1173,7 @@ fn a_wide_ellipsis_keeps_each_cut_to_its_columns() {
         assert!(shown.contains('…') && string_width(&mut vm, &shown) <= 12, "{shown:?}");
     }
     let process = segment_text(&mut vm, "process");
-    assert!(process.ends_with('…') && string_width(&mut vm, &process) <= 24, "{process:?}");
+    assert!(process.ends_with('…') && string_width(&mut vm, &process) <= 40, "{process:?}");
 }
 
 /// A segment list that leaves out `header-line` leaves the tab its usual
