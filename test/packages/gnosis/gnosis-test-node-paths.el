@@ -41,6 +41,31 @@
                (let ((kill-buffer-query-functions nil))
                  (kill-buffer buffer)))))))))
 
+(ert-deftest gnosis-test-node-paths-save-reuses-only-own-parse ()
+  "A prose save parses once and keeps relations, even with a namesake."
+  (gnosis-test-node-paths--with-vault
+    (gnosis-nodes-db-sync t)
+    (let ((parse (symbol-function 'gnosis-nodes--file-info))
+          (changes (lambda () (caar (sqlite-select gnosis-db "SELECT total_changes()"))))
+          reads)
+      (cl-letf (((symbol-function 'gnosis-nodes--file-info)
+                 (lambda (file &rest args)
+                   (push file reads)
+                   (apply parse file args))))
+        (dolist (file (list a b))
+          (with-current-buffer (find-file-noselect file)
+            (goto-char (point-max))
+            (insert "More prose.\n")
+            (setq reads nil)
+            (let ((before (funcall changes)))
+              (save-buffer)
+              (should (equal reads (if (equal file a) (list a) (list a b))))
+              (should (= 1 (- (funcall changes) before)))
+              (should (equal (gnosis-nodes--file-hash file)
+                             (car (gnosis-select 'hash 'nodes
+                                                 `(= file ,(file-relative-name
+                                                            file gnosis-nodes-dir)) t)))))))))))
+
 (defun gnosis-test-node-paths--bytes (file)
   "Return literal bytes of FILE."
   (with-temp-buffer
@@ -71,7 +96,7 @@
         (gnosis-nodes-goto-id (cdr entry))
         (should (equal buffer-file-name (car entry)))
         (should (equal (org-id-get) (cdr entry)))
-        (should (eq (key-binding (kbd "C-c C-o")) #'gnosis-nodes-goto-id)))
+        (should (eq (key-binding (kbd "C-c C-o")) #'org-open-at-point)))
       (let ((bytes (mapcar #'gnosis-test-node-paths--bytes (list a b j))))
         (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
           (call-interactively #'gnosis-nodes-db-force-sync))
@@ -113,6 +138,36 @@
         (should-not (member hard files)))
       (should (equal a (gnosis-nodes--node-file-owner sym)))
       (should (equal a (gnosis-nodes--node-file-owner hard))))))
+
+(defun gnosis-test-node-paths--saved-rows ()
+  "Read all saved node and relation columns in deterministic order."
+  (mapcar (lambda (table)
+            (sqlite-select gnosis-db (format "SELECT * FROM %s ORDER BY 1,2" table)))
+          '(nodes node_tag node_links)))
+
+(ert-deftest gnosis-test-node-paths-save-matches-rebuild ()
+  "Compare real saves with a rebuild through tag, link, parent and ID changes."
+  (gnosis-test-node-paths--with-vault
+    (gnosis-nodes-db-sync t)
+    (cl-flet ((save-as (file body)
+                (with-current-buffer (find-file-noselect file)
+                  (goto-char (point-min))
+                  (search-forward "Needle ")
+                  (forward-line 1)
+                  (delete-region (point) (point-max))
+                  (insert body)
+                  (save-buffer))
+                (let ((rows (gnosis-test-node-paths--saved-rows)))
+                  (gnosis-nodes-db-sync t)
+                  (should (equal rows (gnosis-test-node-paths--saved-rows))))))
+      (let ((child "\n:PROPERTIES:\n:ID: child\n:END:\n")
+            (parent "* Tree\n:PROPERTIES:\n:ID: tree\n:END:\n"))
+        (save-as a (concat "* Bud :spring:" child "[[id:root]] [[id:root]]\n"))
+        (save-as a (concat "* Bud :summer:" child "[[id:root]] [[id:root]]\n"))
+        (save-as a (concat parent "** Leaf :summer:" child "[[id:nested]]\n"))
+        (save-as a parent)
+        (save-as b (concat "* Leaf" child "[[id:tree]]\n"))
+        (save-as a "")))))
 
 (provide 'gnosis-test-node-paths)
 ;;; gnosis-test-node-paths.el ends here
