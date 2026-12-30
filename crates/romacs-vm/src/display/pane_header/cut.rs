@@ -43,7 +43,7 @@ pub(super) fn middle_cut<'a>(name: &'a str, width: usize, rule: Option<&WidthRul
     if width <= ell { return Cow::Borrowed(&name[..fitting(name, width, rule)]); }
     let room = width - ell;
     let extension = name.rsplit_once('.')
-        .filter(|(stem, ext)| !stem.is_empty() && !stem.ends_with('/') && !ext.contains(['/', ' ']))
+        .filter(|(stem, ext)| !stem.is_empty() && !stem.ends_with('/') && !ext.contains(['/', ' ', '…']))
         .map_or(0, |(_, ext)| 1 + text_columns(ext, rule));
     let stem = if extension + 2 <= room { room - extension } else { room };
     let head = stem.div_ceil(2);
@@ -437,6 +437,7 @@ mod tests {
         assert_eq!(middle_cut("chapter notes.tex", 7, None), "c…s.tex");
         assert_eq!(middle_cut("chapter notes.tex", 6, None), "cha…ex");
         assert_eq!(middle_cut("c…s.tex", 6, None), "c…ex");
+        assert_eq!(middle_cut("init.el…ktree>", 13, None), "init.e…ktree>");
     }
 
     /// A header line is cut at a gap, its trailing blanks and `·` dropped,
