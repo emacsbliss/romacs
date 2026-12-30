@@ -77,12 +77,11 @@ pub(super) fn fit(
     // Of too many rows the bottom ones stay: the prompt follows there.
     let shown_rows = below.min(u32::try_from(MAX_CELLS / shown as usize).unwrap_or(below));
     let direct = direct(request, raster, cell, &landing);
-    let (slice, drawn) = match direct {
-        Some(part) => (part, request.source),
-        None => {
-            let slice = slice(request, cell, [shown, shown_rows].map(u64::from));
-            (narrow(slice)?, landing.drawn(cell, slice)?)
-        }
+    let (slice, drawn) = if let Some(part) = direct {
+        (part, request.source)
+    } else {
+        let slice = slice(request, cell, [shown, shown_rows].map(u64::from));
+        (narrow(slice)?, landing.drawn(cell, slice)?)
     };
     let first_row = below - shown_rows;
     Ok(Fit { columns, rows, shown, first_row, shown_rows, slice, drawn, direct: direct.is_some() })
@@ -292,6 +291,7 @@ mod tests {
             case("copied, not resampled", [1903, 1001], [0, 0])
                 .canvas([191, 51], [10, 20], [0, 0, 1903, 1001], [1900, 1000]),
             case("part of a row, not stretched", [30, 10], [0, 0])
+                .opaque()
                 .canvas([3, 1], [10, 20], [0, 0, 30, 10], [20, 0]),
             case("offsets stay in the first cell", [300, 200], [0, 0])
                 .offset([100_000, 100_000])
@@ -337,6 +337,12 @@ mod tests {
             case("canvas no larger than the source", [2400, 1600], [200, 100])
                 .canvas([200, 100], [9, 20], [0, 0, 1800, 2000], [1791, 1980]),
             case("enlarged by the GPU", [100, 100], [20, 10]).opaque().direct([20, 10], [5, 10], [95, 90]),
+            case("columns of uneven width", [100, 100], [15, 10])
+                .opaque()
+                .canvas([15, 10], [10, 20], [0, 0, 150, 200], [140, 180]),
+            case("rows of uneven height", [100, 100], [20, 15])
+                .opaque()
+                .canvas([20, 15], [10, 20], [0, 0, 200, 300], [190, 280]),
             case("transparency is enlarged here", [100, 100], [20, 10])
                 .canvas([20, 10], [10, 20], [0, 0, 200, 200], [190, 180]),
             case("most columns", [300, 200], [u32::MAX, 0]),
@@ -355,6 +361,9 @@ mod tests {
                 .part_of([9000, 9000], [300, 200])
                 .canvas([1, 1], [10, 20], [0, 0, 10, 20], [0, 0]),
             tile("one placeholder").placeholder().canvas([1, 1], [10, 20], [0, 6, 10, 7], [0, 0]),
+            case("one placeholder, as slim as its cell", [400, 800], [1, 1])
+                .placeholder()
+                .canvas([1, 1], [10, 20], [0, 0, 10, 20], [0, 0]),
         ]
     }
 

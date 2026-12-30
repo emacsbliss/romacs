@@ -34,9 +34,9 @@ struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    fn row(&self, row: usize) -> &'a [u8] {
+    fn row(&self, row: usize) -> &'a [[u8; 4]] {
         let [x, y, width, _] = self.rect;
-        &self.rgba[((y + row) * self.width + x) * 4..][..width * 4]
+        &self.rgba.as_chunks().0[(y + row) * self.width + x..][..width]
     }
 }
 
@@ -65,23 +65,24 @@ impl View {
     }
 
     /// Each drawn row with the canvas pixels it goes to.
-    fn lines<'a>(&self, pixels: &'a mut [u8]) -> impl Iterator<Item = (usize, &'a mut [u8])> {
-        let line = self.at[0] * 4..(self.at[0] + self.columns) * 4;
-        let below = pixels.chunks_exact_mut(self.width * 4).skip(self.at[1]);
+    fn lines<'a>(&self, pixels: &'a mut [u8]) -> impl Iterator<Item = (usize, &'a mut [[u8; 4]])> {
+        let line = self.at[0]..self.at[0] + self.columns;
+        let below = pixels.as_chunks_mut().0.chunks_exact_mut(self.width).skip(self.at[1]);
         self.rows.clone().zip(below.map(move |row| &mut row[line.clone()]))
     }
 }
 
-/// Colour times opacity, and opacity.
+/// Colour times opacity, and opacity. What runs for every pixel is written out
+/// by channel: the compiler does not inline a closure given to `array::map`.
 type Pixel = [f32; 4];
 
-fn premultiplied(rgba: &[u8], at: usize) -> Pixel {
-    let [r, g, b, a] = [0, 1, 2, 3].map(|channel| f32::from(rgba[4 * at + channel]));
-    [r * a, g * a, b * a, a]
+fn premultiplied([r, g, b, a]: [u8; 4]) -> Pixel {
+    let opacity = f32::from(a);
+    [f32::from(r) * opacity, f32::from(g) * opacity, f32::from(b) * opacity, opacity]
 }
 
 fn straight([r, g, b, a]: Pixel) -> [u8; 4] {
-    if a > 0.0 { [r / a, g / a, b / a, a].map(byte) } else { [0; 4] }
+    if a > 0.0 { [byte(r / a), byte(g / a), byte(b / a), byte(a)] } else { [0; 4] }
 }
 
 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a float cast saturates")]
@@ -89,10 +90,13 @@ fn byte(value: f32) -> u8 {
     (value + 0.5) as u8
 }
 
-fn add(sum: &mut Pixel, pixel: Pixel, weight: f32) {
-    for (sum, value) in sum.iter_mut().zip(pixel) {
-        *sum += value * weight;
-    }
+fn add(sum: Pixel, pixel: Pixel, weight: f32) -> Pixel {
+    [
+        sum[0] + pixel[0] * weight,
+        sum[1] + pixel[1] * weight,
+        sum[2] + pixel[2] * weight,
+        sum[3] + pixel[3] * weight,
+    ]
 }
 
 /// The source pixels behind one target pixel. The weights add up to 1.
@@ -116,16 +120,12 @@ impl Tap {
         }
     }
 
-    fn average(&self, pixel: impl Fn(usize) -> Pixel) -> Pixel {
-        let mut sum = [0.0; 4];
-        add(&mut sum, pixel(self.first), self.head);
-        for at in self.first + 1..self.last {
-            add(&mut sum, pixel(at), self.body);
-        }
-        if self.last > self.first {
-            add(&mut sum, pixel(self.last), self.tail);
-        }
-        sum
+    fn average<T: Copy>(&self, row: &[T], pixel: impl Fn(T) -> Pixel) -> Pixel {
+        let [first, rest @ ..] = &row[self.first..=self.last] else { return [0.0; 4] };
+        let sum = add([0.0; 4], pixel(*first), self.head);
+        let [body @ .., last] = rest else { return sum };
+        let sum = body.iter().fold(sum, |sum, &at| add(sum, pixel(at), self.body));
+        add(sum, pixel(*last), self.tail)
     }
 }
 
@@ -150,8 +150,8 @@ impl Axis {
         Tap { first, last, head: share((first + 1) * to - start), body: share(to), tail: share(end - last * to) }
     }
 
-    /// The two source pixels whose centres are around the target's, counted
-    /// in halves of a target pixel.
+    /// The two source pixels whose centres are around the target's, counted in
+    /// parts of a source pixel, `2 * to` of them each.
     fn nearest(self, at: usize) -> Tap {
         let Self { from, to } = self;
         let centre = ((2 * at + 1) * from).saturating_sub(to).min(2 * to * (from - 1));
@@ -186,19 +186,25 @@ impl<'a> Scaler<'a> {
         Self { source, down: Axis { from: from_height, to: height }, across, narrows, rows, sum: blank }
     }
 
-    fn paint(&mut self, row: usize, line: &mut [u8]) {
+    fn paint(&mut self, row: usize, line: &mut [[u8; 4]]) {
         let tap = self.down.tap(row);
         self.sum.fill([0.0; 4]);
         for at in tap.first..=tap.last {
             self.load(at);
             let weight = tap.weight(at);
-            for (sum, &pixel) in self.sum.iter_mut().zip(&self.rows[at % 2].1) {
-                add(sum, pixel, weight);
+            let values = self.rows[at % 2].1.as_flattened();
+            for (sum, value) in self.sum.as_flattened_mut().iter_mut().zip(values) {
+                *sum += value * weight;
             }
         }
-        for (x, (pixel, tap)) in line.chunks_exact_mut(4).zip(&self.across).enumerate() {
-            let sum = if self.narrows { self.sum[x] } else { tap.average(|at| self.sum[at]) };
-            pixel.copy_from_slice(&straight(sum));
+        if self.narrows {
+            for (pixel, &sum) in line.iter_mut().zip(&self.sum) {
+                *pixel = straight(sum);
+            }
+        } else {
+            for (pixel, tap) in line.iter_mut().zip(&self.across) {
+                *pixel = straight(tap.average(&self.sum, |sum| sum));
+            }
         }
     }
 
@@ -208,9 +214,14 @@ impl<'a> Scaler<'a> {
             return;
         }
         let source = self.source.row(row);
-        for (x, pixel) in pixels.iter_mut().enumerate() {
-            let from = |at| premultiplied(source, at);
-            *pixel = if self.narrows { self.across[x].average(from) } else { from(x) };
+        if self.narrows {
+            for (pixel, tap) in pixels.iter_mut().zip(&self.across) {
+                *pixel = tap.average(source, premultiplied);
+            }
+        } else {
+            for (pixel, &from) in pixels.iter_mut().zip(source) {
+                *pixel = premultiplied(from);
+            }
         }
     }
 }
@@ -331,11 +342,11 @@ mod tests {
         }
     }
 
-    /// Even pixels so faint that averaging would change their colour.
+    /// Even the colour of invisible pixels, which averaging would lose.
     #[test]
     fn terminal_images_at_natural_size_are_copied() {
         let size = [23, 11];
-        let rgba = noise(size, 3);
+        let rgba = noise(size, 0);
         let request = request([2, 1, 19, 9], 0, 0, [3, 0]);
         let whole = placed(&request, size);
         for fit in [whole, Fit { shown: 2, first_row: 1, shown_rows: 1, ..whole }] {
@@ -352,7 +363,7 @@ mod tests {
     /// Bytes `draw` holds beside the source and the canvas, after all its rows.
     fn scratch(source: Source<'_>, fit: &Fit, columns: usize) -> usize {
         let mut scaler = Scaler::new(source, fit, columns);
-        let mut line = vec![0; columns * 4];
+        let mut line = vec![[0; 4]; columns];
         for row in 0..fit.drawn[3] as usize {
             scaler.paint(row, &mut line);
         }
