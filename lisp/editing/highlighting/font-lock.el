@@ -1652,7 +1652,14 @@ HIGHLIGHT should be of the form MATCH-HIGHLIGHT, see `font-lock-keywords'."
 	;; No match but we might not signal an error.
 	(or (nth 3 highlight)
 	    (error "No match %d in highlight %S" match highlight))
-      (let ((val (eval (nth 1 highlight) t)))
+      (let* ((form (nth 1 highlight))
+             (val (cond
+                   ((symbolp form) (symbol-value form))
+                   ((and (consp form) (eq (car form) 'quote)
+                         (consp (cdr form)) (null (cddr form)))
+                    (cadr form))
+                   ((or (stringp form) (numberp form)) form)
+                   (t (eval form t)))))
 	(when (eq (car-safe val) 'face)
 	  (add-text-properties start end (cddr val))
 	  (setq val (cadr val)))
@@ -1743,20 +1750,18 @@ LOUDLY, if non-nil, allows progress-meter bar."
                   ;; loop indefinitely.
                   (or (> (point) (match-beginning 0))
                       (progn (forward-char 1) t)))
-	(when (and font-lock-multiline
-		   (>= (point)
-		       (save-excursion (goto-char (match-beginning 0))
-				       (forward-line 1) (point))))
-	  ;; this is a multiline regexp match
-	  ;; (setq font-lock-multiline t)
-	  (put-text-property (if (= (point)
-				    (save-excursion
-				      (goto-char (match-beginning 0))
-				      (forward-line 1) (point)))
-				 (1- (point))
-			       (match-beginning 0))
-			     (point)
-			     'font-lock-multiline t))
+	(when font-lock-multiline
+	  (let ((next-line (save-excursion
+			     (goto-char (match-beginning 0))
+			     (forward-line 1)
+			     (point))))
+	    (when (>= (point) next-line)
+	      ;; this is a multiline regexp match
+	      (put-text-property (if (= (point) next-line)
+				     (1- (point))
+				   (match-beginning 0))
+				 (point)
+				 'font-lock-multiline t))))
 	;; Apply each highlight to this instance of `matcher', which may be
 	;; specific highlights or more keywords anchored to `matcher'.
 	(setq highlights (cdr keyword))
