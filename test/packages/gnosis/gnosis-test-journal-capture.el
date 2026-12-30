@@ -107,6 +107,8 @@
            (draft (cdar gnosis-journal--drafts)))
       (should (equal "Fragile" (with-current-buffer draft (buffer-string))))
       (should (string-search (buffer-name draft) (error-message-string err)))
+      (let ((reason (get (car err) 'error-message)))
+        (should-not (string-match-p (concat reason ".*" reason) (error-message-string err))))
       (should (equal windows (window-list)))
       (should-not (get-buffer-window draft))
       (kill-buffer draft))))
@@ -122,7 +124,63 @@
       (switch-to-buffer (get-buffer-create "*Task origin*"))
       (with-temp-file file (insert "* TODO Orchard\n:PROPERTIES:\n:ID: work\n:END:\n"))
       (gnosis-journal-insert-task)
-      (should (looking-back "\\[\\[id:work\\]\\[Orchard\\]\\]\n" (point-min))))))
+      (should (looking-back "\\[\\[id:work\\]\\[Orchard\\]\\]\n" (point-min)))
+      (search-backward "id:work")
+      (let ((journal (current-buffer)) (start (point)))
+        (org-open-at-point)
+        (should (equal buffer-file-name file))
+        (let ((last-command 'org-open-at-point)) (call-interactively #'org-mark-ring-goto))
+        (should (equal (list (current-buffer) (point)) (list journal start)))))))
+
+(ert-deftest gnosis-test-journal-resumes-minibuffer-capture ()
+  "A real fallback read keeps edits across C-g and submits them exactly once."
+  (gnosis-test-journal-templates--with-layouts
+    (let ((romacs-input-floating nil)
+          (gnosis-journal--drafts nil))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (use-local-map (make-sparse-keymap))
+        (local-set-key (kbd "<f7>") #'gnosis-journal-capture)
+        (dolist (keys '("<f7> Pond C-g" "<f7> C-g" "<f7> SPC lilies C-g"))
+          (condition-case nil (execute-kbd-macro (kbd keys)) (quit nil))
+          (should (= (length gnosis-journal--drafts) 1)))
+        (execute-kbd-macro (kbd "<f7> RET"))
+        (should-not gnosis-journal--drafts)
+        (let ((day (gnosis-journal--unique-entry (format-time-string "%Y-%m-%d"))))
+          (with-current-buffer (find-buffer-visiting (nth 2 day))
+            (should (= 1 (how-many "Pond lilies" (point-min) (point-max))))))))))
+
+(ert-deftest gnosis-test-journal-quit-after-submit ()
+  "A quit returning focus after RET cannot lose the submitted thought."
+  (gnosis-test-journal-templates--with-layouts
+    (let ((teardown (symbol-function 'romacs-input--read-teardown))
+          (gnosis-journal--drafts nil))
+      (cl-letf (((symbol-function 'romacs-input--read-teardown)
+                 (lambda (state) (funcall teardown state) (signal 'quit nil))))
+        (gnosis-test-journal--prompt
+         (lambda (_) (insert "Late quit") (romacs-input-submit))))
+      (gnosis-test-journal--prompt
+       (lambda (_) (should (equal "Late quit" (buffer-string))) (romacs-input-submit)))
+      (should-not gnosis-journal--drafts))))
+
+(ert-deftest gnosis-test-journal-blank-draft-discarded ()
+  "Blank input never starts a draft, and can erase an existing one."
+  (gnosis-test-journal-templates--with-layouts
+    (let ((gnosis-journal--drafts nil))
+      (dolist (resume '(nil t))
+        (dolist (submit '(nil t))
+          (when resume
+            (gnosis-test-journal--prompt
+             (lambda (_) (insert "Seed") (romacs-input-quit))))
+          (let ((edit (lambda (_)
+                        (should (equal (buffer-string) (if resume "Seed" "")))
+                        (erase-buffer)
+                        (insert " \t\n ")
+                        (if submit (romacs-input-submit) (romacs-input-cancel)))))
+            (if submit
+                (should-error (gnosis-test-journal--prompt edit) :type 'user-error)
+              (gnosis-test-journal--prompt edit)))
+          (should-not gnosis-journal--drafts))))))
 
 (provide 'gnosis-test-journal-capture)
 ;;; gnosis-test-journal-capture.el ends here

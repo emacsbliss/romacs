@@ -1165,10 +1165,9 @@ For a linked task, use the prepared TASK-TEMPLATE and show the entry."
         (goto-char end)))))
 
 (defun gnosis-journal--item-text (role text time bullet)
-  "Format TEXT for ROLE with TIME or BULLET, indenting thought continuations."
-  (if (eq role 'thoughts)
-      (concat "- " time " " (replace-regexp-in-string "\n\\(.\\)" "\n  \\1" text t))
-    (concat bullet " [ ] " text)))
+  "Format TEXT for ROLE with TIME or BULLET, indenting continuation lines."
+  (concat (if (eq role 'thoughts) (concat "- " time " ") (concat bullet " [ ] "))
+          (replace-regexp-in-string "\n\\(.\\)" "\n  \\1" text t)))
 
 (defun gnosis-journal--capture-text (role note)
   "Read NOTE if nil and append it under ROLE with draft recovery."
@@ -1426,6 +1425,7 @@ the current buffer is still a journal file."
              (gnosis-nodes--journal-file-p buffer-file-name))
     (when-let* ((id (gnosis-journal--task-id-at-point))
                 (file (gnosis-journal--locate-task-id id)))
+      (org-mark-ring-push)
       (find-file file)
       (widen)
       (gnosis-journal--goto-id id))))

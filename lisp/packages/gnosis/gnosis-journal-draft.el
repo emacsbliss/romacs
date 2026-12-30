@@ -52,12 +52,18 @@
                                 nil t))))
                 romacs-input-mode-hook)))
     (unwind-protect
-        (romacs-input-read-string
-         (if (eq role 'thoughts) "Journal thought" "Journal todo")
-         :initial initial :on-abandon retain :history t
-         :hints '((romacs-input-submit . "submit")
-                  (electric-newline-and-maybe-indent . "newline")
-                  (romacs-input-cancel . "cancel")))
+        (minibuffer-with-setup-hook
+            (lambda ()
+              (when (and first initial)
+                (add-hook 'minibuffer-exit-hook
+                          (lambda () (funcall cleared (string-empty-p (minibuffer-contents-no-properties))))
+                          -60 t)))
+          (romacs-input-read-string
+           (if (eq role 'thoughts) "Journal thought" "Journal todo")
+           :initial initial :on-abandon retain :history t
+           :hints '((romacs-input-submit . "submit")
+                    (electric-newline-and-maybe-indent . "newline")
+                    (romacs-input-cancel . "cancel"))))
       ;; Focus returns to the workspace.  Retire the displaced capture
       ;; through its own cancellation path, preserving its draft too.
       (when (buffer-live-p outer) (kill-buffer outer)))))
@@ -65,9 +71,9 @@
 (defun gnosis-journal--draft-error (err name)
   "Resignal ERR with the recovery buffer NAME."
   (let ((notice (format "Journal draft kept in %s" name)))
-    (if (eq (car err) 'quit)
-        (progn (run-at-time 0 nil #'message "%s" notice) (signal 'quit nil))
-      (signal (car err) (list (concat (error-message-string err) ". " notice))))))
+    (if (memq 'quit (get (car err) 'error-conditions))
+        (progn (run-at-time 0 nil #'message "%s" notice) (signal (car err) (cdr err)))
+      (signal (car err) (append (cdr err) (list notice))))))
 
 (defun gnosis-journal--with-draft (key note write)
   "Pass NOTE or a resumed draft for KEY to WRITE.  Recover refused text."
@@ -83,9 +89,9 @@
               (when (string-blank-p text) (user-error "Journal note is empty"))
               (funcall write text))
           ((error quit)
-           (cond ((and text (not (string-empty-p text)))
+           (cond ((and text (not (string-blank-p text)))
                   (gnosis-journal--draft-error err (gnosis-journal--keep-draft key text)))
-                 ((and draft (not cleared) (buffer-live-p draft))
+                 ((and (not text) draft (not cleared) (buffer-live-p draft))
                   (gnosis-journal--draft-error err (buffer-name draft)))
                  (t (signal (car err) (cdr err))))))
       (when (buffer-live-p draft)
