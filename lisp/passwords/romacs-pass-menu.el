@@ -13,12 +13,13 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'romacs-pass)
-(require 'romacs-key-hint)
 (require 'romacs-list)
 (require 'romacs-truncate)
 
 (defvar warm-restart-regenerable)
+(declare-function romacs-view-keys-register "romacs-view-keys" (mode keys &optional menu))
 
 (defgroup romacs-pass-menu nil
   "The password store's list."
@@ -60,14 +61,17 @@ holds is not shown."
 entry under where a folder's name starts."
   (let* ((name (plist-get row :id)) (indent (1+ (* 2 (plist-get row :depth))))
          (base (file-name-nondirectory (directory-file-name name)))
-         (folder (eq (plist-get row :kind) 'folder)))
+         (folder (eq (plist-get row :kind) 'folder))
+         (text (if folder (concat base "/") base))
+         ;; Long names often differ at their end.
+         (shown (romacs-truncate-middle text (max 1 (- width indent 2)))))
     (concat (make-string indent ?\s)
             (cond ((not folder) " ")
                   (t (propertize (if (plist-get row :open) "▾" "▸") 'face 'romacs-ui-rule-label)))
             ;; The mark can be wider than a column.
             (propertize " " 'display `(space :align-to ,(+ indent 2)))
-            (propertize (romacs-truncate (if folder (concat base "/") base) (max 1 (- width indent 2)))
-                        'face (if folder 'romacs-pass-folder 'romacs-pass-entry)))))
+            (propertize shown 'face (if folder 'romacs-pass-folder 'romacs-pass-entry)
+                        'help-echo (unless (equal shown text) name)))))
 
 (defun romacs-pass-menu--redraw (&optional refresh)
   "Draw the store's entries, read anew with REFRESH."
@@ -90,9 +94,13 @@ entry under where a folder's name starts."
   (when-let* ((row (romacs-list-row))) (cons (plist-get row :kind) (plist-get row :id))))
 
 (defun romacs-pass-menu--entry ()
-  "The entry at point, or an error."
+  "The entry at point, or an error.  One the store lost since goes."
   (pcase (romacs-pass-menu--at)
-    (`(entry . ,name) name)
+    (`(entry . ,name)
+     (unless (romacs-pass-entry-p name)
+       (romacs-pass-menu--redraw t)
+       (user-error "%s is gone from the store" name))
+     name)
     (_ (user-error "No entry on this line"))))
 
 (defun romacs-pass-menu-open ()
@@ -100,9 +108,10 @@ entry under where a folder's name starts."
   (interactive nil romacs-pass-menu-mode)
   (pcase (romacs-pass-menu--at)
     (`(folder . ,name)
-     (unless (member name romacs-pass-menu--open)
-       (push name romacs-pass-menu--open)
-       (romacs-pass-menu--redraw))
+     (cl-pushnew name romacs-pass-menu--open :test #'equal)
+     (romacs-pass-menu--redraw t)
+     (unless (equal (cdr (romacs-pass-menu--at)) name)
+       (user-error "%s is gone from the store" name))
      (romacs-list-next))
     (_ (user-error "No folder on this line"))))
 
@@ -116,7 +125,7 @@ entry under where a folder's name starts."
     (unless folder (user-error "Not in a folder"))
     (setq romacs-pass-menu--open
           (seq-remove (lambda (open) (string-prefix-p folder open)) romacs-pass-menu--open))
-    (romacs-pass-menu--redraw)
+    (romacs-pass-menu--redraw t)
     (romacs-list-goto folder)
     (romacs-list-highlight)))
 
@@ -124,7 +133,7 @@ entry under where a folder's name starts."
   "Copy the entry at point, or open or close the folder at point."
   (interactive nil romacs-pass-menu-mode)
   (pcase (romacs-pass-menu--at)
-    (`(entry . ,name) (romacs-pass-copy name))
+    (`(entry . ,_) (romacs-pass-menu-copy))
     (`(folder . ,name) (if (member name romacs-pass-menu--open)
                            (romacs-pass-menu-close)
                          (romacs-pass-menu-open)))))
@@ -182,14 +191,16 @@ entry under where a folder's name starts."
   "+" #'romacs-pass-menu-generate
   "i" #'romacs-pass-menu-insert)
 
-(defun romacs-pass-menu--header ()
-  "The list's keys, those that fit."
-  (romacs-key-hints-after " " '((romacs-pass-menu-visit . "copy") (romacs-pass-menu-otp . "code")
-                                (romacs-pass-menu-autotype . "type") (romacs-pass-menu-edit . "edit")
-                                (romacs-pass-menu-generate . "generate") (romacs-pass-menu-insert . "insert")
-                                (romacs-pass-menu-open . "unfold") (romacs-pass-menu-close . "fold")
-                                (revert-buffer . "refresh"))
-                          'romacs-ui-muted))
+(define-obsolete-function-alias 'romacs-pass-menu-next #'romacs-list-next "0.4.0")
+(define-obsolete-function-alias 'romacs-pass-menu-previous #'romacs-list-previous "0.4.0")
+
+(with-eval-after-load 'romacs-mode-menu
+  (romacs-view-keys-register
+   'romacs-pass-menu-mode '((romacs-pass-menu-visit . "copy") (romacs-pass-menu-otp . "code")
+                            (romacs-pass-menu-autotype . "type") (romacs-pass-menu-edit . "edit")
+                            (romacs-pass-menu-generate . "generate") (romacs-pass-menu-insert . "insert")
+                            (romacs-pass-menu-open . "unfold") (romacs-pass-menu-close . "fold")
+                            (revert-buffer . "refresh"))))
 
 (define-derived-mode romacs-pass-menu-mode romacs-list-mode "Pass"
   "The password store's entries, by folder.
@@ -198,8 +209,7 @@ entry under where a folder's name starts."
               romacs-list-shown-function (lambda () (romacs-pass-menu--redraw t))
               romacs-list-line-function #'romacs-pass-menu--line
               romacs-list-empty-function #'romacs-pass-menu--empty
-              warm-restart-regenerable "the password store's list")
-  (setq header-line-format '((:eval (romacs-pass-menu--header)))))
+              warm-restart-regenerable "the password store's list"))
 
 ;;;###autoload
 (defun romacs-pass ()
