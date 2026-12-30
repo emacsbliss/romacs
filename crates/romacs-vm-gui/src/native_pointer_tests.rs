@@ -136,20 +136,17 @@ impl HostInput for PointerInput {
 }
 
 fn with_display(check: impl FnOnce(&mut Vm, &crate::measure::Host) + Send + 'static) {
+    static FONTS: std::sync::Once = std::sync::Once::new();
+    FONTS.call_once(|| assert_eq!(crate::fonts::register_bundled_fonts(), Vec::<String>::new()));
     crate::evaluator::on_evaluator(move || {
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
         vm.set_frame_geometry(960, 800, 20, 10).unwrap();
         vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
         crate::test_home::private_home(&mut vm, "wheel");
         crate::startup::resume_loadup(&mut vm, loadup).unwrap();
-        let engine = std::rc::Rc::new(std::cell::RefCell::new(
-            romacs_layout::LayoutEngine::new().unwrap(),
-        ));
-        vm.set_layout_host(Some(Box::new(crate::measure::Host {
-            engine: engine.clone(),
-        })));
-        vm.eval_source(include_str!("../harness/wheel_fixture.el"))
-            .unwrap();
+        let engine = std::rc::Rc::new(std::cell::RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
+        vm.set_layout_host(Some(Box::new(crate::measure::Host { engine: engine.clone() })));
+        vm.eval_source(include_str!("../harness/wheel_fixture.el")).unwrap();
         check(&mut vm, &crate::measure::Host { engine });
     });
 }
@@ -715,35 +712,43 @@ fn pointer_key_ends_a_run_of_clicks() {
     });
 }
 
-/// A press and release in the room centring leaves beside a page does what
-/// it does in the text, on the row beside it, and nothing else: no link,
-/// button or keymap of the row's text answers there, on either side. The
-/// margins of a window without a measure do what their bindings say: here
-/// nothing.
+/// Beside a centred page, clicks select the adjacent row without activating
+/// its text. Plain window margins keep their own bindings.
 #[test]
 fn pointer_beside_a_measured_page_is_on_its_row_and_in_a_margin_is_not() {
     with_display(|vm, host| {
         setup(vm, host, "single");
-        vm.eval_source(r#"(progn (setq side-pressed 0) (erase-buffer) (insert "first\nsecond row\n")
+        vm.eval_source(r#"(progn (setq side-pressed 0 double-click-time nil) (erase-buffer) (insert "first\nsecond row\n")
             (insert-text-button "link" 'action (lambda (_) (setq side-pressed (1+ side-pressed))) 'follow-link t) (insert " and more\n")
             (insert-text-button (make-string 90 ?w) 'action (lambda (_) (setq side-pressed (1+ side-pressed))) 'follow-link t)
             (insert "\n" (propertize "a row\n" 'keymap (define-keymap "<mouse-1>" (lambda () (interactive) (setq side-pressed (+ 10 side-pressed))))))
             (set-window-margins nil 2 2))"#).unwrap();
-        // X pixels from the window's left, or its right if negative, on POS's row.
-        let mut press = |measure: &str, x: i32, pos: usize| {
-            std::thread::sleep(Duration::from_millis(550));
-            vm.eval_source(&format!("(progn (setq romacs-measure {measure}) (deactivate-mark) (goto-char 1))")).unwrap();
-            paint(vm, host);
-            click_header(vm, host, &format!("(let ((e (window-pixel-edges)) (y (cdr (posn-x-y (posn-at-point {pos})))))
-                (list (+ {x} (if (< {x} 0) (nth 2 e) (car e))) (+ (nth 1 (window-body-pixel-edges)) y 5)))"));
-            printed(vm, "(list (point) (region-active-p) side-pressed)")
+        let check = |vm: &mut Vm, column: i32| {
+            // Centre of column 2 on a 40-column page centred at x = 480.
+            let on = 480 - 35 * column / 2;
+            let left: i32 = printed(vm, "(car (window-pixel-edges))").parse().unwrap();
+            let right: i32 = printed(vm, "(nth 2 (window-pixel-edges))").parse().unwrap();
+            let mut press = |measure: &str, x: i32, pos: usize| {
+                vm.eval_source(&format!("(progn (setq romacs-measure {measure}) (deactivate-mark) (goto-char 1))")).unwrap();
+                paint(vm, host);
+                click_header(vm, host, &format!("(let ((y (cdr (posn-x-y (posn-at-point {pos})))))
+                    (list {x} (+ (nth 1 (window-body-pixel-edges)) y 5)))"));
+                printed(vm, "(list (point) (region-active-p) side-pressed)")
+            };
+            assert_eq!([press("nil", left + 5, 7), press("nil", right - 5, 7)], ["(1 nil 0)"; 2], "a plain window's margins");
+            assert_eq!([press("40", left + 30, 7), press("40", right - 30, 7)], ["(7 nil 0)", "(17 nil 0)"], "beside the second row");
+            assert_eq!([press("40", left + 30, 18), press("40", on, 18)], ["(18 nil 0)", "(20 nil 1)"], "beside the link and on it");
+            assert_eq!([press("40", left + 30, 80), press("40", right - 30, 80), press("40", on, 80)], ["(72 nil 1)", "(111 nil 1)", "(74 nil 2)"], "beside a wrapped button and on it");
+            assert_eq!([press("40", left + 30, 124), press("40", right - 30, 124), press("40", on, 124)], ["(123 nil 2)", "(128 nil 2)", "(125 nil 12)"], "beside a row's own keymap and on it");
         };
-        assert_eq!([press("nil", 5, 7), press("nil", -5, 7)], ["(1 nil 0)"; 2], "a plain window's margins");
-        assert_eq!([press("40", 30, 7), press("40", -30, 7)], ["(7 nil 0)", "(17 nil 0)"], "beside the second row");
-        assert_eq!([press("40", 30, 18), press("40", 300, 18)], ["(18 nil 0)", "(20 nil 1)"], "beside the link and on it");
-        // The button wraps: its second row starts at 72.
-        assert_eq!([press("40", 30, 80), press("40", -30, 80), press("40", 300, 80)], ["(72 nil 1)", "(111 nil 1)", "(74 nil 2)"], "beside a wrapped button and on it");
-        assert_eq!([press("40", 30, 124), press("40", -30, 124), press("40", 300, 124)], ["(123 nil 2)", "(128 nil 2)", "(125 nil 12)"], "beside a row's own keymap and on it");
+        paint(vm, host);
+        let original_column = printed(vm, "(frame-char-width)").parse().unwrap();
+        check(vm, original_column);
+        vm.eval_source("(progn (set-face-attribute 'default nil :height 210) (setq side-pressed 0))").unwrap();
+        paint(vm, host);
+        let column = printed(vm, "(frame-char-width)").parse().unwrap();
+        assert!(column > original_column);
+        check(vm, column);
     });
 }
 
