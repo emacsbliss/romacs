@@ -45,22 +45,39 @@ Used by `ansi-osc-filter-region' and `ansi-osc-apply-on-region' to store
 position of an unfinished escape sequence, for the complete sequence to
 be handled in next call.")
 
+(defun ansi-osc--set-marker (pos)
+  "Point `ansi-osc--marker' at POS, or detach and clear it when POS is nil."
+  (if pos
+      (if (markerp ansi-osc--marker)
+          (set-marker ansi-osc--marker pos (current-buffer))
+        (setq ansi-osc--marker (copy-marker pos)))
+    (when (markerp ansi-osc--marker)
+      (set-marker ansi-osc--marker nil))
+    (setq ansi-osc--marker nil)))
+
 (defun ansi-osc-filter-region (begin end)
   "Filter out all OSC control sequences from region between BEGIN and END.
 When an unfinished escape sequence is found, the start position is saved
 to `ansi-osc--marker'.  Later call will override BEGIN with the position
 pointed by `ansi-osc--marker'."
-  (let ((end-marker (copy-marker end)))
-    (save-excursion
-      (goto-char (or ansi-osc--marker begin))
-      (when (eq (char-before) ?\e) (backward-char))
-      (while (re-search-forward "\e]" end-marker t)
-        (let ((pos0 (match-beginning 0)))
-          (if (re-search-forward
-               "\\=[\x08-\x0D]*[\x20-\x7E]*\\(\a\\|\e\\\\\\)"
-               end-marker t)
-              (delete-region pos0 (point))
-            (setq ansi-osc--marker (copy-marker pos0))))))))
+  (save-excursion
+    (goto-char (or ansi-osc--marker begin))
+    (when (eq (char-before) ?\e) (backward-char))
+    (when (or ansi-osc--marker (search-forward "\e]" end t))
+      (unless ansi-osc--marker
+        (goto-char (match-beginning 0)))
+      (let ((end-marker (copy-marker end)))
+        (unwind-protect
+            (while (search-forward "\e]" end-marker t)
+              (let ((pos0 (match-beginning 0)))
+                (if (re-search-forward
+                     "\\=[\x08-\x0D]*[\x20-\x7E]*\\(\a\\|\e\\\\\\)"
+                     end-marker t)
+                    (progn
+                      (ansi-osc--set-marker nil)
+                      (delete-region pos0 (point)))
+                  (ansi-osc--set-marker pos0))))
+          (set-marker end-marker nil))))))
 
 (defvar-local ansi-osc-handlers '(("0" . ansi-osc-window-title-handler)
                                   ("2" . ansi-osc-window-title-handler)
@@ -84,25 +101,30 @@ where the escape sequence was located.  When an unfinished escape
 sequence is identified, it's hidden and the start position is saved to
 `ansi-osc--marker'.  Later call will override BEGIN with the position
 pointed by `ansi-osc--marker'."
-  (let ((end-marker (copy-marker end)))
-    (save-excursion
-      (goto-char (or ansi-osc--marker begin))
-      (when (eq (char-before) ?\e) (backward-char))
-      (while (re-search-forward "\e]" end-marker t)
-        (let ((pos0 (match-beginning 0))
-              (code (and
-                     (re-search-forward "\\=\\([0-9A-Za-z]*\\);" end-marker t)
-                     (match-string 1)))
-              (pos1 (point)))
-          (if (re-search-forward "\a\\|\e\\\\" end-marker t)
-              (let ((text (buffer-substring-no-properties
-                           pos1 (match-beginning 0))))
-                (setq ansi-osc--marker nil)
-                (delete-region pos0 (point))
-                (when-let* ((fun (cdr (assoc-string code ansi-osc-handlers))))
-                  (funcall fun code text)))
-            (put-text-property pos0 end-marker 'invisible t)
-            (setq ansi-osc--marker (copy-marker pos0))))))))
+  (save-excursion
+    (goto-char (or ansi-osc--marker begin))
+    (when (eq (char-before) ?\e) (backward-char))
+    (when (or ansi-osc--marker (search-forward "\e]" end t))
+      (unless ansi-osc--marker
+        (goto-char (match-beginning 0)))
+      (let ((end-marker (copy-marker end)))
+        (unwind-protect
+            (while (search-forward "\e]" end-marker t)
+              (let ((pos0 (match-beginning 0))
+                    (code (and
+                           (re-search-forward "\\=\\([0-9A-Za-z]*\\);" end-marker t)
+                           (match-string 1)))
+                    (pos1 (point)))
+                (if (re-search-forward "\a\\|\e\\\\" end-marker t)
+                    (let ((text (buffer-substring-no-properties
+                                 pos1 (match-beginning 0))))
+                      (ansi-osc--set-marker nil)
+                      (delete-region pos0 (point))
+                      (when-let* ((fun (cdr (assoc-string code ansi-osc-handlers))))
+                        (funcall fun code text)))
+                  (put-text-property pos0 end-marker 'invisible t)
+                  (ansi-osc--set-marker pos0))))
+          (set-marker end-marker nil))))))
 
 ;; Window title handling (OSC 2)
 
@@ -166,9 +188,13 @@ that is the value of `ansi-osc-handlers'."
   (when ansi-osc-hyperlink--state
     (let ((start (car ansi-osc-hyperlink--state))
           (url (cdr ansi-osc-hyperlink--state)))
-      (make-text-button start (point)
-                        'type 'ansi-osc-hyperlink
-                        'browse-url-data url)))
+      (setq ansi-osc-hyperlink--state nil)
+      (unwind-protect
+          (make-text-button start (point)
+                            'type 'ansi-osc-hyperlink
+                            'browse-url-data url)
+        (when (markerp start)
+          (set-marker start nil)))))
   (setq ansi-osc-hyperlink--state
         (and (string-match ";\\(.+\\)" text)
              (cons (point-marker) (match-string-no-properties 1 text)))))
