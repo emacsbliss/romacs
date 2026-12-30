@@ -1417,15 +1417,18 @@ one path.  Keep all candidates, including unresolved annotation keys."
         (and (eq (plist-get entry :type) 'keymap)
              (plist-get entry :target)))))
 
+(defun keymap-popup--source-buffer (buf)
+  "Where BUF's menu conditions run, even while a floater leaves focus elsewhere."
+  (let ((source (keymap-popup--session-get buf :source)))
+    (if (buffer-live-p source) source (current-buffer))))
+
 (defun keymap-popup--active-descriptions (buf)
   "Return BUF's descriptions resolved against current native bindings."
   (let* ((active (keymap-popup--session-get buf :active))
          (candidates (plist-get active :description-candidates))
-         (source (keymap-popup--session-get buf :source))
          (rows (if candidates
-                   (with-current-buffer (if (buffer-live-p source) source (current-buffer))
-                     (keymap-popup--resolve-descriptions
-                      candidates (plist-get active :keymap)))
+                   (with-current-buffer (keymap-popup--source-buffer buf)
+                     (keymap-popup--resolve-descriptions candidates (plist-get active :keymap)))
                  (plist-get active :descriptions)))
          (controls (delq nil (mapcar (lambda (control) (keymap-popup--key-events (car control)))
                                      (keymap-popup--core-overrides (plist-get active :exit-key))))))
@@ -1443,17 +1446,13 @@ one path.  Keep all candidates, including unresolved annotation keys."
          (plist-get group :entries)))))))
 
 (defun keymap-popup--inapt-key-p (buf key-str)
-  "Return non-nil when KEY-STR is currently inapt in BUF's popup.
-Checks both the entry's own :inapt-if and its containing group's;
-group predicates are not merged into the descriptions tree.
-Returns nil when BUF is dead (the popup already closed)."
-  (and (buffer-live-p buf)
-       (pcase-let ((`(,entry . ,group)
-                     (keymap-popup--find-entry-with-group
-                      (keymap-popup--active-descriptions buf) key-str)))
-         (and entry
-              (or (keymap-popup--inapt-active-p entry)
-                  (keymap-popup--inapt-active-p group))))))
+  "Whether KEY-STR's entry or group in BUF is inapt in the source."
+  (when (buffer-live-p buf)
+    (with-current-buffer (keymap-popup--source-buffer buf)
+      (pcase-let ((`(,entry . ,group)
+                   (keymap-popup--find-entry-with-group (keymap-popup--active-descriptions buf) key-str)))
+        (and entry (or (keymap-popup--inapt-active-p entry)
+                       (keymap-popup--inapt-active-p group)))))))
 
 (defun keymap-popup--room (buf window)
   "The room BUF's popup has, (COLUMNS . ROWS): its backend's `:room'
@@ -2130,20 +2129,21 @@ This check runs no predicates or menu filters."
         (key (plist-get entry :key)))
     (and entry
          (keymap-popup--mouse-owner-p buf wrapper session)
-         (pcase-let ((`(,current . ,group)
-                      (keymap-popup--find-entry-with-group
-                       (keymap-popup--active-descriptions buf) key)))
-           (and (equal entry current)
-                (keymap-popup--if-allows-p current)
-                (keymap-popup--if-allows-p group)
-                (not (keymap-popup--inapt-active-p current))
-                (not (keymap-popup--inapt-active-p group))
-                (keymap-lookup (keymap-popup--active-get buf :keymap) key)
-                (let* ((binding (key-binding (key-parse key)))
-                       (failure (and (symbolp binding)
-                                     (get binding 'keymap-popup--failure))))
-                  (when failure (signal (car failure) (cdr failure)))
-                  (commandp binding))))
+         (with-current-buffer (plist-get session :source)
+           (pcase-let ((`(,current . ,group)
+                        (keymap-popup--find-entry-with-group
+                         (keymap-popup--active-descriptions buf) key)))
+             (and (equal entry current)
+                  (keymap-popup--if-allows-p current)
+                  (keymap-popup--if-allows-p group)
+                  (not (keymap-popup--inapt-active-p current))
+                  (not (keymap-popup--inapt-active-p group))
+                  (keymap-lookup (keymap-popup--active-get buf :keymap) key)
+                  (let* ((binding (key-binding (key-parse key)))
+                         (failure (and (symbolp binding)
+                                       (get binding 'keymap-popup--failure))))
+                    (when failure (signal (car failure) (cdr failure)))
+                    (commandp binding)))))
          ;; Predicates and menu filters can run Lisp; recheck ownership.
          (keymap-popup--mouse-owner-p buf wrapper session))))
 
@@ -2571,7 +2571,9 @@ binding instead of attempting navigation in the expired popup."
   "Return KEYMAP override for ENTRY in GROUP and BUF, or nil.
 Select the native winning entry from DESCRIPTIONS at lookup time."
   (and-let* ((key (plist-get entry :key))
-             ((keymap-popup--entry-needs-override-p entry group)))
+             ;; Look up :if in the source.  Only the native binding enforces it.
+             ((or (plist-get entry :if) (plist-get group :if)
+                  (keymap-popup--entry-needs-override-p entry group))))
     (cons key
           (list 'menu-item ""
                 (lambda ()
@@ -2585,23 +2587,21 @@ Select the native winning entry from DESCRIPTIONS at lookup time."
                 :filter
                 (lambda (binding)
                   (condition-case err
-                      (pcase-let ((`(,winner . ,owner)
-                                   (keymap-popup--find-entry-with-group
-                                    (keymap-popup--resolve-descriptions descriptions keymap)
-                                    key)))
-                        (cond
-                         ((or (null winner)
-                              (not (keymap-popup--entry-needs-override-p winner owner)))
-                          (keymap-lookup keymap key nil t))
-                         ((and (keymap-popup--if-allows-p owner)
-                               (keymap-popup--if-allows-p winner))
-                          ;; Native dispatch owns remapping, command identities,
-                          ;; disabled commands, macros and repeat.
-                          (if (or (eq (plist-get winner :type) 'keymap)
-                                  (keymap-popup--inapt-active-p owner)
-                                  (keymap-popup--inapt-active-p winner))
-                              binding
-                            (keymap-lookup keymap key nil t)))))
+                      (with-current-buffer (keymap-popup--source-buffer buf)
+                        (pcase-let ((`(,winner . ,owner)
+                                     (keymap-popup--find-entry-with-group
+                                      (keymap-popup--resolve-descriptions descriptions keymap) key)))
+                          (cond
+                           ((or (null winner) (not (keymap-popup--entry-needs-override-p winner owner)))
+                            (keymap-lookup keymap key nil t))
+                           ((and (keymap-popup--if-allows-p owner) (keymap-popup--if-allows-p winner))
+                            ;; Native dispatch owns remapping, command identities,
+                            ;; disabled commands, macros and repeat.
+                            (if (or (eq (plist-get winner :type) 'keymap)
+                                    (keymap-popup--inapt-active-p owner)
+                                    (keymap-popup--inapt-active-p winner))
+                                binding
+                              (keymap-lookup keymap key nil t))))))
                     ((error quit)
                      ;; Lookup must return a binding even on failure (mouse
                      ;; replay still needs its guard).  Never retry a failed

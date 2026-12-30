@@ -386,6 +386,12 @@ fn fit_hints(p: &mut PieceOut, room: usize, menu: usize, rule: Option<&WidthRule
     if let Some(end) = p.reserve { splice(p, start.min(end), end, ""); }
 }
 
+/// A mode already named by the tab, alone or as its title before a colon.
+pub(super) fn repeats_mode(full: &str, label: &str) -> bool {
+    let name = full.trim_matches('*').trim();
+    label.eq_ignore_ascii_case(name) || name.split_once(':').is_some_and(|(title, _)| label.eq_ignore_ascii_case(title))
+}
+
 /// The columns a tab's buffer name may take beside an embedded header
 /// line, and whether its mode's name still shows: the whole tab, OVERHEAD
 /// columns of pads, icon and glyphs, NAME of its buffer's name and MODE of
@@ -493,6 +499,16 @@ mod tests {
             fit(&mut row, 34, None, None);
             assert_eq!(row[0].text.contains("View"), show, "{rank:?}");
             assert!(row[3].text.ends_with("? keys"));
+        }
+    }
+
+    #[test]
+    fn a_mode_can_already_title_the_buffer() {
+        for name in ["*STATUS*", "*status: /src/vc*", "Status:main"] {
+            assert!(super::repeats_mode(name, "Status"), "{name}");
+        }
+        for name in ["*status report*", "*StatusBar: A*", "*My Status: A*"] {
+            assert!(!super::repeats_mode(name, "Status"), "{name}");
         }
     }
 

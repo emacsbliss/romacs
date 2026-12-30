@@ -225,14 +225,14 @@ and tag chips when collapsed."
 
 (defun romacs-mail-show--header-line (subject max-w)
   "The header line for SUBJECT and the key hints there is room for in MAX-W.
-SUBJECT is cut for the first of them alone."
+Give the menu and the first action room before the end of SUBJECT."
   (let* ((icon (romacs-mail-icon 'mail 'romacs-mail-section))
          (prefix (if (string-empty-p icon) " " (concat " " icon " ")))
          (avail (- max-w (string-width prefix)))
-         (first (romacs-key-hints (list (car romacs-mail-show--header-hints)) 'romacs-mail-muted))
-         (subject (romacs-mail-truncate-width subject (max 8 (- avail 3 (string-width first)))))
-         (room (- avail (string-width subject) 3))
-         (hints (if (> room 6) (romacs-mail-view-hints romacs-mail-show--header-hints room) "")))
+         (keys romacs-mail-show--header-hints)
+         (keep (romacs-mail-view-hints (cons (car keys) (last keys)) (- avail 3 8)))
+         (subject (romacs-mail-truncate-width subject (max 8 (- avail 3 (string-width keep)))))
+         (hints (romacs-mail-view-hints keys (- avail (string-width subject) 3))))
     (romacs-mail-view-header
      (concat prefix (romacs-mail-message-subject-heading subject) (unless (string-empty-p hints) "   ") hints))))
 

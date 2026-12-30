@@ -284,7 +284,7 @@ user is said once: its count stands for the state."
                                          "\\<romacs-agent-history-text-map>\\[romacs-agent-history-resume-this]")
                                         'face 'romacs-agent-log-header-key)
                             " resumes"))
-        (keys . ,(romacs-view-keys-after "" nil))))
+        (keys . ,(romacs-view-keys-hints romacs-view-keys-menu nil))))
     (when elapsed
       `((elapsed . ,(propertize (romacs-duration elapsed) 'face 'romacs-agent-log-note))
         (stops . ,(romacs-key-hint "\\[romacs-agent-log-interrupt] stops" 'romacs-agent-log-note)))))))

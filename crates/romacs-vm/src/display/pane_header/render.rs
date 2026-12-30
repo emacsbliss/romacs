@@ -171,7 +171,7 @@ impl Render<'_> {
     /// Columns left for the name and whether the mode still fits.
     fn tab_budget(&self, full: &str, fixed: &str, label: &str) -> (usize, bool) {
         let look = self.look.unwrap_or_default();
-        let mut show_mode = !look.floating() && !label.is_empty() && !label.eq_ignore_ascii_case(full.trim_matches('*').trim());
+        let mut show_mode = !look.floating() && !label.is_empty() && !super::cut::repeats_mode(full, label);
         let limit = if self.embedded {
             let mode_cols = if show_mode { 2 + text_columns(label, self.rule.as_ref()) } else { 0 };
             let (limit, keep_mode) = embedded_name_budget(self.columns, text_columns(fixed, self.rule.as_ref()), text_columns(full, self.rule.as_ref()), mode_cols);

@@ -194,6 +194,16 @@
       (should (string-search "s stage" header-line-format))
       (should (string-search "s stage" (romacs-view-keys-after "Working tree · " '((vc-status-stage . "stage"))))))))
 
+(ert-deftest romacs-view-keys-percent-in-a-live-binding ()
+  (require 'vc-status)
+  (with-temp-buffer
+    (vc-status-mode)
+    (use-local-map (copy-keymap (current-local-map)))
+    (keymap-local-unset "s")
+    (keymap-local-set "%" #'vc-status-stage)
+    (setq vc-status--data '(:branch "main" :files ((:file "x" :section unstaged))))
+    (should (string-suffix-p " · %% stage · ? keys" (vc-status--header-line)))))
+
 (ert-deftest romacs-view-keys-status-follows-stage-binding ()
   (require 'vc-status)
   (with-temp-buffer
