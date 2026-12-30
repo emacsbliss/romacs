@@ -3,12 +3,13 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use super::{Cell, Grid, Line, Term, TermMode};
+use super::{Cell, Column, Dimensions, EventListener, Grid, Line, Term, TermMode};
 
 /// None invalidates the entire grid. Each grid tracks clears only up to the
 /// newest row with a placement. Newly scrolled rows cannot have images yet.
 #[derive(Default)]
 pub(super) struct Clears {
+    resets: u64,
     through: [u64; 2],
     rows: [Option<HashSet<u64>>; 2],
 }
@@ -54,10 +55,43 @@ impl<T> Term<T> {
         }
     }
 
+    /// How often the terminal was reset, whether or not it had images.
+    pub fn resets(&self) -> u64 {
+        self.clears.resets
+    }
+
+    /// Put the cursor in COLUMN of its row, whatever the modes are.
+    pub fn set_cursor_column(&mut self, column: usize) {
+        self.damage_cursor();
+        self.grid.cursor.point.column = Column(column).min(self.last_column());
+        self.grid.cursor.input_needs_wrap = false;
+        self.damage_cursor();
+    }
+
+    pub(super) fn reset_images(&mut self) {
+        self.clears.resets += 1;
+        self.clear_images(false);
+        self.clear_images(true);
+    }
+
     pub(super) fn clear_images(&mut self, alternate: bool) {
         let index = usize::from(alternate);
         if self.clears.through[index] != 0 {
             self.clears.rows[index] = None;
+        }
+    }
+}
+
+impl<T: EventListener> Term<T> {
+    /// Whether the next character would start a new line.
+    pub fn wraps_next(&self) -> bool {
+        self.grid.cursor.input_needs_wrap && self.mode.contains(TermMode::LINE_WRAP)
+    }
+
+    /// Start that line now.
+    pub fn wrap_next(&mut self) {
+        if self.wraps_next() {
+            self.wrapline();
         }
     }
 }
