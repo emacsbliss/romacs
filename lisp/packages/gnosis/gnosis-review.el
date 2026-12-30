@@ -49,7 +49,7 @@
 (require 'gnosis-nodes)
 (require 'gnosis-links)
 (require 'keymap-popup)
-(require 'romacs-key-hint)
+(require 'gnosis-link-view)
 
 (autoload 'gnosis-review-agent-eval "gnosis-agent-eval")
 (autoload 'gnosis-leech-display "gnosis-leech")
@@ -792,7 +792,7 @@ SUCCESS controls the face used when overriding a previous display."
                      (overlay-put gnosis-review--status 'owner gnosis-review--setup-owner)))))
       (funcall validate))))
 
-;;; Link view mode
+;;; Review sources
 
 (defun gnosis-get-linked-nodes (id)
   "Return the title of linked node(s) for thema ID."
@@ -802,30 +802,6 @@ SUCCESS controls the face used when overriding a previous display."
 	      (gnosis-sqlite-select-batch (gnosis--ensure-db)
 					  "SELECT title FROM nodes WHERE id IN (%s)"
 					  links)))))
-
-
-(defvar gnosis-link-view--entry nil
-  "Entry occurrence consumed by the next source-view initialization.")
-
-(defvar romacs-pane-header-return nil)
-(defvar-local gnosis-link-view--owner nil
-  "Source-view occurrence with buffer, prior and installed return hints.")
-
-(defun gnosis-link-view--restore-header ()
-  "Retire this occurrence without overwriting a successor's pane header."
-  (let ((owner gnosis-link-view--owner))
-    (setq gnosis-link-view--owner nil)
-    (when (and owner (eq romacs-pane-header-return (nth 3 owner)))
-      (if (nth 1 owner)
-          (setq-local romacs-pane-header-return (nth 2 owner))
-        (kill-local-variable 'romacs-pane-header-return)))))
-
-(defun gnosis-link-view--cleanup (owner)
-  "Disable only the source-view occurrence identified by OWNER."
-  (when (buffer-live-p (car owner))
-    (with-current-buffer (car owner)
-      (when (eq owner gnosis-link-view--owner)
-        (gnosis-link-view-mode -1)))))
 
 (defun gnosis-view-linked-node (id &optional validate)
   "Visit linked nodes or external lecture sources for thema ID.
@@ -856,32 +832,6 @@ When non-nil, call VALIDATE before and after navigation callbacks."
               (setq complete t)
               entry)
           (unless complete (gnosis-link-view--cleanup entry)))))))
-
-(defun gnosis-link-view--exit ()
-  "Exit link view mode."
-  (interactive nil gnosis-link-view-mode)
-  (gnosis-link-view-mode -1)
-  (jump-to-register :gnosis-link-view)
-  (exit-recursive-edit))
-
-(defvar-keymap gnosis-link-view-mode-map
-  :doc "Keymap for `gnosis-link-view-mode'."
-  "C-c C-c" #'gnosis-link-view--exit)
-
-(define-minor-mode gnosis-link-view-mode "Gnosis Link View."
-  :interactive nil
-  :lighter " Gnosis Link View"
-  :keymap gnosis-link-view-mode-map
-  (if gnosis-link-view-mode
-      (let ((owner (or gnosis-link-view--entry (list (current-buffer)))))
-        ;; Nested mode hooks must create their own occurrence.
-        (setq gnosis-link-view--entry nil)
-        (gnosis-link-view--restore-header)
-        (let ((hint (concat "  " (romacs-key-hints '((gnosis-link-view--exit . "back")) 'romacs-ui-muted))))
-          (setcdr owner (list (local-variable-p 'romacs-pane-header-return) romacs-pane-header-return hint)))
-        (setq gnosis-link-view--owner owner)
-        (setq-local romacs-pane-header-return (nth 3 owner)))
-    (gnosis-link-view--restore-header)))
 
 ;;; Due/scheduling
 

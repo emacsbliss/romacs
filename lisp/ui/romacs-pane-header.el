@@ -514,7 +514,7 @@ its middle, or at its end where it starts with `*' or holds a space."
   :type 'natnum :set (lambda (s v) (set-default-toplevel-value s v) (force-mode-line-update t)))
 
 (defcustom romacs-pane-header-segments
-  '((tab :priority 109) (return :var romacs-pane-header-return :priority 110) right-align
+  '((return :var romacs-pane-header-return) tab right-align
     (editing :function romacs-pane-header-editing-state :on (evil-state) :priority 95)
     state selection
     (search :function romacs-pane-header--search :on (lazy-count-update-hook isearch-mode-end-hook) :priority 90)

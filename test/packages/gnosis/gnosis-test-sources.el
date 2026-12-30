@@ -243,11 +243,19 @@
           (should-error (funcall open "12") :type 'user-error)
           (should (zerop (file-attribute-size (file-attributes file)))))))))
 
+(ert-deftest gnosis-sources-blank-session-title-falls-back-to-its-link ()
+  (require 'romacs-agent-index)
+  (let ((romacs-agent--sessions (make-hash-table :test #'equal)))
+    (puthash "abc" (romacs-agent--make :id "abc" :title "  ") romacs-agent--sessions)
+    (should (equal "agent:abc" (caar (gnosis-lecture-sources "[[agent:abc]]"))))))
+
 (ert-deftest gnosis-sources-review-return-survives-late-reply ()
   (require 'romacs-agent-research-view)
   (require 'romacs-pane-header)
   (gnosis-test-with-db
-    (let ((id (make-string 64 ?a)) (review (current-buffer)) done)
+    (let ((id (make-string 64 ?a)) (review (current-buffer)) done
+          (romacs-pane-header-mode t)
+          (romacs-agent-research-mode-hook (list (lambda () (setq-local romacs-pane-header 'float)))))
       (gnosis-add-thema-fields "basic" "Q" nil '("A") (concat "[[research:" id "]]") nil 0 nil nil 12)
       (cl-letf (((symbol-function 'romacs-agent-research-submit)
                  (lambda (_cwd _session _harness _request callback _project)
@@ -264,10 +272,14 @@
                     (save-window-excursion
                       (delete-other-windows)
                       (split-window-right 40)
+                      (should (eq romacs-pane-header t))
                       (should (string-search hint (romacs--pane-header-text))))
                     (call-interactively (key-binding key)))
                   (should (eq review (window-buffer)))
-                  (with-current-buffer view (should-not gnosis-link-view-mode)))
+                  (with-current-buffer view
+                    (should-not gnosis-link-view-mode)
+                    (should (eq romacs-pane-header 'float))
+                    (should-not romacs-pane-header-return)))
               (kill-buffer view))))))))
 
 (ert-deftest gnosis-sources-typed-destinations ()

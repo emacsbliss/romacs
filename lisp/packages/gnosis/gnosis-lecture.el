@@ -223,7 +223,7 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
   (pcase (romacs-link-split link)
     (`("library" . ,path)
      (when-let* ((parts (library-link-parts path t))
-                 (id (car parts)) (title (or (library-link-title path) id)))
+                 (id (car parts)) (title (or (org-string-nw-p (library-link-title path)) id)))
        (list (concat "Source: " title (and (cdr parts) (concat " · " (cdr parts))))
              'library id (cdr parts))))
     (`("gnosis-model" . ,path)
@@ -237,7 +237,7 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
     (`(,type . ,path)
      (when (and (not (equal type "id")) (romacs-link-operation type :open))
        (let ((title (romacs-link-operation type :title)))
-         (list (or (and title (funcall title path)) link) 'link type path))))))
+         (list (or (and title (org-string-nw-p (funcall title path))) link) 'link type path))))))
 
 (defun gnosis-lecture--choice (target path)
   "Label TARGET, keeping PATH for navigation."
