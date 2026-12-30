@@ -73,9 +73,9 @@ or the first paragraph of its documentation."
          (help-string (disabled-command--help cmd keys))
          (char (car (read-multiple-choice (format "%s is disabled. Use it?" cmd)
                                           '((?n "no" "Leave it disabled")
-                                            (?y "yes" "Enable it, and never ask again")
-                                            (?\s "once" "Use it this once, and leave it disabled")
-                                            (?! "enable all" "Use it, and enable all for this session"))
+                                            (?y "always" "Enable it, and never ask again")
+                                            (?\s "once" "Use it now, and leave it disabled")
+                                            (?! "all this session" "Use it, and enable every command"))
                                           help-string
                                           "*Disabled Command*"))))
     (pcase char
