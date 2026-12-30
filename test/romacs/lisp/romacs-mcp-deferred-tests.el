@@ -132,8 +132,11 @@
 ;;;; The peer's side
 
 (defun romacs-mcp-deferred-tests--with (function)
-  "Call FUNCTION with a live peer and no other deferred request."
-  (let* ((peer (make-pipe-process :name "deferred" :noquery t))
+  "Call FUNCTION with a live peer and no other deferred request or timer.
+What it starts goes in timer lists of its own, dropped with its bindings:
+nothing in it waits, so no timer of the session comes due meanwhile."
+  (let* ((timer-list nil) (timer-idle-list nil)
+         (peer (make-pipe-process :name "deferred" :noquery t))
          (romacs-mcp--peers (list peer)) (romacs-mcp--active nil) (romacs-mcp--queue nil)
          (romacs-mcp--subscriptions nil) (romacs-mcp-peer-close-functions nil)
          (romacs-mcp--queued (make-hash-table :test #'equal))
@@ -141,7 +144,6 @@
          (romacs-mcp--deferred-timer nil) (romacs-mcp--deferred-alarm nil)
          (romacs-mcp--deferred-woken nil) (romacs-mcp--polling nil))
     (unwind-protect (funcall function peer)
-      (mapc #'cancel-function-timers '(romacs-mcp--poll-clocked romacs-mcp--poll-woken))
       (when (process-live-p peer) (delete-process peer)))))
 
 (defun romacs-mcp-deferred-tests--defer (peer id poll deadline &optional cleanup)
@@ -151,11 +153,39 @@
                              id poll nil deadline cleanup))
 
 (defun romacs-mcp-deferred-tests--wakes ()
-  "How many passes are due at once."
-  (cl-count-if (lambda (timer)
-                 (and (eq (timer--function timer) 'romacs-mcp--poll-woken)
-                      (not (eq timer romacs-mcp--deferred-alarm))))
-               timer-list))
+  "The timers of the passes due at once."
+  (cl-remove romacs-mcp--deferred-alarm
+             (cl-remove 'romacs-mcp--poll-woken timer-list :key #'timer--function :test-not #'eq)))
+
+(defun romacs-mcp-deferred-tests--fire (timer)
+  "Run TIMER as the command loop does, off its list first."
+  (cancel-timer timer)
+  (funcall (timer--function timer)))
+
+(ert-deftest romacs-mcp-deferred-tests-leave-the-session-its-timers ()
+  "In a session with deferred requests of its own, the tests' passes and
+wakes cancel none of its timers and leave it none of theirs."
+  (let* ((noninteractive nil)
+         (clock (run-at-time 600 600 #'romacs-mcp--poll-clocked))
+         (alarm (run-at-time 600 nil #'romacs-mcp--poll-woken))
+         (idle (run-with-idle-timer 600 nil #'romacs-mcp--poll-woken))
+         (romacs-mcp--deferred-timer clock) (romacs-mcp--deferred-alarm alarm)
+         (timers (copy-sequence timer-list)) (idle-timers (copy-sequence timer-idle-list)))
+    (unwind-protect
+        (progn
+          (romacs-mcp-deferred-tests--with
+           (lambda (peer)
+             (romacs-mcp-deferred-tests--defer peer 1 #'ignore nil)
+             (romacs-mcp-deferred-tests--defer peer 2 #'ignore (+ (float-time) 600))
+             (romacs-mcp-deferred-wake)
+             (mapc #'romacs-mcp-deferred-tests--fire (romacs-mcp-deferred-tests--wakes))
+             (romacs-mcp-deferred-wake)))
+          (should (and (= (length timers) (length timer-list)) (cl-every #'eq timers timer-list)))
+          (should (and (= (length idle-timers) (length timer-idle-list))
+                       (cl-every #'eq idle-timers timer-idle-list)))
+          (should (eq clock romacs-mcp--deferred-timer))
+          (should (eq alarm romacs-mcp--deferred-alarm)))
+      (mapc #'cancel-timer (list clock alarm idle)))))
 
 (ert-deftest romacs-mcp-deferred-a-wake-in-a-woken-pass-gets-its-own ()
   "A poll that wakes the others is not lost to the pass it runs in: a
@@ -171,15 +201,13 @@ request that pass already asked is asked again."
        (romacs-mcp-deferred-tests--defer peer 2 (lambda () (push 2 asked) (and ready '("done"))) later)
        (cl-letf (((symbol-function 'process-send-string) #'ignore))
          (romacs-mcp-deferred-wake)
-         (should (= 1 (romacs-mcp-deferred-tests--wakes)))
-         (cancel-function-timers 'romacs-mcp--poll-woken)
-         (romacs-mcp--poll-woken)
+         (should (= 1 (length (romacs-mcp-deferred-tests--wakes))))
+         (romacs-mcp-deferred-tests--fire (car (romacs-mcp-deferred-tests--wakes)))
          (should (equal asked '(1 2)))
-         (should (= 1 (romacs-mcp-deferred-tests--wakes)))
-         (cancel-function-timers 'romacs-mcp--poll-woken)
-         (romacs-mcp--poll-woken)
+         (should (= 1 (length (romacs-mcp-deferred-tests--wakes))))
+         (romacs-mcp-deferred-tests--fire (car (romacs-mcp-deferred-tests--wakes)))
          (should (equal asked '(1 2 1 2)))
-         (should (= 0 (romacs-mcp-deferred-tests--wakes)))
+         (should-not (romacs-mcp-deferred-tests--wakes))
          (should (equal (mapcar #'cadr romacs-mcp--deferred) '(1))))))))
 
 (ert-deftest romacs-mcp-deferred-withdrawn-and-closed-cleans-up-once ()
