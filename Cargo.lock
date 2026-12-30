@@ -3804,6 +3804,7 @@ dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
  "data-encoding",
+ "flate2",
  "libc",
  "memchr",
  "png",
