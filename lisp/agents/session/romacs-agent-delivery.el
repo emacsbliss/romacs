@@ -161,15 +161,17 @@ the replay has finished."
 
 (defun romacs-agent--live-message-turn-p (session)
   "Whether SESSION can take a message while its current turn finishes.
-An unfinished input can outlive its supervisor.  Conversely, a detached
-supervisor may have started work this editor has not replayed yet."
-  (and (or (romacs-agent--turn-under-way-p session)
-           (and (eq (romacs-agent-state session) 'detached)
-                (romacs-agent--status-active-p (romacs-agent--read-status session))))
-       (if (process-live-p (romacs-agent-connection session))
-           (not (romacs-agent--records-ended-p session t))
-         (when-let* ((socket (romacs-agent-host-socket session)))
-           (romacs-agent--listening-p socket)))))
+A detached supervisor may have finished the last input or started a
+new turn since the last record this editor saw."
+  (let* ((status (and (eq (romacs-agent-state session) 'detached) (romacs-agent--read-status session)))
+         (done (and status (gethash "doneSeq" status)))
+         (attached (process-live-p (romacs-agent-connection session))))
+    (and (not (romacs-agent--records-ended-p session attached))
+         (or (romacs-agent--status-active-p status)
+             (and (romacs-agent--turn-under-way-p session)
+                  (or (not (integerp done)) (> (or (romacs-agent-input-seq session) 0) done))))
+         (or attached (when-let* ((socket (romacs-agent-host-socket session)))
+                        (romacs-agent--listening-p socket))))))
 
 (defun romacs-agent--check-message-worktree (session)
   "Check SESSION's worktree before admitting a message for a new run."

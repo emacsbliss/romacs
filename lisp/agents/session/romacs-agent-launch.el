@@ -551,7 +551,6 @@ Refuse a switch if either the active or return mode has no equivalent."
 it (a rollback's, a renewal's): stopped first when it runs.  BEFORE, when
 given, runs just before resume.  MESSAGE is as in `romacs-agent-resume'."
   (unless (romacs-agent-cancelled session)
-    (romacs-agent--check-worktree-cwd session)
     (let ((token (list message)))
       (puthash session token romacs-agent--relaunching)
       (let ((gone (romacs-agent--relaunch-gone-p session)))

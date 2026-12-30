@@ -363,7 +363,9 @@ Its working directory disappeared or its restored tool list is stale."
 Resume a stranded harness before writing any queued message."
   (cond ((romacs-agent-dispatch session) (setf (romacs-agent-dispatch session) 'again))
         ((romacs-agent--stranded-p session)
-         (condition-case err (romacs-agent--relaunch session)
+         (condition-case err
+             (progn (romacs-agent--check-worktree-cwd session)
+                    (romacs-agent--relaunch session))
            (user-error
             (if (memq romacs-agent--admitting-item (romacs-agent-queue session))
                 (signal (car err) (cdr err))
