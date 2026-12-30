@@ -116,7 +116,7 @@ change with what it shows.  With no menu, a command no key runs stands for it."
         (setq romacs-view-keys--generation generation
               romacs-view-keys-first (when hints (concat "  " (pop hints) dot))
               romacs-view-keys-second (when hints (concat " " (pop hints) dot))
-              romacs-view-keys-third (when hints (concat " " (string-join hints " ") dot))
+              romacs-view-keys-third (when hints (concat " " (string-join hints (concat dot " ")) dot))
               romacs-view-keys-help (unless (equal menu "") (concat " " menu)))))))
 
 (defun romacs-view-keys--setup ()

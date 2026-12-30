@@ -555,7 +555,7 @@ In a floating pill Rust omits the mode label from `tab'; any segment
 accepted by `romacs-pane-header-segments' may be added here."
   :type '(repeat sexp) :set #'romacs-pane-header--set-segments)
 
-(defcustom romacs-pane-header-column-modes '(tabulated-list-mode ibuffer-mode proced-mode ruler-mode)
+(defcustom romacs-pane-header-column-modes '(tabulated-list-mode romacs-list-rows-table-mode ibuffer-mode proced-mode ruler-mode)
   "Major modes, and minor `ruler-mode', whose buffers show both their
 column header line and the pane header (`romacs-pane-header' t)."
   :type '(repeat symbol))

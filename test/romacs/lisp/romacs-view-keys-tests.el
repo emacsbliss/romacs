@@ -178,7 +178,7 @@
             (should (eq (get-text-property 0 'face hints) 'help-key-binding))))))))
 
 (ert-deftest romacs-view-keys-registered-commands-have-keys ()
-  (dolist (library '(gnosis-dashboard gnosis-study grep ibuffer bookmark flymake romacs-problems-list xref replace debug romacs-services-ui
+  (dolist (library '(gnosis-dashboard gnosis-dashboard-nodes gnosis-study package grep ibuffer bookmark flymake romacs-problems-list xref replace debug romacs-services-ui
                      romacs-term-attention romacs-agent-limits-view))
     (require library))
   (should-not (hash-table-empty-p (cdr romacs-view-keys--modes)))
@@ -237,6 +237,22 @@
       (setq major-mode 'text-mode)
       (with-temp-buffer (romacs-view-keys-register 'special-mode '((next-line . "tide"))))
       (should-not (local-variable-p 'header-line-format)))))
+
+(ert-deftest romacs-view-keys-table-actions ()
+  (mapc #'require '(romacs-pane-header gnosis-dashboard gnosis-dashboard-nodes package))
+  (pcase-dolist (`(,mode ,first ,second)
+                 '((gnosis-dashboard-mode "r review" "s study")
+                   (gnosis-dashboard-nodes-mode "RET visit" "f links")
+                   (package-menu-mode "RET open" "i mark")))
+    (with-temp-buffer
+      (funcall mode)
+      (run-hook-with-args 'pre-redisplay-functions nil)
+      (ert-info ((symbol-name mode))
+        (should (string-search first romacs-view-keys-first))
+        (should (string-search second romacs-view-keys-second))
+        (should (string-search "? keys" romacs-view-keys-help))
+        (when (eq mode 'package-menu-mode)
+          (should (string-search "x execute" romacs-view-keys-third)))))))
 
 (ert-deftest romacs-view-keys-column-menus ()
   (dolist (lib '(romacs-pane-header bookmark flymake romacs-problems-list)) (require lib))

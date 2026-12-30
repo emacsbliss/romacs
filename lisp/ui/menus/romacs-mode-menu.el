@@ -754,12 +754,18 @@ live replacements for any curated entry shadowed by a different command."
 
 ;; Mode, keys, and the mode's own way to open the menu, if any.
 (dolist (entry '((tabulated-list-mode)
-                 (gnosis-dashboard-mode . gnosis-dashboard-menu)
                  (gnosis-study-mode . gnosis-study-help)))
   (romacs-view-keys-register-default
    (car entry) '((tabulated-list-filter . "filter") (tabulated-list-sort . "sort")) (cdr entry)))
 
-(dolist (spec '((ibuffer-mode ((ibuffer-visit-buffer . "open") (ibuffer-mark-forward . "mark")))
+(dolist (spec '((gnosis-dashboard-mode ((gnosis-review . "review") (gnosis-study-topic . "study"))
+                                       gnosis-dashboard-menu)
+                (gnosis-dashboard-nodes-mode ((gnosis-dashboard-nodes-visit . "visit")
+                                              (gnosis-dashboard-nodes-show-links . "links")
+                                              (gnosis-dashboard-nodes-study . "study")))
+                (package-menu-mode ((package-menu-describe-package . "open") (package-menu-mark-install . "mark")
+                                    (package-menu-execute . "execute") (tabulated-list-sort . "sort")))
+                (ibuffer-mode ((ibuffer-visit-buffer . "open") (ibuffer-mark-forward . "mark")))
                 (proced-mode ((proced-mark . "mark") (proced-send-signal . "signal")
                               (proced-filter-interactive . "filter"))
                              proced-help)
