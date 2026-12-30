@@ -136,6 +136,50 @@
         (with-current-buffer buffer (set-buffer-modified-p nil)) (kill-buffer buffer))
       (delete-directory dir t))))
 
+;; Red when an edit lands on text the row was not read from: a narrowed file,
+;; a line changed since, or a row kept from an earlier edit.
+(ert-deftest grep-edit-writes-only-over-the-line-it-read ()
+  (require 'grep)
+  (let* ((dir (file-name-as-directory (make-temp-file "grep-edit" t)))
+         (file (expand-file-name "one.txt" dir))
+         (source (progn (write-region "first\nneedle here\nlast\n" nil file nil 'quiet)
+                        (find-file-noselect file)))
+         (edit (lambda (text)
+                 (goto-char (point-min)) (search-forward "one.txt:2:")
+                 (condition-case nil (insert text) (text-read-only nil))))
+         (line (lambda (text)
+                 (with-current-buffer source
+                   (save-restriction
+                     (widen) (goto-char (point-min)) (forward-line)
+                     (delete-region (point) (pos-eol)) (insert text))))))
+    (unwind-protect
+        (with-temp-buffer
+          (setq default-directory dir)
+          (grep-mode)
+          (let ((inhibit-read-only t)) (insert "one.txt:2:needle here\n"))
+          (compilation--ensure-parse (point-max))
+          (grep-change-to-grep-edit-mode)
+          (with-current-buffer source (narrow-to-region 1 5))
+          (funcall edit "a") (funcall edit "b")
+          (with-current-buffer source
+            (should (equal (buffer-string) "firs"))
+            (widen)
+            (should (equal (buffer-string) "first\nbaneedle here\nlast\n")))
+          (funcall line "newer")
+          (funcall edit "c")
+          (grep-edit-save-changes)
+          (grep-change-to-grep-edit-mode)
+          (funcall edit "d")
+          (should (equal (with-current-buffer source (buffer-string)) "first\nnewer\nlast\n"))
+          (grep-edit-save-changes)
+          (funcall line "cbaneedle here")
+          (grep-change-to-grep-edit-mode)
+          (funcall edit "e")
+          (should (equal (with-current-buffer source (buffer-string)) "first\necbaneedle here\nlast\n")))
+      (with-current-buffer source (set-buffer-modified-p nil))
+      (kill-buffer source)
+      (delete-directory dir t))))
+
 (ert-deftest compile-finished-has-the-status-face ()
   (with-temp-buffer
     (compilation-mode)
