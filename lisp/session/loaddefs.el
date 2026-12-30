@@ -1317,6 +1317,20 @@ If HEADER-ONLY is non-nil only decode header and return filename.
 (register-definition-prefixes "binhex" '("binhex-"))
 
 
+;;; Generated autoloads from ../languages/blood-mode.el
+
+(autoload 'blood-mode "blood-mode"
+"Major mode for Blood source files and manifests.
+
+In addition to any hooks its parent mode `prog-mode' might have run,
+this mode runs the hook `blood-mode-hook', as the final or penultimate
+step during initialization.
+
+\\{blood-mode-map}" t)
+(add-to-list 'auto-mode-alist '("\\.blood\\'" . blood-mode))
+(register-definition-prefixes "blood-mode" '("blood-"))
+
+
 ;;; Generated autoloads from ../editing/bookmark.el
 
  (keymap-set ctl-x-r-map "b" #'bookmark-jump)
@@ -8117,6 +8131,11 @@ The function is meant to be run from within an ERT test.
 (register-definition-prefixes "ert-font-lock" '("ert-font-lock--"))
 
 
+;;; Generated autoloads from ../elisp/test/ert-report.el
+
+(register-definition-prefixes "ert-report" '("ert-report-"))
+
+
 ;;; Generated autoloads from ../elisp/test/ert-x.el
 
 (register-definition-prefixes "ert-x" '("ert-"))
@@ -13895,10 +13914,10 @@ A non-image major mode displays an image file as text.")
 (defvar imenu-sort-function nil
 "The function to use for sorting the index mouse-menu.
 
-Affects only the mouse index menu.  If you want to change
-the sorting order of completions, you can customize
-the option `completion-category-overrides' and set
-`display-sort-function' for the category `imenu'.
+Affects only the mouse index menu.  Completion lists the items in the
+order they were found in the buffer; for another, set
+`display-sort-function' for the category `imenu' in the option
+`completion-category-overrides'.
 
 Set this to nil if you don't want any sorting (faster).
 The items in the menu are then presented in the order they were found
@@ -17096,6 +17115,35 @@ gnutls-boot (as returned by `gnutls-boot-parameters').
 (fn NAME BUFFER HOST SERVICE &rest PARAMETERS)")
 (define-obsolete-function-alias 'open-protocol-stream #'open-network-stream "26.1")
 (register-definition-prefixes "network-stream" '("network-stream-"))
+
+
+;;; Generated autoloads from ../languages/nix-tools.el
+
+ (put 'nix-file 'safe-local-variable #'stringp)
+(autoload 'nix-build "nix-tools"
+"Build FILE, or only its ATTRIBUTE, with nix-build.
+
+(fn FILE &optional ATTRIBUTE)" t)
+(autoload 'nix-log "nix-tools"
+"Show the build log of FILE, or of its ATTRIBUTE.
+
+(fn FILE &optional ATTRIBUTE)" t)
+(autoload 'nix-search "nix-tools"
+"Search the packages of FLAKE for QUERY, regexps separated by spaces.
+A package matches when every regexp does.  FLAKE defaults to
+`nix-search-flake'.
+
+(fn QUERY &optional FLAKE)" t)
+(autoload 'nix-edit "nix-tools"
+"Visit the source that defines ATTRIBUTE of FILE.
+Nix looks for it in the background; its output shows only when it fails.
+
+(fn FILE ATTRIBUTE)" t)
+(autoload 'nix-flake "nix-tools"
+"Choose a command for the flake the current buffer is in." t)
+(autoload 'nix-repl "nix-tools"
+"Go to the Nix REPL, starting it when it is not running." t)
+(register-definition-prefixes "nix-tools" '("nix-"))
 
 
 ;;; Generated autoloads from ../mail/nnheader.el

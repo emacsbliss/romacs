@@ -217,7 +217,7 @@ pub fn Conn.send(name: str) {
       (should (eq (get-text-property (match-beginning 0) 'face) (cdr entry))))))
 
 (ert-deftest blood-mode-project-precedence-is-local ()
-  (ert-with-temp-directory dir
+  (ert-with-temp-directory dir :suffix "-blood"
     (let* ((root (file-name-as-directory dir))
            (pkg (expand-file-name "lib/" root))
            (src (expand-file-name "src/" pkg))

@@ -6,6 +6,23 @@
 (require 'treesit)
 (require 'romacs-treesit-code)
 
+(ert-deftest romacs-treesit-visit-and-fence-select-the-same-mode ()
+  "Opening a file and highlighting a code fence should agree on its grammar."
+  (dolist (entry '((nix "flake.nix" "let x = 1; in x")
+                   (blood "package.blood" "fn greet() {}")))
+    (pcase-let ((`(,language ,name ,source) entry))
+      (with-temp-buffer
+        (setq buffer-file-name (expand-file-name name))
+        (insert source)
+        (let ((guess (romacs-treesit--file-language)))
+          (set-auto-mode)
+          (should (eq guess language))
+          (should (eq major-mode (romacs-treesit-code-mode language)))
+          (should (eq language (treesit-parser-language treesit-primary-parser))))
+        (let ((coloured (romacs-treesit-fontify-string language source)))
+          (should (eq (get-text-property 0 'face coloured)
+                      'font-lock-keyword-face)))))))
+
 (defun romacs-treesit-code-tests--scratch (language text base)
   "Return TEXT coloured from scratch as LANGUAGE over BASE face."
   (with-current-buffer (generate-new-buffer " *ts-code-scratch*")
