@@ -569,7 +569,7 @@ impl Vm {
     }
     /// Whether BUFFER's bytes SHOWN have a `display' or `invisible'
     /// property of their own, maybe through a category.
-    fn text_shows_elements(&mut self, buffer: Value, shown: &std::ops::Range<usize>) -> bool {
+    pub(super) fn text_shows_elements(&mut self, buffer: Value, shown: &std::ops::Range<usize>) -> bool {
         use crate::known::Known;
         let names = [Known::Display, Known::Invisible, Known::Category].map(|k| self.known_symbol(k));
         let Ok(b) = self.shown_text(buffer) else { return false };

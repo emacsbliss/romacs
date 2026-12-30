@@ -163,6 +163,50 @@ fn a_line_wider_than_the_window_takes_its_continuation_lines() {
     assert_eq!((height, &text[start..]), (5 * LINE, &long[2..]), "b, the three-line text line and c fit");
 }
 
+/// Text the mini-window hides takes no row, for as long as it is hidden, by
+/// text or by an overlay, and a row past it starts where its text does. An
+/// overlay string beside it counts where it is drawn.
+#[test]
+fn hidden_text_gives_its_rows_back() {
+    let mut vm = vm();
+    eval(&mut vm, "(setq resize-mini-windows t)");
+    let mut check = |text: &str, forms: &str, drawn: &str, rows: u32| {
+        show(&mut vm, "");
+        show(&mut vm, text);
+        let done = eval(&mut vm, &format!("(with-current-buffer (window-buffer (minibuffer-window))
+            (let ((os (overlays-in 1 (point-max)))) (while os (delete-overlay (car os)) (setq os (cdr os)))) (set (make-local-variable 'buffer-invisibility-spec) '(t (more . t)))
+            (put-text-property 1 2 'display \"a\")
+            (defun hide (from to how &rest props)
+              (let ((o (make-overlay from to))) (overlay-put o 'invisible how) (while props (overlay-put o (car props) (car (cdr props))) (setq props (cdr (cdr props))))))
+            {forms} 'done)"));
+        assert_eq!(done, "done", "{forms}");
+        let (shown, height, _, start, _) = mini(&mut vm);
+        assert_eq!((shown.as_str(), height), (drawn, rows * LINE), "{forms}");
+        shown[start..].to_owned()
+    };
+    let wide = format!("a{}b", "x".repeat(150));
+    let long = "x".repeat(150);
+    check(&wide, "nil", &wide, 2);
+    check(&wide, "(put-text-property 2 152 'invisible t)", "ab", 1);
+    check(&wide, "(hide 2 152 t)", "ab", 1);
+    check(&wide, "(hide 2 152 'no)", &wide, 2);
+    check(&wide, "(hide 2 152 t 'window (selected-window))", &wide, 2);
+    check("a\nb\nc", "(put-text-property 2 3 'invisible t)", "ab\nc", 2);
+    let cut = format!("a{}\nb", "x".repeat(77));
+    check(&cut, "(put-text-property 79 80 'invisible 'more)", &format!("a{}...b", "x".repeat(77)), 2);
+    // Strings at a hidden stretch: inside it, at both its ends, its own.
+    check(&wide, "(hide 2 152 t 'before-string \"1\\n\" 'after-string \"2\\n\") (hide 50 60 nil 'before-string \"3\\n\")", "a1\n2\nb", 3);
+    check(&wide, "(put-text-property 2 152 'invisible t) (hide 2 9 nil 'before-string \"1\\n\" 'after-string \"2\\n\")", "a1\nb", 2);
+    // Taller than the maximum: the last five rows, from the right byte.
+    let tail = check(&format!("a{long}\n1\n2\n3\n4\n5"), "(put-text-property 2 152 'invisible t) (hide 153 155 t)", "a\n2\n3\n4\n5", 5);
+    assert_eq!(tail, "a\n2\n3\n4\n5");
+    let tail = check(&format!("a\n{long}\n1\n2\n3\n4\n5"), "(put-text-property 3 153 'invisible t)", "a\n\n1\n2\n3\n4\n5", 5);
+    assert_eq!(tail, "1\n2\n3\n4\n5");
+    // Text with nothing of its own but characters shows what an overlay hides.
+    check(&wide, "(remove-text-properties 1 2 '(display)) (hide 2 152 t)", &wide, 2);
+    eval(&mut vm, "(with-current-buffer (window-buffer (minibuffer-window)) (let ((os (overlays-in 1 (point-max)))) (while os (delete-overlay (car os)) (setq os (cdr os)))) (kill-local-variable 'buffer-invisibility-spec))");
+}
+
 /// Under `word-wrap` the mini-window counts the rows its text breaks
 /// into at words, as layout paints them: a word that would pass a row's
 /// end starts the next.

@@ -11,6 +11,8 @@ use romacs_layout_input::{FaceRun, LineWrap};
 use std::fmt::Write as _;
 use std::ops::Range;
 
+mod hidden;
+
 /// A run of display text: `len` bytes of buffer text from buffer byte
 /// `buffer`, or, when `string`, an overlay string shown at buffer byte `buffer`.
 #[derive(Clone, Copy, Debug, PartialEq, romacs_snapshot::Snapshot)]
@@ -274,11 +276,13 @@ impl Vm {
     /// BUFFER's TEXT as WINDOW displays it, with the before- and
     /// after-strings of the overlays that apply to WINDOW.
     pub(super) fn splice_overlay_strings(&mut self, window: Value, buffer: Value, text: &str) -> Result<Spliced> {
-        let groups: Vec<(usize, Vec<Value>)> = self
-            .overlay_strings(window, buffer)?
-            .into_iter()
-            .filter(|(at, _)| *at <= text.len())
-            .collect();
+        let groups = self.overlay_strings(window, buffer)?;
+        self.splice_strings(groups, text)
+    }
+
+    /// TEXT with each of GROUPS' strings at its byte, those past TEXT left out.
+    fn splice_strings(&mut self, mut groups: Vec<(usize, Vec<Value>)>, text: &str) -> Result<Spliced> {
+        groups.retain(|(at, _)| *at <= text.len());
         let mut out = Spliced::default();
         let extra: usize = groups
             .iter()
@@ -386,6 +390,13 @@ impl Vm {
     /// with its strings in `load_overlay_strings`' order: the after-strings
     /// of overlays ending there and the before-strings of those starting there.
     fn overlay_strings(&mut self, window: Value, buffer: Value) -> Result<Vec<(usize, Vec<Value>)>> {
+        self.overlay_strings_placed(window, buffer, |_, _, _, at| Ok(Some(at)))
+    }
+
+    /// `overlay_strings`, each where PLACE, given its overlay, the bytes that
+    /// covers and the end of them it stands at, has it show, if anywhere.
+    fn overlay_strings_placed(&mut self, window: Value, buffer: Value, place: impl Fn(&mut Self, Value, Range<usize>, usize) -> Result<Option<usize>>)
+        -> Result<Vec<(usize, Vec<Value>)>> {
         let (before, after, priority) =
             (self.known_symbol(crate::known::Known::BeforeString), self.known_symbol(crate::known::Known::AfterString), self.known_symbol(crate::known::Known::Priority));
         let Ok(b) = self.shown_text(buffer) else { return Err("text buffer required".into()) };
@@ -399,7 +410,7 @@ impl Vm {
             let priority = self.overlay_property(overlay, priority)?.integer_value().unwrap_or(0);
             for (key, at, is_after) in [(before, start, false), (after, end, true)] {
                 let string = self.overlay_property(overlay, key)?;
-                if self.str_view(string).is_some_and(|s| s.chars > 0) {
+                if self.str_view(string).is_some_and(|s| s.chars > 0) && let Some(at) = place(self, overlay, start..end, at)? {
                     shown.push((at, OverlayEntry { overlay, string, priority, after: is_after, start: coordinates::text_count(start) }));
                 }
             }
@@ -453,8 +464,8 @@ impl Vm {
     }
 
     /// xdisp.c `resize_mini_window`: give the mini-window the rows its
-    /// display needs (each line's as its window wraps it, each as tall as
-    /// its buffer's text, which may be zoomed), within
+    /// display needs (each line's as its window wraps it without the text it
+    /// hides, each as tall as its buffer's text, which may be zoomed), within
     /// `max-mini-window-height`, as
     /// `resize-mini-windows` allows: nil never resizes; `grow-only` grows
     /// the active minibuffer and otherwise fits the echo area exactly; t
@@ -481,7 +492,7 @@ impl Vm {
         let empty = b.accessible().is_empty();
         let range = coordinates::ByteOffset(0)..coordinates::ByteOffset(b.len_bytes());
         let text = b.slice_standing_in(range, &crate::text::COLUMN_STAND_INS)?.into_owned();
-        let spliced = self.splice_overlay_strings(mini, buffer, &text)?;
+        let spliced = self.measured_text(mini, buffer, &text)?;
         let table = self.display_faces_for(mini, buffer)?;
         let [row, column] = self.default_cell(&table);
         let most = self.most_mini_height(root)?;
