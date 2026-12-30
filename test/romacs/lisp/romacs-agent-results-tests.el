@@ -444,6 +444,56 @@ IDLE ends even a steerable Codex turn."
         (when (eq exit 'discard) (garbage-collect))
         (should (zerop (hash-table-count romacs-agent--delivering)))))))
 
+(defun romacs-agent-results-tests--follower (driver exit)
+  "Retry the second wait in DRIVER's follower dequeue hook, or leave by EXIT."
+  (romacs-agent-results-tests--with-hold
+    (let ((first (romacs-agent-results-tests--task root parent))
+          (second (romacs-agent-results-tests--task root parent))
+          (romacs-agent--requests (make-hash-table :test #'equal)))
+      (romacs-agent-results-tests--queue parent)
+      (puthash (cons (romacs-agent-id parent) "same") (romacs-agent-id second) romacs-agent--requests)
+      (dolist (child (list first second))
+        (romacs-agent--raise child (if (eq child first) '(:type done :seq 5 :text "first report")
+                                     '(:type done :seq 7 :text "follower report")))
+        (romacs-agent-tools--wake child)
+        (romacs-agent-tools--flush parent))
+      (should (= (romacs-agent-queue-length parent) 2))
+      (let* ((follower (cadr (romacs-agent-queue parent))) echoed reserved result
+             (romacs-agent-dequeued-functions
+              (list (lambda (session item)
+                      (when (eq item follower)
+                        (setq echoed (romacs-agent--echoed-p)
+                              reserved (romacs-agent--end-in-flight-p second 7 (romacs-agent-id session)))
+                        (pcase exit
+                          ('error (error "Follower dequeue failed"))
+                          ('quit (signal 'quit nil))
+                          ('throw (throw 'follower 'thrown))
+                          (_ (setq result (romacs-agent-results-tests--retry session second)))))))))
+        (let ((input (condition-case nil
+                         (catch 'follower (romacs-agent-results-tests--early-echo parent driver))
+                       (quit 'quit))))
+          (pcase exit
+            ('throw (should (eq input 'thrown)))
+            ('quit (should (eq input 'quit)))
+            (_ (should (string-search "follower report" input)))))
+        (should echoed)
+        (should (zerop (hash-table-count romacs-agent--delivering)))
+        (unless exit
+          (should (= 5 (romacs-agent-tools--woken first)))
+          (should (= 7 (romacs-agent-tools--woken second)))
+          (should-not result)
+          (should-not (gethash 7 (romacs-agent-tools--answered-table second))))
+        (should reserved)))))
+
+(ert-deftest romacs-agent-results-joined-follower-excludes-retry ()
+  (dolist (driver '(claude codex agy))
+    (ert-info ((symbol-name driver)) (romacs-agent-results-tests--follower driver nil))))
+
+(ert-deftest romacs-agent-results-joined-follower-unwinds ()
+  (dolist (driver '(claude codex agy))
+    (dolist (exit '(error quit throw))
+      (ert-info ((format "%s %s" driver exit)) (romacs-agent-results-tests--follower driver exit)))))
+
 (defun romacs-agent-results-tests--block (child until)
   "Hold CHILD's pending interim result until UNTIL."
   (pcase until

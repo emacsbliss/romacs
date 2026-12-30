@@ -118,17 +118,34 @@ take their single row off the queue before launching."
 (defvar romacs-agent--delivering (make-hash-table :test #'eq :weakness 'key)
   "Groups reserved through retirement and observation, rooted by the callback.")
 
-(defun romacs-agent--retire-delivery (session parts &optional dequeue)
-  "Reserve PARTS through SESSION's store write, DEQUEUE and any observer hold."
-  (let (held)
+(defun romacs-agent--retire-delivery (session parts &optional next stale)
+  "Reserve SESSION's PARTS through removing NEXT and STALE and observing delivery."
+  (let ((dequeue (lambda ()
+                   (let ((romacs-agent--queue-quiet t))
+                     (romacs-agent--dequeue session next t)
+                     (dolist (item stale) (romacs-agent--dequeue session item)))))
+        held pending)
     (unwind-protect
         (progn
           (puthash parts session romacs-agent--delivering)
-          (unwind-protect (romacs-agent--unkeep-items session parts)
-            (when dequeue (funcall dequeue)))
-          (let ((inhibit-quit (or romacs-agent--held inhibit-quit)))
-            (setq held (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts))))))
-      (unless held (remhash parts romacs-agent--delivering)))))
+          (when next
+            (let ((romacs-agent--queue-quiet t))
+              (when (and romacs-agent--write-group (null (nth 2 romacs-agent--write-group)))
+                (romacs-agent--save-delivery session parts))
+              (dolist (part (cdr parts)) (romacs-agent--dequeue session part t)))
+            ;; The store or a follower hook may have admitted the echo.
+            (setq pending (unless (romacs-agent--echoed-p) romacs-agent--write-group)))
+          (unless pending
+            (unwind-protect (romacs-agent--unkeep-items session parts)
+              (when next (funcall dequeue)))
+            (let ((inhibit-quit (or romacs-agent--held inhibit-quit)))
+              (setq held (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts)))))))
+      (unless held (remhash parts romacs-agent--delivering)))
+    ;; Unconfirmed owns the group now.  A head hook can admit a late echo.
+    (when pending
+      (when (memq romacs-agent--admitting-item parts) (setq romacs-agent--admitting-item nil))
+      (funcall dequeue)
+      (unless (eq (cadr pending) (romacs-agent-connection session)) (romacs-agent--finish-pending session)))))
 
 (defun romacs-agent--notify-delivered (parts)
   "Run delivery callbacks for PARTS and propagate the first failure."
@@ -283,33 +300,16 @@ A ring may prune an input but never lowers its request counter."
                                             :text "Connection lost during send. Delivery unconfirmed until reconnect.")))))))
 
 (defun romacs-agent--send-queue-group (session next)
-  "Write NEXT with its group and dequeue it once written.
-On a persistent connection keep the rows and callbacks until echoed."
+  "Write and dequeue NEXT in SESSION, keeping persistent rows until echoed."
   (pcase-let ((queued (memq next (romacs-agent-queue session)))
               (`(,parts . ,stale) (romacs-agent--validate-queue-group session next))
-              (romacs-agent--write-group nil) (pending nil))
+              (romacs-agent--write-group nil))
     (condition-case err
         (progn
-          ;; Keep the write quittable, then retire accepted items before a view or quit can run.
           (let ((caller inhibit-quit) (inhibit-quit t))
             (unwind-protect (let ((inhibit-quit caller)) (romacs-agent--write-queue-group session parts))
               (when (eq (romacs-agent-item-held (car parts)) 'written)
-                (let ((romacs-agent--queue-quiet t))
-                  (when (and romacs-agent--write-group (null (nth 2 romacs-agent--write-group)))
-                    (romacs-agent--save-delivery session parts))
-                  ;; Hooks or the store may wait for an echo.  Recheck while the head still owns the group.
-                  (dolist (part (cdr parts)) (romacs-agent--dequeue session part t))
-                  (setq pending (unless (romacs-agent--echoed-p) romacs-agent--write-group))
-                  ;; Replay owns any retry from here, even if a quit unwinds admission.
-                  (when (and pending (memq romacs-agent--admitting-item parts)) (setq romacs-agent--admitting-item nil)))
-                (cl-flet ((dequeue ()
-                            (let ((romacs-agent--queue-quiet t))
-                              (romacs-agent--dequeue session next t)
-                              (dolist (item stale) (romacs-agent--dequeue session item)))))
-                  (if (not pending) (romacs-agent--retire-delivery session parts #'dequeue)
-                    (dequeue)
-                    (unless (eq (cadr pending) (romacs-agent-connection session))
-                      (romacs-agent--finish-pending session)))))))
+                (romacs-agent--retire-delivery session parts next stale))))
           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session))))
       (error
        (if (and queued (not (memq romacs-agent--admitting-item parts)))
