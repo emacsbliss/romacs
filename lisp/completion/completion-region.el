@@ -448,7 +448,7 @@ for a retry, or whether the user caused a failure or opened a search."
     (with-current-buffer romacs-capf--card
       (erase-buffer)
       (dolist (sym '(romacs-complete--shown romacs-complete--candidates romacs-complete--input
-                     romacs-complete--groups romacs-complete--titles romacs-complete--note-column
+                     romacs-complete--groups romacs-complete--titles romacs-complete--note-column romacs-capf--width
                      romacs-complete--allow-prompt romacs-complete--total
                      romacs-complete--metadata romacs-complete--hilit romacs-complete--scroll
                      romacs-complete--base romacs-complete--index romacs-complete--lock-candidate))

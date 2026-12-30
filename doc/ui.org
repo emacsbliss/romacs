@@ -113,8 +113,8 @@ A module says what it has.  The shared parts show it.
   as results change and the count stays at the far edge while it fits.
 - “No match” replaces the count only when the search has finished.
 - Each reader hears about a failure once per cause.
-- Names take priority over keys and notes.  Supply notes in the table's
-  =annotation-function= or =affixation-function=.
+- Names take priority.  Notes from =annotation-function= or =affixation-function=
+  keep their column until the input changes.
 - A space before =…= means whole words were left out.  When the end
   tells names apart, keep it with =romacs-truncate-middle=.
 - The first row in view keeps its heading if both fit.  Set =group-function=.
@@ -123,8 +123,8 @@ A module says what it has.  The shared parts show it.
 ** Cards at point
 
 - Point and focus stay in the text.  =completion-in-region= keeps the line clear.
-- The band means =RET= takes this row.  With no band an ordinary offer
-  leaves Return alone, so a shell still sends its line.
+- Cards fit names or widen for notes.  The last row shows the range if it fits.
+- The band means =RET= takes this row.  A mere offer leaves it alone.
 - A trigger such as the composer's slash chooses the first action with
   =completion-region-offer=.  If no action appeared, Return sends the draft.
   If a visible choice disappears without an edit to the token, the first
@@ -1217,7 +1217,7 @@ red.
   muted 3.5:1), for state words and indicators outside a pill.
 - Rules: =romacs-ui-rule= (1.6:1), =romacs-ui-rule-accent= (3:1),
   =romacs-ui-rule-label= targets 4.5:1 or 85% of body text contrast,
-  whichever is lower.  On glass, completion group titles keep 4.5:1
+  whichever is lower.  On glass, bold completion group titles keep 4.5:1
   and the names and input have stronger contrast.
 - Pills: =romacs-ui-pill= (a band off the background, text 7:1, inset a
   pixel all round in the background so pills on adjacent lines stand

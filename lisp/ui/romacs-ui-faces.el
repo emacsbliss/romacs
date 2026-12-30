@@ -429,7 +429,7 @@ the wave under each, and the glyph beside its text."
       (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) grounds 3.0))
       (romacs-ui-rule-label :foreground ,(romacs-ui-faces--quiet label colours grounds))
       ;; On glass we can lift the names and input along with the group title.
-      (romacs-complete-group-title :foreground ,title)
+      (romacs-complete-group-title :weight bold :foreground ,title)
       ;; Where a quieter note would be illegible, share the title colour.
       (romacs-complete-note :foreground ,(if (equal note (romacs-ui-faces--on note rows 4.5)) note title))
       (romacs-complete-name :foreground ,(romacs-ui-faces--on fg rows (/ 4.5 0.85))))))
