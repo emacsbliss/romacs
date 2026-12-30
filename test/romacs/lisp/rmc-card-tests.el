@@ -207,6 +207,7 @@
 
 ;; Red when a question is not asked because the one under it cannot be drawn.
 (ert-deftest rmc-question-asks-over-one-that-cannot-be-drawn ()
+  (require 'rmc-tests (expand-file-name "rmc-tests" (file-name-directory (ert-test-file-name (ert-running-test)))))
   (let ((map (current-global-map)) (room (symbol-function 'rmc--prompt-room)))
     ;; With its card open, refused with it open, and refused without.
     (dolist (before '([??] [?? ?z] [?z]))
