@@ -166,7 +166,8 @@ impl Images {
                 return self.upload(draft, command.payload, command.more);
             }
             Ok(Action::Continue) => {
-                let Some(draft) = self.draft.take() else { return address.reply(Err(INVALID)) };
+                let mut draft = self.draft.take()?;
+                draft.expires = now + LIFETIME;
                 return self.upload(draft, command.payload, command.more);
             }
             Ok(Action::Place(source)) => self.place(address, source, grid, alternate),

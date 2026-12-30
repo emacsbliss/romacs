@@ -47,7 +47,7 @@ impl Harness {
     fn capture(&mut self) -> Option<Damage> {
         let state = State {
             columns: u16::try_from(self.term.columns()).unwrap(),
-            rows: 3,
+            rows: u16::try_from(self.term.screen_lines()).unwrap(),
             running: true,
             mode: self.term.mode().bits(),
             ..State::default()
@@ -58,7 +58,11 @@ impl Harness {
     }
 
     fn resize(&mut self, columns: usize) {
-        let lineage = lock(&self.tap.shared).resize(&mut self.term, TermSize::new(columns, 3));
+        self.dimensions(columns, 3);
+    }
+
+    fn dimensions(&mut self, columns: usize, rows: usize) {
+        let lineage = lock(&self.tap.shared).resize(&mut self.term, TermSize::new(columns, rows));
         let (primary, alternate) = self.term.grids_mut();
         self.publisher.resized(lineage, primary, alternate);
     }
@@ -88,6 +92,11 @@ fn transfer(damage: Damage) -> (Damage, usize) {
 
 fn split_stream(stream: &str, split: usize) -> Harness {
     let mut h = Harness::new();
+    feed_split(&mut h, stream, split);
+    h
+}
+
+fn feed_split(h: &mut Harness, stream: &str, split: usize) {
     if split == 0 {
         for byte in stream.as_bytes().chunks(1) {
             h.tap.parse(&mut h.parser, &mut h.term, byte);
@@ -99,14 +108,13 @@ fn split_stream(stream: &str, split: usize) -> Harness {
         }
         h.send(&stream[split..]);
     }
-    h
 }
 
 #[test]
 fn yazi_direct_and_shared_memory_probes_finish_before_da1() {
     let stream = concat!(
         "\x1b_Gi=278941603,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
-        "\x1b_Gi=916472805,s=1,v=1,a=q,t=s,f=24,S=3;L3RtcA==\x1b\\",
+        "\x1b_Gi=916472805,s=1,v=1,a=q,t=s,f=24,S=3;L3lhemktWEVSUjNHV0VVWllMSFVVT0M1V0ozS0lF\x1b\\",
         "\x1b[0c"
     );
     for split in 0..=stream.len() {
@@ -121,23 +129,54 @@ fn yazi_direct_and_shared_memory_probes_finish_before_da1() {
 }
 
 #[test]
-fn yazi_chunked_alternate_preview_survives_every_split() {
-    let stream = format!(
-        "\x1b[?1049h\x1b[?25;2026h\x1b_Gq=2,a=t,i=7,f=32,s=769,v=1,m=1;{}\x1b\\\x1b_Gm=0;AQIDBA==\x1b\\\
-         \x1b[1;4H\x1b_Gq=2,a=p,i=7,p=1,x=0,y=0,w=384,h=1,c=1,r=1,C=1\x1b\\\
-         \x1b[1;5H\x1b_Gq=2,a=p,i=7,p=2,x=384,y=0,w=385,h=1,c=1,r=1,C=1\x1b\\{END}",
-        "A".repeat(4096)
-    );
+fn yazi_chunked_upload_survives_every_split() {
+    // The recorded RGB upload reduced to one full chunk and one pixel.
+    let stream =
+        format!("\x1b_Gq=2,a=t,i=2597557,f=24,s=1025,v=1,m=1;{}\x1b\\\x1b_Gm=0;AQID\x1b\\", "/wAA".repeat(1024));
     for split in 0..=stream.len() {
         let mut h = split_stream(&stream, split);
+        h.send(&PLACE.replace("i=7", "i=2597557"));
         assert!(h.replies.try_recv().is_err());
+        assert_eq!(&h.capture().unwrap().pixels.uploads[0].rgba[4096..], [1, 2, 3, 255]);
+    }
+}
+
+#[test]
+fn recorded_yazi_placements_use_their_own_cursor_and_signed_z() {
+    let mut h = Harness::new();
+    h.resize(100);
+    h.send("\x1b[?1049h");
+    let chunk = "/wAA".repeat(1024);
+    h.send(&format!("\x1b_Gq=2,a=t,i=2597557,f=24,s=574,v=383,m=1;{chunk}\x1b\\"));
+    h.send(&format!("\x1b_Gm=1;{chunk}\x1b\\").repeat(574 * 383 / 1024 - 1));
+    h.send(&format!("\x1b_Gm=0;{}\x1b\\", "/wAA".repeat(574 * 383 % 1024)));
+    let stream = concat!("\x1b[?25;2026h", include_str!("yazi-placements.ansi"), "\x1b[?2026l");
+    for split in 0..=stream.len() {
+        h.send("\x1b[2J\x1b[H");
+        feed_split(&mut h, stream, split);
         let damage = h.capture().unwrap();
-        assert!(damage.grids[0].alternate);
-        assert_eq!(damage.grids[0].cursor_column, 4);
-        let slices = &damage.grids[0].images[&damage.grids[0].screen[0]];
-        assert_eq!((slices[0].column, slices[1].column), (3, 4));
-        assert_eq!(slices[1].source, [384, 0, 385, 1]);
-        assert_eq!(&damage.pixels.uploads[0].rgba[3072..], [1, 2, 3, 4]);
+        let grid = &damage.grids[0];
+        assert!(grid.alternate);
+        assert_eq!(grid.cursor_column, 97);
+        let cells = &grid.images[&grid.screen[1]];
+        assert_eq!(cells.len(), 28);
+        for (i, cell) in cells.iter().enumerate() {
+            assert_eq!(cell.column, 70 + i);
+            assert_eq!(cell.source, [u32::try_from(i).unwrap() * 14, 0, 14, 34]);
+        }
+    }
+    h.send("\x1b_Gq=2,a=d,d=I,i=2597557\x1b\\");
+    assert_eq!(h.capture().unwrap().pixels.retired.len(), 1);
+    assert!(h.replies.try_recv().is_err());
+}
+
+#[test]
+fn placement_z_must_fit_a_signed_word() {
+    let mut h = Harness::new();
+    h.send(UPLOAD);
+    for z in ["-2147483648", "0", "2147483647", "2147483648", "-2147483649", "-", "3.5"] {
+        h.send(&PLACE.replace("q=2,", "").replace("C=1", &format!("z={z},C=1")));
+        assert_eq!(h.replies.try_recv().unwrap().contains(";OK"), z.parse::<i32>().is_ok(), "{z}");
     }
 }
 
@@ -283,7 +322,7 @@ fn malformed_oversized_and_unfinished_uploads_never_replace_a_raster() {
     let deadline = h.tap.deadline().unwrap();
     lock(&h.tap.shared).images.expire(deadline, false);
     h.send("\x1b_Gm=0;AQID\x1b\\");
-    assert!(h.replies.try_recv().unwrap().contains("EINVAL"));
+    assert!(h.replies.try_recv().is_err());
     h.publisher = Publisher::default();
     assert_eq!(h.capture().unwrap().pixels.uploads[0].key, first);
     h.send(start);
@@ -400,4 +439,28 @@ fn uppercase_deletes_free_only_the_selected_images() {
     h.send(&place.replace("i=7", "i=8"));
     assert!(h.replies.try_recv().unwrap().contains(";OK"));
     assert_eq!(h.capture().unwrap().pixels.uploads.len(), 1);
+}
+
+#[test]
+fn refused_uploads_and_idless_continuations_are_silent() {
+    let mut h = Harness::new();
+    for header in ["q=2,a=t,i=7,f=32,s=10000,v=5000", "a=T,f=100", "a=t,f=24,s=1,v=4"] {
+        h.send(&format!("\x1b_G{header},m=1;AAAA\x1b\\"));
+        h.send(&"\x1b_Gm=1;AAAA\x1b\\".repeat(3));
+        h.send("\x1b_Gm=0;AAAA\x1b\\");
+        assert!(h.replies.try_recv().is_err(), "{header}");
+    }
+}
+
+#[test]
+fn chunk_deadline_follows_progress() {
+    let h = Harness::new();
+    let mut side = lock(&h.tap.shared);
+    let at = Instant::now();
+    for (offset, piece) in [(0, &b"a=t,i=7,f=24,s=3,v=1,m=1;AQID"[..]), (20, b"m=1;BAUG"), (40, b"m=0;BwgJ")] {
+        let reply = side.images.execute(piece, h.term.grid(), false, at + Duration::from_secs(offset));
+        if offset == 40 {
+            assert_eq!(reply.as_deref(), Some("\x1b_Gi=7;OK\x1b\\"));
+        }
+    }
 }

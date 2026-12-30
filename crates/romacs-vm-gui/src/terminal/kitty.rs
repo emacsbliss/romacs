@@ -42,7 +42,7 @@ pub(super) struct Address {
 
 impl Address {
     pub(super) fn reply(self, result: Result<()>) -> Option<String> {
-        if self.quiet == 2 || (self.quiet == 1 && result.is_ok()) {
+        if self.id == 0 || self.quiet == 2 || (self.quiet == 1 && result.is_ok()) {
             return None;
         }
         let placement = if self.placement == 0 { String::new() } else { format!(",p={}", self.placement) };
@@ -163,7 +163,11 @@ impl<'a> Fields<'a> {
     }
 
     fn place(&self) -> Result<Action> {
-        self.only(b"aqipxywhcrC")?;
+        self.only(b"aqipxywhcrzC")?;
+        // A cell has one image, so z only needs validation.
+        if let Some(z) = self.values.get(&b'z') {
+            std::str::from_utf8(z).map_err(|_| INVALID)?.parse::<i32>().map_err(|_| INVALID)?;
+        }
         if self.address.placement == 0 || !b"crC".iter().all(|k| self.values.get(k).copied() == Some(b"1")) {
             return Err(UNSUPPORTED);
         }
