@@ -41,6 +41,8 @@ A module says what it has.  The shared parts show it.
   for hints and =romacs-mode-menu-register= for the menu.
 - Outside column modes, a local =header-line-format= replaces registered hints.
   Leave it unset or include live hints with =romacs-key-hints=.
+  Where the keys change with what is shown, =romacs-view-keys-after= keeps
+  =? keys= the last to go.
 - The way back, short tab, outcome and =? keys= fit in that order.
   Even hints marked with =romacs-pane-reserve= go when space runs out.
 - More room restores the name, search, selection, editing state, counts
