@@ -16,7 +16,7 @@
 (require 'romacs-truncate)
 (require 'romacs-ui)
 
-(declare-function romacs-view-keys-register "romacs-view-keys" (mode keys &optional menu))
+(declare-function romacs-view-keys-register-default "romacs-view-keys" (mode keys &optional menu))
 (defvar warm-restart-regenerable)
 
 (defgroup romacs-authenticator nil
@@ -324,7 +324,7 @@ With a prefix argument, read a PNG from the clipboard instead."
   "s" #'romacs-authenticator-scan)
 
 (with-eval-after-load 'romacs-mode-menu
-  (romacs-view-keys-register
+  (romacs-view-keys-register-default
    'romacs-authenticator-mode '((romacs-authenticator-copy . "copy") (romacs-authenticator-reveal . "show/hide")
                                 (romacs-authenticator-add . "add") (romacs-authenticator-scan . "scan QR")
                                 (revert-buffer . "reload"))))

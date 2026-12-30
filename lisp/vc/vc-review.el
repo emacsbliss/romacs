@@ -32,6 +32,7 @@
 
 ;;; Code:
 
+(require 'romacs-menu-registry)
 (require 'cl-lib)
 (require 'subr-x)
 (require 'vc)
@@ -471,7 +472,7 @@ it no longer has the row's branch and commit out."
   (interactive nil vc-review-mode)
   (vc-status (vc-review--worktree-of (vc-review--row))))
 
-(keymap-popup-define vc-review-work-map
+(romacs-mode-menu-define-default vc-review-work-map
   "This work"
   :group "Land"
   "l" ("Land into the trunk" vc-review-land)
@@ -561,7 +562,7 @@ one this view shows; the list's point goes to its row."
         (dolist (window (get-buffer-window-list (current-buffer) nil t)) (set-window-point window (point)))
         (vc-review--show next)))))
 
-(keymap-popup-define vc-review-change-map
+(romacs-mode-menu-define-default vc-review-change-map
   "This work"
   :group "Land"
   "l" ("Land into the trunk" vc-review-change-land)

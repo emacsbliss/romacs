@@ -4,7 +4,7 @@
 
 ;;; Commentary:
 ;; `vc-status' shows a repository's state in one buffer per root: a
-;; compact persistent header line (no key hints), a Magit-style header
+;; compact persistent header line, a Magit-style header
 ;; block with ref tags, then foldable sections of conflicts, untracked,
 ;; unstaged and staged files (with per-file diffstat bars), linked and
 ;; agent-owned worktrees, stashes, unpushed/unpulled commits and recent
@@ -14,7 +14,8 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
+(require 'romacs-view-keys)
 (require 'vc-change)
 (require 'vc-ops)
 (require 'romacs-desktop-view)
@@ -115,11 +116,12 @@ Recent commits exclude commits already listed in Unpushed."
     (cddr vc-status--tree-summary)))
 
 (defun vc-status--header-line ()
-  "Compute the persistent status header line without key hints."
+  "Compute the persistent status header line, the menu's key its end."
   (vc-status-render-header-line (vc-status--root) vc-status--data
                                 (vc-status-worktrees-summary)
                                 (or vc-status--reading (vc-status-worktrees-busy-p))
-                                (vc-status--tree-summary)))
+                                (vc-status--tree-summary)
+                                (romacs-view-keys-after (propertize " · " 'face 'romacs-ui-muted) nil)))
 
 (defun vc-status--show-header-line ()
   "Make the header line say the buffer's state: a string of its own, for
@@ -642,7 +644,7 @@ a file's line, the full review dashboard, or toggle a section."
   (interactive nil vc-status-mode)
   (vc-log-graph-show (vc-status--root) '(:all t) "all refs"))
 
-(keymap-popup-define vc-status-log-map
+(romacs-mode-menu-define-default vc-status-log-map
   "Log"
   :group "Log"
   "l" ("Head log" vc-status-log-head)
@@ -653,7 +655,7 @@ a file's line, the full review dashboard, or toggle a section."
   :group ("Worktree" :if #'vc-status-worktrees-at-point)
   "w" ("Worktree branch log" vc-status-worktrees-log))
 
-(keymap-popup-define vc-status-diff-map
+(romacs-mode-menu-define-default vc-status-diff-map
   "Diff"
   :group "Working tree"
   "d" ("Unstaged" vc-status-diff-unstaged)
@@ -665,7 +667,7 @@ a file's line, the full review dashboard, or toggle a section."
 
 ;;;; The mode
 
-(keymap-popup-define vc-status-mode-map
+(romacs-mode-menu-define-default vc-status-mode-map
   "Status"
   :description "VC status"
   :parent vc-change-files-mode-map
@@ -702,7 +704,7 @@ a file's line, the full review dashboard, or toggle a section."
   "RET" ("Visit / review" vc-status-visit)
   "g" ("Refresh" vc-status-refresh)
   "C-c C-k" ("Stop reading" vc-status-stop)
-  "q" ("Quit" quit-window))
+  "q" ("Close view" quit-window))
 
 (define-derived-mode vc-status-mode vc-change-files-mode "Status"
   "A repository's status: branch, files, worktrees, stashes and recent commits.

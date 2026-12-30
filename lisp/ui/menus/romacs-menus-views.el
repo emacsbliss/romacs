@@ -7,24 +7,70 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'keymap-popup)
 (require 'romacs-view-keys)
 
-(defun romacs-menus-views--map (title groups)
-  (let ((map (make-sparse-keymap)) (local (current-local-map)) specs)
+(defun romacs-menus-views--keys (command local)
+  "Return the typed keys of COMMAND in LOCAL."
+  (seq-filter #'romacs-key-hint-typed-p (where-is-internal command (list local))))
+
+(defun romacs-menus-views--row (command label local)
+  "Return the binding and row of COMMAND, named LABEL, for its keys in LOCAL."
+  (let ((keys (romacs-menus-views--keys command local)))
+    (if (cdr keys)
+        (list (keymap-popup-alias-key (mapcar #'key-description keys)
+                                      (romacs-view-keys-binding command))
+              (list label command))
+      (list command label))))
+
+(defun romacs-menus-views--commands (groups)
+  "Return the commands that GROUPS name, those of a submenu too."
+  (let (commands)
+    (while groups
+      (let ((item (pop groups)))
+        (if (consp item) (setq commands (nconc (romacs-menus-views--commands (cddr item)) commands))
+          (unless (keywordp item) (push item commands))
+          (pop groups))))
+    commands))
+
+(defun romacs-menus-views--letters-p (prefix commands all local)
+  "Whether LOCAL has each of COMMANDS at letters under PREFIX, a character.
+No other of ALL the menu's commands is there: a menu at PREFIX would hide it."
+  (seq-every-p
+   (lambda (command)
+     (let ((keys (romacs-menus-views--keys command local)) (one (memq command commands)))
+       (and (or keys (not one))
+            (seq-every-p (lambda (key)
+                           (if one (and (length= key 2) (eq (aref key 0) prefix) (characterp (aref key 1)) (< ?\s (aref key 1) ?\d))
+                             (not (eq (aref key 0) prefix))))
+                         keys))))
+   all))
+
+(defun romacs-menus-views--submenu (label prefix groups all local)
+  "Return the rows of LABEL, whose GROUPS are under PREFIX unless rebound.
+It is a menu at PREFIX while `romacs-menus-views--letters-p' has it so of ALL
+the commands in LOCAL.  Else each command has a row of its own."
+  (if (romacs-menus-views--letters-p prefix (romacs-menus-views--commands groups) all local)
+      (list (string prefix) (list label :keymap (romacs-menus-views--map label groups (lookup-key local (vector prefix)))))
+    (cl-loop for (item name) on groups by #'cddr
+             unless (keywordp item)
+             append (romacs-menus-views--row item (format "%s: %s" label name) local))))
+
+(defun romacs-menus-views--map (title groups &optional local)
+  "Return the menu TITLE of GROUPS on the keymap LOCAL, by default the view's.
+GROUPS holds commands and their labels, and `:group' and a group's name.
+A list (LABEL PREFIX . GROUPS) is a submenu (`romacs-menus-views--submenu')."
+  (let ((map (make-sparse-keymap)) (local (or local (current-local-map)))
+        (all (romacs-menus-views--commands groups)) specs)
     (set-keymap-parent map local)
     (while groups
-      (let* ((cmd (pop groups)) (label (pop groups))
-             (keys (unless (keywordp cmd)
-                     (seq-filter #'romacs-key-hint-typed-p (where-is-internal cmd (list local))))))
-        (if (cdr keys)
-            (progn
-              (push (keymap-popup-alias-key (mapcar #'key-description keys)
-                                            (romacs-view-keys-binding cmd)) specs)
-              (push (list label cmd) specs))
-          (push cmd specs)
-          (push label specs))))
-    (keymap-popup-attach map (nreverse specs) :description title :exit-key "C-g" :flow t)))
+      (let ((item (pop groups)))
+        (push (cond ((consp item) (romacs-menus-views--submenu (car item) (cadr item) (cddr item) all local))
+                    ((keywordp item) (list item (pop groups)))
+                    (t (romacs-menus-views--row item (pop groups) local)))
+              specs)))
+    (keymap-popup-attach map (apply #'append (nreverse specs)) :description title :exit-key "C-g" :flow t)))
 
 (defun romacs-menus-views-xref ()
   "Return the current cross-reference list's menu."
@@ -41,7 +87,7 @@
      xref-prev-line "Previous match"
      xref-next-group "Next group"
      xref-prev-group "Previous group"
-     xref-quit-and-pop-marker-stack "Go back and close"
+     xref-quit-and-pop-marker-stack "Go back, close view"
      :group "List"
      revert-buffer "Refresh matches"
      describe-mode "Describe mode"
@@ -138,6 +184,207 @@
      tabulated-list-narrow-current-column "Narrow column"
      revert-buffer "Refresh problems"
      quit-window "Close view")))
+
+;;; Packages and files
+
+(defun romacs-menus-views-packages ()
+  "Return the current package list's menu."
+  (romacs-menus-views--map
+   "Packages"
+   '(:group "Open"
+     package-menu-describe-package "Describe package"
+     package-browse-url "Open website"
+     package-report-bug "Report a bug"
+     :group "Mark"
+     package-menu-mark-install "Mark to install"
+     package-menu-mark-delete "Mark to delete"
+     package-menu-mark-upgrades "Mark all upgrades"
+     package-menu-mark-obsolete-for-deletion "Mark obsolete to delete"
+     package-menu-mark-unmark "Unmark package"
+     package-menu-backup-unmark "Unmark previous"
+     package-menu-execute "Install or delete"
+     :group "Show"
+     ("Filter" ?/
+      :group "Text"
+      package-menu-filter-by-name "Name"
+      package-menu-filter-by-description "Description"
+      package-menu-filter-by-name-or-description "Name or description"
+      package-menu-filter-by-keyword "Keyword"
+      :group "Package"
+      package-menu-filter-by-archive "Archive"
+      package-menu-filter-by-status "Status"
+      package-menu-filter-by-version "Version"
+      :group "Marks and upgrades"
+      package-menu-filter-marked "Marked only"
+      package-menu-filter-upgradable "Upgrades only"
+      package-menu-clear-filter "All packages")
+     package-menu-toggle-hiding "Toggle hidden packages"
+     package-menu-hide-package "Hide by name"
+     :group "List"
+     tabulated-list-sort "Sort by column"
+     tabulated-list-widen-current-column "Widen column"
+     tabulated-list-narrow-current-column "Narrow column"
+     revert-buffer "Refresh packages"
+     package-menu-quick-help "Show main keys"
+     quit-window "Close view")))
+
+(defun romacs-menus-views-recent-files ()
+  "Return the current list of recent files' menu.
+The digits stand beside the files in the list; the first is here for all."
+  (romacs-menus-views--map
+   "Recent files"
+   '(:group "Open"
+     recentf-list-open "Open file"
+     recentf-open-most-recent-file-1 "Open by number"
+     recentf-list-toggle "Fold or unfold"
+     :group "Mark"
+     recentf-list-mark "Mark file"
+     recentf-list-unmark "Unmark file"
+     recentf-list-remove "Remove from list"
+     :group "Move"
+     romacs-list-next "Next file"
+     romacs-list-previous "Previous file"
+     :group "List"
+     recentf-list-filter "Filter files"
+     revert-buffer "Refresh files"
+     describe-mode "Describe mode"
+     quit-window "Close view")))
+
+;;; Version control
+
+(defun romacs-menus-views-log ()
+  "Return the current commit log's menu, in the words of VC status."
+  (romacs-menus-views--map
+   "Log"
+   '(:group "Commit"
+     vc-log-graph-show-commit "Show commit"
+     vc-log-graph-describe "Describe commit"
+     vc-log-graph-copy-id "Copy commit ID"
+     vc-log-graph-mark "Mark or unmark"
+     vc-log-graph-show-marked "Compare with marked"
+     :group "History"
+     vc-ops-branch-map-popup "Branch"
+     vc-ops-merge-map-popup "Merge"
+     vc-ops-rebase-map-popup "Rebase"
+     vc-ops-cherry-pick-map-popup "Cherry-pick"
+     vc-ops-revert-map-popup "Revert"
+     vc-ops-reset-map-popup "Reset"
+     vc-ops-tag-map-popup "Tag"
+     vc-ops-bisect-map-popup "Bisect"
+     vc-ops-stash-map-popup "Stash"
+     :group "Remotes"
+     vc-ops-fetch-map-popup "Fetch"
+     vc-ops-pull-map-popup "Pull"
+     vc-ops-push-map-popup "Push"
+     :group "Move"
+     romacs-list-next "Next commit"
+     romacs-list-previous "Previous commit"
+     :group "List"
+     romacs-list-rows-filter "Filter commits"
+     vc-log-filter-map-popup "Choose what is listed"
+     vc-log-graph-refresh "Refresh log"
+     describe-mode "Describe mode"
+     quit-window "Close view")))
+
+(defun romacs-menus-views-reflog ()
+  "Return the current reflog's menu, in the words of the log's."
+  (romacs-menus-views--map
+   "Reflog"
+   '(:group "Commit"
+     vc-reflog-show-commit "Show commit"
+     vc-reflog-copy-id "Copy commit ID"
+     :group "History"
+     vc-ops-branch-map-popup "Branch"
+     vc-ops-cherry-pick-map-popup "Cherry-pick"
+     vc-ops-reset-map-popup "Reset"
+     :group "Move"
+     romacs-list-next "Next entry"
+     romacs-list-previous "Previous entry"
+     :group "List"
+     romacs-list-rows-filter "Filter entries"
+     vc-reflog-refresh "Refresh reflog"
+     describe-mode "Describe mode"
+     quit-window "Close view")))
+
+(defun romacs-menus-views-review ()
+  "Return the current list of work in flight's menu."
+  (romacs-menus-views--map
+   "Review"
+   '(:group "Open"
+     vc-review-show "Show change"
+     vc-review-show-uncommitted "Show uncommitted change"
+     vc-review-log "Show log"
+     vc-review-dired "Open directory"
+     :group "Work"
+     vc-review-work-map-popup "Land or drop"
+     vc-review-describe "Show location"
+     vc-review-copy-branch "Copy branch name"
+     :group "Move"
+     romacs-list-next "Next work"
+     romacs-list-previous "Previous work"
+     :group "List"
+     vc-review-toggle-settled "Show or hide settled"
+     vc-review-refresh "Refresh work"
+     describe-mode "Describe mode"
+     quit-window "Close view")))
+
+(defun romacs-menus-views-change ()
+  "Return the current change's menu."
+  (romacs-menus-views--map
+   "Change"
+   '(:group "Review"
+     vc-change-visit "Open source"
+     vc-change-toggle-reviewed "Mark file reviewed or not"
+     vc-change-next-unreviewed "Next file to review"
+     vc-change-revert "Revert at point"
+     :group "Move"
+     romacs-sections-forward "Next heading"
+     romacs-sections-backward "Previous heading"
+     romacs-sections-forward-sibling "Next of same level"
+     romacs-sections-backward-sibling "Previous of same level"
+     romacs-sections-up "Up a level"
+     :group "Fold"
+     romacs-sections-toggle "Fold or unfold"
+     romacs-sections-toggle-all "Fold or unfold all"
+     vc-change-toggle-message "Show or hide message"
+     :group "View"
+     vc-change-refresh "Refresh change"
+     describe-mode "Describe mode"
+     quit-window "Close view")))
+
+;;; Debugger
+
+(defun romacs-menus-views-debugger ()
+  "Return the debugger's menu."
+  (romacs-menus-views--map
+   "Debugger"
+   '(:group "Run"
+     debugger-continue "Continue"
+     debugger-step-through "Step through"
+     debugger-jump "Run until frame exits"
+     debugger-return-value "Return a value"
+     debugger-quit "Quit to top level"
+     abort-recursive-edit "Abort this level"
+     :group "Look"
+     backtrace-toggle-locals "Show or hide locals"
+     debugger-eval-expression "Evaluate expression"
+     debugger-record-expression "Evaluate and record"
+     backtrace-help-follow-symbol "Describe symbol"
+     :group "Frame"
+     debugger-frame "Stop when frame exits"
+     debugger-frame-clear "Do not stop at exit"
+     backtrace-forward-frame "Next frame"
+     backtrace-backward-frame "Previous frame"
+     debugger-list-functions "List debugged functions"
+     :group "Print"
+     backtrace-expand-ellipses "Expand \"...\""
+     backtrace-multi-line "On many lines"
+     backtrace-single-line "On one line"
+     backtrace-toggle-print-circle "Show or hide shared parts"
+     backtrace-toggle-print-gensym "Show or hide uninterned"
+     :group "View"
+     revert-buffer "Refresh backtrace"
+     describe-mode "Describe mode")))
 
 (provide 'romacs-menus-views)
 ;;; romacs-menus-views.el ends here

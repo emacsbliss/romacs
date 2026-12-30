@@ -11,7 +11,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
@@ -299,7 +299,7 @@ Then call DONE, if given, with the error or nil."
   (romacs-mail-home--fetch-status)
   (romacs-mail-home--fetch-mail done))
 
-(keymap-popup-define romacs-mail-home-mode-map
+(romacs-mode-menu-define-default romacs-mail-home-mode-map
   "Mail"
   :parent special-mode-map
   :group "Navigate"
@@ -317,7 +317,7 @@ Then call DONE, if given, with the error or nil."
   "=" ("Refresh" romacs-mail-home-refresh)
   "G" ("Sync" romacs-mail-sync)
   "?" ("Help" romacs-mail-home-help)
-  "q" ("Quit" quit-window))
+  "q" ("Close view" quit-window))
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-home-mode-map "g" #'romacs-mail-home-refresh)
 (keymap-set romacs-mail-home-mode-map "U" #'romacs-mail-sync)

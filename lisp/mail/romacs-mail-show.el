@@ -9,7 +9,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-key-hint)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
@@ -671,7 +671,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
     (when romacs-mail-show--body-cache (clrhash romacs-mail-show--body-cache))
     (romacs-mail-show--fetch)))
 
-(keymap-popup-define romacs-mail-show-mode-map
+(romacs-mode-menu-define-default romacs-mail-show-mode-map
   "Mail Thread"
   :parent special-mode-map
   :group "Read"
@@ -710,7 +710,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
   "G" ("Sync" romacs-mail-sync)
   "=" ("Refresh" romacs-mail-show-refresh)
   "?" ("Help" romacs-mail-show-help)
-  "q" ("Quit" romacs-mail-show-quit))
+  "q" ("Close view" romacs-mail-show-quit))
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-show-mode-map "N" #'romacs-mail-show-next)
 (keymap-set romacs-mail-show-mode-map "P" #'romacs-mail-show-previous)

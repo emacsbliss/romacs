@@ -11,7 +11,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'face-remap)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'mail-extr)
 (require 'mail-parse)
 (require 'mail-utils)
@@ -300,7 +300,7 @@ in place of text a stretch is not drawn, but its characters, with gaps."
     (save-excursion (message-replace-header "From" from))
     (message "From set to %s" from)))
 
-(keymap-popup-define romacs-mail-compose-minor-mode-map
+(romacs-mode-menu-define-default romacs-mail-compose-minor-mode-map
   "Mail Compose"
   :popup-key "C-c ?"
   :group "Send"
@@ -320,11 +320,10 @@ in place of text a stretch is not drawn, but its characters, with gaps."
 (put 'romacs-mail-compose-minor-mode-map-popup 'command-modes
      '(romacs-mail-compose-minor-mode))
 
-(declare-function romacs-mode-menu-register "romacs-mode-menu" (mode target))
 
 (with-eval-after-load 'romacs-mode-menu
-  (romacs-mode-menu-register 'romacs-mail-compose-minor-mode
-                             'romacs-mail-compose-minor-mode-map))
+  (romacs-mode-menu-register-default 'romacs-mail-compose-minor-mode
+                                     'romacs-mail-compose-minor-mode-map))
 
 ;;;###autoload
 (define-minor-mode romacs-mail-compose-minor-mode

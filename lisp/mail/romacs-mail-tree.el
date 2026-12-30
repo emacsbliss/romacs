@@ -14,7 +14,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
@@ -652,7 +652,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (interactive nil romacs-mail-tree-mode)
   (romacs-mail-show-flat (romacs-mail-tree--thread) t))
 
-(keymap-popup-define romacs-mail-tree-mode-map
+(romacs-mode-menu-define-default romacs-mail-tree-mode-map
   "Mail Tree"
   :parent romacs-list-rows-mode-map
   :group "Move"
@@ -702,7 +702,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "G" ("Sync" romacs-mail-sync)
   "=" ("Refresh" romacs-mail-tree-refresh)
   "?" ("Help" romacs-mail-tree-help)
-  "q" ("Quit" quit-window))
+  "q" ("Close view" quit-window))
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-tree-mode-map "l" #'romacs-mail-tree-filter)
 (keymap-set romacs-mail-tree-mode-map "<remap> <isearch-forward>" #'isearch-forward)

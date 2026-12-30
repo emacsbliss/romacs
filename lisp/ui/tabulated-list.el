@@ -1065,11 +1065,11 @@ originally displayed in."
                          (gethash e2 tabulated-list--original-order)))))
         (setq tabulated-list-sort-key nil)
         (tabulated-list--print-sorted))
-    (let ((name (if n (car (aref tabulated-list-format n))
-                  (get-text-property (point) 'tabulated-list-column-name))))
+    (let* ((column (or n (tabulated-list--column-at-point)))
+           (name (and column (car (aref tabulated-list-format column)))))
       (if (nth 2 (assoc name (append tabulated-list-format nil)))
           (tabulated-list--sort-by-column-name name)
-        (user-error "Cannot sort by %s" name)))))
+        (user-error (if name "Cannot sort by %s" "Go to a column to sort by it") name)))))
 
 (defun tabulated-list--sort-by-column-name (name)
   (when (and name (derived-mode-p 'tabulated-list-mode))
@@ -1096,10 +1096,7 @@ originally displayed in."
 Interactively, N is the prefix numeric argument, and defaults to
 1."
   (interactive "p")
-  ;; Romacs: the column point is in, as its text says, else as GNU
-  ;; counts it from the widths.
-  (when-let* ((col-nb (let ((name (get-text-property (point) 'tabulated-list-column-name)))
-                        (if name (tabulated-list--column-number name) (tabulated-list--column-at-point)))))
+  (when-let* ((col-nb (tabulated-list--column-at-point)))
     ;; `tabulated-list-format' may be a constant (sharing list
     ;; structures), so copy it before mutating.
     (setq tabulated-list-format (copy-tree tabulated-list-format t))
@@ -1109,27 +1106,29 @@ Interactively, N is the prefix numeric argument, and defaults to
     (tabulated-list-init-header)))
 
 (defun tabulated-list--column-at-point ()
-  "The number of the column point's column is in, counted by the
-columns' widths and the entry's cells, or nil."
-  (let ((start (current-column))
-        (entry (tabulated-list-get-entry))
-        (nb-cols (length tabulated-list-format))
-        (col-nb 0)
-        (total-width 0)
-        (found nil))
-    (while (and (not found) (< col-nb nb-cols))
-      (if (>= start
-              (setq total-width
-                    (+ total-width
-                       (max (cadr (aref tabulated-list-format col-nb))
-                            (let ((desc (aref entry col-nb)))
-                              (string-width (if (stringp desc) desc (car desc)))))
-                       (or (plist-get (nthcdr 3 (aref tabulated-list-format col-nb))
-                                      :pad-right)
-                           1))))
-          (setq col-nb (1+ col-nb))
-        (setq found t)))
-    (and found col-nb)))
+  "The number of the column point is in, as its text says, or nil.
+Between columns it is counted by their widths and the entry's cells."
+  (if-let* ((name (get-text-property (point) 'tabulated-list-column-name)))
+      (tabulated-list--column-number name)
+    (let ((start (current-column))
+          (entry (tabulated-list-get-entry))
+          (nb-cols (length tabulated-list-format))
+          (col-nb 0)
+          (total-width 0)
+          (found nil))
+      (while (and entry (not found) (< col-nb nb-cols))
+        (if (>= start
+                (setq total-width
+                      (+ total-width
+                         (max (cadr (aref tabulated-list-format col-nb))
+                              (let ((desc (aref entry col-nb)))
+                                (string-width (if (stringp desc) desc (car desc)))))
+                         (or (plist-get (nthcdr 3 (aref tabulated-list-format col-nb))
+                                        :pad-right)
+                             1))))
+            (setq col-nb (1+ col-nb))
+          (setq found t)))
+      (and found col-nb))))
 
 (defun tabulated-list-narrow-current-column (&optional n)
   "Narrow the current tabulated list column by N chars.
