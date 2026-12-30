@@ -107,18 +107,154 @@ pub(super) fn kept_pieces(pieces: &[PieceOut], columns: usize) -> Vec<bool> {
     keep
 }
 
-/// The visit tab gets what remains after the return, alignment gap,
-/// process and everything kept at least as long as the process. The
-/// embedded line includes its own gap. Lower-ranked items yield first.
-pub(super) fn visit_tab_room(columns: usize, pieces: &[PieceOut]) -> usize {
-    let rank = pieces.iter().find(|p| p.name.as_deref() == Some("process")).and_then(|p| p.priority);
-    let taken = pieces.iter().filter(|p| p.priority.is_none() || p.priority >= rank).map(|p| p.width).sum();
-    columns.saturating_sub(taken)
+const GAP: &str = " · ";
+const MAX_STATUS: usize = 40;
+
+pub(super) fn needs_fit(pieces: &[PieceOut], columns: usize) -> bool {
+    let mut total = 0;
+    pieces.iter().any(|p| {
+        total += p.width;
+        total > columns || (p.width > MAX_STATUS && p.name.as_deref() == Some("process"))
+    })
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Widths {
+    back: usize,
+    tab: usize,
+    status: usize,
+    line: usize,
+}
+
+/// The minimum useful tab shows its icon and the start of its name.
+/// A missing higher reservation precludes all lower ones. The rest of
+/// the name comes before complete counts, then actions or arbitrary text.
+fn budget(columns: usize, want: Widths, status: &str, menu: usize, rule: Option<&WidthRule>) -> Widths {
+    let mut have = Widths::default();
+    if want.back > columns { return have; }
+    have.back = want.back;
+    let mut free = columns - have.back;
+    if want.tab.min(8) > free { return have; }
+    have.tab = want.tab.min(8);
+    free -= have.tab;
+    let mut parts = status.split(GAP);
+    let outcome = text_columns(parts.next().unwrap_or_default(), rule);
+    if outcome <= free.min(want.status) {
+        have.status = outcome;
+        free -= outcome;
+        if menu <= free {
+            have.line = menu;
+            free -= menu;
+        }
+    }
+    let more = (want.tab - have.tab).min(free);
+    have.tab += more;
+    free -= more;
+    if have.status < outcome || have.line < menu { return have; }
+    for count in parts {
+        let extra = text_columns(GAP, rule) + text_columns(count, rule);
+        if extra > free || have.status + extra > want.status { break; }
+        have.status += extra;
+        free -= extra;
+    }
+    have.line = want.line.min(have.line + free);
+    have
+}
+
+/// A view menu may be a separate segment beside a column header or
+/// the last key on the embedded line. The line includes its opening gap.
+fn measure(pieces: &[PieceOut], columns: usize, hints: bool, rule: Option<&WidthRule>) -> (Widths, usize) {
+    let mut want = Widths::default();
+    let mut space = columns;
+    let mut status = "";
+    let mut menu = 0;
+    for p in pieces {
+        match p.name.as_deref() {
+            Some("return") => want.back = p.width,
+            Some("tab") => want.tab = p.width,
+            Some("process") => { want.status = p.width; status = &p.text; }
+            Some("view-help") if !p.text.contains(GAP) && p.width > 0 => {
+                menu = p.width;
+                want.line = p.width;
+            }
+            Some("header-line") if p.width > 0 => {
+                want.line = p.width;
+                if hints {
+                    let text = p.text.trim_start();
+                    let last = text.rsplit(GAP).next().unwrap_or_default();
+                    menu = p.text.len() - text.len() + text_columns(last, rule);
+                }
+            }
+            _ if p.priority.is_none() => space = space.saturating_sub(p.width),
+            _ => {}
+        }
+    }
+    if want.line == 0 && want.status == 0 && want.back == 0 { return (want, 0); }
+    // A bare header line opens two columns from the tab. Right-align
+    // already contributes one. A process supplies its own gap.
+    if want.status == 0 && want.line > 0 { space = space.saturating_sub(super::embed::ROOM - 1); }
+    want.status = want.status.min(MAX_STATUS);
+    (budget(space, want, status, menu, rule), menu)
+}
+
+/// Fit a pane after expansion, before optional pieces compete by rank.
+pub(super) fn fit(pieces: &mut [PieceOut], columns: usize, hints: bool, rule: Option<&WidthRule>) {
+    let (room, menu) = measure(pieces, columns, hints, rule);
+    for p in pieces {
+        let face = p.runs.last().map(|r| r.face);
+        match p.name.as_deref() {
+            Some("return") if room.back == 0 => p.cut((0, false), None),
+            Some("tab") if p.width > room.tab => {
+                p.cap(room.tab.saturating_sub(1), face, rule);
+                if room.tab > 0 { p.push_plain(" ", None); }
+            }
+            Some("process") => {
+                p.cut((fitting(&p.text, room.status, rule), false), None);
+                p.priority = None;
+            }
+            Some("view-help") if menu > 0 && !hints => {
+                if room.line < menu { p.cut((0, false), None); }
+                p.priority = None;
+            }
+            Some("header-line") if hints && menu > 0 => {
+                fit_hints(p, room.line, menu, rule);
+                p.priority = None;
+            }
+            Some("header-line") => p.cut(segment_cut(&p.text, room.line, rule), face),
+            _ => continue,
+        }
+        p.width = text_columns(&p.text, rule);
+    }
+}
+
+/// View hints have faces but no click properties. Remove a contiguous
+/// range of whole actions before the final key, preserving its face.
+fn fit_hints(p: &mut PieceOut, room: usize, menu: usize, rule: Option<&WidthRule>) {
+    if room < menu { p.cut((0, false), None); return; }
+    if p.width <= room { return; }
+    let text = p.text.trim_start();
+    let mut start = p.text.len() - text.len();
+    let mut free = room - menu;
+    for (at, _) in text.match_indices(GAP) {
+        let end = p.text.len() - text.len() + at + GAP.len();
+        let width = text_columns(&p.text[start..end], rule);
+        if width > free { break; }
+        start = end;
+        free -= width;
+    }
+    let end = p.text.rfind(GAP).map_or(start, |at| at + GAP.len());
+    let shift = |at: usize| at - at.min(end).saturating_sub(start);
+    p.runs.retain_mut(|r| {
+        r.bytes = shift(r.bytes.start)..shift(r.bytes.end);
+        !r.bytes.is_empty()
+    });
+    p.text.replace_range(start..end, "");
+    if let Some(click) = p.clicks.last_mut() { *click = click.cut(click.len() - (end - start)); }
 }
 
 /// Leave half the pane for the tab, keeping a useful minimum status.
 pub(super) fn process_budget(columns: usize) -> usize {
-    (columns / 2).clamp(24, 40)
+    (columns / 2).clamp(24, MAX_STATUS)
 }
 
 /// The columns a tab's buffer name may take beside an embedded header
@@ -137,7 +273,38 @@ pub(super) fn embedded_name_budget(columns: usize, overhead: usize, name: usize,
 
 #[cfg(test)]
 mod tests {
-    use super::{embedded_name_budget, end_cut, middle_cut, process_budget, segment_cut, word_cut};
+    use super::{Widths, budget, embedded_name_budget, end_cut, middle_cut, process_budget, segment_cut, word_cut};
+
+    #[test]
+    fn reservations_survive_whole_in_order() {
+        for columns in 10..=160 {
+            for back in [0, 14] {
+                for status in ["", "failed · 1 error · 1 warning"] {
+                    for (line, menu) in [(0, 0), (29, 8), (180, 0)] {
+                        let want = Widths { back, tab: 23, status: status.chars().count(), line };
+                        let got = budget(columns, want, status, menu, None);
+                        assert!(got.back + got.tab + got.status + got.line <= columns);
+                        assert_eq!(got.back, if columns >= back { back } else { 0 });
+                        let room = columns.saturating_sub(back);
+                        let outcome = if status.is_empty() { 0 } else { 6 };
+                        assert_eq!(got.status > 0, outcome > 0 && room >= 8 + outcome);
+                        assert!(matches!(got.status, 0 | 6 | 16 | 28));
+                        if menu > 0 {
+                            assert_eq!(got.line >= menu, room >= 8 + outcome + menu);
+                            assert!(got.line == 0 || got.line >= menu);
+                        }
+                        let tab = (room - got.status - got.line.min(menu)).min(want.tab);
+                        assert_eq!(got.tab, if tab < 8 { 0 } else { tab });
+                        if got.status > outcome || got.line > menu { assert_eq!(got.tab, want.tab); }
+                        if got.line > menu && got.status < want.status {
+                            let next = if got.status == 6 { 16 } else { 28 };
+                            assert!(room < want.tab + next + menu);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn process_status_takes_half_a_pane_within_limits() {

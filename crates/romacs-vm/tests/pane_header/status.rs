@@ -19,20 +19,22 @@ fn a_visit_keeps_the_return_status_and_menu() {
     eval(&mut vm, r#"(progn (setq romacs-pane-header-segments '((return :var back) tab right-align process header-line))
         (rename-buffer "*compilation*")
         (setq-local back "C-c C-c back  " mode-name "Compilation" buffer-read-only t
-                    romacs-pane-header--mode-icon "⚙ " header-line-format "? keys"))"#);
+                    romacs-pane-header--mode-icon "⚙ " header-line-format (list (propertize "?" 'face 'help-key-binding) " keys")))"#);
     for (width, status) in [(40, "failed"), (57, "1 error · 1 warning"), (72, "1 error · 1 warning")] {
         eval(&mut vm, &format!("(progn (delete-other-windows) (split-window-right {width}) (setq-local mode-line-process \"{status}\"))"));
         for placement in ["embed", "below"] {
             eval(&mut vm, &format!("(setq-local romacs-pane-header '{placement})"));
             let text = shown(&mut vm);
-            assert!(text.starts_with("C-c C-c back") && text.contains(status), "{text}");
+            // At 57 the full name and menu leave one count in the shared row.
+            let expected = if placement == "embed" && width == 57 { "1 error  ? keys" } else { status };
+            assert!(text.starts_with("C-c C-c back") && text.contains(expected), "{text}");
             assert_eq!(text.ends_with("? keys"), placement == "embed", "{text}");
         }
     }
 }
 
-/// A long process status never takes a narrow pane's tab: it ranks below
-/// diagnostics and drops first, and where it shows it is cut short.
+/// A free-form status is capped. A build gives up whole counts before
+/// its outcome, while optional actions and the branch yield first.
 #[test]
 fn a_long_process_status_never_takes_the_tab() {
     let mut vm = session("pill");
@@ -45,13 +47,14 @@ fn a_long_process_status_never_takes_the_tab() {
     vm.set_frame_geometry(640, 876, 25, 10).unwrap();
     let header = vm.frame_snapshot(640, 876).unwrap().pane_headers.unwrap().headers.remove(0);
     assert_eq!(romacs_layout_input::band_columns(header.width, 10), 61);
-    assert!(header.text.utf8.contains("running · 12 errors · 345…") && !header.text.utf8.contains("RET open"), "{:?}", header.text.utf8);
+    assert!(header.text.utf8.contains("running · 12 errors") && !header.text.utf8.contains("345") && !header.text.utf8.contains("RET open"), "{:?}", header.text.utf8);
     vm.set_frame_geometry(300, 876, 25, 10).unwrap();
     for layout in ["(tab right-align process (vc :priority 40))", "(tab right-align (wide :var mode-line-process))"] {
         eval(&mut vm, &format!("(setq romacs-pane-header-segments '{layout})"));
         let header = vm.frame_snapshot(300, 876).unwrap().pane_headers.unwrap().headers.remove(0);
         let names = segments(&header);
-        assert!(!names.contains(&"process".into()) && !names.contains(&"vc".into()), "{names:?}");
+        assert!(!names.contains(&"vc".into()), "{names:?}");
+        if layout.contains("align process") { assert!(header.text.utf8.ends_with("running"), "{:?}", header.text.utf8); }
         let tab = header.marks.segments.iter().find(|s| s.name == "tab").unwrap();
         let places = header.places(&vec![10.0; header.text.utf8.chars().count()]);
         let chars = header.text.utf8[..tab.bytes.end].chars().count();
@@ -71,4 +74,23 @@ fn the_process_follows_focus_without_a_refresh() {
     eval(&mut vm, "(other-window 1)");
     let text = first(&mut vm);
     assert!(text.ends_with("other"), "{text}");
+}
+
+#[test]
+fn a_menu_survives_whole_and_a_visit_url_yields() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn (setq romacs-pane-header-segments '((return :var back) tab right-align process header-line))
+        (rename-buffer "*compilation*")
+        (setq-local mode-name "Compilation" buffer-read-only t romacs-pane-header--mode-icon "⚙ "
+            mode-line-process "failed · 1 error · 1 warning"
+            header-line-format (list (propertize "RET" 'face 'help-key-binding) " open · "
+                                     (propertize "?" 'face 'help-key-binding) " keys"))
+        (split-window-right 27))"#);
+    let text = shown(&mut vm);
+    assert!(text.ends_with("failed  ? keys"), "{text}");
+    eval(&mut vm, r#"(progn (delete-other-windows) (split-window-right 72)
+        (setq-local back "C-c C-c back  " mode-line-process " Normal"
+                    header-line-format (concat "https://" (make-string 90 ?a))))"#);
+    let text = shown(&mut vm);
+    assert!(text.contains("*compilation*") && text.contains("Normal  https://") && text.ends_with('…'), "{text}");
 }

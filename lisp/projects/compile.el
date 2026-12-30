@@ -209,13 +209,9 @@ and a string describing how the process finished.")
 (defvar compilation-mode-line-errors compilation--default-errors)
 (put 'compilation-mode-line-errors 'risky-local-variable t)
 
-(declare-function romacs-view-keys-status "romacs-view-keys" (outcome counts))
-
 (defun compilation--status (outcome &optional counts)
   (if (equal compilation-mode-line-errors compilation--default-errors)
-      (let ((parts (or counts (compilation--counts))))
-        (if (fboundp 'romacs-view-keys-status) (romacs-view-keys-status outcome parts)
-          (string-join (cons outcome parts) " · ")))
+      (string-join (cons outcome (or counts (compilation--counts))) " · ")
     (let ((text (format-mode-line compilation-mode-line-errors nil nil (current-buffer))))
       (if (equal text "") outcome (concat outcome " · " (string-replace "%" "%%" text))))))
 

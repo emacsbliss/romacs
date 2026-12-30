@@ -9,7 +9,7 @@ use super::indicators::{BufferStatus, Indicators};
 use super::click::ClickPiece;
 use super::embed::{self, HEADER_LINE_BAND};
 use super::headers::LineDependency;
-use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, kept_pieces, middle_cut, process_budget, segment_cut, text_columns, visit_tab_room};
+use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, kept_pieces, middle_cut, needs_fit, process_budget, text_columns, fit};
 use super::spec::{BarItem, Builtin, BUILTINS, HeaderLook, has_builtin, header_items};
 use super::mode_line::{Band, Target};
 use crate::{data::Object, width_rule::WidthRule, Form, Known, Result, Value, Vm};
@@ -159,7 +159,7 @@ struct Render<'a> {
     slow: &'a mut SlowCache,
     embedded: bool,
     left: usize,
-    tab_room: Option<usize>,
+    hints: bool,
     right_text: bool,
     icons: &'a [String; 7],
     indicators: Indicators,
@@ -177,12 +177,7 @@ impl Render<'_> {
             show_mode &= keep_mode;
             limit
         } else if look.floating() { super::float::float_name_limit(self.columns) } else { (self.columns / 2).max(8) };
-        let Some(room) = self.tab_room else { return (limit, show_mode) };
-        let room = room.saturating_sub(text_columns(fixed, self.rule.as_ref()));
-        if show_mode && room < limit.min(text_columns(full, self.rule.as_ref())) + 2 + text_columns(label, self.rule.as_ref()) {
-            return (room, false);
-        }
-        (limit.min(room), show_mode)
+        (limit, show_mode)
     }
 }
 
@@ -193,7 +188,7 @@ impl PieceOut {
     }
     /// One unnamed blank, a column wide.
     pub(super) fn blank() -> Self { let mut blank = Self::new(None, None); blank.push_plain(" ", None); blank.width = 1; blank }
-    fn push_plain(&mut self, t: &str, f: Option<FaceHandle>) {
+    pub(super) fn push_plain(&mut self, t: &str, f: Option<FaceHandle>) {
         if t.is_empty() { return; }
         let a = self.text.len();
         self.text.push_str(t);
@@ -248,15 +243,9 @@ impl PieceOut {
         self.cut(ellipsis_cut(&self.text, max, rule, 55), face);
     }
 
-    /// Its text, a header line, cut to MAX columns under RULE after its
-    /// last whole segment that fits (`segment_cut`).
-    fn cap_segments(&mut self, max: usize, face: Option<FaceHandle>, rule: Option<&WidthRule>) {
-        self.cut(segment_cut(&self.text, max, rule), face);
-    }
-
     /// Its text, runs and clicks cut at byte CUT, an ellipsis in FACE after
     /// them where ELLIPSIS says.
-    fn cut(&mut self, (cut, ellipsis): (usize, bool), face: Option<FaceHandle>) {
+    pub(super) fn cut(&mut self, (cut, ellipsis): (usize, bool), face: Option<FaceHandle>) {
         if cut == self.text.len() { return; }
         self.text.truncate(cut);
         self.runs.retain_mut(|r| { r.bytes.end = r.bytes.end.min(cut); r.bytes.start < r.bytes.end });
@@ -401,11 +390,10 @@ impl Vm {
     }
 
     /// Add the header line to the right of the pane's other segments,
-    /// dim its own colours off the active pane, and keep whole segments
-    /// that fit in the remaining columns.
+    /// dimming its own colours off the active pane. Fit after expansion.
     fn push_header_line(&mut self, bar: &mut Render<'_>, plain: Option<FaceHandle>, out: &mut PieceOut) -> Result<()> {
         let room = bar.columns.saturating_sub(bar.left + embed::ROOM);
-        if !bar.embedded || room < 4 { return Ok(()); }
+        if !bar.embedded { return Ok(()); }
         let format = self.raw_header_line_format(bar.owner)?;
         let format = self.header_form(bar.buffer, format, room)?;
         let key = if self.header_line_reads_lisp(format) {
@@ -419,6 +407,7 @@ impl Vm {
         let form = self.mode_line_form(format);
         let band = self.cached_band(&mut bar.slow.header_line, key, &mut bar.owner, &mut bar.buffer, bar.columns, |_, _| Ok(Some(form)))?;
         embed::normalize(band);
+        bar.hints = band.props.is_empty() && band.runs.iter().any(|(r, name)| r.start == 0 && name == "help-key-binding");
         let first = out.runs.len();
         let ft = self.face_table(bar.table);
         out.push_band(band, if bar.right_text { "  " } else { "" }, plain, |n| ClickPiece::Band(HEADER_LINE_BAND, n), |name| bar.palette.resolve(self, ft, name));
@@ -427,8 +416,6 @@ impl Vm {
                 run.face = bar.palette.dimmed(run.face, plain, look.pane_dimmed);
             }
         }
-        let rule = (!out.text.is_ascii() || out.text.len() > room).then(|| self.buffer_width_rule(bar.buffer)).transpose()?;
-        out.cap_segments(room, plain, rule.as_ref());
         Ok(())
     }
 
@@ -466,6 +453,7 @@ impl Vm {
             let ft = self.face_table(bar.table);
             out.push_band(band, "", dim, |n| ClickPiece::Band(3, n), |name| bar.palette.resolve(self, ft, name));
         }
+        if bar.look.is_some_and(|look| !look.floating()) && out.text.contains(" · ") { return Ok(()); }
         let budget = process_budget(bar.columns);
         let rule = (!out.text.is_ascii() || out.text.len() > budget).then(|| self.buffer_width_rule(bar.buffer)).transpose()?;
         out.cap(budget, dim, rule.as_ref());
@@ -741,33 +729,26 @@ impl Vm {
         let indicators = self.bar_indicators(owner, buf, text_height, need_pos, need_sel)?;
         let palette = self.bar_faces(state.faces.take(), table, face_key, state.look)?;
         let mut bar = Render {
-            owner, buffer: buf, window, columns, look: state.look, table, palette, slow: &mut state.slow, embedded, left: 0, tab_room: None,
+            owner, buffer: buf, window, columns, look: state.look, table, palette, slow: &mut state.slow, embedded, left: 0, hints: false,
             right_text: false, icons: &state.icons, indicators, rule: None,
         };
         let mut pieces = Vec::with_capacity(state.spec.len() + 2);
-        let mut visit = None;
         let mut right = false;
         let floating = bar.look.is_some_and(HeaderLook::floating);
         for item in header_items(&state.spec, bar.look) {
             let align = matches!(item, BarItem::Builtin(Builtin::RightAlign | Builtin::CentreAlign, _));
             // A floating header's alignment only parts its texts (`float_pieces`).
             if floating && align { pieces.push(PieceOut::new(None, None)); continue; }
-            // A visit's return and status share the row. Measure both before
-            // sizing the tab, without expanding any segment twice.
-            if bar.left > 0 && visit.is_none() && !right && !floating && bar.look.is_some() && matches!(item, BarItem::Builtin(Builtin::Tab, _))
-                && !matches!(self.bar_known(Known::ModeLineProcess, bar.buffer)?, Value::UNBOUND | Value::NIL) {
-                visit = Some((pieces.len(), item));
-                continue;
-            }
             right |= align;
             let piece = self.render_item(item, &mut bar)?;
             if !right { bar.left += piece.width; }
             bar.right_text |= right && !align && !piece.text.trim().is_empty();
             pieces.push(piece);
         }
-        if let Some((at, item)) = visit {
-            bar.tab_room = Some(visit_tab_room(columns, &pieces));
-            pieces.insert(at, self.render_item(item, &mut bar)?);
+        if bar.look.is_some() && !floating && needs_fit(&pieces, columns) {
+            // Even an ASCII line can acquire a double-width ellipsis.
+            if bar.rule.is_none() { bar.rule = Some(self.buffer_width_rule(bar.buffer)?); }
+            fit(&mut pieces, columns, bar.hints, bar.rule.as_ref());
         }
         Ok((pieces, bar.palette))
     }

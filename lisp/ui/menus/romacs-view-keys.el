@@ -30,13 +30,6 @@ mode inherits the nearest registration unless it sets its own header."
   (seq-some (lambda (mode) (alist-get mode romacs-view-keys--modes))
             (derived-mode-all-parents major-mode)))
 
-(defun romacs-view-keys--room (columns status-width taken)
-  "Room for hints in COLUMNS beside STATUS-WIDTH and TAKEN indicator columns."
-  ;; Reserve the ordinary tab share only for optional counts and actions.
-  ;; pane_header/cut.rs fits a visit's tab around the actual return, status
-  ;; and menu.  Allow two columns on each side of the status.
-  (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 40 status-width) taken 4)))
-
 (defun romacs-view-keys--hints (keys room)
   "Keep the menu key and fill the rest of ROOM with whole actions."
   (let* ((menu (romacs-key-hints (last keys) 'romacs-ui-muted))
@@ -57,40 +50,11 @@ mode inherits the nearest registration unless it sets its own header."
     (let ((actions (if omit (seq-remove (lambda (key) (memq (car key) omit)) keys) keys)))
       (if running (cons '(kill-compilation . "stop") actions) actions))))
 
-(defun romacs-view-keys--taken ()
-  "Space occupied by indicators in the focused pane."
-  (if (mode-line-window-selected-p)
-      (+ (string-width (or (bound-and-true-p romacs-pane-header-return) ""))
-         (string-width (or (bound-and-true-p romacs-pane-header--seg-editing) ""))
-         ;; Selection icon, spaces and a count like "2L 39c".
-         (if (region-active-p) 10 0))
-    0))
-
-(defun romacs-view-keys-status (outcome counts)
-  "Keep OUTCOME beside the menu key, then as many whole COUNTS as fit."
-  (let* ((shared (zerop (window-header-line-height)))
-         (keys (and shared (equal header-line-format '(:eval (romacs-view-keys--header)))
-                    (romacs-view-keys--current)))
-         (menu (if keys (string-width (romacs-key-hints (last keys) 'romacs-ui-muted)) 0))
-         (room (min 40 (romacs-view-keys--room
-                        (window-width) 0 (+ menu (romacs-view-keys--taken)))))
-         (text outcome))
-    (catch 'full
-      (dolist (count counts)
-        (let ((next (concat text " · " count)))
-          (when (> (string-width next) room) (throw 'full nil))
-          (setq text next))))
-    text))
-
 (defun romacs-view-keys--header ()
   ;; Wdired changes the mode and map in place.
   (when-let* ((keys (romacs-view-keys--current)))
-    (let* ((shared (zerop (window-header-line-height)))
-           (room (if shared
-                     (romacs-view-keys--room
-                      (window-width) (if mode-line-process (string-width (format-mode-line mode-line-process)) 0)
-                      (romacs-view-keys--taken))
-                   (window-width)))
+    ;; The pane fits embedded hints beside the actual tab and process.
+    (let* ((room (unless (zerop (window-header-line-height)) (window-width)))
            (actions (if (eq (caar keys) 'compile-goto-error) (romacs-view-keys--build keys) keys))
            (hints (romacs-view-keys--hints actions room)))
       (unless (equal hints "")

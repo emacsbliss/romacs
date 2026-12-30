@@ -44,38 +44,17 @@
             (should-not (local-variable-p 'header-line-format)))
         (setq-default header-line-format saved)))))
 
-(ert-deftest romacs-view-keys-room-beside-status ()
-  ;; The 18-column tab floor, a full status, and the 40-column cap.
-  (should (= (romacs-view-keys--room 29 8 0) 0))
-  (should (= (romacs-view-keys--room 30 8 0) 0))
-  (should (= (romacs-view-keys--room 31 8 0) 1))
-  (should (= (romacs-view-keys--room 60 23 0) 5))
-  (should (= (romacs-view-keys--room 60 24 0) 4))
-  (should (= (romacs-view-keys--room 60 25 0) 3))
-  (should (= (romacs-view-keys--room 100 39 0) 9))
-  (should (= (romacs-view-keys--room 100 40 0) 8))
-  (should (= (romacs-view-keys--room 100 41 0) 8))
-  (should (= (romacs-view-keys--room 85 19 18) 4)))
-
-;; Dired lost its menu key beside a visit's way back, and on a line of
-;; its own in a pane narrower than its keys.
-(ert-deftest romacs-view-keys-menu-key-stays-in-narrow-panes ()
+(ert-deftest romacs-view-keys-standalone-line-fits-its-window ()
   (with-temp-buffer
     (dired-mode)
-    (let ((width 0) (line 0))
-      (cl-letf (((symbol-function 'window-width) (lambda (&rest _) width))
-                ((symbol-function 'window-header-line-height) (lambda (&rest _) line))
-                ((symbol-function 'mode-line-window-selected-p) #'always))
-        (pcase-dolist (`(,columns ,below ,back ,limit)
-                       '((65 0 "C-c C-c back  " 20) (41 0 "C-c C-c back  " 10) (32 0 "C-c C-c back  " 10)
-                         (65 0 nil 30) (32 25 nil 32) (41 25 "C-c C-c back  " 41)))
-          (setq width columns line below)
-          (setq-local romacs-pane-header-return back)
+    (setq-local romacs-pane-header-return "C-c C-c back  ")
+    (cl-letf (((symbol-function 'window-header-line-height) (lambda () 25)))
+      (dolist (width '(32 41))
+        (cl-letf (((symbol-function 'window-width) (lambda () width)))
           (let ((keys (romacs-view-keys--header)))
             (should (string-suffix-p "? keys" keys))
-            (should (<= (string-width keys) limit))
-            ;; The way back takes no room from a line of the keys' own.
-            (when (= columns 41) (should (eq (> below 0) (and (string-search "rename" keys) t))))))))))
+            (should (<= (string-width keys) width))
+            (when (= width 41) (should (string-search "rename" keys)))))))))
 
 (ert-deftest romacs-view-keys-compile-actions-follow-output ()
   (with-temp-buffer
@@ -102,51 +81,24 @@
       (compilation--ensure-parse (point-max)))
     (should (string-search "edit" (romacs-view-keys--header)))))
 
-(ert-deftest romacs-view-keys-build-keeps-outcome-and-menu ()
+(ert-deftest romacs-view-keys-gives-embedded-header-all-build-segments ()
+  ;; The renderer needs all the counts and keys to fit the actual tab.
   (save-window-excursion
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (compilation-mode)
-      (let ((noninteractive nil) (compilation--start-time (float-time)) (width 0))
-        (setq compilation-num-errors-found 1 compilation-num-warnings-found 1)
+      (let ((noninteractive nil) (compilation--start-time (float-time)) (inhibit-read-only t))
+        (insert "main.c:4:2: error: missing return\nmain.c:5:2: warning: unused\n")
         (compilation-handle-exit 'exit 1 "failed")
-        (cl-letf (((symbol-function 'window-width) (lambda (&rest _) width))
-                  ((symbol-function 'window-header-line-height) (lambda () 0))
-                  ((symbol-function 'mode-line-window-selected-p) #'always))
-          (dolist (back '(nil "C-c C-c back  "))
-            (setq-local romacs-pane-header-return back)
-            (dolist (columns '(40 57 60 72 80 140))
-              (setq width columns)
-              (let ((status (format-mode-line mode-line-process))
-                    (hints (format-mode-line header-line-format)))
-                (ert-info ((format "%d columns, return %S" width back))
-                  (should (string-suffix-p "? keys" hints))
-                  (should (equal status
-                                 (cond ((>= columns (if back 100 72)) "failed · 1 error · 1 warning")
-                                       ((>= columns (if back 80 57)) "failed · 1 error")
-                                       (t "failed"))))
-                  (should (eq (and (string-search "again" hints) t) (= columns 140))))))))))))
-
-(ert-deftest romacs-view-keys-compile-fits-beside-status ()
-  (save-window-excursion
-    (delete-other-windows)
-    (with-temp-buffer
-      (switch-to-buffer (current-buffer))
-      (compilation-mode)
-      (let ((inhibit-read-only t))
-        (insert "main.c:4:2: error: missing return\n")
-        (compilation--ensure-parse (point-max)))
-      (setq-local mode-line-process "1 error · 1 warning")
-      ;; Batch windows have no embedded header.
-      (cl-letf (((symbol-function 'window-header-line-height) (lambda () 0)))
-        (let* ((noninteractive nil)
-               (wide (format-mode-line header-line-format)))
-          (split-window-right 60)
-          (let ((narrow (format-mode-line header-line-format)))
-            (should (string-search "open" wide))
-            (should (string-suffix-p "? keys" wide))
-            (should (equal narrow "? keys"))
-            (should (< (string-width narrow) (string-width wide)))))))))
+        (setq-local romacs-pane-header-return "C-c C-c back  ")
+        (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 31))
+                  ((symbol-function 'window-header-line-height) (lambda () 0)))
+          (should (equal (format-mode-line mode-line-process) "failed · 1 error · 1 warning"))
+          (let ((hints (format-mode-line header-line-format)))
+            (should (string-search "open" hints))
+            (should (string-search "again" hints))
+            (should (string-suffix-p "? keys" hints))
+            (should (eq (get-text-property 0 'face hints) 'help-key-binding))))))))
 
 (ert-deftest romacs-view-keys-registered-commands-have-keys ()
   (dolist (library '(grep ibuffer bookmark flymake romacs-problems-list xref replace debug romacs-services-ui
