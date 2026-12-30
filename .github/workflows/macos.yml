@@ -118,6 +118,8 @@ jobs:
           cargo build --locked "${release_targets[@]}"
       - name: Test the piped installer with system Bash and a local CEF fixture
         run: python3 -m unittest tools.tests.test_install.MacInstallerTests
+      - name: Test ERT runner CLI and non-Linux process cleanup
+        run: python3 -m unittest tools.tests.test_ert_runner_ux
       - name: Unpack the Mac archive and check helpers, Metal, save and quit
         run: |
           tools/package-release romacs-aarch64-macos target/debug "$RUNNER_TEMP/dist"

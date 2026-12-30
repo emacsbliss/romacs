@@ -135,7 +135,7 @@ goes with an answer or a quit."
                     (should-not (or romacs-layer--question romacs-layer--toasts)))))))
           ;; Without layers the echo area says it.
           (setq asker '(y-or-n-p "Take it?") said nil)
-          (cl-letf (((symbol-function 'rmc--ask-in-toast) (lambda (_) (error "No layers"))) (rmc-tests--asker #'read-string)
+          (cl-letf (((symbol-function 'rmc--put-toast) (lambda (_) (error "No layers"))) (rmc-tests--asker #'read-string)
                     ((symbol-function 'rmc--card-p) #'ignore))
             (rmc-tests--ask [f9 ?n ?\r] "Name?")
             (should-not inner)))
@@ -154,6 +154,22 @@ goes with an answer or a quit."
           (should-not (or romacs-layer--question romacs-layer--toasts)))
       (romacs-layer-question nil)
       (define-key map [f9] nil))))
+
+;; Red when a key question with help takes down for good the toast it was asked over.
+(ert-deftest rmc-help-form-gives-the-toast-back-to-the-question-under-it ()
+  (let ((romacs-layer--question nil) (choices '((?y "yes") (?n "no"))) (inhibit-message t) during)
+    (cl-letf (((symbol-function 'rmc--card-p) #'always) ((symbol-function 'rmc--show-card) #'ignore)
+              ((symbol-function 'rmc--toast-room) (lambda () '(60 2)))
+              ((symbol-function 'romacs-layer-question) (lambda (text) (setq romacs-layer--question text)))
+              ((symbol-function 'read-key) (lambda (&rest _) (push romacs-layer--question during) ?n)))
+      (let ((say (rmc--say-in-toast "Outer?" choices)))
+        (rmc--with-help "Outer?" choices nil nil say
+                        (lambda (_)
+                          (let ((asked (progn (funcall say nil) romacs-layer--question)))
+                            (should (eq (rmc--read-key-by-card "Take it?" "Within") ?n))
+                            (should (equal during '("Take it?")))
+                            (should (string-search "Outer?" romacs-layer--question))
+                            (should (equal romacs-layer--question asked)))))))))
 
 ;; Red when a `help-form' is evaluated to know its text and again to show it.
 (ert-deftest rmc-help-form-is-evaluated-once-without-layers ()

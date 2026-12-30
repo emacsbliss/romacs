@@ -88,6 +88,68 @@
     (should (string-match-p "\\`File projx+…x* ?open\\? +y"
                             (string-join (said (concat "File proj" (make-string 90 ?x) " open?") 30 2) " ")))))
 
+;; Red when a question under another says keys, which the other takes, or has
+;; none after it: also laid out again meanwhile, and however a drawing ends.
+(ert-deftest rmc-question-under-another-says-no-key ()
+  (let ((choices '((?y "yes") (?n "no"))) said fail)
+    (cl-letf (((symbol-function 'rmc--card-p) #'always))
+      (cl-flet ((ask (name inner)
+                  (rmc--with-help name choices nil nil
+                                  (lambda (_ &optional refused)
+                                    (push (cons name refused) said)
+                                    (pcase fail ('nil) ('gone (throw 'gone nil)) (_ (signal fail nil))))
+                                  (lambda (_) (funcall inner)))))
+        (dolist (inner (list #'ignore (lambda () (signal 'quit nil))
+                             (lambda () (run-hook-with-args 'text-scale-mode-hook))
+                             (lambda () (ask "Third?" #'ignore))))
+          (dolist (broken '(nil error quit gone))
+            (dolist (back '(nil t))
+              (setq said nil fail nil)
+              (let ((inhibit-message t) debug-on-error)
+                (catch 'gone
+                  (condition-case nil
+                      (ask "Outer?" (lambda ()
+                                      (unless back (setq fail broken))
+                                      (ask "Inner?" (lambda () (setq fail nil) (funcall inner) (when back (setq fail broken))))))
+                    ((error quit) nil))))
+              (let ((outer (seq-filter (lambda (at) (equal (car at) "Outer?")) said)))
+                (should-not (cdar outer))
+                (should (cdr outer))
+                (dolist (at (cdr outer)) (should (eq (cdr at) 'under))))
+              (should-not rmc--asking))))))))
+
+(defvar romacs-layer--question)
+
+;; Red when a question whose layout fails as it comes back stays dim or away
+;; while it takes the keys.
+(ert-deftest rmc-question-is-back-without-a-layout ()
+  (let ((choices '((?y "yes") (?n "no"))) (inhibit-message t))
+    (with-temp-buffer
+      (insert "Outer? ")
+      (setq-local cursor-type 'box)
+      (cl-letf* (((symbol-function 'minibuffer-prompt-end) #'point-max)
+                 ((symbol-function 'rmc--prompt-room) (lambda (&rest _) '(60 2)))
+                 ((symbol-function 'rmc--refit-prompt) #'ignore)
+                 (say (rmc--say-in-minibuffer "Outer?" choices))
+                 (shown (lambda () (list cursor-type (mapcar (lambda (over) (list (overlay-get over 'before-string) (overlay-get over 'after-string)))
+                                                             (overlays-in (point-min) (point-max))))))
+                 (live (progn (funcall say 'full) (funcall shown))))
+        (funcall say 'same 'under)
+        (should-not cursor-type)
+        (cl-letf (((symbol-function 'rmc--prompt-room) (lambda (&rest _) (error "No room"))))
+          (should-error (funcall say 'same)))
+        (should (equal-including-properties (funcall shown) live))))
+    (cl-letf* (((symbol-function 'rmc--card-p) #'ignore) (romacs-layer--question nil)
+               ((symbol-function 'romacs-layer-question) (lambda (text) (setq romacs-layer--question text)))
+               (say (rmc--say-in-toast "Outer?" choices))
+               (live (progn (funcall say nil) romacs-layer--question)))
+      (should live)
+      (funcall say 'same 'under)
+      (should-not romacs-layer--question)
+      (cl-letf (((symbol-function 'rmc--question) (lambda (&rest _) (error "No room"))))
+        (should-error (funcall say 'same)))
+      (should (equal romacs-layer--question live)))))
+
 ;; Red when a trace is as heavy as the question, or its first line is not.
 (ert-deftest rmc-tall-question-stresses-what-it-asks ()
   (cl-flet ((faces (text) (let ((question (copy-sequence text)))

@@ -210,18 +210,24 @@ end is its task's."
 (defvar romacs-agent-tools--waking (make-hash-table :test #'equal)
   "Parents whose wake is scheduled.")
 
+(defvar romacs-agent-tools--batch-delay 0.5
+  "Seconds a parent's wake waits to batch ends that arrive together.")
+
 (defun romacs-agent-tools--wake-soon (parent)
   "Wake PARENT a moment from now with what waits for it: ends that come
 meanwhile go with it.  A settled parent's ends stay pending."
   (let ((id (romacs-agent-id parent)))
     (when (and (romacs-agent--goes-on-p parent) (not (gethash id romacs-agent-tools--waking)))
       (puthash id t romacs-agent-tools--waking)
-      (run-at-time 0.5 nil (lambda ()
-                             (remhash id romacs-agent-tools--waking)
-                             (when-let* (((gethash id romacs-agent-tools--pending))
-                                         (current (romacs-agent-load-session id))
-                                         ((romacs-agent--goes-on-p current)))
-                               (romacs-agent-tools--flush current)))))))
+      (when-let* ((timer (run-at-time romacs-agent-tools--batch-delay nil
+                                      (lambda ()
+                                        (remhash id romacs-agent-tools--waking)
+                                        (when-let* (((gethash id romacs-agent-tools--pending))
+                                                    (current (romacs-agent-load-session id))
+                                                    ((romacs-agent--goes-on-p current)))
+                                          (romacs-agent-tools--flush current)))))
+                  ((gethash id romacs-agent-tools--waking)))
+        (puthash id timer romacs-agent-tools--waking)))))
 
 (defun romacs-agent-tools--all-pending-p (parent)
   "Whether PARENT still awaits work or an unpaid end from an \"all\" task."
@@ -385,6 +391,9 @@ asked first: nil drops the message.  MESSAGES say whose it is
 (defvar romacs-agent-tools--scheduled (make-hash-table :test #'equal)
   "Children whose wake is scheduled.")
 
+(defvar romacs-agent-tools--wake-delay 0.5
+  "Seconds before a child's turn end is handed on to its parent's wake.")
+
 (defun romacs-agent-tools--forget-ends (child)
   "Forget what was delivered or answered of CHILD's ends, and its ends
 waiting for its parent: a session with no journal has had no end but its
@@ -430,9 +439,12 @@ its queue (`romacs-agent-tools--pending')."
     ;; One timer per child: the ends that come meanwhile go with it.
     (unless (gethash (romacs-agent-id session) romacs-agent-tools--scheduled)
       (puthash (romacs-agent-id session) t romacs-agent-tools--scheduled)
-      (run-at-time 0.5 nil (lambda ()
-                             (remhash (romacs-agent-id session) romacs-agent-tools--scheduled)
-                             (romacs-agent-tools--wake session))))))
+      (when-let* ((timer (run-at-time romacs-agent-tools--wake-delay nil
+                                      (lambda ()
+                                        (remhash (romacs-agent-id session) romacs-agent-tools--scheduled)
+                                        (romacs-agent-tools--wake session))))
+                  ((gethash (romacs-agent-id session) romacs-agent-tools--scheduled)))
+        (puthash (romacs-agent-id session) timer romacs-agent-tools--scheduled)))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--on-event)
 

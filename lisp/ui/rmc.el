@@ -65,17 +65,18 @@ one of them, or nil where both are."
   (seq-find (lambda (key) (not (assq key choices))) (list ?? help-char)))
 
 (defun rmc--open-help (help name key say)
-  "Return (SHOW . END), which show HELP by the question asked now and end that.
+  "Return (SHOW DRAW HIDE . DONE) for HELP by a question about to be asked.
 HELP, KEY and SAY are as in `rmc--card'.  It is in a buffer of this question
 alone, named by NAME.  On a display with layers it is a card; else a message.
-SHOW takes whether to turn to the next page, or `again' for the card put away
-while another asked, or `refused' for that and to say that a key was no
-choice.  SAY is called when the room of the question changes too."
-  (let* (buffer
-         aside refused
+SHOW shows it.  It takes whether to turn to the next page, or `again' for the
+card put away while another asked, or `refused' for that and to say that a key
+was no choice.  The others are as `rmc--while-asking' takes them.
+SAY is called when the room of the question changes too."
+  (let* (buffer aside refused me
          (stands (lambda () (and (buffer-live-p buffer) (romacs-popup-kind-p 'card buffer))))
          ;; A refusal can take one more row: the card is laid out by the question with it.
-         (keep (lambda (how) (funcall say how refused)))
+         ;; Whether another is asked over this one is looked up at every drawing.
+         (keep (lambda (how) (funcall say how (if (rmc--under-p me) 'under refused))))
          (refuse (lambda (how)
                    (let ((card (and (funcall stands) buffer)))
                      (setq refused (if (rmc--card-foot card) 'foot t))
@@ -92,11 +93,11 @@ choice.  SAY is called when the room of the question changes too."
                      (rmc--show-card buffer help key keep turn)))
                  (setq aside nil)))
          (draw (lambda () (if (funcall stands) (rmc--draw-card buffer) (funcall keep 'full)) (when refused (funcall refuse 'same))))
-         (hide (lambda () (when (funcall stands) (setq aside t) (rmc--hide-card buffer))))
-         (end (progn (rmc--make-way) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
-    (cons show (lambda ()
-                 (funcall end)
-                 (when (buffer-live-p buffer) (rmc--close-card buffer))))))
+         (hide (lambda (&optional look)
+                 (cond (look (funcall keep 'same))
+                       ((funcall stands) (setq aside t) (rmc--hide-card buffer))))))
+    (setq me hide)
+    `(,show ,draw ,hide . ,(lambda () (when (buffer-live-p buffer) (rmc--close-card buffer))))))
 
 (defun rmc--close-card (buffer)
   "Remove BUFFER, a card's: its question is answered, and nothing says it again."
@@ -106,17 +107,22 @@ choice.  SAY is called when the room of the question changes too."
     (let ((romacs-layer--question (or romacs-layer--question t))) (romacs-popup-hide buffer)))
   (let ((kill-buffer-quit-windows t)) (kill-buffer buffer)))
 
+(defun rmc--ask-by-help (help name key say ask)
+  "Call ASK with what shows HELP, and remove the help after.
+All are as in `rmc--open-help', and ASK's argument is its SHOW."
+  (pcase-let ((`(,show ,draw ,hide . ,done) (rmc--open-help help name key say)))
+    (rmc--make-way)
+    (rmc--while-asking draw hide (lambda () (funcall ask show)) done)))
+
 (defun rmc--with-help (prompt choices help-string show-help say ask)
   "Call ASK with a function that shows the help, and remove the help after.
 It is what CHOICES do, then HELP-STRING unless blank, which stands alone
 where no choice has a description.  SHOW-HELP names its buffer if it is a
 string, and PROMPT heads it as a message.  The function and SAY are as in
 `rmc--open-help'."
-  (pcase-let* ((text (and (stringp help-string) (not (string-blank-p help-string)) help-string))
-               (help `(,prompt ,(and (or (not text) (seq-some #'caddr choices)) choices) . ,text))
-               (name (if (stringp show-help) show-help "*Multiple Choice Help*"))
-               (`(,show . ,end) (rmc--open-help help name (rmc--help-key choices) say)))
-    (unwind-protect (funcall ask show) (funcall end))))
+  (let ((text (and (stringp help-string) (not (string-blank-p help-string)) help-string)))
+    (rmc--ask-by-help `(,prompt ,(and (or (not text) (seq-some #'caddr choices)) choices) . ,text)
+                      (if (stringp show-help) show-help "*Multiple Choice Help*") (rmc--help-key choices) say ask)))
 
 (defvar-local rmc--form-help nil
   "What shows the `help-form' of the question this minibuffer asks, or nil.")
@@ -128,10 +134,17 @@ question.  Return nil, with nothing shown, where no minibuffer asks or no
 card can show."
   (when (and (minibufferp nil t) (rmc--card-p))
     (unless rmc--form-help
-      (pcase-let ((`(,show . ,end) (rmc--open-help `(nil nil . ,text) " *Char Help*" help-char #'ignore)))
+      (pcase-let* ((`(,show ,draw ,hide . ,done) (rmc--open-help `(nil nil . ,text) " *Char Help*" help-char #'ignore))
+                   (end (progn (rmc--make-way) (rmc--follow-question draw hide))))
         (setq rmc--form-help show)
+        (rmc--look-again (cdr rmc--asking))
         (add-hook 'post-command-hook (lambda () (funcall show 'again)) nil t)
-        (add-hook 'minibuffer-exit-hook (lambda () (setq rmc--form-help nil) (funcall end)) nil t)))
+        (add-hook 'minibuffer-exit-hook
+                  (lambda ()
+                    (setq rmc--form-help nil)
+                    (funcall end)
+                    (unwind-protect (funcall done) (rmc--look-again rmc--asking)))
+                  nil t)))
     (funcall rmc--form-help t)
     t))
 
@@ -143,7 +156,7 @@ another key, which is the answer: in a card by the question, whose pages
 `help-char' turns, or without layers in a window."
   (let ((asks (and (> (minibuffer-depth) 0) (rmc--card-p))))
     (unwind-protect
-        (let* ((key (progn (when asks (rmc--ask-in-toast prompt)) (read-key prompt)))
+        (let* ((key (progn (when asks (rmc--put-toast prompt)) (read-key prompt)))
                (text (and help-form (eq key help-char) (eval help-form t))))
           (cond ((not (stringp text)) key)
                 ((rmc--card-p) (rmc--read-key-by-card prompt text))
@@ -152,23 +165,26 @@ another key, which is the answer: in a card by the question, whose pages
                      (let ((help-form text)) (help-form-show))
                      (unwind-protect (rmc-read-key prompt)
                        (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*")))))))
-      (when asks (romacs-layer-question nil)))))
+      (when asks (rmc--take-toast prompt)))))
 
 (defun rmc--read-key-by-card (prompt text)
   "Ask PROMPT with TEXT in a card by it, and return the key that answers."
-  (pcase-let* ((say (lambda (how &optional _refused)
-                      (when (or (not how) (equal prompt romacs-layer--question)) (rmc--ask-in-toast prompt))
-                      ;; Cut there, the card says it whole.
-                      (if (apply #'rmc--fits-p prompt (rmc--toast-room)) prompt "")))
-               (`(,show . ,end) (rmc--open-help `(,prompt nil . ,text) " *Char Help*" help-char say))
-               (key nil))
-    (unwind-protect
-        (while (progn (funcall say nil)
-                      (funcall show t)
-                      (eq (setq key (read-key prompt)) help-char)))
-      (funcall end)
-      (romacs-layer-question nil))
-    key))
+  (let* (gone key
+         (say (lambda (how &optional refused)
+                (cond ((eq refused 'under) (when (rmc--take-toast prompt) (setq gone t)))
+                      ((or gone (not how) (equal prompt romacs-layer--question)) (setq gone nil) (rmc--put-toast prompt)))
+                ;; Cut there, the card says it whole.
+                (if (apply #'rmc--fits-p prompt (rmc--toast-room)) prompt ""))))
+    (rmc--ask-by-help
+     `(,prompt nil . ,text) " *Char Help*" help-char say
+     (lambda (show)
+       ;; Its toast goes before one that it is over comes back.
+       (unwind-protect
+           (while (progn (funcall say nil)
+                         (funcall show t)
+                         (eq (setq key (read-key prompt)) help-char)))
+         (rmc--take-toast prompt))
+       key))))
 
 (defun rmc--refit-prompt (buffer)
   "Give the prompt in BUFFER the rows it needs now, no more."
@@ -176,12 +192,32 @@ another key, which is the answer: in a card by the question, whose pages
   (when (and (fboundp 'romacs-complete--prompt-follow) (eq (window-buffer (minibuffer-window)) buffer))
     (let ((resize-mini-windows t)) (romacs-complete--prompt-follow buffer))))
 
+(defun rmc--dim (text) "TEXT as one of a question under another."
+  (let ((text (copy-sequence text))) (add-face-text-property 0 (length text) 'shadow nil text) text))
+
+(defun rmc--cover (under live over end)
+  "Leave the question of the overlays OVER and END its words alone if UNDER.
+Else put back LIVE, its caret and texts before that, as this returned them.
+Neither waits for a new layout, which can fail."
+  (cond ((and under (not live))
+         (prog1 (list cursor-type (overlay-get over 'before-string) (overlay-get end 'after-string))
+           (setq-local cursor-type nil)
+           (overlay-put over 'before-string (rmc--dim (or (overlay-get over 'before-string) "")))
+           (overlay-put end 'after-string nil)))
+        ((and live (not under))
+         (setq-local cursor-type (nth 0 live))
+         (overlay-put over 'before-string (nth 1 live))
+         (overlay-put end 'after-string (nth 2 live))
+         nil)
+        (live)))
+
 (defun rmc--say-in-minibuffer (prompt choices)
   "A function that shows PROMPT and CHOICES in a minibuffer, as in `rmc--card'.
 The first call is in it.  Its own prompt is hidden, never edited, under the
 question as it is laid out for the room and font of now: what was typed, its
-undo and every position stay.  The keys and a refusal are after the cursor."
-  (let (over end (now 'full))
+undo and every position stay.  The keys and a refusal are after the cursor.
+REFUSED `under' is for one that another is asked over: its words alone, dim."
+  (let (over end live (now 'full))
     (lambda (how &optional refused)
       (unless over
         (let ((at (max (point-min) (1- (minibuffer-prompt-end)))))
@@ -191,9 +227,12 @@ undo and every position stay.  The keys and a refusal are after the cursor."
       (when (overlay-buffer over)
         (with-current-buffer (overlay-buffer over)
           (unless (memq how '(nil same)) (setq now how))
-          (let* ((room (rmc--prompt-room))
-                 (said (rmc--at-edge (rmc--refuse (rmc--question prompt choices room now) refused (minibuffer-contents) (car room))))
+          (setq live (rmc--cover (eq refused 'under) live over end))
+          (let* ((under (and live t)) (room (rmc--prompt-room))
+                 (said (rmc--at-edge (rmc--refuse (rmc--question prompt choices room (if under 'alone now)) (and (not under) refused)
+                                                  (minibuffer-contents) (car room))))
                  (at (rmc--cursor said)))
+            (when under (setq said (rmc--dim said)))
             ;; Between the two are the hidden prompt's last blank and what is typed.
             (cl-loop for (overlay side text) in `((,over before-string ,(substring said 0 (1- at))) (,end after-string ,(substring said at)))
                      unless (equal-including-properties text (overlay-get overlay side)) do (overlay-put overlay side text))
@@ -556,6 +595,8 @@ Usage example:
     ('scroll-other-window (ignore-errors (scroll-other-window)) t)
     ('scroll-other-window-down (ignore-errors (scroll-other-window-down)) t)
     ('edit (rmc--make-way)
+           ;; Its keys answer nothing in there: the read says it again after.
+           (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))
            (save-match-data
              (save-excursion
                (message "%s" (substitute-command-keys
@@ -571,27 +612,8 @@ Usage example:
     (concat (substring text 0 at) (make-string columns ?\s) (substring text at)
             (string-join (make-list (max 0 (- (length rows) (length lines))) "\n ")))))
 
-(defun rmc--say-in-toast (prompt choices)
-  "A function that asks PROMPT and CHOICES in a toast, as in `rmc--card'.
-A toast that shrank could move: it keeps the size of the full question.  When
-the read calls it this is the question asked, whatever was asked or searched
-in a recursive edit.  Else it is only laid out again, if it is still asked."
-  (let (asked (now 'full))
-    (lambda (how &optional refused)
-      (unless (memq how '(nil same)) (setq now how))
-      (when (or (not how) (equal asked (bound-and-true-p romacs-layer--question)))
-        (pcase-let* ((room (and (rmc--card-p) (rmc--toast-room))) (full (rmc--question prompt choices room))
-                     (rows (split-string full "\n"))
-                     (laid (if room (rmc--question prompt choices (list (rmc--widest rows) (length rows)) now) full))
-                     (said (rmc--refuse laid refused))
-                     (text (if room (rmc--sized said full) said)))
-          (setq asked text)
-          (rmc--ask-in-toast text)
-          said)))))
-
-(defun rmc--ask-in-toast (text)
-  "Show TEXT as the question the next key answers."
-  ;; Asked anew, a question takes down the toast of the last one.
+(defun rmc--put-toast (text)
+  "Ask TEXT in the toast of the question asked."
   (unless (equal-including-properties text (bound-and-true-p romacs-layer--question))
     (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
   (message "%s" text)
@@ -599,6 +621,33 @@ in a recursive edit.  Else it is only laid out again, if it is still asked."
   ;; The echo area shows nothing while a minibuffer is active.
   (cond ((and (> (minibuffer-depth) 0) (rmc--card-p)) (romacs-layer-toast text))
         ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))
+
+(defun rmc--take-toast (text)
+  "Take down the toast of the question asked if that is TEXT, and return if so."
+  (when (equal text (bound-and-true-p romacs-layer--question)) (romacs-layer-question nil) t))
+
+(defun rmc--say-in-toast (prompt choices)
+  "A function that asks PROMPT and CHOICES in a toast, as in `rmc--card'.
+A toast that shrank could move: it keeps the size of the full question.  When
+the read calls it this is the question asked, whatever was asked or searched
+in a recursive edit.  Else it is only laid out again, if it is still asked.
+REFUSED `under' takes its toast down, which is back once nothing is over it."
+  (let (asked gone (now 'full))
+    (lambda (how &optional refused)
+      (unless (memq how '(nil same)) (setq now how))
+      (let ((up (and asked (equal asked (bound-and-true-p romacs-layer--question)))))
+        (cond
+         ((eq refused 'under) (when up (setq gone t) (romacs-layer-question nil)) nil)
+         ((or up gone (not how))
+          ;; As it was, first: a new layout can fail.
+          (when gone (setq gone nil) (rmc--put-toast asked))
+          (pcase-let* ((room (and (rmc--card-p) (rmc--toast-room))) (full (rmc--question prompt choices room))
+                       (rows (split-string full "\n"))
+                       (laid (if room (rmc--question prompt choices (list (rmc--widest rows) (length rows)) now) full))
+                       (said (rmc--refuse laid refused)))
+            ;; Asked anew, a question takes down the toast of the last one.
+            (rmc--put-toast (setq asked (if room (rmc--sized said full) said)))
+            said)))))))
 
 (defun rmc--ask-with-keys (choices say show help)
   "Ask with SAY until a key of one of CHOICES is read, and return it.
