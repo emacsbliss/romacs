@@ -126,6 +126,28 @@
       (compilation--ensure-parse (point-max))
       (should (= compilation-num-warnings-found 2)))))
 
+(ert-deftest compile-comint-counts-complete-lines-before-exit ()
+  "A hidden interactive build should have only its last line left at exit."
+  (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
+         (proc (get-buffer-process buffer)))
+    (unwind-protect
+        (with-current-buffer buffer
+          (goto-char (point-max))
+          (insert " warning: unsent input\n")
+          (goto-char (point-min))
+          (funcall (process-filter proc) proc "a.c:1:2: warning: first\na.c:2:2:")
+          (should (= compilation-num-warnings-found 1))
+          (should (zerop compilation-num-errors-found))
+          (delete-region (process-mark proc) (point-max))
+          (funcall (process-filter proc) proc " warning: last")
+          (should (= compilation-num-warnings-found 1))
+          (process-send-eof proc)
+          (while (get-buffer-process buffer) (accept-process-output proc))
+          (should (= compilation-num-warnings-found 2))
+          (should (zerop compilation-num-errors-found)))
+      (when (process-live-p proc) (delete-process proc))
+      (kill-buffer buffer))))
+
 (ert-deftest compile-filter-grep-counts-unterminated-match ()
   "Grep's exit function sees the last match before it formats the result."
   (with-temp-buffer

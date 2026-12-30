@@ -1789,14 +1789,8 @@ reused as found, without computing markers (`compilation--known-locs')."
   ;; Filters can drain output after the process has exited.  A saved log,
   ;; on the other hand, can end with a complete diagnostic and no newline.
   (when (and (not (bolp)) (or compilation-filter-start (get-buffer-process (current-buffer))))
-    (setq end (line-beginning-position)))
+    (setq end (pos-bol)))  ; Ignore the Comint prompt field.
   (compilation--remove-properties start end)
-  ;; compilation-directory-matcher is the only part that really needs to be
-  ;; parsed sequentially.  So we could split it out, handle directories
-  ;; like syntax-propertize, and the rest as font-lock-keywords.  But since
-  ;; we want to have it work even when font-lock is off, we'd then need to
-  ;; use our own compilation-parsed text-property to keep track of the parts
-  ;; that have already been parsed.
   (goto-char start)
   (while (re-search-forward (car compilation-directory-matcher)
                             end t)
@@ -1938,7 +1932,7 @@ to `compilation-error-regexp-alist' if RULES is nil."
   "Make sure the text has been parsed up to LIMIT."
   (save-excursion
     (goto-char limit)
-    (setq limit (line-beginning-position 2))
+    (setq limit (pos-bol 2))
     (unless (markerp compilation--parsed)
       ;; We use a marker for compilation--parsed so that users (such as
       ;; grep.el) don't need to flush-parse when they modify the buffer
@@ -2328,10 +2322,9 @@ Returns the compilation buffer created."
             (set-process-query-on-exit-flag proc nil))
 
           (set-process-sentinel proc #'compilation-sentinel)
-          (unless (eq mode t)
-            ;; Keep the comint filter, since it's needed for proper
-	    ;; handling of the prompts.
-	    (set-process-filter proc #'compilation-filter))
+          (if (eq mode t)
+              (add-function :after (process-filter proc) #'compilation--parse-comint-output)
+            (set-process-filter proc #'compilation-filter))
 	  ;; Use (point-max) here so that output comes in
 	  ;; after the initial text,
 	  ;; regardless of where the user sees point.
@@ -2773,6 +2766,16 @@ commands of Compilation major mode are available.  See
         ;; will stay around until M-x list-processes.
         (delete-process proc))))
 
+(defun compilation--parse-comint-output (proc _string)
+  "Parse PROC's output after Comint handles prompts, excluding pending input."
+  (when-let* ((buffer (process-buffer proc)))
+    (with-current-buffer buffer
+      (save-restriction
+        (widen)
+        (narrow-to-region (point-min) (process-mark proc))
+        (let ((compilation-filter-start comint-last-output-start))
+          (compilation--ensure-parse (point-max)))))))
+
 (defun compilation-filter (proc string)
   "Process filter for compilation buffers.
 Just inserts the text, handles carriage motion (see
@@ -2793,9 +2796,6 @@ and runs `compilation-filter-hook'."
             (progn
 	      (widen)
 	      (goto-char compilation-filter-start)
-              ;; We used to use `insert-before-markers', so that windows with
-              ;; point at `process-mark' scroll along with the output, but we
-              ;; now use window-point-insertion-type instead.
               (if (not compilation-max-output-line-length)
                   (insert string)
                 (dolist (line (string-lines string nil t))
