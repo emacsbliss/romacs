@@ -84,6 +84,7 @@
     (completion-region--defer)))
 
 (defun completion-region--match (data field)
+  (setq romacs-capf--position nil)
   (romacs-capf--return nil)
   (let* ((answer (romacs-capf--compute field))
          (total (alist-get 'romacs-complete--total (cdr answer)))
@@ -97,14 +98,22 @@
         ('take (romacs-capf--install answer) (completion-region--take data field))
         ('draw (romacs-capf--install answer) (completion-region--draw data field))))))
 
-(defun completion-region--check (action data field phase)
-  (let* ((same (equal field completion-region--field))
+(defun completion-region--check (action data field)
+  (let* ((start (marker-position (car data)))
+         (same (equal field completion-region--field))
+         (shown (and same romacs-capf--position))
          (ask (if (eq action 'check) completion-in-region-mode--predicate
-                (and (not same) completion-region--provider)))
+                (and (or shown (not same)) completion-region--provider)))
          (answer (if ask (funcall ask) t)))
-    (when (and (completion-region--current data field) answer)
-      (if (and same (eq phase 'shown))
-          (or (= romacs-capf--position (car data)) (completion-region--draw data field))
+    (when (completion-region--current data field)
+      (cond
+       ;; A provider may have captured numeric bounds before output moved us.
+       ((/= start (car data))
+        (unless shown (setq completion-region--field nil))
+        'stale)
+       ((not answer) nil)
+       (shown (or (= romacs-capf--position start) (completion-region--draw data field)))
+       (t
         (when (eq (car-safe answer) completion-in-region--capf)
           (pcase-let ((`(,_ ,end ,table . ,props) (cdr answer)))
             (set-marker (cadr data) end)
@@ -112,7 +121,7 @@
             (setq romacs-capf--properties props)))
         (when (<= (point) (cadr data))
           (setq completion-region--field (romacs-capf--input))
-          (romacs-capf--with-table (completion-region--match data completion-region--field)))))))
+          (romacs-capf--with-table (completion-region--match data completion-region--field))))))))
 
 (defun completion-region--finish (data outcome)
   "Commit OUTCOME only to the region that began this step."
@@ -143,13 +152,14 @@
                               ('match (romacs-capf--setup data field))
                               ('refit (completion-region--draw data field))
                               ('take (completion-region--take data field))
-                              (_ (completion-region--check action data field phase))))))
+                              (_ (completion-region--check action data field))))))
               (setq outcome
                     (cond ((eq result 'stale) 'late)
                           ((not (completion-region--current data (if result completion-region--field field))) 'edited)
                           (result 'displayed)
                           (t 'invalid)))))
-        (completion-region--finish data outcome)))))
+        (completion-region--finish data outcome))
+      (not (eq outcome 'invalid)))))
 
 (defun completion-region--take (data input)
   (pcase-let* ((`(,start ,end ,table ,pred) data)
@@ -175,7 +185,9 @@
             (progn
               (when (eq data (romacs-capf--here))
                 (unless exact (romacs-capf-cancel))
-                (completion--done result (if exact 'exact 'finished)))
+                (when-let* ((exit (plist-get completion-extra-properties :exit-function)))
+                  (let ((completion-extra-properties nil))
+                    (funcall exit result (if exact 'exact 'finished)))))
               (setq done t)
               (and exact 'stale))
           (when (and (not done) undo (buffer-live-p source)) (cancel-change-group undo)))))))
@@ -323,7 +335,8 @@
           romacs-capf--listing (list nil)
           romacs-capf--card (get-buffer-create " *completion at point*")
           romacs-capf--properties completion-extra-properties completion-in-region--data data)
-    (setq completion-region--opening t completion-region--field (romacs-capf--input)
+    (setq completion-region--command this-command
+          completion-region--opening t completion-region--field (romacs-capf--input)
           completion-region--provider (and (eq completion--provider completion-in-region-mode-predicate) completion--provider))
     (completion-region-step 'open)))
 

@@ -383,17 +383,73 @@
     (should-not shown)
     (should-not (eq (key-binding (kbd "C-n")) #'romacs-capf-next))))
 
+(ert-deftest romacs-capf-moved-during-query ()
+  (romacs-capf-tests--with-source
+    (insert ">> a")
+    (let ((move nil))
+      (setq completion-at-point-functions
+            (list (lambda ()
+                    (let ((start (- (point) (if (eq (char-before) ?l) 2 1)))
+                          (end (point)))
+                      (when move
+                        (setq move nil)
+                        (save-excursion (goto-char 1) (insert "x\n")))
+                      (list start end '("alpha" "alpine" "atom"))))))
+      (execute-kbd-macro (kbd "C-M-i"))
+      (setq move t)
+      (execute-kbd-macro (kbd "l"))
+      (should completion-in-region-mode)
+      (timer-event-handler completion-region--timer)
+      (should (= 2 (buffer-local-value 'romacs-complete--total romacs-capf--card))))))
+
+(ert-deftest romacs-capf-result ()
+  (romacs-capf-tests--with-source
+    (insert "z")
+    (should-not (completion-in-region 1 2 '("alpha" "atom")))
+    (should (eq t (completion-in-region 1 2 '("zoo" "zap"))))
+    (should (eq t (completion-in-region 1 2 '("zoo"))))))
+
+(ert-deftest romacs-capf-exit-replaces-session ()
+  (romacs-capf-tests--with-source
+    (insert "a")
+    (let ((exits nil))
+      (let ((completion-extra-properties
+             (list :exit-function
+                   (lambda (name _)
+                     (push name exits)
+                     (when (equal name "alpha")
+                       (erase-buffer)
+                       (insert "b")
+                       (completion-in-region 1 2 '("bee" "banana")))))))
+        (completion-in-region 1 2 '("alpha" "another")))
+      (execute-kbd-macro (kbd "TAB TAB"))
+      (should (equal (buffer-string) "bee"))
+      (should (equal exits '("alpha"))))))
+
+(ert-deftest romacs-capf-opening-command ()
+  (romacs-capf-tests--with-source
+    (insert "a")
+    (let ((calls 0))
+      (setq completion-at-point-functions
+            (list (lambda () (cl-incf calls) (list 1 (point) '("alpha" "alpine")))))
+      (use-local-map (make-sparse-keymap))
+      (local-set-key [f9] (lambda () (interactive) (completion-at-point)
+                            (when completion-region--timer (timer-event-handler completion-region--timer))))
+      (execute-kbd-macro [f9])
+      (should (= calls 2))
+      (should shown))))
+
 (ert-deftest completion-region-traces ()
   (let ((old (list 'session)) (new (list 'session)))
     (should (equal (completion-region--next 'shown 'invalid nil new old) '(shown)))
     (should (equal (completion-region--next 'running 'invalid nil new new) '(stale . close))))
-  (dolist (trace '(((open match) (late retry) (timer resume) (1 take))
+  (dolist (trace '(((open match) (late retry) (accept nil) (timer resume) (1 take))
                    ((open match) (late retry) (post check) (2 expand)
                     (edited retry) (post check) (1 draw) (accept take))
                    ((open match) (2 expand) (edited retry) (occupied nil)
                     (post check) (timer nil) (edited retry) (timer resume) (0 close))
                    ((open match) (2 expand) (edited retry) (post check)
-                    (2 draw) (displayed keep) (accept take))))
+                    (2 draw) (displayed keep) (timer refit) (displayed keep) (accept take))))
     (let ((phase 'stale) (opening t))
       (pcase-dolist (`(,event ,expected) trace)
         (let ((next (completion-region--next phase event opening)))
