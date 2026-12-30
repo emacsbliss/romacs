@@ -93,7 +93,8 @@ Descriptions keep to COLUMNS as in `rmc--choice-lines'."
     (append (and prompt (append (split-string prompt "\n") '(""))) (rmc--choice-lines choices columns) (and choices text '("")) lines)))
 
 (defun rmc--card-rows (lines columns &optional whole)
-  "LINES as rows of at most COLUMNS, without the start of a long file name unless WHOLE."
+  "LINES as rows of at most COLUMNS.
+A file name too long for one loses its start unless WHOLE."
   (mapcan (lambda (line) (romacs-layer--toast-line (romacs-layer--untab line) columns nil whole)) lines))
 
 (defun rmc--fits-p (text columns rows &optional height buffer)

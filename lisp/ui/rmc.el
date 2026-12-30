@@ -491,7 +491,8 @@ They share WIDTH, and the one that needs less leaves its rest to the other."
     (_ question)))
 
 (defun rmc--cut-for-toast (prompt)
-  "PROMPT, or its keys, the help's and as much of its start and end as its toast holds."
+  "PROMPT, or as much of its start and end as its toast holds with its keys.
+What is cut names the key of the help too."
   (let ((rooms (rmc--toast-rooms)))
     (if (seq-some (lambda (room) (apply #'rmc--told-p prompt prompt room)) rooms) prompt
       (pcase-let* ((`(,columns ,rows . ,more) (car (last rooms))) (at (string-match-p rmc--keys-regexp prompt))

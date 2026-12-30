@@ -183,11 +183,11 @@ texts of its toast at the first key and of its card, nil for none."
                    `((1 30 "\\`\\[.*… ?(y or n) C-h help \\'" y-or-n-p ,rmc-help-form-tests--server)
                      (1 18 "\\`.*(y or n) C-h \\'" y-or-n-p ,rmc-help-form-tests--server)
                      (1 12 "\\`.*(y or n) *\\'" y-or-n-p ,rmc-help-form-tests--server)
-                     (2 24 "\\`Ov\\(?:.\\|\n\\)*…\\(?:.\\|\n\\)*\\[Type y, n, q or !] *C-h\\(?: help\\)? *\\'"
+                     (2 24 "\\`Ov.*….*\\[Type y, n, q or !] C-h help \\'"
                         read-char-choice ,(concat long " [Type y, n, q or !] ") (?y ?n))))
       (pcase-let ((`(,toast ,card) (apply #'rmc-help-form-tests--key-question lines (list 50 columns) [?\C-h ?n] question)))
         (ert-info ((format "%s %s %S" lines columns toast))
-          (should (string-match-p said toast))
+          (should (string-match-p said (string-replace "\n" " " toast)))
           (should (length< (split-string toast "\n") (1+ lines)))
           (should (rmc--says-p (or card "") (nth 1 question))))))))
 

@@ -152,8 +152,8 @@ MOST of a line without one.  WHOLE is as in `romacs-layer--toast-rows'."
   "TEXT as a toast COLUMNS wide shows it: its file names abbreviated
 \(`abbreviate-file-name'), its lines wrapped at words into rows as the
 window wraps them, a file name too wide for a row cut in its
-directories, and at most MOST or `romacs-layer-toast-lines' rows, the last ending
-in an ellipsis where more follow, never inside a file name.  TEXT itself when it
+directories, and at most MOST rows or `romacs-layer-toast-lines', the last
+ending in an ellipsis where more follow, never inside a file name.  TEXT itself when it
 fits unchanged; else the rows, one per line."
   (let* ((abbreviated (romacs-layer--toast-abbreviate text))
          (budget (max 1 (or most romacs-layer-toast-lines)))
