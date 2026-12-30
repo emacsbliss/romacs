@@ -21,6 +21,8 @@
 
 ;;; Code:
 
+(require 'romacs-mail-search-core)
+
 (declare-function romacs-list-rows-keep-place "romacs-list-rows" (window &optional now))
 
 (defvar-local romacs-mail-point-function nil
@@ -147,18 +149,6 @@ WINDOW or one that shows this view."
   (or (car (gethash (or window (get-buffer-window nil t)) romacs-mail-point--seen))
       (car (gethash t romacs-mail-point--seen))
       (romacs-mail-point-name window)))
-
-(defun romacs-mail-point--after (seen name event request same)
-  "New record for SEEN after EVENT, or nil to leave it alone.
-NAME is at point, SAME if still on the same row.  A draw can precede
-its REQUEST's callback.  A cut that left another mail revokes that leave."
-  (pcase-let ((`(,was ,awaited ,new ,left) seen))
-    (cond ((and request (eq awaited request)) (list (or name was)))
-          ((null name) nil)
-          ((null was) (unless (eq event 'cut) (list name awaited)))
-          (same (when left (list was awaited new)))
-          ((eq event 'cut) (list was nil nil name))
-          ((and (memq event '(background prompt)) (not (equal left name))) (list was awaited new name)))))
 
 (defun romacs-mail-point--windows (event &optional request)
   "Note each window after EVENT, a command, draw or cut.
