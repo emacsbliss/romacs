@@ -217,10 +217,14 @@ impl<C: Cursor, N, Project: Fn(C::Node) -> N> Walker<'_, C, N, Project> {
             .then(|| self.cursor.parent_node())
             .flatten();
         let node = self.cursor.node();
+        let span = (!self.unrestricted).then(|| node.span());
         let parent_overlaps =
             self.unrestricted || parent.is_none_or(|node| node.span().overlaps(self.range));
-        let overlaps = self.unrestricted || (parent_overlaps && node.span().overlaps(self.range));
-        if self.visible {
+        let overlaps = self.unrestricted
+            || (parent_overlaps && span.is_some_and(|span| span.overlaps(self.range)));
+        if self.visible
+            && (overlaps || !self.active.is_empty() || (self.rootless && parent_overlaps))
+        {
             let symbol = node.symbol();
             let exact = if symbol == WILDCARD {
                 0..0
@@ -240,7 +244,9 @@ impl<C: Cursor, N, Project: Fn(C::Node) -> N> Walker<'_, C, N, Project> {
                 }
             }
         }
-        let descend = overlaps || self.pending_descendant() || self.rootless_repetition();
+        let descend = overlaps
+            || self.pending_descendant()
+            || self.rootless_repetition(parent_overlaps, span.map_or(0, |span| span.end));
         if descend { self.descend() } else { false }
     }
 
@@ -264,17 +270,29 @@ impl<C: Cursor, N, Project: Fn(C::Node) -> N> Walker<'_, C, N, Project> {
         })
     }
 
-    fn rootless_repetition(&self) -> bool {
-        !self.visible
-            && self
+    fn rootless_repetition(&self, parent_overlaps: bool, node_end: u32) -> bool {
+        if self.visible || !parent_overlaps {
+            return false;
+        }
+        if self.rootless {
+            return self
                 .cursor
                 .repetition()
-                .is_none_or(|symbol| self.program.repetitions.binary_search(&symbol).is_ok())
+                .is_none_or(|symbol| self.program.repetitions.binary_search(&symbol).is_ok());
+        }
+        // A hidden non-repetition ending right at `range.start` can still hold
+        // a zero-width visible node at `range.start`.
+        node_end == self.range.start
+            && self.range.start < self.range.end
+            && self.cursor.repetition().is_none()
     }
 
     fn exit(&mut self) -> Option<bool> {
         if self.visible {
             self.release_finished_descendants();
+        }
+        if self.skip_siblings() {
+            return self.ascend();
         }
         match self.cursor.next_sibling() {
             Movement::Visible => {
@@ -291,14 +309,32 @@ impl<C: Cursor, N, Project: Fn(C::Node) -> N> Walker<'_, C, N, Project> {
                 self.visible = false;
                 Some(true)
             }
-            Movement::None => {
-                if !self.cursor.parent() {
-                    return None;
-                }
-                self.depth = self.depth.saturating_sub(1);
-                Some(false)
-            }
+            Movement::None => self.ascend(),
         }
+    }
+
+    fn ascend(&mut self) -> Option<bool> {
+        if !self.cursor.parent() {
+            return None;
+        }
+        if self.visible {
+            self.depth = self.depth.saturating_sub(1);
+        }
+        self.visible = true;
+        Some(false)
+    }
+
+    fn skip_siblings(&self) -> bool {
+        !self.unrestricted
+            && self.active.is_empty()
+            && self.cursor.node().span().start >= self.range.end
+            && !(self.rootless && self.parent_overlaps())
+    }
+
+    fn parent_overlaps(&self) -> bool {
+        self.cursor
+            .parent_node()
+            .is_none_or(|parent| parent.span().overlaps(self.range))
     }
 
     fn release_finished_descendants(&mut self) {
@@ -707,4 +743,266 @@ fn compare<N: Node>(left: &Capture<N>, right: &Capture<N>) -> Ordering {
     left.start
         .cmp(&right.start)
         .then_with(|| right.end.cmp(&left.end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::treesit::native::Node as TsNode;
+    use crate::treesit::query::{compile, ffi::{CCursor, CGrammar}};
+    use std::cell::Cell;
+
+    struct Counts {
+        steps: Cell<usize>,
+        status: Cell<usize>,
+    }
+
+    struct CountingCursor<'a, C> {
+        inner: C,
+        counts: &'a Counts,
+    }
+
+    impl<C: Cursor> Cursor for CountingCursor<'_, C> {
+        type Node = C::Node;
+
+        fn node(&self) -> Self::Node {
+            self.inner.node()
+        }
+        fn parent_node(&self) -> Option<Self::Node> {
+            self.inner.parent_node()
+        }
+        fn status(&self) -> Status {
+            self.counts.status.set(self.counts.status.get() + 1);
+            self.inner.status()
+        }
+        fn repetition(&self) -> Option<Symbol> {
+            self.inner.repetition()
+        }
+        fn first_child(&mut self) -> Movement {
+            self.counts.steps.set(self.counts.steps.get() + 1);
+            self.inner.first_child()
+        }
+        fn next_sibling(&mut self) -> Movement {
+            self.counts.steps.set(self.counts.steps.get() + 1);
+            self.inner.next_sibling()
+        }
+        fn parent(&mut self) -> bool {
+            self.inner.parent()
+        }
+    }
+
+    fn parse(lang: &str, source: &str) -> (tree_sitter::Language, tree_sitter::Tree) {
+        let grammar = romacs_grammars::BUNDLED
+            .iter()
+            .find(|g| g.name == lang)
+            .expect("bundled grammar");
+        let language = tree_sitter::Language::new(grammar.language);
+        let mut parser = crate::treesit::native::runtime_parser();
+        parser.set_language(&language).expect("set language");
+        let tree = parser.parse(source, None).expect("parse");
+        (language, tree)
+    }
+
+    type RecordedMatch = (u32, Vec<(u32, u32, u32)>);
+
+    fn run_counted(
+        language: &tree_sitter::Language,
+        tree: &tree_sitter::Tree,
+        query: &str,
+        range: (u32, u32),
+    ) -> (Vec<RecordedMatch>, usize, usize) {
+        let program = compile::compile(query.as_bytes(), &CGrammar::new(language), None)
+            .expect("valid query");
+        let counts = Counts { steps: Cell::new(0), status: Cell::new(0) };
+        let cursor = CCursor::for_node(tree, TsNode::from(tree.root_node())).expect("cursor");
+        let found = matches(&program, CountingCursor { inner: cursor, counts: &counts }, range, None, |n| {
+            let span = n.span();
+            (span.start, span.end)
+        })
+        .expect("unstopped");
+        let out = found
+            .into_iter()
+            .map(|m| (m.pattern, m.captures.into_iter().map(|((s, e), id)| (id, s, e)).collect()))
+            .collect();
+        (out, counts.steps.get(), counts.status.get())
+    }
+
+    fn rust_functions(count: usize) -> String {
+        let mut out = String::with_capacity(count * 48);
+        for i in 0..count {
+            use std::fmt::Write;
+            let _ = writeln!(out, "fn f{i}(x: i32) -> i32 {{ let y = x + {i}; y }}");
+        }
+        out
+    }
+
+    #[test]
+    fn range_pruning_scales_logarithmically_on_large_rust_tree() {
+        let query = "(function_item name: (identifier) @fn) (let_declaration pattern: (identifier) @var)";
+        let small = rust_functions(200);
+        let large = rust_functions(2000);
+        let (lang, small_tree) = parse("rust", &small);
+        let (_, large_tree) = parse("rust", &large);
+
+        let mid_small = u32::try_from(small.len() / 2).expect("u32");
+        let mid_large = u32::try_from(large.len() / 2).expect("u32");
+        let (small_hits, small_steps, small_status) = run_counted(&lang, &small_tree, query, (mid_small, mid_small + 100));
+        let (large_hits, large_steps, large_status) = run_counted(&lang, &large_tree, query, (mid_large, mid_large + 100));
+
+        assert!(!small_hits.is_empty());
+        assert!(!large_hits.is_empty());
+        assert!(large_steps < 300, "expected O(log N) steps on 2000 functions, got {large_steps}");
+        assert!(large_steps < small_steps * 3, "10x tree grew steps too fast: {small_steps} -> {large_steps}");
+        assert!(large_status < 80, "wasted status() FFI calls outside range: {large_status} (small {small_status})");
+    }
+
+    #[test]
+    fn range_pruning_matches_unrestricted_filter_on_rooted_query() {
+        let source = rust_functions(60);
+        let (lang, tree) = parse("rust", &source);
+        let query = "(function_item name: (identifier) @fn) (let_declaration pattern: (identifier) @var) (integer_literal) @num";
+        let (all, _, _) = run_counted(&lang, &tree, query, (0, 0));
+        let total = u32::try_from(source.len()).expect("u32");
+        for (start, end) in [(0, 60), (200, 320), (total / 2, total / 2 + 120), (total - 80, total)] {
+            let (sliced, _, _) = run_counted(&lang, &tree, query, (start, end));
+            let range = Span { start, end };
+            // Every capture in a matched rooted pattern belongs to an overlapping root.
+            assert!(!sliced.is_empty(), "expected matches in {start}..{end}");
+            for hit in &sliced {
+                assert!(all.contains(hit), "unexpected match {hit:?} for {start}..{end}");
+            }
+            for hit in &all {
+                if hit.1.iter().all(|&(_, s, e)| Span { start: s, end: e }.overlaps(range)) {
+                    assert!(sliced.contains(hit), "missed match {hit:?} in {start}..{end}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn range_pruning_preserves_rootless_siblings_and_pending_descendants() {
+        let source = "// a\nfn f1() { let x = 1; }\n// b\nfn f2() { let y = 2; }\n// c\nfn f3() { let z = 3; }\n";
+        let (lang, tree) = parse("rust", source);
+        let mid = u32::try_from(source.find("fn f2").expect("f2")).expect("u32");
+
+        // Rootless sibling pattern under overlapping source_file still finds all sibling pairs.
+        let rootless = "((line_comment) @c . (function_item name: (identifier) @f))";
+        let (full_rootless, _, _) = run_counted(&lang, &tree, rootless, (0, 0));
+        let (range_rootless, _, _) = run_counted(&lang, &tree, rootless, (mid, mid + 5));
+        assert_eq!(range_rootless, full_rootless);
+
+        // Multi-node rooted pattern starting inside range whose child extends past range.end.
+        let nested = "(function_item name: (identifier) @f body: (block (let_declaration value: (integer_literal) @v)))";
+        let (nested_hits, _, _) = run_counted(&lang, &tree, nested, (mid, mid + 5));
+        assert_eq!(nested_hits.len(), 1);
+    }
+
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    struct MockNode {
+        id: usize,
+        symbol: Symbol,
+        span: Span,
+    }
+
+    impl Node for MockNode {
+        fn symbol(self) -> Symbol { self.symbol }
+        fn named(self) -> bool { true }
+        fn missing(self) -> bool { false }
+        fn span(self) -> Span { self.span }
+        fn has_field(self, _: Field) -> bool { false }
+    }
+
+    struct MockEntry {
+        node: MockNode,
+        visible: bool,
+        parent: Option<usize>,
+        child: Option<usize>,
+        sibling: Option<usize>,
+    }
+
+    struct MockTree {
+        nodes: Vec<MockEntry>,
+        at: usize,
+    }
+
+    impl Cursor for MockTree {
+        type Node = MockNode;
+        fn node(&self) -> MockNode { self.nodes[self.at].node }
+        fn parent_node(&self) -> Option<MockNode> {
+            let mut cur = self.nodes[self.at].parent;
+            while let Some(i) = cur {
+                if self.nodes[i].visible { return Some(self.nodes[i].node); }
+                cur = self.nodes[i].parent;
+            }
+            None
+        }
+        fn status(&self) -> Status {
+            Status { field: None, later: false, later_named: false, later_field: false, supertypes: [0; 8] }
+        }
+        fn repetition(&self) -> Option<Symbol> { None }
+        fn first_child(&mut self) -> Movement {
+            let Some(child) = self.nodes[self.at].child else { return Movement::None };
+            self.at = child;
+            if self.nodes[child].visible { Movement::Visible } else { Movement::Hidden }
+        }
+        fn next_sibling(&mut self) -> Movement {
+            let mut cur = self.at;
+            loop {
+                if let Some(next) = self.nodes[cur].sibling {
+                    self.at = next;
+                    return if self.nodes[next].visible { Movement::Visible } else { Movement::Hidden };
+                }
+                let Some(parent) = self.nodes[cur].parent else { return Movement::None };
+                if self.nodes[parent].visible { return Movement::None; }
+                cur = parent;
+            }
+        }
+        fn parent(&mut self) -> bool {
+            let mut cur = self.nodes[self.at].parent;
+            while let Some(i) = cur {
+                if self.nodes[i].visible { self.at = i; return true; }
+                cur = self.nodes[i].parent;
+            }
+            false
+        }
+    }
+
+    #[test]
+    fn range_pruning_preserves_zero_width_node_at_range_start() {
+        let mut step = Step::new(0, 0, Operation::Match);
+        step.symbol = 3;
+        step.named = true;
+        step.captures = vec![0];
+        let mut program = Program::default();
+        program.steps = vec![step, Step::new(0, u32::MAX, Operation::Accept)];
+        program.starts = vec![Start { symbol: 3, step: 0, pattern: 0, rooted: true, parent: None }];
+        program.index_starts();
+        let entry = |id, symbol, (start, end), visible, parent, child, sibling| MockEntry {
+            node: MockNode { id, symbol, span: Span { start, end } },
+            visible,
+            parent,
+            child,
+            sibling,
+        };
+        let make = || MockTree {
+            // 0: visible root [0,30) -> 1: hidden [0,10) -> 2: zero-width visible [10,10), sibling 3: [20,30)
+            nodes: vec![
+                entry(0, 1, (0, 30), true, None, Some(1), None),
+                entry(1, 2, (0, 10), false, Some(0), Some(2), Some(3)),
+                entry(2, 3, (10, 10), true, Some(1), None, None),
+                entry(3, 3, (20, 30), true, Some(0), None, None),
+            ],
+            at: 0,
+        };
+        let ids = |range| -> Vec<usize> {
+            matches(&program, make(), range, None, |n| n.id)
+                .expect("unstopped")
+                .into_iter()
+                .flat_map(|m| m.captures.into_iter().map(|(id, _)| id))
+                .collect()
+        };
+        assert_eq!(ids((10, 15)), vec![2]);
+        assert_eq!(ids((0, 10)), Vec::<usize>::new());
+        assert_eq!(ids((10, 25)), vec![2, 3]);
+    }
 }

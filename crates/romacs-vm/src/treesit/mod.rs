@@ -566,6 +566,96 @@ impl Fontify {
     }
 }
 
+const FAST_KIND_LIMIT: usize = 1024;
+
+/// Compiled `treesit-thing-settings` predicate; Lisp values live in the task's
+/// traced `WALK_PRED_VALUES` vector and are indexed here by `usize`.
+#[derive(Clone)]
+pub(crate) enum CompiledPred {
+    Named,
+    Anonymous,
+    Never,
+    Type(usize),
+    Func { func: usize, guarded: bool },
+    TypeAndFunc { pattern: usize, func: usize },
+    Not(Box<CompiledPred>),
+    And(Vec<CompiledPred>),
+    Or(Vec<CompiledPred>),
+}
+
+impl CompiledPred {
+    pub(crate) fn is_pure(&self) -> bool {
+        match self {
+            Self::Named | Self::Anonymous | Self::Never | Self::Type(_) => true,
+            Self::Func { .. } | Self::TypeAndFunc { .. } => false,
+            Self::Not(inner) => inner.is_pure(),
+            Self::And(items) | Self::Or(items) => items.iter().all(Self::is_pure),
+        }
+    }
+}
+
+/// Per-`kind_id` verdict caches for a compiled walk predicate.
+#[derive(Clone, Default)]
+pub(crate) struct PredCache {
+    whole_fast: Vec<u8>,
+    whole_overflow: rustc_hash::FxHashMap<(u16, bool), bool>,
+    type_cache: rustc_hash::FxHashMap<(usize, u16), bool>,
+}
+
+impl PredCache {
+    pub(crate) fn clear(&mut self) {
+        self.whole_fast.clear();
+        self.whole_overflow.clear();
+        self.type_cache.clear();
+    }
+    pub(crate) fn whole_get(&self, kind_id: u16, is_named: bool) -> Option<bool> {
+        let idx = usize::from(kind_id);
+        if idx < FAST_KIND_LIMIT {
+            let bits = (*self.whole_fast.get(idx)? >> (u8::from(is_named) * 2)) & 0b11;
+            return match bits { 1 => Some(false), 2 => Some(true), _ => None };
+        }
+        self.whole_overflow.get(&(kind_id, is_named)).copied()
+    }
+    pub(crate) fn whole_set(&mut self, kind_id: u16, is_named: bool, verdict: bool) {
+        let idx = usize::from(kind_id);
+        if idx < FAST_KIND_LIMIT {
+            if self.whole_fast.len() <= idx { self.whole_fast.resize(idx + 1, 0); }
+            let shift = u8::from(is_named) * 2;
+            let bits = if verdict { 2 } else { 1 };
+            self.whole_fast[idx] = (self.whole_fast[idx] & !(0b11 << shift)) | (bits << shift);
+        } else {
+            self.whole_overflow.insert((kind_id, is_named), verdict);
+        }
+    }
+    pub(crate) fn type_get(&self, pattern: usize, kind_id: u16) -> Option<bool> {
+        self.type_cache.get(&(pattern, kind_id)).copied()
+    }
+    pub(crate) fn type_set(&mut self, pattern: usize, kind_id: u16, verdict: bool) {
+        self.type_cache.insert((pattern, kind_id), verdict);
+    }
+}
+
+/// Compiled predicate and caches carried by a tree walk.
+#[derive(Clone)]
+pub(crate) struct WalkPred {
+    pub pred: CompiledPred,
+    pub pure: bool,
+    pub uses_things: bool,
+    pub cache: PredCache,
+}
+
+impl WalkPred {
+    pub(crate) fn new(pred: CompiledPred, uses_things: bool) -> Self {
+        let pure = pred.is_pure();
+        Self { pred, pure, uses_things, cache: PredCache::default() }
+    }
+}
+
+/// Tree-sitter public symbol ID of NODE (`u16::MAX` for `ERROR`).
+pub(crate) fn node_kind_id(node: native::Node) -> u16 {
+    node.ts().kind_id()
+}
+
 /// A walk of a tree (search, sparse tree, match) between predicate calls:
 /// the cursor, the predicate results of the current node so far, and the
 /// walk's own state.
@@ -580,6 +670,7 @@ pub(crate) struct Walk {
     /// The pending call: whether it is guarded, and the parser's timestamp
     /// when it was made.
     pub pending: Option<(bool, u64)>,
+    pub compiled: Option<WalkPred>,
     pub kind: WalkKind,
 }
 
