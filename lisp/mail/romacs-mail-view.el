@@ -20,15 +20,14 @@
   "Function of no argument returning what this mail view shows, for agents: a
 plist of its `:kind', a string, and what that kind has.")
 
-(defun romacs-mail-view-hints (commands room)
-  "Fit COMMANDS in ROOM columns, the menu last.
-Keep the first action, such as clearing a filter, even if it fits alone."
+(defun romacs-mail-view-hints (commands room &optional filter)
+  "Fit COMMANDS in ROOM columns, keeping the menu key.
+With FILTER, the first command clears it and may stand alone."
   (let ((hints (romacs-view-keys-hints commands room 'romacs-mail-muted)))
-    (cond ((and room (> (string-width hints) room))
-           (romacs-key-hints commands 'romacs-mail-muted room))
-          ((and (not (string-empty-p hints)) (get-text-property 0 'romacs-pane-reserve hints))
-           (let ((first (romacs-key-hints commands 'romacs-mail-muted room)))
-             (if (string-empty-p first) hints first)))
+    (cond ((and filter (not (string-empty-p hints)) (get-text-property 0 'romacs-pane-reserve hints))
+           (let ((clear (romacs-key-hints (take 1 commands) 'romacs-mail-muted room)))
+             (if (string-empty-p clear) hints clear)))
+          ((and room (> (string-width hints) room)) "")
           (t hints))))
 
 (defun romacs-mail-view-header (line)
