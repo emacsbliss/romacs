@@ -139,6 +139,10 @@ The only editable texts in a Grep-Edit buffer are the match results."
     (error "Not a Grep-Edit buffer"))
   (remove-hook 'after-change-functions #'grep-edit--after-change t)
   (kill-local-variable 'query-replace-skip-read-only)
+  ;; What is copied from the rows is not protected with them.
+  (with-silent-modifications
+    (without-restriction
+      (remove-list-of-text-properties (point-min) (point-max) '(read-only front-sticky rear-nonsticky))))
   (use-local-map grep-edit-original-mode-map)
   (setq buffer-read-only t)
   (setq major-mode 'grep-mode)

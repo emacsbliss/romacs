@@ -26,6 +26,7 @@
             (when (get-buffer name) (kill-buffer name))))))))
 
 ;; Red when an edit in Occur joins two lines, whose text then goes to one of them.
+;; What is copied out of the buffer is not protected with it.
 (ert-deftest occur-edit-keeps-lines-apart ()
   (let ((source (generate-new-buffer "source")) (text "hit first\ntail second\nhit third\ntail fourth\n"))
     (unwind-protect
@@ -39,7 +40,9 @@
               (goto-char (point-min)) (search-forward row)
               (should-error (delete-char 1) :type 'text-read-only))
             (goto-char (point-min)) (search-forward "1:hit") (insert "s")
-            (end-of-line) (insert "!"))
+            (end-of-line) (insert "!")
+            (occur-cease-edit)
+            (should-not (get-text-property (pos-eol) 'read-only)))
           (should (equal (with-current-buffer source (buffer-string))
                          "hits first!\ntail second\nhit third\ntail fourth\n")))
       (kill-buffer source)
