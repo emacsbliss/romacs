@@ -295,6 +295,58 @@
         (should (string-match-p "Atlas.*no longer" answer)))
       (should (equal (buffer-string) (format "[[library:%s][Book]]" (library-ui-tests--id "demo:b")))))))
 
+(defun library-link-pick-tests--complete ()
+  "Use the graphical completion commands for the link prompt in batch."
+  (when (equal (completion-metadata-get (completion-metadata "" minibuffer-completion-table nil)
+                                        'category) 'romacs-link)
+    (use-local-map (make-composed-keymap
+                    (define-keymap "RET" #'romacs-complete-exit "C-n" #'romacs-complete-next)
+                    (current-local-map)))
+    (add-hook 'pre-command-hook #'romacs-complete--prepare nil t)))
+
+(ert-deftest library-link-pick-relative-path ()
+  "A stored guide must not replace a path or a fragment matching its title."
+  (library-ui-tests--with nil
+    (library-link-pick-tests--draft 'romacs-markdown-mode)
+    (let ((default-directory (file-name-directory library-database))
+          (org-stored-links '(("https://wrong.test" "The guide docs/guide.md notes.org #intro *Start")))
+          (minibuffer-setup-hook
+           (cons #'library-link-pick-tests--complete minibuffer-setup-hook)))
+      (write-region "* Heading" nil "notes.org" nil 'silent)
+      (dolist (dest '("docs/guide.md" "notes.org" "#intro" "*Start"))
+        (execute-kbd-macro (kbd (concat "C-c C-l " dest " RET "
+                                        (unless (memq (aref dest 0) '(?# ?*)) "C-a C-k ") "label RET")))
+        (should (equal (buffer-string) (format "[label](%s)" dest)))
+        (erase-buffer))
+      (execute-kbd-macro (kbd "C-c C-l The SPC gui RET"))
+      (should (string-suffix-p "(https://wrong.test)" (buffer-string)))
+      (erase-buffer)
+      (org-mode)
+      (push '("https://unrelated.test" "notes.org") org-stored-links)
+      (execute-kbd-macro (kbd "C-c C-l notes.org RET C-e ! RET"))
+      (should (equal (buffer-string) "[[notes.org][notes.org!]]"))
+      (erase-buffer)
+      (execute-kbd-macro (kbd "C-c C-l notes.org C-n RET"))
+      (should (equal (buffer-string) "[[https://unrelated.test][notes.org]]")))))
+
+(ert-deftest library-link-pick-org-search ()
+  "Following a stored link goes to the heading, including from the composer."
+  (library-ui-tests--with nil
+    (let* ((dir (file-name-directory library-database)) (file (expand-file-name "notes.org" dir)))
+      (write-region "* First\n* Second\n:PROPERTIES:\n:CUSTOM_ID: here\n:END:\n" nil file nil 'silent)
+      (dolist (mode '(romacs-markdown-mode codex))
+        (library-link-pick-tests--draft mode)
+        (let* ((default-directory dir)
+               (path (if (eq mode 'codex) "notes.org::#here" "notes.org::*Second"))
+               (org-stored-links (list (list (concat "file:" path) "Visit"))))
+          (execute-kbd-macro (kbd "C-c C-l RET"))
+          (should (equal (buffer-string) (format "[Visit](%s)" path)))
+          (goto-char 2)
+          (romacs-markdown-follow-link)
+          (should (equal buffer-file-name file))
+          (should (looking-at-p "[*] Second"))
+          (kill-buffer (current-buffer)))))))
+
 ;; A local Org file name is already literal.  Decoding %20 would open another file.
 (ert-deftest library-link-pick-local-file ()
   (library-ui-tests--with nil
@@ -305,8 +357,8 @@
         (library-link-pick-tests--draft mode)
         (let* ((default-directory dir) (path (if (eq mode 'codex) file name))
                (org-stored-links (list (list (concat "file:" path) nil))))
-          (execute-kbd-macro (kbd "C-c C-l RET"))
-          (should (equal (buffer-string) (format "[%s](<%s>)" name path)))
+          (execute-kbd-macro (kbd "C-c C-l RET C-e ! RET"))
+          (should (equal (buffer-string) (format "[%s!](<%s>)" name path)))
           (goto-char 2)
           (romacs-markdown-follow-link)
           (should (equal buffer-file-name file))
@@ -323,14 +375,7 @@
           (org-link-abbrev-alist-local '(("doc" . "https://example.org/%s") ("WP" . "https://wiki.test/%s")))
           (completion-styles '(flex))
           (minibuffer-setup-hook
-           (cons (lambda ()
-                   (when (equal (completion-metadata-get (completion-metadata "" minibuffer-completion-table nil)
-                                                         'category) 'romacs-link)
-                     (use-local-map (make-composed-keymap
-                                     (define-keymap "RET" #'romacs-complete-exit "C-n" #'romacs-complete-next)
-                                     (current-local-map)))
-                     (add-hook 'pre-command-hook #'romacs-complete--prepare nil t)))
-                 minibuffer-setup-hook)))
+           (cons #'library-link-pick-tests--complete minibuffer-setup-hook)))
       (dolist (input '("Rust: SPC own" "https://a.t C-n" "a.test"))
         (execute-kbd-macro (kbd (concat "C-c C-l " input " RET")))
         (insert " "))

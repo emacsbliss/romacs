@@ -41,23 +41,46 @@
                   (title (romacs-link-operation type :title)))
         (ignore-errors (org-string-nw-p (funcall title path))))))
 
-(defun romacs-link-read--literal-p (input types)
-  "Whether INPUT names a path or begins with a known prefix in TYPES."
+(defun romacs-link-read--path-p (input directory)
+  "Whether INPUT looks like a path or names a file in local DIRECTORY.
+Leave DIRECTORY nil when building rows to avoid probing stored titles."
   (or (file-name-absolute-p input) (string-prefix-p "./" input) (string-prefix-p "../" input)
+      (and (string-search "/" input) (not (string-match-p "[[:space:]]" input)))
+      (and directory (not (string-empty-p input)) (not (file-remote-p directory))
+           (file-exists-p (expand-file-name input directory)))))
+
+(defun romacs-link-read--literal-p (input types &optional directory)
+  "Is INPUT a path in DIRECTORY, an internal target or a prefix in TYPES?"
+  (or (string-prefix-p "#" input) (string-prefix-p "*" input)
       (if-let* ((colon (string-search ":" input))
                 (prefix (substring input 0 colon)))
           (or (member prefix types) (assoc (downcase prefix) org-link-parameters))
-        (member input types))))
+        (member input types))
+      (romacs-link-read--path-p input directory)))
+
+(defun romacs-link-read-file-name (link)
+  "Initial editable description for a local file LINK, without its search."
+  (when-let* ((path (or (romacs-link-path "file" link)
+                        (and (not (romacs-link-split link))
+                             (not (string-prefix-p "#" link)) (not (string-prefix-p "*" link))
+                             (romacs-link-read--path-p link default-directory) link)))
+              ((not (string-prefix-p "//" path))) ((not (file-remote-p path))))
+    (file-name-nondirectory (directory-file-name (substring path 0 (string-search "::" path))))))
+
+(defun romacs-link-read--label (name rows &optional kinds)
+  "Make NAME unique among ROWS and KINDS."
+  (let ((label name) (n 1))
+    (while (or (assoc label rows) (assoc label kinds))
+      (setq label (format "%s (%d)" name (cl-incf n))))
+    label))
 
 (defun romacs-link-read--rows (types)
   "Stored links and pickers in TYPES as (LABEL GROUP ICON TARGET) rows.
 A stored TARGET is a pair of link and title, a type is a string."
   (let (stored kinds)
     (cl-labels ((row (name type group target)
-                  (let ((label name) (n 1))
-                    (while (or (assoc label kinds) (assoc label stored))
-                      (setq label (format "%s (%d)" name (cl-incf n))))
-                    (list label group (or (caddr (assoc type romacs-link-read--names)) 'text) target))))
+                  (list (romacs-link-read--label name stored kinds) group
+                        (or (caddr (assoc type romacs-link-read--names)) 'text) target)))
       (dolist (type (romacs-link-read--pickers types))
         (let ((name (or (cadr (assoc type romacs-link-read--names)) (capitalize type))))
           (push (row name type "Link to" type) kinds)))
@@ -97,9 +120,14 @@ A stored TARGET is a pair of link and title, a type is a string."
                         names))))
       (complete-with-action action rows string predicate))))
 
-(defun romacs-link-read--matches (rows types input)
-  "Match INPUT in labels and stored URLs of ROWS, even for literal TYPES."
-  (setq-local romacs-complete-preselect (if (romacs-link-read--literal-p input types) 'prompt 'first))
+(defun romacs-link-read--matches (rows types directory input)
+  "Match INPUT in ROWS, preferring literals in TYPES or DIRECTORY."
+  (let ((literal (romacs-link-read--literal-p input types directory)))
+    (setq-local romacs-complete-preselect (if literal 'prompt 'first))
+    ;; Only now do we know that a bare title names a file.  Keep the
+    ;; stored row selectable without probing every title on entry.
+    (when-let* ((row (and literal (assoc input rows))) ((consp (nth 3 row))))
+      (setcar row (romacs-link-read--label (concat input " (stored)") rows))))
   (let ((text (downcase input)))
     (cl-loop for (name _ _ target) in rows
              when (or (string-search text (downcase name))
@@ -128,7 +156,8 @@ Stored titles and destinations remain searchable even for literal input."
   (let* ((types (romacs-link-read--types))
          (rows (romacs-link-read--rows types))
          (org-link--history (append (mapcar #'car org-stored-links) org-link--insert-history))
-         (matches (lambda (input _table _pred _point) (romacs-link-read--matches rows types input)))
+         (directory default-directory)
+         (matches (lambda (input _table _pred _point) (romacs-link-read--matches rows types directory input)))
          (choice
           (minibuffer-with-setup-hook
               (lambda ()
