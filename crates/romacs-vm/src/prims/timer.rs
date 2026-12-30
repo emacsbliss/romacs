@@ -347,16 +347,23 @@ fn idle_safe(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
     pass(cx, true, true)
 }
 
-/// A pass: the ripe timers of the live lists run, in order, the idle ones
-/// with IDLE. As the idle form, it answers as `romacs--timer-check-idle`, else as
-/// `romacs--timer-check`.
+fn monotonic_micros() -> i64 {
+    // HOST(quit::clock, pure): a pass measures elapsed time across callbacks
+    (crate::quit::clock() / 1_000).cast_signed()
+}
+
+fn past_budget(start: i64, now: i64, budget: i64) -> bool {
+    now - start > budget
+}
+
+/// Run ripe timers in order, including idle timers with IDLE.
 fn pass(cx: &mut Leaf<'_>, idle_form: bool, idle: bool) -> Next {
     let (timers, idle_timers) = live_lists(cx, idle)?;
     let first = match choose_live(cx, timers, idle_timers) {
         Due::Ripe(timer) => timer,
         due => return answer(cx, idle_form, false, due),
     };
-    let start = checked_fixnum(now_nanos() / 1000)?;
+    let start = checked_fixnum(monotonic_micros())?;
     let mut saved = cx.step_vec(&[start, Value::from_bool(idle_form), Value::NIL]);
     if let Some(ordinary) = cx.vm_mut().timer_snapshot(false, timers)
         && let Some(idle) = cx.vm_mut().timer_snapshot(true, idle_timers)
@@ -391,8 +398,8 @@ fn ran(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let idle_form = saved[IDLE_FORM] != Value::NIL;
     if let Some(budget) = cx.known_value(Known::RomacsTimerPassBudget)?.filter(|&budget| budget != Value::NIL) {
         let budget_micros = micros(cx, budget)?;
-        let spent = now_nanos() / 1000 - saved[START].integer_value().unwrap_or(0);
-        if spent > budget_micros && input_pending(cx)? {
+        let start = saved[START].integer_value().unwrap_or(0);
+        if past_budget(start, monotonic_micros(), budget_micros) && input_pending(cx)? {
             // Ripe timers are left for the next pass: 0.
             return answer(cx, idle_form, true, Due::Ripe(Value::NIL));
         }
@@ -718,6 +725,29 @@ mod tests {
         printed(&mut vm, "(setq timer-list (list (at -2 (lambda () (error \"boom\"))) (at -1 (lambda () (push 'after ran)))))");
         assert_eq!(printed(&mut vm, "(condition-case err (romacs--timer-check) (error (list (car (cdr err)) ran (aref (car timer-list) 0))))"), "(\"boom\" nil t)");
         assert_eq!(printed(&mut vm, "(progn (romacs--timer-check) ran)"), "(after)");
+    }
+
+    #[test]
+    fn a_pass_at_the_budget_can_continue() {
+        assert!(!super::past_budget(50, 58, 8));
+        assert!(super::past_budget(50, 59, 8));
+        assert!(!super::past_budget(50, 50, 0));
+    }
+
+    #[test]
+    fn an_idle_pass_yields_without_reading_the_wall_clock() {
+        use romacs_display_protocol::call_count::of;
+
+        let mut vm = timers_vm();
+        vm.set_gc_stress(0); // Forced collections timestamp their own records.
+        printed(&mut vm, "(setq timer-idle-list (list (at 0 (lambda () (push 'first ran)) nil t)
+                                                      (at 0 (lambda () (push 'later ran)) nil t))
+                                 romacs-timer-pass-budget -1 unread-command-events (list ?a))
+                          (romacs--timer-start-idle)");
+        let (wall, ticks) = (of("clock"), of("monotonic"));
+        assert_eq!(printed(&mut vm, "(list (romacs--timer-check) ran)"), "(0 (first))");
+        assert_eq!(of("clock"), wall);
+        assert!(of("monotonic") >= ticks + 2);
     }
 
     /// Past `romacs-timer-pass-budget`, with input pending, the pass stops
