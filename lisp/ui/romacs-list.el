@@ -107,7 +107,8 @@ indented to it.")
 
 (defvar-local romacs-list-banner nil
   "Whether the list's first line is a banner.
-It is a rule, after a working mark while the list has something live.")
+It is a rule, after a working mark while the list has something live.
+With `live', omit the rule while idle.")
 
 (defvar-local romacs-list-live-function #'ignore
   "Whether the list's rows, its argument, have something live: its banner
@@ -262,7 +263,8 @@ native try a row, never all the rows' again."
 
 (defun romacs-list--banner-work (rows)
   "The banner's work for ROWS: running while they have something live."
-  (if (funcall romacs-list-live-function rows) 'running 'idle))
+  (cond ((funcall romacs-list-live-function rows) 'running)
+        ((not (eq romacs-list-banner 'live)) 'idle)))
 
 (defun romacs-list--banner (work width)
   "Return the banner's line for WORK, WIDTH columns of it.

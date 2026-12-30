@@ -408,7 +408,7 @@ asked again."
               romacs-list-group-kind 'harness
               romacs-list-rule-face 'romacs-agent-rule
               romacs-list-empty-function #'romacs-agent-limits--empty
-              romacs-list-banner t
+              romacs-list-banner 'live
               romacs-list-live-function #'romacs-agent-limits--live-p))
 
 ;;;###autoload
