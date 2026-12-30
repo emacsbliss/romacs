@@ -342,7 +342,7 @@ It is for the current buffer, in the font of that."
   "Where CARD, a buffer or nil, turns its pages in a row with room for a refusal."
   (when-let* ((window (and card (get-buffer-window card t))) (end (with-current-buffer card (point-max)))
               (turn (text-property-any 1 end 'rmc-turn t card)))
-    ;; At the far edge two blanks part them enough.
+    ;; One blank parts them at least: more where there is room, off the last column.
     (and (>= (window-body-width window) (+ (- end turn) rmc--refusal-room -1)) turn)))
 
 (defun rmc--refuse-in-card (said card)
