@@ -158,20 +158,17 @@ call `romacs-complete-refresh' on the minibuffer.")
 
 (defun romacs-complete--count-gap (text width column)
   "Spaces left for TEXT in WIDTH pixels, reserving one COLUMN for wrapping.
-The mini-window sizes itself in columns even when a font paints the
-line narrower.  Omit the count if padding to the edge would add a row."
-  (let ((room (- (/ width column) 1 (string-width text))))
-    (when (>= room 2)
-      (if (and (not face-remapping-alist) (= (length text) (string-bytes text))
-               (not (text-property-not-all 0 (length text) 'display nil text))
-               (not (text-property-not-all 0 (length text) 'invisible nil text)))
-          room
-        (let ((inhibit-read-only t))
-          (when-let* ((paint (ignore-errors (string-pixel-width text (current-buffer))))
-                      (space (ignore-errors (string-pixel-width " " (current-buffer))))
-                      ((and (> paint 0) (> space 0)))
-                      (gap (/ (- width column paint) space)))
-            (and (<= 2 gap room) gap)))))))
+The mini-window sizes itself by character, even for joined emoji.
+Omit the count if padding to the painted edge would add a row."
+  (let ((inhibit-read-only t))
+    (ignore-errors
+      (let* ((height (face-attribute 'romacs-ui-muted :height nil 'default))
+             (paint (string-pixel-width text (current-buffer)))
+             (space (if face-remapping-alist (string-pixel-width " " (current-buffer)) column))
+             (gap (/ (- width column paint) space))
+             (composition-function-table nil))
+        (and (or (eq height 'unspecified) (<= height (face-attribute 'default :height)))
+             (> paint 0) (>= gap 2) (< (+ (string-width text) gap) (/ width column)) gap)))))
 
 (defun romacs-complete--count-suffix ()
   "The count on the first input line, unless it would crowd the input.
