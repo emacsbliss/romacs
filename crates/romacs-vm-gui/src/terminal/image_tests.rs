@@ -10,6 +10,8 @@ use std::sync::mpsc;
 mod seen;
 #[path = "image_states.rs"]
 mod states;
+#[path = "image_streams.rs"]
+mod streams;
 
 const UPLOAD: &str = "\x1b_Gq=2,a=t,i=7,f=24,s=1,v=1,m=0;AQID\x1b\\";
 const PLACE: &str = "\x1b_Gq=2,a=p,i=7,p=1,x=0,y=0,w=1,h=1,c=1,r=1,C=1\x1b\\";
