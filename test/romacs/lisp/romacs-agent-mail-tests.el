@@ -23,7 +23,8 @@
 (require 'romacs-agent-mail-rows)
 (require 'romacs-test-socket)
 (let ((load-path (cons (expand-file-name "mail" (file-name-directory (or load-file-name buffer-file-name))) load-path)))
-  (require 'romacs-mail-identity-tests))
+  (require 'romacs-mail-daemon-test-support)
+  (require 'romacs-mail-desktop-test-support))
 
 (defvar romacs-mail-send--last-failed)
 (defvar romacs-mail-program)
@@ -45,7 +46,6 @@
 (declare-function romacs-mail-connect "romacs-mail" ())
 (declare-function romacs-mail-connected-p "romacs-mail" ())
 (declare-function romacs-mail-disconnect "romacs-mail" ())
-(declare-function romacs-mail-request "romacs-mail" (method params &optional callback))
 
 ;;; Helpers
 
@@ -140,55 +140,55 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
            "Date: Fri, 04 Dec 2026 12:00:00 +0000\r\n\r\n"
            "Are we still meeting Saturday morning at the trailhead?\r\n")))
 
+(defun romacs-agent-mail-tests--indexed-form (body)
+  "Return the form starting the agent mail daemon and running BODY once indexed."
+  `(progn
+     (setq daemon-proc
+           (make-process :name "romacs-agent-mail-e2e-daemon"
+                         :command (list prog "serve")
+                         :connection-type 'pipe :noquery t :buffer nil))
+     (should (romacs-agent-mail-tests--wait (lambda () (file-exists-p sock)) 5.0))
+     (romacs-mail-connect)
+     (should (romacs-agent-mail-tests--wait #'romacs-mail-connected-p 5.0))
+     (should (romacs-agent-mail-tests--wait
+              (lambda ()
+                (let ((done nil))
+                  (romacs-mail-request
+                   "status" (romacs-mcp--object)
+                   (lambda (res _err)
+                     (when (and (hash-table-p res)
+                                (eql (gethash "messages" (gethash "index" res)) 3)
+                                (eq (gethash "indexing" (gethash "index" res)) :null))
+                       (setq done t))))
+                  (romacs-agent-mail-tests--wait (lambda () done) 0.3)))
+              5.0))
+     ,@body))
+
 (defmacro romacs-agent-mail-tests--with-daemon (mail-root allow-rcpt &rest body)
   "Run BODY against a real `romacs-mail serve' daemon indexing MAIL-ROOT."
   (declare (indent 2) (debug t))
   `(let* ((prog (romacs-mail-e2e--program))
           (tmp (romacs-test-socket-directory "rmail-agent-e2e-"))
-          (run-dir (expand-file-name "run" tmp))
-          (data-dir (expand-file-name "data" tmp))
+          (run-dir (expand-file-name "run" tmp)) (data-dir (expand-file-name "data" tmp))
           (sock (expand-file-name "romacs/services/mail.sock" run-dir))
           (process-environment
            (append (list (concat "XDG_RUNTIME_DIR=" run-dir)
                          (concat "XDG_DATA_HOME=" data-dir)
                          (concat "ROMACS_MAIL_ALLOW_RCPT=" ,allow-rcpt))
                    process-environment))
-          (romacs-mail-program prog)
-          (romacs-mail-root ,mail-root)
-          (romacs-mail-ignore '(".notmuch" "bin" "git"))
-          (romacs-mail-readonly nil)
+          (romacs-mail-program prog) (romacs-mail-root ,mail-root)
+          (romacs-mail-ignore '(".notmuch" "bin" "git")) (romacs-mail-readonly nil)
           (romacs-mail-accounts
            '(("Work" :address "me@example.org" :name "Me"
               :maildir "Work" :smtp "127.0.0.1:1")
              ("Personal" :address "home@example.net" :name "Home"
               :maildir "Personal")))
           (romacs-mail--conn nil)
-          (romacs-agent-mail--free-slots nil)
-          (daemon-proc nil))
+          (romacs-agent-mail--free-slots nil) (daemon-proc nil))
      (make-directory run-dir t)
      (make-directory data-dir t)
      (unwind-protect
-         (progn
-           (setq daemon-proc
-                 (make-process :name "romacs-agent-mail-e2e-daemon"
-                               :command (list prog "serve")
-                               :connection-type 'pipe :noquery t :buffer nil))
-           (should (romacs-agent-mail-tests--wait (lambda () (file-exists-p sock)) 5.0))
-           (romacs-mail-connect)
-           (should (romacs-agent-mail-tests--wait #'romacs-mail-connected-p 5.0))
-           (should (romacs-agent-mail-tests--wait
-                    (lambda ()
-                      (let ((done nil))
-                        (romacs-mail-request
-                         "status" (romacs-mcp--object)
-                         (lambda (res _err)
-                           (when (and (hash-table-p res)
-                                      (eql (gethash "messages" (gethash "index" res)) 3)
-                                      (eq (gethash "indexing" (gethash "index" res)) :null))
-                             (setq done t))))
-                        (romacs-agent-mail-tests--wait (lambda () done) 0.3)))
-                    5.0))
-           ,@body)
+         ,(romacs-agent-mail-tests--indexed-form body)
        (romacs-mail-disconnect)
        (when (and daemon-proc (process-live-p daemon-proc))
          (delete-process daemon-proc))

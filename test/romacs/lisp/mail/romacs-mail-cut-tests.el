@@ -11,8 +11,8 @@
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-place-tests)
-  (require 'romacs-mail-search-field-tests))
+  (require 'romacs-mail-place-test-support)
+  (require 'romacs-mail-field-test-support))
 
 (defun romacs-mail-cut-tests--type (keys)
   "Type KEYS; end a command cut short as the command loop does.

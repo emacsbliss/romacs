@@ -10,7 +10,8 @@
 (require 'romacs-agent-tools)
 (require 'gnosis-agent-content)
 (let ((load-path (cons (expand-file-name "mail" (file-name-directory load-file-name)) load-path)))
-  (require 'romacs-mail-identity-tests))
+  (require 'romacs-mail-daemon-test-support)
+  (require 'romacs-mail-desktop-test-support))
 
 (defun romacs-agent-research-tests--call (peer harness tool &rest arguments)
   "Ask as HARNESS on PEER and decode TOOL's answer to ARGUMENTS."
