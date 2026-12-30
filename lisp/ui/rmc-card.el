@@ -706,21 +706,22 @@ No error of the drawing of that question is one of what asks."
 A menu under it is dim meanwhile.  Return a function that ends that."
   (let* ((root (romacs-chrome-root-frame))
          ;; After the question's own layer has moved.
-         (follow (lambda (frame) (when (eq frame root) (run-at-time 0 nil draw)))))
+         (follow (lambda (frame) (when (eq frame root) (run-at-time 0 nil draw))))
+         ;; Before the hooks: were it to fail, none would stay.
+         (undim (romacs-popup-dim-menus)))
     (add-hook 'window-size-change-functions follow)
     (add-hook 'text-scale-mode-hook draw)
     (add-hook 'minibuffer-setup-hook #'rmc--make-way)
     (add-variable-watcher 'cursor-in-echo-area #'rmc--make-way)
     (push hide rmc--asking)
-    (let ((undim (romacs-popup-dim-menus)))
-      (lambda ()
-        (setq rmc--asking (delq hide rmc--asking))
-        (funcall undim)
-        (remove-hook 'window-size-change-functions follow)
-        (remove-hook 'text-scale-mode-hook draw)
-        (unless rmc--asking
-          (remove-hook 'minibuffer-setup-hook #'rmc--make-way)
-          (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way))))))
+    (lambda ()
+      (setq rmc--asking (delq hide rmc--asking))
+      (funcall undim)
+      (remove-hook 'window-size-change-functions follow)
+      (remove-hook 'text-scale-mode-hook draw)
+      (unless rmc--asking
+        (remove-hook 'minibuffer-setup-hook #'rmc--make-way)
+        (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way)))))
 
 (defun rmc--while-asking (draw hide ask done)
   "Call ASK while DRAW and HIDE follow its question, and DONE after.

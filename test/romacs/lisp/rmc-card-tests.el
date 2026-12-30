@@ -323,7 +323,7 @@
 
 (defun rmc-card-tests--names (prompt)
   "The names in PROMPT, or nil."
-  (cl-loop with at = 0 while (setq at (text-property-any at (length prompt) 'rmc-name t prompt))
+  (cl-loop with at = 0 while (setq at (text-property-not-all at (length prompt) 'rmc-name nil prompt))
            for end = (or (next-single-property-change at 'rmc-name prompt) (length prompt)) collect (substring prompt at (setq at end))))
 
 (defun rmc-card-tests--count (pieces text)
@@ -507,8 +507,10 @@ SAY takes how it is said, of PROMPT and CHOICES."
         (ert-info ((format "%s of the frame" most))
           (should (= (funcall rows (concat "Server wants to:\n" steps "Proceed?")) shown))
           (should (equal max-mini-window-height most)))))
-    ;; A name gives way before the help does.
-    (should (<= (funcall rows (concat (propertize (string-join (make-list 80 "seminar") " ") 'rmc-name t) " changed; edit it?")) 6))
+    ;; A name gives way before the help does, but not where the user gave the minibuffer as much.
+    (let ((named (concat (propertize (string-join (make-list 80 "seminar") " ") 'rmc-name t) " changed; edit it?")))
+      (should (<= (funcall rows named) 6))
+      (let ((max-mini-window-height 0.5)) (should (> (funcall rows named) 6))))
     (let ((rmc-tests--asker #'read-string) (map (current-global-map)) most)
       (define-key map [f9] (lambda () (interactive) (setq most max-mini-window-height)))
       (unwind-protect (rmc-tests--ask [f9 ?\r] "Name?") (define-key map [f9] nil))
@@ -553,6 +555,32 @@ SAY takes how it is said, of PROMPT and CHOICES."
               (should-not (funcall dim)))))
       (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil))
       (kill-buffer menu))))
+
+;; Red when one of two questions undims a menu that the other is still over, or a part of it stays live.
+(ert-deftest romacs-popup-dims-a-menu-until-its-last-question-ends ()
+  (with-temp-buffer
+    (insert "n Next section\np Previous")
+    (narrow-to-region 1 5)
+    (cl-letf* ((menu (current-buffer)) ((symbol-function 'romacs-layers) (lambda (&rest _) `((:kind panel :buffer ,menu))))
+               (dim (lambda () (save-restriction (widen) (mapcar (lambda (at) (eq (get-char-property at 'face) 'romacs-ui-muted)) (list 1 (1- (point-max))))))))
+      (dolist (order (list #'identity #'reverse))
+        (pcase-let ((`(,one ,other) (funcall order (list (romacs-popup-dim-menus) (romacs-popup-dim-menus)))))
+          (funcall one)
+          (should (equal (funcall dim) '(t t)))
+          (funcall other)
+          (should (equal (funcall dim) '(nil nil))))))))
+
+;; Red when a menu whose buffer is gone fails the question over it, or leaves its hooks behind.
+(ert-deftest rmc-question-asks-over-a-menu-that-is-gone ()
+  (let* ((noninteractive nil) (gone (generate-new-buffer " *menu*"))
+         (hooks (lambda () (list rmc--asking window-size-change-functions minibuffer-setup-hook))) (before (funcall hooks)))
+    (kill-buffer gone)
+    (cl-letf (((symbol-function 'romacs-layers) (lambda (&rest _) `((:kind panel :buffer ,gone) (:kind panel :buffer nil)))))
+      (unwind-protect
+          (progn
+            (should (equal (car (rmc-tests--ask-wide [?n] "Delete?" '((?y "yes") (?n "no")))) '(?n "no")))
+            (should (equal (funcall hooks) before)))
+        (pcase-setq `(,rmc--asking ,window-size-change-functions ,minibuffer-setup-hook) before)))))
 
 (provide 'rmc-card-tests)
 ;;; rmc-card-tests.el ends here

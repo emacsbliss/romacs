@@ -53,15 +53,16 @@ theme's dim text, made legible on the menu's glass (`romacs-popup-legible').")
 
 (defun romacs-popup-dim-menus ()
   "Dim each `panel' menu that shows, and return what ends that.
-For while a question has the keys: the menu's are none then."
+For while a question has the keys: the menu's are none then.  One that another
+question dims too is dim until both have ended, in any order."
   (let (overs)
     (dolist (layer (romacs-layers))
-      (when (eq (plist-get layer :kind) 'panel)
+      (when (and (eq (plist-get layer :kind) 'panel) (buffer-live-p (plist-get layer :buffer)))
         (with-current-buffer (plist-get layer :buffer)
-          ;; It has no window of its own to be unfocused.  What is drawn anew is dim too.
-          (unless (seq-some (lambda (over) (overlay-get over 'romacs-popup-dim)) (overlays-in (point-min) (point-max)))
+          (save-restriction
+            (widen)
+            ;; It has no window of its own to be unfocused.  What is drawn anew is dim too.
             (let ((over (make-overlay (point-min) (point-max) nil nil t)))
-              (overlay-put over 'romacs-popup-dim t)
               (overlay-put over 'face 'romacs-ui-muted)
               (overlay-put over 'priority 100)
               (push over overs))))))

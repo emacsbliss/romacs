@@ -433,10 +433,13 @@ it goes by the prompt it has, COLUMN pixels a character."
 (defconst rmc--prompt-share 0.25 "What `max-mini-window-height' is where nobody has another.")
 (defconst rmc--question-share 0.5 "What it is for a question: its card has the rest of the frame.")
 
+(defvar-local rmc--grown nil "Whether `max-mini-window-height' here is of `rmc--grow-room'.")
+
 (defun rmc--grow-room ()
   "Let the question of this minibuffer have more of the frame than a prompt has.
 A `max-mini-window-height' of the user's own stays."
-  (when (equal max-mini-window-height rmc--prompt-share) (setq-local max-mini-window-height rmc--question-share)))
+  (when (equal max-mini-window-height rmc--prompt-share)
+    (setq-local max-mini-window-height rmc--question-share rmc--grown t)))
 
 (defun rmc--question-height (root host)
   "The pixels of `rmc--question-share' on ROOT, less where its card has no rows.
@@ -453,15 +456,15 @@ COLUMNS and ROWS are of plain text in its font and HEIGHT is in pixels, as
 `rmc--fits-p' takes them.  A card open by it is as wide, and takes no height.
 A PROMPT of one line with names (`rmc--parts') has no more than another prompt:
 they give way before the card does."
-  (let* ((root (romacs-chrome-root-frame)) (grown (eql max-mini-window-height rmc--question-share))
+  (let* ((root (romacs-chrome-root-frame))
          (names (and prompt (not (string-search "\n" prompt)) (text-property-not-all 0 (length prompt) 'rmc-name nil prompt)))
-         (most (or (if (and grown names) rmc--prompt-share max-mini-window-height) rmc--prompt-share))
+         (most (or (if (and rmc--grown names) rmc--prompt-share max-mini-window-height) rmc--prompt-share))
          (host (romacs--minibuffer-host root))
          ;; The box goes by this buffer's text, which the question hides.
          (width (if (and host (fboundp 'romacs-complete--prompt-room)) (rmc--prompt-width host (frame-char-width root))
                   (* (frame-char-width root) (car (romacs-popup-room 'card)))))
          (height (cond ((integerp most) (* most (frame-char-height root)))
-                       ((and grown (not names)) (rmc--question-height root host))
+                       ((and rmc--grown (not names)) (rmc--question-height root host))
                        ((floor (* most (frame-native-height root)))))))
     (list (max 1 (1- (floor width (if face-remapping-alist (default-font-width) (frame-char-width root)))))
           (max 1 (floor height (if face-remapping-alist (default-font-height) (frame-char-height root))))
