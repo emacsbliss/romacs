@@ -476,10 +476,11 @@ SAY takes how it is said, of PROMPT and CHOICES."
     (should (= (length pages) 40))
     (should (< read (* 4 (length rows))))))
 
-;; A tall error can borrow the top margin, but never cross the pane's bottom.
-(ert-deftest rmc-toast-stays-in-its-pane-unless-it-cannot-fit ()
-  (require 'romacs-layer)
-  (rmc-card-tests--painted
+(defmacro rmc-card-tests--short-pane (&rest body)
+  "Run BODY with a pane 84 pixels high inside a taller frame."
+  (declare (indent 0))
+  `(rmc-card-tests--painted
+    (require 'romacs-layer)
     (let* ((romacs-layer--toasts nil) (romacs-layer-toast-max 1) (romacs-layer-toast-position 'window)
            (romacs-layer-toast-min-columns 20) (pane 84)
            (plain (+ 12 (* 2 romacs-layer--toast-padding) (* romacs-layer-toast-lines (frame-char-height)))))
@@ -488,28 +489,45 @@ SAY takes how it is said, of PROMPT and CHOICES."
                 ((symbol-function 'romacs-chrome-window-edges) (lambda (_) (list 0 0 (- (frame-native-width) 8) pane)))
                 ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) (* 4 plain)))
                 ((symbol-function 'window-text-pixel-size)
-                 (lambda (&rest _) (cons 10 (rmc-card-tests--height (nth 1 (car romacs-layer--toasts)))))))
-        (dolist (case '("First\nsecond" "第一行\n第二行"))
-          (unwind-protect
-              (progn
-                (romacs-layer-toast case 'error)
-                (let* ((frame (romacs-layer--frame-of (caar romacs-layer--toasts) (romacs-chrome-root-frame)))
-                       (box (romacs-layer--box frame)))
-                  (should (frame-visible-p frame))
-                  (should (= (nth 3 (romacs-layer--toast-area)) pane))
-                  (should (<= (nth 3 box) pane))
-                  (should (= (nth 2 box) (- (frame-native-width) 8 12)))
-                  (let ((romacs-layer--question "Continue?"))
-                    (unwind-protect
-                        (progn
-                          (romacs-layer-toast romacs-layer--question)
-                          (should (frame-visible-p frame))
-                          (should (> (nth 3 (romacs-layer--box frame)) pane)))
-                      (romacs-layer--toast-time-up (caar romacs-layer--toasts))))
-                  (setq pane 60)
-                  (should (= (nth 3 (romacs-layer--toast-area)) (* 4 plain)))
-                  (setq pane 84)))
-            (romacs-layer--toast-time-up (caar romacs-layer--toasts))))))))
+                 (lambda (window &rest _)
+                   (with-current-buffer (window-buffer window)
+                     (cons 10 (rmc-card-tests--height (buffer-string)))))))
+        (unwind-protect (progn ,@body)
+          (romacs-layer-question nil)
+          (romacs-layer-toast-clear))))))
+
+;; A tall error can borrow the top margin, but never cross the pane's bottom.
+(ert-deftest rmc-toast-stays-in-its-pane-unless-it-cannot-fit ()
+  (rmc-card-tests--short-pane
+    (dolist (case '(("First\nsecond" error) ("第一行\n第二行" error) ("第一行\n第二行" nil)))
+      (romacs-layer-toast (car case) (cadr case))
+      (let* ((frame (romacs-layer--frame-of (caar romacs-layer--toasts) (romacs-chrome-root-frame)))
+             (box (romacs-layer--box frame)))
+        (should (frame-visible-p frame))
+        (should (= (nth 3 (romacs-layer--toast-area)) pane))
+        (should (<= (nth 3 box) pane))
+        (should (= (nth 2 box) (- (frame-native-width) 8 12)))
+        (romacs-layer-question "Continue?")
+        (romacs-layer-toast "Continue?")
+        (should (frame-visible-p frame))
+        (should (> (nth 3 (romacs-layer--box frame)) pane))
+        (romacs-layer-question nil)
+        (setq pane 60)
+        (should (= (nth 3 (romacs-layer--toast-area)) (* 4 plain)))
+        (setq pane 84)))))
+
+(ert-deftest rmc-toast-an-older-error-waits-for-the-newest ()
+  (rmc-card-tests--short-pane
+    (let ((romacs-layer-toast-max 2))
+      (romacs-layer-toast "第一行\n第二行" 'error)
+      (let ((older (romacs-layer--frame-of (caar romacs-layer--toasts) (romacs-chrome-root-frame))))
+        (romacs-layer-toast "Saved")
+        (let ((newer (romacs-layer--frame-of (caar romacs-layer--toasts) (romacs-chrome-root-frame))))
+          (should (frame-visible-p newer))
+          (should (= (nth 2 (romacs-layer--box newer)) (- (frame-native-width) 8 12)))
+          (should-not (frame-visible-p older))
+          (romacs-layer--toast-time-up (caar romacs-layer--toasts))
+          (should (frame-visible-p older)))))))
 
 (provide 'rmc-card-tests)
 ;;; rmc-card-tests.el ends here

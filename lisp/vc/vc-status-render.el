@@ -172,32 +172,32 @@ Return nil when DATA is nil."
        " · "))))
 
 (defconst vc-status-render--header-yields
-  '((files short worktrees lines branch) (files short worktrees lines) (files short worktrees)
-    (files short) (files) ())
-  "What the header line leaves out, the narrowest first; `short' is its
-root's path, but for the folder's name.  The menu's key stays.")
+  '((menu files root worktrees lines branch) (menu files root worktrees lines)
+    (menu files root worktrees) (each files root) (all files name) (all name))
+  "Header forms, narrowest first.  Each names the keys to show (menu
+alone, each longer set in turn, or all), then the parts to omit.")
 
 (defun vc-status-render--header-forms (parts keys)
   "PARTS, each (NAME . TEXT), as a header line that ends in KEYS.
 Its first character names the line for a narrower window
 \(`romacs-header-narrower'), and so does that one's."
-  (let ((suffixes (ensure-list keys)) line text)
-    (dolist (yields vc-status-render--header-yields)
-      (let ((left (if (memq 'short yields) 'root 'name)))
-        (setq text (string-join (cl-loop for (name . part) in parts
-                                         when (and part (not (eq name left)) (not (memq name yields)))
-                                         collect part)
-                                "  "))
-        (setq line (concat (if line (propertize " " 'romacs-header-narrower line) " ") text (car suffixes)))))
-    (dolist (suffix (cdr suffixes) line)
-      (setq line (concat (propertize " " 'romacs-header-narrower line) text suffix)))))
+  (let ((suffixes (or (ensure-list keys) '(nil))) line)
+    (dolist (form vc-status-render--header-yields line)
+      (let ((text (string-join (cl-loop for (name . part) in parts
+                                        when (and part (not (memq name (cdr form))))
+                                        collect part)
+                               "  ")))
+        (dolist (suffix (pcase (car form)
+                          ('menu (list (car suffixes)))
+                          ('each suffixes)
+                          ('all (last suffixes))))
+          (setq line (concat (if line (propertize " " 'romacs-header-narrower line) " ") text suffix)))))))
 
 (defun vc-status-render-header-line (root data worktrees busy-p &optional tree-summary keys)
   "Render the status buffer's persistent header line, KEYS its end.
-KEYS is a string or a list of suffixes, shortest first.  A narrow pane
-keeps only the shortest, then drops the file count and the root's path
-but its folder, which outlives the count of worktrees, then the lines
-changed, then the branch.
+KEYS is a string or a list of suffixes, shortest first.  A narrowing pane
+drops the file count, shortens the path to its folder, then drops actions,
+worktrees, changed lines and the branch.  The folder and menu key stay.
 ROOT is the repository root, DATA the status plist, WORKTREES the
 worktree summary plist, and BUSY-P non-nil while reading.
 When TREE-SUMMARY is non-nil, reuse that precomputed summary instead of

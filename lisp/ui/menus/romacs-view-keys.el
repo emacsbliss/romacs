@@ -60,9 +60,10 @@ which wins whichever comes first."
 
 (defun romacs-view-keys-hints (keys room &optional face)
   "Fit KEYS as in `romacs-key-hints' in ROOM columns, labels in FACE.
-Reserve the last key for the menu, dropping other actions from the end."
+Reserve the last key for the menu, dropping other actions from the end.
+The pane can shorten a prefix to make room for the marked menu key."
   (let* ((face (or face 'romacs-ui-muted))
-         (menu (romacs-key-hints (last keys) face room))
+         (menu (romacs-key-hints (last keys) face))
          (gap (propertize " · " 'face face))
          (limit (and room (- room (string-width menu) (if (equal menu "") 0 3))))
          (actions (romacs-key-hints (butlast keys) face limit)))
