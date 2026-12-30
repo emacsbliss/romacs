@@ -15,6 +15,7 @@
 (require 'romacs-agent-record)
 (require 'romacs-agent-core)
 (require 'romacs-agent-round)
+(require 'romacs-agent-run-state)
 (require 'romacs-agent-summary-cache)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-transport)
@@ -38,28 +39,6 @@ none at all."
                      (or (memq type romacs-agent--increments)
                          (and (eq type 'record-state) (memq (car state) '(:streamed :message)) (null (cddr state))))))
                  events)))
-
-(defun romacs-agent--compaction-input-p (prompt text)
-  "Whether TEXT starts with the compaction PROMPT as a whole command."
-  (let ((case-fold-search t))
-    (and prompt (string-match-p (concat "\\`[ \t\n]*" (regexp-quote prompt)
-                                       "\\(?:[ \t\n]\\|\\'\\)")
-                               (or text ""))
-         t)))
-
-(defun romacs-agent--input-transition (event input-seq done-seq driver-state compact-prompt answering)
-  "Compute input EVENT's changes from the previous turn and driver state.
-ANSWERING is what the previous turn answered.  A turn an exit cut is told
-as an end (DONE-SEQ), but goes on resumed: EVENT's :steer says it is open."
-  (let ((steer (or (plist-get event :steer) (> (or input-seq 0) done-seq))))
-    (list :begins (not steer)
-          :answering (unless steer (romacs-agent--turn-answers (plist-get event :own) (plist-get event :messages)
-                                                              answering))
-          :seq (or (plist-get event :seq) input-seq)
-          :compact-turn (if (or compact-prompt (plist-member driver-state :compact-turn))
-                            (or (and steer (plist-get driver-state :compact-turn))
-                                (romacs-agent--compaction-input-p compact-prompt (plist-get event :text)))
-                          :absent))))
 
 (defun romacs-agent--refused-text (before event)
   "What a turn ends with whose instance refused its sign-in (EVENT): on
@@ -263,13 +242,6 @@ journaled."
 has startup steps."
   (or (not (romacs-agent--harness-get session :next))
       (plist-get (romacs-agent-driver-state session) :ready)))
-
-(defun romacs-agent--ready-state (state input-seq completed-seq turn-open)
-  "Derive the ready state from STATE, INPUT-SEQ and COMPLETED-SEQ.
-TURN-OPEN also counts a replayed turn with no local input."
-  (if (and (memq state '(starting running)) (not turn-open) (<= (or input-seq 0) completed-seq))
-      'idle
-    state))
 
 (defvar romacs-agent--unplaced (make-hash-table :test #'eq :weakness 'key)
   "Replay copies whose harness is still to be set from their first record
@@ -575,13 +547,6 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
   (romacs-agent--apply-driver-state session patch)
   (when (and (plist-get patch :turn-open) (eq (romacs-agent-state session) 'idle))
     (setf (romacs-agent-state session) 'running)))
-
-(defun romacs-agent--attached-state (approvals-p input-seq completed-seq &optional turn-open)
-  "Derive state from APPROVALS-P, INPUT-SEQ, COMPLETED-SEQ and TURN-OPEN.
-The cursors alone miss harness-initiated turns and writes awaiting echo."
-  (cond (approvals-p 'waiting-approval)
-        ((or turn-open (> (or input-seq 0) completed-seq)) 'running)
-        (t 'idle)))
 
 (defun romacs-agent--apply-ring-attached (session process record)
   "Apply the host status attached RECORD carries to SESSION: a ring's, or
