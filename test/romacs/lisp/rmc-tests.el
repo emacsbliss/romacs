@@ -667,5 +667,11 @@ The card is back as its own question is read on, however the other ended."
         (ignore-errors (rmc-tests--ask [?? ?n] "Which?" rmc-tests--choices)))
       (should (equal (funcall hooks) before)))))
 
+(ert-deftest rmc-help-in-batch-needs-no-layers ()
+  "A key that is no choice, after the help, asks again with no layer code loaded."
+  (cl-letf (((symbol-function 'romacs-popup-kind-p) nil))
+    (let ((read-char-choice-use-read-key t) (unread-command-events (list ?? ?z ?n)))
+      (should (eq (car (read-multiple-choice "Which?" rmc-tests--choices)) ?n)))))
+
 (provide 'rmc-tests)
 ;;; rmc-tests.el ends here
