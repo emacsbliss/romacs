@@ -459,17 +459,6 @@ as `romacs-layer-toast' took it.")
       (romacs-layer-wrap-words))
     buffer))
 
-(defun romacs-layer--toast-lines (frame text columns)
-  "The rows TEXT takes in toast FRAME as its window wraps it, at most
-`romacs-layer-toast-lines';
-without a host's layout to measure, its lines in rows of COLUMNS."
-  (let* ((ch (frame-char-height frame))
-         (rows (condition-case nil
-                   (ceiling (cdr (window-text-pixel-size (frame-root-window frame))) (float ch))
-                 (error (apply #'+ (mapcar (lambda (line) (max 1 (ceiling (string-width line) (float columns))))
-                                           (split-string text "\n")))))))
-    (max 1 (min (max 1 romacs-layer-toast-lines) rows))))
-
 (defcustom romacs-layer-toast-min-columns 16
   "Fewest text columns a toast in the selected window has; a narrower
 window's toasts stack in the frame's corner."
@@ -520,8 +509,8 @@ size, a place), when FRAME is the root frame and where they go moved."
   (dolist (hook '(window-selection-change-functions window-state-change-functions))
     (if on (add-hook hook #'romacs-layer--toast-follow) (remove-hook hook #'romacs-layer--toast-follow))))
 
-(defun romacs-layer--toast-top (toast root left top width height)
-  "TOP, or where TOAST, WIDTH by HEIGHT at LEFT on ROOT, is clear below it.
+(defun romacs-layer--toast-obstacles (toast root)
+  "The boxes on ROOT that TOAST keeps off, each (LEFT TOP RIGHT BOTTOM).
 It is never over the minibuffer's layer (the command panel).  While
 something is asked, all but the question keep off the cards too, its help."
   (let* ((host (romacs--minibuffer-host root)) (host (and host (frame-visible-p host) host))
@@ -529,11 +518,10 @@ something is asked, all but the question keep off the cards too, its help."
                      (seq-filter (lambda (frame) (and (eq (frame-parent frame) root)
                                                       (eq (frame-parameter frame 'romacs-popup-kind) 'card)))
                                  (visible-frame-list)))))
-    (dolist (frame (if host (cons host cards) cards) top)
-      (pcase-let ((`(,x . ,y) (frame-position frame)))
-        (when (and (< left (+ x (frame-pixel-width frame))) (< x (+ left width))
-                   (< top (+ y (frame-pixel-height frame))) (< y (+ top height)))
-          (setq top (+ y (frame-pixel-height frame) 8)))))))
+    (mapcar (lambda (frame)
+              (pcase-let ((`(,x . ,y) (frame-position frame)))
+                (list x y (+ x (frame-pixel-width frame)) (+ y (frame-pixel-height frame)))))
+            (if host (cons host cards) cards))))
 
 (defun romacs-layer--toast-stack ()
   "Place the shown toasts from the top right of `romacs-layer--toast-area'
@@ -561,8 +549,9 @@ window."
         (set-frame-size frame width (frame-text-height frame) t)
         (setq height (* (romacs-layer--toast-lines frame (nth 1 toast) columns) ch))
         (set-frame-size frame width height t)
-        (setq top (romacs-layer--toast-top toast root (- right width (* 2 border) margin) top
-                                           (+ width (* 2 border)) (+ height (* 2 border))))
+        (setq top (romacs-layer--clear-top (list (- right width (* 2 border) margin) top
+                                                 (- right margin) (+ top height (* 2 border)))
+                                           (romacs-layer--toast-obstacles toast root) gap))
         (when (romacs-layer--question-p toast)
           (setq top (nth 1 (romacs-layer--clamp 0 top width height border root))))
         (set-frame-position frame (- right width (* 2 border) margin) top)
