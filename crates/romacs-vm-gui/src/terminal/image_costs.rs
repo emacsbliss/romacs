@@ -16,11 +16,15 @@ fn placed(names: std::ops::Range<u32>) -> String {
     names.map(|p| place(p) + if p % 80 == 79 { "\r\n" } else { "\x1b[C" }).collect()
 }
 
-fn cost(h: &mut Harness, steps: u32, stream: &str) -> u64 {
+fn cost_of(run: impl FnOnce()) -> u64 {
     let count = || romacs_vm::host::instruction_count().expect("no instruction counter on this thread");
     let before = count();
-    h.send(stream);
-    (count() - before) / u64::from(steps)
+    run();
+    count() - before
+}
+
+fn cost(h: &mut Harness, steps: u32, stream: &str) -> u64 {
+    cost_of(|| h.send(stream)) / u64::from(steps)
 }
 
 /// What it costs to place and to delete one of N placements.
@@ -179,6 +183,43 @@ fn a_full_terminal_shows_pictures_in_text_for_what_others_cost() {
     eprintln!("instructions a picture: {direct:?} at the cursor, {text:?} in text");
     assert!(text[1] * 2 < direct[1] * 3, "{text:?} in text, {direct:?} at the cursor");
     assert!(text[1] * 10 < text[0] * 11, "{text:?} as the history grows");
+}
+
+#[test]
+fn a_keystroke_does_not_pay_for_lines_that_wait_for_images() {
+    let [few, many] = [10, 9_000].map(|lines| {
+        let mut h = terminal();
+        h.send(&(super::text::line(6, 0, 1) + "\r\n").repeat(lines));
+        typed(&mut h)
+    });
+    assert!(many * 2 < few * 3, "{few} instructions, then {many}");
+}
+
+/// Text that fills the table, and lines that wait for the image 6.
+fn covered_by_text(lines: u32) -> Harness {
+    let mut h = terminal();
+    let text: String = (0..lines).map(|n| super::text::line(5, n % 200, 80) + "\r\n").collect();
+    let waiting = (super::text::line(6, 0, 1) + "\r\n").repeat(lines as usize);
+    h.send(&(super::text::image(5, 80, 200, 1) + &super::text::image(6, 1, 1, 1).replace("a=T,U=1", "a=t")));
+    h.send(&(text + &waiting));
+    h.capture();
+    h
+}
+
+/// Each may change what all that text shows, but it is read once, for all of
+/// them, when a session gets it.
+#[test]
+fn a_placement_for_text_does_not_look_for_the_text() {
+    let place = |image: u32| format!("\x1b_Gq=2,a=p,U=1,i={image},p=2,c=1,r=1\x1b\\").repeat(2_000);
+    for image in [5, 6] {
+        let [few, many] = [10, 819].map(|lines| {
+            let mut h = covered_by_text(lines);
+            let spent = cost(&mut h, 2_000, &place(image));
+            (spent, cost_of(|| drop(h.capture())))
+        });
+        eprintln!("image {image}: instructions a command and to publish: {few:?}, then {many:?}");
+        assert!(many.0 * 2 < few.0 * 3, "image {image}: {} instructions a command, then {}", few.0, many.0);
+    }
 }
 
 /// A session that attaches has every line read, most of them of pictures that

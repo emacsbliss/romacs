@@ -106,8 +106,9 @@ pub(super) struct Screen {
     /// Counts the changes of cells and of the width.
     revision: u64,
     dirty: HashSet<u64>,
-    /// Rows to read again. They are sent only if that changes them.
-    unread: HashSet<u64>,
+    /// Images whose text is to be read again. It is sent only if that
+    /// changes what it shows.
+    changed: HashSet<u32>,
     /// The images that the text of a row names in vain.
     waiting: BTreeMap<u64, Vec<u32>>,
 }
@@ -235,7 +236,7 @@ impl Screen {
             let next = self.virtuals.range((image, 0)..=(image, u64::MAX)).next_back();
             if next.is_some_and(|&(_, next)| next < serial) {
                 // Text that took the newest takes that one, which may be larger.
-                self.read_waiting(image);
+                self.expect_text(image);
             }
         }
         for at in self.covered(serial, area).collect::<Vec<_>>() {
@@ -282,6 +283,7 @@ impl Screen {
         while let Some(serial) = self.after(0) {
             self.end(serial, rasters);
         }
+        self.changed.clear();
     }
 
     pub(super) fn clear_row(&mut self, row: u64, rasters: &mut Rasters) {
@@ -348,9 +350,12 @@ impl Screen {
 
     /// The rows to read again beside those with new text. None is every row.
     pub(super) fn take_unread(&mut self) -> Option<HashSet<u64>> {
-        let mut unread = std::mem::take(&mut self.unread);
-        unread.extend(&self.dirty);
-        (self.dirty.len() < MAX_CELLS).then_some(unread)
+        let changed = std::mem::take(&mut self.changed);
+        (self.dirty.len() < MAX_CELLS && changed.len() < MAX_IMAGES).then(|| {
+            let mut rows = if changed.is_empty() { HashSet::new() } else { self.naming(&changed) };
+            rows.extend(&self.dirty);
+            rows
+        })
     }
 
     /// The placement of IMAGE that text with this NAME shows, the newest one
@@ -386,18 +391,27 @@ impl Screen {
         self.virtuals().filter(|serial| self.placements.get(serial).is_some_and(|(_, area)| area.is_unused()))
     }
 
-    /// Read again the rows that a new placement of IMAGE may change.
+    /// The placements of IMAGE changed, so what its text shows may.
     fn expect_text(&mut self, image: u32) {
-        self.read_waiting(image);
-        let others = self.virtuals.range((image, 0)..=(image, u64::MAX)).map(|&(_, serial)| serial);
-        let cells = others.flat_map(|serial| self.covered(serial, self.placements[&serial].1));
-        let rows: Vec<_> = cells.map(|(row, _)| row).collect();
-        self.unread.extend(rows);
+        if self.changed.len() < MAX_IMAGES {
+            self.changed.insert(image);
+        }
     }
 
-    fn read_waiting(&mut self, image: u32) {
-        let waiting = self.waiting.iter().filter(|(_, images)| images.contains(&image));
-        self.unread.extend(waiting.map(|(&row, _)| row));
+    /// The rows whose text shows one of IMAGES or waits for it.
+    fn naming(&self, images: &HashSet<u32>) -> HashSet<u64> {
+        let waiting = self.waiting.iter().filter(|(_, missing)| missing.iter().any(|image| images.contains(image)));
+        let mut rows: HashSet<_> = waiting.map(|(&row, _)| row).collect();
+        let serials = images.iter().flat_map(|&image| self.virtuals.range((image, 0)..=(image, u64::MAX)));
+        let covering = |serial: &u64| self.placements.get(serial).is_some_and(|(_, area)| area.count != 0);
+        let serials: HashSet<_> = serials.map(|&(_, serial)| serial).filter(covering).collect();
+        let mut next = if serials.is_empty() { None } else { Some(0) };
+        while let Some(from) = next {
+            let found = self.cells.range((from, 0)..).find(|(_, tile)| serials.contains(&tile.serial));
+            next = found.map(|(&(row, _), _)| row + 1);
+            rows.extend(found.map(|(&(row, _), _)| row));
+        }
+        rows
     }
 
     /// The text of ROW shows CELLS and names images that are MISSING. What

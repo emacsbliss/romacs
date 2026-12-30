@@ -205,6 +205,16 @@ fn text_waits_for_its_image_and_stays_blank() {
 }
 
 #[test]
+fn text_shows_its_image_after_thousands_of_others_came_at_once() {
+    let mut h = terminal();
+    h.send(&line(4200, 0, 2));
+    let mut seen = Seen::of(&mut h);
+    h.send(&(1..=4200).map(|id| image(id, 2, 1, 7)).collect::<String>());
+    seen.update(&mut h);
+    assert_eq!(values(&seen, 0), run(0..2, 7));
+}
+
+#[test]
 fn two_images_share_a_row_and_one_comes_late() {
     let mut h = terminal();
     h.send(&format!("{}{} {}", image(1, 4, 2, 1), line(1, 0, 4), line(2, 1, 4)));
