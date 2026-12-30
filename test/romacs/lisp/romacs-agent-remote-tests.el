@@ -527,4 +527,109 @@ so nothing listens on the relay's socket."
             (should (eq (romacs-agent-remote-dial source) dial)))
           (should-not (romacs-agent-remote-retry source))))))))
 
+;; Which connection is current, and when the next is made.
+
+(ert-deftest romacs-agent-remote-a-new-place-ends-the-old-connection ()
+  "A machine named at another place leaves no client, relay, attempt or
+retry of the old one, and the old client's end starts none."
+  (romacs-agent-remote-tests--alone
+   (lambda ()
+     (romacs-agent-remote-tests--with-pipes
+      (lambda (connect)
+        (let* ((romacs-agent-client-ended-functions (list #'romacs-agent-remote--ended))
+               (old (romacs-agent-remote--host-source "far" "/old"))
+               (client (funcall connect))
+               (relay (make-pipe-process :name "remote-tests relay" :buffer nil :noquery t)))
+          (unwind-protect
+              (progn
+                (setf (romacs-agent-remote-relay old) relay (romacs-agent-remote-dial old) (list nil))
+                (romacs-agent-remote--connected old client)
+                (romacs-agent-remote--again old)
+                (should (memq (romacs-agent-remote-retry old) timer-list))
+                (should (eq (romacs-agent-remote--host-source "far" "/old") old))
+                (should (romacs-agent-client-live-p client))
+                (let ((new (romacs-agent-remote--host-source "far" "/new")))
+                  (should (equal (hash-table-values romacs-agent-remote--sources) (list new)))
+                  (should (equal (romacs-agent-remote-place new) "/new")))
+                (should-not (romacs-agent-client-live-p client))
+                (should-not (process-live-p relay))
+                (should-not (romacs-agent-remote-dial old))
+                (should-not (memq (romacs-agent-remote-retry old) timer-list)))
+            (when (process-live-p relay) (delete-process relay)))))))))
+
+(defun romacs-agent-remote-tests--list (client whole)
+  "Welcome CLIENT and answer its watch with part of a list, or with it WHOLE."
+  (romacs-agent-client--receive
+   client (romacs-agent-rpc-result 1 (romacs-agent-rpc-object "server" (romacs-agent-rpc-object "generation" "g"))))
+  (let ((watch (romacs-agent-client-next client)) (row (romacs-agent-rpc-object "id" "far")))
+    (romacs-agent-client--receive
+     client (romacs-agent-rpc-result watch (romacs-agent-rpc-object "rows" (vector row) "more" "rest")))
+    (when whole
+      (romacs-agent-client--receive
+       client (romacs-agent-rpc-result (1+ watch) (romacs-agent-rpc-object "rows" [] "revision" 1))))
+    (should (romacs-agent-client-answered-p client))
+    (should (eq whole (and (romacs-agent-client-revision client) t)))))
+
+(ert-deftest romacs-agent-remote-retries-wait-longer-until-a-whole-list ()
+  "Each connection lost doubles the wait for the next, up to a bound.
+Only one that gave its whole list has the next made soon again."
+  (romacs-agent-remote-tests--alone
+   (lambda ()
+     (romacs-agent-remote-tests--with-pipes
+      (lambda (connect)
+        (let ((source (romacs-agent-remote--host-source "far" "/unused"))
+              (romacs-agent-client-ended-functions (list #'romacs-agent-remote--ended))
+              (delays nil))
+          (cl-flet ((lose (&optional answer)
+                      (let ((client (funcall connect)))
+                        (romacs-agent-remote--connected source client)
+                        (when answer (romacs-agent-remote-tests--list client (eq answer 'whole)))
+                        (romacs-agent-client-close client))))
+            (cl-letf (((symbol-function 'run-at-time)
+                       (lambda (seconds &rest _)
+                         (unless (eql seconds romacs-agent-remote--answer-within) (push (float seconds) delays))
+                         (timer-create))))
+              (dotimes (_ 9) (lose))
+              (should (equal (reverse delays) '(0.25 0.5 1.0 2.0 4.0 8.0 16.0 30.0 30.0)))
+              (setq delays nil)
+              (mapc #'lose '(part whole nil part nil))
+              (should (equal (reverse delays) '(30.0 0.25 0.5 1.0 2.0)))))))))))
+
+(ert-deftest romacs-agent-remote-a-stale-attempt-closes-its-client ()
+  "An attempt another replaced while it connected leaves the machine to it.
+Both reach the relay's one socket, so their tokens are alike, not the same."
+  (romacs-agent-remote-tests--alone
+   (lambda ()
+     (romacs-agent-remote-tests--with-pipes
+      (lambda (_)
+        (let ((source (romacs-agent-remote--host-source "far" '(:url "wss://far/agents")))
+              (relay (make-pipe-process :name "remote-tests relay" :buffer nil :noquery t))
+              (connect (symbol-function 'romacs-agent-client--process))
+              (calls 0) stale current)
+          (setf (romacs-agent-remote-relay source) relay)
+          (unwind-protect
+              (cl-letf (((symbol-function 'romacs-agent-service-directory) (lambda (_) "/unused/"))
+                        ;; SMELL(test-stub): only a connection that waits lets another
+                        ;; attempt in, and a local socket's does not wait on demand.
+                        ((symbol-function 'romacs-agent-client--process)
+                         (lambda (&rest _)
+                           (pcase (cl-incf calls)
+                             (1 (romacs-agent-remote--open source)
+                                (setq current (romacs-agent-remote-dial source)
+                                      stale (funcall connect)))
+                             (2 (signal 'file-error '("Not listening yet")))
+                             (_ (funcall connect))))))
+                (romacs-agent-remote--open source)
+                (should (= calls 2))
+                (should-not (process-live-p stale))
+                (should-not (romacs-agent-remote-client source))
+                (should current)
+                (should (eq (romacs-agent-remote-dial source) current))
+                ;; The current one's next try, the only timer, connects.
+                (should (equal (mapcar #'timer--function timer-list) '(romacs-agent-remote--dial)))
+                (apply #'romacs-agent-remote--dial (timer--args (car timer-list)))
+                (should (romacs-agent-client-live-p (romacs-agent-remote-client source)))
+                (should-not (romacs-agent-remote-dial source)))
+            (when (process-live-p relay) (delete-process relay)))))))))
+
 ;;; romacs-agent-remote-tests.el ends here
