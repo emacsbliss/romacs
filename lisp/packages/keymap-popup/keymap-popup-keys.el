@@ -48,7 +48,7 @@ Only the label changes.  The underlying map keeps every binding."
                                  (let ((x (keymap-popup--alias-width a))
                                        (y (keymap-popup--alias-width b)))
                                    (if (= x y) (string-lessp a b) (< x y)))))))
-      (if (or (null (cdr sorted)) (member "/" (seq-take sorted 2)))
+      (if (or (null (cdr sorted)) (seq-some (lambda (key) (string-suffix-p "/" key)) (seq-take sorted 2)))
           (car sorted)
         (propertize (car sorted) 'keymap-popup-aliases (seq-take sorted 2))))))
 

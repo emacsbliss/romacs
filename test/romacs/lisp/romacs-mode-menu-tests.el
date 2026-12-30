@@ -83,7 +83,8 @@
     (should (eq (get-text-property 4 'face line) 'romacs-popup-also))
     (should (eq (get-text-property 6 'face line) 'keymap-popup-key))
     (should (= (get-text-property 7 'romacs-grid-align line) 9))
-    (should (equal (keymap-popup--display-key (keymap-popup-alias-key '("/" "s"))) "/"))))
+    (dolist (keys '(("/" "s") ("C-/" "C-_") ("C-c /" "C-c ]") ("RET" "C-/")))
+      (should (equal (keymap-popup--display-key (keymap-popup-alias-key keys)) (car keys))))))
 
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."
