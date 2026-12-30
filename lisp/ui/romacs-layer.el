@@ -454,11 +454,7 @@ window's toasts stack in the frame's corner."
   :type 'natnum)
 
 (defvar romacs-layer--toast-placed nil
-  "What the toasts were last stacked for: the root, area and toasts.")
-
-(defun romacs-layer--toast-newest ()
-  "The newest toast other than the question, or nil."
-  (seq-find (lambda (toast) (not (romacs-layer--question-p toast))) romacs-layer--toasts))
+  "What the toasts were last stacked for: the root, the areas and the toasts.")
 
 (defun romacs-layer--toast-area ()
   "Where toasts stack, in the root frame's native pixels: (LEFT TOP RIGHT
@@ -466,17 +462,13 @@ BOTTOM COLUMNS), COLUMNS the most a toast's text is wide.  For `window'
 \(`romacs-layer-toast-position') the selected window's text and the room right
 of its page, else the frame's area between its chrome, as for a window that
 shows too little of itself for `romacs-layer-toast-min-columns' or
-`romacs-layer-toast-lines' with their padding and margin, or for the newest
-message, whose glyphs of other fonts can make it taller."
+`romacs-layer-toast-lines' with their padding and margin."
   (let* ((root (romacs-chrome-root-frame))
          (cw (frame-char-width root))
          (window (and (eq romacs-layer-toast-position 'window) (romacs-layer--toast-window)))
          (edge (- (frame-native-width root) (frame-internal-border-width root)))
          (floor (romacs-chrome-bottom root))
-         (newest (romacs-layer--toast-newest))
-         (needed (+ (* 2 romacs-layer--toast-padding)
-                    (max (+ 12 (* (max 1 romacs-layer-toast-lines) (frame-char-height root)))
-                         (if newest (romacs-layer--painted-height (list (nth 1 newest))) 0))))
+         (needed (+ 12 (* 2 romacs-layer--toast-padding) (* (max 1 romacs-layer-toast-lines) (frame-char-height root))))
          ;; The columns a toast PIXELS wide holds for its text: less the
          ;; glass padding either side and the column a window's last keeps
          ;; for its continuation glyph.
@@ -491,11 +483,15 @@ message, whose glyphs of other fonts can make it taller."
         (list 0 (romacs-chrome-top root) edge floor
               (min widest (funcall columns (- (frame-native-width root) 24)))))))
 
+(defun romacs-layer--toast-areas ()
+  "Where toasts stack and where messages without room there do, the frame."
+  (list (romacs-layer--toast-area) (let ((romacs-layer-toast-position 'frame)) (romacs-layer--toast-area))))
+
 (defun romacs-layer--toast-follow (frame)
   "Restack the toasts after a change to FRAME's windows (the selection, a
 size, a place), when FRAME is the root frame and where they go moved."
   (when (and romacs-layer--toasts (eq frame (romacs-chrome-root-frame))
-             (not (equal romacs-layer--toast-placed (cons frame (cons (romacs-layer--toast-area) romacs-layer--toasts)))))
+             (not (equal romacs-layer--toast-placed (list frame (romacs-layer--toast-areas) romacs-layer--toasts))))
     (romacs-layer--toast-stack)))
 
 (defun romacs-layer--toast-hooks (on)
@@ -505,21 +501,24 @@ size, a place), when FRAME is the root frame and where they go moved."
 
 (defun romacs-layer--toast-stack ()
   "Stack toasts from the top right, question first, then newest.
-If the pane would hide the newest message, use the whole frame."
-  (let ((root (romacs-chrome-root-frame)) (area (romacs-layer--toast-area)))
+If the pane would hide the newest message, the messages use the whole frame."
+  (pcase-let* ((root (romacs-chrome-root-frame)) (areas (romacs-layer--toast-areas)) (`(,pane ,whole) areas)
+               (messages (seq-remove #'romacs-layer--question-p romacs-layer--toasts)))
     (romacs-layer--toast-hooks romacs-layer--toasts)
-    (setq romacs-layer--toast-placed (cons root (cons area romacs-layer--toasts)))
-    (when (romacs-layer--toast-place root area)
-      (let ((romacs-layer-toast-position 'frame))
-        (romacs-layer--toast-place root (romacs-layer--toast-area))))))
+    (setq romacs-layer--toast-placed (list root areas romacs-layer--toasts))
+    (romacs-layer--toast-place root pane (seq-filter #'romacs-layer--question-p romacs-layer--toasts))
+    (when (romacs-layer--toast-place root pane messages (not (equal pane whole)))
+      (romacs-layer--toast-place root whole messages))))
 
-(cl-defun romacs-layer--toast-place (root area)
-  "Place toasts in AREA of ROOT.  Return t if the newest message needs the frame."
+(cl-defun romacs-layer--toast-place (root area toasts &optional elsewhere)
+  "Place TOASTS in AREA of ROOT, from its top right.
+With ELSEWHERE, return t at once if a message, the first, has no room there."
   (pcase-let* ((`(,_ ,area-top ,right ,bottom ,most) area)
                (cw (frame-char-width root))
+               (asked (seq-find #'romacs-layer--question-p romacs-layer--toasts))
+               (asked (and asked (romacs-layer--frame-of (car asked) root)))
                (margin 12) (gap 8) (top (+ area-top margin)))
-    (dolist (toast (append (seq-filter #'romacs-layer--question-p romacs-layer--toasts)
-                           (seq-remove #'romacs-layer--question-p romacs-layer--toasts)))
+    (dolist (toast toasts)
       (let* ((frame (romacs-layer--frame (car toast) root))
              (face (and (eq (nth 5 toast) 'error) 'romacs-layer-toast-error))
              (columns (max 1 (min most (nth 4 toast))))
@@ -539,12 +538,12 @@ If the pane would hide the newest message, use the whole frame."
           (setq top (+ area-top (max 0 (/ (- bottom area-top height (* 2 border)) 2)))))
         (setq top (romacs-layer--clear-top (list (- right width (* 2 border) margin) top
                                                  (- right margin) (+ top height (* 2 border)))
-                                           (romacs-layer--toast-obstacles toast root) gap))
+                                           (romacs-layer--toast-obstacles toast root asked) gap))
         (when (romacs-layer--question-p toast)
           (setq top (nth 1 (romacs-layer--clamp 0 top width height border root))))
         (set-frame-position frame (- right width (* 2 border) margin) top)
         (if (and (> (+ top height (* 2 border)) bottom) (not (romacs-layer--question-p toast)))
-            (if (and (eq romacs-layer-toast-position 'window) (eq toast (romacs-layer--toast-newest)))
+            (if (and elsewhere (eq toast (car toasts)))
                 (cl-return-from romacs-layer--toast-place t)
               (when (frame-visible-p frame) (make-frame-invisible frame)))
           ;; A new toast shows above every other layer, the panel too.
