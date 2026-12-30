@@ -80,7 +80,10 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
                      (when-let* ((said (funcall keep how))) (rmc--refuse-in-card said card)))))
          (show (lambda (&optional turn)
                  (if (memq turn '(again refused))
-                     (progn (when (and aside (buffer-live-p buffer)) (rmc--draw-card buffer))
+                     (progn (when (and aside (buffer-live-p buffer))
+                              ;; The card's place is by the question: that has the screen first.
+                              (when (eq turn 'refused) (funcall keep nil))
+                              (rmc--draw-card buffer))
                             (when (eq turn 'refused) (funcall refuse nil)))
                    (setq refused nil)
                    (if (not (rmc--card-p)) (message "%s" (string-join (rmc--help-lines help 80) "\n"))
