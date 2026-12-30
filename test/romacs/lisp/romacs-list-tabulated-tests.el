@@ -560,3 +560,18 @@ nil when WINDOW has none."
     (should-not romacs-measure)))
 
 ;;; romacs-list-tabulated-tests.el ends here
+
+;; Red when `S' where a list opens, in no column yet, says "Cannot sort by nil".
+(ert-deftest romacs-list-tabulated-sorts-by-the-column-near-point ()
+  (romacs-list-tabulated-tests--with (romacs-list-tabulated-tests--fruit)
+    (should (bolp))
+    (setq tabulated-list-sort-key (list "Name"))
+    (tabulated-list-sort)
+    (should (equal tabulated-list-sort-key '("Name" . t)))
+    (goto-char (point-min))
+    (search-forward "red")
+    (backward-char)
+    (tabulated-list-sort)
+    (should (equal (romacs-list-tabulated-tests--ids) '(lime fig apple))))
+  (romacs-list-tabulated-tests--with nil
+    (should (equal (cadr (should-error (tabulated-list-sort) :type 'user-error)) "Go to a column to sort by it"))))
