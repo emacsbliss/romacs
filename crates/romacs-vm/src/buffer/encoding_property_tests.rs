@@ -438,3 +438,144 @@ fn multibyte_conversion_records_only_the_inverse_and_preserves_history_on_failur
             (list failed (char-after 1) (char-after 2) buffer-undo-list)))"#).unwrap();
     assert_eq!(value.display().unwrap(), "(t 4194243 4194217 ((apply set-buffer-multibyte nil) (apply set-buffer-multibyte t) nil))");
 }
+
+fn buffer_chunk_and_marker_ptrs(vm: &Vm, index: usize) -> (*const u8, *const u8, *const romacs_store::anchors::Anchors, usize) {
+    let (store, len) = match &vm.objects[index] {
+        Object::Buffer(t) => (t.store(), t.len_bytes()),
+        Object::ByteBuffer(b) => (b.store(), b.len_bytes()),
+        _ => panic!("expected buffer"),
+    };
+    let head = store.text().bytes(0..64);
+    let tail = store.text().bytes(len - 64..len);
+    (head.as_ptr(), tail.as_ptr(), std::ptr::from_ref(store.markers()), len)
+}
+
+#[test]
+fn ascii_set_buffer_multibyte_reuses_store_in_o1() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let payload = "abcdefghij0123456789\n".repeat(12_000);
+    vm.eval_source_raw(&format!(
+        "(progn (setq s2-buf (get-buffer-create \"s2-o1\")) (set-buffer s2-buf) \
+         (insert {payload:?}) (put-text-property 1 100 'face 'bold) \
+         (setq s2-m1 (copy-marker 50) s2-m2 (copy-marker 120000 t)) (goto-char 70000))"
+    ))
+    .unwrap();
+    let index = vm.buffer_index().unwrap();
+    let before = buffer_chunk_and_marker_ptrs(&vm, index);
+    for form_src in ["(set-buffer-multibyte nil)", "(set-buffer-multibyte t)", "(set-buffer-multibyte nil)", "(set-buffer-multibyte 'to)"] {
+        vm.eval_source_raw(form_src).unwrap();
+        assert_eq!(buffer_chunk_and_marker_ptrs(&vm, index), before, "must reuse store across {form_src}");
+    }
+    let state = vm.eval_source("(list (point) (marker-position s2-m1) (marker-position s2-m2) (marker-insertion-type s2-m1) (marker-insertion-type s2-m2) (get-text-property 50 'face))").unwrap();
+    assert_eq!(state.display().unwrap(), "(70000 50 120000 nil t bold)");
+    // With an overlay, flipping to unibyte also keeps empty ByteBuffer.store overlays and O(1) mirror chunks.
+    vm.eval_source_raw("(progn (setq s2-ov (make-overlay 10 200)) (overlay-put s2-ov 'face 'highlight) (set-buffer-multibyte nil))").unwrap();
+    let Object::ByteBuffer(b) = &vm.objects[index] else { panic!("expected ByteBuffer") };
+    assert!(b.store().overlays().is_empty(), "ByteBuffer.store must not retain Buffer overlays");
+    assert_eq!(b.store_text().bytes(0..64).as_ptr(), before.0);
+    assert_eq!(b.shown().expect("overlay mirror").store_text().bytes(0..64).as_ptr(), before.0);
+    vm.eval_source_raw("(set-buffer-multibyte t)").unwrap();
+    assert_eq!(buffer_chunk_and_marker_ptrs(&vm, index), before);
+    let ov_state = vm.eval_source("(list (overlay-start s2-ov) (overlay-end s2-ov) (overlay-get s2-ov 'face))").unwrap();
+    assert_eq!(ov_state.display().unwrap(), "(10 200 highlight)");
+}
+
+fn assert_ascii_storage_matches_slow_path(vm: &Vm, index: usize) {
+    let Object::Buffer(t) = &vm.objects[index] else { panic!("expected Buffer") };
+    let fast_uni = encoding::unibyte_storage(t, &mut []).unwrap();
+    let (slow_uni, raw) = t.binary();
+    assert!(raw.is_empty());
+    assert_eq!(fast_uni.all_bytes().as_ref(), slow_uni.all_bytes().as_ref());
+    assert_eq!((fast_uni.point, fast_uni.restriction.clone(), fast_uni.had_intervals, fast_uni.has_uninterned_key),
+        (slow_uni.point, slow_uni.restriction.clone(), slow_uni.had_intervals, slow_uni.has_uninterned_key));
+    assert_eq!(*fast_uni.state.modification, *slow_uni.state.modification);
+    for combine in [true, false] {
+        let fast_mb = encoding::multibyte_storage(&fast_uni, combine, &mut []).unwrap();
+        let (slow_mb, grown) = Text::multibyte_from_bytes(&fast_uni, combine).unwrap();
+        assert!(grown.is_empty());
+        assert_eq!(
+            fast_mb.store_text().bytes(0..fast_mb.len_bytes()).as_ref(),
+            slow_mb.store_text().bytes(0..slow_mb.len_bytes()).as_ref()
+        );
+        assert_eq!((fast_mb.point, fast_mb.accessible(), fast_mb.had_intervals, fast_mb.has_uninterned_key),
+            (slow_mb.point, slow_mb.accessible(), slow_mb.had_intervals, slow_mb.has_uninterned_key));
+    }
+}
+
+#[test]
+fn ascii_multibyte_roundtrip_matches_slow_path_gc_and_edits() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_gc_verify(true);
+    vm.set_gc_moving(true);
+    vm.eval_source_raw(r#"(progn
+        (setq s2-rt (get-buffer-create "s2-rt") s2-ukey (make-symbol "uprop"))
+        (set-buffer s2-rt) (setq buffer-undo-list '(nil))
+        (insert "hello λ world") (delete-region 7 9)
+        (put-text-property 1 6 'face (list 'bold))
+        (put-text-property 6 12 s2-ukey (list 42))
+        (setq s2-ml (copy-marker 6 nil) s2-mr (copy-marker 6 t) s2-ov (make-overlay 2 10 nil nil t))
+        (overlay-put s2-ov 'tag (list 99)) (goto-char 6)
+        (make-local-variable 's2-loc) (setq s2-loc (list 77))
+        (use-local-map (make-sparse-keymap)))"#).unwrap();
+    let index = vm.buffer_index().unwrap();
+    assert_ascii_storage_matches_slow_path(&vm, index);
+    vm.collect(&mut []);
+    vm.eval_source_raw("(progn (set-buffer s2-rt) (set-buffer-multibyte nil) (put-text-property 1 4 'after (list 11)))").unwrap();
+    assert!(vm.collect_minor(&[]));
+    vm.collect(&mut []);
+    // Edit in unibyte with non-ASCII byte, then remove it so buffer is ASCII again.
+    vm.eval_source_raw("(progn (set-buffer s2-rt) (goto-char 6) (insert (unibyte-string 255)) (delete-region 6 7) (set-buffer-multibyte t))").unwrap();
+    assert!(vm.collect_minor(&[]));
+    vm.collect(&mut []);
+    let res = vm.eval_source("(with-current-buffer s2-rt \
+        (list (buffer-string) (point) (marker-position s2-ml) (marker-position s2-mr) \
+              (overlay-start s2-ov) (overlay-end s2-ov) (overlay-get s2-ov 'tag) \
+              (get-text-property 2 'face) (get-text-property 7 s2-ukey) (get-text-property 2 'after) \
+              s2-loc (keymapp (current-local-map)) \
+              (member '(apply set-buffer-multibyte t) buffer-undo-list) \
+              (member '(apply set-buffer-multibyte nil) buffer-undo-list)))").unwrap();
+    let rendered = res.display().unwrap();
+    assert!(
+        rendered.starts_with("(\"hello world\" 6 6 6 2 10 (99) (bold) (42) (11) (77) t "),
+        "unexpected roundtrip state: {rendered}"
+    );
+    assert!(!rendered.ends_with(" nil)"), "undo records missing: {rendered}");
+}
+
+#[test]
+fn ascii_multibyte_empty_preconditions_and_insert_file_bytes() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    // Empty buffer roundtrip + indirect & narrowed refusals.
+    let checks = vm.eval_source(r#"(progn
+        (setq s2-e (get-buffer-create "s2-empty"))
+        (with-current-buffer s2-e
+          (let ((m (copy-marker 1 t)) (ov (make-overlay 1 1)))
+            (set-buffer-multibyte nil) (set-buffer-multibyte t)
+            (insert "abcdef") (narrow-to-region 2 5)
+            (let ((n-err (condition-case nil (set-buffer-multibyte nil) (error t))))
+              (widen)
+              (let* ((ind (make-indirect-buffer s2-e "s2-ind"))
+                     (i-err (condition-case nil (set-buffer-multibyte nil) (error t))))
+                (kill-buffer ind)
+                (list (marker-position m) (overlay-start ov) n-err i-err))))))"#).unwrap();
+    assert_eq!(checks.display().unwrap(), "(7 1 t t)");
+    // `held` unibyte buffer still refuses multibyte_storage even when empty/ASCII.
+    let mut held = bytes::ByteBuffer::empty(bytes::BufferState::default(), crate::forwarded::PerBuffer::default());
+    held.held = Some(Box::new(Text::empty().into()));
+    assert!(encoding::multibyte_storage(&held, true, &mut []).is_err());
+    // `insert-file-contents-literally` into a pure-ASCII buffer converts cleanly and inserts raw bytes.
+    let path = std::env::temp_dir().join(format!("romacs-s2-3-lit-{}.bin", std::process::id()));
+    std::fs::write(&path, [0xff, 0x80, b'Z']).unwrap();
+    let pstr = path.to_string_lossy().into_owned();
+    let lit = vm.eval_source(&format!(
+        "(with-temp-buffer (insert \"abcdef\") (put-text-property 1 4 'k 5) \
+         (let ((m (copy-marker 4 t))) (goto-char 4) (insert-file-contents-literally {pstr:?}) \
+           (list enable-multibyte-characters (point) (marker-position m) (buffer-size) \
+                 (char-after 4) (char-after 5) (char-after 6) (get-text-property 2 'k))))"
+    )).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(lit.display().unwrap(), "(nil 4 7 9 255 128 90 5)");
+}
