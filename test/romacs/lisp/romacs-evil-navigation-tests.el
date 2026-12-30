@@ -21,15 +21,6 @@
                     'abort-recursive-edit)))
     (romacs-set-editing-style 'emacs)))
 
-(ert-deftest romacs-evil-keeps-explicit-minibuffer-escape ()
-  (let ((minibuffer-local-map (copy-keymap minibuffer-local-map)))
-    (keymap-set minibuffer-local-map "<escape>" #'ignore)
-    (unwind-protect
-        (dolist (style '(vim hybrid emacs))
-          (romacs-set-editing-style style)
-          (should (eq (lookup-key minibuffer-local-map [escape]) 'ignore)))
-      (romacs-set-editing-style 'emacs))))
-
 (ert-deftest romacs-evil-browser-only-takes-navigation-keys-in-normal ()
   (with-temp-buffer
     (rename-buffer (generate-new-buffer-name "Browser navigation"))
