@@ -90,9 +90,9 @@ Expand Meta characters using `meta-prefix-char', as `define-key' does."
        (equal (keymap-popup--key-events a) (keymap-popup--key-events b))))
 
 (defun keymap-popup-exit-hint (key &optional back)
-  "Label KEY for cancelling a menu or, with BACK, returning to its parent."
+  "Label KEY with `cancel' or, when BACK returns to the parent menu, `back'."
   (concat (propertize key 'face 'keymap-popup-key) "  "
-          (propertize (if back "Back" "cancel")
+          (propertize (if back "back" "cancel")
                       'face (if (facep 'romacs-popup-also) 'romacs-popup-also 'shadow))))
 
 ;; Romacs: Escape leaves every floating surface (doc/ui.org).  Unbound here it

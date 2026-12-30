@@ -163,7 +163,8 @@
   "Assert that KEY and LABEL form an inert control hint in the popup."
   (with-current-buffer (keymap-popup--popup-buffer)
     (goto-char (point-min))
-    (should (search-forward (concat key "  " label) nil t))
+    (let ((case-fold-search nil))
+      (should (search-forward (concat key "  " label) nil t)))
     (let ((end (point))
           (start (- (point) (length key) 2 (length label))))
       (dolist (property '(keymap-popup--entry mouse-face
@@ -214,15 +215,15 @@
               (keymap-popup-mouse-test--position "cancel")))
             (should (keymap-popup--popup-buffer))
             (execute-kbd-macro (kbd "c"))
-            (keymap-popup-semantics--control-hint "<escape>" "Back")
+            (keymap-popup-semantics--control-hint "<escape>" "back")
             (with-current-buffer (keymap-popup--popup-buffer)
               (should-not (string-match-p "cancel" (buffer-string))))
             (execute-kbd-macro (kbd "a"))
-            (keymap-popup-semantics--control-hint "<escape>" "Back")
+            (keymap-popup-semantics--control-hint "<escape>" "back")
             (execute-kbd-macro
              (keymap-popup-mouse-test--click
-              (keymap-popup-mouse-test--position "Back")))
-            (keymap-popup-semantics--control-hint "<escape>" "Back")
+              (keymap-popup-mouse-test--position "back")))
+            (keymap-popup-semantics--control-hint "<escape>" "back")
             (execute-kbd-macro (kbd "<escape>"))
             (keymap-popup-semantics--control-hint "q" "cancel")
             (execute-kbd-macro (kbd "q"))

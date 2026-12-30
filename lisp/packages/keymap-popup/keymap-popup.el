@@ -1474,7 +1474,7 @@ shadows."
          (substring-no-properties exit))))
 
 (defun keymap-popup--exit-hint (buf)
-  "BUF's exit key and what it does, `KEY  cancel' (`Back' in a submenu)."
+  "BUF's exit key and what it does, `KEY  cancel' (`back' in a submenu)."
   (when-let* ((exit (keymap-popup--exit-key buf)))
     (keymap-popup-exit-hint exit (keymap-popup--session-get buf :stack))))
 
