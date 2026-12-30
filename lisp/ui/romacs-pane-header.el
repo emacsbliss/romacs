@@ -509,8 +509,8 @@ header line replace the pane header)."
          (when (fboundp 'romacs-chrome-apply) (romacs-chrome-apply))))
 
 (defcustom romacs-pane-header-name-width 48
-  "Most columns a header gives its buffer's name; a longer one is cut in
-its middle, or at its end where it starts with `*' or holds a space."
+  "Maximum number of columns for the buffer name in a pane header.
+Long names lose their middle, keeping the file extension when it fits."
   :type 'natnum :set (lambda (s v) (set-default-toplevel-value s v) (force-mode-line-update t)))
 
 (defcustom romacs-pane-header-segments

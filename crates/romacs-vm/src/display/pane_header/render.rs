@@ -9,7 +9,7 @@ use super::indicators::{BufferStatus, Indicators};
 use super::click::ClickPiece;
 use super::embed::{self, HEADER_LINE_BAND};
 use super::headers::LineDependency;
-use super::cut::{ellipsis_cut, embedded_name_budget, end_cut, kept_pieces, middle_cut, needs_fit, text_columns, fit, MAX_STATUS};
+use super::cut::{ellipsis_cut, embedded_name_budget, kept_pieces, middle_cut, needs_fit, text_columns, fit, MAX_STATUS};
 use super::spec::{BarItem, Builtin, BUILTINS, HeaderLook, has_builtin, header_items};
 use super::mode_line::{Band, Target};
 use crate::{data::Object, width_rule::WidthRule, Form, Known, Result, Value, Vm};
@@ -242,7 +242,7 @@ impl PieceOut {
     /// ellipsis in FACE the last: a long process status never fills a
     /// header.
     pub(super) fn cap(&mut self, max: usize, face: Option<FaceHandle>, rule: Option<&WidthRule>) {
-        self.cut(ellipsis_cut(&self.text, max, rule, 55), face);
+        self.cut(ellipsis_cut(&self.text, max, rule), face);
     }
 
     /// Its text, reservation, runs and clicks cut at CUT, an ellipsis in FACE after
@@ -599,15 +599,12 @@ impl Vm {
     }
 
     /// NAME cut to `romacs-pane-header-name-width` columns, and to at most
-    /// LIMIT, its columns under BUF's width rule, kept in RULE once read: a
-    /// special or prose name (`*agent: Romacs*`) at its end, its readable
-    /// start kept; a file's in its middle, its extension kept.
+    /// LIMIT, under BUF's width rule, kept in RULE once read.
     fn shown_buffer_name<'a>(&mut self, name: &'a str, limit: usize, buf: Value, rule: &mut Option<WidthRule>) -> Result<Cow<'a, str>> {
         let max_w = self.known_var(Known::RomacsPaneHeaderNameWidth).index_value().unwrap_or(48);
         let width = max_w.min(limit);
         if (!name.is_ascii() || name.len() > width) && rule.is_none() { *rule = Some(self.buffer_width_rule(buf)?); }
-        let cut = if name.starts_with('*') || name.contains(' ') { end_cut } else { middle_cut };
-        Ok(cut(name, width, rule.as_ref()))
+        Ok(middle_cut(name, width, rule.as_ref()))
     }
 
     /// A pane header's band for WINDOW at COLUMNS, from STATE's spec under
