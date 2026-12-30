@@ -100,6 +100,7 @@
     "lisp/library/library-ui-home.el",
     "lisp/library/library-ui-look.el",
     "lisp/library/library-ui-parts.el",
+    "lisp/library/library-ui-pick.el",
     "lisp/library/library-ui-preview.el",
     "lisp/library/library-ui-results.el",
     "lisp/library/library-ui-search.el",
