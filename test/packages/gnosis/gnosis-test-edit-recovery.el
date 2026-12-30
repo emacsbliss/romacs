@@ -12,7 +12,8 @@
 (ert-deftest gnosis-edit-recovery-preserves-draft-and-restores-bindings ()
   (save-window-excursion
     (let ((origin (generate-new-buffer " *review recovery*"))
-          (draft (generate-new-buffer " *review draft*")))
+          (draft (generate-new-buffer " *review draft*"))
+          own-key)
       (unwind-protect
           (progn
             (with-current-buffer draft
@@ -20,7 +21,8 @@
               (insert "Unsaved draft"))
             (with-current-buffer origin
               (gnosis-mode)
-              (should (eq (key-binding "?") 'describe-mode)))
+              (setq own-key (key-binding "?"))
+              (should-not (eq own-key 'gnosis-review-edit-pending-menu)))
             (cl-letf (((symbol-function 'recursive-edit)
                        (lambda ()
                          (switch-to-buffer origin)
@@ -40,7 +42,7 @@
             (with-current-buffer origin
               (should-not gnosis-review-edit-pending-mode)
               (should-not gnosis-review--pending-edit)
-              (should (eq (key-binding "?") 'describe-mode))))
+              (should (eq (key-binding "?") own-key))))
         (keymap-popup-dismiss)
         (kill-buffer origin)
         (kill-buffer draft)))))
