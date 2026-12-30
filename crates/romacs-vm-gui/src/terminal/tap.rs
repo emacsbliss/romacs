@@ -9,6 +9,7 @@ use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::vte::ansi::{Handler, Processor};
 
+use super::draft::Epoch;
 use super::geometry::Fit;
 use super::images::{Images, Showing, View};
 use super::osc::{Decoder, Osc, Scanner, Sequence};
@@ -40,7 +41,9 @@ impl<U: EventListener> Tap<U> {
         }
     }
 
+    /// Take from the images what the terminal cleared or interrupted.
     fn clears(&self, term: &mut Term<U>) {
+        lock(&self.shared).images.interrupt(epoch(term));
         if let Some(rows) = term.take_image_clears() {
             let mut side = lock(&self.shared);
             for (index, cleared) in rows.into_iter().enumerate() {
@@ -50,16 +53,15 @@ impl<U: EventListener> Tap<U> {
         }
     }
 
-    fn graphics(&self, term: &mut Term<U>, command: &[u8], allow_prune: &mut [bool; 2]) -> Option<String> {
+    fn graphics(&self, term: &mut Term<U>, command: &[u8], allow_prune: &mut bool) -> Option<String> {
         self.clears(term);
-        let alternate = term.mode().contains(TermMode::ALT_SCREEN);
         let mut side = lock(&self.shared);
         let view = view_of(term, side.cell);
-        let outcome = side.images.execute(command, view, Instant::now(), &mut allow_prune[usize::from(alternate)]);
+        let outcome = side.images.execute(command, view, Instant::now(), allow_prune);
         if let Some(showing) = outcome.showing {
             lay_out(term, &mut side.images, &showing);
             let view = view_of(term, side.cell);
-            side.images.settle(&showing, &view, &mut allow_prune[usize::from(alternate)]);
+            side.images.settle(showing, &view, allow_prune);
         }
         term.track_image_clears(side.images.newest_rows());
         outcome.reply
@@ -78,7 +80,7 @@ impl<U: EventListener> Tap<U> {
         parser: &mut Processor,
         term: &mut Term<U>,
         bytes: &'a [u8],
-        allow_prune: &mut [bool; 2],
+        allow_prune: &mut bool,
     ) -> &'a [u8] {
         let Some((end, sequence)) = self.scanner.next(bytes) else {
             self.advance(parser, term, bytes);
@@ -107,7 +109,7 @@ impl<U: EventListener> Tap<U> {
         &bytes[end..]
     }
 
-    fn replay(&mut self, parser: &mut Processor, term: &mut Term<U>, allow_prune: &mut [bool; 2]) {
+    fn replay(&mut self, parser: &mut Processor, term: &mut Term<U>, allow_prune: &mut bool) {
         self.until = None;
         let mut bytes = std::mem::take(&mut self.held);
         let mut rest = bytes.as_slice();
@@ -133,13 +135,17 @@ impl<U: EventListener> Tap<U> {
     }
 }
 
+fn epoch<U: EventListener>(term: &Term<U>) -> Epoch {
+    (term.screen_gen(), term.resets())
+}
+
 fn view_of<U: EventListener>(term: &Term<U>, cell: [u32; 2]) -> View<'_> {
     let alternate = term.mode().contains(TermMode::ALT_SCREEN);
     View {
         grid: term.grid(),
         other: term.grid_for(!alternate),
         alternate,
-        epoch: (term.screen_gen(), term.resets()),
+        epoch: epoch(term),
         cell,
         wraps: term.wraps_next(),
     }
@@ -182,7 +188,7 @@ fn lay_out<U: EventListener>(term: &mut Term<U>, images: &mut Images, showing: &
 
 impl<U: EventListener + Send> PtyTap<U> for Tap<U> {
     fn parse(&mut self, parser: &mut Processor, term: &mut Term<U>, mut bytes: &[u8]) {
-        let mut allow_prune = [true; 2];
+        let mut allow_prune = true;
         while !bytes.is_empty() {
             if self.until.is_some() {
                 let Some(end) = self.hold(bytes) else { break };
@@ -206,7 +212,7 @@ impl<U: EventListener + Send> PtyTap<U> for Tap<U> {
     fn release(&mut self, parser: &mut Processor, term: &mut Term<U>, exiting: bool) {
         let now = Instant::now();
         if exiting || self.until.is_some_and(|until| now >= until) {
-            let mut allow_prune = [true; 2];
+            let mut allow_prune = true;
             self.replay(parser, term, &mut allow_prune);
             self.clears(term);
         }

@@ -34,6 +34,11 @@ pub(super) struct View<'a> {
 }
 
 impl View<'_> {
+    /// The primary and the alternate screen.
+    fn grids(&self) -> [&Grid<Cell>; 2] {
+        if self.alternate { [self.other, self.grid] } else { [self.grid, self.other] }
+    }
+
     fn column(&self, still: bool) -> usize {
         if self.wraps && !still { 0 } else { self.grid.cursor.point.column.0 }
     }
@@ -66,7 +71,7 @@ fn crop([x, y, width, height]: [u32; 4], [across, down]: [u32; 2]) -> Result<[u3
 }
 
 /// A placement for the tap to lay out, row by row, and then to settle.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(super) struct Showing {
     pub fit: Fit,
     pub still: bool,
@@ -75,6 +80,16 @@ pub(super) struct Showing {
     serial: u64,
     /// The image it was placed from, held until then.
     source: Option<TerminalImageKey>,
+    original: Option<Original>,
+}
+
+/// An image sent with its placement, to keep if there is room for it then.
+#[derive(Debug)]
+struct Original {
+    image: Image,
+    id: u32,
+    canvas: TerminalImageKey,
+    source: [u32; 4],
 }
 
 #[derive(Default)]
@@ -144,11 +159,15 @@ impl Images {
         }
     }
 
-    /// Obey one command. PRUNE says whether this pass may still compare a full
-    /// table with the grid. The first time clears it.
+    /// Forget an upload begun on another screen or before a reset.
+    pub(super) fn interrupt(&mut self, epoch: Epoch) {
+        self.draft.take_if(|draft| draft.epoch != epoch);
+    }
+
+    /// Obey one command. PRUNE says whether this pass may still compare the
+    /// images with the grids. The first time clears it.
     pub(super) fn execute(&mut self, bytes: &[u8], view: View<'_>, now: Instant, prune: &mut bool) -> Outcome {
         self.expire(now, false);
-        self.draft.take_if(|draft| draft.epoch != view.epoch);
         let command = kitty::parse(bytes);
         let mut address = command.address;
         let result = match command.action {
@@ -160,21 +179,21 @@ impl Images {
             }
             Ok(Action::Continue) => {
                 let Some(draft) = self.draft.take() else { return Outcome::default() };
-                address = draft.address;
+                address = address.of_upload(draft.address);
                 self.receive(draft, &command, &view, now, prune)
             }
             Ok(Action::Animate) => Err(UNSUPPORTED),
             Ok(Action::Place(place)) => self.place(address, &place, &view).map(|showing| Step::Done(Some(showing))),
             Ok(Action::Delete { visible, free }) => {
                 self.draft = None;
-                self.delete(address, visible, free, &view);
+                self.delete(address, visible, free, &view, prune);
                 return Outcome::default();
             }
             Err(error) => {
                 if let Some(draft) = self.draft.take()
                     && address.id == 0
                 {
-                    address = draft.address;
+                    address = address.of_upload(draft.address);
                 }
                 Err(error)
             }
@@ -211,7 +230,7 @@ impl Images {
         Ok(())
     }
 
-    /// Show an image just sent. Only what is drawn is sure to stay.
+    /// Show an image just sent.
     fn show(&mut self, name: Name, image: Image, place: &Placement, view: &View<'_>) -> Result<Showing> {
         let (request, fit) = view.fit(place, &Raster { size: [image.width, image.height], opaque: image.opaque })?;
         let (pixels, original) = if fit.direct { (image, None) } else { (draw(&image.rgba, image.width, &request, &fit), Some(image)) };
@@ -219,13 +238,9 @@ impl Images {
         self.forget(name.image);
         let key = self.rasters.add(pixels, if fit.direct { name.image } else { 0 });
         let showing = self.begin(key, name, fit, place.still, view);
-        let stored = |image: &Image| geometry::stored_bytes(image.width, image.height).is_ok();
-        if let Some(original) = original.filter(|original| name.image != 0 && stored(original)) {
-            // Nothing shows it, so it goes again before any picture has to.
-            let original = self.rasters.add(original, name.image);
-            self.rasters.drawn_from(key, Origin { original: original.0, source: request.source, fit });
-        }
-        Ok(showing)
+        let original = original.filter(|_| name.image != 0);
+        let original = original.map(|image| Original { image, id: name.image, canvas: key, source: request.source });
+        Ok(Showing { original, ..showing })
     }
 
     fn place(&mut self, address: Address, place: &Placement, view: &View<'_>) -> Result<Showing> {
@@ -259,7 +274,7 @@ impl Images {
     fn begin(&mut self, key: TerminalImageKey, name: Name, fit: Fit, still: bool, view: &View<'_>) -> Showing {
         self.last += 1;
         self.screens[usize::from(view.alternate)].begin(self.last, Placed { key, name }, &mut self.rasters);
-        Showing { fit, still, column: view.column(still), alternate: view.alternate, serial: self.last, source: None }
+        Showing { fit, still, column: view.column(still), alternate: view.alternate, serial: self.last, source: None, original: None }
     }
 
     /// Give SHOWING the cells of its logical row ROW, on the grid's row ID.
@@ -273,12 +288,24 @@ impl Images {
 
     /// Make room for SHOWING, now that it covers its cells. What it covered
     /// has ended by itself, so a frame drawn over the last one takes nothing.
-    pub(super) fn settle(&mut self, showing: &Showing, view: &View<'_>, prune: &mut bool) {
+    pub(super) fn settle(&mut self, showing: Showing, view: &View<'_>, prune: &mut bool) {
         let target = usize::from(showing.alternate);
         self.screens[target].end_if_empty(showing.serial, &mut self.rasters);
         self.make_room(target, view, prune);
         if let Some(source) = showing.source {
             self.rasters.release(source);
+        }
+        if let Some(original) = showing.original {
+            self.keep(original, showing.fit);
+        }
+    }
+
+    /// Nothing shows an original, so it takes the place of nothing.
+    fn keep(&mut self, original: Original, fit: Fit) {
+        let Original { image, id, canvas, source } = original;
+        if geometry::stored_bytes(image.width, image.height).is_ok_and(|bytes| self.rasters.fits(bytes, 1)) {
+            let key = self.rasters.add(image, id);
+            self.rasters.drawn_from(canvas, Origin { original: key.0, source, fit });
         }
     }
 
@@ -302,9 +329,11 @@ impl Images {
             self.prune_lost_rows(view);
         }
         if self.evict(target, 4, |_, _| false) && first {
-            let grids = if target == 1 { [view.other, view.grid] } else { [view.grid, view.other] };
+            let grids = view.grids();
             let seen = [0, 1].map(|screen| self.screens[screen].in_rows(visible_rows(grids[screen])));
-            self.evict(target, 3, |screen, serial| seen[screen].contains(&serial));
+            // On a screen of one line the newest may have scrolled off.
+            let newest = self.last;
+            self.evict(target, 3, |screen, serial| serial == newest || seen[screen].contains(&serial));
         }
     }
 
@@ -363,12 +392,16 @@ impl Images {
         {
             self.place_prunes += 1;
         }
-        let rows = view.grid.topmost_line().0..=view.grid.bottommost_line().0;
-        let live: HashSet<_> = rows.map(|line| view.grid[Line(line)].row_stamp().0).collect();
-        self.prune(view.alternate, |id| live.contains(&id));
+        for (alternate, grid) in [false, true].into_iter().zip(view.grids()) {
+            if !self.screens[usize::from(alternate)].is_empty() {
+                let rows = grid.topmost_line().0..=grid.bottommost_line().0;
+                let live: HashSet<_> = rows.map(|line| grid[Line(line)].row_stamp().0).collect();
+                self.prune(alternate, |id| live.contains(&id));
+            }
+        }
     }
 
-    fn delete(&mut self, address: Address, visible: bool, free: bool, view: &View<'_>) {
+    fn delete(&mut self, address: Address, visible: bool, free: bool, view: &View<'_>, prune: &mut bool) {
         let target = usize::from(view.alternate);
         let mut images = BTreeSet::new();
         if visible {
@@ -383,10 +416,17 @@ impl Images {
             }
         }
         for image in images.into_iter().filter(|_| free) {
-            if self.screens.iter().all(|screen| screen.of_image(Name { image, name: 0 }).next().is_none()) {
+            if self.is_placed(image) && std::mem::replace(prune, false) {
+                self.prune_lost_rows(view);
+            }
+            if !self.is_placed(image) {
                 self.rasters.unname(image);
             }
         }
+    }
+
+    fn is_placed(&self, image: u32) -> bool {
+        self.screens.iter().any(|screen| screen.of_image(Name { image, name: 0 }).next().is_some())
     }
 
     pub(super) fn clear(&mut self, alternate: bool, rows: Option<HashSet<u64>>) {

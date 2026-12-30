@@ -135,17 +135,23 @@ impl Rasters {
         used.0 > MAX_TERMINAL_IMAGE_BYTES / 4 * quarters || used.1 > MAX_IMAGES / 4 * quarters
     }
 
+    /// Whether COUNT more rasters of BYTES together fit as it is.
+    pub(super) fn fits(&mut self, bytes: usize, count: usize) -> bool {
+        fits(self.used(), bytes, count)
+    }
+
     /// Whether COUNT more rasters of BYTES together could fit once everything
     /// but PINNED is gone.
     pub(super) fn could_fit(&mut self, bytes: usize, count: usize, pinned: &[TerminalImageKey]) -> bool {
-        let fits = |used: (usize, usize)| used.0 + bytes <= MAX_TERMINAL_IMAGE_BYTES && used.1 + count <= MAX_IMAGES;
-        let used = self.used();
+        let left = self.used();
         // What a writer holds stays in memory when it is dropped here.
         let goes = |key: u64, kept: &Kept| Arc::strong_count(&kept.pixels) == 1 && !pinned.contains(&TerminalImageKey(key));
-        fits(used) || {
-            let going = self.kept.iter().filter(|(key, kept)| goes(**key, kept));
-            fits(going.fold(used, |left, (_, kept)| (left.0 - kept.pixels.rgba.len(), left.1 - 1)))
-        }
+        let mut going = self.kept.iter().filter(|(key, kept)| goes(**key, kept));
+        let least = going.try_fold(left, |left, (_, kept)| {
+            let less = (left.0 - kept.pixels.rgba.len(), left.1 - 1);
+            (!fits(left, bytes, count)).then_some(less)
+        });
+        least.is_none_or(|left| fits(left, bytes, count))
     }
 
     /// Drop the oldest raster nothing shows.
@@ -156,4 +162,8 @@ impl Rasters {
         self.discard(key);
         true
     }
+}
+
+fn fits(used: (usize, usize), bytes: usize, count: usize) -> bool {
+    used.0 + bytes <= MAX_TERMINAL_IMAGE_BYTES && used.1 + count <= MAX_IMAGES
 }

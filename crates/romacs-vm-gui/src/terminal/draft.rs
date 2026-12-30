@@ -8,6 +8,8 @@ use super::kitty::{self, Address, INVALID, LIMIT, Placement, Result};
 
 const LIFETIME: Duration = Duration::from_secs(30);
 const MAX_CHUNKS: usize = 131_072;
+/// Pixels.
+const MAX_PROBED: u64 = 1_000_000;
 
 /// Which screen it is and since which reset: a draft does not outlive either.
 pub(super) type Epoch = (u64, u64);
@@ -78,7 +80,21 @@ impl Draft {
     }
 }
 
-/// Whether an image sent like this would be drawn.
+/// Whether an image sent like this would be drawn. Programs ask with a few
+/// pixels, and there may be a draft in memory already.
 pub(super) fn probe(encoding: &Encoding, payload: &[u8]) -> Result<()> {
-    decode::decode(encoding, kitty::decode(payload)?).map(drop)
+    let bytes = kitty::decode(payload)?;
+    let (width, height) = match *encoding {
+        Encoding::Raw { width, height, .. } => (width, height),
+        Encoding::Png => (png_side(&bytes, 16), png_side(&bytes, 20)),
+    };
+    if u64::from(width) * u64::from(height) > MAX_PROBED {
+        return Err(LIMIT);
+    }
+    decode::decode(encoding, bytes).map(drop)
+}
+
+/// A side as the header of a PNG has it, which is always its first chunk.
+fn png_side(png: &[u8], at: usize) -> u32 {
+    png.get(at..).and_then(<[u8]>::first_chunk).map_or(0, |side| u32::from_be_bytes(*side))
 }

@@ -46,6 +46,11 @@ pub(super) struct Address {
 }
 
 impl Address {
+    /// Who a command without an id answers for in the UPLOAD it belongs to.
+    pub(super) fn of_upload(self, upload: Self) -> Self {
+        Self { quiet: if self.quiet == 0 { upload.quiet } else { self.quiet }, ..upload }
+    }
+
     pub(super) fn reply(self, result: Result<()>) -> Option<String> {
         if self.id == 0 || self.quiet == 2 || (self.quiet == 1 && result.is_ok()) {
             return None;
@@ -218,7 +223,11 @@ impl<'a> Fields<'a> {
             columns: given(b'c')?,
             rows: given(b'r')?,
             offset: [given(b'X')?, given(b'Y')?],
-            still: given(b'C')? == 1,
+            still: match given(b'C')? {
+                0 => false,
+                1 => true,
+                _ => return Err(INVALID),
+            },
         })
     }
 
@@ -310,6 +319,7 @@ mod tests {
             ("a=q,i=1,f=24,t=s,s=1,v=1,S=19", UNSUPPORTED),
             ("a=q,i=1,f=24,s=1,v=1,m=1", INVALID),
             ("a=T,f=24,s=1,v=1,S=x", INVALID),
+            ("a=T,f=24,s=1,v=1,C=2", INVALID),
             ("a=t,f=24,s=1,v=1", INVALID),
             ("a=t,i=1,i=2,f=24,s=1,v=1", INVALID),
             ("a=t,i=5000000001,f=24,s=1,v=1", INVALID),
