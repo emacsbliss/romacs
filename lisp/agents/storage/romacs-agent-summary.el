@@ -252,7 +252,7 @@ holds the head of an idle session's queue."
   "Return t or :false for a loaded turn with an acknowledgment protocol, else nil."
   (when-let* (((memq (romacs-agent-state session) '(running waiting-approval)))
               ((romacs-agent-driver-state session))
-              (confirmed (romacs-agent--harness-get session :turn-confirmed)))
+              (confirmed (plist-get (romacs-agent--known-driver session) :turn-confirmed)))
     (or (funcall confirmed session) :false)))
 
 (defun romacs-agent-summary--of (source session known)

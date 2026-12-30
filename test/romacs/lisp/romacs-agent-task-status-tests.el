@@ -355,16 +355,34 @@ no event says so."
               (romacs-agent-task-status-tests--codex-turn child 4 "turn/started" "inProgress")
               (should (eq (confirmed) t)))
             (should-not (gethash "turnConfirmed" (nth 2 (funcall surfaces))))
-            (unless (eq driver 'agy)
-              (let ((cut (send "interrupt")))
-                (should (equal (gethash "delivery" cut) "interrupting"))
-                (should (if (eq driver 'codex)
-                            (equal (gethash "method" control) "turn/interrupt")
-                          (equal (gethash "subtype" (gethash "request" control)) "interrupt")))
-                (should-not (gethash "deliveryReason" cut))))
+            (when (eq driver 'agy)
+              (setf (romacs-agent-harness-session child) "s")
+              (romacs-agent--apply-driver-state child '(:prompt 1)))
+            (let ((cut (send "interrupt")))
+              (should (equal (gethash "delivery" cut) "interrupting"))
+              (pcase driver
+                ('codex (should (equal (gethash "method" control) "turn/interrupt")))
+                ('agy (should (equal (gethash "method" control) "session/cancel")))
+                ('claude (should (equal (gethash "subtype" (gethash "request" control)) "interrupt"))))
+              (should-not (gethash "deliveryReason" cut)))
             (when (eq driver 'codex)
               (romacs-agent-task-status-tests--codex-turn child 5 "turn/completed" "interrupted")
               (should (eq (confirmed) :null)))))))))
+
+(ert-deftest romacs-agent-task-status-unregistered-harness ()
+  (romacs-agent-task-status-tests--with
+    (setf (romacs-agent-harness child) 'missing-harness
+          (romacs-agent-state child) 'running
+          (romacs-agent-driver-state child) '(:run 1))
+    (should (eq (gethash "turnConfirmed" (cadr (funcall surfaces))) :null))))
+
+(ert-deftest romacs-agent-task-status-held-idle-interrupt ()
+  (romacs-agent-task-status-tests--with
+    (romacs-agent-test-attach child t)
+    (let* ((romacs-agent-hold-functions (list #'always))
+           (answer (romacs-agent-tools--message-to lead child "go" "interrupt")))
+      (should (equal (gethash "delivery" answer) "queued"))
+      (should (equal (gethash "deliveryReason" answer) "No active turn to interrupt")))))
 
 (ert-deftest romacs-agent-task-status-starting-interrupt ()
   (romacs-agent-task-status-tests--with
