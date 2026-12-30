@@ -117,7 +117,7 @@ source command, including while matching or waiting for the table."
   (when (memq completion-region--phase '(waiting searching))
     (when completion-region--timer (cancel-timer completion-region--timer))
     (setq completion-region--timer nil)
-    (completion-region--defer)))
+    (completion-region--defer 0)))
 
 (defun completion-region--wake (data field)
   (when (eq data completion-in-region--data)
@@ -363,10 +363,7 @@ source command, including while matching or waiting for the table."
 (defun romacs-capf-accept ()
   "Take the chosen row or, with TAB, the offered row."
   (interactive)
-  (when (and (romacs-capf--ready)
-             (or (not (memq last-command-event '(13 return)))
-                 (romacs-capf--chosen-p)))
-    (completion-region-step 'accept)))
+  (when (romacs-capf--ready) (completion-region-step 'accept)))
 
 (defun romacs-capf-mouse-press (event)
   "Choose the row pressed by EVENT without leaving the source."

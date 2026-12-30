@@ -219,8 +219,7 @@ A mail alias before point expands instead.  Return t when done."
 
 (defun romacs-mail-address-at-point ()
   "Complete a recipient, for `completion-at-point-functions'.
-The answer is a function: only a command that asks to complete opens the
-prompt, never one that looks for a preview."
+Return a function so only an explicit request starts the lookup."
   (when-let* ((bounds (romacs-mail-address--bounds)))
     (lambda () (romacs-mail-address--complete bounds))))
 

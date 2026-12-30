@@ -392,24 +392,25 @@ It is beside the index and, unlike the outbox, outlasts the login."
   "The `kind' of ERR, a request's error, or nil."
   (and (hash-table-p err) (hash-table-p (gethash "data" err)) (gethash "kind" (gethash "data" err))))
 
-(defvar romacs-mail-error-reader nil
-  "The current reader's lookup table, also used during connection setup.")
+(defvar-local romacs-mail-reader-errors nil
+  "When local, the causes this reader has heard.")
+(defvar romacs-mail--announced nil)
 
-(defun romacs-mail-report-error (err &optional reader)
-  "Tell each READER once per cause, including errors already announced."
-  (let* ((reader (or reader romacs-mail-error-reader))
-         (cause (list 'failure (romacs-mail-error-kind err) (romacs-mail-error-text err)))
-         (heard (or (gethash 'reported err) (and reader (gethash cause reader)))))
-    (when reader (puthash cause t reader))
-    (unless heard
-      (if noninteractive (message "%s" (romacs-mail-error-text err))
-        (romacs-mail--notify (romacs-mail-error-text err) 'error)))))
+(defun romacs-mail-report-error (err)
+  "Tell this reader once per cause, counting connection announcements."
+  (let* ((text (romacs-mail-error-text err))
+         (cause (cons (romacs-mail-error-kind err) text)))
+    (unless (member cause romacs-mail-reader-errors)
+      (when (local-variable-p 'romacs-mail-reader-errors) (push cause romacs-mail-reader-errors))
+      (unless (eq err romacs-mail--announced)
+        (if noninteractive (message "%s" text) (romacs-mail--notify text 'error))))))
 
-(defun romacs-mail--fail-callbacks (callbacks err)
-  "Invoke every callback in CALLBACKS with nil and ERR."
-  (dolist (cb callbacks)
-    (when (functionp cb)
-      (ignore-errors (funcall cb nil err)))))
+(defun romacs-mail--fail-callbacks (callbacks err &optional announced)
+  "Invoke CALLBACKS with nil and ERR, already shown if ANNOUNCED."
+  (let ((romacs-mail--announced (and announced err)))
+    (dolist (cb callbacks)
+      (when (functionp cb)
+        (ignore-errors (funcall cb nil err))))))
 
 (defun romacs-mail--take-queued (conn)
   "Remove and return CONN's requests in the order they were queued."
@@ -492,8 +493,7 @@ process this one starts and does not keep.  Nil: its directory is not private."
       (let ((err (romacs-mail--error "unavailable" why)))
         (setf (romacs-mail--conn-refused conn) err)
         (romacs-mail-report-error err)
-        (puthash 'reported t err)
-        (romacs-mail--fail-callbacks queued err)))))
+        (romacs-mail--fail-callbacks queued err t)))))
 
 (defun romacs-mail--open-socket (conn)
   "Connect CONN to the daemon, unless CONN is given up meanwhile."
@@ -636,12 +636,8 @@ A daemon that cannot take that is asked for nothing."
   "Answer requests on CONN with WHY of KIND, already shown if ANNOUNCED."
   (let ((err (romacs-mail--error kind why)))
     (setf (romacs-mail--conn-refused conn) err)
-    ;; Only readers waiting now heard the announcement.
-    (when announced
-      (setq err (copy-hash-table err))
-      (puthash 'reported t err))
     (setq romacs-mail--was-connected t) ; Views read once it is ready or replaced.
-    (romacs-mail--fail-callbacks (mapcar #'caddr (romacs-mail--take-queued conn)) err)))
+    (romacs-mail--fail-callbacks (mapcar #'caddr (romacs-mail--take-queued conn)) err announced)))
 
 (defun romacs-mail--handle-early (conn method params)
   "Take METHOD with PARAMS, what the daemon on CONN says before its `hello'.

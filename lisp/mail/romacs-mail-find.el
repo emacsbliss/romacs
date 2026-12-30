@@ -264,23 +264,23 @@ adds no column to it."
         (puthash asked (if (length> people 0) people (buffer-chars-modified-tick)) table))
       (when (or (car asked) (equal asked romacs-complete-loading))
         (unless (car asked) (setq-local romacs-complete-loading (and err 'failed)))
-        (when err (romacs-mail-report-error err table))
+        (when err (romacs-mail-report-error err))
         (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh mini))))))
 
 (defun romacs-mail-find-forget-people ()
   "Discard this reader's lookups and ignore its late replies."
-  (kill-local-variable 'romacs-mail-find--people))
+  (mapc #'kill-local-variable '(romacs-mail-reader-errors romacs-mail-find--people)))
 
 (defun romacs-mail-find--people (field text)
   "Ask for TEXT in FIELD (from, to or nil).  Retry misses after an edit."
-  (unless romacs-mail-find--people (setq romacs-mail-find--people (make-hash-table :test #'equal)))
+  (unless romacs-mail-find--people
+    (setq-local romacs-mail-reader-errors nil romacs-mail-find--people (make-hash-table :test #'equal)))
   (let* ((table romacs-mail-find--people) (asked (cons field text)) (found (gethash asked table))
          (ready (or (vectorp found) (eql found (buffer-chars-modified-tick)))))
     (unless field (setq-local romacs-complete-loading (unless ready asked)))
     (unless (or ready (eq found 'wait))
       (puthash asked 'wait table)
-      (let ((romacs-mail-error-reader table)
-            (reply (apply-partially #'romacs-mail-find--people-reply (current-buffer) table asked))
+      (let ((reply (apply-partially #'romacs-mail-find--people-reply (current-buffer) table asked))
             (params (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))))
         (condition-case err (romacs-mail-request "addresses" params reply)
           (error (funcall reply nil (romacs-mail--error "addresses" (error-message-string err)))))))
