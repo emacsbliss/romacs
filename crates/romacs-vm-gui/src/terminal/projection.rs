@@ -340,6 +340,7 @@ impl Grid {
             keep_styles: head..kept_end,
             styles: tail.styles(stable),
             links: tail.links(stable),
+            images: Vec::new(),
             cursor_byte: cursor,
             screen_start_byte: stable + tail.history_bytes,
             alternate_screen: tail.alternate,

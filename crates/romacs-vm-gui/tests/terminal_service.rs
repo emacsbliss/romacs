@@ -5,6 +5,10 @@ use romacs_vm::{
 use romacs_vm_gui::{host_wait, terminal::service::Service};
 use std::time::{Duration, Instant};
 
+fn size(columns: u16, rows: u16) -> romacs_vm::TerminalSize {
+    romacs_vm::TerminalSize { columns, rows, cell_width: 8, cell_height: 16 }
+}
+
 struct View {
     text: String,
     state: TerminalInputState,
@@ -114,14 +118,14 @@ fn wait(service: &mut Service, id: u64, view: &mut View, predicate: impl Fn(&Vie
 #[test]
 fn real_shell_cwd_dimensions_resize_interrupt_and_final_drain() {
     let mut service = Service::new();
-    let id = service.create("/bin/sh", "/", 40, 8).unwrap();
+    let id = service.create("/bin/sh", "/", size(40, 8)).unwrap();
     let mut view = View::new();
     service.send(id, b"stty -echo; printf 'READY\\n'; pwd; stty size\n").unwrap();
     wait(&mut service, id, &mut view, |v| v.text.contains("8 40") && v.text.contains("READY\n/\n"));
     assert!(view.state.running);
     let initial_rev = view.revision;
 
-    service.resize(id, 52, 11).unwrap();
+    service.resize(id, size(52, 11)).unwrap();
     service.send(id, b"stty size; printf '\\033[?1h\\033[?2004h'; printf 'MODES\\n'\n").unwrap();
     wait(&mut service, id, &mut view, |v| {
         v.text.contains("11 52") && v.state.application_cursor && v.state.bracketed_paste
@@ -158,7 +162,7 @@ fn real_shell_cwd_dimensions_resize_interrupt_and_final_drain() {
 fn native_readiness_delivers_final_output_without_timer_polling() {
     let mut service = Service::new();
     let ready = service.ready();
-    let id = service.create("/bin/sh", "/", 80, 8).unwrap();
+    let id = service.create("/bin/sh", "/", size(80, 8)).unwrap();
     service.send(id, b"stty -echo; printf 'EVENT_READY\\n'; read answer; printf 'EVENT_FINAL\\n'; exit\n").unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
     let mut view = View::new();
@@ -265,7 +269,7 @@ fn native_shell_colors_and_typography_reach_buffer_faces() {
 #[test]
 fn protocol_reports_cursor_shape_title_cwd_bell_and_osc52() {
     let mut service = Service::new();
-    let id = service.create("/bin/sh", "/", 80, 8).unwrap();
+    let id = service.create("/bin/sh", "/", size(80, 8)).unwrap();
     let mut view = View::new();
     // OSC 2 title, DECSCUSR 6 (steady bar), OSC 52 clipboard ("hello" = aGVsbG8=), BEL, cd /tmp
     service
@@ -319,7 +323,7 @@ fn protocol_reports_cursor_shape_title_cwd_bell_and_osc52() {
 #[test]
 fn real_raw_input_and_bounded_close() {
     let mut service = Service::new();
-    let id = service.create("/bin/sh", "/", 32, 5).unwrap();
+    let id = service.create("/bin/sh", "/", size(32, 5)).unwrap();
     let mut view = View::new();
     service
         .send(id, b"stty raw -echo; printf 'RAW_READY\\r\\n'; dd bs=1 count=3 2>/dev/null | od -An -tx1; stty sane; exit\n")
@@ -330,7 +334,7 @@ fn real_raw_input_and_bounded_close() {
     assert!(single_spaced(&view.text).contains("00 03 ff"), "{}", view.text);
     service.close(id).unwrap();
 
-    let id = service.create("/bin/sh", "/", 32, 5).unwrap();
+    let id = service.create("/bin/sh", "/", size(32, 5)).unwrap();
     let mut view = View::new();
     service.send(id, b"stty -echo; trap '' HUP; printf 'CLOSE_READY:%s\\n' \"$$\"\n").unwrap();
     wait(&mut service, id, &mut view, |v| v.text.lines().any(|l| l.starts_with("CLOSE_READY:")));
@@ -357,18 +361,18 @@ fn real_raw_input_and_bounded_close() {
 #[test]
 fn rejects_invalid_dimensions_and_unknown_sessions() {
     let mut service = Service::new();
-    assert!(service.create("/bin/sh", "/", 0, 0).is_err());
-    assert!(service.create("/bin/sh", "/", 1, 4).is_err());
+    assert!(service.create("/bin/sh", "/", size(0, 0)).is_err());
+    assert!(service.create("/bin/sh", "/", size(1, 4)).is_err());
     assert!(service.publication(0).is_err());
     assert!(service.send(0, b"").is_err());
-    assert!(service.resize(0, 20, 4).is_err());
+    assert!(service.resize(0, size(20, 4)).is_err());
     assert!(service.close(0).is_err());
 }
 
 #[test]
 fn real_queries_reply_without_term_callback_deadlock() {
     let mut service = Service::new();
-    let id = service.create("/bin/sh", "/", 40, 8).unwrap();
+    let id = service.create("/bin/sh", "/", size(40, 8)).unwrap();
     let mut view = View::new();
     service.send(id, b"stty raw -echo; printf 'QUERY_READY\\r\\n'; printf '\\033[18t'; dd bs=1 count=9 2>/dev/null | od -An -tx1; printf '\\033]4;1;rgb:12/34/56\\007\\033]4;1;?\\007'; dd bs=1 count=25 2>/dev/null | od -An -tx1; stty sane; exit\n").unwrap();
     wait(&mut service, id, &mut view, |v| !v.state.running);
@@ -381,13 +385,13 @@ fn real_queries_reply_without_term_callback_deadlock() {
 #[test]
 fn resize_after_final_output_is_a_safe_noop() {
     let mut service = Service::new();
-    let id = service.create("/bin/sh", "/", 40, 8).unwrap();
+    let id = service.create("/bin/sh", "/", size(40, 8)).unwrap();
     let mut view = View::new();
     service.send(id, b"printf 'FINAL_BEFORE_RESIZE\\n'; exit\n").unwrap();
     wait(&mut service, id, &mut view, |v| !v.state.running);
     let final_text = view.text.clone();
     assert!(final_text.contains("FINAL_BEFORE_RESIZE"));
-    assert!(service.resize(id, 60, 12).is_ok());
+    assert!(service.resize(id, size(60, 12)).is_ok());
     assert_eq!(service.projected_text(id).unwrap(), final_text);
     service.close(id).unwrap();
 }
@@ -410,7 +414,7 @@ fn confirmed_close_hangs_up_shell_background_jobs() {
         }
     }
     let mut service = Service::new();
-    let id = service.create("/bin/sh", "/", 80, 8).unwrap();
+    let id = service.create("/bin/sh", "/", size(80, 8)).unwrap();
     let mut view = View::new();
     service.send(id, b"stty -echo; sleep 7777 & printf '\\nBG_PID:%s\\n' \"$!\"\n").unwrap();
     wait(&mut service, id, &mut view, |v| v.text.lines().any(|l| l.starts_with("BG_PID:")));
@@ -449,7 +453,7 @@ fn confirmed_close_hangs_up_shell_background_jobs() {
 fn empty_shell_selects_the_configured_user_shell() {
     let expected = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
     let mut service = Service::new();
-    let id = service.create("", "/", 120, 8).unwrap();
+    let id = service.create("", "/", size(120, 8)).unwrap();
     let mut view = View::new();
     service.send(id, b"printf 'SELECTED-SHELL:%s\\n' \"$0\"\n").unwrap();
     wait(&mut service, id, &mut view, |v| v.text.lines().any(|l| l == format!("SELECTED-SHELL:{expected}")));
@@ -460,7 +464,7 @@ fn empty_shell_selects_the_configured_user_shell() {
 #[test]
 fn terminal_tab_cells_and_soft_wrap_project_cleanly() {
     let mut service = Service::new();
-    let id = service.create("/bin/sh", "/", 40, 8).unwrap();
+    let id = service.create("/bin/sh", "/", size(40, 8)).unwrap();
     let mut view = View::new();
     service.send(id, b"stty -echo; printf '\\033[2J\\033[Ha\\tb\\nTAB_CELL_DONE\\n'\n").unwrap();
     wait(&mut service, id, &mut view, |v| v.text.contains("TAB_CELL_DONE\n"));
@@ -468,7 +472,7 @@ fn terminal_tab_cells_and_soft_wrap_project_cleanly() {
     assert!(view.text.contains("a       b\nTAB_CELL_DONE\n"));
     service.close(id).unwrap();
 
-    let id = service.create("/bin/sh", "/", 8, 4).unwrap();
+    let id = service.create("/bin/sh", "/", size(8, 4)).unwrap();
     let mut view = View::new();
     service
         .send(id, "stty -echo; printf '\\033[2J\\033[Habc界e\u{301}XYZ\\r\\nHARD\\033[4;7H'; sleep 30\n".as_bytes())
@@ -499,7 +503,7 @@ fn a_helper_runs_its_shell_on_the_pty_its_spawner_made() {
     let (control, master): (OwnedFd, OwnedFd) = (child.fds.remove(0), child.fds.remove(0));
     let kept = master.try_clone().unwrap();
     let mut service = Service::new();
-    let id = service.adopt(control, Some(master), 60, 6).unwrap();
+    let id = service.adopt(control, Some(master), size(60, 6)).unwrap();
     let mut view = View::new();
     service.send(id, b"tty; echo TTY-DONE\n").unwrap();
     wait(&mut service, id, &mut view, |v| v.text.lines().any(|l| l == "TTY-DONE"));
@@ -528,7 +532,7 @@ fn an_attach_paints_the_screen_before_it_has_the_history() {
     let mut child = spawn::spawn(&spec).unwrap();
     let control = child.fds.remove(0);
     let mut first = Service::new();
-    let one = first.adopt(control.try_clone().unwrap(), None, 60, 6).unwrap();
+    let one = first.adopt(control.try_clone().unwrap(), None, size(60, 6)).unwrap();
     let mut v1 = View::new();
     first.send(one, b"seq 1 3000; echo FILLED\n").unwrap();
     wait(&mut first, one, &mut v1, |v| {
@@ -537,7 +541,7 @@ fn an_attach_paints_the_screen_before_it_has_the_history() {
     let before = v1.text.clone();
 
     let mut second = Service::new();
-    let two = second.adopt(control, None, 60, 6).unwrap();
+    let two = second.adopt(control, None, size(60, 6)).unwrap();
     let mut v2 = View::new();
     let deadline = Instant::now() + Duration::from_secs(10);
     let painted = loop {
@@ -580,7 +584,7 @@ fn the_session_never_asks_its_helper_and_waits() {
 #[test]
 fn real_pty_negotiates_kitty_keyboard_and_survives_stack_eviction() {
     let mut service = Service::new();
-    let session = service.create("/bin/sh", "/tmp", 80, 24).unwrap();
+    let session = service.create("/bin/sh", "/tmp", size(80, 24)).unwrap();
     let mut view = View::new();
     wait(&mut service, session, &mut view, |v| !v.text.is_empty());
     // 1. On a fresh terminal (empty stack), CSI = 1 u + CSI ? u must report active flag 1 (not 0).
@@ -638,7 +642,7 @@ fn failed_handshake_reports_failed_attach_state_and_error() {
     let (ours, theirs) = UnixStream::pair().unwrap();
     drop(theirs);
     let mut service = Service::new();
-    let session = service.adopt(ours.into(), None, 80, 24).unwrap();
+    let session = service.adopt(ours.into(), None, size(80, 24)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let state = service.input_state(session).unwrap();
@@ -657,7 +661,7 @@ fn failed_handshake_reports_failed_attach_state_and_error() {
 #[test]
 fn stale_screen_generation_input_is_dropped_by_helper() {
     let mut service = Service::new();
-    let session = service.create("/bin/sh", "/tmp", 80, 24).unwrap();
+    let session = service.create("/bin/sh", "/tmp", size(80, 24)).unwrap();
     let mut view = View::new();
     wait(&mut service, session, &mut view, |v| !v.text.is_empty());
     let initial_gen = view.state.screen_gen;
@@ -715,7 +719,7 @@ fn direct_helper_pty_writer_drops_stale_input_gen_bypassing_service() {
 #[test]
 fn shell_integration_sideband_reaches_the_session() {
     let mut service = Service::new();
-    let id = service.create("/bin/sh", "/", 60, 20).unwrap();
+    let id = service.create("/bin/sh", "/", size(60, 20)).unwrap();
     let mut view = View::new();
     service.send(id, b"stty -echo; printf 'TP=%s\\n' \"$TERM_PROGRAM\"\n").unwrap();
     wait(&mut service, id, &mut view, |v| v.text.contains("TP=romacs"));

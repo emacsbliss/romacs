@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use crate::annotations::AnnotatedBuffer;
 use crate::coordinates::ByteOffset;
+use super::images::{TerminalImageCell, TerminalImages};
 use super::sideband::{TerminalLinkRun, TerminalSideband};
 use super::style::{TerminalCursorShape, TerminalPalette, TerminalStyleRun};
 
@@ -32,6 +33,7 @@ pub struct TerminalBatch {
     pub bell: u64,
     pub clipboard: Option<String>,
     pub sideband: TerminalSideband,
+    pub images: TerminalImages,
     pub grids: Vec<TerminalDelta>,
 }
 
@@ -52,11 +54,13 @@ impl TerminalBatch {
             bell: 0,
             clipboard: None,
             sideband: TerminalSideband::default(),
+            images: TerminalImages::default(),
             grids: vec![TerminalDelta {
                 edits: vec![TerminalEdit { bytes: 0..0, text: text.into() }],
                 keep_styles: 0..0,
                 styles: Vec::new(),
                 links: Vec::new(),
+                images: Vec::new(),
                 cursor_byte,
                 screen_start_byte,
                 alternate_screen: false,
@@ -81,6 +85,8 @@ pub struct TerminalDelta {
     pub styles: Vec<TerminalStyleRun>,
     /// Hyperlinks from `keep_styles.len()` on, in the new transcript's coordinates.
     pub links: Vec<TerminalLinkRun>,
+    /// Image cells from `keep_styles.len()` on, likewise, in byte order.
+    pub images: Vec<TerminalImageCell>,
     pub cursor_byte: usize,
     pub screen_start_byte: usize,
     pub alternate_screen: bool,

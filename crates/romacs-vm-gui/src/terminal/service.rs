@@ -15,7 +15,7 @@ use romacs_record::{Decoder, Hello, Writer, channel, record};
 use romacs_vm::{
     KITTY_DISAMBIGUATE, KITTY_REPORT_ALL_KEYS, KITTY_REPORT_ALTERNATE, KITTY_REPORT_EVENTS, KITTY_REPORT_TEXT,
     TerminalAttachStatus, TerminalBatch, TerminalCursorShape, TerminalHost, TerminalInputState, TerminalPublication,
-    TerminalSideband,
+    TerminalSideband, TerminalSize,
 };
 
 use crate::host_wait::HostWake;
@@ -190,6 +190,7 @@ fn apply_damage(shared: &Mutex<Shared>, damage: Damage) -> Result<(), ()> {
         bell: state.bell,
         clipboard: state.clipboard.clone(),
         sideband: sideband_of(&mut state.side, commands),
+        images: romacs_vm::TerminalImages::default(),
         grids,
     });
     if base == 0 {
@@ -460,7 +461,8 @@ impl Service {
     }
 
     /// Non-blocking attach: starts handshake and reading on the session thread.
-    fn attach(&mut self, control: UnixStream, pty: Option<OwnedFd>, columns: u16, rows: u16, child: Option<Owned>) -> Result<u64, String> {
+    fn attach(&mut self, control: UnixStream, pty: Option<OwnedFd>, size: TerminalSize, child: Option<Owned>) -> Result<u64, String> {
+        let TerminalSize { columns, rows, .. } = size;
         if columns < 2 || rows == 0 {
             return Err("Terminal dimensions require at least two columns and one row".into());
         }
@@ -510,7 +512,8 @@ impl Service {
 }
 
 impl TerminalHost for Service {
-    fn create(&mut self, shell: &str, directory: &str, columns: u16, rows: u16) -> Result<u64, String> {
+    fn create(&mut self, shell: &str, directory: &str, size: TerminalSize) -> Result<u64, String> {
+        let TerminalSize { columns, rows, .. } = size;
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
         if columns < 2 || rows == 0 {
             return Err("Terminal dimensions require at least two columns and one row".into());
@@ -530,11 +533,11 @@ impl TerminalHost for Service {
         };
         let mut child = spawn::spawn(&spec).map_err(|e| format!("Cannot start the terminal's helper {}: {e}", self.program.display()))?;
         let control = UnixStream::from(child.fds.remove(0));
-        self.attach(control, None, columns, rows, Some(Owned(Some(child))))
+        self.attach(control, None, size, Some(Owned(Some(child))))
     }
 
-    fn adopt(&mut self, control: OwnedFd, pty: Option<OwnedFd>, columns: u16, rows: u16) -> Result<u64, String> {
-        self.attach(UnixStream::from(control), pty, columns, rows, None)
+    fn adopt(&mut self, control: OwnedFd, pty: Option<OwnedFd>, size: TerminalSize) -> Result<u64, String> {
+        self.attach(UnixStream::from(control), pty, size, None)
     }
 
     fn send(&mut self, session: u64, bytes: &[u8]) -> Result<(), String> {
@@ -545,7 +548,8 @@ impl TerminalHost for Service {
         self.session(session)?.send_input(Some((alternate, screen_gen)), bytes)
     }
 
-    fn resize(&mut self, session: u64, columns: u16, rows: u16) -> Result<(), String> {
+    fn resize(&mut self, session: u64, size: TerminalSize) -> Result<(), String> {
+        let TerminalSize { columns, rows, .. } = size;
         if columns < 2 || rows == 0 {
             return Err("Terminal dimensions require at least two columns and one row".into());
         }

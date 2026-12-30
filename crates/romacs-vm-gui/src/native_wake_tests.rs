@@ -7,9 +7,9 @@ use std::time::Duration;
 struct SlowDrain(Receiver<()>);
 
 impl romacs_vm::TerminalHost for SlowDrain {
-    fn create(&mut self, _: &str, _: &str, _: u16, _: u16) -> Result<u64, String> { Err("no terminals".into()) }
+    fn create(&mut self, _: &str, _: &str, _: romacs_vm::TerminalSize) -> Result<u64, String> { Err("no terminals".into()) }
     fn send(&mut self, _: u64, _: &[u8]) -> Result<(), String> { Err("no terminals".into()) }
-    fn resize(&mut self, _: u64, _: u16, _: u16) -> Result<(), String> { Err("no terminals".into()) }
+    fn resize(&mut self, _: u64, _: romacs_vm::TerminalSize) -> Result<(), String> { Err("no terminals".into()) }
     fn input_state(&mut self, _: u64) -> Result<romacs_vm::TerminalInputState, String> { Err("no terminals".into()) }
     fn changed_sessions(&mut self) -> Vec<u64> {
         self.0.recv_timeout(Duration::from_secs(10)).expect("background command completed");

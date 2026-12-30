@@ -408,6 +408,14 @@ impl Vm {
         self.ui.with_terminal(|host| host.send_on_screen(session, alternate, screen_gen, bytes))?
     }
 
+    /// COLUMNS by ROWS of the frame's character cells. A cell too large for
+    /// the wire is sent as none.
+    pub(crate) fn terminal_size(&self, columns: u16, rows: u16) -> super::TerminalSize {
+        let (height, width) = self.canonical_cell();
+        let pixels = |length: u32| u16::try_from(length).unwrap_or(0);
+        super::TerminalSize { columns, rows, cell_width: pixels(width), cell_height: pixels(height) }
+    }
+
     /// Resize the terminal grid and PTY as one native operation.
     ///
     /// # Errors
@@ -416,7 +424,8 @@ impl Vm {
         if columns == 0 || rows == 0 {
             return Err("Invalid terminal geometry".into());
         }
-        self.ui.with_terminal(|host| host.resize(session, columns, rows))?
+        let size = self.terminal_size(columns, rows);
+        self.ui.with_terminal(|host| host.resize(session, size))?
     }
 
     pub(crate) fn close_terminal_binding(&mut self, session: u64) -> Result<(), String> {
