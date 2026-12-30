@@ -7,6 +7,19 @@
 (require 'romacs-ui-field-read)
 (require 'window-x)
 
+(ert-deftest romacs-complete-count-keeps-the-pixel-remainder ()
+  (with-temp-buffer
+    (insert "Pick: 🙂")
+    (let ((romacs-complete--count-ov (make-overlay 1 1)))
+      (cl-letf (((symbol-function 'frame-char-width) (lambda (&rest _) 10))
+                ((symbol-function 'window-body-width) (lambda (&rest _) 600))
+                ((symbol-function 'string-pixel-width)
+                 (lambda (text &optional _) (+ (* 10 (length text)) 14))))
+        (romacs-complete--display-count)
+        (let ((suffix (overlay-get romacs-complete--count-ov 'after-string)))
+          (should (get-text-property 0 'cursor suffix))
+          (should (equal '(space :width (16)) (get-text-property 1 'display suffix))))))))
+
 (ert-deftest romacs-complete-group-contrast ()
   (require 'romacs-theme)
   (require 'romacs-popup-view)

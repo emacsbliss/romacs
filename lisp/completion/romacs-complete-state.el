@@ -155,18 +155,24 @@ nil for an error already reported.  The region clears this on exit.")
   "Overlay aligning the prompt and the count on the first input line.")
 
 (defun romacs-complete--count-gap (text width column)
-  "Spaces left for TEXT in WIDTH pixels, reserving one COLUMN for wrapping.
-The mini-window sizes itself by character, even for joined emoji.
+  "Padding for TEXT in WIDTH pixels, reserving one COLUMN for wrapping.
+Keep the cursor on an ordinary cell and put fractional cells in the next.
 Omit the count if padding to the painted edge would add a row."
   (let ((inhibit-read-only t))
     (ignore-errors
       (let* ((height (face-attribute 'romacs-ui-muted :height nil 'default))
              (paint (string-pixel-width text (current-buffer)))
              (space (if face-remapping-alist (string-pixel-width " " (current-buffer)) column))
-             (gap (/ (- width column paint) space))
+             (pixels (- width column paint))
+             (gap (/ pixels space))
              (composition-function-table nil))
-        (and (or (eq height 'unspecified) (<= height (face-attribute 'default :height)))
-             (> paint 0) (>= gap 2) (< (+ (string-width text) gap) (/ width column)) gap)))))
+        (when (and (or (eq height 'unspecified) (<= height (face-attribute 'default :height)))
+                   (> paint 0) (>= gap 2) (< (+ (string-width text) gap) (/ width column)))
+          (let ((pad (make-string gap ?\s)) (extra (% pixels space)))
+            (put-text-property 0 1 'cursor t pad)
+            (when (> extra 0)
+              (put-text-property 1 2 'display `(space :width (,(+ space extra))) pad))
+            pad))))))
 
 (defun romacs-complete--count-suffix ()
   "The count on the first input line, unless it would crowd the input or
@@ -188,7 +194,7 @@ Point is at the line's end.  Include the icon indent and depth indicator."
                   (line (apply #'concat parts))
                   ((not (string-match-p "[\n\t]" line)))
                   (gap (romacs-complete--count-gap line width column)))
-        (concat (propertize " " 'cursor t) (make-string (1- gap) ?\s) count)))))
+        (concat gap count)))))
 
 (defun romacs-complete--align-count (indent)
   "Show INDENT before the prompt and the count after the first input line."
