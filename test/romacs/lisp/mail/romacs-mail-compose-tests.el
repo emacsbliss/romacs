@@ -4,7 +4,7 @@
 (require 'ert)
 (require 'ert-x)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-e2e-tests))
+  (require 'romacs-mail-daemon-test-support))
 (require 'romacs-mail-show)
 (require 'romacs-mail-send)
 (require 'romacs-agent-mail-compose)

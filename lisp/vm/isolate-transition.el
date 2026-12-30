@@ -35,7 +35,8 @@ the order the edge (`romacs--isolate-run') carries them out."
           ((eq name 'spent) (romacs--isolate-on-spent state))
           ;; Only a job child has a memory budget to end for.
           ((eq name 'memory)
-           (and (eq (plist-get state :role) 'job) `(retired (end nil) (settle error ,(nth 1 event)))))
+           (when (and (eq (plist-get state :role) 'job) (eq (plist-get state :phase) 'live))
+             `(retired (end nil) (settle error ,(nth 1 event)))))
           ((eq name 'orphaned) (romacs--isolate-on-orphaned (nth 1 event)))
           ((eq name 'refuse) (romacs--isolate-on-refuse state (nth 1 event) (nth 2 event)))
           ((memq name '(hello-refused world-refused)) (romacs--isolate-on-hello-refused state event))

@@ -4,7 +4,7 @@
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-e2e-tests))
+  (require 'romacs-mail-daemon-test-support))
 
 (defun romacs-mail-show-tests--hold (action)
   "Run ACTION and return the delayed show replies it requested."
