@@ -124,8 +124,8 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
     (catch 'found
       (while (re-search-forward org-link-bracket-re end t)
         (when (save-match-data
-                (equal key (romacs-link-destination
-                            (gnosis-org--raw-link (match-string-no-properties 1)))))
+                (member (romacs-link-destination (gnosis-org--raw-link (match-string-no-properties 1)))
+                        (ensure-list key)))
           (throw 'found (or (match-beginning 2) (match-beginning 1))))))))
 
 (defun gnosis-org-link-position (source key)
@@ -134,7 +134,7 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
          (root (gnosis-org--root-id ast)))
     (org-element-map ast '(link node-property)
       (lambda (element)
-        (when (and (member key (gnosis-org--element-links element))
+        (when (and (seq-intersection (ensure-list key) (gnosis-org--element-links element) #'equal)
                    (equal source (gnosis-org--enclosing-id element root)))
           (if (eq (org-element-type element) 'node-property)
               (gnosis-org--property-link-position element key)

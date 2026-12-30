@@ -61,20 +61,35 @@
               ((not (string-empty-p label))))
     (truncate-string-to-width label 60 nil nil "...")))
 
-(defun gnosis-card-collection ()
+(declare-function gnosis-review-snapshot "gnosis-review" (&optional buffer))
+(declare-function gnosis-review-state-database "gnosis-review" (state))
+(defvar gnosis-review-buffer-name)
+
+(defun gnosis-card-question ()
+  "The unanswered card in this collection, if a review is presenting one."
+  (when-let* (((featurep 'gnosis-review))
+              (buffer (get-buffer gnosis-review-buffer-name))
+              (state (buffer-local-value 'gnosis-review--state buffer))
+              ((eq gnosis-db (gnosis-review-state-database state)))
+              (snapshot (gnosis-review-snapshot buffer))
+              ((equal (plist-get snapshot :state) "question")))
+    (plist-get snapshot :thema-id)))
+
+(defun gnosis-card-collection (&optional quiet)
   "Return the Gnosis connection for a read-only query, creating no collection.
 Signal `user-error' when no connection is open and `gnosis-dir' holds no
-database yet."
-  (unless (gnosis-sqlite-live-p gnosis-db)
-    (let ((file (expand-file-name "gnosis.db" gnosis-dir)))
-      (unless (and (file-regular-p file) (> (file-attribute-size (file-attributes file)) 0))
-        (user-error "No Gnosis collection in %s yet" gnosis-dir))))
-  (gnosis--ensure-db))
+database yet, or return nil if QUIET."
+  (if (or (gnosis-sqlite-live-p gnosis-db)
+          (let ((file (expand-file-name "gnosis.db" gnosis-dir)))
+            (and (file-regular-p file) (> (file-attribute-size (file-attributes file)) 0))))
+      (gnosis--ensure-db)
+    (unless quiet (user-error "No Gnosis collection in %s yet" gnosis-dir))))
 
 (defun gnosis-card-open (path)
   "Show card PATH in the current collection, without editing or reviewing."
   (let ((id (gnosis-card-id path)))
     (gnosis-card-collection)
+    (when (equal id (gnosis-card-question)) (user-error "Answer the card in review first"))
     (unless (gnosis-get 'id 'themata `(= id ,id))
       (user-error "No card %s in this collection" path))
     (let ((text (with-temp-buffer

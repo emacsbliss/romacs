@@ -494,7 +494,9 @@ A file is none of that: a part is asked for by `library--linked-part'."
                    (and (equal (car library--connection) library-database) (sqlitep (cdr library--connection))
                         (library-item (or (car library--item) buffer-file-name)))
                  (and library-selected-item-function (funcall library-selected-item-function))))
-         (id (plist-get item :id))
+         ;; Folder parts open in the media player, never at a document page.
+         (id (unless (and reading item (directory-name-p (plist-get item :path)))
+               (plist-get item :id)))
          (page (and reading id (documents-current-page))))
     (when id
       (cons (library--citation id (if page (format "page=%d" page)

@@ -10,6 +10,7 @@
 (require 'gnosis-links)
 (require 'gnosis-nodes)
 (require 'gnosis-card)
+(require 'gnosis-cloze)
 (require 'library-query)
 
 (defun gnosis-backlinks--text (text)
@@ -20,13 +21,15 @@
                              (or text "") t t)))
 
 (defun gnosis-backlinks--rows (key)
-  "Return (ID TITLE FILE) for each source of KEY.  Card IDs are integers."
-  (pcase-let ((`(,notes . ,cards) (gnosis-link-sources key)))
+  "Return (ID TITLE FILE [LEVEL]) for each source of KEY.  Card IDs are integers."
+  (pcase-let ((`(,notes . ,cards) (gnosis-link-sources key))
+              (question (gnosis-card-question)))
     (append
-     (gnosis-sqlite-select-batch gnosis-db "SELECT id, title, file FROM nodes WHERE id IN (%s)" notes)
+     (gnosis-sqlite-select-batch gnosis-db "SELECT id, title, file, level FROM nodes WHERE id IN (%s)" notes)
      (cl-loop for (id text) in (gnosis-sqlite-select-batch
                                 gnosis-db "SELECT id, keimenon FROM themata WHERE id IN (%s)" cards)
-              for title = (gnosis-backlinks--text text)
+              for title = (if (equal id question) "Card in review"
+                            (gnosis-backlinks--text (gnosis-cloze-remove-tags text)))
               collect (list id (if (string-empty-p title) "Card"
                                  (truncate-string-to-width title 60 nil nil "…")) "Card")))))
 
@@ -36,78 +39,138 @@
       (gnosis-org-bracket-position key (point-min) (point-max))
     (gnosis-org-link-position id key)))
 
-(defun gnosis-backlinks--lead (before)
-  "Keep a few words from BEFORE, leaving the citation in view."
-  (cond ((string-match-p "\\`\\*+ " before) "Heading")
-        ((string-match-p "\\`[ \t]*:[^ \t:]+:" before) "Property")
-        (t (let ((text (gnosis-backlinks--text before)))
-             (if (<= (string-width text) 14) text
-               (let ((space (string-search " " text (max 0 (- (length text) 14)))))
-                 (if space (concat "… " (substring text (1+ space))) "…")))))))
+(defun gnosis-backlinks--fit (before label after width)
+  "Keep LABEL whole before spending WIDTH on surrounding words."
+  (let* ((cite (propertize (truncate-string-to-width label width nil nil "…") 'face 'default))
+         (room (- width (string-width cite)))
+         (left (reverse (split-string before nil t)))
+         (right (split-string after nil t))
+         (balance 0) prefix suffix)
+    ;; Grow from the citation, reserving an ellipsis for each unfinished edge.
+    (while (and (> room 0) (or left right))
+      (let* ((back (and left (or (not right) (<= balance 0))))
+             (words (if back left right))
+             (word (if back (concat (car words) " ") (concat " " (car words))))
+             (spare (- room (if (if back right left) 1 0)))
+             (fits (<= (+ (string-width word) (if (cdr words) 1 0)) spare))
+             (piece (cond (fits word) ((>= spare 2) (if back "… " " …")) (t "…")))
+             (cost (string-width piece)))
+        (cl-decf room cost)
+        (if back (progn (push piece prefix) (cl-incf balance cost) (setq left (and fits (cdr left))))
+          (push piece suffix) (cl-decf balance cost) (setq right (and fits (cdr right))))))
+    (concat (apply #'concat prefix) cite (apply #'concat (nreverse suffix)))))
 
-(defun gnosis-backlinks--context (pos)
-  "Show the link at POS in its sentence, heading or property."
-  (goto-char pos)
-  (if-let* ((span (org-in-regexp org-link-any-re nil t)))
-      (let* ((label (or (match-string-no-properties 3) "Link"))
-             (tail (buffer-substring-no-properties (cdr span) (pos-eol)))
-             (lead (gnosis-backlinks--lead (buffer-substring-no-properties (pos-bol) (car span)))))
-        (concat lead (unless (string-empty-p lead) " ")
-                (propertize (string-clean-whitespace label) 'face 'link)
-                (and (string-match-p "\\`[ \t]" tail) " ")
-                (gnosis-backlinks--text tail)))
-    (gnosis-backlinks--text (buffer-substring-no-properties (pos-bol) (pos-eol)))))
+(defun gnosis-backlinks--sentence (before label after width)
+  "Keep punctuation touching LABEL in the excerpt of WIDTH columns."
+  (let* ((end (if (string-match "\\`[.,!?:;…)]+" after) (match-end 0) 0))
+         (text (concat label (substring after 0 end))))
+    (gnosis-backlinks--fit (gnosis-backlinks--text before)
+                           (if (<= (string-width text) width) text label)
+                           (gnosis-backlinks--text (substring after end)) width)))
 
-(defun gnosis-backlinks--line (id key)
-  "Return the cited line in the current buffer, or the implicit parent link."
+(defun gnosis-backlinks--context (pos width)
+  "Read bounded context around POS, including wrapped descriptions."
+  (save-restriction
+    (narrow-to-region (max (point-min) (- pos 512)) (min (point-max) (+ pos 2048)))
+    (goto-char pos)
+    (if-let* ((span (org-in-regexp org-link-any-re 4 t)))
+        (let* ((label (string-clean-whitespace (or (match-string-no-properties 3) "Link")))
+               (before (buffer-substring-no-properties (pos-bol) (car span)))
+               (after (progn (goto-char (cdr span)) (buffer-substring-no-properties (point) (pos-eol)))))
+          (cond ((string-match-p "\\`\\*+ " before) "in heading")
+                ((string-match-p "\\`[ \t]*:[^ \t:]+:" before)
+                 (let ((tag (if (<= (+ 11 (string-width label)) width) "property · " "prop. ")))
+                   (concat (and (<= (+ (length tag) (string-width label)) width) tag)
+                           (gnosis-backlinks--fit "" label "" width))))
+                (t (gnosis-backlinks--sentence before label after width))))
+      "Citation unavailable")))
+
+(defun gnosis-backlinks--parent-p (id key)
+  "Is the implicit parent of ID one of the requested destinations?"
+  (when-let* ((pos (org-find-entry-with-id id)))
+    (goto-char pos)
+    (unless (org-before-first-heading-p)
+      (unless (org-up-heading-safe) (goto-char (point-min)))
+      (when-let* ((parent (gnosis-org-get-id)))
+        (member (romacs-link-node-key parent) (ensure-list key))))))
+
+(defun gnosis-backlinks--line (id key width)
+  "Describe the citation in source ID, distinguishing removed and implicit links."
   (if-let* ((pos (gnosis-backlinks--position id key)))
-      (gnosis-backlinks--context pos)
-    (if (integerp id) "Citation unavailable" "Parent heading")))
+      (gnosis-backlinks--context pos width)
+    (if (and (stringp id) (gnosis-backlinks--parent-p id key)) "Parent heading" "link removed")))
 
-(defun gnosis-backlinks--excerpt (row key)
-  "Read only this visible ROW for destination KEY, preferring live text."
-  (pcase-let ((`(,id ,_ ,file) row))
+(defconst gnosis-backlinks--preview-limit (* 128 1024)
+  "Skip whole-note Org parsing above this size for a visible row.")
+
+(defun gnosis-backlinks--excerpt (row key &optional room)
+  "Read only this visible ROW for KEY, preferring live text, within ROOM columns."
+  (pcase-let ((`(,id ,_ ,file . ,_) row) (width (or room 60)))
     (if (integerp id)
-        (with-temp-buffer
-          (pcase-let ((`(,prompt ,extra)
-                       (car (gnosis-sqlite-select
-                             gnosis-db "SELECT keimenon, parathema FROM themata LEFT JOIN extras USING(id) WHERE id=?"
-                             (list id)))))
-            (insert (or prompt "") "\n" (or extra "")))
-          (gnosis-backlinks--line id key))
+        (if (equal id (gnosis-card-question)) ""
+          (with-temp-buffer
+            (pcase-let ((`(,prompt ,extra)
+                         (car (gnosis-sqlite-select
+                               gnosis-db "SELECT keimenon, parathema FROM themata LEFT JOIN extras USING(id) WHERE id=?"
+                               (list id)))))
+              (insert (or prompt "") "\n" (or extra "")))
+            (gnosis-backlinks--line id key width)))
       (let* ((path (expand-file-name file gnosis-nodes-dir))
              (live (get-file-buffer path)))
         (cond (live (with-current-buffer live
-                      (org-with-wide-buffer (gnosis-backlinks--line id key))))
+                      (org-with-wide-buffer
+                       (if (> (buffer-size) gnosis-backlinks--preview-limit) ""
+                         (gnosis-backlinks--line id key width)))))
               ((string-suffix-p ".gpg" path) "Encrypted note")
+              ((not (file-readable-p path)) "Note unavailable")
+              ((> (file-attribute-size (file-attributes path)) gnosis-backlinks--preview-limit) "")
               (t (with-temp-buffer
                    (insert-file-contents path)
                    (let ((org-element-use-cache nil))
                      (delay-mode-hooks (org-mode))
-                     (gnosis-backlinks--line id key)))))))))
+                     (gnosis-backlinks--line id key width)))))))))
 
-(defun gnosis-backlinks--annotation (row key)
-  "Dim ROW's excerpt, keeping the citation of KEY distinct."
-  (let ((line (concat "  " (condition-case nil (gnosis-backlinks--excerpt row key)
-                             (file-error "Note unavailable")))))
+(defun gnosis-backlinks--annotation (row key width)
+  "Dim ROW's context while preserving the cited words' normal foreground."
+  (let* ((text (condition-case nil (gnosis-backlinks--excerpt row key width)
+                 (file-error "Note unavailable")))
+         (line (concat "  " (truncate-string-to-width text width nil nil "…"))))
     (add-face-text-property 0 (length line) 'romacs-ui-muted t line)
     line))
 
-(defun gnosis-backlinks--read (rows key)
-  "Read a source from ROWS, loading context for KEY once per visible row."
+(defun gnosis-backlinks--title (name row width)
+  "Show NAME within WIDTH, separating a heading from its ancestors in ROW."
+  (if-let* (((> (or (nth 3 row) 0) 0)) (sep (string-search ":" name)))
+      (let* ((child (substring name (1+ sep)))
+             (parent (substring name 0 sep))
+             (space (max 2 (- width 3 (string-width child)))))
+        (concat (propertize (truncate-string-to-width parent space nil nil "…") 'face 'romacs-ui-muted)
+                (propertize " › " 'face 'romacs-ui-muted) child))
+    name))
+
+(defun gnosis-backlinks--room ()
+  "Estimate usable text columns before the floating panel is first laid out."
+  (let* ((frame (frame-width))
+         (fraction (bound-and-true-p romacs-complete-center-width)))
+    (max 12 (- (if fraction (min frame (max 60 (round (* frame fraction)))) frame) 4))))
+
+(defun gnosis-backlinks--read (rows key title)
+  "Read one of ROWS citing KEY, keeping the columns fixed while filtering."
   (let* ((lookup (make-hash-table :test #'equal))
          (lines (make-hash-table :test #'equal))
          (order (make-hash-table :test #'equal))
          (names (mapcar #'car (gnosis-nodes--completion-candidates rows)))
-         (width (min 32 (/ (frame-width) 3) (apply #'max (mapcar #'string-width names))))
+         (room (gnosis-backlinks--room))
+         (width (min (/ (* 2 room) 5)
+                     (cl-loop for name in names for row in rows
+                              maximize (string-width (gnosis-backlinks--title name row room)))))
          (by-title (lambda (items)
-                     (sort items :key (lambda (name) (gethash name order)) :lessp #'string-version-lessp))))
+                     (sort items :key (lambda (name) (gethash name order)) :lessp #'string<))))
     (cl-mapc (lambda (name row)
                (puthash name row lookup)
                (puthash name (concat (if (integerp (car row)) "1 " "0 ") (library-query-fold name)) order))
              names rows)
-    ;; Ranking styles such as fzf re-sort matches after a table's sort.
-    ;; Category defaults keep the title order even as the query changes.
+    ;; Category defaults retain title order after fuzzy matching.
     (let* ((completion-category-defaults
             (cons `(gnosis-backlink (display-sort-function . ,by-title)
                                     (cycle-sort-function . ,by-title))
@@ -116,26 +179,33 @@
             (list :category 'gnosis-backlink
                   :group-function
                   (lambda (name transform)
-                    (cond (transform (truncate-string-to-width name width nil ?\s "…"))
-                          ((integerp (car (gethash name lookup))) "Cards")
-                          (t "Notes")))
+                    (let ((row (gethash name lookup)))
+                      (if transform
+                          (truncate-string-to-width (gnosis-backlinks--title name row width) width nil ?\s "…")
+                        (if (integerp (car row)) "Cards" "Notes"))))
                   :annotation-function
                   (lambda (name)
                     (or (gethash name lines)
-                        (puthash name (gnosis-backlinks--annotation (gethash name lookup) key)
+                        (puthash name (gnosis-backlinks--annotation (gethash name lookup) key (- room width 2))
                                  lines)))))
-           (choice (funcall gnosis-nodes-completing-read-func "Backlink: " names)))
+           (subject (string-clean-whitespace (or title "")))
+           (prompt (format "Links to %s: " (truncate-string-to-width
+                                           (if (string-empty-p subject) "this item" subject)
+                                           (max 4 (- room 21)) nil nil "…")))
+           (choice (funcall gnosis-nodes-completing-read-func prompt names)))
       (or (gethash choice lookup) (user-error "No backlink selected")))))
 
-(defun gnosis-backlinks (key)
-  "Visit a note or read-only card citing index KEY."
-  (gnosis-nodes-refresh)
-  (if-let* ((rows (gnosis-backlinks--rows key)))
-      (pcase-let ((`(,id ,_ ,file) (gnosis-backlinks--read rows key)))
+(defun gnosis-backlinks (key &optional title)
+  "Visit a note or read-only card citing index KEY or any key naming TITLE."
+  (if-let* ((collection (gnosis-card-collection t))
+            (rows (progn (gnosis-nodes-refresh) (gnosis-backlinks--rows key))))
+      (pcase-let ((`(,id ,_ ,file . ,_) (gnosis-backlinks--read rows key title)))
         (org-mark-ring-push)
         (if (integerp id)
             (gnosis-card-open (number-to-string id))
-          (gnosis-nodes-visit id (expand-file-name file gnosis-nodes-dir)))
+          (let ((path (expand-file-name file gnosis-nodes-dir)))
+            (gnosis-nodes-visit id (if (file-exists-p path) path
+                                     (or (gnosis-nodes-path id) (user-error "Note moved or removed"))))))
         (when-let* ((pos (gnosis-backlinks--position id key)))
           (goto-char pos)
           (org-fold-show-context 'link-search))

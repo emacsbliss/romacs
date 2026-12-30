@@ -111,6 +111,15 @@
               (target (funcall (or (romacs-link-operation type :target) #'identity) path)))
     (romacs-link-key type target)))
 
+(declare-function library-item "library-store" (id-or-path))
+
+(defun romacs-link-library-keys (id &optional file)
+  "Index keys naming Library ID and its document FILE, if any."
+  (let ((path (or file (and (featurep 'library) (plist-get (library-item id) :path)))))
+    (cons (romacs-link-key "library" id)
+          (when (and path (file-name-absolute-p path) (not (directory-name-p path)))
+            (list (romacs-link-key "gnosis-lecture" path))))))
+
 (defun romacs-link-lecture (path)
   "Decode lecture PATH into (FILE PAGE), or nil for an invalid citation."
   (when (string-match "\\`\\([0-9]+\\):\\(.+\\)\\'" path)
@@ -149,7 +158,7 @@
 
 (defun romacs-link--note ()
   "Cite the current heading or file itself, never a parent's ID."
-  (when (derived-mode-p 'org-mode)
+  (when (and (derived-mode-p 'org-mode) (not (bound-and-true-p gnosis-card--citation)))
     (save-excursion
       (save-restriction
         (widen)

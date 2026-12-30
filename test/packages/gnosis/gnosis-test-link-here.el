@@ -60,7 +60,8 @@
       (setq library--connection nil)
       (should (string-prefix-p "docview:" (car (romacs-link-here))))
       (should-not library--connection)
-      (gnosis-test-link--copy "library:book::page=5" "Example, p. 5"))
+      (gnosis-test-link--copy "library:book::page=5" "Example, p. 5")
+      (should (caar (library--select "SELECT digest FROM items WHERE id='book'"))))
     (with-temp-buffer
       (gnosis-model-explore-mode)
       (setq gnosis-model-explore--state '(:resource "bones" :highlight ("ulna")
@@ -70,7 +71,9 @@
 (ert-deftest gnosis-link-copy-review-does-not-give-away-the-card ()
   (gnosis-test-with-db
     (save-window-excursion
-      (let ((id (gnosis-test--add-basic-thema "A revealing prompt" "Secret" nil nil 42)))
+      (let ((id (gnosis-add-thema-fields "basic" "A revealing prompt" nil '("Secret")
+                                         "* Header\n:PROPERTIES:\n:ID: inner\n:END:\nInside"
+                                         nil 0 nil nil 42)))
         (with-current-buffer (gnosis-review--setup-buffer (list id))
           (unwind-protect (gnosis-test-link--copy "card:42" "Card in review")
             (kill-buffer)))
@@ -84,6 +87,8 @@
           (yank)
           (goto-char 2)
           (org-open-at-point)
+          (search-forward "Inside")
+          (should (equal (org-entry-get nil "ID") "inner"))
           (unwind-protect (gnosis-test-link--copy "card:42" "A revealing prompt")
             (kill-buffer)))))))
 
@@ -138,11 +143,11 @@
                 (let* ((display (funcall prop 'group-function))
                        (first (concat (funcall display "Ήχος" t) line))
                        (second (concat (funcall display "Ήχος:Θόρυβος" t) other)))
-                  (should (= (string-search "…" first) (string-search "Heading" second)
-                             (+ 2 (string-width "Ήχος:Θόρυβος")))))
-                (should (string-search "Heading" other))
-                (should (string-search "Property" (funcall annotate "Δάσος")))
-                (should (memq 'link (ensure-list (get-text-property (string-search "the echo" line) 'face line))))
+                  (should (= (string-search "…" first) (string-search "in heading" second)
+                             (+ 2 (string-width "Ήχος › Θόρυβος")))))
+                (should-not (string-search "Θόρυβος" other))
+                (should (string-search "property · the echo" (funcall annotate "Δάσος")))
+                (should (memq 'default (ensure-list (get-text-property (string-search "the echo" line) 'face line))))
                 (should (eq (get-text-property (string-search "…" line) 'face line) 'romacs-ui-muted))
                 (throw 'read t)))))
       (with-temp-file file
@@ -153,6 +158,126 @@
         (insert ":PROPERTIES:\n:ID: woods\n:SOURCE: " link "\n:END:\n#+title: Δάσος\n"))
       (gnosis-add-thema-fields "basic" "A card" nil '("Echo") link nil 0 '("echo") nil 18)
       (should (catch 'read (gnosis-backlinks "echo") nil)))))
+
+(ert-deftest gnosis-link-backlinks-use-enclosing-id-without-writing ()
+  (gnosis-test-with-db
+    (let ((gnosis-nodes-dir gnosis-dir)
+          (gnosis-nodes-completing-read-func (lambda (_ choices) (throw 'read choices))))
+      (with-temp-file (expand-file-name "source.org" gnosis-dir)
+        (insert ":PROPERTIES:\n:ID: source\n:END:\n#+title: Source\n[[id:outer][Topic]]"))
+      (with-temp-buffer
+        (org-mode)
+        (insert "* Topic\n:PROPERTIES:\n:ID: outer\n:END:\n** Details\nDetails here")
+        (setq buffer-read-only t)
+        (should (equal (catch 'read (gnosis-nodes-visit-backlinks)) '("Source")))
+        (should-not (org-entry-get nil "ID"))))))
+
+(ert-deftest gnosis-link-backlinks-without-collection ()
+  (let ((gnosis-dir (make-temp-file "empty-gnosis" t)) (gnosis-db nil))
+    (unwind-protect
+        (progn (gnosis-backlinks "outside")
+               (should-not (file-exists-p (expand-file-name "gnosis.db" gnosis-dir))))
+      (when gnosis-db (gnosis-sqlite-close gnosis-db))
+      (delete-directory gnosis-dir t))))
+
+(ert-deftest gnosis-link-markdown-pastes-unbalanced-titles-and-paths ()
+  (let ((link "docview:/tmp/book <draft>.pdf::3"))
+    (dolist (title '("With [unclosed" "See [a](b) now" "Backslash\\" "An <https://example.org>"))
+      (with-temp-buffer
+        (romacs-markdown-mode)
+        (romacs-link--yank (cons link title))
+        (should (equal link (nth 3 (romacs-markdown-link-at 2))))))))
+
+(ert-deftest gnosis-link-backlinks-merge-both-document-names ()
+  (gnosis-test-with-db
+    (with-temp-buffer
+      (setq major-mode 'documents-mode buffer-file-name (expand-file-name "example.pdf" gnosis-dir)
+            documents--pending '(5 . 24))
+      (let* ((lecture (concat "gnosis-lecture:" buffer-file-name))
+             (text (format "[[gnosis-lecture:3:%s][Lecture]]" buffer-file-name))
+             (gnosis-nodes-completing-read-func
+              (lambda (_ choices)
+                (should (equal (sort choices #'string<) '("Both" "Page")))
+                (let ((line (funcall (plist-get completion-extra-properties :annotation-function) "Page")))
+                  (should (string-search "Lecture" line)))
+                (throw 'read t))))
+        (sqlite-execute (library--database)
+                        "INSERT INTO items(path,id,words,title,type) VALUES (?,'book','example','Example','book')"
+                        (list buffer-file-name))
+        (gnosis-add-thema-fields "basic" "Page" nil '("One") text nil 0 (list lecture) nil 80)
+        (gnosis-add-thema-fields "basic" "Both" nil '("Two") (concat text " [[library:book][Book]]")
+                                 nil 0 (list lecture "library:book") nil 81)
+        (should (catch 'read (romacs-link-backlinks) nil))
+        (should (equal (sort (plist-get (gnosis-source-backlinks "book") :themata) #'<) '(80 81)))))))
+
+(ert-deftest gnosis-link-backlinks-use-wrapped-live-text-once ()
+  (gnosis-test-with-db
+    (let* ((gnosis-nodes-dir gnosis-dir)
+           (file (expand-file-name "source.org" gnosis-dir))
+           (gnosis-nodes-completing-read-func
+            (lambda (_ choices)
+              (let* ((annotate (plist-get completion-extra-properties :annotation-function))
+                     (line (funcall annotate (car choices))))
+                (should (string-search "first line second line" line))
+                (should-not (string-search "id:" line))
+                (should (eq line (funcall annotate (car choices))))
+                (throw 'read t)))))
+      (with-temp-file file
+        (insert ":PROPERTIES:\n:ID: source\n:END:\n#+title: Source\nSee [[id:dest][Original]]."))
+      (with-current-buffer (find-file-noselect file)
+        (unwind-protect
+            (progn
+              (goto-char (point-min)) (search-forward "Original") (replace-match "first line\nsecond line" t)
+              (should (catch 'read (gnosis-backlinks "dest") nil))
+              (delete-region (pos-bol 0) (point-max))
+              (should (equal (gnosis-backlinks--excerpt '("source" "Source" "source.org") "dest") "link removed")))
+          (set-buffer-modified-p nil)
+          (kill-buffer)))
+      (should (equal (gnosis-backlinks--excerpt '("locked" "Secret" "locked.org.gpg") "dest")
+                     "Encrypted note")))))
+
+(ert-deftest gnosis-link-backlinks-protect-the-unanswered-card ()
+  (gnosis-test-with-db
+    (gnosis-add-thema-fields "basic" "Secret {{c1::Athens}}" nil '("Athens") "[[id:city][Athens]]"
+                             nil 0 '("city") nil 77)
+    (should (equal (cadar (gnosis-backlinks--rows "city")) "Secret Athens"))
+    (save-window-excursion
+      (with-current-buffer (gnosis-review--setup-buffer '(77))
+        (unwind-protect
+            (let* ((gnosis-review--running (gnosis-review-state-session-id gnosis-review--state))
+                   (row (car (gnosis-backlinks--rows "city"))))
+              (should (equal (cadr row) "Card in review"))
+              (should (string-empty-p (gnosis-backlinks--excerpt row "city")))
+              (should-error (gnosis-card-open "77") :type 'user-error))
+          (kill-buffer))))))
+
+(ert-deftest gnosis-link-backlinks-follow-a-file-moved-during-selection ()
+  (gnosis-test-with-db
+    (save-window-excursion
+      (let* ((gnosis-nodes-dir gnosis-dir)
+             (old (expand-file-name "old.org" gnosis-dir))
+             (new (expand-file-name "new.org" gnosis-dir))
+             (gnosis-nodes-completing-read-func
+              (lambda (_ choices) (rename-file old new) (car choices))))
+        (with-temp-file old
+          (insert ":PROPERTIES:\n:ID: source\n:END:\n#+title: Source\nSee [[id:dest][Target]]."))
+        (gnosis-backlinks "dest")
+        (unwind-protect
+            (progn (should (equal new buffer-file-name)) (should (looking-at "Target")))
+          (kill-buffer))))))
+
+(ert-deftest gnosis-link-backlinks-bound-preview-work ()
+  (gnosis-test-with-db
+    (let ((gnosis-nodes-dir gnosis-dir) (row '("long" "Long" "long.org")))
+      (with-temp-file (expand-file-name "long.org" gnosis-dir)
+        (insert ":PROPERTIES:\n:ID: long\n:END:\n#+title: Long\n"
+                (make-string 25000 ?a) " [[id:dest][The whole phrase]] " (make-string 25000 ?b)))
+      (let ((line (gnosis-backlinks--excerpt row "dest" 20)))
+        (should (<= (string-width line) 20))
+        (should (string-search "The whole phrase" line)))
+      (with-temp-file (expand-file-name "long.org" gnosis-dir)
+        (insert (make-string 200000 ?x)))
+      (should (string-empty-p (gnosis-backlinks--excerpt row "dest"))))))
 
 (provide 'gnosis-test-link-here)
 ;;; gnosis-test-link-here.el ends here
