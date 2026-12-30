@@ -62,17 +62,25 @@
     (should (eq (get-text-property 1 'wrap-prefix) (get-text-property 7 'wrap-prefix)))))
 
 (ert-deftest visual-wrap-leaves-lines-with-a-prefix-of-their-own ()
-  "A line's `line-prefix' and `wrap-prefix' are one owner's, and ours never
-leave with copied text."
+  "A prefix someone else gave a line stays theirs, shown or copied, with a
+`line-prefix' or without.  Ours never leave with copied text."
   (with-temp-buffer
-    (insert "- ours\n" (propertize "- theirs\n" 'line-prefix "  " 'wrap-prefix "    "))
+    (insert "- ours\n" (propertize "- theirs\n" 'wrap-prefix "    ")
+            (propertize "- card\n" 'line-prefix "  "))
     (visual-wrap-prefix-mode 1)
     (jit-lock-fontify-now (point-min) (point-max))
     (should (get-text-property 1 'wrap-prefix))
     (should (equal (get-text-property 8 'wrap-prefix) "    "))
+    (should-not (get-text-property 17 'wrap-prefix))
     (let ((copied (filter-buffer-substring (point-min) (point-max))))
       (should-not (get-text-property 0 'wrap-prefix copied))
       (should (equal (get-text-property 7 'wrap-prefix copied) "    ")))
+    ;; One given to a line of ours takes its place.
+    (put-text-property 1 7 'wrap-prefix "> ")
+    (visual-wrap-prefix-function 1 7)
+    (should (equal (get-text-property 1 'wrap-prefix) "> "))
+    (put-text-property 1 7 'wrap-prefix nil)
+    (visual-wrap-prefix-function 1 7)
     (visual-wrap-prefix-mode -1)
     (should-not (get-text-property 1 'wrap-prefix))
     (should (equal (get-text-property 8 'wrap-prefix) "    "))

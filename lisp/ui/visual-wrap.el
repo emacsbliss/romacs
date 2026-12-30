@@ -158,27 +158,32 @@ Redisplay reads a prefix once however many lines have it, by `eq'.")
 
 (defun visual-wrap--apply-to-line ()
   "Apply visual-wrapping properties to the logical line starting at point."
+  (when-let* (((not (text-property-not-all (point) (pos-eol) 'wrap-prefix nil)))
+              ((not (get-text-property (point) 'line-prefix)))
+              (prefix (visual-wrap--line-prefix)))
+    (add-text-properties (point) (pos-eol) `(wrap-prefix ,prefix visual-wrap--ours ,prefix))))
+
+(defun visual-wrap--line-prefix ()
+  "The `wrap-prefix' for the line starting at point, or nil for none."
   (when-let* ((first-line-prefix (funcall (or visual-wrap-line-prefix-function
                                               #'fill-match-adaptive-prefix)))
               (next-line-prefix (visual-wrap--content-prefix
                                  first-line-prefix)))
-    (put-text-property
-     (point) (pos-eol) 'wrap-prefix
-     (if (numberp next-line-prefix)
-         ;; Whitespace continuation: use a mixed-unit `:align-to' that
-         ;; combines the pixel width from `visual-wrap--content-prefix'
-         ;; with `visual-wrap-extra-indent' specified by the user in
-         ;; canonical character widths.  The display engine resolves
-         ;; each unit per the active frame and sums them.  If a large
-         ;; negative `visual-wrap-extra-indent' makes the sum negative,
-         ;; the display engine clamps the stretch width to zero
-         ;; (xdisp.c), so the continuation starts at the left margin.
-         (let ((space `(space :align-to (+ (,next-line-prefix)
-                                           (,visual-wrap-extra-indent . width)))))
-           (with-memoization (gethash space visual-wrap--spaces) space))
-       ;; String prefix (e.g. `> ', `;;; '): adjust for extra
-       ;; indent in characters, then use the string directly.
-       (visual-wrap--adjust-prefix next-line-prefix)))))
+    (if (numberp next-line-prefix)
+        ;; Whitespace continuation: use a mixed-unit `:align-to' that
+        ;; combines the pixel width from `visual-wrap--content-prefix'
+        ;; with `visual-wrap-extra-indent' specified by the user in
+        ;; canonical character widths.  The display engine resolves
+        ;; each unit per the active frame and sums them.  If a large
+        ;; negative `visual-wrap-extra-indent' makes the sum negative,
+        ;; the display engine clamps the stretch width to zero
+        ;; (xdisp.c), so the continuation starts at the left margin.
+        (let ((space `(space :align-to (+ (,next-line-prefix)
+                                          (,visual-wrap-extra-indent . width)))))
+          (with-memoization (gethash space visual-wrap--spaces) space))
+      ;; String prefix (e.g. `> ', `;;; '): adjust for extra
+      ;; indent in characters, then use the string directly.
+      (visual-wrap--adjust-prefix next-line-prefix))))
 
 (defun visual-wrap--content-prefix (prefix)
   "Get the next-line prefix for the specified first-line PREFIX.
@@ -234,15 +239,26 @@ by `visual-wrap-extra-indent'."
       prefix)))
 
 (defun visual-wrap--remove-properties (start end &optional string)
-  "Remove visual wrapping text properties from START to END.
-They are the current buffer's, or STRING's.  Text with a `line-prefix' has
-the `wrap-prefix' of whoever gave it that (`org-indent-mode', a box of
-code), and keeps it."
-  (while (< start end)
-    (let ((next (next-single-property-change start 'line-prefix string end)))
-      (unless (get-text-property start 'line-prefix string)
+  "Remove the prefixes we gave the text from START to END.
+It is the current buffer's, or STRING's.  A `wrap-prefix' of anyone else
+\(`org-indent-mode', a box of code) stays."
+  (while (setq start (text-property-not-all start end 'visual-wrap--ours nil string))
+    (let ((next (min (next-single-property-change start 'visual-wrap--ours string end)
+                     (next-single-property-change start 'wrap-prefix string end))))
+      (when (eq (get-text-property start 'visual-wrap--ours string)
+                (get-text-property start 'wrap-prefix string))
         (remove-text-properties start next '(wrap-prefix nil) string))
+      (remove-text-properties start next '(visual-wrap--ours nil) string)
       (setq start next))))
+
+(defun visual-wrap--shared-p ()
+  "Whether another buffer with this one's text shows it wrapped too."
+  (let ((text (or (buffer-base-buffer) (current-buffer))))
+    (seq-some (lambda (buffer)
+                (and (not (eq buffer (current-buffer)))
+                     (eq (or (buffer-base-buffer buffer) buffer) text)
+                     (buffer-local-value 'visual-wrap-prefix-mode buffer)))
+              (buffer-list))))
 
 (defun visual-wrap--remove-from-string (string)
   "STRING, copied from a buffer that shows it wrapped, without our prefixes."
@@ -269,8 +285,7 @@ code), and keeps it."
         ;; If so, we can apply our visual wrapping properties to this
         ;; line and continue to the next line.
         (progn
-          (unless (get-text-property (point) 'line-prefix)
-            (visual-wrap--apply-to-line))
+          (visual-wrap--apply-to-line)
           (forward-line))
       ;; Otherwise, skip ahead until the end of any unsafe display
       ;; properties.  NOTE: We do this out of an abundance of caution to
@@ -313,10 +328,11 @@ To enable this minor mode across all buffers, enable
     (remove-function (local 'filter-buffer-substring-function)
                      #'visual-wrap--remove-from-string)
     (remove-hook 'text-scale-mode-hook #'jit-lock-refontify t)
-    (with-silent-modifications
-      (save-restriction
-        (widen)
-        (visual-wrap--remove-properties (point-min) (point-max))))))
+    (unless (visual-wrap--shared-p)
+      (with-silent-modifications
+        (save-restriction
+          (widen)
+          (visual-wrap--remove-properties (point-min) (point-max)))))))
 
 ;;;###autoload
 (define-globalized-minor-mode global-visual-wrap-prefix-mode
