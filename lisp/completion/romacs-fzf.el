@@ -75,10 +75,9 @@ environment variable's name."
 
 (defun romacs-fzf--filter (prefix query case table pred)
   "Match QUERY against TABLE, testing live Elisp bindings only for hits.
-The ordinary obarray has no local shorthand aliases.  These two tests
-are pure, so filtering after ranking preserves the relative order."
-  (if (and romacs-fzf-source (eq table obarray) (equal prefix "") (not (string-empty-p query))
-           (memq pred '(elisp--shorthand-aware-fboundp elisp--shorthand-aware-boundp)))
+For a selective query a pure predicate can run after ranking."
+  (if (and romacs-fzf-source (eq table obarray) (equal prefix "") (> (length query) 1)
+           (symbolp pred) (get pred 'romacs-completion-pure))
       (seq-filter (lambda (name) (funcall pred (intern-soft name table)))
                   (romacs-fzf--filter-list prefix query case table nil))
     (romacs-fzf--filter-list prefix query case table pred)))

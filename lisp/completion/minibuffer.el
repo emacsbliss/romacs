@@ -2877,6 +2877,7 @@ has been requested by the completion table."
 (defun minibuffer-completion-help (&optional start end)
   "Display a list of possible completions of the current minibuffer contents."
   (interactive)
+  (when (bound-and-true-p romacs-capf--source) (completion-in-region-mode -1))
   (message "Making completion list...")
   (let* ((start (or start (minibuffer--completion-prompt-end)))
          (end (or end (point-max)))
@@ -3142,6 +3143,9 @@ The arguments and expected return value are as specified for
 `completion-in-region'.")
 
 (defvar completion-in-region--data nil)
+(defconst completion-in-region--capf (make-symbol "capf"))
+(declare-function romacs-capf--refresh "romacs-complete-at-point" (fresh))
+(declare-function romacs-capf--close "romacs-complete-at-point" ())
 
 (defvar completion-in-region-mode-predicate nil
   "Predicate to tell `completion-in-region-mode' when to exit.
@@ -3171,23 +3175,23 @@ if there was no valid completion, else t."
   :type 'boolean
   :version "22.1")
 
+(defun completion-in-region--start (start end table pred)
+  (when (bound-and-true-p romacs-capf--source) (completion-in-region-mode -1))
+  (setq completion-in-region--data
+        (list (if (markerp start) start (copy-marker start)) (copy-marker end t) table pred))
+  (completion-in-region-mode 1))
+
 (defun completion--in-region (start end collection &optional predicate)
   "Default function to use for `completion-in-region-function'.
 Its arguments and return value are as specified for `completion-in-region'.
 Also respects the obsolete wrapper hook `completion-in-region-functions'.
 \(See `with-wrapper-hook' for details about wrapper hooks.)"
   (subr--with-wrapper-hook-no-warnings
-      ;; FIXME: Maybe we should use this hook to provide a "display
-      ;; completions" operation as well.
       completion-in-region-functions (start end collection predicate)
     (let ((minibuffer-completion-table collection)
           (minibuffer-completion-predicate predicate))
       (when completion-in-region-mode-predicate
-        (when (bound-and-true-p romacs-capf--source) (completion-in-region-mode -1))
-        (setq completion-in-region--data
-	      `(,(if (markerp start) start (copy-marker start))
-                ,(copy-marker end t) ,collection ,predicate))
-        (completion-in-region-mode 1))
+        (completion-in-region--start start end collection predicate))
       (completion--in-region-1 start end))))
 
 (defvar-keymap completion-in-region-mode-map
@@ -3205,21 +3209,24 @@ Also respects the obsolete wrapper hook `completion-in-region-functions'.
   "M-<down>" #'minibuffer-next-completion
   "M-RET"    #'minibuffer-choose-completion)
 
-;; It is difficult to know when to exit completion-in-region-mode (i.e. hide
-;; the *Completions*).  Here's how previous packages did it:
-;; - lisp-mode: never.
-;; - comint: only do it if you hit SPC at the right time.
-;; - pcomplete: pop it down on SPC or after some time-delay.
-;; - semantic: use a post-command-hook check similar to this one.
 (defun completion-in-region--postch ()
   (let* ((data completion-in-region--data)
-         (source (and data (marker-buffer (car data)))))
-    (unless (or (and unread-command-events (not (bound-and-true-p romacs-capf--source)))
-                (and (eq source (current-buffer))
-                     (>= (point) (car data))
-                     (<= (point) (save-excursion (goto-char (cadr data)) (line-end-position)))
-                     (funcall completion-in-region-mode--predicate)))
-      (when (and completion-in-region-mode (eq data completion-in-region--data))
+         (source (and data (marker-buffer (car data))))
+         (card (bound-and-true-p romacs-capf--source))
+         keep)
+    (unwind-protect
+        (setq keep
+              (or (and unread-command-events (not card))
+                  (and (eq source (current-buffer))
+                       (>= (point) (car data))
+                       (<= (point) (save-excursion (goto-char (cadr data)) (line-end-position)))
+                       (let* ((minibuffer-completion-table (nth 2 data))
+                              (minibuffer-completion-predicate (nth 3 data))
+                              (completion-extra-properties (and card (bound-and-true-p romacs-capf--properties)))
+                              (fresh (funcall completion-in-region-mode--predicate)))
+                         (and fresh (or (not card) (not (eq data completion-in-region--data))
+                                        (romacs-capf--refresh fresh)))))))
+      (when (and (not keep) completion-in-region-mode (eq data completion-in-region--data))
         (with-current-buffer (or source (current-buffer)) (completion-in-region-mode -1))))))
 
 (defun completion-in-region-visible-p ()
@@ -3241,11 +3248,12 @@ Also respects the obsolete wrapper hook `completion-in-region-functions'.
               minor-mode-overriding-map-alist))
   (if (null completion-in-region-mode)
       (progn
-        (unless (bound-and-true-p romacs-capf--source)
-          (remove-hook 'after-change-functions #'completions--after-change t))
         (setq completion-in-region--data nil completion-in-region-mode--predicate nil)
-        (unless (or (bound-and-true-p romacs-capf--source) (equal "*Completions*" (buffer-name (window-buffer))))
-          (minibuffer-hide-completions)))
+        (if (bound-and-true-p romacs-capf--source)
+            (romacs-capf--close)
+          (remove-hook 'after-change-functions #'completions--after-change t)
+          (unless (equal "*Completions*" (buffer-name (window-buffer)))
+            (minibuffer-hide-completions))))
     (cl-assert completion-in-region-mode-predicate)
     (setq completion-in-region-mode--predicate completion-in-region-mode-predicate)
     (add-hook 'post-command-hook #'completion-in-region--postch)
@@ -3345,6 +3353,12 @@ a completion function or god knows what else.")
             (push fun completion--capf-misbehave-funs))))
         (if res (cons fun res)))))
 
+(defun completion--field-predicate (hookfun start)
+  "Keep the region while HOOKFUN still completes the field at START."
+  (lambda ()
+    (let ((fresh (funcall hookfun)))
+      (and (car-safe fresh) (= (car fresh) start) (cons completion-in-region--capf fresh)))))
+
 (defun completion-at-point ()
   "Perform completion on the text around point.
 The completion method is determined by `completion-at-point-functions'."
@@ -3356,11 +3370,7 @@ The completion method is determined by `completion-at-point-functions'."
       (`(,hookfun . (,start ,end ,collection . ,plist))
        (unless (markerp start) (setq start (copy-marker start)))
        (let* ((completion-extra-properties plist)
-              (completion-in-region-mode-predicate
-               (lambda ()
-                 ;; We're still in the same completion field.
-                 (let ((fresh (funcall hookfun)))
-                   (and (car-safe fresh) (= (car fresh) start) (cons 'capf fresh))))))
+              (completion-in-region-mode-predicate (completion--field-predicate hookfun start)))
          (completion-in-region start end collection
                                (plist-get plist :predicate))))
       ;; Maybe completion already happened and the function returned t.
@@ -3374,7 +3384,6 @@ The completion method is determined by `completion-at-point-functions'."
   "Display the completions on the text around point.
 The completion method is determined by `completion-at-point-functions'."
   (interactive)
-  (when (bound-and-true-p romacs-capf--source) (completion-in-region-mode -1))
   (let ((res (run-hook-wrapped 'completion-at-point-functions
                                ;; Ignore misbehaving functions.
                                #'completion--capf-wrapper 'optimist)))
@@ -3386,18 +3395,8 @@ The completion method is determined by `completion-at-point-functions'."
        (let* ((minibuffer-completion-table collection)
               (minibuffer-completion-predicate (plist-get plist :predicate))
               (completion-extra-properties plist)
-              (completion-in-region-mode-predicate
-               (lambda ()
-                 ;; We're still in the same completion field.
-                 (let ((newstart (car-safe (funcall hookfun))))
-                   (and newstart (= newstart start))))))
-         ;; FIXME: We should somehow (ab)use completion-in-region-function or
-         ;; introduce a corresponding hook (plus another for word-completion,
-         ;; and another for force-completion, maybe?).
-         (setq completion-in-region--data
-               `(,start ,(copy-marker end t) ,collection
-                        ,(plist-get plist :predicate)))
-         (completion-in-region-mode 1)
+              (completion-in-region-mode-predicate (completion--field-predicate hookfun start)))
+         (completion-in-region--start start end collection minibuffer-completion-predicate)
          (when (or (not only-if-eager)
                    (completions--should-show-p (completion--field-metadata start)))
            (minibuffer-completion-help start end))))
