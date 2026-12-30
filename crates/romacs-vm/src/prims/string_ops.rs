@@ -35,14 +35,19 @@ impl PieceBuilder {
         let slice = &src_bytes[range.clone()];
         let widen = self.multibyte && !src_multibyte && !slice.is_ascii();
         if widen {
-            if let Some(props) = src_props.filter(|p| !p.is_empty()) {
+            if let Some(sliced) = src_props.map(|p| p.slice(range)).filter(|p| !p.is_empty()) {
                 let mut runs = Vec::new();
-                for (sub, set) in props.slice(range).runs().iter(0..slice.len()) {
+                let mut covered = 0usize;
+                for (sub, set) in sliced.runs().iter(0..slice.len()) {
                     let start = self.bytes.len();
-                    crate::text::append_multibyte_octets(&mut self.bytes, &slice[sub]);
+                    crate::text::append_multibyte_octets(&mut self.bytes, &slice[sub.clone()]);
+                    covered = sub.end;
                     if self.bytes.len() > start { runs.push((self.bytes.len() - start, set.clone())); }
                 }
-                self.properties.append_runs_at(at, romacs_store::Runs::from_runs(runs), props.has_uninterned_key());
+                if covered < slice.len() {
+                    crate::text::append_multibyte_octets(&mut self.bytes, &slice[covered..]);
+                }
+                self.properties.append_runs_at(at, romacs_store::Runs::from_runs(runs), sliced.has_uninterned_key());
             } else {
                 crate::text::append_multibyte_octets(&mut self.bytes, slice);
             }
@@ -375,10 +380,15 @@ fn subst_unibyte_promote(cx: &mut Leaf<'_>, string: Value, from_byte: u8, to_cod
     };
     if let Some(src_props) = string_props(cx, string).filter(|p| !p.is_empty()) {
         let mut runs = Vec::new();
+        let mut covered = 0usize;
         for (range, set) in src_props.runs().iter(0..view.bytes.len()) {
             let start = bytes.len();
-            emit(&mut bytes, &view.bytes[range]);
+            emit(&mut bytes, &view.bytes[range.clone()]);
+            covered = range.end;
             if bytes.len() > start { runs.push((bytes.len() - start, set.clone())); }
+        }
+        if covered < view.bytes.len() {
+            emit(&mut bytes, &view.bytes[covered..]);
         }
         props.append_runs_at(0, romacs_store::Runs::from_runs(runs), src_props.has_uninterned_key());
     } else {
@@ -426,6 +436,7 @@ fn subst_unibyte(cx: &mut Leaf<'_>, string: Value, from_code: u32, to_code: u32,
     if !has_hit {
         return if in_place { Ok(string) } else { clone_string_fresh(cx, string) };
     }
+    if in_place { let _ = cx.writable_object(string)?; }
     let Ok(to_byte) = u8::try_from(to_code) else {
         if in_place {
             return Err(Fault::Error("Attempt to store non-byte value into unibyte string".into()));
@@ -448,6 +459,65 @@ fn subst_unibyte(cx: &mut Leaf<'_>, string: Value, from_code: u32, to_code: u32,
     Ok(cx.concat_result(out))
 }
 
+fn subst_multibyte_with_props(
+    cx: &mut Leaf<'_>,
+    string: Value,
+    from_enc: &[u8],
+    to_enc: &[u8],
+    finder: Option<&memchr::memmem::Finder<'_>>,
+) -> Result<(Vec<u8>, StringProperties), Fault> {
+    let src_bytes = cx.string_ref(string).ok_or_else(|| Fault::Wrong("stringp", string))?.bytes.to_vec();
+    let src_props = string_props(cx, string).cloned().unwrap_or_default();
+    let mut out_bytes = Vec::with_capacity(src_bytes.len());
+    let mut runs = Vec::new();
+    let mut covered = 0usize;
+    let mut steps = Steps::default();
+    for (range, set) in src_props.runs().iter(0..src_bytes.len()) {
+        if steps.tick() { cx.native_poll()?; }
+        let start = out_bytes.len();
+        replace_bytes_in_slice(&mut out_bytes, &src_bytes[range.clone()], from_enc, to_enc, finder);
+        covered = range.end;
+        if out_bytes.len() > start { runs.push((out_bytes.len() - start, set.clone())); }
+    }
+    if covered < src_bytes.len() {
+        replace_bytes_in_slice(&mut out_bytes, &src_bytes[covered..], from_enc, to_enc, finder);
+    }
+    let mut out_props = StringProperties::default();
+    out_props.append_runs_at(0, romacs_store::Runs::from_runs(runs), src_props.has_uninterned_key());
+    Ok((out_bytes, out_props))
+}
+
+fn subst_multibyte_plain(
+    cx: &mut Leaf<'_>,
+    string: Value,
+    from_enc: &[u8],
+    to_enc: &[u8],
+    finder: Option<&memchr::memmem::Finder<'_>>,
+) -> Result<(Vec<u8>, StringProperties), Fault> {
+    let src_bytes = cx.string_ref(string).ok_or_else(|| Fault::Wrong("stringp", string))?.bytes.to_vec();
+    let mut out_bytes = Vec::with_capacity(src_bytes.len());
+    let mut at = 0;
+    let mut steps = Steps::default();
+    while at < src_bytes.len() {
+        if steps.tick() { cx.native_poll()?; }
+        let end = at.saturating_add(KERNEL_CHUNK).saturating_add(from_enc.len() - 1).min(src_bytes.len());
+        if let Some(rel) = find_pattern_in(&src_bytes[at..end], from_enc, finder) {
+            out_bytes.extend_from_slice(&src_bytes[at..at + rel]);
+            out_bytes.extend_from_slice(to_enc);
+            at += rel + from_enc.len();
+        } else if end == src_bytes.len() {
+            out_bytes.extend_from_slice(&src_bytes[at..]);
+            break;
+        } else {
+            let step = at.saturating_add(KERNEL_CHUNK);
+            out_bytes.extend_from_slice(&src_bytes[at..step]);
+            at = step;
+        }
+    }
+    let out_props = string_props(cx, string).filter(|p| !p.is_empty()).cloned().unwrap_or_default();
+    Ok((out_bytes, out_props))
+}
+
 fn subst_multibyte_build(
     cx: &mut Leaf<'_>,
     string: Value,
@@ -455,48 +525,12 @@ fn subst_multibyte_build(
     to_enc: &[u8],
 ) -> Result<LispString, Fault> {
     let finder = (from_enc.len() > 1).then(|| memchr::memmem::Finder::new(from_enc));
-    let same_width = from_enc.len() == to_enc.len();
     let has_props = string_props(cx, string).is_some_and(|p| !p.is_empty());
-    let mut out_bytes = Vec::new();
-    let mut out_props = StringProperties::default();
-    if has_props && !same_width {
-        let src_bytes = cx.string_ref(string).ok_or_else(|| Fault::Wrong("stringp", string))?.bytes.to_vec();
-        let src_props = string_props(cx, string).cloned().unwrap_or_default();
-        out_bytes.reserve(src_bytes.len());
-        let mut runs = Vec::new();
-        let mut steps = Steps::default();
-        for (range, set) in src_props.runs().iter(0..src_bytes.len()) {
-            if steps.tick() { cx.native_poll()?; }
-            let start = out_bytes.len();
-            replace_bytes_in_slice(&mut out_bytes, &src_bytes[range], from_enc, to_enc, finder.as_ref());
-            if out_bytes.len() > start { runs.push((out_bytes.len() - start, set.clone())); }
-        }
-        out_props.append_runs_at(0, romacs_store::Runs::from_runs(runs), src_props.has_uninterned_key());
+    let (out_bytes, out_props) = if has_props && from_enc.len() != to_enc.len() {
+        subst_multibyte_with_props(cx, string, from_enc, to_enc, finder.as_ref())?
     } else {
-        let src_bytes = cx.string_ref(string).ok_or_else(|| Fault::Wrong("stringp", string))?.bytes.to_vec();
-        out_bytes.reserve(src_bytes.len());
-        let mut at = 0;
-        let mut steps = Steps::default();
-        while at < src_bytes.len() {
-            if steps.tick() { cx.native_poll()?; }
-            let end = at.saturating_add(KERNEL_CHUNK).saturating_add(from_enc.len() - 1).min(src_bytes.len());
-            if let Some(rel) = find_pattern_in(&src_bytes[at..end], from_enc, finder.as_ref()) {
-                out_bytes.extend_from_slice(&src_bytes[at..at + rel]);
-                out_bytes.extend_from_slice(to_enc);
-                at += rel + from_enc.len();
-            } else if end == src_bytes.len() {
-                out_bytes.extend_from_slice(&src_bytes[at..]);
-                break;
-            } else {
-                let step = at.saturating_add(KERNEL_CHUNK);
-                out_bytes.extend_from_slice(&src_bytes[at..step]);
-                at = step;
-            }
-        }
-        if let Some(p) = string_props(cx, string).filter(|p| !p.is_empty()) {
-            out_props = p.clone();
-        }
-    }
+        subst_multibyte_plain(cx, string, from_enc, to_enc, finder.as_ref())?
+    };
     let mut out = LispString::from_bytes(out_bytes, true);
     let len = out.bytes().len();
     out.properties = out_props.into_for_len(len);

@@ -256,9 +256,22 @@ impl ReplaceState {
         if action == 0 {
             return self.emit_template_pieces(cx, out, &sub_bytes, groups);
         }
-        let mid_multi = self.in_multibyte || (self.rep_multibyte && self.template.as_ref().is_some_and(|t| {
-            t.iter().any(|p| matches!(p, RepPiece::Literal(a, b) if a < b))
-        }));
+        let (mut uses_in, mut has_lit) = (false, false);
+        if let Some(ref tpl) = self.template {
+            for &piece in tpl {
+                match piece {
+                    RepPiece::Literal(a, b) if a < b => has_lit = true,
+                    RepPiece::Whole if !sub_bytes.is_empty() => uses_in = true,
+                    RepPiece::Group(n)
+                        if groups.get(n).and_then(Option::as_ref).is_some_and(|&(a, b)| a < b) =>
+                    {
+                        uses_in = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mid_multi = (self.in_multibyte && uses_in) || (self.rep_multibyte && has_lit);
         let mut mid = PieceBuilder::new(32, mid_multi);
         self.emit_template_pieces(cx, &mut mid, &sub_bytes, groups)?;
         let mid_val = mid.finish(cx);
