@@ -122,14 +122,14 @@ prompt as SESSION's harness reads it."
   (when (plist-get request :prefix)
     (setf (romacs-agent-brief session) nil))
   ;; Commit before observers can let a result arrive.
-  (unless (and (romacs-agent--echoed-p) (not (romacs-agent--turn-under-way-p session)))
+  (when-let* ((step (romacs-agent--written-transition (romacs-agent--echoed-p) (romacs-agent--turn-under-way-p session))))
     ;; A harness event replaces this tentative opening with its own.
     (unless (plist-get (romacs-agent-driver-state session) :turn-open)
       (romacs-agent--apply-driver-state session '(:turn-open sent)))
     ;; The write can return before its echo.  A steer keeps its turn's owner.
-    (cond ((not (romacs-agent--turn-under-way-p session))
-           (setf (romacs-agent-state session) 'running
-                 (romacs-agent-answering session) answering
+    (cond ((eq step 'opens)
+           (romacs-agent--set-run-state session 'running)
+           (setf (romacs-agent-answering session) answering
                  (romacs-agent-own-turn session) (plist-get request :own))
            (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session))))
           ((romacs-agent--background-waiting-p session)
@@ -215,7 +215,7 @@ on whatever becomes of this server."
       (write-region text nil input nil 'silent))
     (set-file-modes input #o600)
     (remhash session romacs-agent--pending-stops)
-    (setf (romacs-agent-state session) 'starting)
+    (romacs-agent--set-run-state session 'starting)
     (romacs-agent--changed session)
     (setf (romacs-agent-journal-start session) (romacs-agent--journal-end session))
     (romacs-agent--owe-input session nil)
@@ -769,9 +769,9 @@ is moved."
   ;; A lost host may have left no exit record before this reset.
   (when (romacs-agent--run-cut-p session)
     (setf (romacs-agent-interrupted session) t))
-  (setf (romacs-agent-brief session) (romacs-agent--resume-brief session message)
-        (romacs-agent-state session) 'starting
-        (romacs-agent-driver-state session)
+  (setf (romacs-agent-brief session) (romacs-agent--resume-brief session message))
+  (romacs-agent--set-run-state session 'starting)
+  (setf (romacs-agent-driver-state session)
         (apply #'romacs-agent--driver-anew session (and message '(:for-message t)))
         (romacs-agent-startup-pending session) nil)
   (romacs-agent--changed session)

@@ -5,7 +5,7 @@
 (require 'cl-lib)
 (require 'mail-utils)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
-  (require 'romacs-mail-tests))
+  (require 'romacs-mail-test-support))
 
 (ert-deftest romacs-mail-tree-filter-prompt-leaves-a-command-its-match ()
   "A command that edits the text by what it matched goes on with that match."

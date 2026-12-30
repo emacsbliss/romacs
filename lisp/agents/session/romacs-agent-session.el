@@ -104,7 +104,7 @@ Interactively, open the chat without sending an initial prompt."
     (let ((prompt (and prompt (not (string-empty-p prompt)) prompt)))
       (if (romacs-agent--per-turn-p session)
           ;; No harness runs until a prompt starts a turn.
-          (progn (setf (romacs-agent-state session) 'idle)
+          (progn (romacs-agent--set-run-state session 'idle)
                  (romacs-agent--changed session)
                  (romacs-agent--manifest session nil)
                  (when prompt (romacs-agent-send session prompt)))
@@ -179,7 +179,7 @@ THREAD itself as their id."
                          (romacs-agent--attach session romacs-agent--launch-tries)))))
           (setq dir nil)
           (when (romacs-agent--per-turn-p session)
-            (setf (romacs-agent-state session) 'idle)
+            (romacs-agent--set-run-state session 'idle)
             (romacs-agent--changed session))
           session)
       ;; Failed before: no session, no request naming it, and no directory claiming one.
@@ -347,7 +347,7 @@ reads idle, and its next message resumes it."
   (prog1 (romacs-agent--stop-harness session)
     (unless (or reaped (process-live-p (romacs-agent-connection session))
                 (eq (romacs-agent-state session) 'starting))
-      (setf (romacs-agent-state session) 'ended)
+      (romacs-agent--set-run-state session 'ended)
       (romacs-agent--raise session (list :type 'status :text "stopped")))))
 
 ;;; One-shot sessions

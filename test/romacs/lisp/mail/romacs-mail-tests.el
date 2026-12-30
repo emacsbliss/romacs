@@ -8,26 +8,15 @@
 
 ;;; Code:
 
-(require 'ert)
-(require 'ert-x)
-(require 'cl-lib)
-(require 'romacs-agent-rpc)
-(require 'romacs-defaults)
-(require 'romacs-mail)
-(require 'romacs-mail-bridge)
-(require 'romacs-mail-home)
-(require 'romacs-mail-search)
-(require 'romacs-mail-show)
-(require 'romacs-mail-html)
-(require 'romacs-mail-tree)
-(require 'romacs-mail-send)
-(require 'romacs-agent-mail)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-mail-test-support))
 
 (declare-function sqlite-open "sqlite.c")
 (declare-function sqlite-execute "sqlite.c")
 (declare-function sqlite-close "sqlite.c")
 
 (defvar hl-line-overlay)
+(defvar shr-inhibit-images)
 
 ;;; Pure account expansion tests
 
@@ -165,7 +154,7 @@
 
 ;; Marking mail read renames its file, also while its body is being decoded.
 (ert-deftest romacs-mail-an-answer-has-the-headers-of-its-file-or-is-none ()
-  (ert-with-temp-directory dir
+  (ert-with-temp-directory dir :suffix "-romacs-mail"
     (let* ((path (file-name-concat dir "a:2,"))
            (msg (romacs-agent-rpc-object "mail" "x@example.org" "message_id" "x@example.org" "from" "Ann <ann@example.org>"
                                          "to" "me@example.org" "subject" "S" "body" "Text." "path" path))
@@ -185,7 +174,7 @@
 
 ;; Decoded headers are shorter than those of the file.
 (ert-deftest romacs-mail-an-answer-has-nothing-of-the-file-s-own-body ()
-  (ert-with-temp-directory dir
+  (ert-with-temp-directory dir :suffix "-romacs-mail"
     (dolist (file '(("Decoded." . "Content-Type: multipart/mixed; boundary=\"RAW\"\n\n--RAW\nContent-Type: text/plain\n\nRAW text of it.\n--RAW--\n")
                     ("Decoded." . "Content-Type: text/plain\nContent-Transfer-Encoding: base64\n\nUkFX\n")
                     ("" . "Content-Type: application/pdf\nContent-Transfer-Encoding: base64\nContent-Disposition: attachment; filename=\"RAW.pdf\"\n\nUkFX\n")
@@ -321,160 +310,6 @@
           (should (eq (romacs-mail-show--classify-sig nil "Good signature") 'good))
           (should (eq (romacs-mail-show--classify-sig nil nil) 'unknown)))
       (delete-directory tmp t))))
-
-;;; Fake daemon + SQLite fixture harness
-
-(defun romacs-mail-tests--make-db (path)
-  "Create a fixture SQLite index at PATH matching doc/mail-protocol.org."
-  (let ((db (sqlite-open path)))
-    (unwind-protect
-        (progn
-          (sqlite-execute db "pragma journal_mode=WAL")
-          (sqlite-execute
-           db
-           "create table threads (
-              id integer primary key,
-              newest integer not null,
-              subject text not null,
-              authors text not null,
-              total integer not null,
-              unread integer not null,
-              tags text not null,
-              attach integer not null)")
-          (sqlite-execute db "create index threads_newest on threads (newest desc, id asc)")
-          (sqlite-execute db "insert into threads values (1, 1764900300, 'Alpha Subject', 'Alice', 2, 1, 'inbox unread', 1)")
-          (sqlite-execute db "insert into threads values (2, 1764900200, 'Beta Subject', 'Bob', 1, 0, 'inbox flagged', 0)")
-          (sqlite-execute db "insert into threads values (3, 1764900100, 'Gamma Archive', 'Carol', 3, 0, 'archived', 0)"))
-      (sqlite-close db))))
-
-(defun romacs-mail-tests--wait (pred &optional timeout)
-  "Pump process output until PRED returns non-nil or TIMEOUT seconds elapse."
-  (let ((deadline (+ (float-time) (or timeout 3.0))))
-    (while (and (not (funcall pred)) (< (float-time) deadline))
-      (accept-process-output nil 0.02)))
-  (funcall pred))
-
-(defvar romacs-mail-tests--capabilities
-  ["client" "seen" "search" "count" "show" "part" "tag" "send" "sync" "status" "configure" "sent_copy_error"]
-  "What the fake daemon's hello says it serves.")
-
-(defmacro romacs-mail-tests--with-daemon (handler &rest body)
-  "Run BODY against a local fake daemon whose request handler is HANDLER.
-Binds `fake-db', `fake-requests', `fake-peer', `fake-send-event',
-and `fake-toasts'."
-  (declare (indent 1) (debug t))
-  `(let* ((runtime (make-temp-file "rmail" t))
-          (svc-dir (expand-file-name "romacs/services" runtime))
-          (sock (expand-file-name "mail.sock" svc-dir))
-          (fake-db (expand-file-name "index.sqlite" runtime))
-          (fake-requests nil)
-          (fake-peer nil)
-          (fake-toasts nil)
-          (fake-server nil)
-          (process-environment (append (list (concat "XDG_RUNTIME_DIR=" runtime)
-                                             (concat "XDG_DATA_HOME=" (expand-file-name "data" runtime)))
-                                       process-environment))
-          (romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"
-                                   :imap "imap.example.org" :smtp "smtp.example.org:587")))
-          (romacs-mail--conn nil)
-          (romacs-mail--was-connected nil)
-          (romacs-mail--reconnect-timer nil)
-          (romacs-mail-send--last-failed nil))
-     (make-directory svc-dir t)
-     (romacs-mail-tests--make-db fake-db)
-     (cl-letf (((symbol-function 'romacs-layer-notify)
-                (lambda (text &optional kind) (push (cons text kind) fake-toasts))))
-       (unwind-protect
-           (progn
-             (setq fake-server
-                   (make-network-process
-                    :name "fake-mail-daemon" :server t :family 'local :service sock
-                    :noquery t :coding 'no-conversion
-                    :log (lambda (_srv peer _msg)
-                           (let ((rpc (romacs-agent-rpc-make peer)))
-                             (process-put peer 'rpc rpc)
-                             (setq fake-peer rpc)
-                             (set-process-filter
-                              peer
-                              (lambda (p chunk)
-                                (let* ((r (process-get p 'rpc))
-                                       (lines (romacs-agent-rpc-lines r chunk)))
-                                  (when (listp lines)
-                                    (dolist (line lines)
-                                      (when-let* ((msg (romacs-agent-rpc-parse line)))
-                                        (let ((id (gethash "id" msg))
-                                              (method (gethash "method" msg))
-                                              (params (gethash "params" msg)))
-                                          (push (list method params id) fake-requests)
-                                          (let ((reply (funcall ,handler method params id)))
-                                            (when reply (romacs-agent-rpc-send r reply))))))))))
-                             (romacs-agent-rpc-send
-                              rpc
-                              (romacs-agent-rpc-object
-                               "hello" "romacs-mail" "version" [1 1]
-                               "capabilities" romacs-mail-tests--capabilities
-                               "max_line" 1048576 "index" fake-db))))))
-             (cl-flet ((fake-send-event (method params)
-                         (romacs-agent-rpc-send fake-peer (romacs-agent-rpc-notification method params))))
-               (ignore #'fake-send-event)
-               ,@body))
-         (romacs-mail-disconnect)
-         (when (and fake-peer (romacs-agent-rpc-live-p fake-peer))
-           (romacs-agent-rpc-close fake-peer))
-         (when (and fake-server (process-live-p fake-server))
-           (delete-process fake-server))
-         (dolist (b (buffer-list))
-           (when (or (string-prefix-p "*romacs-mail" (buffer-name b))
-                     (string-prefix-p "*Mail: " (buffer-name b))
-                     (string-prefix-p "*Message: " (buffer-name b))
-                     (string-prefix-p "*Thread: " (buffer-name b))
-                     (string-prefix-p "*Mail HTML: " (buffer-name b))
-                     (string-prefix-p "*unsent mail" (buffer-name b)))
-             (let ((kill-buffer-query-functions nil)) (kill-buffer b))))
-         (delete-directory runtime t)))))
-
-(defconst romacs-mail-tests--name-column
-  "(case subject when 'Private' then 'eve@example.org' else 'm' || (id % 27) || '@example.org' end)"
-  "The SQL column by which a fake search names the fixture's threads.
-These are m1@example.org...
-Thread 3 numbered anew, 30, keeps its name;
-the one that took its number has its own.")
-
-(defconst romacs-mail-tests--names-column (format "json_array(%s)" romacs-mail-tests--name-column)
-  "The SQL column that names every message of a fixture's thread.")
-
-(defconst romacs-mail-tests--thread-of
-  (format "select id from threads where %s = ?" romacs-mail-tests--name-column)
-  "The SQL by which a fake search finds the thread of a mail's name.")
-
-(defun romacs-mail-tests--default-handler (method params id)
-  "Standard fake daemon responder for METHOD, PARAMS, and ID."
-  (pcase method
-    ("configure" (romacs-agent-rpc-result id (romacs-agent-rpc-object)))
-    ("status"
-     (romacs-agent-rpc-result
-      id (romacs-agent-rpc-object
-          "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900300))
-          "index" (romacs-agent-rpc-object "messages" 6 "threads" 3 "indexing" :null))))
-    ("count"
-     (let ((q (gethash "query" params)))
-       (romacs-agent-rpc-result
-        id (romacs-agent-rpc-object
-            "count" (cond ((equal q "tag:inbox") 2)
-                          ((equal q "tag:unread") 1)
-                          ((equal q "*") 3)
-                          (t 0))))))
-    ("search"
-     (let ((q (gethash "query" params)))
-       (if (equal q "tag:inbox")
-           (romacs-agent-rpc-result
-            id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of
-                                        "where" "tags like ?" "args" ["%inbox%"]))
-         (romacs-agent-rpc-result
-          id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of
-                                      "where" :null "args" [])))))
-    ("tag" (romacs-agent-rpc-result id (romacs-agent-rpc-object "messages" 1)))
-    (_ (romacs-agent-rpc-result id (romacs-agent-rpc-object)))))
 
 ;;; Integration tests
 
@@ -1605,23 +1440,6 @@ the one that took its number has its own.")
 
 ;;; Thread tree
 
-(defun romacs-mail-tests--tree-row (id parent depth from tags snippet subject changed)
-  "A `tree' reply row hash table for ID under PARENT."
-  (romacs-agent-rpc-object
-   "id" id "mail" (format "m%d@example.org" id) "message_id" (format "m%d@example.org" id) "parent" (or parent :null) "depth" depth
-   "name" (car (split-string from " <")) "from" from "date" (+ 1764900000 id)
-   "tags" (vconcat tags) "snippet" snippet "subject" subject
-   "subject_changed" (if changed t :false)))
-
-(defun romacs-mail-tests--tree-rows ()
-  "A five-message thread: 1 ← (2 ← 4) (3 ← 5)."
-  (vector
-   (romacs-mail-tests--tree-row 1 nil 0 "Ann <ann@example.org>" '("inbox") "Start here." "Topic" t)
-   (romacs-mail-tests--tree-row 2 1 1 "Bo <bo@example.org>" '("inbox") "First reply." "Re: Topic" nil)
-   (romacs-mail-tests--tree-row 4 2 2 "Ann <ann@example.org>" '("inbox" "unread") "Deeper." "Re: Topic" nil)
-   (romacs-mail-tests--tree-row 3 1 1 "Cy <cy@example.org>" '("inbox" "unread" "project") "Side." "Side topic" t)
-   (romacs-mail-tests--tree-row 5 3 2 "Bo <bo@example.org>" '("inbox") "Last." "Re: Side topic" nil)))
-
 (defun romacs-mail-tests--answer-filter (rows params id)
   "The reply ID to a `filter' request with PARAMS, by the text of ROWS."
   (let ((match (romacs-mail-tree--matcher (string-join (gethash "words" params) " ") nil)))
@@ -2113,7 +1931,7 @@ detail goes, and then the keys.  No icon is read as part of a key."
 (ert-deftest romacs-mail-compose-ui-coherence ()
   "Reply buffers get Romacs Mail chrome, folded threading headers and nested quotes,
 clean Cc, and point on a dedicated blank reply line."
-  (ert-with-temp-file eml
+  (ert-with-temp-file eml :suffix "-romacs-mail"
     :text "Message-ID: <m18@example.org>\nFrom: Eli Zaretskii <eliz@gnu.org>\nTo: emacs-devel@gnu.org\nCc: Alice <a@example.org>, Bob <b@example.org>\nSubject: ELPA submission\n\n"
     (let ((romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"))))
       (save-window-excursion
@@ -2337,22 +2155,22 @@ clean Cc, and point on a dedicated blank reply line."
                                 fake-requests))))
             ;; Stepping with n in the viewer moves the hidden tree, loads the next message,
             ;; and updates the viewer's buffer name (including blank subjects -> (no subject)).
-            (should (equal (buffer-name viewer) "*Message: Topic*"))
+            (should (string-suffix-p " · Topic*" (buffer-name viewer)))
             (romacs-mail-show-next)
             (should (romacs-mail-tests--wait
                      (lambda () (with-current-buffer viewer
                                   (string-match-p "Body of 3\\." (buffer-string))))))
-            (should (equal (buffer-name viewer) "*Message: Side topic*"))
+            (should (string-suffix-p " · Side topic*" (buffer-name viewer)))
             (romacs-mail-show-next)
             (should (romacs-mail-tests--wait
                      (lambda () (with-current-buffer viewer
                                   (string-match-p "Body of 5\\." (buffer-string))))))
-            (should (equal (buffer-name viewer) "*Message: (no subject)*"))
+            (should (string-suffix-p " · (no subject)*" (buffer-name viewer)))
             (romacs-mail-show-previous)
             (should (romacs-mail-tests--wait
                      (lambda () (with-current-buffer viewer
                                   (string-match-p "Body of 3\\." (buffer-string))))))
-            (should (equal (buffer-name viewer) "*Message: Side topic*"))
+            (should (string-suffix-p " · Side topic*" (buffer-name viewer)))
             (romacs-mail-show-quit)
             (should (eq (current-buffer) tree))
             (should (equal (romacs-mail-tree--id-at-point) "m3@example.org"))
@@ -3963,7 +3781,7 @@ search again, as for changed mail, keeps the row at point."
               (should (romacs-mail-tests--wait (lambda () (= (length opened-urls) 1))))
               (let* ((html-req (cl-find "html" fake-requests :key #'car :test #'equal))
                      (params (cadr html-req))
-                     (html-buf (get-buffer "*Mail HTML: Rich Newsletter*"))
+                     (html-buf (seq-find (lambda (b) (string-match-p "\\`\\*Mail HTML: .* · Rich Newsletter\\*\\'" (buffer-name b))) (buffer-list)))
                      (first-file (with-current-buffer html-buf romacs-mail-html--temp-file)))
                 (should (equal (gethash "message" params) "m21@example.org"))
                 (should (eq (gethash "allow_scripts" params) :false))
