@@ -37,27 +37,48 @@
     (or held (ert-fail (list 'timeout what)))))
 
 (cl-defstruct (romacs-agent-dead-host-tests--run (:conc-name romacs-agent-dead-host-tests--))
-  session host dir (wakes nil) (events nil))
+  session (sessions nil) host dir (wakes nil) (events nil))
 
-(defun romacs-agent-dead-host-tests--session-timers (session)
-  "Return pending attachment, drain, or reattach timers for SESSION."
-  (and session
+(defconst romacs-agent-dead-host-tests--drain-functions
+  '(romacs-agent--reattach
+    romacs-agent--attach
+    romacs-agent--stop-when-ready
+    romacs-agent--after-stop
+    romacs-agent--finish-stop
+    romacs-agent--when-gone
+    romacs-agent--notes-connect
+    romacs-agent--settle
+    romacs-agent-settle--finish)
+  "Session retry and stop timer functions that must finish before quiescence.")
+
+(defun romacs-agent-dead-host-tests--drain-timers (sessions)
+  "Return pending retry, stop, attach, or drain timers for SESSIONS."
+  (and sessions
        (cl-loop for timer in timer-list
                 for fn = (timer--function timer)
                 for arg = (car (timer--args timer))
-                when (or (and (memq fn '(romacs-agent--reattach romacs-agent--attach))
-                              (eq arg session))
+                when (or (and (memq fn romacs-agent-dead-host-tests--drain-functions)
+                              (memq arg sessions))
                          (and (eq fn #'romacs-agent--drain-later)
                               (processp arg)
-                              (eq (process-get arg 'romacs-agent) session)))
+                              (memq (process-get arg 'romacs-agent) sessions)))
                 collect timer)))
 
-(defun romacs-agent-dead-host-tests--quiescent-p (session)
-  "Return non-nil when SESSION has no pending recovery, attach timers, or wakes."
-  (and (not (and session (eq (gethash session romacs-agent--recovering-ends) t)))
-       (not (romacs-agent-dead-host-tests--session-timers session))
-       (zerop (hash-table-count romacs-agent-tools--scheduled))
-       (zerop (hash-table-count romacs-agent-tools--waking))))
+(defun romacs-agent-dead-host-tests--timer-for-sessions-p (timer sessions)
+  "Return non-nil when TIMER targets any session in SESSIONS."
+  (let ((args (timer--args timer)))
+    (or (cl-some (lambda (session) (memq session args)) sessions)
+        (and (processp (car args))
+             (memq (process-get (car args) 'romacs-agent) sessions)))))
+
+(defun romacs-agent-dead-host-tests--quiescent-p (run)
+  "Return non-nil when RUN has no pending recovery, stop/retry timers, or wakes."
+  (let ((sessions (romacs-agent-dead-host-tests--sessions run)))
+    (and (not (cl-some (lambda (s) (eq (gethash s romacs-agent--recovering-ends) t)) sessions))
+         (not (cl-some (lambda (s) (gethash s romacs-agent--pending-stops)) sessions))
+         (not (romacs-agent-dead-host-tests--drain-timers sessions))
+         (zerop (hash-table-count romacs-agent-tools--scheduled))
+         (zerop (hash-table-count romacs-agent-tools--waking)))))
 
 (defun romacs-agent-dead-host-tests--fire-wake-table (table)
   "Cancel and invoke every timer currently held in TABLE.
@@ -70,15 +91,14 @@ Return non-nil if any timer fired."
     (and timers t)))
 
 (defun romacs-agent-dead-host-tests--drain (run)
-  "Wait for RUN's async recovery, attach/reattach timers, and scheduled wakes."
+  "Wait for RUN's async recovery, stop/retry timers, and scheduled wakes."
   (accept-process-output nil 0.01)
   (romacs-agent-dead-host-tests--wait
    "wakes"
    (lambda ()
-     (let ((session (romacs-agent-dead-host-tests--session run)))
-       (and (romacs-agent-dead-host-tests--quiescent-p session)
-            (progn (accept-process-output nil 0)
-                   (romacs-agent-dead-host-tests--quiescent-p session)))))))
+     (and (romacs-agent-dead-host-tests--quiescent-p run)
+          (progn (accept-process-output nil 0)
+                 (romacs-agent-dead-host-tests--quiescent-p run))))))
 
 (defun romacs-agent-dead-host-tests--release-wakes (run)
   "Fire held wake timers, then drain RUN until quiescent."
@@ -86,25 +106,33 @@ Return non-nil if any timer fired."
              (romacs-agent-dead-host-tests--fire-wake-table romacs-agent-tools--waking)))
   (romacs-agent-dead-host-tests--drain run))
 
-(defun romacs-agent-dead-host-tests--wait-closed (run)
-  "Wait for RUN's host to exit, its sentinel to close the connection, and drain."
+(defun romacs-agent-dead-host-tests--wait-closed (run &optional release)
+  "Wait for RUN's host to exit, its sentinel to close the connection, and drain.
+With RELEASE, fire any held wake timers before draining."
   (let ((host (romacs-agent-dead-host-tests--host run))
         (session (romacs-agent-dead-host-tests--session run)))
     (when host
       (romacs-agent-dead-host-tests--wait "host exit" (lambda () (not (process-live-p host)))))
     (romacs-agent-dead-host-tests--wait "connection closed" (lambda () (null (romacs-agent-connection session))))
-    (romacs-agent-dead-host-tests--drain run)))
+    (if release
+        (romacs-agent-dead-host-tests--release-wakes run)
+      (romacs-agent-dead-host-tests--drain run))))
 
 (defun romacs-agent-dead-host-tests--load (run)
   "Load RUN's session as a restart does, the last one forgotten."
   (let ((id (file-name-nondirectory (romacs-agent-dead-host-tests--dir run))))
     (when-let* ((old (gethash id romacs-agent--sessions)) (connection (romacs-agent-connection old)))
       (remhash id romacs-agent--sessions)
-      (delete-process connection))
+      (set-process-filter connection #'ignore)
+      (set-process-sentinel connection #'ignore)
+      (setf (romacs-agent-connection old) nil)
+      (when (process-live-p connection) (delete-process connection)))
     (remhash id romacs-agent--sessions)
-    (setf (romacs-agent-dead-host-tests--session run) (romacs-agent--load (romacs-agent-dead-host-tests--dir run)))
-    (romacs-agent-tools--wake-missed)
-    (romacs-agent-dead-host-tests--session run)))
+    (let ((session (romacs-agent--load (romacs-agent-dead-host-tests--dir run))))
+      (setf (romacs-agent-dead-host-tests--session run) session)
+      (cl-pushnew session (romacs-agent-dead-host-tests--sessions run) :test #'eq)
+      (romacs-agent-tools--wake-missed)
+      session)))
 
 (defun romacs-agent-dead-host-tests--write-manifest (dir id harness root parent)
   "Record in DIR the session ID of HARNESS, a task of PARENT's, under ROOT."
@@ -124,23 +152,42 @@ Return non-nil if any timer fired."
                   (append (unless (or journal (eq harness 'agy)) '("--ring")) (list "--" "/bin/sh" "-c" shell)))
       (romacs-agent-dead-host-tests--wait "host.json" (lambda () (file-exists-p (expand-file-name "host.json" dir)))))))
 
-(defun romacs-agent-dead-host-tests--cleanup (run root runtime)
-  "Stop RUN's processes, cancel leftover timers, and remove ROOT and RUNTIME."
+(defun romacs-agent-dead-host-tests--cancel-session-timers (sessions)
+  "Cancel wake timers and every `timer-list' timer owned by SESSIONS."
   (dolist (table (list romacs-agent-tools--scheduled romacs-agent-tools--waking))
-    (maphash (lambda (_id value) (when (timerp value) (cancel-timer value))) table))
-  (mapc #'cancel-timer (romacs-agent-dead-host-tests--session-timers (romacs-agent-dead-host-tests--session run)))
-  (when-let* ((host (romacs-agent-dead-host-tests--host run)) ((process-live-p host)))
-    (signal-process host 'SIGCONT)
-    (delete-process host))
-  (maphash (lambda (_ buffer) (when (buffer-live-p buffer) (kill-buffer buffer))) romacs-agent-log--chats)
-  (when-let* ((session (romacs-agent-dead-host-tests--session run))
-              (connection (romacs-agent-connection session)))
-    (delete-process connection))
-  (when (cdr romacs-agent-store--db) (ignore-errors (sqlite-close (cdr romacs-agent-store--db))))
-  ;; A worker may still write a last file there.
-  (romacs-agent-dead-host-tests--wait
-   "cleanup" (lambda () (ignore-errors (delete-directory root t)) (not (file-exists-p root))))
-  (delete-directory runtime t))
+    (maphash (lambda (_id value) (when (timerp value) (cancel-timer value))) table)
+    (clrhash table))
+  (dolist (timer (copy-sequence timer-list))
+    (when (romacs-agent-dead-host-tests--timer-for-sessions-p timer sessions)
+      (cancel-timer timer))))
+
+(defun romacs-agent-dead-host-tests--cleanup (run root runtime)
+  "Stop RUN's processes, cancel fixture timers, and remove ROOT and RUNTIME."
+  (let ((sessions (romacs-agent-dead-host-tests--sessions run))
+        (romacs-agent--reattach-delays nil))
+    (dolist (session sessions)
+      (setf (romacs-agent-cancelled session) t)
+      (remhash session romacs-agent--pending-stops)
+      (remhash session romacs-agent--reattaching)
+      (remhash session romacs-agent--recovering-ends)
+      (remhash session romacs-agent--attempts)
+      (when-let* ((connection (romacs-agent-connection session)))
+        (set-process-filter connection #'ignore)
+        (set-process-sentinel connection #'ignore)
+        (setf (romacs-agent-connection session) nil)
+        (when (process-live-p connection) (delete-process connection))))
+    (when-let* ((host (romacs-agent-dead-host-tests--host run)) ((process-live-p host)))
+      (signal-process host 'SIGCONT)
+      (set-process-sentinel host #'ignore)
+      (delete-process host))
+    (maphash (lambda (_ buffer) (when (buffer-live-p buffer) (kill-buffer buffer))) romacs-agent-log--chats)
+    (when (cdr romacs-agent-store--db) (ignore-errors (sqlite-close (cdr romacs-agent-store--db))))
+    (romacs-agent-dead-host-tests--cancel-session-timers sessions)
+    ;; A worker may still write a last file there.
+    (romacs-agent-dead-host-tests--wait
+     "cleanup" (lambda () (ignore-errors (delete-directory root t)) (not (file-exists-p root))))
+    (delete-directory runtime t)
+    (romacs-agent-dead-host-tests--cancel-session-timers sessions)))
 
 (defun romacs-agent-dead-host-tests--with (harness shell fn &optional journal)
   "Call FN with a run of HARNESS whose process is SHELL, attached, its
@@ -163,7 +210,7 @@ wakes and events kept."
          (dir (expand-file-name id (romacs-agent--state-root)))
          (parent (romacs-agent--make :id parent-id :harness 'claude :title "parent"
                                      :state 'idle :dir (expand-file-name parent-id (romacs-agent--state-root))))
-         (run (make-romacs-agent-dead-host-tests--run :dir dir))
+         (run (make-romacs-agent-dead-host-tests--run :dir dir :sessions (list parent)))
          (romacs-agent-event-functions
           (cons (lambda (session event)
                   (when (equal (romacs-agent-id session) id) (push event (romacs-agent-dead-host-tests--events run))))
@@ -250,8 +297,11 @@ done
     ;; A child of the test's own, never a unit of the user's.
     (cl-letf (((symbol-function 'romacs-agent--launch-unit) #'ignore))
       (unwind-protect (funcall fn session)
-        (let ((pid (gethash "pid" (romacs-agent--read-json (expand-file-name "host.json" (romacs-agent-dir session))))))
-          (unless (eql pid old) (signal-process pid 'SIGTERM)))))))
+        (when-let* ((file (expand-file-name "host.json" (romacs-agent-dir session)))
+                    ((file-exists-p file))
+                    (pid (gethash "pid" (romacs-agent--read-json file)))
+                    ((and (integerp pid) (not (eql pid old)))))
+          (ignore-errors (signal-process pid 'SIGTERM)))))))
 
 (provide 'romacs-agent-dead-host-test-support)
 ;;; romacs-agent-dead-host-test-support.el ends here
