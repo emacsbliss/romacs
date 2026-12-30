@@ -31,6 +31,7 @@
 (require 'romacs-popup)
 (require 'keymap-popup)
 (require 'romacs-truncate)
+(require 'romacs-view-keys)
 
 ;; Ensure `keymap-popup' uses Romacs's floating glass panel when `romacs-popup'
 ;; is loaded, even if `keymap-popup' loaded earlier before `romacs-popup'.
@@ -246,6 +247,7 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
            (let* ((vec (if prefix (vconcat prefix (vector event)) (vector event)))
                   (key-str (key-description vec)))
              (unless (or (gethash key-str seen)
+                         (eq eff this-command)
                          (eq eff #'romacs-mode-menu))
                (puthash key-str t seen)
                (cond
@@ -291,7 +293,8 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
                         (romacs-mode-menu--bucket-specs entries 'keys "Keys")
                         (romacs-mode-menu--bucket-specs entries 'submenus "Submenus")))
          (map (make-sparse-keymap))
-         (title (string-trim (substring-no-properties (format-mode-line mode-name)))))
+         (name (if (stringp mode-name) mode-name (format-mode-line mode-name)))
+         (title (string-trim (substring-no-properties name))))
     (set-keymap-parent map local)
     (when specs
       (keymap-popup-attach map specs
@@ -725,6 +728,41 @@ live replacements for any curated entry shadowed by a different command."
                 (log-edit-mode . (romacs-menus-tools . romacs-menus-log-edit-map))
                 (vc-dir-mode . (romacs-menus-tools . romacs-menus-vc-dir-map))))
   (romacs-mode-menu-register (car spec) (cdr spec)))
+
+(setq romacs-view-keys-menu '((romacs-mode-menu . "keys")))
+
+(romacs-view-keys-register
+ 'dired-mode '((dired-find-file . "open") (dired-mark . "mark")
+               (dired-do-rename . "rename") (dired-do-copy . "copy"))
+ 'dired-summary)
+(romacs-view-keys-register
+ 'compilation-mode '((compile-goto-error . "open") (recompile . "again")))
+(romacs-view-keys-register
+ 'grep-mode '((compile-goto-error . "open") (recompile . "again")
+              (grep-change-to-grep-edit-mode . "edit")))
+(romacs-view-keys-register
+ 'xref--xref-buffer-mode '((xref-goto-xref . "open") (xref-query-replace-in-results . "replace")
+                           (xref-change-to-xref-edit-mode . "edit")))
+(romacs-view-keys-register
+ 'occur-mode '((occur-mode-goto-occurrence . "open") (occur-edit-mode . "edit")
+               (revert-buffer . "refresh")))
+(romacs-view-keys-register
+ 'help-mode '((help-go-back . "back") (help-go-forward . "forward") (help-view-source . "source")))
+(romacs-view-keys-register 'backtrace-mode '((backtrace-toggle-locals . "locals")))
+(romacs-view-keys-register
+ 'debugger-mode '((debugger-continue . "continue") (debugger-step-through . "step")
+                  (debugger-eval-expression . "eval") (backtrace-toggle-locals . "locals")))
+(romacs-view-keys-register
+ 'romacs-services-mode '((romacs-services-connect . "connect") (romacs-services-close . "close")
+                         (romacs-services-restart . "restart")))
+(romacs-view-keys-register
+ 'romacs-term-attention-mode '((romacs-term-attention-visit . "visit")
+                               (romacs-term-attention-refresh . "refresh")
+                               (romacs-term-attention-kill . "kill")))
+(romacs-view-keys-register
+ 'romacs-agent-limits-mode '((romacs-agent-limits-refresh . "check now")
+                             (romacs-agent-limits-open . "sessions")
+                             (romacs-agent-limits-start . "start")))
 
 (provide 'romacs-mode-menu)
 ;;; romacs-mode-menu.el ends here
