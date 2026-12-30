@@ -71,6 +71,20 @@
       (should (<= (length line) 76)))
     (should (equal (rfc2047-decode-string enc) jp))))
 
+(ert-deftest purify-w2-rfc2047-space-dip-respects-limit-when-lo-exceeds ()
+  "Verify `rfc2047--check-space-dips' never exceeds limit if prefix overflows."
+  (let* ((rfc2047-encode-max-chars 45)
+         ;; Custom encoder that maps `?X' to a literal space inside Q-encoding
+         ;; so prefix before literal spaces can itself overflow.
+         (enc (lambda (s)
+                (rfc2047-q-encode-string
+                 (replace-regexp-in-string "X" "   " s t t))))
+         (res (rfc2047-encode-1 10 "XXXXXX a b" nil enc "=?utf-8?Q?" " " ""))
+         (lines (split-string res "\n")))
+    (should (<= (+ 10 (length (car lines))) 45))
+    (dolist (line (cdr lines))
+      (should (<= (length line) 45)))))
+
 (ert-deftest purify-w2-rfc2047-impossible-max-chars-signals ()
   "Impossible line limit with open parens signals an error instead of hanging."
   (let ((rfc2047-encode-max-chars 12))

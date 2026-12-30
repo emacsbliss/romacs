@@ -255,6 +255,62 @@
             (should (string-match-p "B:outside-block" wide-out))
             (should (string-match-p "C:after-edit" wide-out))))))))
 
+(ert-deftest purify-w2-ob-noweb-single-ref-reads-constant-block-infos ()
+  "Expanding one named reference among N blocks after an edit reads O(1) infos."
+  (with-temp-buffer
+    (insert "* Blocks\n")
+    (dotimes (i 120)
+      (insert (format "#+NAME: b-%d\n#+begin_src text\nval-%d\n#+end_src\n" i i)))
+    (insert "#+begin_src text :noweb yes\n<<b-57>>\n#+end_src\n")
+    (org-mode)
+    (goto-char (point-max))
+    (re-search-backward "^#\\+begin_src")
+    (let* ((info (org-babel-get-src-block-info 'no-eval))
+           (orig (symbol-function 'org-babel-get-src-block-info))
+           (calls 0)
+           (org-id-track-globally nil))
+      ;; Edit the buffer so any prior cache is invalidated.
+      (save-excursion (goto-char (point-min)) (insert "# edit\n"))
+      (cl-letf (((symbol-function 'org-babel-get-src-block-info)
+                 (lambda (&rest args)
+                   (cl-incf calls)
+                   (apply orig args))))
+        (should (equal (org-babel-expand-noweb-references info nil :eval)
+                       "val-57"))
+        (should (<= calls 2))))))
+
+(ert-deftest purify-w2-ob-noweb-tangle-comments-point-to-target-block ()
+  "Tangle `:comments noweb' emits links rooted at the referenced block."
+  (let ((tmp-org (make-temp-file "purify-w2-noweb-link-" nil ".org")))
+    (unwind-protect
+        (with-current-buffer (find-file-noselect tmp-org)
+          (erase-buffer)
+          (insert (concat
+                   "* Main\n"
+                   "#+begin_src sh :tangle out.sh :noweb yes :comments noweb\n"
+                   "<<foo:1>>\n"
+                   "<<foo:1>>\n"
+                   "<<grp>>\n"
+                   "#+end_src\n\n"
+                   "* Other heading\n"
+                   "#+NAME: foo:1\n"
+                   "#+begin_src sh\necho from-other\n#+end_src\n\n"
+                   "* Third heading\n"
+                   "#+begin_src sh :noweb-ref grp\necho from-third\n#+end_src\n"))
+          (save-buffer)
+          (org-mode)
+          (goto-char (point-min))
+          (re-search-forward "^#\\+begin_src")
+          (let* ((info (org-babel-get-src-block-info 'no-eval))
+                 (org-id-track-globally nil)
+                 (org-link-parameters nil)
+                 (out (org-babel-expand-noweb-references info nil :tangle)))
+            (should (string-match-p "Other heading\\|::foo:1" out))
+            (should (string-match-p "Third heading" out))
+            (should-not (string-match-p "\\*Main" out))))
+      (when-let* ((b (get-file-buffer tmp-org))) (kill-buffer b))
+      (ignore-errors (delete-file tmp-org)))))
+
 (ert-deftest purify-w2-ob-tangle-collect-blocks-order-and-eval ()
   "Hash-grouped tangling preserves exact file/block order and Lisp/var eval."
   (let ((tmp-org (make-temp-file "purify-w2-tangle-" nil ".org")))

@@ -3141,11 +3141,16 @@ CONTEXT may be one of :tangle, :export or :eval."
 
 (cl-defstruct (org-babel--noweb-index
                (:constructor org-babel--noweb-index-create))
-  "Single-pass noweb resolution index for an Org buffer."
+  "Lazy noweb resolution index for an Org buffer."
+  hits
+  (misses 0)
   custom-ids
   ids
-  named-blocks
+  name-positions
   noweb-refs)
+
+(defconst org-babel--noweb-index-threshold 4
+  "Distinct misses on one buffer tick before building position indices.")
 
 (defvar org-babel-expand-noweb-references--cache nil
   "Noweb reference cache used during expansion.")
@@ -3190,57 +3195,57 @@ CONTEXT may be one of :tangle, :export or :eval."
                        (point))
                      ids))))))))
 
-(defun org-babel--noweb-index-blocks (case-fold named-blocks noweb-refs)
-  "Index non-commented source blocks into NAMED-BLOCKS and NOWEB-REFS."
-  (let ((case-fold-search t))
-    (goto-char (point-min))
-    (while (re-search-forward org-babel-src-block-regexp nil t)
-      (let ((beg-block (match-beginning 0))
-            (end-block (match-end 0)))
-        (goto-char beg-block)
-        (let ((datum (org-element-context)))
-          (when (and (org-element-type-p
-                      datum
-                      '(babel-call inline-babel-call inline-src-block src-block))
-                     (not (org-in-commented-heading-p nil datum)))
-            (let* ((info (org-babel-get-src-block-info t datum))
-                   (name (nth 4 info))
-                   (ref (cdr (assq :noweb-ref (nth 2 info)))))
-              (when name
-                (let ((key (if case-fold (downcase name) name)))
-                  (unless (gethash key named-blocks)
-                    (puthash key info named-blocks))))
-              (when ref
-                (push info (gethash ref noweb-refs))))))
-        (goto-char end-block)))))
-
-(defun org-babel--noweb-build-index (parent-buffer)
-  "Build an `org-babel--noweb-index' for PARENT-BUFFER in one linear pass."
-  (with-current-buffer parent-buffer
+(defun org-babel--noweb-ensure-properties (index)
+  "Lazily populate `:CUSTOM_ID:' and `:ID:' tables in INDEX."
+  (unless (org-babel--noweb-index-custom-ids index)
     (let ((orig-min (point-min))
           (orig-max (point-max))
-          (case-fold (and case-fold-search t))
           (custom-ids (make-hash-table :test #'equal))
-          (ids (make-hash-table :test #'equal))
-          (named-blocks (make-hash-table :test #'equal))
-          (noweb-refs (make-hash-table :test #'equal)))
+          (ids (make-hash-table :test #'equal)))
       (org-with-wide-buffer
-        (org-babel--noweb-index-properties orig-min orig-max custom-ids ids)
-        (org-babel--noweb-index-blocks case-fold named-blocks noweb-refs))
-      (org-babel--noweb-index-create
-       :custom-ids custom-ids
-       :ids ids
-       :named-blocks named-blocks
-       :noweb-refs noweb-refs))))
+        (org-babel--noweb-index-properties orig-min orig-max custom-ids ids))
+      (setf (org-babel--noweb-index-custom-ids index) custom-ids
+            (org-babel--noweb-index-ids index) ids))))
+
+(defun org-babel--noweb-ensure-name-positions (index)
+  "Lazily index `#+NAME:' source-block positions in INDEX without parsing info."
+  (or (org-babel--noweb-index-name-positions index)
+      (let ((case-fold (and case-fold-search t))
+            (table (make-hash-table :test #'equal))
+            (re (org-babel-named-src-block-regexp-for-name)))
+        (org-with-wide-buffer
+          (let ((case-fold-search t))
+            (goto-char (point-min))
+            (while (re-search-forward re nil t)
+              (let* ((raw (string-trim-right (match-string-no-properties 9) "[ \t]+"))
+                     (key (if case-fold (downcase raw) raw)))
+                (push (match-beginning 0) (gethash key table))))))
+        (maphash (lambda (k v) (puthash k (nreverse v) table)) table)
+        (setf (org-babel--noweb-index-name-positions index) table))))
+
+(defun org-babel--noweb-ensure-refs (index)
+  "Lazily collect `:noweb-ref' source blocks into INDEX."
+  (or (org-babel--noweb-index-noweb-refs index)
+      (let ((refs (make-hash-table :test #'equal)))
+        (org-with-wide-buffer
+          (org-babel-map-src-blocks nil
+            (if (org-in-commented-heading-p)
+                (org-forward-heading-same-level nil t)
+              (let* ((info (org-babel-get-src-block-info t))
+                     (ref (cdr (assq :noweb-ref (nth 2 info)))))
+                (when ref
+                  (push info (gethash ref refs)))))))
+        (setf (org-babel--noweb-index-noweb-refs index) refs))))
 
 (defun org-babel--noweb-get-index (parent-buffer)
-  "Return valid `org-babel--noweb-index' for PARENT-BUFFER."
+  "Return valid lazy `org-babel--noweb-index' for PARENT-BUFFER."
   (let ((key (org-babel--noweb-cache-key parent-buffer)))
     (if (and (org-babel--noweb-index-p org-babel-expand-noweb-references--cache)
              (equal key org-babel-expand-noweb-references--cache-buffer))
         org-babel-expand-noweb-references--cache
       (setq org-babel-expand-noweb-references--cache
-            (org-babel--noweb-build-index parent-buffer)
+            (org-babel--noweb-index-create
+             :hits (make-hash-table :test #'equal))
             org-babel-expand-noweb-references--cache-buffer key)
       org-babel-expand-noweb-references--cache)))
 
@@ -3260,7 +3265,11 @@ When COMMENT is non-nil, wrap expanded body in LANG tangle comments."
              (nth 1 info))))
     (if (not comment)
         b
-      (let ((cs (org-babel-tangle-comment-links info)))
+      (let* ((pos (nth 5 info))
+             (cs (if pos
+                     (org-with-point-at pos
+                       (org-babel-tangle-comment-links info))
+                   (org-babel-tangle-comment-links info))))
         (concat (org-babel--noweb-comment-wrap lang (car cs)) "\n"
                 b "\n"
                 (org-babel--noweb-comment-wrap lang (cadr cs)) "\n")))))
@@ -3287,34 +3296,68 @@ When COMMENT is non-nil, wrap expanded body in LANG tangle comments."
             (org-babel-noweb-wrap ref)))
     (_ "")))
 
+(defun org-babel--noweb-resolve-external-id (id file)
+  "Resolve `:ID:' matching ID in FILE."
+  (when-let* ((m (org-id-find-id-in-file id file 'marker)))
+    (save-window-excursion
+      (pop-to-buffer-same-window (marker-buffer m))
+      (goto-char m)
+      (move-marker m nil)
+      (org-fold-show-context)
+      (org-babel-ref-headline-body))))
+
 (defun org-babel--noweb-resolve-headline (id index)
-  "Resolve headline body for `:CUSTOM_ID:' or `:ID:' matching ID using INDEX."
-  (let ((key (downcase id)))
-    (if-let* ((pos (gethash key (org-babel--noweb-index-custom-ids index))))
-        (save-excursion
-          (goto-char pos)
-          (org-babel-ref-headline-body))
-      (when-let* ((file (org-id-find-id-file id)))
-        (let ((cur-file
-               (and (derived-mode-p 'org-mode)
-                    (buffer-file-name
-                     (or (buffer-base-buffer (current-buffer))
-                         (current-buffer))))))
-          (if (and cur-file
-                   (or (equal file cur-file)
-                       (equal (expand-file-name file)
-                              (expand-file-name cur-file))))
-              (when-let* ((pos (gethash key (org-babel--noweb-index-ids index))))
-                (org-with-wide-buffer
-                  (goto-char pos)
-                  (org-babel-ref-headline-body)))
-            (when-let* ((m (org-id-find-id-in-file id file 'marker)))
-              (save-window-excursion
-                (pop-to-buffer-same-window (marker-buffer m))
-                (goto-char m)
-                (move-marker m nil)
-                (org-fold-show-context)
-                (org-babel-ref-headline-body)))))))))
+  "Resolve headline body for `:CUSTOM_ID:' or `:ID:' matching ID."
+  (let ((key (downcase id))
+        (indexed (org-babel--noweb-index-custom-ids index)))
+    (if indexed
+        (if-let* ((pos (gethash key indexed)))
+            (save-excursion (goto-char pos) (org-babel-ref-headline-body))
+          (when-let* ((file (org-id-find-id-file id)))
+            (let ((cur (and (derived-mode-p 'org-mode)
+                            (buffer-file-name
+                             (or (buffer-base-buffer (current-buffer))
+                                 (current-buffer))))))
+              (if (and cur (or (equal file cur)
+                               (equal (expand-file-name file)
+                                      (expand-file-name cur))))
+                  (when-let* ((pos (gethash key (org-babel--noweb-index-ids index))))
+                    (org-with-wide-buffer
+                      (goto-char pos) (org-babel-ref-headline-body)))
+                (org-babel--noweb-resolve-external-id id file)))))
+      (if-let* ((h (org-find-property "CUSTOM_ID" id)))
+          (save-excursion (goto-char h) (org-babel-ref-headline-body))
+        (when-let* ((file (org-id-find-id-file id)))
+          (org-babel--noweb-resolve-external-id id file))))))
+
+(defun org-babel--noweb-find-named-direct (id)
+  "Find first non-commented source block named ID with one regexp search."
+  (org-with-point-at 1
+    (let ((re (org-babel-named-src-block-regexp-for-name id))
+          info)
+      (while (and (not info) (re-search-forward re nil t))
+        (unless (org-in-commented-heading-p)
+          (setq info (org-babel-get-src-block-info t))))
+      info)))
+
+(defun org-babel--noweb-find-named-indexed (id index)
+  "Find first non-commented source block named ID using INDEX positions."
+  (let* ((case-fold (and case-fold-search t))
+         (key (if case-fold (downcase id) id))
+         (positions (gethash key (org-babel--noweb-ensure-name-positions index))))
+    (when positions
+      (org-with-wide-buffer
+        (cl-some (lambda (pos)
+                   (goto-char pos)
+                   (unless (org-in-commented-heading-p)
+                     (let ((info (org-babel-get-src-block-info t)))
+                       (when (and info (nth 4 info)
+                                  (string= (if case-fold
+                                               (downcase (nth 4 info))
+                                             (nth 4 info))
+                                           key))
+                         info))))
+                 positions)))))
 
 (defun org-babel--noweb-resolve-id (id parent-buffer context lang comment)
   "Resolve Noweb reference ID in PARENT-BUFFER preserving Org precedence."
@@ -3322,22 +3365,29 @@ When COMMENT is non-nil, wrap expanded body in LANG tangle comments."
       (prog1
           (let ((raw (org-babel-ref-resolve id)))
             (if (stringp raw) raw (format "%S" raw)))
-        ;; Evaluation can modify the buffer and invalidate the cache.
         (unless (equal org-babel-expand-noweb-references--cache-buffer
                        (org-babel--noweb-cache-key parent-buffer))
           (setq org-babel-expand-noweb-references--cache nil
                 org-babel-expand-noweb-references--cache-buffer nil)))
     (let* ((index (org-babel--noweb-get-index parent-buffer))
-           (name-key (if case-fold-search (downcase id) id)))
-      (or (org-babel--noweb-resolve-headline id index)
-          (when-let* ((named (gethash name-key
-                                      (org-babel--noweb-index-named-blocks index))))
-            (org-babel--noweb-expand-body
-             named parent-buffer context lang comment))
-          (nth 2 (assoc-string id org-babel-library-of-babel))
-          (org-babel--noweb-expand-refs
-           (gethash id (org-babel--noweb-index-noweb-refs index))
-           id parent-buffer context lang comment)))))
+           (hits (org-babel--noweb-index-hits index)))
+      (if-let* ((cached (gethash id hits)))
+          (org-babel--noweb-expand-body cached parent-buffer context lang comment)
+        (when (>= (cl-incf (org-babel--noweb-index-misses index))
+                  org-babel--noweb-index-threshold)
+          (org-babel--noweb-ensure-properties index)
+          (org-babel--noweb-ensure-name-positions index))
+        (or (org-babel--noweb-resolve-headline id index)
+            (when-let* ((named (if (org-babel--noweb-index-name-positions index)
+                                   (org-babel--noweb-find-named-indexed id index)
+                                 (org-babel--noweb-find-named-direct id))))
+              (puthash id named hits)
+              (org-babel--noweb-expand-body
+               named parent-buffer context lang comment))
+            (nth 2 (assoc-string id org-babel-library-of-babel))
+            (org-babel--noweb-expand-refs
+             (gethash id (org-babel--noweb-ensure-refs index))
+             id parent-buffer context lang comment))))))
 
 (defun org-babel-expand-noweb-references (&optional info parent-buffer context)
   "Expand Noweb references in the body of the current source code block.

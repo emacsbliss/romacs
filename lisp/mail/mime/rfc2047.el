@@ -615,9 +615,13 @@ so a longer prefix can be shorter than a prefix ending in spaces."
                              (rfc2047--encode-word
                               string pos sp-beg cs encoder start)
                            "")))
-            (setq found (rfc2047--bsearch-word
-                         column string pos sp-beg lo-word i
-                         cs encoder start))))))
+            (setq found
+                  (if (and (> sp-beg pos)
+                           (not (rfc2047--word-fits-p column lo-word)))
+                      (rfc2047--bsearch-word
+                       column string pos pos "" sp-beg cs encoder start)
+                    (rfc2047--bsearch-word
+                     column string pos sp-beg lo-word i cs encoder start)))))))
     (or found (cons end word))))
 
 (defun rfc2047--fit-word (column string pos cs encoder start &optional hint)
