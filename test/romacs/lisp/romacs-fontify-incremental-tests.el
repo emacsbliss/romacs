@@ -11,6 +11,61 @@
       (romacs--isolate-pump 0.1))
     (should-not (isolate-list))))
 
+(defun romacs-fontify-inc-tests--keep-zygote-p ()
+  "Non-nil when this dedicated batch ERT host may keep the source zygote."
+  (and noninteractive
+       (bound-and-true-p ert-scoreboard--suite-file)
+       (romacs--isolate-zygotes-p)))
+
+(defun romacs-fontify-inc-tests--kept-isolates ()
+  "Live source zygotes and their idle spares retained across batch tests."
+  (let (kept)
+    (maphash
+     (lambda (_ zygote)
+       (when (memq (aref zygote 3) '(preparing ready))
+         (let ((iso (aref zygote 1))
+               (spare (aref zygote 4)))
+           (when (isolate-live-p iso)
+             (push iso kept)
+             (when (and spare (isolate-live-p spare)
+                        (null (romacs--isolate-get spare :pending)))
+               (push spare kept))))))
+     romacs--isolate-zygotes)
+    kept))
+
+(defun romacs-fontify-inc-tests--extra-isolates ()
+  "Live or retiring isolates outside the retained source zygote and spare."
+  (let ((kept (romacs-fontify-inc-tests--kept-isolates)))
+    (cl-remove-if (lambda (iso) (memq iso kept)) (isolate-list))))
+
+(defun romacs-fontify-inc-tests--cancel-fontify-timers ()
+  "Cancel deferred fontify cancellation timers left by aborted jobs."
+  (dolist (timer (copy-sequence timer-list))
+    (when (eq (timer--function timer) #'romacs-fontify--cancel)
+      (cancel-timer timer))))
+
+(defun romacs-fontify-inc-tests--drain-non-zygotes ()
+  "Cancel and reap all non-zygote jobs while keeping the prepared zygote."
+  (dolist (future (copy-sequence romacs--isolate-waiting))
+    (isolate-future-cancel future))
+  (dolist (iso (romacs-fontify-inc-tests--extra-isolates))
+    (when (isolate-live-p iso)
+      (isolate-kill iso)))
+  (romacs-fontify-inc-tests--cancel-fontify-timers)
+  (let ((deadline (+ (float-time) 15)))
+    (while (and (romacs-fontify-inc-tests--extra-isolates)
+                (< (float-time) deadline))
+      (romacs--isolate-pump 0.05)))
+  (when (romacs-fontify-inc-tests--extra-isolates)
+    (romacs-fontify-inc-tests--stop-workers)))
+
+(defun romacs-fontify-inc-tests--cleanup-workers ()
+  "Clean up worker jobs after a test, keeping the zygote in batch hosts."
+  (if (romacs-fontify-inc-tests--keep-zygote-p)
+      (romacs-fontify-inc-tests--drain-non-zygotes)
+    (romacs-fontify-inc-tests--cancel-fontify-timers)
+    (romacs-fontify-inc-tests--stop-workers)))
+
 (defun romacs-fontify-inc-tests--runs (buffer)
   "Merged (BEG END ALIST) text property runs in BUFFER, excluding `fontified'."
   (with-current-buffer buffer
@@ -75,7 +130,7 @@
 (defmacro romacs-fontify-inc-tests--with-worker-env (&rest body)
   (declare (indent 0))
   `(let ((isolate-boot 'source)
-         (isolate-zygotes nil)
+         (isolate-zygotes (and isolate-zygotes t))
          (romacs-fontify-isolate t)
          (romacs-fontify-isolate-size 1)
          (romacs-fontify-isolate-delay 60))
@@ -83,7 +138,7 @@
                 (lambda () (not (and romacs-fontify--state (aref romacs-fontify--state 0))))))
        (unwind-protect
            (progn ,@body)
-         (romacs-fontify-inc-tests--stop-workers)))))
+         (romacs-fontify-inc-tests--cleanup-workers)))))
 
 (defun romacs-fontify-inc-tests--setup-elisp-buf (text)
   (let ((buf (generate-new-buffer "rf-inc-test")))
@@ -117,7 +172,9 @@
             (romacs-fontify--region (lambda (&rest _) (ert-fail "No rearmed worker block"))
                                     1 (point-max))
             (should (eq (get-text-property 9 'face) 'font-lock-comment-face)))
-        (kill-buffer buf)))))
+        (when (buffer-live-p buf)
+          (with-current-buffer buf (romacs-fontify--drop))
+          (kill-buffer buf))))))
 
 (ert-deftest romacs-fontify-inc-stale-message-retries-despite-changed-setup ()
   (with-temp-buffer
