@@ -114,9 +114,11 @@
 	      (if a (org-latex-export-to-pdf t s v b)
 		(org-open-file (org-latex-export-to-pdf nil s v b)))))))
   :filters-alist '((:filter-options . org-latex-math-block-options-filter)
+		   (:filter-paragraph . org-latex-clean-invalid-line-breaks)
 		   (:filter-parse-tree org-latex-math-block-tree-filter
 				       org-latex-matrices-tree-filter
-				       org-latex-image-link-filter))
+				       org-latex-image-link-filter)
+		   (:filter-verse-block . org-latex-clean-invalid-line-breaks))
   :options-alist
   '((:latex-class "LATEX_CLASS" nil org-latex-default-class t)
     (:latex-class-options "LATEX_CLASS_OPTIONS" nil nil t)
@@ -2006,6 +2008,10 @@ The default behavior is to typeset with the Roman font family."
    "\\(\\\\end{[A-Za-z0-9*]+}\\|^\\)[ \t]*\\\\\\\\[ \t]*$" "\\1"
    data))
 
+(put 'org-latex-clean-invalid-line-breaks
+     'org-export--pure-filter
+     (symbol-function 'org-latex-clean-invalid-line-breaks))
+
 
 ;;; Template
 
@@ -3176,7 +3182,7 @@ information."
 
 ;;;; Paragraph
 
-(defun org-latex-paragraph (_paragraph contents info)
+(defun org-latex-paragraph (_paragraph contents _info)
   "Transcode a PARAGRAPH element from Org to LaTeX.
 CONTENTS is the contents of the paragraph, as a string.  INFO is
 the plist used as a communication channel."
@@ -3185,8 +3191,7 @@ the plist used as a communication channel."
   ;; Multiple newlines may appear in CONTENTS, for example, when
   ;; certain objects are stripped from export, leaving single newlines
   ;; before and after.
-  (org-latex-clean-invalid-line-breaks
-   (org-remove-blank-lines contents) 'latex info))
+  (org-remove-blank-lines contents))
 
 
 ;;;; Plain List
@@ -4384,21 +4389,19 @@ contextual information."
          (versewidth (org-export-read-attribute :attr_latex verse-block :versewidth))
          (vwidth (if versewidth (format "\\settowidth{\\versewidth}{%s}\n" versewidth) ""))
          (linreset (if lin "\n\\poemlines{0}" "")))
-    (org-latex-clean-invalid-line-breaks
-     (org-latex--wrap-label
-      verse-block
-      (format "%s\\begin{verse}%s\n%s\\end{verse}%s"
-              vwidth attr
-              ;; If the `:literal' attribute is used, all blank lines
-              ;; are preserved and exported as
-              ;; `\\vspace*{\\baselineskip}', including the blank lines
-              ;; before or after CONTENTS.
-              (if (not lit)
-                  (concat (org-trim contents t) "\n")
-                contents)
-              linreset)
-      info)
-     'latex info)))
+    (org-latex--wrap-label
+     verse-block
+     (format "%s\\begin{verse}%s\n%s\\end{verse}%s"
+             vwidth attr
+             ;; If the `:literal' attribute is used, all blank lines
+             ;; are preserved and exported as
+             ;; `\\vspace*{\\baselineskip}', including the blank lines
+             ;; before or after CONTENTS.
+             (if (not lit)
+	         (concat (org-trim contents t) "\n")
+	       contents)
+             linreset)
+     info)))
 
 
 ;;; End-user functions

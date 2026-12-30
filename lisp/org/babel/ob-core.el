@@ -3190,8 +3190,7 @@ CONTEXT may be one of :tangle, :export or :eval."
                        (point))
                      ids))))))))
 
-(defun org-babel--noweb-index-blocks (orig-min orig-max narrowed case-fold
-                                               named-blocks noweb-refs)
+(defun org-babel--noweb-index-blocks (case-fold named-blocks noweb-refs)
   "Index non-commented source blocks into NAMED-BLOCKS and NOWEB-REFS."
   (let ((case-fold-search t))
     (goto-char (point-min))
@@ -3207,10 +3206,7 @@ CONTEXT may be one of :tangle, :export or :eval."
             (let* ((info (org-babel-get-src-block-info t datum))
                    (name (nth 4 info))
                    (ref (cdr (assq :noweb-ref (nth 2 info)))))
-              (when (and name
-                         (or (not narrowed)
-                             (and (<= orig-min (org-element-begin datum))
-                                  (<= end-block orig-max))))
+              (when name
                 (let ((key (if case-fold (downcase name) name)))
                   (unless (gethash key named-blocks)
                     (puthash key info named-blocks))))
@@ -3223,7 +3219,6 @@ CONTEXT may be one of :tangle, :export or :eval."
   (with-current-buffer parent-buffer
     (let ((orig-min (point-min))
           (orig-max (point-max))
-          (narrowed (buffer-narrowed-p))
           (case-fold (and case-fold-search t))
           (custom-ids (make-hash-table :test #'equal))
           (ids (make-hash-table :test #'equal))
@@ -3231,8 +3226,7 @@ CONTEXT may be one of :tangle, :export or :eval."
           (noweb-refs (make-hash-table :test #'equal)))
       (org-with-wide-buffer
         (org-babel--noweb-index-properties orig-min orig-max custom-ids ids)
-        (org-babel--noweb-index-blocks
-         orig-min orig-max narrowed case-fold named-blocks noweb-refs))
+        (org-babel--noweb-index-blocks case-fold named-blocks noweb-refs))
       (org-babel--noweb-index-create
        :custom-ids custom-ids
        :ids ids

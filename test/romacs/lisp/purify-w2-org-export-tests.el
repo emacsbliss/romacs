@@ -223,8 +223,9 @@
                         (line-beginning-position)))
           (org-id-track-globally nil)
           (org-babel-noweb-error-all-langs nil))
-      ;; While narrowed to * Inside, out-cid and out-blk are invisible;
-      ;; mutating buffer during <<mutate()>> invalidates cache for E:<<mut-target>>.
+      ;; While narrowed to * Inside, out-cid (:CUSTOM_ID:) is invisible while
+      ;; out-blk (#+NAME:) widens like `org-with-point-at'; mutating buffer
+      ;; during <<mutate()>> invalidates cache for E:<<mut-target>>.
       (save-restriction
         (narrow-to-region inside-pos (point-max))
         (goto-char (point-min))
@@ -240,7 +241,7 @@
                        "mutated")))
             (let ((narrow-out (org-babel-expand-noweb-references info nil :tangle)))
               (should (string-match-p "^A:$" narrow-out))
-              (should (string-match-p "^B:$" narrow-out))
+              (should (string-match-p "^B:outside-block$" narrow-out))
               (should (string-match-p "^C:before-edit$" narrow-out))
               (should (string-match-p "^D:mutated$" narrow-out))
               (should (string-match-p "^E:after-edit$" narrow-out))))))
@@ -296,6 +297,36 @@
               (should (equal (file-relative-name (caar single) dir) "a.el")))))
       (when-let* ((b (get-file-buffer tmp-org))) (kill-buffer b))
       (ignore-errors (delete-file tmp-org)))))
+
+(ert-deftest purify-w2-ob-tangle-eval-results-exports-and-output-dir ()
+  "Tangling evaluates Lisp expressions in :results, :exports, and :output-dir + :file."
+  (let ((tmp-org (make-temp-file "purify-w2-tangle-eval-" nil ".org"))
+        (out-dir (make-temp-file "purify-w2-outdir-" t)))
+    (unwind-protect
+        (with-current-buffer (find-file-noselect tmp-org)
+          (erase-buffer)
+          (insert
+           (format (concat
+                    "* Eval Headers\n"
+                    "#+begin_src emacs-lisp :tangle e.el :comments no"
+                    " :results (concat \"output\" \" raw\")"
+                    " :exports (if t \"both\" \"none\")"
+                    " :output-dir %s :file (concat \"fig\" \".png\")\n"
+                    "(ok)\n#+end_src\n")
+                   out-dir))
+          (save-buffer)
+          (org-mode)
+          (let* ((collected (org-babel-tangle-collect-blocks))
+                 (spec (cdr (car (cdar collected))))
+                 (params (nth 4 spec)))
+            (should (equal (cdr (assq :results params)) "raw output replace"))
+            (should (eq (cdr (assq :result-type params)) 'output))
+            (should (equal (cdr (assq :exports params)) "both"))
+            (should (equal (cdr (assq :file params))
+                           (expand-file-name "fig.png" out-dir)))))
+      (when-let* ((b (get-file-buffer tmp-org))) (kill-buffer b))
+      (ignore-errors (delete-file tmp-org))
+      (ignore-errors (delete-directory out-dir t)))))
 
 ;;;; M2-5: LaTeX footnote references (`ox-latex.el')
 
@@ -355,6 +386,60 @@
           (org-export-as 'latex nil nil t)))
       ;; Constant number of full-tree footnote-reference maps (not 25+).
       (should (< map-calls 5)))))
+
+(ert-deftest purify-w2-ox-latex-pure-filter-preservation-and-advice ()
+  "LaTeX keeps :filter-paragraph/:filter-verse-block and invalidates on advice."
+  (let ((filters (org-export-get-all-filters (org-export-get-backend 'latex)))
+        (org-export-with-author nil)
+        (org-export-with-date nil)
+        (org-export-with-creator nil)
+        (org-export-time-stamp-file nil)
+        (org-export-use-babel nil))
+    (should (memq 'org-latex-clean-invalid-line-breaks
+                  (let ((v (cdr (assq :filter-paragraph filters))))
+                    (if (listp v) v (list v)))))
+    (should (memq 'org-latex-clean-invalid-line-breaks
+                  (let ((v (cdr (assq :filter-verse-block filters))))
+                    (if (listp v) v (list v)))))
+    ;; Derived backend overriding paragraph/verse-block still runs the filter.
+    (let ((derived (org-export-create-backend
+                    :parent 'latex
+                    :transcoders
+                    '((paragraph . (lambda (_p c _i) c))
+                      (verse-block . (lambda (_v c _i)
+                                       (concat "\\begin{verse}\n" c "\\end{verse}")))))))
+      (with-temp-buffer
+        (insert "#+OPTIONS: toc:nil\n\\begin{equation}\nx=1\n\\end{equation}\\\\\n\n#+begin_verse\n\\end{foo}\\\\\n#+end_verse\n")
+        (org-mode)
+        (let ((out (org-export-as derived nil nil t)))
+          (should-not (string-match-p "\\\\end{equation}\\\\\\\\" out))
+          (should-not (string-match-p "\\\\end{foo}\\\\\\\\" out)))))
+    ;; `org-export-with-backend' intentionally bypasses filters.
+    (with-temp-buffer
+      (insert "\\begin{equation}\nx=1\n\\end{equation}\\\\\n")
+      (org-mode)
+      (let* ((tree (org-element-parse-buffer))
+             (para (org-element-map tree 'paragraph #'identity nil t))
+             (out (org-export-with-backend
+                   'latex para "\\begin{equation}\nx=1\n\\end{equation}\\\\\n" nil)))
+        (should (string-match-p "\\\\end{equation}\\\\\\\\" out))))
+    ;; Advising `org-latex-clean-invalid-line-breaks' triggers cache invalidation.
+    (let ((invalidations 0)
+          (orig-inv (symbol-function 'org-export--invalidate-transcoding-caches))
+          (advice-fn (lambda (fn data be info) (funcall fn data be info))))
+      (unwind-protect
+          (progn
+            (advice-add 'org-latex-clean-invalid-line-breaks :around advice-fn)
+            (cl-letf (((symbol-function 'org-export--invalidate-transcoding-caches)
+                       (lambda (info)
+                         (cl-incf invalidations)
+                         (funcall orig-inv info))))
+              (with-temp-buffer
+                (insert "#+OPTIONS: toc:nil\nHello.\n")
+                (org-mode)
+                (org-export-as 'latex nil nil t)))
+            (should (> invalidations 0)))
+        (advice-remove 'org-latex-clean-invalid-line-breaks advice-fn)))))
 
 ;;;; M2-6: Org macros (`org-macro.el')
 

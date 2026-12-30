@@ -479,24 +479,6 @@ header argument, as computed by `org-babel-tangle-single-block'."
       (if (and ext (string= "yes" src-tfile))
           (concat base-name "." ext) base-name))))
 
-(defun org-babel-tangle--info-needs-eval-p (info)
-  "Return non-nil if no-eval INFO may need full header evaluation."
-  (cl-some (lambda (pair)
-             (let ((k (car pair))
-                   (v (cdr pair)))
-               (or (eq k :var)
-                   (and (stringp v)
-                        (or (memq (string-to-char v) '(?\( ?' ?` ?\[))
-                            (string= v "*this*"))))))
-           (nth 2 info)))
-
-(defun org-babel-tangle--eval-info (info datum)
-  "Return evaluated block info from no-eval INFO and DATUM."
-  (if (org-babel-tangle--info-needs-eval-p info)
-      (org-babel-get-src-block-info nil datum)
-    (setf (nth 2 info) (org-babel-process-params (nth 2 info)))
-    info))
-
 (defun org-babel-tangle-collect-blocks (&optional lang-re tangle-file)
   "Collect source blocks in the current Org file.
 Return an association list of language and source-code block
@@ -532,7 +514,7 @@ code blocks by target file."
                         (and lang-re
                              (or (not src-lang)
                                  (not (string-match-p lang-re src-lang)))))
-              (let* ((eval-info (org-babel-tangle--eval-info info datum))
+              (let* ((eval-info (org-babel-get-src-block-info nil datum))
                      (block (org-babel-tangle--single-block counter eval-info))
                      (src-tfile (cdr (assq :tangle (nth 4 block))))
                      (file-name (org-babel-effective-tangled-filename
