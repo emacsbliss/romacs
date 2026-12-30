@@ -95,6 +95,26 @@ Descriptions keep to COLUMNS as in `rmc--choice-lines'."
   "LINES as rows of at most COLUMNS."
   (mapcan (lambda (line) (romacs-layer--toast-line (romacs-layer--untab line) columns nil)) lines))
 
+(defun rmc--fits-p (text columns rows &optional height buffer)
+  "Whether ROWS rows of COLUMNS hold TEXT, and HEIGHT pixels if not nil.
+It is painted as in BUFFER.  No room is too low for a single row."
+  (let ((laid (rmc--card-rows (split-string text "\n") columns)))
+    (and (not (length> laid rows))
+         (or (not height) (length= laid 1) (<= (romacs-layer--painted-height laid buffer) height)))))
+
+(defconst rmc--most-near 12 "How many numbers past a boundary `rmc--most' tries.")
+
+(defun rmc--most (fits most)
+  "MOST if FITS, a predicate, holds for it, else a smaller number that does.
+It is by a boundary, found by halves, or 0.  Rows end between words, so some
+numbers a little past one that does not fit may."
+  (if (or (<= most 0) (funcall fits most)) most
+    (let ((low 0) (high most))
+      (while (> (- high low) 1)
+        (let ((middle (/ (+ low high) 2)))
+          (if (funcall fits middle) (setq low middle) (setq high middle))))
+      (or (seq-find fits (number-sequence (min (1- most) (+ low rmc--most-near)) (1+ low) -1)) low))))
+
 (defun rmc--measured (rows line)
   "ROWS, each taller than LINE pixels with its height in the property `rmc-lines'."
   (if (<= (romacs-layer--painted-height rows) (* line (length rows))) rows

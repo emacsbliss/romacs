@@ -153,31 +153,34 @@ card can show."
 PROMPT shows over an open minibuffer too, in a toast, where the echo area says
 nothing.  For `help-char' a string from `help-form' shows, and stays until
 another key, which is the answer: in a card by the question, whose pages
-`help-char' turns, or without layers in a window."
+`help-char' turns, or without layers in a window.
+A toast too small for PROMPT leaves out its middle: it ends in its keys."
   ;; Its toast is its own by this very string: another can ask the same words.
-  (let* ((asked (copy-sequence prompt)) me)
-    (if (not (and (> (minibuffer-depth) 0) (rmc--card-p))) (rmc--read-key-or-help asked)
+  (let* ((asked (copy-sequence (if (rmc--card-p) (rmc--cut-for-toast prompt) prompt))) me)
+    (if (not (and (> (minibuffer-depth) 0) (rmc--card-p))) (rmc--read-key-or-help asked prompt)
       (rmc--make-way)
       ;; Another over it took its toast down: that is back once nothing is over it.
       (setq me (lambda (&optional look) (when (and look (not (rmc--under-p me))) (rmc--put-toast asked asked 'same))))
       (rmc--while-asking #'ignore me
-                         (lambda () (rmc--put-toast asked asked) (rmc--read-key-or-help asked))
+                         (lambda () (rmc--put-toast asked asked) (rmc--read-key-or-help asked prompt))
                          (lambda () (rmc--take-toast asked))))))
 
-(defun rmc--read-key-or-help (prompt)
-  "Read a key with PROMPT, and for `help-char' show `help-form' until another."
-  (let* ((key (read-key prompt)) (text (and help-form (eq key help-char) (eval help-form t))))
+(defun rmc--read-key-or-help (asked prompt)
+  "Read a key with ASKED, and for `help-char' show `help-form' until another.
+ASKED is PROMPT as its toast says it."
+  (let* ((key (read-key asked)) (text (and help-form (eq key help-char) (eval help-form t))))
     (cond ((not (stringp text)) key)
-          ((rmc--card-p) (rmc--read-key-by-card prompt text))
+          ((rmc--card-p) (rmc--read-key-by-card asked prompt text))
           (t (save-window-excursion
                ;; Made once: another time it can say something else, or fail.
                (let ((help-form text)) (help-form-show))
                (unwind-protect (rmc-read-key prompt)
                  (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*"))))))))
 
-(defun rmc--read-key-by-card (asked text)
+(defun rmc--read-key-by-card (asked prompt text)
   "Ask ASKED with TEXT in a card by it, and return the key that answers.
-ASKED is a string of this question alone, as `rmc--put-toast' takes it."
+ASKED is a string of this question alone, as `rmc--put-toast' takes it: PROMPT,
+which the card says whole where that is cut."
   (let* (gone key
          (say (lambda (how &optional refused)
                 (if (eq refused 'under) (when (rmc--take-toast asked) (setq gone t) nil)
@@ -187,7 +190,7 @@ ASKED is a string of this question alone, as `rmc--put-toast' takes it."
                       ;; Cut there, the card says it whole.
                       (with-local-quit (if (apply #'rmc--fits-p asked (rmc--toast-room)) asked ""))))))))
     (rmc--ask-by-help
-     `(,asked nil . ,text) " *Char Help*" help-char say
+     `(,prompt nil . ,text) " *Char Help*" help-char say
      (lambda (show)
        ;; Its toast goes before one that it is over comes back.
        (unwind-protect
@@ -347,26 +350,6 @@ It is for the current buffer, in the font of that."
         (overlay-put over 'evaporate t)
         (overlay-put over 'after-string (rmc--at-edge (rmc--refusal-said)))))))
 
-(defun rmc--fits-p (text columns rows &optional height buffer)
-  "Whether ROWS rows of COLUMNS hold TEXT, and HEIGHT pixels if not nil.
-It is painted as in BUFFER.  No room is too low for a single row."
-  (let ((laid (rmc--card-rows (split-string text "\n") columns)))
-    (and (not (length> laid rows))
-         (or (not height) (length= laid 1) (<= (romacs-layer--painted-height laid buffer) height)))))
-
-(defconst rmc--most-near 12 "How many numbers past a boundary `rmc--most' tries.")
-
-(defun rmc--most (fits most)
-  "MOST if FITS, a predicate, holds for it, else a smaller number that does.
-It is by a boundary, found by halves, or 0.  Rows end between words, so some
-numbers a little past one that does not fit may."
-  (if (or (<= most 0) (funcall fits most)) most
-    (let ((low 0) (high most))
-      (while (> (- high low) 1)
-        (let ((middle (/ (+ low high) 2)))
-          (if (funcall fits middle) (setq low middle) (setq high middle))))
-      (or (seq-find fits (number-sequence (min (1- most) (+ low rmc--most-near)) (1+ low) -1)) low))))
-
 (defun rmc--prompt-width (host column)
   "The pixels that this minibuffer's text has in its layer, HOST.
 A box its place gives it, or its window's, is as wide whatever it says.  Else
@@ -499,6 +482,11 @@ They share WIDTH, and the one that needs less leaves its rest to the other."
            (rmc--cut-over-lines question from to dots columns)
          (concat (substring question 0 from) dots (substring question to)))))
     (_ question)))
+
+(defun rmc--cut-for-toast (prompt)
+  "PROMPT, or as much of its start and end as a question's toast holds."
+  (pcase-let* ((`(,columns ,rows) (rmc--toast-room)) (cut (lambda (width) (rmc--cut prompt width columns))))
+    (funcall cut (rmc--most (lambda (width) (rmc--fits-p (funcall cut width) columns rows)) (string-width prompt)))))
 
 (defun rmc--dress (question)
   "Give QUESTION its faces: its first and last lines ask, those between tell."
