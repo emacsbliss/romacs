@@ -109,6 +109,12 @@
     (dolist (role '(warning fl-warning))
       (should (equal (alist-get role resolved) "#d9dbdc")))))
 
+(ert-deftest romacs-theme-warning-keeps-colour-on-mid-grey ()
+  (dolist (bg '("#3f3f3f" "#555555"))
+    (let ((ink (romacs-color-at-hue 75 bg "#cccccc" 9.5)))
+      (should (romacs-theme--document-hue ink))
+      (should (>= (romacs-color-contrast ink bg) 4.5)))))
+
 (ert-deftest romacs-theme-warning-stays-apart-from-error ()
   ;; Matte Black's yellow is red.  Its terminal yellow must stay that way.
   (let* ((palette (append '((yellow "#b91c1c") (red "#d35f5f") (green "#ffc107")) romacs-theme-test-dark))
@@ -204,7 +210,7 @@
   (dolist (accent '("#e68e0d" "#d35f5f"))
     (let ((resolved (romacs-theme-resolve
                      `((accent ,accent) (red "#d35f5f") (magenta "#d35f5f") (blue ,accent) ,@romacs-theme-test-dark))))
-      (should-not (romacs-theme--alike-p (cdr (assq 'link resolved)) (cdr (assq 'error resolved)))))))
+      (should-not (romacs-color-alike-p (cdr (assq 'link resolved)) (cdr (assq 'error resolved)))))))
 
 (defconst romacs-theme-test-coverage
   '(default cursor region highlight hl-line fringe window-divider vertical-border minibuffer-prompt

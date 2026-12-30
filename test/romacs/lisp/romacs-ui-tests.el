@@ -282,7 +282,13 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
     (with-temp-buffer
       (funcall mode)
       (dolist (face faces)
-        (should (eq (cadr (assq face face-remapping-alist)) 'romacs-ui-row-muted))))))
+        (let ((saved (face-attribute face :foreground)))
+          (unwind-protect
+              (progn
+                (set-face-foreground face "#ff00ff")
+                (should (equal (aref (face-attributes-as-vector face) 9) "#ff00ff")))
+            (set-face-attribute face nil :foreground saved)))
+        (should (equal (face-foreground face nil t) (face-foreground 'romacs-ui-row-muted nil t)))))))
 
 (ert-deftest romacs-ui-faces-an-unfocused-row-is-calmer ()
   ;; Between the background and the current line's band, quieter than it,

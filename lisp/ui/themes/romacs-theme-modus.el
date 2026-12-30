@@ -235,8 +235,9 @@ buffer has none."
   ;; package.el says what a status means by the kit's own tones: code's
   ;; colours, as here, are some themes' error red.
   (romacs-theme-modus--replace "^ *`(package-\\(?:name\\|\\(?:mark\\|status\\)-[a-z-]+\\) .*\n" "" "package-name")
-  ;; The names of a list are bold, as package.el's, for the same reason.
-  (dolist (face '("bookmark-menu-bookmark" "xref-file-header"))
+  ;; Lists give names and source locations their own weight and contrast.
+  (dolist (face '("bookmark-menu-bookmark" "xref-file-header"
+                  "compilation-line-number" "compilation-column-number"))
     (romacs-theme-modus--replace (concat "^ *`(" face " .*\n") "" face t))
   ;; An Org block stands on a rounded surface of its own
   ;; (`org-presentation-blocks-surface'), not on bands.

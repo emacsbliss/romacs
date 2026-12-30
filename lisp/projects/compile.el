@@ -1147,12 +1147,12 @@ starting the compilation process."
   "Face for a successful compilation." :version "24.3")
 
 (defface compilation-line-number
-  '((t :inherit font-lock-keyword-face))
+  '((t :inherit romacs-ui-row-muted))
   "Face for displaying line numbers in compiler messages."
   :version "22.1")
 
 (defface compilation-column-number
-  '((t :inherit font-lock-doc-face))
+  '((t :inherit romacs-ui-row-muted))
   "Face for displaying column numbers in compiler messages."
   :version "22.1")
 
@@ -2542,8 +2542,6 @@ Runs `compilation-mode-hook' with `run-mode-hooks' (which see).
   (setq major-mode 'compilation-mode ; FIXME: Use define-derived-mode.
 	mode-name (or name-of-mode "Compilation"))
   (setq-local page-delimiter compilation-page-delimiter)
-  (face-remap-add-relative 'compilation-line-number 'romacs-ui-row-muted)
-  (face-remap-add-relative 'compilation-column-number 'romacs-ui-row-muted)
   (compilation-setup)
   ;; Turn off deferred fontifications in the compilation buffer, if
   ;; the user turned them on globally.  This is because idle timers

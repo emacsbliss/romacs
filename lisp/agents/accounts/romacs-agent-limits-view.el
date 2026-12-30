@@ -30,7 +30,6 @@
 (require 'romacs-truncate)
 
 (declare-function romacs-color-legible "romacs-theme" (color &optional background contrast))
-(declare-function romacs-color-hex "romacs-theme" (color))
 
 ;;; Faces
 
@@ -68,32 +67,40 @@
 (defconst romacs-agent-limits-warn-at 0.75
   "The use from which a window's bar warns.")
 
+(defun romacs-agent-limits--ink (face)
+  "FACE's colour at the bar's 3:1 floor, before comparing it with other levels."
+  (romacs-color-legible (face-foreground face nil t) nil 3.0))
+
+(defun romacs-agent-limits--choose (ink fallbacks full &optional warn)
+  "Keep INK if distinct from FULL and WARN, else try each face in FALLBACKS."
+  (cond ((and ink (not (and full (romacs-color-alike-p ink full)))
+              (not (and warn (romacs-color-alike-p ink warn))))
+         ink)
+        (fallbacks
+         (romacs-agent-limits--choose (romacs-agent-limits--ink (car fallbacks)) (cdr fallbacks) full warn))))
+
 (defun romacs-agent-limits--levels ()
-  "Each bar face, its colour and the face it falls back on.
-Separate grey warnings from grey errors with the waiting colour.
-Use the running colour for room if success resembles warning or error."
-  (let* ((colour (lambda (face) (romacs-color-hex (face-foreground face nil t))))
-         (full (funcall colour 'error))
-         (warn (funcall colour 'warning))
-         (waiting (and full warn (romacs-color-grey-p full) (romacs-color-grey-p warn)
-                       (funcall colour 'romacs-working-waiting)))
-         (warn (or waiting warn))
-         (ok (funcall colour 'success))
-         (ok (if (and ok warn (romacs-color-hues-apart-p ok warn) (or (null full) (romacs-color-hues-apart-p ok full)))
-                 ok
-               (funcall colour 'romacs-working-running))))
-    (list (list 'romacs-agent-limits-ok ok 'success) (list 'romacs-agent-limits-warn waiting 'warning)
-          (list 'romacs-agent-limits-full full 'error) (list 'romacs-agent-limits-track (funcall colour 'shadow) 'shadow)
+  "Choose the bars in order of urgency, keeping grey levels distinct too."
+  (let* ((full (romacs-agent-limits--ink 'error))
+         (warning (romacs-agent-limits--ink 'warning))
+         (warn (romacs-agent-limits--choose
+                (unless (and full warning (romacs-color-grey-p full) (romacs-color-grey-p warning)) warning)
+                '(romacs-working-waiting romacs-ui-warning) full))
+         (success (romacs-agent-limits--ink 'success))
+         (ok (romacs-agent-limits--choose
+              (and success warn (romacs-color-hues-apart-p success warn)
+                   (or (null full) (romacs-color-hues-apart-p success full)) success)
+              '(romacs-working-running romacs-ui-success romacs-ui-info) full warn)))
+    (list (list 'romacs-agent-limits-ok ok 'success) (list 'romacs-agent-limits-warn warn 'warning)
+          (list 'romacs-agent-limits-full full 'error)
+          (list 'romacs-agent-limits-track (romacs-agent-limits--ink 'shadow) 'shadow)
           (list 'romacs-agent-limits-refused full 'error))))
 
 (defun romacs-agent-limits--derive (&rest _)
-  "Make the bars' colours (`romacs-agent-limits--levels') read at 3:1 on
-the theme's background (a bar is no text, but must read), each as its
-default spec, so a theme's or the user's own spec still wins."
+  "Set the bars' default specs so a theme's or the user's own spec still wins."
   (when (fboundp 'romacs-color-legible)
     (pcase-dolist (`(,face ,colour ,from) (romacs-agent-limits--levels))
-      (let ((colour (and colour (romacs-color-legible colour nil 3.0))))
-        (face-spec-set face (if colour `((t :foreground ,colour)) `((t :inherit ,from))) 'face-defface-spec)))))
+      (face-spec-set face (if colour `((t :foreground ,colour)) `((t :inherit ,from))) 'face-defface-spec))))
 
 ;; After the working thread's faces and the kit's, which it reads.
 (add-hook 'romacs-chrome-faces-functions #'romacs-agent-limits--derive 90)

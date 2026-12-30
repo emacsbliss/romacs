@@ -85,15 +85,41 @@ in a private state root: claude2 spent with its token lapsed, claude at
           (load-theme 'omarchy-vantablack t)
           (should (equal (face-foreground 'romacs-working-waiting nil t)
                          (face-foreground 'romacs-agent-limits-warn nil t)))
-          (push (mapcar (lambda (face) (face-foreground face nil t)) '(romacs-agent-limits-ok romacs-agent-limits-warn)) seen)
-          (load-theme 'plain-dark t)
-          (let ((levels (mapcar (lambda (face) (face-foreground face nil t))
-                                '(romacs-agent-limits-ok romacs-agent-limits-warn romacs-agent-limits-full))))
-            (should (= (length (seq-uniq levels)) 3))))
+          (push (mapcar (lambda (face) (face-foreground face nil t)) '(romacs-agent-limits-ok romacs-agent-limits-warn)) seen))
       (mapc #'disable-theme custom-enabled-themes)
       (mapc #'enable-theme (reverse enabled))
       (setq romacs-theme--stock stock))
     (should (equal (seq-uniq seen) (list (car seen))))))
+
+(ert-deftest romacs-agent-limits-view-levels-stay-apart ()
+  (let ((enabled custom-enabled-themes) (stock romacs-theme--stock))
+    (unwind-protect
+        (dolist (theme (mapcar #'car romacs-theme-bundled))
+          (load-theme theme t)
+          (let ((levels (mapcar (lambda (face) (face-foreground face nil t))
+                                '(romacs-agent-limits-ok romacs-agent-limits-warn romacs-agent-limits-full))))
+            (cl-loop for (ink . rest) on levels do
+                     (dolist (other rest)
+                       (ert-info ((format "%s: %s and %s" theme ink other))
+                         (let ((delta (cl-mapcar #'- (romacs-color-oklab ink) (romacs-color-oklab other))))
+                           (should (>= (sqrt (apply #'+ (cl-mapcar #'* delta delta))) 0.05))))))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled))
+      (setq romacs-theme--stock stock))))
+
+(ert-deftest romacs-agent-limits-view-warning-reads-on-white ()
+  ;; The stock warning, DarkOrange, has only 2.3:1 on white.
+  (let ((enabled custom-enabled-themes) (stock romacs-theme--stock))
+    (unwind-protect
+        (progn
+          (load-theme 'plain t)
+          (set-face-foreground 'warning "#ff8c00")
+          (romacs-agent-limits--derive)
+          (should (>= (romacs-color-contrast (face-foreground 'romacs-agent-limits-warn nil t)
+                                             (face-background 'default nil t)) 3.0)))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled))
+      (setq romacs-theme--stock stock))))
 
 (ert-deftest romacs-agent-limits-view-marks-are-the-users ()
   ;; A user's marks, two columns wide too: the bar keeps its width.

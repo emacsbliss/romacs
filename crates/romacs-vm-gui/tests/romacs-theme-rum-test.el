@@ -10,6 +10,8 @@
 (require 'ert)
 (require 'romacs-theme)
 (require 'romacs-document-faces)
+(require 'romacs-ui-faces)
+(require 'compile)
 
 (defconst romacs-theme-test--fixtures
   (expand-file-name "../../romacs-face/tests/gnu/fixtures/" (file-name-directory load-file-name))
@@ -69,6 +71,11 @@ child lose the background, and delimiters also lose the line extension.
 Org headings use the document scale and accent shared with Markdown."
   (let ((expected (romacs-theme-test--normalise attributes default)))
     (cond
+     ;; Source numbers follow the row colour, raised for contrast on
+     ;; selected rows when the display realises the theme.
+     ((memq face '(compilation-line-number compilation-column-number xref-line-number))
+      `((:foreground . ,(face-foreground 'romacs-ui-row-muted nil t))
+        (:inherit . ,(if (eq face 'xref-line-number) 'compilation-line-number 'romacs-ui-row-muted))))
      ((eq face 'org-document-title)
       '((:foreground . "#e8d8b3") (:height . 1.6)
         (:inherit romacs-document-title-size romacs-document-title) (:weight . bold)))
