@@ -321,6 +321,7 @@ functions have no name."
                 `((nix
                    (list ,(rx bos (or "attrset_expression" "rec_attrset_expression"
                                        "let_attrset_expression" "list_expression"
+                                       "indented_string_expression" "string_expression"
                                        "formals" "parenthesized_expression") eos))
                    (sexp (not ,(rx bos (or "source_code" "comment") eos)))
                    (sentence ,(rx bos (or "binding" "inherit" "inherit_from") eos))
