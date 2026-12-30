@@ -11,7 +11,7 @@ import sys
 import tempfile
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
@@ -164,7 +164,7 @@ ERT-SCOREBOARD {"event":"done"}
         argv = ['--binary', sys.executable, '--store', str(self.home), '--file', str(self.files[0]), '--json']
         for sig, status, code in ((None, 'timeout', 1), (signal.SIGTERM, 'incomplete', 143)):
             stopped = Event()
-            def stop(command, env, home, log, timeout, interrupted):
+            def stop(command, env, home, log, timeout, interrupted, warnings=None):
                 log.write_text(output)
                 stopped.set()
             stdout = io.StringIO()
@@ -178,6 +178,7 @@ ERT-SCOREBOARD {"event":"done"}
                 self.assertEqual(row['counts'], counts)
                 self.assertEqual({key: data['counts'][key] for key in counts}, counts)
                 self.assertEqual(data['failures'][0]['condition'], 'oops')
+                self.assertEqual(data['failures'][0]['backtrace'], 'frame')
 
     def test_setup_path_errors_are_json(self):
         for option in ('--logs', '--store'):
@@ -222,6 +223,21 @@ ERT-SCOREBOARD {"event":"done"}
         code, out, err = self.invoke(run, *flags, '--module', 'missing', modules=True)
         self.assertEqual((code, json.loads(out)['exit']), (2, 2))
         self.assertIn('missing', err)
+
+    def test_allow_missing_modules_keeps_inventory_even_when_none_run(self):
+        module = 'gnosis-agent-romacs'
+        flags = ['--json', '--allow-missing-modules', '--module', 'missing']
+        run = Mock(side_effect=lambda path, *_: result(path))
+        code, out, err = self.invoke(run, *flags, '--module', module, modules=True)
+        data = json.loads(out)
+        self.assertEqual((code, data['completed_files']), (0, 1), err)
+        run.assert_called_once()
+        self.assertEqual(data['module_files'], {'missing': [], module: [data['files'][0]['file']]})
+        code, out, _ = self.invoke(run, *flags, '--module', 'absent', modules=True)
+        data = json.loads(out)
+        self.assertEqual((code, data['exit'], data['selected_files']), (2, 2, 0))
+        self.assertEqual(data['module_files'], {'missing': [], 'absent': []})
+        run.assert_called_once()
 
     def test_cache_uses_only_whole_successes_and_survives_bad_storage(self):
         self.cache.write_bytes(b'\xff')
@@ -272,6 +288,98 @@ ERT-SCOREBOARD {"event":"done"}
         row, = data['files']
         self.assertEqual(row['status'], 'incomplete')
         self.assertIn('fatal startup boom', row['output'])
+
+    def test_storage_reason_ignores_protocol_rows(self):
+        message = 'No space left on device'
+        output = FAILED.replace('oops', message)
+        self.assertIsNone(ert.storage_fault(self.files[0], output, self.home))
+        diagnostic = f'Write error: {message}'
+        self.assertEqual(ert.storage_fault(self.files[0], output + diagnostic, self.home), diagnostic)
+
+    def test_cleanup_survives_non_utf8_bytes_in_both_ps_scans(self):
+        ps = self.home / 'ps'
+        tagged = os.getpid() + 1
+        ps.write_text(f"""#!{sys.executable}
+import os, sys
+os.write(1, b"101 100\\n\\xff\\n" if '-eo' in sys.argv else b"{tagged} child \\xff ROMACS_ERT_RUN=fixture\\n")
+""")
+        ps.chmod(0o700)
+        with (patch.dict(os.environ, PATH=str(self.home)), patch.object(os, 'killpg') as group,
+              patch.object(os, 'kill', side_effect=ProcessLookupError) as kill):
+            self.assertEqual(schedule.end_tree(Mock(pid=100, returncode=1), 'fixture'), [])
+        group.assert_called_once_with(100, signal.SIGKILL)
+        for pid in (101, tagged):
+            kill.assert_any_call(pid, signal.SIGKILL)
+
+    def test_darwin_cleanup_warns_without_losing_host_status(self):
+        process = Mock(pid=100, returncode=1)
+        process.wait.side_effect = [subprocess.TimeoutExpired('host', 0.2), 1]
+
+        def ps(command, **kwargs):
+            if command[1] == 'ewwx':
+                raise OSError('cannot scan environment')
+            if process.wait.call_count == 1:
+                return '101 100\n'
+            raise subprocess.CalledProcessError(1, command)
+
+        stderr = io.StringIO()
+        with (patch.object(sys, 'platform', 'darwin'),
+              patch.object(subprocess, 'Popen', return_value=process), patch.object(os, 'killpg'),
+              patch.object(os, 'kill'), patch.object(subprocess, 'check_output', ps),
+              patch.object(schedule, 'time') as clock, redirect_stderr(stderr)):
+            clock.monotonic.side_effect = [0, 2]
+            self.assertEqual(ert.run_host(['host'], {}, self.home, self.home / 'output', 10, lambda: False), 1)
+        self.assertIn('ps', stderr.getvalue())
+        self.assertIn('cannot scan environment', stderr.getvalue())
+        self.assertIn('non-zero', stderr.getvalue())
+        self.assertIn('101', stderr.getvalue())
+
+    def test_json_preserves_incomplete_reason_and_cleanup_warnings(self):
+        unmapped = ert.ROOT / 'lisp/unmapped-demo.el'
+        suite = ert.ROOT / 'test/demo-tests.el'
+        skipped = dict(ert.NOTHING, path=suite, status='skip', reason=None, elapsed=0.1,
+                       selected=2, started=2, completed=2, skipped=2, local=False,
+                       warnings=['host 99 cleanup: ps scan failed'])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        args = type('Args', (), {'json': True, 'module_files': {}})()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = ert.summarize([skipped], {unmapped: set()}, 0.0, args, [suite])
+        self.assertEqual(code, 2)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload['verdict'], 'incomplete')
+        self.assertIn('no related suites for lisp/unmapped-demo.el', payload['reason'])
+        self.assertIn('All selected tests skipped', payload['reason'])
+        self.assertEqual(payload['warnings'], ['host 99 cleanup: ps scan failed'])
+
+    def test_json_all_unmapped_related_keeps_specific_path(self):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        argv = ['--json', '--related', 'tools/lib/romacs-real-ert-reporter.el']
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = ert.execute(argv, lambda: None)
+        self.assertEqual(code, 2)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload['verdict'], 'incomplete')
+        self.assertIn('tools/lib/romacs-real-ert-reporter.el', payload['reason'])
+
+    def test_timed_out_ps_preserves_detached_children_from_earlier_polls(self):
+        process = Mock(pid=100, returncode=0)
+        watch = schedule.ChildWatch()
+        scans = iter(['101 100\n', '101 1\n'])
+
+        def ps(command, **kwargs):
+            timeout = kwargs.get('timeout')
+            self.assertTrue(timeout and 0 < timeout <= 2, command)
+            if output := next(scans, None):
+                return output
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        with (patch.object(subprocess, 'check_output', ps), patch.object(os, 'killpg'),
+              patch.object(os, 'kill', side_effect=ProcessLookupError) as kill):
+            for _ in range(3):
+                watch.poll(process.pid)
+            warnings = schedule.end_tree(process, 'test', watch)
+        kill.assert_any_call(101, signal.SIGKILL)
+        self.assertTrue(any('timed out' in w for w in warnings), warnings)
 
     def test_darwin_cleans_up_separate_session_and_normal_exit_children(self):
         log = self.home / 'output'
