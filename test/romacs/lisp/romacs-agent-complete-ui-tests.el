@@ -53,6 +53,20 @@
       (should (string-match-p "several lines here" (buffer-string)))
       (should (string-search "/four" (buffer-string))))))
 
+(ert-deftest romacs-agent-complete-ui-user-bindings ()
+  (let ((romacs-agent-complete-ui-map (copy-keymap romacs-agent-complete-ui-map)))
+    (define-key romacs-agent-complete-ui-map [f5] 'romacs-agent-complete-ui-next)
+    (define-key romacs-agent-complete-ui-map [f6] 'romacs-agent-complete-ui-choose)
+    (define-key romacs-agent-complete-ui-map [f7] 'romacs-agent-complete-ui-dismiss)
+    (romacs-agent-complete-ui-tests--draft
+      (execute-kbd-macro (kbd "/ <f5> <f6>"))
+      (should (equal accepted '("/compact")))
+      (should-not (eq (key-binding [f5]) 'romacs-agent-complete-ui-next))
+      (romacs-agent-complete-ui-update)
+      (execute-kbd-macro [f7])
+      (romacs-agent-complete-refresh)
+      (should-not menu))))
+
 (ert-deftest romacs-agent-complete-ui-draft-keys ()
   (romacs-agent-complete-ui-tests--draft
     (execute-kbd-macro (kbd "/ c RET"))

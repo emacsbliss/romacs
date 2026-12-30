@@ -12,6 +12,18 @@
 (require 'romacs-agent-complete)
 (declare-function romacs-agent-composer-refresh-foot "romacs-agent-composer" (chat))
 
+(defvar-keymap romacs-agent-complete-ui-map
+  :doc "User bindings over the shared card keys in a composer draft.")
+
+(define-obsolete-function-alias 'romacs-agent-complete-ui-next #'romacs-capf-next "0.4.0")
+(define-obsolete-function-alias 'romacs-agent-complete-ui-previous #'romacs-capf-previous "0.4.0")
+(define-obsolete-function-alias 'romacs-agent-complete-ui-choose #'romacs-capf-accept "0.4.0")
+(define-obsolete-function-alias 'romacs-agent-complete-ui-dismiss #'romacs-capf-cancel "0.4.0")
+(define-obsolete-function-alias 'romacs-agent-complete-ui-press #'romacs-capf-mouse-press "0.4.0")
+(define-obsolete-function-alias 'romacs-agent-complete-ui-release #'romacs-capf-mouse-choose "0.4.0")
+(define-obsolete-function-alias 'romacs-agent-complete-ui-wheel #'romacs-capf-mouse-wheel "0.4.0")
+(define-obsolete-variable-alias 'romacs-agent-complete-ui-mouse-map 'romacs-capf--mouse-map "0.4.0")
+
 (defvar-local romacs-agent-complete-ui--stamp nil)
 (defvar-local romacs-agent-complete-ui--dismissed nil)
 
@@ -25,7 +37,7 @@
       (romacs-agent-composer-refresh-foot romacs-agent-composer--chat))))
 
 (defun romacs-agent-complete-ui--mode ()
-  (when (and (not completion-in-region-mode) (eq this-command 'romacs-capf-cancel))
+  (when (and (not completion-in-region-mode) (memq this-command '(romacs-capf-cancel romacs-agent-complete-ui-dismiss)))
     (setq romacs-agent-complete-ui--dismissed t))
   (unless completion-in-region-mode (romacs-agent-complete-ui--foot nil)))
 
@@ -55,7 +67,7 @@
       (if (and token (not (and rows (romacs-agent-complete-ui--submitted-p (car rows)))))
           (completion-region-offer (car token) rows
                                    #'romacs-agent-complete-accept #'romacs-agent-composer-tray-top
-                                   #'romacs-agent-complete-ui--foot)
+                                   #'romacs-agent-complete-ui--foot romacs-agent-complete-ui-map)
         (when (completion-region-offering-p #'romacs-agent-complete-accept) (romacs-capf-cancel))))))
 
 (defun romacs-agent-complete-ui--after-command ()

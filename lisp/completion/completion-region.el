@@ -56,9 +56,11 @@ until a row is chosen."
 
 (defun completion-region--keys (phase &optional missed)
   (let* ((movement (or missed (and (eq phase 'shown) (romacs-capf--chosen-p) 'chosen)))
-         (map (completion-region--keymap phase movement (plist-get romacs-capf--properties :romacs-choose))))
+         (base (completion-region--keymap phase movement (plist-get romacs-capf--properties :romacs-choose)))
+         (extra (plist-get romacs-capf--properties :romacs-map))
+         (map (if (and base (cdr extra)) (make-composed-keymap extra base) base)))
     (setq completion-region--missed missed)
-    (unless (eq map romacs-capf--map)
+    (unless (equal map romacs-capf--map)
       (when romacs-capf--map (internal-pop-keymap romacs-capf--map 'overriding-terminal-local-map))
       (setq romacs-capf--map map)
       (when map (internal-push-keymap map 'overriding-terminal-local-map)))))
@@ -227,7 +229,7 @@ until a row is chosen."
           (unless romacs-capf--frame (completion-region--defer 0.3)))
          ('retry (completion-region--defer)))
        (when-let* ((hint (plist-get romacs-capf--properties :romacs-hint)))
-         (funcall hint (if (and (eq (car next) 'shown) (eq romacs-capf--map romacs-capf--chosen-map))
+         (funcall hint (if (and (eq (car next) 'shown) (not completion-region--missed) (romacs-capf--chosen-p))
                            romacs-capf--map 'held)))))))
 
 (defun completion-region-step (event)
@@ -395,23 +397,25 @@ until a row is chosen."
   "Let an unchosen Return run without a card."
   (setq completion-region--command this-command)
   (when (or (not (eq (window-buffer) romacs-capf--source))
-            (and (memq last-command-event '(13 return)) (not (memq this-command '(romacs-capf-accept ignore)))))
+            (and (memq last-command-event '(13 return))
+                 (not (eq this-command 'ignore))
+                 (not (eq (indirect-function this-command) (indirect-function 'romacs-capf-accept)))))
     (romacs-capf-cancel)))
 
-(defun romacs-capf-next (n)
+(defun romacs-capf-next (&optional n)
   "Choose the next row, moving N rows."
   (interactive "p")
   (if (or (not (romacs-capf--ready)) (completion-region--notice-p))
       (completion-region--keys completion-region--phase 'missed)
     (with-current-buffer romacs-capf--card
-      (romacs-complete--goto (mod (romacs-capf--row n) romacs-complete--total)))
+      (romacs-complete--goto (mod (romacs-capf--row (or n 1)) romacs-complete--total)))
     (setq completion-region--missed nil)
     (romacs-capf--refit)))
 
-(defun romacs-capf-previous (n)
+(defun romacs-capf-previous (&optional n)
   "Choose the preceding row, moving N rows."
   (interactive "p")
-  (romacs-capf-next (- n)))
+  (romacs-capf-next (- (or n 1))))
 
 (defun romacs-capf-accept ()
   "Take the chosen row or, with TAB, the offered row."
@@ -493,11 +497,12 @@ until a row is chosen."
   "Whether the current buffer owns a card with handler CHOOSE."
   (and (eq (current-buffer) romacs-capf--source) (eq choose (plist-get romacs-capf--properties :romacs-choose))))
 
-(defun completion-region-offer (start rows choose top &optional hint)
+(defun completion-region-offer (start rows choose top &optional hint map)
   "Offer already ranked ROWS from START to point, anchored above TOP.
 The trigger chose the first row.  CHOOSE takes a (LABEL NOTE ACTION)
 row instead of inserting its label.  A sole ignore action is a notice.
 Empty ROWS hide the card but hold Return until the trigger ends.
+MAP supplies caller bindings over the card's keys.
 HINT receives the active choice map or `held' while Return is ignored."
   (if (completion-region-offering-p choose)
       (progn
@@ -505,7 +510,7 @@ HINT receives the active choice map or `held' while Return is ignored."
         (set-marker (cadr completion-in-region--data) (point))
         (setf (nth 2 completion-in-region--data) rows)
         (completion-region-step 'replace))
-    (let ((completion-extra-properties (list :romacs-choose choose :romacs-top top :romacs-hint hint))
+    (let ((completion-extra-properties (list :romacs-choose choose :romacs-top top :romacs-hint hint :romacs-map map))
           (completion-in-region-mode-predicate #'always))
       (romacs-capf--begin start (point) rows nil))))
 
