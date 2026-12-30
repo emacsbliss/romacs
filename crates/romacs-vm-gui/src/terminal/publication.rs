@@ -11,6 +11,7 @@ use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use romacs_vm::TerminalImageKey;
 
 use super::images::Images;
+use super::placeholders::PLACEHOLDER;
 use super::proto::{self, Damage, GridDamage, Row, State, count};
 use super::rows::KnownRows;
 use super::wire_images::Pixels;
@@ -20,6 +21,14 @@ struct Screen {
     known: KnownRows,
     published: bool,
     reflow: Vec<ReflowedRow>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Wanted {
+    /// Not the screen alone.
+    pub history: bool,
+    /// Whether text may name images.
+    pub placeholders: bool,
 }
 
 /// The rows last sent to one session; resizes between publications accumulate.
@@ -120,14 +129,25 @@ fn row_of(row: &alacritty_terminal::grid::Row<Cell>, columns: usize, minimum: us
         .collect()
 }
 
+/// A placeholder shows an image or nothing. Its colours name the image.
+fn blank_placeholders(row: &mut Row) {
+    for cell in row.iter_mut().filter(|cell| cell.c == PLACEHOLDER) {
+        *cell = proto::Cell { bg: cell.bg, flags: cell.flags & Flags::WRAPLINE, ..proto::Cell::default() };
+    }
+}
+
 impl Screen {
     fn capture(
         &mut self,
         grid: &mut Grid<Cell>,
         alternate: bool,
-        history: bool,
+        Wanted { history, placeholders }: Wanted,
         images: &mut Images,
     ) -> Option<GridDamage> {
+        if placeholders {
+            let unread = images.unread(alternate);
+            images.read_text(alternate, grid, &self.known.changed(grid, history, unread.as_ref()));
+        }
         let dirty = images.take_dirty(alternate);
         let changes = self.known.capture(grid, history, dirty.as_ref());
         if history && changes.prune {
@@ -159,6 +179,11 @@ impl Screen {
             reflow: std::mem::take(&mut self.reflow),
         };
         fill_rows(&mut damage, changes.rows, grid, images);
+        if placeholders {
+            for (_, row) in &mut damage.rows {
+                blank_placeholders(row);
+            }
+        }
         Some(damage)
     }
 }
@@ -214,7 +239,7 @@ impl Publisher {
         &mut self,
         (primary, alternate): (&mut Grid<Cell>, &mut Grid<Cell>),
         active_alt: bool,
-        history: bool,
+        wanted: Wanted,
         mut state: State,
         revision: u64,
         images: &mut Images,
@@ -222,12 +247,12 @@ impl Publisher {
         let mut grids = Vec::with_capacity(2);
         let columns = primary.columns();
         if (!active_alt || self.primary.published)
-            && let Some(damage) = self.primary.capture(primary, false, history, images)
+            && let Some(damage) = self.primary.capture(primary, false, wanted, images)
         {
             grids.push(damage);
         }
         if (active_alt || self.alternate.published)
-            && let Some(damage) = self.alternate.capture(alternate, true, history, images)
+            && let Some(damage) = self.alternate.capture(alternate, true, wanted, images)
         {
             grids.push(damage);
         }

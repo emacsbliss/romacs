@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use alacritty_terminal::grid::ReflowedRow;
 use romacs_vm::TerminalImageKey;
 
-use super::kitty::MAX_CELLS;
+use super::geometry::Fit;
+use super::kitty::{MAX_CELLS, MAX_IMAGES};
 use super::store::Rasters;
 use super::wire_images::Slice;
 
@@ -36,6 +37,11 @@ struct Area {
 }
 
 impl Area {
+    /// No row has the identity 0, so this one never covered a cell.
+    fn is_unused(self) -> bool {
+        self.rows == [0; 2]
+    }
+
     fn add(&mut self, (row, column): Location) {
         if self.count == 0 {
             (self.rows, self.columns) = ([row; 2], [column; 2]);
@@ -46,11 +52,35 @@ impl Area {
     }
 }
 
+/// How a placement gets its cells.
+#[derive(Debug)]
+pub(super) enum Kind {
+    /// The cursor said where. It ends with its last cell.
+    Direct,
+    /// Text names it, whenever that is written, so it stays without cells.
+    Virtual(Box<Fit>),
+}
+
 /// One showing of a raster.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(super) struct Placed {
     pub key: TerminalImageKey,
     pub name: Name,
+    pub kind: Kind,
+}
+
+impl Placed {
+    fn is_direct(&self) -> bool {
+        matches!(self.kind, Kind::Direct)
+    }
+}
+
+/// A cell of a row that text gives to a virtual placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Named {
+    pub column: usize,
+    pub serial: u64,
+    pub source: [u32; 4],
 }
 
 #[derive(Default, Debug)]
@@ -62,7 +92,16 @@ pub(super) struct Screen {
     names: BTreeSet<(u32, u32, u64)>,
     /// (key, serial): which placements show a raster.
     shown: BTreeSet<(u64, u64)>,
+    /// (image, serial) of the virtual placements.
+    virtuals: BTreeSet<(u32, u64)>,
+    /// How many are direct, and no older row than any they cover.
+    direct: usize,
+    newest_direct: u64,
     dirty: HashSet<u64>,
+    /// Rows to read again. They are sent only if that changes them.
+    unread: HashSet<u64>,
+    /// The images that the text of a row names in vain.
+    waiting: BTreeMap<u64, Vec<u32>>,
 }
 
 impl Screen {
@@ -80,13 +119,19 @@ impl Screen {
         self.cells.is_empty()
     }
 
+    /// No direct placement covers a newer row. Zero when there is none.
     pub(super) fn newest_row(&self) -> u64 {
-        self.cells.last_key_value().map_or(0, |(&(row, _), _)| row)
+        if self.direct == 0 { 0 } else { self.newest_direct }
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub(super) fn placed(&self) -> usize {
         self.placements.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> usize {
+        self.waiting.len()
     }
 
     /// The next younger placement than SERIAL.
@@ -96,19 +141,34 @@ impl Screen {
 
     /// Start a placement that covers no cell yet.
     pub(super) fn begin(&mut self, serial: u64, placed: Placed, rasters: &mut Rasters) {
-        let Placed { key, name: Name { image, name } } = placed;
+        let Placed { key, name: Name { image, name }, .. } = placed;
         rasters.hold(key);
         self.shown.insert((key.0, serial));
+        if placed.is_direct() {
+            self.direct += 1;
+        } else {
+            self.expect_text(image);
+            self.virtuals.insert((image, serial));
+        }
         if image != 0 {
             self.names.insert((image, name, serial));
         }
         self.placements.insert(serial, (placed, Area::default()));
+        // No cell or pixel counts a placement that no text shows.
+        if self.virtuals.len() > MAX_IMAGES
+            && let Some(oldest) = self.virtuals().min()
+        {
+            self.end(oldest, rasters);
+        }
     }
 
     /// Give the cell AT to the placement SERIAL, whatever showed there.
     pub(super) fn cover(&mut self, at: Location, serial: u64, source: [u32; 4], rasters: &mut Rasters) {
         let Some((placed, area)) = self.placements.get_mut(&serial) else { return };
         area.add(at);
+        if placed.is_direct() {
+            self.newest_direct = self.newest_direct.max(at.0);
+        }
         if let Some(old) = self.cells.insert(at, Tile { serial, key: placed.key, source }) {
             self.disown(old.serial, rasters);
         }
@@ -151,15 +211,26 @@ impl Screen {
         .take(area.count)
     }
 
-    /// A placement that covers no cell shows nothing and cannot come back.
+    /// A direct placement that covers no cell cannot come back.
     pub(super) fn end_if_empty(&mut self, serial: u64, rasters: &mut Rasters) {
-        if self.placements.get(&serial).is_some_and(|(_, area)| area.count == 0) {
+        if self.placements.get(&serial).is_some_and(|(placed, area)| area.count == 0 && placed.is_direct()) {
             self.end(serial, rasters);
         }
     }
 
     pub(super) fn end(&mut self, serial: u64, rasters: &mut Rasters) {
-        let Some((Placed { key, name: Name { image, name } }, area)) = self.placements.remove(&serial) else { return };
+        let Some((placed, area)) = self.placements.remove(&serial) else { return };
+        let Placed { key, name: Name { image, name }, .. } = placed;
+        if placed.is_direct() {
+            self.direct -= 1;
+        } else {
+            self.virtuals.remove(&(image, serial));
+            let next = self.virtuals.range((image, 0)..=(image, u64::MAX)).next_back();
+            if next.is_some_and(|&(_, next)| next < serial) {
+                // Text that took the newest takes that one, which may be larger.
+                self.read_waiting(image);
+            }
+        }
         for at in self.covered(serial, area).collect::<Vec<_>>() {
             self.cells.remove(&at);
             self.mark(at.0);
@@ -184,20 +255,39 @@ impl Screen {
         rows.flat_map(|row| self.cells.range((row, 0)..=(row, usize::MAX))).map(|(_, tile)| tile.serial).collect()
     }
 
-    /// Drop the cells of ROWS, or every placement.
+    /// Drop the cells of ROWS, or every direct placement. The rows are read
+    /// again, so text that is still there shows its images.
     pub(super) fn clear(&mut self, rows: Option<HashSet<u64>>, rasters: &mut Rasters) {
-        match rows {
-            Some(rows) => rows.into_iter().for_each(|row| self.clear_row(row, rasters)),
-            None => {
-                while let Some(serial) = self.after(0) {
-                    self.end(serial, rasters);
-                }
+        if let Some(rows) = rows {
+            for row in rows {
+                self.clear_row(row, rasters);
             }
+            return;
+        }
+        let direct = self.placements.iter().filter(|(_, (placed, _))| placed.is_direct());
+        for serial in direct.map(|(&serial, _)| serial).collect::<Vec<_>>() {
+            self.end(serial, rasters);
+        }
+    }
+
+    /// End every placement.
+    pub(super) fn reset(&mut self, rasters: &mut Rasters) {
+        while let Some(serial) = self.after(0) {
+            self.end(serial, rasters);
         }
     }
 
     pub(super) fn clear_row(&mut self, row: u64, rasters: &mut Rasters) {
-        while let Some((&at, _)) = self.cells.range((row, 0)..=(row, usize::MAX)).next() {
+        let cells = self.cells.range((row, 0)..=(row, usize::MAX));
+        for at in cells.map(|(&at, _)| at).collect::<Vec<_>>() {
+            self.uncover(at, rasters);
+        }
+    }
+
+    /// Leave ROW without the images its text shows.
+    pub(super) fn blank_row(&mut self, row: u64, rasters: &mut Rasters) {
+        let cells = self.cells.range((row, 0)..=(row, usize::MAX));
+        for at in cells.filter(|(_, tile)| !self.is_direct(tile.serial)).map(|(&at, _)| at).collect::<Vec<_>>() {
             self.uncover(at, rasters);
         }
     }
@@ -210,10 +300,12 @@ impl Screen {
             }
             next = row + 1;
         }
+        self.waiting.retain(|&row, _| keep(row));
     }
 
     /// Follow a width change that kept KEPT columns of each row that did not
     /// wrap. Tiles past them stay with such a row, for when it is wide again.
+    /// Every row is read again, so what text shows does not follow.
     pub(super) fn reflow(&mut self, rows: &[ReflowedRow], kept: usize, rasters: &mut Rasters) {
         if self.cells.is_empty() || rows.is_empty() {
             return;
@@ -240,10 +332,98 @@ impl Screen {
     }
 
     fn restore(&mut self, at: Location, tile: Tile) {
-        if let Some((_, area)) = self.placements.get_mut(&tile.serial) {
+        if let Some((_, area)) = self.placements.get_mut(&tile.serial).filter(|(placed, _)| placed.is_direct()) {
             area.add(at);
+            self.newest_direct = self.newest_direct.max(at.0);
             self.cells.insert(at, tile);
         }
+    }
+
+    /// The rows to read again beside those with new text. None is every row.
+    pub(super) fn take_unread(&mut self) -> Option<HashSet<u64>> {
+        let mut unread = std::mem::take(&mut self.unread);
+        unread.extend(&self.dirty);
+        (self.dirty.len() < MAX_CELLS).then_some(unread)
+    }
+
+    /// The placement of IMAGE that text with this NAME shows, the newest one
+    /// for zero.
+    pub(super) fn named(&self, Name { image, name }: Name) -> Option<(u64, &Fit)> {
+        let serial = if name == 0 {
+            self.virtuals.range((image, 0)..=(image, u64::MAX)).next_back()?.1
+        } else {
+            self.names.range((image, name, 0)..=(image, name, u64::MAX)).next_back()?.2
+        };
+        match &self.placements.get(&serial)?.0.kind {
+            Kind::Virtual(fit) => Some((serial, fit)),
+            Kind::Direct => None,
+        }
+    }
+
+    /// The virtual placement of IMAGE without a name. There is only one.
+    pub(super) fn unnamed(&self, image: u32) -> Option<u64> {
+        let serials = self.virtuals.range((image, 0)..=(image, u64::MAX)).map(|&(_, serial)| serial);
+        serials.rev().find(|serial| self.names.contains(&(image, 0, *serial)))
+    }
+
+    pub(super) fn is_direct(&self, serial: u64) -> bool {
+        self.placements.get(&serial).is_some_and(|(placed, _)| placed.is_direct())
+    }
+
+    pub(super) fn virtuals(&self) -> impl Iterator<Item = u64> + '_ {
+        self.virtuals.iter().map(|&(_, serial)| serial)
+    }
+
+    /// The virtual placements whose text may still be on its way.
+    pub(super) fn unused(&self) -> impl Iterator<Item = u64> + '_ {
+        self.virtuals().filter(|serial| self.placements.get(serial).is_some_and(|(_, area)| area.is_unused()))
+    }
+
+    /// Read again the rows that a new placement of IMAGE may change.
+    fn expect_text(&mut self, image: u32) {
+        self.read_waiting(image);
+        let others = self.virtuals.range((image, 0)..=(image, u64::MAX)).map(|&(_, serial)| serial);
+        let cells = others.flat_map(|serial| self.covered(serial, self.placements[&serial].1));
+        let rows: Vec<_> = cells.map(|(row, _)| row).collect();
+        self.unread.extend(rows);
+    }
+
+    fn read_waiting(&mut self, image: u32) {
+        let waiting = self.waiting.iter().filter(|(_, images)| images.contains(&image));
+        self.unread.extend(waiting.map(|(&row, _)| row));
+    }
+
+    /// The text of ROW shows CELLS and names images that are MISSING. What
+    /// the cursor placed keeps its cells. Return whether anything changed.
+    pub(super) fn show_text(
+        &mut self,
+        row: u64,
+        mut cells: Vec<Named>,
+        missing: Vec<u32>,
+        rasters: &mut Rasters,
+    ) -> bool {
+        if missing.is_empty() {
+            self.waiting.remove(&row);
+        } else {
+            self.waiting.insert(row, missing);
+        }
+        let (mut direct, mut last) = (Vec::new(), Vec::new());
+        for (&(_, column), tile) in self.cells.range((row, 0)..=(row, usize::MAX)) {
+            if self.is_direct(tile.serial) {
+                direct.push(column);
+            } else {
+                last.push(Named { column, serial: tile.serial, source: tile.source });
+            }
+        }
+        cells.retain(|cell| direct.binary_search(&cell.column).is_err());
+        if cells == last {
+            return false;
+        }
+        self.blank_row(row, rasters);
+        for Named { column, serial, source } in cells {
+            self.cover((row, column), serial, source, rasters);
+        }
+        true
     }
 
     pub(super) fn take_dirty(&mut self) -> Option<HashSet<u64>> {

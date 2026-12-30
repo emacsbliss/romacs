@@ -5,7 +5,7 @@ use super::seen::{Seen, cursor_of, paint, picture, plain, terminal};
 use super::*;
 use crate::terminal::kitty::{MAX_CELLS, MAX_IMAGES, MAX_TERMINAL_IMAGE_BYTES};
 
-fn sent(keys: &str, bytes: &[u8]) -> String {
+pub(super) fn sent(keys: &str, bytes: &[u8]) -> String {
     use base64::{Engine, engine::general_purpose::STANDARD};
     format!("\x1b_G{keys};{}\x1b\\", STANDARD.encode(bytes))
 }
@@ -35,7 +35,7 @@ fn used(h: &Harness) -> (usize, usize) {
 
 /// Each image's cells in the history and on the screen, oldest line first.
 fn cells_by_raster(seen: &Seen) -> std::collections::BTreeMap<u64, usize> {
-    let first = -isize::try_from(seen.history.len()).unwrap();
+    let first = -isize::try_from(seen.history().len()).unwrap();
     let mut cells = std::collections::BTreeMap::new();
     for slice in (first..24).flat_map(|line| seen.line(line)) {
         *cells.entry(slice.key.0).or_default() += 1;
@@ -80,7 +80,7 @@ fn an_image_in_a_scroll_region_leaves_the_lines_around_it_alone() {
     let mut seen = Seen::of(&mut h);
     assert_eq!(seen.extent(), Some([0, 1, 4, 4]));
     assert_eq!((seen.text(0), seen.text(23), cursor_of(&h)), ("above".into(), "below".into(), (4, 4)));
-    assert!(seen.history.is_empty());
+    assert!(seen.history().is_empty());
 
     // On the line below the region only the first row has a place.
     let rows = picture(1, 3, 4, |_, y| [u8::try_from(y).unwrap(), 0, 0, 255]);

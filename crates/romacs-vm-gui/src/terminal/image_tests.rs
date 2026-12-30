@@ -1,7 +1,7 @@
 use super::*;
 use crate::terminal::projection::Projection;
 use crate::terminal::proto::{Damage, Incoming, State, VERSION, kind};
-use crate::terminal::publication::Publisher;
+use crate::terminal::publication::{Publisher, Wanted};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, test::TermSize};
 use std::sync::mpsc;
@@ -9,12 +9,16 @@ use std::sync::mpsc;
 #[cfg(target_os = "linux")]
 #[path = "image_costs.rs"]
 mod costs;
+#[path = "image_random.rs"]
+mod random;
 #[path = "image_seen.rs"]
 mod seen;
 #[path = "image_states.rs"]
 mod states;
 #[path = "image_streams.rs"]
 mod streams;
+#[path = "image_text.rs"]
+mod text;
 
 const UPLOAD: &str = "\x1b_Gq=2,a=t,i=7,f=24,s=1,v=1,m=0;AQID\x1b\\";
 const PLACE: &str = "\x1b_Gq=2,a=p,i=7,p=1,x=0,y=0,w=1,h=1,c=1,r=1,C=1\x1b\\";
@@ -58,6 +62,10 @@ impl Harness {
     }
 
     fn capture(&mut self) -> Option<Damage> {
+        self.capture_wanted(true)
+    }
+
+    fn capture_wanted(&mut self, history: bool) -> Option<Damage> {
         let state = State {
             columns: u16::try_from(self.term.columns()).unwrap(),
             rows: u16::try_from(self.term.screen_lines()).unwrap(),
@@ -67,7 +75,8 @@ impl Harness {
         };
         let alt = self.term.mode().contains(TermMode::ALT_SCREEN);
         let revision = self.publisher.sent() + 1;
-        self.publisher.capture(self.term.grids_mut(), alt, true, state, revision, &mut lock(&self.tap.shared).images)
+        let wanted = Wanted { history, placeholders: self.term.has_placeholders() };
+        self.publisher.capture(self.term.grids_mut(), alt, wanted, state, revision, &mut lock(&self.tap.shared).images)
     }
 
     fn resize(&mut self, columns: usize) {

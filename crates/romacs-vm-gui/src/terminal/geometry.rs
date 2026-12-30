@@ -10,8 +10,9 @@ const MAX_SIDE: u32 = 8192;
 /// A canvas may have this many pixels even when its source has fewer.
 const SMALL_CANVAS: u64 = 1_000_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Mode {
+    #[default]
     Normal,
     /// Shown by placeholder text: the aspect is kept, centred in its cells.
     Virtual,

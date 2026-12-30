@@ -4,11 +4,9 @@
 mod commands;
 mod decode;
 mod draft;
-#[cfg_attr(not(test), expect(dead_code, reason = "placeholders will ask for a virtual placement"))]
 mod geometry;
 mod images;
 mod kitty;
-#[cfg_attr(not(test), expect(dead_code, reason = "the image store calls it when text can show images"))]
 mod placeholders;
 mod placements;
 mod scale;

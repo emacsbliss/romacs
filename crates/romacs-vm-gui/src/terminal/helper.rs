@@ -22,7 +22,7 @@ use alacritty_terminal::{Term, tty};
 use romacs_record::{Decoder, Hello, Reader, channel, record};
 
 use super::proto::{self, Damage, State, kind};
-use super::publication::Publisher;
+use super::publication::{Publisher, Wanted};
 use super::sideband::{self, Directory};
 use super::tap::Tap;
 
@@ -353,7 +353,8 @@ impl Terminal {
             clipboard: self.clipboard.take(),
             side: side.publish(self.directory.host.clone()),
         };
-        let damage = publisher.capture(term.grids_mut(), active_alt, history, state, revision, &mut side.images);
+        let wanted = Wanted { history, placeholders: term.has_placeholders() };
+        let damage = publisher.capture(term.grids_mut(), active_alt, wanted, state, revision, &mut side.images);
         term.track_image_clears(side.images.newest_rows());
         damage
     }

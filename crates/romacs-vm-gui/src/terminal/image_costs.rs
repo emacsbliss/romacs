@@ -73,3 +73,49 @@ fn making_room_among_many_placements_costs_what_ends() {
     assert_eq!([(few.0, few.1), (many.0, many.1)], [(63, 51), (65_536, 50_496)], "placements before and ended");
     assert!(many.2 < few.2 * 3, "{} instructions a picture among few, then {}", few.2, many.2);
 }
+
+/// A gallery written as text, in a full terminal: each picture costs about
+/// what one at the cursor does, with the publication. Rows that wait for
+/// pictures long gone cost the next ones nothing.
+#[test]
+fn a_full_terminal_shows_pictures_in_text_for_what_others_cost() {
+    let gallery = |picture: &dyn Fn(u32) -> String| {
+        let mut h = terminal();
+        let count = || romacs_vm::host::instruction_count().expect("no instruction counter on this thread");
+        let spent: Vec<u64> = (1..=200)
+            .map(|id| {
+                let sent = picture(id);
+                let before = count();
+                h.send(&sent);
+                h.capture();
+                count() - before
+            })
+            .collect();
+        [70..135, 135..200].map(|some| spent[some].iter().sum::<u64>() / 65)
+    };
+    let direct = gallery(&|_| super::states::block(80, 13, 1, ""));
+    let text = gallery(&|id| super::text::image(id, 80, 13, 1) + &super::text::text(id, 80, 13));
+    eprintln!("instructions a picture: {direct:?} at the cursor, {text:?} in text");
+    assert!(text[1] * 2 < direct[1] * 3, "{text:?} in text, {direct:?} at the cursor");
+    assert!(text[1] * 10 < text[0] * 11, "{text:?} as the history grows");
+}
+
+/// A session that attaches has every line read, most of them of pictures that
+/// there is no room for. Finding that out once is enough.
+#[test]
+fn attaching_to_a_long_gallery_costs_what_its_lines_do() {
+    let attach = |lines: u32| {
+        let mut h = terminal();
+        h.dimensions(80, 24);
+        h.send(&super::text::image(5, 80, 50, 1));
+        h.send(&super::text::text(5, 80, 50).repeat(lines as usize / 50));
+        h.publisher = Publisher::default();
+        let count = || romacs_vm::host::instruction_count().expect("no instruction counter on this thread");
+        let before = count();
+        h.capture();
+        (count() - before) / u64::from(lines)
+    };
+    let (short, long) = (attach(800), attach(9_600));
+    eprintln!("instructions a line: {short}, then {long}");
+    assert!(long < short * 2, "{short} instructions a line, then {long}");
+}

@@ -9,7 +9,7 @@ use alacritty_terminal::term::{Term, TermMode};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::vte::ansi::{Handler, Processor};
 
-use super::geometry::Fit;
+use super::geometry::{Fit, Mode};
 use super::images::{Images, Showing, View};
 use super::osc::{Decoder, Osc, Scanner, Sequence};
 use super::sideband::{Shared, cursor, lock};
@@ -25,6 +25,8 @@ pub(super) struct Tap<U> {
     listener: U,
     held: Vec<u8>,
     until: Option<Instant>,
+    /// The terminal's resets that the images know of.
+    resets: u64,
 }
 
 impl<U: EventListener> Tap<U> {
@@ -37,10 +39,15 @@ impl<U: EventListener> Tap<U> {
             listener,
             held: Vec::new(),
             until: None,
+            resets: 0,
         }
     }
 
-    fn clears(&self, term: &mut Term<U>) {
+    fn clears(&mut self, term: &mut Term<U>) {
+        if self.resets != term.resets() {
+            self.resets = term.resets();
+            lock(&self.shared).images.reset();
+        }
         if let Some(rows) = term.take_image_clears() {
             let mut side = lock(&self.shared);
             for (index, cleared) in rows.into_iter().enumerate() {
@@ -50,7 +57,7 @@ impl<U: EventListener> Tap<U> {
         }
     }
 
-    fn graphics(&self, term: &mut Term<U>, command: &[u8], allow_prune: &mut [bool; 2]) -> Option<String> {
+    fn graphics(&mut self, term: &mut Term<U>, command: &[u8], allow_prune: &mut [bool; 2]) -> Option<String> {
         self.clears(term);
         let alternate = term.mode().contains(TermMode::ALT_SCREEN);
         let mut side = lock(&self.shared);
@@ -151,6 +158,9 @@ fn lay_out<U: EventListener>(term: &mut Term<U>, images: &mut Images, showing: &
         let line = term.grid().cursor.point.line + below as usize;
         term.grid()[line].row_stamp().0
     };
+    if showing.mode == Mode::Virtual {
+        return;
+    }
     let Fit { columns, rows, first_row, shown_rows, .. } = showing.fit;
     let recorded = first_row..first_row + shown_rows;
     if showing.still {

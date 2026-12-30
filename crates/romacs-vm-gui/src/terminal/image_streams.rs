@@ -189,7 +189,7 @@ fn an_image_taller_than_the_screen_scrolls_its_first_rows_into_history() {
     let seen = Seen::of(&mut h);
     // 27 rows, one more line because the image is as wide as the screen, and
     // icat's own.
-    assert_eq!(seen.history.len(), 5);
+    assert_eq!(seen.history().len(), 5);
     assert_eq!(seen.extent(), Some([0, 0, 80, 22]));
     assert!((-5..0).all(|line| seen.line(line).len() == 80));
     assert_eq!(seen.pixel(0, 0), Some(paint(0, 100)));

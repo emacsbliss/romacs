@@ -14,10 +14,12 @@ use super::decode::Image;
 use super::draft::{self, Draft, Epoch};
 use super::geometry::{self, Fit, Mode, Raster, Request};
 use super::kitty::{self, Action, Address, Command, INVALID, LIMIT, MAX_CELLS, Placement, Result, UNSUPPORTED};
-use super::placements::{Name, Placed, Screen};
+use super::placements::{Kind, Name, Placed, Screen};
 use super::scale;
 use super::store::{Origin, Rasters};
 use super::wire_images::Slice;
+
+mod text;
 
 /// Where a command finds the terminal.
 #[derive(Clone, Copy)]
@@ -45,7 +47,7 @@ impl View<'_> {
             columns: place.columns,
             rows: place.rows,
             offset: place.offset,
-            mode: Mode::Normal,
+            mode: place.mode,
         };
         let columns_left = self.grid.columns() - self.column(place.still);
         let line = usize::try_from(self.grid.cursor.point.line.0).unwrap_or(0);
@@ -70,6 +72,8 @@ fn crop([x, y, width, height]: [u32; 4], [across, down]: [u32; 2]) -> Result<[u3
 pub(super) struct Showing {
     pub fit: Fit,
     pub still: bool,
+    /// Text shows a virtual one, so it is not laid out.
+    pub mode: Mode,
     pub column: usize,
     alternate: bool,
     serial: u64,
@@ -88,6 +92,16 @@ enum Step {
     Open,
     Done(Option<Showing>),
 }
+
+/// How much may stay, in quarters of the limits.
+#[derive(Clone, Copy)]
+struct Quarters {
+    cells: usize,
+    shared: usize,
+}
+
+const FULL: Quarters = Quarters { cells: 4, shared: 4 };
+const ROOMY: Quarters = Quarters { cells: 3, shared: 3 };
 
 /// Which limits what is kept goes over.
 #[derive(Clone, Copy)]
@@ -125,9 +139,14 @@ impl Images {
         self.rasters.used()
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub(super) fn placed(&self) -> usize {
         self.screens.iter().map(Screen::placed).sum()
+    }
+
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> usize {
+        self.screens.iter().map(Screen::waiting).sum()
     }
 
     pub(super) fn newest_rows(&self) -> [u64; 2] {
@@ -218,7 +237,7 @@ impl Images {
         self.can_fit(pixels.rgba.len(), 1, &[])?;
         self.forget(name.image);
         let key = self.rasters.add(pixels, if fit.direct { name.image } else { 0 });
-        let showing = self.begin(key, name, fit, place.still, view);
+        let showing = self.begin(key, name, fit, place, view);
         let stored = |image: &Image| geometry::stored_bytes(image.width, image.height).is_ok();
         if let Some(original) = original.filter(|original| name.image != 0 && stored(original)) {
             // Nothing shows it, so it goes again before any picture has to.
@@ -248,18 +267,19 @@ impl Images {
         // The placement of this name may be all that holds them.
         self.rasters.hold(source);
         self.rasters.hold(key);
-        if name.name != 0 {
-            self.end_image(usize::from(view.alternate), name);
-        }
-        let showing = self.begin(key, name, fit, place.still, view);
+        self.end_same(usize::from(view.alternate), name, place.mode);
+        let showing = self.begin(key, name, fit, place, view);
         self.rasters.release(key);
         Ok(Showing { source: Some(source), ..showing })
     }
 
-    fn begin(&mut self, key: TerminalImageKey, name: Name, fit: Fit, still: bool, view: &View<'_>) -> Showing {
+    fn begin(&mut self, key: TerminalImageKey, name: Name, fit: Fit, place: &Placement, view: &View<'_>) -> Showing {
+        let &Placement { still, mode, .. } = place;
+        let alternate = view.alternate;
+        let kind = if mode == Mode::Virtual { Kind::Virtual(Box::new(fit)) } else { Kind::Direct };
         self.last += 1;
-        self.screens[usize::from(view.alternate)].begin(self.last, Placed { key, name }, &mut self.rasters);
-        Showing { fit, still, column: view.column(still), alternate: view.alternate, serial: self.last, source: None }
+        self.screens[usize::from(alternate)].begin(self.last, Placed { key, name, kind }, &mut self.rasters);
+        Showing { fit, still, mode, column: view.column(still), alternate, serial: self.last, source: None }
     }
 
     /// Give SHOWING the cells of its logical row ROW, on the grid's row ID.
@@ -294,30 +314,33 @@ impl Images {
     /// down to three quarters. Both walks are for the first time in a pass,
     /// which is sent as a whole.
     fn make_room(&mut self, target: usize, view: &View<'_>, prune: &mut bool) {
-        if !self.over(target, 4).any() {
+        if !self.over(target, FULL).any() {
             return;
         }
         let first = std::mem::replace(prune, false);
         if first {
-            self.prune_lost_rows(view);
+            self.prune_lost_rows(view.alternate, view.grid);
         }
-        if self.evict(target, 4, |_, _| false) && first {
+        if self.evict(target, FULL, |_, _| false) && first {
             let grids = if target == 1 { [view.other, view.grid] } else { [view.grid, view.other] };
-            let seen = [0, 1].map(|screen| self.screens[screen].in_rows(visible_rows(grids[screen])));
-            self.evict(target, 3, |screen, serial| seen[screen].contains(&serial));
+            let seen = [0, 1].map(|i| {
+                let screen = &self.screens[i];
+                screen.in_rows(visible_rows(grids[i])).into_iter().chain(screen.unused()).collect::<HashSet<_>>()
+            });
+            self.evict(target, ROOMY, |screen, serial| seen[screen].contains(&serial));
         }
     }
 
     /// Whether anything is over QUARTERS of its limit.
-    fn over(&mut self, target: usize, quarters: usize) -> Over {
-        let cells = self.screens[target].len() > MAX_CELLS / 4 * quarters;
-        Over { cells, shared: self.rasters.over(quarters) }
+    fn over(&mut self, target: usize, quarters: Quarters) -> Over {
+        let cells = self.screens[target].len() > MAX_CELLS / 4 * quarters.cells;
+        Over { cells, shared: self.rasters.over(quarters.shared) }
     }
 
     /// End placements by age until nothing is over QUARTERS of its limit,
     /// except those SPARED by screen and serial. Return whether any ended.
     /// Bytes are shared, cells are counted for each screen.
-    fn evict(&mut self, target: usize, quarters: usize, spared: impl Fn(usize, u64) -> bool) -> bool {
+    fn evict(&mut self, target: usize, quarters: Quarters, spared: impl Fn(usize, u64) -> bool) -> bool {
         let (mut last, mut ended) = (0, false);
         loop {
             let over = self.over(target, quarters);
@@ -357,22 +380,36 @@ impl Images {
         !placed.is_empty()
     }
 
+    /// End what a placement with this NAME takes the place of. Of those without
+    /// one, text can only reach the newest.
+    fn end_same(&mut self, screen: usize, name: Name, mode: Mode) {
+        if name.name != 0 {
+            self.end_image(screen, name);
+        } else if mode == Mode::Virtual
+            && let Some(serial) = self.screens[screen].unnamed(name.image)
+        {
+            self.screens[screen].end(serial, &mut self.rasters);
+        }
+    }
+
     /// Detached helpers have no publication pass to prune evicted rows.
-    fn prune_lost_rows(&mut self, view: &View<'_>) {
+    fn prune_lost_rows(&mut self, alternate: bool, grid: &Grid<Cell>) {
         #[cfg(test)]
         {
             self.place_prunes += 1;
         }
-        let rows = view.grid.topmost_line().0..=view.grid.bottommost_line().0;
-        let live: HashSet<_> = rows.map(|line| view.grid[Line(line)].row_stamp().0).collect();
-        self.prune(view.alternate, |id| live.contains(&id));
+        let rows = grid.topmost_line().0..=grid.bottommost_line().0;
+        let live: HashSet<_> = rows.map(|line| grid[Line(line)].row_stamp().0).collect();
+        self.prune(alternate, |id| live.contains(&id));
     }
 
     fn delete(&mut self, address: Address, visible: bool, free: bool, view: &View<'_>) {
         let target = usize::from(view.alternate);
         let mut images = BTreeSet::new();
         if visible {
-            for serial in self.screens[target].in_rows(visible_rows(view.grid)) {
+            let mut visible = self.screens[target].in_rows(visible_rows(view.grid));
+            visible.retain(|&serial| self.screens[target].is_direct(serial));
+            for serial in visible {
                 images.insert(self.screens[target].image_of(serial));
                 self.screens[target].end(serial, &mut self.rasters);
             }
@@ -391,6 +428,13 @@ impl Images {
 
     pub(super) fn clear(&mut self, alternate: bool, rows: Option<HashSet<u64>>) {
         self.screens[usize::from(alternate)].clear(rows, &mut self.rasters);
+    }
+
+    /// A terminal reset takes every placement.
+    pub(super) fn reset(&mut self) {
+        for screen in &mut self.screens {
+            screen.reset(&mut self.rasters);
+        }
     }
 
     pub(super) fn before_resize(&mut self, alternate: bool, grid: &Grid<Cell>) {

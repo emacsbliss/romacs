@@ -1,10 +1,10 @@
 //! Images shown by text: a cell holding U+10EEEE names, by its colours and
 //! combining marks, which part of which image belongs there.
 
+pub(super) use alacritty_terminal::term::cell::IMAGE_PLACEHOLDER as PLACEHOLDER;
+
 use alacritty_terminal::term::cell::Cell;
 use alacritty_terminal::vte::ansi::Color;
-
-pub(super) const PLACEHOLDER: char = '\u{10EEEE}';
 
 /// What one cell asks for. The image may not exist, and may have fewer cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +93,12 @@ const MARKS: [u32; 297] = [
     0x10a0f, 0x10a38, 0x1d185, 0x1d186, 0x1d187, 0x1d188, 0x1d189, 0x1d1aa, 0x1d1ab, 0x1d1ac, 0x1d1ad, 0x1d242, 0x1d243,
     0x1d244,
 ];
+
+/// The mark that stands for NUMBER.
+#[cfg(test)]
+pub(super) fn mark(number: u32) -> char {
+    char::from_u32(MARKS[number as usize]).unwrap()
+}
 
 #[cfg(test)]
 mod tests {
