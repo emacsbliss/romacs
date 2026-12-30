@@ -113,6 +113,8 @@
            (rows (keymap-popup--collect-descriptions map))
            (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
       (should (string-search "v  Preview" text))
+      (dolist (label '("Open match" "Replace in matches" "Edit matches" "Refresh matches"))
+        (should (string-search label text)))
       (should (string-search "q  Close" text))
       (should (string-search "TAB  Open and close" text))
       (should-not (string-search "C-o  Preview" text)))))

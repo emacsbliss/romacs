@@ -30,11 +30,11 @@
   (romacs-menus-views--map
    "Xref"
    '(:group "Results"
-     xref-goto-xref "Open"
+     xref-goto-xref "Open match"
      xref-show-location-at-point "Preview"
      xref-quit-and-goto-xref "Open and close"
-     xref-query-replace-in-results "Replace"
-     xref-change-to-xref-edit-mode "Edit"
+     xref-query-replace-in-results "Replace in matches"
+     xref-change-to-xref-edit-mode "Edit matches"
      :group "Navigate"
      xref-next-line "Next match"
      xref-prev-line "Previous match"
@@ -42,7 +42,7 @@
      xref-prev-group "Previous group"
      xref-quit-and-pop-marker-stack "Go back and close"
      :group "List"
-     revert-buffer "Refresh"
+     revert-buffer "Refresh matches"
      describe-mode "Describe mode"
      quit-window "Close")))
 
