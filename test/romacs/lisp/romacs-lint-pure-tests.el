@@ -417,5 +417,30 @@ Two functions that store through each other are both judged."
       (should (string-match-p "\\[purity-marker\\] this declares nothing"
                               (car (romacs-lint-pure-tests--lint (core ";; Purity: pure"))))))))
 
+;; A new name must not hide the text that the file had under the old one.
+(ert-deftest romacs-lint-pure-tests-marker-rename ()
+  "A file that drops its marker as it is renamed says so against its old text."
+  (romacs-lint-pure-tests--with-tree
+    (cl-flet ((git (&rest arguments)
+                (should (eql 0 (apply #'call-process "git" nil nil nil "-C" romacs-lint-pure-tests--root
+                                      "-c" "user.name=Trial" "-c" "user.email=trial@example.invalid"
+                                      "-c" "commit.gpgsign=false" "-c" "core.hooksPath=/dev/null" arguments))))
+              (core (name marker)
+                (romacs-lint-pure-tests--write name marker "(defun trial-a (x) x)"
+                                               "(defun trial-b (x y) (list (trial-a x) (trial-a y)))"
+                                               "(defun trial-c (items) (mapcar #'trial-a (reverse items)))"
+                                               "(defun trial-d (items) (apply #'+ (trial-c items)))")))
+      (let ((old (core "romacs-trial-core" ";; Purity: core")))
+        (git "init" "-q")
+        (git "add" ".")
+        (git "commit" "-q" "-m" "Trial")
+        (delete-file old))
+      (let ((moved (core "romacs-trial-moved" ";; Purity: core")))
+        (git "add" "-A")
+        (should-not (romacs-lint-pure-tests--lint moved "HEAD")))
+      (let ((found (romacs-lint-pure-tests--lint (core "romacs-trial-moved" nil) "HEAD")))
+        (should (= (length found) 1))
+        (should (string-match-p "\\`warning: \\[purity-marker\\] the file is no longer" (car found)))))))
+
 (provide 'romacs-lint-pure-tests)
 ;;; romacs-lint-pure-tests.el ends here
