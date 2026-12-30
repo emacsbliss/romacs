@@ -576,6 +576,62 @@
     (should-not shown)
     (should-not (eq (key-binding (kbd "C-n")) #'romacs-capf-next))))
 
+(ert-deftest romacs-capf-return-during-output ()
+  (dolist (gone '(nil t))
+    (romacs-capf-tests--with-source
+      (let ((names '("alpha" "atom")))
+        (setq completion-at-point-functions
+              (list (lambda () (list (1- (point)) (point) names))))
+        (insert "$ a")
+        (execute-kbd-macro (kbd "C-M-i C-n"))
+        (should (equal (romacs-capf--candidate) "atom"))
+        (when gone (setq names '("alpha" "alpine")))
+        (save-excursion (goto-char 1) (insert "output\n"))
+        ;; Dispatch before a macro's initial post-command hook can refresh.
+        (call-interactively (key-binding (kbd "RET")))
+        (should (equal (buffer-string) (if gone "output\n$ a" "output\n$ atom")))))))
+
+(ert-deftest romacs-capf-eglot-cache-through-backspace ()
+  (require 'eglot)
+  (romacs-capf-tests--with-source
+    (let ((calls 0) (eglot--capf-session :none))
+      (cl-letf (((symbol-function 'eglot-server-capable) #'always)
+                ((symbol-function 'eglot--current-server-or-lose) #'always)
+                ((symbol-function 'eglot--CompletionParams) #'ignore)
+                ((symbol-function 'eglot--request)
+                 (lambda (&rest _)
+                   (cl-incf calls)
+                   '(:isIncomplete :json-false :items
+                     [(:label "alpha" :sortText "a") (:label "alpine" :sortText "b") (:label "atom" :sortText "c")]))))
+        (setq completion-at-point-functions '(eglot-completion-at-point))
+        (insert "  a")
+        (add-hook 'before-change-functions #'eglot--before-change nil t)
+        (execute-kbd-macro (kbd "C-M-i l p DEL DEL l DEL"))
+        (should (= calls 1))
+        (with-temp-buffer
+          (add-hook 'before-change-functions #'eglot--before-change nil t)
+          (insert "elsewhere"))
+        (execute-kbd-macro "l")
+        (should (= calls 1))
+        (save-excursion (goto-char 1) (insert "one\n"))
+        (timer-event-handler completion-region--timer)
+        (should (= calls 2))))))
+
+(ert-deftest romacs-capf-provider-probes-buffer ()
+  (romacs-capf-tests--with-source
+    (setq completion-at-point-functions
+          (list (lambda ()
+                  (insert "x")
+                  (delete-char -1)
+                  (list 1 (point) '("alpha" "alpine" "atom")))))
+    (insert "a")
+    (execute-kbd-macro (kbd "C-M-i l"))
+    (dotimes (_ 3) (when completion-region--timer (timer-event-handler completion-region--timer)))
+    (should-not completion-region--timer)
+    (should shown)
+    (execute-kbd-macro (kbd "TAB"))
+    (should (equal (buffer-string) "alpha"))))
+
 (ert-deftest romacs-capf-moved-during-query ()
   (romacs-capf-tests--with-source
     (insert ">> a")

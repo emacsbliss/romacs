@@ -119,9 +119,10 @@ A module says what it has.  The shared parts show it.
 - Point and focus stay in the text.  =completion-in-region= keeps the line clear.
 - The band means =RET= takes this row.  With no band an ordinary offer
   leaves Return alone, so a shell still sends its line.
-- A trigger such as the composer's slash asks for an action.  Its card
-  starts with the first action chosen and never lets Return send the
-  draft, even if the choice disappears.  Use =completion-region-offer=.
+- A trigger such as the composer's slash chooses the first action with
+  =completion-region-offer=.  If no action appeared, Return sends the draft.
+  If a visible choice disappears without an edit to the token, the first
+  Return dismisses the trigger and the next sends.
 - Without a choice, =TAB= takes the first visible row, =C-n= chooses it
   and =C-p= chooses the row before it, wrapping at the top.
 - The wheel scrolls without making a choice.  A choice disappears with

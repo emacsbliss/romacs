@@ -64,7 +64,8 @@
                        (display-graphic-p) (not (use-region-p))
                        (romacs-agent-complete--token)))
            (rows (and token (romacs-agent-complete-candidates token))))
-      (if (and token (not (and rows (romacs-agent-complete-ui--submitted-p (car rows)))))
+      (if (and token (if rows (not (romacs-agent-complete-ui--submitted-p (car rows)))
+                       (completion-region-offering-p #'romacs-agent-complete-accept)))
           (completion-region-offer (car token) rows
                                    #'romacs-agent-complete-accept #'romacs-agent-composer-tray-top
                                    #'romacs-agent-complete-ui--foot romacs-agent-complete-ui-map)

@@ -3047,13 +3047,13 @@ buffer."
 
 (defvar-local eglot--change-idle-timer nil "Idle timer for didChange signals.")
 
-(defvar eglot--capf-session :none "A cache used by `eglot-completion-at-point'.")
+(defvar-local eglot--capf-session :none "A cache used by `eglot-completion-at-point'.")
 
 (defun eglot--before-change (beg end)
   "Hook onto `before-change-functions' with BEG and END."
   ;; Outside edits can invalidate cached LSP ranges even at the same offset.
   (when (and (consp eglot--capf-session)
-             (or (< beg (caar eglot--capf-session)) (> end (cdar eglot--capf-session))))
+             (or (< beg (caar eglot--capf-session)) (> end (nth 5 eglot--capf-session))))
     (eglot--capf-session-flush))
   (when (listp eglot--recent-changes)
     ;; Record LSP positions before losing line breaks, and markers (#259).
@@ -3967,10 +3967,10 @@ for which LSP on-type-formatting should be requested."
                             (put-text-property 0 1 'eglot--lsp-item item proxy))
                           proxy))
                       items)))
-               ;; (trace-values "Requested" (length proxies) cachep bounds)
+               ;; Keep the request bounds for reuse and track the live end for edits.
                (setq eglot--capf-session
                      (if cachep (list bounds retval resolved orig-pos
-                                      bounds-string)
+                                      bounds-string (copy-marker (cdr bounds) t))
                        :none))
                (setq local-cache retval))))
          (ensure-resolved (lsp-comp &optional dont-cancel-on-input)
@@ -3993,8 +3993,7 @@ for which LSP on-type-formatting should be requested."
         (setq local-cache (nth 1 eglot--capf-session)
               resolved (nth 2 eglot--capf-session)
               orig-pos (nth 3 eglot--capf-session)
-              bounds-string (nth 4 eglot--capf-session))
-        (setcar eglot--capf-session bounds))
+              bounds-string (nth 4 eglot--capf-session)))
       (list
        (car bounds)
        (cdr bounds)
