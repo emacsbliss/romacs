@@ -421,7 +421,10 @@ impl Vm {
     /// hidden, what the display itself makes of it.
     fn measured_text(&mut self, mini: Value, buffer: Value, text: &str) -> Result<(String, Vec<Segment>)> {
         let all = 0..text.len();
-        if !self.char_property_absent(buffer, crate::properties::Key::INVISIBLE.symbol(), all.clone()) {
+        let accessible = self.shown_text(buffer)?.accessible();
+        // The display is asked for accessible text alone: a narrowed buffer
+        // is measured whole.
+        if (accessible.start.0..accessible.end.0) == all && !self.char_property_absent(buffer, crate::properties::Key::INVISIBLE.symbol(), all.clone()) {
             let shown = self.window_text_for_query(mini, all, None, None)?;
             if let Some(segments) = shown.segments { return Ok((shown.text.utf8, segments)); }
         }

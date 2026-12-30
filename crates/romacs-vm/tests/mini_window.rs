@@ -213,6 +213,8 @@ fn hidden_text_gives_its_rows_back() {
     assert_eq!(tail, "a\n2\n3\n4\n5");
     let tail = check(&format!("a\n{long}\n1\n2\n3\n4\n5"), "(put-text-property 3 153 'invisible t)", "a\n\n1\n2\n3\n4\n5", 5);
     assert_eq!(tail, "1\n2\n3\n4\n5");
+    // A narrowed buffer has room for all of its text.
+    check("a\nb\nc\nd", "(put-text-property 4 5 'invisible t) (narrow-to-region 3 8) (set-window-point (minibuffer-window) 8)", "a\nb\nc\nd", 4);
     // Text with nothing of its own but characters shows what an overlay hides.
     check(&wide, "(remove-text-properties 1 2 '(display)) (hide 2 152 t)", &wide, 2);
     eval(&mut vm, "(with-current-buffer (window-buffer (minibuffer-window)) (let ((os (overlays-in 1 (point-max)))) (while os (delete-overlay (car os)) (setq os (cdr os)))) (kill-local-variable 'buffer-invisibility-spec))");
