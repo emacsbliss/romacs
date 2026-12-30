@@ -13,6 +13,9 @@
 (autoload 'romacs-input-read-string "romacs-input-read")
 (defvar romacs-input-mode-hook nil)
 
+(defvar-local gnosis-journal--draft-prompt nil
+  "Non-nil in the transient input for a journal capture.")
+
 (defvar gnosis-journal--drafts nil
   "Pairs of journal destination keys and recovery buffers, newest first.")
 
@@ -36,20 +39,28 @@
   "Read ROLE with INITIAL.  RETAIN edits and call CLEARED on manual erasure."
   ;; An unchanged initial draft and an erased draft both omit ON-ABANDON.
   ;; Observe only this prompt, even if it admits a nested capture.
-  (let* ((first t)
+  (let* ((outer (and gnosis-journal--draft-prompt (current-buffer)))
+         (first t)
          (romacs-input-mode-hook
           (cons (lambda ()
-                  (when (and first initial)
+                  (when first
                     (setq first nil)
-                    (add-hook 'after-change-functions
-                              (lambda (&rest _) (funcall cleared (zerop (buffer-size))))
-                              nil t)))
+                    (setq-local gnosis-journal--draft-prompt t)
+                    (when initial
+                      (add-hook 'after-change-functions
+                                (lambda (&rest _) (funcall cleared (zerop (buffer-size))))
+                                nil t))))
                 romacs-input-mode-hook)))
-    (romacs-input-read-string
-     (if (eq role 'thoughts) "Journal thought" "Journal todo")
-     :initial initial :on-abandon retain :history t
-     :hints '((romacs-input-submit . "submit") (electric-newline-and-maybe-indent . "newline")
-              (romacs-input-cancel . "cancel")))))
+    (unwind-protect
+        (romacs-input-read-string
+         (if (eq role 'thoughts) "Journal thought" "Journal todo")
+         :initial initial :on-abandon retain :history t
+         :hints '((romacs-input-submit . "submit")
+                  (electric-newline-and-maybe-indent . "newline")
+                  (romacs-input-cancel . "cancel")))
+      ;; Focus returns to the workspace.  Retire the displaced capture
+      ;; through its own cancellation path, preserving its draft too.
+      (when (buffer-live-p outer) (kill-buffer outer)))))
 
 (defun gnosis-journal--draft-error (err name)
   "Resignal ERR with the recovery buffer NAME."

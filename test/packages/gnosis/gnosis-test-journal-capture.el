@@ -82,11 +82,12 @@
   "Two interrupted captures remain independently resumable."
   (gnosis-test-journal-templates--with-layouts
     (gnosis-test-journal--prompt
-     (lambda (_)
+     (lambda (state)
        (insert "Outer")
        (gnosis-test-journal--prompt
         (lambda (_) (insert "Inner") (romacs-input-quit)))
-       (romacs-input-quit)))
+       (should (romacs-input--read-cancelled state))
+       (romacs-input--handle-cancel (list 'romacs-input-cancel state))))
     (dolist (word '("Outer" "Inner"))
       (gnosis-test-journal--prompt
        (lambda (_) (should (equal word (buffer-string))) (romacs-input-submit))))
@@ -103,8 +104,8 @@
     (let* ((buffer-read-only t)
            (windows (window-list))
            (err (should-error (gnosis-journal-capture "Fragile") :type 'buffer-read-only))
-           (draft (seq-find (lambda (buf) (string-prefix-p "*Gnosis journal recovery*" (buffer-name buf)))
-                            (buffer-list))))
+           (draft (cdar gnosis-journal--drafts)))
+      (should (equal "Fragile" (with-current-buffer draft (buffer-string))))
       (should (string-search (buffer-name draft) (error-message-string err)))
       (should (equal windows (window-list)))
       (should-not (get-buffer-window draft))
