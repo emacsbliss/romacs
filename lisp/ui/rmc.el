@@ -31,6 +31,8 @@
 (autoload 'romacs-truncate-middle "romacs-truncate")
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
 (declare-function romacs-complete--prompt-follow "romacs-complete" (buffer))
+(declare-function romacs-complete--measure-prompt "romacs-complete-panel" (buffer column room))
+(declare-function romacs-complete--prompt-box "romacs-complete-panel" (widest room column))
 (declare-function romacs-complete--prompt-room "romacs-complete-panel" (frame))
 (declare-function romacs-layer--toast-area "romacs-layer" ())
 (declare-function romacs-layer-question "romacs-layer" (text))
@@ -230,7 +232,10 @@ numbers a little past one that does not fit may."
 A card open by it is as wide, and takes none of the rows."
   (let* ((root (romacs-chrome-root-frame)) (most (or max-mini-window-height 0.25))
          (host (romacs--minibuffer-host root))
-         (width (if (and host (fboundp 'romacs-complete--prompt-room)) (romacs-complete--prompt-room host)
+         ;; The box goes by this buffer's text, which the question hides.
+         (width (if (and host (fboundp 'romacs-complete--prompt-room))
+                    (let ((room (romacs-complete--prompt-room host)) (column (frame-char-width root)))
+                      (romacs-complete--prompt-box (romacs-complete--measure-prompt (current-buffer) column room) room column))
                   (* (frame-char-width root) (car (romacs-popup-room 'card)))))
          (height (if (integerp most) (* most (frame-char-height root)) (floor (* most (frame-native-height root))))))
     (list (max 1 (1- (floor width (if face-remapping-alist (default-font-width) (frame-char-width root)))))
