@@ -162,30 +162,30 @@ choice the question gives it up, else keeps it, and drawn again both stay."
                 ((symbol-function 'romacs-popup-show) (lambda (&rest args) (cl-incf shown) (apply show args))))
         (should (equal (mapcar (lambda (state) (nth 3 state))
                                (nth 2 (rmc-tests--ask [?? ?z f8 ?? f8 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3\n4\n5")))
-                       (list (concat full help (rmc-tests--plain (rmc--refusal "" 99))) (concat full help))))
+                       (list (concat full help (rmc-tests--plain (rmc--refusal 99))) (concat full help))))
         (should (= shown (if (< rmc-tests--rows 0) 0 2)))))))
 
-(ert-deftest rmc-refused-key-always-has-room-for-its-mark ()
-  "However wide the room, on the last row, in the minibuffer and in a toast,
-which keeps its width; its words show only where they fit too."
-  (let ((mark (romacs-icon-text 'agent-failed)) forms)
+(ert-deftest rmc-refused-key-always-has-its-room ()
+  "However wide the room, on the last row: for its mark, and for its words too
+unless they would take one more row."
+  (let ((rows (lambda (text) (length (split-string text "\n")))) forms)
     (dolist (question '("narrow-to-region is disabled. Use it?" "ファイルを上書きしますか？"))
       (dolist (how '(full words keys alone))
         (cl-loop for columns from 24 to 90
                  for said = (rmc--question question rmc-tests--disabled (list columns 9) how)
-                 for keys = (string-trim-right said) for refusal = (rmc--refusal keys columns)
-                 do (should (string-prefix-p (concat " " mark) refusal))
-                 do (should (rmc--fits-p (concat keys refusal) columns (length (split-string keys "\n"))))
-                 do (cl-pushnew (length refusal) forms)
-                 unless (eq how 'alone)
-                 do (let ((wide (rmc--widest (split-string said "\n"))))
-                      (should (= (rmc--widest (split-string (concat keys (rmc--refusal keys wide)) "\n")) wide))))))
+                 for keys = (string-trim-right said) for room = (- (length said) (length keys))
+                 for refused = (concat keys (rmc--refusal room))
+                 do (should (rmc--fits-p refused columns (funcall rows keys)))
+                 do (should (= (rmc--widest (split-string refused "\n")) (rmc--widest (split-string said "\n"))))
+                 do (should (or (string-suffix-p rmc--refusal refused)
+                                (not (rmc--fits-p (concat keys (rmc--refusal 99)) columns (funcall rows keys)))))
+                 do (cl-pushnew room forms))))
     (should (equal (sort forms #'<) '(2 15)))))
 
 (ert-deftest rmc-help-leaves-typed-text-and-its-undo ()
   "Undo takes back what was typed, before the card opened or while it shows,
 and after a question within; the prompt stays whole."
-  (let ((map (current-global-map)) (full (concat "Which?  a all · n none · ? help " "  ")) texts)
+  (let ((map (current-global-map)) (full (concat "Which?  a all · n none · ? help " (make-string 15 ?\s))) texts)
     (define-key map [f9] (lambda () (interactive) (insert "typed")))
     (define-key map [f10] (lambda () (interactive) (read-multiple-choice "Inner?" '((?i "in")))))
     (define-key map [f11] (lambda () (interactive) (push (rmc-tests--plain (buffer-string)) texts)))
@@ -266,10 +266,10 @@ and after a question within; the prompt stays whole."
       (rmc-tests--ask [?? ?z ?n] "Use this command?" rmc-tests--disabled)
       (rmc-tests--ask [?z ?n] long rmc-tests--disabled))
     (should (equal (nreverse asked)
-                   (list (concat bare "  ") (concat bare (rmc-tests--plain (rmc--refusal "" 99)))
+                   (list (concat bare (make-string 15 ?\s)) (concat bare (rmc-tests--plain (rmc--refusal 99)))
                          ;; Beside its words the mark would make this toast wider.
                          (concat long "\nn · y · SPC · ! · ? help  ")
-                         (concat long "\nn · y · SPC · ! · ? help" (rmc-tests--plain (rmc--refusal "" 1))))))))
+                         (concat long "\nn · y · SPC · ! · ? help" (rmc-tests--plain (rmc--refusal 1))))))))
 
 (ert-deftest rmc-choices-wrap-between-choices ()
   "No row ends in a dot or parts a key from its name, and the help has a mate
