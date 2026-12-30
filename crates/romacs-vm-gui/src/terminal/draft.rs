@@ -1,0 +1,84 @@
+//! One transmission: chunks in, a whole encoded image out.
+
+use std::time::{Duration, Instant};
+
+use super::decode::{self, Encoding, Image};
+use super::geometry;
+use super::kitty::{self, Address, INVALID, LIMIT, Placement, Result};
+
+const LIFETIME: Duration = Duration::from_secs(30);
+const MAX_CHUNKS: usize = 131_072;
+
+/// Which screen it is and since which reset: a draft does not outlive either.
+pub(super) type Epoch = (u64, u64);
+
+#[derive(Debug)]
+pub(super) struct Draft {
+    pub address: Address,
+    pub place: Option<Placement>,
+    pub epoch: Epoch,
+    pub expires: Instant,
+    encoding: Encoding,
+    chunks: usize,
+    /// Its last group was partial, so only empty chunks may follow.
+    ended: bool,
+    limit: usize,
+    bytes: Vec<u8>,
+}
+
+impl Draft {
+    pub(super) fn open(
+        address: Address,
+        encoding: Encoding,
+        place: Option<Placement>,
+        epoch: Epoch,
+        now: Instant,
+    ) -> Result<Self> {
+        let limit = encoding.limit()?;
+        let mut bytes = Vec::new();
+        if let Encoding::Raw { width, height, zlib, .. } = encoding {
+            if place.is_none() {
+                geometry::stored_bytes(width, height)?;
+            }
+            if !zlib {
+                // One allocation, with the space to expand RGB in place.
+                bytes.try_reserve_exact(4 * width as usize * height as usize).map_err(|_| LIMIT)?;
+            }
+        }
+        Ok(Self { address, place, epoch, expires: now + LIFETIME, encoding, chunks: 0, ended: false, limit, bytes })
+    }
+
+    /// Take a chunk. Return whether the image is whole.
+    pub(super) fn append(&mut self, payload: &[u8], more: bool, now: Instant) -> Result<bool> {
+        self.chunks += 1;
+        if self.chunks > MAX_CHUNKS || (self.ended && !payload.is_empty()) {
+            return Err(INVALID);
+        }
+        if !payload.is_empty() {
+            self.expires = now + LIFETIME;
+        }
+        self.ended |= !kitty::whole_groups(payload);
+        let bytes = kitty::decode(payload)?;
+        if bytes.len() > self.limit - self.bytes.len() {
+            return Err(INVALID);
+        }
+        self.bytes.extend(bytes);
+        Ok(!more || self.is_unclosed())
+    }
+
+    /// viu announces more after the only chunk of a small image and sends none.
+    fn is_unclosed(&self) -> bool {
+        let raw = matches!(self.encoding, Encoding::Raw { zlib: false, .. });
+        let anonymous = self.address.id == 0 && self.place.is_some();
+        raw && anonymous && self.chunks == 1 && self.bytes.len() == self.limit
+    }
+
+    pub(super) fn decode(self) -> Result<Image> {
+        decode::decode(&self.encoding, self.bytes)
+    }
+}
+
+/// Whether an image sent like this would be drawn.
+pub(super) fn probe(encoding: &Encoding, payload: &[u8]) -> Result<()> {
+    decode::decode(encoding, kitty::decode(payload)?).map(drop)
+}

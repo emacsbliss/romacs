@@ -4,6 +4,8 @@ use base64::Engine;
 use base64::alphabet::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
+use super::decode::Encoding;
+
 pub(super) const MAX_TERMINAL_IMAGE_BYTES: usize = 160_000_000;
 pub(super) const MAX_IMAGES: usize = 4096;
 pub(super) const MAX_CELLS: usize = 65_536;
@@ -52,13 +54,6 @@ impl Address {
         let status = result.err().unwrap_or("OK");
         Some(format!("\x1b_Gi={}{placement};{status}\x1b\\", self.id))
     }
-}
-
-/// How the transmitted bytes hold an image.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Encoding {
-    Raw { width: u32, height: u32, rgb: bool, zlib: bool },
-    Png,
 }
 
 /// Where and how large to show an image. Zero means not given.
