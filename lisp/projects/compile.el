@@ -1786,12 +1786,10 @@ reused as found, without computing markers (`compilation--known-locs')."
 
 (defun compilation--parse-region (start end)
   (goto-char end)
-  (unless (bolp)
-    ;; We generally don't like to parse partial lines.
-    (cl-assert (eobp))
-    (when (let ((proc (get-buffer-process (current-buffer))))
-            (and proc (memq (process-status proc) '(run open))))
-      (setq end (line-beginning-position))))
+  ;; Filters can drain output after the process has exited.  A saved log,
+  ;; on the other hand, can end with a complete diagnostic and no newline.
+  (when (and (not (bolp)) (or compilation-filter-start (get-buffer-process (current-buffer))))
+    (setq end (line-beginning-position)))
   (compilation--remove-properties start end)
   ;; compilation-directory-matcher is the only part that really needs to be
   ;; parsed sequentially.  So we could split it out, handle directories
@@ -2715,17 +2713,17 @@ commands of Compilation major mode are available.  See
 
 (defun compilation-handle-exit (process-status exit-status msg)
   "Write MSG in the current buffer and hack its `mode-line-process'."
-  (let ((inhibit-read-only t)
-	(status (if compilation-exit-message-function
-		    (funcall compilation-exit-message-function
-			     process-status exit-status msg)
-		  (cons msg exit-status)))
-	(omax (point-max))
-	(opoint (point))
-	(cur-buffer (current-buffer)))
-    ;; Record where we put the message, so we can ignore it later on.
+  (let ((inhibit-read-only t) (omax (point-max)) (opoint (point))
+        (cur-buffer (current-buffer)) status)
     (goto-char omax)
-    (compilation-insert-annotation ?\n mode-name " " (car status))
+    ;; Finish an unterminated line before the exit function reads the counts.
+    (unless (bolp) (compilation-insert-annotation ?\n))
+    (compilation--ensure-parse (point-max))
+    (setq status (if compilation-exit-message-function
+                     (funcall compilation-exit-message-function process-status exit-status msg)
+                   (cons msg exit-status)))
+    (goto-char (point-max))
+    (compilation-insert-annotation (if (= omax (point)) "\n" "") mode-name " " (car status))
     (if (and (numberp compilation-window-height)
 	     (zerop compilation-window-height))
 	(message "%s" (cdr status)))
@@ -2740,9 +2738,9 @@ commands of Compilation major mode are available.  See
              ((< elapsed 60) (format "%.1f s" elapsed))
              (t (format-seconds "%h:%02m:%02s" elapsed)))))
     (goto-char (point-max))
-    ;; Prevent that message from being recognized as a compilation error.
-    (add-text-properties omax (point)
-			 (append '(compilation-handle-exit t) nil))
+    ;; Annotating the separator invalidated the last line.  Skip the footer.
+    (add-text-properties omax (point) '(compilation-handle-exit t))
+    (move-marker compilation--parsed (point))
     (let ((text (format "%s %s" mode-name (string-trim-right (car status)))))
       (message "%s" text)
       (setq mode-line-process
