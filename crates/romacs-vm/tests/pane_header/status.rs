@@ -1,0 +1,42 @@
+//! A build's status and the tab that shares its pane.
+use super::{eval, segment_text, segments, session, shown};
+
+#[test]
+fn a_split_remeasures_the_process_before_the_first_paint() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn (setq romacs-pane-header-segments '(tab right-align process header-line))
+        (setq-local mode-line-process '(:eval (if (> (window-width) 60) "failed · 1 error · 1 warning" "failed"))
+                    header-line-format "? keys"))"#);
+    assert!(shown(&mut vm).contains("1 warning"));
+    eval(&mut vm, "(split-window-right 40)");
+    let text = shown(&mut vm);
+    assert!(text.ends_with("failed  ? keys"), "{text}");
+}
+
+/// A long process status never takes a narrow pane's tab: it ranks below
+/// diagnostics and drops first, and where it shows it is cut short.
+#[test]
+fn a_long_process_status_never_takes_the_tab() {
+    let mut vm = session("pill");
+    eval(&mut vm, "(progn (setq romacs-pane-header-segments '(tab right-align process (view-help :var hints :priority 50) (vc :priority 40)))
+                     (setq-local mode-name \"M\" vc-mode \" Git:main\" hints \"  RET open · ? keys\" mode-line-process (make-string 60 ?p)))");
+    assert_eq!(segment_text(&mut vm, "process"), format!("{}…", "p".repeat(39)));
+    assert!(shown(&mut vm).contains("RET open"));
+    eval(&mut vm, r#"(progn (rename-buffer "*romacs-agent compilation*")
+        (setq-local mode-name nil mode-line-process "running · 12 errors · 345 warnings"))"#);
+    vm.set_frame_geometry(640, 876, 25, 10).unwrap();
+    let header = vm.frame_snapshot(640, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+    assert_eq!(romacs_layout_input::band_columns(header.width, 10), 61);
+    assert!(header.text.utf8.contains("running · 12 errors · 345…") && !header.text.utf8.contains("RET open"), "{:?}", header.text.utf8);
+    vm.set_frame_geometry(300, 876, 25, 10).unwrap();
+    for layout in ["(tab right-align process (vc :priority 40))", "(tab right-align (wide :var mode-line-process))"] {
+        eval(&mut vm, &format!("(setq romacs-pane-header-segments '{layout})"));
+        let header = vm.frame_snapshot(300, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+        let names = segments(&header);
+        assert!(!names.contains(&"process".into()) && !names.contains(&"vc".into()), "{names:?}");
+        let tab = header.marks.segments.iter().find(|s| s.name == "tab").unwrap();
+        let places = header.places(&vec![10.0; header.text.utf8.chars().count()]);
+        let chars = header.text.utf8[..tab.bytes.end].chars().count();
+        assert!(places[..chars].iter().all(Option::is_some), "the tab whole: {:?}", header.text.utf8);
+    }
+}
