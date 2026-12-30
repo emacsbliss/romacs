@@ -2,6 +2,10 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Turn settled notes into rows and reconcile saved nodes, tags and links
+;; with the Gnosis index inside the caller's transaction.
+
 ;;; Code:
 
 (require 'gnosis-db)

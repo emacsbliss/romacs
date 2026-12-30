@@ -2,6 +2,9 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Exercise journal capture and draft recovery from a split workspace.
+
 ;;; Code:
 
 (require 'gnosis-test-journal-templates)

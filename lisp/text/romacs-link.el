@@ -3,6 +3,11 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+;;; Commentary:
+;; Org, Markdown and cards share link types.  Each type can define how
+;; to open a link, get its title, check it and extract its target.
+;; Gnosis stores the resulting destination keys in its index.
+
 ;;; Code:
 
 (require 'subr-x)
