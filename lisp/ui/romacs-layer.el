@@ -125,17 +125,6 @@ selected frame's top-level frame), if it has one there."
 (defvar romacs-layer--display-table nil
   "`romacs-layer-display-table', once made.")
 
-(defun romacs-layer-make-display-table (&rest slots)
-  "A display table with SLOTS, the index of an extra slot and its value, ….
-Made as disp-table.el's `make-display-table' makes one, without loading that
-file: it gives `standard-display-table' a value and so every window a display
-table to look through, its plain text too."
-  (unless (get 'display-table 'char-table-extra-slots)
-    (put 'display-table 'char-table-extra-slots 18))
-  (let ((table (make-char-table 'display-table nil)))
-    (while slots (set-char-table-extra-slot table (pop slots) (pop slots)))
-    table))
-
 (defun romacs-layer-display-table ()
   "The display table Romacs's own text surfaces show: a truncated line
 ends in `›' and a continued row in a blank, where a window without

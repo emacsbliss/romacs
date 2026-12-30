@@ -603,7 +603,7 @@ What it inserts is a row of the list, unless PRINTER said which are."
     (unless (text-property-not-all start (point) 'romacs-list-row nil)
       (put-text-property start (point) 'romacs-list-row `(:id ,id :kind entry)))))
 
-(autoload 'romacs-layer-make-display-table "romacs-layer")
+(autoload 'romacs-layer-make-display-table "romacs-truncate")
 
 (defun romacs-list--plain-window-p (window)
   "Whether WINDOW has no margins or fringes but those of its buffer and frame."
