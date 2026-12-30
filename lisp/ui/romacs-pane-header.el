@@ -521,7 +521,12 @@ its middle, or at its end where it starts with `*' or holds a space."
     (repeat :var romacs-pane-header-repeat :priority 60)
     global-mode
     (diagnostics :function romacs-pane-header--diagnostics :on (flymake-mode-hook) :priority 70)
-    header-line process (vc :priority 40))
+    process
+    (view-first :var romacs-view-keys-first :priority 45)
+    (view-second :var romacs-view-keys-second :priority 44)
+    (view-third :var romacs-view-keys-third :priority 43)
+    (view-help :var romacs-view-keys-help :priority 50)
+    header-line (vc :priority 40))
   "The focused pane's header segments, in order.
 A symbol names a built-in segment: `tab' (the buffer's icon, name, state
 and mode), `state', `position', `selection', `global-mode',
@@ -535,7 +540,12 @@ value, refreshed on HOOKS or variables; (NAME :var V) shows V's.
 (defcustom romacs-pane-header-inactive-segments
   '(tab right-align
     (diagnostics :function romacs-pane-header--diagnostics :on (flymake-mode-hook) :priority 70)
-    header-line process)
+    process
+    (view-first :var romacs-view-keys-first :priority 45)
+    (view-second :var romacs-view-keys-second :priority 44)
+    (view-third :var romacs-view-keys-third :priority 43)
+    (view-help :var romacs-view-keys-help :priority 50)
+    header-line)
   "The segments every other pane's header shows, as `romacs-pane-header-segments'."
   :type '(repeat sexp) :set #'romacs-pane-header--set-segments)
 

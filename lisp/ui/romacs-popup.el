@@ -601,7 +601,8 @@ Reserve two lines for the title and one column for continuation."
         (erase-buffer) (insert text) (goto-char (point-min))))
     (setq romacs-popup--card (list (vconcat prefix) page pages)
           romacs-popup--card-place (romacs-popup--hints-place))
-    (apply #'romacs-popup-show kind buffer show-args)
+    (when-let* ((frame (apply #'romacs-popup-show kind buffer show-args)))
+      (set-window-margins (frame-root-window frame) (and (eq kind 'panel) 1)))
     (romacs-popup--card-hooks t) t))
 
 (defun romacs-popup--card-render (prefix page)
@@ -701,6 +702,7 @@ macro plays, or one of which-key's explicit panels shows."
 (defun romacs-popup-which-key-show (dimensions)
   "Show which-key's buffer as a `panel' menu as wide as its text;
 DIMENSIONS is (LINES . COLUMNS), of lines that may be painted taller."
+  (set-window-margins (frame-root-window (romacs-layer--frame which-key--buffer)) nil)
   (pcase-let* ((`(,room . ,rows) (romacs-popup-room 'panel))
                (`(,columns . ,lines) (romacs-layer-text-size which-key--buffer room rows)))
     (romacs-popup-show 'panel which-key--buffer :columns columns :lines (max (car dimensions) lines))))

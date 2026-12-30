@@ -69,6 +69,18 @@ as a drawer in view moves or changes size with the frame it is on.")
   "Functions called with a floater's FRAME and BUFFER as it hides
 \(`romacs-floater-hide-frame').")
 
+(defun romacs-floater--toasts-beside (frame _what)
+  "Place the toasts anew as FRAME, a card they keep off, shows or hides.
+Those over another top-level frame stay as they are."
+  (when (and romacs-layer--toasts (eq (frame-parameter frame 'romacs-popup-kind) 'card))
+    (let ((root (romacs-chrome-root-frame frame)))
+      (when (and (eq root (romacs-chrome-root-frame)) (romacs-layer--frame-of (caar romacs-layer--toasts) root)
+                 (romacs-layer--asked root))
+        (romacs-layer--toast-stack)))))
+
+(add-hook 'romacs-floater-show-functions #'romacs-floater--toasts-beside)
+(add-hook 'romacs-floater-hide-functions #'romacs-floater--toasts-beside)
+
 (defcustom romacs-floater-outside-display-function #'romacs-floater-display-in-workspace
   "How a buffer a menu's command shows, other than the menu's own, is
 shown: called with BUFFER, the `display-buffer' ALIST, the
@@ -252,6 +264,8 @@ to `help-command'."
   (let ((own (and map (lookup-key map keys)))
         (global (and map (lookup-key (current-global-map) keys))))
     (cond ((or (commandp own) (keymapp own)) own)
+          ;; Dismiss before translating Escape to the Meta prefix.
+          ((eq (aref keys (1- (length keys))) 'escape) #'quit-window)
           ((not map) nil)
           ((and (symbolp global) global (command-remapping global nil (list map))))
           ((and (or (commandp global) (keymapp global)) (funcall romacs-floater-help-prefix-predicate keys))
@@ -407,7 +421,7 @@ used up (`romacs-floater-spend-click')."
       (push (cons 'no-record event) unread-command-events))))
 
 (defun romacs-floater--menu-key (keys)
-  "Run KEYS in the menu taking keys, or hide it and requeue them unrecorded."
+  "Run KEYS in the menu or dismiss it, replaying unbound keys except Escape."
   (let ((window (romacs-floater--keys-window)) (event (aref keys (1- (length keys)))))
     (if (and window (consp event) (posnp (event-start event))
              ;; A click on a header or a mode line comes after its area's name.
@@ -425,12 +439,13 @@ ends: for a caller that waits for its answer."
 
 (defun romacs-floater--menu-type (keys window)
   "Run KEYS, typed, in the menu taking keys, shown in WINDOW, or hide it
-and requeue them unrecorded."
+and requeue them unrecorded unless Escape dismissed the menu."
   (let* ((map (and window (with-current-buffer (window-buffer window) (current-local-map))))
          (takes (lambda (before) (lambda (key) (romacs-floater--menu-command (vconcat before (vector key)) map))))
          (typed keys)
-         (command (when map
-                    (when (length= keys 1) (setq keys (vector (romacs-latin-if-taken (aref keys 0) (funcall takes nil)))))
+         (command (when window
+                    (when (length= keys 1)
+                      (setq keys (vector (romacs-latin-if-taken (aref keys 0) (funcall takes nil)))))
                     (romacs-floater--menu-command keys map))))
     (while (keymapp command)
       (let ((key (read-event (concat (key-description keys) "-"))))

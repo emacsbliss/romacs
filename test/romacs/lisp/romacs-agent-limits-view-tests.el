@@ -4,6 +4,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-mcp)
+(require 'romacs-mode-menu)
 
 ;; Loading romacs-agent installs romacs-agent-tools: the endpoint's
 ;; registrations are left as they were.
@@ -65,28 +66,60 @@ in a private state root: claude2 spent with its token lapsed, claude at
     (should (eq (get-text-property 0 'face full) 'romacs-agent-limits-full)))
   ;; A tick on the stroke takes its colour; on the track, its own.
   (let ((on (romacs-agent-limits-bar 0.6 10 0.3)))
-    (should (equal (romacs-agent-limits-view-tests--text on) "▅▅▅⡇▅▅╌╌╌╌"))
+    (should (equal (romacs-agent-limits-view-tests--text on) "▅▅▅┋▅▅╌╌╌╌"))
     (should (eq (get-text-property 3 'face on) 'romacs-agent-limits-ok)))
   (let ((past (romacs-agent-limits-bar 0.2 10 0.5)))
-    (should (equal (romacs-agent-limits-view-tests--text past) "▅▅╌╌╌⡇╌╌╌╌"))
+    (should (equal (romacs-agent-limits-view-tests--text past) "▅▅╌╌╌┋╌╌╌╌"))
     (should (eq (get-text-property 5 'face past) 'romacs-agent-limits-tick)))
   ;; Thresholds: room, nearly used, used up.
   (should (equal (mapcar #'romacs-agent-limits--level-face '(0.5 0.8 1.0))
                  '(romacs-agent-limits-ok romacs-agent-limits-warn romacs-agent-limits-full))))
 
 (ert-deftest romacs-agent-limits-view-colours-are-the-theme-s-own ()
-  ;; This theme's success, warning and error are too near in hue, so its
-  ;; bars take the working thread's colours, derived from the theme too.
+  ;; The graph keeps distinct levels even when a theme uses only greys.
   (let ((enabled custom-enabled-themes) (stock romacs-theme--stock) (seen nil))
     (unwind-protect
         (dolist (before '(tokyonight-night catppuccin-latte rum))
           (load-theme before t)
+          (should (equal (face-foreground 'warning nil t) (face-foreground 'romacs-agent-limits-warn nil t)))
           (load-theme 'omarchy-vantablack t)
+          (should (equal (face-foreground 'romacs-working-waiting nil t)
+                         (face-foreground 'romacs-agent-limits-warn nil t)))
           (push (mapcar (lambda (face) (face-foreground face nil t)) '(romacs-agent-limits-ok romacs-agent-limits-warn)) seen))
       (mapc #'disable-theme custom-enabled-themes)
       (mapc #'enable-theme (reverse enabled))
       (setq romacs-theme--stock stock))
     (should (equal (seq-uniq seen) (list (car seen))))))
+
+(ert-deftest romacs-agent-limits-view-levels-stay-apart ()
+  (let ((enabled custom-enabled-themes) (stock romacs-theme--stock))
+    (unwind-protect
+        (dolist (theme (mapcar #'car romacs-theme-bundled))
+          (load-theme theme t)
+          (let ((levels (mapcar (lambda (face) (face-foreground face nil t))
+                                '(romacs-agent-limits-ok romacs-agent-limits-warn romacs-agent-limits-full))))
+            (cl-loop for (ink . rest) on levels do
+                     (dolist (other rest)
+                       (ert-info ((format "%s: %s and %s" theme ink other))
+                         (let ((delta (cl-mapcar #'- (romacs-color-oklab ink) (romacs-color-oklab other))))
+                           (should (>= (sqrt (apply #'+ (cl-mapcar #'* delta delta))) 0.05))))))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled))
+      (setq romacs-theme--stock stock))))
+
+(ert-deftest romacs-agent-limits-view-warning-reads-on-white ()
+  ;; The stock warning, DarkOrange, has only 2.3:1 on white.
+  (let ((enabled custom-enabled-themes) (stock romacs-theme--stock))
+    (unwind-protect
+        (progn
+          (load-theme 'plain t)
+          (set-face-foreground 'warning "#ff8c00")
+          (romacs-agent-limits--derive)
+          (should (>= (romacs-color-contrast (face-foreground 'romacs-agent-limits-warn nil t)
+                                             (face-background 'default nil t)) 3.0)))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled))
+      (setq romacs-theme--stock stock))))
 
 (ert-deftest romacs-agent-limits-view-marks-are-the-users ()
   ;; A user's marks, two columns wide too: the bar keeps its width.
@@ -117,7 +150,7 @@ in a private state root: claude2 spent with its token lapsed, claude at
           (should (eq (get-text-property (string-match "▅" spent) 'face spent) 'romacs-agent-limits-track)))
         ;; 95% of its session, its time a fifth gone: ahead of its pace.
         (let ((hot (line '(window "claude" "five_hour"))))
-          (should (string-match-p "Session +[▅╌⡇]+  95%  ⠉  1h · [0-9:]+\\'" hot))
+          (should (string-match-p "Session +[▅╌┋]+  95%  ▔  1h · [0-9:]+\\'" hot))
           (should (equal (get-text-property (+ 6 romacs-agent-limits--label-width 2) 'face hot)
                          'romacs-agent-limits-warn)))
         (should (string-match-p "Codex   1/1 with room   mean  Weekly [▅╌]+ 41%" (line '(harness codex))))
@@ -140,7 +173,8 @@ in a private state root: claude2 spent with its token lapsed, claude at
           (dolist (key '("g" "RET" "s" "q" "n" "p"))
             (should (commandp (keymap-lookup romacs-agent-limits-mode-map key))))
           (should (string-match-p "⏸ paused · checked 2h ago" (buffer-string)))
-          (should (string-match-p "check now" (buffer-string)))
+          (let ((noninteractive nil))
+            (should (string-match-p "check now" (format-mode-line header-line-format nil nil (current-buffer)))))
           (advice-add 'romacs-agent-limits--redraw :before (lambda (&rest _) (cl-incf drawn)) '((name . count)))
           (unwind-protect
               (progn
@@ -155,7 +189,7 @@ in a private state root: claude2 spent with its token lapsed, claude at
                 (should (timerp romacs-agent-limits--soon))
                 (timer-event-handler romacs-agent-limits--soon)
                 (should (= drawn 1))
-                (should (string-match-p "Session +[▅╌⡇]+  40%" (buffer-string))))
+                (should (string-match-p "Session +[▅╌┋]+  40%" (buffer-string))))
             (advice-remove 'romacs-agent-limits--redraw 'count))
           ;; Point on an account: its sessions, or how to start one.
           (goto-char (point-min))

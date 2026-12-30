@@ -4,7 +4,8 @@
 //! the header's segments spliced into a mode line's band.
 use super::mode_line::{self, Band, Target};
 use super::headers::HeaderRecord;
-use super::render::{BarState, HeaderBand, SlowCache, kept_pieces};
+use super::cut::kept_pieces;
+use super::render::{BarState, HeaderBand, SlowCache};
 use romacs_display_protocol::px;
 use romacs_layout_input::FaceHandle;
 use crate::{coordinates::text_count, data::Object, store_val::StoreVal};
