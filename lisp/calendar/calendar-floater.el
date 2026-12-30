@@ -205,11 +205,12 @@ of day and names) marked."
 (defun calendar-floater--text (date today holidays hints)
   "The month view of DATE, selected, with TODAY and HOLIDAYS (an alist of
 day and names) marked, and the key hints when HINTS."
-  (concat (calendar-floater--title (calendar-extract-month date) (calendar-extract-year date) hints) "\n"
-          (calendar-floater--weekdays) "\n"
-          (calendar-floater--weeks date today holidays) "\n"
-          (calendar-floater--footer date holidays)
-          (and hints (concat "\n" (calendar-floater--hints)))))
+  (let ((romacs-key-hint-maps (list (current-local-map))))
+    (concat (calendar-floater--title (calendar-extract-month date) (calendar-extract-year date) hints) "\n"
+            (calendar-floater--weekdays) "\n"
+            (calendar-floater--weeks date today holidays) "\n"
+            (calendar-floater--footer date holidays)
+            (and hints (concat "\n" (calendar-floater--hints))))))
 
 (defun calendar-floater--month-holidays (month year)
   "The holidays of MONTH in YEAR, as an alist of day and names."

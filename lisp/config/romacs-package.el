@@ -311,16 +311,20 @@ worker, whose errors are the caller's, and goes on when it has them."
 (defconst romacs-package--spare-columns '(3 1)
   "The package menu's Archive and Version, in the order they go.")
 
+(defvar-local romacs-package--fitted-width nil
+  "Width last chosen automatically for this menu's Package column.")
+
 (defun romacs-package--size-menu (_remember suffix)
-  "Fit the name column to this listing, including its heading and SUFFIX."
-  ;; Leave a space and two cells for the sort triangle in a fallback font.
-  (let ((heading (+ (length "Package") 3 (if suffix (+ 2 (string-width suffix)) 0)))
-        (column (aref tabulated-list-format 0))
-        (width 0))
-    (dolist (entry tabulated-list-entries)
-      (setq width (max width (string-width (symbol-name (package-desc-name (car entry)))))))
-    (setf (cadr column) (max heading (min package-name-column-width width))
-          (nthcdr 3 column) (plist-put (nthcdr 3 column) :pad-right 2)))
+  "Fit names and SUFFIX to the listing until the user resizes the column."
+  (let ((column (aref tabulated-list-format 0)))
+    (when (= (cadr column) (or romacs-package--fitted-width package-name-column-width))
+      ;; Leave a space and two cells for the sort triangle in a fallback font.
+      (let ((heading (+ (length "Package") 3 (if suffix (+ 2 (string-width suffix)) 0)))
+            (width 0))
+        (dolist (entry tabulated-list-entries)
+          (setq width (max width (string-width (symbol-name (package-desc-name (car entry)))))))
+        (setq romacs-package--fitted-width (max heading (min package-name-column-width width)))
+        (setf (cadr column) romacs-package--fitted-width))))
   (romacs-package--fit-columns))
 
 (defun romacs-package--fit-columns ()

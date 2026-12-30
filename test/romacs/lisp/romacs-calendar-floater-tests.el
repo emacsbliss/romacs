@@ -127,6 +127,20 @@ and its holidays."
         (should (eq (get-text-property 1 'face title) 'help-key-binding))
         (should (< (string-width footer) calendar-floater--width))))))
 
+(ert-deftest romacs-calendar-floater-vim-uses-the-cards-own-keys ()
+  (require 'romacs-editing-style)
+  (require 'romacs-mode-menu)
+  (let ((style romacs-editing-style))
+    (unwind-protect
+        (progn
+          (romacs-set-editing-style 'vim)
+          (with-temp-buffer
+            (calendar-mode)
+            (let ((text (calendar-floater--text '(12 3 2026) '(12 3 2026) nil t)))
+              (should (string-search "RET agenda · ? keys" text))
+              (should (string-match-p "^ < +December 2026 +>$" text)))))
+      (romacs-set-editing-style style))))
+
 (ert-deftest romacs-calendar-floater-picks-the-day ()
   "RET closes the floater and gives the selected day to `calendar-pick-function'."
   (romacs-calendar-floater-tests--on (12 3 2026)

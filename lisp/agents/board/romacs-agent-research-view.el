@@ -122,7 +122,8 @@
     (save-excursion (insert body "\n"))
     (setq romacs-agent-research-view--page page
           romacs-agent-research-view--commands (romacs-agent-research-view--commands page body))
-    (setq-local truncate-lines (not entry) cursor-type (and entry t))
+    (setq-local truncate-lines (not entry))
+    (if entry (kill-local-variable 'cursor-type) (setq-local cursor-type nil))
     (romacs-list-highlight)
     (set-buffer-modified-p nil)))
 
@@ -320,6 +321,20 @@
     (user-error "Follow the correction to amend the current entry"))
   (romacs-agent-research-view--record romacs-agent-research-view--page))
 
+(defun romacs-agent-research-next-line (n)
+  "Move N lines down in an entry or among the results below the heading."
+  (interactive "^p" romacs-agent-research-mode)
+  (if (plist-get romacs-agent-research-view--page :id)
+      (progn (setq this-command 'next-line) (line-move n nil nil t))
+    (save-restriction
+      (narrow-to-region (save-excursion (goto-char (point-min)) (pos-bol 2)) (point-max))
+      (romacs-list-next-line n))))
+
+(defun romacs-agent-research-previous-line (n)
+  "Move N lines up in an entry or among the results."
+  (interactive "^p" romacs-agent-research-mode)
+  (romacs-agent-research-next-line (- n)))
+
 (defvar-keymap romacs-agent-research-mode-map
   :doc "Keys for browsing and updating the project research journal."
   "RET" #'romacs-agent-research-open
@@ -328,8 +343,8 @@
   "N" #'romacs-agent-research-next
   "b" #'romacs-agent-research-back
   "g" #'romacs-agent-research-refresh
-  "n" #'next-line
-  "p" #'previous-line
+  "n" #'romacs-agent-research-next-line
+  "p" #'romacs-agent-research-previous-line
   "a" #'romacs-agent-research-add
   "e" #'romacs-agent-research-amend)
 

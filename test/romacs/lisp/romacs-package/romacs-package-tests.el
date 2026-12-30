@@ -290,6 +290,19 @@ its marks, its point and the row it shows as selected stay."
                   (resized 120 t)))))
         (kill-buffer)))))
 
+(ert-deftest romacs-package-menu-keeps-manual-name-width ()
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (package-menu-mode)
+      (package-menu--generate nil '(simple-single simple-depend))
+      (goto-char (point-min))
+      (tabulated-list-widen-current-column 3)
+      (let ((wide (cadr (aref tabulated-list-format 0))))
+        (package-menu-filter-by-name "simple")
+        (should (= wide (cadr (aref tabulated-list-format 0))))
+        (package-menu-clear-filter)
+        (should (= wide (cadr (aref tabulated-list-format 0))))))))
+
 (ert-deftest romacs-package-menu-column-is-back-as-wide-as-it-was ()
   "A column the user widened, left out in a narrow window, keeps that width."
   (romacs-package-tests--with-archive
