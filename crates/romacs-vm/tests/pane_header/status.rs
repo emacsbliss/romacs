@@ -187,7 +187,7 @@ fn occur_recovers_the_mode_columns_for_its_name_at_seventy() {
         (setq romacs-pane-header-segments '(tab right-align header-line)
               romacs-pane-header--icons ["" "" "L" "" "" "" ""])
         (setq romacs-pane-header--icon-epoch (1+ (if (boundp 'romacs-pane-header--icon-epoch) romacs-pane-header--icon-epoch 0)))
-        (rename-buffer "*Occur: romacs-pane-header-name*")
+        (rename-buffer "*Match: romacs-pane-header-name*")
         (setq-local mode-name "Occur" romacs-pane-header--mode-icon "O " buffer-read-only t
                     header-line-format (list "RET visit · e edit · n next · p previous · g refresh · "
                                              (propertize "? keys" 'romacs-pane-reserve t))))"#);
@@ -195,5 +195,5 @@ fn occur_recovers_the_mode_columns_for_its_name_at_seventy() {
     let header = vm.frame_snapshot(730, 876).unwrap().pane_headers.unwrap().headers.remove(0);
     assert_eq!(romacs_layout_input::band_columns(header.width, 10), 70);
     let text = header.text.utf8;
-    assert!(text.contains("O *Occur: romac…-header-name* L") && text.ends_with("? keys"), "{text}");
+    assert!(text.contains("O *Match: romac…-header-name* L") && text.ends_with("? keys"), "{text}");
 }
