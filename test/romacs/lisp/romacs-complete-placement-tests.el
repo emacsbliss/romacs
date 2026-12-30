@@ -7,6 +7,35 @@
 (require 'romacs-ui-field-read)
 (require 'window-x)
 
+(ert-deftest romacs-complete-count-keeps-the-pixel-remainder ()
+  (with-temp-buffer
+    (insert "Pick: 🙂")
+    (let ((romacs-complete--count-ov (make-overlay 1 1)))
+      (cl-letf (((symbol-function 'frame-char-width) (lambda (&rest _) 10))
+                ((symbol-function 'window-body-width) (lambda (&rest _) 600))
+                ((symbol-function 'string-pixel-width)
+                 (lambda (text &optional _) (+ (* 10 (length text)) 14))))
+        (romacs-complete--display-count)
+        (let ((suffix (overlay-get romacs-complete--count-ov 'after-string)))
+          (should (get-text-property 0 'cursor suffix))
+          (should (equal '(space :width (16)) (get-text-property 1 'display suffix))))))))
+
+(ert-deftest romacs-complete-group-contrast ()
+  (require 'romacs-theme)
+  (require 'romacs-popup-view)
+  (let ((enabled custom-enabled-themes)
+        (custom-theme-load-path (list (expand-file-name "themes" data-directory))))
+    (unwind-protect
+        (dolist (row romacs-theme-bundled)
+          (load-theme (car row) t)
+          (dolist (face '(romacs-complete-group-title romacs-complete-prompt))
+            (dolist (surface '(romacs-layer-glass romacs-popup))
+              (ert-info ((format "%s %s %s" (car row) surface face))
+                (should (>= (romacs-color-contrast (face-foreground face nil t)
+                                                    (face-background surface nil t)) 4.5))))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled)))))
+
 (defconst romacs-complete-placement-tests--ch 20 "Line height.")
 (defconst romacs-complete-placement-tests--mini 20 "Minibuffer window height.")
 (defconst romacs-complete-placement-tests--border 8 "Layer border.")
@@ -38,6 +67,29 @@ on a 1600x1000 frame with 20-pixel lines and its mode line at 900."
               ((symbol-function 'romacs-complete--rows) (lambda () romacs-complete-count)))
       (pcase-let ((`(,_ ,top ,_ ,height) (romacs-complete--placement 'panel rows)))
         (cons top (+ top height (* 2 border)))))))
+
+(ert-deftest romacs-complete-top-clears-the-line-in-the-window-above ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let* ((upper (selected-window))
+           (lower (split-window-below))
+           (edge (+ 5 (nth 1 (window-pixel-edges upper)))))
+      (select-window lower)
+      (cl-letf (((symbol-function 'minibuffer-selected-window) (lambda () lower))
+                ((symbol-function 'posn-at-x-y)
+                 (lambda (_x y window)
+                   (when (eq window upper)
+                     (list window 1 (cons 0 y) 0 nil 1 '(0 . 0) nil (cons 0 y) '(10 . 20))))))
+        (should (= 5 (romacs-complete--row-cut edge t)))))))
+
+(ert-deftest romacs-complete-top-clears-text-once ()
+  "The initial top cuts ten pixels into a line.  Previewing moves the text."
+  (with-temp-buffer
+    (let ((cut 10))
+      (cl-letf (((symbol-function 'romacs-complete--row-cut) (lambda (&rest _) cut)))
+        (should (= 100 (car (romacs-complete-placement-tests--place 'top 4))))
+        (setq cut 3)
+        (should (= 100 (car (romacs-complete-placement-tests--place 'top 1))))))))
 
 (ert-deftest romacs-complete-bottom-panel-sits-on-the-mode-line ()
   "At `bottom' a prompt-only panel is one line tall and ends a line above

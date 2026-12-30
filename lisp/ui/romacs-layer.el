@@ -506,27 +506,27 @@ size, a place), when FRAME is the root frame and where they go moved."
   (dolist (hook '(window-selection-change-functions window-state-change-functions))
     (if on (add-hook hook #'romacs-layer--toast-follow) (remove-hook hook #'romacs-layer--toast-follow))))
 
-(defun romacs-layer--asked (root)
-  "What keeps toasts off ROOT's cards, the help of something asked: the
-visible layer of its minibuffer, else t while a question waits for a key."
+(defvar-local romacs-layer-choice nil "Whether this card offers choices that toasts must leave clear.")
+
+(defun romacs-layer--asked (root &optional card)
+  "ROOT's prompt, or t for a question or a choice on CARD."
   (let ((host (romacs--minibuffer-host root)))
-    (if (and host (frame-visible-p host)) host (and romacs-layer--question t))))
+    (or (and host (frame-visible-p host) host) (and romacs-layer--question t)
+        (and card (buffer-local-value 'romacs-layer-choice (window-buffer (frame-root-window card)))))))
 
 (defun romacs-layer--toast-obstacles (toast root)
-  "The boxes on ROOT that TOAST keeps off: the minibuffer's layer (the
-command panel), and all but the question the cards while something is asked."
+  "The prompt and, for passive TOAST, the cards showing choices on ROOT."
   (let* ((asked (romacs-layer--asked root))
-         (cards (and asked (not (romacs-layer--question-p toast))
-                     (seq-filter (lambda (frame) (and (eq (frame-parent frame) root)
-                                                      (eq (frame-parameter frame 'romacs-popup-kind) 'card)))
-                                 (visible-frame-list)))))
+         (cards (unless (romacs-layer--question-p toast)
+                  (seq-filter (lambda (frame)
+                                (and (eq (frame-parent frame) root) (eq (frame-parameter frame 'romacs-popup-kind) 'card)
+                                     (or asked (romacs-layer--asked root frame)))) (visible-frame-list)))))
     (mapcar #'romacs-layer--box (if (framep asked) (cons asked cards) cards))))
 
 (defun romacs-layer--toast-stack ()
-  "Place the shown toasts from the top right of `romacs-layer--toast-area'
-downward, the question then the newest on top; a toast that would pass
-its bottom waits hidden, but the question shows past it, within the native
-window."
+  "Stack toasts from the top right, question first, then newest.
+A toast past the bottom waits hidden.  The question can extend as far
+as the native window allows."
   (pcase-let* ((root (romacs-chrome-root-frame))
                (cw (frame-char-width root)) (ch (frame-char-height root))
                ((and area `(,_ ,area-top ,right ,bottom ,most)) (romacs-layer--toast-area))

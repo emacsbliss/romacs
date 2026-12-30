@@ -388,47 +388,36 @@ Notice that using \\[next-error] or \\[compile-goto-error] modifies
 ;;;###autoload
 (defconst grep-regexp-alist
   `((,(concat "^\\(?:"
-              ;; Parse using NUL characters when `--null' is used.
-              ;; Note that we must still assume no newlines in
-              ;; filenames due to "foo: Is a directory." type
-              ;; messages.
-              "\\(?1:[^\0\n]+\\)\\(?3:\0\\)\\(?2:[0-9]+\\):"
+              ;; Even with --null, assume no newlines in names for
+              ;; messages such as "foo: Is a directory."
+              "\\(?1:[^\0\n]+\\)\\(?3:\0\\)\\(?2:[0-9]+\\)"
               "\\|"
-              ;; Fallback if `--null' is not used, use a tight regexp
-              ;; to handle weird file names (with colons in them) as
-              ;; well as possible.  E.g., use [1-9][0-9]* rather than
-              ;; [0-9]+ so as to accept ":034:" in file names.
+              ;; Without --null, reject ":034:" as a line number.
               "\\(?1:"
               "\\(?:[a-zA-Z]:\\)?" ; Allow "C:..." for w32.
-              "[^\n:]+?[^\n/:]\\):[\t ]*\\(?2:[1-9][0-9]*\\)[\t ]*:"
-              "\\)")
+              "[^\n:]+?[^\n/:]\\):[\t ]*\\(?2:[1-9][0-9]*\\)[\t ]*"
+              "\\)\\(?4::\\)")
      1 2
-     ;; Calculate column positions (col . end-col) of first grep match on a line
-     (,(lambda ()
-         (when grep-highlight-matches
-           (let* ((beg (match-end 0))
-                  (end (save-excursion (goto-char beg) (line-end-position)))
-                  (mbeg
-                   (text-property-any beg end 'font-lock-face grep-match-face)))
-             (when mbeg
-               (- mbeg beg)))))
-      .
-      ,(lambda ()
-         (when grep-highlight-matches
-           (let* ((beg (match-end 0))
-                  (end (save-excursion (goto-char beg) (line-end-position)))
-                  (mbeg
-                   (text-property-any beg end 'font-lock-face grep-match-face))
-                  (mend
-                   (and mbeg (next-single-property-change
-                              mbeg 'font-lock-face nil end))))
-             (when mend
-               (- mend beg 1))))))
+     ;; First and last columns of the first highlighted match.
+     ,(let ((hit (lambda ()
+                   (when grep-highlight-matches
+                     (text-property-any (match-end 0) (pos-eol) 'font-lock-face grep-match-face)))))
+        (cons (lambda () (when-let* ((start (funcall hit))) (- start (match-end 0))))
+              (lambda ()
+                (when-let* ((start (funcall hit)))
+                  (- (next-single-property-change start 'font-lock-face nil (pos-eol)) (match-end 0) 1)))))
      nil nil
-     (3 '(face nil display ":")))
+     (3 '(face nil display ":"))
+     (4 (grep--line-separator)))
     ("^Binary file \\(.+\\) matches" 1 nil nil 0 1))
-  "Regexp used to match grep hits.
-See `compilation-error-regexp-alist' for format details.")
+  "Grep hits in `compilation-error-regexp-alist' format.")
+
+;;;###autoload
+(defun grep--line-separator ()
+  ;; A second :NUMBER: can share the colon just before point.
+  (when (or (match-beginning 3)
+            (not (looking-at-p "\\(?:.*:\\)?[ \t]*[1-9][0-9]*[ \t]*:")))
+    '(face nil display #(": " 1 2 (face (:inherit default :underline nil))))))
 
 (defvar grep-first-column 0		; bug#10594
   "Value to use for `compilation-first-column' in grep buffers.")
@@ -530,10 +519,16 @@ redundant).")
       (2 grep-error-face nil t))
      ;; "filename-linenumber-" format is used for context lines in GNU grep,
      ;; "filename=linenumber=" for lines with function names in "git grep -p".
-     ("^.+?\\([-=\0]\\)[0-9]+\\([-=]\\).*\n"
+     ("^\\(?:[^\0\n]+\\(\0\\)\\|[^\0\n]+?[-=]\\)[0-9]+\\([-=]\\)[^\0\n]*\n"
       (0 grep-context-face)
-      (1 (if (eq (char-after (match-beginning 1)) ?\0)
-             `(face nil display ,(match-string 2)))))
+      (1 `(face nil display ,(match-string-no-properties 2)) prepend t)
+      (2 (when (or (match-beginning 1)
+                   (and (not (get-text-property (match-beginning 0) 'compilation-annotation))
+                        (not (get-text-property (match-beginning 0) 'compilation-message))
+                        (save-excursion
+                          (goto-char (match-beginning 2))
+                          (not (looking-at-p ".*[-=][0-9]+[-=]")))))
+           `(face nil display ,(concat (match-string-no-properties 2) " "))) prepend))
      ;; Hide excessive part of rgrep command
      ("^find \\(\\(?:-H \\)?\\. -type d .*\\(?:\\\\)\\|\")\"\\)\\)"
       (1 (if grep-find-abbreviate grep-find-abbreviate-properties
@@ -972,23 +967,20 @@ The value depends on `grep-command', `grep-template',
   "Sets `grep-last-buffer' and `compilation-window-height'."
   (setq grep-last-buffer (current-buffer))
   (setq-local tool-bar-map grep-mode-tool-bar-map)
-  (setq-local compilation-error-face
-              grep-hit-face)
-  (setq-local compilation-error-regexp-alist
-              grep-regexp-alist)
-  (setq-local compilation-transform-file-match-alist
-              (append grep-compilation-transform-finished-rules
-                      compilation-transform-file-match-alist))
-  (setq-local compilation-mode-line-errors grep-mode-line-matches)
-  ;; compilation-directory-matcher can't be nil, so we set it to a regexp that
-  ;; can never match.
-  (setq-local compilation-directory-matcher
-              (list regexp-unmatchable))
-  (setq-local compilation-process-setup-function
-              #'grep-process-setup)
-  (setq-local compilation-disable-input t)
-  (setq-local compilation-error-screen-columns
-              grep-error-screen-columns)
+  (romacs-list-select-results 'compilation-message)
+  ;; Consume NUL context prefixes with no file group, so compilation
+  ;; ignores them before the colon fallback can match inside the name.
+  (pcase-let ((`((,prefix . ,fields) . ,more) grep-regexp-alist))
+    (setq-local compilation-error-regexp-alist
+                (cons (cons (concat "^[^\0\n]+\0[0-9]+[-=]\\|" prefix) fields) more)))
+  (setq-local compilation-error-face grep-hit-face
+              compilation-transform-file-match-alist (append grep-compilation-transform-finished-rules
+                                                             compilation-transform-file-match-alist)
+              compilation-mode-line-errors grep-mode-line-matches
+              compilation-directory-matcher (list regexp-unmatchable)
+              compilation-process-setup-function #'grep-process-setup
+              compilation-disable-input t
+              compilation-error-screen-columns grep-error-screen-columns)
   ;; We normally use a nul byte to separate the file name from the
   ;; contents, but display it as ":".  That's fine, but when yanking
   ;; to other buffers, it's annoying to have the nul byte there.

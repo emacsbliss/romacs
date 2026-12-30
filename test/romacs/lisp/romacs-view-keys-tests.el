@@ -177,7 +177,6 @@
         (unwind-protect
             (progn
               (occur-1 "hit" 0 (list source) (buffer-name results))
-              (with-current-buffer results (romacs-list-select-lines #'line-number-at-pos))
               (next-error 1 t)
               (with-current-buffer results (romacs-list-highlight))
               (should (eq (window-buffer) source))

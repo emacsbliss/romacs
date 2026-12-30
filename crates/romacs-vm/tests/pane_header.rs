@@ -240,7 +240,7 @@ fn pill_and_strip_differ_only_in_their_marks() {
 #[test]
 fn a_click_finds_the_headers_string() {
     let mut vm = two_panes("pill");
-    eval(&mut vm, "(setq diagnostics (propertize \"E2\" 'local-map (make-sparse-keymap) 'help-echo \"Errors\"))");
+    eval(&mut vm, "(setq diagnostics (concat \"  \" (propertize \"E2\" 'local-map (make-sparse-keymap) 'help-echo \"Errors\")))");
     eval(&mut vm, "(setq romacs-pane-header-segments '(tab right-align (diagnostics :var diagnostics) vc))");
     eval(&mut vm, "(with-selected-window w1 (setq-local vc-mode (propertize \" Git:main\" 'local-map (make-sparse-keymap))))");
     let header = header_of(&mut vm, "w1").unwrap();

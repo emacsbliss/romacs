@@ -61,6 +61,8 @@ selected while open (`romacs-input')."
 `romacs-floater-interactions'.  `romacs-popup-look' is this table."
   :type '(alist :key-type symbol :value-type (plist :value-type sexp)))
 
+(defconst romacs-floater-card-gap 8 "Pixels between a prompt and its card.")
+
 (defvar romacs-floater-show-functions nil
   "Functions called with a floater's FRAME and KIND each time it shows, and
 as a drawer in view moves or changes size with the frame it is on.")
@@ -75,7 +77,7 @@ Those over another top-level frame stay as they are."
   (when (and romacs-layer--toasts (eq (frame-parameter frame 'romacs-popup-kind) 'card))
     (let ((root (romacs-chrome-root-frame frame)))
       (when (and (eq root (romacs-chrome-root-frame)) (romacs-layer--frame-of (caar romacs-layer--toasts) root)
-                 (romacs-layer--asked root))
+                 (romacs-layer--asked root frame))
         (romacs-layer--toast-stack)))))
 
 (add-hook 'romacs-floater-show-functions #'romacs-floater--toasts-beside)
