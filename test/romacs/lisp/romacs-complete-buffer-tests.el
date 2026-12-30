@@ -8,6 +8,51 @@
 
 (defvar buffer-name-history)
 
+(ert-deftest romacs-complete-command-name-order ()
+  (with-temp-buffer
+    (let ((completion-extra-properties '(:category command))
+          (completion-styles '(fzf))
+          (names '("2c" "Za" "ab" "Aa" "ax" "!a" "ba" "9a")))
+      (should (equal (alist-get 'romacs-complete--candidates
+                                (romacs-complete--compute '("" . 0) names nil nil t))
+                     ["Aa" "ab" "ax" "ba" "Za" "!a" "2c" "9a"]))
+      (should (equal (alist-get 'romacs-complete--candidates
+                                (romacs-complete--compute '("a" . 1) '("aZ" "ab") nil nil t nil t))
+                     ["ab" "aZ"])))))
+
+(ert-deftest romacs-complete-command-quotes ()
+  (with-temp-buffer
+    (let ((text-quoting-style 'curve) (calls 0)
+          (hit (propertize "goto-char" 'face 'match)))
+      (cl-letf (((symbol-function 'documentation)
+                 (lambda (&rest _) (cl-incf calls) "Run `find' and stop.\nMore.")))
+        (read-extended-command-mode 1)
+        (read-extended-command--affixation '("goto-char"))
+        (let ((row (car (read-extended-command--affixation (list hit)))))
+          (should (= calls 1))
+          (should (eq hit (car row)))
+          (should (string-search "‘find’" (caddr row))))
+        (read-extended-command-mode -1)
+        (read-extended-command-mode 1)
+        (read-extended-command--affixation '("goto-char"))
+        (should (= calls 2))))))
+
+(ert-deftest romacs-complete-note-width ()
+  (with-temp-buffer
+    (let ((minibuffer-completion-table '("abc"))
+          (completion-extra-properties (list :annotation-function #'identity)))
+      (romacs-complete--update)
+      (should (= (romacs-complete--panel-width 1400 10) 1000))
+      (setq completion-extra-properties nil)
+      (insert "a")
+      (romacs-complete--update)
+      (should (= (romacs-complete--panel-width 1400 10) 1000))
+      (should (= (romacs-complete--panel-width 620 10) 620))))
+  (with-temp-buffer
+    (let ((minibuffer-completion-table '("abc")))
+      (romacs-complete--update)
+      (should (= (romacs-complete--panel-width 1400 10) 600)))))
+
 (ert-deftest romacs-complete-empty-order ()
   (with-temp-buffer
     (let ((buffer-name-history '("zz")) (completion-styles '(fzf))

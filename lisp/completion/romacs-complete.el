@@ -88,6 +88,7 @@ It inherits from `minibuffer-local-map'."
 
 (defvar romacs-complete--locals
   '((scroll-margin . 0)
+    (romacs-complete--panel-columns . nil)
     (romacs-complete--input-hints (romacs-complete-exit-input . "use typed text"))
     (completion-auto-help . nil)
     ;; Romacs: the layer grows with the input, never the frame's windows.
@@ -154,7 +155,8 @@ is nobody's does not.  A reader opened in this one is waited for."
                    (while-no-input (romacs-complete--reader-compute input)))))
         ('nil (abort-recursive-edit))
         ((and state (pred consp))
-         (dolist (s state) (set (car s) (cdr s))))
+         (dolist (s state) (set (car s) (cdr s)))
+         (romacs-complete--choose-width))
         (_ (romacs-complete--update-late)))))))
 
 (defun romacs-complete--debug (&rest _)

@@ -237,12 +237,25 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
   (romacs-complete--look romacs-complete--layer)
   romacs-complete--layer)
 
+(defvar-local romacs-complete--panel-columns nil
+  "Preferred width decided by the first completed pass of this reader.")
+
+(defun romacs-complete--choose-width ()
+  "Size the layer before fitting its first rows, even after an interrupted opening."
+  (unless romacs-complete--panel-columns
+    (setq romacs-complete--panel-columns
+          (if (or (romacs-complete--metadata-get 'annotation-function)
+                  (romacs-complete--metadata-get 'affixation-function))
+              100 60))
+    (when (and (minibufferp) (not (romacs-complete--given)) (romacs--minibuffer-host))
+      (romacs-complete--refit-panel (romacs-complete--frame) 0))))
+
 (defun romacs-complete--panel-width (room column)
-  "The panel's width for COLUMN-pixel characters, at least 60 columns
-where ROOM pixels allow."
-  (min room (max (* 60 column)
-                 (min (- room (* 4 column))
-                      (round (* romacs-complete-center-width room))))))
+  "Panel width for COLUMN-pixel characters within ROOM pixels."
+  (if (eq romacs-complete--panel-columns 100) (min room (* 100 column))
+    (min room (max (* 60 column)
+                   (min (- room (* 4 column))
+                        (round (* romacs-complete-center-width room)))))))
 
 (defvar romacs-complete--prompt-width nil
   "The widest line of the shown prompt-only minibuffer, as painted, in

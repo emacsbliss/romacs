@@ -399,13 +399,19 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
 (defvar romacs-fzf--tie-order)
 (defvar-local romacs-complete--ordered nil)
 
+(defun romacs-complete--by-name (names)
+  "Sort NAMES case-insensitively with letters before digits and signs."
+  (sort names :lessp #'string<
+        :key (lambda (name)
+               (concat (if (string-match-p "\\`[[:alpha:]]" name) "0" "1") (downcase name)))))
+
 (defun romacs-complete--ties (names base)
   "Order a read-only listing once per reader for equal scores."
   (unless (and (eq names (car romacs-complete--ordered))
                (equal base (cadr romacs-complete--ordered)))
     (let ((romacs-complete--base base))
       (setq romacs-complete--ordered
-            (list names base (romacs-complete--recent (sort (copy-sequence names) #'string<))))))
+            (list names base (romacs-complete--recent (romacs-complete--by-name names))))))
   (nth 2 romacs-complete--ordered))
 
 (defun romacs-complete--local-commands ()
@@ -438,7 +444,7 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
      (sorter (romacs-complete--recent (funcall sorter all)))
      ((or (eq (romacs-complete--metadata-get 'category) 'command)
           (eq minibuffer-history-variable 'extended-command-history))
-      (romacs-complete--recent (sort all #'string<) (romacs-complete--local-commands)))
+      (romacs-complete--recent (romacs-complete--by-name all) (romacs-complete--local-commands)))
      (t (romacs-complete--recent all)))))
 
 (defun romacs-complete--order-candidates (all field file default)
