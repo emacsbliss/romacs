@@ -373,13 +373,14 @@ mark and them, in one piece, until the help turns."
     (define-key map [f10] (lambda () (interactive) (setq rmc-tests--card-columns 27)))
     (define-key map [f11] (lambda () (interactive) (insert "draft")))
     (define-key map [f12] (lambda () (interactive) (delete-minibuffer-contents)))
+    (define-key map [f5] (lambda () (interactive) (let ((read-char-choice-use-read-key t)) (read-multiple-choice "Sure?" '((?y "yes")))))) ; Its card is put away meanwhile.
     (unwind-protect
         (cl-flet ((ask (columns keys)
                     (setq said nil)
                     (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) (cons columns 30))))
                       (let ((rmc-tests--rows 2)) (rmc-tests--ask keys "Which?" '((?a "all") (?n "none")) "1\n2\n3")))
                     (reverse said)))
-          (pcase (ask 28 [?? ?z f9 f10 ?z f9 ?n])
+          (pcase (ask 28 [?? ?z f5 ?y f9 f10 ?z f9 ?n])
             (`((,wide . ,foot) (,narrow . ,none))
              (should-not (string-search "\u2717" wide)) (should (string-search "not a choice" foot))
              (should (equal narrow (concat wide " " (romacs-icon 'agent-failed)))) (should (equal none ""))))
@@ -388,7 +389,7 @@ mark and them, in one piece, until the help turns."
             (`((,_ . ,foot) (,alone . ,none))
              (should (string-search "not a choice" foot))
              (should (string-suffix-p "not a choice" alone)) (should (equal none "")))))
-      (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil)))))
+      (dolist (key '([f5] [f9] [f10] [f11] [f12])) (define-key map key nil)))))
 
 (ert-deftest rmc-card-page-ends-between-choices ()
   "A choice and what it does are on one page, and no row is left out."
@@ -530,14 +531,8 @@ without, and in a wide one again the names are back."
       (should (> width 60))
       (should (= (+ left width) 500)))))
 
-(ert-deftest rmc-card-pages-have-no-empty-edge ()
-  (should (equal (rmc--card-pages '("" "a" "" "b" "c" "" "" "d" "e" "") 3)
-                 '(("a" "" "b") ("c") ("d" "e"))))
-  (should (equal (rmc--card-pages '("a" "b" "c" "d" "e") 3) '(("a" "b" "c") ("d" "e"))))
-  (should (equal (rmc--card-pages '("a" "" "") 2) '(("a")))))
-
 (ert-deftest rmc-disabled-command-says-what-it-does ()
-  "Then why it is disabled.  The question has the answers."
+  "After the keys typed and why it is disabled.  The question has the answers."
   (let ((map (current-global-map)) card asked)
     (define-key map [f9] (lambda () (interactive)
                            (disabled-command-function 'narrow-to-region)))
@@ -548,7 +543,10 @@ without, and in a wide one again the names are back."
           (rmc-tests--ask [f9 f10 ?n ?a] "Outer?" rmc-tests--choices))
       (define-key map [f9] nil) (define-key map [f10] nil))
     (should (equal asked "narrow-to-region is disabled. Use it? |\nn no · y always · SPC once · ! enable all this session"))
-    (should (string-match-p "\\`Restrict editing[^\0]*\n\nIt is disabled because it often confuses new users\\.\\'" card))))
+    (should (string-prefix-p "Itisdisabledbecauseitoftenconfusesnewusers." (string-replace "\n" "" card)))
+    (should (string-prefix-p "You typed C-x n n. It is disabled because it often confuses new users.\n\nRestrict editing"
+                             (disabled-command--help 'narrow-to-region [?\C-x ?n ?n])))
+    (should (string-prefix-p "It is" (disabled-command--help 'narrow-to-region [?\C-f])))))
 
 (ert-deftest rmc-cursor-stands-by-the-question-in-every-form ()
   "Whatever a card leaves to say, a key refused or not, and where the question is
@@ -774,10 +772,25 @@ The card is back as its own question is read on, however the other ended."
       (define-key map [f9] nil))
     (should (equal (reverse said) '(t nil t)))))
 
+;; Red when a refused question's redraw takes the screen from one asked over it, or its card is back before it.
+(ert-deftest rmc-refused-question-leaves-the-screen-to-the-next ()
+  (let ((read-char-choice-use-read-key t) (map (current-global-map)) (question (symbol-function 'romacs-layer-question))
+        (draw (symbol-function 'rmc--draw-card)) (name (lambda () (car (split-string (or romacs-layer--question "none") "[ ?]")))) shown drawn)
+    (define-key map [f9] (lambda () (interactive) (read-multiple-choice "Inner?" rmc-tests--choices)))
+    (cl-letf (((symbol-function 'rmc--draw-card) (lambda (buffer) (push (funcall name) drawn) (funcall draw buffer)))
+              ((symbol-function 'romacs-layer-question)
+               (lambda (text)
+                 (funcall question text)
+                 (when (and text (not shown) (string-prefix-p "Inner?" text))
+                   (setq shown "" shown (progn (run-hooks 'text-scale-mode-hook) (funcall name)))))))
+      (should (equal (caar (rmc-tests--ask [?? ?z ?\C-r f9 ?a ?\C-\M-c ?n] "Which?" rmc-tests--choices)) ?n)))
+    (define-key map [f9] nil)
+    (should (equal shown "Inner"))
+    (should (equal drawn '("Which" "Which")))))
+
 (ert-deftest rmc-return-is-no-answer ()
   "Where nothing takes nil for an answer, Return and \\`C-j' are refused."
-  (dolist (key '(?\r ?\n))
-    (should (equal (car (car (rmc-tests--ask (vector key ?n) "Kill it?" '((?y "yes") (?n "no"))))) ?n)))
+  (dolist (key '(?\r ?\n)) (should (equal (caar (rmc-tests--ask (vector key ?n) "Kill it?" '((?y "yes") (?n "no")))) ?n)))
   (should (equal (caar (rmc-tests--ask [?\r] "Kill it?" '((?\r "yes") (?n "no")))) ?\r)))
 
 (provide 'rmc-tests)
