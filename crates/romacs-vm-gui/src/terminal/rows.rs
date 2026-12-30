@@ -1,6 +1,6 @@
 //! Identify changed grid rows without reading the contents of retained history.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use alacritty_terminal::grid::{Dimensions, Grid};
 use alacritty_terminal::index::Line;
@@ -80,7 +80,7 @@ impl KnownRows {
         }
     }
 
-    fn screen(&mut self, grid: &Grid<Cell>, damage: &mut GridDamage, resized: bool) {
+    fn screen(&mut self, grid: &Grid<Cell>, damage: &mut GridDamage, dirty: Option<&HashSet<u64>>) {
         let previous = std::mem::take(&mut self.screen);
         for row in 0..grid.screen_lines() {
             let line = Line::from(row);
@@ -88,7 +88,7 @@ impl KnownRows {
             let cursor = (grid.cursor.point.line == line)
                 .then_some((grid.cursor.point.column.0, grid.cursor.input_needs_wrap));
             let state = ScreenRow { revision, cursor, bottom: row + 1 == grid.screen_lines() };
-            if resized || previous.get(&id) != Some(&state) {
+            if damage.reflowed || previous.get(&id) != Some(&state) || dirty.is_none_or(|rows| rows.contains(&id)) {
                 damage.rows.push(ChangedRow { id, line });
             }
             self.screen.insert(id, state);
@@ -96,10 +96,18 @@ impl KnownRows {
         }
     }
 
-    pub(crate) fn capture(&mut self, grid: &Grid<Cell>, with_history: bool) -> GridDamage {
+    pub(crate) fn contains(&self, id: u64) -> bool {
+        self.ranks.contains_key(&id) || self.screen.contains_key(&id)
+    }
+
+    pub(crate) fn capture(&mut self, grid: &Grid<Cell>, with_history: bool, dirty: Option<&HashSet<u64>>) -> GridDamage {
         let history = if with_history { grid.history_size() } else { 0 };
         let cleared = self.cleared_at != grid.history_clear_revision();
         let (drop, keep) = self.overlap(grid, history, cleared);
+        // A retained prefix cannot contain any changed rows.
+        let keep = dirty.map_or(0, |rows| {
+            rows.iter().filter_map(|id| self.ranks.get(id)?.checked_sub(self.first + drop)).min().map_or(keep, |rank| rank.min(keep))
+        });
         self.exposed_history = None;
         self.trim(drop, keep);
 
@@ -120,7 +128,7 @@ impl KnownRows {
             damage.history.push(id);
             damage.rows.push(ChangedRow { id, line });
         }
-        self.screen(grid, &mut damage, self.width_revision != grid.width_revision());
+        self.screen(grid, &mut damage, dirty);
         self.width_revision = grid.width_revision();
         self.cleared_at = grid.history_clear_revision();
         damage

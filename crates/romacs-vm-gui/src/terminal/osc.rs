@@ -2,7 +2,7 @@
 //!
 //! [`Scanner`] finds each complete `ESC ] CODE ; ... (BEL | ESC \)` whose CODE
 //! Romacs reads, across chunk boundaries, and [`Decoder`] turns its payload
-//! into an [`Osc`]. DCS, SOS, PM and APC strings (`ESC P`, `ESC X`, `ESC ^`,
+//! into an [`Osc`]. DCS, SOS, PM and non-graphics APC strings (`ESC P`, `ESC X`, `ESC ^`,
 //! `ESC _`) are skipped to their `ESC \`, an escaped ESC (`ESC ESC`) inside
 //! them included, so an OSC that tmux passes through for the outer terminal
 //! is never read as this one's:
@@ -55,9 +55,19 @@ enum State {
     Escape,
     Osc,
     OscEscape,
+    Apc,
+    Graphics,
+    GraphicsEscape,
+    CellSize(usize),
     /// Inside a DCS, SOS, PM or APC string.
     Ignore,
     IgnoreEscape,
+}
+
+pub(super) enum Sequence {
+    Osc(Vec<u8>),
+    Graphics(Vec<u8>),
+    CellSize,
 }
 
 /// Finds the sideband OSC sequences of a byte stream fed in chunks.
@@ -74,13 +84,50 @@ impl Scanner {
     /// its terminator and its payload, or None once BYTES are all read.
     pub fn scan(&mut self, bytes: &[u8]) -> Option<(usize, Vec<u8>)> {
         let mut at = 0;
+        while let Some((end, sequence)) = self.next(&bytes[at..]) {
+            at += end;
+            if let Sequence::Osc(payload) = sequence {
+                return Some((at, payload));
+            }
+        }
+        None
+    }
+
+    pub(super) fn next(&mut self, bytes: &[u8]) -> Option<(usize, Sequence)> {
+        let mut at = 0;
         while at < bytes.len() {
             let byte = bytes[at];
             at += 1;
             match (self.state, byte) {
                 (State::Ground | State::Escape, 0x1b) => self.state = State::Escape,
                 (State::Escape, b']') => self.open(),
-                (State::Escape, b'P' | b'X' | b'^' | b'_') => self.state = State::Ignore,
+                (State::Escape, b'[') => self.state = State::CellSize(0),
+                (State::Escape, b'_') => self.state = State::Apc,
+                (State::Escape, b'P' | b'X' | b'^') => self.state = State::Ignore,
+                (State::CellSize(i), b) if b == b"16t"[i] => {
+                    if i == 2 {
+                        self.state = State::Ground;
+                        return Some((at, Sequence::CellSize));
+                    }
+                    self.state = State::CellSize(i + 1);
+                }
+                (State::CellSize(_), _) => {
+                    self.state = State::Ground;
+                    at -= 1;
+                }
+                (State::Apc, b'G') => {
+                    self.payload.clear();
+                    self.state = State::Graphics;
+                }
+                (State::Apc, _) => {
+                    self.state = State::Ignore;
+                    at -= 1;
+                }
+                (State::Graphics | State::GraphicsEscape, _) => {
+                    if let Some(sequence) = self.graphics(byte) {
+                        return Some((at, sequence));
+                    }
+                }
                 (State::Ignore, 0x1b) => self.state = State::IgnoreEscape,
                 (State::Ground | State::Escape, _)
                 | (State::Ignore | State::IgnoreEscape, 0x18 | 0x1a)
@@ -88,25 +135,47 @@ impl Scanner {
                 (State::Ignore, _) => {}
                 // ESC ESC is an escaped ESC: the string goes on.
                 (State::IgnoreEscape, _) => self.state = State::Ignore,
-                (State::Osc, 0x07) | (State::OscEscape, b'\\') => {
-                    if let Some(payload) = self.close() {
-                        return Some((at, payload));
-                    }
-                }
-                (State::Osc, 0x1b) => self.state = State::OscEscape,
-                (State::Osc, 0x18 | 0x1a) => self.abandon(),
-                (State::Osc, _) => self.push(byte),
-                (State::OscEscape, _) => {
-                    // An ESC that is not ST ends the string; the byte starts
-                    // a new escape sequence.
-                    at -= 1;
-                    let ended = self.close();
-                    self.state = State::Escape;
-                    if let Some(payload) = ended {
-                        return Some((at, payload));
+                (State::Osc | State::OscEscape, _) => {
+                    if let Some(payload) = self.osc(byte, &mut at) {
+                        return Some((at, Sequence::Osc(payload)));
                     }
                 }
             }
+        }
+        None
+    }
+
+    fn osc(&mut self, byte: u8, at: &mut usize) -> Option<Vec<u8>> {
+        match (self.state, byte) {
+            (State::Osc, 0x07) | (State::OscEscape, b'\\') => return self.close(),
+            (State::Osc, 0x1b) => self.state = State::OscEscape,
+            (State::Osc, 0x18 | 0x1a) => self.abandon(),
+            (State::OscEscape, _) => {
+                // A non-ST escape ends the OSC and starts another sequence.
+                *at -= 1;
+                let ended = self.close();
+                self.state = State::Escape;
+                return ended;
+            }
+            _ => self.push(byte),
+        }
+        None
+    }
+
+    fn graphics(&mut self, byte: u8) -> Option<Sequence> {
+        match (self.state, byte) {
+            (State::GraphicsEscape, b'\\') => {
+                self.state = State::Ground;
+                return Some(Sequence::Graphics(std::mem::take(&mut self.payload)));
+            }
+            (_, 0x18 | 0x1a) => {
+                self.abandon();
+                return Some(Sequence::Graphics(Vec::new()));
+            }
+            (State::Graphics, 0x1b) => self.state = State::GraphicsEscape,
+            (State::GraphicsEscape, _) => self.state = State::Ignore,
+            _ if self.payload.len() <= super::kitty::MAX_APC => self.payload.push(byte),
+            _ => {}
         }
         None
     }

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Helper {
     child: spawn::Child,
     // Keep the control channel open for the entire terminal session.
-    _control: UnixStream,
+    control: UnixStream,
     stream: UnixStream,
     decoder: Decoder,
 }
@@ -54,13 +54,17 @@ impl Helper {
         talk.write_all(&wire).unwrap();
         talk.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
 
-        let mut helper = Self { child, _control: our_ctrl, stream: talk, decoder: Decoder::default() };
+        let mut helper = Self { child, control: our_ctrl, stream: talk, decoder: Decoder::default() };
         assert!(Hello::read(&helper.read()).is_ok());
         // macOS can flush a socket closed in flight. Keep it until the reply.
         #[cfg(target_os = "macos")]
         drop(helper_end);
-        helper.send(proto::kind::OPEN, &[cols.to_le_bytes(), rows.to_le_bytes()].concat());
+        helper.send(proto::kind::OPEN, &[cols.to_le_bytes(), rows.to_le_bytes(), 8u16.to_le_bytes(), 16u16.to_le_bytes()].concat());
         helper
+    }
+
+    pub(super) fn control(&self) -> std::os::fd::OwnedFd {
+        self.control.try_clone().unwrap().into()
     }
 
     pub(super) fn send(&mut self, kind: u16, payload: &[u8]) {
@@ -104,10 +108,11 @@ impl Helper {
     }
 
     fn rows(&mut self, header: &[u8]) -> proto::Damage {
-        let mut incoming = proto::Incoming::start(header).unwrap();
+        let mut incoming = proto::Incoming::start(header, proto::VERSION).unwrap();
         loop {
             let record = self.read();
             match record.kind {
+                proto::kind::PIXELS => incoming.pixels(&record.payload).unwrap(),
                 proto::kind::ROWS => incoming.push(&record.payload).unwrap(),
                 proto::kind::COMMIT => return incoming.finish().unwrap(),
                 _ => {}

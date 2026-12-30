@@ -128,8 +128,8 @@ One stopped, or continued since, still runs its shell."
               (setq romacs-term-keep--dead (delq handle romacs-term-keep--dead))))))))
   (romacs-term-keep--maybe-stop-watch))
 
-(defconst romacs-term-keep-protocol-version 4
-  "Protocol version of terminal helpers spawned and reattached by this build.")
+(defconst romacs-term-keep-protocol-version 5
+  "Protocol version of terminal helpers spawned by this build.")
 
 (defun romacs-term-keep--ensure-release-support ()
   "Return non-nil when the attached keeper supports releasing claims (v2+).
@@ -234,8 +234,8 @@ or tell the user the keeper is `unreachable'."
      ((romacs-term-keep--dead-p row)
       (cons 'close (format "its helper process ended (%s)"
                            (mapconcat (lambda (part) (format "%s" part)) (plist-get row :status) " "))))
-     ((not (eql version romacs-term-keep-protocol-version))
-      (cons 'forget (format "its helper speaks protocol version %s (this build requires %d)"
+     ((not (and (integerp version) (<= 4 version romacs-term-keep-protocol-version)))
+      (cons 'forget (format "its helper speaks protocol version %s (this build reads 4 through %d)"
                             version romacs-term-keep-protocol-version)))
      (t '(adopt)))))
 

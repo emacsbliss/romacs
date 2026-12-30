@@ -430,8 +430,8 @@ impl ToWinsize for WindowSize {
         let ws_row = self.num_lines as libc::c_ushort;
         let ws_col = self.num_cols as libc::c_ushort;
 
-        let ws_xpixel = ws_col * self.cell_width as libc::c_ushort;
-        let ws_ypixel = ws_row * self.cell_height as libc::c_ushort;
+        let ws_xpixel = ws_col.saturating_mul(self.cell_width);
+        let ws_ypixel = ws_row.saturating_mul(self.cell_height);
         Winsize { ws_row, ws_col, ws_xpixel, ws_ypixel }
     }
 }

@@ -1,0 +1,403 @@
+use super::*;
+use crate::terminal::projection::Projection;
+use crate::terminal::proto::{Damage, Incoming, State, VERSION, kind};
+use crate::terminal::publication::Publisher;
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::term::{Config, test::TermSize};
+use std::sync::mpsc;
+
+const UPLOAD: &str = "\x1b_Gq=2,a=t,i=7,f=24,s=1,v=1,m=0;AQID\x1b\\";
+const PLACE: &str = "\x1b_Gq=2,a=p,i=7,p=1,x=0,y=0,w=1,h=1,c=1,r=1,C=1\x1b\\";
+const DELETE: &str = "\x1b_Gq=2,a=d,d=i,i=7,p=1\x1b\\";
+const DROP: &str = "\x1b_Gq=2,a=d,d=I,i=7\x1b\\";
+const END: &str = "\x1b[?2026l";
+
+#[derive(Clone)]
+struct Replies(mpsc::Sender<String>);
+
+impl EventListener for Replies {
+    fn send_event(&self, event: Event) {
+        if let Event::PtyWrite(reply) = event {
+            self.0.send(reply).unwrap();
+        }
+    }
+}
+
+struct Harness {
+    tap: Tap<Replies>,
+    parser: Processor,
+    term: Term<Replies>,
+    replies: mpsc::Receiver<String>,
+    publisher: Publisher,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let (tx, replies) = mpsc::channel();
+        let listener = Replies(tx);
+        let term = Term::new(Config::default(), &TermSize::new(8, 3), listener.clone());
+        let tap = Tap::new(None, Shared::default(), listener);
+        Self { tap, parser: Processor::new(), term, replies, publisher: Publisher::default() }
+    }
+
+    fn send(&mut self, s: &str) {
+        self.tap.parse(&mut self.parser, &mut self.term, s.as_bytes());
+    }
+
+    fn capture(&mut self) -> Option<Damage> {
+        let state = State {
+            columns: u16::try_from(self.term.columns()).unwrap(),
+            rows: 3,
+            running: true,
+            mode: self.term.mode().bits(),
+            ..State::default()
+        };
+        let alt = self.term.mode().contains(TermMode::ALT_SCREEN);
+        let revision = self.publisher.sent() + 1;
+        self.publisher.capture(self.term.grids_mut(), alt, true, state, revision, &mut lock(&self.tap.shared).images)
+    }
+
+    fn resize(&mut self, columns: usize) {
+        let lineage = lock(&self.tap.shared).resize(&mut self.term, TermSize::new(columns, 3));
+        let (primary, alternate) = self.term.grids_mut();
+        self.publisher.resized(lineage, primary, alternate);
+    }
+}
+
+fn roundtrip(damage: Damage) -> Damage {
+    transfer(damage).0
+}
+
+fn transfer(damage: Damage) -> (Damage, usize) {
+    let mut size = 0;
+    let mut incoming = None;
+    let mut result = None;
+    assert!(damage.write_frames(|kind, bytes| {
+        size += romacs_record::record::HEADER + bytes.len();
+        match kind {
+            kind::DAMAGE => incoming = Some(Incoming::start(bytes, VERSION).unwrap()),
+            kind::PIXELS => incoming.as_mut().unwrap().pixels(bytes).unwrap(),
+            kind::ROWS => incoming.as_mut().unwrap().push(bytes).unwrap(),
+            kind::COMMIT => result = Some(incoming.take().unwrap().finish().unwrap()),
+            _ => panic!("unexpected frame"),
+        }
+        true
+    }));
+    (result.unwrap(), size)
+}
+
+fn split_stream(stream: &str, split: usize) -> Harness {
+    let mut h = Harness::new();
+    if split == 0 {
+        for byte in stream.as_bytes().chunks(1) {
+            h.tap.parse(&mut h.parser, &mut h.term, byte);
+        }
+    } else {
+        h.send(&stream[..split]);
+        if split < stream.len() {
+            assert_eq!(h.term.grid().cursor.point.column.0, 0);
+        }
+        h.send(&stream[split..]);
+    }
+    h
+}
+
+#[test]
+fn yazi_direct_and_shared_memory_probes_finish_before_da1() {
+    let stream = concat!(
+        "\x1b_Gi=278941603,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\",
+        "\x1b_Gi=916472805,s=1,v=1,a=q,t=s,f=24,S=3;L3RtcA==\x1b\\",
+        "\x1b[0c"
+    );
+    for split in 0..=stream.len() {
+        let mut h = split_stream(stream, split);
+        let replies: Vec<_> = h.replies.try_iter().collect();
+        assert_eq!(replies.len(), 3);
+        assert_eq!(replies[0], "\x1b_Gi=278941603;OK\x1b\\");
+        assert!(replies[1].starts_with("\x1b_Gi=916472805;ENOTSUP"));
+        assert_eq!(replies[2], "\x1b[?6c");
+        assert!(h.capture().unwrap().pixels.uploads.is_empty());
+    }
+}
+
+#[test]
+fn yazi_chunked_alternate_preview_survives_every_split() {
+    let stream = format!(
+        "\x1b[?1049h\x1b[?25;2026h\x1b_Gq=2,a=t,i=7,f=32,s=769,v=1,m=1;{}\x1b\\\x1b_Gm=0;AQIDBA==\x1b\\\
+         \x1b[1;4H\x1b_Gq=2,a=p,i=7,p=1,x=0,y=0,w=384,h=1,c=1,r=1,C=1\x1b\\\
+         \x1b[1;5H\x1b_Gq=2,a=p,i=7,p=2,x=384,y=0,w=385,h=1,c=1,r=1,C=1\x1b\\{END}",
+        "A".repeat(4096)
+    );
+    for split in 0..=stream.len() {
+        let mut h = split_stream(&stream, split);
+        assert!(h.replies.try_recv().is_err());
+        let damage = h.capture().unwrap();
+        assert!(damage.grids[0].alternate);
+        assert_eq!(damage.grids[0].cursor_column, 4);
+        let slices = &damage.grids[0].images[&damage.grids[0].screen[0]];
+        assert_eq!((slices[0].column, slices[1].column), (3, 4));
+        assert_eq!(slices[1].source, [384, 0, 385, 1]);
+        assert_eq!(&damage.pixels.uploads[0].rgba[3072..], [1, 2, 3, 4]);
+    }
+}
+
+#[test]
+fn synchronized_timeout_exit_and_overflow_replay_once() {
+    for exit in [true, false] {
+        let mut h = Harness::new();
+        h.send(&format!(
+            "{UPLOAD}\x1b[?02026h\x1b[2;3H{PLACE}\x1b[?2026h{END}\x1b[?2026h\x1b[3;4H{}",
+            PLACE.replace("p=1", "p=2")
+        ));
+        assert_eq!(h.term.grid().cursor.point.column.0, 2);
+        if !exit {
+            h.tap.until = Some(Instant::now());
+        }
+        h.tap.release(&mut h.parser, &mut h.term, exit);
+        let damage = h.capture().unwrap();
+        assert_eq!(damage.grids[0].images.len(), 2);
+        assert_eq!(h.tap.held(), 0);
+        assert!(h.tap.deadline().is_none());
+    }
+    let mut h = Harness::new();
+    h.send("\x1b[?2026h");
+    h.send(&"\0".repeat(MAX_HELD));
+    h.send(&format!("{UPLOAD}{PLACE}"));
+    assert_eq!(h.capture().unwrap().pixels.uploads.len(), 1);
+}
+
+#[test]
+fn image_only_damage_preserves_wide_text_links_and_trailing_placeholders() {
+    let mut h = Harness::new();
+    let mut projection = Projection::default();
+    h.send(&format!("{UPLOAD}\x1b]8;;https://example.org\x07\x1b[4m界a\u{301}\x1b]8;;\x07\x1b[0m\x1b[1;2H"));
+    projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+    let original = projection.text(false);
+    h.send(PLACE);
+    let (delta, pixels) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+    assert_eq!(pixels.uploads[0].rgba, [1, 2, 3, 255]);
+    assert!(projection.text(false).starts_with("  a\u{301}"));
+    assert_eq!(delta[0].images[0].byte, 1);
+    assert_eq!(delta[0].links[0].bytes.start, 2);
+    h.send(&format!("\x1b[1;3H{PLACE}\x1b[1;8H{}\x1b[H", PLACE.replace("p=1", "p=2")));
+    let (delta, pixels) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+    assert!(pixels.uploads.is_empty());
+    assert_eq!(delta[0].images[1].byte, 8);
+    assert_eq!(delta[0].links[0].bytes, 0..3);
+    assert!(projection.text(false).starts_with("界      \n"));
+    h.send(DROP);
+    let (_, pixels) = projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+    assert_eq!(pixels.retired.len(), 1);
+    assert_eq!(projection.text(false), original);
+}
+
+#[test]
+fn clear_uses_the_rows_visible_at_the_escape() {
+    for (order, survives) in [("\x1b[2J\x1b[S", false), ("\x1b[S\x1b[2J", true)] {
+        let mut h = Harness::new();
+        h.send(&format!("{UPLOAD}x{PLACE}{order}"));
+        let damage = h.capture().unwrap();
+        assert_eq!(!damage.pixels.uploads.is_empty(), survives);
+        if survives {
+            h.send("\x1b[3J");
+            assert_eq!(h.capture().unwrap().pixels.retired.len(), 1);
+        }
+    }
+    let mut h = Harness::new();
+    h.send(&format!("{UPLOAD}{PLACE}\x1b[?1049h{PLACE}\x1b[?1049l\x1b[?1049h"));
+    assert!(h.capture().unwrap().pixels.uploads.is_empty());
+    h.send("\x1b[?1049l");
+    assert_eq!(h.capture().unwrap().pixels.uploads.len(), 1);
+    h.send("\x1bc");
+    assert_eq!(h.capture().unwrap().pixels.retired.len(), 1);
+}
+
+#[test]
+fn resize_uses_only_unambiguous_surviving_columns() {
+    let mut h = Harness::new();
+    h.send(&format!("{UPLOAD}abcdef\x1b[1;6H{PLACE}\x1b[1;8H{}", PLACE.replace("p=1", "p=2")));
+    h.resize(4);
+    let narrow = h.capture().unwrap();
+    let slices = &narrow.grids[0].images;
+    assert_eq!(slices.len(), 1);
+    assert_eq!(slices.values().next().unwrap()[0].column, 1);
+    h.resize(8);
+    assert_eq!(h.capture().unwrap().grids[0].images.values().next().unwrap()[0].column, 5);
+    h.send(&format!("\x1b[H\x1b[@\x1b[1;3H{PLACE}"));
+    h.resize(6);
+    assert!(h.capture().unwrap().grids[0].images.is_empty());
+}
+
+#[test]
+fn retained_deletion_republishes_the_suffix_from_its_rank() {
+    let mut h = Harness::new();
+    let mut projection = Projection::default();
+    h.send(&"x\r\n".repeat(100));
+    h.send(&format!("{UPLOAD}{PLACE}"));
+    h.send(&"line\r\n".repeat(9902));
+    projection.apply(roundtrip(h.capture().unwrap())).unwrap();
+    assert!(h.capture().is_none());
+    let start = Instant::now();
+    h.send(DELETE);
+    let damage = h.capture().unwrap();
+    assert_eq!((damage.grids[0].keep_history, damage.grids[0].history.len()), (100, 9900));
+    let (decoded, bytes) = transfer(damage);
+    let (_, pixels) = projection.apply(decoded).unwrap();
+    let elapsed = start.elapsed();
+    assert!(projection.text(false).lines().nth(100).is_some_and(|s| s == "line"));
+    assert_eq!(pixels.retired.len(), 1);
+    eprintln!("9,900 rows: {bytes} bytes, capture through projection {elapsed:?}");
+}
+
+#[test]
+fn malformed_oversized_and_unfinished_uploads_never_replace_a_raster() {
+    let mut h = Harness::new();
+    h.send(&format!("{UPLOAD}{PLACE}"));
+    let first = h.capture().unwrap().pixels.uploads[0].key;
+    for command in [
+        "a=t,i=7,f=24,s=1,v=1;AQI=",
+        "a=t,i=7,f=24,s=1,v=1;AQIDBA==",
+        "a=t,i=7,f=24,s=1,v=1;!!!!",
+        "a=t,i=7,f=24,s=10001,v=1;AQID",
+        "a=t,i=7,f=32,s=10000,v=10000,m=1;AAAA",
+        "a=t,i=7,f=32,s=4294967295,v=2;AAAA",
+        "a=t,i=7,s=10000,v=4000;!!!!",
+        "a=T,i=7,s=1,v=1;AQIDBA==",
+        "a=t,i=7,f=100,s=1,v=1;AQID",
+        "a=p,i=7,p=2,x=4294967295,y=0,w=2,h=1,c=1,r=1,C=1",
+        "a=d,d=c,i=7",
+        &format!("a=t,i=7,s=1,v=1,{};AAAA", "x".repeat(1025)),
+        &format!("a=t,i=7,s=10000,v=1,m=1;{}", "A".repeat(4100)),
+    ] {
+        h.send(&format!("\x1b_G{command}\x1b\\"));
+        let reply = h.replies.try_recv().unwrap();
+        assert!(reply.starts_with("\x1b_Gi=7") && !reply.contains(";OK"), "{command}");
+        assert!(h.capture().is_none());
+    }
+    let start = "\x1b_Gq=2,a=t,i=7,f=24,s=2,v=1,m=1;AAAA\x1b\\";
+    h.send(&format!("{start}\x1b_Gm=0;!\x1b\\"));
+    assert!(h.replies.try_recv().is_err());
+    h.send(&format!("{start}\x1b_Gq=2,a=d,d=i,i=9\x1b\\"));
+    assert!(h.tap.deadline().is_none());
+    h.send(start);
+    let deadline = h.tap.deadline().unwrap();
+    lock(&h.tap.shared).images.expire(deadline, false);
+    h.send("\x1b_Gm=0;AQID\x1b\\");
+    assert!(h.replies.try_recv().unwrap().contains("EINVAL"));
+    h.publisher = Publisher::default();
+    assert_eq!(h.capture().unwrap().pixels.uploads[0].key, first);
+    h.send(start);
+    h.tap.release(&mut h.parser, &mut h.term, true);
+    assert!(h.tap.deadline().is_none());
+}
+
+#[test]
+fn rejected_pixels_and_retirements_leave_the_prior_revision_usable() {
+    let mut h = Harness::new();
+    let mut projection = Projection::default();
+    h.send(&format!("{UPLOAD}{PLACE}"));
+    let first = h.capture().unwrap();
+    let mut frames = Vec::new();
+    assert!(first.clone().write_frames(|kind, bytes| {
+        frames.push((kind, bytes.to_vec()));
+        true
+    }));
+    assert_eq!(frames.iter().map(|x| x.0).collect::<Vec<_>>(), [kind::DAMAGE, kind::PIXELS, kind::ROWS, kind::COMMIT]);
+    let mut incoming = Incoming::start(&frames[0].1, VERSION).unwrap();
+    assert!(incoming.push(&frames[2].1).is_err());
+    assert!(incoming.pixels(&[0; 5]).is_err());
+    incoming.pixels(&[0; 3]).unwrap();
+    assert!(incoming.finish().is_err());
+    let key = first.pixels.uploads[0].key;
+    projection.apply(roundtrip(first)).unwrap();
+    h.send(&format!("\x1b[2;1H{PLACE}"));
+    let next = h.capture().unwrap();
+    let mut bad = next.clone();
+    bad.pixels.retired.push(key);
+    assert!(projection.apply(bad).is_err());
+    let mut bad = next.clone();
+    bad.grids[0].images.values_mut().next().unwrap()[0].source[0] = 2;
+    assert!(projection.apply(bad).is_err());
+    projection.apply(next.clone()).unwrap();
+    h.send(DELETE);
+    let mut deletion = h.capture().unwrap();
+    let retired = std::mem::take(&mut deletion.pixels.retired);
+    projection.apply(deletion.clone()).unwrap();
+    let mut retirement = deletion;
+    retirement.grids.clear();
+    retirement.base = retirement.state.revision;
+    retirement.state.revision += 1;
+    retirement.pixels.retired = retired;
+    let (deltas, pixels) = projection.apply(roundtrip(retirement)).unwrap();
+    assert!(deltas.is_empty());
+    assert_eq!(pixels.retired, [key]);
+}
+
+fn large_preview(h: &mut Harness, value: u8) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let chunk = STANDARD.encode([value; 3072]);
+    h.send(&format!("\x1b_Gq=2,a=t,i=7,f=32,s=2048,v=1024,m=1;{chunk}\x1b\\"));
+    let more = format!("\x1b_Gm=1;{chunk}\x1b\\");
+    for _ in 1..(8 << 20) / 3072 {
+        h.send(&more);
+    }
+    let final_chunk = STANDARD.encode([value; (8 << 20) % 3072]);
+    h.send(&format!("\x1b_Gm=0;{final_chunk}\x1b\\{PLACE}"));
+}
+
+#[test]
+fn replacement_charges_writer_and_reader_until_each_releases_its_pixels() {
+    let mut h = Harness::new();
+    let mut projection = Projection::default();
+    large_preview(&mut h, 1);
+    let sending = h.capture().unwrap();
+    assert_eq!(lock(&h.tap.shared).images.accounted(), 8 << 20);
+    large_preview(&mut h, 2);
+    let peak = lock(&h.tap.shared).images.accounted();
+    assert_eq!(peak, 16 << 20);
+    h.send("\x1b_Ga=t,i=9,f=32,s=10000,v=4000,m=1;AAAA\x1b\\");
+    assert!(h.replies.try_recv().unwrap().contains("E2BIG"));
+    assert_eq!(lock(&h.tap.shared).images.accounted(), peak);
+    let (_, old) = projection.apply(roundtrip(sending)).unwrap();
+    assert_eq!(lock(&h.tap.shared).images.accounted(), 8 << 20);
+    let replacement = h.capture().unwrap();
+    let mut too_big = crate::terminal::wire_images::Pixels::default();
+    let descriptor =
+        romacs_vm::TerminalRaster { key: replacement.pixels.uploads[0].key, width: 10000, height: 4000, rgba: vec![] };
+    too_big.uploads.push(std::sync::Arc::new(descriptor));
+    assert!(projection.pixel_bytes(&too_big, false).is_err());
+    too_big.retired.clone_from(&replacement.pixels.retired);
+    assert_eq!(projection.pixel_bytes(&too_big, false), Ok(160_000_000));
+    let live = projection.pixel_bytes(&replacement.pixels, false).unwrap();
+    let (_, new) = projection.apply(roundtrip(replacement)).unwrap();
+    let overlap = new.uploads[0].rgba.len() + old.uploads[0].rgba.len();
+    assert_eq!((live, overlap), (8 << 20, 16 << 20));
+    assert_eq!((old.uploads[0].rgba[0], new.uploads[0].rgba[0]), (1, 2));
+    eprintln!("replacement bytes: helper {peak}, GUI overlap {overlap}, GUI live {live}");
+    h.send("\x1b_Ga=t,i=9,f=32,s=10000,v=4000,m=1;AAAA\x1b\\");
+    assert!(h.tap.deadline().is_some());
+    assert_eq!(h.capture().unwrap().pixels.retired, [new.uploads[0].key]);
+    assert_eq!(lock(&h.tap.shared).images.accounted(), 160_000_000);
+}
+
+#[test]
+fn uppercase_deletes_free_only_the_selected_images() {
+    let mut h = Harness::new();
+    let other = UPLOAD.replace("i=7", "i=8");
+    h.send(&format!("{UPLOAD}{other}{PLACE}"));
+    let first = h.capture().unwrap().pixels.uploads[0].key;
+    h.send("\x1b_Ga=d,d=a\x1b\\");
+    assert_eq!(h.capture().unwrap().pixels.retired, [first]);
+    h.send(PLACE);
+    assert_eq!(h.capture().unwrap().pixels.uploads[0].key, first);
+    h.send("\x1b_Ga=d,d=A\x1b\\");
+    assert_eq!(h.capture().unwrap().pixels.retired, [first]);
+    let place = PLACE.replace("q=2,", "");
+    h.send(&place);
+    assert!(h.replies.try_recv().unwrap().contains("ENOENT"));
+    h.send("\x1b_Ga=d,d=I,i=8,p=2\x1b\\");
+    h.send(&place.replace("i=7", "i=8"));
+    assert!(h.replies.try_recv().unwrap().contains(";OK"));
+    assert_eq!(h.capture().unwrap().pixels.uploads.len(), 1);
+}
