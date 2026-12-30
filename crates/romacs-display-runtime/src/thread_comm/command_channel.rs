@@ -11,7 +11,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{LifecycleCommand, RenderCommand, WindowCommand};
+use super::{AssetCommand, LifecycleCommand, RenderCommand, WindowCommand};
 use crossbeam_channel::{SendError, TryRecvError, TrySendError};
 #[cfg(test)]
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -19,7 +19,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use crossbeam_channel::{RecvError, RecvTimeoutError};
 #[cfg(test)]
 use std::time::{Duration, Instant};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 #[cfg(test)]
 use std::sync::Weak;
@@ -133,10 +133,12 @@ impl CommandSender {
             if full && !exempt_from_capacity(&command) {
                 return Err(TrySendError::Full(command));
             }
+            let before = pending.queue.len();
             if let Some(index) = superseded { carry_input(pending.queue.remove(index), &mut command); }
             if frame.is_none() { replaced = supersede(&mut pending.queue, &mut command); }
             pending.queue.push_back(command);
-            coalesce_exempt(&mut pending.queue);
+            coalesce(&mut pending.queue, superseded.is_some());
+            if pending.queue.len() < before { self.shared.space.notify_all(); }
         }
         // Publish and notify under the same lock.
         #[cfg(test)]
@@ -233,6 +235,20 @@ fn is_capture(command: &RenderCommand) -> bool {
     matches!(command, RenderCommand::Config(super::ConfigCommand::Pointer(crate::render_thread::PointerCommand::Capture { .. })))
 }
 
+/// Walk backwards so only a later retirement cancels a load. Any root's
+/// paint may use earlier pixels. Retirements still evict older GPU copies.
+fn discard_unused_loads(queue: &VecDeque<RenderCommand>, keep: &mut [bool]) {
+    let mut retired = HashSet::new();
+    for (command, keep) in queue.iter().zip(keep).rev() {
+        match command {
+            RenderCommand::Paint(_) => retired = HashSet::new(),
+            RenderCommand::Asset(AssetCommand::ImageRetire { image }) => { retired.insert(*image); }
+            RenderCommand::Asset(AssetCommand::ImageLoadDecoded { image, .. }) => *keep = !retired.contains(image),
+            _ => {}
+        }
+    }
+}
+
 /// Keep the exempt commands bounded without changing what they do, after
 /// the newest was queued: a frame's destruction once, and a frame's alpha
 /// setters only those that decide its state: the last, which sets its pair
@@ -240,9 +256,15 @@ fn is_capture(command: &RenderCommand) -> bool {
 /// which decide the scalar applied whatever its focus (a negative alpha,
 /// GNU's nil, keeps the scalar the setter before applied).  At most three
 /// setters and one destruction wait per frame however fast Lisp sets them.
-fn coalesce_exempt(queue: &mut VecDeque<RenderCommand>) {
+fn coalesce(queue: &mut VecDeque<RenderCommand>, replaced_paint: bool) {
     use super::WindowCommand::{DestroyWindow, SetFrameAlpha};
-    let keep: Vec<bool> = (0..queue.len()).map(|index| match &queue[index] {
+    let mut check_loads = false;
+    let mut keep: Vec<bool> = (0..queue.len()).map(|index| match &queue[index] {
+        RenderCommand::Asset(AssetCommand::ImageRetire { .. }) => {
+            // Only a new retirement or removing an intervening paint can obsolete a load.
+            check_loads |= replaced_paint || index + 1 == queue.len();
+            true
+        }
         RenderCommand::Window(DestroyWindow { frame }) => !queue.iter().skip(index + 1)
             .any(|later| matches!(later, RenderCommand::Window(DestroyWindow { frame: other }) if other == frame)),
         RenderCommand::Window(SetFrameAlpha { frame, alpha, .. }) => {
@@ -254,6 +276,7 @@ fn coalesce_exempt(queue: &mut VecDeque<RenderCommand>) {
         }
         _ => true,
     }).collect();
+    if check_loads { discard_unused_loads(queue, &mut keep); }
     if keep.iter().all(|kept| *kept) { return; }
     let mut keep = keep.into_iter();
     queue.retain(|_| keep.next().unwrap_or(true));

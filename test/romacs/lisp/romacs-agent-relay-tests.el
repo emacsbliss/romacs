@@ -175,8 +175,7 @@
                     :noquery t :log (lambda (_listener accepted _message) (setq peer accepted))
                     :filter (lambda (_process chunk) (setq request (concat request chunk))))))
     (unwind-protect
-        (cl-letf (((symbol-function 'romacs-agent--keep-soon) #'ignore)
-                  ((symbol-function 'romacs-agent--reattach-later) #'ignore))
+        (cl-letf (((symbol-function 'romacs-agent--reattach-later) #'ignore))
           (should (process-live-p (romacs-agent--attach session 0)))
           (romacs-agent-relay-tests--wait (lambda () (and peer (string-search "\n" request))))
           (should (hash-table-p (gethash "attach" (json-parse-string request))))
@@ -415,8 +414,7 @@
        (setf (romacs-agent-host-socket session) (romacs-agent--host-socket id)
              (romacs-agent-cwd session) root (romacs-agent-provider session) "claude"
              (romacs-agent-options session) '(:tracked t) (romacs-agent-state session) 'starting)
-       (cl-letf (((symbol-function 'romacs-agent--route-here) #'ignore)
-                 ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+       (cl-letf (((symbol-function 'romacs-agent--route-here) #'ignore))
          (should (eq (romacs-agent-service--launch-state session) 'waiting))
          (unwind-protect
              (progn
@@ -441,8 +439,7 @@
      (let ((task (romacs-agent-relay-tests--session "board")) host)
        (unwind-protect
            (cl-letf (((symbol-function 'romacs-agent-board--session) (lambda () task))
-                     ((symbol-function 'yes-or-no-p) #'always)
-                     ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+                     ((symbol-function 'yes-or-no-p) #'always))
              (setf (romacs-agent-state task) 'starting)
              (romacs-agent-board-stop)
              (should-not (romacs-agent--attach task romacs-agent--launch-tries))
@@ -476,7 +473,7 @@
    (lambda (_root)
      (let ((task (romacs-agent-relay-tests--session "resume")) host target)
        (unwind-protect
-           (cl-letf (((symbol-function 'romacs-agent--keep-soon) #'ignore))
+           (progn
              (setf (romacs-agent-state task) 'starting)
              (cl-letf (((symbol-function 'run-at-time) #'ignore))
                (romacs-agent-stop task)
@@ -559,8 +556,7 @@
    (lambda (_root)
      (let ((task (romacs-agent-relay-tests--session "late")) host)
        (unwind-protect
-           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
-                     ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore))
              (setf (romacs-agent-state task) 'starting)
              (romacs-agent-tools--cancel (romacs-mcp--object "taskId" "late"))
              (should-not (romacs-agent--attach task romacs-agent--launch-tries))
@@ -575,8 +571,7 @@
    (lambda (_root)
      (let ((task (romacs-agent-relay-tests--session "waiting")) host)
        (unwind-protect
-           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
-                     ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore))
              (setf (romacs-agent-state task) 'starting)
              (romacs-agent-stop task)
              (should-not (romacs-agent--attach task romacs-agent--launch-tries))
@@ -595,8 +590,7 @@
             (host (romacs-agent-relay-tests--host task))
             (other (start-process "other" nil "cat")))
        (unwind-protect
-           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
-                     ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore))
              (romacs-agent-relay-tests--wait (lambda () (romacs-agent-harness-pid task)))
              (let ((record (romacs-agent--read-json file)))
                (romacs-agent--write-json file (romacs-mcp--object "pid" (process-id other)))
@@ -616,8 +610,7 @@
             (file (expand-file-name "host.json" (romacs-agent-dir task)))
             (host (romacs-agent-relay-tests--host task)))
        (unwind-protect
-           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
-                     ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore))
              (romacs-agent-relay-tests--wait (lambda () (romacs-agent-harness-pid task)))
              (let ((record (romacs-agent--read-json file)))
                (delete-file file)
@@ -633,8 +626,7 @@
             (romacs-agent--reattach-delays nil)
             (host (romacs-agent-relay-tests--host task)))
        (unwind-protect
-           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
-                     ((symbol-function 'romacs-agent--keep-soon) #'ignore))
+           (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore))
              (romacs-agent-relay-tests--wait (lambda () (romacs-agent-harness-pid task)))
              (let ((pid (romacs-agent-harness-pid task)))
                (should (eql (romacs-agent--host-pid task) (process-id host)))

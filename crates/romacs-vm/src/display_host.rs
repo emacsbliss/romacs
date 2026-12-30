@@ -155,6 +155,15 @@ pub trait DisplayHost {
     fn decode_image(&mut self, _query: crate::ImageQuery) -> Result<crate::ImageFacts, String> {
         Err("images are not supported on this display".into())
     }
+    /// Keep RGBA, WIDTH by HEIGHT pixels already decoded, as `decode_image`
+    /// keeps the pixels it decodes, and return their id.
+    ///
+    /// # Errors
+    /// Returns an error if the display shows no images or RGBA is not of
+    /// that size.
+    fn register_rgba(&mut self, _width: u32, _height: u32, _rgba: Vec<u8>) -> Result<u64, String> {
+        Err("images are not supported on this display".into())
+    }
     /// Forget the pixels kept under ID.
     fn release_image(&mut self, _id: u64) {}
     /// Start decoding QUERY for display: the image's facts at once, PENDING

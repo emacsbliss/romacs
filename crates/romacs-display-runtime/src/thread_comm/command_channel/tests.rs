@@ -582,6 +582,70 @@ fn a_saturated_channel_keeps_the_latest_window_request_and_state_per_root() {
     }
 }
 
+fn enqueue_pixels(tx: &CommandSender, id: u32) -> Weak<romacs_renderer_wgpu::image_cache::SemanticImageDecoded> {
+    use romacs_display_protocol::{ImageMaskKind, ImageNativeExtent, ImageRealization, ImageRotation, ImageSizeSpec};
+    use romacs_renderer_wgpu::image_cache::{ImageMetadata, SemanticImageDecoded};
+    let geometry = ImageRealization::default().resolve_geometry(
+        ImageSizeSpec::default(), ImageNativeExtent::new(1, 1), ImageRotation::None,
+    );
+    let metadata = ImageMetadata {
+        layout: geometry.layout(), reported: geometry.reported(), background: 0, background_transparent: false,
+        mask: ImageMaskKind::None, embedded: romacs_display_protocol::ImageEmbeddedMetadata::default(),
+    };
+    let decoded = Arc::new(SemanticImageDecoded { geometry, metadata, data: vec![0, 0, 0, 255] });
+    let pixels = Arc::downgrade(&decoded);
+    tx.try_send(RenderCommand::Asset(AssetCommand::ImageLoadDecoded { image: ImageId::new(id), decoded })).unwrap();
+    pixels
+}
+
+#[test]
+fn replacing_a_queued_paint_releases_retired_pixels_before_the_renderer_runs() {
+    let (tx, rx) = command_channel(COMMAND_CHANNEL_CAPACITY);
+    let mut previous = enqueue_pixels(&tx, 1);
+    tx.try_send(paint_for(1, 10.0, false)).unwrap();
+    for id in 2..=20 {
+        tx.try_send(asset(id - 1)).unwrap();
+        let current = enqueue_pixels(&tx, id);
+        assert!(previous.upgrade().is_some());
+        tx.try_send(paint_for(1, 10.0, false)).unwrap();
+        assert!(previous.upgrade().is_none(), "retained the pixels of image {}", id - 1);
+        previous = current;
+    }
+    for id in 1..20 {
+        assert_eq!(asset_id(&rx.try_recv().unwrap()), ImageId::new(id));
+    }
+    assert!(previous.upgrade().is_some());
+    assert_eq!(rx.len(), 2);
+}
+
+#[test]
+fn a_second_roots_queued_paint_keeps_the_load_until_it_too_is_replaced() {
+    let (tx, rx) = command_channel(COMMAND_CHANNEL_CAPACITY);
+    let pixels = enqueue_pixels(&tx, 7);
+    tx.try_send(paint_for(1, 10.0, false)).unwrap();
+    tx.try_send(paint_for(2, 10.0, false)).unwrap();
+    tx.try_send(asset(7)).unwrap();
+    tx.try_send(paint_for(1, 20.0, false)).unwrap();
+    assert!(pixels.upgrade().is_some());
+    tx.try_send(paint_for(2, 20.0, false)).unwrap();
+    assert!(pixels.upgrade().is_none());
+    assert_eq!(asset_id(&rx.try_recv().unwrap()), IMAGE_7);
+}
+
+#[test]
+fn retirement_without_a_paint_drops_only_earlier_loads_of_that_image() {
+    let (tx, rx) = command_channel(COMMAND_CHANNEL_CAPACITY);
+    let earlier = enqueue_pixels(&tx, 7);
+    let other = enqueue_pixels(&tx, 8);
+    tx.try_send(asset(7)).unwrap();
+    assert!(earlier.upgrade().is_none());
+    let later = enqueue_pixels(&tx, 7);
+    tx.try_send(paint_for(1, 10.0, false)).unwrap();
+    tx.try_send(paint_for(1, 20.0, false)).unwrap();
+    assert!(other.upgrade().is_some() && later.upgrade().is_some());
+    assert_eq!(rx.len(), 4);
+}
+
 #[test]
 fn frame_size_folds_only_until_retirement_even_under_pressure() {
     use crate::thread_comm::SizeVersion;

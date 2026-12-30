@@ -26,7 +26,7 @@ struct Progress {
     /// Point is left of the window and waits for the first visible glyph.
     first_in_view: bool,
     settle: bool,
-    images: Vec<(usize, f32)>,
+    images: Vec<crate::ink::Mark>,
     /// The boxes that keep room on parts of it, and where.
     boxes: Boxes,
 }
@@ -166,9 +166,9 @@ impl Walk<'_> {
         pen.row_height = pen.row_height.max(item.height);
         row.min_height = row.min_height.min(item.height);
         pen.baseline.meet(item.baseline(), item.mixed);
-        // A tree connector stretches to the settled row height.
+        // A connector or cell slice can outlast the height of its face.
         let visible = pen.x - context.shift < context.width && ask.clip.is_none_or(|clip| {
-            clip.body > 0.0 && clip.y < clip.body && (clip.y + item.height > 0.0 ||
+            clip.body > 0.0 && clip.y < clip.body && (clip.y + item.height > 0.0 || item.shown.fits_cell() ||
                 matches!(item.shown, Shown::Stretch(_)) && self.line.stretch_at(item.byte).is_some_and(|s| s.tree.is_some()))
         });
         if context.mode == Mode::Truncate && right > context.last_x + context.shift && item.shown.truncates(Px(pen.x) == Px(pen.x0)) {
@@ -346,7 +346,7 @@ impl Progress {
                 height = bottom;
                 settled = Some(ascent);
             }
-            tree::extend_ops(ops, height, ask.clip.is_none_or(|c| c.y + height > 0.0));
+            tree::extend_ops(ops, &self.images, height, ask.clip.is_none_or(|c| c.y + height > 0.0));
         }
         let (over, under) = context.free(self.restart.at == 0, next.is_none());
         // A box that is cut goes on past the edge.
