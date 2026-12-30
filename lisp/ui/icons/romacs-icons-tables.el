@@ -27,6 +27,7 @@
     (circe-server-mode "nf-fa-commenting_o" nil)
     (circe-channel-mode "nf-fa-commenting_o" nil)
     (circe-query-mode "nf-fa-commenting_o" nil)
+    (blood-mode "nf-fa-droplet" romacs-icons-red)
     (crystal-mode "nf-custom-crystal" romacs-icons-yellow)
     (erc-mode "nf-md-chat" nil)
     (inferior-emacs-lisp-mode "nf-custom-emacs" romacs-icons-blue)
