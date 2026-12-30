@@ -163,12 +163,11 @@
   "Assert that KEY and LABEL form an inert control hint in the popup."
   (with-current-buffer (keymap-popup--popup-buffer)
     (goto-char (point-min))
-    (should (search-forward (concat key "  " label) nil t))
-    (let ((end (point))
-          (start (- (point) (length key) 2 (length label))))
-      (dolist (property '(keymap-popup--entry mouse-face
-                         help-echo keymap local-map))
-        (should-not (text-property-not-all start end property nil))))))
+    (let ((case-fold-search nil)
+          (hint (concat key "  " label)))
+      (should (search-forward hint nil t))
+      (dolist (property '(keymap-popup--entry mouse-face help-echo keymap local-map))
+        (should-not (text-property-not-all (- (point) (length hint)) (point) property nil))))))
 
 (ert-deftest keymap-popup-semantics-exit-control-journey ()
   (dolist (persistent '(nil t))
@@ -205,26 +204,26 @@
                 (root-before (copy-keymap root))
                 (child-before (copy-keymap child)))
             (keymap-popup root)
-            (keymap-popup-semantics--control-hint "q" "Dismiss")
+            (keymap-popup-semantics--control-hint "q" "cancel")
             (when custom
               (should-not (buffer-local-value
                            'mode-line-format (keymap-popup--popup-buffer))))
             (execute-kbd-macro
              (keymap-popup-mouse-test--click
-              (keymap-popup-mouse-test--position "Dismiss")))
+              (keymap-popup-mouse-test--position "cancel")))
             (should (keymap-popup--popup-buffer))
             (execute-kbd-macro (kbd "c"))
-            (keymap-popup-semantics--control-hint "<escape>" "Back")
+            (keymap-popup-semantics--control-hint "<escape>" "back")
             (with-current-buffer (keymap-popup--popup-buffer)
-              (should-not (string-match-p "Dismiss" (buffer-string))))
+              (should-not (string-match-p "cancel" (buffer-string))))
             (execute-kbd-macro (kbd "a"))
-            (keymap-popup-semantics--control-hint "<escape>" "Back")
+            (keymap-popup-semantics--control-hint "<escape>" "back")
             (execute-kbd-macro
              (keymap-popup-mouse-test--click
-              (keymap-popup-mouse-test--position "Back")))
-            (keymap-popup-semantics--control-hint "<escape>" "Back")
+              (keymap-popup-mouse-test--position "back")))
+            (keymap-popup-semantics--control-hint "<escape>" "back")
             (execute-kbd-macro (kbd "<escape>"))
-            (keymap-popup-semantics--control-hint "q" "Dismiss")
+            (keymap-popup-semantics--control-hint "q" "cancel")
             (execute-kbd-macro (kbd "q"))
             (should-not (keymap-popup--popup-buffer))
             (should (equal root root-before))
@@ -242,7 +241,7 @@
         (keymap-popup-attach root (list "c" (list "Child" :keymap child)) :exit-key "q" :persistent persistent)
         (keymap-popup root)
         (execute-kbd-macro (kbd "c <escape>"))
-        (keymap-popup-semantics--control-hint "q" "Dismiss")
+        (keymap-popup-semantics--control-hint "q" "cancel")
         (execute-kbd-macro (kbd "<escape>"))
         (keymap-popup-input--clean-p)))))
 
@@ -284,19 +283,19 @@
              (columns (keymap-popup--rows-to-columns (keymap-popup--active-descriptions buf))))
         (with-current-buffer buf
           (let ((lines (split-string (buffer-string) "\n" t)))
-            (should (string-match-p "\\`Menu +q  Dismiss\\'" (car lines)))
+            (should (string-match-p "\\`Menu +q  cancel\\'" (car lines)))
             ;; Right-aligned: the hint's stretch ends at the window's right
             ;; edge less the hint and the continuation column.
             (should (equal (plist-get (cdr (get-text-property (text-property-not-all (point-min) (point-max) 'display nil) 'display)) :align-to)
-                           `(- right ,(1+ (string-width "q  Dismiss")))))
-            (should-not (seq-some (lambda (l) (string-match-p "Dismiss" l)) (cdr lines)))))
+                           `(- right ,(1+ (string-width "q  cancel")))))
+            (should-not (seq-some (lambda (l) (string-match-p "cancel" l)) (cdr lines)))))
         ;; Too narrow for both: the title alone, the hint in the footer.
         (cl-letf (((symbol-function 'keymap-popup--room) (lambda (&rest _) (cons 14 nil))))
           (keymap-popup--write-rendered buf columns))
         (with-current-buffer buf
           (let ((lines (split-string (buffer-string) "\n" t)))
             (should (equal (substring-no-properties (car lines)) "Menu"))
-            (should (string-match-p "q  Dismiss" (car (last lines)))))))
+            (should (string-match-p "q  cancel" (car (last lines)))))))
       (execute-kbd-macro (kbd "q"))
       (should-not (keymap-popup--popup-buffer)))))
 
@@ -310,7 +309,7 @@
                              :exit-key exit)
         (keymap-popup map)
         (with-current-buffer (keymap-popup--popup-buffer)
-          (should-not (string-match-p "Dismiss" (buffer-string))))
+          (should-not (string-match-p "cancel" (buffer-string))))
         ;; The native prefix override wins over these configured exits.
         (execute-kbd-macro (kbd "C-u a"))
         (should (equal observed '(4)))
