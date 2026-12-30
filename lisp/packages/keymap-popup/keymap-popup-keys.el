@@ -59,7 +59,7 @@ takes both keys for itself and names only the first."
 (defun keymap-popup--compact-key (key)
   "Compact display string for KEY (arrows and backtab shortened)."
   (dolist (pair '(("<left>" . "←") ("<right>" . "→") ("<up>" . "↑")
-                  ("<down>" . "↓") ("<backtab>" . "S-TAB")))
+                  ("<down>" . "↓") ("<backtab>" . "S-TAB") ("<escape>" . "ESC")))
     (when (string-search (car pair) key)
       (setq key (string-replace (car pair) (cdr pair) key))))
   (propertize key 'face 'keymap-popup-key))
@@ -67,7 +67,8 @@ takes both keys for itself and names only the first."
 (defun keymap-popup--display-key (key)
   "Show KEY and its alternative, distinguishing the latter from a sequence."
   (if-let* ((keys (get-text-property 0 'keymap-popup-aliases key)))
-      (mapconcat #'keymap-popup--compact-key keys (propertize " / " 'face 'romacs-popup-also))
+      (mapconcat #'keymap-popup--compact-key (if (member "C-SPC" keys) (remove "C-@" keys) keys)
+                 (propertize " / " 'face 'romacs-popup-also))
     (keymap-popup--compact-key key)))
 
 (defun keymap-popup--key-width (key)

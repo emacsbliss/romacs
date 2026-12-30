@@ -27,8 +27,8 @@
   "Name of the `romacs-mail' home buffer.")
 
 (defconst romacs-mail-home--hints
-  '(romacs-mail-search romacs-mail-home-help romacs-mail-jump romacs-mail-compose
-    romacs-mail-home-refresh romacs-mail-sync quit-window)
+  '(romacs-mail-search romacs-mail-jump romacs-mail-compose
+    romacs-mail-home-refresh romacs-mail-sync quit-window romacs-mail-home-help)
   "Commands the home view's header line names, in order: the menu names all
 that a narrow window has no room for.")
 
@@ -337,7 +337,9 @@ Then call DONE, if given, with the error or nil."
               romacs-page-open-function #'romacs-mail-home--open
               romacs-page-draw-function #'romacs-mail-home--draw
               header-line-format '((:eval (or (romacs-ui-field-keys 'romacs-ui-muted)
-                                               (romacs-key-hints-after " " romacs-mail-home--hints 'romacs-ui-muted))))
+                                               (let* ((room (1- (window-width)))
+                                                      (hints (romacs-view-keys-hints romacs-mail-home--hints room)))
+                                                 (if (<= (string-width hints) room) (concat " " hints) "")))))
               romacs-mail-context-function (lambda () (list :kind "home" :buffer (buffer-name)))
               revert-buffer-function (lambda (&rest _) (romacs-mail-home-refresh)))
   (romacs-set-page-default romacs-mail-find-measure)

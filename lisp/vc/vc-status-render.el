@@ -117,26 +117,28 @@ another script may be drawn wider than its columns."
 faces: what is replaced loses them."
   (string-replace "%" "%%" text))
 
-;;;; Header line (persistent, zero key hints)
+;;;; Persistent header line
 
 (defun vc-status-render-tree-summary-data (data)
-  "Return counts for DATA as (:count :conflicts :added :deleted).
+  "Return counts for DATA and whether any file can be staged.
 Return nil when DATA is nil."
   (when data
     (let* ((files (plist-get data :files))
            (seen (make-hash-table :test #'equal))
            (conflicts 0)
            (added 0)
-           (deleted 0))
+           (deleted 0) stageable)
       (dolist (f files)
         (puthash (plist-get f :file) t seen)
-        (when (eq (plist-get f :section) 'conflict)
-          (setq conflicts (1+ conflicts)))
+        (pcase (plist-get f :section)
+          ('conflict (setq conflicts (1+ conflicts) stageable t))
+          ((or 'untracked 'unstaged) (setq stageable t)))
         (when-let* ((a (plist-get f :added)))
           (setq added (+ added a)))
         (when-let* ((d (plist-get f :deleted)))
           (setq deleted (+ deleted d))))
       (list :count (hash-table-count seen)
+            :stageable stageable
             :conflicts conflicts
             :added added
             :deleted deleted))))
@@ -170,30 +172,32 @@ Return nil when DATA is nil."
        " · "))))
 
 (defconst vc-status-render--header-yields
-  '((files short worktrees lines branch) (files short worktrees lines) (files short worktrees)
-    (files short) (files) ())
-  "What the header line leaves out, the narrowest first; `short' is its
-root's path, but for the folder's name.  The menu's key stays.")
+  '((menu files root worktrees lines branch) (menu files root worktrees lines)
+    (menu files root worktrees) (each files root) (all files name) (all name))
+  "Header forms, narrowest first.  Each names the keys to show (menu
+alone, each longer set in turn, or all), then the parts to omit.")
 
 (defun vc-status-render--header-forms (parts keys)
   "PARTS, each (NAME . TEXT), as a header line that ends in KEYS.
 Its first character names the line for a narrower window
 \(`romacs-header-narrower'), and so does that one's."
-  (let (line)
-    (dolist (yields vc-status-render--header-yields line)
-      (let* ((left (if (memq 'short yields) 'root 'name))
-             (text (concat " " (string-join (cl-loop for (name . text) in parts
-                                                     when (and text (not (eq name left)) (not (memq name yields)))
-                                                     collect text)
-                                            "  ")
-                          keys)))
-        (setq line (if line (concat (propertize " " 'romacs-header-narrower line) (substring text 1)) text))))))
+  (let ((suffixes (or (ensure-list keys) '(nil))) line)
+    (dolist (form vc-status-render--header-yields line)
+      (let ((text (string-join (cl-loop for (name . part) in parts
+                                        when (and part (not (memq name (cdr form))))
+                                        collect part)
+                               "  ")))
+        (dolist (suffix (pcase (car form)
+                          ('menu (list (car suffixes)))
+                          ('each suffixes)
+                          ('all (last suffixes))))
+          (setq line (concat (if line (propertize " " 'romacs-header-narrower line) " ") text suffix)))))))
 
 (defun vc-status-render-header-line (root data worktrees busy-p &optional tree-summary keys)
   "Render the status buffer's persistent header line, KEYS its end.
-A narrow pane leaves out the count of files, then all of the root's path
-but its folder, which outlives the count of worktrees, then the lines
-changed, then the branch.
+KEYS is a string or a list of suffixes, shortest first.  A narrowing pane
+drops the file count, shortens the path to its folder, then drops actions,
+worktrees, changed lines and the branch.  The folder and menu key stay.
 ROOT is the repository root, DATA the status plist, WORKTREES the
 worktree summary plist, and BUSY-P non-nil while reading.
 When TREE-SUMMARY is non-nil, reuse that precomputed summary instead of

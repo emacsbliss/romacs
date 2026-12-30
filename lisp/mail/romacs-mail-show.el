@@ -219,8 +219,8 @@ and tag chips when collapsed."
                              (with-current-buffer buf (romacs-mail-show--fetch))))))))
 
 (defconst romacs-mail-show--header-hints
-  '(romacs-mail-show-open-or-toggle romacs-mail-show-help romacs-mail-show-reply
-    romacs-mail-show-reply-all romacs-mail-show-archive-then-next romacs-mail-show-forward)
+  '(romacs-mail-show-open-or-toggle romacs-mail-show-reply
+    romacs-mail-show-reply-all romacs-mail-show-archive-then-next romacs-mail-show-forward romacs-mail-show-help)
   "Commands the thread header line names as space permits, in order.")
 
 (defun romacs-mail-show--header-line (subject max-w)
@@ -232,7 +232,7 @@ SUBJECT is cut for the first of them alone."
          (first (romacs-key-hints (list (car romacs-mail-show--header-hints)) 'romacs-mail-muted))
          (subject (romacs-mail-truncate-width subject (max 8 (- avail 3 (string-width first)))))
          (room (- avail (string-width subject) 3))
-         (hints (if (> room 6) (romacs-key-hints romacs-mail-show--header-hints 'romacs-mail-muted room) "")))
+         (hints (if (> room 6) (romacs-mail-view-hints romacs-mail-show--header-hints room) "")))
     (romacs-mail-view-header
      (concat prefix (romacs-mail-message-subject-heading subject) (unless (string-empty-p hints) "   ") hints))))
 

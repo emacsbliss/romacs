@@ -52,8 +52,8 @@
 (unread in col 1 as in the thread tree, flag/attach/replied in col 3).")
 
 (defconst romacs-mail-search--header-hints
-  '(romacs-mail-search-show-thread romacs-mail-search-filter romacs-mail-search-help
-    romacs-mail-archive romacs-mail-search)
+  '(romacs-mail-search-show-thread romacs-mail-search-filter
+    romacs-mail-archive romacs-mail-search romacs-mail-search-help)
   "Commands the search header line names as space permits, in order.")
 
 (defvar-local romacs-mail-search--state (romacs-mail-search-state-new)
