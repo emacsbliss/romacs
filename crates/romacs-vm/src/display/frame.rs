@@ -317,6 +317,7 @@ impl Vm {
         let shadow = self.frame_parameter_of(frame, "romacs-layer-shadow")?.is_some_and(|v| v != Value::NIL);
         let ground = self.frame_parameter_of(frame, "romacs-layer-ground")?.and_then(|value| self.layer_ground(value));
         let pointer_passthrough = self.frame_parameter_of(frame, "romacs-layer-pointer-passthrough")? == Some(Value::TRUE);
+        let anchor = self.frame_parameter_of(frame, "romacs-layer-anchor")?.and_then(|window| self.window(window).ok()).map(|window| window.id);
         let outline = match self.frame_parameter_of(frame, "romacs-layer-outline-face")?.and_then(|v| self.symbol_name_of(v)) {
             Some(face) if face != "nil" => Some(self.display_face(&face)?.foreground),
             _ => None,
@@ -343,7 +344,7 @@ impl Vm {
         Ok(Some(romacs_layout_input::ChildFrameSnapshot {
             id, x, y, width, height, border, border_color,
             background, background_alpha, windows,
-            selection, radius, glow, shadow, ground, pointer_passthrough, outline, cursor_color,
+            selection, radius, glow, shadow, ground, pointer_passthrough, anchor, outline, cursor_color,
         }))
     }
     /// The exact list returned by the family setter, held in a lazy traced slot.

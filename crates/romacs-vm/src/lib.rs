@@ -91,7 +91,7 @@ mod process_jobs;
 mod session_writer;
 mod subprocess;
 mod file_drag;
-pub use file_drag::{FilesOn, PaneAt};
+pub use file_drag::{FilesOver, PaneAt, Showing};
 mod file_watch;
 mod framing;
 mod tls;

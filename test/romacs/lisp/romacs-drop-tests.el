@@ -9,10 +9,16 @@
 
 (defvar romacs-drop-tests--told nil "What the user was told, the latest first.")
 
+(defun romacs-drop-tests--host (base amount &optional busy)
+  "The event of the host's BASE with AMOUNT, as read for a command, or while
+one is BUSY and reads for itself."
+  (let ((romacs--reading-command-keys (not busy)))
+    (romacs--pointer-event (list 'romacs-pointer nil base 5 5 amount 0 nil nil 0))))
+
 (defun romacs-drop-tests--read (files)
-  "The event of FILES, (WINDOW PATHS REFUSED), as the host's is read for a command."
-  (let ((romacs--reading-command-keys t))
-    (romacs--pointer-event (list 'romacs-pointer nil 'romacs-drop-files 5 5 files 0 nil nil 0))))
+  "The event of FILES, (WINDOW PATHS REFUSED), let go and then named."
+  (romacs-drop-tests--host 'romacs-files-let-go (list 1 (car files)))
+  (romacs-drop-tests--host 'romacs-files-named (cons 1 (cdr files))))
 
 (defmacro romacs-drop-tests--with (names &rest body)
   "BODY with files of NAMES in `dir', in a frame of two panes, `here' the
@@ -66,7 +72,7 @@ selected one and `there', and with what the user is told kept."
   "Another host's file, or none, is asked nothing and given to nobody, and
 does not keep the others from their pane."
   (romacs-drop-tests--with '("a.txt")
-    (let* (given (asked nil) (good (concat dir "a.txt"))
+    (let* (given (asked nil) (good (concat dir "a.txt")) (inhibit-message t)
            (dnd-protocol-alist `(("" . ,(lambda (uri _) (push (dnd-get-local-file-name uri) given))))))
       (cl-letf* ((readable (symbol-function 'file-readable-p))
                  ((symbol-function 'file-readable-p) (lambda (path) (push path asked) (funcall readable path)))
@@ -82,9 +88,31 @@ does not keep the others from their pane."
         (should-not given)
         (should (equal (list (buffer-name (window-buffer there)) (with-current-buffer "there" (buffer-size))) '("there" 0)))))))
 
+(defvar romacs-drop-tests--asked nil "What `romacs-drop-tests--handler' was asked.")
+(defun romacs-drop-tests--handler (&rest call) (push call romacs-drop-tests--asked) nil)
+
+(ert-deftest romacs-drop-shows-no-made-up-name-to-a-file-name-handler ()
+  "One that is another host's or a quoted one only once its dots are gone
+is refused too: asked about it, its handler would connect."
+  (romacs-drop-tests--with '("a.txt")
+    (let* (given (romacs-drop-tests--asked nil) (good (concat dir "a.txt"))
+           (made-up '("/tmp/../rec:host:/x" "//rec:host:/x" "/rec:host:/x/." "/tmp/..//:/etc/passwd"))
+           (dnd-protocol-alist `(("" . ,(lambda (uri _) (push (dnd-get-local-file-name uri) given)))))
+           (file-name-handler-alist (cons '("\\`/\\(?:rec:\\|:\\)" . romacs-drop-tests--handler) file-name-handler-alist)))
+      (romacs-drop-tests--type
+       (romacs-drop-tests--read
+        (list there `(,@made-up ,(concat dir "none/../a.txt")) nil)))
+      ;; Nor is one good where the disk has a file of that very name.
+      (cl-letf (((symbol-function 'file-regular-p) #'always) ((symbol-function 'file-readable-p) #'always))
+        (should-not (car (romacs-drop--sorted-out made-up))))
+      (should-not romacs-drop-tests--asked)
+      (should (equal given (list good)))
+      (should (string-match-p "x, x, \\. and 1 more\\'" (car romacs-drop-tests--told))))))
+
 (ert-deftest romacs-drop-asks-nothing-of-who-is-answering ()
   "A prompt, a prefix or a command that reads a key gets no event of it, and
-the selection, the prompt and what was typed stay."
+the selection, the prompt and what was typed stay.  The files let go then
+are nobody's when their names come, though all is answered."
   (romacs-drop-tests--with '("a.txt")
     (let* ((files (list there (list (concat dir "a.txt")) nil)) read
            (drop (lambda () (interactive) (push (romacs-drop-tests--read files) read))))
@@ -99,15 +127,31 @@ the selection, the prompt and what was typed stay."
                              (define-key global-map [f9] nil))
                            answer)))
                      "xy"))
-      (cl-letf (((symbol-function 'this-single-command-keys) (lambda () [?\C-x])))
-        (push (romacs-drop-tests--read files) read))
-      (let ((romacs--reading-command-keys nil))
-        (push (romacs--pointer-event (list 'romacs-pointer nil 'romacs-drop-files 5 5 files 0 nil nil 0)) read))
-      (should (equal read '(nil nil nil)))
-      (should (= (length romacs-drop-tests--told) 3))
-      (should (string-match-p "minibuffer" (nth 2 romacs-drop-tests--told)))
+      (let ((let-go (lambda (number &optional busy) (romacs-drop-tests--host 'romacs-files-let-go (list number there) busy)))
+            (named (lambda (number &optional busy) (romacs-drop-tests--host 'romacs-files-named (cons number (cdr files)) busy))))
+        (cl-letf (((symbol-function 'this-single-command-keys) (lambda () [?\C-x]))) (push (funcall let-go 1) read))
+        (push (funcall named 1) read)
+        (push (funcall let-go 2 'busy) read)
+        (push (funcall named 2) read)
+        ;; A question asked since they were let go.
+        (push (funcall let-go 3) read)
+        (push (funcall named 3 'busy) read)
+        (push (funcall named 3) read))
+      (should (equal (delete-dups read) '(nil)))
+      (should (= (length romacs-drop-tests--told) 4))
+      (should (string-match-p "minibuffer" (nth 3 romacs-drop-tests--told)))
       (should (eq (selected-window) here))
       (should-not (get-file-buffer (concat dir "a.txt"))))))
+
+(ert-deftest romacs-drop-each-is-for-its-own-pane ()
+  "Two let go before either is named do not take each other's files."
+  (romacs-drop-tests--with '("a.txt" "b.txt")
+    (romacs-drop-tests--host 'romacs-files-let-go (list 1 there))
+    (romacs-drop-tests--host 'romacs-files-let-go (list 2 here))
+    (let ((name (lambda (number file) (romacs-drop-tests--host 'romacs-files-named (list number (list file) nil)))))
+      (should (equal (list (caadr (funcall name 1 "/a")) (caadr (funcall name 2 "/b")) (funcall name 1 "/a") (funcall name 3 "/c"))
+                     (list there here nil nil))))
+    (should-not romacs-drop-tests--told)))
 
 (ert-deftest romacs-drop-is-for-the-pane-that-was-there ()
   "No other pane gets the files: not the one that came instead, nor any when
@@ -117,9 +161,13 @@ they were let go on none or their names never came."
       (dolist (files `((changed ,paths nil) (nil ,paths nil) (,there nil nil)))
         (should-not (romacs-drop-tests--read files)))
       (should (equal (length (delete-dups (copy-sequence romacs-drop-tests--told))) 3))
-      ;; Another buffer there once the event is read, or no window.
+      ;; Another buffer there as they are named, or once the event is read,
+      ;; or no window.
       (let ((event (romacs-drop-tests--read (list there paths nil))))
+        (romacs-drop-tests--host 'romacs-files-let-go (list 1 there))
         (set-window-buffer there (window-buffer here))
+        (should-not (romacs-drop-tests--host 'romacs-files-named (list 1 paths nil)))
+        (should (equal (car romacs-drop-tests--told) romacs-drop--changed))
         (should-error (funcall #'romacs-drop-files event) :type 'user-error)
         (delete-window there)
         (should-error (funcall #'romacs-drop-files event) :type 'user-error))
@@ -135,39 +183,48 @@ they were let go on none or their names never came."
       (should hidden)
       (should (eq (window-buffer there) (get-file-buffer file))))))
 
-(ert-deftest romacs-drop-on-a-panel-is-for-the-pane-under-it ()
-  (romacs-drop-tests--with '("a.txt")
-    (let ((panel (make-symbol "panel")) (rows (generate-new-buffer " *rows*")) (over (split-window there)))
-      (set-window-buffer over rows)
-      (cl-letf* ((frame (symbol-function 'window-frame))
-                 ((symbol-function 'window-frame) (lambda (&optional window) (if (eq window over) panel (funcall frame window))))
-                 ((symbol-function 'romacs-chrome-root-frame) (lambda (&rest _) (selected-frame)))
-                 ((symbol-function 'frame-parameter) (lambda (_ name) (and (eq name 'romacs-layer-anchor) there))))
-        (pcase (romacs-drop-tests--read (list over (list (concat dir "a.txt")) nil))
-          (`(romacs-drop-files (,window . ,_) ,buffer . ,_)
-           (should (eq window there))
-           (should (eq buffer (window-buffer there))))
-          (other (ert-fail other)))))))
-
 (defun romacs-drop-tests--all (uris _action) (cons 'took uris))
 (put 'romacs-drop-tests--all 'dnd-multiple-handler t)
-(put 'romacs-drop-tests--all 'romacs-drop-label (lambda (what) (concat "Keep " what)))
+(put 'romacs-drop-tests--all 'romacs-drop-label (lambda (what) (list 'copy (concat "Keep " what) "α place")))
 
 (ert-deftest romacs-drop-the-label-is-the-handler-s-that-gets-the-files ()
   (romacs-drop-tests--with nil
-    (cl-flet ((says (paths &optional refused) (romacs-drop--says there paths refused)))
+    (cl-flet ((says (names &optional count refused)
+                (let ((says (romacs-drop--says there names (or count (length names)) (or refused 0))))
+                  (if (stringp says) says (string-join (cdr says) " > ")))))
       (should (equal (says nil) "Open files"))
       (should (equal (says '("/tmp/α b.txt")) "Open α b.txt"))
-      (should (equal (says '("/tmp/dir/" "/b") '("x")) "Open 2 files"))
-      (should (string-match-p "this computer" (says nil '("https://example.org"))))
+      (should (equal (says '("/tmp/dir/" "/b") 700 1) "Open 700 files"))
+      (should (equal (says '("/")) "Open /"))
+      (should (string-match-p "this computer" (says nil 0 1)))
       (with-current-buffer (window-buffer there)
         (setq-local dnd-protocol-alist '(("\\.png\\'" . romacs-drop-tests--all) ("^file:" . dnd-open-local-file))))
-      (should (equal (says '("/a.png")) "Keep a.png"))
+      (should (equal (says '("/a.png")) "Keep a.png > α place"))
       ;; Most of them are not its.
       (should (equal (says '("/a.png" "/b" "/c")) "Open 3 files"))
       (with-current-buffer (window-buffer there) (setq-local dnd-protocol-alist '(("^file:" . ignore))))
-      (should (equal (says '("/a")) "Drop a on there"))
+      (should (equal (says '("/a")) "Give a > there"))
       (cl-letf (((symbol-function 'active-minibuffer-window) #'always))
         (should (string-match-p "minibuffer" (says '("/a"))))))))
+
+(ert-deftest romacs-drop-the-label-fits-its-pane ()
+  "Both ends of a long name and of a long place stay, in any width."
+  (let ((says (list 'copy (concat "Copy " (make-string 60 ?n) ".txt") (concat "~/" (make-string 60 ?p) "/end"))))
+    (dolist (columns '(1 9 30 80))
+      (should (<= (string-width (romacs-drop--text says columns)) (max columns 9))))
+    (should (string-match-p "\\` *[^ ]* ?Copy n+.*n+\\.txt to ~/p+.*/end\\'" (romacs-drop--text says 60)))
+    (should (string-suffix-p "Open a.txt" (romacs-drop--text '(default "Open a.txt") 60)))))
+
+(ert-deftest romacs-drop-hides-the-label-as-files-are-let-go ()
+  "Before the user is told why they are not taken, whichever frame is selected."
+  (romacs-drop-tests--with nil
+    (let (happened)
+      (cl-letf (((symbol-function 'romacs-drop--hide) (lambda () (push 'hidden happened)))
+                ((symbol-function 'romacs-drop-tell) (lambda (_) (push 'told happened))))
+        (should-not (romacs-drop-tests--host 'romacs-files-let-go (list 1 there) 'busy))
+        (should (equal happened '(told hidden)))
+        (setq happened nil)
+        (should-not (romacs-drop-tests--host 'romacs-files-let-go (list 1 there)))
+        (should (equal happened '(hidden)))))))
 
 ;;; romacs-drop-tests.el ends here

@@ -45,7 +45,8 @@
 
 (put 'romacs-agent-log-drop 'dnd-multiple-handler t)
 (put 'romacs-agent-log-drop 'romacs-drop-label
-     (lambda (what) (or (romacs-agent-log-drop--refusal) (concat "Attach " what))))
+     (lambda (what)
+       (or (romacs-agent-log-drop--refusal) (list 'agent-attachment (concat "Attach " what) "your draft"))))
 
 (provide 'romacs-agent-log-drop)
 ;;; romacs-agent-log-drop.el ends here

@@ -1,14 +1,16 @@
 //! Files dragged over a window from another program. A drag is over one
 //! window at a time, and names its files once asked, whenever that answer
 //! comes. The names are asked for as soon as the drag has a place: Wayland
-//! takes the offer back at the drop. A drop goes to the evaluator with its
-//! names, or without any when they have not come `NAMES_WAIT` after it.
+//! takes the offer back at the drop. The evaluator hears of a drop at once,
+//! in its place among the keys, and then its names in the order of the drops,
+//! or that there are none when they have not come `NAMES_WAIT` after it.
 
 use super::RenderApp;
 use crate::input_bridge::DragOver;
 use crate::thread_comm::{Fact, InputEvent, PointerAction, PointerPosition, PointerTarget, PositionedPointerInput};
-use romacs_display_protocol::dropped_files::DroppedFiles;
+use romacs_display_protocol::dropped_files::{DropStep, DroppedFiles, FileDrop};
 use romacs_display_protocol::frame_time::EventTime;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 use winit::data_transfer::{DataTransferId, TypeHint, TypedData};
@@ -43,36 +45,39 @@ struct Over {
 /// Where on the screen files were dropped.
 type Place = (PointerPosition, PointerTarget);
 
-/// A drop whose names are still to come.
+/// A drop whose names were not told yet.
 #[derive(Debug)]
 struct Waiting {
+    number: u64,
     place: Place,
     window: WindowId,
-    asked: AsyncRequestSerial,
+    names: Names,
     until: EventTime,
 }
 
-/// Files dropped at a place.
+/// What the evaluator is told of a drop at PLACE.
 #[derive(Debug, PartialEq)]
-struct Drop {
+struct Told {
     place: Place,
-    files: Arc<DroppedFiles>,
+    drop: FileDrop,
 }
 
-/// The drag under way, and the last drop while it waits: another drag may
-/// come over before its names do.
+/// The drag under way, and the drops waiting for their names, the first one
+/// first: another drag may come over, and be dropped, before they come.
 #[derive(Debug, Default)]
 pub(super) struct FileDrag {
     over: Option<Over>,
-    dropped: Option<Waiting>,
+    waiting: VecDeque<Waiting>,
+    drops: u64,
 }
 
 impl FileDrag {
     /// A drag entered WINDOW, whatever became of the last: a source that
-    /// died never said it left.
-    fn entered(&mut self, window: WindowId, drag: DataTransferId, files: bool) {
+    /// died never said it left. The window it was over, if another.
+    fn entered(&mut self, window: WindowId, drag: DataTransferId, files: bool) -> Option<WindowId> {
         let names = if files { Names::Unasked } else { Names::NoFiles };
-        self.over = Some(Over { drag, window, at: None, names });
+        let last = self.over.replace(Over { drag, window, at: None, names })?;
+        (last.window != window).then_some(last.window)
     }
 
     /// DRAG is AT a place: whether to ask for its names.
@@ -89,29 +94,39 @@ impl FileDrag {
         }
     }
 
-    /// The answer to SERIAL: a drop that waited for it. Any other answer is
-    /// to a drag that left, or to a drop already given up.
-    fn came(&mut self, serial: AsyncRequestSerial, files: Arc<DroppedFiles>) -> Option<Drop> {
-        if let Some(over) = self.over.as_mut().filter(|over| over.names == Names::Asked(serial)) {
+    /// The answer to SERIAL came at NOW, for the drag under way or a drop
+    /// that still waits. Any other is to a drag that left.
+    fn came(&mut self, serial: AsyncRequestSerial, files: Arc<DroppedFiles>, now: EventTime) -> Vec<Told> {
+        let asked = Names::Asked(serial);
+        if let Some(over) = self.over.as_mut().filter(|over| over.names == asked) {
             over.names = Names::Came(files);
-            return None;
+        } else if let Some(drop) = self.waiting.iter_mut().find(|drop| drop.names == asked && now < drop.until) {
+            drop.names = Names::Came(files);
         }
-        self.dropped.take_if(|drop| drop.asked == serial).map(|drop| Drop { place: drop.place, files })
+        self.named(now)
     }
 
     /// DRAG was dropped at PLACE, None off every window, at NOW.
-    fn dropped(&mut self, drag: DataTransferId, place: Option<Place>, now: EventTime) -> Option<Drop> {
-        let over = self.over.take_if(|over| over.drag == drag)?;
-        let place = place?;
-        match over.names {
-            Names::NoFiles => None,
-            Names::Unasked => Some(Drop { place, files: Arc::default() }),
-            Names::Came(files) => Some(Drop { place, files }),
-            Names::Asked(asked) => {
-                self.dropped = Some(Waiting { place, window: over.window, asked, until: now.plus(NAMES_WAIT) });
-                None
-            }
-        }
+    fn dropped(&mut self, drag: DataTransferId, place: Option<Place>, now: EventTime) -> Vec<Told> {
+        let Some(over) = self.over.take_if(|over| over.drag == drag) else { return vec![] };
+        let Some(place) = place.filter(|_| over.names != Names::NoFiles) else { return vec![] };
+        self.drops += 1;
+        let number = self.drops;
+        self.waiting.push_back(Waiting { number, place, window: over.window, names: over.names, until: now.plus(NAMES_WAIT) });
+        let mut told = vec![Told { place, drop: FileDrop { number, step: DropStep::LetGo } }];
+        told.extend(self.named(now));
+        told
+    }
+
+    /// The first drops whose names came by NOW, or will not any more. One
+    /// that still waits holds up those after it.
+    fn named(&mut self, now: EventTime) -> Vec<Told> {
+        std::iter::from_fn(|| self.waiting.pop_front_if(|drop| matches!(drop.names, Names::Came(_)) || drop.until <= now))
+            .map(|drop| {
+                let files = if let Names::Came(files) = drop.names { files } else { Arc::default() };
+                Told { place: drop.place, drop: FileDrop { number: drop.number, step: DropStep::Named(files) } }
+            })
+            .collect()
     }
 
     /// The drag is over WINDOW no more: it left or was cancelled, or a
@@ -120,19 +135,15 @@ impl FileDrag {
         self.over.take_if(|over| over.window == window).is_some()
     }
 
-    /// WINDOW is gone, and what was dropped on it.
-    fn closed(&mut self, window: WindowId) -> bool {
-        self.dropped.take_if(|drop| drop.window == window);
-        self.left(window)
+    /// The windows that are GONE end the drag over them, whether there was
+    /// one, and what was dropped on them.
+    fn closed(&mut self, gone: impl Fn(WindowId) -> bool) -> bool {
+        self.waiting.retain(|drop| !gone(drop.window));
+        self.over.take_if(|over| gone(over.window)).is_some()
     }
 
-    /// When the drop waiting for its names is given up.
-    pub(super) fn deadline(&self) -> Option<EventTime> { self.dropped.as_ref().map(|drop| drop.until) }
-
-    /// The drop whose names had not come by NOW.
-    fn overdue(&mut self, now: EventTime) -> Option<Drop> {
-        self.dropped.take_if(|drop| drop.until <= now).map(|drop| Drop { place: drop.place, files: Arc::default() })
-    }
+    /// When the first drop waiting for its names is given up.
+    pub(super) fn deadline(&self) -> Option<EventTime> { self.waiting.front().map(|drop| drop.until) }
 }
 
 /// What the window system does with a drag.
@@ -164,11 +175,7 @@ impl DragSource for dyn ActiveEventLoop + '_ {
 }
 
 /// This machine's name, which a `file` URI may say.
-fn host_name() -> String {
-    // HOST(std::fs::read_to_string, pure): one small file the kernel keeps in
-    // memory, read once a drag. Elsewhere it is missing and a URI names no host.
-    std::fs::read_to_string("/proc/sys/kernel/hostname").map(|name| name.trim().to_owned()).unwrap_or_default()
-}
+fn host_name() -> String { rustix::system::uname().nodename().to_string_lossy().into_owned() }
 
 fn files_of(data: &dyn TypedData) -> Arc<DroppedFiles> {
     let uris = data.try_as_uris().unwrap_or_else(|error| {
@@ -179,44 +186,48 @@ fn files_of(data: &dyn TypedData) -> Arc<DroppedFiles> {
 }
 
 impl RenderApp {
-    /// EVENT of WINDOW, as far as a drag goes: whether it was one's own.
-    pub(super) fn file_drag_event<S: DragSource + ?Sized>(&mut self, source: &S, window: WindowId, event: &WindowEvent) -> bool {
+    /// EVENT of WINDOW, which came AT a time, as far as a drag goes: whether
+    /// it was one's own.
+    pub(super) fn file_drag_event<S: DragSource + ?Sized>(&mut self, source: &S, window: WindowId, event: &WindowEvent, at: EventTime) -> bool {
         match event {
             WindowEvent::DragEntered { id, position } => self.drag_entered(source, window, *id, *position),
             WindowEvent::DragPosition { id, position, .. } => self.drag_moved(source, *id, *position),
             WindowEvent::DataTransferReceived { serial, value, .. } => {
-                let drop = self.file_drag.came(*serial, files_of(value.as_ref()));
-                self.send_drop(drop);
+                let named = self.file_drag.came(*serial, files_of(value.as_ref()), at);
+                self.send_drops(named);
                 self.tell_drag(window);
             }
             WindowEvent::DragDropped { id, .. } => {
                 let place = self.drag_place(window);
-                let drop = self.file_drag.dropped(*id, place, romacs_display_protocol::frame_time::observe_platform_now());
+                let told = self.file_drag.dropped(*id, place, at);
                 self.tell_drag(window);
-                self.send_drop(drop);
+                self.send_drops(told);
             }
             WindowEvent::DragLeft { .. } => { if self.file_drag.left(window) { self.tell_drag(window); } }
-            _ => return self.end_of_drag(window, event),
+            // No drag's own, and never taken from its owner.
+            WindowEvent::PointerButton { state: winit::event::ElementState::Pressed, .. } => {
+                if self.file_drag.left(window) { self.tell_drag(window); }
+                return false;
+            }
+            _ => return false,
         }
         true
     }
 
-    /// EVENT, no drag's own, may still end one: never taken from its owner.
-    fn end_of_drag(&mut self, window: WindowId, event: &WindowEvent) -> bool {
-        let ended = match event {
-            WindowEvent::Destroyed => self.file_drag.closed(window),
-            WindowEvent::PointerButton { state: winit::event::ElementState::Pressed, .. } => self.file_drag.left(window),
-            _ => false,
-        };
-        if ended { self.tell_drag(window); }
-        false
+    /// FRAME's window ends, and with it the drag over it and what was let go
+    /// there: the user closed what it was for.
+    pub(super) fn end_file_drag(&mut self, frame: u64) {
+        let windows = &self.frame_windows;
+        if self.file_drag.closed(|window| windows.event_frame_for_winit(window) == Some(frame)) {
+            self.comms.tell(Fact::FileDrag { frame, over: None });
+        }
     }
 
     fn drag_entered<S: DragSource + ?Sized>(&mut self, source: &S, window: WindowId, drag: DataTransferId, at: Option<PhysicalPosition<f64>>) {
         let files = source.brings_files(drag);
         // AppKit takes the answer only while it tells of the drag.
         source.take(drag, files);
-        self.file_drag.entered(window, drag, files);
+        if let Some(left) = self.file_drag.entered(window, drag, files) { self.tell_drag(left); }
         if let Some(at) = at { self.drag_moved(source, drag, at); }
     }
 
@@ -246,16 +257,17 @@ impl RenderApp {
         self.comms.tell(Fact::FileDrag { frame, over });
     }
 
-    fn send_drop(&self, drop: Option<Drop>) {
-        let Some(Drop { place: (position, target), files }) = drop else { return };
-        let action = PointerAction::Drop(files);
-        self.comms.send_input(InputEvent::PositionedPointer(PositionedPointerInput { position, target, action }));
+    fn send_drops(&self, told: Vec<Told>) {
+        for Told { place: (position, target), drop } in told {
+            let action = PointerAction::Drop(drop);
+            self.comms.send_input(InputEvent::PositionedPointer(PositionedPointerInput { position, target, action }));
+        }
     }
 
-    /// Send the drop whose names are overdue at NOW, without any.
+    /// Give up the names that are overdue at NOW.
     pub(super) fn service_drop(&mut self, now: EventTime) {
-        let drop = self.file_drag.overdue(now);
-        self.send_drop(drop);
+        let named = self.file_drag.named(now);
+        self.send_drops(named);
     }
 }
 

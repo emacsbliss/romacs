@@ -72,7 +72,7 @@ composer opened, `sent' the texts submitted and `told' what the user was."
       (ert-info ((format "%s floating=%s" harness floating))
         (romacs-agent-log-drop-tests--with harness floating
           (romacs-agent-log-drop-tests--type "Compare")
-          (should (equal (romacs-drop--says (selected-window) '("/a" "/b") nil) "Attach 2 files"))
+          (should (equal (romacs-drop--says (selected-window) '("/a" "/b") 2 0) '(agent-attachment "Attach 2 files" "your draft")))
           (romacs-agent-log-drop-tests--drop dir "a.png" "b (1).txt" "μ%20.png")
           (let ((links (format "[image](%1$sa.png) [file](<%1$sb (1).txt>) [image](%1$sμ%%20.png)" dir)))
             (should (equal (romacs-agent-log--draft-raw) (concat "Compare " links)))
@@ -113,7 +113,7 @@ composer opened, `sent' the texts submitted and `told' what the user was."
     (romacs-agent-log-drop-tests--with 'codex floating
       (romacs-agent-log-drop-tests--type "mine")
       (cl-flet ((refused (says)
-                  (should (string-match-p says (romacs-drop--says (selected-window) '("/a") nil)))
+                  (should (string-match-p says (romacs-drop--says (selected-window) '("/a") 1 0)))
                   (should-error (romacs-agent-log-drop-tests--drop dir "a.png") :type 'user-error)
                   (should (equal (list (romacs-agent-log--draft-raw) opened) '("mine" 0)))))
         (setf (romacs-agent-cwd session) "/ssh:elsewhere:/src/")

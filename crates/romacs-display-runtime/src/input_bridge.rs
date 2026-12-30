@@ -151,7 +151,7 @@ fn apply(state: &mut State, fact: Fact) -> Notice {
             state.rendered.remove(&frame);
             state.sizes.remove(&frame);
             for monitor in &mut state.monitors { monitor.frames.retain(|on| *on != frame); }
-            Notice::Nothing
+            if state.drag.take_if(|(on, _)| *on == frame).is_some() { Notice::Dragged } else { Notice::Nothing }
         }
         Fact::BrowserDisplay(display) => { state.browser_display = display; Notice::Nothing }
         Fact::Monitors(monitors) => { state.monitors = monitors; Notice::Nothing }
@@ -531,6 +531,11 @@ mod tests {
         assert_eq!(looked(vec![(1, None)]), (false, Some(over(3.0)), 0));
         assert_eq!(looked(vec![(2, None), (2, None)]), (true, None, 1));
         assert_eq!(looked(vec![]), (false, None, 0));
+        assert_eq!(looked(vec![(2, Some(over(4.0)))]), (true, Some(over(4.0)), 1));
+        kept.take(Fact::FrameClosed(1));
+        assert_eq!(looked(vec![]), (false, Some(over(4.0)), 0), "another frame's end");
+        kept.take(Fact::FrameClosed(2));
+        assert_eq!(looked(vec![]), (true, None, 1), "its own");
     }
 
     /// The latest report replaces the last whole; a closed frame leaves

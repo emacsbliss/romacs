@@ -69,7 +69,7 @@ pub enum PointerAction {
         modifiers: u32,
     },
     /// Files of another program let go here.
-    Drop(Arc<romacs_display_protocol::dropped_files::DroppedFiles>),
+    Drop(romacs_display_protocol::dropped_files::FileDrop),
 }
 
 /// Atomic display-to-evaluator pointer input.

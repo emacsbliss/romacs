@@ -198,7 +198,16 @@ line (`romacs--band-string-at')."
   (romacs--window-line-string-at (car position) (eq (nth 1 position) 'header-line)
                                  (car (nth 2 position))))
 
-(declare-function romacs-drop-event "romacs-drop" (files time reading))
+(declare-function romacs-drop-let-go "romacs-drop" (drop reading))
+(declare-function romacs-drop-named "romacs-drop" (drop time reading))
+
+(defun romacs--pointer-files (pointer)
+  "The event of the files of host event POINTER, which lets them go on a pane
+or, later, names them, or nil."
+  (let ((drop (nth 5 pointer)))
+    (if (eq (nth 2 pointer) 'romacs-files-let-go)
+        (romacs-drop-let-go drop romacs--reading-command-keys)
+      (romacs-drop-named drop (romacs--pointer-time pointer) romacs--reading-command-keys))))
 
 (defun romacs--pointer-event (pointer)
   "The mouse event of host event POINTER, (romacs-pointer PREFIX BASE X Y
@@ -216,15 +225,15 @@ on a panel all else is outside, and a panel is to one pressed elsewhere.
 An event nobody on PANEL takes (`romacs--pointer-reads-as') is none, nor is
 a press on rows that were REPLACED before it was read.  Any but a motion
 ends the click under way (`romacs--gesture').
-Files let go come as a button does, and are an event of their own."
+Files come as a button does (`romacs--pointer-files')."
   ;; Pressed again or released, it is no more what was used up.
   (setq romacs--pointer-spent (delete (string-remove-prefix "down-" (symbol-name (nth 2 pointer))) romacs--pointer-spent))
   (let* ((panel (nth 7 pointer)) (text (symbol-name (nth 2 pointer)))
          (held (if (equal text "mouse-movement") (car romacs--pointer-pressed)
                  (assoc text romacs--pointer-pressed)))
-         (event (cond ((eq (nth 2 pointer) 'romacs-drop-files)
+         (event (cond ((memq (nth 2 pointer) '(romacs-files-let-go romacs-files-named))
                        (setq panel nil)
-                       (romacs-drop-event (nth 5 pointer) (romacs--pointer-time pointer) romacs--reading-command-keys))
+                       (romacs--pointer-files pointer))
                       ((and (nth 5 held) (not (frame-live-p (nth 5 held))))
                        (setq romacs--pointer-pressed (delq held romacs--pointer-pressed))
                        nil)

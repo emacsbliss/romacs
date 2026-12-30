@@ -146,12 +146,12 @@ fn a_key_from_another_frame_is_read_after_its_switch_frame() {
 /// leave the frame, and what is typed in it, to the user.
 #[test]
 fn files_let_go_on_another_frame_do_not_select_it() {
-    use romacs_vm::{FilesOn, PaneAt, PointerAction, PointerEvent};
-    let action = PointerAction::Drop(FilesOn { pane: PaneAt::None, files: std::sync::Arc::default() });
+    use romacs_vm::{PaneAt, PointerAction, PointerEvent};
+    let action = PointerAction::LetGo { number: 7, pane: PaneAt::None };
     let drop = HostEvent::Key(CommandEvent::Pointer(PointerEvent { panel: None, x: 1, y: 1, modifiers: String::new(), action }));
     let mut vm = two_frames(|f, g| vec![(drop, g), (key('a'), f)]);
     vm.eval_source("(defalias 'romacs--pointer-event (lambda (pointer) (setq seen (nth 5 pointer)) nil))").unwrap();
-    assert_eq!(eval(&mut vm, "(list (read-event) seen (eq last-event-frame G) (eq (selected-frame) F))"), "(97 (nil nil nil) nil t)");
+    assert_eq!(eval(&mut vm, "(list (read-event) seen (eq last-event-frame G) (eq (selected-frame) F))"), "(97 (7 nil) nil t)");
 }
 
 fn select_child(vm: &mut Vm) {

@@ -7,7 +7,7 @@
 use romacs_core::{Step, TurnId};
 use romacs_display_runtime::input_bridge::FramePlace;
 use romacs_display_runtime::paint_host::PaintSender;
-use romacs_vm::{FilesOn, Vm};
+use romacs_vm::{FilesOver, Vm};
 use romacs_vm_gui::turn_waits::TurnWaits;
 use crate::panes::Area;
 use crate::prompt::Shared;
@@ -79,7 +79,7 @@ impl<P: PartialEq> Hover<P> {
 }
 
 /// Files over a pane, and all of its place.
-type Dragged = (FilesOn, Option<Area>);
+type Dragged = (FilesOver, Option<Area>);
 
 /// What the pointer is over, and what files are dragged over.
 #[derive(Default)]
@@ -152,7 +152,10 @@ mod tests {
     /// them, and not while theirs stays.
     #[test]
     fn a_pane_that_goes_from_under_files_is_looked_at() {
-        let on = |window| Some((FilesOn { pane: romacs_vm::PaneAt::Shows { window, buffer: 1 }, files: std::sync::Arc::default() }, None));
+        let on = |window| {
+            let there = romacs_vm::Showing { window, buffer: 1 };
+            Some((FilesOver { pane: romacs_vm::PaneAt::Shows { there, takes: there }, files: std::sync::Arc::default() }, None))
+        };
         let due = |looks: &mut Looks, window| match looks.dragged(|| false, || on(window)) {
             Sight::AsItWas => None,
             Sight::At(files) => looks.drag.due(files.as_ref(), Instant::now()),

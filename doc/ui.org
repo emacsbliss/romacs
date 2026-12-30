@@ -443,10 +443,14 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
 - The pane's buffer says what it does with files in =dnd-protocol-alist=.  A
   chat links them at its draft's end, Dired copies them to its directory and
   any other buffer visits them.  Nothing is sent, moved or uploaded.
-- While they are dragged, a label at the pane's top says what letting go does.
-  It is the =romacs-drop-label= property of the handler that would get them, a
-  function called in the buffer with the files in words.  Where the buffer
-  takes none now, it says why, as the handler itself does.
+- While they are dragged, a label at the pane's foot, above a chat's composer,
+  says what letting go does.  It is the =romacs-drop-label= property of the
+  handler that would get them, a function called in the buffer with the files
+  in words.  It returns an icon's role, what it does and where to, or a string:
+  why the buffer takes none now, as the handler itself says it.
+- The pane is settled as they are let go, though the other program may name
+  them later.  They are for no pane that came there since, and those that are
+  not named within a second are given up.
 - Only files on this computer that can be read are taken.  While a question, a
   prefix or a command waits for a key they are refused, for it would take them
   as its answer.

@@ -2,7 +2,8 @@
 use super::{Builder, Form, FunctionRequest, Primitive, Result, Value, Vm, data, threaded};
 use crate::repr::{call, quote, sym};
 use crate::brand::{Gc, Mx};
-use crate::file_drag::FilesOn;
+use crate::file_drag::PaneAt;
+use romacs_display_protocol::dropped_files::DroppedFiles;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandEvent {
     Character(i64),
@@ -25,7 +26,7 @@ impl CommandEvent {
     /// Files let go on a frame. They may be let go on one the user is not
     /// in, which selects nothing yet: a question asked elsewhere stays open.
     pub(super) fn is_drop(&self) -> bool {
-        matches!(self, Self::Pointer(PointerEvent { action: PointerAction::Drop(_), .. }))
+        matches!(self, Self::Pointer(PointerEvent { action: PointerAction::LetGo { .. } | PointerAction::Named { .. }, .. }))
     }
     /// The key, AGE after it was pressed, as the event a read of the host
     /// returns. The reader may ask for its Latin event until the next key.
@@ -79,8 +80,10 @@ pub enum PointerAction {
     /// TRAVEL is how far from its press the pointer went meanwhile.
     Release { button: u32, travel: u32 },
     Wheel { direction: &'static str, lines: u32, pixels: i32 },
-    /// Files of another program let go.
-    Drop(FilesOn),
+    /// Files of another program let go on PANE, the drop NUMBER.
+    LetGo { number: u64, pane: PaneAt },
+    /// Which files those were, none when their source never said.
+    Named { number: u64, files: std::sync::Arc<DroppedFiles> },
 }
 impl PointerAction {
     /// The symbol's base: `down-mouse-1`, `mouse-1`, `wheel-down`.
@@ -91,16 +94,22 @@ impl PointerAction {
             Self::Press(button) => format!("down-mouse-{button}"),
             Self::Release { button, .. } => format!("mouse-{button}"),
             Self::Wheel { direction, .. } => format!("wheel-{direction}"),
-            Self::Drop(_) => "romacs-drop-files".into(),
+            Self::LetGo { .. } => "romacs-files-let-go".into(),
+            Self::Named { .. } => "romacs-files-named".into(),
         }
     }
     /// The lines a wheel turned, how far a released button's pointer went,
-    /// or the files let go (`FilesOn::value`).
+    /// `(NUMBER WINDOW)` for files let go (`PaneAt::value`), or `(NUMBER
+    /// PATHS REFUSED)` for those named.
     fn amount(&self, vm: &mut Vm) -> Result<Value> {
         match self {
             Self::Wheel { lines, .. } => Value::integer(*lines),
             Self::Release { travel, .. } => Value::integer(*travel),
-            Self::Drop(files) => files.value(vm),
+            Self::LetGo { number, pane } => {
+                let window = pane.value(vm)?;
+                Ok(vm.list_value(&[Value::integer(*number)?, window]))
+            }
+            Self::Named { number, files } => crate::file_drag::named_value(vm, *number, files),
             _ => Value::integer(0),
         }
     }

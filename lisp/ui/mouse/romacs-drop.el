@@ -4,35 +4,36 @@
 ;;; Commentary:
 
 ;; The host names the pane that files are dragged over or let go on, as the
-;; screen showed it, and the files (crates/romacs-vm/src/file_drag.rs):
-;; (WINDOW PATHS REFUSED), the last two empty until the other program says
-;; which files they are.
+;; screen showed it (crates/romacs-vm/src/file_drag.rs).
 ;;
-;; Let go, they are one event, bound to `romacs-drop-files' like any key.  It
-;; gives them to the handlers the pane's buffer has for them in
-;; `dnd-protocol-alist', in their order, and visits those it has none for:
-;; nothing is browsed, sent, moved or inserted as text.  While a question
-;; waits for its answer they are no event, for it would take them as one.
+;; Files are let go before they are named: the other program may take its time
+;; to say which they are.  Whether they are taken, and by which pane, is
+;; settled as they are let go (`romacs-drop-let-go').  Named, they are one
+;; event, bound to `romacs-drop-files' like any key.  It gives them to the
+;; handlers the pane's buffer has for them in `dnd-protocol-alist', in their
+;; order, and visits those it has none for: nothing is browsed, sent, moved or
+;; inserted as text.  While a question waits for its answer they are no event,
+;; for it would take them as one.
 ;;
-;; Meanwhile a label over the pane says what letting go would do there
+;; Meanwhile a label at the pane's foot says what letting go would do there
 ;; (`romacs--drag-look').  It asks the very handler that would get the files:
 ;; a function, its symbol's property `romacs-drop-label', called in the pane's
-;; buffer with the files in words.
+;; buffer with the files in words.  It returns (ICON DOES [PLACE]), a role of
+;; `romacs-icons-roles' and what is done with them, or a string: why nothing.
 
 ;;; Code:
 
-(eval-when-compile (require 'subr-x))
+(eval-when-compile (require 'subr-x) (require 'cl-lib))
 (declare-function dnd--assign "dnd" (urls))
 (declare-function dnd--deliver "dnd" (urls action))
 (declare-function dnd-open-local-file "dnd" (uri action))
-(declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
-(declare-function romacs-layer--toast-width "romacs-layer-text" (string))
-(declare-function romacs-layer-anchored-window "romacs-layer" (window root))
+(declare-function romacs-icon-text "romacs-icons-roles" (name))
+(declare-function romacs-layer-hide "romacs-layer" (buffer))
 (declare-function romacs-layer-notify "romacs-layer" (text &optional kind))
+(declare-function romacs-layer-show "romacs-layer" (buffer &rest args))
 (declare-function romacs-layer-toast-clear "romacs-layer" ())
-(declare-function romacs-popup-hide "romacs-popup" (buffer))
-(declare-function romacs-popup-kind-p "romacs-popup" (kind buffer))
-(declare-function romacs-popup-show "romacs-popup" (kind buffer &rest args))
+(declare-function romacs-layers "romacs-layer" ())
+(declare-function romacs-popup--parameters "romacs-popup" (kind face &optional buffer rim))
 (declare-function romacs-popup-window-columns "romacs-popup" (kind window))
 (declare-function romacs-truncate-middle "romacs-truncate" (name width))
 (declare-function url-hexify-string "url-util" (string &optional allowed-chars))
@@ -42,36 +43,58 @@
 
 ;;;; What the files are
 
-(defun romacs-drop--what (paths)
-  "PATHS in words: their number, or the name of the only one."
-  (pcase paths
-    ('nil "files")
-    (`(,path) (file-name-nondirectory (directory-file-name path)))
-    (_ (format "%d files" (length paths)))))
+(defun romacs-drop--name (path)
+  "PATH's last name, or PATH itself where it has none.
+No file name handler gets to see it (`romacs-drop--local')."
+  (let* ((file-name-handler-alist nil) (name (file-name-nondirectory (directory-file-name path))))
+    (if (equal name "") path name)))
+
+(defun romacs-drop--what (names count)
+  "COUNT files in words: their number, or the only one's of NAMES."
+  (pcase count
+    (0 "files")
+    (1 (romacs-drop--name (car names)))
+    (_ (format "%d files" count))))
 
 (defun romacs-drop-names (paths)
   "The first of PATHS by name, and how many more there are."
-  (let ((names (mapcar (lambda (path) (romacs-drop--what (list path))) (take 3 paths))) (more (- (length paths) 3)))
-    (concat (string-join names ", ") (if (> more 0) (format " and %d more" more) ""))))
+  (let ((more (- (length paths) 3)))
+    (concat (mapconcat #'romacs-drop--name (take 3 paths) ", ") (if (> more 0) (format " and %d more" more) ""))))
+
+(defconst romacs-drop--as-is
+  (let ((mask (make-vector 256 nil)))
+    (dolist (range '((?a . ?z) (?A . ?Z) (?0 . ?9) (?- . ?/) (?_ . ?_) (?~ . ?~)) mask)
+      (cl-loop for character from (car range) to (cdr range) do (aset mask character t))))
+  "The bytes of a name that its URI has as they are, by `url-hexify-string'.")
 
 (defun romacs-drop--uri (path)
   "The file: URI of PATH, as `dnd-get-local-file-name' decodes it."
   (require 'url-util)
-  (concat "file://" (mapconcat #'url-hexify-string (split-string path "/") "/")))
+  (concat "file://" (url-hexify-string path romacs-drop--as-is)))
 
-(defun romacs-drop--takes-p (path)
-  "Whether PATH is a file or a directory here that can be read.
-One that reads as a remote or a quoted file's name is asked nothing."
-  (not (or (file-remote-p path) (string-prefix-p "/:" path)
-           (not (or (file-regular-p path) (file-directory-p path)))
-           (not (file-readable-p path)))))
+(defun romacs-drop--local (path)
+  "PATH without its dots, if it is a file or a directory here that can be
+read, else nil.  Any program can have made it up: no file name handler gets
+to see it, and one that would be a handler's once its dots are gone, remote
+or quoted, is not looked at."
+  (let* ((handlers file-name-handler-alist) (file-name-handler-alist nil)
+         (name (expand-file-name (concat "/" (string-trim-left path "/+")))))
+    (and (not (let ((file-name-handler-alist handlers)) (find-file-name-handler name 'file-remote-p)))
+         (or (file-regular-p name) (file-directory-p name))
+         (file-readable-p name)
+         name)))
 
-;;;; Where they go
+(defun romacs-drop--sorted-out (paths)
+  "PATHS as (GOOD . BAD): the names of the files here, and the others."
+  (let (good bad)
+    (dolist (path paths (cons (nreverse good) (nreverse bad)))
+      (if-let* ((name (romacs-drop--local path))) (push name good) (push path bad)))))
 
-(defun romacs-drop--pane (window)
-  "The pane files on WINDOW are for: the one under it if it is a panel's."
-  (require 'romacs-layer)
-  (and (windowp window) (romacs-layer-anchored-window window (romacs-chrome-root-frame (window-frame window)))))
+;;;; Let go, then named
+
+(defvar romacs-drop--released nil
+  "The drops whose files are yet to be named, the latest first: for each its
+number, the pane they were let go on and the buffer that showed there.")
 
 (defun romacs-drop--unready (reading)
   "Why no files can be let go now, wherever they are, or nil.
@@ -83,22 +106,37 @@ READING is whether the command loop waits for a command's keys."
 (defconst romacs-drop--changed "The pane changed before the files came: drop them again"
   "Why files are for no pane after the one they were let go on changed.")
 
-(defun romacs-drop--lost (files)
-  "Why FILES, (WINDOW PATHS REFUSED), let go there are for no pane."
-  (pcase files
-    (`(changed . ,_) romacs-drop--changed)
-    (`(,(pred windowp) nil nil) "The files never came: drop them again")
-    (_ "Drop files on a pane")))
+(defun romacs-drop--shows-p (pane buffer)
+  "Whether PANE is live and shows BUFFER."
+  (and (window-live-p pane) (eq (window-buffer pane) buffer)))
 
-(defun romacs-drop-event (files time reading)
-  "The event of FILES, (WINDOW PATHS REFUSED), let go at TIME, or nil.
-Then the user was told why, and all is as it was.  READING is whether the
-command loop waits for a command's keys."
-  (let* ((unready (romacs-drop--unready reading))
-         (pane (and (not unready) (or (nth 1 files) (nth 2 files)) (romacs-drop--pane (car files)))))
-    (if pane `(romacs-drop-files (,pane nil (0 . 0) ,time) ,(window-buffer pane) . ,(cdr files))
-      (romacs-drop-tell (or unready (romacs-drop--lost files)))
-      nil)))
+(defun romacs-drop-let-go (drop reading)
+  "Await the files of DROP, (NUMBER PANE), or tell the user why not.
+PANE is nil where none was, and `changed' where another came since.  READING
+is whether the command loop waits for a command's keys."
+  ;; Whatever comes of them, they are over no pane any more.
+  (romacs-drop--hide)
+  (pcase-let ((`(,number ,pane) drop))
+    (if-let* ((why (or (romacs-drop--unready reading)
+                       (pcase pane ('nil "Drop files on a pane") ('changed romacs-drop--changed)))))
+        (romacs-drop-tell why)
+      ;; One whose names were lost with other input is awaited no longer.
+      (setq romacs-drop--released (take 8 (cons (list number pane (window-buffer pane)) romacs-drop--released)))))
+  nil)
+
+(defun romacs-drop-named (drop time reading)
+  "The event of DROP, (NUMBER PATHS REFUSED), let go at TIME, or nil.
+Then none is awaited by that number, or the user was told why, and all is as
+it was.  READING is as `romacs-drop-let-go' has it."
+  (pcase-let* ((`(,number ,paths ,refused) drop) (released (assq number romacs-drop--released))
+               (`(,_ ,pane ,buffer) released))
+    (setq romacs-drop--released (remq released romacs-drop--released))
+    (when released
+      (if-let* ((why (cond ((romacs-drop--unready reading))
+                           ((not (or paths refused)) "The files never came: drop them again")
+                           ((not (romacs-drop--shows-p pane buffer)) romacs-drop--changed))))
+          (ignore (romacs-drop-tell why))
+        `(romacs-drop-files (,pane nil (0 . 0) ,time) ,buffer ,paths ,refused)))))
 
 (defun romacs-drop-tell (why)
   "Tell the user WHY files were not taken, beside a prompt that shows."
@@ -117,12 +155,9 @@ What the pane's buffer does with files is its own: a chat attaches them,
 Dired copies them to its directory.  Any other visits them, in order."
   (interactive "e")
   (pcase-let* ((`(,_ (,window . ,_) ,buffer ,paths ,refused) event)
-               (good (seq-filter #'romacs-drop--takes-p paths))
-               (bad (append (seq-difference paths good) refused)))
-    (romacs-drop--hide)
+               (`(,good . ,bad) (romacs-drop--sorted-out paths)) (bad (append bad refused)))
     ;; Something may have run between the event and its command.
-    (unless (and (window-live-p window) (eq (window-buffer window) buffer))
-      (user-error "%s" romacs-drop--changed))
+    (unless (romacs-drop--shows-p window buffer) (user-error "%s" romacs-drop--changed))
     (when good
       (select-window window)
       (romacs-drop--give good))
@@ -133,52 +168,89 @@ Dired copies them to its directory.  Any other visits them, in order."
 
 ;;;; What letting go would do
 
-(put 'dnd-open-local-file 'romacs-drop-label (lambda (what) (concat "Open " what)))
+(put 'dnd-open-local-file 'romacs-drop-label (lambda (what) (list 'default (concat "Open " what))))
 
-(defun romacs-drop--label (paths)
-  "What letting PATHS go on the current buffer does, in words."
+(defun romacs-drop--label (names count)
+  "What letting COUNT files go on the current buffer does, as a handler's
+`romacs-drop-label' says it.  NAMES are the first of them."
   (require 'dnd)
-  (pcase-let* ((`(,handler . ,taken) (car (dnd--assign (mapcar #'romacs-drop--uri (or paths '("/"))))))
+  (pcase-let* ((`(,handler . ,taken) (car (dnd--assign (mapcar #'romacs-drop--uri (or names '("/"))))))
                (handler (if taken handler 'dnd-open-local-file))
                (label (and (symbolp handler) (get handler 'romacs-drop-label)))
-               (what (romacs-drop--what paths)))
-    (if label (funcall label what) (format "Drop %s on %s" what (buffer-name)))))
+               (what (romacs-drop--what names count)))
+    (if label (funcall label what) (list 'default (concat "Give " what) (buffer-name)))))
 
-(defun romacs-drop--says (pane paths refused)
-  "What the label over PANE says of PATHS and those REFUSED."
+(defun romacs-drop--says (pane names count refused)
+  "What the label at PANE says of COUNT files, the first of them NAMES, and of
+as many as REFUSED that are none here: as `romacs-drop--label' returns it."
   (cond ((active-minibuffer-window) "Answer the minibuffer first")
-        ((and refused (null paths)) "Only files on this computer can be dropped")
-        (t (with-current-buffer (window-buffer pane) (romacs-drop--label paths)))))
+        ((and (= count 0) (> refused 0)) "Only files on this computer can be dropped")
+        (t (with-current-buffer (window-buffer pane) (romacs-drop--label names count)))))
+
+(defun romacs-drop--text (says columns)
+  "SAYS, as `romacs-drop--says' returns it, in at most COLUMNS."
+  (pcase-let* ((`(,role ,does ,place) (if (stringp says) (list 'missing says) says))
+               (icon (if-let* ((text (romacs-icon-text role))) (concat text " ") ""))
+               (to (if place " to " "")) (room (- columns (string-width icon) (string-width to)))
+               (place (if place (romacs-truncate-middle place (max 1 (/ room 2) (- room (string-width does)))) ""))
+               (does (romacs-truncate-middle does (max 1 (- room (string-width place))))))
+    (concat (propertize icon 'face (if (stringp says) 'romacs-layer-toast-error 'romacs-popup-key))
+            does (propertize to 'face 'romacs-popup-also) (propertize place 'face 'romacs-popup-key))))
 
 (defconst romacs-drop--buffer " *romacs-drop*" "The label's buffer.")
 
-(defun romacs-drop--show (pane text)
-  "Show TEXT at PANE's top, where it hides nothing that is being written."
+(defun romacs-drop--insert (text)
+  "The label's buffer, with TEXT its only text."
+  (with-current-buffer (get-buffer-create romacs-drop--buffer)
+    (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t buffer-undo-list t)
+    (erase-buffer)
+    (insert " " text)
+    (goto-char (point-min))
+    (current-buffer)))
+
+(defun romacs-drop--foot (pane)
+  "The pixels the label keeps from PANE's bottom: a margin, or what clears the
+composer floating there and the card on top of it."
+  (let ((bottom (nth 3 (window-edges pane t nil t))))
+    (cl-loop for layer in (romacs-layers)
+             when (and (eq (plist-get layer :anchor) pane) (memq (plist-get layer :kind) '(input card)))
+             maximize (+ 10 (- bottom (cdr (plist-get layer :position)))) into foot
+             finally return (max 12 (or foot 0)))))
+
+(defun romacs-drop--show (pane says)
+  "Show what SAYS says (`romacs-drop--says') at PANE's foot.
+What lies under the label gets the pointer, and the files let go on it."
   (require 'romacs-popup)
   ;; What the last command said is over, as before the next one.
-  (unless (romacs-popup-kind-p 'hints romacs-drop--buffer) (romacs-layer-toast-clear))
-  (let ((text (romacs-truncate-middle text (max 1 (1- (romacs-popup-window-columns 'hints pane))))))
-    (with-current-buffer (get-buffer-create romacs-drop--buffer)
-      (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t buffer-undo-list t)
-      (erase-buffer)
-      (insert text)
-      (goto-char (point-min)))
-    ;; All of the pane free below it: as high as it goes.
-    (romacs-popup-show 'hints romacs-drop--buffer :anchor `(window-bottom-center ,pane 12 ,(window-pixel-height pane) 12)
-                       :columns (1+ (romacs-layer--toast-width text)) :lines 1)))
+  (unless (romacs-drop--shown-p) (romacs-layer-toast-clear))
+  (let* ((text (romacs-drop--text says (max 1 (- (romacs-popup-window-columns 'hints pane) 2))))
+         (buffer (romacs-drop--insert text)))
+    ;; A line keeps its last column for the mark that it is cut off: there is
+    ;; one more before the text, so both sides are as wide.
+    (romacs-layer-show buffer :position `(window-bottom-center ,pane 12 ,(romacs-drop--foot pane) 12)
+                       :columns (+ 2 (/ (string-pixel-width text) (float (frame-char-width (window-frame pane))))) :lines 1
+                       :parameters `(,@(romacs-popup--parameters
+                                        'hints 'romacs-popup nil (if (stringp says) 'romacs-layer-toast-error 'romacs-popup-key))
+                                     (romacs-layer-pointer-passthrough . t)))))
+
+(defun romacs-drop--shown-p ()
+  "Whether the label shows, over whichever frame."
+  (get-buffer-window romacs-drop--buffer 'visible))
 
 (defun romacs-drop--hide ()
   "Hide the label, and return non-nil if it showed."
-  (when (and (featurep 'romacs-popup) (romacs-popup-kind-p 'hints romacs-drop--buffer))
-    (romacs-popup-hide romacs-drop--buffer)
+  (when (romacs-drop--shown-p)
+    (romacs-layer-hide romacs-drop--buffer)
     t))
 
 (defun romacs--drag-look (files)
   "Show what letting FILES go would do, or nothing when it is nil.
-They are (WINDOW PATHS REFUSED).  Return non-nil when the screen changed."
-  (pcase-let ((`(,window ,paths ,refused) files))
-    (if-let* ((pane (romacs-drop--pane window)))
-        (romacs-drop--show pane (romacs-drop--says pane paths refused))
+They are (PANE NAMES COUNT REFUSED): the first of their names, how many they
+are, and how many more are no files here.  PANE is as `romacs-drop-let-go'
+has it.  Return non-nil when the screen changed."
+  (pcase-let ((`(,pane ,names ,count ,refused) files))
+    (if (windowp pane)
+        (romacs-drop--show pane (romacs-drop--says pane names count refused))
       (romacs-drop--hide))))
 
 (provide 'romacs-drop)

@@ -39,10 +39,17 @@ impl TypedData for Uris {
 
 /// What the evaluator knows of the files over the window.
 #[derive(Clone, Debug, PartialEq)]
-enum Told { Nothing, Unnamed, Named(Vec<String>) }
+enum Known { Nothing, Unnamed, Named(Vec<String>) }
 
-/// One drag's events, all of the same id as X11 gives them.
-struct Drag { app: RenderApp, emacs: EmacsComms, source: Source, told: Told }
+/// What the evaluator read of the drop with that number.
+#[derive(Clone, Debug, PartialEq)]
+enum Read { LetGo(u64, (f32, f32, u64)), Named(u64, Vec<String>) }
+
+fn named(number: u64, path: &str) -> Read { Read::Named(number, vec![path.into()]) }
+
+/// One drag's events, all of the same id as X11 gives them, at a time that
+/// only the test moves on.
+struct Drag { app: RenderApp, emacs: EmacsComms, source: Source, known: Known, now: EventTime }
 
 const ID: DataTransferId = DataTransferId::from_raw(7);
 
@@ -52,9 +59,12 @@ impl Drag {
         app.frame_windows.adopt_primary_frame_id(0x42);
         let surface = SurfaceState::from_device_size(800, 600, DeviceScale::new(1.0).unwrap()).unwrap();
         app.frame_windows.primary_window_mut().unwrap().render.set_surface_state(surface);
-        Self { app, emacs, source: Source::default(), told: Told::Nothing }
+        Self { app, emacs, source: Source::default(), known: Known::Nothing, now: romacs_display_protocol::frame_time::observe_platform_now() }
     }
-    fn event(&mut self, event: &WindowEvent) -> bool { self.app.file_drag_event(&self.source, WINDOW, event) }
+    fn event(&mut self, event: &WindowEvent) -> bool { self.app.file_drag_event(&self.source, WINDOW, event, self.now) }
+    fn passes(&mut self, millis: u64) { self.now = self.now.plus(Duration::from_millis(millis)); }
+    /// What the loop does each time round.
+    fn serviced(&mut self) { self.app.service_drop(self.now); }
     fn enters(&mut self) { self.event(&WindowEvent::DragEntered { id: ID, position: None }); }
     fn moves(&mut self, x: f64, y: f64) {
         self.event(&WindowEvent::DragPosition { id: ID, position: PhysicalPosition::new(x, y), proposed_action: None });
@@ -67,26 +77,29 @@ impl Drag {
         let serial = self.source.asked.borrow()[nth];
         self.event(&WindowEvent::DataTransferReceived { id: ID, serial, value: Arc::new(Uris(vec![uri.into()])) });
     }
-    /// The drops the evaluator got since: where, and the names.
-    fn dropped(&self) -> Vec<((f32, f32, u64), Vec<String>)> {
+    /// What the evaluator read of drops since.
+    fn read(&self) -> Vec<Read> {
         std::iter::from_fn(|| self.emacs.input_rx.try_recv().ok()).filter_map(|event| {
             let InputEvent::Tracked { event, .. } = event else { return None };
-            let InputEvent::PositionedPointer(PositionedPointerInput { position, target, action: PointerAction::Drop(files) }) = *event else { return None };
+            let InputEvent::PositionedPointer(PositionedPointerInput { position, target, action: PointerAction::Drop(drop) }) = *event else { return None };
             assert_eq!(target, PointerTarget::Presented { presentation: 5 });
-            Some(((position.x, position.y, position.target_frame_id), files.paths.clone()))
+            Some(match drop.step {
+                DropStep::LetGo => Read::LetGo(drop.number, (position.x, position.y, position.target_frame_id)),
+                DropStep::Named(files) => Read::Named(drop.number, files.paths.clone()),
+            })
         }).collect()
     }
     /// The files over the window, as last told.
-    fn told(&mut self) -> Told {
+    fn known(&mut self) -> Known {
         while let Ok(fact) = self.emacs.facts_rx.try_recv() {
             let Fact::FileDrag { frame: 0x42, over } = fact else { continue };
-            self.told = match over.map(|over| over.files) {
-                None => Told::Nothing,
-                Some(None) => Told::Unnamed,
-                Some(Some(files)) => Told::Named(files.paths.clone()),
+            self.known = match over.map(|over| over.files) {
+                None => Known::Nothing,
+                Some(None) => Known::Unnamed,
+                Some(Some(files)) => Known::Named(files.paths.clone()),
             };
         }
-        self.told.clone()
+        self.known.clone()
     }
 }
 
@@ -96,42 +109,71 @@ impl Drag {
 fn a_drop_brings_its_files_to_its_place() {
     let mut drag = Drag::new();
     drag.enters();
-    assert_eq!((drag.asked(), drag.told()), (0, Told::Nothing), "X11 has no place yet");
+    assert_eq!((drag.asked(), drag.known()), (0, Known::Nothing), "X11 has no place yet");
     drag.moves(10.0, 20.0);
     drag.moves(30.0, 40.0);
     assert_eq!((drag.asked(), drag.source.taken.take()), (1, vec![true]));
-    assert_eq!(drag.told(), Told::Unnamed, "its files are not named yet");
+    assert_eq!(drag.known(), Known::Unnamed, "its files are not named yet");
     drag.names(0, "file:///a");
-    assert_eq!(drag.told(), Told::Named(vec!["/a".into()]), "named without a motion");
-    assert_eq!(drag.dropped(), []);
+    assert_eq!(drag.known(), Known::Named(vec!["/a".into()]), "named without a motion");
+    assert_eq!(drag.read(), []);
     drag.drops();
-    assert_eq!(drag.dropped(), [((30.0, 40.0, 0x42), vec!["/a".into()])]);
-    assert_eq!(drag.told(), Told::Nothing);
+    assert_eq!(drag.read(), [Read::LetGo(1, (30.0, 40.0, 0x42)), named(1, "/a")]);
+    assert_eq!(drag.known(), Known::Nothing);
 }
 
-/// Names that come after the drop complete it, once and only in time.
+/// The evaluator hears of a drop when it is made, and of its names once,
+/// when they come.
 #[test]
 fn a_drop_waits_a_while_for_its_names() {
     let mut drag = Drag::new();
     drag.enters();
     drag.moves(30.0, 40.0);
     drag.drops();
-    assert_eq!((drag.told(), drag.dropped()), (Told::Nothing, vec![]));
-    let due = drag.app.file_drag.deadline().expect("it waits");
+    assert_eq!((drag.known(), drag.read()), (Known::Nothing, vec![Read::LetGo(1, (30.0, 40.0, 0x42))]));
+    assert_eq!(drag.app.file_drag.deadline(), Some(drag.now.plus(NAMES_WAIT)));
+    drag.passes(999);
+    drag.serviced();
+    assert_eq!(drag.read(), [], "it still waits");
     drag.names(0, "file:///a");
-    drag.app.service_drop(due);
-    assert_eq!(drag.dropped(), [((30.0, 40.0, 0x42), vec!["/a".into()])]);
-    // A second drag, let go before its names, which come too late.
-    drag.enters();
-    drag.moves(31.0, 41.0);
-    drag.drops();
-    let due = drag.app.file_drag.deadline().expect("it waits");
-    drag.app.service_drop(EventTime::from_observed_instant(due.into_instant().checked_sub(Duration::from_millis(1)).unwrap()));
-    assert_eq!(drag.dropped(), []);
-    drag.app.service_drop(due);
-    assert_eq!(drag.dropped(), [((31.0, 41.0, 0x42), vec![])], "the evaluator says so");
-    drag.names(1, "file:///late");
-    assert_eq!((drag.dropped(), drag.told()), (vec![], Told::Nothing));
+    assert_eq!(drag.read(), [named(1, "/a")]);
+    drag.passes(1);
+    drag.serviced();
+    assert_eq!((drag.read(), drag.app.file_drag.deadline()), (vec![], None));
+}
+
+/// Names that come too late are none, though the loop had not given them up
+/// yet, and the drop is refused once.
+#[test]
+fn names_that_come_too_late_are_none() {
+    for serviced in [true, false] {
+        let mut drag = Drag::new();
+        drag.enters();
+        drag.moves(1.0, 1.0);
+        drag.drops();
+        drag.passes(1000);
+        if serviced { drag.serviced(); }
+        drag.names(0, "file:///late");
+        drag.serviced();
+        assert_eq!(drag.read(), [Read::LetGo(1, (1.0, 1.0, 0x42)), Read::Named(1, vec![])]);
+        assert_eq!(drag.known(), Known::Nothing);
+    }
+}
+
+/// Two drops that wait at once get their own names, in the order they were
+/// made: neither replaces nor overtakes the other.
+#[test]
+fn drops_are_named_in_their_order() {
+    let mut drag = Drag::new();
+    for x in [1.0, 2.0] {
+        drag.enters();
+        drag.moves(x, 1.0);
+        drag.drops();
+    }
+    drag.names(1, "file:///second");
+    assert_eq!(drag.read(), [Read::LetGo(1, (1.0, 1.0, 0x42)), Read::LetGo(2, (2.0, 1.0, 0x42))]);
+    drag.names(0, "file:///first");
+    assert_eq!(drag.read(), [named(1, "/first"), named(2, "/second")]);
 }
 
 /// Names for a drag that left are nobody's, not the next one's, though X11
@@ -142,16 +184,16 @@ fn a_drag_that_left_drops_nothing() {
     drag.enters();
     drag.moves(1.0, 1.0);
     drag.leaves();
-    assert_eq!(drag.told(), Told::Nothing);
+    assert_eq!(drag.known(), Known::Nothing);
     drag.enters();
     drag.moves(2.0, 2.0);
     drag.names(0, "file:///first");
-    assert_eq!(drag.told(), Told::Unnamed);
+    assert_eq!(drag.known(), Known::Unnamed);
     drag.names(1, "file:///second");
     drag.drops();
-    assert_eq!(drag.dropped(), [((2.0, 2.0, 0x42), vec!["/second".into()])]);
+    assert_eq!(drag.read(), [Read::LetGo(1, (2.0, 2.0, 0x42)), named(1, "/second")]);
     drag.drops();
-    assert_eq!(drag.dropped(), [], "one drop");
+    assert_eq!(drag.read(), [], "one drop");
 }
 
 /// Text is not taken, and the drag of files after it is.
@@ -163,7 +205,7 @@ fn only_files_are_taken() {
     drag.moves(1.0, 1.0);
     drag.drops();
     assert_eq!((drag.source.taken.take(), drag.asked()), (vec![false], 0));
-    assert_eq!((drag.told(), drag.dropped()), (Told::Nothing, vec![]));
+    assert_eq!((drag.known(), drag.read()), (Known::Nothing, vec![]));
     drag.source.text.set(false);
     drag.enters();
     drag.moves(1.0, 1.0);
@@ -177,10 +219,47 @@ fn a_press_ends_a_drag_its_source_left_behind() {
     let mut drag = Drag::new();
     drag.enters();
     drag.moves(1.0, 1.0);
-    assert_eq!(drag.told(), Told::Unnamed);
+    assert_eq!(drag.known(), Known::Unnamed);
     let taken = drag.event(&WindowEvent::PointerButton {
         device_id: None, state: winit::event::ElementState::Pressed, position: PhysicalPosition::new(1.0, 1.0), primary: true,
         button: winit::event::ButtonSource::Mouse(winit::event::MouseButton::Left), is_macos_activation_click: false,
     });
-    assert_eq!((taken, drag.told()), (false, Told::Nothing));
+    assert_eq!((taken, drag.known()), (false, Known::Nothing));
+}
+
+/// Lisp closes a frame before the window system says its window is gone,
+/// if it ever does: what was over it, or let go there, ends with it.
+#[test]
+fn a_closed_frame_ends_its_drags() {
+    let mut drag = Drag::new();
+    drag.enters();
+    drag.moves(1.0, 1.0);
+    drag.drops();
+    drag.enters();
+    drag.moves(2.0, 2.0);
+    assert_eq!(drag.read(), [Read::LetGo(1, (1.0, 1.0, 0x42))]);
+    assert_eq!(drag.known(), Known::Unnamed);
+    drag.app.retire_primary_window();
+    assert_eq!((drag.known(), drag.app.file_drag.deadline()), (Known::Nothing, None));
+    drag.passes(1000);
+    drag.serviced();
+    assert_eq!(drag.read(), []);
+}
+
+/// A drag that comes over another window without a word of leaving the last
+/// one is over that no more.
+#[test]
+fn a_drag_is_over_one_window() {
+    const OTHER: WindowId = WindowId::from_raw(2);
+    let mut drag = FileDrag::default();
+    assert_eq!(drag.entered(WINDOW, ID, true), None);
+    assert_eq!(drag.entered(WINDOW, ID, true), None, "the same window's next drag");
+    assert_eq!(drag.entered(OTHER, ID, true), Some(WINDOW));
+    let mut drag = Drag::new();
+    drag.enters();
+    drag.moves(1.0, 1.0);
+    assert_eq!(drag.known(), Known::Unnamed);
+    let (source, now) = (Source::default(), drag.now);
+    drag.app.file_drag_event(&source, OTHER, &WindowEvent::DragEntered { id: ID, position: None }, now);
+    assert_eq!(drag.known(), Known::Nothing);
 }

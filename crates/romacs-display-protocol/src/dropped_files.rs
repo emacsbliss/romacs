@@ -1,6 +1,23 @@
 //! The files a drag from another program brings, by the names in its URI
 //! list. Only a file of this machine is one: nothing here is a request to
 //! fetch, browse or insert what a program happened to drag.
+use std::sync::Arc;
+
+/// What became of the files let go as the drop NUMBER, counted from the
+/// first of the session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileDrop {
+    pub number: u64,
+    pub step: DropStep,
+}
+
+/// A drop's two steps, in this order. Only the first is the user's: input
+/// that came between them came after the drop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropStep {
+    LetGo,
+    Named(Arc<DroppedFiles>),
+}
 
 /// What a drag brings. Both lists empty, its names never came.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

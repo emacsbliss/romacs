@@ -94,7 +94,7 @@ impl Vm {
     ///
     /// # Errors
     /// As `run_turn`'s.
-    pub fn run_drag_turn(&mut self, id: TurnId, over: Option<&crate::FilesOn>) -> Result<Option<Step>> {
+    pub fn run_drag_turn(&mut self, id: TurnId, over: Option<&crate::FilesOver>) -> Result<Option<Step>> {
         let files = over.map_or(Ok(Value::NIL), |over| over.value(self))?;
         Leaf::new(self).set_hidden_value("romacs--drag-files", files);
         self.run_background_turn(id, "(and (fboundp 'romacs--drag-look) (romacs--drag-look romacs--drag-files))")

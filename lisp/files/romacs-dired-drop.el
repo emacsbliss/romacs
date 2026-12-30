@@ -67,7 +67,7 @@ ACTION is `copy' or `private', or else one for each of them with
 (put 'romacs-dired-drop 'romacs-drop-label
      (lambda (what)
        (or (romacs-dired-drop--refusal)
-           (format "Copy %s to %s" what (abbreviate-file-name (directory-file-name (romacs-dired-drop--directory)))))))
+           (list 'copy (concat "Copy " what) (abbreviate-file-name (directory-file-name (romacs-dired-drop--directory)))))))
 
 (provide 'romacs-dired-drop)
 ;;; romacs-dired-drop.el ends here

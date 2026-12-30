@@ -2,7 +2,7 @@
 //! press names the presentation it was made on: read after a slow command, it
 //! may be on rows that are gone.
 use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, PlacedWindowSnapshot};
-use romacs_vm::{CommandEvent, FilesOn, HostEvent, PointerAction};
+use romacs_vm::{CommandEvent, FilesOver, HostEvent, PointerAction};
 use crate::panes::{Area, Panes};
 use romacs_display_runtime::input_bridge::DragOver;
 use romacs_display_runtime::thread_comm::{InputEvent, PointerTarget};
@@ -43,7 +43,7 @@ impl Panels {
         if let HostEvent::Key(CommandEvent::Pointer(pointer)) | HostEvent::NativeKey(CommandEvent::Pointer(pointer), _) = &mut read
             && let Some((frame, made)) = made_on(event)
         {
-            if let PointerAction::Drop(on) = &mut pointer.action { on.pane = self.panes.at_since(frame, (pointer.x, pointer.y), made); }
+            if let PointerAction::LetGo { pane, .. } = &mut pointer.action { *pane = self.panes.at_since(frame, (pointer.x, pointer.y), made); }
             if let Some(panel) = &mut pointer.panel {
                 panel.replaced = self.texts.iter().any(|shown| shown.frame == panel.frame && made < shown.since);
             }
@@ -53,10 +53,10 @@ impl Panels {
 
     /// The pane files are dragged OVER, and all of its place.
     #[must_use]
-    pub fn dragged(&self, over: DragOver) -> (FilesOn, Option<Area>) {
+    pub fn dragged(&self, over: DragOver) -> (FilesOver, Option<Area>) {
         let at = |pixel: f32| romacs_display_protocol::px::whole(pixel.trunc());
         let (pane, area) = self.panes.at(over.position.target_frame_id, (at(over.position.x), at(over.position.y)));
-        (FilesOn { pane, files: over.files.unwrap_or_default() }, area)
+        (FilesOver { pane, files: over.files.unwrap_or_default() }, area)
     }
 }
 
