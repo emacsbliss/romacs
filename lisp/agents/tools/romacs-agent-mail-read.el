@@ -302,7 +302,7 @@ SHOW-P requests one reply beside the user."
         (max-chars (max 1 (min 65536 (or (romacs-mcp-arg arguments "max_chars") 16000)))))
     (romacs-agent-mail--defer
      romacs-agent-mail--rpc-timeout
-     (lambda (resolve reject)
+     (lambda (resolve reject waiting-p)
        (romacs-agent-mail--rpc
         "show" (romacs-agent-rpc-object "message" message)
         (lambda (res)
@@ -314,11 +314,14 @@ SHOW-P requests one reply beside the user."
                                              "digest" (gethash "digest" msg))
              (lambda (pres)
                (let ((path (or (gethash "path" pres) (error "Daemon returned no part path"))))
-                 (funcall resolve
-                          (romacs-agent-mail--attachment-result
-                           (gethash "mail" msg) att path save-to inc-text max-chars))))
-             reject)))
-        reject)))))
+                 ;; Nobody is told of a file saved for a call that is over.
+                 (when (funcall waiting-p)
+                   (funcall resolve
+                            (romacs-agent-mail--attachment-result
+                             (gethash "mail" msg) att path save-to inc-text max-chars)))))
+             reject waiting-p)))
+        reject))
+     nil #'identity)))
 
 (provide 'romacs-agent-mail-read)
 ;;; romacs-agent-mail-read.el ends here

@@ -276,8 +276,9 @@ Never loads `romacs-mail' when it is not already loaded."
            (lambda (_err) (answer nil)))
         (answer nil)))))
 
-(defun romacs-agent-mail--run-search (query opts resolve reject)
-  "Execute daemon search or count for QUERY with OPTS plist."
+(defun romacs-agent-mail--run-search (query opts resolve reject waiting-p)
+  "Execute daemon search or count for QUERY with OPTS plist.
+A view opens only while WAITING-P holds."
   (let ((limit (plist-get opts :limit))
         (offset (plist-get opts :offset))
         (has-attach (plist-get opts :has-attach))
@@ -298,7 +299,7 @@ Never loads `romacs-mail' when it is not already loaded."
                (funcall resolve (romacs-mcp--object "query" query "total" total))
              (romacs-agent-mail--finish-search
               query rows total offset limit (gethash "terms" res)
-              (plist-get opts :want-hits) (plist-get opts :show) resolve))))
+              (plist-get opts :want-hits) (and (plist-get opts :show) (funcall waiting-p)) resolve))))
        reject "query" query "utc_offset" (romacs-agent-mail--utc-offset)
        (and (null has-attach) (not count-only) (list "limit" (+ offset limit)))))))
 
@@ -314,12 +315,14 @@ Never loads `romacs-mail' when it is not already loaded."
         (need-folders (not (null (romacs-mcp-arg arguments "account")))))
     (romacs-agent-mail--defer
      romacs-agent-mail--rpc-timeout
-     (lambda (resolve reject)
+     (lambda (resolve reject waiting-p)
        (romacs-agent-mail--with-folders
         need-folders
         (lambda (folders)
-          (romacs-agent-mail--run-search (romacs-agent-mail--build-query arguments folders) opts resolve reject))
-        reject)))))
+          (romacs-agent-mail--run-search
+           (romacs-agent-mail--build-query arguments folders) opts resolve reject waiting-p))
+        reject))
+     nil #'identity)))
 
 ;;;; mail_contacts
 

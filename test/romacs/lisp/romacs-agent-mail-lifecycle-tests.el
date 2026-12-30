@@ -265,5 +265,46 @@ question is asked of whoever sits there."
         (should (equal (list "b@example.org" "Other" (vector plan))
                        (mapcar (lambda (key) (gethash key after)) '("to" "subject" "attachments"))))))))
 
+(defun romacs-agent-mail-lifecycle-tests--reply (method result)
+  "Answer the last request, of METHOD, with RESULT."
+  (let ((last (pop romacs-agent-mail-lifecycle-tests--asked)))
+    (should (equal method (car last)))
+    (funcall (nth 2 last) result nil)))
+
+(ert-deftest romacs-agent-mail-lifecycle-a-search-given-up-opens-no-view ()
+  "The answer to a call that was withdrawn, or came too late, shows nothing."
+  (dolist (end '(wanted withdrawn late))
+    (ert-info ((symbol-name end) :prefix "Call: ")
+      (romacs-agent-mail-lifecycle-tests--with-index
+        (let ((shown nil) (daemon (connect t)))
+          (cl-letf (((symbol-function 'romacs-mail-search) (lambda (query) (push query shown)))
+                    ((symbol-function 'romacs-display-buffer-beside) #'ignore))
+            (let ((call (let ((romacs-agent-mail--rpc-timeout (if (eq end 'late) 0 30)))
+                          (romacs-agent-mail-lifecycle-tests--call "mail_search" "query" "plans" "show" t))))
+              (when (eq end 'withdrawn) (funcall (nth 4 call)))
+              (romacs-agent-mail-lifecycle-tests--find daemon (car written) 7)
+              (should (equal shown (and (eq end 'wanted) '("plans")))))))))))
+
+(ert-deftest romacs-agent-mail-lifecycle-an-attachment-given-up-is-not-saved ()
+  "Withdrawn before its message comes a call asks for no part.  Withdrawn
+before the part comes it writes no file."
+  (dolist (end '(wanted no-message no-part late))
+    (ert-info ((symbol-name end) :prefix "Call: ")
+      (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+        (let* ((part (expand-file-name "part" dir)) (saved (expand-file-name "saved/plan.txt" dir))
+               (call (let ((romacs-agent-mail--rpc-timeout (if (eq end 'late) 0 30)))
+                       (romacs-agent-mail-lifecycle-tests--call "mail_attachment" "message" "a@example.org" "save_to" saved))))
+          (write-region "plan" nil part nil 'silent)
+          (when (eq end 'no-message) (funcall (nth 4 call)))
+          (romacs-agent-mail-lifecycle-tests--reply
+           "show" (romacs-mcp--object "messages" (vector (romacs-mcp--object
+                                                          "mail" "a@example.org" "digest" "d" "attachments"
+                                                          (vector (romacs-mcp--object "part" 2 "name" "plan.txt" "type" "text/plain"))))))
+          (if (memq end '(no-message late)) (should-not romacs-agent-mail-lifecycle-tests--asked)
+            (when (eq end 'no-part) (funcall (nth 4 call)))
+            (romacs-agent-mail-lifecycle-tests--reply "part" (romacs-mcp--object "path" part)))
+          (should (eq (eq end 'wanted) (file-exists-p (file-name-directory saved))))
+          (when (eq end 'wanted) (should (equal saved (gethash "path" (car (funcall (nth 1 call))))))))))))
+
 (provide 'romacs-agent-mail-lifecycle-tests)
 ;;; romacs-agent-mail-lifecycle-tests.el ends here
