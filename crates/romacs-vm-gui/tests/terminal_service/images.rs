@@ -57,6 +57,25 @@ fn same_id_under_ack_pressure_refresh_and_reattach() {
 }
 
 #[test]
+fn an_image_takes_its_cells_from_the_size_the_session_gave() {
+    let mut service = Service::new();
+    let mut given = size(80, 8);
+    let id = service.create("/bin/sh", "/", given).unwrap();
+    // 16 by 16 pixels, blank.
+    let show = b"stty -echo; printf '\\033_Gq=2,a=T,f=32,s=16,v=16;%s\\033\\' $(printf '%1366s' '' | tr ' ' A)\n";
+    for cells in [2, 8] {
+        service.resize(id, given).unwrap();
+        service.send(id, show).unwrap();
+        let batch = preview(&mut service, id);
+        let key = batch.images.uploads[0].key;
+        assert_eq!(batch.grids[0].images.iter().filter(|image| image.key == key).count(), cells);
+        service.published(id, batch.revision, true).unwrap();
+        (given.cell_width, given.cell_height) = (4, 8);
+    }
+    service.close(id).unwrap();
+}
+
+#[test]
 fn cell_only_resize_reaches_area_and_character_queries() {
     let mut service = Service::new();
     let id = service.create("/bin/sh", "/", size(80, 8)).unwrap();

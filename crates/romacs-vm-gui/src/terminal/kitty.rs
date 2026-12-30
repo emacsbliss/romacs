@@ -311,6 +311,8 @@ mod tests {
             ("a=q,i=1,f=24,s=1,v=1,m=1", INVALID),
             ("a=T,f=24,s=1,v=1,S=x", INVALID),
             ("a=t,f=24,s=1,v=1", INVALID),
+            ("a=t,i=1,i=2,f=24,s=1,v=1", INVALID),
+            ("a=t,i=5000000001,f=24,s=1,v=1", INVALID),
         ] {
             assert_eq!(action(header), Err(error), "{header}");
         }

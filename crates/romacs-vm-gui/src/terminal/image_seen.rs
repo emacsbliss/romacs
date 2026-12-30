@@ -27,7 +27,12 @@ impl Seen {
     }
 
     pub(super) fn update(&mut self, h: &mut Harness) {
-        let Some(damage) = h.capture() else { return };
+        if let Some(damage) = h.capture() {
+            self.apply(h, damage);
+        }
+    }
+
+    pub(super) fn apply(&mut self, h: &Harness, damage: Damage) {
         let damage = roundtrip(damage);
         self.alternate = h.term.mode().contains(TermMode::ALT_SCREEN);
         for grid in damage.grids.iter().filter(|grid| grid.alternate == self.alternate) {

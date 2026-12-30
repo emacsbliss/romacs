@@ -414,6 +414,9 @@ fn replacement_charges_writer_and_reader_until_each_releases_its_pixels() {
     let (_, old) = projection.apply(roundtrip(sending)).unwrap();
     assert_eq!(lock(&h.tap.shared).images.used().0, 8 << 20);
     let replacement = h.capture().unwrap();
+    // While that is on its way its image cannot make room, so it stays.
+    h.send(&everything);
+    assert!(h.replies.try_recv().unwrap().contains("E2BIG") && h.capture().is_none());
     let mut too_big = crate::terminal::wire_images::Pixels::default();
     let descriptor =
         romacs_vm::TerminalRaster { key: replacement.pixels.uploads[0].key, width: 10000, height: 4000, rgba: vec![] };

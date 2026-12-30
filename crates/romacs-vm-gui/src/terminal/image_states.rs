@@ -67,7 +67,7 @@ fn the_cursor_and_the_screen_move_as_the_modes_say() {
         let seen = Seen::of(&mut h);
         assert_eq!((seen.extent(), cursor_of(&h)), (Some(extent), cursor), "{case}");
         // Text goes on from there: one still at the edge has yet to wrap.
-        h.send("y");
+        h.send("\x1b[?7hy");
         let next = if case == "pending wrap, still" { (1, 1) } else { (cursor.0, cursor.1 + 1) };
         assert_eq!(cursor_of(&h), next, "{case}, the next character");
     }
@@ -77,10 +77,16 @@ fn the_cursor_and_the_screen_move_as_the_modes_say() {
 fn an_image_in_a_scroll_region_leaves_the_lines_around_it_alone() {
     let mut h = terminal();
     h.send(&format!("above\x1b[24;1Hbelow\x1b[2;5r\x1b[2;1H{}", block(4, 7, 9, "")));
-    let seen = Seen::of(&mut h);
+    let mut seen = Seen::of(&mut h);
     assert_eq!(seen.extent(), Some([0, 1, 4, 4]));
     assert_eq!((seen.text(0), seen.text(23), cursor_of(&h)), ("above".into(), "below".into(), (4, 4)));
     assert!(seen.history.is_empty());
+
+    // On the line below the region only the first row has a place.
+    let rows = picture(1, 3, 4, |_, y| [u8::try_from(y).unwrap(), 0, 0, 255]);
+    h.send(&format!("\x1b[24;1H{}", sent("q=2,a=T,f=32,s=1,v=3,c=4,r=3", &rows)));
+    seen.update(&mut h);
+    assert_eq!(seen.pixel(0, 460), Some([0, 0, 0, 255]));
 }
 
 #[test]
@@ -151,6 +157,30 @@ fn a_placement_never_evicts_the_image_it_shows() {
 }
 
 #[test]
+fn what_cannot_fit_beside_the_image_it_shows_takes_nothing() {
+    let mut h = terminal();
+    h.send(&format!("{}{}", blank("q=2,a=t,i=1", 5000, 5000), block(4, 2, 9, "")));
+    // Cells this large ask for a canvas of 95 MB beside a source of 100 MB.
+    lock(&h.tap.shared).cell = [40, 80];
+    let before = used(&h);
+    h.send("\x1b[H\x1b_Ga=p,i=1,c=80,r=93\x1b\\");
+    assert!(h.replies.try_recv().unwrap().contains("E2BIG"));
+    assert_eq!((used(&h), Seen::of(&mut h).extent()), (before, Some([0, 0, 4, 2])));
+}
+
+#[test]
+fn the_other_screen_gives_up_its_pictures_for_the_one_in_use() {
+    let mut h = terminal();
+    for _ in 0..12 {
+        h.send(&blank("q=2,a=T,c=1,r=1", 800, 4000));
+    }
+    h.send(&format!("\x1b[?1049h{}", blank("a=T,i=2,c=1,r=1", 800, 4000)));
+    assert!(h.replies.try_recv().unwrap().contains(";OK"));
+    h.send("\x1b[?1049l");
+    assert_eq!(Seen::of(&mut h).extent(), Some([1, 0, 11, 1]));
+}
+
+#[test]
 fn originals_nobody_shows_go_before_pictures() {
     let mut h = terminal();
     // 32 MB each as sent. No whole number of cells, so what is drawn is a
@@ -164,6 +194,15 @@ fn originals_nobody_shows_go_before_pictures() {
     h.send("\x1b_Ga=p,i=1\x1b\\\x1b_Ga=p,i=8\x1b\\");
     let replies: Vec<_> = h.replies.try_iter().collect();
     assert!(replies[0].contains("ENOENT") && replies[1].contains(";OK"), "{replies:?}");
+
+    // Beside pictures of 154 MB there is room for a canvas, not its original.
+    let mut h = terminal();
+    for _ in 0..12 {
+        h.send(&blank("q=2,a=T,c=1,r=1", 800, 4000));
+    }
+    h.send(&format!("\r\n{}", blank("q=2,a=T,i=9", 3995, 400)));
+    let seen = Seen::of(&mut h);
+    assert_eq!((seen.line(0).len(), seen.line(1).len(), used(&h).1), (12, 80, 13));
 }
 
 #[test]
@@ -185,9 +224,13 @@ fn a_repeated_placement_draws_its_canvas_once() {
     for _ in 0..3 {
         h.send("\x1b[H\x1b_Gq=2,a=p,i=5,p=1,c=8,r=3\x1b\\");
     }
-    let seen = Seen::of(&mut h);
+    let mut seen = Seen::of(&mut h);
     assert_eq!((used(&h).1, seen.rasters.len()), (2, 1));
     assert_eq!(*seen.rasters.keys().next().unwrap(), romacs_vm::TerminalImageKey(2));
+    // One that is gone has to be drawn again.
+    h.send("\x1b_Gq=2,a=d,d=i,i=5,p=1\x1b\\\x1b[H\x1b_Gq=2,a=p,i=5,p=1,c=8,r=3\x1b\\");
+    seen.update(&mut h);
+    assert_eq!(seen.extent(), Some([0, 0, 8, 3]));
 }
 
 #[test]
@@ -225,11 +268,14 @@ fn deleting_what_is_visible_takes_whole_images_with_their_history() {
 #[test]
 fn an_image_over_part_of_another_leaves_the_rest() {
     let mut h = terminal();
-    h.send(&format!("{}\x1b[2;2H{}", block(6, 4, 1, ""), block(2, 2, 2, "")));
+    h.send(&format!("{}\x1b[2;2H{}", block(6, 4, 1, ",i=1"), block(2, 2, 2, "")));
     let mut seen = Seen::of(&mut h);
     assert_eq!(seen.extent(), Some([0, 0, 6, 4]));
     assert_eq!([(5, 25), (15, 25), (35, 25)].map(|(x, y)| seen.pixel(x, y).unwrap()[0]), [1, 2, 1]);
-    // Covered for good, the first one's pixels go.
+    h.send("\x1b_Gq=2,a=d,d=I,i=1\x1b\\");
+    seen.update(&mut h);
+    assert_eq!(seen.extent(), Some([1, 1, 2, 2]));
+    // Covered for good, an image's pixels go.
     h.send(&format!("\x1b[H{}", block(6, 4, 3, "")));
     seen.update(&mut h);
     assert_eq!((seen.rasters.len(), used(&h).1), (1, 1));
@@ -252,10 +298,11 @@ fn a_window_split_and_closed_again_shows_whole_images() {
     assert_eq!((cells_by_raster(&seen), seen.extent()), (whole, Some([0, 0, 60, 4])));
 
     // An image beyond the edge has no texture, and deletion finds it.
-    h.send(&format!("\x1b[2J\x1b[1;50H{}", block(5, 1, 8, "")));
+    h.send(&format!("\x1b[2J\x1b[1;50H{}\x1b[5;1H", block(5, 1, 8, "")));
     h.dimensions(40, 24);
-    seen.update(&mut h);
-    assert!(seen.rasters.is_empty());
+    let damage = h.capture().unwrap();
+    assert!(damage.pixels.uploads.is_empty());
+    seen.apply(&h, damage);
     h.send("\x1b_Gq=2,a=d,d=a\x1b\\");
     h.dimensions(80, 24);
     seen.update(&mut h);
@@ -263,14 +310,30 @@ fn a_window_split_and_closed_again_shows_whole_images() {
 }
 
 #[test]
+fn a_line_that_wrapped_shows_its_image_once() {
+    let mut h = terminal();
+    h.send(&format!("\x1b[5;60H{}\x1b[5;76Hwraps\x1b[10;1H", block(4, 1, 9, "")));
+    h.dimensions(40, 24);
+    let mut seen = Seen::of(&mut h);
+    assert_eq!([3, 4].map(|line| seen.line(line).len()), [0, 4]);
+    // Erasing the first of its two lines parts them for good.
+    h.send("\x1b[4;1H\x1b[2K\x1b[10;1H");
+    h.dimensions(80, 24);
+    seen.update(&mut h);
+    assert_eq!(seen.extent(), Some([19, 4, 4, 1]));
+}
+
+#[test]
 fn text_that_grew_into_the_hidden_part_of_an_image_drops_it() {
     let mut h = terminal();
-    h.send(&format!("{}\x1b[1;1H", block(60, 1, 9, "")));
+    h.send(&format!("{}{}\x1b[1;1H", block(60, 1, 9, ""), block(5, 1, 8, "")));
     h.dimensions(40, 24);
     h.send(&"t".repeat(50));
     h.dimensions(80, 24);
     let seen = Seen::of(&mut h);
     assert_eq!((seen.line(0).len(), seen.text(0).trim_start().len()), (40, 10));
+    // The second image was hidden as a whole.
+    assert_eq!(used(&h).1, 1);
 }
 
 #[test]
@@ -283,6 +346,32 @@ fn a_cell_changing_size_during_an_upload_counts_for_the_image() {
     assert!(lineage.primary.is_empty());
     h.send(&sent("m=0", &pixels[3000..]));
     assert_eq!(Seen::of(&mut h).extent(), Some([0, 0, 2, 1]));
+}
+
+#[test]
+fn an_upload_ends_at_its_last_chunk() {
+    let whole = plain(1, 2, 7);
+    // viu leaves an image without an id open. Any other has a last chunk.
+    for (keys, first) in [("a=T,i=3", 8), ("a=T", 6)] {
+        let mut h = terminal();
+        h.send(&sent(&format!("{keys},f=32,s=1,v=2,m=1"), &whole[..first]));
+        h.send(&sent("m=1", &whole[first..]));
+        let mut seen = Seen::of(&mut h);
+        assert_eq!(seen.extent(), None, "{keys}");
+        h.send(&sent("m=0", &[]));
+        seen.update(&mut h);
+        assert_eq!(seen.extent(), Some([0, 0, 1, 1]), "{keys}");
+    }
+    let mut h = terminal();
+    h.send("\x1b_Ga=t,i=3,f=24,s=1,v=1,m=1;AQI=\x1b\\\x1b_Gm=0;Aw==\x1b\\");
+    assert!(h.replies.try_recv().unwrap().contains("EINVAL"));
+}
+
+#[test]
+fn an_id_shown_again_has_only_its_new_image() {
+    let mut h = terminal();
+    h.send(&format!("{}\x1b[5;1H{}", block(4, 1, 1, ",i=4"), block(4, 1, 2, ",i=4")));
+    assert_eq!(Seen::of(&mut h).extent(), Some([0, 4, 4, 1]));
 }
 
 #[test]
