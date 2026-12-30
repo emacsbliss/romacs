@@ -131,7 +131,7 @@
           (last-command-event ?\C-g)
           (this-command nil))
       (romacs-mode-menu--prefix-quit)
-      (should (eq this-command 'ignore))
+      (should (eq this-command 'keyboard-quit))
       (setq this-command nil last-command-event 'f11)
       (romacs-mode-menu--prefix-quit)
       (should-not this-command)
@@ -141,7 +141,21 @@
       (should (eq this-command 'forward-char))
       (setq this-command nil last-command-event 'f8)
       (romacs-mode-menu--prefix-quit)
-      (should (eq this-command 'ignore)))))
+      (should (eq this-command 'keyboard-quit)))))
+
+(ert-deftest romacs-mode-menu-prefix-cancel-deactivates-region ()
+  (with-temp-buffer
+    (let ((transient-mark-mode t)
+          (romacs-popup--card (list [24]))
+          (romacs-mode-menu-prefix-hints t)
+          (last-command-event ?\C-g)
+          (this-command nil))
+      (insert "selected")
+      (push-mark (point-min) t t)
+      (should (region-active-p))
+      (romacs-mode-menu--prefix-quit)
+      (condition-case nil (call-interactively this-command) (quit nil))
+      (should-not (region-active-p)))))
 
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."
