@@ -107,7 +107,7 @@ text, in the minibuffer and in a dialog, where a click asked.  So does
 (ert-deftest rmc-question-is-alone-while-its-card-shows ()
   "The card has the keys then: the prompt gives them up and gets them back,
 whatever was typed, asked in between or closed by hand."
-  (let ((map (current-global-map)) (full "Which?  a all · n none · ? help "))
+  (let ((map (current-global-map)) (full "Which?  a all\nn none · ? help "))
     (define-key map [f9] (lambda () (interactive) (insert "typed")))
     (define-key map [f10] (lambda () (interactive) (read-multiple-choice "Inner?" '((?i "in")))))
     (define-key map [f11] (lambda () (interactive)
@@ -162,23 +162,30 @@ choice the question gives it up, else keeps it, and drawn again both stay."
                 ((symbol-function 'romacs-popup-show) (lambda (&rest args) (cl-incf shown) (apply show args))))
         (should (equal (mapcar (lambda (state) (nth 3 state))
                                (nth 2 (rmc-tests--ask [?? ?z f8 ?? f8 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3\n4\n5")))
-                       (list (concat full help " not a choice") (concat full help))))
+                       (list (concat full help (rmc-tests--plain (rmc--refusal "" 99))) (concat full help))))
         (should (= shown (if (< rmc-tests--rows 0) 0 2)))))))
 
-(ert-deftest rmc-refused-key-without-room-moves-no-key ()
-  "It stands in the question's place then, in as many columns."
-  (dolist (question '("narrow-to-region is disabled. Use it?" "narrow-to-region is disabled\nUse it?"))
-    (let* ((said (rmc--question question rmc-tests--disabled '(56 9) 'keys))
-           (columns (rmc--widest (split-string said "\n"))) (refused (rmc--refuse-in said columns)))
-      (should (string-prefix-p "not a choice  " (car refused)))
-      (should-not (cdr refused))
-      (should (= (length (car refused)) (length said)))
-      (should (equal (string-search "n · y" (rmc-tests--plain (car refused))) (string-search "n · y" (rmc-tests--plain said)))))))
+(ert-deftest rmc-refused-key-always-has-room-for-its-mark ()
+  "However wide the room, on the last row, in the minibuffer and in a toast,
+which keeps its width; its words show only where they fit too."
+  (let ((mark (romacs-icon-text 'agent-failed)) forms)
+    (dolist (question '("narrow-to-region is disabled. Use it?" "ファイルを上書きしますか？"))
+      (dolist (how '(full words keys alone))
+        (cl-loop for columns from 24 to 90
+                 for said = (rmc--question question rmc-tests--disabled (list columns 9) how)
+                 for keys = (string-trim-right said) for refusal = (rmc--refusal keys columns)
+                 do (should (string-prefix-p (concat " " mark) refusal))
+                 do (should (rmc--fits-p (concat keys refusal) columns (length (split-string keys "\n"))))
+                 do (cl-pushnew (length refusal) forms)
+                 unless (eq how 'alone)
+                 do (let ((wide (rmc--widest (split-string said "\n"))))
+                      (should (= (rmc--widest (split-string (concat keys (rmc--refusal keys wide)) "\n")) wide))))))
+    (should (equal (sort forms #'<) '(2 15)))))
 
 (ert-deftest rmc-help-leaves-typed-text-and-its-undo ()
   "Undo takes back what was typed, before the card opened or while it shows,
 and after a question within; the prompt stays whole."
-  (let ((map (current-global-map)) (full (concat "Which?  a all · n none · ? help " (make-string 13 ?\s))) texts)
+  (let ((map (current-global-map)) (full (concat "Which?  a all · n none · ? help " "  ")) texts)
     (define-key map [f9] (lambda () (interactive) (insert "typed")))
     (define-key map [f10] (lambda () (interactive) (read-multiple-choice "Inner?" '((?i "in")))))
     (define-key map [f11] (lambda () (interactive) (push (rmc-tests--plain (buffer-string)) texts)))
@@ -218,7 +225,7 @@ and after a question within; the prompt stays whole."
     (unwind-protect
         (should (equal (mapcar #'cddr (nth 2 (rmc-tests--ask [?? f8 f9 f8 ?n] "Which?" rmc-tests--choices)))
                        '((("a  all   Every one of them\nn  none  Leave them as they are") "Which? ")
-                         (nil "Which?  a all · n none · ? help "))))
+                         (nil "Which?  a all\nn none · ? help "))))
       (define-key map [f9] nil))))
 
 (ert-deftest rmc-dialog-answers-its-help-keys-unopened ()
@@ -259,21 +266,23 @@ and after a question within; the prompt stays whole."
       (rmc-tests--ask [?? ?z ?n] "Use this command?" rmc-tests--disabled)
       (rmc-tests--ask [?z ?n] long rmc-tests--disabled))
     (should (equal (nreverse asked)
-                   (list bare (concat bare " not a choice") (concat long "\nn · y · SPC · ! · ? help")
-                         (concat long "\nn · y · SPC · ! · ? help not a choice"))))))
+                   (list (concat bare "  ") (concat bare (rmc-tests--plain (rmc--refusal "" 99)))
+                         ;; Beside its words the mark would make this toast wider.
+                         (concat long "\nn · y · SPC · ! · ? help  ")
+                         (concat long "\nn · y · SPC · ! · ? help" (rmc-tests--plain (rmc--refusal "" 1))))))))
 
 (ert-deftest rmc-choices-wrap-between-choices ()
   "No row ends in a dot or parts a key from its name, and the help has a mate
 where a choice leaves it one."
   (pcase-dolist (`(,columns ,rows)
-                 '((86 ("narrow-to-region is disabled. Use it?  n no · y yes · SPC once · ! enable all · ? help"))
+                 '((88 ("narrow-to-region is disabled. Use it?  n no · y yes · SPC once · ! enable all · ? help"))
                    (60 ("narrow-to-region is disabled. Use it?  n no · y yes" "SPC once · ! enable all · ? help"))
                    (78 ("narrow-to-region is disabled. Use it?  n no · y yes · SPC once" "! enable all · ? help"))
                    (38 ("narrow-to-region is disabled. Use it?" "n no · y yes · SPC once" "! enable all · ? help"))
                    (30 ("narrow-to-region is disabled." "Use it?  n no · y yes" "SPC once" "! enable all · ? help"))))
     (let ((text (rmc-tests--plain (rmc--question "narrow-to-region is disabled. Use it?"
                                                  '((?n "no") (?y "yes") (?\s "once") (?! "enable all")) (list columns 9)))))
-      (should (equal (split-string text "\n") rows)))))
+      (should (equal (split-string (string-trim-right text) "\n") rows)))))
 
 (ert-deftest rmc-question-too-long-gives-up-its-middle ()
   "Every key stands after a question no room holds, in a toast and in the
@@ -282,9 +291,8 @@ minibuffer, also after a refused key, and the help says it whole."
          (keys "  y · n · l") (question (symbol-function 'romacs-layer-question)) asked toast)
     (cl-flet ((ask (typed) (nth 2 (rmc-tests--ask typed "Outer?" rmc-tests--choices)))
               (cut-p (text) (and (string-search keys (string-replace "\n" " · " text))
-                                 (or (string-prefix-p rmc--refusal text)
-                                     (and (string-prefix-p "File project-archive" text) (string-search "…" text)
-                                          (string-search "really open?" text))))))
+                                 (string-prefix-p "File project-archive" text) (string-search "…" text)
+                                 (string-search "really open?" text))))
       (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 30)))
                 ((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 200 38)))
                 ((symbol-function 'sit-for) #'ignore)
@@ -375,7 +383,7 @@ without, and in a wide one again the names are back."
                      (lambda (text &rest args) (push (list (rmc-tests--plain text) (equal text romacs-layer--question)) said) (apply toast text args))))
             (let ((read-char-choice-use-read-key nil))
               (rmc-tests--ask (vconcat [f11 ?\C-r] inner [?\C-\M-c ?? ?n ?a]) "First?" rmc-tests--choices)))
-          (should (equal (car said) '("Outer?  a all · n none · ? help" t)))
+          (should (equal (car said) '("Outer?  a all · n none · ? help  " t)))
           (should-not romacs-layer--question))
       (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil)))))
 
@@ -385,7 +393,7 @@ without, and in a wide one again the names are back."
     (cl-letf (((symbol-function 'romacs-layer-question) (lambda (text) (push text asked) (funcall question text))))
       (rmc-tests--ask [?? ?? ?n] "Which?" rmc-tests--choices))
     (should (equal (mapcar (lambda (text) (and text (rmc-tests--plain text))) (nreverse asked))
-                   '("Which?  a all · n none · ? help" nil)))))
+                   '("Which?  a all · n none · ? help  " nil)))))
 
 (ert-deftest rmc-card-pages-have-no-empty-edge ()
   (should (equal (rmc--card-pages '("" "a" "" "b" "c" "" "" "d" "e" "") 3)
