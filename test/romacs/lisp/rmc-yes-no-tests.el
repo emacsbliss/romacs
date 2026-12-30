@@ -43,6 +43,29 @@ Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
     (should (equal (rmc-yes-no-tests--minibuffer [f8 ?y]) '(t "Take it? |y yes · n no · C-h help")))
     (should (equal (rmc-yes-no-tests--by-key [?y]) '(t "Take it?  y yes · n no · C-h help")))))
 
+;; Red when the key that leaves a recursive edit ends a question with no answer: callers fail on that,
+;; or take it for one.
+(ert-deftest rmc-question-is-not-left-without-an-answer ()
+  (let ((noninteractive nil) (rmc-tests--rows 60) (inner nil) (used nil))
+    (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'ding) #'ignore) ((symbol-function 'sit-for) #'ignore)
+              ((symbol-function 'rmc-yes-no-tests--command) (lambda () (interactive) (setq used t))))
+      (pcase-dolist (`(,answer ,key . ,question)
+                     `((t ?y y-or-n-p "Take it?")
+                       ((?y "yes") ?y read-multiple-choice "Take it?" ((?y "yes") (?n "no")))
+                       (?y ?y read-char-choice "Take it (y/n)? " (?y ?n))
+                       (yes ?y x-popup-dialog t ("Take it?" ("Yes" . yes) ("No" . no)))
+                       (nil ?n disabled-command-function rmc-yes-no-tests--command [?x])))
+        (let ((rmc-tests--asker (car question)))
+          (ert-info ((format "%s" (car question)))
+            (should (equal (car (apply #'rmc-tests--ask-wide (vector ?\C-\M-c key) (cdr question))) answer))
+            (should (eq (car (apply #'rmc-tests--ask-wide [?\C-\M-c ?\C-\]] (cdr question))) 'quit)))))
+      (should-not used)
+      ;; An edit begun in the question is left, and that alone.
+      (let ((rmc-tests--asker #'read-multiple-choice)
+            (minibuffer-setup-hook (list (lambda () (local-set-key [f9] (lambda () (interactive) (recursive-edit) (setq inner t)))))))
+        (should (equal (car (rmc-tests--ask-wide [f9 ?\C-\M-c ?\C-\M-c ?y] "Take it?" '((?y "yes") (?n "no")))) '(?y "yes")))
+        (should inner)))))
+
 ;; Red when a key that answered no longer does, or one shown does not.
 (ert-deftest rmc-yes-no-answers-by-the-keys-of-query-replace ()
   (dolist (ask '(rmc-yes-no-tests--minibuffer rmc-yes-no-tests--by-key))

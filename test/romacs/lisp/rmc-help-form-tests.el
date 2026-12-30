@@ -267,18 +267,20 @@ texts of its toast at the first key and of its card, nil for none."
   (when-let* ((card (seq-find (lambda (layer) (eq (plist-get layer :kind) 'card)) (romacs-layers))) (root (romacs-chrome-root-frame)))
     (list (romacs-layer--box (romacs-layer--frame-of (plist-get card :buffer) root)) (car (rmc--boxes root)) (car (rmc-tests--cards)))))
 
-;; Red when a question that ends without an answer lets the edit through.
+;; Red when a key ends the question without an answer, or that lets the edit through.
 (ert-deftest rmc-question-of-a-file-without-an-answer-changes-nothing ()
   (let* ((noninteractive nil) (rmc-tests--rows 60) (create-lockfiles nil) (file (make-temp-file "changed-file" nil ".txt" "tides\n"))
          (buffer (find-file-noselect file)) (edit (lambda (ask &rest args) (with-current-buffer buffer (apply ask args) (insert "X")))))
     (unwind-protect
-        (cl-letf (((symbol-function 'discard-input) #'ignore))
-          (dolist (question `((ask-user-about-supersession-threat ,file) (ask-user-about-lock ,file "moon@harbour")))
-            (dolist (key '(?\C-\M-c ?n ?q))
-              (unless (eq key (if (cddr question) ?n ?q))
-                (let ((rmc-tests--asker (lambda (&rest question) (condition-case err (apply edit question) (file-error (car err))))))
-                  (should (eq (car (apply #'rmc-tests--ask-wide (vector key) question)) (if (cddr question) 'file-locked 'file-supersession)))
-                  (should (equal (with-current-buffer buffer (buffer-string)) "tides\n")))))))
+        (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'ding) #'ignore))
+          (pcase-dolist (`(,key ,signal . ,question) `((?n file-supersession ask-user-about-supersession-threat ,file)
+                                                       (?q file-locked ask-user-about-lock ,file "moon@harbour")))
+            (pcase-let* ((rmc-tests--asker (lambda (&rest question) (condition-case err (apply edit question) (file-error (car err)))))
+                         (`(,said ,_ (,refused) ,_) (apply #'rmc-tests--ask-wide (vector ?\C-\M-c 'f8 key) question)))
+              ;; The question is still there after the key that would leave it.
+              (should (string-search "not a choice" (nth 3 refused)))
+              (should (eq said signal))
+              (should (equal (with-current-buffer buffer (buffer-string)) "tides\n")))))
       (with-current-buffer buffer (set-buffer-modified-p nil))
       (kill-buffer buffer)
       (delete-file file))))

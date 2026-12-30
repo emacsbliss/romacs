@@ -348,15 +348,23 @@ without any is left out.  A `help-form' has `help-char' before MAP."
     `(,@(seq-filter #'car `((,(funcall key ?y 'act yes) "yes") (,(funcall key ?n 'skip no) "no")))
       ,(rmc-help-choice (lambda (key) (memq (funcall run key) (list yes no))) 'cut))))
 
+(defun rmc--refuse-to-leave (map refuse depth)
+  "Have MAP do as the command REFUSE where a key would end the question unanswered.
+DEPTH is the `recursion-depth' of its minibuffer: an edit begun in there is left
+by that key as ever."
+  (define-key map [remap exit-recursive-edit]
+              (lambda () (interactive) (if (> (recursion-depth) depth) (exit-recursive-edit) (call-interactively refuse)))))
+
 (defun rmc--answer-keys (prompt choices show)
   "This minibuffer's keys, but what refuses one says so by CHOICES.
 Unless a `help-form' has it, the key of their help has SHOW say what is hidden,
 and `?' does as that key does (`rmc--asks-help-p').
-With CHOICES without names that is all, and only where PROMPT is cut."
+With CHOICES without names only that key is new, and only where PROMPT is cut."
   (let* ((map (make-sparse-keymap)) (keys (current-local-map))
          (refuse (romacs-refusing-command
                   (lambda () (interactive) (delete-minibuffer-contents) (discard-input) (rmc--refuse-key show)))))
     (set-keymap-parent map keys)
+    (rmc--refuse-to-leave map (if (rmc--nameless-p choices) #'read-char-from-minibuffer-insert-other refuse) (recursion-depth))
     (unless (rmc--nameless-p choices)
       (map-keymap (lambda (command refused)
                     (when (memq refused '(y-or-n-p-insert-other read-char-from-minibuffer-insert-other))
@@ -660,7 +668,8 @@ Those of CHOICES but \\`C-g', which quits, call ANSWER with the key.
 `help-char' and `?', where they are none, call SHOW for the help's next page.
 Another key is refused (`rmc--refuse-key')."
   (let ((map (make-sparse-keymap))
-        (help (lambda () (interactive) (funcall show t))))
+        (help (lambda () (interactive) (funcall show t)))
+        (refuse (romacs-refusing-command (lambda () (interactive) (rmc--refuse-key show)))))
     (set-keymap-parent map minibuffer-local-map)
     (define-key map (vector help-char) help)
     (define-key map [??] help)
@@ -670,8 +679,8 @@ Another key is refused (`rmc--refuse-key')."
         ;; The parent quits with the key itself.
         (when (eq key ?\e) (define-key map [escape] pick))))
     ;; Return would answer with nothing, which no caller expects.
-    (dolist (command '(self-insert-command exit-minibuffer))
-      (define-key map (vector 'remap command) (romacs-refusing-command (lambda () (interactive) (rmc--refuse-key show)))))
+    (dolist (command '(self-insert-command exit-minibuffer)) (define-key map (vector 'remap command) refuse))
+    (rmc--refuse-to-leave map refuse (1+ (recursion-depth)))
     map))
 
 (defun rmc--whole-prompt (prompt choices)
