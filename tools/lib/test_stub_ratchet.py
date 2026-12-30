@@ -6,12 +6,12 @@ replaces a private function (`--' in its name) also breaks when its module
 is reorganized. A replacement (`replacements') puts another definition in the
 function cell of a symbol the code names: `cl-letf' and `cl-letf*' of a
 `symbol-function' place with a value, `setf' and `add-function' of that place,
-`fset', `defalias' and `advice-add'. Code quoted for another Romacs counts, a
-string does not. One whose symbol is computed is `dynamic': the census counts
-it, and no check judges it.
+`fset', `defalias' and `advice-add'. Strings and quoted data are not code, a
+macro's backquoted template is. One whose symbol is computed is `dynamic': the
+census counts it, and no check judges it.
 
 A symbol belongs to the file of lisp/ that defines it (`owners', from
-tools/lib/ert_index.py), so a primitive or a test's own function belongs to
+tools/lib/ert_index.py), as a function rather than a structure or variable, so a primitive or a test's own function belongs to
 none. What a change adds since its merge-base with ROMACS_BASE (default beta)
 is counted by symbol over the ERT files it touches: a test that moves adds
 nothing. No record is kept in the tree.
@@ -50,6 +50,8 @@ MARK = re.compile(r'\bSMELL\(test-stub\):[ \t]*\S')
 DECLARE = 'declare it with `;; SMELL(test-stub): reason` in the comment lines directly above it'
 NAMING = frozenset(('fset', 'defalias', 'advice-add'))  # Their first argument is the symbol itself.
 style = lisp_functions.style
+# The definitions of a function itself. A method, structure or variable of the name is no owner before one.
+FUNCTIONS = (style.DEFINERS - {'cl-defmethod'}) | {'defalias'}
 
 
 class Stub(NamedTuple):
@@ -83,7 +85,7 @@ def cells(places):
 
 def replaced(form):
     """[(node, symbol or None)] of the function cells FORM, a list, replaces itself."""
-    how, args = style.head(form), form.kids[1:]
+    how, args = ert_index.call_head(form), form.kids[1:]
     if how in ('cl-letf', 'cl-letf*') and args:
         # A place alone only has its value put back at the end.
         return cells(binding.kids[0] for binding in args[0].kids if len(binding.kids) > 1)
@@ -94,12 +96,17 @@ def replaced(form):
     return [(form, symbol(args[0]))] if how in NAMING and len(args) > 1 else []
 
 
+def data(node):
+    """Whether NODE is quoted, and so not run where it stands."""
+    return "'" in node.prefix.replace("#'", '').rpartition(',')[2] or ert_index.call_head(node) == 'quote'
+
+
 def forms(node):
-    """The lists in NODE, itself included, in their order in the text."""
+    """The lists of code in NODE, itself included, in their order in the text."""
     pending = [node]
     while pending:
         node = pending.pop()
-        if node.kind == 'list':
+        if node.kind == 'list' and not data(node):
             yield node
             pending.extend(reversed(node.kids))
 
@@ -137,13 +144,25 @@ def private(name):
     return '--' in name
 
 
-def owners(root):
-    """{symbol: the file of lisp/, from ROOT, that defines it}, generated files aside."""
-    generated = lisp_layout.generated_files(root)
-    files = {path.relative_to(root).as_posix(): info.definitions
-             for path, info in ert_index.index_root(Path(root) / 'lisp', include_symbols=False).items()}
-    return {name.removeprefix("#'"): path for path, names in sorted(files.items(), reverse=True)
-            if path not in generated for name in names}
+def functions(text):
+    """The symbols the Lisp TEXT defines as functions."""
+    found = (ert_index.definition(how, form.kids) for top in style.read(text) for form in forms(top)
+             if (how := ert_index.call_head(form)) in FUNCTIONS)
+    return {name.removeprefix("#'") for name in found if name}
+
+
+def owners(root, names):
+    """{symbol of NAMES: the file of lisp/, from ROOT, that defines it}, generated files aside. Of
+    several files the first that defines it as a function has it, else the first."""
+    generated, places = lisp_layout.generated_files(root), {}
+    for path, info in ert_index.index_root(root / 'lisp', include_symbols=False).items():
+        if (place := path.relative_to(root).as_posix()) not in generated:
+            for name in names & {each.removeprefix("#'") for each in info.definitions}:
+                places.setdefault(name, []).append(place)
+    defined = {place: functions(lisp_functions.read_file(root / place))
+               for place in {place for files in places.values() if len(files) > 1 for place in files}}
+    return {name: min(files, key=lambda place: (name not in defined.get(place, ()), place))
+            for name, files in places.items()}
 
 
 def under(path, places):
@@ -173,15 +192,16 @@ def findings(kind, new, owner):
             for name, (n, stubs) in new.items()]
 
 
-def judged(base, tree, owner, strict=STRICT_PATHS):
-    """The findings for the Stubs TREE adds to BASE, both of the ERT files a change touches."""
-    def owned(new, wanted):
-        return {name: gain for name, gain in new.items() if name in owner and wanted(name)}
-
-    blocked = owned(added([s for s in base if under(s.path, strict)], [s for s in tree if under(s.path, strict)]),
-                    lambda name: True)
-    warned = owned(added(base, tree), lambda name: private(name) and name not in blocked)
-    return findings(STRICT, blocked, owner) + findings(WARNING, warned, owner)
+def judged(base, tree, owned, strict=STRICT_PATHS):
+    """The findings for the Stubs TREE adds to BASE, both of the ERT files a change touches. The STRICT
+    files are counted by themselves, so a replacement moved into one is new there. OWNED gives the
+    owners of a set of symbols."""
+    blocked = added([s for s in base if under(s.path, strict)], [s for s in tree if under(s.path, strict)])
+    warned = {name: gain for name, gain in added(base, tree).items() if private(name) and name not in blocked}
+    names = {*blocked, *warned}
+    owner = owned(names) if names else {}
+    return [finding for kind, new in ((STRICT, blocked), (WARNING, warned))
+            for finding in findings(kind, {name: gain for name, gain in new.items() if name in owner}, owner)]
 
 
 # The working tree and its merge-base.
@@ -201,7 +221,7 @@ def held_to_base(root, commit, strict=STRICT_PATHS):
     base, _ = read_all(lisp_functions.blobs(root, commit, TESTS, changed.__contains__))
     unread = [f'{STRICT if under(error.split(":", 1)[0], strict) else WARNING}: {error}; fix: balance the file'
               for error in errors]
-    return unread + (judged(base, tree, owners(root), strict) if added(base, tree) else [])
+    return unread + judged(base, tree, lambda names: owners(root, names), strict)
 
 
 # The census.
@@ -212,7 +232,7 @@ def census(root):
     sources = [(path.relative_to(root).as_posix(), lisp_functions.read_file(path))
                for path in (root / TESTS).rglob('*.el') if path.is_file()]
     stubs, errors = read_all(sources)
-    owner = owners(root)
+    owner = owners(root, {stub.target for stub in stubs if stub.target})
     return [(stub, owner.get(stub.target)) for stub in stubs], errors
 
 

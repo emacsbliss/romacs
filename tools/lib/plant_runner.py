@@ -10,12 +10,14 @@ A plant's outcome:
   killed        a test that ran failed an assertion
   killed_error  a test that ran failed, but only by a signalled error or a quit
   survived      the tests that ran without the plant ran again and passed
-  error_load    the plant is broken code, not a defect: no test started, or
-                they failed only by what such code signals (CODE_ERRORS)
-  invalid       no verdict: the text is missing or repeated, the planted file
-                does not read, the control failed, a suite timed out, lost
-                its host or never ran, whatever failed in the others, or other
-                tests ran than in the control
+  error_load    the plant is broken code, not a defect: every suite stopped at
+                a Lisp error it printed before its first test (LOAD_ERRORS), or
+                tests failed only by what such code signals (CODE_ERRORS)
+  invalid       no verdict: the file is behind a link, the text is missing or
+                repeated, the planted file does not read, the control failed, a
+                suite timed out, lost its host or never ran, or a suite
+                selected or skipped other tests than in the control, whatever
+                failed besides
 The first two are caught, and the table gives the error of the second to read.
 tools/plant-check is the command.
 """
@@ -33,6 +35,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_changes  # noqa: E402
 import lisp_functions  # noqa: E402
+from ert_report import PREFIX  # noqa: E402
 
 KILLED, KILLED_ERROR, SURVIVED = 'killed', 'killed_error', 'survived'
 ERROR_LOAD, INVALID = 'error_load', 'invalid'
@@ -46,6 +49,11 @@ CODE_ERRORS = re.compile(r'^\s*\((?:void-function|void-variable|invalid-function
                          re.MULTILINE)
 # What the ERT runner takes from the environment, which would change the selection.
 RUNNER_SETTINGS = ('TEST_FILES', 'MODULE', 'SELECTOR', 'ROMACS_TEST_COMPILED', 'ROMACS_TEST_STORE')
+# What a batch host prints of an error that ends the loading of a file. An error with a text of its
+# own says too little: a host that was killed may have printed as much.
+LOAD_ERRORS = re.compile(r"^(?:Symbol.s (?:function definition|value as variable) is void: |Cannot open load file: "
+                         r'|Invalid (?:function|read syntax): |Wrong (?:type argument|number of arguments): '
+                         r'|.*(?:Eager macro-expansion failure: |: line \d+ form \d+: ))', re.MULTILINE)
 WHY_LENGTH = 300
 
 
@@ -166,7 +174,7 @@ def failures(report):
 
 def unfinished(report):
     """What ended each file of REPORT that has no whole result."""
-    return '; '.join(' '.join(f'{row["file"]}: {row["reason"]} {row.get("output", "")}'.split())[:WHY_LENGTH]
+    return '; '.join(f'{row["file"]}: {row["reason"]}: {" ".join(row["output"].split())[-WHY_LENGTH:]}'
                      for row in report['files'] if row['status'] in ('incomplete', 'timeout'))
 
 
@@ -189,22 +197,32 @@ def control_problem(run):
     return f'the control failed: {why}'
 
 
+def unloaded(report):
+    """Whether every suite of REPORT stopped at a load error, with no test started."""
+    return report['completed_files'] == report['selected_files'] and all(
+        row['status'] == 'incomplete' and not row['began'] and LOAD_ERRORS.search(row['output'])
+        for row in report['files'])
+
+
+def chosen(report):
+    """What each suite of REPORT selected and skipped, which a plant may not change."""
+    return {row['file']: (row['counts']['selected'], row['counts']['skipped']) for row in report['files']}
+
+
 def judge(control, run):
     """The Verdict of RUN, a plant's, against CONTROL, the same selection's passing run."""
     if run.report is None:
         return Verdict(INVALID, f'the runner gave no report: {run.error}')
-    report, counts = run.report, run.report['counts']
+    report = run.report
     if not whole(report):
-        unloaded = counts['incomplete'] == report['selected_files'] and not counts['started']
-        return Verdict(ERROR_LOAD if unloaded else INVALID, unfinished(report) or 'some suites did not run')
+        return Verdict(ERROR_LOAD if unloaded(report) else INVALID, unfinished(report) or 'some suites did not run')
+    ran, wanted = chosen(report), chosen(control.report)
+    if ran != wanted:
+        return Verdict(INVALID, f'other tests (selected, skipped) than in the control: {ran}, not {wanted}')
     if failed := failures(report):
         return failed
     if report['exit']:
         return Verdict(INVALID, report['reason'] or f'the runner ended with {report["exit"]}')
-    ran, wanted = ({key: each['counts'][key] for key in ('selected', 'passed', 'skipped')}
-                   for each in (report, control.report))
-    if ran != wanted or not ran['passed']:
-        return Verdict(INVALID, f'other tests ran than in the control: {ran}, not {wanted}')
     return Verdict(SURVIVED)
 
 
@@ -251,10 +269,21 @@ def planted(tree, path, text):
         git(tree, 'clean', '-fdq')
 
 
+def with_logs(report):
+    """REPORT with each suite's own words as its `output', and as `began' whether it reached its tests,
+    from its log: of a host that ended early the runner's counts say nothing."""
+    def told(row):
+        lines = Path(row['log']).read_text(encoding='utf-8', errors='replace').split('\n') if 'log' in row else []
+        return {**row, 'began': any(line.startswith(PREFIX) for line in lines),
+                'output': '\n'.join(line for line in lines if not line.startswith(PREFIX))}
+
+    return {**report, 'files': [told(row) for row in report['files']]}
+
+
 def ert(binary, timeout, tree, scratch, tests):
     """The Run of the selection TESTS on TREE's Lisp, by TREE's own runner."""
     command = [sys.executable, '-B', str(tree / 'tools/test'), 'ert', '--json', '--binary', str(binary),
-               '--store', str(scratch / 'store'), '--timeout', str(timeout), *tests]
+               '--store', str(scratch / 'store'), '--logs', str(scratch / 'logs'), '--timeout', str(timeout), *tests]
     started = time.monotonic()
     process = subprocess.Popen(command, cwd=tree, env=environment(scratch / 'tmp'), stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace')
@@ -266,13 +295,16 @@ def ert(binary, timeout, tree, scratch, tests):
         raise
     seconds = time.monotonic() - started
     try:
-        return Run(json.loads(output), seconds=seconds)
+        return Run(with_logs(json.loads(output)), seconds=seconds)
     except ValueError:
         return Run(None, f'exit {process.returncode}: {said.strip()[-WHY_LENGTH:]}', seconds)
 
 
 def source(tree, path):
-    """(PATH's text in TREE, None) or (None, why it has none)."""
+    """(PATH's text in TREE, None) or (None, why it has none). A link could lead out of TREE, to a
+    file of the caller's, so none may be on the way."""
+    if (tree / path).resolve() != tree.resolve() / path:
+        return None, f'{path} is behind a symbolic link; name the file itself'
     try:
         return (tree / path).read_bytes().decode(), None
     except (OSError, UnicodeDecodeError) as error:

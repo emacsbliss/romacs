@@ -32,7 +32,7 @@ class ReplacementsTest(unittest.TestCase):
                           ('setf', "(setf x 1 (symbol-function 'a--b) #'ignore)"),
                           ('add-function', "(add-function :around (symbol-function 'a--b) #'f)"),
                           ('fset', "(fset 'a--b #'ignore)"), ('defalias', "(defalias 'a--b #'ignore)"),
-                          ('advice-add', "(eval-in-child '(advice-add 'a--b :override #'ignore))")):
+                          ('advice-add', "(add-hook 'h #'(lambda () (advice-add 'a--b :override #'ignore)))")):
             self.assertEqual([(how, 'a--b')], self.targets(text), text)
 
     def test_what_replaces_nothing_does_not_count(self):
@@ -40,6 +40,12 @@ class ReplacementsTest(unittest.TestCase):
             '"(fset \'a--b 1)" ; (fset \'a--b 1)\n'
             "(let ((was (symbol-function 'a--b))) (cl-flet ((a--b () 1)) (funcall was)))\n"
             "(cl-letf (((symbol-function 'a--b)) ((get 'a--b 'p) 1)) (setf y (symbol-function 'a--b)))"))
+
+    def test_quoted_data_is_not_run_but_a_macros_template_is(self):
+        self.assertEqual([('fset', 'c--d'), ('fset', 'e--f')], self.targets(
+            "(defconst x '(fset 'a--b #'ignore)) (lint (quote (defalias 'a--b #'skip)))\n"
+            "(pcase x (('advice-add 'a--b _) 1)) `(progn (x '(fset 'a--b 1)) (fset 'c--d ,f))\n"
+            "`(x ',(fset 'e--f #'ignore))"))
 
     def test_a_computed_symbol_is_dynamic(self):
         self.assertEqual([('fset', None), ('cl-letf', None)], self.targets(
@@ -91,6 +97,21 @@ class RatchetTest(unittest.TestCase):
         self.write(OTHER, '\n\n' + stub('mail--send'))
         (self.repo / TESTS).unlink()
         self.assertEqual([], self.found())
+
+    def test_a_file_moved_into_a_strict_path_brings_new_ones(self):
+        strict = 'test/romacs/lisp/strict/mail-tests.el'
+        self.write(strict, (self.repo / TESTS).read_text())
+        (self.repo / TESTS).unlink()
+        self.assertEqual([], self.found())
+        self.assertEqual([f'strict_test_stubs: {strict}:2'],
+                         [each[:each.index(': 1 new')] for each in self.found(['test/romacs/lisp/strict'])])
+
+    def test_the_file_that_defines_the_function_owns_it(self):
+        self.write('lisp/mail/a.el', '(cl-defstruct mail--send slot)\n(defvar mail-open nil)\n')
+        self.write('lisp/mail/b.el', "(cl-defmethod mail--send ((x string)) x)\n(defvar mail--limit 3)\n")
+        self.write('lisp/mail/z.el', "(defalias 'mail--limit #'ignore)\n")
+        self.assertEqual({'mail--send': OWNER, 'mail-open': OWNER, 'mail--limit': 'lisp/mail/z.el'},
+                         ratchet.owners(self.repo, {'mail--send', 'mail-open', 'mail--limit', 'unknown'}))
 
     def test_a_strict_path_blocks_public_ones_and_those_moved_into_it(self):
         self.write(OTHER, stub('mail-open') + stub('mail--send'))

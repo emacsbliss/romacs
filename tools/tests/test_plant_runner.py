@@ -23,7 +23,7 @@ failed = [name for name, form in (('a', '(max 1 2)'), ('b', '(list 3 3)')) if fo
 print(json.dumps(dict(
     exit=int(bool(failed)), reason=None, partial=False, selected_files=1, completed_files=1, unstarted_files=[],
     counts=dict(selected=2, started=2, passed=2 - len(failed), skipped=0, timeouts=0, incomplete=0),
-    files=[dict(file='a-tests.el', status='fail' if failed else 'pass', reason=None)],
+    files=[dict(file='a-tests.el', status='fail' if failed else 'pass', reason=None, counts=dict(selected=2, skipped=0))],
     failures=[dict(test=name, reason='  (should x)') for name in failed])))
 '''
 
@@ -32,12 +32,13 @@ def plant(original='(max 1 2)', mutated='(max 1 3)', **fields):
     return {'id': 'P1', 'file': LISP, 'original': original, 'mutated': mutated, 'tests': {'file': TESTS}, **fields}
 
 
-def ran(code=0, *, failed=(), status='pass', reason=None, output='', unstarted=(), **counts):
-    """A Run whose report is what tools/test ert --json writes."""
+def ran(code=0, *, failed=(), status='pass', reason=None, output='', began=True, unstarted=(), **counts):
+    """A Run whose report is what tools/test ert --json writes and its log says."""
     counts = {'selected': 9, 'started': 9, 'passed': 9, 'skipped': 0, 'timeouts': 0, 'incomplete': 0, **counts}
     return runner.Run({'exit': code, 'reason': None, 'counts': counts, 'partial': bool(unstarted),
                        'selected_files': 1 + len(unstarted), 'completed_files': 1, 'unstarted_files': list(unstarted),
-                       'files': [{'file': TESTS, 'status': status, 'reason': reason, 'output': output}],
+                       'files': [{'file': TESTS, 'status': status, 'reason': reason, 'output': output, 'began': began,
+                                  'counts': counts}],
                        'failures': [{'test': f't{n}', 'reason': why} for n, why in enumerate(failed)]})
 
 
@@ -52,7 +53,13 @@ CONDITIONS = {
     'error_load': ('  Symbol’s function definition is void: f\n  (void-function f)\n',
                    '  Symbol’s value as variable is void: v\n  (void-variable v)\n')}
 ASSERTED, SIGNALLED, BROKEN = (CONDITIONS[kind][0] for kind in ('killed', 'killed_error', 'error_load'))
-UNLOADED = dict(status='incomplete', reason='incomplete ERT report', selected=0, started=0, passed=0, incomplete=1)
+# A host that ended early, for which the runner counts no test whether or not one started.
+LOST = dict(status='incomplete', reason='abnormal ERT process exit', selected=0, started=0, passed=0, incomplete=1)
+# What real hosts printed whose suite could not load.
+LOAD_ERRORS = ('/w/a-tests.el: line 3 form 3: reader: end-of-file reading Lisp at byte 13\n',
+               'Eager macro-expansion failure: (error "inmacro")\n',
+               'Cannot open load file: No such file or directory, no-such-lib\n',
+               'loading\nSymbol’s function definition is void: no-such-fn\n', 'Wrong type argument: listp, 1\n')
 
 
 class JudgeTest(unittest.TestCase):
@@ -69,7 +76,6 @@ class JudgeTest(unittest.TestCase):
                 ('killed', ran(1, failed=[BROKEN, SIGNALLED, ASSERTED], status='fail', passed=6)),
                 ('killed_error', ran(1, failed=[BROKEN, SIGNALLED], status='fail', passed=7)),
                 ('survived', ran()),
-                ('error_load', ran(1, **UNLOADED)),
                 ('invalid', ran(1, status='timeout', reason='no result within 300s', started=3, passed=2, timeouts=1)),
                 ('invalid', ran(1, failed=[ASSERTED], status='timeout', reason='late', passed=2, timeouts=1)),
                 ('invalid', ran(1, failed=[ASSERTED], status='incomplete', reason='lost', passed=2, incomplete=1)),
@@ -80,14 +86,23 @@ class JudgeTest(unittest.TestCase):
                 ('invalid', runner.Run(None, 'exit 137: '))):
             self.assertEqual(wanted, self.outcome(run), run)
 
-    def test_a_plant_that_drops_or_skips_tests_did_not_survive(self):
-        self.assertEqual('invalid', self.outcome(ran(selected=8, started=8, passed=8)))
-        self.assertEqual('invalid', self.outcome(ran(passed=8, skipped=1)))
+    def test_a_host_that_ended_early_shows_a_load_error_only_before_its_first_test(self):
+        for said in LOAD_ERRORS:
+            self.assertEqual('error_load', self.outcome(ran(1, **LOST, output=said, began=False)), said)
+            self.assertEqual('invalid', self.outcome(ran(1, **LOST, output=said, began=True)), said)
+        for said in ('', 'Loading mail...\n'):    # As after (kill-emacs 17).
+            self.assertEqual('invalid', self.outcome(ran(1, **LOST, output=said, began=False)), said)
+
+    def test_a_plant_that_drops_or_skips_tests_has_no_verdict_whatever_failed(self):
+        for failed in ((), (ASSERTED,), (SIGNALLED,)):
+            code, status = (1, 'fail') if failed else (0, 'pass')
+            for counts in (dict(selected=8, started=8), dict(skipped=1)):
+                self.assertEqual('invalid', self.outcome(ran(code, failed=failed, status=status, **counts)), counts)
 
     def test_a_control_must_pass_at_least_one_test(self):
         self.assertIsNone(runner.control_problem(ran()))
         for run in (ran(1, failed=[ASSERTED], status='fail', passed=8), ran(2, selected=0, started=0, passed=0),
-                    ran(selected=9, passed=0, skipped=9), ran(1, **UNLOADED, output='built for generation 8'),
+                    ran(selected=9, passed=0, skipped=9), ran(1, **LOST, output='built for generation 8'),
                     runner.Run(None, 'exit 1: ')):
             self.assertIsNotNone(runner.control_problem(run), run)
 
@@ -148,6 +163,19 @@ class CommandTest(unittest.TestCase):
         self.assertEqual('uncommitted\n', (self.root / LISP).read_text())
         self.assertEqual(1, self.git('worktree', 'list').count('\n'))
         self.assertEqual([], list(self.scratch.iterdir()))
+
+    def test_a_plant_behind_a_link_out_of_the_worktree_is_refused(self):
+        outside = self.root.parent / 'callers'
+        outside.mkdir()
+        (outside / 'a.el').write_text(SOURCE)
+        (self.root / 'lisp/file.el').symlink_to(outside / 'a.el')
+        (self.root / 'lisp/directory').symlink_to(outside)
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'links')
+        _, told = self.check([plant(file='lisp/file.el'), plant(file='lisp/directory/a.el', id='P2')])
+        self.assertEqual(['invalid'] * 2, [row['outcome'] for row in told['plants']])
+        self.assertIn('symbolic link', told['plants'][0]['reason'])
+        self.assertEqual(SOURCE, (outside / 'a.el').read_text())
 
     def test_a_survivor_fails_the_command(self):
         done, _ = self.check([plant('(defun a', '(defun  a')])
