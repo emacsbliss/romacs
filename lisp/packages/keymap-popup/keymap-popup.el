@@ -145,10 +145,8 @@ packages that define popups.  Not applied by `keymap-popup-annotate'
   :group 'keymap-popup)
 
 (defcustom keymap-popup-default-exit-key "q"
-  "Default key to dismiss the popup.
-Used as the fallback when the popup is shown and the keymap stores
-no explicit :exit-key, for both `keymap-popup-define' and
-`keymap-popup-annotate'."
+  "Fallback when a popup has no explicit :exit-key.
+With the default q, submenus of a C-g menu also offer C-g to go back."
   :type 'key
   :group 'keymap-popup)
 
@@ -2388,15 +2386,18 @@ otherwise tears down completely."
                 (keymap-popup--refresh buf))
             (keymap-popup--teardown buf)))))))
 
-(defun keymap-popup--state-for-keymap (keymap &optional label)
-  "Derive navigation state from KEYMAP, using the parent row's LABEL
-as the title when KEYMAP has no description."
+(defun keymap-popup--state-for-keymap (keymap &optional label parent)
+  "Derive KEYMAP's state, defaulting to PARENT's row LABEL and cancel hint."
   (let ((candidates (keymap-popup--collect-descriptions keymap)))
     (keymap-popup--plist-with
      (keymap-popup--make-state
       keymap (keymap-popup--resolve-descriptions candidates keymap)
       (or (keymap-popup--meta keymap 'description) label)
       (or (keymap-popup--meta keymap 'exit-key)
+          (and (equal (plist-get parent :exit-key) "C-g")
+               (equal keymap-popup-default-exit-key "q")
+               (not (keymap-lookup keymap "C-g"))
+               (if (keymap-lookup keymap "q") "C-g" keymap-popup-cancel-with-q))
           keymap-popup-default-exit-key))
      :description-candidates candidates)))
 
@@ -2416,7 +2417,7 @@ as the title when KEYMAP has no description."
          (label (plist-get (keymap-popup-entry) :description))
          (keymap (keymap-popup--resolve-submenu-target target)))
     (when (eq buf (keymap-popup--popup-buffer))
-      (let ((child (keymap-popup--state-for-keymap keymap label))
+      (let ((child (keymap-popup--state-for-keymap keymap label parent))
             (session (keymap-popup--session-state buf)))
         (when (and (eq buf (keymap-popup--popup-buffer))
                    (eq parent (plist-get session :active)))

@@ -5,10 +5,9 @@
 ;; One row per message in reply order (`tree', doc/mail-protocol.org).
 ;; RET opens and marks it read.  Moving in the tree never fetches messages.
 ;;
-;; Filters (`l', `/', `t', `O') retain ancestors as dim context.  The
-;; daemon matches author, subject and own lines as words are typed,
-;; replacing snippets with matching lines.  Searches show every row,
-;; dim nonmatches and select the newest hit.  See lisp/mail/AGENTS.md.
+;; Filters (`l', `/', `t', `O') retain dim ancestors.  As you type, the daemon
+;; matches words in author, subject and own lines, replacing snippets with hits.
+;; Searches dim nonmatches and select the newest hit.  See lisp/mail/AGENTS.md.
 
 ;;; Code:
 
@@ -29,6 +28,7 @@
 (declare-function romacs-mail-reply "romacs-mail-send" (message &optional all))
 (declare-function romacs-mail-forward "romacs-mail-send" (message))
 (declare-function romacs-mail-search "romacs-mail-search" (query))
+
 (defvar romacs-complete-preselect)
 
 (defconst romacs-mail-tree--header-hints

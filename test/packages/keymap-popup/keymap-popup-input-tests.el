@@ -221,6 +221,28 @@
             (goto-char (point-min))
             (should (looking-at (concat (cadr step) "$")))))))))
 
+(ert-deftest keymap-popup-input-submenu-keeps-the-parent-cancel-hint ()
+  (keymap-popup-input--with-source
+    (let* ((root (make-sparse-keymap))
+           (nodes (keymap-popup-input--suffix-map #'ignore nil))
+           (copy (make-sparse-keymap))
+           (queried nil)
+           (query (lambda () (interactive) (setq queried t))))
+      (keymap-set copy "q" query)
+      (keymap-popup-attach copy (list "q" (list "Query" query)) :exit-key "C-g")
+      (keymap-popup-attach root (list "n" (list "Nodes" :keymap nodes)
+                                      "c" (list "Copy" :keymap copy))
+                           :exit-key keymap-popup-cancel-with-q)
+      (keymap-popup root)
+      (dolist (back '("q" "C-g"))
+        (execute-kbd-macro (kbd "n"))
+        (with-current-buffer (keymap-popup--popup-buffer)
+          (should (string-search "C-g  back" (buffer-string))))
+        (execute-kbd-macro (kbd back))
+        (should (eq root (keymap-popup--active-get (keymap-popup--popup-buffer) :keymap))))
+      (execute-kbd-macro (kbd "c q"))
+      (should queried))))
+
 (ert-deftest keymap-popup-input-child-binding-wins ()
   (keymap-popup-input--with-source
     (let ((child (make-sparse-keymap)) (root (make-sparse-keymap))
