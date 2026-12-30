@@ -20,7 +20,7 @@
 (require 'gnosis-db)
 (require 'gnosis-sqlite)
 (require 'gnosis-nodes-index)
-(declare-function gnosis-journal--goto-live-id "gnosis-journal")
+(declare-function gnosis-journal-live-id-file "gnosis-journal")
 (defvar gnosis-journal-file)
 (defvar gnosis-journal-templates)
 
@@ -559,7 +559,9 @@ At a heading, add TAG to heading tags.  Otherwise, add to #+FILETAGS."
 	(org-id-track-globally nil))
     (unless id (user-error "No enclosing node ID"))
     (org-with-wide-buffer
-     (org-id-goto id)
+     (goto-char (or (org-find-entry-with-id id)
+                   (user-error "No ID %s in %s" id file)))
+    (org-fold-show-context)
      (if (org-current-level)
          (org-set-tags (cl-union tags (org-get-tags nil t) :test #'string=))
        (dolist (tag tags)
@@ -580,10 +582,11 @@ At a heading, add TAG to heading tags.  Otherwise, add to #+FILETAGS."
                   source-ids))))
     (if rows
         (let ((node (gnosis-nodes--read-node "Backlink: " rows t)))
-          (gnosis-nodes-find (cadr node) (nth 2 node) (car node))
-          (when-let* ((pos (gnosis-org-link-position (car node) key)))
-            (goto-char pos)
-            (org-fold-show-context 'link-search)))
+          (org-mark-ring-push)
+          (prog1 (gnosis-nodes-find (cadr node) (nth 2 node) (car node))
+            (when-let* ((pos (gnosis-org-link-position (car node) key)))
+              (goto-char pos)
+              (org-fold-show-context 'link-search))))
       (message "No backlinks found for current node"))))
 
 (defun gnosis-nodes-get-nodes-data (&optional node-ids)
@@ -628,7 +631,9 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
       (gnosis-nodes--check-node-ownership file))
     (find-file file)
     (widen)
-    (org-id-goto id)
+    (goto-char (or (org-find-entry-with-id id)
+                   (user-error "No ID %s in %s" id file)))
+    (org-fold-show-context)
     (when-let* (((org-before-first-heading-p))
                 (title (gnosis-nodes--file-title-position)))
       (goto-char title))
@@ -640,11 +645,10 @@ Enable `gnosis-nodes-mode' and widen a resolved node or journal destination.
 If file or id are not found, use `org-open-at-point' without changing modes.
 Refuse unresolved basename ownership before visiting another file."
   (interactive)
-  (let ((file (and id (gnosis-nodes-path id))))
-    (cond (file (gnosis-nodes-visit id file))
-          ((and id (progn (require 'gnosis-journal)
-                          (gnosis-journal--goto-live-id id))))
-          (t (org-open-at-point)))))
+  (if-let* ((file (and id (or (gnosis-nodes-path id)
+                              (gnosis-journal-live-id-file id)))))
+      (gnosis-nodes-visit id file)
+    (org-open-at-point)))
 
 ;;; Minor mode
 

@@ -20,6 +20,7 @@
 (autoload 'url-unhex-string "url-util")
 (defvar gnosis-db)
 (defvar gnosis-dir)
+(declare-function gnosis-journal-live-id-file "gnosis-journal" (id))
 (declare-function gnosis-nodes-path "gnosis-nodes-index" (id))
 (declare-function org-link-set-parameters "ol" (type &rest parameters))
 (declare-function org-mark-ring-push "org" (&optional pos buffer))
@@ -115,7 +116,8 @@
 (defun romacs-link-open-id (id &optional arg)
   "Open ID in Gnosis when indexed, otherwise pass it and ARG to Org."
   (when (string-empty-p id) (user-error "Empty id link"))
-  (if-let* ((file (romacs-link-note-file id)))
+  (if-let* ((file (or (romacs-link-note-file id)
+                      (and (featurep 'gnosis-journal) (gnosis-journal-live-id-file id)))))
       (progn (org-mark-ring-push) (gnosis-nodes-visit id file))
     (org-id-open id arg)))
 

@@ -18,7 +18,7 @@
 (require 'org)
 (require 'org-element)
 (require 'subr-x)
-(require 'romacs-input)
+(autoload 'romacs-input-read-string "romacs-input-read")
 (require 'gnosis-org)
 (require 'gnosis-db)
 (require 'gnosis-sqlite)
@@ -1319,12 +1319,6 @@ Fail atomically if the source buffer or snapshot changed."
           (display-buffer (current-buffer))
           id)))))
 
-(defun gnosis-journal--id-link-at-point ()
-  "Return the Org ID of the link at point, or nil."
-  (let ((link (org-element-lineage (org-element-context) '(link) t)))
-    (when (and link (equal (org-element-property :type link) "id"))
-      (org-element-property :path link))))
-
 (defun gnosis-journal--id-links-on-line ()
   "Return ID link paths on the current line."
   (save-excursion
@@ -1405,8 +1399,8 @@ Signal if ID appears more than once, including within one file."
           (cl-pushnew buf buffers :test #'eq))))
     (nreverse buffers)))
 
-(defun gnosis-journal--live-id-location (id)
-  "Return (BUFFER POSITION) for ID in a live journal buffer, or nil.
+(defun gnosis-journal-live-id-file (id)
+  "Return the file of ID in a live journal buffer, or nil.
 Do not visit or decrypt unopened files."
   (catch 'found
     (dolist (buf (gnosis-journal--live-journal-buffers))
@@ -1419,25 +1413,8 @@ Do not visit or decrypt unopened files."
                 (cond ((cdr positions)
                        (user-error "Duplicate journal ID %s" id))
                       (positions
-                       (throw 'found (list buf (car positions)))))))))))
+                       (throw 'found (buffer-file-name buf))))))))))
     nil))
-
-(defun gnosis-journal--goto-live-id (id)
-  "Visit ID in a live journal buffer.  Return non-nil if found.
-Widen and keep that view so a narrowed target remains current."
-  (when-let* ((loc (gnosis-journal--live-id-location id)))
-    (pop-to-buffer (car loc))
-    (widen)
-    (goto-char (cadr loc))
-    (gnosis-nodes-mode 1)
-    t))
-
-(defun gnosis-journal--open-live-id ()
-  "Follow a journal ID at point from a live journal buffer.
-Return non-nil when this function handled the link.  Do not open
-unvisited journal files."
-  (when-let* ((id (gnosis-journal--id-link-at-point)))
-    (gnosis-journal--goto-live-id id)))
 
 (defun gnosis-journal--open-task-id ()
   "Follow an ID link through configured task files.
@@ -1459,7 +1436,6 @@ the current buffer is still a journal file."
               #'gnosis-journal--open-task-id nil t)))
 
 (add-hook 'org-mode-hook #'gnosis-journal--setup-buffer)
-(add-hook 'org-open-at-point-functions #'gnosis-journal--open-live-id)
 
 ;;;###autoload
 (defun gnosis-journal-complete-task ()
