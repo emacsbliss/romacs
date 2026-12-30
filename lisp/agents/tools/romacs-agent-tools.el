@@ -442,7 +442,7 @@ result. Talk to a running task with romacs_task_send; romacs_task_list finds you
 limit, limit.resets when; completed once nothing remains; failed (failureReason when the provider said why); cancelled), provider, model, turns, cost and its last result \
 (result:false for length only, resultId and resultOffset=nextResultOffset to continue a large result): the \
 tools that act on a task answer only its length (resultChars). Cite with link. What it does now: stateKey (as its chat shows it: working, waiting, \
-watching, limited, approval, question, completed, failed, idle...), activity, activeTool (its running turn's tool), turnStartedAt, \
+watching, limited, approval, question, completed, failed, idle...), activity, activeTool (its running turn's tool), turnStartedAt, turnConfirmed (true once acknowledged, false while awaiting acknowledgment, null when inactive or unknown), \
 lastActivityAt, watchUnit, contextUsed of contextWindow, and workers: its delegated threads (taskId) and its harness's own subagents and \
 commands, each with kind, title, state and stateKey. sentMessages: your messages to it, waiting ones first, each {messageId, messageNumber, \
 state (queued, delivered, superseded by a replace, dropped, replied), turn (its turn that took it), replyId}. Sent numbered messages by its \
@@ -504,7 +504,7 @@ The recipient reads a <romacs-message> naming you, and \
 answers as its last line says: your own task by its turn's reply when that wakes you (wake end or all), else by romacs_task_reply; inReplyTo links this one to a message it answers. An idle task gets \
 it at once; one whose harness ended is resumed for it. mode auto (default); queue (or steer false: wait for the next turn; all waiting go together, the newest superseding the rest where they conflict); replace: in place of your messages still waiting for it; \
 interrupt: its turn cut short, then this first. A task's next turn end wakes its parent with its reply by its wake rule. Continue independent work, do not poll. Answers the messageId (and messageNumber: a parent's messages to its task are numbered 1, 2, 3..., the task sees each, and \
-results and wakes name the last they had), its delivery (steered into the running turn, interrupting it, queued behind it, or sent as its next turn now: a steer no turn can take is queued or sent) and the task's short record \
+results and wakes name the last they had), its delivery (steered into the running turn, interrupting it, queued behind it, or sent as its next turn now: a steer no turn can take is queued or sent), deliveryReason when an interrupt queues instead, and the task's short record \
 (taskId, status, title, provider, model, next, resultChars, lastMessageRead, unreadMessages, queued), never its last result: romacs_task_status reads that."
  (romacs-mcp--object
   "type" "object"

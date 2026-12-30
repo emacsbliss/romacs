@@ -159,6 +159,44 @@ the replay has finished."
   (and (memq (romacs-agent-state session) '(ended unstarted))
        (or (not attached) (romacs-agent-caught-up session))))
 
+(defun romacs-agent--after-stop (session function &rest args)
+  "Run FUNCTION on SESSION and ARGS after a stop, reporting a refused resume.
+The original caller has returned, so the error belongs on SESSION."
+  (condition-case err (apply function session args)
+    (user-error (romacs-agent--raise session (list :type 'error :text (error-message-string err))))))
+
+(defun romacs-agent--detached-turn-p (session)
+  "Whether SESSION's supervisor still has a turn open.
+An approval can outlive its turn.  A new supervisor reports a null
+turnSeq until its first turn.  Only older reports omit the key."
+  (let* ((status (romacs-agent--read-status session))
+         (state (and status (gethash "state" status)))
+         (turn (if status (gethash "turnSeq" status :missing) :missing))
+         (done (and status (gethash "doneSeq" status)))
+         (completed (max (romacs-agent-completed-seq session) (if (integerp done) done 0))))
+    (and (not (member state '("exited" "unstarted")))
+         (cond ((integerp turn) (> turn completed))
+               ((eq turn :missing)
+                (or (equal state "running") (> (or (romacs-agent-input-seq session) 0) completed)))))))
+
+(defun romacs-agent--live-message-turn-p (session)
+  "Whether SESSION can take a message while its current turn finishes."
+  (let ((attached (process-live-p (romacs-agent-connection session))))
+    (and (not (romacs-agent--records-ended-p session attached))
+         (if (eq (romacs-agent-state session) 'detached)
+             (romacs-agent--detached-turn-p session)
+           (romacs-agent--turn-under-way-p session))
+         (or attached (when-let* ((socket (romacs-agent-host-socket session)))
+                        (romacs-agent--listening-p socket))))))
+
+(defun romacs-agent--check-message-worktree (session)
+  "Check SESSION's worktree before admitting a message for a new run."
+  (when (and (plist-get (romacs-agent-options session) :worktree)
+             (not (eq (romacs-agent-state session) 'starting))
+             (romacs-agent--cwd-gone-p session)
+             (not (romacs-agent--live-message-turn-p session)))
+    (romacs-agent--check-worktree-cwd session)))
+
 (defun romacs-agent--check-message-run (session attached)
   "Refuse a message to SESSION if its records say its harness ended.
 When ATTACHED, let the replay finish before deciding."
