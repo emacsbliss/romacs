@@ -40,8 +40,9 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
                    (field (+ (* 4 (romacs-ui-space 'l)) (let ((line-spacing nil)) (default-line-height))))
                    (`(,rows ,lines ,excess) (library-ui-pick--layout (window-body-height nil t) field height))
                    (first (+ (point-min) head))
+                   (margin (and (> rows 1) (eq this-command 'library-ui-pick-previous)))
                    (top (and (romacs-list-row)
-                             (min (pos-bol (if (> rows 1) 0 1))
+                             (min (pos-bol (if margin 0 1))
                                   (max (window-start) (pos-bol (- 2 rows))))))
                    (scrolled (and top (> top first) top))
                    (after (and top (save-excursion (goto-char (or scrolled first)) (forward-line rows) (point)))))
@@ -115,6 +116,8 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
   (interactive nil minibuffer-mode)
   (library-ui-pick--act nil))
 
+(put 'library-ui-pick-accept :advertised-binding (kbd "RET"))
+
 (defun library-ui-pick-cancel ()
   "Cancel the picker."
   (interactive nil minibuffer-mode)
@@ -132,7 +135,7 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
               ((eq (posn-window (event-start event))
                    (buffer-local-value 'library-ui-pick--window (window-buffer active)))))
     (select-window active)
-    (library-ui-pick--act (* (if (eq (event-basic-type event) 'wheel-up) -3 3) (event-line-count event)))))
+    (library-ui-pick--act (romacs-floater-wheel-lines event))))
 
 (defun library-ui-pick-click (event)
   "Select on press, then choose on release over the same result in EVENT."
@@ -154,7 +157,8 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
 (defvar-keymap library-ui-pick--map
   "C-n" #'library-ui-pick-next "<down>" #'library-ui-pick-next
   "C-p" #'library-ui-pick-previous "<up>" #'library-ui-pick-previous
-  "RET" #'library-ui-pick-accept "M-RET" #'library-ui-pick-place "M-j" #'library-ui-pick-accept
+  "RET" #'library-ui-pick-accept "M-RET" #'library-ui-pick-place
+  "C-j" #'library-ui-pick-accept "M-j" #'library-ui-pick-accept
   "TAB" #'library-ui-pick-complete "<escape>" #'library-ui-pick-cancel)
 
 (defun library-ui-pick--keys ()
@@ -167,7 +171,9 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
          (actions (append (and item '((library-ui-pick-accept . "insert")))
                           '((library-ui-pick-cancel . "cancel"))))
          (move (and item '(((library-ui-pick-next library-ui-pick-previous) . "move"))))
-         (complete '((library-ui-pick-complete . "complete")))
+         (complete (and (or (and (eq last-command 'library-ui-pick-complete) library-ui-pick--cycle)
+                            (nth 3 library-ui-search--asked))
+                        '((library-ui-pick-complete . "complete"))))
          (saved (and place `((library-ui-pick-place . ,(concat "insert at " place)))))
          (room (and saved (- (with-current-buffer (window-buffer window) (library-ui-width)) 2))))
     ;; Give the place precedence without changing the order of the hints.
@@ -214,6 +220,8 @@ HEIGHT is the pitch of a row.  Leave at least one row for the selection."
   (dolist (times '("" "double-" "triple-"))
     (dolist (direction '("wheel-up" "wheel-down"))
       (local-set-key (vector (intern (concat times direction))) #'library-ui-pick-wheel)))
+  (setq-local minor-mode-overriding-map-alist
+              (cons (cons 'pixel-scroll-precision-mode (current-local-map)) minor-mode-overriding-map-alist))
   (add-hook 'romacs-list-highlight-hook #'library-ui-pick--scroll 90 t)
   (add-hook 'window-size-change-functions #'library-ui-pick--scroll 90 t)
   (library-ui--look-first)

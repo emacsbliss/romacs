@@ -121,22 +121,37 @@ def library_picker(engine):
       (org-mode)
       (setq library-sources nil library-database (expand-file-name "books.sqlite" user-emacs-directory))
       (dotimes (i 48) (library-add (format "demo:%d" i) (format "Book %02d" i) :type 'book))
+      (pixel-scroll-precision-mode 1)
+      (setq mouse-wheel-scroll-amount '(2))
       (defun wheel-live-picker ()
         (when-let* ((w (get-buffer-window " *Pick from Library*" t)))
           (with-selected-window w
             (when-let* ((row (library-ui-results-item)) (pos (posn-at-point)))
-              (let ((y (+ (cadr (window-edges w t nil t)) (cdr (posn-x-y pos)) 5)))
-                (list (plist-get row :title) (frame-edges (window-frame w)) y
-                      (window-default-line-height)))))))
+              (list (plist-get row :title) (frame-edges (window-frame w))
+                    (+ (cadr (window-edges w t nil t)) (cdr (posn-x-y pos)) 5)
+                    (save-excursion (goto-char (window-start w)) (plist-get (library-ui-results-item) :title)))))))
       t)""")
 
     def state():
         return engine.ask("(wheel-live-picker)")
 
-    engine.keys(("-M", "ctrl", "-k", "c", "-k", "l", "-m", "ctrl", "library:", "-k", "Return"))
-    parity_live.wait(state, 5, "Library drawer")
-    engine.keys(("-M", "ctrl", *(["-k", "n"] * 28), "-m", "ctrl"))
-    parity_live.wait(lambda: (state() or [None])[0] == "Book 28", 5, "scroll past the edge")
+    def open_picker():
+        engine.keys(("-M", "ctrl", "-k", "c", "-k", "l", "-m", "ctrl", "library:", "-k", "Return"))
+        return parity_live.wait(state, 5, "Library drawer")
+
+    def scroll():
+        engine.keys(("-M", "ctrl", *(["-k", "n"] * 28), "-m", "ctrl"))
+        parity_live.wait(lambda: (state() or [None])[0] == "Book 28", 5, "scroll past the edge")
+
+    def inside():
+        _, (left, _, right, _), _, _ = state()
+        field = engine.ask("(frame-edges romacs-complete--layer)")
+        return right > 1800 and left <= field[0] < field[2] <= right
+
+    engine.randr(1920, 1080)
+    _, _, first_y, _ = open_picker()
+    parity_live.wait(inside, 5, "input inside the drawer on a wide frame")
+    scroll()
     size = 830, 500
     engine.randr(*size)
 
@@ -146,24 +161,32 @@ def library_picker(engine):
             if right <= size[0] and top + y < bottom <= size[1]:
                 return row
 
-    title, (left, top, _, _), y, height = parity_live.wait(resized, 5, "drawer and selection fit")
+    title, (left, top, _, _), y, _ = parity_live.wait(resized, 5, "drawer and selection fit")
     assert title == "Book 28", title
     pointer = Pointer(engine.env)
-    try:
+
+    def point_at(y):
         pointer.move(left + 100, top + y, size)
-        parity_live.wait(lambda: pointer_position(engine) == (100, y), 5, "wheel over list")
-        pointer.wheel(1)
-        parity_live.wait(lambda: state()[0] == "Book 31", 5, "wheel moves the selection")
-        # Click one row above the new selection.
-        y = state()[2] - height
-        pointer.move(left + 100, top + y, size)
-        parity_live.wait(lambda: pointer_position(engine) == (100, y), 5, "pointer on previous row")
+        parity_live.wait(lambda: pointer_position(engine) == (100, y), 5, "pointer on row")
+
+    def click(y, book):
+        point_at(y)
         pointer.button(True)
-        parity_live.wait(lambda: state()[0] == "Book 30", 5, "press selects")
+        parity_live.wait(lambda: state()[0] == book, 5, "press selects")
         pointer.button(False)
         parity_live.wait(lambda: engine.ask("(zerop (minibuffer-depth))"), 5, "click inserts")
         text = engine.ask('(with-current-buffer "Atlas.org" (buffer-substring-no-properties (point-min) (point-max)))')
-        assert text.startswith("[[library:") and text.endswith("][Book 30]]"), text
+        assert text.startswith("[[library:") and text.endswith(f"][{book}]]"), text
+
+    try:
+        point_at(y)
+        pointer.wheel(1)
+        parity_live.wait(lambda: state()[0] == "Book 30", 5, "precision mode respects the wheel step")
+        click(first_y, state()[3])
+        engine.ask('(with-current-buffer "Atlas.org" (erase-buffer) t)')
+        open_picker()
+        scroll()
+        click(state()[2], "Book 28")
     finally:
         pointer.sock.close()
 
