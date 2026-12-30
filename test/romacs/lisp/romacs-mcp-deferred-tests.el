@@ -134,9 +134,11 @@
 (defun romacs-mcp-deferred-tests--with (function)
   "Call FUNCTION with a live peer and no other deferred request or timer.
 What it starts goes in timer lists of its own, dropped with its bindings:
-nothing in it waits, so no timer of the session comes due meanwhile."
+nothing in it waits, so no timer of the session comes due meanwhile.
+The peer has no buffer: its end would be written there, an edit that
+starts the session's undo timer in those lists."
   (let* ((timer-list nil) (timer-idle-list nil)
-         (peer (make-pipe-process :name "deferred" :noquery t))
+         (peer (make-pipe-process :name "deferred" :buffer nil :noquery t))
          (romacs-mcp--peers (list peer)) (romacs-mcp--active nil) (romacs-mcp--queue nil)
          (romacs-mcp--subscriptions nil) (romacs-mcp-peer-close-functions nil)
          (romacs-mcp--queued (make-hash-table :test #'equal))
@@ -162,30 +164,54 @@ nothing in it waits, so no timer of the session comes due meanwhile."
   (cancel-timer timer)
   (funcall (timer--function timer)))
 
+(defun romacs-mcp-deferred-tests--session ()
+  "What these tests could disturb in the session that runs them."
+  (list (copy-sequence timer-list) (copy-sequence timer-idle-list)
+        romacs-mcp--deferred-timer romacs-mcp--deferred-alarm undo-auto-current-boundary-timer
+        (process-list) (buffer-list)
+        (when-let* ((buffer (get-buffer "deferred")))
+          (with-current-buffer buffer
+            (list (buffer-string) (buffer-modified-p) (buffer-modified-tick))))))
+
+(defun romacs-mcp-deferred-tests--session-buffer (modified)
+  "Return a new buffer with undo, named as the peer, MODIFIED or not."
+  (with-current-buffer (generate-new-buffer "deferred")
+    ;; This edit is not to start the undo timer.
+    (buffer-disable-undo)
+    (insert "notes")
+    (buffer-enable-undo)
+    (set-buffer-modified-p modified)
+    (current-buffer)))
+
+(defun romacs-mcp-deferred-tests--use-fixture ()
+  "Defer, wake and poll in the fixture, and leave requests and a wake in it."
+  (romacs-mcp-deferred-tests--with
+   (lambda (peer)
+     (romacs-mcp-deferred-tests--defer peer 1 #'ignore nil)
+     (romacs-mcp-deferred-tests--defer peer 2 #'ignore (+ (float-time) 600))
+     (romacs-mcp-deferred-wake)
+     (mapc #'romacs-mcp-deferred-tests--fire (romacs-mcp-deferred-tests--wakes))
+     (romacs-mcp-deferred-wake))))
+
 (ert-deftest romacs-mcp-deferred-tests-leave-the-session-its-timers ()
-  "In a session with deferred requests of its own, the tests' passes and
-wakes cancel none of its timers and leave it none of theirs."
-  (let* ((noninteractive nil)
-         (clock (run-at-time 600 600 #'romacs-mcp--poll-clocked))
-         (alarm (run-at-time 600 nil #'romacs-mcp--poll-woken))
-         (idle (run-with-idle-timer 600 nil #'romacs-mcp--poll-woken))
-         (romacs-mcp--deferred-timer clock) (romacs-mcp--deferred-alarm alarm)
-         (timers (copy-sequence timer-list)) (idle-timers (copy-sequence timer-idle-list)))
-    (unwind-protect
-        (progn
-          (romacs-mcp-deferred-tests--with
-           (lambda (peer)
-             (romacs-mcp-deferred-tests--defer peer 1 #'ignore nil)
-             (romacs-mcp-deferred-tests--defer peer 2 #'ignore (+ (float-time) 600))
-             (romacs-mcp-deferred-wake)
-             (mapc #'romacs-mcp-deferred-tests--fire (romacs-mcp-deferred-tests--wakes))
-             (romacs-mcp-deferred-wake)))
-          (should (and (= (length timers) (length timer-list)) (cl-every #'eq timers timer-list)))
-          (should (and (= (length idle-timers) (length timer-idle-list))
-                       (cl-every #'eq idle-timers timer-idle-list)))
-          (should (eq clock romacs-mcp--deferred-timer))
-          (should (eq alarm romacs-mcp--deferred-alarm)))
-      (mapc #'cancel-timer (list clock alarm idle)))))
+  "In a session with deferred requests of its own, the fixture changes no
+timer and no buffer, whether an undo boundary is due there or not."
+  (pcase-dolist (`(,buffer ,undo-due) '((nil nil) (nil t) (saved nil) (saved t) (edited nil) (edited t)))
+    (let* ((noninteractive nil)
+           (clock (run-at-time 600 600 #'romacs-mcp--poll-clocked))
+           (alarm (run-at-time 600 nil #'romacs-mcp--poll-woken))
+           (idle (run-with-idle-timer 600 nil #'romacs-mcp--poll-woken))
+           (undo (and undo-due (run-at-time 600 nil #'ignore)))
+           (romacs-mcp--deferred-timer clock) (romacs-mcp--deferred-alarm alarm)
+           (undo-auto-current-boundary-timer undo)
+           (own (and buffer (romacs-mcp-deferred-tests--session-buffer (eq buffer 'edited))))
+           (before (romacs-mcp-deferred-tests--session)))
+      (unwind-protect
+          (ert-info ((format "buffer %s, undo timer %s" buffer undo-due))
+            (romacs-mcp-deferred-tests--use-fixture)
+            (should (equal before (romacs-mcp-deferred-tests--session))))
+        (mapc #'cancel-timer (delq nil (list clock alarm idle undo)))
+        (when own (kill-buffer own))))))
 
 (ert-deftest romacs-mcp-deferred-a-wake-in-a-woken-pass-gets-its-own ()
   "A poll that wakes the others is not lost to the pass it runs in: a
