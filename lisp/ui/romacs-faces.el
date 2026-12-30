@@ -87,6 +87,15 @@ orderless's).")
   "Face of a completing prompt's label and count in the panel: the input
 is what the panel shows first.")
 
+(defun romacs-faces-copy-remapping (entry)
+  "Copy ENTRY for the in-place edits of `face-remap-add-relative'.
+Keep a bare property list together as one face and preserve the identity
+of individual specs so existing remapping cookies still work."
+  (let ((specs (cdr entry)))
+    (cons (car entry) (cond ((atom specs) specs)
+                            ((keywordp (car specs)) (list specs))
+                            (t (copy-sequence specs))))))
+
 (defun romacs-faces-derive (face attributes)
   "Make ATTRIBUTES, those with a value, FACE's default spec when that changed.
 Without any, FACE keeps the spec it has.  A theme's spec for FACE still

@@ -622,6 +622,35 @@ and under it, and over its rows and under them."
           (romacs-complete-placement-tests--placed 3)
           (should-not (alist-get 'romacs-layer-ground parameters)))))))
 
+(ert-deftest romacs-complete-prompts-leave-default-faces-alone ()
+  (let ((saved (default-value 'face-remapping-alist))
+        (on romacs-complete-mode) (executing-kbd-macro t)
+        (expected '((default (:height 1.2)))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+          (romacs-complete-mode 1)
+          (setq-default face-remapping-alist (copy-tree expected))
+          (dolist (key '(?\r ?\C-g ?\r))
+            (let ((unread-command-events (list key)))
+              (condition-case nil (completing-read "Pick: " '("one" "two")) (quit nil))))
+          (should (equal (default-value 'face-remapping-alist) expected)))
+      (setq-default face-remapping-alist saved)
+      (unless on (romacs-complete-mode -1)))))
+
+(ert-deftest romacs-complete-input-keeps-a-hook-s-height ()
+  (let ((on romacs-complete-mode) (executing-kbd-macro t) (unread-command-events (list ?\r))
+        (minibuffer-mode-hook (list (lambda () (setq-local face-remapping-alist (list (list 'default :height 1.4))))))
+        seen)
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+          (romacs-complete-mode 1)
+          (minibuffer-with-setup-hook
+              (:append (lambda () (setq seen (copy-tree (alist-get 'default face-remapping-alist)))))
+            (completing-read "Pick: " '("one" "two")))
+          (should (member '(:height 1.4) seen))
+          (should (memq 'romacs-complete-name seen)))
+      (unless on (romacs-complete-mode -1)))))
+
 ;; Defect: under a field typed in large, as over a zoomed page, the candidates are
 ;; of the frame's size, or are cut as their rows are counted so; or the next
 ;; prompt's are large too.

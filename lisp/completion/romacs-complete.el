@@ -236,7 +236,8 @@ Under another prompt the minibuffer refreshes once that is left."
       (push (if (local-variable-p variable) (cons variable (symbol-value variable)) variable)
             romacs-complete--reader-locals)
       (set (make-local-variable variable) value))
-    (setq-local romacs-complete--reader-map (current-local-map)
+    (setq-local face-remapping-alist (mapcar #'romacs-faces-copy-remapping face-remapping-alist)
+                romacs-complete--reader-map (current-local-map)
                 romacs-complete--input-face (face-remap-add-relative 'default 'romacs-complete-name)
                 romacs-complete--input t
                 romacs-complete--file-preview romacs-complete-file-preview
