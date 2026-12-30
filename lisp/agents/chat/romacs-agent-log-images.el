@@ -69,10 +69,10 @@ angle brackets, or else in group 2.  Its label is as
 
 (defun romacs-agent-log-images-linkable-p (file)
   "Whether a link can hold FILE's name as it is, for whoever reads it as
-Markdown (CommonMark): an angle bracket or a line's end would end it, and a
+Markdown (CommonMark): an angle bracket or control can end it, and a
 backslash before punctuation, or what reads as a character's entity, stands
 for something else."
-  (not (string-match-p "[<>\n\r]\\|\\\\\\(?:[!-/:-@[-`{-~]\\|\\'\\)\\|&\\(?:#[xX]?\\)?[[:alnum:]]+;" (expand-file-name file))))
+  (not (string-match-p "[<>\000-\010\012-\037\177]\\|\\\\\\(?:[!-/:-@[-`{-~]\\|\\'\\)\\|&\\(?:#[xX]?\\)?[[:alnum:]]+;" (expand-file-name file))))
 
 (defun romacs-agent-log-images--code (text)
   "Where TEXT holds code, as Romacs's Markdown parses it (CommonMark):
@@ -296,8 +296,9 @@ link to FILE, whose name it is.  In its box is a column on each side of it:
 the cursor stands in the first.  LIT is that box's."
   (let ((face (if lit 'romacs-input-mark-ink 'romacs-input-key)))
     (concat "\u00a0" (if number (romacs-agent-log-images--label (number-to-string number) face)
-                       (romacs-agent-log-images--label (romacs-truncate-middle (file-name-nondirectory (directory-file-name file)) 32)
-                                                       face (romacs-agent-log-images--file-icon file)))
+                       (let ((name (file-name-nondirectory (directory-file-name file))))
+                         (romacs-agent-log-images--label (romacs-truncate-middle (if (equal name "") file name) 32)
+                                                         face (romacs-agent-log-images--file-icon file))))
             "\u00a0")))
 
 (defun romacs-agent-log-images--mark-overlay (mark)

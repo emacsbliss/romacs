@@ -110,7 +110,8 @@ text carries."
   "The marks of the composer's links to files that are no attachments."
   ;; Few drafts have one, and the links are parsed for them once more.
   (when (string-search "[file](" (buffer-substring-no-properties romacs-agent-log--input (point-max)))
-    (romacs-agent-log-images-links nil romacs-agent-log--input (point-max) t)))
+    (mapcar (lambda (link) (append link '(nil)))
+            (romacs-agent-log-images-links nil romacs-agent-log--input (point-max) t))))
 
 (declare-function romacs-agent-log-links-local-file "romacs-agent-log-links" (pos))
 

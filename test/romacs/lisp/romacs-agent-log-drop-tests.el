@@ -95,6 +95,25 @@ composer opened, `sent' the texts submitted and `told' what the user was."
             (should (equal sent (list (format "Compare [image](%sa.png)" dir))))
             (should (romacs-agent-log-drop-tests--says-p (car sent) (romacs-agent-log-drop-tests--wire session (car sent))))))))))
 
+(ert-deftest romacs-agent-log-drop-typing-keeps-the-file-mark-and-tray ()
+  (romacs-agent-log-drop-tests--with 'codex t
+    (romacs-agent-log-drop-tests--drop dir "notes.txt")
+    (with-current-buffer (romacs-agent-log--draft-buffer)
+      (let ((mark (car romacs-agent-log-images--composer)) (updates 0))
+        (should (overlayp mark))
+        (cl-letf (((symbol-function 'romacs-attach-set-items) (lambda (_) (cl-incf updates))))
+          (goto-char (point-max))
+          (insert "read it")
+          (romacs-agent-log-attach-sync))
+        (should (eq mark (car romacs-agent-log-images--composer)))
+        (should (zerop updates))))))
+
+(ert-deftest romacs-agent-log-drop-root-has-a-name ()
+  (romacs-agent-log-drop-tests--with 'codex t
+    (funcall #'romacs-drop-files `(romacs-drop-files (,(selected-window) nil (0 . 0) 0) ,chat ("/") nil))
+    (with-current-buffer (romacs-agent-log--draft-buffer)
+      (should (string-search "/" (overlay-get (car romacs-agent-log-images--composer) 'display))))))
+
 (ert-deftest romacs-agent-log-drop-adds-to-a-queued-message-being-edited ()
   (dolist (floating '(t nil))
     (romacs-agent-log-drop-tests--with 'claude floating
@@ -134,7 +153,7 @@ composer opened, `sent' the texts submitted and `told' what the user was."
 (ert-deftest romacs-agent-log-drop-links-no-name-a-link-cannot-hold ()
   "The rest is linked, the user told, and an empty draft stays unopened."
   (romacs-agent-log-drop-tests--with 'claude t
-    (romacs-agent-log-drop-tests--drop dir "<b>.png" "two\nlines" "a\\_b.txt" "end\\")
+    (romacs-agent-log-drop-tests--drop dir "<b>.png" "a\001b" "a\177b" "two\nlines" "a\\_b.txt" "end\\")
     (should (equal (list (romacs-agent-log--draft-raw) opened (length told)) '("" 0 1)))
     (romacs-agent-log-drop-tests--drop dir "a>.txt" "[c].png")
     (should (equal (romacs-agent-log--draft-raw) (format "[image](%s[c].png) " dir)))
