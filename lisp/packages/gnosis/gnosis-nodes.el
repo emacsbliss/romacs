@@ -13,6 +13,7 @@
 
 ;;; Code:
 
+(require 'romacs-link-commands)
 (require 'cl-lib)
 (require 'org)
 (require 'org-element)
@@ -567,25 +568,9 @@ At a heading, add TAG to heading tags.  Otherwise, add to #+FILETAGS."
 
 ;;;###autoload
 (defun gnosis-nodes-visit-backlinks ()
-  "Visit backlinks for current node."
+  "Visit a note or card linking here."
   (interactive)
-  (gnosis-nodes-refresh)
-  (let* ((id (gnosis-org-get-id))
-         (key (and id (romacs-link-node-key id)))
-         (source-ids (and key (gnosis-nodes-select 'source 'node-links `(= dest ,key) t)))
-	 (rows (when source-ids
-                 (gnosis-sqlite-select-batch
-                  (gnosis--ensure-db)
-                  "SELECT id, title, file, tags FROM nodes WHERE id IN (%s)"
-                  source-ids))))
-    (if rows
-        (let ((node (gnosis-nodes--read-node "Backlink: " rows t)))
-          (org-mark-ring-push)
-          (prog1 (gnosis-nodes-find (cadr node) (nth 2 node) (car node))
-            (when-let* ((pos (gnosis-org-link-position (car node) key)))
-              (goto-char pos)
-              (org-fold-show-context 'link-search))))
-      (message "No backlinks found for current node"))))
+  (romacs-link-backlinks))
 
 (defun gnosis-nodes-get-nodes-data (&optional node-ids)
   "Fetch node data for NODE-IDS or all nodes if not specified.
@@ -612,16 +597,6 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
 
 ;;; Navigation
 
-(defun gnosis-nodes--file-title-position ()
-  "Return the start of the title text before the first heading."
-  (save-excursion
-    (let ((case-fold-search t)
-          (end (save-excursion (outline-next-heading) (point))))
-      (catch 'title
-        (while (re-search-forward "^[ \t]*#\\+title:[ \t]*" end t)
-          (when (eq (org-element-type (org-element-at-point)) 'keyword)
-            (throw 'title (point))))))))
-
 (defun gnosis-nodes-visit (id file)
   "Visit node or journal entry ID in FILE, widened, in `gnosis-nodes-mode'."
   (let ((org-id-track-globally nil))
@@ -633,7 +608,7 @@ Returns a list of (ID TITLE BACKLINK-COUNT) for each node."
                    (user-error "No ID %s in %s" id file)))
     (org-fold-show-context)
     (when-let* (((org-before-first-heading-p))
-                (title (gnosis-nodes--file-title-position)))
+                (title (romacs-link-note-title-position)))
       (goto-char title))
     (gnosis-nodes-mode 1)))
 

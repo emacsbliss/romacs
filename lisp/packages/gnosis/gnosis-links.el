@@ -40,14 +40,18 @@
 (declare-function gnosis-nodes--completion-candidates "gnosis-nodes")
 (declare-function gnosis-nodes-refresh "gnosis-nodes-index" ())
 
+(defun gnosis-link-sources (key)
+  "Return unique (NOTES . CARDS) citing KEY or any of a list of keys."
+  (let ((where `(in dest ,(vconcat (ensure-list key)))))
+    (cons (delete-dups (gnosis-select 'source 'node-links where t))
+          (delete-dups (gnosis-select 'source 'thema-links where t)))))
+
 (defun gnosis-source-backlinks (id)
   "Return the nodes and themata citing Library ID and up to three note titles.
 A preview alone must never initialize a Gnosis database."
   (when (and id (gnosis-sqlite-live-p gnosis-db))
     (condition-case err
-        (let* ((key (romacs-link-key "library" id))
-               (nodes (gnosis-select 'source 'node-links `(= dest ,key) t))
-               (themata (gnosis-select 'source 'thema-links `(= dest ,key) t)))
+        (pcase-let ((`(,nodes . ,themata) (gnosis-link-sources (romacs-link-library-keys id))))
           (when (or nodes themata)
             (list :nodes nodes :themata themata
                   :titles (and nodes
