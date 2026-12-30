@@ -217,7 +217,7 @@ INDENT and HINT are as in `romacs-complete--format-candidate'.
 HELD-ABOVE freezes the top while a mouse button is down.
 Return (CURRENT-LINE TITLES-ABOVE . LINES)."
   (let* ((rows (cdr prepared))
-         (current (or (cl-position selected rows :key #'car-safe) 0))
+         (current (or (cl-position (if (= count 1) (max 0 selected) selected) rows :key #'car-safe) 0))
          (extra (max 0 (- (length rows) count)))
          (above (min extra (or held-above (max 0 (- current (/ (1- count) 2)))))))
     (cons (and (>= selected 0) (- current above))

@@ -2823,6 +2823,7 @@ so that the update is less likely to interfere with user typing."
   (setq completions--background-update-timer nil)
   (when (and
          (eq buffer (current-buffer))
+         (not (bound-and-true-p romacs-capf--source))
          (while-no-input
            (let ((non-essential t))
              (redisplay)
@@ -3182,6 +3183,7 @@ Also respects the obsolete wrapper hook `completion-in-region-functions'.
     (let ((minibuffer-completion-table collection)
           (minibuffer-completion-predicate predicate))
       (when completion-in-region-mode-predicate
+        (when (bound-and-true-p romacs-capf--source) (completion-in-region-mode -1))
         (setq completion-in-region--data
 	      `(,(if (markerp start) start (copy-marker start))
                 ,(copy-marker end t) ,collection ,predicate))
@@ -3210,18 +3212,15 @@ Also respects the obsolete wrapper hook `completion-in-region-functions'.
 ;; - pcomplete: pop it down on SPC or after some time-delay.
 ;; - semantic: use a post-command-hook check similar to this one.
 (defun completion-in-region--postch ()
-  (or unread-command-events ;Don't pop down the completions in the middle of
-                            ;mouse-drag-region/mouse-set-point.
-      (and completion-in-region--data
-           (and (eq (marker-buffer (nth 0 completion-in-region--data))
-                    (current-buffer))
-                (>= (point) (nth 0 completion-in-region--data))
-                (<= (point)
-                    (save-excursion
-                      (goto-char (nth 1 completion-in-region--data))
-                      (line-end-position)))
-		(funcall completion-in-region-mode--predicate)))
-      (completion-in-region-mode -1)))
+  (let* ((data completion-in-region--data)
+         (source (and data (marker-buffer (car data)))))
+    (unless (or (and unread-command-events (not (bound-and-true-p romacs-capf--source)))
+                (and (eq source (current-buffer))
+                     (>= (point) (car data))
+                     (<= (point) (save-excursion (goto-char (cadr data)) (line-end-position)))
+                     (funcall completion-in-region-mode--predicate)))
+      (when (and completion-in-region-mode (eq data completion-in-region--data))
+        (with-current-buffer (or source (current-buffer)) (completion-in-region-mode -1))))))
 
 (defun completion-in-region-visible-p ()
   "Whether choices show for the current region, including a passive card."
@@ -3242,14 +3241,16 @@ Also respects the obsolete wrapper hook `completion-in-region-functions'.
               minor-mode-overriding-map-alist))
   (if (null completion-in-region-mode)
       (progn
-        (setq completion-in-region--data nil)
+        (unless (bound-and-true-p romacs-capf--source)
+          (remove-hook 'after-change-functions #'completions--after-change t))
+        (setq completion-in-region--data nil completion-in-region-mode--predicate nil)
         (unless (or (bound-and-true-p romacs-capf--source) (equal "*Completions*" (buffer-name (window-buffer))))
           (minibuffer-hide-completions)))
     (cl-assert completion-in-region-mode-predicate)
     (setq completion-in-region-mode--predicate completion-in-region-mode-predicate)
+    (add-hook 'post-command-hook #'completion-in-region--postch)
     (unless (bound-and-true-p romacs-capf--source)
       (setq-local minibuffer-completion-auto-choose nil)
-      (add-hook 'post-command-hook #'completion-in-region--postch)
       (let ((keymap (minibuffer-visible-completions--maybe-compose-map completion-in-region-mode-map)))
         (push `(completion-in-region-mode . ,keymap) minor-mode-overriding-map-alist)))))
 
@@ -3373,6 +3374,7 @@ The completion method is determined by `completion-at-point-functions'."
   "Display the completions on the text around point.
 The completion method is determined by `completion-at-point-functions'."
   (interactive)
+  (when (bound-and-true-p romacs-capf--source) (completion-in-region-mode -1))
   (let ((res (run-hook-wrapped 'completion-at-point-functions
                                ;; Ignore misbehaving functions.
                                #'completion--capf-wrapper 'optimist)))

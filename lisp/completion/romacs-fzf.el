@@ -74,6 +74,16 @@ environment variable's name."
   (if (eq table 'read-file-name-internal) (string-replace "$$" "$" query) query))
 
 (defun romacs-fzf--filter (prefix query case table pred)
+  "Match QUERY against TABLE, testing live Elisp bindings only for hits.
+The ordinary obarray has no local shorthand aliases.  These two tests
+are pure, so filtering after ranking preserves the relative order."
+  (if (and romacs-fzf-source (eq table obarray) (equal prefix "") (not (string-empty-p query))
+           (memq pred '(elisp--shorthand-aware-fboundp elisp--shorthand-aware-boundp)))
+      (seq-filter (lambda (name) (funcall pred (intern-soft name table)))
+                  (romacs-fzf--filter-list prefix query case table nil))
+    (romacs-fzf--filter-list prefix query case table pred)))
+
+(defun romacs-fzf--filter-list (prefix query case table pred)
   "TABLE's candidates for PREFIX and PRED that QUERY matches, best first.
 QUERY is as `romacs-fzf--query' gives it, CASE as `romacs-fzf--case'."
   (let* ((completion-ignore-case (if (eq case 'smart) (string= query (downcase query)) case))
