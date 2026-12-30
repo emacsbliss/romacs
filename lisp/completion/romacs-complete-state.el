@@ -211,14 +211,27 @@ Point is at the line's end.  Include the icon indent and depth indicator."
                    (t (cons 0 (length after))))))
     (substring str (car bounds) (+ pt (cdr bounds)))))
 
-(defun romacs-complete--completions (str pt table pred)
+(defvar romacs-fzf--tie-order)
+(defvar romacs-fzf--snapshot-order)
+
+(defun romacs-complete--completions (str pt table pred field history)
   "Return (CANDIDATES BASE HIGHLIGHT) for STR at PT in TABLE with PRED."
-  (dlet ((completion-lazy-hilit t) (completion-lazy-hilit-fn nil))
-    (let* ((all (completion-all-completions str table pred pt romacs-complete--metadata))
-           (tail (last all))
-           (base (substring str 0 (or (cdr tail) 0))))
-      (when tail (setcdr tail nil))
-      (list all base (or completion-lazy-hilit-fn #'identity)))))
+  (let* ((ties (and history (not (romacs-complete--metadata-get 'display-sort-function))
+                    (not (romacs-complete--metadata-get 'cycle-sort-function))))
+         (romacs-fzf--snapshot-order
+          (and ties (functionp table)
+               (or (memq (romacs-complete--metadata-get 'category) '(command symbol-help))
+                   (eq history 'extended-command-history))
+               #'romacs-complete--ordered-names))
+         (romacs-fzf--tie-order
+          (and ties (not romacs-fzf--snapshot-order) (not (string-empty-p field))
+               #'romacs-complete--ties)))
+    (dlet ((completion-lazy-hilit t) (completion-lazy-hilit-fn nil))
+      (let* ((all (completion-all-completions str table pred pt romacs-complete--metadata))
+             (tail (last all))
+             (base (substring str 0 (or (cdr tail) 0))))
+        (when tail (setcdr tail nil))
+        (list all base (or completion-lazy-hilit-fn #'identity))))))
 
 ;; Romacs: vertico calls `completion-pcm--filename-try-filter', which
 ;; builds its regexp with `regexp-opt' and matches every candidate on
@@ -396,23 +409,25 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
   :group 'romacs-complete
   :type '(choice (const nil) function))
 
-(defvar romacs-fzf--tie-order)
 (defvar-local romacs-complete--ordered nil)
 
-(defun romacs-complete--by-name (names)
-  "Sort NAMES case-insensitively with letters before digits and signs."
-  (sort names :lessp #'string<
-        :key (lambda (name)
-               (concat (if (string-match-p "\\`[[:alpha:]]" name) "0" "1") (downcase name)))))
+(defun romacs-complete--ordered-names (names query)
+  "Keep help's alphabetical opening separate from its native search list.
+Commands already come sorted.  Promote history once per snapshot."
+  (unless (eq names (car romacs-complete--ordered))
+    (setq romacs-complete--ordered (list names (romacs-complete--recent names) nil)))
+  (if (and (string-empty-p query) (eq (romacs-complete--metadata-get 'category) 'symbol-help))
+      (or (nth 2 romacs-complete--ordered)
+          (setcar (cddr romacs-complete--ordered) (sort names :lessp #'string<)))
+    (cadr romacs-complete--ordered)))
 
-(defun romacs-complete--ties (names base)
-  "Order a read-only listing once per reader for equal scores."
-  (unless (and (eq names (car romacs-complete--ordered))
-               (equal base (cadr romacs-complete--ordered)))
-    (let ((romacs-complete--base base))
-      (setq romacs-complete--ordered
-            (list names base (romacs-complete--recent (romacs-complete--by-name names))))))
-  (nth 2 romacs-complete--ordered))
+(defun romacs-complete--ties (matches base rank)
+  "Order the first screen of MATCHES by history and name within equal scores.
+Reapply RANK to just those rows.  Never reorder the table's search list."
+  (let* ((romacs-complete--base base)
+         (top (take romacs-complete-count matches))
+         (sorted (romacs-complete--recent (romacs-commands--by-name top))))
+    (nconc (funcall rank sorted) (nthcdr romacs-complete-count matches))))
 
 (defun romacs-complete--local-commands ()
   "Names bound by the invoking mode, including prefixes but excluding parents."
@@ -433,26 +448,44 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
            keys))))
     bound))
 
-(defun romacs-complete--sort (all field)
-  (let ((sorter (or romacs-complete-sort-override-function
-                    (romacs-complete--metadata-get 'display-sort-function)
-                    (romacs-complete--metadata-get 'cycle-sort-function))))
-    (cond
-     ((or romacs-complete-sort-override-function (not (string-empty-p field)))
-      (funcall (or sorter romacs-complete-sort-function #'identity) all))
-     ((eq (romacs-complete--metadata-get 'category) 'imenu) all)
-     (sorter (romacs-complete--recent (funcall sorter all)))
-     ((or (eq (romacs-complete--metadata-get 'category) 'command)
-          (eq minibuffer-history-variable 'extended-command-history))
-      (romacs-complete--recent (romacs-complete--by-name all) (romacs-complete--local-commands)))
-     (t (romacs-complete--recent all)))))
+(defun romacs-complete--opening-order (table category sorter)
+  "Which order to use before typing into TABLE of CATEGORY with SORTER."
+  (cond ((eq category 'imenu) 'document)
+        (sorter 'declared)
+        ((eq category 'file) 'files)
+        ((and (eq category 'symbol-help) (functionp table)) 'listed)
+        ((eq category 'command) (if (functionp table) 'commands 'command-list))
+        ((or (obarrayp table) (hash-table-p table) (functionp table)) 'names)
+        (t 'listed)))
 
-(defun romacs-complete--order-candidates (all field file default)
+(defun romacs-complete--sort (all field table)
+  (let* ((category (if (eq minibuffer-history-variable 'extended-command-history)
+                       'command (romacs-complete--metadata-get 'category)))
+         ;; Cycle order is a fallback for opening, never for a typed match.
+         (sorter (or (romacs-complete--metadata-get 'display-sort-function)
+                     (and (string-empty-p field) (romacs-complete--metadata-get 'cycle-sort-function)))))
+    (cond
+     (romacs-complete-sort-override-function (funcall romacs-complete-sort-override-function all))
+     ((not (string-empty-p field)) (funcall (or sorter romacs-complete-sort-function #'identity) all))
+     ((and (not sorter) (not (eq romacs-complete-sort-function #'romacs-complete-sort-history-length-alpha)))
+      (funcall (or romacs-complete-sort-function #'identity) all))
+     (t
+      (pcase (romacs-complete--opening-order table category sorter)
+        ('document all)
+        ('declared (romacs-complete--recent (funcall sorter all)))
+        ('files (romacs-complete-sort-history-length-alpha all))
+        ('names (romacs-complete--recent (sort all #'string<)))
+        ((and kind (or 'commands 'command-list))
+         (romacs-complete--recent (if (eq kind 'commands) all (romacs-commands--by-name all))
+                                  (romacs-complete--local-commands)))
+        (_ (romacs-complete--recent all)))))))
+
+(defun romacs-complete--order-candidates (all field file default &optional table)
   "Return (CANDIDATES . GROUPS) for ALL, promoting FIELD and DEFAULT.
 For FILE completion filter ignored names first and prefer FIELD's directory."
   (when file
     (setq all (romacs-complete--filename-try-filter all field)))
-  (setq all (romacs-complete--sort all field))
+  (setq all (romacs-complete--sort all field table))
   (when (and (stringp default) (not (equal default "")))
     (setq all (romacs-complete--move-to-front default all)))
   (unless (equal field "")
@@ -474,14 +507,9 @@ Bind `completion-extra-properties' here and when preparing visible rows."
                (minibuffer-history-variable (or history t))
                (field (romacs-complete--field str pt table pred))
                (file (eq 'file (romacs-complete--metadata-get 'category)))
-               (romacs-fzf--tie-order
-                (and history (not (string-empty-p field))
-                     (not (romacs-complete--metadata-get 'display-sort-function))
-                     (not (romacs-complete--metadata-get 'cycle-sort-function))
-                     #'romacs-complete--ties))
-               (`(,all ,base ,hilit) (romacs-complete--completions str pt table pred))
+               (`(,all ,base ,hilit) (romacs-complete--completions str pt table pred field history))
                (romacs-complete--base base)
-               (`(,candidates . ,groups) (romacs-complete--order-candidates all field file default))
+               (`(,candidates . ,groups) (romacs-complete--order-candidates all field file default table))
                (missing (and default (equal str "") (not (member default candidates))))
                (allowed (romacs-complete--prompt-allowed-p str table pred rm missing))
                (lock (romacs-complete--locked-index candidates allowed))

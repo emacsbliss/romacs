@@ -71,10 +71,11 @@ a prompt alone is one line there and the panel grows upward."
   :group 'romacs-complete
   :type '(choice (const top) (const center) (const bottom) (const window) function))
 
-(defcustom romacs-complete-center-width 0.42
-  "Width of the centred panel, as a fraction of the frame's width."
+(defcustom romacs-complete-center-width nil
+  "Width of the centred panel, as a fraction of the frame's width.
+Nil fits 100 columns with notes, otherwise 42 percent with at least 60 columns."
   :group 'romacs-complete
-  :type 'number)
+  :type '(choice (const :tag "Automatic" nil) number))
 
 ;;;; Candidate rows
 
@@ -238,7 +239,7 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
   romacs-complete--layer)
 
 (defvar-local romacs-complete--panel-columns nil
-  "Preferred width decided by the first completed pass of this reader.")
+  "Preferred width decided by the opening metadata of this reader.")
 
 (defun romacs-complete--choose-width ()
   "Size the layer before fitting its first rows, even after an interrupted opening."
@@ -252,10 +253,10 @@ as `face-remapping-alist' has it, or nil: its candidates' does so too."
 
 (defun romacs-complete--panel-width (room column)
   "Panel width for COLUMN-pixel characters within ROOM pixels."
-  (if (eq romacs-complete--panel-columns 100) (min room (* 100 column))
+  (if (and (null romacs-complete-center-width) (eq romacs-complete--panel-columns 100)) (min room (* 100 column))
     (min room (max (* 60 column)
                    (min (- room (* 4 column))
-                        (round (* romacs-complete-center-width room)))))))
+                        (round (* (or romacs-complete-center-width 0.42) room)))))))
 
 (defvar romacs-complete--prompt-width nil
   "The widest line of the shown prompt-only minibuffer, as painted, in

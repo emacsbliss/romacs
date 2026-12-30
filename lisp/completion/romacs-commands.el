@@ -88,11 +88,18 @@ on each key."
              (list (buffer-local-value 'major-mode buffer)
                    (copy-sequence (buffer-local-value 'local-minor-modes buffer))))))
 
+(defun romacs-commands--by-name (names)
+  "Sort NAMES case-insensitively with letters before digits and signs."
+  (sort names :lessp #'string<
+        :key (lambda (name)
+               (concat (if (string-match-p "\\`[[:alpha:]]" name) "0" "1") (downcase name)))))
+
 (defun romacs-commands--list (pred buffer)
-  "PRED's candidates in BUFFER, as (KEY ASKED ANSWERS NAMES OBSOLETE).
+  "PRED's candidates in BUFFER, as (KEY ASKED ANSWERS NAMES OBSOLETE RAW).
 ASKED are the commands PRED is asked about again on each key and
 ANSWERS what they answered; NAMES are the candidates' names, and
-OBSOLETE the candidates left out unless typed in full.  A predicate
+OBSOLETE the candidates left out unless typed in full.  RAW preserves
+obarray order for callers of the ordinary completion table.  A predicate
 not in `romacs-commands-modal-predicates' is asked about every command."
   (let ((modal (or (null read-extended-command-predicate)
                    (memq read-extended-command-predicate romacs-commands-modal-predicates)))
@@ -106,7 +113,12 @@ not in `romacs-commands-modal-predicates' is asked about every command."
           (if (romacs-commands--obsolete-p sym) (push sym obsolete) (push (symbol-name sym) candidates)))))
     ;; The key after the predicate ran: what it caches of itself (a
     ;; mode's parents) is no change.
-    (list (romacs-commands--key buffer) asked answers (nreverse candidates) obsolete)))
+    (setq candidates (nreverse candidates))
+    ;; A changed command epoch need not have changed the names.
+    (let ((ordered (if (equal candidates (nth 5 romacs-commands--kept))
+                       (nth 3 romacs-commands--kept)
+                     (romacs-commands--by-name candidates))))
+      (list (romacs-commands--key buffer) asked answers ordered obsolete candidates))))
 
 (defun romacs-commands--candidates (pred buffer)
   "PRED's candidates in BUFFER, kept while they hold."
@@ -116,12 +128,12 @@ not in `romacs-commands-modal-predicates' is asked about every command."
       (setq kept (setq romacs-commands--kept (romacs-commands--list pred buffer))))
     kept))
 
-(defun romacs-commands--names (kept string)
+(defun romacs-commands--names (kept string &optional raw)
   "Candidate name list from KEPT for STRING, prepending STRING if obsolete."
-  (let ((typed (intern-soft string)))
+  (let ((typed (intern-soft string)) (names (nth (if raw 5 3) kept)))
     (if (and typed (get typed 'byte-obsolete-info) (memq typed (nth 4 kept)))
-        (cons string (nth 3 kept))
-      (nth 3 kept))))
+        (cons string names)
+      names)))
 
 (defvar romacs-completion--query)
 
@@ -159,7 +171,7 @@ other predicate gets simple.el's table over the obarray."
          (category . command)))
       ((and (eq table-pred pred) (memq action '(nil t)))
        (complete-with-action
-        action (romacs-commands--names (romacs-commands--candidates pred buffer) string)
+        action (romacs-commands--names (romacs-commands--candidates pred buffer) string t)
         string nil))
       (t
        (complete-with-action

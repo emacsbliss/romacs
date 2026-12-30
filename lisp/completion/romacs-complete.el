@@ -135,7 +135,7 @@ is nobody's does not.  A reader opened in this one is waited for."
     (romacs-complete--late-off)
     (cond
      ((equal romacs-complete--input input))
-     ((and interruptible (input-pending-p)) (romacs-complete--update-late))
+     ((and romacs-complete--panel-columns interruptible (input-pending-p)) (romacs-complete--update-late))
      (t
       ;; Romacs: no redisplay before the candidates are computed (vertico
       ;; shows the input first, gh:minad/vertico#89): a redisplay here
@@ -144,19 +144,21 @@ is nobody's does not.  A reader opened in this one is waited for."
       (pcase (let ((romacs-complete--metadata (completion-metadata (substring str 0 pt)
                                                                    minibuffer-completion-table
                                                                    minibuffer-completion-predicate)))
+               (romacs-complete--choose-width)
                ;; If Tramp is used, do not compute the candidates in an
                ;; interruptible fashion, since this will break the Tramp
                ;; password and user name prompts (See gh:minad/vertico#23).
-               (if (or (not interruptible)
-                       (and (eq 'file (romacs-complete--metadata-get 'category))
-                            (or (romacs-complete--remote-p str) (romacs-complete--remote-p default-directory))))
-                   (romacs-complete--reader-compute input)
-                 (let ((non-essential t))
-                   (while-no-input (romacs-complete--reader-compute input)))))
+               (cond
+                ((and interruptible (input-pending-p)) t)
+                ((or (not interruptible)
+                     (and (eq 'file (romacs-complete--metadata-get 'category))
+                          (or (romacs-complete--remote-p str) (romacs-complete--remote-p default-directory))))
+                 (romacs-complete--reader-compute input))
+                (t (let ((non-essential t))
+                     (while-no-input (romacs-complete--reader-compute input))))))
         ('nil (abort-recursive-edit))
         ((and state (pred consp))
-         (dolist (s state) (set (car s) (cdr s)))
-         (romacs-complete--choose-width))
+         (dolist (s state) (set (car s) (cdr s))))
         (_ (romacs-complete--update-late)))))))
 
 (defun romacs-complete--debug (&rest _)

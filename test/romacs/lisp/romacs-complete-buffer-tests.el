@@ -8,6 +8,43 @@
 
 (defvar buffer-name-history)
 
+(ert-deftest romacs-complete-opening-policy ()
+  (with-temp-buffer
+    (let ((buffer-name-history '("zz"))
+          (names '("zz" "yyyy" "ddd" "b" "aa")))
+      (cl-flet ((order (props)
+                  (let ((completion-extra-properties props))
+                    (alist-get 'romacs-complete--candidates
+                               (romacs-complete--compute '("" . 0) names nil nil t nil 'buffer-name-history)))))
+        (let ((romacs-complete-sort-function #'reverse))
+          (should (equal (order nil) ["aa" "b" "ddd" "yyyy" "zz"])))
+        (let ((romacs-complete-sort-override-function #'reverse))
+          (should (equal (order '(:display-sort-function identity)) ["aa" "b" "ddd" "yyyy" "zz"])))
+        (should (equal (order '(:category file)) ["zz" "b" "aa" "ddd" "yyyy"]))
+        (setq buffer-name-history '("b") romacs-complete-sort--history nil)
+        (should (equal (order '(:category imenu :display-sort-function identity))
+                       ["zz" "yyyy" "ddd" "b" "aa"]))))))
+
+(ert-deftest romacs-complete-reader-reset ()
+  (with-temp-buffer
+    (let ((romacs-complete-mode t) (minibuffer-completion-table '("alpha")))
+      (dolist (completion-extra-properties '((:annotation-function identity) nil))
+        (romacs-complete--setup)
+        (unwind-protect
+            (progn
+              (romacs-complete--update)
+              (should (= (romacs-complete--panel-width 1400 10)
+                         (if completion-extra-properties 1000 600))))
+          (romacs-complete--detach))))))
+
+(ert-deftest romacs-complete-autoload-note ()
+  (cl-letf (((symbol-function 'romacs-test-command)
+             '(autoload "no-such-command" "Read \\[goto-char] here.\nMore." t)))
+    (let ((note (caddar (read-extended-command--affixation '("romacs-test-command")))))
+      (should (string-search (substitute-command-keys "Read \\[goto-char] here.") note))
+      (should-not (string-search "More." note))
+      (should (autoloadp (symbol-function 'romacs-test-command))))))
+
 (ert-deftest romacs-complete-command-name-order ()
   (with-temp-buffer
     (let ((completion-extra-properties '(:category command))

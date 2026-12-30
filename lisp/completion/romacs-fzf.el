@@ -53,7 +53,9 @@ Nil always scores on one thread.  The order is the same either way."
   "Face for the characters an fzf query matches.")
 
 (defvar romacs-fzf--tie-order nil
-  "Reader order for ties, given a read-only name list and field prefix.")
+  "Reader order for the visible matches, given prefix and a stable rank function.")
+(defvar romacs-fzf--snapshot-order nil
+  "Reader order for a snapshot and query before filtering.")
 
 (defvar romacs-fzf-source nil
   "When a cons, keep the current search lists in its car across GC.
@@ -93,11 +95,14 @@ QUERY is as `romacs-fzf--query' gives it, CASE as `romacs-fzf--case'."
                        (romacs-completion-list prefix table pred))))
     (when romacs-fzf-source (setcar romacs-fzf-source candidates))
     (condition-case err
-        (romacs--fzf-filter
-         (if (and romacs-fzf--tie-order (not (cdr candidates)) (stringp (caar candidates)))
-             (funcall romacs-fzf--tie-order (car candidates) prefix)
-           (car candidates))
-         query case romacs-fzf-parallel-threshold (cdr candidates))
+        (let* ((names (if (and romacs-fzf--snapshot-order (not (cdr candidates)))
+                          (funcall romacs-fzf--snapshot-order (car candidates) query)
+                        (car candidates)))
+               (matches (romacs--fzf-filter names query case romacs-fzf-parallel-threshold (cdr candidates))))
+          (if (and romacs-fzf--tie-order (cdr matches) (not (cdr candidates)))
+              (funcall romacs-fzf--tie-order matches prefix
+                       (lambda (top) (romacs--fzf-sort top query case romacs-fzf-parallel-threshold)))
+            matches))
       (wrong-type-argument
        (unless (romacs-completion-snapshot-p prefix table pred (car candidates))
          (signal (car err) (cdr err)))
