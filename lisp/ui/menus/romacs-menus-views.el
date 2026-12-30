@@ -24,13 +24,29 @@
               (list label command))
       (list command label))))
 
-(defun romacs-menus-views--prefix (commands local)
-  "Return the prefix in LOCAL that most of COMMANDS share, or nil."
-  (let ((counts (make-hash-table :test 'equal)) (most 1) best)
+(defun romacs-menus-views--commands (groups)
+  "Return the commands that GROUPS name, those of a submenu too."
+  (let (commands)
+    (while groups
+      (let ((item (pop groups)))
+        (if (consp item) (setq commands (nconc (romacs-menus-views--commands (cdr item)) commands))
+          (unless (keywordp item) (push item commands))
+          (pop groups))))
+    commands))
+
+(defun romacs-menus-views--prefix (commands all local)
+  "Return the prefix in LOCAL that most of COMMANDS share, or nil.
+A menu takes its prefix whole: no other key of ALL the commands is under it."
+  (let ((counts (make-hash-table :test 'equal)) (taken (make-hash-table :test 'equal)) (most 1) best)
+    (dolist (command all)
+      (dolist (key (romacs-menus-views--keys command local))
+        (dotimes (n (length key))
+          (unless (and (= n (1- (length key))) (memq command commands))
+            (puthash (seq-subseq key 0 n) t taken)))))
     (dolist (command commands best)
       (dolist (prefix (seq-uniq (mapcar (lambda (key) (seq-subseq key 0 -1))
                                         (romacs-menus-views--keys command local))))
-        (when (and (length> prefix 0) (> (cl-incf (gethash prefix counts 0)) most))
+        (when (and (length> prefix 0) (not (gethash prefix taken)) (> (cl-incf (gethash prefix counts 0)) most))
           (setq most (gethash prefix counts) best prefix))))))
 
 (defun romacs-menus-views--under (groups prefix local)
@@ -43,16 +59,17 @@
            else nconc (list item label) into rest
            finally return (cons under rest)))
 
-(defun romacs-menus-views--submenu (label groups local)
+(defun romacs-menus-views--submenu (label groups all local)
   "Return the rows of LABEL, whose GROUPS LOCAL binds under a prefix.
-Commands the user bound under another prefix have a menu there, and one
-alone at its key has a row of its own."
-  (if-let* ((commands (seq-remove #'keywordp (cl-loop for item in groups by #'cddr collect item)))
-            (prefix (romacs-menus-views--prefix commands local)))
+Commands the user bound under another prefix have a menu there.  One alone
+at its key, or under a prefix that others of ALL the menu's commands are
+deeper in, has a row of its own."
+  (if-let* ((commands (romacs-menus-views--commands groups))
+            (prefix (romacs-menus-views--prefix commands all local)))
       (pcase-let ((`(,under . ,rest) (romacs-menus-views--under groups prefix local)))
         (append (list (key-description prefix)
                       (list label :keymap (romacs-menus-views--map label under (lookup-key local prefix))))
-                (romacs-menus-views--submenu label rest local)))
+                (romacs-menus-views--submenu label rest all local)))
     (cl-loop for (item name) on groups by #'cddr
              unless (keywordp item)
              append (romacs-menus-views--row item (format "%s: %s" label name) local))))
@@ -61,11 +78,12 @@ alone at its key has a row of its own."
   "Return the menu TITLE of GROUPS on the keymap LOCAL, by default the view's.
 GROUPS holds commands and their labels, and `:group' and a group's name.
 A list (LABEL . GROUPS) is a submenu of the commands under one prefix."
-  (let ((map (make-sparse-keymap)) (local (or local (current-local-map))) specs)
+  (let ((map (make-sparse-keymap)) (local (or local (current-local-map)))
+        (all (romacs-menus-views--commands groups)) specs)
     (set-keymap-parent map local)
     (while groups
       (let ((item (pop groups)))
-        (push (cond ((consp item) (romacs-menus-views--submenu (car item) (cdr item) local))
+        (push (cond ((consp item) (romacs-menus-views--submenu (car item) (cdr item) all local))
                     ((keywordp item) (list item (pop groups)))
                     (t (romacs-menus-views--row item (pop groups) local)))
               specs)))

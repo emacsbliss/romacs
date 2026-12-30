@@ -41,6 +41,9 @@ A module says what it has.  The shared parts show it.
   for hints and =romacs-mode-menu-register= for the menu.
   Romacs's own views use =romacs-view-keys-register-default= and
   =romacs-mode-menu-register-default=, so a user's or package's always win.
+  A menu of ours on a keymap uses =romacs-mode-menu-annotate-default= or
+  =romacs-mode-menu-define-default=, a prefix's
+  =romacs-mode-menu-register-prefix-default=.
 - Outside column modes, a local =header-line-format= replaces registered hints.
   Leave it unset or include live hints with =romacs-key-hints=.
   Where the keys change with what is shown, =romacs-view-keys-after= keeps

@@ -98,7 +98,7 @@
   org-latex-preview "Preview LaTeX"
   org-export-dispatch "Export document")
 
-(keymap-popup-define romacs-menus-prog-map
+(romacs-mode-menu-define-default romacs-menus-prog-map
   "Menu for navigating, editing and building programs."
   :description "Programming" :exit-key "C-g" :popup-key "?"
   :group "Navigate & Xref"
@@ -123,7 +123,7 @@
   "c" ("Compile project" compile)
   "C" ("Compile again" recompile))
 
-(keymap-popup-define romacs-menus-elisp-map
+(romacs-mode-menu-define-default romacs-menus-elisp-map
   "Menu for evaluating, navigating and testing Lisp."
   :description "Lisp" :exit-key "C-g" :popup-key "?"
   :group "Eval"
@@ -147,7 +147,7 @@
   "M" ("Mark defun" mark-defun)
   "I" ("Indent region" indent-region))
 
-(keymap-popup-define romacs-menus-markdown-map
+(romacs-mode-menu-define-default romacs-menus-markdown-map
   "Menu for navigating, editing and previewing Markdown."
   :description "Markdown" :exit-key "C-g" :popup-key "?"
   :group "Structure & Headings"
@@ -168,7 +168,7 @@
   "C-c C-c" ("Run or align" romacs-markdown-ctrl-c-ctrl-c)
   "v" ("Read-only preview" romacs-markdown-view-mode))
 
-(keymap-popup-define romacs-menus--plain-text-map
+(romacs-mode-menu-define-default romacs-menus--plain-text-map
   "Menu for formatting and navigating plain text."
   :description "Text" :exit-key "C-g" :popup-key "?"
   :group "Format & Fill"
@@ -193,7 +193,7 @@
     romacs-menus--plain-text-map))
 
 
-(keymap-popup-define romacs-menus-sh-map
+(romacs-mode-menu-define-default romacs-menus-sh-map
   "Menu for editing and running shell scripts."
   :description "Shell script" :exit-key "C-g" :popup-key "?"
   :group ("Structure & Constructs" :if (lambda () (derived-mode-p 'sh-mode)))

@@ -9,14 +9,17 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-menu-registry)
 (require 'romacs-key-hint)
 (require 'seq)
 
-(defvar romacs-view-keys--modes nil
-  "Alist of major modes and their header hints, most important first.")
+(defvar romacs-view-keys--modes (romacs-menu-registry-make)
+  "Registry of major modes' header hints, (KEYS . MENU).
+KEYS come most important first.  MENU opens the mode's menu, or is nil for
+`romacs-view-keys-menu'.")
 
-(defvar romacs-view-keys--defaults nil
-  "Romacs's own header hints, as in `romacs-view-keys--modes'.")
+(defvar-local romacs-view-keys--generation nil
+  "The key bindings that the columns' hints were made for, or nil for none.")
 
 (defvar romacs-view-keys-menu nil
   "Default menu hint to append to each view's keys.")
@@ -26,22 +29,25 @@
 Pass a MENU command if MODE has its own way to open the menu.
 KEYS are command and label pairs as in `romacs-key-hints'.  A derived
 mode inherits the nearest registration unless it sets its own header."
-  (setf (alist-get mode romacs-view-keys--modes) (romacs-view-keys--with-menu keys menu)))
+  (romacs-view-keys--put (car romacs-view-keys--modes) mode keys menu))
 
 (defun romacs-view-keys-register-default (mode keys &optional menu)
   "Show KEYS in MODE's pane header unless other keys are registered for MODE.
 For Romacs's own views; KEYS and MENU are as in `romacs-view-keys-register',
 which wins whichever comes first."
-  (setf (alist-get mode romacs-view-keys--defaults) (romacs-view-keys--with-menu keys menu)))
+  (romacs-view-keys--put (cdr romacs-view-keys--modes) mode keys menu))
 
-(defun romacs-view-keys--with-menu (keys menu)
-  "Return KEYS followed by the hint for MENU, by default the shared one."
-  (append keys (if menu (list (cons menu "keys")) romacs-view-keys-menu)))
+(defun romacs-view-keys--put (table mode keys menu)
+  "Put KEYS and MENU for MODE in TABLE, for the views that show too."
+  (puthash mode (cons keys menu) table)
+  (dolist (buffer (buffer-list))
+    (when (local-variable-p 'romacs-view-keys--generation buffer)
+      (with-current-buffer buffer (setq romacs-view-keys--generation nil)))))
 
 (defun romacs-view-keys--current ()
-  (seq-some (lambda (mode) (or (alist-get mode romacs-view-keys--modes)
-                               (alist-get mode romacs-view-keys--defaults)))
-            (derived-mode-all-parents major-mode)))
+  "Return this view's hints, the menu's last."
+  (when-let* ((hints (romacs-menu-registry-find romacs-view-keys--modes (derived-mode-all-parents major-mode))))
+    (append (car hints) (if (cdr hints) (list (cons (cdr hints) "keys")) romacs-view-keys-menu))))
 
 (defun romacs-view-keys-binding (command)
   "Return the key description for COMMAND if advertised in this view's header."
@@ -93,7 +99,6 @@ change with what it shows.  With no menu, a command no key runs stands for it."
 (defvar-local romacs-view-keys-second nil "Second action beside a column header.")
 (defvar-local romacs-view-keys-third nil "Remaining actions beside a column header.")
 (defvar-local romacs-view-keys-help nil "Menu key beside a column header.")
-(defvar-local romacs-view-keys--generation nil)
 
 (defun romacs-view-keys--columns (&rest _)
   "Refresh a column view's pane segments when its bindings change."

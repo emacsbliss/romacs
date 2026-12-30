@@ -9,7 +9,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-key-hint)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
@@ -671,7 +671,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
     (when romacs-mail-show--body-cache (clrhash romacs-mail-show--body-cache))
     (romacs-mail-show--fetch)))
 
-(keymap-popup-define romacs-mail-show-mode-map
+(romacs-mode-menu-define-default romacs-mail-show-mode-map
   "Mail Thread"
   :parent special-mode-map
   :group "Read"

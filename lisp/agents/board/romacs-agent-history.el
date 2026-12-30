@@ -12,7 +12,7 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-agent)
 (require 'romacs-agent-history-read)
 (require 'romacs-agent-ui)
@@ -97,7 +97,7 @@ an imported session's own turns know better."
   :doc "Keys of a harness transcript's view: its text's, wherever point is."
   :parent romacs-agent-history-text-map)
 
-(keymap-popup-annotate romacs-agent-history-mode-map
+(romacs-mode-menu-annotate-default romacs-agent-history-mode-map
   :description "Agent history" :exit-key "C-g"
   :group "Session" romacs-agent-history-resume-this "Resume as a session"
   :group "Open" romacs-agent-log-open "Open at point"

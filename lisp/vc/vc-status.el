@@ -14,7 +14,7 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-view-keys)
 (require 'vc-change)
 (require 'vc-ops)
@@ -644,7 +644,7 @@ a file's line, the full review dashboard, or toggle a section."
   (interactive nil vc-status-mode)
   (vc-log-graph-show (vc-status--root) '(:all t) "all refs"))
 
-(keymap-popup-define vc-status-log-map
+(romacs-mode-menu-define-default vc-status-log-map
   "Log"
   :group "Log"
   "l" ("Head log" vc-status-log-head)
@@ -655,7 +655,7 @@ a file's line, the full review dashboard, or toggle a section."
   :group ("Worktree" :if #'vc-status-worktrees-at-point)
   "w" ("Worktree branch log" vc-status-worktrees-log))
 
-(keymap-popup-define vc-status-diff-map
+(romacs-mode-menu-define-default vc-status-diff-map
   "Diff"
   :group "Working tree"
   "d" ("Unstaged" vc-status-diff-unstaged)
@@ -667,7 +667,7 @@ a file's line, the full review dashboard, or toggle a section."
 
 ;;;; The mode
 
-(keymap-popup-define vc-status-mode-map
+(romacs-mode-menu-define-default vc-status-mode-map
   "Status"
   :description "VC status"
   :parent vc-change-files-mode-map

@@ -13,7 +13,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-view-keys)
 (require 'romacs-list)
 (require 'romacs-list-whole)
@@ -61,7 +61,7 @@
   "Keymap for `romacs-remote-mode'.")
 
 ;; Not registered by mode: `romacs-remote-mode' is also a global option.
-(keymap-popup-annotate romacs-remote-mode-map
+(romacs-mode-menu-annotate-default romacs-remote-mode-map
   :description "Remote" :exit-key "C-g"
   :group "Open"
   romacs-remote-ui-open "Open directory"

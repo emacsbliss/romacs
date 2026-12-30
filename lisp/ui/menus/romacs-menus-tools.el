@@ -238,7 +238,7 @@
 (defvaralias 'romacs-menus-info-map 'Info-mode-map
   "Curated menu on the Info keymap.")
 
-(keymap-popup-define romacs-menus-eshell-map
+(romacs-mode-menu-define-default romacs-menus-eshell-map
   "Popup for commands from Eshell and its history, prompt, and process maps."
   :description "Eshell"
   :exit-key "C-g"

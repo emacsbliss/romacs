@@ -289,17 +289,16 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
 
 (defun romacs-mode-menu--registered-minor ()
   "Return the registered menu target for an active minor mode, or nil."
-  (catch 'found
-    (dolist (menus (list romacs-mode-menu--modes romacs-mode-menu--defaults))
-      (maphash (lambda (mode target)
-                 (when (and (boundp mode) (symbol-value mode)
-                            (not (eq mode major-mode)))
-                   (throw 'found target)))
-               menus))))
+  (romacs-menu-registry-find
+   romacs-mode-menu--modes
+   (seq-filter (lambda (mode) (and (boundp mode) (symbol-value mode) (not (eq mode major-mode))))
+               (append (hash-table-keys (car romacs-mode-menu--modes))
+                       (hash-table-keys (cdr romacs-mode-menu--modes))))))
 
 (defun romacs-mode-menu--annotated-over (target)
   "Return the local map if annotated by another than the default TARGET."
-  (when-let* ((local (current-local-map))
+  (when-let* ((target target)
+              (local (current-local-map))
               (rows (keymap-popup--meta local 'descriptions)))
     (unless (and (or (atom target) (featurep (car target)))
                  (eq rows (when-let* ((map (romacs-mode-menu--target-keymap target)))
@@ -309,15 +308,8 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
 (defun romacs-mode-menu--registered-major ()
   "Return the registered menu target for `major-mode' or an ancestor, or nil.
 The local map's own annotation stands for a default it wins over."
-  (cl-loop with local = nil
-           for mode in (derived-mode-all-parents major-mode)
-           for default = (and (not local) (gethash mode romacs-mode-menu--defaults))
-           for target = (or (gethash mode romacs-mode-menu--modes)
-                            (and default
-                                 (not (setq local (romacs-mode-menu--annotated-over default)))
-                                 default))
-           when target return target
-           finally return local))
+  (romacs-menu-registry-find romacs-mode-menu--modes (derived-mode-all-parents major-mode)
+                             #'romacs-mode-menu--annotated-over))
 
 (defun romacs-mode-menu--target-keymap (target)
   "Resolve TARGET to a keymap if it names or returns one, else nil."
@@ -378,23 +370,24 @@ menu automatically from the buffer's live local bindings."
 
 ;;; Organized prefix menus (replacing which-key flat lists)
 
+(defun romacs-mode-menu--annotated-at (prefix)
+  "Return the annotated keymap that PREFIX, a vector, runs here, or nil."
+  (seq-some (lambda (active)
+              (let ((map (lookup-key active prefix t)))
+                (and (romacs-mode-menu--local-annotated-p map) map)))
+            (current-active-maps t)))
+
 (defun romacs-mode-menu--prefix-keymap (prefix)
   "Return (MAP . MODE-STRIP-PREFIX) for PREFIX, or nil if uncurated.
-Checks registered mode-specific prefix menus, live annotated keymaps at
-PREFIX, registered global prefix menus, and the current mode's menu."
+Checks what is registered for PREFIX, in the mode and in all, or else
+annotated on its live keymap, then the current mode's menu."
   (let ((vec (romacs-mode-menu--normalize-prefix prefix)))
     (or
-     (cl-loop for mode in (derived-mode-all-parents major-mode)
-              for target = (gethash (cons vec mode) romacs-mode-menu--prefixes)
-              for map = (and target (romacs-mode-menu--target-keymap target))
-              when (romacs-mode-menu--local-annotated-p map)
-              return (cons map nil))
-     (cl-loop for active in (current-active-maps t)
-              for sub = (lookup-key active vec t)
-              when (romacs-mode-menu--local-annotated-p sub)
-              return (cons sub nil))
-     (when-let* ((target (gethash (cons vec nil) romacs-mode-menu--prefixes))
-                 (map (romacs-mode-menu--target-keymap target))
+     (when-let* ((map (romacs-mode-menu--target-keymap
+                       (romacs-menu-registry-find
+                        romacs-mode-menu--prefixes
+                        (mapcar (lambda (mode) (cons vec mode)) (append (derived-mode-all-parents major-mode) '(nil)))
+                        (lambda (_) (romacs-mode-menu--annotated-at vec)))))
                  ((romacs-mode-menu--local-annotated-p map)))
        (cons map nil))
      (when-let* ((target (or (romacs-mode-menu--registered-minor)
@@ -704,7 +697,7 @@ live replacements for any curated entry shadowed by a different command."
                 ("C-x x" . (romacs-menus-prefixes . romacs-menus-buffer-map))
                 ("M-s" . (romacs-menus-prefixes . romacs-menus-search-map))
                 ("M-g" . (romacs-menus-prefixes . romacs-menus-goto-map))))
-  (romacs-mode-menu-register-prefix (car spec) (cdr spec)))
+  (romacs-mode-menu-register-prefix-default (car spec) (cdr spec)))
 
 (dolist (spec '((org-mode . (romacs-menus-editing . romacs-menus-org-map))
                 (prog-mode . (romacs-menus-editing . romacs-menus-prog-map))

@@ -16,7 +16,7 @@
 (require 'subr-x)
 (require 'crm)
 (require 'romacs-mail-link)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
@@ -172,7 +172,7 @@ when its drawing was interrupted, or not yet the filter ASKED."
   (interactive)
   (romacs-mail--dispose '("deleted") '("inbox")))
 
-(keymap-popup-define romacs-mail-tag-jump-map
+(romacs-mode-menu-define-default romacs-mail-tag-jump-map
   "Tag"
   :group "Tag what is at point"
   "a" ("Archive" romacs-mail-archive)
@@ -242,7 +242,7 @@ when its drawing was interrupted, or not yet the filter ASKED."
   (interactive)
   (romacs-mail--stash :query))
 
-(keymap-popup-define romacs-mail-stash-map
+(romacs-mode-menu-define-default romacs-mail-stash-map
   "Copy"
   :exit-key "C-g"
   :group "Links"

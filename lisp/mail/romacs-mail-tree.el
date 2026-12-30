@@ -14,7 +14,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
@@ -652,7 +652,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (interactive nil romacs-mail-tree-mode)
   (romacs-mail-show-flat (romacs-mail-tree--thread) t))
 
-(keymap-popup-define romacs-mail-tree-mode-map
+(romacs-mode-menu-define-default romacs-mail-tree-mode-map
   "Mail Tree"
   :parent romacs-list-rows-mode-map
   :group "Move"
