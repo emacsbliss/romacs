@@ -39,6 +39,23 @@
       (condition-case nil (isearch-cancel) (quit))
       (should (invisible-p 9)))))
 
+(ert-deftest isearch-opens-each-of-two-like-folds ()
+  "Two folds of one place and kind are both opened, and closed again."
+  (with-temp-buffer
+    (switch-to-buffer (current-buffer))
+    (insert "head\nneedle\n")
+    (let ((search-invisible 'open))
+      (dotimes (_ 2)
+        (let ((fold (make-overlay 5 (point-max))))
+          (overlay-put fold 'invisible t)
+          (overlay-put fold 'isearch-open-invisible #'delete-overlay)))
+      (goto-char 1)
+      (isearch-forward nil 1)
+      (isearch-process-search-string "needle" "needle")
+      (should-not (invisible-p 9))
+      (condition-case nil (isearch-cancel) (quit))
+      (should (invisible-p 9)))))
+
 (ert-deftest isearch-update-keeps-current-line-auto-hscroll-unsuspended ()
   "Updating Isearch under `current-line' leaves auto-hscroll active."
   (isearch-tests--with-long-line 'current-line

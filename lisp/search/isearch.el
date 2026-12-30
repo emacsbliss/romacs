@@ -3923,7 +3923,7 @@ Optional third argument, if t, means if fail just return nil (no error).
 		    ;; Another overlay may end or start under the match, and
 		    ;; an overlay opened twice forgets it was invisible.
 		    (setq crt-overlays
-			  (delete-dups (append ov-list crt-overlays))))))
+			  (seq-union ov-list crt-overlays #'eq)))))
 	    (goto-char (next-overlay-change (point)))))
 	;; See if invisibility reaches up thru END.
 	(if (>= (point) end)
