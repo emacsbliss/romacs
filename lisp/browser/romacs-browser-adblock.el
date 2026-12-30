@@ -12,6 +12,7 @@
 
 (require 'seq)
 (require 'romacs-browser)
+(require 'romacs-browser-lifecycle)
 (require 'romacs-quantity)
 
 (declare-function romacs-browser--call "prims/browser.rs" (id method params &optional timeout))
@@ -146,14 +147,16 @@ naming the helper as `romacs-browser-status' does."
 With WAIT, wait until it took them.  Else the call goes right behind
 PAGE's open, so a new helper has them before the page starts to load."
   (let ((config (romacs-browser-adblock--config)))
-    (unless (equal config romacs-browser-adblock--sent)
+    (when (eq (romacs-browser-adblock--config-step 'configure config romacs-browser-adblock--sent) 'send)
       ;; Noted first: options changed during a wait are noted over these.
       (setq romacs-browser-adblock--sent config)
       (condition-case err
           (romacs-browser--call page "Romacs.adblock.configure" (cdr config) (if wait 5 0))
         ;; Out of time at once, the call is on its way.
         (error (when wait
-                 (when (eq config romacs-browser-adblock--sent) (setq romacs-browser-adblock--sent nil))
+                 (when (eq (romacs-browser-adblock--config-step 'failed config romacs-browser-adblock--sent)
+                           'rollback)
+                   (setq romacs-browser-adblock--sent nil))
                  (signal (car err) (cdr err))))))))
 
 ;; A launch runs this: a session need not have loaded this file.
@@ -172,17 +175,18 @@ next one opened brings them, as it does after a call that failed."
   (when-let* ((page romacs-browser-page)
               (status (ignore-errors
                         (romacs-browser-call page "Romacs.adblock.status" (list :page page) 2)))
-              ;; The buffer may show another page since.
-              ((eq page romacs-browser-page)))
+              ;; A dead page can keep its ID while the call waits.
+              (state (ignore-errors (romacs-browser-page-state page)))
+              ((eq (romacs-browser-adblock--status-step 'reply page romacs-browser-page state) 'publish)))
     (setq romacs-browser-adblock--page-status status)
     (force-mode-line-update)))
 
-(defun romacs-browser-adblock--on-event (_page type _plist)
+(defun romacs-browser-adblock--on-event (page type _plist)
   "Keep the mode line's badge up to date with this buffer's page's event TYPE."
-  (pcase type
-    ((or 'dead 'start-failed)
+  (pcase (romacs-browser-adblock--status-step type page romacs-browser-page)
+    ('clear
      (setq romacs-browser-adblock--page-status nil))
-    ('load-finished
+    ('defer
      (romacs-browser--after-batch #'romacs-browser-adblock--refresh-badge))))
 
 (defun romacs-browser-adblock--badge ()

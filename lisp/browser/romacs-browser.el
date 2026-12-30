@@ -27,6 +27,7 @@
 ;;; Code:
 
 (require 'xdg)
+(require 'romacs-browser-lifecycle)
 
 (declare-function romacs-browser--open "prims/browser.rs" (url width height scale hidden plist &optional private))
 (declare-function romacs-browser--navigate "prims/browser.rs" (id url))
@@ -296,25 +297,35 @@ object id instead, for the caller to release."
                                    :executionContextId)))
     (cons context (romacs-browser--world-eval page context script nil deadline))))
 
-(defun romacs-browser--world-check (key cell)
-  "Reject a late result if KEY's page lost CELL while the call waited."
-  (unless (eq cell (gethash key romacs-browser--worlds))
-    (error "Browser page %s lost its isolated world" (car key))))
+(defun romacs-browser--world-check (key cell &optional event made keep)
+  "Reject a late result if KEY's page lost CELL while the call waited.
+Return the decision for EVENT and installation result MADE, respecting KEEP."
+  (let ((step (romacs-browser--world-step (or event 'reply) cell
+                                          (gethash key romacs-browser--worlds) keep made)))
+    (when (eq (car step) 'stale)
+      (error "Browser page %s lost its isolated world" (car key)))
+    step))
 
-(defun romacs-browser--world-install (key world deadline)
+(defun romacs-browser--world-install (key world deadline &optional keep)
   "Return KEY's WORLD by DEADLINE.  Overlapping installers share a cell.
-The first success fills it.  Forgetting the page invalidates all of them."
-  (let ((cell (or (gethash key romacs-browser--worlds)
-                  (puthash key (cons nil 0) romacs-browser--worlds))))
-    (unless (car cell)
-      (setcdr cell (1+ (cdr cell)))
+The first success fills it.  KEEP requires an already installed world."
+  (let* ((cell (gethash key romacs-browser--worlds))
+         (step (romacs-browser--world-step 'begin nil cell keep)))
+    (pcase (car step)
+      ('refuse (error "No world"))
+      ('create (setq cell (puthash key (cdr step) romacs-browser--worlds)))
+      ('join (setcdr cell (cdr step))))
+    (unless (eq (car step) 'reuse)
       (unwind-protect
-          (let ((made (romacs-browser--world-make (car key) world deadline)))
-            (romacs-browser--world-check key cell)
-            (unless (car cell) (setcar cell (car made)) (setcdr cell (cdr made))))
-        (when (and (not (car cell)) (zerop (setcdr cell (1- (cdr cell))))
-                   (eq cell (gethash key romacs-browser--worlds)))
-          (remhash key romacs-browser--worlds))))
+          (let* ((made (romacs-browser--world-make (car key) world deadline))
+                 (result (romacs-browser--world-check key cell 'installed made)))
+            (when (eq (car result) 'publish)
+              (setcar cell (cadr result))
+              (setcdr cell (cddr result))))
+        (let ((end (romacs-browser--world-step 'unwind cell (gethash key romacs-browser--worlds))))
+          (unless (eq (car end) 'retain)
+            (setcdr cell (cdr end))
+            (when (eq (car end) 'remove) (remhash key romacs-browser--worlds))))))
     cell))
 
 (defun romacs-browser--world-expression (global token function args)
@@ -345,13 +356,16 @@ With REMOTE return a DevTools object id to release with Runtime.releaseObject."
                          page (car made) (romacs-browser--world-expression (nth 1 world) (cdr made) function args)
                          gesture deadline remote)
                    (romacs-browser--world-check key made)))))
-    (condition-case err
-        (if (car cached) (funcall call cached) (error "No world"))
-      (error (when (or keep (not (romacs-browser--world-gone-p err))) (signal (car err) (cdr err)))
-             (when (car cached)
-               (romacs-browser--world-check key cached)
-               (remhash key romacs-browser--worlds))
-             (funcall call (romacs-browser--world-install key world deadline))))))
+    (if (not (car cached))
+        (funcall call (romacs-browser--world-install key world deadline keep))
+      (condition-case err
+          (funcall call cached)
+        (error
+         (unless (and (or keep (romacs-browser--world-gone-p err))
+                      (eq (car (romacs-browser--world-check key cached 'lost nil keep)) 'replace))
+           (signal (car err) (cdr err)))
+         (remhash key romacs-browser--worlds)
+         (funcall call (romacs-browser--world-install key world deadline)))))))
 
 (defun romacs-browser-world-forget (page)
   "Forget PAGE's isolated worlds."
@@ -372,15 +386,13 @@ TYPE's handler in `romacs-browser-event-handlers' runs first.  A page
 with no live buffer only runs `romacs-browser-page-functions'."
   (let ((buffer (gethash page romacs-browser--buffers))
         (handler (alist-get type romacs-browser-event-handlers)))
-    (when (eq type 'closed) (remhash page romacs-browser--buffers))
-    ;; The helper can die with the close still in its queue.  A page
-    ;; never assigned a buffer has no entry and stays available to its caller.
-    (when (and (memq type '(dead start-failed))
-               (romacs-browser--released-page-p page)
-               ;; Killing the view after death already removed the page.
-               (ignore-errors (romacs-browser-page-state page)))
-      (romacs-browser-close-page page))
-    (when (memq type '(closed dead crashed)) (romacs-browser-world-forget page))
+    (dolist (action (romacs-browser--event-plan type (romacs-browser--released-page-p page)))
+      (pcase action
+        ('detach (remhash page romacs-browser--buffers))
+        ;; The helper may have died before closing a released view.
+        ('reclose (when (ignore-errors (romacs-browser-page-state page))
+                    (romacs-browser-close-page page)))
+        ('forget (romacs-browser-world-forget page))))
     (when handler (funcall handler page plist))
     (if (buffer-live-p buffer)
         (with-current-buffer buffer
