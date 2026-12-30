@@ -14,7 +14,7 @@
 //! lowering that chose a typed kernel. It also notes whether any
 //! instruction touches the `&rest` register (`Code::reads_rest`).
 use super::audited;
-use super::inst::{CallKind, Cold, Inst, Lowered, MAX_LEN};
+use super::inst::{CallKind, Cold, Inst, Lowered, MAX_LEN, NO_SITE};
 use super::{prim, Function, Handler, Op, Primitive, Value};
 use std::fmt;
 use std::ops::Deref;
@@ -102,7 +102,7 @@ fn seal(
         insts.push(inst);
         cold.push(c);
     }
-    insts.push(Inst::new(len, CallKind::None, u32::MAX));
+    insts.push(Inst::new(len, CallKind::None, NO_SITE));
     Ok(Code { insts, cold, reads_rest })
 }
 
@@ -122,7 +122,7 @@ fn branch(at: usize, len: usize, op: &Op) -> Result<Option<i32>, Refusal> {
 }
 
 /// How OP calls (`CallKind`).
-fn call_kind(op: &Op) -> CallKind {
+pub(super) fn call_kind(op: &Op) -> CallKind {
     match op {
         Op::Direct(..) => CallKind::Direct,
         Op::Sealed(..) => CallKind::Sealed,
@@ -466,10 +466,13 @@ impl Code {
             }
         }
     }
-    /// Every instruction's entry-cache site, in place, to renumber them.
+    /// Every call instruction's entry-cache site, in place, to renumber them.
     pub(super) fn sites_mut(&mut self) -> impl Iterator<Item = &mut u32> {
         let body = self.insts.len().saturating_sub(1);
-        self.insts[..body].iter_mut().map(|inst| &mut inst.site)
+        self.insts[..body]
+            .iter_mut()
+            .filter(|inst| inst.site != NO_SITE)
+            .map(|inst| &mut inst.site)
     }
 }
 
