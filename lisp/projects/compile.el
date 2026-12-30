@@ -204,7 +204,7 @@ and a string describing how the process finished.")
   (string-join
    (delq nil (list (compilation--count compilation-num-errors-found "error" 'compilation-error)
                    (compilation--count compilation-num-warnings-found "warning" 'compilation-warning)
-                   (compilation--count compilation-num-infos-found "note" 'compilation-info)))
+                   (compilation--count compilation-num-infos-found "note" 'romacs-ui-muted)))
    " · "))
 
 (defconst compilation--default-errors '(:eval (compilation--counts)))
@@ -1138,7 +1138,7 @@ starting the compilation process."
 (defface compilation-mode-line-run '((t :inherit shadow))
   "Face for a running compilation." :version "24.3")
 
-(defface compilation-mode-line-exit '((t :inherit success))
+(defface compilation-mode-line-exit '((t :inherit shadow))
   "Face for a successful compilation." :version "24.3")
 
 (defface compilation-line-number
@@ -2678,7 +2678,7 @@ commands of Compilation major mode are available.  See
 
 (defun compilation--result (state code label)
   "Summarize STATE and CODE, respecting a mode's own exit LABEL."
-  (cond ((eq state 'signal) (propertize "killed" 'face 'compilation-mode-line-fail))
+  (cond ((eq state 'signal) "killed")
         ((stringp label) label)
         (t (let ((result (if (zerop code)
                              (propertize "success" 'face 'compilation-mode-line-exit)

@@ -29,4 +29,12 @@
                    '((link ((t :foreground "#556677" :underline nil :inherit error)))
                      (extra ((t :box (:color "#bb1122" :line-width 1)))))))))
 
+(ert-deftest romacs-theme-compilation-status-is-neutral ()
+  (load-theme 'omarchy-matte-black t t)
+  (let ((faces (plist-get (romacs-theme-rows 'omarchy-matte-black) :faces)))
+    (dolist (face '(compilation-mode-line-run compilation-mode-line-exit))
+      (let ((spec (cdaar (cdr (assq face faces)))))
+        (should-not (plist-get spec :foreground))
+        (should (eq (plist-get spec :inherit) 'romacs-ui-muted))))))
+
 ;;; romacs-theme-tests.el ends here
