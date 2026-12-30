@@ -44,7 +44,27 @@
          (names (mapcar #'car (imenu--flatten-index-alist
                                `((,section . 1) (,section ("Sowing" . 2) ("Autumn" ("Sowing" . 3)))) t))))
     (should (equal names (list section (concat "Sowing  " section) (concat "Sowing  " section ":Autumn"))))
-    (should (eq (get-text-property 6 'face (nth 2 names)) 'completions-annotations))
+    (should (eq (get-text-property 6 'face (nth 2 names)) 'romacs-ui-kv-label))
     (should-not (get-text-property 0 'face (nth 2 names)))))
+
+(ert-deftest imenu-lists-a-note-in-its-order ()
+  "A note's headings are offered as they come, a parent before its children."
+  (let ((imenu-flatten 'suffix) (imenu-space-replacement nil) (last-nonmenu-event ?i) offered)
+    (with-temp-buffer
+      (insert "* Zoo\n** Bear\n** Ant\n* Mill\n* Farm\n** Cow\n")
+      (org-mode)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_ table &rest _)
+                   (let* ((metadata (completion-metadata "" table nil))
+                          (names (remove "*Rescan*" (all-completions "" table))))
+                     (dolist (sort '(display-sort-function cycle-sort-function))
+                       (push (funcall (or (completion-metadata-get metadata sort) (lambda (n) (sort n #'string<)))
+                                      (copy-sequence names))
+                             offered))
+                     (car names)))))
+        (imenu-choose-buffer-index))
+      (dolist (names offered)
+        (should (equal (mapcar #'substring-no-properties names)
+                       '("Zoo" "Bear  Zoo" "Ant  Zoo" "Mill" "Farm" "Cow  Farm")))))))
 
 ;;; imenu-generic-tests.el ends here

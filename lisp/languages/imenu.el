@@ -115,10 +115,10 @@ Useful things to use here include `reposition-window', `recenter', and
 (defcustom imenu-sort-function nil
   "The function to use for sorting the index mouse-menu.
 
-Affects only the mouse index menu.  If you want to change
-the sorting order of completions, you can customize
-the option `completion-category-overrides' and set
-`display-sort-function' for the category `imenu'.
+Affects only the mouse index menu.  Completion lists the items in the
+order they were found in the buffer; for another, set
+`display-sort-function' for the category `imenu' in the option
+`completion-category-overrides'.
 
 Set this to nil if you don't want any sorting (faster).
 The items in the menu are then presented in the order they were found
@@ -812,6 +812,8 @@ Return one of the entries in index-alist or nil."
                   (completion-table-with-metadata
 		   prepared-index-alist
                    `((category . imenu)
+                     (display-sort-function . identity)
+                     (cycle-sort-function . identity)
                      (eager-display . ,(not imenu-eager-completion-buffer))
                      ,@(when (eq imenu-flatten 'annotation)
                          `((annotation-function
@@ -851,7 +853,7 @@ Returns t for rescan and otherwise an element or subelement of INDEX-ALIST."
 
 (defun imenu--name-in (name sections)
   "Return NAME followed by SECTIONS, the names of those it is in, dimmed."
-  (concat name (propertize (concat "  " sections) 'face 'completions-annotations)))
+  (concat name (propertize (concat "  " sections) 'face 'romacs-ui-kv-label)))
 
 (defun imenu--flatten-index-alist (index-alist &optional concat-names prefix)
   ;; Takes a nested INDEX-ALIST and returns a flat index alist.
