@@ -496,6 +496,37 @@ impl<T: Summarized> Tree<T> {
         self.seek_inner::<true>(at)
     }
 
+    /// The item holding offset AT and its in-order predecessor in one descent.
+    #[inline]
+    pub(crate) fn seek_prev_pair(&self, at: usize) -> Option<(Placed<'_, T>, Option<Placed<'_, T>>)> {
+        let mut link = &self.root;
+        let mut base = 0usize;
+        let mut prev_anc: Option<(&Node<T>, usize)> = None;
+        while let Some(n) = link {
+            let before = base + total(n.left.as_ref());
+            if at < before {
+                link = &n.left;
+            } else {
+                let after = before + item_len(n);
+                if at < after || n.right.is_none() {
+                    let prev = if let Some(mut l) = n.left.as_deref() {
+                        while let Some(r) = l.right.as_deref() {
+                            l = r;
+                        }
+                        Some((&l.item, before - item_len(l)))
+                    } else {
+                        prev_anc.map(|(p, p_start)| (&p.item, p_start))
+                    };
+                    return Some(((&n.item, before), prev));
+                }
+                prev_anc = Some((n, before));
+                base = after;
+                link = &n.right;
+            }
+        }
+        None
+    }
+
     /// The items from the one holding AT on, each with its start.
     pub(crate) fn iter_from(&self, at: usize) -> Iter<'_, T> {
         let mut iter = Iter::new();
