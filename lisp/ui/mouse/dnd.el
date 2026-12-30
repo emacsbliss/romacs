@@ -35,6 +35,7 @@
 
 (eval-when-compile
   (require 'cl-lib))
+(require 'seq)
 
 (defgroup dnd nil
   "Handling data from drag and drop."
@@ -187,6 +188,33 @@ This function is obsolete; use `dnd-handle-multiple-urls' instead."
 
 (make-obsolete 'dnd-handle-one-url 'dnd-handle-multiple-urls "30.1")
 
+(defun dnd--most-first (assigned)
+  "ASSIGNED, a list of (HANDLER . URLS), the longest URLS first."
+  (sort assigned (lambda (a b) (> (length (cdr a)) (length (cdr b))))))
+
+(defun dnd--assign (urls)
+  "Each handler of `dnd-protocol-alist' with those of URLS it matches.
+The handler of most comes first, of as many the first listed.  The URLs
+of each are in the order of URLS, whichever of its patterns match them."
+  (dnd--most-first
+   (mapcar (lambda (handler)
+             (cons handler
+                   (seq-filter (lambda (url)
+                                 (seq-some (lambda (entry)
+                                             (and (eq (cdr entry) handler) (string-match-p (car entry) url)))
+                                           dnd-protocol-alist))
+                               urls)))
+           (seq-uniq (mapcar #'cdr dnd-protocol-alist) #'eq))))
+
+(defun dnd--call-handler (handler urls action)
+  "Give HANDLER its URLS for ACTION and return what its calls did.
+It is called once with them all if it is a symbol with the property
+`dnd-multiple-handler', else with each."
+  (cond ((null urls) nil)
+        ((and (symbolp handler) (get handler 'dnd-multiple-handler))
+         (list (funcall handler urls action)))
+        (t (mapcar (lambda (url) (funcall handler url action)) urls))))
+
 (defun dnd-handle-multiple-urls (window urls action)
   "Select a handler for, then open, each element of URLS.
 The argument ACTION is the action which must be taken, much as
@@ -195,7 +223,8 @@ that to `dnd-begin-file-drag'.
 Assign and give each URL to one of the \"DND handler\" functions
 listed in the variable `dnd-protocol-alist'.  When multiple
 handlers matching the same subset of URLs exist, give precedence
-to the handler assigned the greatest number of URLs.
+to the handler assigned the greatest number of URLs.  Each gets its
+URLs in the order of URLS.
 
 If a handler is a symbol with the property
 `dnd-multiple-handler', call it with ACTION and a list of every
@@ -213,63 +242,29 @@ return `private'.
 
 Do not rely on the contents of URLS after calling this function,
 for it will be modified."
-  (let ((list nil) (return-value nil))
+  (let (done)
     (with-selected-window window
-      (dolist (handler dnd-protocol-alist)
-        (let ((pattern (car handler))
-              (handler (cdr handler)))
-          (dolist (uri urls)
-            (when (string-match pattern uri)
-              (let ((cell (or (cdr (assq handler list))
-                              (let ((cell (cons handler nil)))
-                                (push cell list)
-                                cell))))
-                (unless (memq uri cell)
-                  (setcdr cell (cons uri (cdr cell)))))))))
-      (setq list (nreverse list))
-      ;; While unassessed handlers still exist...
-      (while list
-        ;; Sort list by the number of URLs assigned to each handler.
-        (setq list (sort list (lambda (first second)
-                                (> (length (cdr first))
-                                   (length (cdr second))))))
-        ;; Call the handler in its car before removing each URL from
-        ;; URLs.
-        (let ((handler (caar list))
-              (entry-urls (cdar list)))
-          (setq list (cdr list))
-          (when entry-urls
-            (if (and (symbolp handler)
-                     (get handler 'dnd-multiple-handler))
-                (progn
-                  (let ((value (funcall handler entry-urls action)))
-                    (if (or (not return-value)
-                            (eq return-value value))
-                        (setq return-value value)
-                      (setq return-value 'private)))
-                  (dolist (url entry-urls)
-                    (setq urls (delq url urls))
-                    ;; And each handler-URL list after this.
-                    (dolist (item list)
-                      (setcdr item (delq url (cdr item))))))
-              (dolist (url entry-urls)
-                (let ((value (funcall handler url action)))
-                  (if (or (not return-value) (eq return-value value))
-                      (setq return-value value)
-                    (setq return-value 'private)))
-                (setq urls (delq url urls))
-                ;; And each handler-URL list after this.
-                (dolist (item list)
-                  (setcdr item (delq url (cdr item)))))))))
+      (let ((assigned (dnd--assign urls)))
+        (while assigned
+          (pcase-let ((`(,handler . ,taken) (car assigned)))
+            (setq done (append done (dnd--call-handler handler taken action))
+                  assigned (cdr assigned))
+            ;; What it took is left to no other.
+            (dolist (url taken)
+              (setq urls (delq url urls))
+              (dolist (other assigned) (setcdr other (delq url (cdr other))))))
+          (setq assigned (dnd--most-first assigned))))
       ;; URLS should now incorporate only those which haven't been
       ;; assigned their own handlers.
       (dolist (leftover urls)
-        (setq return-value 'private)
+        (push 'private done)
         (if-let* ((handler (browse-url-select-handler leftover
                                                       'internal)))
             (funcall handler leftover action)
-          (dnd-insert-text window action leftover)))
-      (or return-value 'private))))
+          (dnd-insert-text window action leftover))))
+    (if (seq-every-p (lambda (did) (eq did (car done))) done)
+        (or (car done) 'private)
+      'private)))
 
 (defun dnd-get-local-file-uri (uri)
   "Return an uri converted to file:/// syntax if uri is a local file.
