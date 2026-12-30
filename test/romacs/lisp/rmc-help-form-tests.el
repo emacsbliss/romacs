@@ -176,7 +176,8 @@ goes with an answer or a quit."
 ;; Red when a question takes the toast of another with its words for its own,
 ;; or has none again after that.
 (ert-deftest rmc-help-form-question-asked-again-over-itself ()
-  (dolist (helped '(nil t))
+  ;; With help open on the first, on the one over it, on both and on neither.
+  (pcase-dolist (`(,first . ,helped) '((nil) (nil . t) (t) (t . t)))
     (let ((romacs-layer--question nil) (inhibit-message t) (help-char ?\C-h) (help-form "Within") (prompt "Take it?") (outer nil) (keys nil))
       (cl-letf (((symbol-function 'rmc--card-p) #'always) ((symbol-function 'rmc--show-card) #'ignore)
                 ((symbol-function 'minibuffer-depth) (lambda () 1)) ((symbol-function 'romacs-layer-toast) #'ignore)
@@ -190,13 +191,13 @@ goes with an answer or a quit."
                            (run-hooks 'text-scale-mode-hook)
                            (should (eq romacs-layer--question theirs))
                            key)))))
-          (setq keys (list (lambda () help-char)
-                           (lambda ()
+          (setq keys (list (lambda ()
                              (setq outer romacs-layer--question)
                              (setq keys (if helped (list (funcall inner help-char) (funcall inner ?y)) (list (funcall inner ?y))))
                              (should (eq (rmc-read-key prompt) ?y))
                              (should (and outer (eq romacs-layer--question outer)))
                              ?n)))
+          (when first (push (lambda () help-char) keys))
           (should (eq (rmc-read-key prompt) ?n))
           (should-not (or keys rmc--asking romacs-layer--question)))))))
 

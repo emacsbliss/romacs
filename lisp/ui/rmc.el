@@ -41,7 +41,6 @@
 (declare-function romacs-layer-question "romacs-layer" (text))
 (declare-function romacs-layer-toast "romacs-layer" (text &optional kind))
 (declare-function romacs-layer-toast-hide-text "romacs-layer" (text))
-(declare-function romacs-popup-hide "romacs-popup" (buffer))
 (declare-function romacs-popup-kind-p "romacs-popup" (kind buffer))
 (declare-function romacs-popup-room "romacs-popup" (kind))
 (defvar romacs-complete-position)
@@ -108,14 +107,6 @@ too."
     (setq me hide)
     `(,show ,draw ,hide . ,(lambda () (when (buffer-live-p buffer) (rmc--close-card buffer))))))
 
-(defun rmc--close-card (buffer)
-  "Remove BUFFER, a card's: its question is answered, and nothing says it again."
-  (with-current-buffer buffer (setq rmc--card nil))
-  ;; Asked until its card has gone: the toasts that kept off it move back.
-  (when (rmc--card-p)
-    (let ((romacs-layer--question (or romacs-layer--question t))) (romacs-popup-hide buffer)))
-  (let ((kill-buffer-quit-windows t)) (kill-buffer buffer)))
-
 (defun rmc--ask-by-help (help name key say ask)
   "Call ASK with what shows HELP, and remove the help after.
 All are as in `rmc--open-help', and ASK's argument is its SHOW."
@@ -164,10 +155,12 @@ nothing.  For `help-char' a string from `help-form' shows, and stays until
 another key, which is the answer: in a card by the question, whose pages
 `help-char' turns, or without layers in a window."
   ;; Its toast is its own by this very string: another can ask the same words.
-  (let ((asked (copy-sequence prompt)))
+  (let* ((asked (copy-sequence prompt)) me)
     (if (not (and (> (minibuffer-depth) 0) (rmc--card-p))) (rmc--read-key-or-help asked)
       (rmc--make-way)
-      (rmc--while-asking #'ignore (lambda (&optional _) asked)
+      ;; Another over it took its toast down: that is back once nothing is over it.
+      (setq me (lambda (&optional look) (when (and look (not (rmc--under-p me))) (rmc--put-toast asked asked 'same))))
+      (rmc--while-asking #'ignore me
                          (lambda () (rmc--put-toast asked asked) (rmc--read-key-or-help asked))
                          (lambda () (rmc--take-toast asked))))))
 

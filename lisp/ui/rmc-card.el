@@ -307,6 +307,14 @@ where there is no room."
       (when-let* ((card (buffer-local-value 'rmc--card buffer))) (funcall (nth 3 card) 'full))
     (romacs-popup-hide buffer)))
 
+(defun rmc--close-card (buffer)
+  "Remove BUFFER, a card's: its question is answered, and nothing says it again."
+  (with-current-buffer buffer (setq rmc--card nil))
+  ;; Asked until its card has gone: the toasts that kept off it move back.
+  (when (rmc--card-p)
+    (let ((romacs-layer--question (or romacs-layer--question t))) (romacs-popup-hide buffer)))
+  (let ((kill-buffer-quit-windows t)) (kill-buffer buffer)))
+
 (defvar rmc--asking nil
   "The questions that wait for an answer, the innermost first.
 Each is a function that puts its card away until its own read goes on, or with
