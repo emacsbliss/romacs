@@ -575,3 +575,25 @@ nil when WINDOW has none."
     (should (equal (romacs-list-tabulated-tests--ids) '(lime fig apple))))
   (romacs-list-tabulated-tests--with nil
     (should (equal (cadr (should-error (tabulated-list-sort) :type 'user-error)) "Go to a column to sort by it"))))
+
+;; Red when a window cuts a row with nothing to say so.
+(ert-deftest romacs-list-tabulated-marks-a-cut-row ()
+  "Its text stays whole, to search and to copy."
+  (let ((about (make-string 400 ?x)))
+    (romacs-list-tabulated-tests--with (list (list 'apple (vector "apple" about)))
+      (should truncate-lines)
+      ;; The display has its mark in no window with a right fringe, and batch has no fringe.
+      (should (eql right-fringe-width 0))
+      (should (eql (char-table-extra-slot buffer-display-table 0) ?…))
+      (goto-char (point-min))
+      (should (search-forward about nil t))
+      (should (equal (substring-no-properties (filter-buffer-substring (match-beginning 0) (match-end 0))) about)))))
+
+;; Red when a list whose mode starts in a window that shows it has no room for the mark there.
+(ert-deftest romacs-list-tabulated-marks-cuts-where-it-shows-already ()
+  (with-temp-buffer
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (should-not (cdr (window-margins)))
+      (tabulated-list-mode)
+      (should (eql (cdr (window-margins)) 1)))))

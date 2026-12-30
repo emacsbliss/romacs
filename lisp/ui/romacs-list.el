@@ -595,6 +595,21 @@ up, on the row of the level it came from."
   "<remap> <next-line>" #'romacs-list-next
   "<remap> <previous-line>" #'romacs-list-previous)
 
+(autoload 'romacs-layer-make-display-table "romacs-layer")
+
+(defun romacs-list-mark-cuts ()
+  "End each row that a window cuts in an ellipsis, as the display draws it.
+For a list that does not fit its rows itself.  The text stays whole: a wider
+window, or one scrolled sideways, shows more of it.  The display has this mark
+only where there is no right fringe, whose place a margin takes."
+  (setq-local buffer-display-table (romacs-layer-make-display-table 0 (string-to-char (truncate-string-ellipsis)) 1 ?\s)
+              right-fringe-width 0
+              right-margin-width 1)
+  ;; A window takes those as it gets the buffer: one can have it already.
+  (dolist (window (get-buffer-window-list nil t t))
+    (set-window-fringes window left-fringe-width right-fringe-width)
+    (set-window-margins window left-margin-width right-margin-width)))
+
 (define-derived-mode romacs-list-mode special-mode "List"
   "A list of rows, a line each, under a banner.
 \\{romacs-list-mode-map}"
