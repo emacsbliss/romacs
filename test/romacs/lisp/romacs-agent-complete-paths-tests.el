@@ -199,4 +199,23 @@ the others, the last used first, and nothing typed leaves all as they were."
           (should (equal (funcall found "μενου") '("@Μενού.org"))))
       (mapc #'kill-buffer buffers))))
 
+(ert-deftest romacs-agent-complete-paths-every-open-buffer-the-last-used-first ()
+  "Any open buffer is found by a word of its name, however long ago it was
+used, and `@' alone lists the last used first, files or not."
+  (let* ((session (romacs-agent--make :cwd "/tmp/"))
+         (state (romacs-agent-complete-paths-tests--state))
+         (file (generate-new-buffer "paths-file"))
+         (others (mapcar (lambda (n) (generate-new-buffer (format "other %d" n))) (number-sequence 1 120)))
+         (mail (generate-new-buffer "*Message: Ann · How precisely*"))
+         (buffers `(,(car others) ,file ,@(cdr others) ,mail)))
+    (with-current-buffer file (setq buffer-file-name "/tmp/paths-file"))
+    (unwind-protect
+        (cl-letf (((symbol-function 'buffer-list) (lambda (&rest _) buffers)))
+          (should (equal (seq-take (mapcar #'car (romacs-agent-complete-discover session ?@ "" state)) 3)
+                         '("@other 1" "@paths-file" "@other 2")))
+          (should (equal (mapcar #'car (romacs-agent-complete-discover session ?@ "precisely" state))
+                         '("@*Message: Ann · How precisely*"))))
+      (with-current-buffer file (setq buffer-file-name nil))
+      (mapc #'kill-buffer buffers))))
+
 ;;; romacs-agent-complete-paths-tests.el ends here

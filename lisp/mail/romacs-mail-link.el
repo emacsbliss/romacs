@@ -2,13 +2,16 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Encode a daemon name as one opaque path.  Opening it reuses the
-;; single-message view, which owns the request and its cancellation.
+;; Encode a daemon name as one opaque path.  Opening it goes to the buffer
+;; that shows the message, or makes a single-message view, which owns the
+;; request and its cancellation.
 
 ;;; Code:
 
 (require 'url-util)
+(defvar romacs-mail-show--tree)
 (autoload 'romacs-mail-show-message-in "romacs-mail-show")
+(autoload 'romacs-mail-buffer-of-message "romacs-mail-buffer")
 
 (defun romacs-mail-link--stamped-p (name)
   "Whether NAME has a daemon stamp and a nonempty message ID."
@@ -37,8 +40,10 @@
   "Show only the message named by percent-encoded PATH."
   (let ((name (or (romacs-mail-link-name path)
                   (user-error "Expected a percent-encoded mail name with its stamp"))))
-    (switch-to-buffer (generate-new-buffer "*Mail message*"))
-    (romacs-mail-show-message-in (current-buffer) name nil)))
+    (switch-to-buffer (or (romacs-mail-buffer-of-message name)
+                          (generate-new-buffer "*romacs-mail-message: link*")))
+    ;; One opened from a tree stays that tree's.
+    (romacs-mail-show-message-in (current-buffer) name (bound-and-true-p romacs-mail-show--tree))))
 
 (provide 'romacs-mail-link)
 ;;; romacs-mail-link.el ends here

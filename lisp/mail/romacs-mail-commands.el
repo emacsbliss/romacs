@@ -190,9 +190,17 @@ when its drawing was interrupted, or not yet the filter ASKED."
 ;;; Copying (stash)
 
 (defvar romacs-mail-point-observe-only)
+(declare-function romacs-mail-buffer-restored-name "romacs-mail-buffer" ())
 
 (defun romacs-mail-link-here ()
-  "Cite the message at point.  A search row names its first message."
+  "Cite the message at point.  A search row names its first message.
+A restored view not read yet cites the one it was left on."
+  (if-let* ((name (and (featurep 'romacs-mail-buffer) (romacs-mail-buffer-restored-name))) (link (romacs-mail-link name)))
+      (cons link (buffer-name))
+    (romacs-mail--link-at-point)))
+
+(defun romacs-mail--link-at-point ()
+  "The link and subject of the message at point, or nil."
   (when-let* ((target romacs-mail-target-function)
               (stash (let ((romacs-mail-point-observe-only (bound-and-true-p romacs-link-observing)))
                        (plist-get (funcall target) :stash)))

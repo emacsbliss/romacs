@@ -696,7 +696,7 @@ of it then stays, whatever is heard, until it is asked for again."
                          (lambda () (buffer-local-value 'romacs-mail-show--messages (window-buffer)))))
                 (window-buffer)))
       (let ((buffer (flat "m1@example.org")) (one (get-buffer-create "*romacs-mail-message: m2@example.org*")))
-        (should (equal (buffer-name buffer) "*Thread: Topic 1*"))
+        (should (string-prefix-p "*Thread: Topic 1 · " (buffer-name buffer)))
         ;; Any of its mails names it, not a buffer that shows one of them alone.
         (set-window-buffer (selected-window) one)
         (romacs-mail-show-message-in one "m2@example.org" nil)
