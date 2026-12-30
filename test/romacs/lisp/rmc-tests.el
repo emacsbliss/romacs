@@ -15,6 +15,10 @@
 (defconst rmc-tests--choices
   '((?a "all" "Every one of them") (?n "none" "Leave them as they are")))
 
+(defvar rmc-tests--rows 100
+  "The rows a card has room for under a question at the frame's top.
+A batch frame, 25 pixels high, has none.")
+
 (defun rmc-tests--cards ()
   "The texts of the cards that show."
   (mapcar (lambda (layer) (with-current-buffer (plist-get layer :buffer) (buffer-string)))
@@ -38,7 +42,9 @@ DURING those at each <f8>, the oldest first."
       (split-window-right)
       (setq before (rmc-tests--state))
       (cl-letf (((symbol-function 'display-graphic-p) #'always)
-                ((symbol-function 'frame-creation-function) #'romacs--create-frame))
+                ((symbol-function 'frame-creation-function) #'romacs--create-frame)
+                ((symbol-function 'romacs-chrome-bottom)
+                 (lambda (&rest _) (+ (romacs-chrome-top) (* 2 rmc--card-gap) (* 2 (romacs-popup--padding 'card)) rmc-tests--rows))))
         (unwind-protect
             (progn (use-global-map map)
                    (execute-kbd-macro (vconcat [f7] keys)))
@@ -74,7 +80,7 @@ question open; the answer or a quit takes the help away."
 (ert-deftest rmc-help-longer-than-its-card-turns ()
   "The key a card names brings the rest, of the choices or a caller's text,
 in the minibuffer and in a dialog, where a click asked."
-  (let ((help-char ?\C-h) (said '("one" "two" "three")))
+  (let ((help-char ?\C-h) (rmc-tests--rows 2) (said '("one" "two" "three")))
     (rmc-tests--turns (cdr (rmc-tests--pages ?? "Which?" '((?a "one") (?n "two") (?s "three")))) ?? said)
     (dolist (use-dialog-box-override '(nil t))
       (rmc-tests--turns (rmc-tests--pages ?\C-h "Which?" rmc-tests--choices "one\ntwo\nthree" "*Rmc Help*") ?\C-h said))))
@@ -142,6 +148,23 @@ killed by hand leave each other's help alone."
                 (should (= (seq-count (lambda (text) (string-search "Inner?" text)) texts) 1)))
               (should-not (texts))))
         (define-key map [f9] nil)))))
+
+(ert-deftest rmc-card-covers-a-waiting-prompt-but-no-question ()
+  "The card's side and rows, 25 pixels each with 24 round them."
+  (pcase-dolist (`(,top ,bottom ,prompt ,floor ,rows ,place)
+                 '((121 191 nil 690 2 (t . 18))
+                   (121 191 (15 68 635 113) 690 40 (t . 18))
+                   ;; No side has two rows clear of the prompt: over it.
+                   (121 191 (15 68 635 113) 230 9 (nil . 2))
+                   (121 166 (15 68 635 113) 230 2 (nil . 2))
+                   (55 100 (15 120 635 165) 230 9 (t . 2))
+                   ;; Above the question where that is clear of it.
+                   (250 320 (15 68 635 113) 330 9 (nil . 4))
+                   (250 320 nil 330 9 (nil . 7))
+                   ;; Too low a frame for two rows, then for one.
+                   (55 125 nil 192 9 (t . 1))
+                   (55 125 nil 160 9 nil)))
+    (should (equal (rmc--card-place (list 200 top 624 bottom) prompt (cons 43 floor) 24 25 rows) place))))
 
 (ert-deftest rmc-help-that-cannot-show-leaves-nothing ()
   "The question is still answered, and no buffer or hook stays."

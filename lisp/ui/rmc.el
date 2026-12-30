@@ -137,6 +137,7 @@
 (declare-function romacs-layer--toast-line "romacs-layer-text" (line columns most))
 (declare-function romacs-layer--toast-width "romacs-layer-text" (string))
 (declare-function romacs-layer--untab "romacs-layer-text" (line))
+(declare-function romacs-layer--box "romacs-layer-text" (frame))
 (declare-function romacs-layer--frame-of "romacs-layer" (buffer &optional root))
 (declare-function romacs-layer--question-p "romacs-layer" (toast))
 (declare-function romacs-layer-text-size "romacs-layer" (buffer columns lines &optional root))
@@ -148,6 +149,7 @@
 (declare-function romacs-popup-kind-p "romacs-popup" (kind buffer))
 (declare-function romacs-popup-room "romacs-popup" (kind))
 (declare-function romacs-popup-show "romacs-popup" (kind buffer &rest args))
+(defvar romacs-layer--question)
 (defvar romacs-layer--toasts)
 
 (defconst rmc--card-gap 8 "Pixels between a question and the card by it.")
@@ -185,56 +187,78 @@ where a long one goes on."
 
 (defun rmc--card-page (rows page most key)
   "PAGE of ROWS, all of them where MOST hold them.
-Else its last row counts the pages and names KEY, which turns them."
+Else its last row counts the pages and names KEY, which turns them, where
+MOST leaves a row for that."
   (if (not (length> rows most)) rows
     (let* ((body (max 1 (1- most))) (pages (seq-partition rows body)) (count (length pages))
            (page (mod page count)) (shown (nth page pages)))
       (append shown (make-list (- body (length shown)) "")
-              (list (concat (propertize (format "%d/%d · " (1+ page) count) 'face 'romacs-ui-muted)
-                            (propertize (key-description (vector key)) 'face 'romacs-popup-key)
-                            (propertize (if (< (1+ page) count) " next" " first") 'face 'romacs-ui-muted)))))))
+              (when (> most 1)
+                (list (concat (propertize (format "%d/%d · " (1+ page) count) 'face 'romacs-ui-muted)
+                              (propertize (key-description (vector key)) 'face 'romacs-popup-key)
+                              (propertize (if (< (1+ page) count) " next" " first") 'face 'romacs-ui-muted))))))))
 
-(defun rmc--question-box (root)
-  "The box of the question on ROOT, (LEFT TOP RIGHT BOTTOM) in pixels.
-It is in a toast of its own or in the minibuffer's layer.  With neither
-the box is the middle of ROOT's top."
-  (let ((frame (or (seq-some (lambda (toast) (and (romacs-layer--question-p toast) (romacs-layer--frame-of (car toast) root)))
-                             romacs-layer--toasts)
-                   (romacs--minibuffer-host root))))
-    (if (and frame (frame-visible-p frame))
-        (pcase-let ((`(,left . ,top) (frame-position frame)))
-          (list left top (+ left (frame-pixel-width frame)) (+ top (frame-pixel-height frame))))
-      (let ((middle (/ (frame-native-width root) 2)) (top (romacs-chrome-top root)))
-        (list middle top middle top)))))
+(defun rmc--boxes (root)
+  "The boxes on ROOT of the question and of the prompt it was asked in.
+A question with a toast of its own can have one, else nil.  Else it is in the
+minibuffer's layer or, with none, the middle of ROOT's top."
+  (let* ((toast (seq-some (lambda (toast) (and (romacs-layer--question-p toast) (romacs-layer--frame-of (car toast) root)))
+                          romacs-layer--toasts))
+         (host (romacs--minibuffer-host root))
+         (boxes (mapcar #'romacs-layer--box (seq-filter (lambda (frame) (and frame (frame-visible-p frame))) (list toast host)))))
+    (or boxes
+        (let ((middle (/ (frame-native-width root) 2)) (top (romacs-chrome-top root)))
+          (list (list middle top middle top))))))
+
+(defun rmc--card-place (question prompt room edges line rows)
+  "Where a card of ROWS goes by QUESTION: (BELOW . MOST), or nil for nowhere.
+MOST is the rows it may have there, each LINE pixels, between EDGES pixels
+of its own.  QUESTION and PROMPT, one in the card's way that waits or nil,
+are boxes; ROOM is the (TOP . BOTTOM) between the frame's chrome.
+QUESTION is never covered.  Where neither side has two rows clear of
+PROMPT, the card goes over PROMPT."
+  (pcase-let* ((`(,_ ,top ,_ ,bottom) question) (`(,ceiling . ,floor) room)
+               (`(,_ ,start ,_ ,end) (or prompt (list 0 0 0 0)))
+               (least (min 2 rows))
+               (fit (lambda (pixels) (/ (max 0 (- pixels edges)) line)))
+               (under (lambda (floor) (funcall fit (- floor bottom (* 2 rmc--card-gap)))))
+               (over (lambda (ceiling) (funcall fit (- top rmc--card-gap ceiling))))
+               (clear-under (funcall under (if (< top start) (min floor start) floor)))
+               (clear-over (funcall over (if (< top start) ceiling (max ceiling end))))
+               (clear (max clear-under clear-over)))
+    (cond ((<= rows clear-under) (cons t clear-under))
+          ((>= clear least) (cons (>= clear-under clear-over) clear))
+          ((>= (funcall under floor) least) (cons t least))
+          ((>= (funcall over 0) least) (cons nil least))
+          ((> clear 0) (cons (>= clear-under clear-over) 1)))))
 
 (defun rmc--draw-card (buffer)
   "Show BUFFER's `rmc--card' by the question, at least as wide.
-It goes below where it fits or where there is no more room above."
+It goes below where it fits or where there is no more room above, and
+hides where it has no room (`rmc--card-place')."
   (pcase-let*
       ((`(,help ,key ,page) (buffer-local-value 'rmc--card buffer))
        (root (romacs-chrome-root-frame)) (cw (frame-char-width root)) (ch (frame-char-height root))
        (edges (* 2 (romacs-popup--padding 'card)))
-       (`(,left ,top ,right ,bottom) (rmc--question-box root))
+       (`(,(and question `(,left ,top ,right ,bottom)) ,prompt) (rmc--boxes root))
        ;; A window's last column is its continuation glyph's.
        (rows (rmc--card-rows help (max 1 (1- (car (romacs-popup-room 'card))))))
-       (host (romacs--minibuffer-host root))
-       (under (- (romacs-chrome-bottom root host) bottom (* 2 rmc--card-gap)))
-       ;; Above a toast can be the layer of the prompt it was asked in.
-       (ceiling (if (and host (frame-visible-p host)) (+ (cdr (frame-position host)) (frame-pixel-height host)) 0))
-       (over (- top rmc--card-gap (if (<= ceiling top) (max ceiling (romacs-chrome-top root)) (romacs-chrome-top root))))
-       (below (or (<= (+ edges (* ch (length rows))) under) (>= under over)))
-       (most (max 2 (/ (- (if below under over) edges) ch)))
+       (room (cons (romacs-chrome-top root) (romacs-chrome-bottom root (romacs--minibuffer-host root))))
        ;; As wide on every page.
        (width (max (- right left) (+ edges (* cw (1+ (apply #'max (mapcar #'romacs-layer--toast-width rows)))))))
-       (left (max 0 (min (/ (- (+ left right) width) 2) (- (max right (- (frame-native-width root) rmc--card-gap)) width)))))
-    (with-current-buffer buffer
-      (let ((inhibit-read-only t)) (erase-buffer) (insert (string-join (rmc--card-page rows page most key) "\n")) (goto-char (point-min))))
-    ;; Rows with glyphs of another font can be taller than the frame's.
-    (let ((lines (cdr (romacs-layer-text-size buffer (/ width cw) most root))))
-      (romacs-popup-show 'card buffer :columns (/ (- width edges) (float cw)) :lines lines
-                         :anchor (cons (romacs-popup-clear-drawers root left width)
-                                       (if below (+ bottom rmc--card-gap)
-                                         (- top rmc--card-gap edges (* ch lines))))))))
+       (left (max 0 (min (/ (- (+ left right) width) 2) (- (max right (- (frame-native-width root) rmc--card-gap)) width))))
+       (prompt (and prompt (< left (nth 2 prompt)) (< (car prompt) (+ left width)) prompt))
+       (place (rmc--card-place question prompt room edges ch (length rows)))
+       (`(,below . ,most) place))
+    (if (not place) (romacs-popup-hide buffer)
+      (with-current-buffer buffer
+        (let ((inhibit-read-only t)) (erase-buffer) (insert (string-join (rmc--card-page rows page most key) "\n")) (goto-char (point-min))))
+      ;; Rows with glyphs of another font can be taller than the frame's.
+      (let ((lines (cdr (romacs-layer-text-size buffer (/ width cw) most root))))
+        (romacs-popup-show 'card buffer :columns (/ (- width edges) (float cw)) :lines lines
+                           :anchor (cons (romacs-popup-clear-drawers root left width)
+                                         (if below (+ bottom rmc--card-gap)
+                                           (- top rmc--card-gap edges (* ch lines)))))))))
 
 (defun rmc--follow-question (buffer)
   "Until BUFFER is killed, move its card with the question.
@@ -280,8 +304,9 @@ PROMPT heads."
                    (rmc--show-window buffer prompt help-string choices)))))
     (unwind-protect (funcall ask show)
       (when (buffer-live-p buffer)
-        ;; Hidden first, which tells the toasts that kept off it.
-        (when (rmc--card-p) (romacs-popup-hide buffer))
+        ;; Asked until its card has gone: the toasts that kept off it move back.
+        (when (rmc--card-p)
+          (let ((romacs-layer--question (or romacs-layer--question t))) (romacs-popup-hide buffer)))
         (let ((kill-buffer-quit-windows t)) (kill-buffer buffer))))))
 
 (defun rmc--read-with-help (show read)

@@ -70,9 +70,13 @@ as a drawer in view moves or changes size with the frame it is on.")
 \(`romacs-floater-hide-frame').")
 
 (defun romacs-floater--toasts-beside (frame _what)
-  "Place the toasts anew as FRAME, a card they may keep off, shows or hides."
+  "Place the toasts anew as FRAME, a card they keep off, shows or hides.
+Those over another top-level frame stay as they are."
   (when (and romacs-layer--toasts (eq (frame-parameter frame 'romacs-popup-kind) 'card))
-    (romacs-layer--toast-stack)))
+    (let ((root (romacs-chrome-root-frame frame)))
+      (when (and (eq root (romacs-chrome-root-frame)) (romacs-layer--frame-of (caar romacs-layer--toasts) root)
+                 (romacs-layer--asked root))
+        (romacs-layer--toast-stack)))))
 
 (add-hook 'romacs-floater-show-functions #'romacs-floater--toasts-beside)
 (add-hook 'romacs-floater-hide-functions #'romacs-floater--toasts-beside)

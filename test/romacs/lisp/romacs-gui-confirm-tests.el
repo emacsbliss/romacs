@@ -172,6 +172,26 @@ news, and it shows once.  News still replaces news."
       (romacs-gui-confirm-tests--time-up)
       (should-not (romacs-gui-confirm-tests--shown)))))
 
+(ert-deftest romacs-gui-confirm-news-moves-only-for-help-on-its-frame ()
+  "A card places the news anew while something is asked, and only over the
+top-level frame the news is on, whichever is selected."
+  (romacs-gui-confirm-tests--with-toasts
+    ;; Batch has one top-level frame: `other' stands for a second.
+    (let ((card (generate-new-buffer " *card*")) (stacked 0) (selected nil) (over nil)
+          (root (symbol-function 'romacs-chrome-root-frame)))
+      (unwind-protect
+          (let ((frame (progn (romacs-layer-notify "Built")
+                              (romacs-popup-show 'card card :anchor '(0 . 0) :columns 10 :lines 1))))
+            (cl-letf (((symbol-function 'romacs-layer--toast-stack) (lambda () (cl-incf stacked)))
+                      ((symbol-function 'romacs-chrome-root-frame)
+                       (lambda (&optional of) (or (if of (and (eq of frame) over) selected) (funcall root of)))))
+              (pcase-dolist (`(,question ,in ,on ,times)
+                             '((nil nil nil 0) ("Sure?" nil nil 1) ("Sure?" other other 0) ("Sure?" other nil 0)))
+                (setq stacked 0 selected in over on)
+                (let ((romacs-layer--question question)) (run-hook-with-args 'romacs-floater-show-functions frame 'card))
+                (should (= stacked times)))))
+        (kill-buffer card)))))
+
 (ert-deftest romacs-gui-confirm-question-shows-in-a-short-pane ()
   ;; The news waits for room, never the question: neither in a pane with
   ;; room for one toast, nor in one with room for none.

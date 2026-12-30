@@ -23,6 +23,9 @@
   "The tab stops of a toast's text: its buffer's `tab-width', and its
 shaping's, whatever the buffer the message came from.")
 
+(defconst romacs-layer--toast-padding 10
+  "A glass toast's padding: its `child-frame-border-width'.")
+
 (defconst romacs-layer--toast-path-regexp
   "\\(?:\\`\\|[[:space:]\n\r\"'`(]\\)\\(\\(?:/\\|~[^/[:space:]\n\r\"'`)]*/\\)[^[:space:]\n\r\"'`)]*\\)"
   "A file name in a message: an absolute or home-relative one (`~/',
@@ -194,9 +197,14 @@ without a host's layout to measure, its lines in rows of COLUMNS."
                                            (split-string text "\n")))))))
     (max 1 (min (max 1 romacs-layer-toast-lines) rows))))
 
+(defun romacs-layer--box (frame)
+  "The box of child FRAME on its parent, (LEFT TOP RIGHT BOTTOM) in pixels."
+  (pcase-let ((`(,left . ,top) (frame-position frame)))
+    (list left top (+ left (frame-pixel-width frame)) (+ top (frame-pixel-height frame)))))
+
 (defun romacs-layer--clear-top (box boxes gap)
   "The top of BOX once moved down, GAP below each of BOXES it meets in turn.
-A box is (LEFT TOP RIGHT BOTTOM)."
+Each is as `romacs-layer--box' has it."
   (pcase-let* ((`(,left ,top ,right ,bottom) box) (height (- bottom top)))
     (pcase-dolist (`(,x ,y ,end ,floor) boxes top)
       (when (and (< left end) (< x right) (< top floor) (< y (+ top height)))

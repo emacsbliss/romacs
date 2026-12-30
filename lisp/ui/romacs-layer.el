@@ -464,9 +464,6 @@ as `romacs-layer-toast' took it.")
 window's toasts stack in the frame's corner."
   :type 'natnum)
 
-(defconst romacs-layer--toast-padding 10
-  "A glass toast's padding: its `child-frame-border-width'.")
-
 (defvar romacs-layer--toast-placed nil
   "What the toasts were last stacked for: the root, area and toasts.")
 
@@ -509,19 +506,21 @@ size, a place), when FRAME is the root frame and where they go moved."
   (dolist (hook '(window-selection-change-functions window-state-change-functions))
     (if on (add-hook hook #'romacs-layer--toast-follow) (remove-hook hook #'romacs-layer--toast-follow))))
 
+(defun romacs-layer--asked (root)
+  "What keeps toasts off ROOT's cards, the help of something asked: the
+visible layer of its minibuffer, else t while a question waits for a key."
+  (let ((host (romacs--minibuffer-host root)))
+    (if (and host (frame-visible-p host)) host (and romacs-layer--question t))))
+
 (defun romacs-layer--toast-obstacles (toast root)
-  "The boxes on ROOT that TOAST keeps off, each (LEFT TOP RIGHT BOTTOM).
-It is never over the minibuffer's layer (the command panel).  While
-something is asked, all but the question keep off the cards too, its help."
-  (let* ((host (romacs--minibuffer-host root)) (host (and host (frame-visible-p host) host))
-         (cards (and (or host romacs-layer--question) (not (romacs-layer--question-p toast))
+  "The boxes on ROOT that TOAST keeps off: the minibuffer's layer (the
+command panel), and all but the question the cards while something is asked."
+  (let* ((asked (romacs-layer--asked root))
+         (cards (and asked (not (romacs-layer--question-p toast))
                      (seq-filter (lambda (frame) (and (eq (frame-parent frame) root)
                                                       (eq (frame-parameter frame 'romacs-popup-kind) 'card)))
                                  (visible-frame-list)))))
-    (mapcar (lambda (frame)
-              (pcase-let ((`(,x . ,y) (frame-position frame)))
-                (list x y (+ x (frame-pixel-width frame)) (+ y (frame-pixel-height frame)))))
-            (if host (cons host cards) cards))))
+    (mapcar #'romacs-layer--box (if (framep asked) (cons asked cards) cards))))
 
 (defun romacs-layer--toast-stack ()
   "Place the shown toasts from the top right of `romacs-layer--toast-area'
