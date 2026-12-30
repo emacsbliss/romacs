@@ -559,9 +559,7 @@ At a heading, add TAG to heading tags.  Otherwise, add to #+FILETAGS."
 	(org-id-track-globally nil))
     (unless id (user-error "No enclosing node ID"))
     (org-with-wide-buffer
-     (goto-char (or (org-find-entry-with-id id)
-                   (user-error "No ID %s in %s" id file)))
-    (org-fold-show-context)
+     (org-id-goto id)
      (if (org-current-level)
          (org-set-tags (cl-union tags (org-get-tags nil t) :test #'string=))
        (dolist (tag tags)
@@ -646,7 +644,7 @@ If file or id are not found, use `org-open-at-point' without changing modes.
 Refuse unresolved basename ownership before visiting another file."
   (interactive)
   (if-let* ((file (and id (or (gnosis-nodes-path id)
-                              (gnosis-journal-live-id-file id)))))
+                              (and (featurep 'gnosis-journal) (gnosis-journal-live-id-file id))))))
       (gnosis-nodes-visit id file)
     (org-open-at-point)))
 

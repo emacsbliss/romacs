@@ -65,7 +65,7 @@ Return (SETTLED . PROBLEMS): PARSED without the IDs others own, and
 
 (defun gnosis-nodes--settle-journal (kept entries problems owners)
   "Keep a journal file intact when one of its IDs is taken.
-ENTRIES are (KEY MTIME INFO FILENAMES), OWNERS the journal's previous (ID KEY) rows.
+ENTRIES are (KEY MTIME INFO FILENAMES).  OWNERS holds old (ID KEY) rows.
 Return (KEPT ENTRIES PROBLEMS) with conflicting files moved to KEPT.
 Recheck survivors since a retained file gets all its old IDs back."
   (let ((keys (make-hash-table :test #'equal)) conflicts)
