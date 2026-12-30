@@ -13,26 +13,22 @@
   (use-local-map map)
   (mapcar (lambda (k) (key-binding (kbd k))) '("j" "k" "h" "l" "SPC" "i" "RET")))
 
-(ert-deftest romacs-evil-escape-cancels-prompts-only-in-modal-styles ()
-  (let ((original (lookup-key minibuffer-local-map [escape])))
-    (unwind-protect
-        (dolist (style '(vim hybrid))
-          (romacs-set-editing-style style)
-          (should (eq (lookup-key minibuffer-local-completion-map [escape])
-                      'abort-minibuffers))
-          (romacs-set-editing-style 'emacs)
-          (should (eq (lookup-key minibuffer-local-map [escape]) original)))
-      (romacs-set-editing-style 'emacs))))
+(ert-deftest romacs-evil-escape-cancels-one-prompt-in-every-style ()
+  (unwind-protect
+      (dolist (style '(emacs vim hybrid))
+        (romacs-set-editing-style style)
+        (should (eq (lookup-key minibuffer-local-completion-map [escape])
+                    'abort-recursive-edit)))
+    (romacs-set-editing-style 'emacs)))
 
 (ert-deftest romacs-evil-keeps-explicit-minibuffer-escape ()
   (let ((minibuffer-local-map (copy-keymap minibuffer-local-map)))
     (keymap-set minibuffer-local-map "<escape>" #'ignore)
     (unwind-protect
-        (progn
-          (romacs-set-editing-style 'vim)
+        (dolist (style '(vim hybrid emacs))
+          (romacs-set-editing-style style)
           (should (eq (lookup-key minibuffer-local-map [escape]) 'ignore)))
-      (romacs-set-editing-style 'emacs))
-    (should (eq (lookup-key minibuffer-local-map [escape]) 'ignore))))
+      (romacs-set-editing-style 'emacs))))
 
 (ert-deftest romacs-evil-browser-only-takes-navigation-keys-in-normal ()
   (with-temp-buffer
