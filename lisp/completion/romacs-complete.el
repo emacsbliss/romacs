@@ -607,6 +607,20 @@ message's kind (`romacs-layer-toast-kind')."
       (funcall mode -1)
       (message "romacs-complete-mode turned %s off" mode))))
 
+(defun romacs-complete--configure-readers (enable)
+  "Install or remove the completion readers, preserving a custom region function."
+  (when (eq (default-value 'completion-in-region-function)
+            (if enable #'completion--in-region #'romacs-complete-at-point))
+    (setq-default completion-in-region-function
+                  (if enable #'romacs-complete-at-point #'completion--in-region)))
+  (dolist (variable '(minibuffer--message-overlay minibuffer-message-overlay))
+    (funcall (if enable #'add-variable-watcher #'remove-variable-watcher)
+             variable #'romacs-complete--count-message))
+  (dolist (fun '(completing-read-default completing-read-multiple))
+    (if enable
+        (advice-add fun :around #'romacs-complete--advice)
+      (advice-remove fun #'romacs-complete--advice))))
+
 ;;;###autoload
 (define-minor-mode romacs-complete-mode
   "Vertical minibuffer completion, with the minibuffer shown in a layer.
@@ -616,17 +630,7 @@ placed by `romacs-complete-position', and messages show briefly as toasts in the
 frame's top-right corner (`romacs-layer-toast').  Turning it on turns
 Fido, Icomplete and Vertico off.  Enabling Vertico turns this mode off."
   :global t :group 'romacs-complete
-  (when (eq (default-value 'completion-in-region-function)
-            (if romacs-complete-mode #'completion--in-region #'romacs-complete-at-point))
-    (setq-default completion-in-region-function
-                  (if romacs-complete-mode #'romacs-complete-at-point #'completion--in-region)))
-  (dolist (variable '(minibuffer--message-overlay minibuffer-message-overlay))
-    (funcall (if romacs-complete-mode #'add-variable-watcher #'remove-variable-watcher)
-             variable #'romacs-complete--count-message))
-  (dolist (fun '(completing-read-default completing-read-multiple))
-    (if romacs-complete-mode
-        (advice-add fun :around #'romacs-complete--advice)
-      (advice-remove fun #'romacs-complete--advice)))
+  (romacs-complete--configure-readers romacs-complete-mode)
   (cond
    (romacs-complete-mode
     (romacs-complete--disable-other-modes)
