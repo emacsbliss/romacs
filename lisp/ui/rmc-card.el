@@ -26,7 +26,7 @@
 ;;; Code:
 
 ;; A question measures its text without layers too, in batch.
-(dolist (function '(romacs-layer--toast-line romacs-layer--toast-width romacs-layer--untab))
+(dolist (function '(romacs-layer--painted-height romacs-layer--toast-line romacs-layer--toast-width romacs-layer--untab))
   (autoload function "romacs-layer-text"))
 (declare-function romacs-chrome-bottom "romacs-chrome" (&optional frame except))
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
@@ -94,20 +94,11 @@ Descriptions keep to COLUMNS as in `rmc--choice-lines'."
   "LINES as rows of at most COLUMNS."
   (mapcan (lambda (line) (romacs-layer--toast-line (romacs-layer--untab line) columns nil)) lines))
 
-(defun rmc--painted-height (rows &optional buffer)
-  "The pixels of ROWS, strings one under another, painted as in BUFFER.
-Without one it is in the frame's font.
-A glyph of another font can make a row taller than plain text is."
-  (with-work-buffer
-    (work-buffer--prepare-pixelwise (string-join rows "\n") buffer)
-    (setq-local line-spacing (if buffer (buffer-local-value 'line-spacing buffer) 0))
-    (cdr (buffer-text-pixel-size nil nil t))))
-
 (defun rmc--measured (rows line)
   "ROWS, each taller than LINE pixels with its height in the property `rmc-lines'."
-  (if (<= (rmc--painted-height rows) (* line (length rows))) rows
+  (if (<= (romacs-layer--painted-height rows) (* line (length rows))) rows
     (mapcar (lambda (row)
-              (let ((height (if (equal row "") line (rmc--painted-height (list row)))))
+              (let ((height (if (equal row "") line (romacs-layer--painted-height (list row)))))
                 (if (> height line) (propertize row 'rmc-lines (/ height (float line))) row)))
             rows)))
 
@@ -119,11 +110,15 @@ A glyph of another font can make a row taller than plain text is."
   "The choice that ROW of a card is of, or nil."
   (and row (length> row 0) (get-text-property (1- (length row)) 'rmc-choice row)))
 
+(defun rmc--card-fill (rows most)
+  "How many of ROWS, from the first, fit in MOST lines.  It reads no further."
+  (let ((used 0))
+    (cl-loop for row in rows while (<= (cl-incf used (rmc--lines (list row))) most) count t)))
+
 (defun rmc--card-break (rows most)
   "How many of ROWS, at most MOST lines, a page takes: not a part of a choice.
 Only one of more rows than a page has goes on over a page's end."
-  (let* ((choice (lambda (at) (rmc--row-choice (nth at rows)))) (used 0)
-         (most (max 1 (cl-loop for row in rows while (<= (cl-incf used (rmc--lines (list row))) most) count t))) (at most))
+  (let* ((choice (lambda (at) (rmc--row-choice (nth at rows)))) (most (max 1 (rmc--card-fill rows most))) (at most))
     (while (and (> at 0) (funcall choice at) (eq (funcall choice at) (funcall choice (1- at)))) (cl-decf at))
     (if (> at 0) at most)))
 
@@ -133,7 +128,7 @@ The first has at most FIRST, or MOST.  No row is on two pages."
   (let* ((blank (lambda (row) (string-blank-p row)))
          (trim (lambda (rows) (nreverse (seq-drop-while blank (reverse (seq-drop-while blank rows))))))
          (rows (funcall trim rows)) (room (or first most)) pages)
-    (while (and (cdr rows) (> (rmc--lines rows) room))
+    (while (and (cdr rows) (nthcdr (rmc--card-fill rows room) rows))
       (let ((take (rmc--card-break rows room)))
         (push (funcall trim (take take rows)) pages)
         (setq rows (seq-drop-while blank (nthcdr take rows)) room most)))
@@ -287,7 +282,7 @@ where there is no room."
     (when most
       (with-current-buffer buffer
         (let ((inhibit-read-only t)) (erase-buffer) (insert (string-join rows "\n")) (goto-char (point-min))))
-      (let* ((height (+ rmc--card-air (rmc--painted-height rows)))
+      (let* ((height (+ rmc--card-air (romacs-layer--painted-height rows)))
              (free (- (if below (- (romacs-chrome-bottom root (romacs--minibuffer-host root)) romacs-layer-margin edge)
                         (- edge (romacs-chrome-top root)))
                       rmc--card-gap edges height))

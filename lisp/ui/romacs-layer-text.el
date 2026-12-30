@@ -189,6 +189,15 @@ fits unchanged; else the rows, one per line."
 as painted."
   (min columns (max 1 (apply #'max (mapcar #'romacs-layer--toast-width (split-string text "\n"))))))
 
+(defun romacs-layer--painted-height (rows &optional buffer)
+  "The pixels of ROWS, strings one under another, painted as in BUFFER.
+Without one it is in the frame's font.
+A glyph of another font can make a row taller than plain text is."
+  (with-work-buffer
+    (work-buffer--prepare-pixelwise (string-join rows "\n") buffer)
+    (setq-local line-spacing (if buffer (buffer-local-value 'line-spacing buffer) 0))
+    (cdr (buffer-text-pixel-size nil nil t))))
+
 (defun romacs-layer--toast-height (frame text columns)
   "The pixels TEXT, cut to its rows, takes in toast FRAME as its window wraps it.
 A glyph of another font can make a row taller than FRAME's line.  Without a

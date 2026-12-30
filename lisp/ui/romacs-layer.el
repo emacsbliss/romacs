@@ -473,13 +473,18 @@ BOTTOM COLUMNS), COLUMNS the most a toast's text is wide.  For `window'
 \(`romacs-layer-toast-position') the selected window's text and the room right
 of its page, else the frame's area between its chrome, as for a window that
 shows too little of itself for `romacs-layer-toast-min-columns' or
-`romacs-layer-toast-lines' with their padding and margin."
+`romacs-layer-toast-lines' with their padding and margin, or for the toasts
+that show, whose glyphs of other fonts can make them taller."
   (let* ((root (romacs-chrome-root-frame))
          (cw (frame-char-width root))
          (window (and (eq romacs-layer-toast-position 'window) (romacs-layer--toast-window)))
          (edge (- (frame-native-width root) (frame-internal-border-width root)))
          (floor (romacs-chrome-bottom root))
-         (tallest (+ 12 (* 2 romacs-layer--toast-padding) (* (max 1 romacs-layer-toast-lines) (frame-char-height root))))
+         (tallest (+ 12 (* 2 romacs-layer--toast-padding)
+                     (apply #'max (* (max 1 romacs-layer-toast-lines) (frame-char-height root))
+                            (mapcar (lambda (toast) (romacs-layer--painted-height (list (nth 1 toast))))
+                                    ;; The question shows past the bottom.
+                                    (seq-remove #'romacs-layer--question-p romacs-layer--toasts)))))
          ;; The columns a toast PIXELS wide holds for its text: less the
          ;; glass padding either side and the column a window's last keeps
          ;; for its continuation glyph.
