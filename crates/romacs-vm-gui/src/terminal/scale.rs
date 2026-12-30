@@ -330,15 +330,17 @@ mod tests {
     fn transparent_edges_of_terminal_images_get_no_rim() {
         let red = [255, 0, 0, 255];
         for hidden in [[0, 0, 0, 0], [255, 255, 255, 0]] {
-            let rgba = [red, hidden, red, hidden].concat();
-            let request = request([0, 0, 2, 2], 4, 4, [0, 0]);
-            let (.., drawn) = canvas(&rgba, 2, &request, &placed(&request, [2, 2]));
-            let mut edge = 0;
-            for pixel in drawn.chunks_exact(4).filter(|pixel| pixel[3] > 0) {
-                assert_eq!(pixel[..3], red[..3]);
-                edge += usize::from(pixel[3] < 255);
+            for (name, size, cells) in [("larger", 2, 4), ("smaller", 40, 2)] {
+                let rgba = [red, hidden].concat().repeat((size * size / 2) as usize);
+                let request = request([0, 0, size, size], cells, cells, [0, 0]);
+                let (.., drawn) = canvas(&rgba, size, &request, &placed(&request, [size; 2]));
+                let mut edge = 0;
+                for pixel in drawn.chunks_exact(4).filter(|pixel| pixel[3] > 0) {
+                    assert_eq!(pixel[..3], red[..3], "{name}");
+                    edge += usize::from(pixel[3] < 255);
+                }
+                assert!(edge > 0, "{name}: the edge is not smooth");
             }
-            assert!(edge > 0, "the edge is not smooth");
         }
     }
 
@@ -360,7 +362,7 @@ mod tests {
         }
     }
 
-    /// Bytes `draw` holds beside the source and the canvas, after all its rows.
+    /// Bytes `paint` holds beside the source and the canvas, after all its rows.
     fn scratch(source: Source<'_>, fit: &Fit, columns: usize) -> usize {
         let mut scaler = Scaler::new(source, fit, columns);
         let mut line = vec![[0; 4]; columns];

@@ -56,7 +56,8 @@ pub(super) struct Fit {
 
 /// `cell` is the size of a cell in pixels. `columns_left` and `rows_left` count
 /// from the cursor's cell, so they are at least 1. `rows_left` is given when the
-/// image may not scroll the screen.
+/// image may not scroll the screen. The callers ensure that a cell's sides are
+/// 1 to 65,535 and that the source is not empty.
 pub(super) fn fit(
     request: &Request,
     raster: &Raster,
@@ -74,7 +75,8 @@ pub(super) fn fit(
         Mode::Normal => (columns.min(columns_left), rows.min(rows_left.unwrap_or(rows))),
         Mode::Virtual => (columns, rows),
     };
-    // Of too many rows the bottom ones stay: the prompt follows there.
+    // Of too many rows the bottom ones stay, as the prompt follows there. An
+    // image that may not scroll keeps its top.
     let shown_rows = below.min(u32::try_from(MAX_CELLS / shown as usize).unwrap_or(below));
     let direct = direct(request, raster, cell, &landing);
     let (slice, drawn) = if let Some(part) = direct {
@@ -83,16 +85,18 @@ pub(super) fn fit(
         let slice = slice(request, cell, [shown, shown_rows].map(u64::from));
         (narrow(slice)?, landing.drawn(cell, slice)?)
     };
-    let first_row = below - shown_rows;
+    let first_row = if rows_left.is_some() { 0 } else { below - shown_rows };
     Ok(Fit { columns, rows, shown, first_row, shown_rows, slice, drawn, direct: direct.is_some() })
 }
 
 /// Bytes of a raster this large, when the store and the GPU take it.
 pub(super) fn stored_bytes(width: u32, height: u32) -> Result<usize> {
     let sides = 1..=MAX_SIDE;
+    if !sides.contains(&width) || !sides.contains(&height) {
+        return Err(LIMIT);
+    }
     let bytes = 4 * width as usize * height as usize;
-    let fits = sides.contains(&width) && sides.contains(&height) && bytes <= MAX_TERMINAL_IMAGE_BYTES;
-    if fits { Ok(bytes) } else { Err(LIMIT) }
+    if bytes <= MAX_TERMINAL_IMAGE_BYTES { Ok(bytes) } else { Err(LIMIT) }
 }
 
 fn narrow(pair: [u64; 2]) -> Result<[u32; 2]> {
@@ -212,6 +216,7 @@ mod tests {
         name: &'static str,
         request: Request,
         raster: Raster,
+        cell: [u32; 2],
         columns_left: u32,
         rows_left: Option<u32>,
         fit: Result<Fit>,
@@ -219,7 +224,7 @@ mod tests {
         tile: [u32; 4],
     }
 
-    /// A whole image `size` pixels large in a wide terminal, one cell being 10x20.
+    /// A whole image `size` pixels large in a wide terminal.
     fn case(name: &'static str, size: [u32; 2], cells: [u32; 2]) -> Case {
         let request = Request {
             source: [0, 0, size[0], size[1]],
@@ -229,7 +234,8 @@ mod tests {
             mode: Mode::Normal,
         };
         let raster = Raster { size, opaque: false };
-        Case { name, request, raster, columns_left: 200, rows_left: None, fit: Err(LIMIT), tile: [0; 4] }
+        let (fit, tile) = (Err(LIMIT), [0; 4]);
+        Case { name, request, raster, cell: [10, 20], columns_left: 200, rows_left: None, fit, tile }
     }
 
     impl Case {
@@ -251,6 +257,11 @@ mod tests {
 
         fn placeholder(mut self) -> Self {
             self.request.mode = Mode::Virtual;
+            self
+        }
+
+        fn cell(mut self, cell: [u32; 2]) -> Self {
+            self.cell = cell;
             self
         }
 
@@ -307,6 +318,14 @@ mod tests {
                 .left(200, Some(24))
                 .canvas([160, 450], [10, 20], [0, 0, 1600, 9000], [1590, 460])
                 .recorded(160, 0, 24),
+            case("a screen of more cells, without scrolling", [4000, 5000], [0, 0])
+                .left(400, Some(200))
+                .direct([400, 250], [10, 20], [3990, 3240])
+                .recorded(400, 0, 163),
+            case("a canvas over the stored bytes", [8000, 6000], [0, 0])
+                .cell([20, 40])
+                .left(400, None)
+                .canvas([400, 150], [18, 37], [0, 0, 7200, 5550], [7182, 5513]),
             case("a canvas side over the GPU's", [1600, 9000], [0, 0])
                 .left(80, None)
                 .canvas([160, 450], [10, 18], [0, 0, 1600, 8100], [790, 8082])
@@ -382,16 +401,24 @@ mod tests {
         ]
     }
 
-    /// Each row was worked out by hand from the size of a cell, 10x20.
+    /// Each row was worked out by hand from the size of a cell, mostly 10x20.
     #[test]
     fn terminal_images_cover_the_cells_and_pixels_programs_expect() {
         for case in [natural(), sized(), one_cell(), placeholders()].into_iter().flatten() {
-            let fit = fit(&case.request, &case.raster, [10, 20], case.columns_left, case.rows_left);
+            let fit = fit(&case.request, &case.raster, case.cell, case.columns_left, case.rows_left);
             assert_eq!(fit, case.fit, "{}", case.name);
             if let Ok(fit) = fit {
                 let last = fit.tile(fit.shown - 1, fit.first_row + fit.shown_rows - 1);
                 assert_eq!(last, case.tile, "{}", case.name);
             }
+        }
+    }
+
+    #[test]
+    fn stored_terminal_images_have_bounded_sides_and_bytes() {
+        assert_eq!(stored_bytes(8192, 4882), Ok(159_973_376));
+        for (width, height) in [(8192, 4883), (8193, 1), (1, 8193), (0, 1), (u32::MAX, u32::MAX)] {
+            assert_eq!(stored_bytes(width, height), Err(LIMIT), "{width}x{height}");
         }
     }
 }
