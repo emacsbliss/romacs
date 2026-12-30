@@ -8,6 +8,8 @@ mod decode;
 mod geometry;
 mod images;
 mod kitty;
+#[cfg_attr(not(test), expect(dead_code, reason = "the image store calls it when placements span cells"))]
+mod scale;
 mod tap;
 mod wire_images;
 pub mod helper;
