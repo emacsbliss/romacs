@@ -1,0 +1,84 @@
+;;; rmc-yes-no-tests.el --- `y-or-n-p' as a question like the others  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; What it shows, in the minibuffer and in the toast it has by key, and that a
+;; key it shows answers it.
+
+;;; Code:
+
+(require 'ert)
+(require 'rmc-test-ask)
+
+(defun rmc-yes-no-tests--minibuffer (keys)
+  "Type KEYS at a yes-or-no question: (ANSWER SHOWN …), SHOWN at each <f8>.
+A bar is the text cursor, and the blanks at the end are left out."
+  (let* ((rmc-tests--asker #'y-or-n-p) (noninteractive nil) (rmc-tests--rows 60) (help-char ?\C-h)
+         (said (rmc-tests--ask-wide keys "Take it?")))
+    (cons (car said) (mapcar (lambda (state) (string-trim-right (nth 3 state))) (nth 2 said)))))
+
+(defun rmc-yes-no-tests--by-key (keys &optional columns prompt)
+  "Type KEYS at a yes-or-no question by key, over a minibuffer, as those there.
+Its toast has two rows of COLUMNS and it asks PROMPT, if not nil."
+  (let ((map (current-global-map)) (read (symbol-function 'read-key)) (y-or-n-p-use-read-key t) (noninteractive nil)
+        (rmc-tests--asker #'read-string) (rmc-tests--rows 60) (help-char ?\C-h) said answer)
+    (define-key map [f9] (lambda () (interactive) (setq answer (y-or-n-p (or prompt "Take it?")))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'ding) #'ignore)
+                  ((symbol-function 'romacs-layer--toast-area) (lambda () `(0 0 420 50 ,(or columns 60))))
+                  ((symbol-function 'read-key)
+                   (lambda (&rest args)
+                     (push (string-trim-right (rmc-tests--plain (nth 1 (car romacs-layer--toasts)))) said)
+                     (apply read args))))
+          (rmc-tests--ask (vconcat [f9] keys [?\r]) "Name?"))
+      (define-key map [f9] nil))
+    (cons answer (nreverse said))))
+
+;; Red when the question people meet most says its keys in words of its own.
+(ert-deftest rmc-yes-no-shows-its-choices-as-every-question ()
+  (should (equal (rmc-yes-no-tests--minibuffer [f8 ?n]) '(nil "Take it? |y yes · n no")))
+  (should (equal (rmc-yes-no-tests--by-key [?n]) '(nil "Take it?  y yes · n no")))
+  ;; The key of the help only where that has some.
+  (let ((help-form "Within"))
+    (should (equal (rmc-yes-no-tests--minibuffer [f8 ?y]) '(t "Take it? |y yes · n no · C-h help")))
+    (should (equal (rmc-yes-no-tests--by-key [?y]) '(t "Take it?  y yes · n no · C-h help")))))
+
+;; Red when a key that answered no longer does, or one shown does not.
+(ert-deftest rmc-yes-no-answers-by-the-keys-of-query-replace ()
+  (dolist (ask '(rmc-yes-no-tests--minibuffer rmc-yes-no-tests--by-key))
+    (pcase-dolist (`(,key . ,answer) '((?y . t) (?Y . t) (?\s . t) (?n) (?N) (?\d)))
+      (should (eq (car (funcall ask (vector key))) answer)))
+    (let ((query-replace-map (copy-keymap query-replace-map)))
+      (define-key query-replace-map "y" 'skip)
+      (define-key query-replace-map "n" nil)
+      (define-key query-replace-map " " nil)
+      (define-key query-replace-map "Y" nil)
+      (define-key query-replace-map "j" 'act)
+      (pcase-let ((`(,answer ,shown . ,_) (funcall ask (if (eq ask 'rmc-yes-no-tests--minibuffer) [f8 ?j] [?j]))))
+        (should answer)
+        (should (string-match-p "\\`Take it\\?[ |]+j yes · \\(?:y\\|N\\|DEL\\) no\\'" shown))))))
+
+;; Red when a key that is no choice is refused otherwise than elsewhere.
+(ert-deftest rmc-yes-no-refuses-a-key-as-every-question ()
+  (cl-letf (((symbol-function 'ding) #'ignore))
+    (dolist (asked `(,(rmc-yes-no-tests--minibuffer [?z f8 ?y]) ,(cons t (cddr (rmc-yes-no-tests--by-key [?z ?y])))))
+      (should (car asked))
+      (should (string-match-p "n no +.\\(?: not a choice\\)?\\'" (nth 1 asked))))))
+
+;; Red when a narrow toast drops a key before a word, or hides a question that nothing says whole.
+(ert-deftest rmc-yes-no-gives-up-words-before-keys ()
+  (should (equal (rmc-yes-no-tests--by-key [?y] 12) '(t "Take it?  \ny · n")))
+  (let ((said (nth 1 (rmc-yes-no-tests--by-key [?y] 24 "Overwrite the old table of the tides in the harbour?"))))
+    (should (string-match-p "…" said))
+    (should (string-match-p "y · n · C-h\\'" said))))
+
+;; Red when what it asks of its caller's history changes.
+(defvar rmc-yes-no-tests--history nil)
+(ert-deftest rmc-yes-no-keeps-its-history ()
+  (let ((y-or-n-p-history-variable 'rmc-yes-no-tests--history) (rmc-yes-no-tests--history nil) (history-delete-duplicates nil))
+    (rmc-yes-no-tests--minibuffer [?y])
+    (rmc-yes-no-tests--minibuffer [?n])
+    (should (equal rmc-yes-no-tests--history '("n" "y")))))
+
+(provide 'rmc-yes-no-tests)
+;;; rmc-yes-no-tests.el ends here

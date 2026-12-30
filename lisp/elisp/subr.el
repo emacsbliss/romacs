@@ -4055,15 +4055,16 @@ confusing to some users.")
 Return t if answer is \"y\" and nil if it is \"n\".
 
 PROMPT is the string to display to ask the question; `y-or-n-p'
-adds \"(y or n) \" to it.  If PROMPT is a non-empty string, and
-it ends with a non-space character, a space character will be
-appended to it.
+adds the keys that answer it and what they mean, as
+`read-multiple-choice' does, or in batch \"(y or n) \".  If PROMPT
+is a non-empty string, and it ends with a non-space character, a
+space character will be appended to it.
 
 If you bind the variable `help-form' to a non-nil value
 while calling this function, then pressing `help-char'
 causes it to evaluate `help-form' and display the result.
-PROMPT is also updated to show `help-char' like \"(y, n or C-h) \",
-where `help-char' is automatically bound to `help-form-show'.
+PROMPT is also updated to show `help-char', which is automatically
+bound to `help-form-show'.
 
 No confirmation of the answer is requested; a single character is
 enough.  SPC also means yes, and DEL means no.
@@ -4106,6 +4107,8 @@ like) while `y-or-n-p' is running)."
         ;; `y-or-n-p' (otherwise `repeat' will be repeating
         ;; `exit-minibuffer').
         (real-this-command real-this-command))
+    ;; It is preloaded, but not as early as this.
+    (unless noninteractive (require 'rmc))
     (cond
      (noninteractive
       (setq prompt (funcall padded prompt))
@@ -4124,7 +4127,7 @@ like) while `y-or-n-p' is running)."
       ;; ¡Beware! when I tried to edebug this code, Emacs got into a weird state
       ;; where all the keys were unbound (i.e. it somehow got triggered
       ;; within read-key, apparently).  I had to kill it.
-      (setq prompt (funcall padded prompt))
+      (setq prompt (funcall padded prompt t))
       (while
           (let* ((scroll-actions '(recenter scroll-up scroll-down
                                             scroll-other-window scroll-other-window-down))
@@ -4132,11 +4135,7 @@ like) while `y-or-n-p' is running)."
                   (let ((cursor-in-echo-area t))
                     (when minibuffer-auto-raise
                       (raise-frame (window-frame (minibuffer-window))))
-                    (rmc-read-key (propertize (if (memq answer scroll-actions)
-                                                  prompt
-                                                (concat "Please answer y or n.  "
-                                                        prompt))
-                                              'face 'minibuffer-prompt)))))
+                    (rmc-read-key prompt (rmc-yes-no-choices) (not (memq answer scroll-actions))))))
             (setq key (romacs-key-or-latin key (lambda (key) (lookup-key query-replace-map (vector key) t)))
                   answer (lookup-key query-replace-map (vector key) t))
             (cond
@@ -4157,7 +4156,7 @@ like) while `y-or-n-p' is running)."
         (ding)
         (discard-input)))
      (t
-      (setq prompt (funcall padded prompt))
+      (setq prompt (funcall padded prompt t))
       (let* ((enable-recursive-minibuffers t)
              (msg help-form)
              ;; Disable text conversion so that real Y or N events are
@@ -4182,9 +4181,10 @@ like) while `y-or-n-p' is running)."
                     ;; text conversion by hand.
                     (when (fboundp 'set-text-conversion-style)
                       (set-text-conversion-style text-conversion-style))
-                    (read-from-minibuffer
-                     prompt nil keymap nil
-                     (or y-or-n-p-history-variable t)))))
+                    (rmc-read-answer
+                     prompt (rmc-yes-no-choices)
+                     (lambda (asked)
+                       (read-from-minibuffer asked nil keymap nil (or y-or-n-p-history-variable t)))))))
         (setq answer (if (member str '("y" "Y")) 'act 'skip)))))
     (let ((ret (eq answer 'act)))
       (unless noninteractive

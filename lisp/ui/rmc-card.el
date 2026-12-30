@@ -21,7 +21,8 @@
 
 ;; What a question's choices do, in pages of a card that hangs from the
 ;; question or stands over it.  rmc.el asks the question; this says where
-;; its card goes, what is on each page and whose card gives way.
+;; its card goes, what is on each page and whose card gives way.  And what
+;; is left of a question too long for its room.
 
 ;;; Code:
 
@@ -116,6 +117,19 @@ numbers a little past one that does not fit may."
         (let ((middle (/ (+ low high) 2)))
           (if (funcall fits middle) (setq low middle) (setq high middle))))
       (or (seq-find fits (number-sequence (min (1- most) (+ low rmc--most-near)) (1+ low) -1)) low))))
+
+(defun rmc--cut-for-toast (prompt)
+  "PROMPT, or as much of its start and end as its toast holds with its keys.
+What is cut names the key of the help too."
+  (let ((rooms (rmc--toast-rooms)))
+    (if (seq-some (lambda (room) (apply #'rmc--told-p prompt prompt room)) rooms) prompt
+      (pcase-let* ((`(,columns ,rows . ,more) (car (last rooms))) (at (string-match-p rmc--keys-regexp prompt))
+                   (question (substring prompt 0 at)) (keys (if at (substring prompt at) " ")) (key (key-description (vector help-char)))
+                   (help (if (string-search key keys) "" (propertize key 'face 'help-key-binding)))
+                   (fits (lambda (text) (apply #'rmc--fits-p text columns rows more)))
+                   (ends (or (seq-find fits `(,@(unless (equal help "") (list (concat keys help " help ") (concat keys help " "))) ,keys)) keys))
+                   (cut (lambda (width) (concat (rmc--cut question width columns) ends))))
+        (funcall cut (rmc--most (lambda (width) (funcall fits (funcall cut width))) (min (string-width question) (* columns rows))))))))
 
 (defun rmc--measured (rows line)
   "ROWS, each taller than LINE pixels with its height in the property `rmc-lines'."
@@ -233,6 +247,44 @@ neither side has two rows clear of PROMPT, the card goes over PROMPT."
   (let ((words (lambda (text) (replace-regexp-in-string "[ \t\n]+" "" text))))
     (string-prefix-p (funcall words prompt) (funcall words question))))
 
+(defun rmc--cut-over-lines (question from to dots columns)
+  "QUESTION without FROM to TO, which has a line's end in it.
+No row joins two lines.  One cut short is left out, and DOTS have a row of their
+own, but for the outer two and any wider than COLUMNS: what is left of those
+stands with DOTS where it was cut."
+  (let* ((above (split-string (substring question 0 from) "\n")) (below (split-string (substring question to) "\n"))
+         (start (car (last above))) (end (car below))
+         (left (lambda (part whole outer marked)
+                 (cond ((equal part whole) part)
+                       ((and (not (string-empty-p part)) (or outer (> (romacs-layer--toast-width whole) columns))) marked))))
+         (first (funcall left start (substring question (- from (length start)) (string-search "\n" question from))
+                         (not (cdr above)) (concat start dots)))
+         (last (funcall left end (concat (car (last (split-string (substring question 0 to) "\n"))) end)
+                        (not (cdr below)) (concat dots end))))
+    (string-join (append (butlast above) (and first (list first))
+                         (and (member first (list nil start)) (member last (list nil end)) (list (propertize dots 'face 'shadow)))
+                         (and last (list last)) (cdr below))
+                 "\n")))
+
+(defun rmc--cut-to-ends (question width)
+  "The first and last lines of QUESTION in WIDTH columns, without those between.
+They share WIDTH, and the one that needs less leaves its rest to the other."
+  (let* ((first (substring question 0 (string-search "\n" question))) (last (substring question (string-match-p "[^\n]*\\'" question)))
+         (dots (truncate-string-ellipsis)) (all (string-width last)) (half (/ width 2))
+         (end (min all (max half (- width (string-width first))))) (start (- width end)))
+    (concat (substring first 0 (romacs--string-cut first start)) dots "\n"
+            (if (= end all) last (concat dots (substring last (or (romacs--string-cut last end t) 0)))))))
+
+(defun rmc--cut (question width columns)
+  "QUESTION in at most WIDTH columns, its middle elided, for rows of COLUMNS."
+  (pcase (romacs-truncate-middle-part question width)
+    (`(,from . ,to)
+     (let ((dots (romacs-truncate--dots width)))
+       (if (and (string-search "\n" (substring question from to)) (not (string-empty-p dots)))
+           (rmc--cut-over-lines question from to dots columns)
+         (concat (substring question 0 from) dots (substring question to)))))
+    (_ question)))
+
 (defconst rmc--keys-regexp " *\\(?:([^()\n]*)\\|\\[[^][\n]*]\\)[?:]? *\\'"
   "The keys that answer a question, as the end of its prompt names them.")
 
@@ -303,6 +355,64 @@ PLACE is `rmc--card-place''s."
                        (- (if toast end (max end (- (frame-native-width root) romacs-layer-margin))) width))))
        (prompt (and prompt (< left (nth 2 prompt)) (< (car prompt) (+ left width)) prompt)))
     `(,rows ,left ,width . ,(rmc--card-place question prompt room (+ edges rmc--card-air) (float (frame-char-height root)) (rmc--lines rows)))))
+
+(defconst rmc--refusal (propertize "not a choice" 'face '(:inherit warning :weight normal))
+  "What a question says to a key that answers nothing.")
+
+(declare-function romacs-icon "romacs-icons-roles" (name &optional face))
+
+(defconst rmc--sign-room 2
+  "The columns of a refusal's mark: a blank and its own.")
+
+(defconst rmc--refusal-room (+ rmc--sign-room 3 (length rmc--refusal)) "Those of its mark and words, off the last key.")
+
+(defun rmc--cursor (question)
+  "Where the text cursor stands in QUESTION, as `rmc--question' has it."
+  (text-property-not-all 0 (length question) 'cursor nil question))
+
+(defun rmc--refuse (question refused &optional typed columns)
+  "QUESTION, as `rmc--question' has it, without the room at its end.
+If REFUSED it ends in a mark and what that means, if the room beside TYPED, an
+answer's text, holds both.  Else in the mark alone, or in neither if REFUSED is
+`foot': a card has them.  With TYPED the row has COLUMNS."
+  (let* ((cursor (rmc--cursor question)) (end (max (1+ cursor) (length (string-trim-right question " +"))))
+         (room (- (length question) end (string-width (or typed ""))))
+         (row (lambda () (concat (substring question 0 cursor) typed (substring question cursor end))))
+         ;; Without a blank to spare, as in a draft's later rows, the mark is by the text.
+         (free (if columns (- columns (rmc--widest (last (split-string (funcall row) "\n")))) (- (length question) end))))
+    (concat (substring question 0 end)
+            (and refused (or (>= room rmc--refusal-room) (not (eq refused 'foot)))
+                 (if (>= room rmc--refusal-room) (rmc--refusal-said)
+                   (concat (and (>= free rmc--sign-room) (propertize " " 'rmc-gap t)) (rmc--refusal-mark)))))))
+
+(defun rmc--refusal-mark () "The mark of a refused key." (romacs-icon 'agent-failed '(:inherit warning :weight normal)))
+(defun rmc--refusal-said () "That mark and what it means."
+  (concat (propertize "   " 'rmc-gap t) (rmc--refusal-mark) " " rmc--refusal))
+
+(defun rmc--at-edge (text)
+  "TEXT, with the refusal it ends in, if any, at its window's far edge.
+It is for the current buffer, in the font of that."
+  (when-let* ((gap (text-property-any 0 (length text) 'rmc-gap t text)) (end (next-single-property-change gap 'rmc-gap text)))
+    ;; Off a layer's last column, its continuation glyph's.
+    (let ((width (string-pixel-width (concat (substring text end) " ") (current-buffer))))
+      (put-text-property gap end 'display `(space :align-to (- right (,width))) text)))
+  text)
+
+(defun rmc--card-foot (card)
+  "Where CARD, a buffer or nil, turns its pages in a row with room for a refusal."
+  (when-let* ((window (and card (get-buffer-window card t))) (end (with-current-buffer card (point-max)))
+              (turn (text-property-any 1 end 'rmc-turn t card)))
+    ;; One blank parts them at least: more where there is room, off the last column.
+    (and (>= (window-body-width window) (+ (- end turn) rmc--refusal-room -1)) turn)))
+
+(defun rmc--refuse-in-card (said card)
+  "End the foot of CARD (`rmc--card-foot') in a refusal, unless SAID does."
+  (when card (with-current-buffer card (remove-overlays nil nil 'evaporate t)))
+  (when-let* ((turn (and (not (string-suffix-p rmc--refusal said)) (rmc--card-foot card))))
+    (with-current-buffer card
+      (let ((over (make-overlay turn (point-max) nil nil t)))
+        (overlay-put over 'evaporate t)
+        (overlay-put over 'after-string (rmc--at-edge (rmc--refusal-said)))))))
 
 (defun rmc--place-card (buffer plan pages page)
   "Show PAGE of PAGES in BUFFER's card where PLAN, a `rmc--card-plan', says.

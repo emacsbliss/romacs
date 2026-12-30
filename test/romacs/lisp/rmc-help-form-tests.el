@@ -131,7 +131,7 @@ One too long for its toast has the keys that answer it."
                              (apply #'rmc-tests--ask (vconcat over [f8] into (list 'f9 (car end)) (substring out 0 (length into)) [f8] (substring out (length into))) question)))
                   (ert-info ((format "%s %s %s" rmc-tests--asker over ask))
                     (should (equal inner (cdr end)))
-                    (should (string-match-p (if (eq ask 'y-or-n-p) "\\`Take it\\(?:.\\|\n\\)*\\? (y or n) \\'" "\\`Take it\\?") (caar said)))
+                    (should (string-match-p (if (eq ask 'y-or-n-p) "\\`Take it\\(?:.\\|\n\\)*\\? +y.yes · n.no *\\'" "\\`Take it\\?") (caar said)))
                     (should-not (cdr said))
                     ;; It is back without its refusal.
                     (cl-callf (lambda (said) (replace-regexp-in-string (format " *%s.*" (romacs-icon 'agent-failed)) "" said)) (nth 3 before))
@@ -171,8 +171,8 @@ texts of its toast at the first key and of its card, nil for none."
 ;; Red when a question read by key asks to confirm what it does not show.
 (ert-deftest rmc-key-question-has-the-rows-it-needs ()
   (dolist (lines '(1 2))
-    (should (equal (car (rmc-help-form-tests--key-question lines '(200 34) [?n] 'y-or-n-p rmc-help-form-tests--server))
-                   (concat rmc-help-form-tests--server "(y or n) ")))
+    (should (equal (string-trim-right (rmc-tests--plain (car (rmc-help-form-tests--key-question lines '(200 34) [?n] 'y-or-n-p rmc-help-form-tests--server))))
+                   (concat rmc-help-form-tests--server " y yes · n no")))
     (should (equal (car (rmc-help-form-tests--key-question lines '(200 24) [?n] 'read-char-choice "Overwrite the table of tides? [Type y, n, q or !] " '(?y ?n)))
                    "Overwrite the table of\ntides? [Type y, n, q or\n!] "))))
 
@@ -180,9 +180,9 @@ texts of its toast at the first key and of its card, nil for none."
 (ert-deftest rmc-key-question-without-room-has-its-keys-and-help ()
   (let ((long (concat "Overwrite " (string-join (make-list 20 "this and") " ") " that?")))
     (pcase-dolist (`(,lines ,columns ,said . ,question)
-                   `((1 30 "\\`\\[.*… ?(y or n) C-h help \\'" y-or-n-p ,rmc-help-form-tests--server)
-                     (1 18 "\\`.*(y or n) C-h \\'" y-or-n-p ,rmc-help-form-tests--server)
-                     (1 12 "\\`.*(y or n) *\\'" y-or-n-p ,rmc-help-form-tests--server)
+                   `((1 30 "\\`\\[.*…  y · n · C-h *\\'" y-or-n-p ,rmc-help-form-tests--server)
+                     (1 18 "\\`.*  y · n · C-h *\\'" y-or-n-p ,rmc-help-form-tests--server)
+                     (2 24 "\\`\\[.*Proceed\\?  y · n · C-h *\\'" y-or-n-p ,rmc-help-form-tests--server)
                      (2 24 "\\`Ov.*….*\\[Type y, n, q or !] C-h help \\'"
                         read-char-choice ,(concat long " [Type y, n, q or !] ") (?y ?n))))
       (pcase-let ((`(,toast ,card) (apply #'rmc-help-form-tests--key-question lines (list 50 columns) [?\C-h ?n] question)))
