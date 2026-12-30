@@ -5,6 +5,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'rmc)
+(require 'romacs-popup)
 
 (ert-deftest rmc-card-pages-have-no-empty-edge ()
   (should (equal (rmc--card-pages '("" "a" "" "b" "c" "" "" "d" "e" "") 3)
@@ -22,6 +23,14 @@
   ;; No row is made up where the card has none to spare, nor in a card of one page.
   (should (= (length (rmc--card-page '(("a" "b" "c") ("d")) 1 2 ??)) 2))
   (should (equal (rmc--card-page '(("a")) 0 5 ??) '("a"))))
+
+;; Red when a card wider than its question touches the frame's left edge.
+(ert-deftest rmc-card-keeps-the-margin-at-the-left ()
+  "Unless its question is nearer the edge: then it starts with that."
+  (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(60 . 20))))
+    (pcase-dolist (`(,start . ,left) `((20 . ,romacs-layer-margin) (5 . 5)))
+      (cl-letf (((symbol-function 'rmc--boxes) (lambda (_) `((,start 0 ,(+ start 20) 2)))))
+        (should (equal (nth 1 (rmc--card-plan `(nil nil . ,(make-string 50 ?x)))) left))))))
 
 ;; Red when a narrow room hides a key that answers, or all of the question.
 (ert-deftest rmc-narrow-question-says-every-key ()
@@ -76,7 +85,8 @@
       (should (< 700 (length (string-join lines))))
       (dolist (line lines) (should-not (string-match-p "a.*b" line))))
     ;; One long line still keeps both its ends.
-    (should (string-match-p "\\`File proj.*…x*[ \n]?\\(?:open\\?\\)?" (car (said (concat "File proj" (make-string 90 ?x) " open?") 30 2))))))
+    (should (string-match-p "\\`File projx+…x* ?open\\? +y"
+                            (string-join (said (concat "File proj" (make-string 90 ?x) " open?") 30 2) " ")))))
 
 ;; Red when a trace is as heavy as the question, or its first line is not.
 (ert-deftest rmc-tall-question-stresses-what-it-asks ()
@@ -87,6 +97,88 @@
     (should (equal (faces "Delete a\nand b?") '(minibuffer-prompt minibuffer-prompt)))
     (should (equal (faces "Error:\n one\n two\nRetry?")
                    '(minibuffer-prompt (:inherit default :weight normal) (:inherit default :weight normal) minibuffer-prompt)))))
+
+;; Red when a line wider than the box is left out whole, and rows stay empty.
+(ert-deftest rmc-tall-question-keeps-the-ends-of-long-lines ()
+  "In rows of their own, whatever is left out between them."
+  (let ((word (lambda (letter length) (substring (mapconcat (lambda (n) (format "%c%d" letter n)) (number-sequence 1 length) " ") 0 length))))
+    (pcase-dolist (`(,count . ,length) '((2 . 900) (3 . 500) (2 . 300)))
+      (let* ((lines (cl-loop for i below count collect (funcall word (+ ?a i) length)))
+             (said (split-string (rmc--question (concat "Provider error:\n" (string-join lines "\n") "\nRetry?") '((?y "yes") (?n "no")) '(57 9)) "\n")))
+        (should (length= said 9))
+        (should (equal (car said) "Provider error:"))
+        (should (string-prefix-p (cadr said) (car lines)))
+        (should (string-suffix-p (nth 7 said) (car (last lines))))
+        (should (string-prefix-p "Retry? " (nth 8 said)))
+        ;; No row has words of two lines.
+        (dolist (row said) (should-not (string-match-p "a[0-9]+ .*[bc][0-9]\\|b[0-9]+ .*c[0-9]" row))))))
+  ;; In a toast, of two rows, an end that needs less leaves its rest to the other.
+  (pcase-dolist (`(,question . ,rows) '(("Provider error:\nOne thing.\nAnother.\nRetry?" "Provider error:…" "Retry? ")
+                                        ("Mail\nOne thing.\nAnother.\nSend it with no subject?" "Mail…" "Send it with no subject? ")))
+    (should (cl-every #'string-prefix-p rows (split-string (rmc--question question '((?y "yes") (?n "no")) '(37 2)) "\n")))))
+
+(defmacro rmc-card-tests--painted (&rest body)
+  "Run BODY where plain rows are painted 25 pixels high and Chinese ones 29."
+  (declare (indent 0) (debug t))
+  `(cl-letf (((symbol-function 'frame-char-height) (lambda (&rest _) 25))
+             ((symbol-function 'buffer-text-pixel-size) (lambda (&rest _) (cons 10 (rmc-card-tests--height (buffer-string))))))
+     ,@body))
+
+(defun rmc-card-tests--height (text)
+  "The pixels of TEXT in `rmc-card-tests--painted'."
+  (apply #'+ (mapcar (lambda (row) (if (string-match-p "\\cC" row) 29 25)) (split-string text "\n"))))
+
+;; Red when rows are counted, not measured: the last, with the keys, is cut off.
+(ert-deftest rmc-question-fits-as-it-is-painted ()
+  (let ((max-mini-window-height 9))
+    (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(60 . 20))))
+      (rmc-card-tests--painted
+        (let ((said (rmc--question (concat (string-join (make-list 14 "文件已经改动过了") "\n") "\nRetry?") '((?y "yes") (?n "no")) (rmc--prompt-room))))
+          (should (<= 200 (rmc-card-tests--height said) 225))
+          (should (string-match-p "\nRetry\\? .*yes.*no" said))
+          ;; The one row there is stays, however tall.
+          (setq max-mini-window-height 1)
+          (should (string-prefix-p "文件? " (rmc--question "文件?" '((?y "yes") (?n "no")) (rmc--prompt-room)))))))))
+
+;; Red when a card has as many tall rows as plain ones would be: choices are cut off.
+(ert-deftest rmc-card-pages-fit-as-they-are-painted ()
+  (let ((choices (mapcar (lambda (key) (list key (string key) "文件已经改动过了")) (string-to-list "abcdefghij"))) (most 0))
+    (dolist (bottom '(150 200 260 330 450))
+      (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(60 . 20)))
+                ((symbol-function 'romacs-chrome-bottom) (lambda (&rest _) bottom))
+                ((symbol-function 'romacs-chrome-top) (lambda (&rest _) 0))
+                ((symbol-function 'rmc--boxes) (lambda (_) '((20 0 60 45)))))
+        (rmc-card-tests--painted
+          (pcase-let* ((`(,rows ,_ ,_ ,_ ,room . ,edge) (rmc--card-plan `(nil ,choices)))
+                       (pages (rmc--card-turns rows nil room))
+                       (shown (cl-loop for page below (length pages) collect (string-join (rmc--card-page pages page room ??) "\n"))))
+            (dolist (page shown)
+              (setq most (max most (rmc-card-tests--height page)))
+              (should (<= (+ edge rmc--card-gap rmc--card-air (* 2 (romacs-popup--padding 'card)) (rmc-card-tests--height page) romacs-layer-margin) bottom))
+              (should (eq (and (cdr pages) t) (and (string-match-p "/[0-9]+ · \\? " page) t))))
+            (dolist (choice choices)
+              (should (string-match-p (format "^%c " (car choice)) (string-join shown "\n"))))))))
+    (should (= most 290))))
+
+;; Red when a question in a box as wide as its pane is laid out for the middle of the frame.
+(ert-deftest rmc-question-has-the-width-of-its-pane ()
+  (require 'romacs-complete-panel)
+  (let ((romacs-complete-position 'window) (column (frame-char-width)))
+    (cl-letf (((symbol-function 'romacs--minibuffer-host) (lambda (_) (selected-frame)))
+              ((symbol-function 'romacs-complete--prompt-room) (lambda (_) (* 140 column)))
+              ((symbol-function 'romacs-complete--window-placement) (lambda (&rest _) (list 0 0 (* 32 column) 1))))
+      (should (= (car (rmc--prompt-room)) 31)))))
+
+;; Red when a toast is no higher than plain rows: the last of tall ones is cut off.
+(ert-deftest rmc-toast-is-as-high-as-its-rows-are-painted ()
+  (let ((romacs-layer-toast-lines 2))
+    (cl-letf (((symbol-function 'display-graphic-p) #'always) ((symbol-function 'frame-creation-function) #'romacs--create-frame)
+              ((symbol-function 'window-text-pixel-size) (lambda (&rest _) (cons 10 (* 3 (frame-char-height))))))
+      (unwind-protect
+          (progn (romacs-layer-toast "文件\nRetry?")
+                 (should (= (frame-text-height (romacs-layer--frame-of (caar romacs-layer--toasts) (romacs-chrome-root-frame)))
+                            (* 3 (frame-char-height)))))
+        (romacs-layer--toast-time-up (caar romacs-layer--toasts))))))
 
 (provide 'rmc-card-tests)
 ;;; rmc-card-tests.el ends here

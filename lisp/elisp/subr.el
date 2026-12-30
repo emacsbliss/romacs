@@ -3724,45 +3724,36 @@ while calling this function, then pressing `help-char'
 causes it to evaluate `help-form' and display the result."
   (unless (consp chars)
     (error "Called `read-char-choice' without valid char choices"))
-  (let (char done show-help (helpbuf " *Char Help*"))
+  (let (char done)
     (let ((cursor-in-echo-area t)
           (executing-kbd-macro executing-kbd-macro)
 	  (esc-flag nil))
-      (save-window-excursion	      ; in case we call help-form-show
-	(while (not done)
-	  (unless (get-text-property 0 'face prompt)
-	    (setq prompt (propertize prompt 'face 'minibuffer-prompt)))
-          ;; Display the on screen keyboard if it exists.
-          (frame-toggle-on-screen-keyboard (selected-frame) nil)
-	  (setq char (let ((inhibit-quit inhibit-keyboard-quit))
-		       (romacs-key-or-latin (read-key prompt) (lambda (key) (memq key chars)))))
-	  (and show-help (buffer-live-p (get-buffer helpbuf))
-	       (kill-buffer helpbuf))
+      (while (not done)
+	(unless (get-text-property 0 'face prompt)
+	  (setq prompt (propertize prompt 'face 'minibuffer-prompt)))
+        ;; Display the on screen keyboard if it exists.
+        (frame-toggle-on-screen-keyboard (selected-frame) nil)
+	(setq char (let ((inhibit-quit inhibit-keyboard-quit))
+		     (romacs-key-or-latin (rmc-read-key prompt) (lambda (key) (memq key chars)))))
+	(cond
+	 ((not (numberp char)))
+	 ((memq char chars)
+	  (setq done t))
+	 ((not inhibit-keyboard-quit)
 	  (cond
-	   ((not (numberp char)))
-	   ;; If caller has set help-form, that's enough.
-	   ;; They don't explicitly have to add help-char to chars.
-	   ((and help-form
-		 (eq char help-char)
-		 (setq show-help t)
-		 (help-form-show)))
-	   ((memq char chars)
-	    (setq done t))
-	   ((not inhibit-keyboard-quit)
-	    (cond
-	     ((and (null esc-flag) (eq char ?\e))
-	      (setq esc-flag t))
-	     ((memq char '(?\C-g ?\e))
-	      (keyboard-quit))))
-	   (t
-	    (beep)
-	    (message "Please type %s"
-		     (substitute-command-keys
-		      (mapconcat (lambda (c)
-				   (format "\\`%s'"
-					   (single-key-description c)))
-				 chars ", ")))
-	    (sit-for 3))))))
+	   ((and (null esc-flag) (eq char ?\e))
+	    (setq esc-flag t))
+	   ((memq char '(?\C-g ?\e))
+	    (keyboard-quit))))
+	 (t
+	  (beep)
+	  (message "Please type %s"
+		   (substitute-command-keys
+		    (mapconcat (lambda (c)
+				 (format "\\`%s'"
+					 (single-key-description c)))
+			       chars ", ")))
+	  (sit-for 3)))))
     ;; Display the question with the answer.  But without cursor-in-echo-area.
     (message "%s%s" prompt (char-to-string char))
     char))
@@ -4141,11 +4132,11 @@ like) while `y-or-n-p' is running)."
                   (let ((cursor-in-echo-area t))
                     (when minibuffer-auto-raise
                       (raise-frame (window-frame (minibuffer-window))))
-                    (read-key (propertize (if (memq answer scroll-actions)
-                                              prompt
-                                            (concat "Please answer y or n.  "
-                                                    prompt))
-                                          'face 'minibuffer-prompt)))))
+                    (rmc-read-key (propertize (if (memq answer scroll-actions)
+                                                  prompt
+                                                (concat "Please answer y or n.  "
+                                                        prompt))
+                                              'face 'minibuffer-prompt)))))
             (setq key (romacs-key-or-latin key (lambda (key) (lookup-key query-replace-map (vector key) t)))
                   answer (lookup-key query-replace-map (vector key) t))
             (cond

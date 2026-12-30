@@ -1,0 +1,168 @@
+;;; rmc-help-form-tests.el --- The help of a caller's `help-form'  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'ert)
+(require 'rmc-test-ask)
+
+(defconst rmc-help-form-tests--askers
+  '((y-or-n-p nil "Take it?") (read-char-choice ?n "Take it?" (?y ?n)))
+  "What asks with a `help-form', what it returns for `n', and its arguments.")
+
+;; Red when a caller's `help-form' splits a window for its help.
+(ert-deftest rmc-help-form-is-a-card-by-its-prompt ()
+  "It moves no window, turns its pages, waits while another question asks and
+goes with an answer or a quit."
+  (let ((map (current-global-map)) (help-char ?\C-h) (rmc-tests--rows 2) (noninteractive nil))
+    (define-key map [f9] (lambda () (interactive) (let ((help-form "Within")) (y-or-n-p "Inner?"))))
+    (unwind-protect
+        (pcase-dolist (`(,rmc-tests--asker ,no . ,question) rmc-help-form-tests--askers)
+          (dolist (end `((?n . ,no) (?\C-g . quit)))
+            (pcase-let* ((help-form '(concat "one\n" "two\nthree"))
+                         (`(,answer ,before ,during ,after)
+                          (apply #'rmc-tests--ask (vector 'f8 ?\C-h 'f8 ?\C-h 'f8 'f9 'f8 ?\C-h 'f8 ?y 'f8 (car end)) question))
+                         (cards (mapcar #'caddr during)))
+              (should (equal answer (cdr end)))
+              (should (equal after before))
+              (should (equal (seq-uniq (mapcar #'car during)) (list (car before))))
+              (should (string-match-p "\\`one\n1/3 · C-h next" (car (nth 1 cards))))
+              (should (string-match-p "\\`two\n2/3" (car (nth 2 cards))))
+              (should (equal cards `(nil ,(nth 1 cards) ,(nth 2 cards) nil ("Within") ,(nth 2 cards))))
+              (should-not (or rmc--asking (get-buffer " *Char Help*"))))))
+      (define-key map [f9] nil))))
+
+;; Red when a key read at once finds no help, or that splits a window.
+(ert-deftest rmc-help-form-is-a-card-by-a-key-read-at-once ()
+  "Also within a question whose own card shows, which is back after."
+  (let ((map (current-global-map)) (show (symbol-function 'romacs-popup-show)) (help-char ?\C-h) (rmc-tests--rows 60)
+        (noninteractive nil) asker shown inner)
+    (define-key map [f9] (lambda () (interactive)
+                           (let ((help-form "Within\nand more") (y-or-n-p-use-read-key t) (read-char-choice-use-read-key t))
+                             (setq inner (condition-case nil (apply asker) (quit 'quit))))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-popup-show)
+                   (lambda (&rest args) (prog1 (apply show args) (push (rmc-tests--state) shown)))))
+          (pcase-dolist (`(,ask ,no . ,question) rmc-help-form-tests--askers)
+            (dolist (end `((?n . ,no) (?\C-g . quit)))
+              (setq asker (cons ask question) shown nil inner nil)
+              (pcase-let ((`(,answer ,before (,outer ,back) ,after)
+                           (rmc-tests--ask (vector ?? 'f8 'f9 ?\C-h (car end) 'f8 ?n) "Which?" '((?a "all" "Every one") (?n "none")))))
+                (should (equal inner (cdr end)))
+                (should (eq (car answer) ?n))
+                (should (equal after before))
+                (should (equal back outer))
+                (should (member '("Within\nand more") (mapcar #'caddr shown)))
+                (should (equal (seq-uniq (mapcar #'car shown)) (list (car before))))
+                (should-not (or rmc--asking (get-buffer " *Char Help*") romacs-layer--question))))))
+      (define-key map [f9] nil))))
+
+;; Red when a refused question's redraw takes the screen from the help of one asked over it.
+(ert-deftest rmc-help-form-keeps-the-screen-from-a-refused-question ()
+  "In a recursive edit, as the font changes size."
+  (let ((read-char-choice-use-read-key t) (map (current-global-map)) (read (symbol-function 'read-key)) (help-char ?\C-h)
+        (rmc-tests--rows 60) (noninteractive nil) (choices '((?a "all" "Every one") (?n "none"))) asker inner shown)
+    (define-key map [f9] (lambda () (interactive)
+                           (let ((help-form "Within") (y-or-n-p-use-read-key t)) (setq inner (apply asker)))))
+    ;; In the minibuffer.
+    (define-key map [f10] (lambda () (interactive)
+                            (let ((help-form "Within")) (setq inner (y-or-n-p "Take it?")))))
+    (define-key map [f11] (lambda () (interactive) (run-hooks 'text-scale-mode-hook)
+                            (push (rmc-tests--cards) shown)))
+    (unwind-protect
+        ;; A bell would end the keys typed.
+        (cl-letf (((symbol-function 'ding) #'ignore)
+                  ((symbol-function 'read-key)
+                   (lambda (&rest args)
+                     (when (string-prefix-p "Take" (or romacs-layer--question ""))
+                       (run-hooks 'text-scale-mode-hook)
+                       (push (cons (substring romacs-layer--question 0 4) (rmc-tests--cards)) shown))
+                     (apply read args))))
+          (pcase-dolist (`(,ask ,no . ,question) rmc-help-form-tests--askers)
+            (setq asker (cons ask question) shown nil inner 'none)
+            (pcase-let ((`(,answer ,before ,_ ,after) (rmc-tests--ask [?? ?z ?\C-r f9 ?\C-h ?n ?\C-\M-c ?n] "Which?" choices)))
+              (should (equal inner no))
+              (should (eq (car answer) ?n))
+              (should (equal shown '(("Take" "Within"))))
+              (should (equal after before))
+              (should-not (or rmc--asking (get-buffer " *Char Help*") romacs-layer--question))))
+          (setq shown nil inner 'none)
+          (should (eq (caar (rmc-tests--ask [?? ?z ?\C-r f10 ?\C-h f11 ?y ?\C-\M-c ?n] "Which?" choices)) ?n))
+          (should (equal (cons inner shown) '(t ("Within")))))
+      (dolist (key '([f9] [f10] [f11])) (define-key map key nil)))))
+
+;; Red when a question cut where it is asked is nowhere to be read whole.
+(ert-deftest rmc-help-form-card-says-a-question-that-is-cut ()
+  (let ((help-form "Within") (help-char ?\C-h) (read-char-choice-use-read-key t) (rmc-tests--rows 60) (noninteractive nil)
+        (rmc-tests--asker #'read-char-choice) (show (symbol-function 'romacs-popup-show)) shown)
+    (cl-letf (((symbol-function 'romacs-popup-show)
+               (lambda (&rest args) (prog1 (apply show args) (push (car (rmc-tests--cards)) shown)))))
+      (pcase-dolist (`(,room . ,card) '(((40 2) . "Within") ((12 2) . "Overwrite the old tide table?\n\nWithin")))
+        (setq shown nil)
+        (cl-letf (((symbol-function 'rmc--toast-room) (lambda () room)))
+          (rmc-tests--ask [?\C-h ?n] "Overwrite the old tide table?" '(?y ?n)))
+        (should (equal (substring-no-properties (car shown)) card))))))
+
+;; Red when a question read by key over an open minibuffer says nothing till its help shows.
+(ert-deftest rmc-key-question-shows-over-an-open-minibuffer ()
+  "From the first key, refused or answered, and what it was asked over is back."
+  (let ((map (current-global-map)) (read (symbol-function 'read-key)) (rmc-tests--rows 60) (noninteractive nil) asker said inner)
+    (define-key map [f9] (lambda () (interactive)
+                           (let ((y-or-n-p-use-read-key t) (read-char-choice-use-read-key t))
+                             (setq inner (condition-case nil (apply asker) (quit 'quit))))))
+    (define-key map [f10] #'recursive-edit)
+    (unwind-protect
+        (cl-letf (((symbol-function 'ding) #'ignore)
+                  ((symbol-function 'read-key)
+                   (lambda (&rest args)
+                     (push (mapcar (lambda (toast) (substring-no-properties (nth 3 toast))) romacs-layer--toasts) said)
+                     (apply read args))))
+          (pcase-dolist (`(,rmc-tests--asker ,over ,into ,out . ,question)
+                         '((read-string [] [] [?\r] "Name?") (read-string [] [f10] [?\C-\M-c ?\r] "Name?")
+                           (completing-read [] [] [?\r] "File?" ("tides"))
+                           (read-multiple-choice [??] [] [?n] "Which?" ((?a "all" "Every one") (?n "none")))
+                           (read-multiple-choice [?? ?z] [] [?n] "Which?" ((?a "all" "Every one") (?n "none")))))
+            (pcase-dolist (`(,ask ,no . ,args) rmc-help-form-tests--askers)
+              (dolist (end `((?n . ,no) (?\C-g . quit)))
+                (setq asker (cons ask args) said nil)
+                (pcase-let ((`(,_ ,_ (,before ,after) ,_)
+                             (apply #'rmc-tests--ask (vconcat over [f8] into (list 'f9 (car end)) (substring out 0 (length into)) [f8] (substring out (length into))) question)))
+                  (ert-info ((format "%s %s %s" rmc-tests--asker over ask))
+                    (should (equal inner (cdr end)))
+                    (should (string-prefix-p "Take it?" (caar said)))
+                    (should-not (cdr said))
+                    (should (equal after before))
+                    (should-not (or romacs-layer--question romacs-layer--toasts)))))))
+          ;; Without layers the echo area says it.
+          (setq asker '(y-or-n-p "Take it?") said nil)
+          (cl-letf (((symbol-function 'rmc--ask-in-toast) (lambda (_) (error "No layers"))) (rmc-tests--asker #'read-string)
+                    ((symbol-function 'rmc--card-p) #'ignore))
+            (rmc-tests--ask [f9 ?n ?\r] "Name?")
+            (should-not inner)))
+      (dolist (key '([f9] [f10])) (define-key map key nil)))))
+
+;; Red when a toast that fails as it shows leaves its question on the screen.
+(ert-deftest rmc-key-question-whose-toast-fails-is-gone ()
+  (let ((map (current-global-map)) (toast (symbol-function 'romacs-layer-toast)) (noninteractive nil) failed)
+    (define-key map [f9] (lambda () (interactive)
+                           (setq failed (condition-case err (rmc-read-key "Take it?") (error (cadr err))))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-layer-toast) (lambda (&rest args) (apply toast args) (error "No room")))
+                  (rmc-tests--asker #'read-string))
+          (rmc-tests--ask [f9 ?\C-g] "Name?")
+          (should (equal failed "No room"))
+          (should-not (or romacs-layer--question romacs-layer--toasts)))
+      (romacs-layer-question nil)
+      (define-key map [f9] nil))))
+
+;; Red when a `help-form' is evaluated to know its text and again to show it.
+(ert-deftest rmc-help-form-is-evaluated-once-without-layers ()
+  (let* ((help-char ?\C-h) (read-char-choice-use-read-key t) (made 0) (rmc-tests--asker #'read-char-choice)
+         (help-form (lambda () (if (> (cl-incf made) 1) (error "Made again") "Within")))
+         (help-form `(funcall ,help-form)))
+    (cl-letf (((symbol-function 'rmc--card-p) #'ignore))
+      (should (eq (car (rmc-tests--ask [?\C-h ?n] "Take it?" '(?y ?n))) ?n)))
+    (should (= made 1))))
+
+(provide 'rmc-help-form-tests)
+;;; rmc-help-form-tests.el ends here
