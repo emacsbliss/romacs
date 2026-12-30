@@ -167,6 +167,16 @@ Return the PNG path, fitting its longest edge within
             (gnosis-lecture--picture file page narrow output)))))
     output))
 
+(defvar-local gnosis-lecture--original nil
+  "Original file of a visited lecture.")
+
+(defun gnosis-lecture-here ()
+  "Cite a visited lecture at its current page or its original image."
+  (when (and buffer-file-name (equal buffer-file-name gnosis-lecture--original))
+    (let ((page (and (derived-mode-p 'documents-mode) (documents-current-page))))
+      (cons (concat "gnosis-lecture:" (gnosis-lecture--path buffer-file-name page))
+            (concat (file-name-nondirectory buffer-file-name) (and page (format ", p. %d" page)))))))
+
 (defun gnosis-lecture-open (path &optional _argument validate)
   "Open original lecture or document link PATH at its physical page.
 Missing external originals are media errors; managed illustrations remain
@@ -189,7 +199,8 @@ documents.  Call optional VALIDATE through navigation before changing the page."
             ((derived-mode-p 'documents-mode) (documents-goto-page page))
             (t (signal 'gnosis-lecture-error
                        '("Document source requires the document viewer or pdf-tools")))))
-    (when validate (funcall validate))))
+    (when validate (funcall validate))
+    (setq gnosis-lecture--original buffer-file-name)))
 
 (defun gnosis-lecture-open-item (id fields validate)
   "Visit Library ID at FIELDS for a review guarded by VALIDATE.

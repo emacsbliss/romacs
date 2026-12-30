@@ -7,9 +7,27 @@
 
 ;;; Code:
 
+(require 'romacs-link-commands)
 (require 'gnosis-db)
 (autoload 'gnosis-org-plain "gnosis-org")
 (autoload 'gnosis-export--insert-themata "gnosis-export-import")
+
+(defvar-local gnosis-card--citation nil "Link and prompt of this read-only card.")
+(defvar gnosis-review--state)
+(declare-function gnosis-review-state-remaining "gnosis-review" (state))
+(declare-function gnosis-dashboard--row-id "gnosis-dashboard-core" ())
+
+(defun gnosis-card-link-here ()
+  "Return a citation to the card shown.  Never read an answer in review."
+  (or gnosis-card--citation
+      (when-let* ((state (bound-and-true-p gnosis-review--state))
+                  (id (car (gnosis-review-state-remaining state)))
+                  ((integerp id)))
+        (cons (format "card:%d" id) "Card in review"))
+      (when-let* (((derived-mode-p 'gnosis-dashboard-themata-mode))
+                  (id (gnosis-dashboard--row-id))
+                  (cells (plist-get (romacs-list-row) :cells)))
+        (cons (format "card:%d" id) (gnosis-org-plain (aref cells 1))))))
 
 (defun gnosis-card-id (id)
   "Validate canonical decimal string ID and return its SQLite integer."
@@ -43,20 +61,38 @@
               ((not (string-empty-p label))))
     (truncate-string-to-width label 60 nil nil "...")))
 
-(defun gnosis-card-collection ()
+(declare-function gnosis-review-snapshot "gnosis-review" (&optional buffer))
+(declare-function gnosis-review-state-database "gnosis-review" (state))
+(defvar gnosis-review-buffer-name)
+(defvar gnosis-review--display-buffer)
+
+(defun gnosis-card-question ()
+  "The unanswered card in this collection, if a review is presenting one."
+  (when-let* (((featurep 'gnosis-review))
+              (buffer (if (buffer-live-p gnosis-review--display-buffer)
+                          gnosis-review--display-buffer
+                        (get-buffer gnosis-review-buffer-name)))
+              (state (buffer-local-value 'gnosis-review--state buffer))
+              ((eq gnosis-db (gnosis-review-state-database state)))
+              (snapshot (gnosis-review-snapshot buffer))
+              ((equal (plist-get snapshot :state) "question")))
+    (plist-get snapshot :thema-id)))
+
+(defun gnosis-card-collection (&optional quiet)
   "Return the Gnosis connection for a read-only query, creating no collection.
 Signal `user-error' when no connection is open and `gnosis-dir' holds no
-database yet."
-  (unless (gnosis-sqlite-live-p gnosis-db)
-    (let ((file (expand-file-name "gnosis.db" gnosis-dir)))
-      (unless (and (file-regular-p file) (> (file-attribute-size (file-attributes file)) 0))
-        (user-error "No Gnosis collection in %s yet" gnosis-dir))))
-  (gnosis--ensure-db))
+database yet, or return nil if QUIET."
+  (if (or (gnosis-sqlite-live-p gnosis-db)
+          (let ((file (expand-file-name "gnosis.db" gnosis-dir)))
+            (and (file-regular-p file) (> (file-attribute-size (file-attributes file)) 0))))
+      (gnosis--ensure-db)
+    (unless quiet (user-error "No Gnosis collection in %s yet" gnosis-dir))))
 
 (defun gnosis-card-open (path)
   "Show card PATH in the current collection, without editing or reviewing."
   (let ((id (gnosis-card-id path)))
     (gnosis-card-collection)
+    (when (equal id (gnosis-card-question)) (user-error "Answer the card in review first"))
     (unless (gnosis-get 'id 'themata `(= id ,id))
       (user-error "No card %s in this collection" path))
     (let ((text (with-temp-buffer
@@ -66,7 +102,8 @@ database yet."
       (insert text)
       (goto-char (point-min))
       (org-mode)
-      (setq buffer-read-only t)
+      (setq gnosis-card--citation (cons (concat "card:" path) (gnosis-card-title path))
+            buffer-read-only t)
       (set-buffer-modified-p nil))))
 
 (provide 'gnosis-card)

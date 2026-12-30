@@ -38,6 +38,7 @@
 ;;; Code:
 
 (require 'button)
+(require 'gnosis-card)
 (require 'gnosis)
 (require 'gnosis-db)
 (require 'gnosis-scheduler)
@@ -3629,12 +3630,10 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
 
 (defvar-keymap gnosis-review-feedback-mode-map
   :doc "Keymap for post-answer review input."
-  "n" #'gnosis-review-feedback-next
-  "o" #'gnosis-review-feedback-override
-  "u" #'gnosis-review-feedback-undo
-  "q" #'gnosis-review-feedback-quit
-  "e" #'gnosis-review-feedback-edit
-  "v" #'gnosis-review-feedback-source
+  "C-x M-l" #'romacs-link-copy "C-x M-b" #'romacs-link-backlinks
+  "n" #'gnosis-review-feedback-next "o" #'gnosis-review-feedback-override
+  "u" #'gnosis-review-feedback-undo "q" #'gnosis-review-feedback-quit
+  "e" #'gnosis-review-feedback-edit "v" #'gnosis-review-feedback-source
   "f" #'gnosis-review-feedback-flag
   "F" #'gnosis-review-feedback-color-flag
   "b" #'gnosis-review-feedback-bury
@@ -3661,6 +3660,7 @@ Discard the unaccepted pending RESULT for ID.  Void the prior event through
   gnosis-review-feedback-edit ("Edit" :if #'gnosis-review--collection-action-p)
   gnosis-review-feedback-source "View source"
   gnosis-leech-request-rework ("Ask tutor to rework" :if #'gnosis-leech-feedback-p)
+  :group "Links" romacs-link-copy "Copy link" romacs-link-backlinks "Backlinks"
   :group "Manage"
   gnosis-review-feedback-flag ("Flag needs_work" :if #'gnosis-review--collection-action-p)
   gnosis-review-feedback-color-flag ("Colour flag" :if #'gnosis-review--collection-action-p)

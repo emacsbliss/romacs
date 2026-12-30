@@ -37,6 +37,32 @@
     (and (stringp key) (<= 1 (length key) 128)
          (string-match-p "\\`[-A-Za-z0-9._:]+\\'" key))))
 
+(ert-deftest romacs-agent-research-view-link-follows-the-row ()
+  (require 'romacs-link-commands)
+  (require 'org)
+  (let ((id (make-string 64 ?a)) (other (make-string 64 ?b)) sent done)
+    (romacs-agent-research-test--visit
+     (lambda (_cwd _session _harness request callback _binding)
+       (setq sent request done callback) #'ignore)
+     (lambda ()
+       (funcall done (list :project "original"
+                           :items (vector (list :id id :kind "finding" :excerpt "One")
+                                          (list :id other :kind "finding" :excerpt "Two"))) nil)
+       (search-forward "Two")
+       (romacs-link-copy)
+       (should (equal (car org-stored-links) (list (concat "research:" other) "Two")))
+       (save-window-excursion
+         (with-temp-buffer
+           (org-mode)
+           (yank)
+           (goto-char 2)
+           (org-open-at-point)
+           (should (equal sent (list :op "lookup" :id other)))
+           (funcall done (list :project "original" :id other :kind "finding" :text "Two\nlines") nil)
+           (romacs-link-copy)
+           (should (equal (car org-stored-links) (list (concat "research:" other) "Two lines")))
+           (kill-buffer)))))))
+
 (ert-deftest romacs-agent-research-view-link-stays-in-its-journal ()
   (let ((id (make-string 64 ?a)) (project (make-string 64 ?b)) sent done cancelled)
     (save-window-excursion
