@@ -368,7 +368,7 @@ Refuse to replace an unrelated buffer named *Gnosis History*."
   "m" ("Monkeytype" gnosis-monkeytype-start))
 
 (keymap-popup-define gnosis-dashboard-mode-map
-  "Gnosis Dashboard"
+  "Gnosis Dashboard" :exit-key keymap-popup-cancel-with-q
   :description "Gnosis Dashboard"
   :group "Navigate"
   "n" ("Nodes" :keymap gnosis-dashboard-nodes-map)

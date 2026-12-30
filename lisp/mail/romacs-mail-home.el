@@ -300,7 +300,7 @@ Then call DONE, if given, with the error or nil."
   (romacs-mail-home--fetch-mail done))
 
 (romacs-mode-menu-define-default romacs-mail-home-mode-map
-  "Mail"
+  "Mail" :description "Mail" :exit-key keymap-popup-cancel-with-q
   :parent special-mode-map
   :group "Navigate"
   "RET" ("Open search or tag" romacs-page-open)
@@ -314,18 +314,19 @@ Then call DONE, if given, with the error or nil."
   "t" ("Search by tag" romacs-mail-search-by-tag)
   :group "Actions"
   "m" ("Compose" romacs-mail-compose)
-  "=" ("Refresh" romacs-mail-home-refresh)
+  "g" ("Refresh" romacs-mail-home-refresh)
   "G" ("Sync" romacs-mail-sync)
-  "?" ("Help" romacs-mail-home-help)
+  "?" ("Keys" romacs-mail-home-help)
   "q" ("Close view" quit-window))
-;; Keys that repeat another's command: bound, not listed in the menu.
-(keymap-set romacs-mail-home-mode-map "g" #'romacs-mail-home-refresh)
+(put 'romacs-mail-home-refresh :advertised-binding [?g])
+(put 'romacs-mail-sync :advertised-binding [?G])
+(keymap-set romacs-mail-home-mode-map "=" #'romacs-mail-home-refresh)
 (keymap-set romacs-mail-home-mode-map "U" #'romacs-mail-sync)
 
 (defun romacs-mail-home-help ()
   "Open the floating glass command menu for `romacs-mail-home-mode'."
   (interactive nil romacs-mail-home-mode)
-  (keymap-popup romacs-mail-home-mode-map))
+  (romacs-mode-menu))
 
 (define-derived-mode romacs-mail-home-mode special-mode "Mail"
   "Major mode for the `romacs-mail' home dashboard.

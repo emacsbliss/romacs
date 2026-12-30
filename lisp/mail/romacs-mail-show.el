@@ -672,7 +672,7 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
     (romacs-mail-show--fetch)))
 
 (romacs-mode-menu-define-default romacs-mail-show-mode-map
-  "Mail Thread"
+  "Mail Thread" :description "Mail Thread" :exit-key keymap-popup-cancel-with-q
   :parent special-mode-map
   :group "Read"
   "n" ("Next message" romacs-mail-show-next)
@@ -708,18 +708,19 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
   "t" ("Search by tag" romacs-mail-search-by-tag)
   "j" ("Saved search" romacs-mail-jump)
   "G" ("Sync" romacs-mail-sync)
-  "=" ("Refresh" romacs-mail-show-refresh)
-  "?" ("Help" romacs-mail-show-help)
+  "g" ("Refresh" romacs-mail-show-refresh)
+  "?" ("Keys" romacs-mail-show-help)
   "q" ("Close view" romacs-mail-show-quit))
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-show-mode-map "N" #'romacs-mail-show-next)
 (keymap-set romacs-mail-show-mode-map "P" #'romacs-mail-show-previous)
-(keymap-set romacs-mail-show-mode-map "g" #'romacs-mail-show-refresh)
+(put 'romacs-mail-show-refresh :advertised-binding [?g])
+(keymap-set romacs-mail-show-mode-map "=" #'romacs-mail-show-refresh)
 
 (defun romacs-mail-show-help ()
   "Open the floating glass command menu for `romacs-mail-show-mode'."
   (interactive nil romacs-mail-show-mode)
-  (keymap-popup romacs-mail-show-mode-map))
+  (romacs-mode-menu))
 
 (define-derived-mode romacs-mail-show-mode special-mode "Mail-Show"
   "Major mode for viewing a mail thread.

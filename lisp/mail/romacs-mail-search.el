@@ -525,7 +525,7 @@ persists in the image, as `romacs-option-save' does."
 ;;; Mode and entry point
 
 (romacs-mode-menu-define-default romacs-mail-search-mode-map
-  "Mail Search"
+  "Mail Search" :description "Mail Search" :exit-key keymap-popup-cancel-with-q
   :parent romacs-list-rows-mode-map
   :group "Read"
   "RET" ("Open thread" romacs-mail-search-show-thread)
@@ -542,7 +542,7 @@ persists in the image, as `romacs-option-save' does."
   "E" ("Edit search" romacs-mail-search-edit)
   "j" ("Saved search" romacs-mail-jump)
   "S" ("Save this search" romacs-mail-search-save)
-  "=" ("Refresh" romacs-mail-search-refresh)
+  "g" ("Refresh" romacs-mail-search-refresh)
   "G" ("Sync" romacs-mail-sync)
   :group "Tag"
   "a" ("Archive" romacs-mail-archive)
@@ -559,20 +559,21 @@ persists in the image, as `romacs-option-save' does."
   "R" ("Reply all" romacs-mail-search-reply-all)
   "f" ("Forward" romacs-mail-search-forward)
   :group "View"
-  "?" ("Help" romacs-mail-search-help)
+  "?" ("Keys" romacs-mail-search-help)
   "q" ("Close view" quit-window))
 ;; Keys that repeat another's command: bound, not listed in the menu.
 (keymap-set romacs-mail-search-mode-map "l" #'romacs-mail-search-filter)
 (keymap-set romacs-mail-search-mode-map "<remap> <isearch-forward>" #'isearch-forward)
 (keymap-set romacs-mail-search-mode-map "b" #'scroll-down-command)
 (keymap-set romacs-mail-search-mode-map "u" #'romacs-mail-search-refresh)
-(keymap-set romacs-mail-search-mode-map "g" #'romacs-mail-search-refresh)
+(put 'romacs-mail-search-refresh :advertised-binding [?g])
+(keymap-set romacs-mail-search-mode-map "=" #'romacs-mail-search-refresh)
 (keymap-set romacs-mail-search-mode-map "x" #'quit-window)
 
 (defun romacs-mail-search-help ()
   "Open the floating glass command menu for `romacs-mail-search-mode'."
   (interactive nil romacs-mail-search-mode)
-  (keymap-popup romacs-mail-search-mode-map))
+  (romacs-mode-menu))
 
 (define-derived-mode romacs-mail-search-mode romacs-list-rows-mode "Mail-Search"
   "Major mode for paged mail thread search results.

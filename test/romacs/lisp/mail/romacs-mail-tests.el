@@ -2130,7 +2130,7 @@ clean Cc, and point on a dedicated blank reply line."
                   (should (string-match-p "Reply all" (substring-no-properties (romacs-mail-send--header-line))))
                   (should (string-match-p "C-c C-c" (substring-no-properties (romacs-mail-send--header-line))))
                   (romacs-mail-tests--draft-header-steps)
-                  (should (string-match-p "C-c \\? help"
+                  (should (string-match-p "C-c \\? keys"
                                           (substring-no-properties
                                            (romacs-key-hints romacs-mail-send--header-hints 'romacs-mail-muted))))
                   ;; Printable ASCII keys (including `h') must self-insert, never open the popup.
@@ -2263,7 +2263,7 @@ clean Cc, and point on a dedicated blank reply line."
       (romacs-mail-home-mode)
       (romacs-mail-home--draw)
       (should (eq (key-binding "s") #'romacs-mail-search))
-      (should (string-match-p "^s new search · [?] help · j saved search · m compose"
+      (should (string-match-p "^s new search · [?] keys · j saved search · m compose"
                               (substring-no-properties (romacs-key-hints romacs-mail-home--hints))))
       (should (string-match-p "^Sent +j s" (buffer-string)))))
   (let* ((opened nil)
