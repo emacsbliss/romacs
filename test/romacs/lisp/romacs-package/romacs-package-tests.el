@@ -273,6 +273,29 @@ its marks, its point and the row it shows as selected stay."
                   (resized 120 t)))))
         (kill-buffer)))))
 
+(ert-deftest romacs-package-menu-restores-many-marks-in-one-pass ()
+  "A new width finds the rows of all the marks without a search for each."
+  (with-temp-buffer
+    (let ((width 120) (calls 0))
+      (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+        (package-menu-mode)
+        (setq tabulated-list-entries
+              (cl-loop for i below 200 for name = (format "pack%03d" i)
+                       collect (list (package-desc-create :name (intern name) :version '(1 2))
+                                     (vector (list name) "1.2" "obsolete" "gnu" "A package"))))
+        (package-menu--display nil nil)
+        (goto-char (point-min))
+        (while (not (eobp)) (package-menu--put-mark (if (= 0 (% (line-number-at-pos) 2)) "D" "I")))
+        (setq width 54)
+        (let ((search (symbol-function 'text-property-any)))
+          (cl-letf (((symbol-function 'text-property-any) (lambda (&rest args) (cl-incf calls) (apply search args))))
+            (romacs-package--fit)))
+        (should (< calls 10))
+        (goto-char (point-min))
+        (dotimes (i 200)
+          (should (= (char-after) (if (= 0 (% i 2)) ?I ?D)))
+          (forward-line))))))
+
 ;; The commands that mark stay on the last row, and the loop that calls them
 ;; ends past it.
 (ert-deftest romacs-package-menu-marks-an-upgrade-on-the-last-row ()

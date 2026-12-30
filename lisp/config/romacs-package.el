@@ -327,12 +327,21 @@ the same."
           (setf (nthcdr 1 column) (list 0 (nth 2 column) :pad-right 0)))))))
 
 (defun romacs-package--marks ()
-  "The package menu's marked rows, as (ID . MARK)."
+  "The package menu's marked rows, a table of each one's mark by its ID."
+  (let ((marks (make-hash-table :test #'eq)))
+    (save-excursion
+      (dolist (overlay (overlays-in (point-min) (point-max)) marks)
+        (when (overlay-get overlay 'pkg-menu-ov)
+          (goto-char (overlay-start overlay))
+          (puthash (tabulated-list-get-id) (string (char-after)) marks))))))
+
+(defun romacs-package--mark-again (marks)
+  "Give the package menu's rows their MARKS (`romacs-package--marks') again."
   (save-excursion
-    (cl-loop for overlay in (overlays-in (point-min) (point-max))
-             when (overlay-get overlay 'pkg-menu-ov)
-             collect (progn (goto-char (overlay-start overlay))
-                            (cons (tabulated-list-get-id) (string (char-after)))))))
+    (goto-char (point-min))
+    (while (not (eobp))
+      (if-let* ((mark (gethash (tabulated-list-get-id) marks))) (package-menu--put-mark mark)
+        (forward-line)))))
 
 (defun romacs-package--fit ()
   "Draw the package menu again if its window has room for other columns now.
@@ -343,12 +352,9 @@ The marks stay, as a draw leaves them out."
       (let ((marks (romacs-package--marks)))
         (tabulated-list-init-header)
         (tabulated-list-print t)
-        (save-excursion
-          (pcase-dolist (`(,id . ,mark) marks)
-            (when-let* ((at (text-property-any (point-min) (point-max) 'tabulated-list-id id)))
-              (goto-char at)
-              (package-menu--put-mark mark))))
-        (romacs-list-highlight)))))
+        (unless (hash-table-empty-p marks)
+          (romacs-package--mark-again marks)
+          (romacs-list-highlight))))))
 
 (defun romacs-package--follow-width ()
   "Choose the package menu's columns again as its window's width changes."
