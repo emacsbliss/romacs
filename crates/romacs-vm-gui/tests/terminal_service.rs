@@ -507,6 +507,8 @@ fn a_helper_runs_its_shell_on_the_pty_its_spawner_made() {
     let mut view = View::new();
     service.send(id, b"tty; echo TTY-DONE\n").unwrap();
     wait(&mut service, id, &mut view, |v| v.text.lines().any(|l| l == "TTY-DONE"));
+    let ws = rustix::termios::tcgetwinsize(&kept).unwrap();
+    assert_eq!((ws.ws_xpixel, ws.ws_ypixel), (480, 96));
     let name = rustix::pty::ptsname(&kept, Vec::new()).unwrap();
     assert!(view.text.lines().any(|l| l.as_bytes() == name.to_bytes()), "shell on wrong pty:\n{}", view.text);
     service.close(id).unwrap();
@@ -679,6 +681,9 @@ fn stale_screen_generation_input_is_dropped_by_helper() {
     wait(&mut service, session, &mut view, |v| v.text.contains("OK-GEN"));
     service.close(session).unwrap();
 }
+
+#[path = "terminal_service/images.rs"]
+mod images;
 
 #[path = "terminal_service/helper.rs"]
 mod helper;

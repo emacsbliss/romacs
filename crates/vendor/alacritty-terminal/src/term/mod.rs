@@ -29,6 +29,7 @@ use crate::vte::ansi::{
 pub mod cell;
 pub mod color;
 pub mod search;
+mod screens;
 
 /// Minimum number of columns.
 ///
@@ -349,6 +350,7 @@ pub struct Term<T> {
 
     /// Monotonic counter incremented on every primary/alternate screen transition.
     screen_gen: u64,
+    clears: screens::Clears,
 }
 
 /// Configuration options for the [`Term`].
@@ -468,6 +470,7 @@ impl<T> Term<T> {
             title: Default::default(),
             mode: Default::default(),
             screen_gen: 0,
+            clears: screens::Clears::default(),
         }
     }
 
@@ -678,24 +681,6 @@ impl<T> Term<T> {
         &mut self.grid
     }
 
-    /// Read either grid regardless of which one is active.
-    pub fn grid_for(&self, alternate: bool) -> &Grid<Cell> {
-        if self.mode.contains(TermMode::ALT_SCREEN) == alternate {
-            &self.grid
-        } else {
-            &self.inactive_grid
-        }
-    }
-
-    /// Borrow both grids in primary, alternate order.
-    pub fn grids_mut(&mut self) -> (&mut Grid<Cell>, &mut Grid<Cell>) {
-        if self.mode.contains(TermMode::ALT_SCREEN) {
-            (&mut self.inactive_grid, &mut self.grid)
-        } else {
-            (&mut self.grid, &mut self.inactive_grid)
-        }
-    }
-
     /// Resize terminal to new dimensions.
     pub fn resize<S: Dimensions>(&mut self, size: S) {
         self.resize_with_lineage(size);
@@ -780,6 +765,7 @@ impl<T> Term<T> {
             // Drop information about the primary screens saved cursor.
             self.grid.saved_cursor = self.grid.cursor.clone();
 
+            self.clear_images(true);
             // Reset alternate screen contents.
             self.inactive_grid.reset_region(..);
         }
@@ -1858,6 +1844,7 @@ impl<T: EventListener> Handler for Term<T> {
                 self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
             },
             ansi::ClearMode::All => {
+                self.clear_image_rows(0..screen_lines as i32);
                 if self.mode.contains(TermMode::ALT_SCREEN) {
                     self.grid.reset_region(..);
                 } else {
@@ -1875,6 +1862,7 @@ impl<T: EventListener> Handler for Term<T> {
                 self.selection = None;
             },
             ansi::ClearMode::Saved if self.history_size() > 0 => {
+                self.clear_image_rows(self.grid.topmost_line().0..0);
                 self.grid.clear_history();
 
                 self.vi_mode_cursor.point.line =
@@ -1905,6 +1893,8 @@ impl<T: EventListener> Handler for Term<T> {
     /// Reset all important fields in the term struct.
     #[inline]
     fn reset_state(&mut self) {
+        self.clear_images(false);
+        self.clear_images(true);
         if self.mode.contains(TermMode::ALT_SCREEN) {
             mem::swap(&mut self.grid, &mut self.inactive_grid);
             self.screen_gen = self.screen_gen.saturating_add(1);
@@ -2331,8 +2321,8 @@ impl<T: EventListener> Handler for Term<T> {
     #[inline]
     fn text_area_size_pixels(&mut self) {
         self.event_proxy.send_event(Event::TextAreaSizeRequest(Arc::new(move |window_size| {
-            let height = window_size.num_lines * window_size.cell_height;
-            let width = window_size.num_cols * window_size.cell_width;
+            let height = u32::from(window_size.num_lines) * u32::from(window_size.cell_height);
+            let width = u32::from(window_size.num_cols) * u32::from(window_size.cell_width);
             format!("\x1b[4;{height};{width}t")
         })));
     }

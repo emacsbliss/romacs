@@ -8,10 +8,12 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use romacs_vm::{
     TerminalColor, TerminalCommand, TerminalDelta, TerminalEdit, TerminalFallback, TerminalLinkRun, TerminalStyle,
-    TerminalStyleRun, TerminalUnderline, terminal_dim,
+    TerminalStyleRun, TerminalUnderline, TerminalImageCell, TerminalImageKey, TerminalImages, terminal_dim,
 };
 
 use super::proto::{self, Cell, Damage, GridDamage, State};
+use super::wire_images::{Pixels, Slice};
+use super::kitty;
 use super::wire_sideband::{CommandMarks, MarkAt};
 
 fn indexed(index: usize) -> TerminalColor {
@@ -89,6 +91,7 @@ pub(crate) struct Projected {
     pub(crate) text: String,
     pub(crate) styles: Vec<TerminalStyleRun>,
     pub(crate) links: Vec<TerminalLinkRun>,
+    images: Vec<TerminalImageCell>,
     pub(crate) cursor: Option<usize>,
     /// (column, byte) after each cell whose text was not one byte.
     /// Both fit the protocol's 32-bit row length.
@@ -136,11 +139,31 @@ fn trimmed_end(row: &[Cell], columns: usize, wrapped: bool, cursor: Option<(usiz
     end
 }
 
-pub(crate) fn project(row: &[Cell], columns: usize, cursor: Option<(usize, bool)>, last: bool) -> Projected {
+fn project_images(mut row: Vec<Cell>, images: &[Slice], columns: usize, cursor: Option<(usize, bool)>, last: bool) -> Result<Projected, ()> {
+    let mut minimum = 0;
+    for slice in images {
+        let col = slice.column;
+        let flags = row.get(col).ok_or(())?.flags;
+        let left = col.saturating_sub(usize::from(flags.contains(Flags::WIDE_CHAR_SPACER)));
+        let right = (col + 1 + usize::from(flags.contains(Flags::WIDE_CHAR))).min(row.len());
+        minimum = minimum.max(right);
+        for cell in &mut row[left..right] {
+            *cell = Cell { bg: cell.bg, flags: cell.flags & Flags::WRAPLINE, ..Cell::default() };
+        }
+    }
+    let mut out = project(&row, columns, cursor, last, minimum);
+    for slice in images {
+        let byte = out.column_byte(slice.column);
+        out.images.push(TerminalImageCell { byte, key: slice.key, source: slice.source });
+    }
+    Ok(out)
+}
+
+fn project(row: &[Cell], columns: usize, cursor: Option<(usize, bool)>, last: bool, minimum: usize) -> Projected {
     let blank = Cell::default();
     let cell = |column: usize| row.get(column).unwrap_or(&blank);
     let wrapped = columns > 0 && cell(columns - 1).flags.contains(Flags::WRAPLINE);
-    let end = trimmed_end(row, columns, wrapped, cursor);
+    let end = trimmed_end(row, columns, wrapped, cursor).max(minimum);
     let mut out = Projected { cells: end, ..Projected::default() };
     for column in 0..end {
         if cursor.is_some_and(|(at, _)| at == column) {
@@ -340,7 +363,7 @@ impl Grid {
             keep_styles: head..kept_end,
             styles: tail.styles(stable),
             links: tail.links(stable),
-            images: Vec::new(),
+            images: tail.images(stable),
             cursor_byte: cursor,
             screen_start_byte: stable + tail.history_bytes,
             alternate_screen: tail.alternate,
@@ -414,6 +437,7 @@ impl Tail {
         let last = damage.screen.len() - 1;
         let change_count = damage.rows.len();
         let mut changed: HashMap<_, _> = damage.rows.into_iter().collect();
+        let mut images = damage.images;
         if changed.len() != change_count {
             return Err(());
         }
@@ -428,7 +452,8 @@ impl Tail {
                 if row.len() > usize::from(columns) {
                     return Err(());
                 }
-                Arc::new(project(&row, usize::from(columns), cursor_at, bottom))
+                let slices = images.remove(&id).unwrap_or_default();
+                Arc::new(project_images(row, &slices, usize::from(columns), cursor_at, bottom)?)
             } else {
                 old_rows.get(&id).ok_or(())?.text.clone()
             };
@@ -446,7 +471,7 @@ impl Tail {
             let cursor_at = (line == cursor_row).then_some((usize::from(damage.cursor_column), damage.cursor_wraps));
             screen.push(read(id, cursor_at, line == last)?);
         }
-        if !changed.is_empty() {
+        if !changed.is_empty() || !images.is_empty() {
             return Err(());
         }
         let reflow = damage.reflow.into_iter().map(|row| (row.id, row)).collect();
@@ -494,6 +519,14 @@ impl Tail {
         links
     }
 
+    fn images(&self, stable: usize) -> Vec<TerminalImageCell> {
+        let mut images = Vec::new();
+        for row in self.rows() {
+            images.extend(row.text.images.iter().map(|cell| TerminalImageCell { byte: stable + row.at + cell.byte, ..*cell }));
+        }
+        images
+    }
+
     fn styles(&self, stable: usize) -> Vec<TerminalStyleRun> {
         let mut styles = Vec::new();
         for row in self.rows() {
@@ -507,15 +540,87 @@ impl Tail {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Raster {
+    width: u32,
+    height: u32,
+    references: usize,
+}
+
+type Rasters = HashMap<TerminalImageKey, Raster>;
+
 #[derive(Default)]
 pub(crate) struct Projection {
+    rasters: Rasters,
     main: Grid,
     alternate: Grid,
     revision: u64,
 }
 
 impl Projection {
-    pub(crate) fn apply(&mut self, damage: Damage) -> Result<Vec<TerminalDelta>, ()> {
+    pub(super) fn pixel_bytes(&self, pixels: &Pixels, reset: bool) -> Result<usize, ()> {
+        let mut used = 0usize;
+        let mut count = 0usize;
+        if !reset {
+            count = self.rasters.len();
+            for raster in self.rasters.values() {
+                used += kitty::raster_bytes(raster.width, raster.height).map_err(drop)?;
+            }
+            for key in &pixels.retired {
+                let raster = self.rasters.get(key).ok_or(())?;
+                used = used.checked_sub(kitty::raster_bytes(raster.width, raster.height).map_err(drop)?).ok_or(())?;
+                count = count.checked_sub(1).ok_or(())?;
+            }
+        }
+        for raster in &pixels.uploads {
+            if !reset && self.rasters.contains_key(&raster.key) {
+                return Err(());
+            }
+            used += kitty::raster_bytes(raster.width, raster.height).map_err(drop)?;
+            count += 1;
+        }
+        (used <= kitty::MAX_TERMINAL_IMAGE_BYTES && count <= kitty::MAX_IMAGES).then_some(used).ok_or(())
+    }
+
+    fn validate(&self, pixels: &Pixels, pending: &[(bool, Prepared)]) -> Result<Rasters, ()> {
+        let mut rasters = self.rasters.clone();
+        for upload in &pixels.uploads {
+            let raster = Raster { width: upload.width, height: upload.height, references: 0 };
+            if rasters.insert(upload.key, raster).is_some() {
+                return Err(());
+            }
+        }
+        for (alternate, change) in pending {
+            let grid = if *alternate { &self.alternate } else { &self.main };
+            let dropped = grid.history.range(..change.drop);
+            let replaced = grid.history.range(change.drop + change.keep..);
+            for row in dropped.chain(replaced).chain(&grid.screen) {
+                for cell in &row.text.images {
+                    let raster = rasters.get_mut(&cell.key).ok_or(())?;
+                    raster.references = raster.references.checked_sub(1).ok_or(())?;
+                }
+            }
+            for cell in &change.delta.images {
+                let raster = rasters.get_mut(&cell.key).ok_or(())?;
+                if !kitty::inside(cell.source, raster.width, raster.height) {
+                    return Err(());
+                }
+                raster.references += 1;
+            }
+        }
+        for key in &pixels.retired {
+            if rasters.remove(key).ok_or(())?.references != 0 {
+                return Err(());
+            }
+        }
+        let cells: usize = rasters.values().map(|r| r.references).sum();
+        if cells > kitty::MAX_CELLS * 2 {
+            return Err(());
+        }
+        Ok(rasters)
+    }
+
+    pub(crate) fn apply(&mut self, damage: Damage) -> Result<(Vec<TerminalDelta>, TerminalImages), ()> {
         if damage.base != self.revision && damage.base != 0 {
             return Err(());
         }
@@ -530,6 +635,8 @@ impl Projection {
             let owner = if alternate { &base.alternate } else { &base.main };
             pending.push((alternate, owner.prepare(grid, &damage.state)?));
         }
+        let rasters = base.validate(&damage.pixels, &pending)?;
+        let images = damage.pixels.into_images()?;
         if damage.base == 0 {
             *self = empty;
         }
@@ -539,7 +646,8 @@ impl Projection {
             deltas.push(owner.commit(prepared));
         }
         self.revision = damage.state.revision;
-        Ok(deltas)
+        self.rasters = rasters;
+        Ok((deltas, images))
     }
 
     /// The primary screen's command MARKS as transcript bytes.
@@ -567,7 +675,6 @@ mod tests {
     use crate::terminal::publication::Publisher;
     use alacritty_terminal::event::VoidListener;
     use alacritty_terminal::grid::Dimensions;
-    use alacritty_terminal::index::Column;
     use alacritty_terminal::vte::ansi::{Processor, Rgb, StdSyncHandler};
 
     struct Size(usize, usize);
@@ -586,7 +693,7 @@ mod tests {
             Cell { flags: Flags::WIDE_CHAR_SPACER, ..Cell::default() },
             Cell { c: 'c', ..Cell::default() },
         ];
-        let projected = project(&row, row.len(), None, true);
+        let projected = project(&row, row.len(), None, true, 0);
         assert_eq!(projected.text, "a\u{301}b界c");
         let offsets = (0..=row.len()).map(|column| projected.column_byte(column)).collect::<Vec<_>>();
         assert_eq!(offsets, [0, 3, 4, 7, 7, 8]);
@@ -600,7 +707,7 @@ mod tests {
             flags: Flags::BOLD | Flags::ITALIC | Flags::UNDERCURL | Flags::STRIKEOUT,
             ..Cell::default()
         }];
-        let projected = project(&row, 8, None, true);
+        let projected = project(&row, 8, None, true, 0);
         assert_eq!(projected.text, "A");
         assert_eq!(projected.styles.len(), 1);
         let style = projected.styles[0].style;
@@ -622,14 +729,7 @@ mod tests {
             let capture = |term: &mut alacritty_terminal::Term<VoidListener>, publisher: &mut Publisher, cols, rev| {
                 let state = State { columns: cols, rows: 4, running: true, ..State::default() };
                 publisher
-                    .capture(term.grids_mut(), false, true, state, rev, |row, columns| {
-                        (0..columns)
-                            .map(|col| {
-                                let cell = &row[Column(col)];
-                                Cell { c: cell.c, flags: cell.flags, ..Cell::default() }
-                            })
-                            .collect()
-                    })
+                    .capture(term.grids_mut(), false, true, state, rev, &mut crate::terminal::images::Images::default())
                     .unwrap()
             };
             parser.advance(&mut term, initial.as_bytes());
@@ -639,7 +739,7 @@ mod tests {
             let (primary, alternate) = term.grids_mut();
             publisher.resized(lineage, primary, alternate);
             parser.advance(&mut term, after.as_bytes());
-            let delta = projection.apply(capture(&mut term, &mut publisher, cols, 2)).unwrap();
+            let (delta, _) = projection.apply(capture(&mut term, &mut publisher, cols, 2)).unwrap();
             assert_eq!(delta[0].edits, [TerminalEdit { bytes: deleted, text: String::new() }]);
         }
     }

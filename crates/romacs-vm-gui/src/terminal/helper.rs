@@ -1,7 +1,7 @@
 //! Terminal helper process: `romacs-vm-gui --terminal-helper SHELL`.
 //!
 //! One process per terminal: owns the PTY, the shell, and the Alacritty
-//! emulator. Speaks Protocol v4 exclusively over a conversation socketpair
+//! emulator. Speaks Protocol v5 over a conversation socketpair
 //! received across descriptor 3 (`CONTROL`).
 
 use std::borrow::Cow;
@@ -14,18 +14,17 @@ use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, EventLoopSender, Msg};
-use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::Column;
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, TermMode};
-use alacritty_terminal::vte::ansi::{Color, CursorShape, KeyboardModes, NamedColor, Rgb};
+use alacritty_terminal::tty::ToWinsize;
+use alacritty_terminal::vte::ansi::{CursorShape, KeyboardModes, Rgb};
 use alacritty_terminal::{Term, tty};
 use romacs_record::{Decoder, Hello, Reader, channel, record};
 
-use super::proto::{self, Cell, Damage, Row, State, kind};
+use super::proto::{self, Damage, State, kind};
 use super::publication::Publisher;
-use super::sideband::{self, Directory, Tap};
+use super::sideband::{self, Directory};
+use super::tap::Tap;
 
 pub const CONTROL: i32 = 3;
 pub const SLAVE: i32 = 4;
@@ -61,27 +60,15 @@ impl EventListener for Listener {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Size(u16, u16);
-
-impl Dimensions for Size {
-    fn total_lines(&self) -> usize { usize::from(self.1) }
-    fn screen_lines(&self) -> usize { usize::from(self.1) }
-    fn columns(&self) -> usize { usize::from(self.0) }
-}
-
-impl Size {
-    fn window(self) -> WindowSize {
-        WindowSize { num_cols: self.0, num_lines: self.1, cell_width: 1, cell_height: 1 }
-    }
-
-    fn checked(columns: u16, rows: u16) -> Result<Self, String> {
-        if columns < 2 || rows == 0 {
-            Err("Terminal dimensions require at least two columns and one row".into())
-        } else {
-            Ok(Self(columns, rows))
-        }
-    }
+fn read_size(reader: &mut Reader<'_>) -> Option<WindowSize> {
+    let size = WindowSize {
+        num_cols: reader.u16().ok()?,
+        num_lines: reader.u16().ok()?,
+        cell_width: reader.u16().ok()?,
+        cell_height: reader.u16().ok()?,
+    };
+    (size.num_cols >= 2 && size.num_lines != 0 && size.cell_width != 0 && size.cell_height != 0 && reader.is_empty())
+        .then_some(size)
 }
 
 fn narrow<T: TryFrom<usize> + Default>(value: usize) -> T {
@@ -104,41 +91,6 @@ fn cursor_shape_wire(shape: CursorShape, visible: bool) -> u8 {
         CursorShape::HollowBlock => 3,
         CursorShape::Hidden => 4,
     }
-}
-
-fn row_of(row: &alacritty_terminal::grid::Row<alacritty_terminal::term::cell::Cell>, columns: usize) -> Row {
-    let plain = |cell: &alacritty_terminal::term::cell::Cell| {
-        cell.c == ' '
-            && cell.fg == Color::Named(NamedColor::Foreground)
-            && cell.bg == Color::Named(NamedColor::Background)
-            && cell.underline_color().is_none()
-            && cell.flags.is_empty()
-            && cell.zerowidth().is_none()
-            && cell.hyperlink().is_none()
-    };
-    let mut end = columns;
-    while end > 0 && plain(&row[Column(end - 1)]) {
-        end -= 1;
-    }
-    let mut link: Option<Arc<str>> = None;
-    (0..end)
-        .map(|column| {
-            let cell = &row[Column(column)];
-            let hyperlink = cell.hyperlink().filter(|found| found.uri().len() <= proto::MAX_URI).map(|found| match &link {
-                Some(last) if **last == *found.uri() => last.clone(),
-                _ => link.insert(Arc::from(found.uri())).clone(),
-            });
-            Cell {
-                c: cell.c,
-                zero_width: cell.zerowidth().map(<[char]>::to_vec).unwrap_or_default(),
-                fg: cell.fg,
-                bg: cell.bg,
-                underline_color: cell.underline_color(),
-                flags: Flags::from_bits_truncate(cell.flags.bits()),
-                hyperlink,
-            }
-        })
-        .collect()
 }
 
 /// A fresh random token for OSC 7577 (`OSC7577_TOKEN`), or None.
@@ -190,7 +142,7 @@ struct Terminal {
     events: mpsc::Receiver<Event>,
     finished: mpsc::Receiver<()>,
     running: bool,
-    size: Size,
+    size: WindowSize,
     child: Option<romacs_keeper::spawn::Pidfd>,
     foreground: Option<(std::fs::File, i32)>,
     title: Option<String>,
@@ -203,7 +155,7 @@ struct Terminal {
 
 fn open_pty(
     shell: &str,
-    size: Size,
+    size: WindowSize,
     cwd: Option<std::path::PathBuf>,
     kept: Option<(OwnedFd, OwnedFd)>,
     token: Option<&str>,
@@ -228,17 +180,16 @@ fn open_pty(
     };
     match kept {
         Some((master, slave)) => {
-            let ws = rustix::termios::Winsize { ws_row: size.1, ws_col: size.0, ws_xpixel: 0, ws_ypixel: 0 };
-            let _ = rustix::termios::tcsetwinsize(&master, ws);
+            rustix::termios::tcsetwinsize(&master, size.to_winsize()).map_err(|e| e.to_string())?;
             tty::from_fd(&options, 0, master, slave)
         }
-        None => tty::new(&options, size.window(), 0),
+        None => tty::new(&options, size, 0),
     }
     .map_err(|e| e.to_string())
 }
 
 impl Terminal {
-    fn start(shell: &str, size: Size, wake: crossbeam_channel::Sender<()>, kept: Option<(OwnedFd, OwnedFd)>) -> Result<Self, String> {
+    fn start(shell: &str, size: WindowSize, wake: crossbeam_channel::Sender<()>, kept: Option<(OwnedFd, OwnedFd)>) -> Result<Self, String> {
         let (events_tx, events) = mpsc::channel();
         let listener = Listener(events_tx, wake.clone());
         let term = Arc::new(FairMutex::new(Term::new(
@@ -257,9 +208,9 @@ impl Terminal {
         let shell_pid = pty.child().id().cast_signed();
         let foreground = pty.file().try_clone().ok().map(|master| (master, shell_pid));
         let child = romacs_keeper::spawn::Pidfd::open(shell_pid).map_err(|e| e.to_string())?;
-        let mut event_loop = EventLoop::new(term.clone(), listener, pty, true, false).map_err(|e| e.to_string())?;
+        let mut event_loop = EventLoop::new(term.clone(), listener.clone(), pty, true, false).map_err(|e| e.to_string())?;
         let sideband = sideband::Shared::default();
-        event_loop.set_tap(Box::new(Tap::new(token, sideband.clone())));
+        event_loop.set_tap(Box::new(Tap::new(token, sideband.clone(), listener)));
         let channel = event_loop.channel();
         let handle = event_loop.spawn();
         let (done, finished) = mpsc::channel();
@@ -292,7 +243,7 @@ impl Terminal {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::PtyWrite(text) => self.input(text.into_bytes()),
-                Event::TextAreaSizeRequest(format) => self.input(format(self.size.window()).into_bytes()),
+                Event::TextAreaSizeRequest(format) => self.input(format(self.size).into_bytes()),
                 Event::ColorRequest(index, format) => {
                     let color = {
                         let term = self.term.lock();
@@ -334,17 +285,16 @@ impl Terminal {
         changed
     }
 
-    fn resize(&mut self, size: Size, publisher: Option<&mut Publisher>) {
+    fn resize(&mut self, size: WindowSize, publisher: Option<&mut Publisher>) {
         if !self.running || size == self.size {
             return;
         }
         let mut term = self.term.lock();
-        if self.channel.send(Msg::Resize(size.window())).is_err() {
+        if self.channel.send(Msg::Resize(size)).is_err() {
             return;
         }
         self.size = size;
-        let lineage = term.resize_with_lineage(size);
-        sideband::lock(&self.sideband).reflowed(&lineage.primary);
+        let lineage = sideband::lock(&self.sideband).resize(&mut term, size);
         if let Some(publisher) = publisher {
             let (primary, alternate) = term.grids_mut();
             publisher.resized(lineage, primary, alternate);
@@ -377,11 +327,12 @@ impl Terminal {
         let active_alt = mode.contains(TermMode::ALT_SCREEN);
         let screen_gen = term.screen_gen();
         let cursor_shape = cursor_shape_wire(term.cursor_style().shape, mode.contains(TermMode::SHOW_CURSOR));
+        let mut side = sideband::lock(&self.sideband);
         let state = State {
             revision: 0,
             screen_gen,
-            columns: self.size.0,
-            rows: self.size.1,
+            columns: self.size.num_cols,
+            rows: self.size.num_lines,
             mode: mode.bits(),
             cursor_shape,
             running: self.running,
@@ -393,9 +344,11 @@ impl Terminal {
             cwd: self.directory.path.clone(),
             bell: self.bell,
             clipboard: self.clipboard.take(),
-            side: sideband::lock(&self.sideband).publish(self.directory.host.clone()),
+            side: side.publish(self.directory.host.clone()),
         };
-        publisher.capture(term.grids_mut(), active_alt, history, state, revision, row_of)
+        let damage = publisher.capture(term.grids_mut(), active_alt, history, state, revision, &mut side.images);
+        term.track_image_clears(side.images.newest_rows());
+        damage
     }
 
     fn shutdown(&mut self) {
@@ -547,13 +500,11 @@ impl Helper {
     fn handle_open(
         &mut self,
         id: u64,
-        columns: u16,
-        rows: u16,
+        size: WindowSize,
         shell: &str,
         notify: &crossbeam_channel::Sender<()>,
         slave: &mut Option<OwnedFd>,
     ) -> Result<(), String> {
-        let Ok(size) = Size::checked(columns, rows) else { return Ok(()) };
         let Some(talk) = self.conversation.as_mut().filter(|t| t.id == id) else { return Ok(()) };
         match &mut self.terminal {
             Some(terminal) => terminal.resize(size, Some(&mut talk.publisher)),
@@ -593,8 +544,8 @@ impl Helper {
                 }
             }
             kind::OPEN => {
-                if let (Ok(columns), Ok(rows)) = (r.u16(), r.u16()) {
-                    self.handle_open(id, columns, rows, shell, notify, slave)?;
+                if let Some(size) = read_size(&mut r) {
+                    self.handle_open(id, size, shell, notify, slave)?;
                 }
             }
             kind::INPUT => {
