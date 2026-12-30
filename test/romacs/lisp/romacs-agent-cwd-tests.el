@@ -3,6 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
 (require 'cl-lib)
+(require 'romacs-agent-test-state)
 (require 'romacs-mcp)
 
 ;; Loading romacs-agent installs romacs-agent-tools: the endpoint's
@@ -12,6 +13,8 @@
   (require 'romacs-agent)
   (require 'romacs-agent-claude)
   (require 'romacs-agent-codex))
+
+(require 'romacs-agent-test-attached)
 
 (defconst romacs-agent-cwd-tests--id "cccccccc-0000-4000-8000-000000000000")
 
@@ -135,6 +138,38 @@ note, and the move is journaled, once."
           (should (string-search branch text))))
       (should (equal (romacs-agent-cwd session) gone))
       (should-not notes))))
+
+(ert-deftest romacs-agent-cwd-task-send-after-removal ()
+  (dolist (driver '(codex claude agy))
+    (romacs-agent-cwd-tests--with
+      (let ((sender (romacs-agent--make :id "parent" :harness driver))
+            observed relaunched)
+        (setf (romacs-agent-harness session) driver
+              (romacs-agent-options session) (list :parent "parent" :worktree gone)
+              (romacs-agent-state session) 'idle)
+        (make-directory home)
+        (make-directory (romacs-agent-dir session))
+        (romacs-agent-test-attach session t)
+        (cl-letf (((symbol-function 'romacs-agent--check-companions) #'ignore)
+                  ((symbol-function 'romacs-agent-tools--ack) (lambda (_) (romacs-mcp--object)))
+                  ((symbol-function 'romacs-agent-messages--append) (lambda (entry) (push entry observed)))
+                  ((symbol-function 'romacs-agent--relaunch) (lambda (&rest _) (setq relaunched t))))
+          (cl-flet ((send (mode) (romacs-agent-tools--message-to sender session "go" mode)))
+            (let ((error-text (format "Cannot resume from the missing directory %s. Restore worktree %s (branch unrecorded) or relocate the session explicitly" gone gone)))
+              (should (equal (error-message-string (should-error (send "queue") :type 'user-error)) error-text))
+              (should-not (romacs-agent-queue session))
+              (should-not observed)
+              (setf (romacs-agent-state session) 'running)
+              (should (equal (gethash "delivery" (send "queue")) "queued"))
+              (let ((original (car (romacs-agent-queue session))))
+                (dolist (state '(idle ended detached))
+                  (setf (romacs-agent-state session) (if (eq state 'detached) 'ended state)
+                        (romacs-agent-input-seq session) (if (eq state 'idle) 0 1))
+                  (when (eq state 'detached) (delete-process (romacs-agent-connection session)))
+                  (should (equal (error-message-string (should-error (send "replace") :type 'user-error)) error-text))
+                  (should (equal (romacs-agent-queue session) (list original)))
+                  (should (= (length observed) 1))
+                  (should-not relaunched))))))))))
 
 (ert-deftest romacs-agent-cwd-rehome-keeps-brief ()
   "A brief already waiting (a renewal's) keeps its place: the note
@@ -410,6 +445,19 @@ stop STOP (a function of the session and what follows the stop), and
                     (remhash (romacs-agent-id session) romacs-agent--resuming)
                     (cl-incf launches))))
          ,@body))))
+
+(ert-deftest romacs-agent-cwd-send-rehomes-ordinary-task ()
+  (let (then)
+    (romacs-agent-cwd-tests--relaunching (lambda (_session next) (setq then next))
+      (setf (romacs-agent-queue session) nil
+            (romacs-agent-cwd session) gone
+            (romacs-agent-state session) 'idle)
+      (should (eq (romacs-agent-tools--tell session "go" 'queue) 'queued))
+      (should then)
+      (delete-process (romacs-agent-connection session))
+      (funcall then)
+      (should (equal (romacs-agent-cwd session) parent))
+      (should (= launches 1)))))
 
 (ert-deftest romacs-agent-cwd-relaunch-tools ()
   "A surviving pre-catalog harness resumes once with its queued message."

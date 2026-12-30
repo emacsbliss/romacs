@@ -744,6 +744,14 @@ its harness looks for it from TO."
   "Whether SESSION's directory, when it has one, no longer exists."
   (when-let* ((cwd (romacs-agent-cwd session))) (not (file-directory-p cwd))))
 
+(defun romacs-agent--check-worktree-cwd (session)
+  "Refuse to resume SESSION outside its recorded worktree."
+  (when-let* ((options (romacs-agent-options session))
+              (worktree (plist-get options :worktree))
+              ((romacs-agent--cwd-gone-p session)))
+    (user-error "Cannot resume from the missing directory %s. Restore worktree %s (branch %s) or relocate the session explicitly"
+                (romacs-agent-cwd session) worktree (or (plist-get options :branch) "unrecorded"))))
+
 (defun romacs-agent--copy-once (copies)
   "Make each of COPIES, (SOURCE . TARGET), absolute, a file or a whole
 directory, unless TARGET exists: copied under a temporary name beside
