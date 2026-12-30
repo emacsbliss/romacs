@@ -4596,6 +4596,52 @@ Return t if preparation was successful or nil if entry KEY already exists."
                (beginning-of-line)))))
     (unless key-exist t)))
 
+(defun bibtex--validate-order-and-dups ()
+  "Return error entries for duplicate keys and sort order in current buffer."
+  (let ((seen-keys (make-hash-table :test #'equal))
+        previous current error-list)
+    (bibtex-progress-message "Checking for duplicate keys")
+    (bibtex-map-entries
+     (lambda (key _beg _end)
+       (bibtex-progress-message)
+       (setq current (bibtex-entry-index))
+       (cond ((not previous))
+             ((gethash key seen-keys)
+              (push (cons (bibtex-current-line)
+                          (format-message "Duplicate key `%s'" key))
+                    error-list))
+             ((and bibtex-maintain-sorted-entries
+                   (not (bibtex-lessp previous current)))
+              (push (cons (bibtex-current-line)
+                          "Entries out of order")
+                    error-list)))
+       (puthash key t seen-keys)
+       (setq previous current)))
+    (bibtex-progress-message 'done)
+    error-list))
+
+(defun bibtex--validate-cross-file-dups ()
+  "Return error entries for keys duplicated in other `bibtex-files'."
+  (let ((buffers (bibtex-initialize nil t))
+        error-list)
+    (when buffers
+      (let ((ref-keys (make-hash-table :test #'equal
+                                       :size (length bibtex-reference-keys)))
+            (missing (make-symbol "missing")))
+        (dolist (entry bibtex-reference-keys)
+          (when (eq (gethash (car entry) ref-keys missing) missing)
+            (puthash (car entry) (cdr entry) ref-keys)))
+        (dolist (buffer buffers)
+          (dolist (key (with-current-buffer buffer bibtex-reference-keys))
+            (when (and (cdr key) (gethash (car key) ref-keys))
+              (bibtex-search-entry (car key))
+              (push (cons (bibtex-current-line)
+                          (format-message
+                           "Duplicate key `%s' in %s" (car key)
+                           (abbreviate-file-name (buffer-file-name buffer))))
+                    error-list))))))
+    error-list))
+
 (defun bibtex-validate (&optional test-thoroughly)
   "Validate if buffer or region is syntactically correct.
 Check also for duplicate keys and correct sort order provided
@@ -4638,25 +4684,7 @@ Return t if test was successful, nil otherwise."
 
           ;; Check for duplicate keys and correct sort order
           (bibtex-init-sort t) ; Needed by `bibtex-lessp' and global key check.
-          (let (previous current key-list)
-            (bibtex-progress-message "Checking for duplicate keys")
-            (bibtex-map-entries
-             (lambda (key _beg _end)
-               (bibtex-progress-message)
-               (setq current (bibtex-entry-index))
-               (cond ((not previous))
-                     ((member key key-list)
-                      (push (cons (bibtex-current-line)
-                                  (format-message "Duplicate key `%s'" key))
-                            error-list))
-                     ((and bibtex-maintain-sorted-entries
-                           (not (bibtex-lessp previous current)))
-                      (push (cons (bibtex-current-line)
-                                  "Entries out of order")
-                            error-list)))
-               (push key key-list)
-               (setq previous current)))
-            (bibtex-progress-message 'done))
+          (setq error-list (nconc (bibtex--validate-order-and-dups) error-list))
 
           ;; Check for duplicate keys in `bibtex-files'.
           ;; `bibtex-validate' only compares keys in current buffer with keys
@@ -4664,16 +4692,7 @@ Return t if test was successful, nil otherwise."
           ;; each file in `bibtex-files' with keys of all other files in
           ;; `bibtex-files'.
           ;; We don't want to be fooled by outdated `bibtex-reference-keys'.
-          (dolist (buffer (bibtex-initialize nil t))
-            (dolist (key (with-current-buffer buffer bibtex-reference-keys))
-              (when (and (cdr key)
-                         (cdr (assoc-string (car key) bibtex-reference-keys)))
-                (bibtex-search-entry (car key))
-                (push (cons (bibtex-current-line)
-                            (format-message
-			     "Duplicate key `%s' in %s" (car key)
-			     (abbreviate-file-name (buffer-file-name buffer))))
-                      error-list))))
+          (setq error-list (nconc (bibtex--validate-cross-file-dups) error-list))
 
           (when test-thoroughly
             (bibtex-progress-message
@@ -4773,6 +4792,30 @@ Correct and validate again.\n"
                (if mark-active "Region" "Buffer"))
       t))) ; return t (i.e., buffer is valid)
 
+(defun bibtex--collect-buffer-keys (buffer strings)
+  "Collect unique keys and intra-buffer duplicate errors for BUFFER.
+With STRINGS non-nil, include `@String' entries.
+Return (KEY-TABLE KEY-LIST . ERRORS)."
+  (with-current-buffer buffer
+    (save-excursion
+      (let ((seen-keys (make-hash-table :test #'equal))
+            entry-type key key-list error-list)
+        (goto-char (point-min))
+        (while (re-search-forward bibtex-entry-head nil t)
+          (setq entry-type (bibtex-type-in-head)
+                key (bibtex-key-in-head))
+          (when (or (and strings (string-equal-ignore-case entry-type "string"))
+                    (assoc-string entry-type bibtex-entry-alist t))
+            (if (gethash key seen-keys)
+                (push (format-message
+                       "%s:%d: Duplicate key `%s'\n"
+                       (buffer-file-name)
+                       (bibtex-current-line) key)
+                      error-list)
+              (puthash key t seen-keys)
+              (push key key-list))))
+        (cons seen-keys (cons key-list error-list))))))
+
 (defun bibtex-validate-globally (&optional strings)
   "Check for duplicate keys in `bibtex-files'.
 With optional prefix arg STRINGS, check for duplicate strings, too.
@@ -4782,31 +4825,18 @@ Return t if test was successful, nil otherwise."
         buffer-key-list current-buf current-keys error-list)
     ;; Check for duplicate keys within BibTeX buffer
     (dolist (buffer buffer-list)
-      (with-current-buffer buffer
-        (save-excursion
-          (let (entry-type key key-list)
-            (goto-char (point-min))
-            (while (re-search-forward bibtex-entry-head nil t)
-              (setq entry-type (bibtex-type-in-head)
-                    key (bibtex-key-in-head))
-              (if (or (and strings (string-equal-ignore-case entry-type "string"))
-                      (assoc-string entry-type bibtex-entry-alist t))
-                  (if (member key key-list)
-                      (push (format-message
-			     "%s:%d: Duplicate key `%s'\n"
-			     (buffer-file-name)
-			     (bibtex-current-line) key)
-                            error-list)
-                    (push key key-list))))
-            (push (cons buffer key-list) buffer-key-list)))))
+      (pcase-let ((`(,seen-keys ,key-list . ,buf-errors)
+                   (bibtex--collect-buffer-keys buffer strings)))
+        (setq error-list (nconc buf-errors error-list))
+        (push (cons buffer (cons seen-keys key-list)) buffer-key-list)))
 
     ;; Check for duplicate keys among BibTeX buffers
     (while (setq current-buf (pop buffer-list))
-      (setq current-keys (cdr (assq current-buf buffer-key-list)))
+      (setq current-keys (cadr (assq current-buf buffer-key-list)))
       (with-current-buffer current-buf
         (dolist (buffer buffer-list)
-          (dolist (key (cdr (assq buffer buffer-key-list)))
-            (when (assoc-string key current-keys)
+          (dolist (key (cddr (assq buffer buffer-key-list)))
+            (when (gethash key current-keys)
               (bibtex-search-entry key)
               (push (format-message
 		     "%s:%d: Duplicate key `%s' in %s\n"

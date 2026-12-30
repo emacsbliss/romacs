@@ -13,6 +13,7 @@
 (require 'vc-ref-tag)
 
 (declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
+(defvar romacs-complete-loading)
 
 (defun vc-change-cancel (handle)
   "Stop HANDLE, a backend call's stopper; a call already over is left alone."
@@ -44,14 +45,19 @@ backend FN calls back with for ROOT.  The prompt shows without waiting for
 them, and offers them once they come, with the sign of their kind if they
 have one (`vc-ref-tag-affixate').  DEFAULT is for empty input, HISTORY the
 variable names read are kept in."
-  (let* ((names nil) (minibuffer nil)
+  (let* ((names nil) (minibuffer nil) (loading t)
          (stop (vc-call-backend (vc-responsible-backend root) fn root
-                                (lambda (value _error)
-                                  (setq names (funcall extract value))
-                                  (when (and minibuffer (fboundp 'romacs-complete-refresh))
-                                    (romacs-complete-refresh minibuffer))))))
+                                (lambda (value err)
+                                  (setq loading nil names (unless err (funcall extract value)))
+                                  (when (buffer-live-p minibuffer)
+                                    (with-current-buffer minibuffer (setq-local romacs-complete-loading nil))
+                                    (when (fboundp 'romacs-complete-refresh)
+                                      (romacs-complete-refresh minibuffer)))))))
     (unwind-protect
-        (minibuffer-with-setup-hook (lambda () (setq minibuffer (current-buffer)))
+        (minibuffer-with-setup-hook
+            (lambda ()
+              (setq minibuffer (current-buffer))
+              (setq-local romacs-complete-loading loading))
           (substring-no-properties
            (completing-read prompt
                             (lambda (string predicate action)

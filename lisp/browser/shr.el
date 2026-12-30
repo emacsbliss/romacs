@@ -782,50 +782,38 @@ full-buffer size."
        (goto-char (mark))
        (shr-pixel-column))))
 
-(defsubst shr--translate-insertion-chars ()
-  ;; Remove soft hyphens.
-  (goto-char (point-min))
-  (while (search-forward "­" nil t)
-    (replace-match "" t t))
-  ;; Translate non-breaking spaces into real spaces.
-  (goto-char (point-min))
-  (while (search-forward " " nil t)
-    (replace-match " " t t)))
+(defun shr--translate-insertion-string (text)
+  ;; Remove soft hyphens and translate non-breaking spaces into real spaces.
+  (when (string-search "\u00ad" text)
+    (setq text (string-replace "\u00ad" "" text)))
+  (when (string-search "\u00a0" text)
+    (setq text (subst-char-in-string ?\u00a0 ?\s text)))
+  text)
+
+(defun shr--normalize-insertion-string (text)
+  (when (string-match "\\`[ \t\n\r]+" text)
+    (setq text (substring text (match-end 0))))
+  (when (string-match-p "[\t\n\r]\\|  " text)
+    (setq text (replace-regexp-in-string "[ \t\n\r]+" " " text t t)))
+  (shr--translate-insertion-string text))
 
 (defun shr-insert (text)
   (when (and (not shr-max-inline-image-size)
 	     (not (bolp))
 	     (get-text-property (1- (point)) 'image-url))
     (insert "\n"))
-  (cond
-   ((eq shr-folding-mode 'none)
-    (let ((start (point)))
-      (insert text)
-      (save-restriction
-	(narrow-to-region start (point))
-        (shr--translate-insertion-chars)
-	(goto-char (point-max)))))
-   (t
+  (if (eq shr-folding-mode 'none)
+      (insert (shr--translate-insertion-string text))
     (let ((font-start (point)))
       (when (and (string-match-p "\\`[ \t\n\r]" text)
 		 (not (bolp))
-		 (not (eq (char-after (1- (point))) ? )))
+		 (not (eq (char-after (1- (point))) ?\s)))
 	(insert " "))
       (let ((start (point))
-	    (bolp (bolp)))
-	(insert text)
-	(save-restriction
-	  (narrow-to-region start (point))
-	  (goto-char start)
-	  (when (looking-at "[ \t\n\r]+")
-	    (replace-match "" t t))
-	  (while (re-search-forward "[\t\n\r]+" nil t)
-	    (replace-match " " t t))
-	  (goto-char start)
-          (while (re-search-forward "  +" nil t)
-            (replace-match " " t t))
-          (shr--translate-insertion-chars)
-	  (goto-char (point-max)))
+	    (bolp (bolp))
+            (normalized (shr--normalize-insertion-string text)))
+	(unless (equal normalized "")
+          (insert normalized))
 	;; We may have removed everything we inserted if it was just
 	;; spaces.
 	(unless (= font-start (point))
@@ -835,7 +823,7 @@ full-buffer size."
 	  (when shr-use-fonts
 	    (put-text-property font-start (point)
 			       'face
-			       (or shr-current-font 'shr-text)))))))))
+			       (or shr-current-font 'shr-text))))))))
 
 (defun shr-fill-lines (start end)
   "Indent and fill text from START to END.
@@ -1770,20 +1758,20 @@ Based on https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-infore
                          (dom-attr dom 'name)))) ; Obsolete since HTML5.
       (push (cons id (set-marker (make-marker) start)) shr--link-targets))
     (when url
-      (shr-urlify (or shr-start start)
-                  (funcall shr-url-transformer (shr-expand-url url))
-                  title)
-      ;; Check whether the URL is suspicious.
-      (when-let* ((warning (or (textsec-suspicious-p
-                                (shr-expand-url url) 'url)
-                               (textsec-suspicious-p
-                                (cons (shr-expand-url url)
-                                      (buffer-substring (or shr-start start)
-                                                        (point)))
-                                'link))))
-        (add-text-properties (or shr-start start) (point)
-                             (list 'face '(shr-link textsec-suspicious)))
-        (insert (propertize "⚠️" 'help-echo warning))))))
+      (let ((expanded (shr-expand-url url))
+            (link-start (or shr-start start)))
+        (shr-urlify link-start
+                    (funcall shr-url-transformer expanded)
+                    title)
+        ;; Check whether the URL is suspicious.
+        (when-let* ((warning (or (textsec-suspicious-p expanded 'url)
+                                 (textsec-suspicious-p
+                                  (cons expanded
+                                        (buffer-substring link-start (point)))
+                                  'link))))
+          (add-text-properties link-start (point)
+                               (list 'face '(shr-link textsec-suspicious)))
+          (insert (propertize "⚠️" 'help-echo warning)))))))
 
 (defun shr-tag-abbr (dom)
   (let ((title (dom-attr dom 'title))
@@ -2800,21 +2788,38 @@ flags that control whether to collect or render objects."
 (defun shr-render-td (dom width fill)
   (shr--table-pass dom width fill #'shr-render-td-1))
 
+(defun shr--measure-td-in-buffer (dom width fill)
+  (let ((natural-width (unless fill
+                         (max (shr-pixel-buffer-width)
+                              (shr-dom-max-natural-width dom)))))
+    (if (and natural-width (<= natural-width width))
+        (cons natural-width natural-width)
+      (let ((shr-internal-width width))
+        (shr-fill-lines (point-min) (point-max))
+        (cons (shr-pixel-buffer-width) natural-width)))))
+
+(defun shr--measure-td (dom width fill)
+  (if shr-use-fonts
+      (save-window-excursion
+        ;; Avoid errors if the selected window is a dedicated one,
+        ;; and they just want to insert a document into it.
+        (set-window-dedicated-p nil nil)
+        (set-window-buffer nil (current-buffer))
+        (shr--measure-td-in-buffer dom width fill))
+    (shr--measure-td-in-buffer dom width fill)))
+
 (defun shr-render-td-1 (dom width fill)
   (with-temp-buffer
     (let ((bgcolor (dom-attr dom 'bgcolor))
 	  (fgcolor (dom-attr dom 'fgcolor))
 	  (style (dom-attr dom 'style))
 	  (shr-stylesheet shr-stylesheet)
-	  (max-width 0)
-          (shr--link-targets nil)
-	  natural-width)
+          (shr--link-targets nil))
       (when style
 	(setq style (and (string-search "color" style)
 			 (shr-parse-style style))))
       (when bgcolor
-	(setq style (nconc (list (cons 'background-color bgcolor))
-			   style)))
+	(setq style (nconc (list (cons 'background-color bgcolor)) style)))
       (when fgcolor
 	(setq style (nconc (list (cons 'color fgcolor)) style)))
       (when style
@@ -2822,39 +2827,25 @@ flags that control whether to collect or render objects."
       (let ((shr-internal-width width)
 	    (shr-indentation 0))
 	(shr-descend dom))
-      (save-window-excursion
-        ;; Avoid errors if the selected window is a dedicated one,
-        ;; and they just want to insert a document into it.
-        (set-window-dedicated-p nil nil)
-	(set-window-buffer nil (current-buffer))
-	(unless fill
-          (setq natural-width (max (shr-pixel-buffer-width)
-                                   (shr-dom-max-natural-width dom))))
-	(if (and natural-width
-		 (<= natural-width width))
-	    (setq max-width natural-width)
-	  (let ((shr-internal-width width))
-	    (shr-fill-lines (point-min) (point-max))
-	    (setq max-width (shr-pixel-buffer-width)))))
-      (goto-char (point-max))
-      ;; Delete padding at the bottom of the TDs.
-      (delete-region
-       (point)
-       (progn
-	 (skip-chars-backward " \t\n")
-	 (end-of-line)
-	 (point)))
-      (goto-char (point-min))
-      (shr--set-target-ids shr--link-targets)
-      (list max-width
-	    natural-width
-	    (count-lines (point-min) (point-max))
-	    (split-string (buffer-string) "\n")
-	    (if (dom-attr dom 'colspan)
-		(string-to-number (dom-attr dom 'colspan))
-	      1)
-	    (cdr (assq 'color shr-stylesheet))
-	    (cdr (assq 'background-color shr-stylesheet))))))
+      (pcase-let ((`(,max-width . ,natural-width)
+                   (shr--measure-td dom width fill)))
+        (goto-char (point-max))
+        ;; Delete padding at the bottom of the TDs.
+        (delete-region (point)
+                       (progn (skip-chars-backward " \t\n")
+                              (end-of-line)
+                              (point)))
+        (goto-char (point-min))
+        (shr--set-target-ids shr--link-targets)
+        (list max-width
+              natural-width
+              (count-lines (point-min) (point-max))
+              (split-string (buffer-string) "\n")
+              (if-let* ((colspan (dom-attr dom 'colspan)))
+                  (string-to-number colspan)
+                1)
+              (cdr (assq 'color shr-stylesheet))
+              (cdr (assq 'background-color shr-stylesheet)))))))
 
 (defun shr--table-measurement (table)
   (cddr (assq nil (shr--table-cache-get table))))

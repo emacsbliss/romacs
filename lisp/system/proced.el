@@ -585,19 +585,10 @@ Important: the match ends just after the marker.")
 (defvar proced-auto-update-timer nil
   "Stores if Proced auto update timer is already installed.")
 
+(declare-function romacs-mode-menu "romacs-mode-menu" ())
+
 (defvar proced-log-buffer "*Proced log*"
   "Name of Proced Log buffer.")
-
-(defconst proced-help-string
-  (concat "\\<proced-mode-map> "
-          "\\[next-line] next, "
-          "\\[previous-line] previous, "
-          "\\[proced-mark] mark, "
-          "\\[proced-unmark] unmark, "
-          "\\[proced-send-signal] kill, "
-          "\\[quit-window] quit "
-          "(type \\[proced-help] for more help)")
-  "Help string for Proced.")
 
 (defconst proced-header-help-echo
   "mouse-1, mouse-2: sort by attribute %s%s (%s)"
@@ -958,10 +949,7 @@ Proced buffers."
           (with-current-buffer buffer
             (proced-update t)))
       (pop-to-buffer buffer)
-      (proced-update t)
-      (message
-       (substitute-command-keys
-        "Type \\<proced-mode-map>\\[quit-window] to quit, \\[proced-help] for help")))))
+      (proced-update t))))
 
 (defun proced-auto-update-timer ()
   "Auto-update Proced buffers using `run-at-time'.
@@ -2372,18 +2360,18 @@ and \\f (formfeed) at the end."
 (defun proced-log-summary (signal string)
   "State a summary of SIGNAL's failures, in echo area and log buffer.
 STRING is an overall summary of the failures."
-  (message "Signal %s: %s--type ? for details" signal string)
+  (message "Signal %s: %s--%s" signal string
+           (substitute-command-keys "type \\[proced-help] for details"))
   ;; Log a summary describing a bunch of errors.
   (proced-log (concat "\n" string "\n"))
   (proced-log t signal))
 
 (defun proced-help ()
-  "Provide help for the Proced user."
+  "Show unseen Proced failures, otherwise open the mode menu."
   (interactive nil proced-mode)
-  (proced-why)
-  (if (eq last-command 'proced-help)
-      (describe-mode)
-    (message (substitute-command-keys proced-help-string))))
+  (if-let* ((log (get-buffer proced-log-buffer)) ((buffer-modified-p log)))
+      (proced-why)
+    (romacs-mode-menu)))
 
 (defun proced-undo (&optional arg)
   "Undo in a Proced buffer.

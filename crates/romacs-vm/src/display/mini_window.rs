@@ -416,6 +416,22 @@ impl Vm {
         Ok(out.into_iter().map(|(at, entries)| (at, overlay_order::display_order(entries))).collect())
     }
 
+    /// BUFFER's TEXT as MINI's rows are counted, and how it maps to the
+    /// buffer's: with its overlay strings, or, where some of it can be
+    /// hidden, what the display itself makes of it.
+    fn measured_text(&mut self, mini: Value, buffer: Value, text: &str) -> Result<(String, Vec<Segment>)> {
+        let all = 0..text.len();
+        let accessible = self.shown_text(buffer)?.accessible();
+        // The display is asked for accessible text alone: a narrowed buffer
+        // is measured whole.
+        if (accessible.start.0..accessible.end.0) == all && !self.char_property_absent(buffer, crate::properties::Key::INVISIBLE.symbol(), all.clone()) {
+            let shown = self.window_text_for_query(mini, all, None, None)?;
+            if let Some(segments) = shown.segments { return Ok((shown.text.utf8, segments)); }
+        }
+        let spliced = self.splice_overlay_strings(mini, buffer, text)?;
+        Ok((spliced.text, spliced.segments))
+    }
+
     /// Reserve room for the continuation glyph when no right fringe can
     /// show it. Short echo-area messages need no glyph measurement.
     fn mini_row_starts(&mut self, mini: Value, buffer: Value, (width, column): (u32, u32), text: &str) -> Result<Vec<usize>> {
@@ -453,8 +469,8 @@ impl Vm {
     }
 
     /// xdisp.c `resize_mini_window`: give the mini-window the rows its
-    /// display needs (each line's as its window wraps it, each as tall as
-    /// its buffer's text, which may be zoomed), within
+    /// display needs (each line's as its window wraps it without the text it
+    /// hides, each as tall as its buffer's text, which may be zoomed), within
     /// `max-mini-window-height`, as
     /// `resize-mini-windows` allows: nil never resizes; `grow-only` grows
     /// the active minibuffer and otherwise fits the echo area exactly; t
@@ -481,17 +497,17 @@ impl Vm {
         let empty = b.accessible().is_empty();
         let range = coordinates::ByteOffset(0)..coordinates::ByteOffset(b.len_bytes());
         let text = b.slice_standing_in(range, &crate::text::COLUMN_STAND_INS)?.into_owned();
-        let spliced = self.splice_overlay_strings(mini, buffer, &text)?;
+        let (shown, segments) = self.measured_text(mini, buffer, &text)?;
         let table = self.display_faces_for(mini, buffer)?;
         let [row, column] = self.default_cell(&table);
         let most = self.most_mini_height(root)?;
         let max_lines = (most / row).max(1);
-        let starts = self.mini_row_starts(mini, buffer, (width, column), &spliced.text)?;
+        let starts = self.mini_row_starts(mini, buffer, (width, column), &shown)?;
         let lines = starts.len();
         if lines > max_lines as usize && adhoc {
             // Start at the screen row that shows the last MAX_LINES, a
             // continuation row of a text line too (xdisp.c resize_mini_window).
-            let byte = buffer_of(&spliced.segments, starts[lines - max_lines as usize], text.len());
+            let byte = buffer_of(&segments, starts[lines - max_lines as usize], text.len());
             let Ok(b) = self.shown_text(buffer) else { return Err("text buffer required".into()) };
             let start = b.char_of_byte(coordinates::ByteOffset(byte))?.position();
             self.set_window_start_if_moved(marker, buffer, start)?;

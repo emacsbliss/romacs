@@ -24,10 +24,10 @@ import time
 import tomllib
 import uuid
 
-from ert_report import PREFIX, EmptySelection, ReportError, outcome_counts, parse_report, unexpected
+from ert_report import (NOTHING, PREFIX, SUCCESS, EmptySelection, ReportError, json_summary,
+                        outcome_counts, parse_report, unexpected)
 from built_host import HOST
 import ert_schedule
-from ert_schedule import SUCCESS
 import impact
 import lisp_layout
 
@@ -39,7 +39,6 @@ WHOLE_SELECTORS = (SELECTOR_DEFAULT, '(not (tag :unstable))', 't')
 TIMEOUT_DEFAULT = 600.0
 SCRUBBED = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'EMACSLOADPATH',
             'EMACS_TEST_JUNIT_REPORT', 'MAIL', 'MAILDIR', 'NOTMUCH_CONFIG', 'NOTMUCH_DATABASE')
-NOTHING = dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0)
 XDG = ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME')
 REAPER = ROOT / 'tools/lib/reaper.py'
 NOT_STARTED = object()
@@ -374,40 +373,47 @@ def storage_fault(path, output, home):
         if error.errno in STORAGE_ERRNOS:
             return error.strerror
     source = path.read_text(encoding='utf-8', errors='replace')
-    said = (words.search(output) for words in STORAGE_SAID if not words.search(source))
-    return next((line[0].strip()[:300] for line in said if line), None)
+    said = (line[0] for words in STORAGE_SAID if not words.search(source)
+            for line in words.finditer(output) if not line[0].startswith(PREFIX))
+    return next((line.strip()[:300] for line in said), None)
 
 
-def wait_host(process, timeout, interrupted):
+def wait_host(process, timeout, interrupted, watch=None):
     deadline = time.monotonic() + timeout
     while not interrupted() and (remaining := deadline - time.monotonic()) > 0:
         try:
             return process.wait(timeout=min(0.2, remaining))
         except subprocess.TimeoutExpired:
-            pass
+            if watch:
+                watch.poll(process.pid)
     return None
 
 
-def run_host(command, env, home, log, timeout, interrupted):
+def run_host(command, env, home, log, timeout, interrupted, warnings=None):
     """Launch in a private HOME with output on disk. Linux's subreaper
     also collects descendants that start their own sessions."""
     if interrupted():
         return NOT_STARTED
-    linux, tag = sys.platform == 'linux', ''
-    if linux:
+    watch = None
+    if sys.platform == 'linux':
         command = [sys.executable, '-I', str(REAPER), *command]
         env = dict(env, REAPER_PARENT=str(os.getpid()))
     else:
+        watch = ert_schedule.ChildWatch()
         tag = uuid.uuid4().hex
         env = dict(env, ROMACS_ERT_RUN=tag)
     with log.open('wb') as sink:
         process = subprocess.Popen(command, stdout=sink, stderr=subprocess.STDOUT, env=env,
                                    cwd=home, start_new_session=True)
     try:
-        return wait_host(process, timeout, interrupted)
+        return wait_host(process, timeout, interrupted, watch)
     finally:
-        if not linux:
-            ert_schedule.end_tree(process, tag)
+        if watch:
+            for warning in ert_schedule.end_tree(process, tag, watch):
+                note = f'host {process.pid} cleanup: {warning}'
+                if warnings is not None:
+                    warnings.append(note)
+                print(f'ERT WARNING: {note}', file=sys.stderr, flush=True)
         elif process.returncode is None:
             process.terminate()
             process.wait()
@@ -471,7 +477,8 @@ def host_suite(path, selector, inventory, binary, timeout, load_paths, store, wo
         command = [str(binary), *world, '-Q', '--batch']
         command += load_switches(load_paths + [path.parent])
         started = time.monotonic()
-        status = run_host(command + ['-l', str(script)], env, home, home / 'output', timeout, interrupted)
+        warnings = []
+        status = run_host(command + ['-l', str(script)], env, home, home / 'output', timeout, interrupted, warnings)
         if status is NOT_STARTED:
             return None
         output = (home / 'output').read_text(encoding='utf-8', errors='replace')
@@ -485,6 +492,8 @@ def host_suite(path, selector, inventory, binary, timeout, load_paths, store, wo
         if not finished and (said := storage_fault(path, output, home)):
             places = [home.parent, runtime_dir, *([store] if store else [])]
             result = dict(NOTHING, status='incomplete', reason=storage_reason(said, places))
+        if warnings:
+            result['warnings'] = warnings
     return dict(result, path=path, output=output, elapsed=time.monotonic() - started)
 
 
@@ -559,7 +568,8 @@ def selection(args, bases):
     if args.module:
         modules = {name: module_suites(name, bases) for name in args.module}
         args.module_files = {name: [str(shown(p)) for p in paths] for name, paths in modules.items()}
-        if missing := [name for name, suites in modules.items() if not suites]:
+        missing = [name for name, suites in modules.items() if not suites]
+        if missing and not getattr(args, 'allow_missing_modules', False):
             raise ValueError(f'No suites for module(s) {", ".join(missing)}; make check-list names the modules')
         return sorted(set().union(*modules.values())), {}
     return all_suites(), {}
@@ -626,6 +636,8 @@ def arguments(argv):
     parser.add_argument('--transitive', action='store_true', help='Include indirect library dependents')
     parser.add_argument('--plan', action='store_true', help='Print selected suite files without running')
     parser.add_argument('--module', action='append', help='Run the union of named modules (repeatable)')
+    parser.add_argument('--allow-missing-modules', action='store_true',
+                        help='Run available modules even if others have no suites')
     parser.add_argument('--fail-fast', action='store_true', help='Stop starting suites after a failure')
     parser.add_argument('--quiet', action='store_true', help='Only failures, slow tests and summary')
     parser.add_argument('--json', action='store_true', help='Write one JSON document to stdout')
@@ -658,7 +670,8 @@ def checked_selection(args, bases):
     for path in sorted(missing):
         print(f'ERT incomplete: no related suites for {shown(path)}. Use --file or make check', file=sys.stderr)
     if not files:
-        raise ValueError('No suites selected; make check-list names the modules')
+        raise ValueError(f'no related suites for {", ".join(str(shown(p)) for p in sorted(missing))}'
+                         if missing else 'No suites selected; make check-list names the modules')
     if any(not p.is_file() or p.suffix != '.el' for p in files):
         raise ValueError('Every selected suite must be an existing .el file')
     return files, coverage, missing
@@ -720,19 +733,26 @@ def missing_coverage(results, coverage):
     return {path for path, suites in coverage.items() if suites and suites.isdisjoint(ran)}
 
 
-def summary_exit(results, coverage, counts):
+def summary_exit(results, coverage, counts, notes=None):
     if any(r['status'] not in SUCCESS and not r.get('log_error') for r in results):
         return 1
     if counts['incomplete']:
         return 2
-    uncovered = missing_coverage(results, coverage)
-    for path in sorted(uncovered):
-        print(f'ERT incomplete: no related test bodies completed for {shown(path)}', file=sys.stderr)
+    add = (notes.append if notes is not None else lambda _msg: None)
+    uncovered = sorted(missing_coverage(results, coverage))
+    for path in uncovered:
+        note = f'no related test bodies completed for {shown(path)}'
+        print(f'ERT incomplete: {note}', file=sys.stderr)
+        add(note)
+    unmapped = sorted(p for p, suites in coverage.items() if not suites)
+    if unmapped:
+        add(f'no related suites for {", ".join(str(shown(p)) for p in unmapped)}')
     if counts['selected'] == counts['skipped']:
-        reason = 'All selected tests skipped' if counts['selected'] else 'No tests selected'
-        print(f'ERT incomplete: {reason}; no test bodies completed', file=sys.stderr)
+        note = f"{'All selected tests skipped' if counts['selected'] else 'No tests selected'}; no test bodies completed"
+        print(f'ERT incomplete: {note}', file=sys.stderr)
+        add(note)
         return 2
-    return 2 if uncovered or not all(coverage.values()) else 0
+    return 2 if uncovered or unmapped else 0
 
 
 def summarize(results, coverage, started, args=None, files=None, caught=None, fault=None):
@@ -741,12 +761,14 @@ def summarize(results, coverage, started, args=None, files=None, caught=None, fa
     counts = {key: sum(r[key] for r in results) for key in NOTHING}
     for key, status in (('failing_files', 'fail'), ('timeouts', 'timeout'), ('incomplete', 'incomplete')):
         counts[key] = sum(r['status'] == status for r in results)
-    code = 128 + caught if caught else 2 if fault else summary_exit(results, coverage, counts)
+    notes = []
+    code = 128 + caught if caught else 2 if fault else summary_exit(results, coverage, counts, notes)
+    reason = fault or ('; '.join(notes) if notes else None)
     elapsed = time.monotonic() - started
     slow = sorted(((*test, r['path']) for r in results for test in r.get('slow', ())), reverse=True)
     if getattr(args, 'json', False):
-        print(json.dumps(ert_schedule.json_summary(results, args, files, counts, elapsed, slow, code,
-                                                   caught, fault, shown, NOTHING, PREFIX)))
+        print(json.dumps(json_summary(results, files, counts, elapsed, slow, code, reason, shown,
+                                      getattr(args, 'module_files', {}))))
     elif not caught and not fault:
         for cpu, name, path in slow:
             print(f'ERT slow: {cpu:.1f}s CPU {name} ({shown(path)})')

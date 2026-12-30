@@ -30,7 +30,7 @@
 
 ;;;; Status faces
 
-(defface romacs-term-status-working '((t :inherit font-lock-function-name-face))
+(defface romacs-term-status-working '((t :inherit default))
   "A terminal's mode-line cue while its program reports work or progress.")
 
 (defface romacs-term-status-blocked '((t :inherit warning))

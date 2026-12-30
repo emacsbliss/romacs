@@ -7,7 +7,7 @@
 ;; Tests `romacs-term-attention': unseen-done vs seen-idle transitions,
 ;; focus clearing vs sticky blocked/error, urgency sorting, smart
 ;; notification suppression when focused, `romacs-term-attention-next',
-;; and `*romacs-term-attention*' rendering and actions.
+;; and `*Terminals*' rendering and actions.
 
 ;;; Code:
 
@@ -223,6 +223,7 @@
       (romacs-term--apply-event b-blk '(:status (:state blocked :message "Need input")))
       (romacs-term-attention-list)
       (let ((list-buf (get-buffer romacs-term-attention-buffer-name)))
+        (should (equal (buffer-name list-buf) "*Terminals*"))
         (should (buffer-live-p list-buf))
         (with-current-buffer list-buf
           (should (derived-mode-p 'romacs-term-attention-mode))

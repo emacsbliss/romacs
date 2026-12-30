@@ -176,11 +176,12 @@ backing list directly when PREFIX is \"\", `completion-regexp-list' is
 nil and the registration applies to PRED, and listing with PRED where
 TABLE must filter them, NAMES as `romacs-completion-names'.  Callers
 must not mutate CANDIDATES or NAMES."
-  (or (romacs-completion--snapshot-candidates prefix table pred)
-      (let ((candidates (romacs-completion-candidates prefix table pred)))
-        (if (consp candidates) candidates
-          (let ((all (let ((completion-regexp-list nil)) (all-completions prefix table pred))))
-            (cons all (romacs-completion-names all table)))))))
+  (let ((candidates (unless completion-regexp-list
+                      (or (romacs-completion--snapshot-candidates prefix table pred)
+                          (romacs-completion-candidates prefix table pred)))))
+    (if (consp candidates) candidates
+      (let ((all (all-completions prefix table pred)))
+        (cons all (romacs-completion-names all table))))))
 
 (provide 'romacs-completion-candidates)
 ;;; romacs-completion-candidates.el ends here

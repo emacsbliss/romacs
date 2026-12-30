@@ -107,9 +107,10 @@ directly, use instead:
   "Set template for the macro NAME.
 VALUE is the template of the macro.  The new value override the
 previous one, unless VALUE is nil.  Return the updated list."
-  (let ((new-templates nil))
+  (let ((new-templates nil)
+        (seen (make-hash-table :test #'equal)))
     (pcase-dolist (`(,name . ,value) templates)
-      (let ((old-definition (assoc name new-templates)))
+      (let ((old-definition (gethash name seen)))
         ;; This code can be evaluated unconditionally, as a part of
         ;; loading Org mode.  We *must not* evaluate any code present
         ;; inside the Org buffer while loading.  Org buffers may come
@@ -126,13 +127,15 @@ previous one, unless VALUE is nil.  Return the updated list."
                       ;; don't want this to mean to pass the result to
                       ;; `eval' (which would cause double evaluation),
                       ;; so we strip the `eval' away with `cadr'.
-		      (cadr (read value))
-		    (error
+                      (cadr (read value))
+                    (error
                      (user-error "Invalid definition for macro %S" name)))))
-	    (setq value `(lambda ,args ,body))))
+            (setq value `(lambda ,args ,body))))
         (cond ((and value old-definition) (setcdr old-definition value))
-	      (old-definition)
-	      (t (push (cons name (or value "")) new-templates)))))
+              (old-definition)
+              (t (let ((cell (cons name (or value ""))))
+                   (puthash name cell seen)
+                   (push cell new-templates))))))
     new-templates))
 
 (defun org-macro--collect-macros ()
@@ -195,29 +198,65 @@ a file, \"input-file\" and \"modification-time\"."
 	   ("time" . (lambda (arg1 &rest _)
                        (format-time-string arg1)))))))
 
+(defun org-macro--expand-template (macro template)
+  "Expand MACRO using resolved TEMPLATE, returning a string or nil."
+  (when template
+    (let* ((args (org-element-property :args macro))
+           (value
+            (if (functionp template)
+                (apply template args)
+              (replace-regexp-in-string
+               "\\$[0-9]+"
+               (lambda (m)
+                 (or (nth (1- (string-to-number (substring m 1))) args)
+                     ;; No argument: remove place-holder.
+                     ""))
+               template nil 'literal))))
+      ;; Force return value to be a string.
+      (format "%s" (or value "")))))
+
+(defun org-macro--build-template-table (templates)
+  "Build a case-folded hash table from TEMPLATES alist.
+Preserves first-entry-wins precedence under `current-case-table'."
+  (let ((table (make-hash-table :test #'equal :size (length templates))))
+    (dolist (entry templates)
+      (when (consp entry)
+        (let* ((name (car entry))
+               (str (cond ((stringp name) name)
+                          ((symbolp name) (symbol-name name)))))
+          (when str
+            (let ((folded (downcase str)))
+              (unless (gethash folded table)
+                (puthash folded entry table)))))))
+    table))
+
+(defun org-macro--match-at-point (keywords properties-regexp)
+  "Return macro element at current search match if allowed by KEYWORDS."
+  (let* ((datum (save-match-data (org-element-context)))
+         (type (org-element-type datum)))
+    (cond
+     ((eq type 'macro) datum)
+     ;; In parsed keywords and associated node properties, force macro
+     ;; recognition.
+     ((or (and (eq type 'keyword)
+               (member (org-element-property :key datum) keywords))
+          (and (eq type 'node-property)
+               (string-match-p properties-regexp
+                               (org-element-property :key datum))))
+      (save-excursion
+        (goto-char (match-beginning 0))
+        (org-element-macro-parser))))))
+
 (defun org-macro-expand (macro templates)
   "Return expanded MACRO, as a string.
 MACRO is an object, obtained, for example, with
 `org-element-context'.  TEMPLATES is an alist of templates used
 for expansion.  See `org-macro-templates' for a buffer-local
 default value.  Return nil if no template was found."
-  (let ((template
-	 ;; Macro names are case-insensitive.
-	 (cdr (assoc-string (org-element-property :key macro) templates t))))
-    (when template
-      (let* ((value
-	      (if (functionp template)
-	          (apply template (org-element-property :args macro))
-	        (replace-regexp-in-string
-	         "\\$[0-9]+"
-	         (lambda (m)
-		   (or (nth (1- (string-to-number (substring m 1)))
-			    (org-element-property :args macro))
-		       ;; No argument: remove place-holder.
-		       ""))
-		 template nil 'literal))))
-        ;; Force return value to be a string.
-        (format "%s" (or value ""))))))
+  (org-macro--expand-template
+   macro
+   ;; Macro names are case-insensitive.
+   (cdr (assoc-string (org-element-property :key macro) templates t))))
 
 (defun org-macro-replace-all (templates &optional keywords)
   "Replace all macros in current buffer by their expansion.
@@ -233,62 +272,37 @@ a definition in TEMPLATES."
   (org-with-wide-buffer
    (goto-char (point-min))
    (let ((properties-regexp (format "\\`EXPORT_%s\\+?\\'"
-				    (regexp-opt keywords)))
-	 record)
+                                    (regexp-opt keywords)))
+         (template-table (org-macro--build-template-table templates))
+         (record (make-hash-table :test #'eql)))
      (while (re-search-forward "{{{[-A-Za-z0-9_]" nil t)
        (unless (save-match-data (org-in-commented-heading-p))
-	 (let* ((datum (save-match-data (org-element-context)))
-		(type (org-element-type datum))
-		(macro
-		 (cond
-		  ((eq type 'macro) datum)
-		  ;; In parsed keywords and associated node
-		  ;; properties, force macro recognition.
-		  ((or (and (eq type 'keyword)
-			    (member (org-element-property :key datum) keywords))
-		       (and (eq type 'node-property)
-			    (string-match-p properties-regexp
-					    (org-element-property :key datum))))
-		   (save-excursion
-		     (goto-char (match-beginning 0))
-		     (org-element-macro-parser))))))
-	   (when macro
-             ;; `:parent' property might change as we modify buffer.
-             ;; We do not care about it when checking for circular
-             ;; dependencies.  So, setting `:parent' to nil making sure
-             ;; that actual macro element (if org-element-cache is
-             ;; active) is unchanged.
-             (setq macro (cl-copy-list macro))
-             (org-element-put-property macro :parent nil)
-	     (let* ((key (org-element-property :key macro))
-		    (value (org-macro-expand macro templates))
-		    (begin (org-element-begin macro))
-		    (signature (list begin
-				     macro
-				     (org-element-property :args macro))))
-	       ;; Avoid circular dependencies by checking if the same
-	       ;; macro with the same arguments is expanded at the
-	       ;; same position twice.
-	       (cond ((member signature record)
-		      (error "Circular macro expansion: %s" key))
-		     (value
-		      (push signature record)
-		      (delete-region
-		       begin
-		       ;; Preserve white spaces after the macro.
-		       (progn (goto-char (org-element-end macro))
-			      (skip-chars-backward " \t")
-			      (point)))
-		      ;; Leave point before replacement in case of
-		      ;; recursive expansions.
-		      (save-excursion (insert value)))
-		     ;; Special "results" macro: if it is not defined,
-		     ;; simply leave it as-is.  It will be expanded in
-		     ;; a second phase.
-		     ((equal key "results"))
-		     (t
-		      (error "Undefined Org macro: %s; aborting"
-			     (org-element-property :key macro))))))))))))
+         (when-let* ((macro (org-macro--match-at-point
+                             keywords properties-regexp)))
+           ;; `:parent' property might change as we modify buffer.
+           ;; Clear it on a shallow copy so circularity checks ignore
+           ;; it without mutating `org-element-cache'.
+           (setq macro (cl-copy-list macro))
+           (org-element-put-property macro :parent nil)
+           (let* ((key (org-element-property :key macro))
+                  (template (cdr (gethash (downcase key) template-table)))
+                  (value (org-macro--expand-template macro template))
+                  (begin (org-element-begin macro))
+                  (sig (cons macro (org-element-property :args macro))))
+             (cond ((member sig (gethash begin record))
+                    (error "Circular macro expansion: %s" key))
+                   (value
+                    (push sig (gethash begin record))
+                    (delete-region
+                     begin
+                     (progn (goto-char (org-element-end macro))
+                            (skip-chars-backward " \t")
+                            (point)))
+                    (save-excursion (insert value)))
+                   ;; Special "results" macro: leave it for second phase.
+                   ((equal key "results"))
+                   (t
+                    (error "Undefined Org macro: %s; aborting" key))))))))))
 
 (defun org-macro-escape-arguments (&rest args)
   "Build macro's arguments string from ARGS.

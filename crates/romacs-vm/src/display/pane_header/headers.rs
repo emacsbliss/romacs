@@ -120,13 +120,16 @@ impl Vm {
     fn pane_header_plan(&mut self, top: Value, windows: &[PlacedWindowSnapshot], style: PaneHeaderStyle) -> Result<Vec<HeaderPlace>> {
         let (active, focused) = self.active_pane_window(top)?;
         let active = self.window(active)?.id;
+        // The compositor tints the whole inactive pane, header included.
+        let dim = windows.len() > 1 && self.frame_parameter_of(top, "romacs-pane-dim")?
+            .and_then(|v| self.number_value(v)).is_some_and(|n| n > 0.0);
         let mut places = Vec::with_capacity(windows.len());
         for placed in windows {
             let Some(v) = self.live_window(placed.snapshot.id) else { continue };
             let tab = self.window_tab_line_height(v)?;
             let active = placed.snapshot.id == active;
             if tab > 0 {
-                let look = HeaderLook { active, focused: active && focused, host: false, shape: style.shape() };
+                let look = HeaderLook { active, focused: active && focused, pane_dimmed: !active && dim, host: false, shape: style.shape() };
                 let column = self.header_column(v, look)?;
                 places.push((HeaderPlace::above(placed, look, tab, column), self.window(v)?.use_time));
             } else if !active && self.window_header_placement(v)? == HeaderPlacement::FloatUnfocused

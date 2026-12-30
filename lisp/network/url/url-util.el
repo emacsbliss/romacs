@@ -318,6 +318,17 @@ result can be passed as the second arg to `url-hexify-string'."
       (ignore-errors (aset vec byte t)))
     vec))
 
+(defvar url--unreserved-chars-cache nil
+  "Cached (CHARS . VECTOR) pair for `url-unreserved-chars'.")
+
+(defun url--default-allowed-chars ()
+  (unless (and url--unreserved-chars-cache
+               (eq (car url--unreserved-chars-cache) url-unreserved-chars))
+    (setq url--unreserved-chars-cache
+          (cons url-unreserved-chars
+                (url--allowed-chars url-unreserved-chars))))
+  (cdr url--unreserved-chars-cache))
+
 ;;;###autoload
 (defun url-hexify-string (string &optional allowed-chars)
   "URI-encode STRING and return the result.
@@ -331,10 +342,11 @@ argument is nil, the list `url-unreserved-chars' determines the
 allowed characters.  Otherwise, ALLOWED-CHARS should be either a
 list of allowed chars, or a vector whose Nth element is non-nil
 if character N is allowed."
-  (if allowed-chars
-      (unless (vectorp allowed-chars)
-        (setq allowed-chars (url--allowed-chars allowed-chars)))
-    (setq allowed-chars (url--allowed-chars url-unreserved-chars)))
+  (setq allowed-chars
+        (cond
+         ((vectorp allowed-chars) allowed-chars)
+         (allowed-chars (url--allowed-chars allowed-chars))
+         (t (url--default-allowed-chars))))
   (mapconcat (lambda (byte)
 	       (if (aref allowed-chars byte)
 		   (char-to-string byte)
