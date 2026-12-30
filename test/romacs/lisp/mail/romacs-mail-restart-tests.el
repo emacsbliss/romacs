@@ -544,6 +544,10 @@ Each time it is back as it was left: unmodified, under its name, sent."
       (romacs-mail-request "status" nil (lambda (_ err) (push err errors)))
       (should (length= errors 1))
       (should (string-search "not owned" (romacs-mail-error-text (car errors))))
-      (should (seq-some (lambda (text) (string-search "not owned" text)) printed)))))
+      (should (seq-some (lambda (text) (string-search "not owned" text)) printed))
+      (let ((conn (setq romacs-mail--conn (romacs-mail--conn-make))))
+        (push (list "status" nil (lambda (_ err) (push err errors)) nil) (romacs-mail--conn-queued conn))
+        (romacs-mail--give-up conn "No answer")
+        (should (equal (romacs-mail-error-text (car errors)) "No answer"))))))
 
 ;;; romacs-mail-restart-tests.el ends here
