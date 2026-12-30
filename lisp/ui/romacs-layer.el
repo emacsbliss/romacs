@@ -528,7 +528,7 @@ downward, the question then the newest on top; a toast that would pass
 its bottom waits hidden, but the question shows past it, within the native
 window."
   (pcase-let* ((root (romacs-chrome-root-frame))
-               (cw (frame-char-width root)) (ch (frame-char-height root))
+               (cw (frame-char-width root))
                ((and area `(,_ ,area-top ,right ,bottom ,most)) (romacs-layer--toast-area))
                (margin 12) (gap 8) (top (+ area-top margin)))
     (romacs-layer--toast-hooks romacs-layer--toasts)
@@ -546,7 +546,7 @@ window."
         (setq border (or (frame-parameter frame 'child-frame-border-width) 0))
         ;; Its rows as its width wraps them at words.
         (set-frame-size frame width (frame-text-height frame) t)
-        (setq height (* (romacs-layer--toast-lines frame (nth 1 toast) columns) ch))
+        (setq height (romacs-layer--toast-height frame (nth 1 toast) columns))
         (set-frame-size frame width height t)
         (setq top (romacs-layer--clear-top (list (- right width (* 2 border) margin) top
                                                  (- right margin) (+ top height (* 2 border)))

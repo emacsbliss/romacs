@@ -34,7 +34,6 @@
 (declare-function romacs-layer--box "romacs-layer-text" (frame))
 (declare-function romacs-layer--frame-of "romacs-layer" (buffer &optional root))
 (declare-function romacs-layer--question-p "romacs-layer" (toast))
-(declare-function romacs-layer-text-size "romacs-layer" (buffer columns lines &optional root))
 (declare-function romacs-popup--padding "romacs-popup" (kind))
 (declare-function romacs-popup-clear-drawers "romacs-popup-view" (root left width))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
@@ -95,24 +94,46 @@ Descriptions keep to COLUMNS as in `rmc--choice-lines'."
   "LINES as rows of at most COLUMNS."
   (mapcan (lambda (line) (romacs-layer--toast-line (romacs-layer--untab line) columns nil)) lines))
 
+(defun rmc--painted-height (rows &optional buffer)
+  "The pixels of ROWS, strings one under another, painted as in BUFFER.
+Without one it is in the frame's font.
+A glyph of another font can make a row taller than plain text is."
+  (with-work-buffer
+    (work-buffer--prepare-pixelwise (string-join rows "\n") buffer)
+    (setq-local line-spacing (if buffer (buffer-local-value 'line-spacing buffer) 0))
+    (cdr (buffer-text-pixel-size nil nil t))))
+
+(defun rmc--measured (rows line)
+  "ROWS, each taller than LINE pixels with its height in the property `rmc-lines'."
+  (if (<= (rmc--painted-height rows) (* line (length rows))) rows
+    (mapcar (lambda (row)
+              (let ((height (if (equal row "") line (rmc--painted-height (list row)))))
+                (if (> height line) (propertize row 'rmc-lines (/ height (float line))) row)))
+            rows)))
+
+(defun rmc--lines (rows)
+  "The lines of plain text as high as ROWS, as `rmc--measured' has them."
+  (cl-loop for row in rows sum (or (and (length> row 0) (get-text-property 0 'rmc-lines row)) 1)))
+
 (defun rmc--row-choice (row)
   "The choice that ROW of a card is of, or nil."
   (and row (length> row 0) (get-text-property (1- (length row)) 'rmc-choice row)))
 
 (defun rmc--card-break (rows most)
-  "How many of ROWS, at most MOST, a page takes: not a part of a choice.
+  "How many of ROWS, at most MOST lines, a page takes: not a part of a choice.
 Only one of more rows than a page has goes on over a page's end."
-  (let ((choice (lambda (at) (rmc--row-choice (nth at rows)))) (at most))
+  (let* ((choice (lambda (at) (rmc--row-choice (nth at rows)))) (used 0)
+         (most (max 1 (cl-loop for row in rows while (<= (cl-incf used (rmc--lines (list row))) most) count t))) (at most))
     (while (and (> at 0) (funcall choice at) (eq (funcall choice at) (funcall choice (1- at)))) (cl-decf at))
     (if (> at 0) at most)))
 
 (defun rmc--card-pages (rows most &optional first)
-  "ROWS in pages of at most MOST, none with an empty row at its top or end.
+  "ROWS in pages of at most MOST lines, none with an empty row at its top or end.
 The first has at most FIRST, or MOST.  No row is on two pages."
   (let* ((blank (lambda (row) (string-blank-p row)))
          (trim (lambda (rows) (nreverse (seq-drop-while blank (reverse (seq-drop-while blank rows))))))
          (rows (funcall trim rows)) (room (or first most)) pages)
-    (while (length> rows room)
+    (while (and (cdr rows) (> (rmc--lines rows) room))
       (let ((take (rmc--card-break rows room)))
         (push (funcall trim (take take rows)) pages)
         (setq rows (seq-drop-while blank (nthcdr take rows)) room most)))
@@ -125,8 +146,9 @@ The first has at most FIRST, or MOST.  No row is on two pages."
 
 (defun rmc--card-turns (rows alone most)
   "ROWS in the pages of a card, which has a row to turn them if more than one.
-The card has ALONE rows by a question alone, nil for never, and MOST by one that
-says its choices.  The first is by the question alone if it can tell them all."
+The card has ALONE lines by a question alone, nil for none, and MOST by one
+that says its choices.
+The first is by the question alone if it can tell them all."
   (let* ((turned (lambda (rows) (max 1 (1- rows)))) (whole (rmc--card-pages rows most))
          (first (and alone (car (rmc--card-pages rows (funcall turned alone))))))
     (cond ((and first (rmc--card-tells-p rows first)) (rmc--card-pages rows (funcall turned most) (funcall turned alone)))
@@ -134,12 +156,12 @@ says its choices.  The first is by the question alone if it can tell them all."
           (t whole))))
 
 (defun rmc--card-page (pages page most key)
-  "PAGE of PAGES, as `rmc--card-turns' has them, in at most MOST rows.
+  "PAGE of PAGES, as `rmc--card-turns' has them, in at most MOST lines.
 If there are more its number and KEY, which turns them, if any, are in the last,
 which stays where the longest page has it."
   (let* ((count (length pages)) (shown (nth page pages))
-         (short (- (min (1- most) (apply #'max (mapcar #'length pages))) (length shown))) (muted (lambda (text) (propertize text 'face 'romacs-ui-muted))))
-    (if (or (= count 1) (= most 1)) shown
+         (short (floor (- (min (1- most) (apply #'max (mapcar #'rmc--lines pages))) (rmc--lines shown)))) (muted (lambda (text) (propertize text 'face 'romacs-ui-muted))))
+    (if (or (= count 1) (< most 2)) shown
       `(,@shown ,@(make-list (max 0 short) "")
         ,(propertize (concat (funcall muted (format "%d/%d" (1+ page) count))
                              (and key (concat (funcall muted " · ") (propertize (key-description (vector key)) 'face 'romacs-popup-key)
@@ -164,7 +186,8 @@ minibuffer's layer, if that shows."
 (defun rmc--card-place (question prompt room edges line rows)
   "Where a card of ROWS goes by QUESTION: (BELOW MOST . EDGE), or nil for nowhere.
 It is BELOW or above EDGE, the edge of a box.  MOST is the rows it may have
-there, each LINE pixels, between EDGES pixels of its own.  QUESTION and
+there, each LINE pixels, whole ones unless that is a float, between EDGES
+pixels of its own.  QUESTION and
 PROMPT, one in the card's way that waits or nil, are boxes; ROOM is the (TOP
 . BOTTOM) between the frame's chrome, whose end it keeps off.  QUESTION is
 never covered.  Where
@@ -185,7 +208,7 @@ neither side has two rows clear of PROMPT, the card goes over PROMPT."
           ((>= clear least) (funcall by clear))
           ((>= (funcall under bottom) least) `(t ,least . ,bottom))
           ((>= (funcall over 0) least) `(nil ,least . ,top))
-          ((> clear 0) (funcall by 1)))))
+          ((>= clear 1) (funcall by 1)))))
 
 (defun rmc--says-p (question prompt)
   "Whether QUESTION, in rows of its own, begins with all of PROMPT."
@@ -241,28 +264,28 @@ PLACE is `rmc--card-place''s."
        (`(,(and question `(,start ,_ ,end ,_)) ,prompt) (rmc--boxes root))
        (host (romacs--minibuffer-host root)) (toast (not (memq (car (rmc--askers root)) (list nil host))))
        ;; A window's last column is its continuation glyph's.
-       (rows (rmc--help-rows help (1- (/ (- end start edges) cw)) (max 1 (1- (car (romacs-popup-room 'card))))))
+       (rows (rmc--measured (rmc--help-rows help (1- (/ (- end start edges) cw)) (max 1 (1- (car (romacs-popup-room 'card)))))
+                            (frame-char-height root)))
        (room (cons (romacs-chrome-top root) (romacs-chrome-bottom root host)))
        (width (max (- end start) (+ edges (* cw (1+ (rmc--widest rows))))))
        (left (max (min start romacs-layer-margin)
                   (min (/ (- (+ start end) width) 2)
                        (- (if toast end (max end (- (frame-native-width root) romacs-layer-margin))) width))))
        (prompt (and prompt (< left (nth 2 prompt)) (< (car prompt) (+ left width)) prompt)))
-    `(,rows ,left ,width . ,(rmc--card-place question prompt room (+ edges rmc--card-air) (frame-char-height root) (length rows)))))
+    `(,rows ,left ,width . ,(rmc--card-place question prompt room (+ edges rmc--card-air) (float (frame-char-height root)) (rmc--lines rows)))))
 
 (defun rmc--place-card (buffer plan pages page)
   "Show PAGE of PAGES in BUFFER's card where PLAN, a `rmc--card-plan', says.
 The question is over its edge (`rmc--card-gap').  Return its frame, or nil
 where there is no room."
   (pcase-let* ((key (nth 1 (buffer-local-value 'rmc--card buffer)))
-               (`(,_ ,left ,width ,below ,most . ,edge) plan)
+               (`(,_ ,left ,width ,below ,most . ,edge) plan) (rows (and most (rmc--card-page pages page most key)))
                (root (romacs-chrome-root-frame)) (cw (frame-char-width root)) (ch (frame-char-height root))
                (edges (* 2 (romacs-popup--padding 'card))))
     (when most
       (with-current-buffer buffer
-        (let ((inhibit-read-only t)) (erase-buffer) (insert (string-join (rmc--card-page pages page most key) "\n")) (goto-char (point-min))))
-      ;; Rows with glyphs of another font can be taller than the frame's.
-      (let* ((height (+ rmc--card-air (* ch (cdr (romacs-layer-text-size buffer (/ width cw) most root)))))
+        (let ((inhibit-read-only t)) (erase-buffer) (insert (string-join rows "\n")) (goto-char (point-min))))
+      (let* ((height (+ rmc--card-air (rmc--painted-height rows)))
              (free (- (if below (- (romacs-chrome-bottom root (romacs--minibuffer-host root)) romacs-layer-margin edge)
                         (- edge (romacs-chrome-top root)))
                       rmc--card-gap edges height))

@@ -133,9 +133,11 @@ is broken across rows, as the window breaks it."
 (defun romacs-layer--toast-line (line columns most)
   "LINE's rows, those after the first under its `wrap-prefix'; the first
 MOST of a line without one."
-  (if (and (length> line 0) (get-text-property 0 'wrap-prefix line))
-      (romacs-truncate-hang line columns #'romacs-layer--toast-rows)
-    (romacs-layer--toast-rows line columns most)))
+  (cond
+   ;; Whole, a line is narrower than its words, each in whole columns.
+   ((<= (romacs-layer--toast-width line) columns) (list line))
+   ((get-text-property 0 'wrap-prefix line) (romacs-truncate-hang line columns #'romacs-layer--toast-rows))
+   (t (romacs-layer--toast-rows line columns most))))
 
 (defun romacs-layer--toast-text (text columns)
   "TEXT as a toast COLUMNS wide shows it: its file names abbreviated
@@ -187,16 +189,15 @@ fits unchanged; else the rows, one per line."
 as painted."
   (min columns (max 1 (apply #'max (mapcar #'romacs-layer--toast-width (split-string text "\n"))))))
 
-(defun romacs-layer--toast-lines (frame text columns)
-  "The rows TEXT takes in toast FRAME as its window wraps it, at most
-`romacs-layer-toast-lines';
-without a host's layout to measure, its lines in rows of COLUMNS."
-  (let* ((ch (frame-char-height frame))
-         (rows (condition-case nil
-                   (ceiling (cdr (window-text-pixel-size (frame-root-window frame))) (float ch))
-                 (error (apply #'+ (mapcar (lambda (line) (max 1 (ceiling (string-width line) (float columns))))
-                                           (split-string text "\n")))))))
-    (max 1 (min (max 1 romacs-layer-toast-lines) rows))))
+(defun romacs-layer--toast-height (frame text columns)
+  "The pixels TEXT, cut to its rows, takes in toast FRAME as its window wraps it.
+A glyph of another font can make a row taller than FRAME's line.  Without a
+host's layout to measure it is its lines in rows of COLUMNS."
+  (let ((ch (frame-char-height frame)))
+    (max ch (condition-case nil (cdr (window-text-pixel-size (frame-root-window frame)))
+              (error (* ch (min (max 1 romacs-layer-toast-lines)
+                                (apply #'+ (mapcar (lambda (line) (max 1 (ceiling (string-width line) (float columns))))
+                                                   (split-string text "\n"))))))))))
 
 (defun romacs-layer--box (frame)
   "The box of child FRAME on its parent, (LEFT TOP RIGHT BOTTOM) in pixels."

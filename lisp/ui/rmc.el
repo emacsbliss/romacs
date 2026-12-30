@@ -32,15 +32,18 @@
 (declare-function romacs-truncate--dots "romacs-truncate" (width))
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
 (declare-function romacs-complete--prompt-follow "romacs-complete" (buffer))
+(declare-function romacs-complete--given-placement "romacs-complete-panel" (frame rows))
 (declare-function romacs-complete--measure-prompt "romacs-complete-panel" (buffer column room))
 (declare-function romacs-complete--prompt-box "romacs-complete-panel" (widest room column))
 (declare-function romacs-complete--prompt-room "romacs-complete-panel" (frame))
+(declare-function romacs-complete--window-placement "romacs-complete-panel" (frame rows))
 (declare-function romacs-layer--toast-area "romacs-layer" ())
 (declare-function romacs-layer-question "romacs-layer" (text))
 (declare-function romacs-layer-toast "romacs-layer" (text &optional kind))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
 (declare-function romacs-popup-kind-p "romacs-popup" (kind buffer))
 (declare-function romacs-popup-room "romacs-popup" (kind))
+(defvar romacs-complete-position)
 (defvar romacs-layer--question)
 (defvar romacs-layer-toast-lines)
 
@@ -273,9 +276,12 @@ It is for the current buffer, in the font of that."
         (overlay-put over 'evaporate t)
         (overlay-put over 'after-string (rmc--at-edge (rmc--refusal-said)))))))
 
-(defun rmc--fits-p (text columns rows)
-  "Whether ROWS rows of COLUMNS hold TEXT."
-  (not (length> (rmc--card-rows (split-string text "\n") columns) rows)))
+(defun rmc--fits-p (text columns rows &optional height buffer)
+  "Whether ROWS rows of COLUMNS hold TEXT, and HEIGHT pixels if not nil.
+It is painted as in BUFFER.  No room is too low for a single row."
+  (let ((laid (rmc--card-rows (split-string text "\n") columns)))
+    (and (not (length> laid rows))
+         (or (not height) (length= laid 1) (<= (rmc--painted-height laid buffer) height)))))
 
 (defconst rmc--most-near 12 "How many numbers past a boundary `rmc--most' tries.")
 
@@ -290,22 +296,32 @@ numbers a little past one that does not fit may."
           (if (funcall fits middle) (setq low middle) (setq high middle))))
       (or (seq-find fits (number-sequence (min (1- most) (+ low rmc--most-near)) (1+ low) -1)) low))))
 
+(defun rmc--prompt-width (host column)
+  "The pixels that this minibuffer's text has in its layer, HOST.
+A box its place gives it, or its window's, is as wide whatever it says.  Else
+it goes by the prompt it has, COLUMN pixels a character."
+  (or (nth 2 (or (romacs-complete--given-placement host 0)
+                 (and (eq romacs-complete-position 'window) (romacs-complete--window-placement host 0))))
+      (let ((room (romacs-complete--prompt-room host)))
+        (romacs-complete--prompt-box (romacs-complete--measure-prompt (current-buffer) column room) room column))))
+
 (defun rmc--prompt-room ()
-  "The (COLUMNS ROWS) a question in this minibuffer can have, in its font.
-A card open by it is as wide, and takes none of the rows."
+  "The room a question in this minibuffer can have: (COLUMNS ROWS HEIGHT BUFFER).
+COLUMNS and ROWS are of plain text in its font and HEIGHT is in pixels, as
+`rmc--fits-p' takes them.  A card open by it is as wide, and takes no height."
   (let* ((root (romacs-chrome-root-frame)) (most (or max-mini-window-height 0.25))
          (host (romacs--minibuffer-host root))
          ;; The box goes by this buffer's text, which the question hides.
-         (width (if (and host (fboundp 'romacs-complete--prompt-room))
-                    (let ((room (romacs-complete--prompt-room host)) (column (frame-char-width root)))
-                      (romacs-complete--prompt-box (romacs-complete--measure-prompt (current-buffer) column room) room column))
+         (width (if (and host (fboundp 'romacs-complete--prompt-room)) (rmc--prompt-width host (frame-char-width root))
                   (* (frame-char-width root) (car (romacs-popup-room 'card)))))
          (height (if (integerp most) (* most (frame-char-height root)) (floor (* most (frame-native-height root))))))
     (list (max 1 (1- (floor width (if face-remapping-alist (default-font-width) (frame-char-width root)))))
-          (max 1 (floor height (if face-remapping-alist (default-font-height) (frame-char-height root)))))))
+          (max 1 (floor height (if face-remapping-alist (default-font-height) (frame-char-height root))))
+          height (current-buffer))))
 
 (defun rmc--toast-room ()
-  "The (COLUMNS ROWS) a question in a toast can have."
+  "The (COLUMNS ROWS) a question in a toast can have.
+A toast is as high as its rows are painted."
   (list (nth 4 (romacs-layer--toast-area)) (max 1 romacs-layer-toast-lines)))
 
 (defun rmc--form (columns rows question named keys)
@@ -375,32 +391,54 @@ HOW is as in `rmc--question'."
          (say (lambda (say) (mapcar (lambda (help) (append (mapcar say choices) help)) helps))))
     (cons (unless (memq how '(alone keys)) (funcall say named)) (unless (eq how 'alone) (funcall say key)))))
 
-(defun rmc--cut (question width)
+(defun rmc--cut (question width columns)
   "QUESTION in at most WIDTH columns, its middle elided.
-A cut over lines leaves out whole ones: never the start of one by another's end."
+A cut over lines, in a box of COLUMNS, is as `rmc--cut-lines' has it."
   (pcase (romacs-truncate-middle-part question width)
-    (`(,from . ,to)
-     (when (string-search "\n" (substring question from to))
-       (setq from (if-let* ((line (string-match-p "\n[^\n]*\\'" (substring question 0 from)))) (1+ line) from)
-             to (or (string-search "\n" question to) to)))
+    ('nil question)
+    ((and `(,from . ,to) (guard (not (string-search "\n" (substring question from to)))))
      (concat (substring question 0 from) (romacs-truncate--dots width) (substring question to)))
-    (_ question)))
+    (`(,from . ,to) (rmc--cut-lines question width columns from to))))
+
+(defun rmc--cut-lines (question width columns from to)
+  "QUESTION in WIDTH columns, without what is about FROM to TO, over some lines.
+Whole lines are left out, the last not if it can stay.  But one wider than
+COLUMNS keeps its start, or an end that fills a row, on rows of its own: never
+the start of one line by another's end."
+  (let* ((dots (romacs-truncate--dots width))
+         (bol (lambda (at) (if-let* ((line (string-match-p "\n[^\n]*\\'" (substring question 0 at)))) (1+ line) 0)))
+         (eol (lambda (at) (or (string-search "\n" question at) (length question))))
+         (line (lambda (at) (string-width (substring question (funcall bol at) (funcall eol at)))))
+         (end (funcall eol to))
+         (to (cond ((= end (length question)) (if (<= (funcall line to) (min width columns)) (funcall bol to) to))
+                   ((and (> (funcall line to) columns) (>= (string-width (substring question to end)) columns)) to)
+                   (t (1+ end))))
+         ;; What the lines left out at the end do not take is for the start.
+         (room (max 0 (- width (string-width dots) (string-width (substring question to)))))
+         (more (min to (or (romacs--string-cut question room) to)))
+         (from (cond ((> (funcall line more) columns) more)
+                     ((> (funcall line from) columns) (funcall bol more))
+                     ((= (funcall bol from) 0) (min more (funcall eol 0)))
+                     (t (funcall bol from))))
+         (start (> from (funcall bol from))) (rest (> to (funcall bol to))))
+    (concat (substring question 0 from) (and (or start (not rest)) (concat dots "\n")) (and rest dots) (substring question to))))
 
 (defun rmc--question (prompt choices &optional room how)
   "PROMPT, the keys and names of CHOICES and the key of the help, if any.
-In ROOM, (COLUMNS ROWS), they are in rows (`rmc--lay-out').  Where it does not
+In ROOM, (COLUMNS ROWS . MORE) as in `rmc--fits-p', they are in rows
+\(`rmc--lay-out').  Where it does not
 hold them all PROMPT gives up its middle, whatever is said: the text cursor
 after it stays.  Without ROOM they are in one.  HOW is what a card leaves to
 say: `alone' no key, `named' all but the help's, `keys' those without names, or
 `full', the default."
-  (pcase-let* ((`(,columns ,rows) room) (question (copy-sequence (string-trim-right prompt)))
+  (pcase-let* ((`(,columns ,rows . ,more) room) (question (copy-sequence (string-trim-right prompt)))
                (lay (lambda (question how)
                       (pcase-let ((`(,named . ,keys) (rmc--ways choices how))) (rmc--lay-out question named keys columns rows)))))
     (add-face-text-property 0 (length question) 'minibuffer-prompt t question)
     (if (not columns)
         (concat question " " (propertize " " 'cursor t) (car (rmc--item-rows (caar (rmc--ways choices how)) most-positive-fixnum)))
-      (let* ((cut (lambda (width) (rmc--cut question width)))
-             (fits (lambda (width) (rmc--fits-p (funcall lay (funcall cut width) 'full) columns rows))))
+      (let* ((cut (lambda (width) (rmc--cut question width columns)))
+             (fits (lambda (width) (apply #'rmc--fits-p (funcall lay (funcall cut width) 'full) columns rows more))))
         (funcall lay (funcall cut (rmc--most fits (min (string-width question) (* columns rows)))) how)))))
 
 ;;;###autoload
