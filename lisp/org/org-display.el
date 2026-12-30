@@ -19,7 +19,6 @@ A library that has a part in it adds its function as it loads.")
 (defvar visual-wrap-line-prefix-function)
 (declare-function org-item-re "org-list" ())
 (declare-function org-display-headings-mark "org-display-headings" (stars))
-(declare-function org-display-headings-arrow-p "org-display-headings" (shown))
 
 (defun org-display--set (option value)
   (set-default option value)
@@ -129,22 +128,31 @@ worker shows nothing: how wide a mark is, only the session can tell."
   (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-block visual-wrap--ours) text)
   text)
 
+(defconst org-display--marks '(org-presentation-blocks org-display-items org-display-headings)
+  "The properties that tell what a note shows from what others show.
+Text we give a `display' has that very value under one of these.")
+
+(defun org-display--unmark (mark beg end &optional string)
+  "Take MARK, and the `display' it says is ours, off BEG..END.
+It is the current buffer's text, or STRING's."
+  (while (setq beg (text-property-not-all beg end mark nil string))
+    (let ((next (min (next-single-property-change beg mark string end)
+                     (next-single-property-change beg 'display string end))))
+      (when (eq (get-text-property beg 'display string) (get-text-property beg mark string))
+        (remove-text-properties beg next '(display nil) string))
+      (remove-text-properties beg next (list mark nil) string)
+      (setq beg next))))
+
 (defun org-display--as-text (string)
-  "STRING as its text and not as a note shows that, itself where it is bare.
+  "STRING as its text and not as a note shows that, itself where none did.
 Taken off as a note's text is copied, for what inserts that with no yank,
 and as any is yanked: a buffer that shares a note's text has it too."
-  (let ((pos 0) (end (length string)) (keys '(display org-presentation-blocks org-display-items)))
-    (when (cl-loop for key in keys thereis (text-property-not-all 0 end key nil string))
+  (let* ((end (length string))
+         (marks (cl-loop for mark in org-display--marks
+                         when (text-property-not-all 0 end mark nil string) collect mark)))
+    (when marks
       (setq string (copy-sequence string))
-      (while (< pos end)
-        (let ((next (cl-loop for key in keys minimize (next-single-property-change pos key string end)))
-              (shown (get-text-property pos 'display string)))
-          (when (and shown (or (eq shown (get-text-property pos 'org-presentation-blocks string))
-                               (eq shown (get-text-property pos 'org-display-items string))
-                               (org-display-headings-arrow-p shown)))
-            (remove-text-properties pos next '(display nil) string))
-          (setq pos next)))
-      (remove-list-of-text-properties 0 end (cdr keys) string))
+      (dolist (mark marks) (org-display--unmark mark 0 end string)))
     string))
 
 (add-hook 'yank-transform-functions #'org-display--as-text)

@@ -568,6 +568,30 @@ that leaves Org takes none of the base's prefixes along."
                   (should-not (text-property-not-all (point-min) (point-max) ours nil))))))
         (kill-buffer clone)))))
 
+(defconst org-presentation-edit-tests--foreign-yanks
+  '(with-temp-buffer
+     (insert "ab\ncd\n" (propertize "ef" 'display "E") "\n")
+     (cl-flet ((yanked ()
+                 (with-temp-buffer
+                   (yank)
+                   (list (buffer-substring-no-properties 1 (point-max))
+                         (text-property-not-all 1 (point-max) 'display nil)))))
+       (list (featurep 'org-display-headings)
+             (let ((text (buffer-string))) (eq text (org-display--as-text text)))
+             (progn (copy-region-as-kill 1 (point-max)) (yanked))
+             (progn (goto-char 1) (rectangle-mark-mode 1) (goto-char 9) (copy-region-as-kill 1 9 t) (yanked)))))
+  "Whether a note was ever shown here, whether another's text is left as it is,
+and what yanking that gives, all of it and a rectangle.")
+
+(ert-deftest org-presentation-edit-yanks-before-any-note ()
+  "With Org loaded and no note shown yet, another's text is yanked as it is."
+  (with-temp-buffer
+    (let ((status (call-process (expand-file-name invocation-name invocation-directory) nil '(t nil) nil
+                                "-Q" "--batch" "-l" "org" "--eval"
+                                (format "(prin1 %S)" org-presentation-edit-tests--foreign-yanks))))
+      (should (equal (read (buffer-string)) '(nil t ("ab\ncd\nef\n" 7) ("a\nc\nef" 5))))
+      (should (equal status 0)))))
+
 (ert-deftest org-presentation-edit-release-while-narrowed ()
   (org-presentation-edit-tests--with
       "* Head\na -> b\n#+begin_example\nText\n#+end_example\n* Second\nBody\n"

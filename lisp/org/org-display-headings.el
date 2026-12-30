@@ -23,6 +23,7 @@
 (require 'romacs-ui-faces)
 (require 'romacs-org-motion)
 
+(declare-function org-display--unmark "org-display" (mark beg end &optional string))
 (declare-function org-entry-is-done-p "org" ())
 (declare-function org-romacs-engine--active-p "org-romacs-engine" ())
 (declare-function romacs-org--headlines "org.rs" (&optional beg end filter-str max-count mode config))
@@ -456,7 +457,8 @@ buffer's own, and so is this."
     (unless (or (text-property-not-all beg end 'display nil)
                 (romacs-org-chrome--in-code-or-table-p beg))
       (when-let* ((glyph (cdr (assoc (match-string-no-properties 1) romacs-org-chrome--arrow-table))))
-        (put-text-property beg end 'display (propertize glyph 'face 'romacs-org-chrome-arrow)))))
+        (setq glyph (propertize glyph 'face 'romacs-org-chrome-arrow))
+        (add-text-properties beg end (list 'display glyph 'org-display-headings glyph)))))
   nil)
 
 (defun org-display-headings--fontify (beg end)
@@ -476,22 +478,9 @@ Dim emphasis markers and checked items and prettify prose arrows, once."
             (romacs-org-chrome--prepend-face (match-beginning 1) (match-end 1)
                                              'romacs-org-chrome-done-item)))))))
 
-(defun org-display-headings-arrow-p (shown)
-  "Whether SHOWN, a `display' property, is one of our prose arrows."
-  (and (stringp shown) (> (length shown) 0)
-       (eq (get-text-property 0 'face shown) 'romacs-org-chrome-arrow)))
-
 (defun org-display-headings--clear (beg end)
   "Remove the prose arrow glyphs `org-display-headings--fontify' put in BEG..END."
-  (save-excursion
-    (with-silent-modifications
-      (let ((pos beg))
-        (while (< pos end)
-          (let ((next (next-single-property-change pos 'display nil end))
-                (disp (get-text-property pos 'display)))
-            (when (org-display-headings-arrow-p disp)
-              (remove-text-properties pos next '(display nil)))
-            (setq pos next)))))))
+  (with-silent-modifications (org-display--unmark 'org-display-headings beg end)))
 
 (defun romacs-org-chrome--close-emphasis ()
   "Drop the visibility overrides without touching shared or refontified text."
