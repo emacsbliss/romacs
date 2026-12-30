@@ -72,6 +72,16 @@
       (should-not (string-search "stop" (romacs-view-keys--header)))
       (should (string-search "again" (romacs-view-keys--header))))))
 
+(ert-deftest romacs-view-keys-grep-needs-a-match-to-edit ()
+  (require 'grep)
+  (with-temp-buffer
+    (grep-mode)
+    (should-not (string-search "edit" (romacs-view-keys--header)))
+    (let ((inhibit-read-only t))
+      (insert "main.c:4:return 0;\n")
+      (compilation--ensure-parse (point-max)))
+    (should (string-search "edit" (romacs-view-keys--header)))))
+
 (ert-deftest romacs-view-keys-compile-fits-beside-status ()
   (save-window-excursion
     (delete-other-windows)

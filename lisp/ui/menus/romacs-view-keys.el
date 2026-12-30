@@ -49,11 +49,13 @@ mode inherits the nearest registration unless it sets its own header."
 
 (defun romacs-view-keys--build (keys)
   "Offer actions from KEYS that apply to the build so far."
-  (let ((actions (if (and (hash-table-p compilation-locs) (> (hash-table-count compilation-locs) 0))
-                     keys (cdr keys))))
-    (if (when-let* ((proc (get-buffer-process (current-buffer)))) (process-live-p proc))
-        (cons '(kill-compilation . "stop") (assq-delete-all 'recompile (copy-sequence actions)))
-      actions)))
+  (let* ((proc (get-buffer-process (current-buffer)))
+         (running (and proc (process-live-p proc)))
+         (omit (unless (and (hash-table-p compilation-locs) (> (hash-table-count compilation-locs) 0))
+                 '(compile-goto-error grep-change-to-grep-edit-mode))))
+    (when running (push 'recompile omit))
+    (let ((actions (if omit (seq-remove (lambda (key) (memq (car key) omit)) keys) keys)))
+      (if running (cons '(kill-compilation . "stop") actions) actions))))
 
 (defun romacs-view-keys--header ()
   ;; Wdired changes the mode and map in place.
