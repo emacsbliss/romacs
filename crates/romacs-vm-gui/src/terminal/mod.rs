@@ -2,6 +2,8 @@
 //! projection, and the GUI session's `TerminalHost` implementation.
 
 mod commands;
+#[cfg_attr(not(test), expect(dead_code, reason = "the image store calls it when placements span cells"))]
+mod geometry;
 mod images;
 mod kitty;
 mod tap;
