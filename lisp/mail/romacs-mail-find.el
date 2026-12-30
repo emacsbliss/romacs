@@ -264,9 +264,7 @@ adds no column to it."
         (puthash asked (if (length> people 0) people (buffer-chars-modified-tick)) table))
       (when (or (car asked) (equal asked romacs-complete-loading))
         (unless (car asked) (setq-local romacs-complete-loading (and err 'failed)))
-        (when (and err (not (gethash 'reported err)))
-          (if noninteractive (message "%s" (romacs-mail-error-text err))
-            (romacs-mail--notify (romacs-mail-error-text err) 'error)))
+        (when err (romacs-mail-report-error err))
         (when (fboundp 'romacs-complete-refresh) (romacs-complete-refresh mini))))))
 
 (defun romacs-mail-find-forget-people ()
@@ -285,7 +283,8 @@ adds no column to it."
             (params (apply #'romacs-agent-rpc-object "text" text "limit" 30 (and field (list "field" field)))))
         (condition-case err (romacs-mail-request "addresses" params reply)
           (error (funcall reply nil (romacs-mail--error "addresses" (error-message-string err)))))))
-    (when (vectorp (setq found (gethash asked table))) (append found nil))))
+    (setq found (gethash asked table))
+    (when (vectorp found) (append found nil))))
 
 ;;; The completion table
 

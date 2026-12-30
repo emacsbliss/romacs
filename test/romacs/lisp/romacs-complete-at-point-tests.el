@@ -26,6 +26,21 @@
                    ((symbol-function 'romacs-popup-hide) (lambda (buffer) (when (eq buffer (car shown)) (setq shown nil)))))
            (unwind-protect (progn ,@body) (romacs-capf-cancel)))))))
 
+(ert-deftest completion-region-keys-by-phase ()
+  (pcase-dolist (`(,phase ,move ,ret)
+                  '((running nil nil) (stale nil nil) (waiting nil nil)
+                    (stale missed ignore) (waiting missed ignore)
+                    (searching missed nil) (shown nil nil)
+                    (shown missed ignore) (shown chosen romacs-capf-accept)))
+    (let ((map (completion-region--keymap phase move))
+          (owns (not (eq phase 'searching))))
+      (should-not (lookup-key map "x"))
+      (dolist (key (list (kbd "RET") [return])) (should (eq (lookup-key map key) ret)))
+      (dolist (key (list (kbd "TAB") [tab])) (should (eq (lookup-key map key) (and owns 'romacs-capf-accept))))
+      (should (eq (lookup-key map [down]) (and owns 'romacs-capf-next)))
+      (should (eq (lookup-key map (kbd "C-p")) (and owns 'romacs-capf-previous)))
+      (dolist (key (list (kbd "C-g") [escape])) (should (eq (lookup-key map key) 'romacs-capf-cancel))))))
+
 (ert-deftest romacs-capf-type-ahead-stays-in-field ()
   (romacs-capf-tests--with-source
     (insert "a\nnext")
@@ -33,7 +48,10 @@
     (cl-letf (((symbol-function 'input-pending-p) #'always))
       (execute-kbd-macro (kbd "C-M-i <down> TAB")))
     (should (equal (buffer-string) "a\nnext"))
-    (should (= (point) 2))))
+    (should (= (point) 2))
+    (cl-letf (((symbol-function 'input-pending-p) #'always))
+      (execute-kbd-macro (kbd "l p h a RET x")))
+    (should (equal (buffer-string) "alpha\nx\nnext"))))
 
 (ert-deftest romacs-capf-pending-keeps-source-motion ()
   (romacs-capf-tests--with-source
