@@ -144,7 +144,7 @@
                        (let ((cursor-in-echo-area t)) (push echo seen) (push toast seen))
                        ?y))))
     (cl-letf (((symbol-function 'rmc--card-p) #'always) ((symbol-function 'ding) #'ignore)
-              ((symbol-function 'rmc--toast-room) (lambda () '(60 2)))
+              ((symbol-function 'rmc--toast-rooms) (lambda () '((60 2))))
               ((symbol-function 'message) (lambda (format &rest args) (setq echo (and format (apply #'format format args)))))
               ((symbol-function 'current-message) (lambda () echo))
               ((symbol-function 'romacs--echo-sync) (lambda () (setq toast echo)))

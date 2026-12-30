@@ -125,17 +125,6 @@ selected frame's top-level frame), if it has one there."
 (defvar romacs-layer--display-table nil
   "`romacs-layer-display-table', once made.")
 
-(defun romacs-layer-make-display-table (&rest slots)
-  "A display table with SLOTS, the index of an extra slot and its value, ….
-Made as disp-table.el's `make-display-table' makes one, without loading that
-file: it gives `standard-display-table' a value and so every window a display
-table to look through, its plain text too."
-  (unless (get 'display-table 'char-table-extra-slots)
-    (put 'display-table 'char-table-extra-slots 18))
-  (let ((table (make-char-table 'display-table nil)))
-    (while slots (set-char-table-extra-slot table (pop slots) (pop slots)))
-    table))
-
 (defun romacs-layer-display-table ()
   "The display table Romacs's own text surfaces show: a truncated line
 ends in `›' and a continued row in a blank, where a window without
@@ -511,23 +500,6 @@ size, a place), when FRAME is the root frame and where they go moved."
   (dolist (hook '(window-selection-change-functions window-state-change-functions))
     (if on (add-hook hook #'romacs-layer--toast-follow) (remove-hook hook #'romacs-layer--toast-follow))))
 
-(defvar-local romacs-layer-choice nil "Whether this card offers choices that toasts must leave clear.")
-
-(defun romacs-layer--asked (root &optional card)
-  "ROOT's prompt, or t for a question or a choice on CARD."
-  (let ((host (romacs--minibuffer-host root)))
-    (or (and host (frame-visible-p host) host) (and romacs-layer--question t)
-        (and card (buffer-local-value 'romacs-layer-choice (window-buffer (frame-root-window card)))))))
-
-(defun romacs-layer--toast-obstacles (toast root)
-  "The prompt and, for passive TOAST, the cards showing choices on ROOT."
-  (let* ((asked (romacs-layer--asked root))
-         (cards (unless (romacs-layer--question-p toast)
-                  (seq-filter (lambda (frame)
-                                (and (eq (frame-parent frame) root) (eq (frame-parameter frame 'romacs-popup-kind) 'card)
-                                     (or asked (romacs-layer--asked root frame)))) (visible-frame-list)))))
-    (mapcar #'romacs-layer--box (if (framep asked) (cons asked cards) cards))))
-
 (defun romacs-layer--toast-stack ()
   "Stack toasts from the top right, question first, then newest.
 A toast past the bottom waits hidden.  The question can extend as far
@@ -572,19 +544,11 @@ as the native window allows."
   (romacs-layer-hide buffer)
   (romacs-layer--toast-stack))
 
-(defvar romacs-layer--question nil
-  "The question the next key answers, or nil.  Its toast stays, on top.")
-
 (defun romacs-layer-question (text)
   "Keep TEXT's toast up as the question the next key answers.
 With TEXT nil it is answered, and its toast goes."
-  (let ((old romacs-layer--question))
-    (setq romacs-layer--question text)
-    (when old (romacs-layer-toast-hide-text old))))
-
-(defun romacs-layer--question-p (toast)
-  "Whether TOAST shows the question the next key answers."
-  (and romacs-layer--question (equal romacs-layer--question (nth 3 toast))))
+  (when-let* ((old (romacs-layer--ask text)))
+    (romacs-layer-toast-hide-text old)))
 
 (defun romacs-layer--toast-time-up (buffer)
   "Hide the toast showing BUFFER, whose time is up, but not the question's."
@@ -648,7 +612,8 @@ place, and shows once wherever it is."
              (columns (nth 4 (romacs-layer--toast-area)))
              ;; An error leads with the error glyph, shaped with its text in
              ;; one budget; the text keeps the toast's foreground.
-             (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns)))
+             ;; A question was cut for its room, which can be more, by what asks it.
+             (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns (and question (1+ (length text))))))
         (with-current-buffer buffer
           (let ((inhibit-read-only t)) (erase-buffer) (insert shown)))
         (push (list buffer shown (run-at-time romacs-layer-toast-timeout nil #'romacs-layer--toast-time-up buffer) text

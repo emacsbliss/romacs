@@ -595,6 +595,43 @@ up, on the row of the level it came from."
   "<remap> <next-line>" #'romacs-list-next
   "<remap> <previous-line>" #'romacs-list-previous)
 
+(defun romacs-list-print-entry (printer id cols)
+  "Insert the entry ID with COLS by PRINTER, a `tabulated-list-printer'.
+What it inserts is a row of the list, unless PRINTER said which are."
+  (let ((start (point)) (inhibit-read-only t))
+    (funcall printer id cols)
+    (unless (text-property-not-all start (point) 'romacs-list-row nil)
+      (put-text-property start (point) 'romacs-list-row `(:id ,id :kind entry)))))
+
+(autoload 'romacs-layer-make-display-table "romacs-truncate")
+
+(defun romacs-list--plain-window-p (window)
+  "Whether WINDOW has no margins or fringes but those of its buffer and frame."
+  (pcase-let ((`(,left . ,right) (window-margins window)) (`(,start ,end ,outside ,persistent) (window-fringes window))
+              (frame (window-frame window)))
+    (and (eql (or left 0) left-margin-width) (eql (or right 0) right-margin-width) (not persistent) (eq outside fringes-outside-margins)
+         (or (not (display-graphic-p frame))
+             (and (eql start (or left-fringe-width (frame-parameter frame 'left-fringe)))
+                  (eql end (or right-fringe-width (frame-parameter frame 'right-fringe))))))))
+
+(defun romacs-list-mark-cuts ()
+  "End each row that a window cuts in an ellipsis, as the display draws it.
+For a list that does not fit its rows itself.  The text stays whole: a wider
+window, or one scrolled sideways, shows more of it.  The display has this mark
+only where there is no right fringe, whose place a margin takes.  A window with
+margins or fringes set for it keeps them, without the mark."
+  (let* ((table (or buffer-display-table standard-display-table))
+         (table (if table (copy-sequence table) (romacs-layer-make-display-table)))
+         ;; A window takes the widths as it gets the buffer: one can have it already.
+         (windows (seq-filter #'romacs-list--plain-window-p (get-buffer-window-list nil t t))))
+    (set-char-table-extra-slot table 0 (string-to-char (truncate-string-ellipsis)))
+    (setq-local buffer-display-table table
+                right-fringe-width 0
+                right-margin-width 1)
+    (dolist (window windows)
+      (set-window-fringes window left-fringe-width right-fringe-width fringes-outside-margins)
+      (set-window-margins window left-margin-width right-margin-width))))
+
 (define-derived-mode romacs-list-mode special-mode "List"
   "A list of rows, a line each, under a banner.
 \\{romacs-list-mode-map}"

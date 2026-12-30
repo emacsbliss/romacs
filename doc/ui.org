@@ -92,6 +92,12 @@ A module says what it has.  The shared parts show it.
 
 - Every key that answers is on screen.  Give =read-multiple-choice= a
   key and a name for each answer, with a description where helpful.
+  Where even the bare keys do not fit, the question names the key that
+  lists them.
+- Nobody confirms what they cannot see.  A question takes the rows it
+  needs, up to its pane's room.  A cut one keeps its start and its answer
+  keys, and names the key that shows it whole.
+  A single-key prompt with display text of its own is shown as given.
 - The question stands alone when the help table on this page shows every
   choice.  Otherwise the choices stand named beside or below the question.
   Only when no named form fits do the keys stand alone.
@@ -126,6 +132,8 @@ A module says what it has.  The shared parts show it.
   and =C-p= chooses the row before it, wrapping at the top.
 - The wheel scrolls without making a choice.  A choice disappears with
   its row and a stale row cannot be taken.
+- When output or a failed search takes away a choice the user made, the
+  next Return only closes the card.  A shell never runs half a line.
 - Escape or =C-g= closes just the card and leaves the text as typed.
 
 * Vim editing with Evil

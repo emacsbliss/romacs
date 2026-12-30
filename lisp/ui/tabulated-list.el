@@ -685,7 +685,7 @@ Romacs: a whole print by the default printer is native where it can be."
                    saved-pt (point)))
         ;; If the buffer is empty, simply print each elt.
         (if (or (not update) (eobp))
-            (apply tabulated-list-printer elt)
+            (apply #'romacs-list-print-entry tabulated-list-printer elt)
           (while (let ((local-id (tabulated-list-get-id)))
                    ;; If we find id, then nothing to update.
                    (cond ((equal id local-id)
@@ -698,7 +698,7 @@ Romacs: a whole print by the default printer is native where it can be."
                                        ;; FIXME: Might be faster if
                                        ;; don't construct this list.
                                        (list local-id (tabulated-list-get-entry))))
-                          (apply tabulated-list-printer elt)
+                          (apply #'romacs-list-print-entry tabulated-list-printer elt)
                           nil)
                          ;; We find an entry that sorts before id,
                          ;; it needs to be deleted.
@@ -1197,7 +1197,7 @@ printer is `tabulated-list-print-entry', but a mode that keeps
 data in an ewoc may instead specify a printer function (e.g., one
 that calls `ewoc-enter-last'), with `tabulated-list-print-entry'
 as the ewoc pretty-printer."
-  (setq-local truncate-lines t)
+  (romacs-list-mark-cuts)
   (setq-local buffer-undo-list t)
   (setq-local revert-buffer-function #'tabulated-list-revert)
   (setq-local glyphless-char-display

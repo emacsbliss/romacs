@@ -237,7 +237,8 @@ and after a question within; the prompt stays whole."
 
 (ert-deftest rmc-choice-keeps-its-name ()
   "All the names are in one row, or none, and are each time their row fits.
-Every key is said, and no two rows have choices.  The help's key has its own
+Every key is said, a blank apart where no row fits them else, and no two rows
+have choices.  The help's key has its own
 name but where that would wrap them."
   (pcase-dolist (`(,prompt ,choices) rmc-tests--questions)
     (let* ((join (lambda (say) (mapconcat say choices " · ")))
@@ -249,10 +250,12 @@ name but where that would wrap them."
                  for named = (seq-filter (lambda (row) (string-search names row)) rows)
                  for help = (if (eq how 'full) (length " · ?   ") 3)
                  do (should (<= (apply #'max (mapcar #'string-width rows)) columns))
-                 do (should (or named (seq-some (lambda (row) (string-search keys row)) rows)))
+                 for tight = (> (+ (string-width keys) (if (eq how 'full) (length " · ?  ") 2)) columns)
+                 for said = (if tight (string-replace " · " " " keys) keys)
+                 do (should (or named (seq-some (lambda (row) (string-search said row)) rows)))
                  do (should (or named (not (seq-some (lambda (choice) (string-search (concat " " (cadr choice)) (string-remove-prefix prompt text))) choices))))
                  when (and (not (eq how 'keys)) (<= (+ (string-width names) help) columns)) do (should named)
-                 when (eq how 'full) do (should (string-match-p "\\(?:· \\|\n\\)\\?\\(?: help\\)? *\\'" text))
+                 when (eq how 'full) do (should (string-match-p (if tight " \\? *\\'" "\\(?:· \\|\n\\)\\?\\(?: help\\)? *\\'") text))
                  when (and (eq how 'full) (<= (+ (string-width prompt) 2 (string-width names) help) columns))
                  do (should (length= rows 1))
                  when (and (eq how 'full) (<= (+ (string-width prompt) 2 (string-width names) help 5) columns))
@@ -347,11 +350,12 @@ minibuffer, also after a refused key, and the help says it whole."
   (let* ((name "project-archive-2026-12-30-daily-database-export.tar.gz")
          (question (symbol-function 'romacs-layer-question)) asked toast)
     (cl-flet ((ask (typed) (nth 2 (rmc-tests--ask typed "Outer?" rmc-tests--choices)))
-              (cut-p (text) (and (string-search "y · n · l" text)
-                                 (string-prefix-p "File project-archive" text) (string-search "…" text)
-                                 (string-search "really open?" text))))
+              (cut-p (text &optional card)
+                (and (if card (string-search "literally" card) (string-search "y · n · l" text))
+                     (string-prefix-p "File project-archive" text) (string-search "…" text)
+                     (string-search "really open?" text))))
       (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 30)))
-                ((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 200 38)))
+                ((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 68 38)))
                 ((symbol-function 'sit-for) #'ignore)
                 ((symbol-function 'romacs-layer-question)
                  (lambda (text) (when text (push (rmc-tests--plain text) asked)) (funcall question text))))
@@ -362,14 +366,16 @@ minibuffer, also after a refused key, and the help says it whole."
             (let ((max-mini-window-height 2))
               (let ((states (ask [f9 f8 ?? f8 ?z f8 ?n ?a])))
                 (dolist (state states)
-                  (should (cut-p (nth 3 state))))
+                  (should (cut-p (nth 3 state) (car (nth 2 state)))))
                 ;; The card's rows break inside the name.
                 (should (string-prefix-p (concat "File" name "islarge") (replace-regexp-in-string "[ \n]" "" (car (nth 2 (nth 1 states)))))))
               (setq toast t)
               (ask [f9 ?? ?z ?n ?a])
               (should asked)
+              (should (cut-p (car (last asked))))
               (dolist (text asked)
-                (should (cut-p text))
+                ;; From the help on its card has the keys.
+                (should (cut-p text "literally"))
                 (should (rmc--fits-p text 38 2))))
           (define-key (current-global-map) [f9] nil))))))
 
