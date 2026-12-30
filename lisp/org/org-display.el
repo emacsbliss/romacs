@@ -132,7 +132,8 @@ worker shows nothing: how wide a mark is, only the session can tell."
   "STRING, copied from this buffer, as its text and not as we show that."
   (let ((pos 0) (end (length string)))
     (while (< pos end)
-      (let ((next (next-single-property-change pos 'display string end))
+      (let ((next (cl-loop for key in '(display org-presentation-blocks org-display-items)
+                           minimize (next-single-property-change pos key string end)))
             (shown (get-text-property pos 'display string)))
         (when (and shown (or (eq shown (get-text-property pos 'org-presentation-blocks string))
                              (eq shown (get-text-property pos 'org-display-items string))

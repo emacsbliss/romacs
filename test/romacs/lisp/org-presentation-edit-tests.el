@@ -517,7 +517,8 @@ that leaves Org takes none of the base's prefixes along."
   "What a note shows for its text stays behind when that is killed and yanked."
   (org-presentation-edit-tests--with
       "#+author: A\n#+filetags: :one:two:\n- [ ] a -> b\n* H\n#+begin_quote\nq\n#+end_quote\n#+begin_src sh\nls\n#+end_src\n"
-    (put-text-property 11 12 'display "theirs")
+    ;; Another's can be the very string ours is, right after it.
+    (put-text-property 11 12 'display (get-text-property 1 'display))
     (dolist (ours '(display romacs-block line-prefix))
       (should (text-property-not-all 13 (point-max) ours nil)))
     (kill-new "")
@@ -527,7 +528,7 @@ that leaves Org takes none of the base's prefixes along."
         (fundamental-mode)
         (yank)
         (should (equal (buffer-string) written))
-        (should (equal (get-text-property 11 'display) "theirs"))
+        (should (equal (get-text-property 11 'display) "Author "))
         (put-text-property 11 12 'display nil)
         (dolist (ours '(display romacs-block line-prefix wrap-prefix org-presentation-blocks org-display-items))
           (ert-info ((symbol-name ours))
