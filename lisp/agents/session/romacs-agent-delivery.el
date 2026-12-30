@@ -167,16 +167,17 @@ The original caller has returned, so the error belongs on SESSION."
 
 (defun romacs-agent--detached-turn-p (session)
   "Whether SESSION's supervisor still has a turn open.
-An approval can outlive its turn.  For older reports without both
-sequence numbers, use the last input here or an explicit running state."
+An approval can outlive its turn.  A new supervisor reports a null
+turnSeq until its first turn.  Only older reports omit the key."
   (let* ((status (romacs-agent--read-status session))
          (state (and status (gethash "state" status)))
-         (turn (and status (gethash "turnSeq" status)))
-         (done (and status (gethash "doneSeq" status))))
+         (turn (if status (gethash "turnSeq" status :missing) :missing))
+         (done (and status (gethash "doneSeq" status)))
+         (completed (max (romacs-agent-completed-seq session) (if (integerp done) done 0))))
     (and (not (member state '("exited" "unstarted")))
-         (or (> (if (integerp turn) turn (or (romacs-agent-input-seq session) 0))
-                (max (romacs-agent-completed-seq session) (if (integerp done) done 0)))
-             (and (not (and (integerp turn) (integerp done))) (equal state "running"))))))
+         (cond ((integerp turn) (> turn completed))
+               ((eq turn :missing)
+                (or (equal state "running") (> (or (romacs-agent-input-seq session) 0) completed)))))))
 
 (defun romacs-agent--live-message-turn-p (session)
   "Whether SESSION can take a message while its current turn finishes."
