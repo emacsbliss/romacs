@@ -33,12 +33,17 @@
   "Universal mode menu and grouped prefix menus."
   :group 'romacs-popup)
 
+(declare-function which-key--hide-popup "which-key" ())
+
 (defun romacs-mode-menu--escape (_prompt)
   "Cancel a displayed prefix on unbound physical Escape, else translate to ESC."
   (if (and romacs-popup--card
            (not (member (car romacs-popup--card) '([27] [27 27]))) ; ESC ESC ESC quits
            (equal (this-single-command-keys) (vconcat (car romacs-popup--card) [escape])))
-      (keyboard-quit)
+      (progn
+        ;; Quitting in translation bypasses which-key's pre-command cleanup.
+        (when (bound-and-true-p which-key-mode) (which-key--hide-popup))
+        (keyboard-quit))
     [27]))
 
 (defun romacs-mode-menu--sync-prefix-renderer ()
