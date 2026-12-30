@@ -214,17 +214,19 @@ texts of its toast at the first key and of its card, nil for none."
 
 ;; Red when the keys take a long file name's question, or its help does not say it.
 (ert-deftest rmc-key-question-of-a-changed-file-keeps-its-words ()
-  (let* ((name "monthly-report-with-household-spending-for-the-last-quarter.txt") (whole (concat name " changed on disk; edit anyway?"))
+  (let* ((name "monthly-report-with-household-spending-for-the-last-quarter.txt") (whole (concat name " changed on disk; edit it?"))
          (ask (lambda (function &rest args)
                 (cl-letf (((symbol-function 'discard-input) #'ignore))
                   (apply #'rmc-help-form-tests--key-question 2 '(68 30) [?\C-h ?n]
                          (lambda (&rest args) (condition-case nil (apply function args) (file-supersession 'kept))) args))))
-         (says (lambda (said end)
-                 (should (string-match-p (concat "\\`monthly[^…]*…\\(?:.\\|\n\\)*edit[ \n]anyway\\?[ \n]+" end) (car said)))
-                 (should (rmc--says-p (or (nth 1 said) "") whole)))))
+         (says (lambda (said end &optional left)
+                 (should (string-match-p (concat "\\`mont[^…]*…\\(?:.\\|\n\\)*edit[ \n]it\\?[ \n]+" end) (car said)))
+                 (should (rmc--says-p (string-trim-left (nth 1 said) "\\(?:. +[a-z]+ .*\n\\)*\n") (or left whole))))))
     (let ((said (funcall ask #'ask-user-about-supersession-threat (concat "/srv/tides/" name))))
-      (funcall says said "(y, n, r or \\?) +C-h")
-      (should (string-search "You want to modify" (nth 1 said))))
+      (funcall says said "y · n · r · \\?" name)
+      ;; The name alone gives way: why it asks stays.
+      (should (string-search "…rter.txt changed on disk;" (car said)))
+      (should (string-match-p "\\`y +edit +Keep your text\nn +cancel +Change nothing\nr +revert +Load the file\n\nmonthly" (nth 1 said))))
     ;; A caller that names some of its keys has them once, in the line of all.
     (funcall says (funcall ask #'read-char-choice (concat whole " (y, n, r or C-h) ") '(?y ?n ?r ??)) "y · n · r · \\? · C-h")
     ;; An end that says what its keys do is of the question: cut, and in the help.
@@ -232,6 +234,28 @@ texts of its toast at the first key and of its card, nil for none."
            (said (funcall ask #'read-char-choice question '(?y ?n ?q))))
       (should (string-match-p "\\`Pick one (y[^…]*…\\(?:.\\|\n\\)*y · n · q · C-h" (car said)))
       (should (rmc--says-p (or (nth 1 said) "") question)))))
+
+;; Red when a small pane has what an answer does on a later page of the help.
+(ert-deftest rmc-question-of-a-changed-file-has-its-answers-on-one-page ()
+  (let ((noninteractive nil) (max-mini-window-height 2)
+        (rmc-tests--asker (lambda (file) (condition-case nil (ask-user-about-supersession-threat file) (file-supersession 'kept)))))
+    (cl-letf (((symbol-function 'discard-input) #'ignore) ((symbol-function 'romacs-popup-room) (lambda (_) '(28 . 30))))
+      (pcase-dolist (`(,rmc-tests--rows . ,name) '((3) (6 . "\n\nSeminar on series")))
+        (pcase-let ((`(,answer ,_ (,asked ,helped) ,_) (rmc-tests--ask [f8 ?? f8 ?n] "/srv/Seminar on series and limits.org")))
+          (should (eq answer 'kept))
+          (should (string-match-p "\\`Sem.*….*\\.org changed on disk;\nedit it\\? |y · n · r · \\?" (nth 3 asked)))
+          (should (string-match-p (concat "\\`y .*Keep your text\nn .*Change nothing\nr .*Load the file" (or name "\\'")) (car (nth 2 helped)))))))))
+
+;; Red when the question of a locked file names keys without what they do, or answers otherwise.
+(ert-deftest rmc-question-of-a-locked-file-names-its-answers ()
+  (let ((noninteractive nil) (rmc-tests--rows 60)
+        (rmc-tests--asker (lambda (&rest args) (condition-case nil (apply #'ask-user-about-lock args) (file-locked 'locked)))))
+    (cl-letf (((symbol-function 'discard-input) #'ignore))
+      (pcase-dolist (`(,key . ,answer) '((?s . t) (?p) (?q . locked) (?\C-g . locked)))
+        (let ((said (rmc-tests--ask-wide (vector 'f8 key) "/srv/tides.txt" "moon@harbour")))
+          (should (eq (car said) answer))
+          (should (equal (string-replace "\n" "" (nth 3 (car (nth 2 said))))
+                         "tides.txt is locked by moon@harbour; edit it? |s steal · p proceed · q quit · ? help")))))))
 
 (defun rmc-help-form-tests--boxes ()
   "The boxes of the card that shows and of its question, and the card's text."
