@@ -197,6 +197,17 @@ fn hidden_text_gives_its_rows_back() {
     // Strings at a hidden stretch: inside it, at both its ends, its own.
     check(&wide, "(hide 2 152 t 'before-string \"1\\n\" 'after-string \"2\\n\") (hide 50 60 nil 'before-string \"3\\n\")", "a1\n2\nb", 3);
     check(&wide, "(put-text-property 2 152 'invisible t) (hide 2 9 nil 'before-string \"1\\n\" 'after-string \"2\\n\")", "a1\nb", 2);
+    // A replacement shows where text is hidden too, whichever has either.
+    let lines = "a\nb\nc\nd\ne\nf";
+    let replaced = "\"\\nb\\nc\\nd\\ne\\n\"";
+    for forms in [
+        format!("(put-text-property 2 11 'invisible t) (put-text-property 2 11 'display {replaced})"),
+        format!("(put-text-property 2 11 'invisible t) (overlay-put (make-overlay 2 11) 'display {replaced})"),
+        format!("(hide 2 11 t 'display {replaced})"),
+    ] {
+        check(lines, &forms, lines, 5);
+    }
+    check(&wide, "(put-text-property 2 152 'invisible t) (put-text-property 2 152 'display \"-\")", "a-b", 1);
     // Taller than the maximum: the last five rows, from the right byte.
     let tail = check(&format!("a{long}\n1\n2\n3\n4\n5"), "(put-text-property 2 152 'invisible t) (hide 153 155 t)", "a\n2\n3\n4\n5", 5);
     assert_eq!(tail, "a\n2\n3\n4\n5");

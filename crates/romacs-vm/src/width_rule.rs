@@ -116,7 +116,6 @@ impl WidthRule {
     }
     /// C's columns when it starts at COLUMN: a tab reaches the next stop
     /// (`scan_for_column`'s count).
-    #[inline]
     pub(crate) fn columns(&self, c: u32, column: usize) -> usize {
         if c == 0x09 { self.tab - column % self.tab } else { self.width(c) }
     }

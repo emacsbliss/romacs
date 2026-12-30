@@ -182,15 +182,6 @@ impl Leaf<'_> {
         Ok((pos, ellipsis))
     }
 
-    /// What an ellipsis for hidden text shows in the current buffer, as
-    /// `setup_for_ellipsis` has it: its display table's, else `...`.
-    pub(crate) fn ellipsis_text(&mut self) -> std::result::Result<String, Fault> {
-        let table = self.display_table()?.and_then(|table| self.vm.object_if(table));
-        let Some(crate::data::Object::CharTable(table)) = table else { return Ok("...".into()) };
-        let Some(vector) = table.extras().get(4).copied().filter(|&v| self.is_vector(v)) else { return Ok("...".into()) };
-        Ok(self.vector_values(vector)?.into_iter().map(|glyph| self.glyph_char(glyph).and_then(char::from_u32).unwrap_or(' ')).collect())
-    }
-
     pub fn invisible_property(&mut self, pos: Value) -> super::super::Out {
         // GNU deliberately treats negative fixnums, floats and bignums as
         // property values, not positions (FIXNATP, rather than INTEGERP).

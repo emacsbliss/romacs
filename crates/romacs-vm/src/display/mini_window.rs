@@ -11,8 +11,6 @@ use romacs_layout_input::{FaceRun, LineWrap};
 use std::fmt::Write as _;
 use std::ops::Range;
 
-mod hidden;
-
 /// A run of display text: `len` bytes of buffer text from buffer byte
 /// `buffer`, or, when `string`, an overlay string shown at buffer byte `buffer`.
 #[derive(Clone, Copy, Debug, PartialEq, romacs_snapshot::Snapshot)]
@@ -276,13 +274,11 @@ impl Vm {
     /// BUFFER's TEXT as WINDOW displays it, with the before- and
     /// after-strings of the overlays that apply to WINDOW.
     pub(super) fn splice_overlay_strings(&mut self, window: Value, buffer: Value, text: &str) -> Result<Spliced> {
-        let groups = self.overlay_strings(window, buffer)?;
-        self.splice_strings(groups, text)
-    }
-
-    /// TEXT with each of GROUPS' strings at its byte, those past TEXT left out.
-    fn splice_strings(&mut self, mut groups: Vec<(usize, Vec<Value>)>, text: &str) -> Result<Spliced> {
-        groups.retain(|(at, _)| *at <= text.len());
+        let groups: Vec<(usize, Vec<Value>)> = self
+            .overlay_strings(window, buffer)?
+            .into_iter()
+            .filter(|(at, _)| *at <= text.len())
+            .collect();
         let mut out = Spliced::default();
         let extra: usize = groups
             .iter()
@@ -390,13 +386,6 @@ impl Vm {
     /// with its strings in `load_overlay_strings`' order: the after-strings
     /// of overlays ending there and the before-strings of those starting there.
     fn overlay_strings(&mut self, window: Value, buffer: Value) -> Result<Vec<(usize, Vec<Value>)>> {
-        self.overlay_strings_placed(window, buffer, |_, _, _, at| Ok(Some(at)))
-    }
-
-    /// `overlay_strings`, each where PLACE, given its overlay, the bytes that
-    /// covers and the end of them it stands at, has it show, if anywhere.
-    fn overlay_strings_placed(&mut self, window: Value, buffer: Value, place: impl Fn(&mut Self, Value, Range<usize>, usize) -> Result<Option<usize>>)
-        -> Result<Vec<(usize, Vec<Value>)>> {
         let (before, after, priority) =
             (self.known_symbol(crate::known::Known::BeforeString), self.known_symbol(crate::known::Known::AfterString), self.known_symbol(crate::known::Known::Priority));
         let Ok(b) = self.shown_text(buffer) else { return Err("text buffer required".into()) };
@@ -410,7 +399,7 @@ impl Vm {
             let priority = self.overlay_property(overlay, priority)?.integer_value().unwrap_or(0);
             for (key, at, is_after) in [(before, start, false), (after, end, true)] {
                 let string = self.overlay_property(overlay, key)?;
-                if self.str_view(string).is_some_and(|s| s.chars > 0) && let Some(at) = place(self, overlay, start..end, at)? {
+                if self.str_view(string).is_some_and(|s| s.chars > 0) {
                     shown.push((at, OverlayEntry { overlay, string, priority, after: is_after, start: coordinates::text_count(start) }));
                 }
             }
@@ -425,6 +414,19 @@ impl Vm {
             }
         }
         Ok(out.into_iter().map(|(at, entries)| (at, overlay_order::display_order(entries))).collect())
+    }
+
+    /// BUFFER's TEXT as MINI's rows are counted, and how it maps to the
+    /// buffer's: with its overlay strings, or, where some of it can be
+    /// hidden, what the display itself makes of it.
+    fn measured_text(&mut self, mini: Value, buffer: Value, text: &str) -> Result<(String, Vec<Segment>)> {
+        let all = 0..text.len();
+        if !self.char_property_absent(buffer, crate::properties::Key::INVISIBLE.symbol(), all.clone()) {
+            let shown = self.window_text_for_query(mini, all, None, None)?;
+            if let Some(segments) = shown.segments { return Ok((shown.text.utf8, segments)); }
+        }
+        let spliced = self.splice_overlay_strings(mini, buffer, text)?;
+        Ok((spliced.text, spliced.segments))
     }
 
     /// Reserve room for the continuation glyph when no right fringe can
@@ -492,17 +494,17 @@ impl Vm {
         let empty = b.accessible().is_empty();
         let range = coordinates::ByteOffset(0)..coordinates::ByteOffset(b.len_bytes());
         let text = b.slice_standing_in(range, &crate::text::COLUMN_STAND_INS)?.into_owned();
-        let spliced = self.measured_text(mini, buffer, &text)?;
+        let (shown, segments) = self.measured_text(mini, buffer, &text)?;
         let table = self.display_faces_for(mini, buffer)?;
         let [row, column] = self.default_cell(&table);
         let most = self.most_mini_height(root)?;
         let max_lines = (most / row).max(1);
-        let starts = self.mini_row_starts(mini, buffer, (width, column), &spliced.text)?;
+        let starts = self.mini_row_starts(mini, buffer, (width, column), &shown)?;
         let lines = starts.len();
         if lines > max_lines as usize && adhoc {
             // Start at the screen row that shows the last MAX_LINES, a
             // continuation row of a text line too (xdisp.c resize_mini_window).
-            let byte = buffer_of(&spliced.segments, starts[lines - max_lines as usize], text.len());
+            let byte = buffer_of(&segments, starts[lines - max_lines as usize], text.len());
             let Ok(b) = self.shown_text(buffer) else { return Err("text buffer required".into()) };
             let start = b.char_of_byte(coordinates::ByteOffset(byte))?.position();
             self.set_window_start_if_moved(marker, buffer, start)?;
