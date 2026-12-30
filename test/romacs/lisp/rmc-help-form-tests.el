@@ -131,6 +131,8 @@ goes with an answer or a quit."
                     (should (equal inner (cdr end)))
                     (should (string-prefix-p "Take it?" (caar said)))
                     (should-not (cdr said))
+                    ;; It is back without its refusal.
+                    (cl-callf (lambda (said) (replace-regexp-in-string (format " *%s.*" (romacs-icon 'agent-failed)) "" said)) (nth 3 before))
                     (should (equal after before))
                     (should-not (or romacs-layer--question romacs-layer--toasts)))))))
           ;; Without layers the echo area says it.
@@ -222,6 +224,22 @@ goes with an answer or a quit."
             (should (equal (length (nth 2 helped)) 1))
             (should (equal after before))
             (should-not (or rmc--asking romacs-layer--question (overlays-in (point-min) (point-max))))))))))
+
+;; Red when a refused question says so again after a key question with help over it.
+(ert-deftest rmc-help-form-leaves-no-old-refusal ()
+  (let ((map (current-global-map)) (help-char ?\C-h) (rmc-tests--rows 60) (choices '((?a "all" "Every one") (?n "none"))))
+    (define-key map [f9] (lambda () (interactive) (let ((help-form "Within") (y-or-n-p-use-read-key t)) (y-or-n-p "Take it?"))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'ding) #'ignore))
+          (dolist (help '([] [??]))
+            (pcase-let* ((`(,_ ,_ (,refused ,back) ,_)
+                          (let ((noninteractive nil)) (rmc-tests--ask-wide (vconcat help [?z f8 f9 ?\C-h ?n f8 ?n]) "Which?" choices)))
+                         (said (lambda (state) (string-search "not a choice" (nth 3 state)))))
+              (should (funcall said refused))
+              (should-not (funcall said back))
+              (should (string-match-p "\\`Which\\? " (nth 3 back)))
+              (should (equal (nth 2 back) (nth 2 refused))))))
+      (define-key map [f9] nil))))
 
 ;; Red when a `help-form' is evaluated to know its text and again to show it.
 (ert-deftest rmc-help-form-is-evaluated-once-without-layers ()
