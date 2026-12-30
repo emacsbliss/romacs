@@ -190,7 +190,11 @@
           (romacs-service-transition--walk root spec seed))))))
 
 (defun romacs-service-transition--with-peer (observer exercise)
-  (let* ((dir (make-temp-file "svc-" t))
+  (let* ((romacs-service--registry (make-hash-table :test #'eq))
+         (romacs-service-registry-hook nil)
+         (romacs-service-change-hook nil)
+         (romacs-service-activity-hook nil)
+         (dir (make-temp-file "svc-" t))
          (socket (expand-file-name "s" dir))
          (name (make-symbol "observer"))
          server clients)
@@ -209,7 +213,10 @@
                    (lambda () (delete-process (car clients)))))
       (romacs-service-unregister name)
       (dolist (proc (cons server clients))
-        (when (and proc (process-live-p proc)) (delete-process proc)))
+        (when proc
+          (let ((buffer (process-buffer proc)))
+            (when (process-live-p proc) (delete-process proc))
+            (when (buffer-live-p buffer) (kill-buffer buffer)))))
       (delete-directory dir t))))
 
 (ert-deftest romacs-service-transition-close-supersedes-open ()
