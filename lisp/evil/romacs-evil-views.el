@@ -288,7 +288,7 @@ composed popup map would hide the underlying native command."
 (defun romacs-evil-views-enable (prefix)
   "Use PREFIX and modal view keys in current and future views."
   (set-keymap-parent romacs-evil-views-map prefix)
-  (romacs-mode-menu-register 'romacs-evil-views--active #'romacs-evil-views--menu)
+  (romacs-mode-menu-register-default 'romacs-evil-views--active #'romacs-evil-views--menu)
   (add-hook 'after-change-major-mode-hook #'romacs-evil-views--enter 90)
   (add-hook 'read-only-mode-hook #'romacs-evil-views--enter)
   (add-hook 'evil-emacs-state-entry-hook #'romacs-evil-views--enter)

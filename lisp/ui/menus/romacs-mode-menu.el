@@ -290,18 +290,34 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
 (defun romacs-mode-menu--registered-minor ()
   "Return the registered menu target for an active minor mode, or nil."
   (catch 'found
-    (maphash (lambda (mode target)
-               (when (and (boundp mode) (symbol-value mode)
-                          (not (eq mode major-mode)))
-                 (throw 'found target)))
-             romacs-mode-menu--modes)
-    nil))
+    (dolist (menus (list romacs-mode-menu--modes romacs-mode-menu--defaults))
+      (maphash (lambda (mode target)
+                 (when (and (boundp mode) (symbol-value mode)
+                            (not (eq mode major-mode)))
+                   (throw 'found target)))
+               menus))))
+
+(defun romacs-mode-menu--annotated-over (target)
+  "Return the local map if annotated by another than the default TARGET."
+  (when-let* ((local (current-local-map))
+              (rows (keymap-popup--meta local 'descriptions)))
+    (unless (and (or (atom target) (featurep (car target)))
+                 (eq rows (when-let* ((map (romacs-mode-menu--target-keymap target)))
+                            (keymap-popup--meta map 'descriptions))))
+      local)))
 
 (defun romacs-mode-menu--registered-major ()
-  "Return the registered menu target for `major-mode' or an ancestor, or nil."
-  (cl-loop for mode in (derived-mode-all-parents major-mode)
-           for target = (gethash mode romacs-mode-menu--modes)
-           when target return target))
+  "Return the registered menu target for `major-mode' or an ancestor, or nil.
+The local map's own annotation stands for a default it wins over."
+  (cl-loop with local = nil
+           for mode in (derived-mode-all-parents major-mode)
+           for default = (and (not local) (gethash mode romacs-mode-menu--defaults))
+           for target = (or (gethash mode romacs-mode-menu--modes)
+                            (and default
+                                 (not (setq local (romacs-mode-menu--annotated-over default)))
+                                 default))
+           when target return target
+           finally return local))
 
 (defun romacs-mode-menu--target-keymap (target)
   "Resolve TARGET to a keymap if it names or returns one, else nil."
@@ -723,40 +739,37 @@ live replacements for any curated entry shadowed by a different command."
                 (comint-mode . (romacs-menus-tools . romacs-menus-comint-map))
                 (log-edit-mode . (romacs-menus-tools . romacs-menus-log-edit-map))
                 (vc-dir-mode . (romacs-menus-tools . romacs-menus-vc-dir-map))))
-  (romacs-mode-menu-register (car spec) (cdr spec)))
+  (romacs-mode-menu-register-default (car spec) (cdr spec)))
 
 (setq romacs-view-keys-menu '((romacs-mode-menu . "keys")))
 
-(romacs-view-keys-register 'tabulated-list-mode '((tabulated-list-filter . "filter") (tabulated-list-sort . "sort")))
-(romacs-view-keys-register 'ibuffer-mode '((ibuffer-visit-buffer . "open") (ibuffer-mark-forward . "mark")))
-(romacs-view-keys-register 'proced-mode '((proced-mark . "mark") (proced-send-signal . "signal")
-                                         (proced-filter-interactive . "filter")) 'proced-help)
-(romacs-view-keys-register 'bookmark-bmenu-mode '((bookmark-bmenu-this-window . "open")
-                                                 (bookmark-bmenu-search . "search")
-                                                 (bookmark-bmenu-rename . "rename")))
-(romacs-view-keys-register 'flymake-project-diagnostics-mode
-                           '((flymake-goto-diagnostic . "open") (flymake-show-diagnostic . "preview")))
-(romacs-view-keys-register
- 'dired-mode '((dired-find-file . "open") (dired-mark . "mark")
-               (dired-do-rename . "rename") (dired-do-copy . "copy"))
- 'dired-summary)
-(romacs-view-keys-register
- 'compilation-mode '((compile-goto-error . "open") (recompile . "again")))
-(romacs-view-keys-register
- 'grep-mode '((compile-goto-error . "open") (recompile . "again")
-              (grep-change-to-grep-edit-mode . "edit")))
-(romacs-view-keys-register
- 'xref--xref-buffer-mode '((xref-goto-xref . "open") (xref-query-replace-in-results . "replace")
-                           (xref-change-to-xref-edit-mode . "edit")))
-(romacs-view-keys-register
- 'occur-mode '((occur-mode-goto-occurrence . "open") (occur-edit-mode . "edit")
-               (revert-buffer . "refresh")))
-(romacs-view-keys-register
- 'help-mode '((help-go-back . "back") (help-go-forward . "forward") (help-view-source . "source")))
-(romacs-view-keys-register 'backtrace-mode '((backtrace-toggle-locals . "locals")))
-(romacs-view-keys-register
- 'debugger-mode '((debugger-continue . "continue") (debugger-step-through . "step")
-                  (debugger-eval-expression . "eval") (backtrace-toggle-locals . "locals")))
+;; Mode, keys, and the mode's own way to open the menu, if any.
+(dolist (spec '((tabulated-list-mode ((tabulated-list-filter . "filter") (tabulated-list-sort . "sort")))
+                (ibuffer-mode ((ibuffer-visit-buffer . "open") (ibuffer-mark-forward . "mark")))
+                (proced-mode ((proced-mark . "mark") (proced-send-signal . "signal")
+                              (proced-filter-interactive . "filter"))
+                             proced-help)
+                (bookmark-bmenu-mode ((bookmark-bmenu-this-window . "open") (bookmark-bmenu-search . "search")
+                                      (bookmark-bmenu-rename . "rename")))
+                (flymake-project-diagnostics-mode
+                 ((flymake-goto-diagnostic . "open") (flymake-show-diagnostic . "preview")))
+                (dired-mode ((dired-find-file . "open") (dired-mark . "mark")
+                             (dired-do-rename . "rename") (dired-do-copy . "copy"))
+                            dired-summary)
+                (compilation-mode ((compile-goto-error . "open") (recompile . "again")))
+                (grep-mode ((compile-goto-error . "open") (recompile . "again")
+                            (grep-change-to-grep-edit-mode . "edit")))
+                (xref--xref-buffer-mode
+                 ((xref-goto-xref . "open") (xref-query-replace-in-results . "replace")
+                  (xref-change-to-xref-edit-mode . "edit")))
+                (occur-mode ((occur-mode-goto-occurrence . "open") (occur-edit-mode . "edit")
+                             (revert-buffer . "refresh")))
+                (help-mode ((help-go-back . "back") (help-go-forward . "forward")
+                            (help-view-source . "source")))
+                (backtrace-mode ((backtrace-toggle-locals . "locals")))
+                (debugger-mode ((debugger-continue . "continue") (debugger-step-through . "step")
+                                (debugger-eval-expression . "eval") (backtrace-toggle-locals . "locals")))))
+  (apply #'romacs-view-keys-register-default spec))
 
 (provide 'romacs-mode-menu)
 ;;; romacs-mode-menu.el ends here

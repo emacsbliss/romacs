@@ -26,7 +26,7 @@
 (declare-function romacs--term-paste "terminal.rs" (session text))
 (declare-function browse-url "browse-url" (url &rest args))
 (declare-function keymap-popup-attach "keymap-popup" (keymap bindings &rest opts))
-(declare-function romacs-mode-menu-register "romacs-mode-menu" (mode target))
+(declare-function romacs-mode-menu-register-default "romacs-mode-menu" (mode target))
 
 ;;;; Status faces
 
@@ -375,7 +375,7 @@ terminal that has exited, first start a new one in
                                 romacs-term-resume "Type resume command"
                          :group "Buffer" romacs-term-leave "Toggle input mode")
                        :description "Terminal" :exit-key "C-g")
-  (romacs-mode-menu-register 'romacs-term-mode 'romacs-term-mode-map))
+  (romacs-mode-menu-register-default 'romacs-term-mode 'romacs-term-mode-map))
 
 (provide 'romacs-term-events)
 ;;; romacs-term-events.el ends here

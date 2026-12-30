@@ -26,6 +26,53 @@
       (setq major-mode child-sym)
       (should (eq (romacs-mode-menu--registered-major) 'child-menu-target)))))
 
+(defun romacs-mode-menu-test--opened ()
+  "The keymap that the menu key opens here."
+  (let (menu)
+    (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
+      (romacs-mode-menu))
+    menu))
+
+(define-derived-mode romacs-mode-menu-test-packages-mode package-menu-mode "Harbour")
+(define-derived-mode romacs-mode-menu-test-dired-mode dired-mode "Quay")
+
+(ert-deftest romacs-mode-menu-attached-menu-wins-over-ours ()
+  "In its mode and in derived ones, and one registered wins over both."
+  (require 'package)
+  (require 'dired)
+  (dolist (mode '(romacs-mode-menu-test-packages-mode romacs-mode-menu-test-dired-mode))
+    (dolist (attach-to (list (get mode 'derived-mode-parent) mode))
+      (with-temp-buffer
+        (delay-mode-hooks (funcall mode))
+        (setq major-mode attach-to)
+        (use-local-map (copy-keymap (current-local-map)))
+        (keymap-popup-attach (current-local-map) '(:group "Harbour" "x" ("Unload cargo" ignore))
+                             :description "My menu" :exit-key "C-q")
+        (when (eq attach-to mode) (use-local-map (make-composed-keymap nil (current-local-map))))
+        (let ((menu (romacs-mode-menu-test--opened))
+              (romacs-mode-menu--modes (make-hash-table :test 'eq)))
+          (should (equal (keymap-popup--meta menu 'description) "My menu"))
+          (should (equal (keymap-popup--meta menu 'exit-key) "C-q"))
+          (should (equal (keymap-popup-command-description menu 'ignore) "Unload cargo"))
+          (romacs-mode-menu-register (get mode 'derived-mode-parent) (define-keymap "z" #'ignore))
+          (should (eq (keymap-lookup (romacs-mode-menu-test--opened) "z") 'ignore)))))))
+
+(ert-deftest romacs-mode-menu-annotation-stays-when-ours-load ()
+  (let ((map (define-keymap "x" #'ignore)))
+    (cl-progv '(romacs-mode-menu-test-map) (list map)
+      (dolist (label '("Unload cargo" "Not this one"))
+        (eval `(romacs-mode-menu-annotate-default romacs-mode-menu-test-map :group "Harbour" ignore ,label) t)))
+    (should (equal (keymap-popup-command-description map 'ignore) "Unload cargo"))))
+
+(ert-deftest romacs-mode-menu-registered-first-stays-after-the-mode-loads ()
+  (require 'romacs-agent-board)
+  (let ((romacs-mode-menu--modes (make-hash-table :test 'eq)) (map (define-keymap "z" #'ignore)))
+    (romacs-mode-menu-register 'romacs-agent-board-mode map)
+    (load "romacs-agent-board" nil t)
+    (with-temp-buffer
+      (setq major-mode 'romacs-agent-board-mode)
+      (should (eq (romacs-mode-menu--registered-major) map)))))
+
 (ert-deftest romacs-mode-menu-fallback-groups-local-bindings ()
   (require 'proced)
   (with-temp-buffer
@@ -184,16 +231,39 @@
     (require feature)
     (with-temp-buffer
       (delay-mode-hooks (funcall mode))
-      (let ((rows (let (menu)
-                    (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
-                      (romacs-mode-menu))
-                    (romacs-mode-menu-test--rows menu)))
+      (let ((rows (romacs-mode-menu-test--rows (romacs-mode-menu-test--opened)))
             (bound (seq-filter (lambda (command) (where-is-internal command (list (current-local-map)) t))
                                (romacs-mode-menu-test--commands (current-local-map)))))
         (ert-info ((symbol-name mode))
           (should-not (seq-difference rows bound))
           (should-not (seq-difference bound (append (mapcar #'recentf-digit-shortcut-command-name unnamed)
                                                     rows))))))))
+
+(ert-deftest romacs-mode-menu-filter-follows-rebound-keys ()
+  "Each filter stays in the menu, under the key it has now."
+  (require 'package)
+  (pcase-dolist (`(,keys . ,rows)
+                 '((("C-c n") ("/" . 9) ("C-c n" . "Filter: Name"))
+                   (("Z") ("/" . 9) ("Z" . "Filter: Name"))
+                   (("C-c n" "C-c d") ("/" . 8) ("C-c" . 2))))
+    (with-temp-buffer
+      (package-menu-mode)
+      (use-local-map (copy-keymap (current-local-map)))
+      (let ((old (list "/ n" "/ d")) (all (romacs-mode-menu-test--rows (romacs-mode-menu-test--opened))))
+        (local-set-key (kbd "/") (copy-keymap (key-binding "/")))
+        (dolist (key keys)
+          (let ((from (pop old)))
+            (keymap-local-set key (key-binding (kbd from)))
+            (keymap-local-unset from t)))
+        (let* ((menu (romacs-mode-menu-test--opened))
+               (entries (keymap-popup--flatten-with-groups
+                         (keymap-popup--resolve-descriptions (keymap-popup--collect-descriptions menu) menu))))
+          (should-not (seq-difference all (romacs-mode-menu-test--rows menu)))
+          (pcase-dolist (`(,key . ,shown) rows)
+            (let ((entry (seq-find (lambda (entry) (equal (plist-get entry :key) key)) entries)))
+              (ert-info ((format "%s after %s" key keys))
+                (should (equal shown (if (stringp shown) (plist-get entry :description)
+                                       (length (romacs-mode-menu-test--rows (plist-get entry :target))))))))))))))
 
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."

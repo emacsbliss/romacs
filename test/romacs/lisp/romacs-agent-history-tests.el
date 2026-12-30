@@ -189,6 +189,14 @@ line going on from the one before."
                                                                (vector (romacs-mcp--object "type" "text" "text" "the delegated tail")))))
             "\n")))
 
+(ert-deftest romacs-agent-history-changes-how-reasoning-shows ()
+  (with-temp-buffer
+    (romacs-agent-history-mode)
+    (setq romacs-agent-log--session (romacs-agent--make :id "tides" :harness 'claude :state 'history))
+    (let ((romacs-agent-log-thinking-display 'full))
+      (call-interactively (key-binding "T"))
+      (should (invisible-p 'romacs-agent-log-thinking-all)))))
+
 (ert-deftest romacs-agent-history-a-delegated-session-shows-its-end-and-pages-to-its-prompt ()
   ;; The delegated session that showed nothing: its one prompt more than
   ;; 2 MiB above its end, so the old window held no prompt to cut from.

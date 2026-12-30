@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'keymap-popup)
+(require 'romacs-menu-registry)
 (require 'org)
 
 (declare-function edebug-defun "loaddefs" (&optional noeval))
@@ -56,7 +57,7 @@
 (keymap-set org-mode-map "C-x M-l" #'romacs-link-copy)
 (keymap-set org-mode-map "C-x M-b" #'romacs-link-backlinks)
 
-(keymap-popup-annotate org-mode-map
+(romacs-mode-menu-annotate-default org-mode-map
   :description "Org" :exit-key "C-g"
   :group "Structure & Outline"
   org-cycle "Cycle visibility"

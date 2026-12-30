@@ -7,20 +7,60 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'keymap-popup)
 (require 'romacs-view-keys)
 
+(defun romacs-menus-views--keys (command local)
+  "Return the typed keys of COMMAND in LOCAL."
+  (seq-filter #'romacs-key-hint-typed-p (where-is-internal command (list local))))
+
+(defun romacs-menus-views--row (command label local)
+  "Return the binding and row of COMMAND, named LABEL, for its keys in LOCAL."
+  (let ((keys (romacs-menus-views--keys command local)))
+    (if (cdr keys)
+        (list (keymap-popup-alias-key (mapcar #'key-description keys)
+                                      (romacs-view-keys-binding command))
+              (list label command))
+      (list command label))))
+
+(defun romacs-menus-views--prefix (commands local)
+  "Return the prefix in LOCAL that most of COMMANDS share, or nil."
+  (let ((prefixes (seq-mapcat
+                   (lambda (command)
+                     (seq-uniq (mapcar (lambda (key) (seq-subseq key 0 -1))
+                                       (romacs-menus-views--keys command local))))
+                   commands))
+        (most 1) best)
+    (dolist (prefix (seq-uniq prefixes) best)
+      (let ((count (seq-count (lambda (other) (equal other prefix)) prefixes)))
+        (when (and (length> prefix 0) (> count most))
+          (setq most count best prefix))))))
+
+(defun romacs-menus-views--under (groups prefix local)
+  "Split GROUPS into those of the commands under PREFIX in LOCAL and the rest."
+  (let (under rest)
+    (cl-loop for (item label) on groups by #'cddr
+             for keys = (unless (keywordp item) (romacs-menus-views--keys item local))
+             do (cond ((keywordp item) (setq under (append under (list item label))))
+                      ((seq-some (lambda (key) (equal (seq-subseq key 0 -1) prefix)) keys)
+                       (setq under (append under (list item label))))
+                      (t (setq rest (append rest (list item label))))))
+    (cons under rest)))
+
 (defun romacs-menus-views--submenu (label groups local)
-  "Return the key and row of LABEL, a menu of GROUPS under their prefix in LOCAL."
-  (when-let* ((key (seq-some (lambda (cmd)
-                               (and (symbolp cmd) (not (keywordp cmd))
-                                    (seq-find (lambda (key)
-                                                (and (length> key 1) (romacs-key-hint-typed-p key)))
-                                              (where-is-internal cmd (list local)))))
-                             groups))
-              (prefix (seq-subseq key 0 -1)))
-    (list (key-description prefix)
-          (list label :keymap (romacs-menus-views--map label groups (lookup-key local prefix))))))
+  "Return the rows of LABEL, whose GROUPS LOCAL binds under a prefix.
+Commands the user bound under another prefix have a menu there, and one
+alone at its key has a row of its own."
+  (if-let* ((commands (seq-remove #'keywordp (cl-loop for item in groups by #'cddr collect item)))
+            (prefix (romacs-menus-views--prefix commands local)))
+      (pcase-let ((`(,under . ,rest) (romacs-menus-views--under groups prefix local)))
+        (append (list (key-description prefix)
+                      (list label :keymap (romacs-menus-views--map label under (lookup-key local prefix))))
+                (romacs-menus-views--submenu label rest local)))
+    (cl-loop for (item name) on groups by #'cddr
+             unless (keywordp item)
+             append (romacs-menus-views--row item (format "%s: %s" label name) local))))
 
 (defun romacs-menus-views--map (title groups &optional local)
   "Return the menu TITLE of GROUPS on the keymap LOCAL, by default the view's.
@@ -29,21 +69,12 @@ A list (LABEL . GROUPS) is a submenu of the commands under one prefix."
   (let ((map (make-sparse-keymap)) (local (or local (current-local-map))) specs)
     (set-keymap-parent map local)
     (while groups
-      (pcase (pop groups)
-        (`(,label . ,rows)
-         (setq specs (nconc (nreverse (romacs-menus-views--submenu label rows local)) specs)))
-        (cmd
-         (let* ((label (pop groups))
-                (keys (unless (keywordp cmd)
-                        (seq-filter #'romacs-key-hint-typed-p (where-is-internal cmd (list local))))))
-           (if (cdr keys)
-               (progn
-                 (push (keymap-popup-alias-key (mapcar #'key-description keys)
-                                               (romacs-view-keys-binding cmd)) specs)
-                 (push (list label cmd) specs))
-             (push cmd specs)
-             (push label specs))))))
-    (keymap-popup-attach map (nreverse specs) :description title :exit-key "C-g" :flow t)))
+      (let ((item (pop groups)))
+        (setq specs (append specs
+                            (cond ((consp item) (romacs-menus-views--submenu (car item) (cdr item) local))
+                                  ((keywordp item) (list item (pop groups)))
+                                  (t (romacs-menus-views--row item (pop groups) local)))))))
+    (keymap-popup-attach map specs :description title :exit-key "C-g" :flow t)))
 
 (defun romacs-menus-views-xref ()
   "Return the current cross-reference list's menu."
@@ -172,10 +203,10 @@ A list (LABEL . GROUPS) is a submenu of the commands under one prefix."
      package-menu-mark-install "Mark to install"
      package-menu-mark-delete "Mark to delete"
      package-menu-mark-upgrades "Mark all upgrades"
-     package-menu-mark-obsolete-for-deletion "Mark obsolete"
+     package-menu-mark-obsolete-for-deletion "Mark obsolete to delete"
      package-menu-mark-unmark "Unmark package"
      package-menu-backup-unmark "Unmark previous"
-     package-menu-execute "Apply marks"
+     package-menu-execute "Install or delete"
      :group "Show"
      ("Filter"
       :group "Text"
@@ -191,7 +222,7 @@ A list (LABEL . GROUPS) is a submenu of the commands under one prefix."
       package-menu-filter-marked "Marked only"
       package-menu-filter-upgradable "Upgrades only"
       package-menu-clear-filter "All packages")
-     package-menu-toggle-hiding "Toggle old versions"
+     package-menu-toggle-hiding "Toggle hidden packages"
      package-menu-hide-package "Hide by name"
      :group "List"
      tabulated-list-sort "Sort by column"

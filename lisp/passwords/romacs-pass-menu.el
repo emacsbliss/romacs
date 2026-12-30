@@ -19,7 +19,7 @@
 (require 'romacs-truncate)
 
 (defvar warm-restart-regenerable)
-(declare-function romacs-view-keys-register "romacs-view-keys" (mode keys &optional menu))
+(declare-function romacs-view-keys-register-default "romacs-view-keys" (mode keys &optional menu))
 
 (defgroup romacs-pass-menu nil
   "The password store's list."
@@ -195,7 +195,7 @@ entry under where a folder's name starts."
 (define-obsolete-function-alias 'romacs-pass-menu-previous #'romacs-list-previous "0.4.0")
 
 (with-eval-after-load 'romacs-mode-menu
-  (romacs-view-keys-register
+  (romacs-view-keys-register-default
    'romacs-pass-menu-mode '((romacs-pass-menu-visit . "copy") (romacs-pass-menu-otp . "code")
                             (romacs-pass-menu-autotype . "type") (romacs-pass-menu-edit . "edit")
                             (romacs-pass-menu-generate . "generate") (romacs-pass-menu-insert . "insert")

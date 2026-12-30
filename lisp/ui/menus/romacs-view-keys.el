@@ -15,6 +15,9 @@
 (defvar romacs-view-keys--modes nil
   "Alist of major modes and their header hints, most important first.")
 
+(defvar romacs-view-keys--defaults nil
+  "Romacs's own header hints, as in `romacs-view-keys--modes'.")
+
 (defvar romacs-view-keys-menu nil
   "Default menu hint to append to each view's keys.")
 
@@ -23,11 +26,21 @@
 Pass a MENU command if MODE has its own way to open the menu.
 KEYS are command and label pairs as in `romacs-key-hints'.  A derived
 mode inherits the nearest registration unless it sets its own header."
-  (setf (alist-get mode romacs-view-keys--modes)
-        (append keys (if menu (list (cons menu "keys")) romacs-view-keys-menu))))
+  (setf (alist-get mode romacs-view-keys--modes) (romacs-view-keys--with-menu keys menu)))
+
+(defun romacs-view-keys-register-default (mode keys &optional menu)
+  "Show KEYS in MODE's pane header unless other keys are registered for MODE.
+For Romacs's own views; KEYS and MENU are as in `romacs-view-keys-register',
+which wins whichever comes first."
+  (setf (alist-get mode romacs-view-keys--defaults) (romacs-view-keys--with-menu keys menu)))
+
+(defun romacs-view-keys--with-menu (keys menu)
+  "Return KEYS followed by the hint for MENU, by default the shared one."
+  (append keys (if menu (list (cons menu "keys")) romacs-view-keys-menu)))
 
 (defun romacs-view-keys--current ()
-  (seq-some (lambda (mode) (alist-get mode romacs-view-keys--modes))
+  (seq-some (lambda (mode) (or (alist-get mode romacs-view-keys--modes)
+                               (alist-get mode romacs-view-keys--defaults)))
             (derived-mode-all-parents major-mode)))
 
 (defun romacs-view-keys-binding (command)

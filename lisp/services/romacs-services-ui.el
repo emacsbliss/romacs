@@ -273,10 +273,10 @@ Rows of daemons Romacs runs itself are read-only.
 (add-hook 'romacs-service-registry-hook #'romacs-services--redraw-if-open)
 (add-hook 'romacs-service-activity-hook #'romacs-services--redraw-if-open)
 
-(declare-function romacs-view-keys-register "romacs-view-keys" (mode keys &optional menu))
+(declare-function romacs-view-keys-register-default "romacs-view-keys" (mode keys &optional menu))
 
 (with-eval-after-load 'romacs-mode-menu
-  (romacs-view-keys-register
+  (romacs-view-keys-register-default
    'romacs-services-mode '((romacs-services-connect . "connect") (romacs-services-close . "close")
                            (romacs-services-restart . "restart"))))
 

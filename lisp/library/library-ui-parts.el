@@ -448,7 +448,7 @@ text was given here.  With KILL, a prefix, this page goes."
   library-ui-parts-refresh "Look again"
   library-ui-parts-quit "Back")
 
-(romacs-mode-menu-register 'library-ui-parts-mode 'library-ui-parts-mode-map)
+(romacs-mode-menu-register-default 'library-ui-parts-mode 'library-ui-parts-mode-map)
 
 (defun library-ui-parts--header ()
   "The header line: the keys to know."

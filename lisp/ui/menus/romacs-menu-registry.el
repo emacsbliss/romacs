@@ -3,8 +3,9 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Menus registered by mode and by prefix key, for users, packages and
-;; Romacs itself.  romacs-mode-menu.el opens them.
+;; Romacs's own menus are defaults, kept apart from those that users and
+;; packages register or annotate, so that load order never decides which
+;; menu a view opens.  romacs-mode-menu.el opens them.
 
 ;;; Code:
 
@@ -12,6 +13,9 @@
 
 (defvar romacs-mode-menu--modes (make-hash-table :test 'eq)
   "Map of major or minor mode symbol to registered menu target.")
+
+(defvar romacs-mode-menu--defaults (make-hash-table :test 'eq)
+  "Romacs's own menu targets by mode, for modes with no other menu.")
 
 (defvar romacs-mode-menu--prefixes (make-hash-table :test 'equal)
   "Map of (PREFIX-VECTOR . MODE-OR-NIL) to registered prefix menu target.")
@@ -28,6 +32,23 @@
 TARGET is a keymap symbol, a command or zero-argument function returning
 a keymap, or a lazy `(FEATURE . SYMBOL)' pair loaded on first use."
   (puthash mode target romacs-mode-menu--modes))
+
+;;;###autoload
+(defun romacs-mode-menu-register-default (mode target)
+  "Register TARGET as Romacs's own menu for MODE.
+It is as in `romacs-mode-menu-register', whose menus win over this one
+whichever comes first, as do those annotated on the mode's keymap."
+  (puthash mode target romacs-mode-menu--defaults))
+
+(defmacro romacs-mode-menu-annotate-default (keymap &rest body)
+  "Annotate KEYMAP with BODY as `keymap-popup-annotate' does.
+Do nothing if someone has annotated KEYMAP itself."
+  (declare (indent 1))
+  `(unless (catch 'own
+             (map-keymap-internal
+              (lambda (event _) (when (eq event 'keymap-popup) (throw 'own t))) ,keymap)
+             nil)
+     (keymap-popup-annotate ,keymap ,@body)))
 
 ;;;###autoload
 (defun romacs-mode-menu-register-prefix (prefix target &optional mode)

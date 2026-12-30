@@ -37,8 +37,8 @@
         (others '((vc-dir-mode . vc-dir-toggle-hints)             ; Its only key.
                   (romacs-browser-mode . romacs-browser-send-key) ; The page's.
                   (romacs-term-mode . self-insert-command))))     ; The program's.
-    (dolist (mode (append '(package-menu-mode) (mapcar #'car romacs-view-keys--modes)
-                          (hash-table-keys romacs-mode-menu--modes)))
+    (dolist (mode (append (mapcar #'car romacs-view-keys--defaults)
+                          (hash-table-keys romacs-mode-menu--defaults)))
       (when (fboundp mode)              ; Markdown's modes may not be installed.
         (with-temp-buffer
           (if (eq mode 'image-mode)     ; It needs a display.
@@ -48,7 +48,7 @@
             (should (memq (key-binding "?")
                           (cond ((assq mode others) (list (alist-get mode others)))
                                 ((or buffer-read-only (derived-mode-p 'special-mode))
-                                 (list (or (caar (last (alist-get mode romacs-view-keys--modes)))
+                                 (list (or (caar (last (alist-get mode romacs-view-keys--defaults)))
                                            'romacs-mode-menu)))
                                 (t '(self-insert-command org-self-insert-command)))))))))))
 
@@ -165,18 +165,27 @@
   (dolist (library '(grep ibuffer bookmark flymake romacs-problems-list xref replace debug romacs-services-ui
                      romacs-term-attention romacs-agent-limits-view))
     (require library))
-  (should romacs-view-keys--modes)
+  (should romacs-view-keys--defaults)
   (let ((was-on romacs-mode-menu-mode) next-error-last-buffer)
     (unwind-protect
         (progn
           (romacs-mode-menu-mode 1)
-          (dolist (entry romacs-view-keys--modes)
+          (dolist (entry romacs-view-keys--defaults)
             (with-temp-buffer
               (funcall (car entry))
               (dolist (spec (cdr entry))
                 (ert-info ((format "%s in %s" (car spec) major-mode))
                   (should (romacs-key-hint-key (car spec))))))))
       (romacs-mode-menu-mode (if was-on 1 -1)))))
+
+(ert-deftest romacs-view-keys-registered-first-stay-after-the-view-loads ()
+  (require 'romacs-services-ui)
+  (let ((romacs-view-keys--modes nil))
+    (romacs-view-keys-register 'romacs-services-mode '((romacs-services-close . "hang up")))
+    (load "romacs-services-ui" nil t)
+    (with-temp-buffer
+      (romacs-services-mode)
+      (should (equal (cdar (romacs-view-keys--current)) "hang up")))))
 
 (ert-deftest romacs-view-keys-column-menus ()
   (dolist (lib '(romacs-pane-header bookmark flymake romacs-problems-list)) (require lib))
