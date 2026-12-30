@@ -169,7 +169,11 @@ delimiter or an ERROR node for an unfinished expression."
              (binding (and (equal type ";")
                            (member (treesit-node-type parent)
                                    '("binding" "inherit" "inherit_from"))))
-             (start (treesit-node-start (if binding parent token))))
+             (bindings (and binding (treesit-node-parent parent)))
+             (start (treesit-node-start
+                     (cond ((equal (treesit-node-type bindings) "binding_set") bindings)
+                           (binding parent)
+                           (t token)))))
         (save-excursion
           (goto-char start)
           (back-to-indentation)
@@ -178,6 +182,11 @@ delimiter or an ERROR node for an unfinished expression."
                         (member type '("{" "[" "(" "${" "let" "=" "then" "else")))
                     nix-indent-offset 0)))))))
 
+(defun nix-mode--string-continuation-p (_node _parent bol &rest _)
+  "Match a blank line or newly split string at BOL, leaving region edits alone."
+  (or (memq (char-after bol) '(nil ?\n))
+      (and (eq last-command-event ?\n) (bolp))))
+
 (defun nix-mode--grandparent-bol (_node parent _bol &rest _)
   "Anchor on the line opening PARENT's enclosing block."
   (save-excursion
@@ -185,11 +194,18 @@ delimiter or an ERROR node for an unfinished expression."
     (back-to-indentation)
     (point)))
 
+(defconst nix-mode--string-types
+  (rx bos (or "string_fragment" "indented_string_expression" "string_expression") eos))
+
 (defconst nix-mode--indent-rules
   `((nix
+     ((and (parent-is ,nix-mode--string-types)
+           nix-mode--string-continuation-p) prev-line 0)
      nix-mode--blank-line
-     ((parent-is ,(rx bos (or "string_fragment" "indented_string_expression"
-                              "string_expression" "comment") eos)) no-indent 0)
+     ;; Electric RET revisits the line just left.  An ERROR node can
+     ;; span multiple indentation levels and cannot anchor its children.
+     ((or (parent-is "ERROR") (node-is "ERROR")
+          (parent-is ,nix-mode--string-types) (parent-is "comment")) no-indent 0)
      ((node-is ,(rx bos (any "]})") eos)) parent-bol 0)
      ((node-is ,(rx bos (or "in" "then" "else") eos)) parent-bol 0)
      ((match nil "let_expression" "body") parent-bol 0)
@@ -226,6 +242,13 @@ functions have no name."
       (and attrpath (treesit-node-text attrpath t)))))
 
 ;;; Syntax table
+
+(defun nix-mode--syntax-propertize (beg end)
+  "Mark indented string fences in BEG to END so shell globs stay literal."
+  (dolist (node (treesit-query-capture
+                 'nix '((indented_string_expression "''" @fence)) beg end t))
+    (let ((pos (treesit-node-start node)))
+      (put-text-property pos (1+ pos) 'syntax-table (string-to-syntax "|")))))
 
 (defvar nix-mode--syntax-table
   (let ((table (make-syntax-table)))
@@ -272,7 +295,8 @@ functions have no name."
               indent-tabs-mode nil)
   (when (treesit-ready-p 'nix)
     (treesit-parser-create 'nix)
-    (setq-local treesit-simple-indent-rules nix-mode--indent-rules
+    (setq-local syntax-propertize-function #'nix-mode--syntax-propertize
+                treesit-simple-indent-rules nix-mode--indent-rules
                 treesit-font-lock-settings nix-mode--font-lock-settings
                 treesit-font-lock-feature-list
                 '((comment definition)
@@ -285,6 +309,9 @@ functions have no name."
                 '(("Binding" "\\`binding\\'" nil nil))
                 treesit-thing-settings
                 `((nix
+                   (list ,(rx bos (or "attrset_expression" "rec_attrset_expression"
+                                       "let_attrset_expression" "list_expression"
+                                       "formals" "parenthesized_expression") eos))
                    (sexp (not ,(rx bos (or "source_code" "comment") eos)))
                    (sentence ,(rx bos (or "binding" "inherit" "inherit_from") eos))
                    (text ,(rx bos (or "comment" "string_fragment") eos)))))
@@ -370,9 +397,13 @@ Report formatter errors without changing the source."
                  (goto-char (point-min))
                  (let ((case-fold-search nil))
                    (and (looking-at nix-mode--shebang-regexp)
-                        (match-string-no-properties 1)))))
-              (mode (nix-mode--interpreter-mode interpreter)))
-    (set-auto-mode-0 mode)))
+                        (match-string-no-properties 1))))))
+    (if-let* ((mode (nix-mode--interpreter-mode interpreter)))
+        (set-auto-mode-0 mode)
+      (let ((magic-mode-alist
+             (remove (cons nix-mode--shebang-regexp 'nix-shebang-mode)
+                     magic-mode-alist)))
+        (set-auto-mode)))))
 
 ;;;###autoload
 (add-to-list 'magic-mode-alist (cons nix-mode--shebang-regexp 'nix-shebang-mode))
