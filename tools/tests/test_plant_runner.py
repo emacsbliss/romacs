@@ -1,0 +1,158 @@
+"""Only a test that ran and failed catches a plant, broken code is no defect, and no plant reaches the caller's files."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS / 'lib'))
+import plant_runner as runner  # noqa: E402
+
+LISP, TESTS = 'lisp/a.el', 'test/romacs/lisp/a-tests.el'
+SOURCE = '(defun a () (max 1 2))\n(defun b () (list 3 3))\n'
+# Stands in for tools/test in the worktree: its one "test" asserts what `a' and `b' are.
+ERT = '''
+import json, pathlib, sys
+assert sys.argv[1:3] == ['ert', '--json'] and sys.argv[-2:] == ['--file', 'test/romacs/lisp/a-tests.el']
+text = pathlib.Path('lisp/a.el').read_text()
+pathlib.Path('left-behind').write_text('x')
+failed = [name for name, form in (('a', '(max 1 2)'), ('b', '(list 3 3)')) if form not in text]
+print(json.dumps(dict(
+    exit=int(bool(failed)), reason=None, partial=False, selected_files=1, completed_files=1, unstarted_files=[],
+    counts=dict(selected=2, started=2, passed=2 - len(failed), skipped=0, timeouts=0, incomplete=0),
+    files=[dict(file='a-tests.el', status='fail' if failed else 'pass', reason=None)],
+    failures=[dict(test=name, reason='  (should x)') for name in failed])))
+'''
+
+
+def plant(original='(max 1 2)', mutated='(max 1 3)', **fields):
+    return {'id': 'P1', 'file': LISP, 'original': original, 'mutated': mutated, 'tests': {'file': TESTS}, **fields}
+
+
+def ran(code=0, *, failed=(), status='pass', reason=None, output='', unstarted=(), **counts):
+    """A Run whose report is what tools/test ert --json writes."""
+    counts = {'selected': 9, 'started': 9, 'passed': 9, 'skipped': 0, 'timeouts': 0, 'incomplete': 0, **counts}
+    return runner.Run({'exit': code, 'reason': None, 'counts': counts, 'partial': bool(unstarted),
+                       'selected_files': 1 + len(unstarted), 'completed_files': 1, 'unstarted_files': list(unstarted),
+                       'files': [{'file': TESTS, 'status': status, 'reason': reason, 'output': output}],
+                       'failures': [{'test': f't{n}', 'reason': why} for n, why in enumerate(failed)]})
+
+
+# Conditions a real host reported, each with what it says of a plant.
+CONDITIONS = {
+    'killed': ('  (should (equal got \'(:time 100.0)))\n  form: (equal (:time 130.0) (:time 100.0))\n',
+               "  (should-not (car '(1)))\n  form: (car (1))\n  value: 1\n",
+               '  (should-error (ignore 1))\n  fail-reason: "did not signal an error"\n',
+               '  Test failed: "words"\n  (ert-test-failed "words")\n'),
+    'killed_error': ('  Wrong type argument: hash-table-p, nil\n  (wrong-type-argument hash-table-p nil)\n',
+                     '  Boom 1\n  (error "Boom 1")\n', '  Quit\n  (quit)\n'),
+    'error_load': ('  Symbol’s function definition is void: f\n  (void-function f)\n',
+                   '  Symbol’s value as variable is void: v\n  (void-variable v)\n')}
+ASSERTED, SIGNALLED, BROKEN = (CONDITIONS[kind][0] for kind in ('killed', 'killed_error', 'error_load'))
+UNLOADED = dict(status='incomplete', reason='incomplete ERT report', selected=0, started=0, passed=0, incomplete=1)
+
+
+class JudgeTest(unittest.TestCase):
+    def outcome(self, run):
+        return runner.judge(ran(), run).outcome
+
+    def test_a_failure_is_judged_by_its_condition(self):
+        for wanted, conditions in CONDITIONS.items():
+            for condition in conditions:
+                self.assertEqual(wanted, self.outcome(ran(1, failed=[condition], status='fail', passed=8)), condition)
+
+    def test_a_run_without_a_whole_result_catches_nothing(self):
+        for wanted, run in (
+                ('killed', ran(1, failed=[BROKEN, SIGNALLED, ASSERTED], status='fail', passed=6)),
+                ('killed_error', ran(1, failed=[BROKEN, SIGNALLED], status='fail', passed=7)),
+                ('survived', ran()),
+                ('error_load', ran(1, **UNLOADED)),
+                ('invalid', ran(1, status='timeout', reason='no result within 300s', started=3, passed=2, timeouts=1)),
+                ('invalid', ran(1, failed=[ASSERTED], status='timeout', reason='late', passed=2, timeouts=1)),
+                ('invalid', ran(1, failed=[ASSERTED], status='incomplete', reason='lost', passed=2, incomplete=1)),
+                ('invalid', ran(1, failed=[ASSERTED], status='fail', passed=8, unstarted=['b-tests.el'])),
+                ('invalid', ran(unstarted=['b-tests.el'])),
+                ('invalid', ran(1, status='incomplete', reason='abnormal ERT process exit', started=3, incomplete=1)),
+                ('invalid', ran(2, selected=0, started=0, passed=0)),
+                ('invalid', runner.Run(None, 'exit 137: '))):
+            self.assertEqual(wanted, self.outcome(run), run)
+
+    def test_a_plant_that_drops_or_skips_tests_did_not_survive(self):
+        self.assertEqual('invalid', self.outcome(ran(selected=8, started=8, passed=8)))
+        self.assertEqual('invalid', self.outcome(ran(passed=8, skipped=1)))
+
+    def test_a_control_must_pass_at_least_one_test(self):
+        self.assertIsNone(runner.control_problem(ran()))
+        for run in (ran(1, failed=[ASSERTED], status='fail', passed=8), ran(2, selected=0, started=0, passed=0),
+                    ran(selected=9, passed=0, skipped=9), ran(1, **UNLOADED, output='built for generation 8'),
+                    runner.Run(None, 'exit 1: ')):
+            self.assertIsNotNone(runner.control_problem(run), run)
+
+
+class PlantsTest(unittest.TestCase):
+    def test_a_text_that_is_missing_repeated_or_breaks_the_file_is_not_planted(self):
+        for original, mutated, why in (('(min 1 2)', 'x', 'not in the file'), ('3', '4', 'more than once'),
+                                       ('(max 1 2)', '(max 1 2', 'does not read')):
+            text, said = runner.mutation(runner.plant(plant(original, mutated)), SOURCE)
+            self.assertIsNone(text)
+            self.assertIn(why, said)
+        self.assertEqual((SOURCE.replace('(max 1 2)', ''), None),
+                         runner.mutation(runner.plant(plant(mutated='')), SOURCE))
+
+    def test_a_list_that_could_plant_or_test_the_wrong_thing_is_refused(self):
+        for rows in ([], [plant(), plant()], [plant(mutated='(max 1 2)')], [plant(original='')],
+                     [plant(file='crates/a/src/lib.rs')], [plant(file=f'../x/{LISP}')], [plant(tests={})],
+                     [plant(tests={'file': f'/root/{TESTS}'})], [plant(tests={'related': LISP, 'module': 'a'})]):
+            with self.assertRaises(runner.SpecError, msg=rows):
+                runner.plants(rows)
+
+
+class CommandTest(unittest.TestCase):
+    """tools/plant-check on a repository whose tools/test needs no host."""
+
+    def setUp(self):
+        made = tempfile.TemporaryDirectory()
+        self.addCleanup(made.cleanup)
+        self.root, self.scratch = Path(made.name, 'repo'), Path(made.name, 'scratch')
+        self.scratch.mkdir()
+        for name, text in ((LISP, SOURCE), (TESTS, ''), ('tools/test', ERT)):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git('init', '-q')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'c')
+
+    def git(self, *args):
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c',
+                               'commit.gpgsign=false', *args], cwd=self.root, check=True, stdout=subprocess.PIPE,
+                              text=True).stdout
+
+    def check(self, rows):
+        done = subprocess.run([sys.executable, '-B', str(TOOLS / 'plant-check'), '-', '--json', '--root', str(self.root),
+                               '--binary', sys.executable, '--tmp', str(self.scratch)], input=json.dumps(rows),
+                              capture_output=True, text=True, env={**os.environ, 'TEST_FILES': 'elsewhere.el'})
+        return done, json.loads(done.stdout)
+
+    def test_each_plant_runs_alone_and_the_checkout_is_untouched(self):
+        (self.root / LISP).write_text('uncommitted\n')
+        done, told = self.check([plant(), plant('(list 3 3)', '(list 3 4)', id='P2'), plant('(defun a', '(defun  a', id='P3'),
+                                 plant('absent', 'x', id='P4')])
+        self.assertEqual([('killed', ['a']), ('killed', ['b']), ('survived', []), ('invalid', [])],
+                         [(row['outcome'], row['failed']) for row in told['plants']], done.stderr)
+        self.assertEqual((2, 1), (done.returncode, len(told['controls'])))
+        self.assertIn('uncommitted changes are not under test', done.stderr)
+        self.assertEqual('uncommitted\n', (self.root / LISP).read_text())
+        self.assertEqual(1, self.git('worktree', 'list').count('\n'))
+        self.assertEqual([], list(self.scratch.iterdir()))
+
+    def test_a_survivor_fails_the_command(self):
+        done, _ = self.check([plant('(defun a', '(defun  a')])
+        self.assertEqual(1, done.returncode, done.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()
