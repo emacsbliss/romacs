@@ -2,10 +2,13 @@
 //! images, by the instructions of this thread.
 
 use super::seen::terminal;
+use super::states::block;
 use super::*;
-use crate::terminal::kitty::MAX_CELLS;
+use crate::terminal::kitty::{MAX_CELLS, MAX_IMAGES};
 
 const STEPS: u32 = 240;
+
+type Sent<'a> = &'a dyn Fn(std::ops::Range<u32>) -> String;
 
 /// One-cell placements with these names, 80 to a line.
 fn placed(names: std::ops::Range<u32>) -> String {
@@ -40,18 +43,61 @@ fn many_placements_do_not_slow_the_next_one() {
     }
 }
 
+/// What a character typed on a line of its own costs to send.
+fn typed(h: &mut Harness) -> u64 {
+    h.capture();
+    let count = || romacs_vm::host::instruction_count().unwrap();
+    let steps = (0..STEPS).map(|_| {
+        h.send("x\x08");
+        let before = count();
+        assert!(h.capture().is_some());
+        count() - before
+    });
+    steps.sum::<u64>() / u64::from(STEPS)
+}
+
+/// A picture of the rows given that shows nothing on a terminal made narrow:
+/// it starts past the edge, or another covers the ten columns it has there.
+#[test]
+fn a_keystroke_does_not_pay_for_cells_a_narrow_terminal_hides() {
+    for left in [40, 30] {
+        let hidden = |rows: usize| {
+            let mut h = terminal();
+            h.dimensions(200, 300);
+            h.send(&format!("\x1b[1;{}H{}", left + 1, block(200 - left, rows, 7, ",C=1")));
+            h.dimensions(40, 300);
+            if left < 40 {
+                h.send(&format!("\x1b[1;{}H{}", left + 1, block(40 - left, rows, 7, ",C=1")));
+            }
+            h.send("\x1b[H");
+            let sent = h.capture().unwrap().pixels.uploads.len();
+            assert_eq!(sent, usize::from(left < 40), "only what is seen is sent");
+            typed(&mut h)
+        };
+        let (few, many) = (hidden(10), hidden(300));
+        // It looks once at each row, and at the ten columns.
+        assert!(many < few * 6, "from column {left}: {few} instructions for 10 rows, then {many}");
+    }
+}
+
 /// With all of the table visible, the walk for more to end finds nothing, so
-/// a pass makes it once.
+/// a pass makes it once. What could go is counted no further than it has to be.
 #[test]
 fn a_full_table_costs_each_placement_what_it_ends() {
-    let mut h = terminal();
-    h.dimensions(80, 900);
-    h.send(UPLOAD);
-    let full = u32::try_from(MAX_CELLS).unwrap();
-    let room = cost(&mut h, full, &placed(0..full));
-    let [short, long] = [full..full + STEPS, full + STEPS..full + 3 * STEPS].map(|names| cost(&mut h, 1, &placed(names)));
-    let more = long.saturating_sub(short) / u64::from(STEPS);
-    assert!(more < room * 2, "{room} instructions with room, then {more}");
+    let images = |names: std::ops::Range<u32>| -> String {
+        names.map(|p| block(1, 1, 7, ",C=1") + if p % 80 == 79 { "\r\n" } else { "\x1b[C" }).collect()
+    };
+    let limits: [(usize, &str, Sent); 2] = [(MAX_CELLS, UPLOAD, &placed), (MAX_IMAGES, "", &images)];
+    for (full, first, sent) in limits {
+        let full = u32::try_from(full).unwrap();
+        let mut h = terminal();
+        h.dimensions(80, 900);
+        h.send(first);
+        let room = cost(&mut h, full, &sent(0..full));
+        let [short, long] = [full..full + STEPS, full + STEPS..full + 3 * STEPS].map(|names| cost(&mut h, 1, &sent(names)));
+        let more = long.saturating_sub(short) / u64::from(STEPS);
+        assert!(more < room * 2, "{full}: {room} instructions with room, then {more}");
+    }
 }
 
 /// A picture takes the cells of one other or of a thousand placements. Beside

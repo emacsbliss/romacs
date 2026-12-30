@@ -157,6 +157,33 @@ fn a_frame_over_the_last_one_takes_no_other_picture() {
 }
 
 #[test]
+fn a_picture_that_scrolls_off_as_it_is_placed_stays() {
+    let mut h = terminal();
+    h.dimensions(80, 1);
+    // The second alone is over three quarters of the cells.
+    h.send(&(block(80, 200, 1, "") + &block(80, 700, 2, "")));
+    let seen = Seen::of(&mut h);
+    let history = seen.history().len();
+    let pictured = (0..history).filter(|&line| !seen.line(-1 - isize::try_from(line).unwrap()).is_empty());
+    assert_eq!((history, pictured.count(), used(&h).1), (900, 700, 1));
+}
+
+#[test]
+fn rows_the_other_screen_lost_go_before_a_picture_in_view() {
+    let mut h = terminal();
+    let page = |id: u32| blank(&format!("q=2,a=T,i={id},c=1,r=1"), 800, 4000);
+    let lost: String = (2..13).map(page).collect();
+    h.send(&format!("{}\x1b[?1049h{lost}\x1b[24;1H\n\x1b[?1049l{}", page(1), page(13)));
+    assert_eq!(Seen::of(&mut h).extent(), Some([0, 0, 2, 1]));
+    assert_eq!(used(&h).1, 12);
+
+    // Images only there are free to go.
+    let mut h = terminal();
+    h.send(&format!("\x1b[?1049h{}\x1b[24;1H\n\x1b[?1049l\x1b_Ga=d,d=I,i=2\x1b\\", page(2)));
+    assert_eq!(used(&h), (0, 0));
+}
+
+#[test]
 fn the_newest_pictures_win_when_bytes_run_out() {
     let mut h = terminal();
     // 12.8 MB each in one cell, so 12 fit.
@@ -235,18 +262,24 @@ fn originals_nobody_shows_go_before_pictures() {
     let seen = Seen::of(&mut h);
     assert_eq!(cells_by_raster(&seen).values().copied().collect::<Vec<_>>(), [8000; 8]);
     assert!(used(&h).0 <= MAX_TERMINAL_IMAGE_BYTES);
-    h.send("\x1b_Ga=p,i=1\x1b\\\x1b_Ga=p,i=8\x1b\\");
-    let replies: Vec<_> = h.replies.try_iter().collect();
-    assert!(replies[0].contains("ENOENT") && replies[1].contains(";OK"), "{replies:?}");
+    let known = (1..=8).filter(|id| {
+        h.send(&format!("\x1b_Ga=p,i={id},c=1,r=1\x1b\\"));
+        h.replies.try_recv().unwrap().contains(";OK")
+    });
+    assert_eq!(known.collect::<Vec<_>>(), [6, 7, 8]);
 
-    // Beside pictures of 154 MB there is room for a canvas, not its original.
+    // Beside pictures of 154 MB there is room for a canvas, not its original,
+    // which then takes no older one either.
     let mut h = terminal();
     for _ in 0..12 {
         h.send(&blank("q=2,a=T,c=1,r=1", 800, 4000));
     }
-    h.send(&format!("\r\n{}", blank("q=2,a=T,i=9", 3995, 400)));
+    h.send(&format!("{}\r\n{}", blank("q=2,a=t,i=8", 500, 500), blank("q=2,a=T,i=9", 3995, 400)));
     let seen = Seen::of(&mut h);
-    assert_eq!((seen.line(0).len(), seen.line(1).len(), used(&h).1), (12, 80, 13));
+    assert_eq!((seen.line(0).len(), seen.line(1).len(), used(&h).1), (12, 80, 14));
+    h.send("\x1b_Ga=p,i=8\x1b\\\x1b_Ga=p,i=9\x1b\\");
+    let replies: Vec<_> = h.replies.try_iter().collect();
+    assert!(replies[0].contains(";OK") && replies[1].contains("ENOENT"), "{replies:?}");
 }
 
 #[test]
@@ -414,6 +447,43 @@ fn an_upload_ends_at_its_last_chunk() {
 }
 
 #[test]
+fn a_refused_command_keeps_its_own_silence() {
+    let mut h = terminal();
+    for (quiet, answers) in [(",q=2", 0), ("", 1)] {
+        h.send("\x1b_Ga=t,i=3,f=32,s=1,v=1,m=1;\x1b\\");
+        h.send(&format!("\x1b_Ga=T,U=1,f=32,s=1,v=1{quiet};AAAAAA==\x1b\\"));
+        assert_eq!(h.replies.try_iter().count(), answers, "{quiet:?}");
+        assert!(h.tap.deadline().is_none());
+    }
+}
+
+#[test]
+fn a_query_is_about_a_small_image() {
+    use std::io::Write;
+    let zlib = |bytes: &[u8]| {
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    };
+    let png = |width, height| {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, width, height);
+        encoder.set_color(png::ColorType::Grayscale);
+        let pixels = vec![0; (width * height) as usize];
+        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+        bytes
+    };
+    let mut h = terminal();
+    for (height, status) in [(1000, ";OK"), (1001, "E2BIG")] {
+        let raw = zlib(&vec![0; 1000 * 4 * height as usize]);
+        h.send(&sent(&format!("a=q,i=1,f=32,o=z,s=1000,v={height}"), &raw));
+        h.send(&sent("a=q,i=1,f=100", &png(1000, height)));
+        let replies: Vec<_> = h.replies.try_iter().collect();
+        assert!(replies.len() == 2 && replies.iter().all(|reply| reply.contains(status)), "{replies:?}");
+    }
+}
+
+#[test]
 fn an_id_shown_again_has_only_its_new_image() {
     let mut h = terminal();
     h.send(&format!("{}\x1b[5;1H{}", block(4, 1, 1, ",i=4"), block(4, 1, 2, ",i=4")));
@@ -426,7 +496,9 @@ fn an_upload_ends_with_its_screen_or_a_reset() {
     let halves = [sent("a=T,i=3,f=32,s=20,v=20,m=1", &pixels[..600]), sent("m=0", &pixels[600..])];
     for (between, shown) in [("text", true), ("\x1b[?1049h", false), ("\x1b[?1049h\x1b[?1049l", false), ("\x1bc", false)] {
         let mut h = terminal();
-        h.send(&halves.join(between));
+        h.send(&format!("{}{between}", halves[0]));
+        assert_eq!(h.tap.deadline().is_some(), shown, "{between:?}");
+        h.send(&halves[1]);
         assert_eq!(Seen::of(&mut h).extent().is_some(), shown, "{between:?}");
         assert_eq!(h.replies.try_iter().count(), usize::from(shown), "{between:?}");
         assert!(h.tap.deadline().is_none());

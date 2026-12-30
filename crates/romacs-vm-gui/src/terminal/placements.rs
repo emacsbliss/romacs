@@ -50,6 +50,12 @@ impl Area {
         self.rows = [self.rows[0].min(row), self.rows[1].max(row)];
         self.columns = [self.columns[0].min(column), self.columns[1].max(column)];
     }
+
+    /// The part in the first COLUMNS columns, if it reaches into them.
+    fn within(self, columns: usize) -> Option<Self> {
+        let [left, right] = self.columns;
+        (left < columns).then(|| Self { columns: [left, right.min(columns - 1)], ..self })
+    }
 }
 
 /// How a placement gets its cells.
@@ -191,24 +197,18 @@ impl Screen {
 
     /// The cells of the placement SERIAL, all within AREA.
     fn covered(&self, serial: u64, area: Area) -> impl Iterator<Item = Location> + '_ {
-        let (rows, [left, right]) = (area.rows, area.columns);
-        let mut next = (rows[0], left);
-        std::iter::from_fn(move || {
-            while let Some((&(row, column), tile)) = self.cells.range(next..=(rows[1], right)).next() {
-                next = if column < left {
-                    (row, left)
-                } else if column < right {
-                    (row, column + 1)
-                } else {
-                    (row + 1, left)
-                };
-                if tile.serial == serial && (left..=right).contains(&column) {
-                    return Some((row, column));
-                }
-            }
-            None
-        })
-        .take(area.count)
+        let ([first, last], [left, right]) = (area.rows, area.columns);
+        let mut next = first;
+        let rows = std::iter::from_fn(move || {
+            // Row ids have gaps, so find each in the table.
+            let (&(row, _), _) = (next <= last).then(|| self.cells.range((next, 0)..=(last, right)).next())??;
+            next = row + 1;
+            Some(row)
+        });
+        rows.flat_map(move |row| self.cells.range((row, left)..=(row, right)))
+            .filter(move |(_, tile)| tile.serial == serial)
+            .map(|(&at, _)| at)
+            .take(area.count)
     }
 
     /// A direct placement that covers no cell cannot come back.
@@ -448,9 +448,9 @@ impl Screen {
         .filter(move |&key| {
             let serials = self.shown.range((key, 0)..=(key, u64::MAX)).map(|shown| shown.1);
             serials
-                .filter_map(|serial| Some((serial, self.placements.get(&serial)?.1)))
+                .filter_map(|serial| Some((serial, self.placements.get(&serial)?.1.within(columns)?)))
                 .flat_map(|(serial, area)| self.covered(serial, area))
-                .any(|(row, column)| column < columns && visible(row))
+                .any(|(row, _)| visible(row))
         })
         .map(TerminalImageKey)
     }

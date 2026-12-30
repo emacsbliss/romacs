@@ -56,7 +56,7 @@ impl Images {
             return;
         }
         if !std::mem::replace(&mut above.pruned, true) {
-            self.prune_lost_rows(target == 1, grid);
+            self.prune_lost(target == 1, grid);
         }
         while above.top < line && self.over(target, FEWER_CELLS).cells {
             self.screens[target].blank_row(grid[above.top].row_stamp().0, &mut self.rasters);
