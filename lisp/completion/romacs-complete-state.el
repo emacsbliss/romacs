@@ -41,10 +41,14 @@
   :group 'minibuffer
   :prefix "romacs-complete-")
 
-(defcustom romacs-complete-count-format (cons "%s" "%s/%s")
+(defconst romacs-complete--default-count-format '("%s" . "%s/%s"))
+
+(defcustom romacs-complete-count-format romacs-complete--default-count-format
   "Formats for the count at the right of the prompt, or nil to hide it.
 The inner format takes the selection and total.  The outer format takes
-that result, or just zero when there are no matches."
+that result, or just zero when there are no matches.  With the default
+format the input itself shows only the total.  Custom formats get
+\"*\" for that selection."
   :type '(choice (const :tag "No candidate count" nil) (cons string string)))
 
 (defcustom romacs-complete-group-format
@@ -147,11 +151,16 @@ call `romacs-complete-refresh' on the minibuffer.")
 (defun romacs-complete--format-count ()
   "The count to show for this selection."
   (pcase-let ((`(,outer . ,inner) romacs-complete-count-format))
-    (format outer (if (zerop romacs-complete--total) "0"
-                    (format inner (cond ((>= romacs-complete--index 0) (1+ romacs-complete--index))
-                                        (romacs-complete--allow-prompt "*")
-                                        (t "!"))
-                            romacs-complete--total)))))
+    (format outer
+            (cond
+             ((zerop romacs-complete--total) "0")
+             ((and (< romacs-complete--index 0) romacs-complete--allow-prompt
+                   (equal romacs-complete-count-format romacs-complete--default-count-format))
+              (number-to-string romacs-complete--total))
+             (t (format inner (cond ((>= romacs-complete--index 0) (1+ romacs-complete--index))
+                                    (romacs-complete--allow-prompt "*")
+                                    (t "!"))
+                        romacs-complete--total))))))
 
 (defvar-local romacs-complete--count-ov nil
   "Overlay aligning the prompt and the count on the first input line.")
