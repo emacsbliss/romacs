@@ -133,10 +133,14 @@ a delegated task waited on finishes.  A relay takes it at its launch."
 \(NAME :command PROGRAM :args ARGS :env ENV): NAME a string of letters,
 digits, `-' and `_', PROGRAM the server's executable, ARGS a list of
 strings, ENV an alist of (VARIABLE . VALUE) strings, each VARIABLE an
-environment variable's name.  Each harness takes
-them at a session's launch, in the config Romacs gives it: Claude Code's
-mcp.json, Codex's mcp_servers settings.  An entry named romacs, or one
-not of that shape, is left out: Romacs's own server is never replaced."
+environment variable's name.  Each harness takes them at a session's
+launch, in the config Romacs gives it: Claude Code's mcp.json, Codex's
+mcp_servers settings and Antigravity's ACP mcpServers.  Romacs owns
+`ROMACS_AGENT_SESSION' in each extra server's environment, setting it to
+the session's stable id and replacing any `ROMACS_AGENT_SESSION' entry in
+ENV while preserving the order of other entries.  An entry named romacs,
+or one not of that shape, is left out: Romacs's own server is never
+replaced."
   :type '(repeat (cons :tag "Server" (string :tag "Name")
                        (plist :tag "How it starts" :options ((:command string) (:args (repeat string))
                                                              (:env (alist :key-type string :value-type string))))))
@@ -172,30 +176,6 @@ remote directory."
                             (push value values))
                           nil)))
     (nreverse values)))
-
-(defun romacs-agent--extra-mcp-servers (session)
-  "`romacs-agent-extra-mcp-servers', then the servers SESSION's directory
-calls for (`romacs-agent-directory-functions'), as (NAME COMMAND ARGS ENV),
-each part checked: the ones not of its shape, one named romacs, and a
-second of one name left out."
-  (let (servers)
-    (dolist (entry (append romacs-agent-extra-mcp-servers
-                           (apply #'append (seq-filter #'proper-list-p
-                                                       (romacs-agent--directory-extras session :mcp-servers))))
-                   (nreverse servers))
-      (let* ((name (car-safe entry)) (spec (cdr-safe entry))
-             (command (and (proper-list-p spec) (plist-get spec :command)))
-             (args (and (proper-list-p spec) (plist-get spec :args)))
-             (env (and (proper-list-p spec) (plist-get spec :env))))
-        (when (and (stringp name) (string-match-p "\\`[A-Za-z0-9_-]+\\'" name) (not (equal name "romacs"))
-                   (not (assoc name servers))
-                   (stringp command) (proper-list-p args) (cl-every #'stringp args)
-                   (proper-list-p env)
-                   (cl-every (lambda (pair)
-                               (and (consp pair) (stringp (car pair)) (stringp (cdr pair))
-                                    (string-match-p "\\`[A-Za-z_][A-Za-z0-9_]*\\'" (car pair))))
-                             env))
-          (push (list name command args env) servers))))))
 
 (defcustom romacs-agent-unit-properties nil
   "Additional systemd properties applied to each session's unit.
