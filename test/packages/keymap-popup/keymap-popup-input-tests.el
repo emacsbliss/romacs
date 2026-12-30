@@ -399,6 +399,27 @@ not run, though it would show now."
       (funcall command)
       (should-not (car seen)))))
 
+(ert-deftest keymap-popup-input-cancel-inside-minibuffer ()
+  "C-g dismisses a menu opened from the prompt and leaves the read active."
+  (keymap-popup-input--with-source
+    (let ((map (copy-keymap minibuffer-local-map))
+          (popup (keymap-popup-input--suffix-map #'ignore nil))
+          opened cancelled answer)
+      (keymap-set map "C-c C-p" (lambda () (interactive)
+                                (keymap-popup popup)
+                                (setq opened (keymap-popup--popup-buffer))))
+      (add-hook 'post-command-hook
+                (lambda ()
+                  (when (eq last-command-event ?\C-g)
+                    (setq cancelled (and (active-minibuffer-window)
+                                         (not (keymap-popup--popup-buffer)))))))
+      (local-set-key "b" (lambda () (interactive)
+                           (setq answer (read-from-minibuffer "Text: " nil map))))
+      (execute-kbd-macro (kbd "b x C-c C-p C-g y RET"))
+      (should opened)
+      (should cancelled)
+      (should (equal answer "xy")))))
+
 (ert-deftest keymap-popup-input-reading-press-keeps-drawn-entry ()
   "A row whose command reads the minibuffer still sees its row after the
 read; the minibuffer's own commands see none."

@@ -2309,7 +2309,7 @@ recursive edit it opens (a minibuffer) sees none."
       (keymap-popup--set-session buf :reentering nil)
       t)
      ((eq this-command #'keymap-popup--ignore-mouse) t)
-     ((active-minibuffer-window) t)
+     ((plist-get session :suspended-depth) t)
      ((plist-get session :reentering)
       (keymap-popup--set-session buf :reentering nil)
       t)
