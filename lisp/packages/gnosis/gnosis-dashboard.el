@@ -404,6 +404,8 @@ Refuse to replace an unrelated buffer named *Gnosis History*."
   "Major mode for displaying Gnosis dashboard."
   :keymap gnosis-dashboard-mode-map
   :interactive nil
+  ;; The home page has no table rows that need a margin for cut marks.
+  (romacs-list-cut-margin nil)
   (gnosis-dashboard--common-setup))
 
 (defun gnosis-dashboard-enable-mode ()
