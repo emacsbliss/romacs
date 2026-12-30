@@ -198,11 +198,13 @@ Return if so, else signal `file-supersession'."
                  '((?y "edit" "Keep your text")
                    (?n "cancel" "Change nothing")
                    (?r "revert" "Load the file"))))
+      (?y)
       (?r
        ;; Ask for confirmation if buffer modified
        (revert-buffer nil (not (buffer-modified-p)))
        (signal 'file-supersession (list "File reverted" filename)))
-      (?n (signal 'file-supersession (list "File changed on disk" filename))))
+      ;; Whatever ended the question without an answer said yes to nothing.
+      (_ (signal 'file-supersession (list "File changed on disk" filename))))
     (message
      "File on disk now will become a backup file if you save these changes.")
     (setq buffer-backed-up nil)))

@@ -263,6 +263,22 @@ texts of its toast at the first key and of its card, nil for none."
     (list (romacs-layer--box (romacs-layer--frame-of (plist-get card :buffer) root)) (car (rmc--boxes root)) (car (rmc-tests--cards)))))
 
 ;; Red when a question and its help have two widths, an empty row between them or a line twice.
+;; Red when a question that ends without an answer lets the edit through.
+(ert-deftest rmc-question-of-a-file-without-an-answer-changes-nothing ()
+  (let* ((noninteractive nil) (rmc-tests--rows 60) (create-lockfiles nil) (file (make-temp-file "changed-file" nil ".txt" "tides\n"))
+         (buffer (find-file-noselect file)) (edit (lambda (ask &rest args) (with-current-buffer buffer (apply ask args) (insert "X")))))
+    (unwind-protect
+        (cl-letf (((symbol-function 'discard-input) #'ignore))
+          (dolist (question `((ask-user-about-supersession-threat ,file) (ask-user-about-lock ,file "moon@harbour")))
+            (dolist (key '(?\C-\M-c ?n ?q))
+              (unless (eq key (if (cddr question) ?n ?q))
+                (let ((rmc-tests--asker (lambda (&rest question) (condition-case err (apply edit question) (file-error (car err))))))
+                  (should (eq (car (apply #'rmc-tests--ask-wide (vector key) question)) (if (cddr question) 'file-locked 'file-supersession)))
+                  (should (equal (with-current-buffer buffer (buffer-string)) "tides\n")))))))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file file))))
+
 (ert-deftest rmc-question-and-its-help-have-one-outline ()
   (let ((map (current-global-map)) (read (symbol-function 'read-key)) (noninteractive nil) (help-char ?\C-h) (rmc-tests--rows 60)
         (read-char-choice-use-read-key t) (y-or-n-p-use-read-key t) (rmc-tests--asker #'read-string) asker seen)
