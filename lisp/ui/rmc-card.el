@@ -34,7 +34,7 @@
 (declare-function romacs-chrome-top "romacs-chrome" (&optional frame))
 (declare-function romacs-layer--box "romacs-layer-text" (frame))
 (declare-function romacs-layer--frame-of "romacs-layer" (buffer &optional root))
-(declare-function romacs-layer--question-p "romacs-layer" (toast))
+(declare-function romacs-layer--question-p "romacs-layer-text" (toast))
 (declare-function romacs-layer-toast-hide-text "romacs-layer" (text))
 (declare-function romacs-popup-padding "romacs-popup" (kind))
 (declare-function romacs-popup-clear-drawers "romacs-popup-view" (root left width))

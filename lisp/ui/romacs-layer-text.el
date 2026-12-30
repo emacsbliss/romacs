@@ -7,7 +7,7 @@
 ;; at words, file names abbreviated, an ellipsis past the rows it may
 ;; take.  Text in, text out, measured in the root frame's columns.
 ;; Also the rows its window wraps that text into, and where its box is
-;; clear of others.
+;; clear of others: of what is asked too.
 
 ;;; Code:
 
@@ -153,8 +153,8 @@ MOST of a line without one.  WHOLE is as in `romacs-layer--toast-rows'."
 \(`abbreviate-file-name'), its lines wrapped at words into rows as the
 window wraps them, a file name too wide for a row cut in its
 directories, and at most MOST rows or `romacs-layer-toast-lines', the last
-ending in an ellipsis where more follow, never inside a file name.  TEXT itself when it
-fits unchanged; else the rows, one per line."
+ending in an ellipsis where more follow, never inside a file name.  TEXT
+itself when it fits unchanged; else the rows, one per line."
   (let* ((abbreviated (romacs-layer--toast-abbreviate text))
          (budget (max 1 (or most romacs-layer-toast-lines)))
          ;; A row past the budget says that more follows, and a line has one at least.
@@ -223,6 +223,34 @@ Each is as `romacs-layer--box' has it."
     (pcase-dolist (`(,x ,y ,end ,floor) boxes top)
       (when (and (< left end) (< x right) (< top floor) (< y (+ top height)))
         (setq top (+ floor gap))))))
+
+(defvar romacs-layer--question nil
+  "The question the next key answers, or nil.  Its toast stays, on top.")
+
+(defun romacs-layer--ask (text)
+  "Make TEXT the question the next key answers, and return the last one."
+  (prog1 romacs-layer--question (setq romacs-layer--question text)))
+
+(defun romacs-layer--question-p (toast)
+  "Whether TOAST shows the question the next key answers."
+  (and romacs-layer--question (equal romacs-layer--question (nth 3 toast))))
+
+(defvar-local romacs-layer-choice nil "Whether this card offers choices that toasts must leave clear.")
+
+(defun romacs-layer--asked (root &optional card)
+  "ROOT's prompt, or t for a question or a choice on CARD."
+  (let ((host (romacs--minibuffer-host root)))
+    (or (and host (frame-visible-p host) host) (and romacs-layer--question t)
+        (and card (buffer-local-value 'romacs-layer-choice (window-buffer (frame-root-window card)))))))
+
+(defun romacs-layer--toast-obstacles (toast root)
+  "The prompt and, for passive TOAST, the cards showing choices on ROOT."
+  (let* ((asked (romacs-layer--asked root))
+         (cards (unless (romacs-layer--question-p toast)
+                  (seq-filter (lambda (frame)
+                                (and (eq (frame-parent frame) root) (eq (frame-parameter frame 'romacs-popup-kind) 'card)
+                                     (or asked (romacs-layer--asked root frame)))) (visible-frame-list)))))
+    (mapcar #'romacs-layer--box (if (framep asked) (cons asked cards) cards))))
 
 (provide 'romacs-layer-text)
 ;;; romacs-layer-text.el ends here
