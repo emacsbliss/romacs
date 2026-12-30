@@ -17150,11 +17150,6 @@ The mode's hook is called both when the mode is enabled and when it is
 disabled.
 
 (fn &optional ARG)" t)
-(defconst nix-mode--shebang-regexp (concat "\\`#![ \11]*\\(?:[^ \11\n]*/\\)?\\(?:env[ \11]+\\(?:-S[ \11]+\\)?\\)?nix-shell" "\\(?:[ \11]*\n#![ \11]*nix-shell\\)?" "[ \11]+\\(?:.*[ \11]\\)?-i[ \11]+\\([^ \11\n]+\\)")
-"Match a nix-shell shebang and capture its interpreter on line one or two.")
-(autoload 'nix-shebang-mode "nix-mode"
-"Select the mode for the interpreter named by nix-shell's -i flag.")
-(add-to-list 'magic-mode-alist (cons nix-mode--shebang-regexp 'nix-shebang-mode))
 (register-definition-prefixes "nix-mode" '("nix-"))
 
 

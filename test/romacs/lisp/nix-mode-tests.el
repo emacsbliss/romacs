@@ -205,11 +205,26 @@
       (should (looking-at-p "packages.default"))
       (should (= (point) target)))))
 
+(ert-deftest nix-mode-shell-wrapper-preserves-dialect ()
+  (let ((major-mode-remap-alist '((sh-mode . bash-ts-mode)))
+        (case-fold-search t))
+    (dolist (header '("#!/usr/bin/env nix-shell\n#! nix-shell -p hello -i bash"
+                      "#!/usr/bin/nix-shell -i /bin/bash"
+                      "#!/usr/bin/env -S bash -eu"))
+      (with-temp-buffer
+        (setq buffer-file-name "script")
+        (insert header "\n")
+        (set-auto-mode)
+        (should (eq major-mode 'bash-ts-mode))
+        (should (eq (bound-and-true-p sh-shell) 'bash))))))
+
 (ert-deftest nix-mode-dispatch-nix-shell-scripts ()
   (let ((interpreter-mode-alist '(("sh" . prog-mode)
                                   ("python[0-9]" . text-mode))))
     (dolist (entry '(("#!/usr/bin/env nix-shell\n#! nix-shell -p hello -i python3\n" . text-mode)
                      ("#!/usr/bin/nix-shell -i sh -p hello\n" . prog-mode)
+                     ("#!/usr/bin/env nix-shell -I sh\n" . nix-mode)
+                     ("#!/usr/bin/env NIX-SHELL -i sh\n" . nix-mode)
                      ("#!/usr/bin/env nix-shell -i fish\n" . nix-mode)
                      ("#!/usr/bin/env nix-shell -i \"python3 -u\"\n" . nix-mode)
                      ("#!/usr/bin/env nix-shell\n# comment\n#! nix-shell -i sh\n" . nix-mode)))

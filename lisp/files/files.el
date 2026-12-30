@@ -3393,11 +3393,24 @@ and `inhibit-local-variables-suffixes'.  If
    ;; Group 2: interpreter.
    "\\([^ \t\n]+\\)")
   "Regexp matching interpreters, for file mode determination.
-This regular expression is matched against the first line of a file
-to determine the file's mode in `set-auto-mode'.  If it matches, the file
-is assumed to be interpreted by the interpreter matched by the second group
-of the regular expression.  The mode is then determined as the mode
-associated with that interpreter in `interpreter-mode-alist'.")
+The second group matches the program on the first line, after any
+env invocation.  `auto-mode-interpreter' also checks for an interpreter
+named by a wrapper before `set-auto-mode' uses `interpreter-mode-alist'.")
+
+(defun auto-mode-interpreter ()
+  "Return the interpreter named by the current buffer's shebang, or nil.
+For nix-shell, -i can name it on the same line or a second shebang."
+  (save-excursion
+    (goto-char (point-min))
+    (when (looking-at auto-mode-interpreter-regexp)
+      (let ((program (match-string-no-properties 2))
+            (case-fold-search nil))
+        (goto-char (match-end 2))
+        (if (and (equal (file-name-nondirectory program) "nix-shell")
+                 (looking-at (concat "\\(?:[ \t]*\n#![ \t]*nix-shell\\)?"
+                                     "[ \t]\\(?:.*[ \t]\\)?-i[ \t]+\\([^ \t\n]+\\)")))
+            (match-string-no-properties 1)
+          program)))))
 
 (defvar magic-mode-alist nil
   "Alist of buffer beginnings vs. corresponding major mode functions.
@@ -3621,14 +3634,9 @@ we don't actually set it to the same mode the buffer already has."
      (let ((mode (hack-local-variables t (not try-locals))))
        (unless (memq mode modes)	; already tried and failed
          (set-auto-mode-0 mode keep-mode-if-same)))
-     ;; If we didn't, look for an interpreter specified in the first line.
-     ;; As a special case, allow for things like "#!/bin/env perl", which
-     ;; finds the interpreter anywhere in $PATH.
+     ;; Try the interpreter specified by the shebang.
      (when-let*
-	 ((interp (save-excursion
-		    (goto-char (point-min))
-		    (if (looking-at auto-mode-interpreter-regexp)
-			(match-string 2))))
+	 ((interp (auto-mode-interpreter))
 	  ;; Map interpreter name to a mode, signaling we're done at the
 	  ;; same time.
 	  (mode (assoc-default

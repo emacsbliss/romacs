@@ -387,39 +387,5 @@ Report formatter errors without changing the source."
       (add-hook 'before-save-hook #'nix-format-buffer nil t)
     (remove-hook 'before-save-hook #'nix-format-buffer t)))
 
-;;; Shebang detection
-
-(defun nix-mode--interpreter-mode (interpreter)
-  "Return the mode matching INTERPRETER as a whole name."
-  (assoc-default (file-name-nondirectory interpreter) interpreter-mode-alist
-                 (lambda (regexp name)
-                   (string-match-p (format "\\`\\(?:%s\\)\\'" regexp) name))))
-
-;;;###autoload
-(defconst nix-mode--shebang-regexp
-  (concat "\\`#![ \t]*\\(?:[^ \t\n]*/\\)?\\(?:env[ \t]+\\(?:-S[ \t]+\\)?\\)?nix-shell"
-          "\\(?:[ \t]*\n#![ \t]*nix-shell\\)?"
-          "[ \t]+\\(?:.*[ \t]\\)?-i[ \t]+\\([^ \t\n]+\\)")
-  "Match a nix-shell shebang and capture its interpreter on line one or two.")
-
-;;;###autoload
-(defun nix-shebang-mode ()
-  "Select the mode for the interpreter named by nix-shell's -i flag."
-  (when-let* ((interpreter
-               (save-excursion
-                 (goto-char (point-min))
-                 (let ((case-fold-search nil))
-                   (and (looking-at nix-mode--shebang-regexp)
-                        (match-string-no-properties 1))))))
-    (if-let* ((mode (nix-mode--interpreter-mode interpreter)))
-        (set-auto-mode-0 mode)
-      (let ((magic-mode-alist
-             (remove (cons nix-mode--shebang-regexp 'nix-shebang-mode)
-                     magic-mode-alist)))
-        (set-auto-mode)))))
-
-;;;###autoload
-(add-to-list 'magic-mode-alist (cons nix-mode--shebang-regexp 'nix-shebang-mode))
-
 (provide 'nix-mode)
 ;;; nix-mode.el ends here
