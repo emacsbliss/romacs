@@ -239,6 +239,15 @@
             (call-interactively (key-binding (kbd (if compose "C-c ?" "?")))))
           (should (eq (keymap-lookup menu "z") 'ignore)))))))
 
+(ert-deftest romacs-mode-menu-mail-keeps-quit-for-the-view ()
+  (mapc #'require '(romacs-mail-home romacs-mail-search romacs-mail-tree romacs-mail-show))
+  (dolist (mode '(romacs-mail-home-mode romacs-mail-search-mode romacs-mail-tree-mode romacs-mail-show-mode))
+    (with-temp-buffer
+      (funcall mode)
+      (let ((state (keymap-popup--state-for-keymap (romacs-mode-menu-test--opened))))
+        (should-not (keymap-popup--exits-p "q" state))
+        (should (string-search "q  Close view" (keymap-popup--render (plist-get state :descriptions))))))))
+
 (ert-deftest romacs-mode-menu-mail-home-uses-the-headers-keys ()
   (require 'romacs-mail-home)
   (with-temp-buffer

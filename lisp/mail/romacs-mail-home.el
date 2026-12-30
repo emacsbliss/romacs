@@ -300,7 +300,7 @@ Then call DONE, if given, with the error or nil."
   (romacs-mail-home--fetch-mail done))
 
 (romacs-mode-menu-define-default romacs-mail-home-mode-map
-  "Mail" :description "Mail" :exit-key keymap-popup-cancel-with-q
+  "Mail" :description "Mail" :exit-key "C-g"
   :parent special-mode-map
   :group "Navigate"
   "RET" ("Open search or tag" romacs-page-open)
