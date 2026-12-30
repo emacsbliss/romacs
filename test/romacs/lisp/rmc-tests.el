@@ -10,6 +10,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'rmc)
+(require 'novice)
 (require 'romacs-popup)
 
 (defconst rmc-tests--choices
@@ -24,9 +25,14 @@ A batch frame, 25 pixels high, has none.")
   (mapcar (lambda (layer) (with-current-buffer (plist-get layer :buffer) (buffer-string)))
           (seq-filter (lambda (layer) (eq (plist-get layer :kind) 'card)) (romacs-layers))))
 
+(defun rmc-tests--plain (text)
+  "TEXT as it reads: the space that keeps a key with its name is one."
+  (string-replace "\u00a0" " " (substring-no-properties text)))
+
 (defun rmc-tests--state ()
-  "The windows' places, the selected one, and the cards' texts."
-  (list (mapcar #'window-edges (window-list nil 'no-minibuffer)) (selected-window) (rmc-tests--cards)))
+  "The windows' places, the selected one, the cards' texts and the minibuffer's."
+  (list (mapcar #'window-edges (window-list nil 'no-minibuffer)) (selected-window) (rmc-tests--cards)
+        (and (minibufferp) (rmc-tests--plain (buffer-string)))))
 
 (defun rmc-tests--ask (keys &rest question)
   "Type KEYS at QUESTION, the arguments of `read-multiple-choice'.
@@ -78,12 +84,56 @@ question open; the answer or a quit takes the help away."
   (should (equal (nth (length said) pages) (car pages))))
 
 (ert-deftest rmc-help-longer-than-its-card-turns ()
-  "The key a card names brings the rest, of the choices or a caller's text,
-in the minibuffer and in a dialog, where a click asked."
+  "`?', which a card names, brings the rest, of the choices or a caller's
+text, in the minibuffer and in a dialog, where a click asked.  So does
+`help-char', named where `?' is an answer."
   (let ((help-char ?\C-h) (rmc-tests--rows 2) (said '("one" "two" "three")))
     (rmc-tests--turns (cdr (rmc-tests--pages ?? "Which?" '((?a "one") (?n "two") (?s "three")))) ?? said)
     (dolist (use-dialog-box-override '(nil t))
-      (rmc-tests--turns (rmc-tests--pages ?\C-h "Which?" rmc-tests--choices "one\ntwo\nthree" "*Rmc Help*") ?\C-h said))))
+      (dolist (key '(?? ?\C-h))
+        (rmc-tests--turns (rmc-tests--pages key "Which?" rmc-tests--choices "one\ntwo\nthree" "*Rmc Help*") ?? said)))
+    (rmc-tests--turns (cdr (rmc-tests--pages ?\C-h "Which?" '((?? "one") (?n "two") (?s "three")))) ?\C-h said)
+    (should (equal (caar (rmc-tests--ask [?\C-h ??] "Which?" '((?? "what") (?n "none")))) ??))))
+
+(ert-deftest rmc-question-is-alone-while-its-card-shows ()
+  "The card has the keys then: the prompt gives them up and gets them back,
+whatever was typed, asked in between or closed by hand."
+  (let ((map (current-global-map)) (full "Which?  a all · n none · ? help "))
+    (define-key map [f9] (lambda () (interactive) (insert "typed")))
+    (define-key map [f10] (lambda () (interactive) (read-multiple-choice "Inner?" '((?i "in")))))
+    (define-key map [f11] (lambda () (interactive)
+                            (mapc #'kill-buffer (seq-filter (lambda (b) (buffer-local-value 'rmc--card b)) (buffer-list)))))
+    (unwind-protect
+        (pcase-let ((`(,answer ,_ ,states ,_)
+                     (rmc-tests--ask [f8 f9 ?? f8 f10 f8 ?i f8 ?? f8 f11 f8 ?? ?a] "Which?" rmc-tests--choices)))
+          (should (equal (car answer) ?a))
+          (should (equal (mapcar (lambda (state) (nth 3 state)) states)
+                         (list full "Which? typed" "Inner?  i in · ? help " (concat full "typed") "Which? typed" (concat full "typed")))))
+      (dolist (key '([f9] [f10] [f11])) (define-key map key nil)))))
+
+(ert-deftest rmc-question-in-a-toast-keeps-its-help-key ()
+  "Choices a toast has no rows for go before `?', and alone it is as wide."
+  (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 370 200 35))))
+    (let* ((choices '((?s "save") (?d "discard") (?v "view") (?c "cancel")))
+           (said (rmc--toast-question "Lecture.org has changes. Close it?" choices nil))
+           (alone (rmc--toast-question "Αποθήκευση αλλαγών;" choices t)))
+      (should (equal (rmc-tests--plain said) "Lecture.org has changes. Close it?  s save · d discard · … · ? help"))
+      (should (equal (string-trim-right alone) "Αποθήκευση αλλαγών;"))
+      (should (> (string-width alone) 30)))))
+
+(ert-deftest rmc-card-pages-have-no-empty-edge ()
+  (should (equal (rmc--card-pages '("" "a" "" "b" "c" "" "" "d" "e" "") 3)
+                 '(("a" "" "b") ("c") ("d" "e"))))
+  (should (equal (rmc--card-pages '("a" "b" "c" "d" "e") 3) '(("a" "b" "c") ("c" "d" "e"))))
+  (should (equal (rmc--card-pages '("a" "" "") 2) '(("a")))))
+
+(ert-deftest rmc-disabled-command-says-the-answers-first ()
+  (let ((lines (split-string (rmc-tests--plain (disabled-command--help 'narrow-to-region (kbd "C-x n n"))) "\n")))
+    (should (equal (car lines) "C-x n n runs narrow-to-region, which is disabled."))
+    (should (equal (mapcar (lambda (line) (car (split-string line))) (take 4 (cdr lines))) '("n" "y" "SPC" "!")))
+    (should (seq-some (lambda (line) (string-search "Restrict editing" line)) (nthcdr 5 lines))))
+  (should (string-prefix-p "The command narrow-to-region is disabled."
+                           (disabled-command--help 'narrow-to-region (kbd "M-x n a r RET")))))
 
 (ert-deftest rmc-help-goes-with-a-key-read-at-once ()
   "With `read-char-choice-use-read-key' too, a quit takes the help away."
@@ -152,17 +202,19 @@ killed by hand leave each other's help alone."
 (ert-deftest rmc-card-covers-a-waiting-prompt-but-no-question ()
   "The card's side and rows, 25 pixels each with 24 round them."
   (pcase-dolist (`(,top ,bottom ,prompt ,floor ,rows ,place)
-                 '((121 191 nil 690 2 (t . 18))
-                   (121 191 (15 68 635 113) 690 40 (t . 18))
+                 '((121 191 nil 690 2 (t 18 . 191))
+                   (121 191 (15 68 635 113) 690 40 (t 18 . 191))
                    ;; No side has two rows clear of the prompt: over it.
-                   (121 191 (15 68 635 113) 230 9 (nil . 2))
-                   (121 166 (15 68 635 113) 230 2 (nil . 2))
-                   (55 100 (15 120 635 165) 230 9 (t . 2))
+                   (121 191 (15 68 635 113) 230 9 (nil 2 . 121))
+                   (121 166 (15 68 635 113) 230 2 (nil 2 . 121))
+                   (55 100 (15 120 635 165) 230 9 (t 2 . 100))
+                   ;; The prompt is below the question: below both.
+                   (55 100 (390 104 1010 149) 690 3 (t 20 . 149))
                    ;; Above the question where that is clear of it.
-                   (250 320 (15 68 635 113) 330 9 (nil . 4))
-                   (250 320 nil 330 9 (nil . 7))
+                   (250 320 (15 68 635 113) 330 9 (nil 4 . 250))
+                   (250 320 nil 330 9 (nil 7 . 250))
                    ;; Too low a frame for two rows, then for one.
-                   (55 125 nil 192 9 (t . 1))
+                   (55 125 nil 192 9 (t 1 . 125))
                    (55 125 nil 160 9 nil)))
     (should (equal (rmc--card-place (list 200 top 624 bottom) prompt (cons 43 floor) 24 25 rows) place))))
 
