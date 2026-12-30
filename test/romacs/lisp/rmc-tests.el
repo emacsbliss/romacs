@@ -338,8 +338,8 @@ too, where one row holds the names."
                             (string-search (concat (key-description (vector (car choice))) (if (>= columns 60) (concat " " (cadr choice)) "")) told)))))))))))
 
 (ert-deftest rmc-refused-key-is-explained-on-its-card ()
-  "Where a full row has room for the mark alone, after its keys, the card's last
-row ends in the words, until the help turns."
+  "Where the keys leave no room for the words, the card's last row ends in the
+mark and them, in one piece, until the help turns."
   (let ((map (current-global-map)) said)
     (define-key map [f9] (lambda () (interactive)
                            (let ((card (seq-find (lambda (b) (buffer-local-value 'rmc--card b)) (buffer-list))))
@@ -352,8 +352,8 @@ row ends in the words, until the help turns."
           (let ((rmc-tests--rows 2))
             (rmc-tests--ask [?? f9 ?z f9 ?z f9 ?? f9 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3")))
       (define-key map [f9] nil))
-    (let ((full "Which? |a all · n none") (mark (concat " " (romacs-icon 'agent-failed))))
-      (should (equal (reverse said) `((,full "") (,(concat full mark) " not a choice") (,(concat full mark) " not a choice") (,full "")))))))
+    (let ((full "Which? |a all · n none") (refusal (concat " " (romacs-icon 'agent-failed) " not a choice")))
+      (should (equal (reverse said) `((,full "") (,full ,refusal) (,full ,refusal) (,full "")))))))
 
 (ert-deftest rmc-card-page-ends-between-choices ()
   "A choice and what it does are on one page, and no row is left out."
@@ -364,13 +364,13 @@ row ends in the words, until the help turns."
              for rows = (rmc--card-rows (rmc--choice-lines choices columns) columns)
              do (dolist (most '(4 5 6))
                   (let ((pages (rmc--card-pages rows most)))
-                    (should (equal (seq-uniq (apply #'append pages) #'equal) (seq-uniq rows #'equal)))
+                    (should (equal (apply #'append pages) rows))
                     (dolist (page pages)
                       (should (<= (length page) most))
                       (should (seq-some (lambda (head) (string-prefix-p head (car page))) heads))))))
     ;; One longer than a page goes on over its end.
     (let ((rows (rmc--card-rows (rmc--choice-lines (list (nth 1 choices)) 24) 24)))
-      (should (equal (seq-uniq (apply #'append (rmc--card-pages rows 2)) #'eq) rows)))))
+      (should (equal (apply #'append (rmc--card-pages rows 2)) rows)))))
 
 (ert-deftest rmc-question-too-long-gives-up-its-middle ()
   "Every key stands after a question no room holds, in a toast and in the
@@ -498,24 +498,22 @@ without, and in a wide one again the names are back."
 (ert-deftest rmc-card-pages-have-no-empty-edge ()
   (should (equal (rmc--card-pages '("" "a" "" "b" "c" "" "" "d" "e" "") 3)
                  '(("a" "" "b") ("c") ("d" "e"))))
-  (should (equal (rmc--card-pages '("a" "b" "c" "d" "e") 3) '(("a" "b" "c") ("c" "d" "e"))))
+  (should (equal (rmc--card-pages '("a" "b" "c" "d" "e") 3) '(("a" "b" "c") ("d" "e"))))
   (should (equal (rmc--card-pages '("a" "" "") 2) '(("a")))))
 
 (ert-deftest rmc-disabled-command-says-what-it-does ()
-  "Then why it is disabled, then what was typed.  The question has the answers."
+  "Then why it is disabled.  The question has the answers."
   (let ((map (current-global-map)) card asked)
     (define-key map [f9] (lambda () (interactive)
-                           (disabled-command-function 'narrow-to-region (kbd "C-x n n"))))
+                           (disabled-command-function 'narrow-to-region)))
     (define-key map [f10] (lambda () (interactive)
                             (setq card (car (rmc-tests--cards)) asked (rmc-tests--plain (rmc-tests--shown)))))
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(80 . 30))))
           (rmc-tests--ask [f9 f10 ?n ?a] "Outer?" rmc-tests--choices))
       (define-key map [f9] nil) (define-key map [f10] nil))
-    (should (equal asked "narrow-to-region is disabled. Use it? |\nn no · y always · SPC once · ! all commands"))
-    (should (string-match-p "\\`Restrict editing[^\0]*\n\nIt is disabled because[^\0]*\n\nC-x n n runs narrow-to-region\\.\\'" card)))
-  ;; The question named it already.
-  (should (string-suffix-p "confuses new users." (disabled-command--help 'narrow-to-region (kbd "M-x n a r RET")))))
+    (should (equal asked "narrow-to-region is disabled. Use it? |\nn no · y always · SPC once · ! enable all this session"))
+    (should (string-match-p "\\`Restrict editing[^\0]*\n\nIt is disabled because it often confuses new users\\.\\'" card))))
 
 (ert-deftest rmc-cursor-stands-by-the-question-in-every-form ()
   "Whatever a card leaves to say, a key refused or not, and where the question is
