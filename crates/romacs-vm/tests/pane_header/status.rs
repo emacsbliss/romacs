@@ -150,7 +150,7 @@ fn a_key_face_does_not_make_cancel_the_menu() {
 fn packages_keeps_its_actions_before_its_mode_label() {
     let mut vm = session("pill");
     eval(&mut vm, r#"(progn
-        (setq romacs-pane-header-segments '(tab right-align
+        (setq romacs-pane-header-segments '(tab right-align (process :priority 40)
                (view-first :var primary :priority 45) (view-second :var secondary :priority 44)
                (view-third :var rest-keys :priority 43) (view-help :var menu :priority 50))
               romacs-pane-header--icons ["" "" "L" "" "" "" ""])
@@ -170,4 +170,30 @@ fn packages_keeps_its_actions_before_its_mode_label() {
         assert!(text.contains("*Packages* L") && text.ends_with(actions), "{columns}: {text}");
         assert_eq!(text.contains("Package Menu"), columns == 80, "{columns}: {text}");
     }
+    // The label and actions alone fill 79 columns. Even a low-ranked
+    // process needs room before we can keep that label.
+    eval(&mut vm, r#"(setq-local mode-line-process "busy" primary " RET open ·")"#);
+    vm.set_frame_geometry(820, 876, 25, 10).unwrap();
+    let header = vm.frame_snapshot(820, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+    assert_eq!(romacs_layout_input::band_columns(header.width, 10), 79);
+    let text = header.text.utf8;
+    assert!(!text.contains("Package Menu") && text.ends_with("busy RET open · i mark · x execute · S sort · ? keys"), "{text}");
+}
+
+#[test]
+fn occur_recovers_the_mode_columns_for_its_name_at_seventy() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn
+        (setq romacs-pane-header-segments '(tab right-align header-line)
+              romacs-pane-header--icons ["" "" "L" "" "" "" ""])
+        (setq romacs-pane-header--icon-epoch (1+ (if (boundp 'romacs-pane-header--icon-epoch) romacs-pane-header--icon-epoch 0)))
+        (rename-buffer "*Occur: romacs-pane-header-name*")
+        (setq-local mode-name "Occur" romacs-pane-header--mode-icon "O " buffer-read-only t
+                    header-line-format (list "RET visit · e edit · n next · p previous · g refresh · "
+                                             (propertize "? keys" 'romacs-pane-reserve t))))"#);
+    vm.set_frame_geometry(730, 876, 25, 10).unwrap();
+    let header = vm.frame_snapshot(730, 876).unwrap().pane_headers.unwrap().headers.remove(0);
+    assert_eq!(romacs_layout_input::band_columns(header.width, 10), 70);
+    let text = header.text.utf8;
+    assert!(text.contains("O *Occur: romac…-header-name* L") && text.ends_with("? keys"), "{text}");
 }

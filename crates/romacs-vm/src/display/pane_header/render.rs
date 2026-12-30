@@ -597,8 +597,8 @@ impl Vm {
         if let Some(glyph) = narrow { out.push_plain(" ", None); out.push_plain(glyph, dim); }
         if show_mode {
             if bar.embedded && shown.as_ref() != full.as_str() {
-                let more = 2 + text_columns(mode.text.trim(), bar.rule.as_ref());
-                bar.name_without_mode = Some((full, limit + more));
+                let label_columns = 2 + text_columns(mode.text.trim(), bar.rule.as_ref());
+                bar.name_without_mode = Some((full, limit + label_columns));
             }
             out.push_plain("  ", None);
             out.append(mode);

@@ -176,6 +176,11 @@ fn budget(columns: usize, want: Widths, status: &str, menu: usize, rule: Option<
     have
 }
 
+/// These pieces have their own budget even at a custom low priority.
+fn fits_separately(piece: &PieceOut) -> bool {
+    matches!(piece.name.as_deref(), Some("process" | "header-line" | "view-help"))
+}
+
 /// Reserve indicators above the counts in the usual drop order.
 /// Lower-ranked pieces (column shortcuts, branch) still yield to them.
 fn ranked_width(pieces: &[PieceOut], free: usize) -> usize {
@@ -183,8 +188,7 @@ fn ranked_width(pieces: &[PieceOut], free: usize) -> usize {
     let mut ranks = Vec::new();
     for (i, p) in pieces.iter().enumerate() {
         let Some(rank) = p.priority else { continue };
-        if rank <= super::spec::PROCESS_PRIORITY || p.width == 0
-            || matches!(p.name.as_deref(), Some("process" | "header-line" | "view-help")) { continue; }
+        if rank <= super::spec::PROCESS_PRIORITY || p.width == 0 || fits_separately(p) { continue; }
         total += p.width;
         ranks.push((rank, i));
     }
@@ -202,9 +206,9 @@ fn process_parts(piece: &PieceOut) -> Cow<'_, str> {
     Cow::Owned(format!("{lead}{word}{GAP}{}{tail}", counts.trim_start().trim_end_matches(GAP)))
 }
 
-/// The lowest of the three view actions in the default segment lists.
-/// A clock or branch below it may yield even when the label fits.
-const VIEW_THIRD: i64 = 43;
+fn view_action(piece: &PieceOut) -> bool {
+    matches!(piece.name.as_deref(), Some("view-first" | "view-second" | "view-third"))
+}
 
 /// A view menu may be a separate segment beside a column header or
 /// the last key on the embedded line. The line includes its opening gap.
@@ -217,9 +221,12 @@ fn measure(pieces: &[PieceOut], columns: usize, rule: Option<&WidthRule>, name_w
     let mut tab = None;
     let mut used = 0;
     let mut actions = false;
+    // Empty action slots still set the drop order. Without a ranked
+    // action the entire row has to fit before the label can return.
+    let lowest = pieces.iter().filter(|p| view_action(p)).filter_map(|p| p.priority).min().unwrap_or(i64::MIN);
     for p in pieces {
-        if p.priority.is_none_or(|rank| rank >= VIEW_THIRD) { used += p.width; }
-        actions |= p.width > 0 && matches!(p.name.as_deref(), Some("view-first" | "view-second" | "view-third"));
+        if p.priority.is_none_or(|rank| rank >= lowest) || fits_separately(p) { used += p.width; }
+        actions |= p.width > 0 && view_action(p);
         match p.name.as_deref() {
             Some("return") => want.back = p.width,
             Some("tab") => tab = Some(p),
@@ -430,7 +437,7 @@ mod tests {
                 tab.clicks = vec![ClickPiece::Plain(" λ ".len()), ClickPiece::BufferName(10),
                                   ClickPiece::Plain(" •  ".len()), ClickPiece::ModeName(12), ClickPiece::Plain(1)];
                 let mut row = vec![tab, PieceOut::blank(), piece(name, line, Some(45), mark)];
-                if name == "view-first" { row.push(piece("view-help", " ? keys", Some(50), None)); }
+                if name == "view-first" { row.push(piece("view-help", " ? keys", Some(30), None)); }
                 if super::needs_fit(&row, columns) { fit(&mut row, columns, None, None); }
                 let keep = kept_pieces(&row, columns);
                 let text: String = row.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| p.text.as_str()).collect();
@@ -471,12 +478,33 @@ mod tests {
     }
 
     #[test]
+    fn the_row_sets_the_rank_below_which_a_clock_yields() {
+        // Even an unused action slot counts. Without one the whole row counts.
+        for (rank, show) in [(Some(35), false), (Some(40), false), (Some(45), true), (None, false)] {
+            let mut tab = piece("tab", " *Help*  View ", None, None);
+            tab.clicks = vec![ClickPiece::Plain(1), ClickPiece::BufferName(6), ClickPiece::Plain(2),
+                              ClickPiece::ModeName(4), ClickPiece::Plain(1)];
+            let mut row = vec![tab, PieceOut::blank(), piece("global-mode", " 12:34", Some(40), None),
+                               piece("header-line", "RET visit · ? keys", Some(30), Some("? keys"))];
+            if rank.is_some() {
+                row.push(piece("view-first", "", Some(50), None));
+                row.push(piece("view-second", "", rank, None));
+            }
+            fit(&mut row, 34, None, None);
+            assert_eq!(row[0].text.contains("View"), show, "{rank:?}");
+            assert!(row[3].text.ends_with("? keys"));
+        }
+    }
+
+    #[test]
     fn an_absent_label_returns_its_columns_to_the_name() {
         let name = "*Occur: romacs-pane-header-name*";
         for (columns, width) in [(69, 27), (70, 27), (90, 32)] {
             let (limit, label) = embedded_name_budget(columns, 6, name.len(), 7);
             let shown = middle_cut(name, limit, None);
             let mut tab = piece("tab", &format!(" O {shown} L"), None, None);
+            let face = romacs_layout_input::FaceHandle(7);
+            tab.runs.push(romacs_layout_input::FaceRun { bytes: 3..3 + shown.len(), face });
             tab.clicks = vec![ClickPiece::Plain(3), ClickPiece::BufferName(shown.len()), ClickPiece::Plain(2)];
             if label {
                 tab.push_plain("  ", None);
@@ -489,7 +517,11 @@ mod tests {
             let mut row = [tab, PieceOut::blank(), piece("header-line", line, Some(85), Some("? keys"))];
             let longer = middle_cut(name, embedded_name_budget(columns, 6, name.len(), 0).0, None);
             fit(&mut row, columns, None, label.then_some(longer.as_ref()));
-            assert_eq!(row[0].text, format!(" O {} L ", middle_cut(name, width, None)), "{columns}");
+            let expected = middle_cut(name, width, None);
+            assert_eq!(row[0].text, format!(" O {expected} L "), "{columns}");
+            let run = &row[0].runs[0];
+            assert_eq!(run.face, face);
+            assert_eq!(&row[0].text[run.bytes.clone()], expected.as_ref());
             assert_eq!(row[0].clicks.iter().map(|c| c.len()).sum::<usize>(), row[0].text.len());
             assert!(row[2].text.ends_with("? keys"));
         }
