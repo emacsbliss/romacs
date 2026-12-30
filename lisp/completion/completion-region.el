@@ -114,6 +114,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
   (pcase (if (eq active owner) event 'obsolete)
     ((or 'obsolete 'occupied) (list phase))
     ((or 'edited 'late) '(stale . retry))
+    ('queued '(queued . schedule))
     ('pending '(waiting . wait))
     ('searching '(searching . release))
     ('invalid '(stale . close))
@@ -121,6 +122,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
     ('hidden '(hidden . keep))
     ('post (if (eq phase 'running) (list phase) '(running . check)))
     ('timer (pcase phase
+              ('queued '(running . search))
               ((or 'shown 'hidden) '(running . refit))
               ((or 'waiting 'searching 'stale) '(running . resume))
               (_ (list phase))))
@@ -140,6 +142,9 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
   "The command whose source edits have yet to reach post-command.")
 
 (defun completion-region--defer (&optional delay)
+  (when (and completion-region--timer (eql delay 0))
+    (cancel-timer completion-region--timer)
+    (setq completion-region--timer nil))
   (unless completion-region--timer
     (setq completion-region--timer
           (run-at-time (or delay 0.05) nil #'completion-region--wake completion-in-region--data
@@ -147,8 +152,6 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
 
 (defun completion-region-refresh ()
   (when (memq completion-region--phase '(waiting searching))
-    (when completion-region--timer (cancel-timer completion-region--timer))
-    (setq completion-region--timer nil)
     (completion-region--defer 0)))
 
 (defun completion-region--wake (data field)
@@ -156,7 +159,8 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
     (setq completion-region--timer nil)
     (with-current-buffer (window-buffer)
       (cond (completion-region--command (completion-region-step 'occupied))
-            ((or (not (romacs-capf--here)) (memq completion-region--phase '(waiting searching))
+            ((and (eq completion-region--phase 'queued) (input-pending-p)) (completion-region--defer))
+            ((or (not (romacs-capf--here)) (memq completion-region--phase '(queued waiting searching))
                  (plist-get romacs-capf--properties :romacs-choose)
                  (equal (cadr field) (cadr (romacs-capf--input))))
              (completion-region-step 'timer))
@@ -202,7 +206,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
         ('take (romacs-capf--install answer) (completion-region--take data field))
         ('draw (romacs-capf--install answer) (completion-region--draw data field))))))
 
-(defun completion-region--check (action data field reply)
+(defun completion-region--check (action data field phase)
   (let* ((start (marker-position (car data)))
          (same (equal field completion-region--field))
          (shown (and same romacs-capf--position))
@@ -235,7 +239,12 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
             (setq romacs-capf--properties props)))
         (when (<= (point) (cadr data))
           (setq completion-region--field (romacs-capf--input))
-          (romacs-capf--with-table (completion-region--match data completion-region--field reply))))))))
+          ;; The command checks lifetime.  Let redisplay show the edit
+          ;; before searching the latest checked table.
+          (if (and (eq action 'check) (eq phase 'stale) romacs-capf--frame (not same))
+              (progn (setq romacs-capf--position nil) 'queued)
+            (romacs-capf--with-table
+              (completion-region--match data completion-region--field (memq phase '(waiting searching)))))))))))
 
 (defun completion-region--finish (data outcome)
   "Commit OUTCOME only to the region that began this step."
@@ -243,7 +252,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
                                        completion-in-region--data data)))
     (pcase (cdr next)
       ('close (romacs-capf-cancel))
-      ((or 'release 'keep 'wait 'retry)
+      ((or 'release 'keep 'wait 'retry 'schedule)
        (setq completion-region--phase (car next))
        (completion-region--keys (car next) completion-region--missed)
        ;; A reply may offer a sole match but must never edit on its own.
@@ -252,6 +261,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
          ('wait
           (romacs-capf--waiting)
           (unless romacs-capf--frame (completion-region--defer 0.3)))
+         ('schedule (completion-region--defer 0))
          ('retry (completion-region--defer)))
        (when-let* ((hint (plist-get romacs-capf--properties :romacs-hint)))
          (funcall hint (if (and (eq (car next) 'shown) (not completion-region--missed) (romacs-capf--chosen-p))
@@ -279,10 +289,12 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
                    (result (romacs-capf--with-table
                             (pcase action
                               ('match (romacs-capf--setup data field))
+                              ('search (when (equal field completion-region--field)
+                                         (completion-region--match data field)))
                               ('refit (completion-region--draw data field))
                               ('replace (romacs-capf--offer data field))
                               ('take (completion-region--take data field))
-                              (_ (completion-region--check action data field (memq phase '(waiting searching))))))))
+                              (_ (completion-region--check action data field phase))))))
               (setq outcome
                     (cond ((eq result 'stale) 'late)
                           ((not (completion-region--current data (if result completion-region--field field)))
@@ -292,7 +304,7 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
                            (if (and romacs-capf--frame
                                     (not (buffer-local-value 'romacs-complete--candidates romacs-capf--card)))
                                'searching 'pending))
-                          ((eq result 'hidden) 'hidden)
+                          ((memq result '(hidden queued)) result)
                           (result 'displayed)
                           (t 'invalid)))))
         (completion-region--finish data outcome))
@@ -447,13 +459,14 @@ source command.  If a REQUESTED choice vanishes, Return dismisses it."
 (defun romacs-capf-accept ()
   "Take the chosen row or, with TAB, the offered row."
   (interactive)
-  (if (eq completion-region--missed 'refresh)
-      ;; A fresh answer restores a choice by name, never by row number.
-      (let ((data completion-in-region--data))
-        (when (and (completion-region-step 'timer) (eq data (romacs-capf--here))
-                   (romacs-capf--ready) (romacs-capf--chosen-p))
-          (completion-region-step 'accept)))
-    (when (romacs-capf--ready) (completion-region-step 'accept))))
+  (let ((data completion-in-region--data)
+        (refresh (eq completion-region--missed 'refresh)))
+    ;; TAB can arrive before the search.  Finish it for this session
+    ;; only.  Return after outside output also needs its choice restored.
+    (when (or refresh (eq completion-region--phase 'queued)) (completion-region-step 'timer))
+    (when (and (eq data (romacs-capf--here)) (romacs-capf--ready)
+               (or (not refresh) (romacs-capf--chosen-p)))
+      (completion-region-step 'accept))))
 
 (defun romacs-capf-mouse-press (event)
   "Choose the row pressed by EVENT without leaving the source."
