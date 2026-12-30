@@ -73,10 +73,11 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
   (let* ((name (if (stringp show-help) show-help "*Multiple Choice Help*"))
          (text (and (stringp help-string) (not (string-blank-p help-string)) help-string))
          (help `(,prompt ,(and (or (not text) (seq-some #'caddr choices)) choices) . ,text))
-         buffer aside refused
+         buffer aside refused me
          (stands (lambda () (and (buffer-live-p buffer) (romacs-popup-kind-p 'card buffer))))
          ;; A refusal can take one more row: the card is laid out by the question with it.
-         (keep (lambda (how) (funcall say how refused)))
+         ;; Whether another is asked over this one is looked up at every drawing.
+         (keep (lambda (how) (funcall say how (if (rmc--under-p me) 'under refused))))
          (refuse (lambda (how)
                    (let ((card (and (funcall stands) buffer)))
                      (setq refused (if (rmc--card-foot card) 'foot t))
@@ -93,8 +94,10 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
                      (rmc--show-card buffer help (rmc--help-key choices) keep turn)))
                  (setq aside nil)))
          (draw (lambda () (if (funcall stands) (rmc--draw-card buffer) (funcall keep 'full)) (when refused (funcall refuse 'same))))
-         (hide (lambda () (when (funcall stands) (setq aside t) (rmc--hide-card buffer))))
-         (end (progn (rmc--make-way) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
+         (hide (lambda (&optional look)
+                 (cond (look (funcall keep 'same))
+                       ((funcall stands) (setq aside t) (rmc--hide-card buffer)))))
+         (end (progn (rmc--make-way) (setq me hide) (if (rmc--card-p) (rmc--follow-question draw hide) #'ignore))))
     (unwind-protect (funcall ask show)
       (funcall end)
       (when (buffer-live-p buffer)
@@ -115,8 +118,9 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
   "A function that shows PROMPT and CHOICES in a minibuffer, as in `rmc--card'.
 The first call is in it.  Its own prompt is hidden, never edited, under the
 question as it is laid out for the room and font of now: what was typed, its
-undo and every position stay.  The keys and a refusal are after the cursor."
-  (let (over end (now 'full))
+undo and every position stay.  The keys and a refusal are after the cursor.
+REFUSED `under' is for one that another is asked over: its words alone, dim."
+  (let (over end caret (now 'full))
     (lambda (how &optional refused)
       (unless over
         (let ((at (max (point-min) (1- (minibuffer-prompt-end)))))
@@ -126,9 +130,14 @@ undo and every position stay.  The keys and a refusal are after the cursor."
       (when (overlay-buffer over)
         (with-current-buffer (overlay-buffer over)
           (unless (memq how '(nil same)) (setq now how))
-          (let* ((room (rmc--prompt-room))
-                 (said (rmc--at-edge (rmc--refuse (rmc--question prompt choices room now) refused (minibuffer-contents) (car room))))
+          (let* ((room (rmc--prompt-room)) (under (eq refused 'under))
+                 (said (rmc--at-edge (rmc--refuse (rmc--question prompt choices room (if under 'alone now)) (and (not under) refused)
+                                                  (minibuffer-contents) (car room))))
                  (at (rmc--cursor said)))
+            (when under (add-face-text-property 0 (length said) 'shadow nil said))
+            ;; The keys go elsewhere: no caret, and its own again after.
+            (cond ((and under (not caret)) (setq caret (list cursor-type)) (setq-local cursor-type nil))
+                  ((and caret (not under)) (setq-local cursor-type (car caret)) (setq caret nil)))
             ;; Between the two are the hidden prompt's last blank and what is typed.
             (cl-loop for (overlay side text) in `((,over before-string ,(substring said 0 (1- at))) (,end after-string ,(substring said at)))
                      unless (equal-including-properties text (overlay-get overlay side)) do (overlay-put overlay side text))
@@ -487,7 +496,7 @@ in a recursive edit.  Else it is only laid out again, if it is still asked."
   (let (asked (now 'full))
     (lambda (how &optional refused)
       (unless (memq how '(nil same)) (setq now how))
-      (when (or (not how) (equal asked (bound-and-true-p romacs-layer--question)))
+      (when (and (not (eq refused 'under)) (or (not how) (equal asked (bound-and-true-p romacs-layer--question))))
         (pcase-let* ((room (and (rmc--card-p) (rmc--toast-room))) (full (rmc--question prompt choices room))
                      (rows (split-string full "\n"))
                      (laid (if room (rmc--question prompt choices (list (rmc--widest rows) (length rows)) now) full))

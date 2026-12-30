@@ -288,7 +288,17 @@ where there is no room."
 
 (defvar rmc--asking nil
   "The questions that wait for an answer, the innermost first.
-Each is a function that puts its card away until its own read goes on.")
+Each is a function that puts its card away until its own read goes on, or with
+an argument says its question again as it now stands.")
+
+(defun rmc--under-p (asker)
+  "Whether a question is asked over that of ASKER, one of `rmc--asking'."
+  (and (memq asker rmc--asking) (not (eq asker (car rmc--asking)))))
+
+(defun rmc--look-again (askers)
+  "Have the first of ASKERS say its question as it now stands.
+No error of its drawing is one of the question over it."
+  (when askers (with-demoted-errors "Question: %S" (funcall (car askers) t))))
 
 (defun rmc--make-way (&optional _ by-key &rest watched)
   "Put away the card of the question that waits: something else asks now.
@@ -306,13 +316,15 @@ Return a function that ends that."
     (add-hook 'minibuffer-setup-hook #'rmc--make-way)
     (add-variable-watcher 'cursor-in-echo-area #'rmc--make-way)
     (push hide rmc--asking)
+    (rmc--look-again (cdr rmc--asking))
     (lambda ()
       (setq rmc--asking (delq hide rmc--asking))
       (remove-hook 'window-size-change-functions follow)
       (remove-hook 'text-scale-mode-hook draw)
       (unless rmc--asking
         (remove-hook 'minibuffer-setup-hook #'rmc--make-way)
-        (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way)))))
+        (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way))
+      (rmc--look-again rmc--asking))))
 
 (defun rmc--show-card (buffer help key say turn)
   "Show HELP in BUFFER's card by the question, and return its frame if it stands.

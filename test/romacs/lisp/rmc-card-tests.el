@@ -79,6 +79,32 @@
     (should (string-match-p "\\`File projx+…x* ?open\\? +y"
                             (string-join (said (concat "File proj" (make-string 90 ?x) " open?") 30 2) " ")))))
 
+;; Red when a question under another says keys, which the other takes, or has
+;; none after it: also laid out again meanwhile, and with an error in that.
+(ert-deftest rmc-question-under-another-says-no-key ()
+  (let ((choices '((?y "yes") (?n "no"))) said fail)
+    (cl-letf (((symbol-function 'rmc--card-p) #'always))
+      (cl-flet ((ask (name inner)
+                  (rmc--with-help name choices nil nil
+                                  (lambda (_ &optional refused) (push (cons name refused) said) (when fail (error "No room")) nil)
+                                  (lambda (_) (funcall inner)))))
+        (dolist (inner (list #'ignore (lambda () (signal 'quit nil))
+                             (lambda () (run-hook-with-args 'text-scale-mode-hook))
+                             (lambda () (ask "Third?" #'ignore))))
+          (dolist (broken '(nil t))
+            (setq said nil)
+            (let ((inhibit-message t) debug-on-error)
+              (condition-case nil
+                  (ask "Outer?" (lambda ()
+                                  (setq fail broken)
+                                  (ask "Inner?" (lambda () (setq fail nil) (funcall inner)))))
+                (quit nil)))
+            (let ((outer (seq-filter (lambda (at) (equal (car at) "Outer?")) said)))
+              (should-not (cdar outer))
+              (should (cdr outer))
+              (dolist (at (cdr outer)) (should (eq (cdr at) 'under))))))))
+    (should-not rmc--asking)))
+
 ;; Red when a trace is as heavy as the question, or its first line is not.
 (ert-deftest rmc-tall-question-stresses-what-it-asks ()
   (cl-flet ((faces (text) (let ((question (copy-sequence text)))
