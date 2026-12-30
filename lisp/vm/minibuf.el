@@ -231,8 +231,7 @@ A command during whose reading of arguments it grew is not recorded in
 
 (defun romacs--minibuf-read-input (buffer prompt keymap initial pos input-method)
   "Run the command loop for PROMPT and return the answer from BUFFER."
-  ;; A marker: what is asked can change its prompt while it reads.
-  (let ((prompt-end (copy-marker (romacs--minibuf-insert-prompt prompt))))
+  (let ((prompt-end (romacs--minibuf-insert-prompt prompt)))
     (when initial
       (insert initial)
       (forward-char pos))
