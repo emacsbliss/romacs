@@ -502,10 +502,10 @@ keeps the line it completes clear and the selected row in sight.
 
 With an empty field, the reader offers its default first, then recent
 choices.  M-x follows those with commands bound in the current mode's
-own map, then the rest by name.  Caller lists and tables declaring a sort
-keep their order, jump lists follow the document, files use length then
-name, and unranked symbol and hash tables use name order.  Names take
-priority over keys and notes.
+own map, then the rest by name.  Direct lists (including multiple choice)
+and tables declaring a sort keep their order, jump lists follow the
+document, files use length then name, and other tables use name order.
+Names take priority over keys and notes.
 
 On a card, TAB takes the offered row.  RET takes a row only after you
 move to it.  Otherwise RET does its usual job, such as sending a shell

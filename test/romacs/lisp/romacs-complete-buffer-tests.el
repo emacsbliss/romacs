@@ -8,6 +8,30 @@
 
 (defvar buffer-name-history)
 
+(ert-deftest romacs-complete-obarray-opens-with-letters ()
+  (with-temp-buffer
+    (let ((table (obarray-make)) (completion-styles '(basic)))
+      (dolist (name '("%" "Z" "(setf x)" "beta" "1a")) (intern name table))
+      (should (equal (alist-get 'romacs-complete--candidates
+                                (romacs-complete--compute '("" . 0) table nil nil t))
+                     ["beta" "Z" "%" "(setf x)" "1a"])))))
+
+(ert-deftest romacs-complete-opening-without-snapshot ()
+  (with-temp-buffer
+    (let ((completion-styles '(basic))
+          (table (completion-table-case-fold '("zulu" "beta" "alpha"))))
+      (dolist (category '(command symbol-help))
+        (let ((completion-extra-properties (list :category category)))
+          (should (equal (alist-get 'romacs-complete--candidates
+                                    (romacs-complete--compute '("" . 0) table nil nil t nil t))
+                         ["alpha" "beta" "zulu"])))))))
+
+(ert-deftest romacs-complete-long-name-leaves-other-notes ()
+  (let* ((rows '(nil (0 "short" "" "function") (1 "one-very-long-command-name" "" "variable")))
+         (lines (cddr (romacs-complete--arrange-candidates rows 2 0 32 nil nil))))
+    (should (string-search "function" (car lines)))
+    (should (equal (cadr lines) "one-very-long-command-name\n"))))
+
 (ert-deftest romacs-complete-opening-policy ()
   (with-temp-buffer
     (let ((buffer-name-history '("zz"))

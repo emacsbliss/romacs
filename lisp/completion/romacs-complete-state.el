@@ -410,16 +410,27 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
   :type '(choice (const nil) function))
 
 (defvar-local romacs-complete--ordered nil)
+(defvar romacs-complete--presorted nil
+  "Bound for one pass, set only if the matcher used an ordered snapshot.")
+
+(defvar romacs-complete--help-order nil
+  "The last help snapshot and its alphabetical order, both read-only.")
 
 (defun romacs-complete--ordered-names (names query)
   "Keep help's alphabetical opening separate from its native search list.
 Commands already come sorted.  Promote history once per snapshot."
   (unless (eq names (car romacs-complete--ordered))
-    (setq romacs-complete--ordered (list names (romacs-complete--recent names) nil)))
-  (if (and (string-empty-p query) (eq (romacs-complete--metadata-get 'category) 'symbol-help))
-      (or (nth 2 romacs-complete--ordered)
-          (setcar (cddr romacs-complete--ordered) (sort names :lessp #'string<)))
-    (cadr romacs-complete--ordered)))
+    (setq romacs-complete--ordered (cons names (romacs-complete--recent names))))
+  (cond
+   ((not (string-empty-p query)) (cdr romacs-complete--ordered))
+   ((eq (romacs-complete--metadata-get 'category) 'symbol-help)
+    (unless (equal names (car romacs-complete--help-order))
+      (setq romacs-complete--help-order (cons names (romacs-commands--by-name names))))
+    (setq romacs-complete--presorted t)
+    (cdr romacs-complete--help-order))
+   (t
+    (setq romacs-complete--presorted (eq names (nth 3 romacs-commands--kept)))
+    names)))
 
 (defun romacs-complete--ties (matches base rank)
   "Order the first screen of MATCHES by history and name within equal scores.
@@ -453,10 +464,12 @@ Reapply RANK to just those rows.  Never reorder the table's search list."
   (cond ((eq category 'imenu) 'document)
         (sorter 'declared)
         ((eq category 'file) 'files)
-        ((and (eq category 'symbol-help) (functionp table)) 'listed)
-        ((eq category 'command) (if (functionp table) 'commands 'command-list))
+        ((eq category 'command) 'commands)
+        ((eq category 'symbol-help) 'names)
         ((or (obarrayp table) (hash-table-p table) (functionp table)) 'names)
         (t 'listed)))
+
+(defvar crm-completion-table)
 
 (defun romacs-complete--sort (all field table)
   (let* ((category (if (eq minibuffer-history-variable 'extended-command-history)
@@ -470,14 +483,14 @@ Reapply RANK to just those rows.  Never reorder the table's search list."
      ((and (not sorter) (not (eq romacs-complete-sort-function #'romacs-complete-sort-history-length-alpha)))
       (funcall (or romacs-complete-sort-function #'identity) all))
      (t
+      (when (eq table 'crm--collection-fn) (setq table crm-completion-table))
       (pcase (romacs-complete--opening-order table category sorter)
         ('document all)
         ('declared (romacs-complete--recent (funcall sorter all)))
         ('files (romacs-complete-sort-history-length-alpha all))
-        ('names (romacs-complete--recent (sort all #'string<)))
-        ((and kind (or 'commands 'command-list))
-         (romacs-complete--recent (if (eq kind 'commands) all (romacs-commands--by-name all))
-                                  (romacs-complete--local-commands)))
+        ((and kind (or 'names 'commands))
+         (romacs-complete--recent (if romacs-complete--presorted all (romacs-commands--by-name all))
+                                  (and (eq kind 'commands) (romacs-complete--local-commands))))
         (_ (romacs-complete--recent all)))))))
 
 (defun romacs-complete--order-candidates (all field file default &optional table)
@@ -507,6 +520,7 @@ Bind `completion-extra-properties' here and when preparing visible rows."
                (minibuffer-history-variable (or history t))
                (field (romacs-complete--field str pt table pred))
                (file (eq 'file (romacs-complete--metadata-get 'category)))
+               (romacs-complete--presorted nil)
                (`(,all ,base ,hilit) (romacs-complete--completions str pt table pred field history))
                (romacs-complete--base base)
                (`(,candidates . ,groups) (romacs-complete--order-candidates all field file default table))

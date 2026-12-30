@@ -2506,7 +2506,7 @@ or (if one of MODES is a minor mode), if it is switched on in BUFFER."
          (note (if target (format "(%s)" target)
                  (when (stringp doc)
                    (let ((line (substring doc 0 (string-search "\n" doc))))
-                     (if (string-match-p "\\\\[[<]" line) (substitute-command-keys line)
+                     (if (string-match-p "\\\\[[<=]" line) (substitute-command-keys line)
                        (substitute-quotes line)))))))
     (concat (when note (propertize (concat "  " note) 'face 'romacs-ui-muted))
             (when (vectorp binding)
