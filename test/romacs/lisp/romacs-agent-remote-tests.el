@@ -392,4 +392,85 @@
         (should (equal (car opened) "one"))
         (should (eq (cdr opened) source))))))
 
+;;; Connections made, lost and made again
+
+(defun romacs-agent-remote-tests--alone (function)
+  "Call FUNCTION with no machine, board, hook or timer of the session's.
+What it starts goes in timer lists dropped with these bindings, the undo
+timer an edit starts too.  No connection that ends is made again."
+  (let ((timer-list nil) (timer-idle-list nil)
+        (undo-auto-current-boundary-timer nil) (undo-auto--undoably-changed-buffers nil)
+        (romacs-agent-ui--children-timer nil) (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
+        (romacs-agent-log-mode-hook nil)
+        (romacs-agent-remote--sources (make-hash-table :test #'equal))
+        (romacs-agent-remote--source nil)
+        (romacs-agent-board-source romacs-agent-log-local)
+        (romacs-agent--summaries (make-hash-table :test #'equal))
+        (romacs-agent-summary--remote (make-hash-table :test #'eq))
+        (romacs-agent-client-instance "tests")
+        (romacs-agent-client-rows-functions (list #'romacs-agent-remote--rows-changed))
+        (romacs-agent-client-session-functions (list #'romacs-agent-client--followed))
+        (romacs-agent-client-follow-functions (list #'romacs-agent-remote--followed))
+        (romacs-agent-client-ended-functions nil))
+    ;; SMELL(test-stub): the session's own board would be drawn, by a timer
+    ;; dropped here.
+    (cl-letf (((symbol-function 'romacs-agent-board--refresh) #'ignore))
+      (funcall function))))
+
+(defun romacs-agent-remote-tests--with-pipes (function)
+  "Call FUNCTION with a function that connects a client over a pipe.
+Nothing reads what a client sends.  The pipes end with FUNCTION."
+  (let ((pipes nil))
+    (unwind-protect
+        ;; SMELL(test-stub): a pipe is a service that is slow, silent or gone at
+        ;; the moment the test says, which no real one can be made to be.
+        (cl-letf (((symbol-function 'romacs-agent-client--process)
+                   (lambda (&rest _)
+                     (car (push (make-pipe-process :name "remote-tests" :buffer nil :noquery t
+                                                   :sentinel #'romacs-agent-client--sentinel)
+                                pipes))))
+                  ((symbol-function 'romacs-agent-rpc-send) #'ignore))
+          (funcall function (lambda () (romacs-agent-client-connect "unused"))))
+      (dolist (pipe pipes) (when (process-live-p pipe) (delete-process pipe))))))
+
+(defun romacs-agent-remote-tests--chat (source harness)
+  "Make the current buffer the chat of SOURCE's HARNESS session \"far\"."
+  (romacs-agent-log-mode)
+  (setq romacs-agent-log--source source
+        romacs-agent-log--session (romacs-agent-remote--mirror
+                                   source (romacs-agent-rpc-object "id" "far" "harness" harness "state" "running"))
+        romacs-agent-log--end (copy-marker (point-min) t)
+        romacs-agent-log--input (point-min-marker))
+  (puthash "far" (current-buffer) (romacs-agent-remote-chats source))
+  (romacs-agent-log--separator t))
+
+(ert-deftest romacs-agent-remote-outage-is-noted-once ()
+  "A chat says once that its machine is gone, however often it is tried.
+Drawn again, it says the next loss.  A service that refuses this version
+is quoted."
+  (dolist (harness '("claude" "codex" "agy"))
+    (romacs-agent-remote-tests--alone
+     (lambda ()
+       (romacs-agent-remote-tests--with-pipes
+        (lambda (connect)
+          (let ((source (romacs-agent-remote--host-source "far" "/unused")))
+            (cl-flet ((dial () (let ((client (funcall connect))) (romacs-agent-remote--connected source client) client))
+                      (said (text) (how-many (regexp-quote text) (point-min) (point-max))))
+              (with-temp-buffer
+                (romacs-agent-remote-tests--chat source harness)
+                (ert-info (harness)
+                  ;; Each ends before its service answers.
+                  (dotimes (_ 3) (romacs-agent-client-close (dial)))
+                  (should (= (said "connection ended") 1))
+                  (let ((client (dial)))
+                    (romacs-agent-remote--followed client "far" '(drawn nil nil))
+                    (should (= (said "connection ended") 0))
+                    (romacs-agent-client-close client))
+                  (should (= (said "connection ended") 1))
+                  (dotimes (_ 2)
+                    (romacs-agent-client--receive
+                     (dial) (romacs-agent-rpc-error 1 -32013 "unsupported" "Another major version")))
+                  (should (= (said "Another major version") 1))
+                  (should (= (said "connection ended") 1))))))))))))
+
 ;;; romacs-agent-remote-tests.el ends here
