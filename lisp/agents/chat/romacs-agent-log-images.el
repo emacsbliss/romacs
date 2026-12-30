@@ -7,8 +7,8 @@
 ;; [image](PATH): the agent reads it where it is, and nothing is copied.
 ;; The chat (romacs-agent-log.el) shows a sent message's image link as its
 ;; file's name, and its image under the text.  The composer shows a link as
-;; its chip's number, by an overlay (its text stays the user's alone, and
-;; is sent as typed).
+;; its chip's number, or another file's as its name, by an overlay (its text
+;; stays the user's alone, and is sent as typed).
 ;;
 ;; An image is drawn as rows of slices, a line tall each, so the chat
 ;; scrolls a line at a time past it; images go side by side while they
@@ -25,6 +25,8 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-fit)
 (require 'romacs-agent-log-quote)
+(require 'romacs-icons)
+(require 'romacs-truncate)
 
 (declare-function romacs-markdown--fontify "crates/romacs-vm/src/prims/markdown.rs"
                   (beg end faces &optional from hide-links))
@@ -46,8 +48,7 @@ attachment's chip.")
 in it escaped by a backslash, so `a[0 [image](x.png)' links `image' only.")
 
 (defconst romacs-agent-log-images-regexp
-  (let ((type "\\.[a-zA-Z0-9]+"))
-    (concat "\\[\\(?:\\\\.\\|[^][\\\n]\\)*\\](\\(?:<\\([^<>\n]+" type "\\)>\\|\\([^ \t\n()<>]+" type "\\)\\))"))
+  "\\[\\(?:\\\\.\\|[^][\\\n]\\)*\\](\\(?:<\\([^<>\n]+\\)>\\|\\([^ \t\n()<>]+\\)\\))"
   "A candidate Markdown file link: its target in group 1, written in
 angle brackets, or else in group 2.  Its label is as
 `romacs-agent-log-images-label-regexp' reads it.")
@@ -65,6 +66,13 @@ angle brackets, or else in group 2.  Its label is as
     (format "[%s](%s)"
             (if (string-match-p "\\.\\(?:png\\|jpe?g\\|webp\\|gif\\)\\'" (downcase file)) "image" "file")
             (if (string-match-p "[ \t()<>]" file) (concat "<" file ">") file))))
+
+(defun romacs-agent-log-images-linkable-p (file)
+  "Whether a link can hold FILE's name as it is, for whoever reads it as
+Markdown (CommonMark): an angle bracket or a line's end would end it, and a
+backslash before punctuation, or what reads as a character's entity, stands
+for something else."
+  (not (string-match-p "[<>\n\r]\\|\\\\\\(?:[!-/:-@[-`{-~]\\|\\'\\)\\|&\\(?:#[xX]?\\)?[[:alnum:]]+;" (expand-file-name file))))
 
 (defun romacs-agent-log-images--code (text)
   "Where TEXT holds code, as Romacs's Markdown parses it (CommonMark):
@@ -89,14 +97,12 @@ backslashes before it."
     (while (and (> (- at n) 0) (eq (aref text (- at n 1)) ?\\)) (setq n (1+ n)))
     (cl-oddp n)))
 
-(defun romacs-agent-log-images-links (string &optional start end)
-  "The local media links in STRING, or in the current buffer from START to END
-when STRING is nil: (BEG END FILE) each, in order, FILE expanded.  A
-link in code (`romacs-agent-log-images--code') or after an escaping
-backslash is text, not a link."
+(defun romacs-agent-log-images--local-links (text wanted-p)
+  "The links in TEXT to files here: (BEG END FILE) each, in order, FILE as
+written and one that WANTED-P, called with the link's text too.  A link in code
+\(`romacs-agent-log-images--code') or after an escaping backslash is text,
+not a link."
   (let* ((case-fold-search nil) (links nil)
-         (text (or string (buffer-substring-no-properties start end)))
-         (offset (if string 0 start))
          ;; Parsed only when a link may be there: most text has none.
          (code (and (string-search "](" text) (romacs-agent-log-images--code text)))
          (at 0))
@@ -111,11 +117,30 @@ backslash is text, not a link."
           (when (and (not (romacs-agent-log-images--escaped-p text beg))
                      (not (and code (< (caar code) end)))
                      (not (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" file))
-                     (or (member (downcase (or (file-name-extension file) "")) '("png" "jpg" "jpeg" "webp" "gif"))
-                         (romacs-media-preview-file-p file))
+                     (funcall wanted-p file (substring text beg end))
                      (not (file-remote-p (expand-file-name file))))
-            (push (list (+ offset beg) (+ offset end) (expand-file-name file)) links)))))
+            (push (list beg end file) links)))))
     (nreverse links)))
+
+(defun romacs-agent-log-images--media-p (file &optional _link)
+  "Whether FILE's name is an image's, a sound's or a film's."
+  (or (member (downcase (or (file-name-extension file) "")) '("png" "jpg" "jpeg" "webp" "gif"))
+      (romacs-media-preview-file-p file)))
+
+(defun romacs-agent-log-images--plain-p (file link)
+  "Whether LINK, a link to FILE, is as `romacs-agent-log-images-link' writes
+one to a file that is no media."
+  (and (string-prefix-p "[file](" link) (file-name-absolute-p file) (not (romacs-agent-log-images--media-p file))))
+
+(defun romacs-agent-log-images-links (string &optional start end plain)
+  "The local media links in STRING, or in the current buffer from START to END
+when STRING is nil: (BEG END FILE) each, in order, FILE expanded.  With PLAIN,
+the links to other files instead (`romacs-agent-log-images--plain-p')."
+  (let ((offset (if string 0 start)))
+    (mapcar (pcase-lambda (`(,beg ,end ,file)) (list (+ offset beg) (+ offset end) (expand-file-name file)))
+            (romacs-agent-log-images--local-links
+             (or string (buffer-substring-no-properties start end))
+             (if plain #'romacs-agent-log-images--plain-p #'romacs-agent-log-images--media-p)))))
 
 (defun romacs-agent-log-images--width (columns)
   "The pixels images are laid out in, inside a message's box in a chat of
@@ -152,11 +177,12 @@ above its first and below its last."
                                     'display `((slice 0 ,(* row line) ,w ,line) ,spec)))
             (number-sequence 0 (1- rows)))))
 
-(defun romacs-agent-log-images--label (name &optional face)
-  "What an image link shows in place of its text: NAME after the image
-glyph, one word, so that a line never breaks between them, in FACE.
-The chat and its composer show the no-break space plain."
-  (propertize (concat (romacs-agent-glyph 'image) "\u00a0" name) 'face (or face 'romacs-agent-log-image-link)))
+(defun romacs-agent-log-images--label (name &optional face icon)
+  "What an image link shows in place of its text: NAME after ICON, by
+default the image glyph, one word, so that a line never breaks between
+them, in FACE.  The chat and its composer show the no-break space plain."
+  (propertize (concat (or icon (romacs-agent-glyph 'image)) "\u00a0" (string-replace " " "\u00a0" name))
+              'face (or face 'romacs-agent-log-image-link)))
 
 (defun romacs-agent-log-images--pack (images width)
   "IMAGES, (W ROWS FILE) each, in groups side by side within WIDTH, nil
@@ -239,7 +265,8 @@ the message's still, for a copy or a search."
 ;;; The composer
 
 (defvar-local romacs-agent-log-images--composer nil
-  "Overlays for the composer's image links, in order.")
+  "Overlays for the composer's links shown as marks, those with a number
+first, each in order.")
 
 (defun romacs-agent-log-images--mark-box (lit)
   "The box a composer's mark stands on, a selection's when LIT."
@@ -254,22 +281,34 @@ starts, holds for."
       (unless (equal box (overlay-get overlay 'romacs-block))
         (overlay-put overlay 'romacs-block box)
         (overlay-put overlay 'display
-                     (romacs-agent-log-images--mark-text (overlay-get overlay 'romacs-agent-log-number) lit))))))
+                     (romacs-agent-log-images--mark-text (overlay-get overlay 'romacs-agent-log-number) lit
+                                                         (overlay-get overlay 'romacs-agent-log-image)))))))
 
-(defun romacs-agent-log-images--mark-text (number &optional lit)
-  "What the composer shows for its image link NUMBER, a column on each side
-of it in its box: the cursor stands in the first.  LIT is that box's."
-  (concat "\u00a0" (romacs-agent-log-images--label (number-to-string number)
-                                         (if lit 'romacs-input-mark-ink 'romacs-input-key)) "\u00a0"))
+(defun romacs-agent-log-images--file-icon (file)
+  "The icon before FILE's name in the composer, without its own colour."
+  (substring-no-properties
+   (or (if (file-directory-p file) (romacs-icons-for-directory file) (romacs-icons-for-file file))
+       (romacs-agent-glyph 'attachment))))
+
+(defun romacs-agent-log-images--mark-text (number &optional lit file)
+  "What the composer shows for its image link NUMBER, or without one for its
+link to FILE, whose name it is.  In its box is a column on each side of it:
+the cursor stands in the first.  LIT is that box's."
+  (let ((face (if lit 'romacs-input-mark-ink 'romacs-input-key)))
+    (concat "\u00a0" (if number (romacs-agent-log-images--label (number-to-string number) face)
+                       (romacs-agent-log-images--label (romacs-truncate-middle (file-name-nondirectory (directory-file-name file)) 32)
+                                                       face (romacs-agent-log-images--file-icon file)))
+            "\u00a0")))
 
 (defun romacs-agent-log-images--mark-overlay (mark)
-  "An overlay showing MARK's link, (BEG END FILE NUMBER), as its number."
+  "An overlay showing MARK's link, (BEG END FILE NUMBER), as its number, or
+as its file's name without one."
   (pcase-let* ((`(,beg ,end ,file ,number) mark)
                (overlay (make-overlay beg end nil t nil)))
     (overlay-put overlay 'evaporate t)
     (overlay-put overlay 'romacs-agent-log-image file)
     (overlay-put overlay 'romacs-agent-log-number number)
-    (overlay-put overlay 'display (romacs-agent-log-images--mark-text number))
+    (overlay-put overlay 'display (romacs-agent-log-images--mark-text number nil file))
     (overlay-put overlay 'romacs-block (romacs-agent-log-images--mark-box nil))
     (overlay-put overlay 'help-echo file)
     overlay))
@@ -280,12 +319,14 @@ of it in its box: the cursor stands in the first.  LIT is that box's."
         (overlay-get overlay 'romacs-agent-log-image) (overlay-get overlay 'romacs-agent-log-number)))
 
 (defun romacs-agent-log-images-composer (marks)
-  "Show the composer's image links as MARKS, (BEG END FILE NUMBER) each:
-its number, the tray's chip of FILE having the same.  Overlays that say
-so already stay."
+  "Show the composer's links as MARKS, (BEG END FILE NUMBER) each: an
+image's as its number, the tray's chip of FILE having the same, any other
+file's, NUMBER nil, as its name.  Overlays that say so already stay.
+Return non-nil when there was another to show."
   (unless (equal marks (mapcar #'romacs-agent-log-images--overlay-mark romacs-agent-log-images--composer))
     (mapc #'delete-overlay romacs-agent-log-images--composer)
-    (setq romacs-agent-log-images--composer (mapcar #'romacs-agent-log-images--mark-overlay marks))))
+    (setq romacs-agent-log-images--composer (mapcar #'romacs-agent-log-images--mark-overlay marks))
+    t))
 
 (provide 'romacs-agent-log-images)
 ;;; romacs-agent-log-images.el ends here

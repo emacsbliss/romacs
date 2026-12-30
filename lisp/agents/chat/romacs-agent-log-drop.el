@@ -13,6 +13,7 @@
 (require 'dnd)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-draft)
+(require 'romacs-agent-log-images)
 
 (declare-function romacs-drop-names "romacs-drop" (paths))
 (declare-function romacs-drop-tell "romacs-drop" (why))
@@ -29,18 +30,15 @@
          (substitute-command-keys
           "This agent runs on another computer, without these files: \\[romacs-agent-chat-attach] links one by name"))))
 
-(defun romacs-agent-log-drop--links-p (path)
-  "Whether a link can name PATH: its brackets hold no bracket or line's end."
-  (not (string-match-p "[<>\n\r]" path)))
-
 (defun romacs-agent-log-drop (uris _action)
   "Link the files of URIS at the end of this chat's draft, as one edit."
   (when-let* ((why (romacs-agent-log-drop--refusal))) (user-error "%s" why))
-  (let* ((paths (delq nil (mapcar (lambda (uri) (dnd-get-local-file-name uri t)) uris)))
-         (good (seq-filter #'romacs-agent-log-drop--links-p paths)))
-    (when good (romacs-agent-log--link-files good))
-    (when-let* ((bad (seq-difference paths good)))
-      (romacs-drop-tell (concat "A link cannot hold < or > or a line's end in a name: " (romacs-drop-names bad))))
+  (let (good bad)
+    (dolist (uri uris)
+      (when-let* ((file (dnd-get-local-file-name uri t)))
+        (if (romacs-agent-log-images-linkable-p file) (push file good) (push file bad))))
+    (when good (romacs-agent-log--link-files (nreverse good)))
+    (when bad (romacs-drop-tell (concat "A link cannot hold these names as they are: " (romacs-drop-names (nreverse bad)))))
     'copy))
 
 (put 'romacs-agent-log-drop 'dnd-multiple-handler t)

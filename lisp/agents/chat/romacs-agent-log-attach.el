@@ -106,6 +106,12 @@ text carries."
                     (get-text-property beg romacs-agent-log-attach--id))))
           (romacs-agent-log-images-links nil romacs-agent-log--input (point-max))))
 
+(defun romacs-agent-log-attach--files ()
+  "The marks of the composer's links to files that are no attachments."
+  ;; Few drafts have one, and the links are parsed for them once more.
+  (when (string-search "[file](" (buffer-substring-no-properties romacs-agent-log--input (point-max)))
+    (romacs-agent-log-images-links nil romacs-agent-log--input (point-max) t)))
+
 (declare-function romacs-agent-log-links-local-file "romacs-agent-log-links" (pos))
 
 (defun romacs-agent-log-attach-view ()
@@ -134,12 +140,13 @@ text carries."
 ;;;; Reading: the draft's links as chips
 
 (defun romacs-agent-log-attach-sync ()
-  "Show the composer's links as numbered marks and tray chips.
-The draft's characters stay as written, and each chip marks its link."
+  "Show the composer's image links as numbered marks and tray chips, and
+those to other files as marks alone.  The draft's characters stay as
+written, and each chip marks its link."
   (setq romacs-agent-log-attach--dirty nil)
   (when (markerp romacs-agent-log--input)
     (let ((old (mapcar (lambda (item) (cons (plist-get item :id) item)) romacs-attach-items))
-          (seen nil) (items nil) (marks nil) (number 0))
+          (seen nil) (items nil) (marks nil) (number 0) (marked nil))
       (pcase-dolist (`(,beg ,end ,file ,caption ,_ ,_ ,id) (romacs-agent-log-attach--links))
         (let* ((kept (and id (not (member id seen)) (cdr (assoc id old))))
                (item (if (and kept (equal (plist-get kept :path) file))
@@ -155,10 +162,11 @@ The draft's characters stay as written, and each chip marks its link."
               (push (list beg end file number) marks))
             (unless (equal id (plist-get item :id))
               (romacs-agent-log-attach--mark beg end (plist-get item :id))))))
-      (romacs-agent-log-images-composer (nreverse marks))
-      (setq items (nreverse items)
+      (setq marked (romacs-agent-log-images-composer (append (nreverse marks) (romacs-agent-log-attach--files)))
+            items (nreverse items)
             romacs-agent-log-attach--shown (mapcar (lambda (item) (cons (plist-get item :id) (plist-get item :caption))) items))
-      (unless (equal items romacs-attach-items)
+      ;; A mark is shorter than its link: the composer is fitted to it too.
+      (when (or marked (not (equal items romacs-attach-items)))
         (let ((romacs-agent-log-attach--reading t))
           (romacs-attach-set-items items))))))
 

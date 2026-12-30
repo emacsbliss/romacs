@@ -12,6 +12,7 @@
   (require 'romacs-agent-log)
   (require 'romacs-agent-menu))
 (require 'romacs-drop)
+(require 'romacs-markdown-links)
 
 (defmacro romacs-agent-log-drop-tests--with (harness floating &rest body)
   "BODY in the selected window's chat of a HARNESS session, its draft
@@ -75,14 +76,17 @@ composer opened, `sent' the texts submitted and `told' what the user was."
           (should (equal (romacs-drop--says (selected-window) '("/a" "/b") 2 0) '(agent-attachment "Attach 2 files" "your draft")))
           (romacs-agent-log-drop-tests--drop dir "a.png" "b (1).txt" "μ%20.png")
           (let ((links (format "[image](%1$sa.png) [file](<%1$sb (1).txt>) [image](%1$sμ%%20.png)" dir)))
-            (should (equal (romacs-agent-log--draft-raw) (concat "Compare " links)))
+            (should (equal (romacs-agent-log--draft-raw) (concat "Compare " links " ")))
             (should (equal opened (if floating 1 0)))
             (should-not (or sent told))
             (with-current-buffer (romacs-agent-log--draft-buffer)
-              (romacs-agent-log-attach-sync)
-              ;; Only an image is a chip.
+              ;; At once: never the links as they are written.  Only an image
+              ;; is in the tray, the other is its name in the text.
               (should (equal (mapcar (lambda (item) (file-name-nondirectory (plist-get item :path))) romacs-attach-items)
                              '("a.png" "μ%20.png")))
+              (goto-char (point-min))
+              (search-forward "[file]")
+              (should (string-match-p "\\`\u00a0[^ ]+\u00a0b\u00a0(1)\\.txt\u00a0\\'" (get-char-property (point) 'display)))
               (let ((last-command nil) (this-command 'undo) (inhibit-message t)) (undo)))
             (should (equal (romacs-agent-log--draft-raw) "Compare"))
             (romacs-agent-log-drop-tests--drop dir "a.png")
@@ -125,16 +129,43 @@ composer opened, `sent' the texts submitted and `told' what the user was."
         (should (equal sent '("mine")))
         (romacs-agent-log--sending-ended)
         (romacs-agent-log-drop-tests--drop dir "a.png")
-        (should (equal (romacs-agent-log--draft-raw) (format "mine [image](%sa.png)" dir)))))))
+        (should (equal (romacs-agent-log--draft-raw) (format "mine [image](%sa.png) " dir)))))))
 
 (ert-deftest romacs-agent-log-drop-links-no-name-a-link-cannot-hold ()
   "The rest is linked, the user told, and an empty draft stays unopened."
   (romacs-agent-log-drop-tests--with 'claude t
-    (romacs-agent-log-drop-tests--drop dir "<b>.png" "two\nlines")
+    (romacs-agent-log-drop-tests--drop dir "<b>.png" "two\nlines" "a\\_b.txt" "end\\")
     (should (equal (list (romacs-agent-log--draft-raw) opened (length told)) '("" 0 1)))
     (romacs-agent-log-drop-tests--drop dir "a>.txt" "[c].png")
-    (should (equal (romacs-agent-log--draft-raw) (format "[image](%s[c].png)" dir)))
-    (should (string-search "a>.txt" (car told)))))
+    (should (equal (romacs-agent-log--draft-raw) (format "[image](%s[c].png) " dir)))
+    (should (string-search "a>.txt" (car told)))
+    (should-error (romacs-agent-log--link-files (list (concat dir "end\\"))) :type 'user-error)
+    (should (equal (romacs-agent-log--draft-raw) (format "[image](%s[c].png) " dir)))))
+
+(ert-deftest romacs-agent-log-drop-links-read-back-as-the-files ()
+  "The link of each name it takes is, to who reads it as Markdown, a link to
+that very name.  Defect: `a\\_b' was read as `a_b' and `end\\' as no link."
+  (let ((reads (lambda (file)
+                 (equal (nth 3 (car (romacs-markdown-links-in-string (concat "see " (romacs-agent-log-images-link file) " there")))) file))))
+    (dolist (name '("plain.txt" "a b.txt" "a(b.txt" "a)b (1).txt" "a#b.txt" "αρχείο.txt" "μ%20.txt" "[c].txt" "a&b.txt"
+                    "a\\b.txt" "a\\ b" "a*b_c`d.txt" "\\_x" "end\\" "a\\)" "a\\\\b" "a&amp;b" "a&#35;b"))
+      (ert-info (name)
+        (should (eq (romacs-agent-log-images-linkable-p (concat "/d/" name)) (funcall reads (concat "/d/" name))))))
+    (should (funcall reads "/d/a\\b.txt"))
+    (should-not (funcall reads "/d/\\_x"))))
+
+(ert-deftest romacs-agent-log-drop-changes-no-draft-that-is-sent-meanwhile ()
+  "Another turn sends it while the names of the files are looked up."
+  (dolist (floating '(t nil))
+    (romacs-agent-log-drop-tests--with 'claude floating
+      (romacs-agent-log-drop-tests--type "mine")
+      (let* ((draft (romacs-agent-log--draft-buffer)) (link (symbol-function 'romacs-agent-log-images-link))
+             (state (lambda () (with-current-buffer draft (list (buffer-string) (point) buffer-undo-list)))) (before (funcall state)))
+        (cl-letf (((symbol-function 'romacs-agent-log-images-link)
+                   (lambda (file) (with-current-buffer chat (setq romacs-agent-log--sending "id")) (funcall link file))))
+          (should-error (romacs-agent-log--link-files (list (concat dir "a.png"))) :type 'user-error))
+        (should (equal (funcall state) before))
+        (should (= opened 0))))))
 
 (ert-deftest romacs-agent-log-drop-leaves-the-cursor-where-one-writes ()
   "Amid the draft it stays, in a composer's window, which the drop does not
@@ -164,6 +195,6 @@ after the links, to write on there."
     (let ((shown (buffer-string)))
       (romacs-agent-log-drop-tests--drop dir "a.png")
       (should (equal (buffer-string) shown)))
-    (should (equal (romacs-agent-log--draft-raw) (format "mine [image](%sa.png)" dir)))))
+    (should (equal (romacs-agent-log--draft-raw) (format "mine [image](%sa.png) " dir)))))
 
 ;;; romacs-agent-log-drop-tests.el ends here

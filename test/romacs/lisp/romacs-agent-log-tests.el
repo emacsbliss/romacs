@@ -1103,7 +1103,7 @@ whether that is the chat's end."
         (romacs-agent-chat-rollback))
       (should (equal asked 4)))
     (romacs-agent-log--link-files '("/tmp/shot one.png"))
-    (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max)) "[image](</tmp/shot one.png>)"))))
+    (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max)) "[image](</tmp/shot one.png>) "))))
 
 (ert-deftest romacs-agent-log-prompt-motion-lands-on-its-turn ()
   ;; Prompt motion lands on a prompt's first character, its leading blank
@@ -2094,7 +2094,7 @@ none when dropped.")
                    (romacs-agent--draft-written (romacs-agent-item-id item))
                    item)))
         (call-interactively (keymap-lookup romacs-agent-log-mode-map "C-c C-a"))
-        (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max)) "[file](/tmp/notes.org)"))
+        (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max)) "[file](/tmp/notes.org) "))
         (goto-char (point-min))
         (call-interactively (keymap-lookup romacs-agent-log-mode-map "C-c C-s"))
         (should (equal sent "[file](/tmp/notes.org)"))

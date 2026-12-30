@@ -13,6 +13,7 @@
 (require 'subr-x)
 (require 'romacs-agent-composer)
 (require 'romacs-agent-log-ahead)
+(require 'romacs-agent-log-attach)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-images)
@@ -57,23 +58,36 @@ stealing focus if the user switched away)."
         ('hide (romacs-agent-composer-hide chat nil))))
     result))
 
+(defun romacs-agent-log--insert-links (links)
+  "Insert LINKS and a space at the end of this draft, one edit to undo.
+A cursor amid the draft stays where it is, any other goes after them."
+  (save-restriction
+    (widen)
+    (let* ((end (point-max)) (amid (and (<= romacs-agent-log--input (point)) (< (point) end) (point)))
+           (windows (seq-filter (lambda (window) (= (window-point window) end)) (get-buffer-window-list nil nil t))))
+      (undo-boundary)
+      (goto-char end)
+      (unless (or (= end romacs-agent-log--input) (memq (char-before) '(?\s ?\n))) (insert " "))
+      (insert links " ")
+      (undo-boundary)
+      (dolist (window windows) (set-window-point window (point-max)))
+      (when amid (goto-char amid))
+      ;; Not a moment later: they are never shown as written.
+      (romacs-agent-log-attach-sync))))
+
 (defun romacs-agent-log--link-files (files)
-  "Link FILES at the end of this chat's draft, one edit to undo, and open it.
-A cursor amid the draft stays where it is, any other goes after the links."
-  (romacs-agent-log--edit-draft
-   (lambda ()
-     (save-restriction
-       (widen)
-       (let* ((end (point-max)) (amid (and (<= romacs-agent-log--input (point)) (< (point) end) (point)))
-              (windows (seq-filter (lambda (window) (= (window-point window) end)) (get-buffer-window-list nil nil t))))
-         (undo-boundary)
-         (goto-char end)
-         (unless (or (= end romacs-agent-log--input) (memq (char-before) '(?\s ?\n))) (insert " "))
-         (insert (mapconcat #'romacs-agent-log-images-link files " "))
-         (undo-boundary)
-         (dolist (window windows) (set-window-point window (point-max)))
-         (when amid (goto-char amid)))))
-   :show 'open))
+  "Link FILES at the end of this chat's draft (`romacs-agent-log--insert-links')
+and open it."
+  (when-let* ((bad (seq-find (lambda (file) (not (romacs-agent-log-images-linkable-p file))) files)))
+    (user-error "A link cannot hold this name: %s" (file-name-nondirectory bad)))
+  (let ((chat (current-buffer)) (links (mapconcat #'romacs-agent-log-images-link files " ")))
+    (romacs-agent-log--edit-draft
+     (lambda ()
+       ;; Another turn may have sent the draft since the files were asked for.
+       (when (buffer-local-value 'romacs-agent-log--sending chat)
+         (user-error "Your message is being sent: attach the files again after it"))
+       (romacs-agent-log--insert-links links))
+     :show 'open)))
 
 (defun romacs-agent-log--draft-text ()
   "Untrimmed composer text of this chat, wherever its composer lives, with
