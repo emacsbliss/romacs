@@ -245,8 +245,8 @@ tall portrait (200x1200)."
      (cl-letf (((symbol-function 'find-file) (lambda (&rest _) (setq opened t))))
        (should-error (gnosis-lecture-open (gnosis-lecture--path pdf 4))
                      :type 'gnosis-lecture-error)
-       (should-error (gnosis-lecture-open (format "docview:%s::4" pdf))
-                     :type 'gnosis-lecture-error)
+       (let ((source (car (gnosis-lecture-sources (format "[[docview:%s::4]]" pdf)))))
+         (should-error (gnosis-lecture-open (cddr source)) :type 'gnosis-lecture-error))
        (should-not opened)))))
 
 (ert-deftest gnosis-lecture-sources-bridges-docview-and-pdfview-links ()

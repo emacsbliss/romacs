@@ -34,18 +34,19 @@
       (delete-directory dir t))))
 
 (ert-deftest romacs-markdown-study-links-scheme-handlers ()
-  "`id:', `library:', `gnosis-lecture:', `gnosis-model:', and custom handlers dispatch without `browse-url'."
+  "`id:', `library:', `gnosis-lecture:', and `gnosis-model:' dispatch without `browse-url'."
   (require 'library)
   (let (calls browsed)
     (cl-letf (((symbol-function 'browse-url)
                (lambda (url &rest _) (push url browsed)))
-              ((symbol-function 'gnosis-nodes-path) (lambda (_id) "heme.org"))
+              ((symbol-function 'romacs-link-note-file) (lambda (_id) "heme.org"))
               ((symbol-function 'gnosis-nodes-goto-id)
                (lambda (id) (push (list 'id id) calls)))
               ((symbol-function 'library-open)
                (lambda (id fields &rest _) (push (list 'cite id fields) calls)))
               ((symbol-function 'gnosis-lecture-open)
                (lambda (rest &rest _) (push (list 'lecture rest) calls)))
+              ((symbol-function 'gnosis-model-explore--buffer) (lambda (_) (current-buffer)))
               ((symbol-function 'gnosis-model-explore-open)
                (lambda (resource &rest plist) (push (list 'model resource plist) calls))))
       (romacs-markdown-open-link "id:node-heme-1")
@@ -54,26 +55,34 @@
       (romacs-markdown-open-link "library:book::page=15")
       (romacs-markdown-open-link "gnosis-lecture:13:%2Ftmp%2Fslides.pdf")
       (romacs-markdown-open-link "gnosis-model:abc123/scene.json#left-ventricle")
+      (romacs-markdown-open-link "gnosis-model:abc123/scene.json?target=apex")
+      (let ((dir (make-temp-file "md-scheme" t)))
+        (unwind-protect
+            (progn
+              (write-region "text" nil (expand-file-name "library" dir) nil 'silent)
+              (romacs-markdown-open-link "library:12" dir)
+              (should-not (romacs-markdown-local-file "library:12" dir)))
+          (delete-directory dir t)))
       (should-not browsed)
       (should (equal (nreverse calls)
                      '((id "node-heme-1")
                        (cite "book" "page=15")
                        (lecture "13:%2Ftmp%2Fslides.pdf")
-                       (model "abc123/scene.json" (:highlight ("left-ventricle"))))))))
-  ;; Custom scheme registered via `romacs-markdown-register-link-handler'.
-  (let ((romacs-markdown-link-handlers (copy-alist romacs-markdown-link-handlers))
-        seen)
-    (romacs-markdown-register-link-handler "study-custom" (lambda (rest other) (setq seen (list rest other))))
-    (romacs-markdown-open-link "study-custom:payload" nil t)
-    (should (equal seen '("payload" t)))))
+                       (model "abc123/scene.json" (:highlight ("left-ventricle")))
+                       (model "abc123/scene.json" (:highlight ("apex")))
+                       (cite "12" nil)))))))
 
 (ert-deftest romacs-markdown-study-links-id-falls-back-to-org-id ()
   "`id:' links fall back to `org-id-open' when not indexed in Gnosis."
-  (let (opened)
-    (cl-letf (((symbol-function 'gnosis-nodes-path) #'ignore)
-              ((symbol-function 'org-id-open) (lambda (id _) (setq opened id))))
-      (romacs-markdown-open-link "id:plain-org-id")
-      (should (equal opened "plain-org-id")))))
+  (let* ((gnosis-dir (make-temp-file "md-empty-" t)) (gnosis-nodes-dir gnosis-dir)
+         (gnosis-db nil) opened)
+    (unwind-protect
+        (cl-letf (((symbol-function 'org-id-open) (lambda (id _) (setq opened id))))
+          (romacs-markdown-open-link "id:plain-org-id")
+          (should (equal opened "plain-org-id"))
+          (should-not (file-exists-p (expand-file-name "gnosis.db" gnosis-dir))))
+      (when gnosis-db (gnosis-sqlite-close gnosis-db))
+      (delete-directory gnosis-dir t))))
 
 (ert-deftest romacs-markdown-study-links-other-window-preserves-chat-window ()
   "Opening `file.pdf#page=N' with OTHER-WINDOW in a 2-window layout keeps chat in window 1."

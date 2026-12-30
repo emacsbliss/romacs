@@ -328,8 +328,8 @@
              (gnosis-review-editing-p nil)
              (gnosis-nodes-dir gnosis-dir)
              (org-id-track-globally nil)
-             (context (if (eq source-kind 'standalone) ""
-                        "[[id:source][Source]]"))
+             (context (concat (unless (eq source-kind 'standalone) "[[id:source][Source]]")
+                              (unless (eq source-kind 'unindexed) "[[library:missing::page=3]]")))
              (id (gnosis-test--add-basic-thema "Original wording" "Answer"
                                                '("needs_work") context))
              (file (expand-file-name "source.org" gnosis-dir))
@@ -352,7 +352,7 @@
           (goto-char (point-min))
           (should (equal id (tabulated-list-get-id)))
           (let ((repair (current-buffer)))
-            (unless (eq source-kind 'linked)
+            (when (eq source-kind 'unindexed)
               (should (equal '(user-error "No indexed source for this thema")
                              (should-error
                               (call-interactively (key-binding (kbd "v")))

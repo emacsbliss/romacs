@@ -27,6 +27,7 @@
 ;;; Code:
 
 (require 'gnosis-dashboard-rows)
+(require 'gnosis-links)
 (require 'gnosis-dashboard-themata)
 
 (declare-function gnosis-review-count-due "gnosis-review" (&optional scope tags))
@@ -84,22 +85,28 @@ Reset dashboard navigation history before opening these views."
 (defun gnosis-dashboard-get-themata-links (node-id)
   "Return list of thema IDs that link to NODE-ID.
 Queries the thema-links table where dest = NODE-ID."
-  (gnosis-select 'source 'thema-links `(= dest ,node-id) t))
+  (when node-id (gnosis-select 'source 'thema-links `(= dest ,(romacs-link-node-key node-id)) t)))
 
 (defun gnosis-dashboard-get-backlink-ids (node-id)
   "Return list of node IDs that link to NODE-ID (backlinks)."
-  (gnosis-select 'source 'node-links `(= dest ,node-id) t))
+  (when node-id (gnosis-select 'source 'node-links `(= dest ,(romacs-link-node-key node-id)) t)))
 
 (defun gnosis-dashboard-get-forward-link-ids (node-id)
   "Return list of node IDs that NODE-ID links to (forward links)."
-  (gnosis-select 'dest 'node-links `(= source ,node-id) t))
+  (let ((ids (delq nil (mapcar #'romacs-link-node-id
+                               (gnosis-select 'dest 'node-links `(= source ,node-id) t)))))
+    (when ids
+      (delete-dups (append (gnosis-select 'id 'nodes `(in id ,(vconcat ids)) t)
+                           (gnosis-select 'id 'journal `(in id ,(vconcat ids)) t))))))
 
 (defconst gnosis-dashboard-nodes--from
-  "(SELECT n.id, n.title AS label,
-           (SELECT count(*) FROM node_links WHERE source=n.id) AS links,
-           (SELECT count(*) FROM node_links WHERE dest=n.id) AS backlinks,
-           (SELECT count(*) FROM thema_links WHERE dest=n.id) AS themata
-      FROM nodes n)"
+  (format "(SELECT n.id, n.title AS label,
+            (SELECT count(*) FROM node_links WHERE source=n.id AND %s) AS links,
+            (SELECT count(*) FROM node_links WHERE dest=%s) AS backlinks,
+            (SELECT count(*) FROM thema_links WHERE dest=%s) AS themata
+       FROM nodes n)"
+          gnosis-links-note-sql
+          (gnosis-links-node-key-sql "n.id") (gnosis-links-node-key-sql "n.id"))
   "Count each relationship independently, including nodes with none.")
 
 (defconst gnosis-dashboard-nodes--counts
@@ -168,7 +175,7 @@ Isolated nodes have no backlinks, no forward links, and no themata links."
    (mapcar #'car (gnosis-sqlite-select
                   (gnosis--ensure-db)
                   (concat "SELECT id FROM " gnosis-dashboard-nodes--from
-                          " WHERE links=0 AND backlinks=0 AND themata=0")))
+                          " WHERE backlinks=0 AND themata=0 AND links=0")))
    "No isolated nodes found"))
 
 (defun gnosis-dashboard-nodes--titled (query nodes)
@@ -272,11 +279,7 @@ Only searches within currently displayed nodes."
   "Show nodes linked to today's due themata."
   (interactive)
   (let* ((due-thema-ids (gnosis-review-get-due-themata))
-         (node-ids (when due-thema-ids
-                     (cl-remove-duplicates
-                      (gnosis-select 'dest 'thema-links
-                                     `(in source ,(vconcat due-thema-ids)) t)
-                      :test #'equal))))
+         (node-ids (gnosis-linked-node-ids due-thema-ids)))
     (gnosis-dashboard-nodes--show-results node-ids "No nodes linked to due themata")))
 
 (defun gnosis-dashboard-nodes-back ()

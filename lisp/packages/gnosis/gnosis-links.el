@@ -32,21 +32,22 @@
 (require 'gnosis-org)
 (require 'gnosis-sqlite)
 
+(defvar library-database)
+
 ;; Runtime dependencies from gnosis.el (loaded before interactive use)
 (declare-function gnosis-completing-read "gnosis")
 (declare-function gnosis-collect-thema-ids "gnosis")
 (declare-function gnosis-nodes--completion-candidates "gnosis-nodes")
 (declare-function gnosis-nodes-refresh "gnosis-nodes-index" ())
 
-(declare-function library-item "library-store" (id-or-path))
-
 (defun gnosis-source-backlinks (id)
   "Return the nodes and themata citing Library ID and up to three note titles.
 A preview alone must never initialize a Gnosis database."
   (when (and id (gnosis-sqlite-live-p gnosis-db))
     (condition-case err
-        (let ((nodes (gnosis-select 'source 'node-links `(= dest ,id) t))
-              (themata (gnosis-select 'source 'thema-links `(= dest ,id) t)))
+        (let* ((key (romacs-link-key "library" id))
+               (nodes (gnosis-select 'source 'node-links `(= dest ,key) t))
+               (themata (gnosis-select 'source 'thema-links `(= dest ,key) t)))
           (when (or nodes themata)
             (list :nodes nodes :themata themata
                   :titles (and nodes
@@ -58,33 +59,20 @@ A preview alone must never initialize a Gnosis database."
 
 (add-hook 'library-backlinks-functions #'gnosis-source-backlinks)
 
-;;; Link extraction
-
-(defconst gnosis-links--id-link-regexp
-  (concat "\\[\\[\\(?:id:\\([^]\n]+\\)"
-          "\\|library:\\([^]\n]+\\)\\)"
-          "\\]\\(?:\\[\\|\\]\\)")
-  "Regexp matching a bracketed ID link or a library source citation.
-Group 1 is an ID link's target, group 2 a citation's full path.")
-
-(defun gnosis-links--matched-item (text)
-  "Return the item ID of a `gnosis-links--id-link-regexp' match in TEXT."
-  (when-let* ((path (match-string 2 text)))
-    (car (gnosis-org-library-link "library" path))))
-
-(defun gnosis-extract-id-links (input &optional start)
-  "Extract bracketed Org ID link targets from INPUT in order.
-Handle links with or without descriptions.  A `library' link
-yields its library source ID, its fields left out.  START is the
-optional zero-based search starting position."
-  (let ((start (or start 0)) ids)
-    (while (string-match gnosis-links--id-link-regexp input start)
-      (setq start (match-end 0))
-      (when-let* ((id (or (match-string 1 input) (gnosis-links--matched-item input))))
-        (push id ids)))
-    (nreverse ids)))
-
 ;;; Node graph selection
+
+(defun gnosis-links-node-key-sql (id)
+  "SQL for the destination key of printed node ID, as in `romacs-link-key'."
+  (format "CASE WHEN instr(%s, ':')>0 AND lower(substr(%s,2,instr(%s,':')-2)) IN (%s)
+                THEN '\"id:' || substr(%s,2) ELSE %s END"
+          id id id (mapconcat (lambda (type) (format "'%s'" type)) romacs-link-prefixes ",") id id))
+
+(defun gnosis-linked-node-ids (themata)
+  "Return the distinct node IDs cited by THEMATA."
+  (when themata
+    (delete-dups
+     (delq nil (mapcar #'romacs-link-node-id
+                       (gnosis-select 'dest 'thema-links `(in source ,(vconcat themata)) t))))))
 
 (defun gnosis-collect-nodes-at-depth (node-id &optional fwd-depth back-depth)
   "Collect node IDs reachable from NODE-ID within depth limits.
@@ -106,11 +94,12 @@ hash table's key order."
 	(let* ((qvec (vconcat queue))
 	       (neighbors (append
 			   (when (< level fwd-depth)
-			     (gnosis-select 'dest 'node-links
-					    `(in source ,qvec) t))
+			     (delq nil (mapcar #'romacs-link-node-id
+                                               (gnosis-select 'dest 'node-links
+                                                              `(in source ,qvec) t))))
 			   (when (< level back-depth)
 			     (gnosis-select 'source 'node-links
-					    `(in dest ,qvec) t))))
+					    `(in dest ,(vconcat (mapcar #'romacs-link-node-key queue))) t))))
 	       (next-queue nil))
 	  (dolist (neighbor neighbors)
 	    (unless (gethash neighbor visited)
@@ -148,7 +137,7 @@ NODE-ID is added to each updated thema's link index."
                      `(= keimenon ,(cdr update))
                      `(= id ,(car update)))
       (gnosis--insert-into
-       'thema-links `([,(car update) ,node-id]) t))))
+       'thema-links `([,(car update) ,(romacs-link-node-key node-id)]) t))))
 
 (defun gnosis--commit-bulk-link (count string)
   "Commit the bulk-link transaction for COUNT themata using STRING."
@@ -216,81 +205,82 @@ initiating context is no longer valid; its return value is ignored."
 
 ;;; Link integrity queries
 
-(defun gnosis--all-link-dests ()
-  "Return all unique dest UUIDs from thema-links table."
-  (let ((seen (make-hash-table :test 'equal)) result)
-    ;; The old deduplicator kept the last occurrence.  Reverse a private
-    ;; spine, then prepend unseen IDs to preserve that order in linear time.
-    (dolist (dest (reverse (gnosis-select 'dest 'thema-links nil t)))
-      (unless (gethash dest seen)
-        (puthash dest t seen)
-        (push dest result)))
-    result))
+(defconst gnosis-links-note-sql
+  (let ((key (gnosis-links-node-key-sql "id")))
+    (format "CASE WHEN instr(dest, ':')=0
+                  THEN dest IN (SELECT id FROM nodes) OR dest IN (SELECT id FROM journal)
+                  ELSE dest IN (SELECT %s FROM nodes UNION ALL SELECT %s FROM journal) END" key key))
+  "Membership of dest in the note index.  Plain IDs use the primary keys.")
 
 (defun gnosis--all-node-ids ()
   "Return all node IDs from both nodes and journal tables."
   (append (gnosis-select 'id 'nodes nil t)
           (gnosis-select 'id 'journal nil t)))
 
-(defun gnosis-links--item-p (id &optional items)
-  "Whether ID belongs to an item.  Cache membership in ITEMS when supplied."
-  (when (stringp id)
-    (if items
-        (let ((known (gethash id items 'unknown)))
-          (if (eq known 'unknown) (puthash id (gnosis-links--item-p id) items) known))
-      (require 'library)
-      (equal id (plist-get (library-item id) :id)))))
+(defun gnosis-links--nodes ()
+  "Snapshot node and journal membership for a link check."
+  (let ((nodes (make-hash-table :test #'equal)))
+    (dolist (id (gnosis--all-node-ids) nodes) (puthash id t nodes))))
+
+(defun gnosis-link-check (id &optional nodes)
+  "Check ID against NODES or the open index, without refreshing notes."
+  (when (or nodes (gnosis-sqlite-live-p gnosis-db))
+    (if (if nodes (gethash id nodes)
+          (gnosis-sqlite-select gnosis-db
+                                "SELECT 1 FROM nodes WHERE id=? UNION ALL SELECT 1 FROM journal WHERE id=?"
+                                (list id id)))
+        'found 'missing)))
+
+(defun gnosis-links--check (key nodes)
+  "Check KEY against NODES or its owner.  A null destination is broken."
+  (if (not (stringp key)) 'missing
+    (pcase-let* ((`(,type . ,target) (romacs-link-decode key))
+                 (check (romacs-link-operation type :check)))
+      (cond ((equal type "id") (funcall check target nodes))
+            (check (funcall check target))))))
+
+(defun gnosis-links-broken-p (key nodes items)
+  "Whether KEY is missing from NODES or its owner, caching results in ITEMS."
+  (let ((status (gethash key items 'unchecked)))
+    (eq 'missing (if (eq status 'unchecked)
+                     (puthash key (gnosis-links--check key nodes) items)
+                   status))))
 
 (defun gnosis-links--check-items (items)
-  "Refuse a cleanup if any membership in ITEMS changed at the prompt."
-  (maphash (lambda (id found)
-             (unless (eq found (gnosis-links--item-p id))
-               (user-error "Library changed; restart link maintenance")))
+  "Refuse cleanup if an external membership changed at the prompt."
+  (maphash (lambda (key status)
+             (when (and key (not (equal (car (romacs-link-decode key)) "id"))
+                        (not (eq status (gnosis-links--check key nil))))
+               (user-error "Link target changed; restart link maintenance")))
            items))
 
-(defun gnosis--orphaned-link-dests (&optional items)
-  "Return unknown thema destinations, caching Library lookups in ITEMS."
-  (let ((link-dests (gnosis--all-link-dests))
-        (node-set (make-hash-table :test 'equal)))
-    (dolist (id (gnosis--all-node-ids))
-      (puthash id t node-set))
-    (seq-remove (lambda (dest)
-                  (or (gethash dest node-set) (gnosis-links--item-p dest items)))
-                link-dests)))
+(defun gnosis-links--broken (table items)
+  "Check only links outside the note index in TABLE, caching results in ITEMS."
+  (let ((items (or items (make-hash-table :test #'equal)))
+        (absent (make-hash-table :test #'equal)))
+    (cl-loop for row in (gnosis-sqlite-select
+                         (gnosis--ensure-db)
+                         (concat "SELECT source,dest FROM " table
+                                 " WHERE dest IS NULL OR NOT " gnosis-links-note-sql))
+             when (gnosis-links-broken-p (cadr row) absent items) collect row)))
 
-(defun gnosis--orphaned-links ()
-  "Return (source dest) pairs without a destination in Gnosis or the Library."
-  (seq-remove
-   (lambda (pair) (gnosis-links--item-p (cadr pair)))
-   (gnosis-sqlite-select
-    (gnosis--ensure-db)
-    (concat "SELECT source, dest FROM thema_links AS l "
-            "WHERE NOT EXISTS (SELECT 1 FROM nodes WHERE id = l.dest) "
-            "AND NOT EXISTS (SELECT 1 FROM journal WHERE id = l.dest)"))))
+(defun gnosis--orphaned-link-dests (&optional items)
+  "Return broken card destinations, sharing checks in ITEMS."
+  (delete-dups (mapcar #'cadr (gnosis--orphaned-links items))))
+
+(defun gnosis--orphaned-links (&optional items)
+  "Return broken card links, sharing checks in ITEMS."
+  (gnosis-links--broken "thema_links" items))
 
 (defun gnosis--node-links-missing-dest (&optional items)
-  "Return unresolved node-link pairs, caching Library lookups in ITEMS."
-  (let* ((all-links (gnosis-select '[source dest]
-                                   'node-links nil))
-         (node-ids (gnosis--all-node-ids))
-         (id-set (make-hash-table :test 'equal)))
-    (dolist (id node-ids)
-      (puthash id t id-set))
-    (cl-loop for (source dest) in all-links
-             unless (or (gethash dest id-set) (gnosis-links--item-p dest items))
-             collect (list source dest))))
+  "Return broken node links, sharing checks in ITEMS."
+  (gnosis-links--broken "node_links" items))
 
 (defun gnosis--node-links-missing-source ()
   "Return node-link pairs whose source has no matching node."
-  (let* ((all-links (gnosis-select '[source dest]
-                                   'node-links nil))
-         (node-ids (gnosis--all-node-ids))
-         (id-set (make-hash-table :test 'equal)))
-    (dolist (id node-ids)
-      (puthash id t id-set))
-    (cl-loop for (source dest) in all-links
-             unless (gethash source id-set)
-             collect (list source dest))))
+  (let ((nodes (gnosis-links--nodes)))
+    (seq-remove (lambda (pair) (gethash (car pair) nodes))
+                (gnosis-select '[source dest] 'node-links))))
 
 (defun gnosis--delete-broken-node-links (broken-links)
   "Delete BROKEN-LINKS pairs from the node-links table."
@@ -308,6 +298,76 @@ initiating context is no longer valid; its return value is ignored."
    (append (gnosis-extract-id-links keimenon)
            (gnosis-extract-id-links parathema))
    :test #'equal))
+
+(defun gnosis-links--library-status (item)
+  "Check ITEM during migration, identifying an unreadable catalog."
+  (condition-case err
+      (library-link-check item)
+    (error (error "Cannot read Library %s (%s)" library-database (error-message-string err)))))
+
+(defun gnosis-links--upgrade-card (db id text)
+  "Remove superseded v13 rows for card ID in DB and return new rows from TEXT."
+  (let (keys malformed rows)
+    (dolist (link (gnosis-org-bracket-links text))
+      (if-let* ((key (romacs-link-destination link)))
+          (push key keys)
+        (pcase (romacs-link-split link)
+          (`("library" . ,path)
+           (when-let* ((item (car (library-link-parts path)))) (push item malformed))))))
+    (dolist (item (delete-dups malformed))
+      (let ((key (romacs-link-key "library" item)))
+        (unless (member key keys)
+          (dolist (dest (list item key))
+            (unless (member (romacs-link-node-key dest) keys)
+              (gnosis-sqlite-execute db "DELETE FROM thema_links WHERE source=? AND dest=?"
+                                     (list id dest)))))))
+    (dolist (key (delete-dups keys) rows)
+      (pcase (romacs-link-decode key)
+        (`("id" . ,_) nil)
+        (`("library" . ,item)
+         (let* ((pair (list id item))
+                (status (gnosis-links--library-status item))
+                (old (gnosis-sqlite-select db "SELECT 1 FROM thema_links WHERE source=? AND dest=?" pair)))
+           (when old
+             (gnosis-sqlite-execute db "DELETE FROM thema_links WHERE source=? AND dest=?" pair)
+             (when (member (romacs-link-node-key item) keys)
+               (push (list id (romacs-link-node-key item)) rows)))
+           (when (or old (not (eq status 'missing)))
+             (push (list id key) rows))))
+        (_ (push (list id key) rows))))))
+
+(defun gnosis-links--upgrade-destinations (db)
+  "Qualify v13 destinations in DB, moving longer keys first to avoid cascades."
+  (let ((nodes (gnosis-links--nodes)))
+    (dolist (row (gnosis-sqlite-select
+                  db "SELECT dest FROM (SELECT dest FROM node_links UNION SELECT dest FROM thema_links)
+                       WHERE dest IS NOT NULL ORDER BY length(dest) DESC"))
+      (when-let* ((dest (car row))
+                  (key (cond ((gethash dest nodes) (romacs-link-node-key dest))
+                             ((eq (gnosis-links--library-status dest) 'found) (romacs-link-key "library" dest))))
+                  ((not (equal key dest))))
+        (dolist (table '("node_links" "thema_links"))
+          (gnosis-sqlite-execute db (concat "UPDATE OR IGNORE " table " SET dest=? WHERE dest=?")
+                                 (list key dest))
+          (gnosis-sqlite-execute db (concat "DELETE FROM " table " WHERE dest=?") (list dest)))))))
+
+(defun gnosis-links-upgrade (db)
+  "Upgrade DB from stored edges and card text without reading note files.
+Unresolved Library items in notes stay bare until forced sync.
+Lecture and model links in unchanged notes enter on edit or forced sync."
+  (let ((gnosis-db db)
+        (cards (gnosis-sqlite-select
+                db "SELECT t.id, t.keimenon, e.parathema FROM themata t
+                      LEFT JOIN extras e ON e.id = t.id
+                     WHERE t.keimenon LIKE '%[[library:%' OR t.keimenon LIKE '%[[gnosis-%'
+                        OR e.parathema LIKE '%[[library:%' OR e.parathema LIKE '%[[gnosis-%'")))
+    ;; Read bare rows before rewriting them.  New keys may themselves be v13 IDs.
+    (let ((rows (cl-loop for (id question extra) in cards
+                         append (gnosis-links--upgrade-card db id (concat question "\n" extra)))))
+      (gnosis-links--upgrade-destinations db)
+      (dolist (row rows)
+        (gnosis-sqlite-execute db "INSERT OR IGNORE INTO thema_links VALUES(?,?)" row)))
+    (gnosis--db-set-version 14)))
 
 (defun gnosis--stale-links ()
   "Return (source dest) pairs in DB but not in thema text.
@@ -407,11 +467,6 @@ Only IDs, indexed links and counters survive a page; text is not retained."
     " ORDER BY t.rowid LIMIT 256")
    (when after (list after))))
 
-(defun gnosis-links--destination-p (audit id)
-  "Check ID against AUDIT's notes, looking up each other target only once."
-  (or (gethash id (plist-get audit :nodes))
-      (gnosis-links--item-p id (plist-get audit :items))))
-
 (defun gnosis--link-audit-page (db audit)
   "Accumulate at most 256 rows from DB into the private builder AUDIT.
 Return non-nil when all tables have been scanned.  Use indexed rowid
@@ -436,7 +491,8 @@ builder if DB changes between pages; no transaction spans these calls."
            (cl-incf count)
            (puthash pair (1+ (gethash pair links 0)) links)
            (puthash pair t indexed)
-           (unless (or (gethash dest orphans) (gnosis-links--destination-p audit dest))
+           (when (and (not (gethash dest orphans))
+                      (gnosis-links-broken-p dest nodes (plist-get audit :items)))
              (puthash dest t orphans)
              (cl-incf count))))
         ('themata
@@ -447,7 +503,7 @@ builder if DB changes between pages; no transaction spans these calls."
              (cl-incf count))))
         ('node-links
          (unless (gethash (nth 1 row) nodes) (cl-incf count))
-         (unless (gnosis-links--destination-p audit (nth 2 row)) (cl-incf count)))))
+         (when (gnosis-links-broken-p (nth 2 row) nodes (plist-get audit :items)) (cl-incf count)))))
     (setf (plist-get audit :count) count
           (plist-get audit :after) after)
     (when (< (length rows) 256)
@@ -472,12 +528,12 @@ String IDs get a node/journal title, integer IDs
 get a keimenon excerpt."
   (cond
    ((stringp id)
-    (let ((title (gnosis--links-report-node-title id)))
+    (let ((title (gnosis-link-title id)))
       (if title
           (format "%s (%s)" id
                   (truncate-string-to-width
                    title 50 nil nil "..."))
-        (format "%s (deleted)" id))))
+        id)))
    ((integerp id)
     (let ((ctx (gnosis--links-report-thema-context id)))
       (if ctx
@@ -489,13 +545,14 @@ get a keimenon excerpt."
   "Insert a link report row for SOURCE and DEST."
   (insert (format "  source: %s\n    dest: %s\n"
                   (gnosis--links-report-format-id source)
-                  (gnosis--links-report-format-id dest))))
+                  (if-let* ((id (romacs-link-node-id dest)))
+                      (gnosis--links-report-format-id id) dest))))
 
-(defun gnosis--links-report-node-title (id)
+(defun gnosis-link-title (id)
   "Return the title for node ID, checking nodes then journal."
-  (or (car (gnosis-select 'title 'nodes `(= id ,id) t))
-      (car (gnosis-select 'title 'journal
-                          `(= id ,id) t))))
+  (when (gnosis-sqlite-live-p gnosis-db)
+    (or (car (gnosis-select 'title 'nodes `(= id ,id) t))
+        (car (gnosis-select 'title 'journal `(= id ,id) t)))))
 
 (defun gnosis--links-report-thema-context (thema-id)
   "Return a short keimenon excerpt for THEMA-ID."
@@ -568,13 +625,12 @@ node-links (source dest) lists."
   "Report link health for thema-links and node-links."
   (interactive)
   (gnosis-nodes-refresh)
-  (let ((orphaned-dests (gnosis--orphaned-link-dests))
-        (stale (gnosis--stale-links))
-        (missing (gnosis--missing-links))
-        (nl-missing-dest (gnosis--node-links-missing-dest))
-        (nl-missing-source
-         (gnosis--node-links-missing-source))
-        (orphaned-rows nil))
+  (let* ((items (make-hash-table :test #'equal))
+         (orphaned-dests (gnosis--orphaned-link-dests items))
+         (stale (gnosis--stale-links))
+         (missing (gnosis--missing-links))
+         (nl-missing-dest (gnosis--node-links-missing-dest items))
+         (nl-missing-source (gnosis--node-links-missing-source)))
     (let ((has-issues
            (or orphaned-dests stale missing
                nl-missing-dest nl-missing-source))
@@ -600,12 +656,8 @@ node-links (source dest) lists."
       (if (not has-issues)
           (message "%s" summary)
         (if (y-or-n-p "Issues found, view log? ")
-            (progn
-              (setq orphaned-rows
-                    (gnosis--orphaned-links))
-              (gnosis--links-report-generate
-               orphaned-rows stale missing
-               nl-missing-dest nl-missing-source))
+            (gnosis--links-report-generate
+             (gnosis--orphaned-links items) stale missing nl-missing-dest nl-missing-source)
           (message "%s" summary))))))
 
 (defun gnosis--delete-orphaned-links (orphaned-dests)
@@ -664,14 +716,9 @@ deleted."
             "SELECT id FROM journal ORDER BY id")))
 
 (defun gnosis-links--insertable (missing items)
-  "Select MISSING pairs with known destinations, caching item IDs in ITEMS."
-  (when missing
-    (let ((available (make-hash-table :test 'equal)))
-      (dolist (id (gnosis--all-node-ids)) (puthash id t available))
-      (cl-loop for link in missing
-               when (or (gethash (cadr link) available)
-                        (gnosis-links--item-p (cadr link) items))
-               collect link))))
+  "Keep MISSING pairs unless the target is known missing, sharing ITEMS."
+  (let ((nodes (gnosis-links--nodes)))
+    (seq-remove (lambda (link) (gnosis-links-broken-p (cadr link) nodes items)) missing)))
 
 (defun gnosis--links-maintain (sync)
   "Remove broken links and, with SYNC, insert links to available targets.
@@ -728,7 +775,7 @@ transaction and recheck its inputs."
 
 ;;;###autoload
 (defun gnosis-links-sync ()
-  "Remove broken links and insert missing links to known nodes or journals.
+  "Remove broken links and restore authored links unless known broken.
 Authored links to unavailable targets remain unchanged and are reported."
   (interactive)
   (gnosis--links-maintain t))

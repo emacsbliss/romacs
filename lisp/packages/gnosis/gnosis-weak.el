@@ -43,6 +43,7 @@
 (require 'gnosis-fsrs)
 (require 'gnosis-scheduler)
 (require 'gnosis-org)
+(require 'gnosis-links)
 (require 'gnosis-nodes)
 
 (declare-function gnosis-review-loop "gnosis-review" (collector &optional mode target validate))
@@ -269,32 +270,26 @@ toward mastery.  Keep the two projections independently mutable."
 ;;; Query
 
 (defconst gnosis-weak--select
-  "SELECT l.dest, s.thema_id, s.stability, s.difficulty, s.last_review_day,
+  (concat "SELECT n.id, s.thema_id, s.stability, s.difficulty, s.last_review_day,
           s.lapses, s.due_day, t.keimenon, n.title, s.reps,
           EXISTS (SELECT 1 FROM practice_events pe
                    WHERE pe.thema_id = l.source
                      AND pe.event_id NOT IN (SELECT event_id FROM practice_voids))
-     FROM thema_links l
+     FROM (SELECT id,title FROM nodes UNION ALL
+           SELECT id,title FROM journal j WHERE NOT EXISTS (SELECT 1 FROM nodes WHERE id=j.id)) n
+     CROSS JOIN thema_links l ON l.dest = " (gnosis-links-node-key-sql "n.id") "
      CROSS JOIN scheduler_state s ON s.thema_id = l.source
      JOIN themata t ON t.id = l.source
-     LEFT JOIN nodes n ON n.id = l.dest
-    WHERE s.suspended = 0"
-  "Linked active thema state and practice signal for weakness and mastery.
-CROSS JOIN keeps `thema_links' as the outer loop.  Otherwise SQLite may
-walk every active scheduler row through the suspended index and probe
-each one against every requested node.")
-
-(defun gnosis-weak--restricted-sql ()
-  "Return the node-restricted read, with %s for the ID placeholders."
-  (concat gnosis-weak--select " AND l.dest IN (%s) ORDER BY l.dest, s.thema_id"))
+    WHERE s.suspended = 0")
+  "Linked active thema state and practice signal for weakness and mastery.")
 
 (defun gnosis-weak--rows (&optional node-ids)
-  "Return linked thema rows for NODE-IDS, or for every linked node.
-Run one read-only query (batched only beyond SQLite's variable limit)."
-  (let ((db (gnosis--ensure-db)))
+  "Return linked thema rows for NODE-IDS, or for every linked node."
+  (let ((db (gnosis--ensure-db))
+        (order " ORDER BY l.dest, s.thema_id"))
     (if node-ids
-        (gnosis-sqlite-select-batch db (gnosis-weak--restricted-sql) node-ids)
-      (gnosis-sqlite-select db (concat gnosis-weak--select " ORDER BY l.dest, s.thema_id")))))
+        (gnosis-sqlite-select-batch db (concat gnosis-weak--select " AND n.id IN (%s)" order) node-ids)
+      (gnosis-sqlite-select db (concat gnosis-weak--select order)))))
 
 ;;;###autoload
 (defun gnosis-weak-nodes (&optional node-ids threshold today)

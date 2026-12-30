@@ -87,7 +87,7 @@ Keep Org IDs in the values, not the labels.  Without IDS, refresh the index."
 Do not filter eligibility, expand the graph, shuffle or limit membership."
   (when nodes
     (delete-dups
-     (gnosis-select 'source 'thema-links `(in dest ,(vconcat nodes)) t))))
+     (gnosis-select 'source 'thema-links `(in dest ,(vconcat (mapcar #'romacs-link-node-key nodes))) t))))
 
 (defun gnosis-study--eligible-ids (ids rows today)
   "Filter IDS in order using scheduler/bury/family ROWS.
@@ -615,21 +615,24 @@ Do not record recall or replace an unfinished edit."
     (gnosis-study--check-owner owner)
     (gnosis-edit-thema id)))
 
+(autoload 'gnosis-study-sources "gnosis-lecture")
+(autoload 'gnosis-study-visit-source "gnosis-lecture")
+
 (defun gnosis-study-source (&optional if-available)
   "Visit the topic source or an identity-selected source of the current thema.
-With IF-AVAILABLE non-nil, do nothing when no indexed source exists."
+With IF-AVAILABLE, visit only indexed notes and ignore absent sources."
   (interactive)
   (let* ((owner (gnosis-study--check-owner))
          (id (tabulated-list-get-id))
-         (nodes (if gnosis-study--topic (list gnosis-study--topic)
-                  (and id (gnosis-select 'dest 'thema-links `(= source ,id) t))))
-         (candidates (and nodes (gnosis-study-topic-candidates nodes))))
+         (candidates (if gnosis-study--topic
+                         (gnosis-study-topic-candidates (list gnosis-study--topic))
+                       (and id (gnosis-study-sources id if-available)))))
     (if candidates
         (let ((node (if (= (length candidates) 1) (cdar candidates)
                       (cdr (assoc (completing-read "Source: " candidates nil t)
                                   candidates)))))
           (gnosis-study--check-owner owner)
-          (gnosis-nodes-goto-id node))
+          (gnosis-study-visit-source node (lambda () (gnosis-study--check-owner owner))))
       (unless if-available (user-error "No indexed source for this thema")))))
 
 (defun gnosis-study-create ()
@@ -879,10 +882,7 @@ PRACTICE contains the effective practice rows already read for DATE."
                        AND event_id NOT IN (SELECT event_id FROM review_voids)"
                    (list date))))
          (ids (delete-dups (delq nil (append (mapcar #'cadr practice) scheduled))))
-         (nodes (when ids
-                  (delete-dups
-                   (gnosis-select 'dest 'thema-links
-                                  `(in source ,(vconcat ids)) t)))))
+         (nodes (gnosis-linked-node-ids ids)))
     (and nodes (gnosis-study-topic-candidates nodes))))
 
 (defun gnosis-study--day-payload (date)

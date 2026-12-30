@@ -127,10 +127,14 @@ last started it: library-parts.el.")
       (setq library--connection (cons library-database database))))
   (cdr library--connection))
 
+(defun library--available-p ()
+  "Whether a catalog is open or exists on disk."
+  (or (equal (car library--connection) library-database) (file-exists-p library-database)))
+
 (defun library--select (sql &rest values)
   "The rows SQL finds with VALUES, none while there is no database.
 Looking makes none: links are looked up for who never had a Library."
-  (when (or (equal (car library--connection) library-database) (file-exists-p library-database))
+  (when (library--available-p)
     (sqlite-select (library--database) sql values)))
 
 (defun library--do (sql &rest values) "Execute SQL with VALUES." (sqlite-execute (library--database) sql values))
