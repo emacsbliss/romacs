@@ -82,6 +82,8 @@ pub(super) struct HashTable {
     free: Vec<u32>,
     count: usize,
     stale: bool,
+    /// Conservative flag set whenever `Value::TRUE` is stored as a value.
+    may_hold_true: bool,
 }
 impl HashTable {
     pub(super) fn new(test: Test, weakness: Weakness, size: usize) -> Self {
@@ -99,6 +101,7 @@ impl HashTable {
             free: vec![],
             count: 0,
             stale: false,
+            may_hold_true: false,
         }
     }
     fn for_json(size: usize) -> Self {
@@ -138,6 +141,9 @@ impl HashTable {
     }
     pub(super) fn count(&self) -> usize {
         self.count
+    }
+    pub(super) fn may_hold_true(&self) -> bool {
+        self.may_hold_true
     }
     pub(super) fn size(&self) -> usize {
         self.size
@@ -233,6 +239,9 @@ impl HashTable {
     /// barrier's slow path decides what a store means for the table it is in.
     #[inline]
     fn put(&mut self, mut stores: Stores<'_>, found: Option<usize>, key: Value, value: Value, hash: u64, moving: bool) {
+        if value == Value::TRUE {
+            self.may_hold_true = true;
+        }
         if let Some(slot) = found {
             stores.stored(value);
             self.values[slot] = value;
@@ -245,6 +254,9 @@ impl HashTable {
     /// GNU `hash_put` after a failed lookup, including `maybe_resize_hash_table`.
     fn insert(&mut self, key: Value, value: Value, hash: u64, moving: bool) {
         assert!(!self.stale && key != UNUSED);
+        if value == Value::TRUE {
+            self.may_hold_true = true;
+        }
         if self.free.is_empty() && self.keys.len() == self.size {
             let base = self.size.max(6);
             self.size = if self.size == 0 {
@@ -327,6 +339,7 @@ impl HashTable {
         self.buckets = vec![END; 8];
         self.count = 0;
         self.stale = false;
+        self.may_hold_true = false;
     }
     /// Collector removal of a dead weak entry; the chain is rebuilt lazily.
     pub(super) fn sweep(&mut self, i: usize) {
@@ -463,6 +476,9 @@ impl Vm {
         for &[key, value] in entries {
             let (hash, moving) = self.hash_key(Test::Equal, key);
             if let Some(slot) = table.find(key, hash, |stored| self.equal(key, stored))? {
+                if value == Value::TRUE {
+                    table.may_hold_true = true;
+                }
                 table.values[slot] = value;
             } else {
                 table.insert(key, value, hash, moving);
@@ -473,6 +489,13 @@ impl Vm {
 
     fn table_mut(&mut self, i: usize) -> (&mut HashTable, Stores<'_>) {
         self.objects.hash_mut(i).expect("checked hash table")
+    }
+    pub(super) fn clear_table_may_hold_true(&mut self, table: Value) {
+        if let Some(index) = table.object_index_if()
+            && let Some((t, _)) = self.objects.hash_mut(index)
+        {
+            t.may_hold_true = false;
+        }
     }
     /// Rehash only stale private tables. Content tests must read the old
     /// table's keys before borrowing it for mutation. `eq` works in place.
