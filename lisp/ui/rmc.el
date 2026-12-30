@@ -31,6 +31,8 @@
 (autoload 'romacs-truncate-middle "romacs-truncate")
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
 (declare-function romacs-complete--prompt-follow "romacs-complete" (buffer))
+(declare-function romacs-complete--measure-prompt "romacs-complete-panel" (buffer column room))
+(declare-function romacs-complete--prompt-box "romacs-complete-panel" (widest room column))
 (declare-function romacs-complete--prompt-room "romacs-complete-panel" (frame))
 (declare-function romacs-layer--toast-area "romacs-layer" ())
 (declare-function romacs-layer-question "romacs-layer" (text))
@@ -291,7 +293,10 @@ numbers a little past one that does not fit may."
 A card open by it is as wide, and takes none of the rows."
   (let* ((root (romacs-chrome-root-frame)) (most (or max-mini-window-height 0.25))
          (host (romacs--minibuffer-host root))
-         (width (if (and host (fboundp 'romacs-complete--prompt-room)) (romacs-complete--prompt-room host)
+         ;; The box goes by this buffer's text, which the question hides.
+         (width (if (and host (fboundp 'romacs-complete--prompt-room))
+                    (let ((room (romacs-complete--prompt-room host)) (column (frame-char-width root)))
+                      (romacs-complete--prompt-box (romacs-complete--measure-prompt (current-buffer) column room) room column))
                   (* (frame-char-width root) (car (romacs-popup-room 'card)))))
          (height (if (integerp most) (* most (frame-char-height root)) (floor (* most (frame-native-height root))))))
     (list (max 1 (1- (floor width (if face-remapping-alist (default-font-width) (frame-char-width root)))))
@@ -322,6 +327,16 @@ its last row."
       (let ((row (if rows (concat (car rows) dot item))))
         (if (and row (<= (romacs-layer--toast-width row) columns)) (setcar rows row) (push item rows))))))
 
+(defun rmc--items-from (used items columns rows)
+  "ITEMS after a question whose last row has USED of COLUMNS: in rows under it.
+Where ROWS do not hold them they start beside it."
+  (let ((under (rmc--item-rows items columns)) beside)
+    (when (length> under rows)
+      (while (and items (<= (+ used (romacs-layer--toast-width (car (rmc--item-rows (append beside (list (car items))) most-positive-fixnum)))) columns))
+        (setq beside (append beside (list (pop items)))))
+      (setq under (rmc--item-rows items columns)))
+    (concat (car (rmc--item-rows beside most-positive-fixnum)) (and under "\n") (string-join under "\n"))))
+
 (defun rmc--lay-out (question named keys columns rows)
   "QUESTION and its choices, NAMED or by their KEYS, as `rmc--form' says.
 NAMED and KEYS are lists of ways to say them, each a list of strings, one for a
@@ -341,7 +356,7 @@ for its mark, and where the last row has it for its words too."
        (text (concat (string-join lines "\n") " " (propertize " " 'cursor t)
                      (cond ((not items) "")
                            ((eq place 'beside) (funcall one items))
-                           (t (concat "\n" (string-join (rmc--item-rows items (- columns rmc--sign-room)) "\n"))))))
+                           (t (rmc--items-from (+ 2 (rmc--widest (last lines))) items (- columns rmc--sign-room) (- rows (length lines)))))))
        (free (- columns (rmc--widest (last (split-string text "\n"))))))
     (concat text (make-string (if (>= free rmc--refusal-room) rmc--refusal-room (max 0 (min free rmc--sign-room))) ?\s))))
 
