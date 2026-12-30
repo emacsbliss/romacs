@@ -292,12 +292,12 @@ chrome's bottom layers end and `window' has no placement."
       (cl-flet ((card () (let ((romacs-complete--file-preview t) romacs-complete--preview-state)
                            (romacs-complete--preview (selected-frame))
                            shown)))
-        (should (equal (card) '(31 5)))
+        (should (equal (card) '(31 4.2)))
         (setq size '(9.5 . 14.0))
         (should (equal (card) '(11 14)))
         ;; A GIF's key is under it, whole.
         (setq size '(3.0 . 2.0) kind 'gif)
-        (should (equal (card) (list (1+ (string-width (romacs-complete--preview-hint))) 3)))))))
+        (should (equal (card) (list (1+ (string-width (romacs-complete--preview-hint))) 3.0)))))))
 
 (ert-deftest romacs-complete-placement-retains-gif-until-selection-changes ()
   (with-temp-buffer

@@ -73,7 +73,7 @@ room beside the completion panel.  Playback starts only on request."
   (romacs-key-hint "\\<romacs-complete-map>\\[romacs-complete-play-preview] play/pause"))
 
 (defun romacs-complete--preview-fit (image placement root)
-  "PLACEMENT on ROOT cut to the columns and lines a still IMAGE takes.
+  "PLACEMENT on ROOT cut to the columns and height a still IMAGE takes.
 A GIF has its key below it; a recording keeps the room it plays in."
   (if (not (eq (car image) 'image)) placement
     (pcase-let* ((`(,anchor ,columns ,lines) placement)
@@ -81,7 +81,7 @@ A GIF has its key below it; a recording keeps the room it plays in."
                  (hint (if (eq (plist-get (cdr image) :type) 'gif) (romacs-complete--preview-hint) "")))
       (list anchor
             (min columns (1+ (max (ceiling width) (string-width hint))))
-            (min lines (+ (ceiling height) (if (string-empty-p hint) 0 1)))))))
+            (min lines (+ height (if (string-empty-p hint) 0 1)))))))
 
 (defun romacs-complete--preview-draw (image placement)
   "Show IMAGE at PLACEMENT, or clear and release the card when IMAGE is nil."
