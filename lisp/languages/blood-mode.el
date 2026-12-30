@@ -33,24 +33,62 @@
     table)
   "Syntax table for `blood-mode'.")
 
-(defun blood--syntax-propertize (start end)
-  "Fence strings and their embedded expressions between START and END."
-  (dolist (node (treesit-query-capture
-                 'blood '([(block_string) (raw_string)] @literal
-                          (string (interpolation_expression) @hole) @literal)
-                 start end t))
-    (let ((beg (treesit-node-start node))
-          (last (1- (treesit-node-end node)))
-          (fence (string-to-syntax "|")))
-      (pcase (treesit-node-type node)
-        ("interpolation_expression" (setq beg (1+ beg)))
-        ("raw_string"
+(defun blood--fence (node start end &optional plain)
+  "Fence NODE in START to END, restoring normal quotes if PLAIN."
+  (let ((beg (treesit-node-start node))
+        (last (1- (treesit-node-end node)))
+        (fence (unless plain (string-to-syntax "|"))))
+    (pcase (treesit-node-type node)
+      ("interpolation_expression" (setq beg (1+ beg)))
+      ("raw_string"
+       (when (<= start last (1- end))
          (save-excursion
            (goto-char last)
-           (when (< (skip-chars-backward "\\\\" beg) 0)
-             (put-text-property (point) last 'syntax-table (string-to-syntax "."))))))
+           (when (< (skip-chars-backward "\\\\" (max start beg)) 0)
+             (put-text-property (point) last 'syntax-table (string-to-syntax ".")))))))
+    ;; Adding or removing the first interpolation can change a prior quote.
+    (when (and (< beg end) (not (equal fence (get-text-property beg 'syntax-table))))
       (put-text-property beg (1+ beg) 'syntax-table fence)
+      (when (< beg start) (syntax-ppss-flush-cache beg)))
+    (when (and fence (<= start last (1- end)))
       (put-text-property last (1+ last) 'syntax-table fence))))
+
+(defun blood--syntax-edge (root edge start end)
+  "Restore delimiters in START to END for literals crossing EDGE in ROOT."
+  (when (< (point-min) edge (point-max))
+    (let ((node (treesit-node-descendant-for-range root (1- edge) (1+ edge) t)))
+      (while node
+        (pcase (treesit-node-type node)
+          ((or "raw_string" "block_string")
+           (blood--fence node start end))
+          ("interpolation_expression"
+           (when (equal (treesit-node-type (treesit-node-parent node)) "string")
+             (blood--fence node start end)))
+          ("string"
+           (blood--fence node start end
+                         (not (treesit-search-subtree
+                               node "interpolation_expression" nil nil 1)))))
+        (setq node (treesit-node-parent node))))))
+
+(defun blood--syntax-propertize (start end)
+  "Fence strings and their embedded expressions between START and END."
+  (let ((root (treesit-buffer-root-node 'blood)))
+    (blood--syntax-edge root start start end)
+    (blood--syntax-edge root end start end)
+    (goto-char start)
+    (while (re-search-forward
+            (rx (or "\"\"\"" (seq symbol-start "r" (* "#") "\"") "${")) end t)
+      (let ((node (treesit-node-descendant-for-range
+                   root (match-beginning 0) (point) t)))
+        (pcase (treesit-node-type node)
+          ((or "block_string" "raw_string")
+           (blood--fence node start end)
+           (goto-char (min end (treesit-node-end node))))
+          ("interpolation_expression"
+           (let ((parent (treesit-node-parent node)))
+             (when (equal (treesit-node-type parent) "string")
+               (blood--fence parent start end)
+               (blood--fence node start end)))))))))
 
 (defvar blood--font-lock-settings
   (treesit-font-lock-rules
@@ -152,8 +190,9 @@
         t))))
 
 (defun blood--project (dir)
-  "Find the Blood workspace or standalone package containing DIR."
-  (when-let* ((root (or (locate-dominating-file dir "workspace.blood")
+  "Find the Blood workspace or package containing DIR for Eglot."
+  (when-let* (((bound-and-true-p eglot-lsp-context))
+              (root (or (locate-dominating-file dir "workspace.blood")
                         (locate-dominating-file dir "package.blood"))))
     (cons 'transient (expand-file-name root))))
 
@@ -176,6 +215,20 @@
             (unless (bolp) (treesit-node-at (1- (point)))))
         token))))
 
+(defun blood--open-indent (open close)
+  "Anchor to OPEN, discounting a continued header for a body or its CLOSE."
+  (save-excursion
+    (goto-char open)
+    (back-to-indentation)
+    (let ((offset (if close 0 blood-indent-offset)))
+      (when (and (>= (current-column) blood-indent-offset)
+                 (looking-at-p
+                  (rx (or "&&" "||"
+                          (seq (or "needs" "fails" "requires" "ensures" "where")
+                               symbol-end)))))
+        (setq offset (- offset blood-indent-offset)))
+      (cons (point) offset))))
+
 (defun blood--incomplete-indent (bol)
   "Find an anchor for an empty or unfinished line starting at BOL."
   (save-excursion
@@ -192,7 +245,7 @@
                        "==" "!=" "<=" ">=" "+=" "-=" "*=" "/=" "%=" "&="
                        "|=" "^=" "<<=" ">>=" "<<" ">>" "&" "|" "^" "is")))
         (blood--line-anchor (treesit-node-start prev) blood-indent-offset))
-       (open (blood--line-anchor open (if close 0 blood-indent-offset)))
+       (open (blood--open-indent open close))
        (t (cons (point-min) 0))))))
 
 (defun blood--indent-base (parent type)
@@ -206,6 +259,7 @@
                           "for_expr" "loop_expr" "let_statement")))
            owner parent)))
     ("binary_expr" (treesit-parent-while parent "binary_expr"))
+    ("if_expr" (treesit-parent-while parent "if_expr"))
     ((or "try_expr" "catch_expr")
      (let* ((catch (and (member type '("catch_arm" "}"))
                         (treesit-search-subtree parent (rx bos "catch" eos) nil t 1)))
@@ -220,7 +274,7 @@
               '("attribute" "pin"))
       (and (member type '("else" "catch" "line_comment"))
            (member (treesit-node-type parent) '("if_expr" "catch_expr" "try_expr"))
-           (equal (treesit-node-type (treesit-node-parent parent)) "statement"))
+           (equal (treesit-node-type (treesit-node-parent base)) "statement"))
       (and (equal type "block")
            (member (treesit-node-type parent) '("fn_item" "test_item" "if_expr")))
       (and (equal (treesit-node-type base) "binary_expr")
@@ -232,8 +286,14 @@
         (type (treesit-node-type node)))
     (cond
      ((member kind '("raw_string" "block_string" "string" "string_content")) nil)
+     ((and (equal kind "block")
+           (equal (treesit-node-type (treesit-node-parent parent)) "ERROR"))
+      (blood--open-indent (treesit-node-start parent) (equal type "}")))
      ;; The grammar also accepts a line-leading unary minus as subtraction.
      ((or (null node) (equal kind "ERROR")
+          (and (equal kind "source_file")
+               (member type '("line_comment" "doc_comment"))
+               (treesit-node-check parent 'has-error))
           (and (equal type "-") (equal kind "binary_expr")
                (eq (1+ bol) (treesit-node-start (treesit-node-next-sibling node)))))
       (blood--incomplete-indent bol))
@@ -250,6 +310,7 @@
   (setq-local comment-start "// "
               comment-end ""
               comment-start-skip "//+\\s-*"
+              electric-indent-chars (append "{}()[]" electric-indent-chars)
               indent-tabs-mode nil)
   (add-hook 'project-find-functions #'blood--project nil t)
   (when (and (treesit-ensure-installed 'blood) (treesit-ready-p 'blood))

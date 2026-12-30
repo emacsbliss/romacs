@@ -4,6 +4,36 @@
 (require 'ert-x)
 (require 'blood-mode)
 
+(defvar eglot-lsp-context)
+
+(ert-deftest blood-mode-electric-headers-and-branches ()
+  (with-temp-buffer
+    (blood-mode)
+    (let ((electric-indent-mode t)
+          (source "fn f()
+    needs { Fs }
+    fails { Io } {
+    // note
+    if x > 1
+        && y.a > 2 {
+        work()
+    } else if a {
+        stop()
+    }
+    else if b { 2 }
+    else if c { 3 }
+    else { 4 }
+}"))
+      (add-hook 'post-self-insert-hook #'electric-indent-post-self-insert-function nil t)
+      (dolist (ch (string-to-list (replace-regexp-in-string "^ +" "" source)))
+        (let ((last-command-event ch))
+          (if (= ch ?\n)
+              (call-interactively (key-binding (kbd "RET")))
+            (self-insert-command 1))))
+      (should (equal (buffer-string) source))
+      (indent-region (point-min) (point-max))
+      (should (equal (buffer-string) source)))))
+
 (ert-deftest blood-mode-enter-without-closing-delimiters ()
   (with-temp-buffer
     (blood-mode)
@@ -70,6 +100,63 @@ pub fn header(
       (should (nth 3 (syntax-ppss)))
       (search-forward "match")
       (should-not (nth 8 (syntax-ppss))))))
+
+(ert-deftest blood-mode-syntax-across-slices-and-edits ()
+  (with-temp-buffer
+    (let ((syntax-propertize-slice-size 10)
+          (syntax-propertize-chunk-size 3))
+      (insert "fn f() {
+    let x = \"prefix
+    ${
+        display(\"world\")
+    } suffix
+    end\" // comment
+    let y = r##\"
+    \"# // raw
+    \"## // done
+}")
+      (blood-mode)
+      (goto-char (point-min))
+      (search-forward "prefix")
+      (should (nth 3 (syntax-ppss)))
+      (search-forward "display")
+      (should-not (nth 8 (syntax-ppss)))
+      (search-forward "world")
+      (should (nth 3 (syntax-ppss)))
+      (search-forward "suffix")
+      (should (nth 3 (syntax-ppss)))
+      (search-forward "comment")
+      (should (nth 4 (syntax-ppss)))
+      (search-forward "raw")
+      (should (nth 3 (syntax-ppss)))
+      (search-forward "done")
+      (should (nth 4 (syntax-ppss)))
+      (search-backward "display")
+      (insert "ns.")
+      (search-forward "suffix")
+      (should (nth 3 (syntax-ppss)))
+      (search-forward "comment")
+      (should (nth 4 (syntax-ppss)))
+      (search-forward "raw")
+      (insert " text")
+      (search-forward "done")
+      (should (nth 4 (syntax-ppss))))))
+
+(ert-deftest blood-mode-toggle-multiline-interpolation ()
+  (with-temp-buffer
+    (insert "fn f() {\n    let x = \"prefix\n      word\n    tail\" // done\n}")
+    (blood-mode)
+    (syntax-ppss (point-max))
+    (dolist (replacement '("wording" "${wording}" "word"))
+      (goto-char (point-min))
+      (forward-line 2)
+      (back-to-indentation)
+      (delete-region (point) (line-end-position))
+      (insert replacement)
+      (search-backward "word")
+      (should (eq (not (nth 3 (syntax-ppss))) (string-prefix-p "$" replacement)))
+      (search-forward "done")
+      (should (nth 4 (syntax-ppss))))))
 
 (ert-deftest blood-mode-declarations-and-methods ()
   (with-temp-buffer
@@ -139,12 +226,15 @@ pub fn Conn.send(name: str) {
       (with-temp-buffer
         (setq default-directory src)
         (blood-mode)
-        (should (equal (project-root (project-current)) src))
-        (write-region "Package {}" nil (expand-file-name "package.blood" pkg))
-        (should (equal (project-root (project-current)) pkg))
-        (write-region "Workspace {}" nil (expand-file-name "workspace.blood" root))
-        (should (equal (project-root (project-current)) root)))
-      (should (equal (project-root (project-current nil src)) src)))))
+        (let ((eglot-lsp-context t))
+          (should (equal (project-root (project-current)) src))
+          (write-region "Package {}" nil (expand-file-name "package.blood" pkg))
+          (should (equal (project-root (project-current)) pkg))
+          (write-region "Workspace {}" nil (expand-file-name "workspace.blood" root))
+          (should (equal (project-root (project-current)) root)))
+        (should (equal (project-root (project-current)) src)))
+      (let ((eglot-lsp-context t))
+        (should (equal (project-root (project-current nil src)) src))))))
 
 (provide 'blood-mode-tests)
 ;;; blood-mode-tests.el ends here
