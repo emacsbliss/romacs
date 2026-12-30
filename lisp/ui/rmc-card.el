@@ -288,9 +288,7 @@ where there is no room."
 
 (defvar rmc--asking nil
   "The questions that wait for an answer, the innermost first.
-Each is a function that puts its card away until its own read goes on.  With
-`under' its keys go too, for those of a question over it, and `back' has them
-again: that question calls it as it ends, however it does.")
+Each is a function that puts its card away until its own read goes on.")
 
 (defun rmc--make-way (&optional _ by-key &rest watched)
   "Put away the card of the question that waits: something else asks now.
