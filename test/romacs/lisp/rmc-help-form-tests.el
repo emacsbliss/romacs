@@ -83,5 +83,17 @@ goes with an answer or a quit."
               (should-not (or rmc--asking (get-buffer " *Char Help*") romacs-layer--question)))))
       (define-key map [f9] nil))))
 
+;; Red when a question cut where it is asked is nowhere to be read whole.
+(ert-deftest rmc-help-form-card-says-a-question-that-is-cut ()
+  (let ((help-form "Within") (help-char ?\C-h) (read-char-choice-use-read-key t) (rmc-tests--rows 60) (noninteractive nil)
+        (rmc-tests--asker #'read-char-choice) (show (symbol-function 'romacs-popup-show)) shown)
+    (cl-letf (((symbol-function 'romacs-popup-show)
+               (lambda (&rest args) (prog1 (apply show args) (push (car (rmc-tests--cards)) shown)))))
+      (pcase-dolist (`(,room . ,card) '(((40 2) . "Within") ((12 2) . "Overwrite the old tide table?\n\nWithin")))
+        (setq shown nil)
+        (cl-letf (((symbol-function 'rmc--toast-room) (lambda () room)))
+          (rmc-tests--ask [?\C-h ?n] "Overwrite the old tide table?" '(?y ?n)))
+        (should (equal (substring-no-properties (car shown)) card))))))
+
 (provide 'rmc-help-form-tests)
 ;;; rmc-help-form-tests.el ends here

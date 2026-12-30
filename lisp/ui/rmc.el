@@ -147,8 +147,9 @@ another key, which is the answer: in a card by the question, whose pages
   "Ask PROMPT with TEXT in a card by it, and return the key that answers."
   (pcase-let* ((say (lambda (how &optional _refused)
                       (when (or (not how) (equal prompt romacs-layer--question)) (rmc--ask-in-toast prompt))
-                      nil))
-               (`(,show . ,end) (rmc--open-help `(nil nil . ,text) " *Char Help*" help-char say))
+                      ;; Cut there, the card says it whole.
+                      (if (apply #'rmc--fits-p prompt (rmc--toast-room)) prompt "")))
+               (`(,show . ,end) (rmc--open-help `(,prompt nil . ,text) " *Char Help*" help-char say))
                (key nil))
     (unwind-protect
         (while (progn (funcall say nil)
