@@ -9,6 +9,7 @@
 (require 'cl-lib)
 (require 'romacs-agent-research-view)
 (require 'romacs-agent-research-search)
+(require 'romacs-mode-menu)
 
 (defun romacs-agent-research-test--key (key &rest answers)
   (cl-letf (((symbol-function 'read-string)
@@ -313,6 +314,9 @@
            (funcall reply nil "Missing reference")
            ;; The keys are in the header, after what went wrong: none in the text.
            (should (string-match-p "Missing reference.*b results" (romacs-agent-research-view--header)))
+           ;; Without room for all, the menu's key is the last to go.
+           (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 40)))
+             (should (string-match-p "Missing reference.*\\? keys\\'" (romacs-agent-research-view--header))))
            (should-not (string-search "results" (buffer-string)))
            (should (search-backward "αβγ"))
            (romacs-agent-research-test--key "b")

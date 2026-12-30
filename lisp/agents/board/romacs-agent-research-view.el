@@ -13,7 +13,7 @@
 (require 'romacs-agent-research)
 (require 'romacs-agent-research-org)
 (require 'romacs-agent-rpc)
-(require 'romacs-key-hint)
+(require 'romacs-view-keys)
 
 (defvar-local romacs-agent-research-view--cwd nil)
 (defvar-local romacs-agent-research-view--project t "Initial search binds the journal ID.")
@@ -102,8 +102,8 @@
 
 (defun romacs-agent-research-view--header ()
   "The wait or the failure, if any, and the page's keys that fit after it."
-  (romacs-key-hints-after (concat " " romacs-agent-research-view--status (and romacs-agent-research-view--status "  "))
-                          romacs-agent-research-view--commands 'romacs-ui-muted))
+  (romacs-view-keys-after (concat " " romacs-agent-research-view--status (and romacs-agent-research-view--status "  "))
+                          romacs-agent-research-view--commands))
 
 (defun romacs-agent-research-view--draw (page)
   (let* ((inhibit-read-only t)
@@ -328,8 +328,7 @@
   "n" #'next-line
   "p" #'previous-line
   "a" #'romacs-agent-research-add
-  "e" #'romacs-agent-research-amend
-  "?" #'describe-mode)
+  "e" #'romacs-agent-research-amend)
 
 (define-derived-mode romacs-agent-research-mode special-mode "Research"
   "Browse project research, read evidence and record corrections.
