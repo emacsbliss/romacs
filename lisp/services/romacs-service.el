@@ -17,6 +17,7 @@
 (require 'subr-x)
 (require 'xdg)
 (require 'romacs-service-core)
+(require 'romacs-service-host)
 (require 'romacs-service-socket)
 
 (defgroup romacs-service nil

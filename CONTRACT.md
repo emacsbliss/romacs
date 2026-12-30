@@ -2,7 +2,8 @@
 
 Status: **active contract.** The generic NDJSON / JSON-RPC external service
 registry and client live in `lisp/services/romacs-service.el` (pure core in
-`lisp/services/romacs-service-core.el`, status view `M-x romacs-services` in
+`lisp/services/romacs-service-core.el`, paths and JSON codec in
+`lisp/services/romacs-service-host.el`, status view `M-x romacs-services` in
 `lisp/services/romacs-services-ui.el`). The rules below generalize three
 processes Romacs already runs in production: the browser helper
 (`crates/romacs-browser`), the agent host (`romacs-agent-host`,
@@ -160,10 +161,12 @@ must be present on every install, or needs to read Lisp state directly.
 ## Shared client & registry
 
 - **Pure state & protocol core** (`lisp/services/romacs-service-core.el`):
-  service specs, private socket/program discovery, bounded NDJSON/JSON-RPC
-  2.0 framing, `hello` protocol-range and `max_line` negotiation,
-  exponential backoff, actionable missing-service messages, and the pure
-  connection state machine.
+  service specs, message classification, `hello` protocol-range and
+  `max_line` negotiation, exponential backoff, actionable missing-service
+  messages, and the pure connection state machine.
+- **Paths & JSON codec** (`lisp/services/romacs-service-host.el`): private
+  socket/program discovery, launch arguments, and bounded NDJSON/JSON-RPC
+  2.0 framing.
 - **Registry, transport & supervision** (`lisp/services/romacs-service.el`):
   `romacs-service-register`, `romacs-service-connect`,
   `romacs-service-request`, `romacs-service-handshake-request` (for async

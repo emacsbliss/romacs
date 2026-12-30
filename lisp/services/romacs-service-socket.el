@@ -12,6 +12,7 @@
 
 (require 'subr-x)
 (require 'romacs-service-core)
+(require 'romacs-service-host)
 (require 'xdg)
 
 (defcustom romacs-service-socket-directory nil
