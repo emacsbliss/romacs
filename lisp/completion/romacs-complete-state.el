@@ -41,7 +41,7 @@
   :group 'minibuffer
   :prefix "romacs-complete-")
 
-(defcustom romacs-complete-count-format (cons "%-6s " "%s/%s")
+(defcustom romacs-complete-count-format (cons "%-9s " "%s/%s")
   "Format string used for the candidate count."
   :type '(choice (const :tag "No candidate count" nil) (cons string string)))
 
@@ -124,6 +124,17 @@ The value should lie between 0 and romacs-complete-count/2."
 (defun romacs-complete--default ()
   "Return the first default offered by this reader."
   (or (car-safe minibuffer-default) minibuffer-default))
+
+(defun romacs-complete--format-count ()
+  "The count, reserving room for the last selection in this set."
+  (pcase-let* ((`(,outer . ,inner) romacs-complete-count-format)
+               (total romacs-complete--total)
+               (current (cond ((>= romacs-complete--index 0) (1+ romacs-complete--index))
+                              (romacs-complete--allow-prompt "*")
+                              (t "!")))
+               (text (format outer (format inner current total)))
+               (width (string-width (format outer (format inner total total)))))
+    (concat text (make-string (max 0 (- width (string-width text))) ?\s))))
 
 ;;;; Completion table
 

@@ -101,6 +101,7 @@ It inherits from `minibuffer-local-map'."
 
 (defvar romacs-complete--locals
   '((scroll-margin . 0)
+    (romacs-complete--input-hints (romacs-complete-exit-input . "use typed text"))
     (completion-auto-help . nil)
     ;; Romacs: the layer grows with the input, never the frame's windows.
     (truncate-lines . nil))
