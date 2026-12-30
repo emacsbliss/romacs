@@ -25,6 +25,7 @@
 (require 'subr-x)
 (require 'romacs-browser)
 (require 'romacs-browser-downloads)
+(require 'romacs-browser-questions)
 
 (defface romacs-browser-dialogs-site
   '((t :inherit font-lock-constant-face))
@@ -60,30 +61,29 @@ has answered it (`romacs-browser-answer'), and the user is not asked.")
 (defun romacs-browser-dialogs-handle (page plist)
   "Reject PAGE's question PLIST if its owner is gone.
 Otherwise queue it unless a claim function answers it first."
-  (if (romacs-browser--released-page-p page)
-      (ignore-errors (romacs-browser-answer (plist-get plist :prompt) nil))
-    (let ((owner (romacs-browser-page-buffer page))
-          (question (if (romacs-browser--private-page-p page) (append '(:private t) plist) plist)))
-      (unless (run-hook-with-args-until-success 'romacs-browser-dialogs-claim-functions page question)
-        (when owner (setq question (cons :owner (cons owner question))))
-        (setq romacs-browser-dialogs--queue (append romacs-browser-dialogs--queue (list (cons page question))))
-        (romacs-browser-dialogs--schedule)))))
+  (let ((question (romacs-browser-dialogs--admit
+                   (romacs-browser--released-page-p page)
+                   (romacs-browser--private-page-p page) plist)))
+    (if (not question)
+        (ignore-errors (romacs-browser-answer (plist-get plist :prompt) nil))
+      (let ((owner (romacs-browser-page-buffer page)))
+        (unless (run-hook-with-args-until-success 'romacs-browser-dialogs-claim-functions page question)
+          (when owner (setq question (cons :owner (cons owner question))))
+          (setq romacs-browser-dialogs--queue (append romacs-browser-dialogs--queue (list (cons page question))))
+          (romacs-browser-dialogs--schedule))))))
 
 ;;;###autoload
 (defun romacs-browser-dialogs-forget (_page plist)
   "Drop the queued question whose id is PLIST's :prompt: its page no longer
 waits on it."
-  (let ((prompt (plist-get plist :prompt)))
-    (setq romacs-browser-dialogs--queue
-          (seq-remove (lambda (item) (eql (plist-get (cdr item) :prompt) prompt))
-                      romacs-browser-dialogs--queue))))
+  (setq romacs-browser-dialogs--queue
+        (romacs-browser-dialogs--drop romacs-browser-dialogs--queue (plist-get plist :prompt))))
 
 (defun romacs-browser-dialogs--schedule ()
-  "Set the timer that asks the next queued question, unless one is set,
-one is being asked, or the queue is empty."
-  (when (and romacs-browser-dialogs--queue
-             (not romacs-browser-dialogs--timer)
-             (not romacs-browser-dialogs--asking))
+  "Set the timer for the next queued question if needed."
+  (when (romacs-browser-dialogs--schedule-p romacs-browser-dialogs--queue
+                                           romacs-browser-dialogs--timer
+                                           romacs-browser-dialogs--asking)
     (setq romacs-browser-dialogs--timer (run-at-time 0 nil #'romacs-browser-dialogs--next))))
 
 (defun romacs-browser-dialogs--next ()
@@ -100,32 +100,30 @@ asked; then schedule the next."
 (defun romacs-browser-dialogs--settle (page plist)
   "Answer PAGE's question PLIST once, refusing if its owner has gone,
 the user quits or asking fails.  Drop answers the page no longer awaits."
-  (let* ((owner (plist-get plist :owner))
-         (answer (condition-case nil
-                     (cond ((and owner (not (eq owner (romacs-browser-page-buffer page)))) (list nil))
-                           (noninteractive (romacs-browser-dialogs--unattended plist))
-                           ((plist-get plist :private)
-                            (let ((history-add-new-input nil) (file-name-history nil)
-                                  (minibuffer-history nil) (message-log-max nil))
-                              (funcall romacs-browser-dialogs-ask-function page plist)))
-                           (t (funcall romacs-browser-dialogs-ask-function page plist)))
-                   ((quit error) (list nil)))))
+  (let ((answer (condition-case nil
+                    (romacs-browser-dialogs--choose page plist)
+                  ((quit error) (list nil)))))
     (condition-case nil
         (romacs-browser-answer (plist-get plist :prompt) (car answer) (cdr answer))
       (error
-       (when (eq (plist-get plist :type) 'download)
-         (romacs-browser-downloads-release (plist-get plist :download)))))))
+       (when-let* ((id (romacs-browser-dialogs--release-id plist t)))
+         (romacs-browser-downloads-release id))))))
 
-(defun romacs-browser-dialogs--unattended (plist)
-  "The answer to question PLIST with no user to ask: an alert is seen, a
-download goes where `romacs-browser-downloads-destination' says unless
-the user should choose, and the rest is refused."
-  (pcase (plist-get plist :type)
-    ('alert (list t))
-    ('download (if (romacs-browser-downloads--prompt-p plist)
-                   (list nil)
-                 (list t (romacs-browser-downloads-destination plist))))
-    (_ (list nil))))
+(defun romacs-browser-dialogs--choose (page plist)
+  "Choose an answer for PAGE's question PLIST while its owner still matches."
+  (let* ((owner (plist-get plist :owner))
+         (same (or (not owner) (eq owner (romacs-browser-page-buffer page))))
+         (prompt (and same noninteractive (eq (plist-get plist :type) 'download)
+                      (romacs-browser-downloads--prompt-p plist))))
+    (pcase (romacs-browser-dialogs--route plist same noninteractive prompt)
+      ('deny (list nil))
+      ('accept (list t))
+      ('save (list t (romacs-browser-downloads-destination plist)))
+      ('ask-private
+       (let ((history-add-new-input nil) (file-name-history nil)
+             (minibuffer-history nil) (message-log-max nil))
+         (funcall romacs-browser-dialogs-ask-function page plist)))
+      ('ask (funcall romacs-browser-dialogs-ask-function page plist)))))
 
 (defun romacs-browser-dialogs-ask (_page plist)
   "Ask the user a page's question PLIST, a `prompt' event's, by its :type.
