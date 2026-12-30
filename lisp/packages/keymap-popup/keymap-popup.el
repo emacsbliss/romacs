@@ -119,7 +119,7 @@ visibility) when creating the child frame."
     (header-line-format . nil)
     (tab-line-format . nil)
     (left-margin-width . 1)
-    (right-margin-width . 1))
+    (right-margin-width . 0))
   "Buffer-local parameters applied to the popup buffer.
 Each entry is (VARIABLE . VALUE).  Users can remove entries to
 keep defaults or change values to customize the popup appearance."
