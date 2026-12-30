@@ -105,6 +105,41 @@
                    '(rust 2 "src/lib.rs" 24 3)))
     (should (= compilation-num-errors-found 1))))
 
+(ert-deftest compile-filter-drains-after-process-exit ()
+  "An exited process can still deliver a warning in pieces."
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((proc (make-process :name "compile-drain" :buffer (current-buffer)
+                              :command '("true") :sentinel #'ignore :noquery t))
+          (compilation--start-time (float-time))
+          (noninteractive nil))
+      (while (process-live-p proc) (accept-process-output proc))
+      (should (eq (process-status proc) 'exit))
+      (compilation-filter proc "a.c:237:2:")
+      (compilation--ensure-parse (point-max))
+      (should (zerop compilation-num-errors-found))
+      (compilation-filter proc " warning: first\na.c:238:2: warning: last")
+      (should (= compilation-num-warnings-found 1))
+      (compilation-handle-exit 'exit 0 "finished")
+      (should (equal (format-mode-line mode-line-process nil nil (current-buffer))
+                     "success · 2 warnings"))
+      (compilation--ensure-parse (point-max))
+      (should (= compilation-num-warnings-found 2)))))
+
+(ert-deftest compile-filter-grep-counts-unterminated-match ()
+  "Grep's exit function sees the last match before it formats the result."
+  (with-temp-buffer
+    (grep-mode)
+    (let ((compilation-exit-message-function #'grep-exit-message)
+          (grep-num-matches-found 0)
+          (compilation--start-time (float-time))
+          (noninteractive nil))
+      (compile-filter-and-rust-tests--feed '("a.c:1:first\na.c:2:last"))
+      (compilation-handle-exit 'exit 0 "finished")
+      (should (equal (format-mode-line mode-line-process nil nil (current-buffer)) "2 matches"))
+      (compilation--ensure-parse (point-max))
+      (should (= compilation-num-errors-found 2)))))
+
 (ert-deftest compile-filter-runs-ansi-color-before-parse ()
   "`ansi-color-compilation-filter' runs before parsing so errors count once."
   (with-temp-buffer
