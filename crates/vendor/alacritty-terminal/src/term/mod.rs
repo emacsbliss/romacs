@@ -1893,8 +1893,7 @@ impl<T: EventListener> Handler for Term<T> {
     /// Reset all important fields in the term struct.
     #[inline]
     fn reset_state(&mut self) {
-        self.clear_images(false);
-        self.clear_images(true);
+        self.reset_images();
         if self.mode.contains(TermMode::ALT_SCREEN) {
             mem::swap(&mut self.grid, &mut self.inactive_grid);
             self.screen_gen = self.screen_gen.saturating_add(1);
