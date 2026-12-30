@@ -74,13 +74,15 @@ the one that was seen in this window: then it is from now on."
   (when-let* ((why (funcall romacs-mail-point-refuses-function))) (user-error "%s" why))
   (romacs-mail-point--checked))
 
+(defvar romacs-mail-point-observe-only nil "Non-nil to check the guard without acknowledging a replacement.")
+
 (defun romacs-mail-point--checked ()
   "The mail at point, if that is the one seen; else signal so."
   (pcase-let* ((`(,name ,what ,about) (or (funcall romacs-mail-point-function) (user-error "No message here")))
                (window (romacs-mail-point--window))
                (was (car (and window (or (gethash window romacs-mail-point--seen) (gethash t romacs-mail-point--seen))))))
     (unless (or (null was) (romacs-mail-point--same-p was name))
-      (romacs-mail-point--see window name)
+      (unless romacs-mail-point-observe-only (romacs-mail-point--see window name))
       (user-error "Point is on another mail now: %s.  Repeat to act on it" (or about name)))
     what))
 

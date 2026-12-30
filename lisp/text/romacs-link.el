@@ -167,15 +167,18 @@
       (when (and buffer-file-name (derived-mode-p 'documents-mode))
         (documents-citation nil t))))
 
+(defvar romacs-link-observing nil "Non-nil while querying a view without acting on it.")
+
 (defun romacs-link-here (&optional explain)
   "Return (LINK . TITLE) at point, or nil.  Only ask loaded views.
 With EXPLAIN, let the view explain an unavailable selection."
-  (save-match-data
-    (seq-some (lambda (entry)
-                (let ((here (plist-get (cdr entry) :here)))
-                  (when (and here (fboundp here))
-                    (if explain (funcall here) (ignore-error user-error (funcall here))))))
-              romacs-link-types)))
+  (let ((romacs-link-observing (not explain)))
+    (save-match-data
+      (seq-some (lambda (entry)
+                  (let ((here (plist-get (cdr entry) :here)))
+                    (when (and here (fboundp here))
+                      (if explain (funcall here) (ignore-error user-error (funcall here))))))
+                romacs-link-types))))
 
 (defun romacs-link-note-file (id)
   "Return the indexed file of ID if Gnosis is available."

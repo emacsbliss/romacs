@@ -14,7 +14,11 @@
   (dolist (view '(list tree thread))
     (romacs-mail-place-tests--with-view view
       (switch-to-buffer buffer)
+      (romacs-mail-place-tests--put (selected-window) one)
+      (romacs-mail-point-seen)
       (romacs-mail-place-tests--put (selected-window) two)
+      (should-not (romacs-link-here))
+      (should-error (romacs-mail-point) :type 'user-error)
       (romacs-mail-point-seen)
       (let ((name (romacs-mail-identity-tests--name two)))
         (romacs-link-copy)
