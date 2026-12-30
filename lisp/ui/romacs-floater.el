@@ -427,19 +427,22 @@ ends: for a caller that waits for its answer."
   "Run KEYS, typed, in the menu taking keys, shown in WINDOW, or hide it
 and requeue them unrecorded unless Escape dismissed the menu."
   (let* ((map (and window (with-current-buffer (window-buffer window) (current-local-map))))
-         (takes (lambda (before) (lambda (key) (romacs-floater--menu-command (vconcat before (vector key)) map))))
-         (typed keys)
          ;; Translating Escape to ESC would start a menu's Meta prefix.
-         (command (cond ((equal keys [escape])
-                         (or (and map (lookup-key map keys)) #'quit-window))
-                        (map
-                         (when (length= keys 1) (setq keys (vector (romacs-latin-if-taken (aref keys 0) (funcall takes nil)))))
-                         (romacs-floater--menu-command keys map)))))
+         (resolve (lambda (sequence)
+                    (if (eq (aref sequence (1- (length sequence))) 'escape)
+                        (or (and map (lookup-key map sequence)) #'quit-window)
+                      (romacs-floater--menu-command sequence map))))
+         (takes (lambda (before) (lambda (key) (funcall resolve (vconcat before (vector key))))))
+         (typed keys)
+         (command (when window
+                    (when (length= keys 1)
+                      (setq keys (vector (romacs-latin-if-taken (aref keys 0) (funcall takes nil)))))
+                    (funcall resolve keys))))
     (while (keymapp command)
       (let ((key (read-event (concat (key-description keys) "-"))))
         (setq typed (vconcat typed (vector key))
               keys (vconcat keys (vector (romacs-latin-if-taken key (funcall takes keys))))
-              command (romacs-floater--menu-command keys map))))
+              command (funcall resolve keys))))
     (if command (romacs-record-keys-as (append typed nil) (append keys nil)) (setq keys typed))
     (cond ((not command)
            (romacs-floater--keys-done)
