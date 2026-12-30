@@ -224,12 +224,22 @@
     (dolist (keys '(("/" "s") ("C-/" "C-_") ("C-c /" "C-c ]") ("RET" "C-/")))
       (should (equal (keymap-popup--display-key (keymap-popup-alias-key keys)) (car keys))))))
 
+(ert-deftest romacs-mode-menu-mail-question-mark-opens-the-users-menu ()
+  (require 'romacs-mail-home)
+  (with-temp-buffer
+    (romacs-mail-home-mode)
+    (let ((romacs-mode-menu--modes (romacs-menu-registry-make)) menu)
+      (romacs-mode-menu-register major-mode (define-keymap "z" #'ignore))
+      (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
+        (call-interactively (key-binding "?")))
+      (should (eq (keymap-lookup menu "z") 'ignore)))))
+
 (ert-deftest romacs-mode-menu-mail-home-uses-the-headers-keys ()
   (require 'romacs-mail-home)
   (with-temp-buffer
     (romacs-mail-home-mode)
     (use-local-map (copy-keymap (current-local-map)))
-    (let ((romacs-mode-menu--modes (romacs-menu-registry-make)) menu)
+    (let (menu)
       (cl-letf (((symbol-function 'keymap-popup) (lambda (map) (setq menu map))))
         (dolist (key '("g" "z"))
           (unless (equal key "g")
@@ -247,11 +257,7 @@
             (should (string-search "U  Sync" text))
             (should-not (string-match-p "=  Refresh\\|G  Sync" text))
             (should (eq (keymap-lookup menu "=") 'romacs-mail-home-refresh))
-            (should (eq (keymap-lookup menu "G") 'romacs-mail-sync))))
-        (let ((mine (define-keymap "x" #'ignore)))
-          (romacs-mode-menu-register major-mode mine)
-          (call-interactively (key-binding "?"))
-          (should (eq menu mine)))))))
+            (should (eq (keymap-lookup menu "G") 'romacs-mail-sync))))))))
 
 (ert-deftest romacs-mode-menu-leads-with-the-header-key ()
   (require 'proced)
