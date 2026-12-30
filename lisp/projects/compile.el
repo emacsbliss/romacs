@@ -157,16 +157,17 @@ and a string describing how the process finished.")
 
 (defvar compilation-in-progress nil
   "List of compilation processes now running.")
+(defconst compilation--indicator
+  (propertize "[Compiling] " 'help-echo "Compiling; mouse-2: Goto Buffer"
+              'mouse-face 'mode-line-highlight
+              'local-map (make-mode-line-mouse-map 'mouse-2 #'compilation-goto-in-progress-buffer)))
+
+;; A running process already reports its state in its own buffer.
 (or (assq 'compilation-in-progress mode-line-modes)
     (add-to-list 'mode-line-modes
-                 (list 'compilation-in-progress
-                       (propertize "[Compiling] "
-	                           'help-echo "Compiling; mouse-2: Goto Buffer"
-                                   'mouse-face 'mode-line-highlight
-                                   'local-map
-                                   (make-mode-line-mouse-map
-                                    'mouse-2
-			            #'compilation-goto-in-progress-buffer)))))
+                 '(compilation-in-progress
+                   (:eval (unless (memq (get-buffer-process (current-buffer)) compilation-in-progress)
+                            compilation--indicator)))))
 
 (defun compilation-goto-in-progress-buffer ()
   "Switch to the compilation buffer."
@@ -195,17 +196,18 @@ and a string describing how the process finished.")
 (defvar compilation-num-warnings-found 0)
 (defvar compilation-num-infos-found 0)
 
-(defvar compilation-mode-line-errors
-  '(" [" (:propertize (:eval (int-to-string compilation-num-errors-found))
-                      face compilation-error
-                      help-echo "Number of errors so far")
-    " " (:propertize (:eval (int-to-string compilation-num-warnings-found))
-                     face compilation-warning
-                     help-echo "Number of warnings so far")
-    " " (:propertize (:eval (int-to-string compilation-num-infos-found))
-                     face compilation-info
-                     help-echo "Number of informational messages so far")
-    "]"))
+(defun compilation--count (n noun face)
+  (when (> n 0)
+    (propertize (format "%d %s%s" n noun (if (= n 1) "" "s")) 'face face)))
+
+(defun compilation--counts ()
+  (string-join
+   (delq nil (list (compilation--count compilation-num-errors-found "error" 'compilation-error)
+                   (compilation--count compilation-num-warnings-found "warning" 'compilation-warning)
+                   (compilation--count compilation-num-infos-found "note" 'compilation-info)))
+   " · "))
+
+(defvar compilation-mode-line-errors '(:eval (compilation--counts)))
 (put 'compilation-mode-line-errors 'risky-local-variable t)
 
 ;; If you make any changes to `compilation-error-regexp-alist-alist',
@@ -1129,27 +1131,14 @@ starting the compilation process."
 ;; The next three faces must be able to stand out against the
 ;; `mode-line' and `mode-line-inactive' faces.
 
-(defface compilation-mode-line-fail
-  '((default :inherit compilation-error)
-    (((class color) (min-colors 16)) (:foreground "Red1" :weight bold))
-    (((class color) (min-colors 8)) (:foreground "red"))
-    (t (:inverse-video t :weight bold)))
-  "Face for Compilation mode's \"error\" mode line indicator."
-  :version "24.3")
+(defface compilation-mode-line-fail '((t :inherit compilation-error))
+  "Face for a failed compilation." :version "24.3")
 
-(defface compilation-mode-line-run
-  '((t :inherit compilation-warning))
-  "Face for Compilation mode's \"running\" mode line indicator."
-  :version "24.3")
+(defface compilation-mode-line-run '((t :inherit shadow))
+  "Face for a running compilation." :version "24.3")
 
-(defface compilation-mode-line-exit
-  '((default :inherit compilation-info)
-    (((class color) (min-colors 16))
-     (:foreground "ForestGreen" :weight bold))
-    (((class color)) (:foreground "green" :weight bold))
-    (t (:weight bold)))
-  "Face for Compilation mode's \"exit\" mode line indicator."
-  :version "24.3")
+(defface compilation-mode-line-exit '((t :inherit success))
+  "Face for a successful compilation." :version "24.3")
 
 (defface compilation-line-number
   '((t :inherit font-lock-keyword-face))
@@ -2333,7 +2322,7 @@ Returns the compilation buffer created."
 		  outbuf command))))
           ;; Make the buffer's mode line show process state.
           (setq mode-line-process
-                '((:propertize ":%s" face compilation-mode-line-run)
+                '((:propertize "running " face shadow)
                   compilation-mode-line-errors))
 
           ;; Set the process as killable without query by default.
@@ -2712,6 +2701,17 @@ commands of Compilation major mode are available.  See
       (compilation-setup t)
     (compilation--unsetup)))
 
+(defun compilation--result (state code label)
+  "Summarize STATE and CODE, respecting a mode's own exit LABEL."
+  (cond ((eq state 'signal) (propertize "killed" 'face 'compilation-mode-line-fail))
+        ((stringp label) label)
+        ((> compilation-num-errors-found 0) (compilation--counts))
+        (t (let ((result (if (zerop code)
+                             (propertize "success" 'face 'compilation-mode-line-exit)
+                           (propertize "failed" 'face 'compilation-mode-line-fail)))
+                 (counts (compilation--counts)))
+             (if (equal counts "") result (concat result " · " counts))))))
+
 (defun compilation-handle-exit (process-status exit-status msg)
   "Write MSG in the current buffer and hack its `mode-line-process'."
   (let ((inhibit-read-only t)
@@ -2742,19 +2742,11 @@ commands of Compilation major mode are available.  See
     ;; Prevent that message from being recognized as a compilation error.
     (add-text-properties omax (point)
 			 (append '(compilation-handle-exit t) nil))
-    (setq mode-line-process
-          (list
-           (let ((out-string (format ":%s [%s]" process-status (cdr status)))
-                 (msg (format "%s %s" mode-name
-                              (replace-regexp-in-string "\n?$" ""
-                                                        (car status)))))
-             (message "%s" msg)
-             (propertize out-string
-                         'help-echo msg
-                         'face (if (> exit-status 0)
-                                   'compilation-mode-line-fail
-                                 'compilation-mode-line-exit)))
-           compilation-mode-line-errors))
+    (let ((text (format "%s %s" mode-name (string-trim-right (car status)))))
+      (message "%s" text)
+      (setq mode-line-process
+            (propertize (compilation--result process-status exit-status (cdr status))
+                        'help-echo text)))
     ;; Force mode line redisplay soon.
     (force-mode-line-update)
     (if (and opoint (< opoint omax))

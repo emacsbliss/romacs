@@ -630,7 +630,7 @@ def check_indicators(args, output, report, env, process, state, keys, glyphs):
     report['checks'].append({'name': [first, last, left_edge], 'right_start': right_start})
     # A name too long for the header: cut in its middle, nothing overlapping.
     keys('-k', 'F9')
-    scenes.wait(lambda: '...' in bar() and 'middle.el' in bar(), args.timeout, 'long name cut in its middle', process)
+    scenes.wait(lambda: '…' in bar() and 'middle.el' in bar(), args.timeout, 'long name cut in its middle', process)
     time.sleep(.5)
     scenes.shot(output / 'long-name.png', env, report)
     zones('middle.el', setup)
@@ -639,7 +639,7 @@ def check_indicators(args, output, report, env, process, state, keys, glyphs):
     keys('-M', 'ctrl', 'x', '-m', 'ctrl', 'o')
     # Its own pane's header, which the source pane's edges do not cover.
     every = lambda: ' '.join(text for _, text, _ in rows(glyphs(), 'TabLine'))
-    scenes.wait(lambda: ':run' in every(), args.timeout, 'process state with *compilation* selected', process)
+    scenes.wait(lambda: 'running' in every(), args.timeout, 'process state with *compilation* selected', process)
     time.sleep(.5)
     scenes.shot(output / 'process.png', env, report)
     report['captures'].append({'name': 'process', 'bar': every()})

@@ -448,11 +448,12 @@ See `compilation-error-regexp-alist' for format details.")
 
 (defvar grep-num-matches-found 0)
 
-(defconst grep-mode-line-matches
-  `(" [" (:propertize (:eval (int-to-string grep-num-matches-found))
-                      face ,grep-hit-face
-                      help-echo "Number of matches so far")
-    "]"))
+(defun grep--match-count ()
+  ;; Only highlighted output has match escapes.  Otherwise count parsed hits.
+  (let ((n (max grep-num-matches-found compilation-num-errors-found)))
+    (when (> n 0) (format (ngettext "%d match" "%d matches" n) n))))
+
+(defconst grep-mode-line-matches '(:eval (grep--match-count)))
 
 (defcustom grep-find-abbreviate t
   "If non-nil, hide part of rgrep/lgrep/zrgrep command line.
@@ -620,23 +621,13 @@ Set up `compilation-exit-message-function' and run `grep-setup-hook'."
 
 (defun grep-exit-message (status code msg)
   "Return a status message for grep results."
-  (if (eq status 'exit)
-      ;; This relies on the fact that `compilation-start'
-      ;; sets buffer-modified to nil before running the command,
-      ;; so the buffer is still unmodified if there is no output.
-      (cond ((and (zerop code) (buffer-modified-p))
-	     (if (> grep-num-matches-found 0)
-                 (cons (format (ngettext "finished with %d match found\n"
-                                         "finished with %d matches found\n"
-                                         grep-num-matches-found)
-                               grep-num-matches-found)
-                       "matched")
-               '("finished with matches found\n" . "matched")))
-	    ((not (buffer-modified-p))
-	     '("finished with no matches found\n" . "no match"))
-	    (t
-	     (cons msg code)))
-    (cons msg code)))
+  (cond
+   ((not (eq status 'exit)) (cons msg code))
+   ((or (> code 1) (and (= code 1) (buffer-modified-p)))
+    (cons msg (propertize "failed" 'face 'compilation-mode-line-fail)))
+   ((not (buffer-modified-p)) '("finished with no matches found\n" . "no matches"))
+   (t (let ((hits (or (grep--match-count) "matches")))
+        (cons (format "finished with %s found\n" hits) hits)))))
 
 (defun grep-filter ()
   "Handle match highlighting escape sequences inserted by the grep process.
