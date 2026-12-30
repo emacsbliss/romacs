@@ -273,6 +273,27 @@ its marks, its point and the row it shows as selected stay."
                   (resized 120 t)))))
         (kill-buffer)))))
 
+(ert-deftest romacs-package-menu-column-is-back-as-wide-as-it-was ()
+  "A column the user widened, left out in a narrow window, keeps that width."
+  (romacs-package-tests--with-archive
+    (with-temp-buffer
+      (let ((width 120))
+        (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) width)))
+          (package-menu-mode)
+          (package-menu--generate nil '(simple-single))
+          (search-forward "1.3")
+          (backward-char)
+          (tabulated-list-widen-current-column 3)
+          (let ((wide (nth 1 (aref tabulated-list-format 1))))
+            (should (= wide (+ package-version-column-width 3)))
+            (setq width 54)
+            (romacs-package--fit)
+            (should (= (nth 1 (aref tabulated-list-format 1)) 0))
+            (romacs-package--fit)
+            (setq width 120)
+            (romacs-package--fit)
+            (should (= (nth 1 (aref tabulated-list-format 1)) wide))))))))
+
 (ert-deftest romacs-package-menu-restores-many-marks-in-one-pass ()
   "A new width finds the rows of all the marks without a search for each."
   (with-temp-buffer
