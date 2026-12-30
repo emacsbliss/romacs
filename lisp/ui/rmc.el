@@ -69,7 +69,8 @@ where no choice has a description.  It is in a buffer of this question
 alone, which SHOW-HELP names if it is a string.  On a display with layers it
 is a card; else a message, which PROMPT heads.  The function takes whether to
 turn to the next page, or `again' for the card put away while another asked,
-or `refused' for that and to say that a key was no choice.
+or `refused' for that and to say that a key was no choice, or `heard' for that
+and to say so no more.
 SAY, as in `rmc--card', is called when the room of the question changes too."
   (let* ((name (if (stringp show-help) show-help "*Multiple Choice Help*"))
          (text (and (stringp help-string) (not (string-blank-p help-string)) help-string))
@@ -84,7 +85,10 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
                      (setq refused (if (rmc--card-foot card) 'foot t))
                      (when-let* ((said (funcall keep how))) (rmc--refuse-in-card said card)))))
          (show (lambda (&optional turn)
-                 (if (memq turn '(again refused))
+                 (when (and (eq turn 'heard) refused)
+                   (setq refused nil)
+                   (when (funcall stands) (rmc--draw-card buffer)))
+                 (if (memq turn '(again refused heard))
                      (let ((back (and aside (buffer-live-p buffer))) (how (unless (eq turn 'refused) 'same)))
                        ;; The card's place is by the question: that has the screen first.
                        (when back (unless how (funcall keep nil)) (rmc--draw-card buffer))
@@ -100,7 +104,7 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
                  (let ((was refused) (card (and (not look) (funcall stands))))
                    (setq refused nil)
                    (cond (card (setq aside t) (rmc--hide-card buffer))
-                         (was (funcall say 'same)))
+                         (was (with-demoted-errors "Question: %S" (funcall say 'same))))
                    (when look (funcall keep 'same)))))
          (done (lambda ()
                  (when (buffer-live-p buffer)
@@ -516,7 +520,7 @@ Usage example:
     ('scroll-down (ignore-errors (scroll-down-command)) t)
     ('scroll-other-window (ignore-errors (scroll-other-window)) t)
     ('scroll-other-window-down (ignore-errors (scroll-other-window-down)) t)
-    ('edit (rmc--edit) 'edit)))
+    ('edit (rmc--edit) t)))
 
 (defun rmc--edit ()
   "Edit with the question put away until that ends."
@@ -586,18 +590,18 @@ as it was, and laid out if its room changed then."
 (defun rmc--ask-with-keys (choices say show help)
   "Ask with SAY until a key of one of CHOICES is read, and return it.
 SHOW shows the help, first of all with HELP (`rmc--with-help')."
-  (let (answer wrong done)
+  (let (answer wrong)
     (unwind-protect
         (while (not answer)
           (if wrong (funcall show 'refused)
             (funcall say nil)
-            (funcall show (cond ((not help) 'again) ((eq help 'turn)))))
-          (setq help nil)
+            (funcall show (cond ((not help) 'heard) ((eq help 'turn)))))
+          (setq help nil wrong nil)
           (let ((key (rmc--read-key (append choices '((??))))))
             (cond ((null key))
-                  ((setq done (rmc--obey-key key)) (when (eq done 'edit) (setq wrong nil)))
+                  ((rmc--obey-key key))
                   ((assq key choices) (setq answer key))
-                  ((memq key `(?? ,help-char)) (setq help 'turn wrong nil))
+                  ((memq key `(?? ,help-char)) (setq help 'turn))
                   (t (ding) (setq wrong t)))))
       (when (fboundp 'romacs-layer-question) (romacs-layer-question nil)))
     answer))
