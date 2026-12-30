@@ -473,4 +473,58 @@ is quoted."
                   (should (= (said "Another major version") 1))
                   (should (= (said "connection ended") 1))))))))))))
 
+;; A removed worktree's buffer may be current when a retry comes due.
+
+(defun romacs-agent-remote-tests--from-a-deleted-directory (place function)
+  "Open a machine at PLACE while the current directory is deleted.
+Call FUNCTION with its source.  The relay and ssh are programs that wait,
+so nothing listens on the relay's socket."
+  (let* ((root (make-temp-file "remote-tests-" t)) (gone (expand-file-name "gone/" root))
+         (waits (expand-file-name "waits" root)) (name (file-name-nondirectory root))
+         (source (romacs-agent-remote--make :name name :place place))
+         (romacs-agent-remote-ssh waits) (romacs-agent-remote-relay waits))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-service-directory) (lambda (_) root)))
+          (with-temp-file waits (insert "#!/bin/sh\nexec sleep 30\n"))
+          (set-file-modes waits #o700)
+          (make-directory gone)
+          (with-temp-buffer
+            (setq default-directory gone)
+            (delete-directory gone)
+            (romacs-agent-remote--open source)
+            (ert-info ((format "%S" place)) (funcall function source))))
+      (romacs-agent-remote-disconnect source)
+      ;; Each ends the process that writes to it.
+      (dolist (format '(" *romacs-agent ssh %s*" " *romacs-relay %s*"))
+        (when-let* ((buffer (get-buffer (format format name)))) (kill-buffer buffer)))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-remote-connects-from-a-deleted-directory ()
+  "Neither ssh nor a relay needs the current buffer's directory."
+  (romacs-agent-remote-tests--alone
+   (lambda ()
+     (romacs-agent-remote-tests--from-a-deleted-directory
+      '(:ssh "box")
+      (lambda (source)
+        (should-not (romacs-agent-remote-retry source))
+        (should (romacs-agent-client-live-p (romacs-agent-remote-client source)))
+        (should-not (romacs-agent-remote-dial source))))
+     (setq timer-list nil)
+     (romacs-agent-remote-tests--from-a-deleted-directory
+      '(:url "wss://box/agents")
+      (lambda (source)
+        (should-not (romacs-agent-remote-retry source))
+        (should (process-live-p (romacs-agent-remote-relay source)))
+        ;; Its attempt outlives the call, tried again until the relay listens.
+        (let ((dial (romacs-agent-remote-dial source)))
+          (should (equal (file-name-extension (car dial)) "sock"))
+          (dotimes (_ 2)
+            (should (equal (mapcar #'timer--function timer-list) '(romacs-agent-remote--dial)))
+            (let ((timer (car timer-list)))
+              (should (eq (cadr (timer--args timer)) dial))
+              (cancel-timer timer)
+              (apply (timer--function timer) (timer--args timer)))
+            (should (eq (romacs-agent-remote-dial source) dial)))
+          (should-not (romacs-agent-remote-retry source))))))))
+
 ;;; romacs-agent-remote-tests.el ends here

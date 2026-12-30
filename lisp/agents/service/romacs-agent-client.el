@@ -77,10 +77,11 @@ to the buffer STDERR (one of its own when nil), never into the stream."
            (errors (make-pipe-process :name "romacs-agent-client stderr" :noquery t :sentinel #'ignore
                                       :buffer buffer)))
       (condition-case err
-          (make-process :name "romacs-agent-client" :command place :connection-type 'pipe
-                        :noquery t :coding 'no-conversion :stderr errors
-                        :filter #'romacs-agent-client--filter
-                        :sentinel #'romacs-agent-client--sentinel)
+          (let ((default-directory temporary-file-directory)) ; the current buffer's may be deleted
+            (make-process :name "romacs-agent-client" :command place :connection-type 'pipe
+                          :noquery t :coding 'no-conversion :stderr errors
+                          :filter #'romacs-agent-client--filter
+                          :sentinel #'romacs-agent-client--sentinel))
         ;; No command run: nothing writes to its stderr.
         (error (delete-process errors)
                (unless stderr (kill-buffer buffer))
