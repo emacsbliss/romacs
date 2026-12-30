@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 
 use romacs_layout_input::InlineImage;
-use super::{TerminalBatch, TerminalDelta, TerminalImageCell, TerminalImageKey, TerminalImages, TerminalRaster};
+use super::{TerminalBatch, TerminalImageCell, TerminalImageKey, TerminalImages, TerminalRaster};
 use crate::{HashMap, ui::Ui};
 
 #[derive(romacs_snapshot::Snapshot)]
@@ -31,21 +31,6 @@ impl Cells {
     fn bounds(&self, bytes: Range<usize>) -> Range<usize> {
         let rank = |byte| self.cells.partition_point(|c| c.byte < self.origin + byte);
         rank(bytes.start)..rank(bytes.end)
-    }
-
-    fn replace(&mut self, grid: &mut TerminalDelta, rasters: &mut HashMap<TerminalImageKey, Raster>) {
-        let keep = self.bounds(grid.keep_styles.clone());
-        for discarded in [keep.end..self.cells.len(), 0..keep.start] {
-            for cell in self.cells.drain(discarded) {
-                if let Some(raster) = rasters.get_mut(&cell.key) { raster.references -= 1; }
-            }
-        }
-        self.origin = if self.cells.is_empty() { 0 } else { self.origin + grid.keep_styles.start };
-        for mut cell in std::mem::take(&mut grid.images) {
-            cell.byte += self.origin;
-            if let Some(raster) = rasters.get_mut(&cell.key) { raster.references += 1; }
-            self.cells.push_back(cell);
-        }
     }
 }
 
@@ -107,13 +92,13 @@ impl Pictures {
         for (_, raster) in self.rasters.drain() { release(ui, raster.id); }
     }
 
-    pub(super) fn apply(&mut self, batch: &mut TerminalBatch, ui: &mut Ui) {
-        if self.rasters.is_empty() && batch.images.uploads.is_empty() { return; }
-        if batch.base == 0 { self.clear(ui); }
-        for key in &batch.images.retired {
+    pub(super) fn apply_rasters(&mut self, base: u64, images: TerminalImages, ui: &mut Ui) {
+        if self.rasters.is_empty() && images.uploads.is_empty() { return; }
+        if base == 0 { self.clear(ui); }
+        for key in &images.retired {
             if let Some(raster) = self.rasters.remove(key) { release(ui, raster.id); }
         }
-        for TerminalRaster { key, width, height, rgba } in std::mem::take(&mut batch.images.uploads) {
+        for TerminalRaster { key, width, height, rgba } in images.uploads {
             let id = ui.with_window_system(|host| {
                 let id = host.register_rgba(width, height, rgba).ok()?;
                 if let Ok(value @ 1..) = u32::try_from(id) { return Some(value); }
@@ -122,8 +107,22 @@ impl Pictures {
             }).flatten();
             self.rasters.insert(key, Raster { size: (width, height), id, references: 0 });
         }
-        for grid in &mut batch.grids {
-            self.grids[usize::from(grid.alternate_screen)].replace(grid, &mut self.rasters);
+    }
+
+    pub(super) fn replace(&mut self, alternate: bool, bytes: Range<usize>, cells: Vec<TerminalImageCell>) {
+        let grid = &mut self.grids[usize::from(alternate)];
+        if grid.cells.is_empty() && cells.is_empty() { return; }
+        let keep = grid.bounds(bytes.clone());
+        for discarded in [keep.end..grid.cells.len(), 0..keep.start] {
+            for cell in grid.cells.drain(discarded) {
+                if let Some(raster) = self.rasters.get_mut(&cell.key) { raster.references -= 1; }
+            }
+        }
+        grid.origin = if grid.cells.is_empty() { 0 } else { grid.origin + bytes.start };
+        for mut cell in cells {
+            cell.byte += grid.origin;
+            if let Some(raster) = self.rasters.get_mut(&cell.key) { raster.references += 1; }
+            grid.cells.push_back(cell);
         }
     }
 }

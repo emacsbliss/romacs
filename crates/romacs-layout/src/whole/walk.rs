@@ -19,7 +19,7 @@ use crate::{BoxStep, CursorRect, Glyphs, Metrics, Shown, advance, box_step, colo
             glyph, ink, publish_selected_glyph, px, relief_strips, set_glyph_box_edges, settle_row,
             shows_glyphs, tree};
 use romacs_display_protocol::{BoxVerticalEdges as Edges, CharCell, Color, FaceId, FrameGlyphBuffer,
-                              FrameGlyphBuilder, ImageId, ImageSourceRect, Px, Rect, StretchLook, SurfaceId};
+                              FrameGlyphBuilder, ImageId, Px, Rect, StretchLook, SurfaceId};
 use romacs_font::FontResolver;
 use romacs_layout_input::{Face, InlineImage, LineWrap, PointPlace, Row, Sides, Stretch, WindowEnd, WindowSnapshot};
 
@@ -64,7 +64,7 @@ struct Ink {
     first: usize,
     settle: bool,
     baseline: Baseline,
-    images: Vec<(usize, f32)>,
+    images: Vec<ink::Mark>,
     box_open: bool,
     inside: usize,
     cluster_rise: (f32, f32),
@@ -73,7 +73,7 @@ struct Ink {
 impl Ink {
     fn mark_stretch(&mut self, mark: usize, item: &Character<'_>) {
         if matches!(item.shown, Shown::Stretch(romacs_layout_input::StretchWidth::Sized { .. })) {
-            self.images.push((mark, item.ascent));
+            self.images.push(ink::Mark { at: mark, ascent: item.ascent, fit_cell: false });
         }
     }
 }
@@ -478,7 +478,7 @@ impl Walk<'_> {
         let (ascent, height, ..) = self.metrics[item.index];
         self.ink.baseline.meet(item.baseline(), (item.ascent, item.height) != (ascent, height));
         let visible = pen.drawing && chrome.area.height > 0.0 && pen.y < chrome.area.height
-            && (pen.y + item.height > 0.0 || item.stretch.is_some_and(|s| s.tree.is_some())) && pen.x - pen.shift < self.ends.inner;
+            && (pen.y + item.height > 0.0 || item.shown.fits_cell() || item.stretch.is_some_and(|s| s.tree.is_some())) && pen.x - pen.shift < self.ends.inner;
         if truncate && pen.x + total > self.ends.last_x + pen.shift && item.shown.truncates(Px(pen.x) == Px(pen.x0)) {
             if visible && chrome.snapshot.chrome.right_fringe == 0 {
                 glyph(frame, self.special, chrome.area.x + pen.x - pen.shift, chrome.area.y + pen.y, self.metrics[0], FaceId::new(chrome.face_base));
@@ -607,7 +607,7 @@ impl Walk<'_> {
                     let slot = Rect::new(self.chrome.area.x - pen.shift + pen.x + cut, self.chrome.area.y + pen.y, width - cut - over, item.height);
                     paint_image(frame, &ink::fit(*image, (width, item.height), (cut, over)), slot, &self.chrome.snapshot.faces[item.index], item.id);
                     // The slot and every component of the image move together.
-                    self.ink.images.extend((mark..frame.rows.len()).map(|at| (at, item.ascent)));
+                    self.ink.images.extend((mark..frame.rows.len()).map(|at| ink::Mark { at, ascent: item.ascent, fit_cell: image.fit_cell }));
                 }
                 width
             }
@@ -711,9 +711,9 @@ fn paint_image(frame: &mut FrameGlyphBuilder<'_>, fitted: &ink::Fitted, slot: Re
     let (left, top) = (slot.x + px::signed(image.body_x), slot.y + px::signed(image.body_y));
     let (width, height) = fitted.size;
     if image.image != 0 {
-        let [x, y, w, h] = fitted.source;
-        let source = ImageSourceRect::new(x, y, w, h).unwrap_or(ImageSourceRect::FULL);
-        frame.add_image((ImageId::new(image.image), source), (left, top, frame.slot_row(top)), (width, height), slot, id);
+        if let Some(source) = fitted.source {
+            frame.add_image((ImageId::new(image.image), source), (left, top, frame.slot_row(top)), (width, height), slot, id);
+        }
     } else if image.surface != 0 {
         frame.add_surface((SurfaceId::new(image.surface), image.presentation), (left, top, frame.slot_row(top)), (width, height), id);
     } else {

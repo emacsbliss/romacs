@@ -77,7 +77,7 @@ fn invalid_pixels_or_cells_in_either_grid_leave_the_previous_batch_intact() {
     other.alternate_screen = true;
     next.grids.push(other);
     next.alternate_screen = true;
-    for fault in 0..6 {
+    for fault in 0..7 {
         let mut bad = next.clone();
         let cells = &mut bad.grids[1].images;
         match fault {
@@ -86,7 +86,12 @@ fn invalid_pixels_or_cells_in_either_grid_leave_the_previous_batch_intact() {
             2 => cells[0].byte = 0,
             3 => cells.push(cells[0]),
             4 => cells[0].key = TerminalImageKey(1),
-            _ => bad.grids[1].alternate_screen = false,
+            5 => bad.grids[1].alternate_screen = false,
+            _ => {
+                bad.base = 1;
+                bad.grids[0].edits.clear();
+                bad.grids[0].images[0].byte = 1;
+            }
         }
         assert!(!apply(&mut vm, &state, bad), "fault {fault}");
         assert_eq!(state.borrow().published.last(), Some(&(2, false)));
@@ -131,22 +136,27 @@ fn dormant_cells_survive_prefix_rebasing_but_never_a_reset() {
     alt.grids[0].alternate_screen = true;
     assert!(apply(&mut vm, &state, alt.clone()));
     assert!(visible(&mut vm).is_empty());
-    let mut back = TerminalBatch::full(3, "", 2, 0);
-    back.base = 2;
-    back.grids[0].edits[0].bytes = 0..2;
-    back.grids[0].keep_styles = 2..4;
-    back.images.retired.push(TerminalImageKey(1));
-    assert!(!apply(&mut vm, &state, back.clone()));
-    back.images.retired.clear();
+    let mut trim = TerminalBatch::full(3, "", 2, 0);
+    trim.base = 2;
+    trim.alternate_screen = true;
+    trim.grids[0].edits[0].bytes = 0..2;
+    trim.grids[0].keep_styles = 2..4;
+    trim.images.retired.push(TerminalImageKey(1));
+    assert!(!apply(&mut vm, &state, trim.clone()));
+    trim.images.retired.clear();
+    assert!(apply(&mut vm, &state, trim));
+    assert!(visible(&mut vm).is_empty());
+    let mut back = TerminalBatch::full(4, "", 0, 0);
+    back.base = 3;
+    back.grids.clear();
     assert!(apply(&mut vm, &state, back.clone()));
     assert_eq!(visible(&mut vm), [(0, 101), (1, 101)]);
     alt.base = 0;
-    alt.revision = 4;
+    alt.revision = 5;
     assert!(apply(&mut vm, &state, alt));
     assert_eq!(images.borrow().released, [101]);
-    back.base = 4;
-    back.revision = 5;
-    back.grids.clear();
+    back.base = 5;
+    back.revision = 6;
     assert!(apply(&mut vm, &state, back));
     assert!(visible(&mut vm).is_empty());
 }
@@ -196,4 +206,36 @@ fn an_unplaced_upload_retires_without_grid_damage() {
     assert!(apply(&mut vm, &state, batch));
     assert_eq!(images.borrow().released, [101]);
     assert_eq!(eval(&mut vm, "(buffer-string)"), "\"x\"");
+}
+
+#[test]
+fn scrolled_images_rebase_retained_and_new_cells_after_two_history_drops() {
+    let (mut vm, state, _) = graphical();
+    assert!(apply(&mut vm, &state, preview(1, "a\nb\nc\nx \ny ", &[7])));
+    let mut first = TerminalBatch::full(2, "", 9, 0);
+    first.base = 1;
+    first.grids[0].edits[0].bytes = 0..2;
+    first.grids[0].keep_styles = 2..11;
+    assert!(apply(&mut vm, &state, first));
+    let mut second = preview(3, "", &[6]);
+    second.base = 2;
+    second.grids[0].edits[0].bytes = 0..2;
+    second.grids[0].keep_styles = 2..7;
+    second.grids[0].cursor_byte = 7;
+    assert!(apply(&mut vm, &state, second));
+    vm.eval_source("(romacs--term-follow terminal-id nil) (set-window-start (selected-window) 3)").unwrap();
+    assert_eq!(visible(&mut vm), [(1, 101), (4, 103)]);
+}
+
+#[test]
+fn editing_before_an_image_hides_it_until_a_full_refresh() {
+    let (mut vm, state, _) = graphical();
+    assert!(apply(&mut vm, &state, preview(1, "a ", &[1])));
+    assert_eq!(visible(&mut vm), [(1, 101)]);
+    vm.eval_source("(let ((inhibit-read-only t)) (goto-char 1) (insert \"λ\"))").unwrap();
+    let snapshot = vm.frame_snapshot(800, 600).unwrap();
+    assert!(snapshot.windows[0].snapshot.images.is_empty());
+    romacs_layout::layout_frame(&snapshot, 1).unwrap();
+    assert!(apply(&mut vm, &state, preview(2, "a ", &[1])));
+    assert_eq!(visible(&mut vm), [(1, 102)]);
 }

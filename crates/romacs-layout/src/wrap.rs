@@ -241,7 +241,7 @@ pub(crate) enum Op {
     /// TREE the connector a `(tree ...)' stretch draws in it, RULE the rule a `(space ... :rule STYLE)' draws.
     Stretch { x: f32, y: f32, dy: f32, width: f32, height: f32, fill: Fill, ink: Ink, edges: Edges, tree: Option<Box<TreeConnector>>, rule: Option<RuleStyle> },
     /// An image in its slot; SLOT is the slot's x, y, width and height.
-    Image { image: u32, x: f32, y: f32, dy: f32, width: f32, height: f32, source: [f32; 4], slot: [f32; 4], face: u16 },
+    Image { image: u32, x: f32, y: f32, dy: f32, width: f32, height: f32, source: romacs_display_protocol::ImageSourceRect, slot: [f32; 4], face: u16 },
     Surface { surface: (u32, romacs_display_protocol::SurfacePresentation), x: f32, y: f32, dy: f32, width: f32, height: f32, face: u16 },
 }
 

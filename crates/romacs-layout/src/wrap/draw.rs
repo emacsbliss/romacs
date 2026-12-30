@@ -1,6 +1,7 @@
 //! Draw the measured characters of a row and settle its baseline.
 use super::{Character, Edges, Fill, Ink, LineText, Op, Shown, Walk, px};
 use crate::faces::Bound;
+use crate::ink::Mark;
 use crate::window::spaced;
 use crate::{Glyphs, edges, relief_strips};
 use romacs_layout_input::Spacing;
@@ -37,7 +38,7 @@ impl Walk<'_> {
     /// only when the character is in view and the caller wants its ink.
     /// CUT and OVER are what is left and right of the room for its line.
     pub(super) fn draw(&mut self, item: &Character, (x, (cut, over)): (f32, (f32, f32)), width: f32, byte: Option<u32>,
-                       mut ops: Option<&mut Vec<Op>>, images: &mut Vec<(usize, f32)>) -> f32 {
+                       mut ops: Option<&mut Vec<Op>>, images: &mut Vec<Mark>) -> f32 {
         let (slot, height, lead) = (item.slot, item.height, item.step.lead);
         let (fill, ink) = (Fill::Background(slot), Ink::Face(slot));
         if lead > 0.0 && matches!(item.shown, Shown::Glyphs(_) | Shown::Composed { .. })
@@ -52,7 +53,7 @@ impl Walk<'_> {
                 let sized = item.shown.own_height();
                 if (tab || sized || width > 0.0) && let Some(ops) = ops {
                     let stretch = if tab { None } else { self.line.stretch_at(item.byte) };
-                    if sized { images.push((ops.len(), item.ascent)); }
+                    if sized { images.push(Mark { at: ops.len(), ascent: item.ascent, fit_cell: false }); }
                     let tree = stretch.and_then(|s| s.tree).map(|tree| Box::new(crate::tree::connector(&tree)));
                     let rule = stretch.and_then(|s| s.rule);
                     let edges = if item.step.boxed { edges(item.opening, item.step.ends) } else { Edges::Both };
@@ -123,7 +124,7 @@ impl Walk<'_> {
     /// IMAGE's slot at X: the slot in the face's background, the
     /// image, a surface, or a failed image's outline in it, and its
     /// relief; each on the image's own ascent (IMAGES).
-    fn image(&self, fitted: &crate::ink::Fitted, item: &Character, x: f32, width: f32, ops: &mut Vec<Op>, images: &mut Vec<(usize, f32)>) {
+    fn image(&self, fitted: &crate::ink::Fitted, item: &Character, x: f32, width: f32, ops: &mut Vec<Op>, images: &mut Vec<Mark>) {
         let (slot, height) = (item.slot, item.height);
         let slot_at = ops.len();
         let face = Ink::Face(slot);
@@ -133,8 +134,10 @@ impl Walk<'_> {
         let (bx, by) = (x + px::signed(image.body_x), px::signed(image.body_y));
         let (bw, bh) = fitted.size;
         if image.image != 0 {
-            ops.push(Op::Image { image: image.image, x: bx, y: by, dy: 0.0, width: bw, height: bh,
-                source: fitted.source, slot: [x, 0.0, width, height], face: slot });
+            if let Some(source) = fitted.source {
+                ops.push(Op::Image { image: image.image, x: bx, y: by, dy: 0.0, width: bw, height: bh,
+                    source, slot: [x, 0.0, width, height], face: slot });
+            }
         } else if image.surface != 0 {
             // A native surface (a model) composited in the slot.
             ops.push(Op::Surface { surface: (image.surface, image.presentation), x: bx, y: by, dy: 0.0, width: bw, height: bh, face: slot });
@@ -146,7 +149,7 @@ impl Walk<'_> {
             ops.push(Op::solid((sx, sy, sw, sh), Fill::Pixel(pixel), face, Edges::Both));
         }
         // Slot, body, outline and relief settle together.
-        images.extend((slot_at..ops.len()).map(|at| (at, item.ascent)));
+        images.extend((slot_at..ops.len()).map(|at| Mark { at, ascent: item.ascent, fit_cell: image.fit_cell }));
     }
 
     /// GLYPH, a character's of SLOT's face no font has, at X on a row
@@ -183,9 +186,9 @@ impl Walk<'_> {
 /// shorter than the row moves down by that ascent less its own (the
 /// ascent its face with SPACING gives a stretch; IMAGES' for an image's slot and what
 /// is in it, in glyph order): the row's new height and its ascent.
-pub(super) fn settle(ops: &mut [Op], height: f32, images: &[(usize, f32)], (line, spacing): (&LineText, Spacing)) -> (f32, f32) {
-    let ascent_of = |at: usize, op: &Op| match images.binary_search_by_key(&at, |&(i, _)| i) {
-        Ok(k) => Some(images[k].1),
+pub(super) fn settle(ops: &mut [Op], height: f32, images: &[Mark], (line, spacing): (&LineText, Spacing)) -> (f32, f32) {
+    let ascent_of = |at: usize, op: &Op| match images.binary_search_by_key(&at, |m| m.at) {
+        Ok(k) => Some(images[k].ascent),
         Err(_) => match op {
             Op::Char { ascent, .. } | Op::Composed { ascent, .. } | Op::Shaped { ascent, .. } => Some(*ascent),
             Op::Stretch { height: h, ink: Ink::Face(slot), tree: None, .. } if *h < height =>

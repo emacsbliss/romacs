@@ -20,16 +20,27 @@ impl crate::Shown {
         !matches!(self, crate::Shown::Inside) && !matches!(self, crate::Shown::Image(image) if leading || image.surface != 0)
     }
 
+    pub(crate) fn fits_cell(&self) -> bool {
+        matches!(self, Self::Image(image) if image.fit_cell)
+    }
+
     /// Cell slices share the text baseline. Other images and sized stretches set their own height.
     pub(crate) fn own_height(&self) -> bool {
         matches!(self, crate::Shown::Image(InlineImage { fit_cell: false, .. }) | crate::Shown::Stretch(romacs_layout_input::StretchWidth::Sized { .. }))
     }
 }
 
+/// A glyph that settles with its image slot or sized stretch.
+pub(crate) struct Mark {
+    pub at: usize,
+    pub ascent: f32,
+    pub fit_cell: bool,
+}
+
 pub(crate) struct Fitted {
     pub image: InlineImage,
     pub size: (f32, f32),
-    pub source: [f32; 4],
+    pub source: Option<romacs_display_protocol::ImageSourceRect>,
 }
 
 /// Fit before cropping. A cut through a scaled cell can leave a fraction
@@ -46,6 +57,8 @@ pub(crate) fn fit(image: InlineImage, (width, height): (f32, f32), cuts: (f32, f
         source[2] *= drawn / width;
         (drawn, height)
     } else { (w, h) };
+    let [x, y, w, h] = source;
+    let source = romacs_display_protocol::ImageSourceRect::new(x, y, w, h);
     Fitted { image, size, source }
 }
 

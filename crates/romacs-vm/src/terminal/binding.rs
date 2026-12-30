@@ -167,6 +167,7 @@ impl TerminalBinding {
     }
 
     fn record_grid(&mut self, grid: TerminalDelta, revision: u64) -> Result<(), String> {
+        self.pictures.replace(grid.alternate_screen, grid.keep_styles.clone(), grid.images);
         if grid.alternate_screen == self.alternate {
             self.cursor_byte = grid.cursor_byte;
             self.screen_start_byte = grid.screen_start_byte;
@@ -493,7 +494,7 @@ impl Vm {
         if batch.alternate_screen != self.terminal_bindings.bindings[index].alternate {
             self.switch_terminal_screen(index)?;
         }
-        self.terminal_bindings.bindings[index].pictures.apply(&mut batch, &mut self.ui);
+        self.terminal_bindings.bindings[index].pictures.apply_rasters(batch.base, std::mem::take(&mut batch.images), &mut self.ui);
         let mut updated_inactive = false;
         let mut output = false;
         for grid in std::mem::take(&mut batch.grids) {
