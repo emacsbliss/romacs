@@ -734,7 +734,12 @@ On the transcript's text:
   (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
               romacs-agent-log--thinking-applied nil
               buffer-display-table romacs-agent-log--display-table)
-  (setq-local scroll-conservatively 101 header-line-format "" switch-to-buffer-preserve-window-point nil)
+  (setq-local romacs-agent-link-function
+              (lambda ()
+                (when (and (eq romacs-agent-log--source romacs-agent-log-local) romacs-agent-log--session)
+                  (cons (concat "agent:" (romacs-agent-id romacs-agent-log--session))
+                        (romacs-agent-title romacs-agent-log--session))))
+              scroll-conservatively 101 header-line-format "" switch-to-buffer-preserve-window-point nil)
   (romacs-agent-log-faces-set-prose)
   (setq-local desktop-save-buffer #'romacs-agent-log--desktop-save)
   (setq-local warm-restart-unsaved-data-function #'romacs-agent-log--draft-saved)

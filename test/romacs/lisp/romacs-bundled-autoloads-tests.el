@@ -41,4 +41,10 @@ file only a batch run loads registers none; one a session has still does."
           (should-not (featurep 'romacs-media)))
       (delete-file file))))
 
+(ert-deftest romacs-bundled-autoloads-yank-restored-citation ()
+  (with-temp-buffer
+    (let ((kill-ring '(#("Note (id:saved)" 0 15 (yank-handler (romacs-link--yank ("id:saved" . "Note")))))))
+      (yank)
+      (should (equal (buffer-string) "Note (id:saved)")))))
+
 ;;; romacs-bundled-autoloads-tests.el ends here

@@ -20,6 +20,8 @@
 
 ;;; Code:
 
+(autoload 'romacs-link-copy "romacs-link-commands" nil t)
+(autoload 'romacs-link-backlinks "romacs-link-commands" nil t)
 (require 'cl-lib)
 (require 'library)
 (require 'library-ui-home)
@@ -249,13 +251,17 @@ anew, unless another window has it: its text is for both."
   (if (library-ui--results-p) (library-ui-results-item)
     (pcase (romacs-page-selected-name) (`(continue (card . ,id)) (library-item id)))))
 
-(defun library-ui--id ()
-  "The id of the item selected, or an error."
-  (or (plist-get (library-ui--item) :id)
+(defun library-ui--selected ()
+  "The selected item, or an error."
+  (or (library-ui--item)
       (user-error
        (cond ((eq romacs-list-pending t) "Still searching: no item is selected yet")
              ((romacs-list-pending-p) "Still looking for this window's item: none is selected yet")
              ("No item selected")))))
+
+(defun library-ui--id ()
+  "The id of the item selected, or an error."
+  (plist-get (library-ui--selected) :id))
 
 (defun library-ui--window ()
   "The window whose item is told of, or nil: the selected one, that a search
@@ -319,7 +325,7 @@ has the card there, and among several it is over the one whose item it tells."
                         (library-ui--lines item columns t))))
         (romacs-list-rows-frame
          'foot (and under (concat "\n" (library-ui-preview-card under) "\n")))
-        (if over (library-ui-preview-float over window) (library-ui-preview-hide))
+        (if over (library-ui-preview-float over window item) (library-ui-preview-hide))
         (setq library-ui--telling (and (or under over) t))))))
 
 (defun library-ui--lines (item width &optional whole)
@@ -327,7 +333,7 @@ has the card there, and among several it is over the one whose item it tells."
 WHOLE is `library-ui-preview-lines''s."
   (and item (library-ui-preview-lines item (max 20 (library-ui-inner width))
                                       `(,@(and (directory-name-p (plist-get item :path)) `((library-ui-episodes . ,(library-ui-parts-noun item))))
-                                        (library-ui-cite . "cite") (library-ui-done . "done")
+                                        (romacs-link-copy . "cite") (library-ui-done . "done")
                                         (library-ui-tag . "tag"))
                                       whole)))
 
@@ -449,13 +455,6 @@ A show, or another item of many parts, opens on the page of those."
   (interactive (list (library-ui--id)) library-ui-mode)
   (library-ui-parts id))
 
-(defun library-ui-cite (id)
-  "Copy a link to the item ID, the one selected."
-  (interactive (list (library-ui--id)) library-ui-mode)
-  (let ((link (library-link id)))
-    (kill-new link)
-    (message "Copied %s" link)))
-
 (defun library-ui-done (id &optional undo)
   "Note that the item ID, the one selected, is done or, to UNDO that, is not."
   (interactive (list (library-ui--id) current-prefix-arg) library-ui-mode)
@@ -514,7 +513,7 @@ Only tags given by hand can go, and it asks for those if there are any."
   "DEL" #'library-ui-home
   "v" #'library-ui-toggle-preview
   "e" #'library-ui-episodes
-  "c" #'library-ui-cite
+  "c" #'romacs-link-copy "C-x M-b" #'romacs-link-backlinks
   "d" #'library-ui-done
   "t" #'library-ui-tag
   "a" #'library-ui-add
@@ -534,7 +533,7 @@ Only tags given by hand can go, and it asks for those if there are any."
   library-ui-home "Home view"
   library-ui-toggle-preview "Toggle preview"
   :group "Organize"
-  library-ui-cite "Copy link"
+  romacs-link-copy "Copy link" romacs-link-backlinks "Backlinks"
   library-ui-done "Mark done"
   library-ui-tag "Edit tags"
   library-ui-add "Add item"
@@ -627,7 +626,8 @@ closed."
   "What there is to read, watch and hear, found and opened where it was left.
 \\{library-ui-mode-map}"
   :interactive nil
-  (setq-local line-spacing library-ui--spacing buffer-invisibility-spec '(t))
+  (setq-local library-selected-item-function #'library-ui--selected
+              line-spacing library-ui--spacing buffer-invisibility-spec '(t))
   (setq library-ui--now (library-ui--screen))
   (setq-local desktop-save-buffer #'romacs-desktop-view-save
               romacs-list-multiline t
