@@ -57,5 +57,31 @@ goes with an answer or a quit."
                 (should-not (or rmc--asking (get-buffer " *Char Help*") romacs-layer--question))))))
       (define-key map [f9] nil))))
 
+;; Red when a refused question's redraw takes the screen from the help of one asked over it.
+(ert-deftest rmc-help-form-keeps-the-screen-from-a-refused-question ()
+  "In a recursive edit, as the font changes size."
+  (let ((read-char-choice-use-read-key t) (map (current-global-map)) (read (symbol-function 'read-key)) (help-char ?\C-h)
+        (rmc-tests--rows 60) (noninteractive nil) (choices '((?a "all" "Every one") (?n "none"))) asker inner shown)
+    (define-key map [f9] (lambda () (interactive)
+                           (let ((help-form "Within") (y-or-n-p-use-read-key t)) (setq inner (apply asker)))))
+    (unwind-protect
+        ;; A bell would end the keys typed.
+        (cl-letf (((symbol-function 'ding) #'ignore)
+                  ((symbol-function 'read-key)
+                   (lambda (&rest args)
+                     (when (string-prefix-p "Take" (or romacs-layer--question ""))
+                       (run-hooks 'text-scale-mode-hook)
+                       (push (cons (substring romacs-layer--question 0 4) (rmc-tests--cards)) shown))
+                     (apply read args))))
+          (pcase-dolist (`(,ask ,no . ,question) rmc-help-form-tests--askers)
+            (setq asker (cons ask question) shown nil inner 'none)
+            (pcase-let ((`(,answer ,before ,_ ,after) (rmc-tests--ask [?? ?z ?\C-r f9 ?\C-h ?n ?\C-\M-c ?n] "Which?" choices)))
+              (should (equal inner no))
+              (should (eq (car answer) ?n))
+              (should (equal shown '(("Take" "Within"))))
+              (should (equal after before))
+              (should-not (or rmc--asking (get-buffer " *Char Help*") romacs-layer--question)))))
+      (define-key map [f9] nil))))
+
 (provide 'rmc-help-form-tests)
 ;;; rmc-help-form-tests.el ends here
