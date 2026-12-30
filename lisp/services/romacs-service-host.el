@@ -6,7 +6,8 @@
 ;;; Commentary:
 ;; What `romacs-service' asks of its host around the pure
 ;; `romacs-service-core': file names resolved on this system, a service's
-;; launch arguments, and the JSON codec of its wire lines.
+;; launch arguments, the JSON codec of its wire lines, and whether its
+;; `:on-hello' can be called.
 
 ;;; Code:
 
@@ -93,6 +94,16 @@ Return `(ok . LINE)' or `(error . REASON)'."
                       :object-type 'hash-table :array-type 'list
                       :null-object :null :false-object :false))))
       (and (hash-table-p decoded) decoded))))
+
+;;; Handshake
+
+(defun romacs-service-host-hello (info spec)
+  "Return hello INFO, with `:ungated' t unless SPEC's `:on-hello' can be called.
+Ask when the greeting arrives: a gate may be defined after its service is
+registered."
+  (if (functionp (romacs-service-spec-on-hello spec))
+      info
+    (append info '(:ungated t))))
 
 (provide 'romacs-service-host)
 ;;; romacs-service-host.el ends here

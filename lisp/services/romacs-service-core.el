@@ -2,6 +2,7 @@
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+;; Purity: core
 
 ;;; Commentary:
 ;; Pure data types, message classification, hello negotiation and
@@ -69,6 +70,7 @@ PHASE is one of `stopped', `starting', `connecting', `handshaking',
 
 ;;; Construction and validation
 
+;; SMELL(signal): a mode is written in the registering program, so a wrong one is its bug.
 (defun romacs-service-core-check-supervise (mode name)
   "Return supervision MODE of service NAME, nil meaning `external'.
 Signal an error unless MODE is `external', `child' or `keeper'."
@@ -78,6 +80,7 @@ Signal an error unless MODE is `external', `child' or `keeper'."
              supervise name))
     supervise))
 
+;; SMELL(signal): a name is written in the registering program, so a wrong one is its bug.
 (defun romacs-service-core-make-spec (name plist)
   "Build a `romacs-service-spec' for symbol NAME from keyword PLIST.
 A nil value means the default, but turns `:reconnect' and the timeouts off."
@@ -254,11 +257,13 @@ Return `(ok . PLIST)' or `(error . REASON)'."
           post))
 
 (defun romacs-service-core--on-hello (state info spec now)
-  "Transition STATE on valid hello INFO under SPEC at timestamp NOW."
+  "Transition STATE on valid hello INFO under SPEC at timestamp NOW.
+SPEC's `:on-hello' gates the service unless INFO has a non-nil `:ungated',
+which `romacs-service-host-hello' adds when it cannot be called."
   (let ((old (romacs-service-state-phase state)))
     (if (not (memq old '(connecting handshaking)))
         (cons state nil)
-      (let* ((gated (functionp (romacs-service-spec-on-hello spec)))
+      (let* ((gated (and (romacs-service-spec-on-hello spec) (not (plist-get info :ungated))))
              (next-phase (if gated 'configuring 'ready))
              (next (romacs-service-core--with
                     state
