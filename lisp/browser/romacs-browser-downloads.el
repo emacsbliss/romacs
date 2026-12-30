@@ -76,9 +76,10 @@ downloads managed outside the browser helper.")
   (cl-decf romacs-browser-downloads--external-id))
 
 (defun romacs-browser-downloads--note (id key value)
-  "Note VALUE as KEY of the live download ID."
-  (puthash id (plist-put (gethash id romacs-browser-downloads--live) key value)
-           romacs-browser-downloads--live))
+  "Note VALUE as KEY of ID unless it ended before its question was answered."
+  (unless (romacs-browser-downloads--ended-p (gethash id romacs-browser-downloads--by-id))
+    (puthash id (plist-put (gethash id romacs-browser-downloads--live) key value)
+             romacs-browser-downloads--live)))
 
 (defun romacs-browser-downloads--taken-p (file)
   "Whether FILE exists or is given to a live download."

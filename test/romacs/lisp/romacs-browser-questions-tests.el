@@ -226,5 +226,22 @@
               (should-not (gethash id romacs-browser-downloads--live))))
         (ignore-errors (romacs-browser-close-page page))))))
 
+(ert-deftest romacs-browser-questions-terminal-before-answer-frees-the-name ()
+  "Completion arrives before settlement.  A restarted helper gets the same unused name."
+  (romacs-browser-questions-tests--wire
+    (let ((first (romacs-browser-questions-tests--download nil))
+          (answer (concat "answer 1 1 " (expand-file-name "data.bin" romacs-browser-download-directory))))
+      (should-not (eql first (romacs-browser-questions-tests--download nil)))
+      (should (equal (romacs-browser-questions-tests--answers log) (list answer answer)))
+      (should (zerop (hash-table-count romacs-browser-downloads--live))))))
+
+(ert-deftest romacs-browser-questions-late-quiet-cannot-revive-a-download ()
+  "An agent marking a finished download quiet must not recreate its live entry."
+  (dolist (status '(interrupted canceled complete))
+    (romacs-browser-questions-tests--isolated
+      (romacs-browser-downloads-update 1 (list :download 7 :status status :url ""))
+      (romacs-browser-downloads-quietly 7)
+      (should-not (gethash 7 romacs-browser-downloads--live)))))
+
 (provide 'romacs-browser-questions-tests)
 ;;; romacs-browser-questions-tests.el ends here
