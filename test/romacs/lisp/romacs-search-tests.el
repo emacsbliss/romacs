@@ -57,6 +57,16 @@
             (romacs-search-set-scan (romacs-search--shown session))
             (unwind-protect (progn ,@body) (isearch-done)))))
 
+(ert-deftest romacs-search-keeps-the-question-until-done ()
+  (romacs-search-tests--with "one"
+    (let ((romacs-layer--question nil))
+      (isearch-forward nil t)
+      (should (stringp romacs-layer--question))
+      (isearch-yank-string "zzz")
+      (should (string-match-p "zzz" romacs-layer--question))
+      (isearch-done t)
+      (should-not romacs-layer--question))))
+
 ;;; The set
 
 (ert-deftest romacs-search-set-is-the-search-loop-s ()
