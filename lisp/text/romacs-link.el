@@ -33,6 +33,11 @@
 (autoload 'library-link-check "library")
 (autoload 'org-id-open "org-id")
 (autoload 'url-unhex-string "url-util")
+(declare-function gnosis-lecture-here "gnosis-lecture" ())
+(declare-function documents-citation "documents" (&optional page cached))
+(declare-function org-entry-get "org" (pom property &optional inherit literal-nil))
+(declare-function org-before-first-heading-p "org" ())
+(declare-function org-get-heading "org" (&optional no-tags no-todo no-priority no-comment))
 (defvar gnosis-db)
 (defvar gnosis-dir)
 (declare-function gnosis-journal-live-id-file "gnosis-journal" (id))
@@ -42,17 +47,17 @@
 (declare-function org-export-data "ox" (data info))
 
 (defvar romacs-link-types
-  '(("id" :open romacs-link-open-id :title gnosis-link-title :check gnosis-link-check)
-    ("library" :open library-follow :title library-link-title :check library-link-check
+  '(("id" :here romacs-link--note :open romacs-link-open-id :title gnosis-link-title :check gnosis-link-check)
+    ("library" :here library-link-here :open library-follow :title library-link-title :check library-link-check
      :target library-link-id)
-    ("gnosis-lecture" :open gnosis-lecture-open :title romacs-link-lecture-title
+    ("gnosis-lecture" :here romacs-link--document :open gnosis-lecture-open :title romacs-link-lecture-title
      :target romacs-link-lecture-file)
-    ("gnosis-model" :open gnosis-model-follow :title romacs-link-model-resource
+    ("gnosis-model" :here gnosis-model-link-here :open gnosis-model-follow :title romacs-link-model-resource
      :target romacs-link-model-resource)
-    ("research" :open romacs-agent-research-follow)
-    ("agent" :open romacs-agent-link-open :title romacs-agent-link-title :check romacs-agent-link-check)
-    ("mail" :open romacs-mail-link-open :target romacs-mail-link-target)
-    ("card" :open gnosis-card-open :target gnosis-card-target :title gnosis-card-title :check gnosis-card-check))
+    ("research" :here romacs-agent-research-link-here :open romacs-agent-research-follow)
+    ("agent" :here romacs-agent-link-here :open romacs-agent-link-open :title romacs-agent-link-title :check romacs-agent-link-check)
+    ("mail" :here romacs-mail-link-here :open romacs-mail-link-open :target romacs-mail-link-target)
+    ("card" :here gnosis-card-link-here :open gnosis-card-open :target gnosis-card-target :title gnosis-card-title :check gnosis-card-check))
   "Link operations by scheme.  A missing checker means unknown.")
 
 (defconst romacs-link-prefixes
@@ -106,6 +111,16 @@
               (target (funcall (or (romacs-link-operation type :target) #'identity) path)))
     (romacs-link-key type target)))
 
+(declare-function library-item "library-store" (id-or-path))
+
+(defun romacs-link-library-keys (id &optional file)
+  "Index keys naming Library ID and its document FILE, if any."
+  (let ((catalog (and (featurep 'library) (plist-get (library-item id) :path))) keys)
+    (dolist (path (list file catalog))
+      (when (and path (file-name-absolute-p path) (not (directory-name-p path)))
+        (push (romacs-link-key "gnosis-lecture" (expand-file-name path)) keys)))
+    (cons (romacs-link-key "library" id) (delete-dups keys))))
+
 (defun romacs-link-lecture (path)
   "Decode lecture PATH into (FILE PAGE), or nil for an invalid citation."
   (when (string-match "\\`\\([0-9]+\\):\\(.+\\)\\'" path)
@@ -130,6 +145,50 @@
 (defun romacs-link-model-resource (path)
   "Return the managed resource in model PATH."
   (car (romacs-link-model path)))
+
+(defun romacs-link-note-title-position ()
+  "Return the start of the title text before the first heading."
+  (save-excursion
+    (goto-char (point-min))
+    (let ((case-fold-search t)
+          (end (save-excursion (outline-next-heading) (point))))
+      (catch 'title
+        (while (re-search-forward "^[ \t]*#\\+title:[ \t]*" end t)
+          (when (eq (org-element-type (org-element-at-point)) 'keyword)
+            (throw 'title (point))))))))
+
+(defun romacs-link--note ()
+  "Cite the current heading or file itself, never a parent's ID."
+  (when (and (derived-mode-p 'org-mode) (not (bound-and-true-p gnosis-card--citation)))
+    (save-excursion
+      (save-restriction
+        (widen)
+        (when-let* ((id (org-entry-get nil "ID")))
+          (cons (concat "id:" id)
+                (if (org-before-first-heading-p)
+                    (when-let* ((start (romacs-link-note-title-position)))
+                      (goto-char start)
+                      (buffer-substring-no-properties start (pos-eol)))
+                  (org-get-heading t t t t))))))))
+
+(defun romacs-link--document ()
+  "Use the reader's citation outside the Library."
+  (or (and (featurep 'gnosis-lecture) (gnosis-lecture-here))
+      (when (and buffer-file-name (derived-mode-p 'documents-mode))
+        (documents-citation nil t))))
+
+(defvar romacs-link-observing nil "Non-nil while querying a view without acting on it.")
+
+(defun romacs-link-here (&optional explain)
+  "Return (LINK . TITLE) at point, or nil.  Only ask loaded views.
+With EXPLAIN, let the view explain an unavailable selection."
+  (let ((romacs-link-observing (not explain)))
+    (save-match-data
+      (seq-some (lambda (entry)
+                  (let ((here (plist-get (cdr entry) :here)))
+                    (when (and here (fboundp here))
+                      (if explain (funcall here) (ignore-error user-error (funcall here))))))
+                romacs-link-types))))
 
 (defun romacs-link-note-file (id)
   "Return the indexed file of ID if Gnosis is available."
