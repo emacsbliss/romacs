@@ -198,6 +198,52 @@
 (ert-deftest keymap-popup-input-different-parent-submenu ()
   (keymap-popup-input--submenu-fallthrough "d"))
 
+(ert-deftest keymap-popup-input-default-exit-and-overrides ()
+  (keymap-popup-input--with-source
+    (let ((map (keymap-popup-input--suffix-map #'ignore nil)))
+      (dolist (key '("C-g" "q"))
+        (keymap-popup map)
+        (with-current-buffer (keymap-popup--popup-buffer)
+          (should (string-search "C-g  cancel" (buffer-string))))
+        (execute-kbd-macro (kbd key))
+        (should-not (keymap-popup--popup-buffer)))
+      ;; Like Window layout below C-x, a default child inherits q as back.
+      (let ((child (define-keymap "q" #'quit-window "a" #'ignore)))
+        (keymap-popup-attach child '("q" ("Quit window" quit-window) "a" ("Action" ignore)))
+        (keymap-popup-attach map (list "w" (list "Windows" :keymap child)))
+        (keymap-popup map)
+        (execute-kbd-macro (kbd "w"))
+        (should (eq (key-binding "q") #'ignore))
+        (execute-kbd-macro (kbd "q q"))
+        (should-not (keymap-popup--popup-buffer)))
+      (keymap-set map "C-g" #'forward-char)
+      (keymap-popup map)
+      (should (eq (key-binding (kbd "C-g")) #'forward-char))
+      (execute-kbd-macro (kbd "q"))
+      (let ((keymap-popup-default-exit-key "x"))
+        (keymap-popup map)
+        (execute-kbd-macro (kbd "x"))
+        (should-not (keymap-popup--popup-buffer))
+        (keymap-popup-attach map '("a" ("Action" ignore)) :exit-key "z")
+        (keymap-popup map)
+        (execute-kbd-macro (kbd "z"))
+        (should-not (keymap-popup--popup-buffer))))))
+
+(ert-deftest keymap-popup-input-single-group-named-by-title ()
+  (keymap-popup-input--with-source
+    (let ((keymap-popup-backend
+           (lambda () (plist-put (keymap-popup-backend-side-window) :title t)))
+          (map (define-keymap "a" #'ignore))
+          (title "Nodes"))
+      (keymap-popup-attach map '(:group "Nodes" "a" ("All" ignore)) :description (lambda () title))
+      (keymap-popup map)
+      (with-current-buffer (keymap-popup--popup-buffer)
+        (should (= (how-many "Nodes" (point-min) (point-max)) 1))
+        (should (string-search "All" (buffer-string)))
+        (setq title "Search")
+        (keymap-popup--refresh (current-buffer))
+        (should (string-search "Nodes" (buffer-string)))))))
+
 (ert-deftest keymap-popup-input-submenu-title-follows-the-drawn-row ()
   (keymap-popup-input--with-source
     (let* ((keymap-popup-backend
@@ -213,8 +259,8 @@
       (keymap-popup root)
       (setq label "Changed since display")
       (let ((buf (keymap-popup--popup-buffer)))
-        (dolist (step '(("d" "Diff +q  back") ("r" "Revision +q  back")
-                        ("q" "Diff +q  back") ("q" "Status +q  cancel")))
+        (dolist (step '(("d" "Diff +C-g  back") ("r" "Revision +C-g  back")
+                        ("q" "Diff +C-g  back") ("q" "Status +C-g  cancel")))
           (execute-kbd-macro (kbd (car step)))
           (keymap-popup--refresh buf)
           (with-current-buffer buf
@@ -352,6 +398,27 @@ not run, though it would show now."
       (keymap-popup-input--clean-p)
       (funcall command)
       (should-not (car seen)))))
+
+(ert-deftest keymap-popup-input-cancel-inside-minibuffer ()
+  "C-g dismisses a menu opened from the prompt and leaves the read active."
+  (keymap-popup-input--with-source
+    (let ((map (copy-keymap minibuffer-local-map))
+          (popup (keymap-popup-input--suffix-map #'ignore nil))
+          opened cancelled answer)
+      (keymap-set map "C-c C-p" (lambda () (interactive)
+                                (keymap-popup popup)
+                                (setq opened (keymap-popup--popup-buffer))))
+      (add-hook 'post-command-hook
+                (lambda ()
+                  (when (eq last-command-event ?\C-g)
+                    (setq cancelled (and (active-minibuffer-window)
+                                         (not (keymap-popup--popup-buffer)))))))
+      (local-set-key "b" (lambda () (interactive)
+                           (setq answer (read-from-minibuffer "Text: " nil map))))
+      (execute-kbd-macro (kbd "b x C-c C-p C-g y RET"))
+      (should opened)
+      (should cancelled)
+      (should (equal answer "xy")))))
 
 (ert-deftest keymap-popup-input-reading-press-keeps-drawn-entry ()
   "A row whose command reads the minibuffer still sees its row after the

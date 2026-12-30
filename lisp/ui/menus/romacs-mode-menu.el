@@ -753,8 +753,13 @@ live replacements for any curated entry shadowed by a different command."
 (setq romacs-view-keys-menu '((romacs-mode-menu . "keys")))
 
 ;; Mode, keys, and the mode's own way to open the menu, if any.
-(dolist (spec '((tabulated-list-mode ((tabulated-list-filter . "filter") (tabulated-list-sort . "sort")))
-                (ibuffer-mode ((ibuffer-visit-buffer . "open") (ibuffer-mark-forward . "mark")))
+(dolist (entry '((tabulated-list-mode)
+                 (gnosis-dashboard-mode . gnosis-dashboard-menu)
+                 (gnosis-study-mode . gnosis-study-help)))
+  (romacs-view-keys-register-default
+   (car entry) '((tabulated-list-filter . "filter") (tabulated-list-sort . "sort")) (cdr entry)))
+
+(dolist (spec '((ibuffer-mode ((ibuffer-visit-buffer . "open") (ibuffer-mark-forward . "mark")))
                 (proced-mode ((proced-mark . "mark") (proced-send-signal . "signal")
                               (proced-filter-interactive . "filter"))
                              proced-help)

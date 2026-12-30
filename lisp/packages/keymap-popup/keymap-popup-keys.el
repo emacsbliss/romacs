@@ -103,6 +103,15 @@ Expand Meta characters using `meta-prefix-char', as `define-key' does."
   "The popup exit KEY and its alias, if any."
   (when key (or (get-text-property 0 'keymap-popup-aliases key) (list key))))
 
+(defun keymap-popup--fallback-exit (map default parent)
+  "Use DEFAULT in MAP, preserving a command on C-g or a submenu's own q.
+PARENT is the enclosing menu's explicit exit.  With no explicit exits,
+both levels keep q for dismissal even when the underlying map binds it."
+  (cond ((not (equal-including-properties default keymap-popup-cancel-with-q)) default)
+        ((not (memq (keymap-lookup map "C-g") '(nil ignore keyboard-quit))) "q")
+        ((and (equal parent "C-g") (keymap-lookup map "q")) "C-g")
+        (t default)))
+
 ;; Romacs: Escape leaves every floating surface (doc/ui.org).  Unbound here it
 ;; would be read as ESC, the prefix of the Meta keys.
 (defun keymap-popup--exits-p (key-str active)

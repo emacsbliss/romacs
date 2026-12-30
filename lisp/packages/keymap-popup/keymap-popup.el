@@ -144,9 +144,10 @@ packages that define popups.  Not applied by `keymap-popup-annotate'
   :type 'key
   :group 'keymap-popup)
 
-(defcustom keymap-popup-default-exit-key "q"
+(defcustom keymap-popup-default-exit-key keymap-popup-cancel-with-q
   "Fallback when a popup has no explicit :exit-key.
-With the default q, submenus of a C-g menu also offer C-g to go back."
+By default C-g and q both dismiss the popup.  A map using C-g for a
+command keeps that command and shows q.  A custom key replaces both."
   :type 'key
   :group 'keymap-popup)
 
@@ -1229,7 +1230,8 @@ the label's text properties are kept."
            (key-width (cl-loop for entry in entries
                                maximize (keymap-popup--key-width (keymap-popup--display-key (plist-get entry :key)))))
            (header (and-let* ((name (car drawn)))
-                     (propertize name 'face (if group-inapt 'keymap-popup-inapt 'keymap-popup-group-header))))
+                     (propertize name 'keymap-popup--heading t
+                                 'face (if group-inapt 'keymap-popup-inapt 'keymap-popup-group-header))))
            (lines (cl-loop for entry in entries
                            when (keymap-popup--render-entry entry prefix-mode key-width)
                            collect it)))
@@ -1254,12 +1256,16 @@ Returns a list of ((col-lines ...) ...) per row, filtering empty groups."
                       row))
           rows))
 
-(defun keymap-popup--pages (rendered-rows rows columns &optional keymap)
-  "RENDERED-ROWS laid out in pages of at most ROWS lines (nil for one
-page) and COLUMNS columns (nil for no limit): a list of pages, each a
-list of lines.  Keep declared rows unless KEYMAP asks for flow."
-  (romacs-grid-pages (apply #'append rendered-rows) rows (or columns most-positive-fixnum)
-                     (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows))))
+(defun keymap-popup--pages (rendered-rows rows columns &optional keymap title)
+  "Fit RENDERED-ROWS in ROWS by COLUMNS, nil meaning unlimited.
+Keep declared rows unless KEYMAP asks for flow.  Omit a lone heading
+that repeats the card's TITLE."
+  (let ((groups (apply #'append rendered-rows)))
+    (when (and title (not (cdr groups)) (equal title (caar groups))
+               (get-text-property 0 'keymap-popup--heading (caar groups)))
+      (setq groups (list (cdar groups))))
+    (romacs-grid-pages groups rows (or columns most-positive-fixnum)
+                       (unless (and keymap (keymap-popup--meta keymap 'flow)) (mapcar #'length rendered-rows)))))
 
 (defun keymap-popup--render-columns (rendered-rows &optional max-width)
   "RENDERED-ROWS within MAX-WIDTH columns as one popup string."
@@ -1532,13 +1538,13 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
          (hint (and hint (or (null columns)
                              (>= (- columns 3 (string-width hint)) (min (string-width title) 10)))
                     hint))
-         (title (and title (romacs-grid-cut title (if columns (- columns (if hint (+ 3 (string-width hint)) 0))
-                                                     most-positive-fixnum))))
          ;; Beside a page: the title, its rule, the footer, and a blank line if there is room.
          (gap (if (and (cdr room) (< (cdr room) 8)) 0 1))
          (rows (and (cdr room) (max 1 (- (cdr room) (if title 2 0) gap 1))))
          (menu (keymap-popup--active-get buf :keymap))
-         (pages (keymap-popup--pages rendered-rows rows columns menu))
+         (pages (keymap-popup--pages rendered-rows rows columns menu title))
+         (title (and title (romacs-grid-cut title (if columns (- columns (if hint (+ 3 (string-width hint)) 0))
+                                                     most-positive-fixnum))))
          ;; Keep the page across refreshes of the same menu.
          (page (if (eq menu (keymap-popup--session-get buf :page-menu))
                    (min (or (keymap-popup--session-get buf :page) 0) (1- (length pages)))
@@ -1588,10 +1594,8 @@ page's size, (COLUMNS . LINES), as the session's `:pages' and `:size'."
     rendered-rows))
 
 (defun keymap-popup--refresh-buffer (buf descriptions &optional prefix-mode)
-  "Re-render popup BUF with DESCRIPTIONS, refit via backend.
-PREFIX-MODE toggles prefix argument highlighting.  When BUF is
-visible, flow groups within its window's usable text width.  Return
-the rendered columns so an initial display can reflow them unchanged."
+  "Refit BUF to DESCRIPTIONS with PREFIX-MODE highlighting.
+Return the columns for reflow on the first display."
   (keymap-popup--write-rendered
    buf (keymap-popup--rows-to-columns descriptions prefix-mode)))
 
@@ -2305,7 +2309,7 @@ recursive edit it opens (a minibuffer) sees none."
       (keymap-popup--set-session buf :reentering nil)
       t)
      ((eq this-command #'keymap-popup--ignore-mouse) t)
-     ((active-minibuffer-window) t)
+     ((plist-get session :suspended-depth) t)
      ((plist-get session :reentering)
       (keymap-popup--set-session buf :reentering nil)
       t)
@@ -2394,11 +2398,8 @@ otherwise tears down completely."
       keymap (keymap-popup--resolve-descriptions candidates keymap)
       (or (keymap-popup--meta keymap 'description) label)
       (or (keymap-popup--meta keymap 'exit-key)
-          (and (equal (plist-get parent :exit-key) "C-g")
-               (equal keymap-popup-default-exit-key "q")
-               (not (keymap-lookup keymap "C-g"))
-               (if (keymap-lookup keymap "q") "C-g" keymap-popup-cancel-with-q))
-          keymap-popup-default-exit-key))
+          (keymap-popup--fallback-exit keymap keymap-popup-default-exit-key
+                                       (and parent (keymap-popup--meta (plist-get parent :keymap) 'exit-key)))))
      :description-candidates candidates)))
 
 (defun keymap-popup--resolve-submenu-target (target)

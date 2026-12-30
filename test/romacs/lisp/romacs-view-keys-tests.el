@@ -56,6 +56,18 @@
                                            'romacs-mode-menu)))
                                 (t '(self-insert-command org-self-insert-command)))))))))))
 
+(ert-deftest romacs-view-keys-gnosis-menu-keys ()
+  (require 'gnosis-dashboard)
+  (require 'gnosis-study)
+  (dolist (mode '(gnosis-dashboard-mode gnosis-study-mode))
+    (with-temp-buffer
+      (delay-mode-hooks (funcall mode))
+      (should (string-suffix-p "? keys" (romacs-view-keys--header)))
+      (use-local-map (copy-keymap (current-local-map)))
+      (local-set-key "Z" (key-binding "?"))
+      (local-set-key "?" #'ignore)
+      (should (string-suffix-p "Z keys" (romacs-view-keys--header))))))
+
 (ert-deftest romacs-view-keys-respect-local-header ()
   (with-temp-buffer
     (help-mode)
@@ -166,7 +178,7 @@
             (should (eq (get-text-property 0 'face hints) 'help-key-binding))))))))
 
 (ert-deftest romacs-view-keys-registered-commands-have-keys ()
-  (dolist (library '(grep ibuffer bookmark flymake romacs-problems-list xref replace debug romacs-services-ui
+  (dolist (library '(gnosis-dashboard gnosis-study grep ibuffer bookmark flymake romacs-problems-list xref replace debug romacs-services-ui
                      romacs-term-attention romacs-agent-limits-view))
     (require library))
   (should-not (hash-table-empty-p (cdr romacs-view-keys--modes)))

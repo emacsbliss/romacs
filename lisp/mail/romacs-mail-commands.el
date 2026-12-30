@@ -452,8 +452,9 @@ query.  A NEW entry may not take an existing command or prefix."
                               append (list key (list (if (string-empty-p icon) name (concat icon " " name))
                                                      command)))))
     (keymap-popup-attach map (cl-list* :group "Saved searches" rows)
-                         :exit-key (if (keymap-lookup map keymap-popup-default-exit-key)
-                                       "C-g" keymap-popup-default-exit-key))))
+                         :exit-key (when (seq-some (lambda (key) (keymap-lookup map key))
+                                                   (keymap-popup--exit-keys keymap-popup-default-exit-key))
+                                     "C-g"))))
 
 (defun romacs-mail-jump-with (open)
   "Pick a saved search by its key from a menu and call OPEN on its query.
