@@ -198,6 +198,28 @@
 (ert-deftest keymap-popup-input-different-parent-submenu ()
   (keymap-popup-input--submenu-fallthrough "d"))
 
+(ert-deftest keymap-popup-input-default-exit-and-overrides ()
+  (keymap-popup-input--with-source
+    (let ((map (keymap-popup-input--suffix-map #'ignore nil)))
+      (dolist (key '("C-g" "q"))
+        (keymap-popup map)
+        (with-current-buffer (keymap-popup--popup-buffer)
+          (should (string-search "C-g  cancel" (buffer-string))))
+        (execute-kbd-macro (kbd key))
+        (should-not (keymap-popup--popup-buffer)))
+      (keymap-set map "C-g" #'forward-char)
+      (keymap-popup map)
+      (should (eq (key-binding (kbd "C-g")) #'forward-char))
+      (execute-kbd-macro (kbd "q"))
+      (let ((keymap-popup-default-exit-key "x"))
+        (keymap-popup map)
+        (execute-kbd-macro (kbd "x"))
+        (should-not (keymap-popup--popup-buffer))
+        (keymap-popup-attach map '("a" ("Action" ignore)) :exit-key "z")
+        (keymap-popup map)
+        (execute-kbd-macro (kbd "z"))
+        (should-not (keymap-popup--popup-buffer))))))
+
 (ert-deftest keymap-popup-input-submenu-title-follows-the-drawn-row ()
   (keymap-popup-input--with-source
     (let* ((keymap-popup-backend
@@ -213,8 +235,8 @@
       (keymap-popup root)
       (setq label "Changed since display")
       (let ((buf (keymap-popup--popup-buffer)))
-        (dolist (step '(("d" "Diff +q  back") ("r" "Revision +q  back")
-                        ("q" "Diff +q  back") ("q" "Status +q  cancel")))
+        (dolist (step '(("d" "Diff +C-g  back") ("r" "Revision +C-g  back")
+                        ("q" "Diff +C-g  back") ("q" "Status +C-g  cancel")))
           (execute-kbd-macro (kbd (car step)))
           (keymap-popup--refresh buf)
           (with-current-buffer buf

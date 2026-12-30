@@ -144,9 +144,10 @@ packages that define popups.  Not applied by `keymap-popup-annotate'
   :type 'key
   :group 'keymap-popup)
 
-(defcustom keymap-popup-default-exit-key "q"
+(defcustom keymap-popup-default-exit-key keymap-popup-cancel-with-q
   "Fallback when a popup has no explicit :exit-key.
-With the default q, submenus of a C-g menu also offer C-g to go back."
+By default C-g and q both dismiss the popup.  A map using C-g for a
+command keeps that command and shows q.  A custom key replaces both."
   :type 'key
   :group 'keymap-popup)
 
@@ -2394,11 +2395,8 @@ otherwise tears down completely."
       keymap (keymap-popup--resolve-descriptions candidates keymap)
       (or (keymap-popup--meta keymap 'description) label)
       (or (keymap-popup--meta keymap 'exit-key)
-          (and (equal (plist-get parent :exit-key) "C-g")
-               (equal keymap-popup-default-exit-key "q")
-               (not (keymap-lookup keymap "C-g"))
-               (if (keymap-lookup keymap "q") "C-g" keymap-popup-cancel-with-q))
-          keymap-popup-default-exit-key))
+          (keymap-popup--fallback-exit keymap keymap-popup-default-exit-key
+                                       (plist-get parent :exit-key))))
      :description-candidates candidates)))
 
 (defun keymap-popup--resolve-submenu-target (target)
