@@ -19,6 +19,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-browser)
+(require 'romacs-browser-questions)
 
 (defcustom romacs-browser-download-directory "~/Downloads/"
   "Directory the browser saves downloads in, made when missing."
@@ -147,10 +148,6 @@ existing or reserved prompt answers."
     (romacs-browser-downloads--note (plist-get plist :download) :file file)
     file))
 
-(defun romacs-browser-downloads--ended-p (download)
-  "Whether DOWNLOAD has ended: completed, canceled or interrupted."
-  (memq (plist-get download :status) '(complete canceled interrupted)))
-
 (defun romacs-browser-downloads--percent (download)
   "DOWNLOAD's progress in percent, or nil when its size is unknown."
   (let ((total (plist-get download :total)))
@@ -176,21 +173,18 @@ existing or reserved prompt answers."
 (defun romacs-browser-downloads-update (page plist)
   "Record PAGE's download change PLIST, a `download' event's, in
 `romacs-browser-downloads', and say when a download starts or ends."
-  (let* ((id (plist-get plist :download))
-         (known (gethash id romacs-browser-downloads--by-id))
-         (was-ended (and known (romacs-browser-downloads--ended-p known)))
-         (quiet (plist-get (gethash id romacs-browser-downloads--live) :quiet))
-         (private (or (and (eq page (plist-get known :page)) (plist-get known :private))
-                      (romacs-browser--private-page-p page)))
-         (record (append plist (list :page page :private private)))
-         (download (romacs-browser-downloads--record id known (if private (plist-put record :url "") record))))
-    (if (romacs-browser-downloads--ended-p download)
+  (pcase-let* ((id (plist-get plist :download))
+               (known (gethash id romacs-browser-downloads--by-id))
+               (quiet (plist-get (gethash id romacs-browser-downloads--live) :quiet))
+               (`(,record ,action ,announce)
+                (romacs-browser-downloads--plan page plist known (romacs-browser--private-page-p page) quiet))
+               (download (romacs-browser-downloads--record id known record)))
+    (if (eq action 'release)
         (romacs-browser-downloads-release id)
-      (unless (and known (not was-ended))
+      (when (eq action 'start)
         (romacs-browser-downloads--note id :order (cl-incf romacs-browser-downloads--order)))
       (romacs-browser-downloads--note id :record download))
-    (when (and (or (not known) (and (romacs-browser-downloads--ended-p download) (not was-ended)))
-               (not quiet))
+    (when announce
       (message "Download: %s" (romacs-browser-downloads--describe download)))
     (force-mode-line-update t)))
 
