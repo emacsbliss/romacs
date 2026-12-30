@@ -58,3 +58,17 @@ fn a_long_process_status_never_takes_the_tab() {
         assert!(places[..chars].iter().all(Option::is_some), "the tab whole: {:?}", header.text.utf8);
     }
 }
+
+#[test]
+fn the_process_follows_focus_without_a_refresh() {
+    let mut vm = session("pill");
+    eval(&mut vm, r#"(progn (setq romacs-pane-header-segments '(tab right-align process)
+                           romacs-pane-header-inactive-segments romacs-pane-header-segments)
+        (setq-local mode-line-process '(:eval (if (mode-line-window-selected-p) "selected" "other")))
+        (split-window-right))"#);
+    let first = |vm: &mut romacs_vm::Vm| super::headers(vm).headers.into_iter().find(|h| h.x == 0).unwrap().text.utf8;
+    assert!(first(&mut vm).ends_with("selected"));
+    eval(&mut vm, "(other-window 1)");
+    let text = first(&mut vm);
+    assert!(text.ends_with("other"), "{text}");
+}

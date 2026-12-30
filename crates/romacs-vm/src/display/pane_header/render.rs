@@ -95,7 +95,7 @@ fn blend(from: [u8; 3], to: [u8; 3], percent: u16) -> [u8; 3] {
 type ProcKey = (u64, u64, (u64, u64));
 type SlowKey = (u64, u64, u64, u64, usize);
 type MajorKey = (u64, u64, u64, u64, u64, u64);
-type ProcessKey = (u64, u64, u64, ProcKey, u64, u64, usize);
+type ProcessKey = (u64, u64, u64, ProcKey, u64, u64, usize, bool);
 /// Foreground and background, as RGB.
 type ColorPair = ([u8; 3], [u8; 3]);
 
@@ -459,7 +459,8 @@ impl Vm {
             let n = self.append_lisp_str(val, dim, bar, out)?;
             if n > 0 { out.clicks.push(ClickPiece::Plain(n)); }
         } else {
-            let key = (bar.window, bar.buffer.0, val.0, self.buffer_process_key(bar.buffer), self.mode_line_stamp(bar.buffer), self.gc.stats.collections, bar.columns);
+            let key = (bar.window, bar.buffer.0, val.0, self.buffer_process_key(bar.buffer), self.mode_line_stamp(bar.buffer),
+                       self.gc.stats.collections, bar.columns, bar.look.is_none_or(|look| look.active));
             let band = self.cached_band(&mut bar.slow.process, key, &mut bar.owner, &mut bar.buffer, bar.columns,
                 |vm, b| { let v = vm.bar_known(Known::ModeLineProcess, b)?; Ok(Some(vm.mode_line_form(v))) })?;
             let ft = self.face_table(bar.table);
