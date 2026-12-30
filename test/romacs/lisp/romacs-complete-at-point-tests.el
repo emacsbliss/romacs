@@ -26,6 +26,15 @@
                    ((symbol-function 'romacs-popup-hide) (lambda (buffer) (when (eq buffer (car shown)) (setq shown nil)))))
            (unwind-protect (progn ,@body) (romacs-capf-cancel)))))))
 
+(ert-deftest romacs-capf-type-ahead-stays-in-field ()
+  (romacs-capf-tests--with-source
+    (insert "a\nnext")
+    (goto-char 2)
+    (cl-letf (((symbol-function 'input-pending-p) #'always))
+      (execute-kbd-macro (kbd "C-M-i <down> TAB")))
+    (should (equal (buffer-string) "a\nnext"))
+    (should (= (point) 2))))
+
 (ert-deftest romacs-capf-pending-keeps-source-motion ()
   (romacs-capf-tests--with-source
     (insert "a\nnext")
@@ -37,6 +46,10 @@
     (execute-kbd-macro (kbd "C-M-i"))
     (should completion-in-region-mode)
     (should-not shown)
+    (execute-kbd-macro (kbd "<down>"))
+    (should (= (point) 2))
+    (timer-event-handler completion-region--timer)
+    (should shown)
     (execute-kbd-macro (kbd "C-n"))
     (should (= (line-number-at-pos) 2))
     (should-not romacs-complete-loading)))

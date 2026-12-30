@@ -6,6 +6,17 @@
 (require 'romacs-complete)
 (require 'romacs-fzf)
 
+(ert-deftest romacs-mail-address-one-daemon-failure ()
+  (with-temp-buffer
+    (let ((romacs-mail--conn (romacs-mail--conn-make)) (noninteractive nil) notices)
+      (cl-letf (((symbol-function 'romacs-mail-connect) (lambda () romacs-mail--conn))
+                ((symbol-function 'romacs-mail--notify) (lambda (why &rest _) (push why notices))))
+        (romacs-mail-find--people "from" "a")
+        (romacs-mail-find--people "from" "an")
+        (romacs-mail-find--people nil "ann")
+        (romacs-mail--give-up romacs-mail--conn "Offline")
+        (should (equal notices '("Offline")))))))
+
 (ert-deftest romacs-mail-address-never-filters-the-empty-query ()
   (save-window-excursion
     (with-temp-buffer
@@ -33,7 +44,8 @@
                   (answer "a" "Ann")
                   (answer "" "Dan" "Joanna")
                   (wake)
-                  (execute-kbd-macro (kbd "n"))
+                  (execute-kbd-macro (kbd "n <down> RET"))
+                  (should (equal (buffer-string) "To: an\n\n"))
                   (answer "an" "Ann")
                   (wake)
                   (execute-kbd-macro (kbd "TAB"))

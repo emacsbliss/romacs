@@ -477,7 +477,9 @@ process this one starts and does not keep.  Nil: its directory is not private."
     (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn))))
       (setq romacs-mail--conn nil)
       (romacs-mail--notify why 'error)
-      (romacs-mail--fail-callbacks queued (romacs-mail--error "unavailable" why)))))
+      (let ((err (romacs-mail--error "unavailable" why)))
+        (puthash 'reported t err)
+        (romacs-mail--fail-callbacks queued err)))))
 
 (defun romacs-mail--open-socket (conn)
   "Connect CONN to the daemon, unless CONN is given up meanwhile."
