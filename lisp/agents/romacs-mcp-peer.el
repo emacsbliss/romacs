@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'json)
 (require 'romacs-agent-rpc)
+(require 'romacs-mcp-deferred)
 
 (defvar server-name)                    ; server.el
 
@@ -36,8 +37,8 @@ without a scan.")
 
 (defvar romacs-mcp--deferred nil
   "Admitted (REQUEST ID POLL MODERN DEADLINE CLEANUP) entries.
-DEADLINE is nil for clocked polls.  A turn takes POLL while running it,
-leaving :running, :again on another wake, or :retired.")
+DEADLINE is nil for clocked polls.  A turn takes POLL while running it and
+leaves the request's phase there (`romacs-mcp-deferred--next').")
 (defvar romacs-mcp--deferred-timer nil
   "The clock polling deferred requests, while one needs it.")
 (defvar romacs-mcp--deferred-alarm nil
@@ -282,15 +283,28 @@ the next turn of the command loop.  Cheap to call often: one pass a turn."
 inner one's).  Outside a poll, nothing."
   (when romacs-mcp--polling (setcar (nthcdr 4 romacs-mcp--polling) deadline)))
 
-(defun romacs-mcp--retire-deferred (entry &optional drop)
-  "Unindex ENTRY, run its cleanup once, and when DROP remove and reschedule."
-  (setf (nth 2 entry) :retired)
+(defun romacs-mcp--release-deferred (entry)
+  "Unindex ENTRY and run its cleanup once."
   (let ((key (cons (plist-get (car entry) :peer) (nth 1 entry))))
     (when (eq (gethash key romacs-mcp--deferred-index) entry) (remhash key romacs-mcp--deferred-index)))
   (when-let* ((cleanup (nth 5 entry)))
     (setf (nth 5 entry) nil)
     (condition-case err (funcall cleanup)
-      ((error quit) (message "MCP deferred cleanup: %s" (error-message-string err)))))
+      ((error quit) (message "MCP deferred cleanup: %s" (error-message-string err))))))
+
+(defun romacs-mcp--deferred-step (entry event &optional poll)
+  "Move ENTRY on EVENT, release it if that retires it, and return the effects.
+POLL goes back in its slot when it is idle again.  See
+`romacs-mcp-deferred--next'; the effects `poll' and `send' are the caller's."
+  (pcase-let ((`(,phase . ,effects)
+               (romacs-mcp-deferred--next (romacs-mcp-deferred--phase (nth 2 entry)) event)))
+    (when phase (setf (nth 2 entry) (if (eq phase 'idle) poll phase)))
+    (when (memq 'cleanup effects) (romacs-mcp--release-deferred entry))
+    effects))
+
+(defun romacs-mcp--retire-deferred (entry &optional drop)
+  "Unindex ENTRY, run its cleanup once, and when DROP remove and reschedule."
+  (romacs-mcp--deferred-step entry 'retire)
   (when (and drop (not romacs-mcp--polling)) (romacs-mcp--schedule-deferred)))
 
 (defun romacs-mcp--poll-clocked ()
@@ -301,46 +315,54 @@ inner one's).  Outside a poll, nothing."
   "A wake's or a deadline's pass: the deferred requests with one."
   (romacs-mcp--poll-deferred 'woken))
 
+(defun romacs-mcp--poll-answer (request poll)
+  "Call POLL for REQUEST.  Return (ANSWER . FAILURE).
+ANSWER is a list of the result, or of the message when POLL signalled
+FAILURE, else nil."
+  (condition-case failure (list (with-local-quit (funcall poll)))
+    ((error quit)
+     (let ((text (error-message-string failure))
+           (params (gethash "params" (plist-get request :message))))
+       (when (hash-table-p params)
+         (romacs-mcp--failed (plist-get request :peer) (gethash "name" params)
+                             (gethash "arguments" params) text (eq (car failure) 'user-error)))
+       (cons (list text) failure)))))
+
+(defun romacs-mcp--finish-poll (sent failure)
+  "Tell the poll's finish function whether its intended result was SENT.
+FAILURE is what the poll signalled, or nil."
+  (when romacs-mcp-deferred-finish-function
+    (condition-case err
+        (funcall romacs-mcp-deferred-finish-function
+                 (and sent (if romacs-mcp-deferred-expected-error
+                               (equal failure (list 'user-error romacs-mcp-deferred-expected-error))
+                             (not failure))))
+      ((error quit) (message "MCP deferred finish: %s" (error-message-string err))))))
+
 (defun romacs-mcp--poll-one (entry)
   "Own ENTRY across waits.  Coalesce wakes until its poll returns."
   (pcase-let ((`(,request ,id ,poll ,modern . ,_) entry)
               (romacs-mcp--polling entry) (romacs-mcp-deferred-finish-function nil)
-              (romacs-mcp-deferred-expected-error nil) (failed nil) (done nil) (sent nil))
+              (romacs-mcp-deferred-expected-error nil) (answer nil) (failure nil) (sent nil))
     (unwind-protect
-        (progn
-          (while (and (not done) (or (eq (nth 2 entry) poll) (eq (nth 2 entry) :again)))
-            (setf (nth 2 entry) :running)
-            (setq done
-                  (condition-case failure (with-local-quit (funcall poll))
-                    ((error quit)
-                     (setq failed failure)
-                     (let ((params (gethash "params" (plist-get request :message))))
-                       (when (hash-table-p params)
-                         (romacs-mcp--failed (plist-get request :peer) (gethash "name" params)
-                                             (gethash "arguments" params) (error-message-string failure)
-                                             (eq (car failure) 'user-error))))
-                     (list (error-message-string failure))))))
-          (when (and done (not (eq (nth 2 entry) :retired)))
-            (romacs-mcp--retire-deferred entry)
-            (let ((result (romacs-mcp--result (car done) (and failed t) modern)))
+        (let ((effects (romacs-mcp--deferred-step entry 'poll)))
+          (while (memq 'poll effects)
+            (pcase-setq `(,answer . ,failure) (romacs-mcp--poll-answer request poll))
+            (setq effects (romacs-mcp--deferred-step entry (if answer 'answer 'empty) poll)))
+          (when (memq 'send effects)
+            (let ((result (romacs-mcp--result (car answer) (and failure t) modern)))
               (setq sent (romacs-mcp--send request (romacs-agent-rpc-result id result))))))
-      (unless (eq (nth 2 entry) :retired) (setf (nth 2 entry) poll))
-      (when romacs-mcp-deferred-finish-function
-        (condition-case err
-            (funcall romacs-mcp-deferred-finish-function
-                     (and sent (if romacs-mcp-deferred-expected-error
-                                   (equal failed (list 'user-error romacs-mcp-deferred-expected-error))
-                                 (not failed))))
-          ((error quit) (message "MCP deferred finish: %s" (error-message-string err))))))))
+      (romacs-mcp--deferred-step entry 'leave poll)
+      (romacs-mcp--finish-poll sent failure))))
 
 (defun romacs-mcp--poll-deferred (&optional which)
   "Poll clocked requests for WHICH `clock', deadlines for `woken', all for nil."
   (unless (eq which 'clock) (setq romacs-mcp--deferred-woken nil))
   (dolist (entry romacs-mcp--deferred)
-    (pcase-let ((`(,request ,_ ,poll ,_ ,deadline . ,_) entry))
-      (when (or (null which) (eq which (if deadline 'woken 'clock)))
-        (cond ((memq poll '(:running :again :retired))
-               (when (and deadline (eq poll :running)) (setf (nth 2 entry) :again)))
+    (pcase-let ((`(,request ,_ ,slot ,_ ,deadline . ,_) entry))
+      (when (romacs-mcp-deferred--due-p which deadline)
+        (cond ((not (eq (romacs-mcp-deferred--phase slot) 'idle))
+               (when deadline (romacs-mcp--deferred-step entry 'wake)))
               ((or (plist-get request :cancelled)
                    (not (romacs-mcp--live-p (plist-get request :peer) (plist-get request :generation))))
                (romacs-mcp--retire-deferred entry))
@@ -350,11 +372,7 @@ inner one's).  Outside a poll, nothing."
 (defun romacs-mcp--schedule-deferred ()
   "Sweep retired entries once per pass.  Time only polls without an owner."
   (setq romacs-mcp--deferred (cl-remove :retired romacs-mcp--deferred :key #'caddr))
-  (let (clocked deadline)
-    (dolist (entry romacs-mcp--deferred)
-      (when (functionp (nth 2 entry))
-        (if-let* ((at (nth 4 entry))) (setq deadline (min at (or deadline at)))
-          (setq clocked t))))
+  (pcase-let ((`(,clocked . ,delay) (romacs-mcp-deferred--timing romacs-mcp--deferred (float-time))))
     (if clocked
         (unless romacs-mcp--deferred-timer
           (setq romacs-mcp--deferred-timer (run-at-time 0.05 0.05 #'romacs-mcp--poll-clocked)))
@@ -362,8 +380,7 @@ inner one's).  Outside a poll, nothing."
         (cancel-timer romacs-mcp--deferred-timer)
         (setq romacs-mcp--deferred-timer nil)))
     (when romacs-mcp--deferred-alarm (cancel-timer romacs-mcp--deferred-alarm))
-    (setq romacs-mcp--deferred-alarm
-          (and deadline (run-at-time (max 0 (- deadline (float-time))) nil #'romacs-mcp--poll-woken)))))
+    (setq romacs-mcp--deferred-alarm (and delay (run-at-time delay nil #'romacs-mcp--poll-woken)))))
 
 (defun romacs-mcp--defer-request (request id poll modern deadline &optional cleanup)
   "Keep REQUEST with ID until POLL yields its MODERN or legacy result.
