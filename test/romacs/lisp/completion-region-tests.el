@@ -47,6 +47,23 @@
       (execute-kbd-macro (kbd "RET"))
       (should (equal (buffer-string) "output\n$ a\n")))))
 
+(ert-deftest completion-region-quit-during-refresh ()
+  (romacs-capf-tests--with-source
+    (let (refresh)
+      (setq completion-at-point-functions
+            (list (lambda ()
+                    ;; C-g interrupts running Lisp before keyboard-quit can close the region.
+                    (when refresh (signal 'quit nil))
+                    (list (1- (point)) (point) '("alpha" "atom")))))
+      (insert "$ a")
+      (execute-kbd-macro (kbd "C-M-i C-n"))
+      (should (equal (romacs-capf--candidate) "atom"))
+      (save-excursion (goto-char 1) (insert "output\n"))
+      (setq refresh t)
+      (should (condition-case nil (progn (completion-region-step 'timer) nil) (quit t)))
+      (execute-kbd-macro (kbd "RET"))
+      (should (equal (buffer-string) "output\n$ a\n")))))
+
 (ert-deftest completion-region-user-edit-elsewhere ()
   (romacs-capf-tests--with-source
     (use-local-map
