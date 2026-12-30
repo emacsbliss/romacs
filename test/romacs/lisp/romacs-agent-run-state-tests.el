@@ -126,6 +126,8 @@ No timer outlives it: one asked for is an error."
          (romacs-agent--sessions (make-hash-table :test #'equal))
          (romacs-agent--summaries (make-hash-table :test #'equal))
          (romacs-agent--resuming (make-hash-table :test #'equal))
+         (romacs-agent-tools--woken-seqs (make-hash-table :test #'eq :weakness 'key))
+         (romacs-agent--copies (make-hash-table :test #'eq :weakness 'key))
          (romacs-agent-event-functions nil) (romacs-agent-input-functions nil) (romacs-agent-echo-functions nil)
          (romacs-agent--record-before-function nil) (romacs-agent--advance-function nil)
          (romacs-agent--forget-ask-function nil) (romacs-agent--auto-answer-function nil)
@@ -285,6 +287,22 @@ BEFORE is its state as the event came, ENDS its ends then."
                  (should (equal (romacs-agent-run-state-tests--facts session) facts))
                  (should (equal (romacs-agent-run-state-tests--facts copy) facts))))
              :harness harness :provider (symbol-name harness))))))))
+
+(ert-deftest romacs-agent-run-state-sessions-stay-in-their-test ()
+  "In a live editor, the sessions made here enter none of its tables."
+  (dolist (name '(romacs-agent-run-state-every-short-sequence-holds
+                  romacs-agent-run-state-records-fold-alike-live-and-replayed))
+    (ert-info ((symbol-name name))
+      (let ((noninteractive nil) (mine (romacs-agent--make :id "mine"))
+            (romacs-agent-tools--woken-seqs (make-hash-table :test #'eq :weakness 'key))
+            (romacs-agent--copies (make-hash-table :test #'eq :weakness 'key)))
+        (puthash mine 7 romacs-agent-tools--woken-seqs)
+        (puthash mine t romacs-agent--copies)
+        (funcall (ert-test-body (ert-get-test name)))
+        (should (= (hash-table-count romacs-agent-tools--woken-seqs) 1))
+        (should (eql (gethash mine romacs-agent-tools--woken-seqs) 7))
+        (should (= (hash-table-count romacs-agent--copies) 1))
+        (should (eq (gethash mine romacs-agent--copies) t))))))
 
 ;;; What a callback sees in the middle
 
