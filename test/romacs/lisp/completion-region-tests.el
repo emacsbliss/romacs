@@ -96,29 +96,83 @@
       (completion-preview-insert)
       (should (equal (buffer-string) "alpha-beta")))))
 
-(ert-deftest completion-region-eglot-preview-after-output ()
-  (require 'eglot)
+(ert-deftest completion-region-preview-during-output ()
+  "A slow table must not put its suffix at the old end of the field."
   (require 'completion-preview)
+  (romacs-capf-tests--with-source
+    (insert "first\n  alph")
+    (let* ((output (lambda () (save-excursion (goto-char 1) (insert "LINE0\n"))))
+           (table (completion-table-dynamic
+                   (lambda (_)
+                     (when output
+                       (timer-event-handler (run-at-time 0 nil output))
+                       (setq output nil))
+                     '("alpha_beta"))))
+           (completion-at-point-functions (list (lambda () (list 9 (point) table)))))
+      (completion-preview-mode 1)
+      (completion-preview--update)
+      (when completion-preview-active-mode (completion-preview-insert))
+      (should (equal (buffer-string) "LINE0\nfirst\n  alph")))))
+
+(defmacro completion-region-tests--with-eglot-preview (&rest body)
+  "Show a preview whose edit targets the second line of the source."
+  (declare (indent 0))
+  `(progn
+     (require 'eglot)
+     (require 'completion-preview)
+     (cl-letf (((symbol-function 'eglot-server-capable) #'always)
+               ((symbol-function 'eglot--current-server-or-lose) #'always)
+               ((symbol-function 'eglot--CompletionParams) #'ignore)
+               ((symbol-function 'eglot--signal-textDocument/didChange) #'ignore)
+               ((symbol-function 'eglot--request)
+                (lambda (&rest _)
+                  [(:label "alpha_beta" :sortText "a"
+                    :textEdit (:range (:start (:line 1 :character 2) :end (:line 1 :character 6))
+                               :newText "alpha_beta()"))])))
+       (setq-local completion-at-point-functions '(eglot-completion-at-point))
+       (completion-preview-mode 1)
+       (completion-preview--update)
+       (should completion-preview-active-mode)
+       ,@body)))
+
+(ert-deftest completion-region-eglot-preview-after-output ()
   (dolist (output '(nil "new line\n"))
     (romacs-capf-tests--with-source
-      (cl-letf (((symbol-function 'eglot-server-capable) #'always)
-                ((symbol-function 'eglot--current-server-or-lose) #'always)
-                ((symbol-function 'eglot--CompletionParams) #'ignore)
-                ((symbol-function 'eglot--signal-textDocument/didChange) #'ignore)
-                ((symbol-function 'eglot--request)
-                 (lambda (&rest _)
-                   [(:label "alpha" :sortText "a"
-                     :textEdit (:range (:start (:line 1 :character 2) :end (:line 1 :character 6))
-                                :newText "alpha()"))])))
-        (setq completion-at-point-functions '(eglot-completion-at-point))
-        (insert "first\n  alph")
-        (completion-preview-mode 1)
-        (completion-preview--update)
-        (should completion-preview-active-mode)
+      (insert "first\n  alph")
+      (completion-region-tests--with-eglot-preview
         (when output (save-excursion (goto-char 1) (insert output)))
         (condition-case nil (completion-preview-insert) (user-error nil))
-        (should (equal (buffer-string) (if output "new line\nfirst\n  alph" "first\n  alpha()")))
+        (should (equal (buffer-string) (if output "new line\nfirst\n  alph" "first\n  alpha_beta()")))
         (should-not completion-preview-active-mode)))))
+
+(ert-deftest completion-region-preview-refused-after-output ()
+  (romacs-capf-tests--with-source
+    (let* ((file (make-temp-file "preview" nil ".txt" "first\n  alph"))
+           (source (find-file-noselect file))
+           (read-char-choice-use-read-key nil)
+           (output (lambda ()
+                     (with-current-buffer source
+                       (let ((buffer-undo-list t) (inhibit-modification-hooks t))
+                         (save-excursion (goto-char 1) (insert "LINE0\n")))))))
+      (unwind-protect
+          (progn
+            (switch-to-buffer source)
+            (goto-char (point-max))
+            (completion-region-tests--with-eglot-preview
+              (use-local-map (make-sparse-keymap))
+              (local-set-key (kbd "M-f") #'completion-preview-insert-word)
+              (with-temp-file file (insert "disk version"))
+              (completion-preview--inhibit-update)
+              (let ((noninteractive nil))
+                (minibuffer-with-setup-hook (lambda () (timer-event-handler (run-at-time 0 nil output)))
+                  (should-error (execute-kbd-macro (kbd "M-f n")) :type 'file-supersession)))
+              (completion-preview--inhibit-update)
+              (should completion-preview-active-mode)
+              (should-error (execute-kbd-macro (kbd "TAB")) :type 'user-error)
+              (should (equal (buffer-string) "LINE0\nfirst\n  alph"))))
+        (with-current-buffer source (set-buffer-modified-p nil))
+        (kill-buffer source)
+        (delete-file file)))))
 
 (ert-deftest completion-region-eglot-wait-list ()
   (completion-region-tests--eglot-wait :textDocument/completion))
