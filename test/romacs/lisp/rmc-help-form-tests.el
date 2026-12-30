@@ -103,5 +103,43 @@ goes with an answer or a quit."
           (rmc-tests--ask [?\C-h ?n] "Overwrite the old tide table?" '(?y ?n)))
         (should (equal (substring-no-properties (car shown)) card))))))
 
+;; Red when a question read by key over an open minibuffer says nothing till its help shows.
+(ert-deftest rmc-key-question-shows-over-an-open-minibuffer ()
+  "From the first key, refused or answered, and what it was asked over is back."
+  (let ((map (current-global-map)) (read (symbol-function 'read-key)) (rmc-tests--rows 60) (noninteractive nil) asker said inner)
+    (define-key map [f9] (lambda () (interactive)
+                           (let ((y-or-n-p-use-read-key t) (read-char-choice-use-read-key t))
+                             (setq inner (condition-case nil (apply asker) (quit 'quit))))))
+    (define-key map [f10] #'recursive-edit)
+    (unwind-protect
+        (cl-letf (((symbol-function 'ding) #'ignore)
+                  ((symbol-function 'read-key)
+                   (lambda (&rest args)
+                     (push (mapcar (lambda (toast) (substring-no-properties (nth 3 toast))) romacs-layer--toasts) said)
+                     (apply read args))))
+          (pcase-dolist (`(,rmc-tests--asker ,over ,into ,out . ,question)
+                         '((read-string [] [] [?\r] "Name?") (read-string [] [f10] [?\C-\M-c ?\r] "Name?")
+                           (completing-read [] [] [?\r] "File?" ("tides"))
+                           (read-multiple-choice [??] [] [?n] "Which?" ((?a "all" "Every one") (?n "none")))
+                           (read-multiple-choice [?? ?z] [] [?n] "Which?" ((?a "all" "Every one") (?n "none")))))
+            (pcase-dolist (`(,ask ,no . ,args) rmc-help-form-tests--askers)
+              (dolist (end `((?n . ,no) (?\C-g . quit)))
+                (setq asker (cons ask args) said nil)
+                (pcase-let ((`(,_ ,_ (,before ,after) ,_)
+                             (apply #'rmc-tests--ask (vconcat over [f8] into (list 'f9 (car end)) (substring out 0 (length into)) [f8] (substring out (length into))) question)))
+                  (ert-info ((format "%s %s %s" rmc-tests--asker over ask))
+                    (should (equal inner (cdr end)))
+                    (should (string-prefix-p "Take it?" (caar said)))
+                    (should-not (cdr said))
+                    (should (equal after before))
+                    (should-not (or romacs-layer--question romacs-layer--toasts)))))))
+          ;; Without layers the echo area says it.
+          (setq asker '(y-or-n-p "Take it?") said nil)
+          (cl-letf (((symbol-function 'rmc--ask-in-toast) (lambda (_) (error "No layers"))) (rmc-tests--asker #'read-string)
+                    ((symbol-function 'rmc--card-p) #'ignore))
+            (rmc-tests--ask [f9 ?n ?\r] "Name?")
+            (should-not inner)))
+      (dolist (key '([f9] [f10])) (define-key map key nil)))))
+
 (provide 'rmc-help-form-tests)
 ;;; rmc-help-form-tests.el ends here

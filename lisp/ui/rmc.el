@@ -131,16 +131,21 @@ card can show."
 
 (defun rmc-read-key (prompt)
   "Read a key as `read-key' does with PROMPT, for a question.
-Where that is `help-char' a string from `help-form' shows, and stays until
+PROMPT shows over an open minibuffer too, in a toast, where the echo area says
+nothing.  For `help-char' a string from `help-form' shows, and stays until
 another key, which is the answer: in a card by the question, whose pages
 `help-char' turns, or without layers in a window."
-  (let* ((key (read-key prompt)) (text (and help-form (eq key help-char) (eval help-form t))))
-    (cond ((not (stringp text)) key)
-          ((rmc--card-p) (rmc--read-key-by-card prompt text))
-          (t (save-window-excursion
-               (help-form-show)
-               (unwind-protect (rmc-read-key prompt)
-                 (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*"))))))))
+  (let ((asks (and (> (minibuffer-depth) 0) (rmc--card-p))))
+    (when asks (rmc--ask-in-toast prompt))
+    (unwind-protect
+        (let* ((key (read-key prompt)) (text (and help-form (eq key help-char) (eval help-form t))))
+          (cond ((not (stringp text)) key)
+                ((rmc--card-p) (rmc--read-key-by-card prompt text))
+                (t (save-window-excursion
+                     (help-form-show)
+                     (unwind-protect (rmc-read-key prompt)
+                       (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*")))))))
+      (when asks (romacs-layer-question nil)))))
 
 (defun rmc--read-key-by-card (prompt text)
   "Ask PROMPT with TEXT in a card by it, and return the key that answers."
