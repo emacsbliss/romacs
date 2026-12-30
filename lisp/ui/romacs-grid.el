@@ -71,7 +71,8 @@ those the ones whose columns take the least width in all.
 A column's width is its widest item drawn beside the column's widest
 key: KEY-OF gives an item's key width, WIDTH-AT an item's width drawn
 beside a key column K wide (a label cut to the room left); by default
-an item is a line and its width.  Each break has five places to fall,
+an item is a line and its width.  Without KEY-OF keep the title with
+the first item when ROWS allows.  Each break has five places to fall,
 so the search is linear in the items, times ROWS and the number of
 distinct key widths."
   (let ((n (length block)))
@@ -81,9 +82,9 @@ distinct key widths."
              ;; Each break within SLACK of where even chunks would put it,
              ;; so the search stays linear and the columns near even.
              (slack 2)
-             (key-of (or key-of (lambda (_) 0)))
+             (first (if (or key-of (= rows 1)) 1 2))
              (width-at (or width-at (lambda (line _) (string-width line))))
-             (keys (vconcat (mapcar key-of block)))
+             (keys (vconcat (mapcar (or key-of (lambda (_) 0)) block)))
              ;; The distinct key widths, and each item's width beside each.
              (ks (vconcat (sort (seq-uniq (append keys nil)) #'<)))
              (at (vconcat (mapcar (lambda (item) (vconcat (mapcar (lambda (k) (funcall width-at item k)) ks))) block)))
@@ -96,7 +97,7 @@ distinct key widths."
         (dotimes (c count)
           (let* ((next (make-hash-table))
                  (even (round (* (1+ c) n) count))
-                 (low (if (= c (1- count)) n (max (1+ c) (- even slack))))
+                 (low (if (= c (1- count)) n (max (+ first c) (- even slack))))
                  (high (if (= c (1- count)) n (min (- n (- count c 1)) (+ even slack)))))
             (cl-loop for p from low to high
                      do (let ((key 0) (widest (make-vector (length ks) 0)))

@@ -368,15 +368,20 @@ pub(crate) fn redisplay<'b, B: Plain, R: Plain>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'
     })
 }
 /// A frame resize: (FRAME, WIDTH, HEIGHT), as `resize` takes it.
-pub(crate) type Resize = (Option<u64>, u32, u32);
-/// The top-level frame whose id is FRAME (None, the selected frame's)
+pub(crate) type Resize = (u64, u32, u32);
+/// The top-level frame whose id is FRAME
 /// resized to WIDTH and HEIGHT (`Vm::resize_root`), whose Lisp may collect, as
 /// a request. A frame gone meanwhile is left.
-pub(crate) fn resize<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, (frame, width, height): Resize) -> Result<()> {
+pub(crate) fn resize<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, (frame, width, height): Resize, pretend: bool) -> Result<()> {
     m.request(&EngineKey, gc, |vm| {
-        let frame = frame.unwrap_or_else(|| vm.selected_root_id());
-        // REENTRY(resize_root, clean): the id and size are plain; the requester holds no Value
-        (frame, vm.resize_root(frame, width, height))
+        // A Reader suspends code only. Its argument registers must also
+        // stay traced and out of the way of window.el's nested execution.
+        // REENTRY(leaf_lisp, clean): only native dimensions and identity cross the call
+        let result = vm.leaf_lisp(|vm| {
+            // REENTRY(fit_size, suspended): the caller's registers are set aside
+            vm.fit_size(frame, width, height, pretend)
+        });
+        (frame, result)
     }, (), |vm, (), (frame, resized)| if vm.root_size(frame).is_none() { Ok(()) } else { resized })
 }
 /// A writer whose Values are rooted: its watchers are free to collect.

@@ -9,11 +9,18 @@
 (defun ert-scoreboard--cpu ()
   "The CPU seconds this process has used, without its children's."
   (float-time (get-internal-run-time)))
+(defun ert-scoreboard--json (value)
+  "Return the native encoding of VALUE, or nil if unavailable."
+  (condition-case nil
+      (decode-coding-string (json-serialize value) 'utf-8 t)
+    ((error quit) nil)))
 (defun ert-scoreboard--name (symbol)
   "SYMBOL's name, or its characters' codes where JSON cannot hold it.
 A name that reads as such codes is given as its own, so no two are one."
   (let ((name (symbol-name symbol)))
-    (if (and (not (string-prefix-p "#codes " name)) (ignore-errors (json-serialize name)))
+    (if (and (not (string-prefix-p "#codes " name))
+             (or (ert-scoreboard--json name)
+                 (ignore-errors (with-temp-buffer (json-insert name) t))))
         name
       (concat "#codes " (unless (multibyte-string-p name) "unibyte ")
               (mapconcat #'number-to-string name " ")))))
@@ -21,23 +28,65 @@ A name that reads as such codes is given as its own, so no two are one."
   (when (and (eq (car-safe condition) 'void-function)
              (not (memq 'void-function (if (listp type) type (list type)))))
     (push (ert-scoreboard--name (cadr condition)) ert-scoreboard--void-functions)))
-(defun ert-scoreboard--emit (value)
-  (message "ERT-SCOREBOARD %s" (decode-coding-string (json-serialize value) 'utf-8 t)))
+(defun ert-scoreboard--bounded (text limit)
+  "Take at most LIMIT bytes of TEXT without splitting a character."
+  (if (<= (string-bytes text) limit) text
+    (with-temp-buffer
+      (insert (substring-no-properties text 0 (min limit (length text))))
+      (buffer-substring-no-properties (point-min) (byte-to-position (1+ limit))))))
+(defun ert-scoreboard--backtrace (frames)
+  "Render up to twelve FRAMES without the batch display's column limit."
+  (let ((backtrace-line-length nil)
+        (print-level ert-batch-print-level)
+        (print-length ert-batch-print-length))
+    (string-trim-right (backtrace-to-string (seq-take frames 12)))))
+(defun ert-scoreboard--diagnostics (result)
+  "Return optional details of an unexpected RESULT, even without frames."
+  (when (ert-test-result-with-condition-p result)
+    (let* ((report (or (ert-test-result-with-condition-report result)
+                       (ert-report-condition (ert-test-result-with-condition-condition result))))
+           (frames (ert-report-frames (ert-test-result-with-condition-backtrace result)))
+           (trace (when frames (ert-scoreboard--backtrace frames)))
+           (condition (ert-scoreboard--bounded report 2048))
+           (backtrace (when trace (ert-scoreboard--bounded trace 4096))))
+      (append (list :condition condition)
+              (when backtrace (list :backtrace backtrace))
+              (when (or (length> frames 12) (not (eq report condition)) (not (eq trace backtrace)))
+                (list :truncated t))))))
+(defun ert-scoreboard--fallback (value)
+  "Encode the mandatory event plist VALUE using the Lisp JSON printer."
+  (require 'json)
+  (let ((json-false :false)
+        (json-encoding-pretty-print nil)
+        (json-encoding-separator ",")
+        (json-encoding-object-sort-predicate nil))
+    (json-encode-plist value)))
+(defun ert-scoreboard--emit (value &optional details)
+  "Drop unavailable DETAILS and retry VALUE once before switching encoders."
+  (message "ERT-SCOREBOARD %s"
+           (or (and details (ert-scoreboard--json (append value details)))
+               (ert-scoreboard--json value)
+               (ert-scoreboard--json value)
+               (ert-scoreboard--fallback value))))
 (defun ert-scoreboard--result (test result)
-  (ert-scoreboard--emit
-   (nconc
-    (when ert-scoreboard--suite-file
-      (list :defined_here (if (equal (ert-test-file-name test) ert-scoreboard--suite-file)
-                              t :false)
-            :cpu (- (ert-scoreboard--cpu) ert-scoreboard--cpu-start)))
-    (list :event "result" :test (ert-scoreboard--name (ert-test-name test))
-          :outcome (cond ((ert-test-passed-p result) "passed")
-                         ((ert-test-skipped-p result) "skipped")
-                         ((ert-test-quit-p result) "quit")
-                         ((ert-test-failed-p result) "failed")
-                         (t "unknown"))
-          :as_expected (if (ert-test-result-expected-p test result) t :false)
-          :vacuous_void_function (vconcat (reverse ert-scoreboard--void-functions))))))
+  (let ((expected (ert-test-result-expected-p test result)))
+    (ert-scoreboard--emit
+     (nconc
+      (when ert-scoreboard--suite-file
+        (list :defined_here (if (equal (ert-test-file-name test) ert-scoreboard--suite-file)
+                                t :false)
+              :cpu (- (ert-scoreboard--cpu) ert-scoreboard--cpu-start)))
+      (list :event "result" :test (ert-scoreboard--name (ert-test-name test))
+            :outcome (cond ((ert-test-passed-p result) "passed")
+                           ((ert-test-skipped-p result) "skipped")
+                           ((ert-test-quit-p result) "quit")
+                           ((ert-test-failed-p result) "failed")
+                           (t "unknown"))
+            :as_expected (if expected t :false)
+            :vacuous_void_function (vconcat (reverse ert-scoreboard--void-functions))))
+     (unless (or expected (ert-test-skipped-p result))
+       (condition-case nil (ert-scoreboard--diagnostics result)
+         ((error quit) nil))))))
 (defun ert-scoreboard--observe (original selector listener &rest args)
   (if ert-scoreboard--observing
       (apply original selector listener args)
@@ -59,7 +108,11 @@ A name that reads as such codes is given as its own, so no two are one."
                  (setq ert-scoreboard--cpu-start (ert-scoreboard--cpu)))
                 ((eq event 'test-ended)
                  (ert-scoreboard--result (nth 1 values) (nth 2 values))))
-               (apply listener event values))
+               (if (eq event 'test-ended)
+                   (condition-case nil
+                       (apply listener event values)
+                     ((error quit) (message "ERT warning: could not display test result")))
+                 (apply listener event values)))
              args))))
 (unwind-protect
     (progn

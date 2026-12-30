@@ -11,12 +11,67 @@ use super::frame_windows::{GuiFrameWindowManager, GuiFrameWindowState};
 use super::render_quality::{RenderBackendProfile, RenderQualityPolicy};
 
 impl super::PixelPolicy {
+    /// Before device acquisition use wgpu's default surface budget. X11
+    /// also requires each physical dimension to fit its CARD16 wire field.
+    pub(super) fn surface_limit(self, gpu: Option<&RenderGpuContext>) -> u32 {
+        let limits = gpu.map_or_else(wgpu::Limits::default, |gpu| gpu.device.limits());
+        let edge = limits.max_texture_dimension_2d;
+        match self {
+            Self::Physical => edge.min(u32::from(u16::MAX)),
+            Self::Logical => edge,
+        }
+    }
+
+    pub(super) fn creation_scale(self, event_loop: &dyn winit::event_loop::ActiveEventLoop) -> f64 {
+        match self {
+            Self::Physical => 1.0,
+            Self::Logical => max_monitor_scale(event_loop.available_monitors().map(|m| m.scale_factor())),
+        }
+    }
+
+    pub(super) fn creation_size(self, width: u32, height: u32, scale: f64, limit: u32) -> Size {
+        let scale = self.effective_scale(scale);
+        self.window_size(bounded_axis(width, scale, limit), bounded_axis(height, scale, limit))
+    }
+
     pub(super) fn window_size(self, width: u32, height: u32) -> Size {
         match self {
             Self::Logical => Size::Logical(LogicalSize::new(f64::from(width), f64::from(height))),
             Self::Physical => Size::Physical(PhysicalSize::new(width, height)),
         }
     }
+}
+
+/// Budget creation for the densest possible output. The compositor chooses
+/// the monitor, and the active window's own scale governs later requests.
+pub(super) fn max_monitor_scale(scales: impl IntoIterator<Item = f64>) -> f64 {
+    scales.into_iter().filter_map(valid_scale).reduce(f64::max).unwrap_or(1.0)
+}
+
+fn valid_scale(scale: f64) -> Option<f64> {
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+
+/// Keep every request that fits after winit rounds to physical pixels.
+/// For overflow, use whole logical pixels so a round trip cannot exceed the limit.
+fn bounded_axis(n: u32, scale: f64, limit: u32) -> u32 {
+    let n = n.max(1);
+    let scale = valid_scale(scale).unwrap_or(1.0);
+    if (f64::from(n) * scale).round() <= f64::from(limit) {
+        return n;
+    }
+    px::extent64((f64::from(limit) / scale).floor()).max(1)
+}
+
+pub(super) fn physical_axis(n: u32, scale: f64, limit: u32) -> u32 {
+    let scale = valid_scale(scale).unwrap_or(1.0);
+    let logical = bounded_axis(n, scale, limit);
+    px::extent64((f64::from(logical) * scale).round()).clamp(1, limit)
+}
+
+/// The compositor can exceed a request. Keep zero axes for suspension.
+pub(super) fn surface_size(size: PhysicalSize<u32>, limit: u32) -> PhysicalSize<u32> {
+    PhysicalSize::new(size.width.min(limit), size.height.min(limit))
 }
 
 pub(super) fn emacs_pixels_from_window_size(
@@ -58,6 +113,8 @@ pub(super) enum SceneDraw {
 
 pub(super) struct RenderApp {
     pub(super) comms: RenderComms,
+    #[cfg(target_os = "linux")]
+    pub(super) xlib: Option<x11_dl::xlib::Xlib>,
 
     /// Display-lifetime owner for decoded application icon data and native
     /// Wayland toplevel-icon protocol state.
@@ -247,6 +304,8 @@ impl RenderApp {
             RenderQualityPolicy::negotiate(backend_profile, &requested_visual_config);
 
         Self {
+            #[cfg(target_os = "linux")]
+            xlib: if comms.pixel_policy == super::PixelPolicy::Physical { x11_dl::xlib::Xlib::open().ok() } else { None },
             comms,
             window_icon: crate::window_icon::WindowIconService::new(),
             presentation_observer: crate::presentation_feedback::PresentationObserver::new(),

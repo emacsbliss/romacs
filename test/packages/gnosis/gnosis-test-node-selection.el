@@ -85,6 +85,16 @@ When JOURNAL is non-nil, use the journal directory and index."
               (should (equal (org-element-property :path (org-element-context)) target))
               (should (equal (buffer-string) (format "[[id:%s][%s]]" target title))))))))))
 
+(ert-deftest gnosis-test-node-selection-link-picker ()
+  "Loading org-id must not replace Note with an outline or raw ID prompt."
+  (gnosis-test-node-selection--with-vault
+    (gnosis-test-node-selection--file "source.org" "chosen" "Βίος")
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (org-mode)
+      (execute-kbd-macro (kbd "C-c C-l Note RET Βίος RET"))
+      (should (equal (buffer-string) "[[id:chosen][Βίος]]")))))
+
 (ert-deftest gnosis-test-node-selection-backlinks-retain-id ()
   "Backlinks do not escape their filtered set through a title lookup."
   (gnosis-test-node-selection--with-vault

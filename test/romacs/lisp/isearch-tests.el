@@ -109,4 +109,26 @@
         (isearch-update))
       (should (= (window-hscroll) 20)))))
 
+(ert-deftest isearch-keeps-the-question-until-done ()
+  (require 'romacs-search)
+  (require 'romacs-layer)
+  (let ((was romacs-search-mode) (romacs-layer--question nil)
+        (search-ring nil) (regexp-search-ring nil) (inhibit-message t) (search-slow-speed -1))
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (insert "one")
+        (goto-char (point-min))
+        (unwind-protect
+            (progn
+              (romacs-search-mode 1)
+              (isearch-forward nil t)
+              (should (stringp romacs-layer--question))
+              (isearch-yank-string "zzz")
+              (should (string-match-p "zzz" romacs-layer--question))
+              (isearch-done t)
+              (should-not romacs-layer--question))
+          (when isearch-mode (isearch-done t))
+          (unless was (romacs-search-mode -1)))))))
+
 ;;; isearch-tests.el ends here

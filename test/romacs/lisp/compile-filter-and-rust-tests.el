@@ -31,6 +31,47 @@
             (compilation-filter proc chunk)))
       (delete-process proc))))
 
+(ert-deftest compile-status-describes-the-result ()
+  (dolist (case '((compilation-mode exit 0 "success")
+                  (compilation-mode exit 2 "failed · exit 2")
+                  (compilation-mode exit 0 "success · 1 warning" 0 1)
+                  (compilation-mode signal 9 "killed · SIGKILL")
+                  (compilation-mode signal 15 "killed · SIGTERM")
+                  (compilation-mode signal 99 "killed · signal 99")
+                  (compilation-mode exit 1 "failed · 1 error · 2 warnings" 1 2)
+                  (grep-mode exit 0 "4 matches" 4)
+                  (grep-mode exit 1 "no matches")
+                  (grep-mode exit 1 "3 matches · failed" 3)
+                  (grep-mode exit 2 "1 match · failed" 1)
+                  (grep-mode exit 2 "failed")))
+    (pcase-let ((`(,mode ,state ,code ,expected ,count ,warnings) case))
+      (with-temp-buffer
+        (funcall mode)
+        (let ((noninteractive nil)
+              (compilation--start-time (float-time))
+              (compilation-num-errors-found (or count 0))
+              (compilation-num-warnings-found (or warnings 0)))
+          (when (eq mode 'grep-mode)
+            (setq-local compilation-exit-message-function #'grep-exit-message
+                        grep-num-matches-found 0)
+            (set-buffer-modified-p (and count t)))
+          (compilation-handle-exit state code "finished")
+          (when (and (eq mode 'grep-mode) (string-suffix-p "failed" expected))
+            (let ((label (cadr mode-line-process)))
+              (should (get-text-property (string-search "failed" label) 'romacs-pane-reserve label))))
+          (should (equal (string-trim (format-mode-line mode-line-process)) expected)))))))
+
+(ert-deftest compile-status-keeps-custom-counts ()
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((noninteractive nil) (compilation--start-time (float-time)))
+      (setq-local compilation-mode-line-errors '("E=" (:eval (number-to-string compilation-num-errors-found)) " 100%%")
+                  compilation-num-errors-found 2)
+      (compilation-handle-exit 'exit 1 "failed")
+      (should (string-search "E=2 100%" (format-mode-line mode-line-process nil nil (current-buffer))))
+      (setq compilation-num-errors-found 3)
+      (should (string-search "E=3" (format-mode-line mode-line-process nil nil (current-buffer)))))))
+
 (ert-deftest compile-rust-regexp-matches-leading-spaces ()
   "The `rust' rule matches diagnostics with zero or more leading spaces."
   (let ((cases
@@ -68,6 +109,138 @@
     (should (equal (compile-filter-and-rust-tests--first-message)
                    '(rust 2 "src/lib.rs" 24 3)))
     (should (= compilation-num-errors-found 1))))
+
+(ert-deftest compile-filter-drains-after-process-exit ()
+  "An exited process can still deliver a warning in pieces."
+  (with-temp-buffer
+    (compilation-mode)
+    (let ((proc (make-process :name "compile-drain" :buffer (current-buffer)
+                              :command '("true") :sentinel #'ignore :noquery t))
+          (compilation--start-time (float-time))
+          (noninteractive nil))
+      (while (process-live-p proc) (accept-process-output proc))
+      (should (eq (process-status proc) 'exit))
+      (compilation-filter proc "a.c:237:2:")
+      (compilation--ensure-parse (point-max))
+      (should (zerop compilation-num-errors-found))
+      (compilation-filter proc " warning: first\na.c:238:2: warning: last")
+      (should (= compilation-num-warnings-found 1))
+      (compilation-handle-exit 'exit 0 "finished")
+      (should (equal (format-mode-line mode-line-process nil nil (current-buffer))
+                     "success · 2 warnings"))
+      (compilation--ensure-parse (point-max))
+      (should (= compilation-num-warnings-found 2)))))
+
+(ert-deftest compile-eshell-finds-diagnostics-while-running ()
+  "Eshell advances its own output marker while the process mark stays put."
+  (require 'esh-mode)
+  (require 'esh-proc)
+  (with-temp-buffer
+    (eshell-mode)
+    (compilation-shell-minor-mode 1)
+    (let ((proc (make-pipe-process :name "compile-eshell" :buffer (current-buffer)
+                                   :sentinel #'ignore :noquery t)))
+      (unwind-protect
+          (progn
+            (set-marker (process-mark proc) (point-max))
+            (eshell-interactive-process-filter proc "\na.c:3:4: error: x\nb.c:5:4: warning: y\n")
+            (should (process-live-p proc))
+            (should (< (process-mark proc) (point-max)))
+            (font-lock-ensure)
+            (should (= compilation-num-errors-found 1))
+            (should (= compilation-num-warnings-found 1))
+            (should (equal (compile-filter-and-rust-tests--first-message)
+                           '(gnu 2 "a.c" 3 4))))
+        (delete-process proc)))))
+
+(ert-deftest compile-comint-counts-complete-lines-before-exit ()
+  "A hidden interactive build should have only its last line left at exit."
+  (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
+         (proc (get-buffer-process buffer)))
+    (unwind-protect
+        (with-current-buffer buffer
+          (goto-char (point-max))
+          (insert " warning: unsent input\nfake.c:1:2: error: unsent")
+          (goto-char (point-min))
+          (funcall (process-filter proc) proc "a.c:1:2: warning: first\n")
+          (should (zerop compilation-num-warnings-found))
+          (funcall (process-filter proc) proc
+                   (concat (make-string 8192 ?Θ) "\na.c:2:2:"))
+          (should (= compilation-num-warnings-found 1))
+          (should (zerop compilation-num-errors-found))
+          (let ((noninteractive nil))
+            (should (equal (format-mode-line mode-line-process nil nil buffer) "running · 1 warning")))
+          (funcall (process-filter proc) proc (concat " warning: last" (make-string 16384 ?x)))
+          (font-lock-ensure)
+          (should (= compilation-num-warnings-found 1))
+          (process-send-eof proc)
+          (while (get-buffer-process buffer) (accept-process-output proc))
+          (should (= compilation-num-warnings-found 2))
+          (should (zerop compilation-num-errors-found)))
+      (when (process-live-p proc) (delete-process proc))
+      (kill-buffer buffer))))
+
+(ert-deftest compile-comint-finds-output-before-fontified-input ()
+  "Fontifying unsent input must not skip the next diagnostic or its link."
+  (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
+         (proc (get-buffer-process buffer)))
+    (unwind-protect
+        (with-current-buffer buffer
+          (goto-char (point-max))
+          (insert "typed ahead while waiting for the build")
+          (font-lock-ensure)
+          (funcall (process-filter proc) proc "a.c:1:2: warning: first\n")
+          (font-lock-ensure)
+          (should (= compilation-num-warnings-found 1))
+          (should (equal (compile-filter-and-rust-tests--first-message)
+                         '(gnu 1 "a.c" 1 2))))
+      (when (process-live-p proc) (delete-process proc))
+      (kill-buffer buffer))))
+
+(defun compile-filter-and-rust-tests--truncated-count (chunks)
+  "Count warnings in CHUNKS with a three-line comint scrollback."
+  (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
+         (proc (get-buffer-process buffer)))
+    (unwind-protect
+        (with-current-buffer buffer
+          (setq-local comint-buffer-maximum-size 3)
+          (add-hook 'comint-output-filter-functions #'comint-truncate-buffer nil t)
+          (dolist (chunk chunks)
+            (funcall (process-filter proc) proc chunk))
+          (process-send-eof proc)
+          (while (get-buffer-process buffer) (accept-process-output proc))
+          compilation-num-warnings-found)
+      (when (process-live-p proc) (delete-process proc))
+      (kill-buffer buffer))))
+
+(ert-deftest compile-comint-counts-truncated-output-once ()
+  "Truncating the top must not recount retained lines or lose earlier ones."
+  (let ((lines (mapcar (lambda (n) (format "a.c:%d:2: warning: x\n" n)) (number-sequence 1 8))))
+    (should (= (compile-filter-and-rust-tests--truncated-count lines) 8))
+    (should (= (compile-filter-and-rust-tests--truncated-count (list (string-join lines))) 8))))
+
+(ert-deftest compile-comint-ignores-output-after-kill ()
+  "Output already queued for a killed build must be harmless."
+  (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
+         (proc (get-buffer-process buffer))
+         (filter (process-filter proc)))
+    (set-process-query-on-exit-flag proc nil)
+    (kill-buffer buffer)
+    (funcall filter proc "a.c:1:2: warning: late\n")))
+
+(ert-deftest compile-filter-grep-counts-unterminated-match ()
+  "Grep's exit function sees the last match before it formats the result."
+  (with-temp-buffer
+    (grep-mode)
+    (let ((compilation-exit-message-function #'grep-exit-message)
+          (grep-num-matches-found 0)
+          (compilation--start-time (float-time))
+          (noninteractive nil))
+      (compile-filter-and-rust-tests--feed '("a.c:1:first\na.c:2:last"))
+      (compilation-handle-exit 'exit 0 "finished")
+      (should (equal (format-mode-line mode-line-process nil nil (current-buffer)) "2 matches"))
+      (compilation--ensure-parse (point-max))
+      (should (= compilation-num-errors-found 2)))))
 
 (ert-deftest compile-filter-runs-ansi-color-before-parse ()
   "`ansi-color-compilation-filter' runs before parsing so errors count once."

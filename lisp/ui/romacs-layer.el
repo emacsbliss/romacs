@@ -459,24 +459,10 @@ as `romacs-layer-toast' took it.")
       (romacs-layer-wrap-words))
     buffer))
 
-(defun romacs-layer--toast-lines (frame text columns)
-  "The rows TEXT takes in toast FRAME as its window wraps it, at most
-`romacs-layer-toast-lines';
-without a host's layout to measure, its lines in rows of COLUMNS."
-  (let* ((ch (frame-char-height frame))
-         (rows (condition-case nil
-                   (ceiling (cdr (window-text-pixel-size (frame-root-window frame))) (float ch))
-                 (error (apply #'+ (mapcar (lambda (line) (max 1 (ceiling (string-width line) (float columns))))
-                                           (split-string text "\n")))))))
-    (max 1 (min (max 1 romacs-layer-toast-lines) rows))))
-
-(defcustom romacs-layer-toast-min-columns 16
+(defcustom romacs-layer-toast-min-columns 30
   "Fewest text columns a toast in the selected window has; a narrower
 window's toasts stack in the frame's corner."
   :type 'natnum)
-
-(defconst romacs-layer--toast-padding 10
-  "A glass toast's padding: its `child-frame-border-width'.")
 
 (defvar romacs-layer--toast-placed nil
   "What the toasts were last stacked for: the root, area and toasts.")
@@ -520,6 +506,22 @@ size, a place), when FRAME is the root frame and where they go moved."
   (dolist (hook '(window-selection-change-functions window-state-change-functions))
     (if on (add-hook hook #'romacs-layer--toast-follow) (remove-hook hook #'romacs-layer--toast-follow))))
 
+(defun romacs-layer--asked (root)
+  "What keeps toasts off ROOT's cards, the help of something asked: the
+visible layer of its minibuffer, else t while a question waits for a key."
+  (let ((host (romacs--minibuffer-host root)))
+    (if (and host (frame-visible-p host)) host (and romacs-layer--question t))))
+
+(defun romacs-layer--toast-obstacles (toast root)
+  "The boxes on ROOT that TOAST keeps off: the minibuffer's layer (the
+command panel), and all but the question the cards while something is asked."
+  (let* ((asked (romacs-layer--asked root))
+         (cards (and asked (not (romacs-layer--question-p toast))
+                     (seq-filter (lambda (frame) (and (eq (frame-parent frame) root)
+                                                      (eq (frame-parameter frame 'romacs-popup-kind) 'card)))
+                                 (visible-frame-list)))))
+    (mapcar #'romacs-layer--box (if (framep asked) (cons asked cards) cards))))
+
 (defun romacs-layer--toast-stack ()
   "Place the shown toasts from the top right of `romacs-layer--toast-area'
 downward, the question then the newest on top; a toast that would pass
@@ -546,15 +548,9 @@ window."
         (set-frame-size frame width (frame-text-height frame) t)
         (setq height (* (romacs-layer--toast-lines frame (nth 1 toast) columns) ch))
         (set-frame-size frame width height t)
-        ;; Never over the minibuffer's layer (the command panel): below it
-        ;; where they would meet.
-        (when-let* ((host (romacs--minibuffer-host))
-                    ((frame-visible-p host)))
-          (pcase-let ((`(,hx . ,hy) (frame-position host))
-                      (x (- right width (* 2 border) margin)))
-            (when (and (< x (+ hx (frame-pixel-width host))) (< hx (+ x width (* 2 border)))
-                       (< top (+ hy (frame-pixel-height host))) (< hy (+ top height (* 2 border))))
-              (setq top (+ hy (frame-pixel-height host) gap)))))
+        (setq top (romacs-layer--clear-top (list (- right width (* 2 border) margin) top
+                                                 (- right margin) (+ top height (* 2 border)))
+                                           (romacs-layer--toast-obstacles toast root) gap))
         (when (romacs-layer--question-p toast)
           (setq top (nth 1 (romacs-layer--clamp 0 top width height border root))))
         (set-frame-position frame (- right width (* 2 border) margin) top)
@@ -635,23 +631,25 @@ KIND is as for `romacs-layer-toast'."
 KIND `error' draws it with `romacs-layer-toast-error''s glow.  The same
 TEXT as the newest toast, faces and KIND too, shows that one longer
 instead, untouched.  With the most toasts shown, the oldest's layer shows
-TEXT in its place."
-  (if (and (equal-including-properties text (nth 3 (car romacs-layer--toasts))) (eq kind (nth 5 (car romacs-layer--toasts))))
-      (timer-set-time (nth 2 (car romacs-layer--toasts))
-                      (timer-relative-time nil romacs-layer-toast-timeout))
-    (let* ((buffer (or (romacs-layer--toast-make-room) (romacs-layer--toast-buffer)))
-           (glyph (and (eq kind 'error) (fboundp 'romacs-icon) (romacs-icon 'error 'romacs-layer-toast-error)))
-           (glyph (and glyph (not (string-empty-p glyph)) (concat glyph " ")))
-           (columns (nth 4 (romacs-layer--toast-area)))
-           ;; An error leads with the error glyph, shaped with its text in
-           ;; one budget; the text keeps the toast's foreground.
-           (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns)))
-      (with-current-buffer buffer
-        (let ((inhibit-read-only t)) (erase-buffer) (insert shown)))
-      (push (list buffer shown (run-at-time romacs-layer-toast-timeout nil #'romacs-layer--toast-time-up buffer) text
-                  (romacs-layer--toast-columns shown columns) kind)
-            romacs-layer--toasts)
-      (romacs-layer--toast-stack))))
+TEXT in its place.  The question the next key answers takes no other's
+place, and shows once wherever it is."
+  (let* ((question (equal text romacs-layer--question))
+         (up (if question (seq-find #'romacs-layer--question-p romacs-layer--toasts) (car romacs-layer--toasts))))
+    (if (and up (or question (and (equal-including-properties text (nth 3 up)) (eq kind (nth 5 up)))))
+        (timer-set-time (nth 2 up) (timer-relative-time nil romacs-layer-toast-timeout))
+      (let* ((buffer (or (and (not question) (romacs-layer--toast-make-room)) (romacs-layer--toast-buffer)))
+             (glyph (and (eq kind 'error) (fboundp 'romacs-icon) (romacs-icon 'error 'romacs-layer-toast-error)))
+             (glyph (and glyph (not (string-empty-p glyph)) (concat glyph " ")))
+             (columns (nth 4 (romacs-layer--toast-area)))
+             ;; An error leads with the error glyph, shaped with its text in
+             ;; one budget; the text keeps the toast's foreground.
+             (shown (romacs-layer--toast-text (if glyph (concat glyph text) text) columns)))
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t)) (erase-buffer) (insert shown)))
+        (push (list buffer shown (run-at-time romacs-layer-toast-timeout nil #'romacs-layer--toast-time-up buffer) text
+                    (romacs-layer--toast-columns shown columns) kind)
+              romacs-layer--toasts)
+        (romacs-layer--toast-stack)))))
 
 ;; A command's error, reported by the command loop, and an undefined key's
 ;; message show as error toasts (`romacs-complete--message').

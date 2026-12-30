@@ -27,6 +27,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: Test ERT runner CLI and process cleanup
+        run: python3 -m unittest tools.tests.test_ert_runner_ux
       - name: Install build dependencies
         run: |
           sudo apt-get update

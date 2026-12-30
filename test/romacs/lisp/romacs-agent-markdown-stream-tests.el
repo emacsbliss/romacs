@@ -116,7 +116,7 @@ A singleton face list compares equal to its sole face."
   "A fence coloured lexically matches scratch after every chunk."
   (let ((codes
          '(("elisp" . "(defun f ()\n  \"A (doc\nstring.\"\n  ;; note \"x\n  (message \"a\\\"b\" ?\\n 12))\n\n(defun\n    g (a b)\n  (when a (list b :k 'c)))\n(defvar\n\n  v 3)\n(h)\n(let\n ((x 1)) x)\n")
-           ("nix" . "{ pkgs, ... }:\n# it's a note\n{ a = \"x\n y\"; b = 'q';\n  c = 12; }\n")
+           ("elixir" . "{ pkgs, ... }:\n# it's a note\n{ a = \"x\n y\"; b = 'q';\n  c = 12; }\n")
            ("proto" . "fun f() { /* a\n b */ val s = \"x\" // c\n  return 1 / 2 }\n/\n/ x\n")
            ("diff" . "--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n same\n\n+more\n"))))
     (pcase-dolist (`(,language . ,code) codes)

@@ -573,7 +573,7 @@ Other major modes are defined by comparison with this one."
     (set-text-properties (point-min) (point-max) nil)
     (setq-local yank-excluded-properties t)))
 
-;; Special major modes to view specially formatted data rather than files.
+(autoload 'romacs-mode-menu "romacs-mode-menu" nil t)
 
 (defvar-keymap special-mode-map
   :suppress t
@@ -581,7 +581,7 @@ Other major modes are defined by comparison with this one."
   "SPC" #'scroll-up-command
   "S-SPC" #'scroll-down-command
   "DEL" #'scroll-down-command
-  "?" #'describe-mode
+  "?" #'romacs-mode-menu
   "h" #'describe-mode
   ">" #'end-of-buffer
   "<" #'beginning-of-buffer

@@ -215,9 +215,7 @@ unfocused marked row.")
   "The gutter glyph of a marked row, harmonized with `romacs-ui-row-marked'.")
 
 (defface romacs-ui-row-muted '((t :inherit romacs-ui-muted))
-  "Secondary metadata and dimmed text inside list tables: mixed toward the
-pane background so it steps clearly back from primary text on low-contrast
-dark and light themes too, without the glass-surface floor of `romacs-ui-muted'.")
+  "Secondary text that reads at 4.5:1 on both the page and the selected row.")
 
 ;;;; Colours
 
@@ -231,18 +229,7 @@ colours, not near-black.  Nil when the theme has no colours."
         (bg (or bg (romacs-color-hex (face-background 'default nil t))))
         (contrast (or contrast 5.5)))
     (when (and fg bg)
-      (let* ((fl (car (romacs-color-oklab fg)))
-             (bl (car (romacs-color-oklab bg)))
-             (step (if (> fl bl) 0.01 -0.01))
-             (hue (* degrees (/ float-pi 180)))
-             (lightness (+ bl (* 0.4 (- fl bl))))
-             (colour nil))
-        ;; Lightness alone moves, in Oklch, so the chroma that tells hues
-        ;; apart stays as far as the gamut allows.
-        (while (progn (setq colour (romacs-color-from-oklab (romacs-color--oklch lightness 0.13 hue)))
-                      (and (< (romacs-color-contrast colour bg) contrast) (< 0 lightness 1)))
-          (setq lightness (+ lightness step)))
-        colour))))
+      (romacs-color-at-hue degrees bg fg contrast))))
 
 (defun romacs-ui-faces--on (colour backgrounds minimum)
   "COLOUR floored at MINIMUM on every one of BACKGROUNDS, or nil."
@@ -724,7 +711,7 @@ and marked-row bands (`romacs-ui-row-marked', `-marked-active',
       (romacs-ui-row-marked :background ,mark-band :extend t)
       (romacs-ui-row-marked-active :background ,mark-active :extend t)
       (romacs-ui-row-marked-indicator :foreground ,(romacs-ui-faces--on mark-hue grounds 4.5))
-      (romacs-ui-row-muted :foreground ,(romacs-ui-faces--on (romacs-color-mix fg bg 0.33) (list bg) 3.5))
+      (romacs-ui-row-muted :foreground ,(romacs-ui-faces--on (romacs-color-mix fg bg 0.33) (list bg active) 4.5))
       ,@(and active `((romacs-ui-row-active :background ,active :extend t)
                       (romacs-ui-row-inactive :background ,(romacs-ui-faces--row-inactive bg active) :extend t))))))
 

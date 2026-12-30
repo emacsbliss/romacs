@@ -475,13 +475,9 @@ the appropriate template list."
   (interactive)
   (insert (gnosis-org-expand-headings (gnosis-nodes-select-template))))
 
-;;;###autoload
-(defun gnosis-nodes-insert (arg &optional journal-p)
-  "Insert a gnosis node link with its full indexed title as description.
-If called with ARG, prompt for a custom description; an active region
-supplies the description instead.  Preserve the insertion origin.
-If JOURNAL-P is non-nil, retrieve/create node as a journal entry."
-  (interactive "P")
+(defun gnosis-nodes-pick-link (&optional journal-p arg)
+  "Read or create a node and return (LINK . TITLE).
+JOURNAL-P selects journal entries.  With ARG ask for a custom title."
   (gnosis-nodes-refresh)
   (let* ((table (if journal-p 'journal 'nodes))
          (node (gnosis-nodes--read-node
@@ -489,11 +485,7 @@ If JOURNAL-P is non-nil, retrieve/create node as a journal entry."
                 (gnosis-nodes-select '[id title file tags] table)))
          (id (car node))
          (title (cadr node))
-         (desc (cond ((use-region-p)
-                      (buffer-substring-no-properties
-                       (region-beginning) (region-end)))
-                     (arg (read-string "Description: "))
-                     (t title))))
+         (desc (if arg (read-string "Description: ") title)))
     (unless id
       (save-window-excursion
         (save-excursion
@@ -505,7 +497,18 @@ If JOURNAL-P is non-nil, retrieve/create node as a journal entry."
             (goto-char (point-min))
             (setq id (org-id-get))))))
     (unless id (user-error "Node %s has no root ID" title))
-    (org-insert-link nil (format "id:%s" id) desc)))
+    (cons (concat "id:" id) desc)))
+
+;;;###autoload
+(defun gnosis-nodes-insert (arg &optional journal-p)
+  "Insert a gnosis node link with its full indexed title as description.
+If called with ARG, prompt for a custom description; an active region
+supplies the description instead.  Preserve the insertion origin.
+If JOURNAL-P is non-nil, retrieve/create node as a journal entry."
+  (interactive "P")
+  (let* ((region (and (use-region-p) (buffer-substring-no-properties (region-beginning) (region-end))))
+         (citation (gnosis-nodes-pick-link journal-p (and arg (not region)))))
+    (org-insert-link nil (car citation) (or region (cdr citation)))))
 
 (defun gnosis-nodes--filetags ()
   "Return list of current filetags, or nil, ignoring narrowing."

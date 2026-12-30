@@ -411,11 +411,9 @@ impl Vm {
     /// Resize the terminal grid and PTY as one native operation.
     ///
     /// # Errors
-    /// Returns an error if dimensions are zero or the host rejects the resize.
+    /// Returns an error if dimensions are invalid or the host rejects the resize.
     pub fn terminal_resize(&mut self, session: u64, columns: u16, rows: u16) -> Result<(), String> {
-        if columns == 0 || rows == 0 {
-            return Err("Invalid terminal geometry".into());
-        }
+        super::check_terminal_size(columns, rows)?;
         self.ui.with_terminal(|host| host.resize(session, columns, rows))?
     }
 

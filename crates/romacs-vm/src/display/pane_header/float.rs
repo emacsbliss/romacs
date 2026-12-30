@@ -5,8 +5,9 @@
 //! its images and surfaces, where a click selects the pane
 //! (`float_pill_at`). Its row is measured apart from the ordinary headers'
 //! (`float_header_height`), so it never changes their height.
+use super::cut::kept_pieces;
 use super::headers::HeaderPlace;
-use super::render::{BarFaces, HeaderBand, PieceOut, kept_pieces};
+use super::render::{BarFaces, HeaderBand, PieceOut};
 use super::spec::HeaderLook;
 use crate::{Result, Value, Vm, window::HeaderPlacement};
 use romacs_display_protocol::{Point, Rect, px};

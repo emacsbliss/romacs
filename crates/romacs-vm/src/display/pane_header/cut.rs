@@ -3,6 +3,8 @@
 //! a buffer's name cut in its middle or, a special one's, at its end, a
 //! status at its end, each with one `…` of its columns; a header line
 //! after its last whole segment that fits.
+use super::render::PieceOut;
+use super::click::ClickPiece;
 use crate::width_rule::WidthRule;
 use std::borrow::Cow;
 
@@ -95,6 +97,243 @@ pub(super) fn segment_cut(text: &str, room: usize, rule: Option<&WidthRule>) -> 
     if text_columns(text[..cut].trim_start(), rule) < 4 { (0, false) } else { (cut, ell) }
 }
 
+pub(super) fn kept_pieces(pieces: &[PieceOut], columns: usize) -> Vec<bool> {
+    let width: usize = pieces.iter().map(|p| p.width).sum();
+    let mut keep = vec![true; pieces.len()];
+    if width > columns {
+        let mut ranked: Vec<(i64, usize)> = pieces.iter().enumerate().filter_map(|(i, p)| Some((p.priority?, i))).collect();
+        drop_ranked(pieces, &mut ranked, width, columns, |i| keep[i] = false);
+    }
+    keep
+}
+
+fn drop_ranked(pieces: &[PieceOut], ranked: &mut [(i64, usize)], mut width: usize, columns: usize,
+               mut drop_at: impl FnMut(usize)) -> usize {
+    ranked.sort_by_key(|&(prio, i)| (prio, std::cmp::Reverse(i)));
+    for &(_, i) in ranked.iter() {
+        if width <= columns { break; }
+        drop_at(i);
+        width -= pieces[i].width;
+    }
+    width
+}
+
+const GAP: &str = " · ";
+pub(super) const MAX_STATUS: usize = 40;
+
+pub(super) fn needs_fit(pieces: &[PieceOut], columns: usize) -> bool {
+    let mut total = 0;
+    pieces.iter().any(|p| {
+        total += p.width;
+        total > columns || (p.width > MAX_STATUS && p.name.as_deref() == Some("process"))
+    })
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Widths {
+    back: usize,
+    tab: usize,
+    status: usize,
+    line: usize,
+}
+
+/// The minimum useful tab shows its icon and the start of its name.
+/// A missing higher reservation precludes all lower ones. Finish the
+/// name and fit ranked pieces before spending space on counts and keys.
+fn budget(columns: usize, want: Widths, status: &str, menu: usize, rule: Option<&WidthRule>,
+          pieces: &[PieceOut]) -> Widths {
+    let mut have = Widths::default();
+    if want.back > columns { return have; }
+    have.back = want.back;
+    let mut free = columns - have.back;
+    if want.tab.min(8) > free { return have; }
+    have.tab = want.tab.min(8);
+    free -= have.tab;
+    let mut parts = status.split(GAP);
+    let outcome = text_columns(parts.next().unwrap_or_default(), rule);
+    if outcome <= free.min(want.status) {
+        have.status = outcome;
+        free -= outcome;
+        if menu <= free {
+            have.line = menu;
+            free -= menu;
+        }
+    }
+    // Leave a blank between the shortened tab and the outcome on a visit.
+    if have.back > 0 && have.status > 0 && free > 0 && want.tab > have.tab + free { free -= 1; }
+    let more = (want.tab - have.tab).min(free);
+    have.tab += more;
+    free -= more;
+    if have.status < outcome || have.line < menu { return have; }
+    free -= ranked_width(pieces, free);
+    for count in parts {
+        let extra = text_columns(GAP, rule) + text_columns(count, rule);
+        if extra > free || have.status + extra > want.status { break; }
+        have.status += extra;
+        free -= extra;
+    }
+    have.line = want.line.min(have.line + free);
+    have
+}
+
+/// Reserve indicators above the counts in the usual drop order.
+/// Lower-ranked pieces (column shortcuts, branch) still yield to them.
+fn ranked_width(pieces: &[PieceOut], free: usize) -> usize {
+    let mut total = 0;
+    let mut ranks = Vec::new();
+    for (i, p) in pieces.iter().enumerate() {
+        let Some(rank) = p.priority else { continue };
+        if rank <= super::spec::PROCESS_PRIORITY || p.width == 0
+            || matches!(p.name.as_deref(), Some("process" | "header-line" | "view-help")) { continue; }
+        total += p.width;
+        ranks.push((rank, i));
+    }
+    if total > free { drop_ranked(pieces, &mut ranks, total, free, |_| {}) } else { total }
+}
+
+/// A marked outcome can follow a count (grep). Budget it first but
+/// retain the mode's original order when both fit.
+fn process_parts(piece: &PieceOut) -> Cow<'_, str> {
+    let Some(at) = piece.reserve.filter(|&at| at > 0) else { return Cow::Borrowed(&piece.text) };
+    let (counts, result) = piece.text.split_at(at);
+    let lead = &counts[..counts.len() - counts.trim_start().len()];
+    Cow::Owned(format!("{lead}{result}{GAP}{}", counts.trim_start().trim_end_matches(GAP)))
+}
+
+/// A view menu may be a separate segment beside a column header or
+/// the last key on the embedded line. The line includes its opening gap.
+fn measure(pieces: &[PieceOut], columns: usize, rule: Option<&WidthRule>) -> (Widths, usize) {
+    let mut want = Widths::default();
+    let mut space = columns;
+    let mut status = Cow::Borrowed("");
+    let mut menu = 0;
+    for p in pieces {
+        match p.name.as_deref() {
+            Some("return") => want.back = p.width,
+            Some("tab") => want.tab = p.width,
+            Some("process") => { want.status = p.width; status = process_parts(p); }
+            Some("view-help") if !p.text.contains(GAP) && p.width > 0 => {
+                menu = p.width;
+                want.line = p.width;
+            }
+            Some("header-line") if p.width > 0 => {
+                want.line = p.width;
+                if let Some(at) = p.reserve {
+                    menu = p.text.len() - p.text.trim_start().len() + text_columns(&p.text[at..], rule);
+                }
+            }
+            _ if p.priority.is_none() => space = space.saturating_sub(p.width),
+            _ => {}
+        }
+    }
+    if want.line == 0 && want.status == 0 && want.back == 0 { return (want, 0); }
+    // The bare header line needs one column beyond right-align.
+    if want.status == 0 && want.line > 0 { space = space.saturating_sub(super::embed::ROOM - 1); }
+    want.status = want.status.min(MAX_STATUS);
+    (budget(space, want, &status, menu, rule, pieces), menu)
+}
+
+/// Replace a span within one piece, moving its faces and click boundaries
+/// together. A shortened name stays a buffer-name click target.
+fn splice(p: &mut PieceOut, start: usize, end: usize, replacement: &str) {
+    if start == end { return; }
+    let shift = |at: usize| {
+        if at <= start { at } else if at < end { start } else { at - (end - start) + replacement.len() }
+    };
+    p.reserve = p.reserve.filter(|at| !(start..end).contains(at)).map(shift);
+    p.runs.retain_mut(|r| {
+        r.bytes = shift(r.bytes.start)..shift(r.bytes.end);
+        !r.bytes.is_empty()
+    });
+    let mut at = 0;
+    p.clicks.retain_mut(|c| {
+        let next = at + c.len();
+        *c = c.cut(shift(next) - shift(at));
+        at = next;
+        c.len() > 0
+    });
+    p.text.replace_range(start..end, replacement);
+}
+
+/// Give up the mode label first. Only the buffer name is elastic:
+/// keep the icon, modified or read-only glyph, narrowing mark and pads.
+fn fit_tab(p: &mut PieceOut, room: usize, rule: Option<&WidthRule>) {
+    if room == 0 { p.cut((0, false), None); return; }
+    let mut at = 0;
+    let mut name = None;
+    for &click in &p.clicks {
+        match click {
+            ClickPiece::BufferName(n) => name = Some(at..at + n),
+            ClickPiece::ModeName(_) => {
+                p.cut((at.saturating_sub(2), false), None);
+                p.push_plain(" ", None);
+                break;
+            }
+            _ => {}
+        }
+        at += click.len();
+    }
+    let Some(range) = name else { p.cap(room, None, rule); return };
+    let fixed = text_columns(&p.text[..range.start], rule) + text_columns(&p.text[range.end..], rule);
+    let text = &p.text[range.clone()];
+    let cut = if text.starts_with('*') || text.contains(' ') { end_cut } else { middle_cut };
+    match cut(text, room.saturating_sub(fixed), rule) {
+        Cow::Owned(short) => splice(p, range.start, range.end, &short),
+        Cow::Borrowed(prefix) => splice(p, range.start + prefix.len(), range.end, ""),
+    }
+}
+
+/// Fit a pane after expansion, before optional pieces compete by rank.
+pub(super) fn fit(pieces: &mut [PieceOut], columns: usize, rule: Option<&WidthRule>) {
+    let (room, menu) = measure(pieces, columns, rule);
+    for p in pieces {
+        let face = p.runs.last().map(|r| r.face);
+        match p.name.as_deref() {
+            Some("return") if room.back == 0 => p.cut((0, false), None),
+            Some("tab") if p.width > room.tab => {
+                fit_tab(p, room.tab, rule);
+            }
+            Some("process") => {
+                if p.width > room.status && let Some(at) = p.reserve {
+                    let lead = p.text.len() - p.text.trim_start().len();
+                    splice(p, lead.min(at), at, "");
+                }
+                p.cut((fitting(&p.text, room.status, rule), false), None);
+                p.priority = None;
+            }
+            Some("view-help") if menu > 0 => {
+                if room.line < menu { p.cut((0, false), None); }
+                p.priority = None;
+            }
+            Some("header-line") if p.reserve.is_some() && menu > 0 => {
+                fit_hints(p, room.line, menu, rule);
+                p.priority = None;
+            }
+            Some("header-line") => p.cut(segment_cut(&p.text, room.line, rule), face),
+            _ => continue,
+        }
+        p.width = text_columns(&p.text, rule);
+    }
+}
+
+/// View hints have faces but no click properties. Remove a contiguous
+/// range of whole actions before the final key, preserving its face.
+fn fit_hints(p: &mut PieceOut, room: usize, menu: usize, rule: Option<&WidthRule>) {
+    if room < menu { p.cut((0, false), None); return; }
+    if p.width <= room { return; }
+    let text = p.text.trim_start();
+    let mut start = p.text.len() - text.len();
+    let mut free = room - menu;
+    for (at, _) in text.match_indices(GAP) {
+        let end = p.text.len() - text.len() + at + GAP.len();
+        let width = text_columns(&p.text[start..end], rule);
+        if width > free { break; }
+        start = end;
+        free -= width;
+    }
+    if let Some(end) = p.reserve { splice(p, start.min(end), end, ""); }
+}
+
 /// The columns a tab's buffer name may take beside an embedded header
 /// line, and whether its mode's name still shows: the whole tab, OVERHEAD
 /// columns of pads, icon and glyphs, NAME of its buffer's name and MODE of
@@ -111,7 +350,90 @@ pub(super) fn embedded_name_budget(columns: usize, overhead: usize, name: usize,
 
 #[cfg(test)]
 mod tests {
-    use super::{embedded_name_budget, end_cut, middle_cut, segment_cut, word_cut};
+    use super::{ClickPiece, PieceOut, fit, kept_pieces, Widths, budget, embedded_name_budget, end_cut, middle_cut, segment_cut, word_cut};
+
+    fn piece(name: &str, text: &str, rank: Option<i64>, mark: Option<&str>) -> PieceOut {
+        let mut p = PieceOut::new(Some(name.into()), rank);
+        p.push_plain(text, None);
+        p.reserve = mark.map(|m| text.find(m).unwrap());
+        p.width = text.chars().count();
+        p
+    }
+
+    #[test]
+    fn a_capped_status_cannot_reserve_text_past_its_cut() {
+        for prefix in ["x", "λ", "漢", "a\u{301}"] {
+            let text = format!("{}failed", prefix.repeat(55));
+            let mut status = piece("process", &text, Some(55), Some("failed"));
+            status.cap(super::MAX_STATUS, None, None);
+            status.width = super::text_columns(&status.text, None);
+            fit(std::slice::from_mut(&mut status), 35, None);
+            assert_eq!(status.reserve, None);
+            assert!(status.width <= 35);
+        }
+    }
+
+    #[test]
+    fn fit_keeps_ranked_indicators_ahead_of_counts_and_shortcuts() {
+        for columns in 10..=160 {
+            for marked in [false, true] {
+                let mut tab = piece("tab", " *buffer name* • ", None, None);
+                tab.clicks = vec![ClickPiece::Plain(1), ClickPiece::BufferName(13), ClickPiece::Plain(5)];
+                let line = if marked { "  RET open · m mark · ? keys" } else { "  C-c C-c commit · C-c C-k cancel" };
+                let mut row = [
+                    tab, PieceOut::blank(), piece("search", " 1/7", Some(90), None),
+                    piece("selection", " 4L 200c", Some(75), None),
+                    piece("process", "3 matches · failed", Some(55), Some("failed")),
+                    piece("header-line", line, Some(85), marked.then_some("? keys")),
+                ];
+                fit(&mut row, columns, None);
+                let keep = kept_pieces(&row, columns);
+                let used: usize = row.iter().zip(&keep).filter(|(_, k)| **k).map(|(p, _)| p.width).sum();
+                assert!(used <= columns && row[0].text.ends_with(" • "), "{columns}");
+                assert!(row.iter().all(|p| p.clicks.iter().map(|c| c.len()).sum::<usize>() == p.text.len()));
+                assert_eq!(row[4].reserve, row[4].text.find("failed"));
+                assert_eq!(row[4].text.ends_with("failed"), columns >= 15);
+                if marked { assert_eq!(row[5].text.ends_with("? keys"), columns >= 23); }
+                else if row[5].text.contains("cancel") { assert!(row[5].text.contains("commit")); }
+                let base = 17 + 1 + 6 + if marked { 8 } else { 0 };
+                assert_eq!(keep[2], columns >= base + 4, "{columns}");
+                assert_eq!(keep[3], columns >= base + 12, "{columns}");
+                assert_eq!(row[4].text.starts_with("3 matches"), columns >= base + 24);
+            }
+        }
+    }
+
+    #[test]
+    fn reservations_survive_whole_in_order() {
+        for columns in 10..=160 {
+            for back in [0, 14] {
+                for status in ["", "failed · 1 error · 1 warning"] {
+                    for (line, menu) in [(0, 0), (29, 8), (180, 0)] {
+                        let want = Widths { back, tab: 23, status: status.chars().count(), line };
+                        let got = budget(columns, want, status, menu, None, &[]);
+                        assert!(got.back + got.tab + got.status + got.line <= columns);
+                        assert_eq!(got.back, if columns >= back { back } else { 0 });
+                        let room = columns.saturating_sub(back);
+                        let outcome = if status.is_empty() { 0 } else { 6 };
+                        assert_eq!(got.status > 0, outcome > 0 && room >= 8 + outcome);
+                        assert!(matches!(got.status, 0 | 6 | 16 | 28));
+                        if menu > 0 {
+                            assert_eq!(got.line >= menu, room >= 8 + outcome + menu);
+                            assert!(got.line == 0 || got.line >= menu);
+                        }
+                        let tab = (room - got.status - got.line.min(menu)).min(want.tab);
+                        let gap = usize::from(back > 0 && got.status > 0 && tab > 8 && tab < want.tab);
+                        assert_eq!(got.tab, if tab < 8 { 0 } else { tab - gap });
+                        if got.status > outcome || got.line > menu { assert_eq!(got.tab, want.tab); }
+                        if got.line > menu && got.status < want.status {
+                            let next = if got.status == 6 { 16 } else { 28 };
+                            assert!(room < want.tab + next + menu);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     /// A name cut in its middle takes one `…`, never more columns than it
     /// is given.

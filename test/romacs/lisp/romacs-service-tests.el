@@ -9,13 +9,13 @@
 ;; and `romacs-services-ui'.
 
 ;;; Code:
-
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-service-core)
 (require 'romacs-service)
 (require 'romacs-service-keeper)
 (require 'romacs-services-ui)
+(require 'romacs-mode-menu)
 
 ;;; Pure core tests
 
@@ -1117,11 +1117,10 @@ immediately even when an earlier `stop-timeout' left `keeper-stopping' set."
 
 (ert-deftest romacs-services-ui-live-registry-and-counts ()
   "The `romacs-services' buffer updates on registry changes and active requests."
-  (let* ((tmp (romacs-service-test--make-temp-socket))
-         (dir (car tmp))
-         (sock (cdr tmp))
-         (server nil)
-         (buf nil))
+  (dolist (width '(80 120))
+    (let ((row '(:status (:name demo :phase ready :pending-count 128 :queued-count 1024))))
+      (should (string-match-p "^  demo .*128 pending, 1024 queued" (romacs-services--format-line row width)))))
+  (pcase-let ((`(,dir . ,sock) (romacs-service-test--make-temp-socket)) (server nil) (buf nil))
     (unwind-protect
         (progn
           (setq server (romacs-service-test--start-server sock "ep-ui" (lambda (_c _m) nil)))
@@ -1129,19 +1128,19 @@ immediately even when an earlier `stop-timeout' left `keeper-stopping' set."
             (setq buf (romacs-services))
             ;; Registering while buffer is open updates it immediately.
             (romacs-service-register 'test-ui-svc :socket-option (lambda () sock)
-                                     :description "Example service" :reconnect nil)
+                                     :description "Sample API" :reconnect nil)
             (with-current-buffer buf
               (should (derived-mode-p 'romacs-services-mode))
               (should (string-match-p "test-ui-svc" (buffer-string)))
-              (should (string-match-p "Example service" (buffer-string)))
-              (should (string-match-p "connect" (buffer-string)))
-              (should (string-match-p "restart" (buffer-string))))
-            ;; Sending a request updates displayed pending count from 0/0 to 1/0.
+              (should (string-match-p "Sample API" (buffer-string)))
+              (let ((noninteractive nil))
+                (should (string-match-p "connect.*restart" (format-mode-line header-line-format nil nil (current-buffer))))))
+            ;; Sending a request updates displayed pending count from zero pending to one.
             (romacs-service-connect 'test-ui-svc)
             (should (romacs-service-test--wait (lambda () (romacs-service-connected-p 'test-ui-svc))))
             (romacs-service-request 'test-ui-svc "hang" nil #'ignore #'ignore 5.0)
             (with-current-buffer buf
-              (should (string-match-p "1/0" (buffer-string))))))
+              (should (string-match-p "1 pending, 0 queued" (buffer-string))))))
       (ignore-errors (romacs-service-unregister 'test-ui-svc))
       (when (and server (process-live-p server)) (delete-process server))
       (when (buffer-live-p buf) (kill-buffer buf))
@@ -1279,7 +1278,7 @@ refreshed from their provider; the service commands refuse them."
   (let ((romacs-services-builtin-functions
          (list #'romacs-services--builtin-keeper
                (lambda () nil)
-               (lambda () (list :name 'test-daemon :phase 'stopped :description "Test daemon"))))
+               (lambda () (list :name 'romacs-agent-host :phase 'stopped :description "Agent host"))))
         (buf nil))
     (cl-letf (((symbol-function 'romacs-keeper-attached-p) (lambda () 4242)))
       (unwind-protect
@@ -1288,7 +1287,7 @@ refreshed from their provider; the service commands refuse them."
             (setq buf (romacs-services))
             (with-current-buffer buf
               (should (string-match-p "romacs-keeper .*ready .*built-in .*Session" (buffer-string)))
-              (should (string-match-p "test-daemon .*stopped .*built-in .*Test daemon" (buffer-string)))
+              (should (string-match-p "^  romacs-agent-host .*stopped .*built-in .*Agent host" (buffer-string)))
               (should (< (string-match "test-ui-mode" (buffer-string))
                          (string-match "romacs-keeper" (buffer-string))))
               (goto-char (point-min))

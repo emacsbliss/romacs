@@ -29,4 +29,25 @@
                    '((link ((t :foreground "#556677" :underline nil :inherit error)))
                      (extra ((t :box (:color "#bb1122" :line-width 1)))))))))
 
+(ert-deftest romacs-theme-compilation-running-is-neutral ()
+  (load-theme 'omarchy-matte-black t t)
+  (let* ((faces (plist-get (romacs-theme-rows 'omarchy-matte-black) :faces))
+         (spec (cdaar (cdr (assq 'compilation-mode-line-run faces)))))
+    (should-not (plist-get spec :foreground))
+    (should (eq (plist-get spec :inherit) 'romacs-ui-muted))))
+
+(ert-deftest romacs-theme-compilation-outcomes-match-the-log ()
+  (require 'compile)
+  (let ((enabled custom-enabled-themes) (stock romacs-theme--stock))
+    (unwind-protect
+        (dolist (theme '(default rum omarchy-matte-black))
+          (load-theme theme t)
+          (should (equal (face-foreground 'compilation-mode-line-exit nil t)
+                         (face-foreground 'compilation-info nil t)))
+          (should (equal (face-foreground 'compilation-mode-line-fail nil t)
+                         (face-foreground 'compilation-error nil t))))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled))
+      (setq romacs-theme--stock stock))))
+
 ;;; romacs-theme-tests.el ends here
