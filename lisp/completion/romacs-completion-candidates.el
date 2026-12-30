@@ -67,7 +67,7 @@ these are the CANDIDATES themselves."
       (and n names))))
 
 (defvar romacs-completion--query ""
-  "Input for snapshot resolvers and for computed tables that list no names.")
+  "Exact input a snapshot resolver may also offer when listing an empty prefix.")
 
 (defvar romacs-completion--snapshots
   (make-hash-table :test #'eq :weakness 'key)
@@ -175,19 +175,13 @@ As `romacs-completion-candidates', reusing a registered snapshot table's
 backing list directly when PREFIX is \"\", `completion-regexp-list' is
 nil and the registration applies to PRED, and listing with PRED where
 TABLE must filter them, NAMES as `romacs-completion-names'.  Callers
-must not mutate CANDIDATES or NAMES.  A computed table that lists
-nothing for PREFIX gets a second chance with `romacs-completion--query'."
-  (or (romacs-completion--snapshot-candidates prefix table pred)
-      (let ((candidates (romacs-completion-candidates prefix table pred)))
-        (if (consp candidates) candidates
-          (let* ((completion-regexp-list nil)
-                 (all (or (all-completions prefix table pred)
-                          (and (functionp table)
-                               (not (string-empty-p romacs-completion--query))
-                               (not (memq table '(read-file-name-internal completion-file-name-table)))
-                               (not (gethash table romacs-completion--snapshots))
-                               (all-completions (concat prefix romacs-completion--query) table pred)))))
-            (cons all (romacs-completion-names all table)))))))
+must not mutate CANDIDATES or NAMES."
+  (let ((candidates (unless completion-regexp-list
+                      (or (romacs-completion--snapshot-candidates prefix table pred)
+                          (romacs-completion-candidates prefix table pred)))))
+    (if (consp candidates) candidates
+      (let ((all (all-completions prefix table pred)))
+        (cons all (romacs-completion-names all table))))))
 
 (provide 'romacs-completion-candidates)
 ;;; romacs-completion-candidates.el ends here

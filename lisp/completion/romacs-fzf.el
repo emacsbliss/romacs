@@ -74,8 +74,14 @@ QUERY is as `romacs-fzf--query' gives it, CASE as `romacs-fzf--case'."
          (candidates (let ((romacs-completion--query query))
                        (romacs-completion-list prefix table pred))))
     (condition-case err
-        (romacs--fzf-filter (car candidates) query case romacs-fzf-parallel-threshold
-                            (cdr candidates))
+        (or (romacs--fzf-filter (car candidates) query case romacs-fzf-parallel-threshold
+                                (cdr candidates))
+            ;; Eshell adds Lisp names only when the typed command misses.
+            (and (functionp table) (not (string-empty-p query))
+                 (not (memq table '(read-file-name-internal completion-file-name-table)))
+                 (not (gethash table romacs-completion--snapshots))
+                 (romacs--fzf-filter (all-completions (concat prefix query) table pred)
+                                     query case romacs-fzf-parallel-threshold)))
       (wrong-type-argument
        (unless (romacs-completion-snapshot-p prefix table pred (car candidates))
          (signal (car err) (cdr err)))
