@@ -75,7 +75,7 @@ or the first paragraph of its documentation."
                                           '((?n "no" "Leave it disabled")
                                             (?y "yes" "Enable it, and never ask again")
                                             (?\s "once" "Use it this once, and leave it disabled")
-                                            (?! "enable all" "Use it, and enable all disabled commands this session"))
+                                            (?! "enable all" "Use it, and enable all for this session"))
                                           help-string
                                           "*Disabled Command*"))))
     (pcase char
