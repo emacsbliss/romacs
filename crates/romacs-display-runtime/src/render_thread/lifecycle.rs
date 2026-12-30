@@ -187,6 +187,7 @@ impl RenderApp {
             return;
         }
         self.service_surfaces(now);
+        self.service_drop(now);
         self.complete_pending_scale_changes();
         self.presentation_observer.dispatch_pending();
         if self.process_commands_with_waker(Some(&event_loop.create_proxy())) {
@@ -328,6 +329,7 @@ impl RenderApp {
             self.model_deadline(instant),
             self.documents_deadline(now),
             self.surface_pointers.deadline().map(EventTime::into_instant),
+            self.file_drag.deadline().map(EventTime::into_instant),
             self.busy_toast_deadline().map(EventTime::into_instant),
             // Last, so the line counts this pass's requests.
             self.stats_lines.service(now).map(EventTime::into_instant),

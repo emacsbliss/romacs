@@ -715,7 +715,8 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
     let (event, frame) = vm.ui.restore_keyboard(waited)?;
     // kbd_buffer_get_event: a key from a frame neither the last event's
     // nor selected is read after the `switch-frame' event it brings.
-    if let (HostEvent::Key(_) | HostEvent::NativeKey(..), Some(id)) = (&event, frame)
+    if let (HostEvent::Key(key) | HostEvent::NativeKey(key, _), Some(id)) = (&event, frame)
+        && !key.is_drop()
         && let Some(switch) = vm.note_event_frame(id)
     {
         vm.ui.deferred_key = Some((event, id));

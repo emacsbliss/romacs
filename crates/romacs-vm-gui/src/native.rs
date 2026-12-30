@@ -13,7 +13,7 @@ use romacs_display_runtime::backend::wgpu::{
 };
 use romacs_display_runtime::host_types::FrontendKey;
 use romacs_display_runtime::thread_comm::{InputEvent, PointerAction, PointerPosition, PositionedPointerInput, ScrollDelta};
-use romacs_vm::{CommandEvent, PointerAction as Action, PointerEvent, PointerPanel};
+use romacs_vm::{CommandEvent, FilesOn, PaneAt, PointerAction as Action, PointerEvent, PointerPanel};
 
 /// GNU's modifier bits on a character event (lisp.h `CHAR_ALT` ... `CHAR_META`).
 const CHAR_SHIFT: i64 = 1 << 25;
@@ -145,6 +145,8 @@ fn pointer(input: &PositionedPointerInput, over: Over) -> Option<CommandEvent> {
     if outside && !matches!(input.action, PointerAction::Button { pressed: false, .. }) { return None; }
     let (x, y) = if outside { (-1, -1) } else { (px::whole(position.x.trunc()), px::whole(position.y.trunc())) };
     let (modifiers, action) = match input.action {
+        // Its pane is told where the screen's are known (`Panels::dated`).
+        PointerAction::Drop(ref files) => (0, Action::Drop(FilesOn { pane: PaneAt::None, files: files.clone() })),
         PointerAction::Move { .. } => (0, Action::Move),
         PointerAction::Button { button, pressed: true, modifiers, .. } => (modifiers, Action::Press(lisp_button(button))),
         PointerAction::Button { button, pressed: false, travel, modifiers } => (modifiers, Action::Release { button: lisp_button(button), travel }),

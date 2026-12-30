@@ -132,7 +132,7 @@ line in all of them."
     ('panel 'float)
     ('viewer 'center)
     ('cursor (list 'at (car anchor) (cdr anchor)))
-    ('hints (list 'window-bottom (or anchor (selected-window))))
+    ('hints (if (consp anchor) anchor (list 'window-bottom (or anchor (selected-window)))))
     ('drawer (list 'drawer (or anchor 'left)))
     ((or 'card 'palette)
      (if (or anchor (eq kind 'card)) (list 'pixel (car anchor) (cdr anchor)) 'center))

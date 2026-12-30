@@ -237,6 +237,7 @@ impl RenderApp {
     ) {
         let arrival = self.comms.arrival();
         if !self.admit_window_event(window_id, &event, arrival.at) { return; }
+        if self.file_drag_event(event_loop, window_id, &event) { return; }
         match event {
             WindowEvent::CloseRequested => {
                 tracing::info!("Window close requested");

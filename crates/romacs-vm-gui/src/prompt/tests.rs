@@ -810,10 +810,10 @@ fn a_release_ends_only_its_own_button() {
         action,
     });
     let edge = |button, pressed| Display::Button { button, pressed, travel: 0, modifiers: 0 };
-    let motion = Display::Move { modifiers: 0 };
+    let motion = || Display::Move { modifiers: 0 };
     shared.borrow_mut().pending.extend([
-        at(root, motion), at(root, edge(1, true)), at(root, edge(3, true)), at(root, edge(3, false)),
-        at(root, motion), at(root + 9, edge(1, false)), at(root, motion), at(root, edge(2, false)),
+        at(root, motion()), at(root, edge(1, true)), at(root, edge(3, true)), at(root, edge(3, false)),
+        at(root, motion()), at(root + 9, edge(1, false)), at(root, motion()), at(root, edge(2, false)),
     ]);
     let (_tx, input) = crossbeam_channel::unbounded();
     let native = crossbeam_channel::never();

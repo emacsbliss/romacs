@@ -376,7 +376,7 @@ fn note(shared: &mut Shared, event: &HostEvent) {
         HostEvent::Key(CommandEvent::Pointer(ref event)) | HostEvent::NativeKey(CommandEvent::Pointer(ref event), _) => match event.action {
             PointerAction::Press(button) => shared.held.press(button),
             PointerAction::Release { button, .. } => shared.held.release(button),
-            PointerAction::Move | PointerAction::Wheel { .. } => {}
+            PointerAction::Move | PointerAction::Wheel { .. } | PointerAction::Drop(_) => {}
         },
         HostEvent::Resize { .. } | HostEvent::Focus(_) | HostEvent::WindowFailed | HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background
         | HostEvent::Process | HostEvent::Timeout
@@ -777,5 +777,7 @@ impl HostInput for GuiHost {
     }
 }
 
+#[cfg(test)]
+mod drop_tests;
 #[cfg(test)]
 mod tests;

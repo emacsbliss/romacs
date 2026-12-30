@@ -580,6 +580,14 @@ impl PaintSender {
     #[must_use]
     pub fn pointer_moved(&self) -> bool { self.facts.pointer_moved() }
 
+    /// The files another program drags over a window.
+    #[must_use]
+    pub fn drag(&self) -> Option<crate::input_bridge::DragOver> { self.facts.drag() }
+
+    /// Whether files were dragged since the last call, or are no more.
+    #[must_use]
+    pub fn drag_moved(&self) -> bool { self.facts.drag_moved() }
+
     /// What the render thread saw of native key repeat since the last take.
     #[must_use]
     pub fn take_key_repeats(&self) -> romacs_display_protocol::key_repeat_log::KeyRepeatCounts {

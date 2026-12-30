@@ -89,11 +89,11 @@ is given, and its interaction
 (cl-defun romacs-popup-show (kind buffer &key anchor columns lines max-lines (face 'romacs-popup) rim)
   "Show BUFFER as a KIND menu (see `romacs-popup-look') and return its
 frame, or nil when it cannot show.  ANCHOR is a `cursor' menu's
-\(WINDOW . POSITION), a `hints' menu's window (the selected one), a
-`card''s top-left (LEFT . TOP) in pixels, a `palette''s when not centred.
-COLUMNS and LINES size it, by default to BUFFER's text, at most
-MAX-LINES lines (by default the kind's); FACE paints its background,
-RIM its edge.  Run `romacs-floater-show-functions' once shown."
+\(WINDOW . POSITION), a `hints' menu's window (the selected one) or its
+layer position, a `card''s top-left (LEFT . TOP) in pixels, a `palette''s
+when not centred.  COLUMNS and LINES size it, by default to BUFFER's text, at
+most MAX-LINES lines (by default the kind's); FACE paints its background, RIM
+its edge.  Run `romacs-floater-show-functions' once shown."
   (let* ((buffer (window-normalize-buffer buffer))
          (frame (romacs-layer--frame buffer)))
     (modify-frame-parameters frame (romacs-popup--parameters kind face buffer rim))

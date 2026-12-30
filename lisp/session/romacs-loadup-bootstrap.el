@@ -286,6 +286,8 @@ and load nothing when none is."
 ;; What the pointer is over and its tip, which tooltip.el shows help in.
 (load "romacs-tip.el" nil t t)
 (load "romacs-hover.el" nil t t)
+;; Files dragged over a pane or let go on it, as the pointer brings them.
+(load "romacs-drop.el" nil t t)
 (load "tooltip.el" nil t t)
 (load "iso-transl.el" nil t t)
 (load "rmc.el" nil t t)

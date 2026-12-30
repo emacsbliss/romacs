@@ -198,6 +198,8 @@ line (`romacs--band-string-at')."
   (romacs--window-line-string-at (car position) (eq (nth 1 position) 'header-line)
                                  (car (nth 2 position))))
 
+(declare-function romacs-drop-event "romacs-drop" (files time reading))
+
 (defun romacs--pointer-event (pointer)
   "The mouse event of host event POINTER, (romacs-pointer PREFIX BASE X Y
 AMOUNT AGE PANEL REPLACED PIXELS), as (NAME POSITION [COUNT [LINES
@@ -213,13 +215,17 @@ X and Y are PANEL's when it is on a floating panel.  To a button pressed
 on a panel all else is outside, and a panel is to one pressed elsewhere.
 An event nobody on PANEL takes (`romacs--pointer-reads-as') is none, nor is
 a press on rows that were REPLACED before it was read.  Any but a motion
-ends the click under way (`romacs--gesture')."
+ends the click under way (`romacs--gesture').
+Files let go come as a button does, and are an event of their own."
   ;; Pressed again or released, it is no more what was used up.
   (setq romacs--pointer-spent (delete (string-remove-prefix "down-" (symbol-name (nth 2 pointer))) romacs--pointer-spent))
   (let* ((panel (nth 7 pointer)) (text (symbol-name (nth 2 pointer)))
          (held (if (equal text "mouse-movement") (car romacs--pointer-pressed)
                  (assoc text romacs--pointer-pressed)))
-         (event (cond ((and (nth 5 held) (not (frame-live-p (nth 5 held))))
+         (event (cond ((eq (nth 2 pointer) 'romacs-drop-files)
+                       (setq panel nil)
+                       (romacs-drop-event (nth 5 pointer) (romacs--pointer-time pointer) romacs--reading-command-keys))
+                      ((and (nth 5 held) (not (frame-live-p (nth 5 held))))
                        (setq romacs--pointer-pressed (delq held romacs--pointer-pressed))
                        nil)
                       ((and (nth 8 pointer) (romacs--pointer-keyless-p panel)) nil)
@@ -236,12 +242,16 @@ ends the click under way (`romacs--gesture')."
     (unless (or event (equal text "mouse-movement")) (setq romacs--gesture nil))
     event))
 
+(defun romacs--pointer-time (pointer)
+  "When the host event POINTER was made, in milliseconds."
+  (- (truncate (* 1000 (float-time))) (or (nth 6 pointer) 0)))
+
 (defun romacs--pointer-event-on (panel pointer)
   "The mouse event of POINTER on PANEL, or on the windows when nil
 \(`romacs--pointer-event')."
   (let* ((prefix (nth 1 pointer)) (base (nth 2 pointer))
          (x (nth 3 pointer)) (y (nth 4 pointer)) (amount (nth 5 pointer))
-         (time (- (truncate (* 1000 (float-time))) (or (nth 6 pointer) 0)))
+         (time (romacs--pointer-time pointer))
          (text (symbol-name base)) (frame (or panel (romacs--pointer-frame)))
          (press (cdr (assoc text romacs--pointer-pressed)))
          (position (progn

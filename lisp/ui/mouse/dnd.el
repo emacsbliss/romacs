@@ -215,6 +215,20 @@ It is called once with them all if it is a symbol with the property
          (list (funcall handler urls action)))
         (t (mapcar (lambda (url) (funcall handler url action)) urls))))
 
+(defun dnd--deliver (urls action)
+  "Give URLS to their handlers in `dnd-protocol-alist' for ACTION.
+Return (DID . LEFT), what each call returned and the URLS no handler has."
+  (let ((assigned (dnd--assign urls)) did)
+    (while assigned
+      (pcase-let* ((`(,handler . ,taken) (car assigned))
+                   (left (lambda (urls) (seq-remove (lambda (url) (memq url taken)) urls))))
+        (setq did (append did (dnd--call-handler handler taken action))
+              ;; What it took is left to no other.
+              urls (funcall left urls)
+              assigned (dnd--most-first (mapcar (lambda (other) (cons (car other) (funcall left (cdr other))))
+                                                (cdr assigned))))))
+    (cons did urls)))
+
 (defun dnd-handle-multiple-urls (window urls action)
   "Select a handler for, then open, each element of URLS.
 The argument ACTION is the action which must be taken, much as
@@ -238,24 +252,10 @@ even that, insert them with `dnd-insert-text'.
 Return a symbol designating the actions taken by each DND handler
 called.  If all DND handlers called return the same symbol,
 return that symbol; otherwise, or if no DND handlers are called,
-return `private'.
-
-Do not rely on the contents of URLS after calling this function,
-for it will be modified."
+return `private'."
   (let (done)
     (with-selected-window window
-      (let ((assigned (dnd--assign urls)))
-        (while assigned
-          (pcase-let ((`(,handler . ,taken) (car assigned)))
-            (setq done (append done (dnd--call-handler handler taken action))
-                  assigned (cdr assigned))
-            ;; What it took is left to no other.
-            (dolist (url taken)
-              (setq urls (delq url urls))
-              (dolist (other assigned) (setcdr other (delq url (cdr other))))))
-          (setq assigned (dnd--most-first assigned))))
-      ;; URLS should now incorporate only those which haven't been
-      ;; assigned their own handlers.
+      (pcase-setq `(,done . ,urls) (dnd--deliver urls action))
       (dolist (leftover urls)
         (push 'private done)
         (if-let* ((handler (browse-url-select-handler leftover
