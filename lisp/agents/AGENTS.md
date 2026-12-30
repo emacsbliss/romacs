@@ -21,8 +21,8 @@ Agent sessions, chat, the board and the MCP bridge.
 - `lisp/agents/service/` serves remote clients. Find the request method in
   `romacs-agent-service.el` and the wire format in `doc/agent-protocol.org`.
 - For MCP, follow `romacs-mcp.el` → `romacs-mcp-protocol.el` → `romacs-mcp-peer.el`
-  for admission, dispatch and replies. `lisp/agents/tools/` implements editor
-  tools. `romacs-agent-calls.el` records outcomes for retries after a restart.
+  for admission, dispatch and replies. `romacs-mcp-deferred.el` decides a waiting call's
+  next state. `lisp/agents/tools/` implements editor tools. `romacs-agent-calls.el` records outcomes for retries after a restart.
 
 ## Contracts
 - The startup image holds these files: at load, read no clock, pid, directory or environment.
