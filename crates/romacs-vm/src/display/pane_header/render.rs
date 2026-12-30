@@ -158,6 +158,8 @@ struct Render<'a> {
     palette: BarFaces,
     slow: &'a mut SlowCache,
     embedded: bool,
+    /// Original name and its limit if the mode yields to actions.
+    name_without_mode: Option<(String, usize)>,
     used: usize,
     right_text: bool,
     icons: &'a [String; 7],
@@ -193,6 +195,14 @@ impl PieceOut {
         self.text.push_str(t);
         if let Some(face) = f { self.runs.push(FaceRun { bytes: a..self.text.len(), face }); }
         self.clicks.push(ClickPiece::Plain(self.text.len() - a));
+    }
+
+    fn push_buffer_name(&mut self, shown: &str, face: Option<FaceHandle>) {
+        if shown.is_empty() { return; }
+        let at = self.text.len();
+        self.text.push_str(shown);
+        if let Some(face) = face { self.runs.push(FaceRun { bytes: at..self.text.len(), face }); }
+        self.clicks.push(ClickPiece::BufferName(shown.len()));
     }
 
     /// Append BAND after PREFIX, filling gaps between its own runs with
@@ -582,15 +592,14 @@ impl Vm {
         out.push_plain(blank, None);
         out.push_plain(&glyph, icon);
         let shown = self.shown_buffer_name(&full, limit, bar.buffer, &mut bar.rule)?;
-        if !shown.is_empty() {
-            let at = out.text.len();
-            out.text.push_str(&shown);
-            if let Some(face) = name { out.runs.push(FaceRun { bytes: at..out.text.len(), face }); }
-            out.clicks.push(ClickPiece::BufferName(shown.len()));
-        }
+        out.push_buffer_name(&shown, name);
         if let Some((glyph, face)) = state { out.push_plain(" ", None); out.push_plain(glyph, face); }
         if let Some(glyph) = narrow { out.push_plain(" ", None); out.push_plain(glyph, dim); }
         if show_mode {
+            if bar.embedded && shown.as_ref() != full.as_str() {
+                let more = 2 + text_columns(mode.text.trim(), bar.rule.as_ref());
+                bar.name_without_mode = Some((full, limit + more));
+            }
             out.push_plain("  ", None);
             out.append(mode);
         }
@@ -645,7 +654,7 @@ impl Vm {
         if matches!(which, Builtin::Buffer | Builtin::BufferName) {
             let full = self.buffer_state(bar.buffer)?.name.clone().unwrap_or_default();
             let shown = self.shown_buffer_name(&full, usize::MAX, bar.buffer, &mut None)?;
-            if !shown.is_empty() { out.text.push_str(&shown); out.clicks.push(ClickPiece::BufferName(shown.len())); }
+            out.push_buffer_name(&shown, None);
         }
         if matches!(which, Builtin::Buffer | Builtin::Narrow) && bar.indicators.narrow {
             out.push_plain(&format!(" {}", bar.icons[ICON_NARROW]), dim);
@@ -738,7 +747,7 @@ impl Vm {
         let palette = self.bar_faces(state.faces.take(), table, face_key, state.look)?;
         let mut bar = Render {
             owner, buffer: buf, window, columns, look: state.look, table, palette, slow: &mut state.slow, embedded, used: 0,
-            right_text: false, icons: &state.icons, indicators, rule: None,
+            name_without_mode: None, right_text: false, icons: &state.icons, indicators, rule: None,
         };
         let mut pieces = Vec::with_capacity(state.spec.len() + 2);
         let mut right = false;
@@ -756,7 +765,9 @@ impl Vm {
         if bar.look.is_some() && !floating && needs_fit(&pieces, columns) {
             // Even an ASCII line can acquire a double-width ellipsis.
             if bar.rule.is_none() { bar.rule = Some(self.buffer_width_rule(bar.buffer)?); }
-            fit(&mut pieces, columns, bar.rule.as_ref());
+            let longer = bar.name_without_mode.as_ref().map(|(name, limit)|
+                self.shown_buffer_name(name, *limit, bar.buffer, &mut bar.rule)).transpose()?;
+            fit(&mut pieces, columns, bar.rule.as_ref(), longer.as_deref());
         }
         Ok((pieces, bar.palette))
     }
