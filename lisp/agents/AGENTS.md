@@ -7,7 +7,7 @@ Agent sessions, chat, the board and the MCP bridge.
   read sessions through `romacs-agent-api.el`. Keep private helpers here.
 - `lisp/agents/session/` starts and stops sessions. `romacs-agent-run-state.el` decides a run's state, only `romacs-agent--set-run-state` writes it.
   Follow a prompt through `romacs-agent-submit.el`, `romacs-agent-queue.el` and `romacs-agent-delivery.el`.
-  The queue chooses the next item. Delivery checks whether it can be written.
+  The queue chooses the next item. `romacs-agent-delivery-state.el` decides eligibility, draft retries and write outcomes.
 - `lisp/agents/chat/` draws events and edits drafts. In `lisp/agents/board/`,
   see `romacs-agent-board-mode.el` for commands, `romacs-agent-board-view.el`
   for rows, `romacs-agent-board-row.el` for their lines and `romacs-agent-history-read.el` for saved transcripts.
