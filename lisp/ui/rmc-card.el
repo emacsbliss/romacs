@@ -297,8 +297,9 @@ an argument says its question again as it now stands.")
 
 (defun rmc--look-again (askers)
   "Have the first of ASKERS say its question as it now stands.
-No error of its drawing is one of the question over it."
-  (when askers (with-demoted-errors "Question: %S" (funcall (car askers) t))))
+No error of its drawing, or quit meanwhile, is one of the question over it."
+  (when askers
+    (let ((inhibit-quit t)) (with-demoted-errors "Question: %S" (funcall (car askers) t)))))
 
 (defun rmc--make-way (&optional _ by-key &rest watched)
   "Put away the card of the question that waits: something else asks now.
@@ -316,15 +317,28 @@ Return a function that ends that."
     (add-hook 'minibuffer-setup-hook #'rmc--make-way)
     (add-variable-watcher 'cursor-in-echo-area #'rmc--make-way)
     (push hide rmc--asking)
-    (rmc--look-again (cdr rmc--asking))
     (lambda ()
       (setq rmc--asking (delq hide rmc--asking))
       (remove-hook 'window-size-change-functions follow)
       (remove-hook 'text-scale-mode-hook draw)
       (unless rmc--asking
         (remove-hook 'minibuffer-setup-hook #'rmc--make-way)
-        (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way))
-      (rmc--look-again rmc--asking))))
+        (remove-variable-watcher 'cursor-in-echo-area #'rmc--make-way)))))
+
+(defun rmc--while-asking (draw hide ask done)
+  "Call ASK while DRAW and HIDE follow its question, and DONE after.
+However ASK ends, or the drawing of the question under it, nothing of it stays."
+  (let ((end #'ignore) (layers (rmc--card-p)))
+    (unwind-protect
+        (progn
+          (when layers
+            (let ((inhibit-quit t)) (setq end (rmc--follow-question draw hide)))
+            (rmc--look-again (cdr rmc--asking)))
+          (funcall ask))
+      (let ((inhibit-quit t))
+        (funcall end)
+        (unwind-protect (funcall done)
+          (when layers (rmc--look-again rmc--asking)))))))
 
 (defun rmc--show-card (buffer help key say turn)
   "Show HELP in BUFFER's card by the question, and return its frame if it stands.
