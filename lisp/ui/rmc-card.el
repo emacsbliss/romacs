@@ -392,15 +392,31 @@ stays."
                       (rmc--most (lambda (width) (funcall holds (funcall say kept (funcall part (max 1 width))))) (min cells (1- (string-width line)))))))
         (if (> width 0) (funcall say kept (funcall part width)) (funcall say kept))))))
 
-(defun rmc--cut-to-ends (first last more width)
-  "The lines FIRST and LAST in WIDTH columns, with MORE, a mark, if not nil.
-They share WIDTH, and the one that needs less leaves its rest to the other."
-  (let* ((dots (truncate-string-ellipsis)) (room (if more (1+ (string-width more)) 0)) (all (string-width last)) (half (/ width 2))
-         (end (min all (max half (- width (string-width first) room)))) (start (max 0 (- width end room)))
-         (whole (<= (string-width first) start)))
-    (concat (if whole first (substring first 0 (romacs--string-cut first start)))
-            (cond ((not whole) (or more dots)) (more (concat " " more)))
-            "\n" (if (= end all) last (concat dots (substring last (or (romacs--string-cut last end t) 0)))))))
+(defun rmc--cut-to-ends (first last more cells fits)
+  "The lines FIRST and LAST, with MORE, a mark, if not nil, cut till FITS holds.
+Neither is wider than CELLS.  LAST, which asks, has the room that FIRST leaves
+with its least; FIRST then has what is left in its own row."
+  (let* ((say (lambda (start end)
+                (concat (if (>= start (string-width first)) (concat first (and more (concat " " more)))
+                          (concat (substring first 0 (romacs--string-cut first start)) (or more (truncate-string-ellipsis))))
+                        "\n" (rmc--cut-asking last end))))
+         (most (lambda (line say) (max 1 (rmc--most (lambda (width) (funcall fits (funcall say (max 1 width)))) (min cells (string-width line))))))
+         (end (funcall most last (lambda (width) (funcall say 1 width)))))
+    (funcall say (funcall most first (lambda (width) (funcall say width end))) end)))
+
+(defun rmc--cut-asking (line width)
+  "LINE without its middle, in WIDTH columns, so that it says what is asked.
+Its start is that, without blanks before it, and has all the room but for LINE's
+last character, where the end would have less than four columns or the first
+word, which can have it, is cut."
+  (pcase (and (romacs--string-cut line width) (romacs-truncate-middle-part (setq line (string-trim-left line)) width))
+    (`(,from . ,to)
+     (let* ((dots (truncate-string-ellipsis)) (mark (or (string-match-p "[^ ] *\\'" line) (length line)))
+            (room (- width (string-width dots) (string-width line mark))) (word (or (string-search " " line) (length line))))
+       (cond ((and (>= (string-width line to) 4) (or (>= from word) (> (string-width line 0 word) room))) (rmc--cut-line line width))
+             ((< room 0) dots)
+             (t (concat (substring line 0 (romacs--string-cut line room)) dots (substring line mark))))))
+    (_ line)))
 
 (defun rmc--cut-line (line width)
   "LINE without its middle, in WIDTH columns."
@@ -422,7 +438,7 @@ What it lacks is `rmc--left-out''s to say."
           ((> rows 1)
            (or (rmc--cut-lines lines columns rows fits)
                (let ((last (car (last lines))) (more (car (rmc--more (rmc--saying (butlast (cdr lines)))))))
-                 (funcall most question (lambda (width) (rmc--cut-to-ends first last more width))))))
+                 (rmc--cut-to-ends first last more cells fits))))
           ((= (rmc--saying (cdr lines)) 0) (rmc--cut first columns rows fits))
           ((funcall most first (lambda (width) (concat (substring first 0 (romacs--string-cut first width)) (truncate-string-ellipsis))))))))
 

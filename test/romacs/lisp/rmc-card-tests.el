@@ -77,8 +77,9 @@
     ;; The outer lines are cut where they are, also with none between them.
     (let ((two "Delete prod/2026/december/billing/items.db\n       test/2026/december/billing/cache.db?"))
       (pcase-let ((`(,above ,below) (said two 42 2)))
-        (should (string-match-p "\\`Delete prod/2026.*…\\'" above))
-        (should (string-match-p "\\`….*billing/cache\\.db\\? +y" below)))
+        (should (equal above "Delete prod/2026/december/billing/items.db"))
+        (should (string-match-p "\\`test/2026.*….*cache\\.db\\? +y" below)))
+      (should (string-match-p "\\`Delete prod/2026.*…\\'" (car (said two 34 2))))
       (should (string-match-p "\\`Delete prod/2026.*items\\.db… +y" (car (said two 80 1)))))
     ;; Lines wider than the room fill it, each with what is left of it.
     (let ((lines (said (concat "Provider error:\n" (make-string 900 ?a) "\n" (make-string 900 ?b) "\nRetry?") 134 9)))
@@ -387,6 +388,20 @@ SAY takes how it is said, of PROMPT and CHOICES."
                       . "Seminar on series and limits of functions.org")))
       (let ((said (rmc--question-in (list columns rows nil nil) prompt '((?y "edit") (?n "cancel") (?r "revert")) 'full)))
         (ert-info (said) (should (equal (rmc--left-out said prompt) left)))))))
+
+;; Red when the row above the keys has not all its room, or the line that asks not its start: "…ermanently?"
+;; does not say that it deletes.
+(ert-deftest rmc-question-in-two-rows-says-what-it-asks ()
+  (let ((files "Server wants to:\nEdit src/a.py\nDelete old files\nEdit src/b.py\nDelete old files permanently?") (keys "  y · n · C-h  "))
+    (pcase-dolist (`(,prompt ,columns ,first ,last)
+                   `((,files 20 "Server wants… 3 more" "Del…?") (,files 24 "Server wants to… 3 more" "Delete …?")
+                     (,files 26 "Server wants to: … 3 more" "Delete ol…?") (,files 28 "Server wants to: … 3 more" "Delete…ently?")
+                     (,files 40 "Server wants to: … 3 more" "Delete old f…permanently?")
+                     ("Replace the old table of the tides?\nIt cannot be undone, continue?" 30 "Replace the old table of the …" "It cann…ntinue?")
+                     ;; What needs no cut has none.
+                     ("Tides\na\nb\nc\nRetry?" 22 "Tides … 3 more" "Retry?")))
+      (should (equal (substring-no-properties (rmc--question-in (list columns 2 nil nil) prompt '((?y "Yes") (?n "No") (help ?\C-h . cut)) 'full))
+                     (concat first "\n" last keys))))))
 
 (defmacro rmc-card-tests--painted (&rest body)
   "Run BODY where plain rows are painted 25 pixels high and Chinese ones 29."
