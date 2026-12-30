@@ -118,6 +118,25 @@ is sent."
     (romacs-agent-idle-tests--with ()
       (let ((romacs-agent-idle-compaction nil)) (should-not (romacs-agent-idle-due-p session at))))))
 
+(ert-deftest romacs-agent-idle-waits-for-work-below-an-idle-worker ()
+  "A worker gone idle can wait on one of its own: its result comes back up."
+  (romacs-agent-idle-tests--with ()
+    (let ((worker (romacs-agent--make :id "worker" :harness 'claude :state 'idle :caught-up t :options '(:parent "i")))
+          (leaf (romacs-agent--make :id "leaf" :harness 'claude :state 'running :caught-up t :options '(:parent "worker"))))
+      (cl-flet ((rows ()
+                  ;; As each batch makes them, from below.
+                  (mapc #'romacs-agent-ui--summarize-children (list leaf worker session))))
+        (puthash "worker" worker romacs-agent--sessions)
+        (puthash "leaf" leaf romacs-agent--sessions)
+        (puthash "i" (list worker) romacs-agent--children)
+        (puthash "worker" (list leaf) romacs-agent--children)
+        (rows)
+        (should (eq (romacs-agent-ui--state-key worker) 'waiting))
+        (should-not (romacs-agent-idle-due-p session 4550))
+        (setf (romacs-agent-state leaf) 'idle)
+        (rows)
+        (should (romacs-agent-idle-due-p session 4550))))))
+
 (ert-deftest romacs-agent-idle-claude-reports-its-cache-life ()
   (let ((usage (lambda (h1 m5) (romacs-mcp--object "cache_creation" (romacs-mcp--object "ephemeral_1h_input_tokens" h1
                                                                                          "ephemeral_5m_input_tokens" m5)))))

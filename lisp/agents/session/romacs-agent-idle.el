@@ -60,7 +60,9 @@ to start while it is still warm.")
                 (romacs-agent--per-turn-p session)))
        (romacs-agent-idle--warm-p (romacs-agent-driver-state session) (romacs-agent-context-used session) now)
        (romacs-agent--open-p session nil)
-       (not (romacs-agent-idle--busy-p session))))
+       (not (romacs-agent-idle--busy-p session))
+       ;; An idle worker can wait on its own.
+       (not (romacs-agent-ui--workers-live-p session))))
 
 (defun romacs-agent-idle--compact (session)
   "Send SESSION's harness the prompt that compacts its thread."
