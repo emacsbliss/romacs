@@ -158,6 +158,10 @@ fn budget(columns: usize, want: Widths, status: &str, menu: usize, rule: Option<
             have.line = menu;
             free -= menu;
         }
+    } else if !status.contains(GAP) {
+        // A free-form status can use even part of its request.
+        have.status = free.min(want.status);
+        free -= have.status;
     }
     // Leave a blank between the shortened tab and the outcome on a visit.
     if have.back > 0 && have.status > 0 && free > 0 && want.tab > have.tab + free { free -= 1; }
@@ -197,7 +201,9 @@ fn process_parts(piece: &PieceOut) -> Cow<'_, str> {
     let Some(at) = piece.reserve.filter(|&at| at > 0) else { return Cow::Borrowed(&piece.text) };
     let (counts, result) = piece.text.split_at(at);
     let lead = &counts[..counts.len() - counts.trim_start().len()];
-    Cow::Owned(format!("{lead}{result}{GAP}{}", counts.trim_start().trim_end_matches(GAP)))
+    // A browser can have zoom and download badges after the marked state.
+    let (word, tail) = result.split_at(result.find(' ').unwrap_or(result.len()));
+    Cow::Owned(format!("{lead}{word}{GAP}{}{tail}", counts.trim_start().trim_end_matches(GAP)))
 }
 
 /// A view menu may be a separate segment beside a column header or
@@ -293,11 +299,15 @@ pub(super) fn fit(pieces: &mut [PieceOut], columns: usize, rule: Option<&WidthRu
                 fit_tab(p, room.tab, rule);
             }
             Some("process") => {
-                if p.width > room.status && let Some(at) = p.reserve {
-                    let lead = p.text.len() - p.text.trim_start().len();
-                    splice(p, lead.min(at), at, "");
+                if p.reserve.is_some() || p.text.contains(GAP) {
+                    if p.width > room.status && let Some(at) = p.reserve {
+                        let lead = p.text.len() - p.text.trim_start().len();
+                        splice(p, lead.min(at), at, "");
+                    }
+                    p.cut((fitting(&p.text, room.status, rule), false), None);
+                } else {
+                    p.cap(room.status, face, rule);
                 }
-                p.cut((fitting(&p.text, room.status, rule), false), None);
                 p.priority = None;
             }
             Some("view-help") if menu > 0 => {
