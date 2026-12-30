@@ -134,6 +134,7 @@
 (declare-function romacs-chrome-bottom "romacs-chrome" (&optional frame except))
 (declare-function romacs-chrome-root-frame "romacs-chrome" (&optional frame))
 (declare-function romacs-chrome-top "romacs-chrome" (&optional frame))
+(declare-function romacs-complete--prompt-follow "romacs-complete" (buffer))
 (declare-function romacs-layer--toast-line "romacs-layer-text" (line columns most))
 (declare-function romacs-layer--toast-area "romacs-layer" ())
 (declare-function romacs-layer--toast-width "romacs-layer-text" (string))
@@ -160,7 +161,7 @@
   "What this buffer's card says, (HELP KEY PAGE SAY): a string or the choices,
 the key that turns its pages or nil, the page shown, and a function that
 shows the question alone with a non-nil argument, else with its keys, where
-it owns the prompt.")
+it owns the prompt, and returns non-nil if that changed it.")
 
 (defun rmc--card-p ()
   "Whether help shows in a card: on a display with layers."
@@ -257,9 +258,12 @@ neither side has two rows clear of PROMPT, the card goes over PROMPT."
 A question in the prompt is alone while the card, which has its keys, stands;
 with no room for the card, or an error, it has them itself."
   (let (stands)
-    (unwind-protect (setq stands (rmc--place-card buffer))
-      (if stands (funcall (nth 3 (buffer-local-value 'rmc--card buffer)) t)
-        (rmc--hide-card buffer)))))
+    (unwind-protect
+        (setq stands (and (rmc--place-card buffer)
+                          ;; Alone, the question can leave the card more room.
+                          (or (not (funcall (nth 3 (buffer-local-value 'rmc--card buffer)) t))
+                              (rmc--place-card buffer))))
+      (unless stands (rmc--hide-card buffer)))))
 
 (defun rmc--place-card (buffer)
   "Show BUFFER's `rmc--card' by the question, at least as wide, if it has room.
@@ -358,14 +362,20 @@ takes SAY, as in `rmc--card', and whether to turn to the next page."
 (defun rmc--say-in-minibuffer ()
   "A function that shows the question of one minibuffer, as in `rmc--card'.
 The first call is in it.  The question's keys are hidden, never edited, so
-what was typed, its undo and every position stay."
+what was typed, its undo and every position stay; their rows go to the card."
   (let (keys)
     (lambda (alone)
       (unless keys
         (when-let* ((start (text-property-any (point-min) (point-max) 'rmc-keys t)))
           (setq keys (make-overlay start (next-single-property-change start 'rmc-keys nil (point-max))))
           (overlay-put keys 'evaporate t)))
-      (when keys (overlay-put keys 'invisible alone)))))
+      (when (and keys (overlay-buffer keys) (not (eq alone (overlay-get keys 'invisible))))
+        (overlay-put keys 'invisible alone)
+        ;; Another prompt over it has the box now.
+        (when (and (fboundp 'romacs-complete--prompt-follow)
+                   (eq (window-buffer (minibuffer-window)) (overlay-buffer keys)))
+          (let ((resize-mini-windows t)) (romacs-complete--prompt-follow (overlay-buffer keys))))
+        t))))
 
 (defun rmc--read-with-help (show at-once read)
   "Call READ, which asks in the minibuffer, with keys for the help SHOW shows.
