@@ -31,6 +31,20 @@
             (compilation-filter proc chunk)))
       (delete-process proc))))
 
+(ert-deftest grep-separates-line-numbers-only-on-display ()
+  (require 'grep)
+  (dolist (separator '(":" "\0"))
+    (with-temp-buffer
+      (grep-mode)
+      (let ((inhibit-read-only t) (text (concat "main.c" separator "3:Review\n")))
+        (insert text)
+        (compilation--ensure-parse (point-max))
+        (should (equal text (buffer-string)))
+        (goto-char (point-min))
+        (search-forward "3:")
+        (should (equal ": " (get-char-property (1- (point)) 'display)))
+        (should-not (get-char-property (point) 'display))))))
+
 (ert-deftest compile-status-describes-the-result ()
   (dolist (case '((compilation-mode exit 0 "success")
                   (compilation-mode exit 2 "failed")

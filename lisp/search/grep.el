@@ -388,11 +388,9 @@ Notice that using \\[next-error] or \\[compile-goto-error] modifies
 ;;;###autoload
 (defconst grep-regexp-alist
   `((,(concat "^\\(?:"
-              ;; Parse using NUL characters when `--null' is used.
-              ;; Note that we must still assume no newlines in
-              ;; filenames due to "foo: Is a directory." type
-              ;; messages.
-              "\\(?1:[^\0\n]+\\)\\(?3:\0\\)\\(?2:[0-9]+\\):"
+              ;; Even with --null, assume no newlines in names for
+              ;; messages such as "foo: Is a directory."
+              "\\(?1:[^\0\n]+\\)\\(?3:\0\\)\\(?2:[0-9]+\\)"
               "\\|"
               ;; Fallback if `--null' is not used, use a tight regexp
               ;; to handle weird file names (with colons in them) as
@@ -400,8 +398,8 @@ Notice that using \\[next-error] or \\[compile-goto-error] modifies
               ;; [0-9]+ so as to accept ":034:" in file names.
               "\\(?1:"
               "\\(?:[a-zA-Z]:\\)?" ; Allow "C:..." for w32.
-              "[^\n:]+?[^\n/:]\\):[\t ]*\\(?2:[1-9][0-9]*\\)[\t ]*:"
-              "\\)")
+              "[^\n:]+?[^\n/:]\\):[\t ]*\\(?2:[1-9][0-9]*\\)[\t ]*"
+              "\\)\\(?4::\\)")
      1 2
      ;; Calculate column positions (col . end-col) of first grep match on a line
      (,(lambda ()
@@ -425,7 +423,8 @@ Notice that using \\[next-error] or \\[compile-goto-error] modifies
              (when mend
                (- mend beg 1))))))
      nil nil
-     (3 '(face nil display ":")))
+     (3 '(face nil display ":"))
+     (4 '(face nil display ": ")))
     ("^Binary file \\(.+\\) matches" 1 nil nil 0 1))
   "Regexp used to match grep hits.
 See `compilation-error-regexp-alist' for format details.")
