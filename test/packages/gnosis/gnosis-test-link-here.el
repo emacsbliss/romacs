@@ -115,5 +115,44 @@
                     (should (eq origin (current-buffer))))
                 (kill-buffer source)))))))))
 
+(ert-deftest gnosis-link-backlinks-keep-the-citation-in-view ()
+  (gnosis-test-with-db
+    (let* ((gnosis-nodes-dir gnosis-dir)
+           (file (expand-file-name "echo.org" gnosis-dir))
+           (link "[[id:echo][the echo]]")
+           (gnosis-nodes-completing-read-func
+            (lambda (_ choices)
+              (let* ((metadata (completion-metadata "" choices nil))
+                     (prop (lambda (key) (completion-metadata-get metadata key)))
+                     (annotate (funcall prop 'annotation-function))
+                     (line (funcall annotate "Ήχος"))
+                     (other (funcall annotate "Ήχος:Θόρυβος")))
+                (dolist (key '(display-sort-function cycle-sort-function))
+                  (should (equal (funcall (funcall prop key) (reverse choices))
+                                 '("Δάσος" "Ήχος" "Ήχος:Θόρυβος" "A card"))))
+                (let* ((completion-styles '(flex))
+                       (matches (completion-all-completions "ο" choices nil 1 metadata)))
+                  (setcdr (last matches) nil)
+                  (should (equal (funcall (funcall prop 'display-sort-function) matches)
+                                 '("Δάσος" "Ήχος" "Ήχος:Θόρυβος"))))
+                (let* ((display (funcall prop 'group-function))
+                       (first (concat (funcall display "Ήχος" t) line))
+                       (second (concat (funcall display "Ήχος:Θόρυβος" t) other)))
+                  (should (= (string-search "…" first) (string-search "Heading" second)
+                             (+ 2 (string-width "Ήχος:Θόρυβος")))))
+                (should (string-search "Heading" other))
+                (should (string-search "Property" (funcall annotate "Δάσος")))
+                (should (memq 'link (ensure-list (get-text-property (string-search "the echo" line) 'face line))))
+                (should (eq (get-text-property (string-search "…" line) 'face line) 'romacs-ui-muted))
+                (throw 'read t)))))
+      (with-temp-file file
+        (insert ":PROPERTIES:\n:ID: sound\n:END:\n#+title: Ήχος\n"
+                "Standing at the top of the hill in the late afternoon we hear " link ".\n"
+                "* [[id:echo][Θόρυβος]]\n:PROPERTIES:\n:ID: noise\n:END:\n"))
+      (with-temp-file (expand-file-name "forest.org" gnosis-dir)
+        (insert ":PROPERTIES:\n:ID: woods\n:SOURCE: " link "\n:END:\n#+title: Δάσος\n"))
+      (gnosis-add-thema-fields "basic" "A card" nil '("Echo") link nil 0 '("echo") nil 18)
+      (should (catch 'read (gnosis-backlinks "echo") nil)))))
+
 (provide 'gnosis-test-link-here)
 ;;; gnosis-test-link-here.el ends here

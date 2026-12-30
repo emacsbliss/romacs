@@ -10,6 +10,7 @@
 (require 'gnosis-links)
 (require 'gnosis-nodes)
 (require 'gnosis-card)
+(require 'library-query)
 
 (defun gnosis-backlinks--text (text)
   "Show TEXT with descriptions in place of targets, even for bare links."
@@ -35,12 +36,32 @@
       (gnosis-org-bracket-position key (point-min) (point-max))
     (gnosis-org-link-position id key)))
 
+(defun gnosis-backlinks--lead (before)
+  "Keep a few words from BEFORE, leaving the citation in view."
+  (cond ((string-match-p "\\`\\*+ " before) "Heading")
+        ((string-match-p "\\`[ \t]*:[^ \t:]+:" before) "Property")
+        (t (let ((text (gnosis-backlinks--text before)))
+             (if (<= (string-width text) 14) text
+               (let ((space (string-search " " text (max 0 (- (length text) 14)))))
+                 (if space (concat "… " (substring text (1+ space))) "…")))))))
+
+(defun gnosis-backlinks--context (pos)
+  "Show the link at POS in its sentence, heading or property."
+  (goto-char pos)
+  (if-let* ((span (org-in-regexp org-link-any-re nil t)))
+      (let* ((label (or (match-string-no-properties 3) "Link"))
+             (tail (buffer-substring-no-properties (cdr span) (pos-eol)))
+             (lead (gnosis-backlinks--lead (buffer-substring-no-properties (pos-bol) (car span)))))
+        (concat lead (unless (string-empty-p lead) " ")
+                (propertize (string-clean-whitespace label) 'face 'link)
+                (and (string-match-p "\\`[ \t]" tail) " ")
+                (gnosis-backlinks--text tail)))
+    (gnosis-backlinks--text (buffer-substring-no-properties (pos-bol) (pos-eol)))))
+
 (defun gnosis-backlinks--line (id key)
   "Return the cited line in the current buffer, or the implicit parent link."
   (if-let* ((pos (gnosis-backlinks--position id key)))
-      (progn
-        (goto-char pos)
-        (gnosis-backlinks--text (buffer-substring-no-properties (pos-bol) (pos-eol))))
+      (gnosis-backlinks--context pos)
     (if (integerp id) "Citation unavailable" "Parent heading")))
 
 (defun gnosis-backlinks--excerpt (row key)
@@ -65,28 +86,45 @@
                      (delay-mode-hooks (org-mode))
                      (gnosis-backlinks--line id key)))))))))
 
+(defun gnosis-backlinks--annotation (row key)
+  "Dim ROW's excerpt, keeping the citation of KEY distinct."
+  (let ((line (concat "  " (condition-case nil (gnosis-backlinks--excerpt row key)
+                             (file-error "Note unavailable")))))
+    (add-face-text-property 0 (length line) 'romacs-ui-muted t line)
+    line))
+
 (defun gnosis-backlinks--read (rows key)
   "Read a source from ROWS, loading context for KEY once per visible row."
-  (let ((lookup (make-hash-table :test #'equal))
-        (lines (make-hash-table :test #'equal))
-        (choices (gnosis-nodes--completion-candidates rows)))
-    (cl-mapc (lambda (choice row) (puthash (car choice) row lookup)) choices rows)
-    (let* ((completion-extra-properties
+  (let* ((lookup (make-hash-table :test #'equal))
+         (lines (make-hash-table :test #'equal))
+         (order (make-hash-table :test #'equal))
+         (names (mapcar #'car (gnosis-nodes--completion-candidates rows)))
+         (width (min 32 (/ (frame-width) 3) (apply #'max (mapcar #'string-width names))))
+         (by-title (lambda (items)
+                     (sort items :key (lambda (name) (gethash name order)) :lessp #'string-version-lessp))))
+    (cl-mapc (lambda (name row)
+               (puthash name row lookup)
+               (puthash name (concat (if (integerp (car row)) "1 " "0 ") (library-query-fold name)) order))
+             names rows)
+    ;; Ranking styles such as fzf re-sort matches after a table's sort.
+    ;; Category defaults keep the title order even as the query changes.
+    (let* ((completion-category-defaults
+            (cons `(gnosis-backlink (display-sort-function . ,by-title)
+                                    (cycle-sort-function . ,by-title))
+                  completion-category-defaults))
+           (completion-extra-properties
             (list :category 'gnosis-backlink
                   :group-function
                   (lambda (name transform)
-                    (cond (transform (truncate-string-to-width name 32 nil nil "…"))
+                    (cond (transform (truncate-string-to-width name width nil ?\s "…"))
                           ((integerp (car (gethash name lookup))) "Cards")
                           (t "Notes")))
                   :annotation-function
                   (lambda (name)
                     (or (gethash name lines)
-                        (puthash name
-                                 (concat "    " (condition-case nil
-                                                    (gnosis-backlinks--excerpt (gethash name lookup) key)
-                                                  (file-error "Note unavailable")))
+                        (puthash name (gnosis-backlinks--annotation (gethash name lookup) key)
                                  lines)))))
-           (choice (funcall gnosis-nodes-completing-read-func "Backlink: " (mapcar #'car choices))))
+           (choice (funcall gnosis-nodes-completing-read-func "Backlink: " names)))
       (or (gethash choice lookup) (user-error "No backlink selected")))))
 
 (defun gnosis-backlinks (key)
