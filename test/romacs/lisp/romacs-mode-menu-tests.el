@@ -101,6 +101,20 @@
         (should (eq (keymap-lookup map key) #'bookmark-bmenu-this-window)))
       (should (eq (keymap-lookup map "C-x C-s") #'bookmark-bmenu-save)))))
 
+(ert-deftest romacs-mode-menu-xref-preview-follows-its-binding ()
+  (require 'xref)
+  (with-temp-buffer
+    (xref--xref-buffer-mode)
+    (use-local-map (copy-keymap (current-local-map)))
+    (keymap-unset (current-local-map) "C-o")
+    (keymap-set (current-local-map) "v" #'xref-show-location-at-point)
+    (let* ((map (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major)))
+           (rows (keymap-popup--collect-descriptions map))
+           (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
+      (should (string-search "v  Preview" text))
+      (should (string-search "TAB  Open and close" text))
+      (should-not (string-search "C-o  Preview" text)))))
+
 (ert-deftest romacs-mode-menu-xref-commands ()
   "Keep map order within commands and motions, then show the list controls."
   (require 'xref)

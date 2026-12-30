@@ -1,4 +1,4 @@
-;;; romacs-menus-views.el --- Menus for column views  -*- lexical-binding: t; -*-
+;;; romacs-menus-views.el --- Menus for list views  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
@@ -24,6 +24,26 @@
           (push cmd specs)
           (push label specs))))
     (keymap-popup-attach map (nreverse specs) :description title :exit-key "C-g" :flow t)))
+
+(defun romacs-menus-views-xref ()
+  "Return the current cross-reference list's menu."
+  (romacs-menus-views--map
+   "Xref"
+   '(:group "Results"
+     xref-goto-xref "Open"
+     xref-show-location-at-point "Preview"
+     xref-quit-and-goto-xref "Open and close"
+     xref-query-replace-in-results "Replace"
+     xref-change-to-xref-edit-mode "Edit"
+     :group "Navigate"
+     xref-next-line "Next match"
+     xref-prev-line "Previous match"
+     xref-next-group "Next group"
+     xref-prev-group "Previous group"
+     xref-quit-and-pop-marker-stack "Go back and close"
+     :group "List"
+     revert-buffer "Refresh"
+     describe-mode "Describe mode")))
 
 (defun romacs-menus-views-proced ()
   "Return the current process list's menu."

@@ -12,6 +12,8 @@
         (save-window-excursion
           (xref--show-xref-buffer (lambda () (xref-matches-in-files "foo" (list file))) nil)
           (with-current-buffer xref-buffer-name
+            (let ((noninteractive nil))
+              (should (equal (format-mode-line mode-line-process) "3 matches")))
             (should (equal (concat file "\n 1:    (foo) and foo\n11:foo\n") (buffer-string)))
             (goto-char (point-min))
             (while (search-forward "foo" nil t)

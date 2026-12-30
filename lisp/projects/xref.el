@@ -84,6 +84,7 @@
 
 (require 'cl-lib)
 (require 'ring)
+(require 'romacs-quantity)
 (require 'project)
 (require 'text-property-search)
 (require 'map)
@@ -689,14 +690,12 @@ If SELECT is non-nil, select the target window."
 
 (defvar-local xref-num-matches-found 0)
 
-(defvar xref-num-matches-face 'compilation-info
-  "Face name to show the number of matches on the mode line.")
+(defvar xref-num-matches-face nil
+  "Optional face for the match count in the mode line.")
 
 (defconst xref-mode-line-matches
-  `(" [" (:propertize (:eval (int-to-string xref-num-matches-found))
-                      face ,xref-num-matches-face
-                      help-echo "Number of matches so far")
-    "]"))
+  `(:propertize (:eval (romacs-counted xref-num-matches-found "match" "matches"))
+                face ,xref-num-matches-face help-echo "Number of matches so far"))
 (put 'xref-mode-line-matches 'risky-local-variable t)
 
 (defmacro xref--with-dedicated-window (&rest body)

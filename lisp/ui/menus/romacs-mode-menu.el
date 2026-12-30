@@ -734,6 +734,7 @@ live replacements for any curated entry shadowed by a different command."
                 (bash-ts-mode . (romacs-menus-editing . romacs-menus-sh-map))
                 (romacs-browser-mode . (romacs-browser-mode . romacs-browser-mode-map))
                 (image-mode . (romacs-menus-tools . image-mode-map))
+                (xref--xref-buffer-mode . (romacs-menus-views . romacs-menus-views-xref))
                 (proced-mode . (romacs-menus-views . romacs-menus-views-proced))
                 (bookmark-bmenu-mode . (romacs-menus-views . romacs-menus-views-bookmarks))
                 (flymake-project-diagnostics-mode . (romacs-menus-views . romacs-menus-views-problems))
