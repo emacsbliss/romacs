@@ -178,13 +178,12 @@ Scrolling a new row into view alone must not resize the card."
                (gutter (if range (+ 3 (* 3 (length (number-to-string romacs-complete--total)))) 0))
                (columns (if metrics columns (romacs-capf--fit (cdr rows) columns gutter)))
                (body (or (car metrics) columns))
-               (last (and range (car (last rows))))
+               ;; Keep the full gutter even when a key takes the counter's place.
+               (gap (if (>= (- body gutter) 10) gutter 0))
+               (last (and (> gap 0) (car (last rows))))
                (suffix (and (consp last) (nth 3 last)))
-               (gap (and range (>= (- body gutter) 10)
-                         (not (and suffix (text-property-any 0 (length suffix) 'face 'romacs-popup-key suffix)))
-                         (1+ (length range))))
                (selection (and (natnump romacs-complete--index) romacs-complete--index))
-               (layout (romacs-complete--layout rows count selection (- body 2 (or gap 0)) 1 nil
+               (layout (romacs-complete--layout rows count selection (- body 2 gap) 1 nil
                                                  (and held romacs-capf--titles)))
                (lines (cddr layout))
                (height (if metrics (ceiling (* (length lines) (cadr metrics)) line) (length lines)))
@@ -198,7 +197,7 @@ Scrolling a new row into view alone must not resize the card."
         (dolist (text lines)
           (put-text-property 0 1 'display (list 'space :width (list (nth 2 metrics))) text)))
       (insert (apply #'concat lines))
-      (when gap
+      (when (and last (not (and suffix (text-property-any 0 (length suffix) 'face 'romacs-popup-key suffix))))
         (backward-char)
         (insert-and-inherit (romacs-ui-at-right (propertize range 'face 'romacs-complete-note) 1 1)))
       (goto-char (point-min))

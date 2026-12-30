@@ -446,6 +446,31 @@
         (dolist (line (cdr lines))
           (should (= (string-search "…" line) (string-search "…" (car lines)))))))))
 
+(ert-deftest romacs-capf-range-stable-through-scrolling ()
+  "Neither extra digits nor a key replacing the range may resize the rows."
+  (romacs-capf-tests--with-source
+    (let ((completion-extra-properties
+           (list :annotation-function
+                 (lambda (s) (if (equal s "105") (propertize "  C-x" 'face 'romacs-popup-key) "note"))))
+          (names (cl-loop for i from 1 to 120
+                          collect (format "%03d%s" i (if (and (> i 4) (cl-evenp i)) (make-string 45 ?x) ""))))
+          column cut key)
+      (completion-in-region 1 1 names)
+      (dotimes (_ 120)
+        (execute-kbd-macro (kbd "C-n"))
+        (with-current-buffer (car shown)
+          (when (string-suffix-p "C-x\n" (buffer-string)) (setq key t))
+          (dolist (line (split-string (buffer-string) "\n" t))
+            (when-let* ((at (string-search "note" line)))
+              (if column (should (= column at)) (setq column at)))
+            (when (string-match "x+…x+" line)
+              (let ((name (match-string-no-properties 0 line)))
+                (if cut (should (equal cut name)) (setq cut name)))))))
+      (should key)
+      (should (string-search "117–120/120" (with-current-buffer (car shown) (buffer-string))))
+      (should cut)
+      (should column))))
+
 (ert-deftest romacs-capf-range-yields-to-key ()
   (romacs-capf-tests--with-source
     (let ((completion-extra-properties
