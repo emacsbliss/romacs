@@ -195,6 +195,11 @@ impl Images {
     /// images with the grids. The first time clears it.
     pub(super) fn execute(&mut self, bytes: &[u8], view: View<'_>, now: Instant, prune: &mut bool) -> Outcome {
         self.expire(now, false);
+        if bytes.is_empty() {
+            // What was cut off ends its upload. Its program is not there for an answer.
+            self.draft = None;
+            return Outcome::default();
+        }
         let command = kitty::parse(bytes);
         let mut address = command.address;
         let result = match command.action {

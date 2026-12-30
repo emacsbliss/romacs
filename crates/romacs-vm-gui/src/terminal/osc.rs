@@ -138,7 +138,7 @@ impl Scanner {
                 self.state = State::Ignore;
                 *at -= 1;
             }
-            (State::Graphics | State::GraphicsEscape, _) => return self.graphics(byte),
+            (State::Graphics | State::GraphicsEscape, _) => return self.graphics(byte, at),
             (State::Ignore, 0x1b) => self.state = State::IgnoreEscape,
             (State::Ground | State::Escape | State::Csi(_), _)
             | (State::Ignore | State::IgnoreEscape, 0x18 | 0x1a)
@@ -224,7 +224,8 @@ impl Scanner {
         None
     }
 
-    fn graphics(&mut self, byte: u8) -> Option<Sequence> {
+    /// A command that is cut off comes out empty.
+    fn graphics(&mut self, byte: u8, at: &mut usize) -> Option<Sequence> {
         match (self.state, byte) {
             (State::GraphicsEscape, b'\\') => {
                 self.state = State::Ground;
@@ -235,7 +236,13 @@ impl Scanner {
                 return Some(Sequence::Graphics(Vec::new()));
             }
             (State::Graphics, 0x1b) => self.state = State::GraphicsEscape,
-            (State::GraphicsEscape, _) => self.state = State::Ignore,
+            (State::GraphicsEscape, _) => {
+                // As in `osc`, and as the terminal's own parser has it.
+                *at -= 1;
+                self.abandon();
+                self.state = State::Escape;
+                return Some(Sequence::Graphics(Vec::new()));
+            }
             _ if self.payload.len() <= super::kitty::MAX_APC => self.payload.push(byte),
             _ => {}
         }
@@ -575,7 +582,7 @@ mod tests {
     fn scanner_skips_device_control_and_application_strings_in_any_split() {
         // tmux passthrough: the inner OSC (ESCs doubled) is for the outer
         // terminal; a 133 after the string is this terminal's.
-        let stream = b"\x1bPtmux;\x1b\x1b]7;file:///other\x07\x1b\x1b]133;A\x07\x1b\\\x1b_G;\x1b]7501;state=done\x07\x1b\\\x1b^pm\x1b\\\x1bXsos\x1b\\\x1b]133;A\x07";
+        let stream = b"\x1bPtmux;\x1b\x1b]7;file:///other\x07\x1b\x1b]133;A\x07\x1b\\\x1b_K;\x1b]7501;state=done\x07\x1b\\\x1b^pm\x1b\\\x1bXsos\x1b\\\x1b]133;A\x07";
         for split in 0..stream.len() {
             let mut scanner = Scanner::default();
             let mut found = all(&mut scanner, &stream[..split]);

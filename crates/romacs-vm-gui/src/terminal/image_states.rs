@@ -506,6 +506,24 @@ fn an_upload_ends_with_its_screen_or_a_reset() {
 }
 
 #[test]
+fn a_program_interrupted_inside_a_command_leaves_nothing_behind() {
+    let pixels = plain(20, 20, 7);
+    let keys = "a=T,i=3,f=32,s=20,v=20,m=1";
+    let whole = sent(keys, &pixels[..600]) + &sent("m=0", &pixels[600..]);
+    // The prompt, a directory and the same command again.
+    let next = format!("^C\r\n\x1b[32m$ \x1b[0m\x1b]7;file:///tmp\x07{whole}");
+    let first = sent(keys, &pixels[..600]);
+    for cut in [&first[..40], &(first.clone() + &sent("m=1", &pixels[600..900])[..40])] {
+        let mut h = terminal();
+        h.send(&format!("{cut}{next}"));
+        assert_eq!(Seen::of(&mut h).extent(), Some([2, 0, 2, 1]), "{} bytes", cut.len());
+        assert_eq!(lock(&h.tap.shared).reported_cwd, Some(("/tmp".into(), None)));
+        // Nobody reads an answer to what was cut off, but the shell.
+        assert_eq!(h.replies.try_iter().collect::<Vec<_>>(), ["\x1b_Gi=3;OK\x1b\\"]);
+    }
+}
+
+#[test]
 fn a_clear_takes_only_the_rows_it_clears() {
     let mut h = terminal();
     h.send(&format!("{}\x1b[2J", block(4, 30, 1, "")));
