@@ -12,10 +12,13 @@
 (declare-function org-id-get-create "org-id" (&optional force))
 (declare-function org-link-make-string "ol" (link &optional description))
 (declare-function org-link--add-to-stored-links "ol" (link desc))
+(autoload 'library-open-existing-catalog "library")
 (declare-function library-keep-link "library" (link))
 
 (defun romacs-link--current ()
   "Resolve this command's target.  Only create an ID on request."
+  (when (and buffer-file-name (derived-mode-p 'documents-mode))
+    (library-open-existing-catalog))
   (or (romacs-link-here t)
       (and (derived-mode-p 'org-mode)
            (or (not buffer-read-only) (user-error "No ID here and this note is read-only"))

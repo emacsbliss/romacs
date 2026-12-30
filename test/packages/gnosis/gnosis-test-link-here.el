@@ -56,6 +56,10 @@
       (sqlite-execute (library--database)
                       "INSERT INTO items(path,id,words,title,type) VALUES (?,'book','example','Example','book')"
                       (list buffer-file-name))
+      (sqlite-close (cdr library--connection))
+      (setq library--connection nil)
+      (should (string-prefix-p "docview:" (car (romacs-link-here))))
+      (should-not library--connection)
       (gnosis-test-link--copy "library:book::page=5" "Example, p. 5"))
     (with-temp-buffer
       (gnosis-model-explore-mode)

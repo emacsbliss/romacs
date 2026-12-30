@@ -483,6 +483,10 @@ A file is none of that: a part is asked for by `library--linked-part'."
   "Cite ID at FIELDS, or the whole item if empty."
   (concat "library:" id (unless (string-empty-p fields) "::") fields))
 
+(defun library-open-existing-catalog ()
+  "Open the catalog for an explicit lookup if it already exists."
+  (when (library--available-p) (library--database)))
+
 (defun library-link-here ()
   "Cite the selected item or the page being read, without keeping it."
   (let* ((reading (and buffer-file-name (derived-mode-p 'documents-mode)))
