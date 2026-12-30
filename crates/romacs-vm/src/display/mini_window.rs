@@ -25,6 +25,8 @@ pub(crate) struct Segment {
 #[derive(Default)]
 pub(super) struct Spliced {
     pub text: String,
+    /// Display byte and specification of each explicit space in an overlay.
+    pub spaces: Vec<(usize, Value)>,
     /// The `face` property of each run of string text, in display bytes.
     pub string_faces: Vec<(Range<usize>, Value)>,
     pub segments: Vec<Segment>,
@@ -326,6 +328,10 @@ impl Vm {
         let start = out.text.len();
         push_displayed_chunk(chunk, multibyte, &mut out.text);
         let end = out.text.len();
+        if chunk == b" " && set.is_some() {
+            let display = self.annotation_resolve(&plist, crate::properties::Key::DISPLAY.symbol())?;
+            if display != Value::NIL { out.spaces.push((start, display)); }
+        }
         match out.string_faces.last_mut() {
             Some((run, last)) if run.end == start && *last == value => run.end = end,
             _ => out.string_faces.push((start..end, value)),
@@ -626,6 +632,7 @@ mod tests {
                 .map_or(ref_disp, |s| s.display);
             let sp = Spliced {
                 text: "x".repeat(29),
+                spaces: vec![],
                 string_faces: vec![],
                 segments: segments.clone(),
                 cursors: vec![(5, 6), (15, 23)],

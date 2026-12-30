@@ -272,6 +272,24 @@ impl romacs_vm::LayoutHost for Fonts {
     fn query(&mut self, view: &dyn romacs_layout_input::TextView, ctx: &romacs_layout_input::WindowCtx<'_>, columns: &dyn romacs_layout_input::Columns, query: romacs_layout_input::Query) -> Result<romacs_layout_input::Reply, String> { self.0.query(view, ctx, columns, query) }
 }
 
+#[test]
+fn a_pixel_space_in_the_count_preserves_the_input_cursor() {
+    let mut vm = vm();
+    vm.set_layout_host(Some(Box::new(Fonts(romacs_layout::LayoutEngine::cells(LINE, 10)))));
+    let input = "Pick: 🙂";
+    show(&mut vm, input);
+    eval(&mut vm, r#"(with-current-buffer (window-buffer (minibuffer-window))
+        (set-window-point (minibuffer-window) (point-max))
+        (overlay-put (make-overlay (point-min) (point-max)) 'after-string
+          (concat (propertize " " 'cursor t) (propertize " " 'display '(space :width (16))) "1/2")))"#);
+    let frame = vm.frame_snapshot(800, 400).unwrap();
+    let mini = &frame.windows.last().unwrap().snapshot;
+    assert_eq!(mini.point_byte, input.len());
+    assert_eq!(mini.stretches.len(), 1);
+    assert_eq!(mini.stretches[0].byte, input.len() + 1);
+    assert!(matches!(mini.stretches[0].width, romacs_layout_input::StretchWidth::Width { width: 16, .. }));
+}
+
 /// Have the minibuffer's buffer in the font FAMILY.
 fn in_font(vm: &mut Vm, family: &str) {
     eval(vm, &format!("(with-current-buffer (window-buffer (minibuffer-window)) (set (make-local-variable 'face-remapping-alist) '((default :family \"{family}\"))))"));
