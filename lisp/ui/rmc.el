@@ -122,6 +122,34 @@ card can show."
     (funcall rmc--form-help t)
     t))
 
+(defun rmc-read-key (prompt)
+  "Read a key as `read-key' does with PROMPT, for a question.
+Where that is `help-char' a string from `help-form' shows, and stays until
+another key, which is the answer: in a card by the question, whose pages
+`help-char' turns, or without layers in a window."
+  (let* ((key (read-key prompt)) (text (and help-form (eq key help-char) (eval help-form t))))
+    (cond ((not (stringp text)) key)
+          ((rmc--card-p) (rmc--read-key-by-card prompt text))
+          (t (save-window-excursion
+               (help-form-show)
+               (unwind-protect (rmc-read-key prompt)
+                 (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*"))))))))
+
+(defun rmc--read-key-by-card (prompt text)
+  "Ask PROMPT with TEXT in a card by it, and return the key that answers."
+  (pcase-let* ((say (lambda (how)
+                      (when (or (not how) (equal prompt romacs-layer--question)) (rmc--ask-in-toast prompt))
+                      nil))
+               (`(,show . ,end) (rmc--open-help `(nil nil . ,text) " *Char Help*" help-char say))
+               (key nil))
+    (unwind-protect
+        (while (progn (funcall say nil)
+                      (funcall show t)
+                      (eq (setq key (read-key prompt)) help-char)))
+      (funcall end)
+      (romacs-layer-question nil))
+    key))
+
 (defun rmc--refit-prompt (buffer)
   "Give the prompt in BUFFER the rows it needs now, no more."
   ;; Another prompt over it has the box then.
@@ -456,16 +484,20 @@ in a recursive edit.  Else it is only laid out again, if it is still asked."
                      (laid (if room (rmc--question prompt choices (list (rmc--widest rows) (length rows)) now) full))
                      (said (rmc--refuse laid refused))
                      (text (if room (rmc--sized said full) said)))
-          ;; Asked anew, a question takes down the toast of the last one.
           (setq asked text)
-          (unless (equal-including-properties text (bound-and-true-p romacs-layer--question))
-            (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
-          (message "%s" text)
-          ;; Its toast now, not at the next wait: the card goes by it.
-          ;; The echo area shows nothing while a minibuffer is active.
-          (cond ((and (> (minibuffer-depth) 0) (rmc--card-p)) (romacs-layer-toast text))
-                ((fboundp 'romacs--echo-sync) (romacs--echo-sync)))
+          (rmc--ask-in-toast text)
           said)))))
+
+(defun rmc--ask-in-toast (text)
+  "Show TEXT as the question the next key answers."
+  ;; Asked anew, a question takes down the toast of the last one.
+  (unless (equal-including-properties text (bound-and-true-p romacs-layer--question))
+    (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
+  (message "%s" text)
+  ;; Its toast now, not at the next wait: the card goes by it.
+  ;; The echo area shows nothing while a minibuffer is active.
+  (cond ((and (> (minibuffer-depth) 0) (rmc--card-p)) (romacs-layer-toast text))
+        ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))
 
 (defun rmc--ask-with-keys (choices say show help)
   "Ask with SAY until a key of one of CHOICES is read, and return it.
