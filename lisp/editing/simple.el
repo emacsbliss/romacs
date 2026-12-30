@@ -2497,28 +2497,26 @@ or (if one of MODES is a minor mode), if it is switched on in BUFFER."
          (eq (get-text-property (point) 'category) category))))
 
 (defun read-extended-command--affixation (command-names)
+  "Annotate visible COMMAND-NAMES in the invoking window."
   (with-selected-window (or (minibuffer-selected-window) (selected-window))
     (mapcar
-     (lambda (command-name)
-       (let* ((fun (and (stringp command-name) (intern-soft command-name)))
+     (lambda (name)
+       (let* ((fun (intern-soft name))
               (alias (symbol-function fun))
-              ;; A command with a new name (romacs-names.el): the old one
-              ;; is not shown, but keys are bound to it.
-              (renamed (and alias (symbolp alias)
-                            (eq (get alias 'completion-predicate) 'ignore)))
-              (binding (where-is-internal (if renamed alias fun)
-                                          overriding-local-map t))
-              (obsolete (get fun 'byte-obsolete-info))
-              (suffix (cond ((and (symbolp alias) (not renamed))
-                             (format " (%s)" alias))
-                            (obsolete
-                             (format " (%s)" (car obsolete)))
-                            ((and binding (not (stringp binding)))
-                             (format " (%s)" (key-description binding)))
-                            (t ""))))
-         (put-text-property 0 (length suffix)
-                            'face 'completions-annotations suffix)
-         (list command-name "" suffix)))
+              (renamed (and alias (symbolp alias) (eq (get alias 'completion-predicate) 'ignore)))
+              (target (or (and alias (symbolp alias) (not renamed) alias)
+                          (car (get fun 'byte-obsolete-info))))
+              (binding (where-is-internal (if renamed alias fun) overriding-local-map t))
+              (doc (unless target
+                     (let ((def (indirect-function fun)))
+                       (if (autoloadp def) (nth 2 def)
+                         (ignore-errors (documentation fun 'raw))))))
+              (note (if target (format "(%s)" target)
+                      (and (stringp doc) (substring doc 0 (string-search "\n" doc))))))
+         (list name ""
+               (concat (when note (propertize (concat "  " note) 'face 'romacs-ui-muted))
+                       (when (vectorp binding)
+                         (propertize (concat "  " (key-description binding)) 'face 'romacs-popup-key))))))
      command-names)))
 
 (defcustom suggest-key-bindings t

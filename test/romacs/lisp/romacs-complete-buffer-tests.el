@@ -8,6 +8,57 @@
 
 (defvar buffer-name-history)
 
+(ert-deftest romacs-complete-empty-order ()
+  (with-temp-buffer
+    (let ((buffer-name-history '("zz")) (completion-styles '(fzf))
+          (names '("zz" "yyyy" "ddd" "b" "aa")))
+      (use-local-map (make-sparse-keymap))
+      (local-set-key (kbd "C-c C-y") 'yyyy)
+      (cl-flet ((order (props &optional default)
+                  (let ((completion-extra-properties props))
+                    (alist-get 'romacs-complete--candidates
+                               (romacs-complete--compute '("" . 0) names nil default t nil 'buffer-name-history)))))
+        (should (equal (order nil) ["zz" "yyyy" "ddd" "b" "aa"]))
+        (should (equal (order '(:cycle-sort-function reverse) "b") ["b" "zz" "aa" "ddd" "yyyy"]))
+        (should (equal (order '(:category command)) ["zz" "yyyy" "aa" "b" "ddd"]))))))
+
+(ert-deftest romacs-complete-rank-ties ()
+  (with-temp-buffer
+    (let ((completion-styles '(fzf)) (buffer-name-history '("abc" "aax")))
+      (should (equal (alist-get 'romacs-complete--candidates
+                                (romacs-complete--compute '("a" . 1) '("aaz" "aay" "aax" "abc" "a") nil nil t
+                                                          nil 'buffer-name-history))
+                     ["a" "abc" "aax" "aay" "aaz"])))))
+
+(ert-deftest romacs-complete-command-columns ()
+  (with-temp-buffer
+    (switch-to-buffer (current-buffer))
+    (use-local-map (make-sparse-keymap))
+    (local-set-key (kbd "C-c C-g") #'goto-char)
+    (let* ((romacs-complete--candidates ["goto-char" "forward-char" "find-file"])
+           (romacs-complete--total 3)
+           (completion-extra-properties '(:category command :affixation-function read-extended-command--affixation))
+           (rows (romacs-complete--prepare-rows 0 2))
+           (draw (lambda (n) (cddr (romacs-complete--arrange-candidates rows 2 0 n nil nil))))
+           (wide (funcall draw 100))
+           (short (car (funcall draw 20))))
+      (should (string-search (romacs-first-line (documentation 'goto-char t)) (car wide)))
+      (should (string-suffix-p (concat (key-description (where-is-internal #'goto-char nil t)) "\n") short))
+      (should (memq 'romacs-popup-key (ensure-list (get-text-property (- (length short) 2) 'face short))))
+      (should (equal (car (funcall draw 12)) "goto-char\n")))))
+
+(ert-deftest romacs-complete-kind-column ()
+  (let* ((romacs-complete--candidates ["a" "long"])
+         (romacs-complete--total 2)
+         (completion-extra-properties (list :company-kind (lambda (name) (if (equal name "a") 'class 'function))))
+         (draw (lambda () (cddr (romacs-complete--arrange-candidates
+                                 (romacs-complete--prepare-rows 0 2) 2 0 40 nil nil))))
+         (lines (funcall draw)))
+    (should (= (string-search "class" (car lines)) (string-search "function" (cadr lines))))
+    (setq completion-extra-properties (list :company-kind (lambda (_) 'function)))
+    (should (equal (funcall draw) '("a\n" "long\n")))))
+
+
 (ert-deftest romacs-complete-history-belongs-to-the-reader ()
   (with-temp-buffer
     (let ((minibuffer-completion-table '("a" "long"))

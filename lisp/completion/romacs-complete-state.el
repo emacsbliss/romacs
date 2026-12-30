@@ -362,14 +362,21 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
 
 (defun romacs-complete-sort-history-length-alpha (candidates)
   "Sort CANDIDATES by history, length, alpha."
-  (if (eq minibuffer-history-variable t)
-      (minibuffer--sort-by-length-alpha candidates)
-    (let ((hhash (romacs-complete-sort--history)) hcands rest)
+  (romacs-complete--recent (minibuffer--sort-by-length-alpha candidates)))
+
+(defun romacs-complete--recent (candidates &optional bound)
+  "Recent CANDIDATES first, then those in BOUND, preserving other order."
+  (let ((history (and (not (eq minibuffer-history-variable t))
+                      (boundp minibuffer-history-variable) (symbol-value minibuffer-history-variable)
+                      (romacs-complete-sort--history)))
+        recent local rest)
+    (if (not (or history bound)) candidates
       (dolist (cand candidates)
-        (if-let* ((idx (gethash cand hhash))) (push (cons idx cand) hcands) (push cand rest)))
-      (setq hcands (sort hcands #'car-less-than-car))
-      (cl-loop for item on hcands do (setcar item (cdar item)))
-      (nconc hcands (minibuffer--sort-by-length-alpha (nreverse rest))))))
+        (let ((rank (and history (gethash cand history))))
+          (cond (rank (push (cons rank cand) recent))
+                ((and bound (gethash cand bound)) (push cand local))
+                (t (push cand rest)))))
+      (nconc (mapcar #'cdr (sort recent #'car-less-than-car)) (nreverse local) (nreverse rest)))))
 
 (defun romacs-complete-sort-length-alpha (candidates)
   "Sort CANDIDATES by length, alpha."
@@ -389,15 +396,57 @@ The shift will decay away after `romacs-complete-sort-history-duplicate' times
   :group 'romacs-complete
   :type '(choice (const nil) function))
 
+(defvar romacs-fzf--tie-order)
+(defvar-local romacs-complete--ordered nil)
+
+(defun romacs-complete--ties (names base)
+  "Order a read-only listing once per reader for equal scores."
+  (unless (and (eq names (car romacs-complete--ordered))
+               (equal base (cadr romacs-complete--ordered)))
+    (let ((romacs-complete--base base))
+      (setq romacs-complete--ordered
+            (list names base (romacs-complete--recent (sort (copy-sequence names) #'string<))))))
+  (nth 2 romacs-complete--ordered))
+
+(defun romacs-complete--local-commands ()
+  "Names bound by the invoking mode, including prefixes but excluding parents."
+  (let* ((win (minibuffer-selected-window))
+         (map (with-current-buffer (if win (window-buffer win) (current-buffer)) (current-local-map)))
+         (pending (list map))
+         (seen (make-hash-table :test #'eq))
+         (bound (make-hash-table :test #'equal)))
+    (while pending
+      (let ((keys (pop pending)))
+        (when (and (keymapp keys) (not (gethash keys seen)))
+          (puthash keys t seen)
+          (map-keymap-internal
+           (lambda (event cmd)
+             (unless (memq event '(menu-bar tool-bar remap))
+               (cond ((keymapp cmd) (push cmd pending))
+                     ((symbolp cmd) (puthash (symbol-name cmd) t bound)))))
+           keys))))
+    bound))
+
+(defun romacs-complete--sort (all field)
+  (let ((sorter (or romacs-complete-sort-override-function
+                    (romacs-complete--metadata-get 'display-sort-function)
+                    (romacs-complete--metadata-get 'cycle-sort-function))))
+    (cond
+     ((or romacs-complete-sort-override-function (not (string-empty-p field)))
+      (funcall (or sorter romacs-complete-sort-function #'identity) all))
+     ((eq (romacs-complete--metadata-get 'category) 'imenu) all)
+     (sorter (romacs-complete--recent (funcall sorter all)))
+     ((or (eq (romacs-complete--metadata-get 'category) 'command)
+          (eq minibuffer-history-variable 'extended-command-history))
+      (romacs-complete--recent (sort all #'string<) (romacs-complete--local-commands)))
+     (t (romacs-complete--recent all)))))
+
 (defun romacs-complete--order-candidates (all field file default)
   "Return (CANDIDATES . GROUPS) for ALL, promoting FIELD and DEFAULT.
 For FILE completion filter ignored names first and prefer FIELD's directory."
   (when file
     (setq all (romacs-complete--filename-try-filter all field)))
-  (setq all (funcall (or romacs-complete-sort-override-function
-                         (romacs-complete--metadata-get 'display-sort-function)
-                         romacs-complete-sort-function #'identity)
-                     all))
+  (setq all (romacs-complete--sort all field))
   (when (and (stringp default) (not (equal default "")))
     (setq all (romacs-complete--move-to-front default all)))
   (unless (equal field "")
@@ -419,6 +468,11 @@ Bind `completion-extra-properties' here and when preparing visible rows."
                (minibuffer-history-variable (or history t))
                (field (romacs-complete--field str pt table pred))
                (file (eq 'file (romacs-complete--metadata-get 'category)))
+               (romacs-fzf--tie-order
+                (and history (not (string-empty-p field))
+                     (not (romacs-complete--metadata-get 'display-sort-function))
+                     (not (romacs-complete--metadata-get 'cycle-sort-function))
+                     #'romacs-complete--ties))
                (`(,all ,base ,hilit) (romacs-complete--completions str pt table pred))
                (romacs-complete--base base)
                (`(,candidates . ,groups) (romacs-complete--order-candidates all field file default))
@@ -485,15 +539,20 @@ Bind `completion-extra-properties' here and when preparing visible rows."
   (let ((kind (plist-get completion-extra-properties :company-kind))
         (deprecated (plist-get completion-extra-properties :company-deprecated)))
     (if (not (or kind deprecated)) rows
-      (cl-loop for (name prefix suffix) in rows
-               for label = (and kind (not (string-empty-p name))
-                                (string-empty-p (or suffix "")) (funcall kind name))
-               do (when (and deprecated (funcall deprecated name))
-                    (setq name (copy-sequence name))
-                    (add-face-text-property 0 (length name) '(:strike-through t) nil name))
-               collect (list name prefix (if label (propertize (format " %s" label)
-                                                               'face 'completions-annotations)
-                                           suffix))))))
+      (let ((labels (when kind
+                      (cl-loop for (name _ suffix) in rows
+                               collect (and (not (string-empty-p name)) (string-empty-p (or suffix ""))
+                                            (funcall kind name))))))
+        (unless (seq-some (lambda (x) (not (equal x (car labels)))) (cdr labels))
+          (setq labels nil))
+        (cl-loop for (name prefix suffix) in rows
+                 for label = (pop labels)
+                 do (when (and deprecated (funcall deprecated name))
+                      (setq name (copy-sequence name))
+                      (add-face-text-property 0 (length name) '(:strike-through t) nil name))
+                 collect (list name prefix (if label (propertize (format " %s" label)
+                                                                 'face 'romacs-ui-muted)
+                                             suffix)))))))
 
 (defun romacs-complete--affixate (cands)
   "Annotate CANDS using the table's affixes or annotations."

@@ -500,6 +500,11 @@ Offering choices leaves every window's edges and the selection alone.
 While you type, point and focus stay in the text.  A completion card
 keeps the line it completes clear and the selected row in sight.
 
+With an empty field, the reader offers its default first, then recent
+choices.  M-x follows those with commands bound in the current mode's
+own map, then the rest by name.  Other tables keep their order.  A jump
+list follows the document.  Names take priority over keys and notes.
+
 On a card, TAB takes the offered row.  RET takes a row only after you
 move to it.  Otherwise RET does its usual job, such as sending a shell
 line.  Escape or C-g closes just the card and leaves the text as typed.

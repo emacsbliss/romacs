@@ -165,7 +165,28 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
     (if (or (string-empty-p key) (> (+ (string-width row) 3 (string-width key)) width)) ""
       (romacs-ui-at-right (propertize key 'face 'shadow) unit (cons 1 unit)))))
 
-(defun romacs-complete--format-candidate (cand prefix suffix index width selected indent hint file)
+(defun romacs-complete--column (rows)
+  "First column after the widest visible name and prefix in ROWS."
+  (let ((width 0))
+    (dolist (row rows)
+      (when (consp row)
+        (setq width (max width (+ (string-width (romacs-complete--display-string (nth 1 row)))
+                                  (string-width (or (nth 2 row) "")))))))
+    (+ width 2)))
+
+(defun romacs-complete--note (suffix column used room)
+  "Fit SUFFIX at COLUMN, reserving room for a trailing key after USED."
+  (let* ((at (text-property-any 0 (length suffix) 'face 'romacs-popup-key suffix))
+         (key (and at (string-trim-left (substring suffix at))))
+         (cost (if (and key (<= (+ used 3 (string-width key)) room)) (+ 3 (string-width key)) 0))
+         (note (string-trim (substring suffix 0 at)))
+         (available (- room column cost)))
+    (concat (when (and (>= column used) (not (string-empty-p note))
+                       (>= available (min 8 (string-width note))))
+              (concat (make-string (- column used) ?\s) (romacs-truncate note available)))
+            (when (> cost 0) (romacs-ui-at-right key 1 1)))))
+
+(defun romacs-complete--format-candidate (cand prefix suffix index width selected indent hint file &optional column)
   "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
 INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
   ;; A kill can have a display string on each newline.
@@ -180,7 +201,11 @@ INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
     (setq cand (if file
                    (romacs-complete--file-text cand (max 1 (/ room 2) (- room (string-width suffix))))
                  (romacs-truncate-middle cand room))))
-  (setq cand (concat prefix cand suffix))
+  (setq cand (concat prefix cand))
+  (when (and column (not (string-empty-p suffix))
+             (or (> (length suffix) 1) (string-match-p "[[:alnum:]]" suffix)))
+    (setq suffix (romacs-complete--note suffix column (string-width cand) (- width (or indent 0)))))
+  (setq cand (concat cand suffix))
   (when indent (setq cand (concat (make-string indent ?\s) cand)))
   ;; In a field, where RET keeps what is typed, the row has the key that takes it.
   (when (and (= index (max 0 selected)) hint)
@@ -217,6 +242,7 @@ INDENT and HINT are as in `romacs-complete--format-candidate'.
 HELD-ABOVE freezes the top while a mouse button is down.
 Return (CURRENT-LINE TITLES-ABOVE . LINES)."
   (let* ((rows (cdr prepared))
+         (column (unless (car prepared) (romacs-complete--column rows)))
          (current (or (cl-position (if (= count 1) (max 0 selected) selected) rows :key #'car-safe) 0))
          (extra (max 0 (- (length rows) count)))
          (above (min extra (or held-above (max 0 (- current (/ (1- count) 2)))))))
@@ -227,7 +253,7 @@ Return (CURRENT-LINE TITLES-ABOVE . LINES)."
                          (pcase row
                            (`(,index ,cand ,prefix ,suffix)
                             (romacs-complete--format-candidate
-                             cand prefix suffix index width selected indent hint (car prepared)))
+                             cand prefix suffix index width selected indent hint (car prepared) column))
                            (_ row)))))))
 
 (provide 'romacs-complete-rows)

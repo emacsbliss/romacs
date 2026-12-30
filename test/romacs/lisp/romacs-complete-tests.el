@@ -279,7 +279,7 @@
           (minibuffer-default '("absent" "beta"))
           (minibuffer--require-match t))
       (romacs-complete--update)
-      (should (equal romacs-complete--candidates ["ab" "beta" "abbey" "alpha"]))
+      (should (equal romacs-complete--candidates ["beta" "alpha" "abbey" "ab"]))
       (should (equal (romacs-complete--candidate) "absent"))
       (should romacs-complete--allow-prompt)
       (romacs-complete-next 3)
