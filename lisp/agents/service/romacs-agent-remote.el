@@ -65,6 +65,9 @@ date from it: the same record for its id each time."
   "While the chat's earlier turns are read, the read's own token: (END),
 END where the chat began when they were asked for.")
 
+(defvar-local romacs-agent-remote--cut nil
+  "What the chat last said of its lost connection, until filled or drawn.")
+
 (defun romacs-agent-remote--chat (source id)
   "The chat of SOURCE's session ID, when it has one."
   (when-let* ((buffer (gethash id (romacs-agent-remote-chats source))) ((buffer-live-p buffer)))
@@ -87,7 +90,7 @@ END where the chat began when they were asked for.")
   "Draw SESSION afresh: UNITS, beginning at seq FROM (nil, its start)."
   (romacs-agent-log--clear)
   (romacs-agent-ui-reset-workers session)
-  (setq romacs-agent-log--from from romacs-agent-remote--earlier nil)
+  (setq romacs-agent-log--from from romacs-agent-remote--earlier nil romacs-agent-remote--cut nil)
   (when from
     (romacs-agent-log--writing (save-excursion (goto-char (point-min)) (insert (romacs-agent-log--earlier-line from)))))
   ;; What streams at its end goes on streaming: the live units that
@@ -120,6 +123,15 @@ checked against it each time they are drawn."
   (when-let* ((workers romacs-agent-remote--workers))
     (romacs-agent-ui-end-workers-but session (gethash "seq" workers) (append (gethash "running" workers) nil))))
 
+(defun romacs-agent-remote--say-cut (client)
+  "Say in the chat why CLIENT's connection ended, unless it says so already."
+  (let* ((error (romacs-agent-client-hello-error client))
+         (refused (and error (not (equal (romacs-agent-client--error-kind error) "disconnected"))))
+         (text (if refused (gethash "message" error) "the connection ended: connecting again")))
+    (unless (equal text romacs-agent-remote--cut)
+      (setq romacs-agent-remote--cut text)
+      (romacs-agent-log--writing (romacs-agent-log--note nil text)))))
+
 (defun romacs-agent-remote--followed (client id notice)
   "What came of following session ID on CLIENT, in its chat and board."
   (when-let* ((source (romacs-agent-remote--of client)))
@@ -145,18 +157,17 @@ checked against it each time they are drawn."
              (romacs-agent-log--separator))
             (`(failed ,error)
              (setq romacs-agent-remote--earlier nil)
-             (romacs-agent-log--writing
-               (romacs-agent-log--note nil (format "not followed: %s" (gethash "message" error)))))
-            ('(ended)
-             (romacs-agent-log--writing
-               (romacs-agent-log--note nil (if-let* ((error (romacs-agent-client-hello-error client)))
-                                               (gethash "message" error)
-                                             "the connection ended: connecting again"))))))))))
+             (if (equal (romacs-agent-client--error-kind error) "disconnected")
+                 (romacs-agent-remote--say-cut client)
+               (romacs-agent-log--writing
+                 (romacs-agent-log--note nil (format "not followed: %s" (gethash "message" error))))))
+            ('(ended) (romacs-agent-remote--say-cut client))))))))
 
 (add-hook 'romacs-agent-client-follow-functions #'romacs-agent-remote--followed)
 
 (cl-defmethod romacs-agent-log-source-fill ((source romacs-agent-remote) session)
   "Follow SESSION on SOURCE's service, drawing events as they arrive."
+  (setq romacs-agent-remote--cut nil)
   (romacs-agent-client-follow (romacs-agent-remote-client source) (romacs-agent-id session)
                               romacs-agent-log-turns romacs-agent-log-records))
 

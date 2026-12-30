@@ -299,6 +299,20 @@ request, which is then released, answered and finished in that order."
          (romacs-mcp--poll-clocked)
          (should (equal (reverse trace) '((finish nil) cleanup send (finish t)))))))))
 
+(ert-deftest romacs-mcp-deferred-a-thrown-poll-rearms-the-alarm ()
+  "A throw out of a one-shot alarm leaves a live alarm for both requests."
+  (romacs-mcp-deferred-tests--with
+   (lambda (peer)
+     (let ((later (+ (float-time) 600)) (asked nil))
+       (romacs-mcp-deferred-tests--defer peer 1 (lambda () (push 1 asked) nil) later)
+       (romacs-mcp-deferred-tests--defer
+        peer 2 (lambda () (push 2 asked) (when (null (cdr asked)) (throw 'left t)) nil) later)
+       (should (catch 'left (romacs-mcp-deferred-tests--fire romacs-mcp--deferred-alarm)))
+       (should (equal asked '(2)))
+       (should (memq romacs-mcp--deferred-alarm timer-list))
+       (romacs-mcp-deferred-tests--fire romacs-mcp--deferred-alarm)
+       (should (equal (reverse asked) '(2 2 1)))))))
+
 (ert-deftest romacs-mcp-deferred-a-reused-id-withdraws-the-newer ()
   "Answering the older of two requests with one ID leaves the newer
 withdrawable."

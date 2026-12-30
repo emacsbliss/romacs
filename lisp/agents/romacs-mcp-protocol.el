@@ -83,9 +83,6 @@ replaces the old entry."
 (defvar romacs-mcp--tools-telling nil
   "Whether clients are to be told the tools changed, once this command ends.")
 
-(defvar romacs-mcp--subscriptions nil
-  "The held subscriptions/listen requests that asked for toolsListChanged.")
-
 (defvar romacs-mcp--catalog-cache nil
   "Registry, access mode and digest of advertised names and input schemas.")
 
@@ -102,12 +99,7 @@ file's load registers many.  None connected: one that connects lists them."
 \(stateless clients), tagged with its id, and to each initialized peer
 \(clients of the 2025 protocol); forget subscriptions that ended."
   (setq romacs-mcp--tools-telling nil)
-  (setq romacs-mcp--subscriptions
-        (cl-remove-if-not (lambda (listen) (and (not (plist-get listen :cancelled))
-                                                (romacs-mcp--live-p (plist-get listen :peer)
-                                                                    (plist-get listen :generation))))
-                          romacs-mcp--subscriptions))
-  (dolist (listen romacs-mcp--subscriptions)
+  (dolist (listen (romacs-mcp--live-subscriptions))
     (romacs-mcp--send listen (romacs-mcp--subscription-message
                               listen "notifications/tools/list_changed" (romacs-mcp--object))))
   (dolist (peer romacs-mcp--peers)
@@ -129,7 +121,7 @@ list's changes)."
   (let* ((listen (romacs-mcp-hold))
          (wanted (gethash "notifications" params))
          (tools (and (hash-table-p wanted) (eq (gethash "toolsListChanged" wanted) t))))
-    (when tools (push listen romacs-mcp--subscriptions))
+    (when tools (romacs-mcp--subscribe listen))
     (romacs-mcp--send listen (romacs-mcp--subscription-message
                               listen "notifications/subscriptions/acknowledged"
                               (romacs-mcp--object "notifications"
