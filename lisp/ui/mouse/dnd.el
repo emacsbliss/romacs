@@ -220,8 +220,9 @@ It is called once with them all if it is a symbol with the property
 Return (DID . LEFT), what each call returned and the URLS no handler has."
   (let ((assigned (dnd--assign urls)) did)
     (while assigned
-      (pcase-let* ((`(,handler . ,taken) (car assigned))
-                   (left (lambda (urls) (seq-remove (lambda (url) (memq url taken)) urls))))
+      (pcase-let* ((`(,handler . ,taken) (car assigned)) (gone (make-hash-table :test 'eq))
+                   (left (lambda (urls) (seq-remove (lambda (url) (gethash url gone)) urls))))
+        (dolist (url taken) (puthash url t gone))
         (setq did (append did (dnd--call-handler handler taken action))
               ;; What it took is left to no other.
               urls (funcall left urls)
