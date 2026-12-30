@@ -1,8 +1,20 @@
 //! Lowering and storage of compiled functions, call sites and inline bodies.
 use super::{
-    Code, Engine, Imm, Op, Primitive, Result, Value, Vm, WINDOW, code, lower, prim, sealed,
-    visit_code,
+    CallKind, Code, Engine, Imm, Op, Primitive, Result, Value, Vm, WINDOW, code, lower, prim,
+    sealed, visit_code,
 };
+use super::inst::NO_SITE;
+
+const _: () = assert!(usize::BITS == 64, "EntryCache packs inline slot in high 32 bits of simple_arity");
+
+/// Bit shift for a sparse `inline_bodies` slot (+ 1) packed into `EntryCache::simple_arity`.
+pub(super) const INLINE_SHIFT: u32 = 32;
+/// Mask for the unwrapped arity in `EntryCache::simple_arity`.
+pub(super) const INLINE_ARITY_MASK: usize = u32::MAX as usize;
+/// Upper bound on sparse inline slots so packed `simple_arity` stays below all
+/// entry-kind sentinels (`SYMBOL_LEAF_ENTRY`, `LEAF_ENTRY`, `GENERATED_ENTRY`,
+/// `PRIMITIVE_ENTRY`, `GENERAL_ENTRY`).
+const MAX_INLINE_SLOTS: usize = 0x3fff_fffe;
 
 #[derive(Clone, Copy)]
 pub(super) enum EntryTarget {
@@ -26,6 +38,45 @@ pub(super) struct EntryCache {
     pub(super) cached: EntryTarget,
 }
 
+impl EntryCache {
+    pub(super) const fn empty() -> Self {
+        Self {
+            world_version: 0,
+            target: Value::UNBOUND,
+            simple_arity: usize::MAX,
+            cached: EntryTarget::None,
+        }
+    }
+    /// The sparse `inline_bodies` slot owned by this site, if any.
+    #[inline]
+    pub(super) fn inline_index(&self) -> Option<usize> {
+        if !matches!(self.cached, EntryTarget::Lowered(_)) || self.simple_arity == usize::MAX {
+            return None;
+        }
+        let encoded = self.simple_arity >> INLINE_SHIFT;
+        encoded.checked_sub(1)
+    }
+    /// Pack a closure's simple arity with its sparse `inline_bodies` index.
+    #[inline]
+    pub(super) fn pack_inline(arity: usize, index: usize) -> usize {
+        debug_assert!(arity <= INLINE_ARITY_MASK && index < MAX_INLINE_SLOTS);
+        ((index + 1) << INLINE_SHIFT) | arity
+    }
+    /// A `Lowered` entry's unwrapped `simple_arity` (stripped of any inline slot).
+    #[inline]
+    pub(super) fn lowered_arity(&self) -> usize {
+        if self.simple_arity == usize::MAX {
+            usize::MAX
+        } else {
+            self.simple_arity & INLINE_ARITY_MASK
+        }
+    }
+    #[inline]
+    fn set_inline_index(&mut self, index: usize) {
+        self.simple_arity = Self::pack_inline(self.simple_arity & INLINE_ARITY_MASK, index);
+    }
+}
+
 // A deliberately narrow expression language, not copied IR. Operands contain
 // only argument indices or immediate scalars, never an untraced heap Value.
 #[derive(Clone, Copy)]
@@ -38,6 +89,8 @@ pub(super) struct InlineBody {
     pub(super) primitive: Option<Primitive>,
     pub(super) left: InlineOperand,
     pub(super) right: InlineOperand,
+    /// Owning call site in `entries`, kept in sync across swap-remove and compaction.
+    pub(super) site: u32,
 }
 
 fn inline_primitive(vm: &Vm, slot: usize, argc: usize, sealed: bool) -> Option<Primitive> {
@@ -83,6 +136,7 @@ pub(super) fn inline_body(vm: &Vm, function: usize) -> Option<InlineBody> {
                     primitive: Some(primitive),
                     left: operands[start]?,
                     right: if argc == 2 { operands[start + 1]? } else { InlineOperand::Immediate(Imm::NIL) },
+                    site: NO_SITE,
                 };
                 result = Some((dst, body));
                 operands[dst] = None;
@@ -90,7 +144,12 @@ pub(super) fn inline_body(vm: &Vm, function: usize) -> Option<InlineBody> {
             Op::Return(src) if index + 1 == f.code.len() => {
                 return match result {
                     Some((reg, body)) => (reg == src).then_some(body),
-                    None => Some(InlineBody { primitive: None, left: operands[src]?, right: InlineOperand::Immediate(Imm::NIL) }),
+                    None => Some(InlineBody {
+                        primitive: None,
+                        left: operands[src]?,
+                        right: InlineOperand::Immediate(Imm::NIL),
+                        site: NO_SITE,
+                    }),
                 };
             }
             _ => return None,
@@ -138,15 +197,65 @@ impl InlineBody {
         }
     }
 }
+/// Release any sparse `InlineBody` owned by SITE, swap-removing the tail entry
+/// and fixing up the moved owner's packed index in `entries`.
+#[inline(never)]
+pub(super) fn clear_inline(
+    entries: &mut [EntryCache],
+    inline_bodies: &mut Vec<Option<InlineBody>>,
+    site: usize,
+) {
+    let Some(idx) = entries[site].inline_index() else {
+        return;
+    };
+    entries[site].simple_arity &= INLINE_ARITY_MASK;
+    let _ = inline_bodies.swap_remove(idx);
+    if let Some(Some(moved)) = inline_bodies.get(idx) {
+        let owner = moved.site as usize;
+        debug_assert_ne!(owner, site, "moved inline body cannot belong to cleared site");
+        debug_assert_eq!(entries[owner].inline_index(), Some(inline_bodies.len()));
+        entries[owner].set_inline_index(idx);
+    }
+}
+/// Store or clear SITE's sparse `InlineBody`, returning the `simple_arity`
+/// word to store in `entries[site]`.
+pub(super) fn set_inline_body(
+    entries: &mut [EntryCache],
+    inline_bodies: &mut Vec<Option<InlineBody>>,
+    site: usize,
+    simple_arity: usize,
+    body: Option<InlineBody>,
+) -> usize {
+    let Some(mut body) = body else {
+        clear_inline(entries, inline_bodies, site);
+        return simple_arity;
+    };
+    if simple_arity > INLINE_ARITY_MASK {
+        clear_inline(entries, inline_bodies, site);
+        return simple_arity;
+    }
+    body.site = code::narrow(site);
+    if let Some(idx) = entries[site].inline_index() {
+        inline_bodies[idx] = Some(body);
+        return EntryCache::pack_inline(simple_arity, idx);
+    }
+    if inline_bodies.len() >= MAX_INLINE_SLOTS {
+        return simple_arity;
+    }
+    let idx = inline_bodies.len();
+    inline_bodies.push(Some(body));
+    EntryCache::pack_inline(simple_arity, idx)
+}
 /// Drop function ID's lowering from CODE, its call sites free for reuse.
-fn drop_lowering(code: &mut [Code], entries: &mut [EntryCache], inline_bodies: &mut [Option<InlineBody>], free_entries: &mut Vec<usize>, id: usize) {
+fn drop_lowering(code: &mut [Code], entries: &mut [EntryCache], inline_bodies: &mut Vec<Option<InlineBody>>, free_entries: &mut Vec<usize>, id: usize) {
     if let Some(code) = code.get_mut(id) {
         for inst in std::mem::replace(code, Code::none()).iter() {
+            if inst.site == NO_SITE {
+                continue;
+            }
             let site = inst.site as usize;
-            inline_bodies[site] = None;
-            entries[site].world_version = 0;
-            entries[site].target = Value::UNBOUND;
-            entries[site].cached = EntryTarget::None;
+            clear_inline(entries, inline_bodies, site);
+            entries[site] = EntryCache::empty();
             free_entries.push(site);
         }
     }
@@ -183,11 +292,13 @@ impl Program {
     /// Whether it holds no lowered code: no instruction, whose handlers are
     /// function pointers, and no entry cache, which points into the code.
     pub(crate) fn holds_nothing(&self) -> bool {
-        self.code.is_empty() && self.entries.is_empty()
+        self.code.is_empty() && self.entries.is_empty() && self.inline_bodies.is_empty()
     }
     #[cfg(test)]
     pub(crate) fn code_is_empty(&self) -> bool {
-        self.code.iter().all(Code::is_none) && self.entries.len() == self.free_entries.len()
+        self.code.iter().all(Code::is_none)
+            && self.entries.len() == self.free_entries.len()
+            && self.inline_bodies.is_empty()
     }
     /// NIL above `dirty`, as idle registers always are; below it, what the
     /// last run left, until the next collection.
@@ -235,12 +346,16 @@ impl Program {
     pub(crate) fn sites(&self) -> usize {
         self.entries.len()
     }
-    /// Make the entry cache of function ID's first instruction name TARGET,
+    /// Make the entry cache of function ID's first call instruction name TARGET,
     /// which no call does when TARGET is a heap entry: whether ID has
-    /// lowered code here.
+    /// lowered code with a call site here.
     #[cfg(test)]
     pub(crate) fn plant_entry(&mut self, id: usize, target: Value) -> bool {
-        let Some(site) = self.code.get(id).and_then(|code| code.first()).map(|inst| inst.site as usize) else { return false };
+        let Some(site) = self.code.get(id).and_then(|code| {
+            code.iter().find_map(|inst| (inst.site != NO_SITE).then_some(inst.site as usize))
+        }) else {
+            return false;
+        };
         self.entries[site].target = target;
         true
     }
@@ -251,10 +366,12 @@ impl Program {
         for (inst, cold) in self.code.get(id).into_iter().flat_map(Code::each) {
             let mut copy = *cold;
             copy.visit_values(&mut |v| value(*v));
-            let entry = self.entries[inst.site as usize];
-            value(entry.target);
-            if let EntryTarget::Lowered(callee) = entry.cached {
-                function(callee);
+            if inst.site != NO_SITE {
+                let entry = self.entries[inst.site as usize];
+                value(entry.target);
+                if let EntryTarget::Lowered(callee) = entry.cached {
+                    function(callee);
+                }
             }
         }
     }
@@ -270,10 +387,12 @@ impl Program {
         for (inst, cold) in code.each() {
             let mut copy = *cold;
             copy.visit_values(&mut |v| values.push(*v));
-            let entry = self.entries[inst.site as usize];
-            values.push(entry.target);
-            if let EntryTarget::Lowered(callee) = entry.cached {
-                functions.push(callee);
+            if inst.site != NO_SITE {
+                let entry = self.entries[inst.site as usize];
+                values.push(entry.target);
+                if let EntryTarget::Lowered(callee) = entry.cached {
+                    functions.push(callee);
+                }
             }
         }
     }
@@ -282,7 +401,9 @@ impl Program {
     pub(crate) fn entered(&self, of: impl Fn(usize) -> bool, mut callee: impl FnMut(usize)) {
         let lowered = self.code.iter().enumerate().filter(|&(id, code)| !code.is_none() && of(id));
         for inst in lowered.flat_map(|(_, code)| code.iter()) {
-            if let EntryTarget::Lowered(function) = self.entries[inst.site as usize].cached {
+            if inst.site != NO_SITE
+                && let EntryTarget::Lowered(function) = self.entries[inst.site as usize].cached
+            {
                 callee(function);
             }
         }
@@ -308,14 +429,22 @@ impl Program {
     /// Renumber the live sites densely, leaving none free.
     pub(super) fn close_sites(&mut self) {
         let old = std::mem::take(&mut self.entries);
-        let old_inline = std::mem::take(&mut self.inline_bodies);
         self.free_entries = Vec::new();
+        let mut live_inlines = 0usize;
         for site in self.code.iter_mut().flat_map(Code::sites_mut) {
             let entry = old[*site as usize];
-            self.inline_bodies.push(old_inline[*site as usize]);
-            *site = code::narrow(self.entries.len());
+            let new_site = code::narrow(self.entries.len());
+            if let Some(idx) = entry.inline_index()
+                && let Some(body) = self.inline_bodies[idx].as_mut()
+            {
+                body.site = new_site;
+                live_inlines += 1;
+            }
+            *site = new_site;
             self.entries.push(entry);
         }
+        debug_assert_eq!(live_inlines, self.inline_bodies.len(), "inline_bodies has unowned slots");
+        self.inline_bodies.shrink_to(self.inline_bodies.len().max(SPARE_SITES));
     }
     pub(crate) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
         visit_code(&mut self.code, visit);
@@ -357,7 +486,7 @@ pub(super) fn lower_function(
     vm: &mut Vm,
     code: &mut Vec<Code>,
     entries: &mut Vec<EntryCache>,
-    inline_bodies: &mut Vec<Option<InlineBody>>,
+    _inline_bodies: &mut [Option<InlineBody>],
     free_entries: &mut Vec<usize>,
     id: usize,
 ) -> Result<()> {
@@ -374,20 +503,15 @@ pub(super) fn lower_function(
                 // Validation installs the typed handlers and wraps a `&rest`
                 // reader (`code::validate`).
                 let mut inst = lower(vm, op);
-                let entry = EntryCache {
-                    world_version: 0,
-                    target: Value::UNBOUND,
-                    simple_arity: usize::MAX,
-                    cached: EntryTarget::None,
-                };
-                if let Some(site) = free_entries.pop() {
-                    entries[site] = entry;
-                    inline_bodies[site] = None;
-                    inst.site = site;
-                } else {
-                    inst.site = entries.len();
-                    entries.push(entry);
-                    inline_bodies.push(None);
+                if code::call_kind(&op) != CallKind::None {
+                    let entry = EntryCache::empty();
+                    if let Some(site) = free_entries.pop() {
+                        entries[site] = entry;
+                        inst.site = site;
+                    } else {
+                        inst.site = entries.len();
+                        entries.push(entry);
+                    }
                 }
                 inst
             }));

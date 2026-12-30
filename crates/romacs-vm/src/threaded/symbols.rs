@@ -1,7 +1,7 @@
 //! Function-cell resolution and the symbol cache for continuation calls.
 use super::{Engine, EntryCache, Value, Vm, fail, prim};
 use super::calls::SYMBOL_LEAF_ENTRY;
-use super::program::EntryTarget;
+use super::program::{EntryTarget, clear_inline};
 
 /// What a `SymbolEntry` remembers for a symbol's cell, without keeping a `Value`.
 #[derive(Clone, Copy, Default)]
@@ -136,7 +136,7 @@ pub(super) fn remember_leaf(e: &mut Engine<'_>, site: usize, symbol: Value, targ
     {
         return None;
     }
-    e.inline_bodies[site] = None;
+    clear_inline(&mut e.entries, &mut e.inline_bodies, site);
     e.entries[site] = EntryCache {
         world_version: e.vm.world_version,
         target: symbol,

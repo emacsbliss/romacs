@@ -5947,6 +5947,10 @@ A regexp matching strings of whitespace.  May be locale-dependent
 Warning: binding this to a different value and using it as default is
 likely to have undesired semantics.")
 
+(declare-function romacs--split-string
+                  "crates/romacs-vm/src/prims/string_ops.rs"
+                  (string &optional separators omit-nulls))
+
 (defun split-string (string &optional separators omit-empty trim)
   "Split STRING into substrings bounded by matches for SEPARATORS.
 
@@ -5977,66 +5981,54 @@ whitespace, use `(split-string STRING split-string-default-separators)'.
 
 Modifies the match data; use `save-match-data' if necessary."
   (declare (important-return-value t))
-  (let* ((keep-empty (and separators (not omit-empty)))
-	 (len (length string))
-         (trim-left-re (and trim (concat "\\`\\(?:" trim "\\)")))
-         (trim-right-re (and trim (concat "\\(?:" trim "\\)\\'")))
-         (sep-re (or separators split-string-default-separators))
-         (acc nil)
-         (next 0)
-         (start 0))
-    (while
-        ;; TODO: The semantics for empty matches are just a copy of
-        ;; the original code and make no sense at all. It's just a
-        ;; consequence of the original implementation, no thought behind it.
-        ;; We should probably error on empty matches, except when
-        ;; sep is "" (which is in use by some code) but in that case
-        ;; we could provide a faster implementation.
-        (let ((sep (string-match sep-re string next)))
-          (and sep
-               (let ((sep-end (match-end 0)))
-                 (when (or keep-empty (< start sep))
-                   ;; TODO: Ideally we'd be able to trim in the
-                   ;; original string and only make a substring after
-                   ;; doing so, but there is no way to bound a regexp
-                   ;; search before a certain offset, nor to anchor it
-                   ;; at the search boundaries.
-                   (let ((item (substring string start sep)))
-                     (if trim
-                         (let* ((item-beg
-                                 (if (string-match trim-left-re item 0)
-                                     (match-end 0)
-                                   0))
-                                (item-len (length item))
-                                (item-end
-                                 (or (string-match-p trim-right-re
-                                                     item item-beg)
-                                     item-len)))
-                           (when (or (> item-beg 0) (< item-end item-len))
-                             (setq item (substring item item-beg item-end)))
-                           (when (or keep-empty (< item-beg item-end))
-                             (push item acc)))
-                       (push item acc))))
-                 ;; This ensures progress in case the match was empty.
-                 (setq next (max (1+ next) sep-end))
-                 (setq start sep-end)
-                 (< start len)))))
-    ;; field after last separator, if any
-    (let ((item (if (= start 0)
-                    string    ; optimization when there is no separator
-                  (substring string start))))
-      (when trim
-        (let* ((item-beg (if (string-match trim-left-re item 0)
-                             (match-end 0)
-                           0))
-               (item-len (length item))
-               (item-end (or (string-match-p trim-right-re item item-beg)
-                             item-len)))
-          (when (or (> item-beg 0) (< item-end item-len))
-            (setq item (substring item item-beg item-end)))))
-      (when (or keep-empty (not (equal item "")))
-        (push item acc)))
-    (nreverse acc)))
+  (if (null trim)
+      (romacs--split-string string separators omit-empty)
+    (let* ((keep-empty (and separators (not omit-empty)))
+	   (len (length string))
+           (trim-left-re (concat "\\`\\(?:" trim "\\)"))
+           (trim-right-re (concat "\\(?:" trim "\\)\\'"))
+           (sep-re (or separators split-string-default-separators))
+           (acc nil)
+           (next 0)
+           (start 0))
+      (while
+          (let ((sep (string-match sep-re string next)))
+            (and sep
+                 (let ((sep-end (match-end 0)))
+                   (when (or keep-empty (< start sep))
+                     (let* ((item (substring string start sep))
+                            (item-beg
+                             (if (string-match trim-left-re item 0)
+                                 (match-end 0)
+                               0))
+                            (item-len (length item))
+                            (item-end
+                             (or (string-match-p trim-right-re
+                                                 item item-beg)
+                                 item-len)))
+                       (when (or (> item-beg 0) (< item-end item-len))
+                         (setq item (substring item item-beg item-end)))
+                       (when (or keep-empty (< item-beg item-end))
+                         (push item acc))))
+                   ;; This ensures progress in case the match was empty.
+                   (setq next (max (1+ next) sep-end))
+                   (setq start sep-end)
+                   (< start len)))))
+      ;; field after last separator, if any
+      (let* ((item (if (= start 0)
+                       string    ; optimization when there is no separator
+                     (substring string start)))
+             (item-beg (if (string-match trim-left-re item 0)
+                           (match-end 0)
+                         0))
+             (item-len (length item))
+             (item-end (or (string-match-p trim-right-re item item-beg)
+                           item-len)))
+        (when (or (> item-beg 0) (< item-end item-len))
+          (setq item (substring item item-beg item-end)))
+        (when (or keep-empty (not (equal item "")))
+          (push item acc)))
+      (nreverse acc))))
 
 (defalias 'string-split #'split-string)
 
@@ -6077,49 +6069,38 @@ The SEPARATOR regexp defaults to \"\\s-+\"."
 
 ;;;; Replacement in strings.
 
+(declare-function romacs--subst-char-in-string
+                  "crates/romacs-vm/src/prims/string_ops.rs"
+                  (fromchar tochar string &optional inplace))
+(declare-function romacs--string-replace
+                  "crates/romacs-vm/src/prims/string_ops.rs"
+                  (from-string to-string in-string))
+(declare-function romacs--replace-regexp-in-string
+                  "crates/romacs-vm/src/prims/string_ops_regexp.rs"
+                  (regexp rep string &optional fixedcase literal subexp start))
+
 (defun subst-char-in-string (fromchar tochar string &optional inplace)
   "Replace FROMCHAR with TOCHAR in STRING each time it occurs.
 Unless optional argument INPLACE is non-nil, return a new string."
-  (if (and (not inplace)
-           (if (multibyte-string-p string)
-               (> (max fromchar tochar) 127)
-             (> tochar 255)))
-      ;; Avoid quadratic behavior from resizing replacement.
-      (let ((res (string-replace (string fromchar) (string tochar) string)))
-        (unless (eq res string)
-          ;; Mend properties broken by the replacement.
-          ;; Not fast, but this case never was.
-          (dolist (p (object-intervals string))
-            (set-text-properties (nth 0 p) (nth 1 p) (nth 2 p) res)))
-        res)
-    (let ((i (length string))
-	  (newstr (if inplace string (copy-sequence string))))
-      (while (plusp i)
-        (setq i (1- i))
-        (if (eq (aref newstr i) fromchar)
-	    (aset newstr i tochar)))
-      newstr)))
+  (romacs--subst-char-in-string fromchar tochar string inplace))
 
 (defun string-replace (from-string to-string in-string)
   "Replace FROM-STRING with TO-STRING in IN-STRING each time it occurs."
   (declare (pure t) (side-effect-free t))
-  (when (equal from-string "")
-    (signal 'wrong-length-argument '(0)))
-  (let ((start 0)
-        (result nil)
-        pos)
-    (while (setq pos (string-search from-string in-string start))
-      (unless (= start pos)
-        (push (substring in-string start pos) result))
-      (push to-string result)
-      (setq start (+ pos (length from-string))))
-    (if (null result)
-        ;; No replacements were done, so just return the original string.
-        in-string
-      ;; Get any remaining bit.
-      (unless (= start (length in-string))
-        (push (substring in-string start) result))
-      (apply #'concat (nreverse result)))))
+  (if (stringp to-string)
+      (romacs--string-replace from-string to-string in-string)
+    (when (equal from-string "")
+      (signal 'wrong-length-argument '(0)))
+    (let ((start 0) (result nil) pos)
+      (while (setq pos (string-search from-string in-string start))
+        (unless (= start pos) (push (substring in-string start pos) result))
+        (push to-string result)
+        (setq start (+ pos (length from-string))))
+      (if (null result)
+          in-string
+        (unless (= start (length in-string))
+          (push (substring in-string start) result))
+        (apply #'concat (nreverse result))))))
 
 (defun replace-regexp-in-string (regexp rep string &optional
 					fixedcase literal subexp start)
@@ -6144,41 +6125,30 @@ and replace a sub-expression, e.g.
   (replace-regexp-in-string \"\\\\(foo\\\\).*\\\\\\='\" \"bar\" \" foo foo\" nil nil 1)
     => \" bar foo\""
   (declare (important-return-value t))
-
-  ;; To avoid excessive consing from multiple matches in long strings,
-  ;; don't just call `replace-match' continually.  Walk down the
-  ;; string looking for matches of REGEXP and building up a (reversed)
-  ;; list MATCHES.  This comprises segments of STRING that weren't
-  ;; matched interspersed with replacements for segments that were.
-  ;; [For a `large' number of replacements it's more efficient to
-  ;; operate in a temporary buffer; we can't tell from the function's
-  ;; args whether to choose the buffer-based implementation, though it
-  ;; might be reasonable to do so for long enough STRING.]
-  (let ((l (length string))
-	(start (or start 0))
-	matches str mb me)
-    (save-match-data
-      (while (and (< start l) (string-match regexp string start))
-	(setq mb (match-beginning 0)
-	      me (match-end 0))
-	;; If we matched the empty string, make sure we advance by one char
-	(when (= me mb) (setq me (min l (1+ mb))))
-	;; Generate a replacement for the matched substring.
-	;; Operate on only the substring to minimize string consing.
-        ;; Translate the match data so that it applies to the matched substring.
-        (match-data--translate (- mb))
-        (setq str (substring string mb me))
-	(setq matches
-	      (cons (replace-match (if (stringp rep)
-				       rep
-				     (funcall rep (match-string 0 str)))
-				   fixedcase literal str subexp)
-		    (cons (substring string start mb) ; unmatched prefix
-			  matches)))
-	(setq start me))
-      ;; Reconstruct a string from the pieces.
-      (setq matches (cons (substring string start l) matches)) ; leftover
-      (apply #'concat (nreverse matches)))))
+  (if (stringp rep)
+      (romacs--replace-regexp-in-string
+       regexp rep string fixedcase literal subexp start)
+    (let ((l (length string))
+	  (start (or start 0))
+	  matches str mb me)
+      (save-match-data
+        (while (and (< start l) (string-match regexp string start))
+	  (setq mb (match-beginning 0)
+	        me (match-end 0))
+	  ;; If we matched the empty string, make sure we advance by one char
+	  (when (= me mb) (setq me (min l (1+ mb))))
+          ;; Translate the match data so that it applies to the matched substring.
+          (match-data--translate (- mb))
+          (setq str (substring string mb me))
+	  (setq matches
+	        (cons (replace-match (funcall rep (match-string 0 str))
+				     fixedcase literal str subexp)
+		      (cons (substring string start mb) ; unmatched prefix
+			    matches)))
+	  (setq start me))
+        ;; Reconstruct a string from the pieces.
+        (setq matches (cons (substring string start l) matches)) ; leftover
+        (apply #'concat (nreverse matches))))))
 
 (defsubst string-equal-ignore-case (string1 string2)
   "Compare STRING1 and STRING2 case-insensitively.
