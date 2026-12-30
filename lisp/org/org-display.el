@@ -15,7 +15,7 @@ A library that has a part in it adds its function as it loads.")
 (defvar-local org-display--hide-markers nil)
 (defvar-local org-display--wraps nil
   "Non-nil when `visual-wrap-prefix-mode' is on because of us.")
-(defvar org-list-full-item-re)
+(defvar org-list-item-mark-re)
 (defvar visual-wrap-line-prefix-function)
 (declare-function org-item-re "org-list" ())
 (declare-function org-display-headings-mark "org-display-headings" (stars))
@@ -83,10 +83,10 @@ That is a heading's marker, an item's bullet and checkbox, or the space a
 line is indented by."
   (let ((case-fold-search nil))
     (cond ((looking-at "\\*+ +") (org-display-headings-mark (match-string 0)))
-          ((and (looking-at-p (org-item-re)) (looking-at org-list-full-item-re))
-           ;; The words of a described term are its text.  A quotation's box
-           ;; moves all its rows in alike, and is no part of the mark.
-           (org-display--bare-text (buffer-substring (point) (or (match-beginning 4) (match-end 0)))))
+          ((and (looking-at-p (org-item-re)) (looking-at org-list-item-mark-re))
+           ;; A quotation's box moves all its rows in alike, and is no part
+           ;; of the mark.
+           (org-display--bare-text (buffer-substring (point) (match-end 0))))
           ((looking-at "[ \t]+") (match-string 0)))))
 
 (defun org-display--wrap (on)

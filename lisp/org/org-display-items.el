@@ -258,7 +258,7 @@ gets a warning surface.  Other custom faces keep a neutral surface."
 
 (defun org-display-items--list (wbeg wend)
   "Style a checkbox and/or unordered bullet at point within WBEG..WEND."
-  (when (looking-at org-list-full-item-re)
+  (when (looking-at org-list-item-mark-re)
     (let* ((beg (match-beginning 1))
            (char (char-after beg))
            (box (match-beginning 3))
