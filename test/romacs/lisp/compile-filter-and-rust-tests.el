@@ -47,9 +47,11 @@
 
 (ert-deftest compile-status-describes-the-result ()
   (dolist (case '((compilation-mode exit 0 "success")
-                  (compilation-mode exit 2 "failed")
+                  (compilation-mode exit 2 "failed · exit 2")
                   (compilation-mode exit 0 "success · 1 warning" 0 1)
-                  (compilation-mode signal 9 "killed")
+                  (compilation-mode signal 9 "killed · SIGKILL")
+                  (compilation-mode signal 15 "killed · SIGTERM")
+                  (compilation-mode signal 99 "killed · signal 99")
                   (compilation-mode exit 1 "failed · 1 error · 2 warnings" 1 2)
                   (grep-mode exit 0 "4 matches" 4)
                   (grep-mode exit 1 "no matches")
