@@ -64,11 +64,14 @@
 (declare-function gnosis-review-snapshot "gnosis-review" (&optional buffer))
 (declare-function gnosis-review-state-database "gnosis-review" (state))
 (defvar gnosis-review-buffer-name)
+(defvar gnosis-review--display-buffer)
 
 (defun gnosis-card-question ()
   "The unanswered card in this collection, if a review is presenting one."
   (when-let* (((featurep 'gnosis-review))
-              (buffer (get-buffer gnosis-review-buffer-name))
+              (buffer (if (buffer-live-p gnosis-review--display-buffer)
+                          gnosis-review--display-buffer
+                        (get-buffer gnosis-review-buffer-name)))
               (state (buffer-local-value 'gnosis-review--state buffer))
               ((eq gnosis-db (gnosis-review-state-database state)))
               (snapshot (gnosis-review-snapshot buffer))

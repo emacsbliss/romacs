@@ -115,10 +115,11 @@
 
 (defun romacs-link-library-keys (id &optional file)
   "Index keys naming Library ID and its document FILE, if any."
-  (let ((path (or file (and (featurep 'library) (plist-get (library-item id) :path)))))
-    (cons (romacs-link-key "library" id)
-          (when (and path (file-name-absolute-p path) (not (directory-name-p path)))
-            (list (romacs-link-key "gnosis-lecture" path))))))
+  (let ((catalog (and (featurep 'library) (plist-get (library-item id) :path))) keys)
+    (dolist (path (list file catalog))
+      (when (and path (file-name-absolute-p path) (not (directory-name-p path)))
+        (push (romacs-link-key "gnosis-lecture" (expand-file-name path)) keys)))
+    (cons (romacs-link-key "library" id) (delete-dups keys))))
 
 (defun romacs-link-lecture (path)
   "Decode lecture PATH into (FILE PAGE), or nil for an invalid citation."

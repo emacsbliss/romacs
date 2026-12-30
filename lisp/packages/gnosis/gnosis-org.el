@@ -118,7 +118,7 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
                                (org-element-property :end property)))
 
 (defun gnosis-org-bracket-position (key begin end)
-  "Return the first bracket citation of KEY from BEGIN to END."
+  "Return (START . LABEL) for the first bracket citation of KEY from BEGIN to END."
   (save-excursion
     (goto-char begin)
     (catch 'found
@@ -126,10 +126,10 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
         (when (save-match-data
                 (member (romacs-link-destination (gnosis-org--raw-link (match-string-no-properties 1)))
                         (ensure-list key)))
-          (throw 'found (or (match-beginning 2) (match-beginning 1))))))))
+          (throw 'found (cons (match-beginning 0) (or (match-beginning 2) (match-beginning 1)))))))))
 
 (defun gnosis-org-link-position (source key)
-  "Return the first position in node SOURCE linking to index KEY."
+  "Return (START . LABEL) of the first link in SOURCE to index KEY."
   (let* ((ast (org-element-parse-buffer))
          (root (gnosis-org--root-id ast)))
     (org-element-map ast '(link node-property)
@@ -138,8 +138,8 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
                    (equal source (gnosis-org--enclosing-id element root)))
           (if (eq (org-element-type element) 'node-property)
               (gnosis-org--property-link-position element key)
-            (or (org-element-property :contents-begin element)
-                (org-element-property :begin element)))))
+            (let ((start (org-element-property :begin element)))
+              (cons start (or (org-element-property :contents-begin element) start))))))
       nil t)))
 
 (defun gnosis-org-collect-id-links (&optional parsed-data)

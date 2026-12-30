@@ -143,7 +143,7 @@
                 (let* ((display (funcall prop 'group-function))
                        (first (concat (funcall display "Ήχος" t) line))
                        (second (concat (funcall display "Ήχος:Θόρυβος" t) other)))
-                  (should (= (string-search "…" first) (string-search "in heading" second)
+                  (should (= (string-search "…" first) (string-search "heading" second)
                              (+ 2 (string-width "Ήχος › Θόρυβος")))))
                 (should-not (string-search "Θόρυβος" other))
                 (should (string-search "property · the echo" (funcall annotate "Δάσος")))
@@ -197,7 +197,7 @@
              (text (format "[[gnosis-lecture:3:%s][Lecture]]" buffer-file-name))
              (gnosis-nodes-completing-read-func
               (lambda (_ choices)
-                (should (equal (sort choices #'string<) '("Both" "Page")))
+                (should (equal (sort choices #'string<) '("Alias" "Both" "Page")))
                 (let ((line (funcall (plist-get completion-extra-properties :annotation-function) "Page")))
                   (should (string-search "Lecture" line)))
                 (throw 'read t))))
@@ -207,6 +207,13 @@
         (gnosis-add-thema-fields "basic" "Page" nil '("One") text nil 0 (list lecture) nil 80)
         (gnosis-add-thema-fields "basic" "Both" nil '("Two") (concat text " [[library:book][Book]]")
                                  nil 0 (list lecture "library:book") nil 81)
+        (with-temp-file buffer-file-name (insert "PDF"))
+        (setq-local library--item (cons "book" buffer-file-name))
+        (let ((alias (expand-file-name "alias.pdf" gnosis-dir)))
+          (make-symbolic-link buffer-file-name alias)
+          (setq buffer-file-name alias)
+          (gnosis-add-thema-fields "basic" "Alias" nil '("Three") (format "[[gnosis-lecture:4:%s]]" alias)
+                                   nil 0 (list (concat "gnosis-lecture:" alias)) nil 82))
         (should (catch 'read (romacs-link-backlinks) nil))
         (should (equal (sort (plist-get (gnosis-source-backlinks "book") :themata) #'<) '(80 81)))))))
 
@@ -243,8 +250,10 @@
     (should (equal (cadar (gnosis-backlinks--rows "city")) "Secret Athens"))
     (save-window-excursion
       (with-current-buffer (gnosis-review--setup-buffer '(77))
+        (rename-buffer "*renamed review*" t)
         (unwind-protect
-            (let* ((gnosis-review--running (gnosis-review-state-session-id gnosis-review--state))
+            (let* ((gnosis-review--display-buffer (current-buffer))
+                   (gnosis-review--running (gnosis-review-state-session-id gnosis-review--state))
                    (row (car (gnosis-backlinks--rows "city"))))
               (should (equal (cadr row) "Card in review"))
               (should (string-empty-p (gnosis-backlinks--excerpt row "city")))
@@ -278,6 +287,52 @@
       (with-temp-file (expand-file-name "long.org" gnosis-dir)
         (insert (make-string 200000 ?x)))
       (should (string-empty-p (gnosis-backlinks--excerpt row "dest"))))))
+
+(ert-deftest gnosis-link-backlinks-display-a-long-lecture-citation ()
+  (gnosis-test-with-db
+    (let* ((file (concat "/tmp/" (make-string 80 ?α) ".pdf"))
+           (key (concat "gnosis-lecture:" file))
+           (link (format "[[gnosis-lecture:1:%s][Notes]]" (url-hexify-string file))))
+      (gnosis-add-thema-fields "basic" (concat "{{c1::Read}} (" link ").")
+                               nil '("Yes") "" nil 0 (list key) nil 89)
+      (let ((row (car (gnosis-backlinks--rows key))))
+        (should (equal (gnosis-backlinks--excerpt row key) "Read (Notes)."))
+        (should (equal (gnosis-backlinks--excerpt row key 9) "…(Notes)."))))))
+
+(ert-deftest gnosis-link-backlinks-keep-heading-colons-and-matches ()
+  (gnosis-test-with-db
+    (let* ((gnosis-nodes-dir gnosis-dir)
+           (gnosis-nodes-completing-read-func
+            (lambda (_ choices)
+              (let* ((meta (completion-metadata "" choices nil))
+                     (sorter (completion-metadata-get meta 'display-sort-function))
+                     (group (completion-metadata-get meta 'group-function))
+                     (names (funcall sorter choices))
+                     (name (copy-sequence (car names))))
+                (should (equal (cdr names) '("Physics: waves:Part 1: Overview:Note 10")))
+                (put-text-property 0 (length name) 'face 'completions-common-part name)
+                (let ((shown (string-trim-right (funcall group name t))))
+                  (should (string-suffix-p " › Note 2" shown))
+                  (should (memq 'completions-common-part (ensure-list (get-text-property 0 'face shown))))
+                  (should (memq 'romacs-ui-muted (ensure-list (get-text-property 0 'face shown)))))
+                (throw 'read t)))))
+      (with-temp-file (expand-file-name "waves.org" gnosis-dir)
+        (insert ":PROPERTIES:\n:ID: waves\n:END:\n#+title: Physics: waves\n"
+                "* Part 1: Overview\n:PROPERTIES:\n:ID: overview\n:END:\n"
+                "** Note 10\n:PROPERTIES:\n:ID: ten\n:END:\n[[id:dest]]\n"
+                "** Note 2\n:PROPERTIES:\n:ID: two\n:END:\n[[id:dest]]\n"))
+      (should (catch 'read (gnosis-backlinks "dest") nil))
+      (let* ((row (car (gnosis-backlinks--rows "dest")))
+             (name (copy-sequence (cadr row))))
+        (should (string-prefix-p "Physics: waves › Part 1: Overview › Note "
+                                 (gnosis-backlinks--title name row 60)))
+        (should (string-prefix-p "Note " (gnosis-backlinks--title name row 10)))
+        (let ((at (string-search "Overview" name)))
+          (put-text-property at (+ at 8) 'face 'romacs-complete-match name))
+        (let* ((shown (gnosis-backlinks--title name row 24))
+               (match (string-search "Overview" shown)))
+          (should match)
+          (should (memq 'romacs-complete-match (ensure-list (get-text-property match 'face shown)))))))))
 
 (provide 'gnosis-test-link-here)
 ;;; gnosis-test-link-here.el ends here
