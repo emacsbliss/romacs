@@ -86,6 +86,31 @@
     (dolist (keys '(("/" "s") ("C-/" "C-_") ("C-c /" "C-c ]") ("RET" "C-/")))
       (should (equal (keymap-popup--display-key (keymap-popup-alias-key keys)) (car keys))))))
 
+(ert-deftest romacs-mode-menu-leads-with-the-header-key ()
+  (require 'proced)
+  (with-temp-buffer
+    (proced-mode)
+    (use-local-map (copy-keymap (current-local-map)))
+    (dolist (key '("m" "z"))
+      (unless (equal key "m")
+        (keymap-unset (current-local-map) "m")
+        (keymap-set (current-local-map) key #'proced-mark))
+      (should (string-search (concat key " mark") (romacs-view-keys--header)))
+      (dolist (map (list (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major))
+                         (romacs-mode-menu--fallback-keymap)))
+        (let* ((rows (keymap-popup--collect-descriptions map))
+               (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
+          (should (string-search (concat key " / d  Mark") text)))))))
+
+(ert-deftest romacs-mode-menu-prefix-shows-live-quit-key ()
+  (with-temp-buffer
+    (use-local-map (define-keymap "<f8>" #'keyboard-quit))
+    (should (string-search "C-g  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))
+    (local-set-key (kbd "C-x C-g") #'ignore)
+    (should (string-search "<f8>  cancel" (romacs-mode-menu--prefix-header [24] nil 40)))
+    (local-set-key (kbd "C-g") #'ignore)
+    (should (string-search "<f8>  cancel" (romacs-mode-menu--prefix-header [3] nil 40)))))
+
 (ert-deftest romacs-mode-menu-bookmark-aliases ()
   "Keep the shortest aliases on screen and every binding on the map."
   (require 'bookmark)
@@ -277,7 +302,7 @@
     (should (= (length pages) 1))
     (should-not (string-search "C-h more" text))
     (should-not (string-search "C-h next" text))
-    (should (string-search "Dismiss" text))))
+    (should (string-search "C-g  cancel" text))))
 
 (ert-deftest romacs-mode-menu-restores-raw-global-menu-item-filter ()
   (let ((was-on romacs-mode-menu-mode)

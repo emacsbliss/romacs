@@ -1471,14 +1471,12 @@ the continuation glyph (`window-max-chars-per-line')."
 shadows."
   (let ((exit (keymap-popup--active-get buf :exit-key)))
     (and exit (not (eq (car (keymap-popup--key-events exit)) ?\C-u))
-         (if (equal exit "C-g") "ESC" (substring-no-properties exit)))))
+         (substring-no-properties exit))))
 
 (defun keymap-popup--exit-hint (buf)
-  "BUF's exit key and what it does, `KEY  Dismiss' (`Back' in a submenu)."
+  "BUF's exit key and what it does, `KEY  cancel' (`Back' in a submenu)."
   (when-let* ((exit (keymap-popup--exit-key buf)))
-    (concat (propertize exit 'face 'keymap-popup-key) "  "
-            (propertize (if (keymap-popup--session-get buf :stack) "Back" "Dismiss")
-                        'face (if (facep 'romacs-popup-also) 'romacs-popup-also 'shadow)))))
+    (keymap-popup-exit-hint exit (keymap-popup--session-get buf :stack))))
 
 (defun keymap-popup--footer (buf page pages columns &optional exit-shown)
   "BUF's footer line: its exit key and what it does, unless EXIT-SHOWN
