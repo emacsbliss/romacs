@@ -256,6 +256,7 @@ const GETTERS: &[(&str, Getter)] = &[
     ("named_child_count", |v| v.node.named_child_count().to_string()),
     ("descendant_count", |v| v.node.descendant_count().to_string()),
     ("cursor_field", |v| format!("{:?}", v.field)),
+    ("field_name", |v| format!("{:?}", v.field.1)),
     ("field_name_for_child", |v| {
         let blank = v.plant == "field-name";
         indexed(v, v.node.child_count(), |i| format!("{:?}", v.node.field_name_for_child(i).filter(|_| !blank)))
