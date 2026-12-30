@@ -6,6 +6,12 @@
 (require 'romacs-complete)
 (require 'romacs-fzf)
 
+(ert-deftest romacs-complete-cut-stays-in-the-row ()
+  (let* ((rows '(nil (0 "Air" "" "Standing waves in a column of air")))
+         (line (nth 2 (romacs-complete--arrange-candidates rows 1 0 20 nil nil))))
+    (should (string-suffix-p " …\n" line))
+    (should (<= (string-width (string-trim-right line)) 20))))
+
 (defvar buffer-name-history)
 
 (ert-deftest romacs-complete-help-sees-new-definitions ()

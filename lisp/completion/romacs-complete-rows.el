@@ -208,39 +208,41 @@ only at their ends, so one wider than ROOM columns is cut in its middle."
 (defun romacs-complete--format-candidate (cand prefix suffix index width selected indent hint file &optional column)
   "Format CAND with PREFIX and SUFFIX at INDEX, fitting multiline text to WIDTH.
 INDENT gives a boxed row its padding.  HINT is (KEY . UNIT)."
-  ;; A kill can have a display string on each newline.
-  (when (string-search "\n" cand)
-    (setq cand (romacs-complete--truncate-multiline cand width)))
-  (setq cand (romacs-complete--display-string cand)
-        prefix (romacs-complete--display-string (or prefix ""))
-        suffix (romacs-complete--display-string (or suffix "")))
-  (when (and column (> (string-width prefix) column))
-    (setq prefix (concat (romacs-truncate (string-trim-right prefix) (max 0 (- column 2)) ?\s) "  ")))
-  (let ((room (max 1 (- width (or indent 0) (string-width prefix)))))
-    ;; File rows share the space with attributes.  Other annotations give
-    ;; way to the name and are clipped at the right edge.
-    (setq cand (if file
-                   (romacs-complete--file-text cand (max 1 (/ room 2) (- room (string-width suffix))))
-                 (romacs-truncate-middle cand room))))
-  (setq cand (concat prefix cand))
-  (when (and column (not (string-empty-p suffix))
-             (or (> (length suffix) 1) (string-match-p "[[:alnum:]]" suffix)))
-    (setq suffix (romacs-complete--note suffix column (string-width cand) (- width (or indent 0)))))
-  (setq cand (concat cand suffix))
-  (when indent (setq cand (concat (make-string indent ?\s) cand)))
-  ;; In a field, where RET keeps what is typed, the row has the key that takes it.
-  (when (and hint (= index (max 0 selected)))
-    (setq cand (concat cand (romacs-complete--key-mark cand width hint))))
-  (setq cand (concat cand "\n"))
-  (when (or (eql index selected) (and (= index 0) indent (eql selected -1)))
-    ;; On a box in a field: the ground of its text would reach over the room there.
-    ;; Fields outline a choice.  Cards and panels fill the selected line.
-    (if (and indent hint)
-        (setq cand (romacs-ui-block cand :id 'current :face 'romacs-complete-current :radius 7 :edge (= index selected)))
-      (add-face-text-property 0 (length cand) 'romacs-complete-current 'append cand)))
-  ;; The row a click is on (`romacs-complete-mouse-press').
-  (put-text-property 0 (length cand) 'romacs-complete-index index cand)
-  cand)
+  (let ((truncate-string-ellipsis " …"))
+    ;; A kill can have a display string on each newline.
+    (when (string-search "\n" cand)
+      (setq cand (romacs-complete--truncate-multiline cand width)))
+    (setq cand (romacs-complete--display-string cand)
+          prefix (romacs-complete--display-string (or prefix ""))
+          suffix (romacs-complete--display-string (or suffix "")))
+    (when (and column (> (string-width prefix) column))
+      (setq prefix (concat (romacs-truncate (string-trim-right prefix) (max 0 (- column 2)) ?\s) "  ")))
+    (let ((room (max 1 (- width (or indent 0) (string-width prefix)))))
+      ;; File rows share the space with attributes.  Other annotations give
+      ;; way to the name and are clipped at the right edge.
+      (setq cand (if file
+                     (romacs-complete--file-text cand (max 1 (/ room 2) (- room (string-width suffix))))
+                   (romacs-truncate-middle cand room))))
+    (setq cand (concat prefix cand))
+    (when (and column (not (string-empty-p suffix))
+               (or (> (length suffix) 1) (string-match-p "[[:alnum:]]" suffix)))
+      (setq suffix (romacs-complete--note suffix column (string-width cand) (- width (or indent 0)))))
+    (setq cand (concat cand suffix))
+    (when file (setq cand (romacs-truncate cand (- width (or indent 0)))))
+    (when indent (setq cand (concat (make-string indent ?\s) cand)))
+    ;; In a field, where RET keeps what is typed, the row has the key that takes it.
+    (when (and hint (= index (max 0 selected)))
+      (setq cand (concat cand (romacs-complete--key-mark cand width hint))))
+    (setq cand (concat cand "\n"))
+    (when (or (eql index selected) (and (= index 0) indent (eql selected -1)))
+      ;; On a box in a field: the ground of its text would reach over the room there.
+      ;; Fields outline a choice.  Cards and panels fill the selected line.
+      (if (and indent hint)
+          (setq cand (romacs-ui-block cand :id 'current :face 'romacs-complete-current :radius 7 :edge (= index selected)))
+        (add-face-text-property 0 (length cand) 'romacs-complete-current 'append cand)))
+    ;; The row a click is on (`romacs-complete-mouse-press').
+    (put-text-property 0 (length cand) 'romacs-complete-index index cand)
+    cand))
 
 (defun romacs-complete--prepare-rows (start count)
   "In the source buffer, decorate COUNT candidates from START.
