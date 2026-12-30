@@ -489,6 +489,11 @@ than it needs where its parent ends: the input is never what is cut."
 less the layer's borders."
   (- (frame-text-width (frame-parent frame)) (* 2 (or (frame-parameter frame 'child-frame-border-width) 0))))
 
+(defun romacs-complete--prompt-box (widest room column)
+  "The pixels, up to ROOM, of a layer with a prompt alone, WIDEST at most.
+Two COLUMNs are spare: the continuation glyph's and the cursor's."
+  (max (romacs-complete--panel-width room column) (min room (+ widest (* 2 column)))))
+
 (defun romacs-complete--measure-prompt (buffer column room)
   "The widest line of BUFFER's text (its prompt and input) as painted, in
 pixels, COLUMN-pixel characters, at most ROOM: each line with its own
@@ -667,13 +672,10 @@ its input stays put.  At `bottom' grow upward from the mode line."
          (mini (window-pixel-height (minibuffer-window root)))
          (room (- (frame-text-width root) (* 2 border)))
          (normal (romacs-complete--panel-width room cw))
-         ;; A prompt with no candidates under it (read-from-minibuffer's
-         ;; menus: notmuch-jump, read-multiple-choice, a long y-or-n-p) was
-         ;; laid out for a minibuffer as wide as the frame, as GNU's is: the
-         ;; layer widens to its widest line, two columns spare (the
-         ;; continuation glyph's and the cursor's), up to the room.
+         ;; A prompt with no candidates (notmuch-jump, a long y-or-n-p) was
+         ;; laid out for a minibuffer as wide as the frame, as GNU's is.
          (prompt (and (= rows 0) romacs-complete--prompt-width))
-         (width (if (and prompt (> (+ prompt (* 2 cw)) normal)) (min room (+ prompt (* 2 cw))) normal))
+         (width (if prompt (romacs-complete--prompt-box prompt room cw) normal))
          (height (+ (* rows ch) mini)))
     ;; Centred on the frame: child frames are placed from its native
     ;; origin, outside the internal border round the windows.
