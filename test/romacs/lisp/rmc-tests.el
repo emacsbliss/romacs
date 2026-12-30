@@ -20,6 +20,9 @@
   "The rows a card has room for under a question at the frame's top.
 A batch frame, 25 rows of a pixel, has none.")
 
+(defvar rmc-tests--card-columns 60
+  "The columns of a card's window, which a batch frame has not.")
+
 (defun rmc-tests--cards ()
   "The texts of the cards that show."
   (mapcar (lambda (layer) (with-current-buffer (plist-get layer :buffer) (buffer-string)))
@@ -53,7 +56,7 @@ What is hidden is not in it, the strings are."
   "Type KEYS at QUESTION, the arguments of `read-multiple-choice'.
 Return (ANSWER BEFORE DURING AFTER), the last three `rmc-tests--state':
 DURING those at each <f8>, the oldest first."
-  (let ((map (make-sparse-keymap)) (old (current-global-map)) answer before during)
+  (let ((map (make-sparse-keymap)) (old (current-global-map)) (body (symbol-function 'window-body-width)) answer before during)
     (set-keymap-parent map old)
     (define-key map [f7] (lambda () (interactive)
                            (setq answer (condition-case nil (apply #'read-multiple-choice question) (quit 'quit)))))
@@ -63,6 +66,9 @@ DURING those at each <f8>, the oldest first."
       (split-window-right)
       (setq before (rmc-tests--state))
       (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'window-body-width)
+                 (lambda (&optional window how)
+                   (if (and window (buffer-local-value 'rmc--card (window-buffer window))) rmc-tests--card-columns (funcall body window how))))
                 ((symbol-function 'frame-creation-function) #'romacs--create-frame)
                 ((symbol-function 'romacs-chrome-bottom)
                  (lambda (&rest _) (+ (romacs-chrome-top) rmc--card-gap rmc--card-air romacs-layer-margin (* 2 romacs-layer--toast-padding) rmc-tests--rows))))
@@ -338,8 +344,8 @@ too, where one row holds the names."
                             (string-search (concat (key-description (vector (car choice))) (if (>= columns 60) (concat " " (cadr choice)) "")) told)))))))))))
 
 (ert-deftest rmc-refused-key-is-explained-on-its-card ()
-  "Where a full row has room for the mark alone, after its keys, the card's last
-row ends in the words, until the help turns."
+  "Where the keys leave no room for the words, the card's last row ends in the
+mark and them, in one piece, until the help turns."
   (let ((map (current-global-map)) said)
     (define-key map [f9] (lambda () (interactive)
                            (let ((card (seq-find (lambda (b) (buffer-local-value 'rmc--card b)) (buffer-list))))
@@ -352,8 +358,37 @@ row ends in the words, until the help turns."
           (let ((rmc-tests--rows 2))
             (rmc-tests--ask [?? f9 ?z f9 ?z f9 ?? f9 ?n] "Which?" '((?a "all") (?n "none")) "1\n2\n3")))
       (define-key map [f9] nil))
-    (let ((full "Which? |a all · n none") (mark (concat " " (romacs-icon 'agent-failed))))
-      (should (equal (reverse said) `((,full "") (,(concat full mark) " not a choice") (,(concat full mark) " not a choice") (,full "")))))))
+    (let ((full "Which? |a all · n none") (refusal (concat " " (romacs-icon 'agent-failed) " not a choice")))
+      (should (equal (reverse said) `((,full "") (,full ,refusal) (,full ,refusal) (,full "")))))))
+
+;; Red when a card's foot too short for the words cuts them, or an older refusal stays there.
+(ert-deftest rmc-refusal-is-said-once-and-whole ()
+  (let ((map (current-global-map)) (rmc-tests--card-columns 60) said)
+    (define-key map [f9] (lambda () (interactive)
+                           (let ((card (seq-find (lambda (b) (buffer-local-value 'rmc--card b)) (buffer-list))))
+                             (push (cons (rmc-tests--plain (rmc-tests--shown))
+                                         (with-current-buffer card
+                                           (mapconcat (lambda (over) (or (overlay-get over 'after-string) "")) (overlays-in (point-min) (point-max)))))
+                                   said))))
+    (define-key map [f10] (lambda () (interactive) (setq rmc-tests--card-columns 27)))
+    (define-key map [f11] (lambda () (interactive) (insert "draft")))
+    (define-key map [f12] (lambda () (interactive) (delete-minibuffer-contents)))
+    (unwind-protect
+        (cl-flet ((ask (columns keys)
+                    (setq said nil)
+                    (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) (cons columns 30))))
+                      (let ((rmc-tests--rows 2)) (rmc-tests--ask keys "Which?" '((?a "all") (?n "none")) "1\n2\n3")))
+                    (reverse said)))
+          (pcase (ask 28 [?? ?z f9 f10 ?z f9 ?n])
+            (`((,wide . ,foot) (,narrow . ,none))
+             (should-not (string-search "\u2717" wide)) (should (string-search "not a choice" foot))
+             (should (equal narrow (concat wide " " (romacs-icon 'agent-failed)))) (should (equal none ""))))
+          (setq rmc-tests--card-columns 60)
+          (pcase (ask 41 [?? f11 ?z f9 f12 ?z f9 ?n])
+            (`((,_ . ,foot) (,alone . ,none))
+             (should (string-search "not a choice" foot))
+             (should (string-suffix-p "not a choice" alone)) (should (equal none "")))))
+      (dolist (key '([f9] [f10] [f11] [f12])) (define-key map key nil)))))
 
 (ert-deftest rmc-card-page-ends-between-choices ()
   "A choice and what it does are on one page, and no row is left out."
@@ -364,13 +399,13 @@ row ends in the words, until the help turns."
              for rows = (rmc--card-rows (rmc--choice-lines choices columns) columns)
              do (dolist (most '(4 5 6))
                   (let ((pages (rmc--card-pages rows most)))
-                    (should (equal (seq-uniq (apply #'append pages) #'equal) (seq-uniq rows #'equal)))
+                    (should (equal (apply #'append pages) rows))
                     (dolist (page pages)
                       (should (<= (length page) most))
                       (should (seq-some (lambda (head) (string-prefix-p head (car page))) heads))))))
     ;; One longer than a page goes on over its end.
     (let ((rows (rmc--card-rows (rmc--choice-lines (list (nth 1 choices)) 24) 24)))
-      (should (equal (seq-uniq (apply #'append (rmc--card-pages rows 2)) #'eq) rows)))))
+      (should (equal (apply #'append (rmc--card-pages rows 2)) rows)))))
 
 (ert-deftest rmc-question-too-long-gives-up-its-middle ()
   "Every key stands after a question no room holds, in a toast and in the
@@ -498,24 +533,22 @@ without, and in a wide one again the names are back."
 (ert-deftest rmc-card-pages-have-no-empty-edge ()
   (should (equal (rmc--card-pages '("" "a" "" "b" "c" "" "" "d" "e" "") 3)
                  '(("a" "" "b") ("c") ("d" "e"))))
-  (should (equal (rmc--card-pages '("a" "b" "c" "d" "e") 3) '(("a" "b" "c") ("c" "d" "e"))))
+  (should (equal (rmc--card-pages '("a" "b" "c" "d" "e") 3) '(("a" "b" "c") ("d" "e"))))
   (should (equal (rmc--card-pages '("a" "" "") 2) '(("a")))))
 
 (ert-deftest rmc-disabled-command-says-what-it-does ()
-  "Then why it is disabled, then what was typed.  The question has the answers."
+  "Then why it is disabled.  The question has the answers."
   (let ((map (current-global-map)) card asked)
     (define-key map [f9] (lambda () (interactive)
-                           (disabled-command-function 'narrow-to-region (kbd "C-x n n"))))
+                           (disabled-command-function 'narrow-to-region)))
     (define-key map [f10] (lambda () (interactive)
                             (setq card (car (rmc-tests--cards)) asked (rmc-tests--plain (rmc-tests--shown)))))
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(80 . 30))))
           (rmc-tests--ask [f9 f10 ?n ?a] "Outer?" rmc-tests--choices))
       (define-key map [f9] nil) (define-key map [f10] nil))
-    (should (equal asked "narrow-to-region is disabled. Use it? |\nn no · y always · SPC once · ! all commands"))
-    (should (string-match-p "\\`Restrict editing[^\0]*\n\nIt is disabled because[^\0]*\n\nC-x n n runs narrow-to-region\\.\\'" card)))
-  ;; The question named it already.
-  (should (string-suffix-p "confuses new users." (disabled-command--help 'narrow-to-region (kbd "M-x n a r RET")))))
+    (should (equal asked "narrow-to-region is disabled. Use it? |\nn no · y always · SPC once · ! enable all this session"))
+    (should (string-match-p "\\`Restrict editing[^\0]*\n\nIt is disabled because it often confuses new users\\.\\'" card))))
 
 (ert-deftest rmc-cursor-stands-by-the-question-in-every-form ()
   "Whatever a card leaves to say, a key refused or not, and where the question is

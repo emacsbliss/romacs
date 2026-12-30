@@ -129,20 +129,14 @@ Only one of more rows than a page has goes on over a page's end."
 
 (defun rmc--card-pages (rows most &optional first)
   "ROWS in pages of at most MOST, none with an empty row at its top or end.
-The first has at most FIRST, or MOST.  The last is a full one, which can begin
-with rows of the page before, but not inside a choice."
+The first has at most FIRST, or MOST.  No row is on two pages."
   (let* ((blank (lambda (row) (string-blank-p row)))
          (trim (lambda (rows) (nreverse (seq-drop-while blank (reverse (seq-drop-while blank rows))))))
-         (rows (funcall trim rows)) (all rows) (room (or first most)) pages)
+         (rows (funcall trim rows)) (room (or first most)) pages)
     (while (length> rows room)
       (let ((take (rmc--card-break rows room)))
         (push (funcall trim (take take rows)) pages)
         (setq rows (seq-drop-while blank (nthcdr take rows)) room most)))
-    (when pages
-      (let ((start (- (length all) most)) (least (- (length all) (length rows))))
-        ;; Where a page of all before START would end between choices.
-        (while (and (< start least) (/= start (rmc--card-break all start))) (cl-incf start))
-        (setq rows (funcall trim (nthcdr start all)))))
     (nreverse (cons rows pages))))
 
 (defun rmc--card-tells-p (rows page)
@@ -370,7 +364,9 @@ SAY, as in `rmc--card', is called when the room of the question changes too."
          (show (lambda (&optional turn)
                  (if (memq turn '(again refused))
                      (progn (when (and aside (buffer-live-p buffer)) (rmc--draw-card buffer))
-                            (when (eq turn 'refused) (rmc--refuse-in-card (funcall say nil t) (and (funcall stands) buffer))))
+                            (when (eq turn 'refused)
+                              (let ((card (and (funcall stands) buffer)))
+                                (rmc--refuse-in-card (funcall say nil (if (rmc--card-foot card) 'foot t)) card))))
                    (if (not (rmc--card-p)) (message "%s" (string-join (rmc--help-lines help 80) "\n"))
                      (unless (buffer-live-p buffer) (setq buffer (generate-new-buffer name)))
                      (rmc--show-card buffer help (rmc--help-key choices) say turn)))
@@ -452,26 +448,34 @@ Once the question shows SAY lays it out, and AT-ONCE the help shows by it."
 
 (defun rmc--refuse (question refused &optional typed)
   "QUESTION, as `rmc--question' has it, without the room at its end.
-If REFUSED it ends in a mark, and in what that means if the room beside TYPED,
-an answer's text, holds it."
+If REFUSED it ends in a mark and what that means, if the room beside TYPED, an
+answer's text, holds both.  Else in the mark alone, or in neither if REFUSED is
+`foot': a card has them."
   (let* ((end (max (1+ (rmc--cursor question)) (length (string-trim-right question " +"))))
          (room (- (length question) end (string-width (or typed "")))))
     (concat (substring question 0 end)
-            (and refused (concat (and (> end (1+ (rmc--cursor question))) " ") (romacs-icon 'agent-failed '(:inherit warning :weight normal))
-                                 (and (>= room rmc--refusal-room) (concat " " rmc--refusal)))))))
+            (and refused (or (>= room rmc--refusal-room) (not (eq refused 'foot)))
+                 (concat (and (> end (1+ (rmc--cursor question))) " ")
+                         (if (>= room rmc--refusal-room) (rmc--refusal-said) (rmc--refusal-mark)))))))
+
+(defun rmc--refusal-mark () "The mark of a refused key." (romacs-icon 'agent-failed '(:inherit warning :weight normal)))
+(defun rmc--refusal-said () "That mark and what it means." (concat (rmc--refusal-mark) " " rmc--refusal))
+
+(defun rmc--card-foot (card)
+  "Where CARD, a buffer or nil, turns its pages in a row with room for a refusal."
+  (when-let* ((window (and card (get-buffer-window card t))) (end (with-current-buffer card (point-max)))
+              (turn (text-property-any 1 end 'rmc-turn t card)))
+    (and (> (window-body-width window) (+ (- end turn) rmc--refusal-room)) turn)))
 
 (defun rmc--refuse-in-card (said card)
-  "End CARD's row that turns its pages in what a refusal means, unless SAID does.
-CARD is a buffer, or nil for none."
-  (unless (or (not card) (string-suffix-p rmc--refusal said))
+  "End the foot of CARD (`rmc--card-foot') in a refusal, unless SAID does."
+  (when card (with-current-buffer card (remove-overlays nil nil 'evaporate t)))
+  (when-let* ((turn (and (not (string-suffix-p rmc--refusal said)) (rmc--card-foot card))))
     (with-current-buffer card
-      (when-let* ((turn (text-property-any (point-min) (point-max) 'rmc-turn t)))
-        (remove-overlays turn (point-max) 'evaporate t)
-        (let ((over (make-overlay turn (point-max) nil nil t)))
-          (overlay-put over 'evaporate t)
-          ;; A layer's last column is its continuation glyph's.
-          (overlay-put over 'after-string
-                       (concat (propertize " " 'display `(space :align-to (- right ,(1+ (length rmc--refusal))))) rmc--refusal)))))))
+      (let ((over (make-overlay turn (point-max) nil nil t)))
+        (overlay-put over 'evaporate t)
+        (overlay-put over 'after-string ; A layer's last column is its continuation glyph's.
+                     (concat (propertize " " 'display `(space :align-to (- right ,rmc--refusal-room))) (rmc--refusal-said)))))))
 
 (defun rmc--fits-p (text columns rows)
   "Whether ROWS rows of COLUMNS hold TEXT."
