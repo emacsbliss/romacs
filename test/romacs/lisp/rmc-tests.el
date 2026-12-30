@@ -234,13 +234,34 @@ and after a question within; the prompt stays whole."
     (should (string-search "Every one of them"
                            (caar (mapcar (lambda (state) (nth 2 state)) (nth 2 (rmc-tests--ask [?? f8 ?n] "Which?" rmc-tests--choices help))))))))
 
+(defconst rmc-tests--disabled '((?n "no") (?y "yes") (?\s "only once") (?! "use and enable all")))
+
+(ert-deftest rmc-toast-short-of-rows-has-every-key ()
+  "The names go together, never a choice, and a refused key takes none away."
+  (let ((bare "Use this command?  n · y · SPC · ! · ? help") (long "Lecture.org has changes. Close it now?")
+        (read-char-choice-use-read-key t) (question (symbol-function 'romacs-layer-question)) asked)
+    (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 420 200 38)))
+              ((symbol-function 'romacs-layer-question)
+               (lambda (text) (when text (push (rmc-tests--plain text) asked)) (funcall question text))))
+      (rmc-tests--ask [?? ?z ?n] "Use this command?" rmc-tests--disabled)
+      ;; Every key goes before what is said of the refused one.
+      (rmc-tests--ask [?z ?n] long rmc-tests--disabled))
+    (should (equal (nreverse asked)
+                   (list bare (concat "Invalid choice.  " bare) (concat long "  n · y · SPC · ! · ? help"))))))
+
+(ert-deftest rmc-prompt-short-of-rows-has-every-key ()
+  "A minibuffer that cannot hold the names has all the keys, also by a card."
+  (pcase-dolist (`(,max-mini-window-height ,said)
+                 '((2 "Use this command?  n · y · SPC · ! · ? help ")
+                   (4 "Use this command?  n no · y yes · SPC only once · ! use and enable all · ? help ")))
+    (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 30))))
+      (let ((rmc-tests--rows 2))
+        (should (equal (mapcar (lambda (state) (nth 3 state))
+                               (nth 2 (rmc-tests--ask [f8 ?? f8 ?n] "Use this command?" rmc-tests--disabled)))
+                       (list said said)))))))
+
 (ert-deftest rmc-question-in-a-toast-keeps-its-keys ()
-  "Choices a toast has no rows for go before `?', and a card that opens
-leaves the question as it is, in the place it had."
-  (cl-letf (((symbol-function 'romacs-layer--toast-area) (lambda () '(0 0 370 200 35))))
-    (should (equal (rmc-tests--plain (rmc--toast-question "Lecture.org has changes. Close it?"
-                                                          '((?s "save") (?d "discard") (?v "view") (?c "cancel"))))
-                   "Lecture.org has changes. Close it?  s save · d discard · … · ? help")))
+  "A card that opens leaves the question as it is, in the place it had."
   (let ((read-char-choice-use-read-key t) (question (symbol-function 'romacs-layer-question)) asked)
     (cl-letf (((symbol-function 'romacs-layer-question) (lambda (text) (push text asked) (funcall question text))))
       (rmc-tests--ask [?? ?? ?n] "Which?" rmc-tests--choices))

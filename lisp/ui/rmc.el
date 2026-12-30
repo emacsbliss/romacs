@@ -364,31 +364,53 @@ AT-ONCE, it shows once the question does, for its place is by it."
                  (when at-once (funcall show))))
     (funcall read)))
 
-(defun rmc--question (prompt choices &optional most)
-  "PROMPT and the keys of CHOICES and of the help, if it has one.
-With MOST, only the first MOST of CHOICES and a mark that more follow.
-A row ends between two choices: a key stays with its name."
+(defconst rmc--refusal "Invalid choice" "What a question says to a key that answers nothing.")
+
+(defun rmc--fits-p (text columns rows)
+  "Whether ROWS rows of COLUMNS hold TEXT."
+  (not (length> (rmc--card-rows (list text) columns) rows)))
+
+(defun rmc--prompt-room ()
+  "The (COLUMNS ROWS) a question in the minibuffer can have.
+A card open by it is as wide, and takes none of the rows."
+  (let ((root (romacs-chrome-root-frame)) (most (or max-mini-window-height 0.25)))
+    (list (max 1 (1- (car (romacs-popup-room 'card))))
+          (max 1 (if (integerp most) most (floor (* most (frame-native-height root)) (frame-char-height root)))))))
+
+(defun rmc--toast-room ()
+  "The (COLUMNS ROWS) a question in a toast can have."
+  (list (nth 4 (romacs-layer--toast-area)) (max 1 romacs-layer-toast-lines)))
+
+(defun rmc--question (prompt choices &optional columns rows)
+  "PROMPT, the keys and names of CHOICES and the key of the help, if any.
+Where ROWS rows of COLUMNS do not hold that and `rmc--refusal', the keys are
+all there without the names, which the help says.  A row ends between two
+choices: a key stays with its name."
   (let* ((question (copy-sequence (string-trim-right prompt)))
          (help (rmc--help-key choices))
          (plain (lambda (text) (propertize text 'face '(:inherit default :weight normal))))
          (stay (propertize "\u00a0" 'display '(space :width 1)))
-         (key (if (facep 'romacs-popup-key) 'romacs-popup-key 'help-key-binding))
-         (say (lambda (choice)
-                (concat (propertize (key-description (vector (car choice))) 'face key) stay (funcall plain (cadr choice))))))
+         (face (if (facep 'romacs-popup-key) 'romacs-popup-key 'help-key-binding))
+         (key (lambda (choice) (propertize (key-description (vector (car choice))) 'face face)))
+         (named (lambda (choice) (concat (funcall key choice) stay (funcall plain (cadr choice)))))
+         (ask (lambda (say)
+                (concat question
+                        (propertize (concat "  " (string-join `(,@(mapcar say choices)
+                                                                ,@(and help (list (funcall named (list help "help")))))
+                                                              (concat stay (funcall plain "·") " ")))
+                                    'rmc-keys t)))))
     (add-face-text-property 0 (length question) 'minibuffer-prompt t question)
-    (concat question
-            (propertize (concat "  " (string-join `(,@(mapcar say (if most (take most choices) choices))
-                                                    ,@(and most (length> choices most) (list (funcall plain "…")))
-                                                    ,@(and help (list (funcall say (list help "help")))))
-                                                  (concat stay (funcall plain "·") " ")))
-                        'rmc-keys t))))
+    (let ((full (funcall ask named)))
+      (if (or (not columns) (rmc--fits-p (format "%s  [%s]" full rmc--refusal) columns rows)) full
+        (funcall ask key)))))
 
-(defun rmc--toast-question (prompt choices)
-  "What `rmc--question' says, with as many of CHOICES as a toast has rows for."
-  (let ((columns (nth 4 (romacs-layer--toast-area))))
-    (cl-loop for most downfrom (length choices)
-             for text = (rmc--question prompt choices most)
-             when (or (= most 0) (not (length> (rmc--card-rows (list text) columns) romacs-layer-toast-lines))) return text)))
+(defun rmc--toast-question (prompt choices refused)
+  "What `rmc--question' says in a toast.
+A REFUSED key is said before it, where that leaves every key its room."
+  (let* ((room (and (rmc--card-p) (rmc--toast-room)))
+         (text (apply #'rmc--question prompt choices room))
+         (said (concat (propertize (concat rmc--refusal ".  ") 'face 'minibuffer-prompt) text)))
+    (if (and refused (or (not room) (apply #'rmc--fits-p said room))) said text)))
 
 ;;;###autoload
 (defun read-multiple-choice (prompt choices &optional help-string show-help
@@ -497,8 +519,7 @@ question keeps its keys meanwhile: a toast that shrank could move."
   (let (answer wrong asked)
     (unwind-protect
         (while (not answer)
-          (let ((text (funcall (if (rmc--card-p) #'rmc--toast-question #'rmc--question)
-                               (concat (and wrong "Invalid choice.  ") prompt) choices)))
+          (let ((text (rmc--toast-question prompt choices wrong)))
             ;; Asked anew, a question takes down the toast of the last one.
             (unless (equal text asked)
               (setq asked text)
@@ -550,7 +571,7 @@ question keeps its keys meanwhile: a toast that shrank could move."
 The message can take a row, which the card leaves it and then has again."
   (let ((fit (lambda () (rmc--refit-prompt (current-buffer)) (funcall show))))
     (ding)
-    (minibuffer-message "Invalid choice")
+    (minibuffer-message rmc--refusal)
     (funcall fit)
     (sit-for 2)
     (minibuffer--delete-message-overlay)
@@ -590,7 +611,8 @@ Another key is refused."
        (let* ((say (rmc--say-in-minibuffer))
               (show (lambda (&optional turn) (funcall show say turn)))
               (map (rmc--minibuffer-map choices show (lambda (key) (setq answer key) (exit-minibuffer))))
-              (read (lambda () (read-from-minibuffer (concat (rmc--question prompt choices) " ") nil map))))
+              (text (apply #'rmc--question prompt choices (and (rmc--card-p) (rmc--prompt-room))))
+              (read (lambda () (read-from-minibuffer (concat text " ") nil map))))
          (rmc--read-with-help show show-help read))))
     (assq answer choices)))
 
