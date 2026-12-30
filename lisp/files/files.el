@@ -3399,7 +3399,7 @@ named by a wrapper before `set-auto-mode' uses `interpreter-mode-alist'.")
 
 (defun auto-mode-interpreter ()
   "Return the interpreter named by the current buffer's shebang, or nil.
-For nix-shell, -i can name it on the same line or a second shebang."
+For nix-shell, look for -i on consecutive nix-shell shebang lines."
   (save-excursion
     (goto-char (point-min))
     (when (looking-at auto-mode-interpreter-regexp)
@@ -3407,8 +3407,9 @@ For nix-shell, -i can name it on the same line or a second shebang."
             (case-fold-search nil))
         (goto-char (match-end 2))
         (if (and (equal (file-name-nondirectory program) "nix-shell")
-                 (looking-at (concat "\\(?:[ \t]*\n#![ \t]*nix-shell\\)?"
-                                     "[ \t]\\(?:.*[ \t]\\)?-i[ \t]+\\([^ \t\n]+\\)")))
+                 (looking-at
+                  (concat "\\(?:\\(?:[ \t].*\\)?\n#![ \t]*nix-shell\\)*"
+                          "[ \t]\\(?:.*[ \t]\\)?-i[ \t]+\\([^ \t\n]+\\)")))
             (match-string-no-properties 1)
           program)))))
 

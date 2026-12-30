@@ -209,6 +209,7 @@
   (let ((major-mode-remap-alist '((sh-mode . bash-ts-mode)))
         (case-fold-search t))
     (dolist (header '("#!/usr/bin/env nix-shell\n#! nix-shell -p hello -i bash"
+                      "#!/usr/bin/env nix-shell\n#! nix-shell -p hello\n#! nix-shell -i bash"
                       "#!/usr/bin/nix-shell -i /bin/bash"
                       "#!/usr/bin/env -S bash -eu"))
       (with-temp-buffer
