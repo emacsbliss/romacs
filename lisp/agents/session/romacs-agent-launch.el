@@ -122,12 +122,12 @@ prompt as SESSION's harness reads it."
   (when (plist-get request :prefix)
     (setf (romacs-agent-brief session) nil))
   ;; Commit before observers can let a result arrive.
-  (unless (and (romacs-agent--echoed-p) (not (romacs-agent--turn-under-way-p session)))
+  (when-let* ((step (romacs-agent--written-transition (romacs-agent--echoed-p) (romacs-agent--turn-under-way-p session))))
     ;; A harness event replaces this tentative opening with its own.
     (unless (plist-get (romacs-agent-driver-state session) :turn-open)
       (romacs-agent--apply-driver-state session '(:turn-open sent)))
     ;; The write can return before its echo.  A steer keeps its turn's owner.
-    (cond ((not (romacs-agent--turn-under-way-p session))
+    (cond ((eq step 'opens)
            (romacs-agent--set-run-state session 'running)
            (setf (romacs-agent-answering session) answering
                  (romacs-agent-own-turn session) (plist-get request :own))

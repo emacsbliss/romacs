@@ -112,11 +112,11 @@ A start that failed has told its own end, and why."
   "Take `unstarted' EVENT as the end of SESSION's launch; non-nil when new.
 A live one of a launch ended already, as by its deadline, corrects that
 end's reason.  Each replayed is its own launch's."
-  (if (and (eq (romacs-agent-state session) 'unstarted) (romacs-agent-caught-up session))
-      (when-let* ((end (assq (romacs-agent-done-seq session) (romacs-agent-ends session))))
-        (setf (nth 1 end) (plist-get event :text))
-        nil)
-    (setf (romacs-agent-done-seq session) (plist-get event :seq))))
+  (pcase (romacs-agent--unstarted-transition (romacs-agent-state session) (romacs-agent-caught-up session))
+    ('corrects (when-let* ((end (assq (romacs-agent-done-seq session) (romacs-agent-ends session))))
+                 (setf (nth 1 end) (plist-get event :text))
+                 nil))
+    ('ends (setf (romacs-agent-done-seq session) (plist-get event :seq)))))
 
 (defun romacs-agent--manifest-put (session &rest fields)
   "Write changed FIELDS (NAME VALUE ...) into SESSION's own manifest.
@@ -549,8 +549,8 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
   (when (or (plist-get patch :api-error) (plist-get patch :refused))
     (romacs-agent--handover-record session 'refusal))
   (romacs-agent--apply-driver-state session patch)
-  (when (and (plist-get patch :turn-open) (eq (romacs-agent-state session) 'idle))
-    (romacs-agent--set-run-state session 'running)))
+  (when-let* ((state (romacs-agent--handshake-transition (romacs-agent-state session) (plist-get patch :turn-open))))
+    (romacs-agent--set-run-state session state)))
 
 (defun romacs-agent--apply-ring-attached (session process record)
   "Apply the host status attached RECORD carries to SESSION: a ring's, or

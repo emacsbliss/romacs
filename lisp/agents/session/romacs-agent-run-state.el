@@ -55,6 +55,42 @@ as an end (DONE-SEQ), but goes on resumed: EVENT's :steer says it is open."
                                 (romacs-agent--compaction-input-p compact-prompt (plist-get event :text)))
                           :absent))))
 
+(defun romacs-agent--written-transition (echoed under-way)
+  "What a prompt just written does to the turn it finds: `opens', `steers' or nil.
+With no turn UNDER-WAY it opens one, unless it is ECHOED: then the turn it
+opened is over already."
+  (cond (under-way 'steers)
+        ((not echoed) 'opens)))
+
+(defun romacs-agent--session-transition (opens worked interrupted)
+  "The state a harness's announcement of itself brings, or nil to keep it.
+One that OPENS a turn can come before the first prompt.  It counts once
+the run has WORKED, or takes up a turn INTERRUPTED before it."
+  (and (or (not opens) worked interrupted) 'running))
+
+(defun romacs-agent--handshake-transition (state turn-open)
+  "The state a handshake saying TURN-OPEN brings to STATE, or nil to keep it.
+A harness can start a turn with no input from here."
+  (and turn-open (eq state 'idle) 'running))
+
+(defun romacs-agent--run-transition (state)
+  "What STATE becomes as a new run starts and retires the last one's approvals."
+  (if (eq state 'waiting-approval) 'starting state))
+
+(defun romacs-agent--approval-transition (state approvals-p input-seq completed-seq turn-open)
+  "What STATE becomes once an approval is answered or withdrawn.
+APPROVALS-P says others wait still.  INPUT-SEQ, COMPLETED-SEQ and TURN-OPEN
+are as `romacs-agent--attached-state' takes them."
+  (if (eq state 'waiting-approval)
+      (romacs-agent--attached-state approvals-p input-seq completed-seq turn-open)
+    state))
+
+(defun romacs-agent--unstarted-transition (state caught-up)
+  "Whether a failed launch `ends' its run or `corrects' an end already told.
+A live launch in STATE can fail twice, as by its deadline and then its
+host.  Before the session is CAUGHT-UP each is its own launch's."
+  (if (and (eq state 'unstarted) caught-up) 'corrects 'ends))
+
 (defun romacs-agent--ready-state (state input-seq completed-seq turn-open)
   "Derive the ready state from STATE, INPUT-SEQ and COMPLETED-SEQ.
 TURN-OPEN also counts a replayed turn with no local input."

@@ -16,6 +16,7 @@
 (require 'romacs-agent-providers)
 (require 'romacs-agent-room)
 (require 'romacs-agent-round)
+(require 'romacs-agent-run-state)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-transcript)
 (require 'romacs-agent-ends)
@@ -311,10 +312,10 @@ through, a refusal of that login is kept no more
           (romacs-agent-harness-session session) native)
     ;; Claude can send init before the first prompt.  A resumed interrupted
     ;; turn already has work even when this run has received no prompt.
-    (when (or (not opens)
-              (plist-get driver :spoken) (plist-get driver :worked)
-              (romacs-agent-interrupted session))
-      (romacs-agent--set-run-state session 'running)
+    (when-let* ((state (romacs-agent--session-transition
+                        opens (or (plist-get driver :spoken) (plist-get driver :worked))
+                        (romacs-agent-interrupted session))))
+      (romacs-agent--set-run-state session state)
       (when opens (romacs-agent--apply-driver-state session '(:turn-open t))))
     (when (and native (not (equal native before)))
       ;; Replayed, its segments are kept now and its manifest once caught up.
@@ -374,8 +375,7 @@ A new run can be the first evidence that the earlier supervisor died."
     (romacs-agent--handover-record session 'lost-run)
     (setf (romacs-agent-interrupted session) t))
   (romacs-agent--clear-approvals session)
-  (when (eq (romacs-agent-state session) 'waiting-approval)
-    (romacs-agent--set-run-state session 'starting))
+  (romacs-agent--set-run-state session (romacs-agent--run-transition (romacs-agent-state session)))
   (when-let* ((harness (plist-get event :harness))) (setf (romacs-agent-harness session) harness))
   (setf (romacs-agent-driver session) nil
         (romacs-agent-renewing session) nil
@@ -399,10 +399,10 @@ A new run can be the first evidence that the earlier supervisor died."
   (let ((remaining (remove id (romacs-agent-asks session))))
     (romacs-agent--set-asks session remaining)
     (romacs-agent--set-questions session (remove id (romacs-agent-questions session)))
-    (when (eq (romacs-agent-state session) 'waiting-approval)
-      (romacs-agent--set-run-state
-       session (romacs-agent--attached-state remaining (romacs-agent-input-seq session) (romacs-agent-completed-seq session)
-                                             (plist-get (romacs-agent-driver-state session) :turn-open))))))
+    (romacs-agent--set-run-state
+     session (romacs-agent--approval-transition (romacs-agent-state session) remaining (romacs-agent-input-seq session)
+                                                (romacs-agent-completed-seq session)
+                                                (plist-get (romacs-agent-driver-state session) :turn-open)))))
 
 (defun romacs-agent--finish-selection-resume (session)
   "Clear SESSION's wait for the replacement host, leaving later selections alone."
