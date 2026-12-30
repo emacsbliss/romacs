@@ -162,12 +162,12 @@ shows each as a read-only row, refreshed on each redraw.")
   "Render service ROW into a single line of WIDTH columns."
   (let ((compact (< width 88)))
     (romacs-list-cells
-     (list (cons #'romacs-services--cell-name 17)
+     (list (cons #'romacs-services--cell-name (if compact 14 17))
            (cons #'romacs-services--cell-phase 12)
            (cons #'romacs-services--cell-version (if compact 8 14))
-           (cons #'romacs-services--cell-counts (if compact 19 23))
+           (cons #'romacs-services--cell-counts 24)
            (cons #'romacs-services--cell-detail 'fill))
-     row width "  ")))
+     row width (unless compact "  "))))
 
 (defun romacs-services--live-p (rows)
   "Return non-nil if any row in ROWS is connecting or has active requests."

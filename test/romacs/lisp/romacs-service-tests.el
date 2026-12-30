@@ -1117,11 +1117,10 @@ immediately even when an earlier `stop-timeout' left `keeper-stopping' set."
 
 (ert-deftest romacs-services-ui-live-registry-and-counts ()
   "The `romacs-services' buffer updates on registry changes and active requests."
-  (let* ((tmp (romacs-service-test--make-temp-socket))
-         (dir (car tmp))
-         (sock (cdr tmp))
-         (server nil)
-         (buf nil))
+  (dolist (width '(80 120))
+    (let ((row '(:status (:name demo :phase ready :pending-count 128 :queued-count 1024))))
+      (should (string-search "128 pending, 1024 queued" (romacs-services--format-line row width)))))
+  (pcase-let ((`(,dir . ,sock) (romacs-service-test--make-temp-socket)) (server nil) (buf nil))
     (unwind-protect
         (progn
           (setq server (romacs-service-test--start-server sock "ep-ui" (lambda (_c _m) nil)))
