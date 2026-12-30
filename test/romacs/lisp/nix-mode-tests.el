@@ -75,6 +75,32 @@
         (indent-for-tab-command)
         (should (= (current-column) 4))))))
 
+(ert-deftest nix-mode-blank-line-in-shell-hook ()
+  (with-temp-buffer
+    (nix-mode)
+    (electric-indent-local-mode 1)
+    (insert "{\n  shellHook = ''\n    echo one")
+    (save-excursion (insert "\n  '';\n}"))
+    (newline nil t)
+    (newline nil t)
+    (insert "echo two")
+    (should (equal (buffer-string)
+                   "{\n  shellHook = ''\n    echo one\n\n    echo two\n  '';\n}"))))
+
+(ert-deftest nix-mode-kill-and-yank-indented-string ()
+  (with-temp-buffer
+    (nix-mode)
+    (let ((literal "''\n    cp -r dist/* $out\n  ''")
+          (kill-ring nil) (kill-ring-yank-pointer nil) (last-command nil)
+          (interprogram-cut-function nil) (interprogram-paste-function nil))
+      (insert "{ script = ")
+      (save-excursion (insert literal "; }"))
+      (kill-sexp 1)
+      (should (equal (car kill-ring) literal))
+      (should (equal (buffer-string) "{ script = ; }"))
+      (yank)
+      (should (equal (buffer-string) (concat "{ script = " literal "; }"))))))
+
 (ert-deftest nix-mode-comment-after-shell-glob ()
   (with-temp-buffer
     (nix-mode)

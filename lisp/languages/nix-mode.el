@@ -182,10 +182,15 @@ delimiter or an ERROR node for an unfinished expression."
                         (member type '("{" "[" "(" "${" "let" "=" "then" "else")))
                     nix-indent-offset 0)))))))
 
-(defun nix-mode--string-continuation-p (_node _parent bol &rest _)
-  "Match a blank line or newly split string at BOL, leaving region edits alone."
-  (or (memq (char-after bol) '(nil ?\n))
-      (and (eq last-command-event ?\n) (bolp))))
+(defun nix-mode--string-anchor (_node _parent bol &rest _)
+  "Align a blank or newly split string line at BOL with the last content line."
+  (when (or (memq (char-after bol) '(nil ?\n))
+            (and (eq last-command-event ?\n) (bolp)))
+    (save-excursion
+      (goto-char bol)
+      (skip-chars-backward " \t\n")
+      (back-to-indentation)
+      (point))))
 
 (defun nix-mode--grandparent-bol (_node parent _bol &rest _)
   "Anchor on the line opening PARENT's enclosing block."
@@ -199,13 +204,11 @@ delimiter or an ERROR node for an unfinished expression."
 
 (defconst nix-mode--indent-rules
   `((nix
-     ((and (parent-is ,nix-mode--string-types)
-           nix-mode--string-continuation-p) prev-line 0)
+     ((parent-is ,nix-mode--string-types) nix-mode--string-anchor 0)
      nix-mode--blank-line
      ;; Electric RET revisits the line just left.  An ERROR node can
      ;; span multiple indentation levels and cannot anchor its children.
-     ((or (parent-is "ERROR") (node-is "ERROR")
-          (parent-is ,nix-mode--string-types) (parent-is "comment")) no-indent 0)
+     ((or (parent-is "ERROR") (node-is "ERROR") (parent-is "comment")) no-indent 0)
      ((node-is ,(rx bos (any "]})") eos)) parent-bol 0)
      ((node-is ,(rx bos (or "in" "then" "else") eos)) parent-bol 0)
      ((match nil "let_expression" "body") parent-bol 0)
@@ -245,10 +248,17 @@ functions have no name."
 
 (defun nix-mode--syntax-propertize (beg end)
   "Mark indented string fences in BEG to END so shell globs stay literal."
-  (dolist (node (treesit-query-capture
-                 'nix '((indented_string_expression "''" @fence)) beg end t))
-    (let ((pos (treesit-node-start node)))
-      (put-text-property pos (1+ pos) 'syntax-table (string-to-syntax "|")))))
+  (goto-char beg)
+  (while (search-forward "''" end t)
+    (let* ((start (match-beginning 0))
+           (node (treesit-node-on start (point) 'nix))
+           (parent (treesit-node-parent node)))
+      (if (and (equal (treesit-node-type node) "''")
+               (equal (treesit-node-type parent) "indented_string_expression"))
+          (let ((pos (if (= start (treesit-node-start parent)) start (1+ start))))
+            (put-text-property pos (1+ pos) 'syntax-table (string-to-syntax "|")))
+        ;; A triple-quote escape can immediately precede the closing pair.
+        (backward-char)))))
 
 (defvar nix-mode--syntax-table
   (let ((table (make-syntax-table)))
