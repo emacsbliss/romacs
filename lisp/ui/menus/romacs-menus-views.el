@@ -26,27 +26,22 @@
 
 (defun romacs-menus-views--prefix (commands local)
   "Return the prefix in LOCAL that most of COMMANDS share, or nil."
-  (let ((prefixes (seq-mapcat
-                   (lambda (command)
-                     (seq-uniq (mapcar (lambda (key) (seq-subseq key 0 -1))
-                                       (romacs-menus-views--keys command local))))
-                   commands))
-        (most 1) best)
-    (dolist (prefix (seq-uniq prefixes) best)
-      (let ((count (seq-count (lambda (other) (equal other prefix)) prefixes)))
-        (when (and (length> prefix 0) (> count most))
-          (setq most count best prefix))))))
+  (let ((counts (make-hash-table :test 'equal)) (most 1) best)
+    (dolist (command commands best)
+      (dolist (prefix (seq-uniq (mapcar (lambda (key) (seq-subseq key 0 -1))
+                                        (romacs-menus-views--keys command local))))
+        (when (and (length> prefix 0) (> (cl-incf (gethash prefix counts 0)) most))
+          (setq most (gethash prefix counts) best prefix))))))
 
 (defun romacs-menus-views--under (groups prefix local)
   "Split GROUPS into those of the commands under PREFIX in LOCAL and the rest."
-  (let (under rest)
-    (cl-loop for (item label) on groups by #'cddr
-             for keys = (unless (keywordp item) (romacs-menus-views--keys item local))
-             do (cond ((keywordp item) (setq under (append under (list item label))))
-                      ((seq-some (lambda (key) (equal (seq-subseq key 0 -1) prefix)) keys)
-                       (setq under (append under (list item label))))
-                      (t (setq rest (append rest (list item label))))))
-    (cons under rest)))
+  (cl-loop for (item label) on groups by #'cddr
+           if (or (keywordp item)
+                  (seq-some (lambda (key) (equal (seq-subseq key 0 -1) prefix))
+                            (romacs-menus-views--keys item local)))
+           nconc (list item label) into under
+           else nconc (list item label) into rest
+           finally return (cons under rest)))
 
 (defun romacs-menus-views--submenu (label groups local)
   "Return the rows of LABEL, whose GROUPS LOCAL binds under a prefix.
@@ -70,11 +65,11 @@ A list (LABEL . GROUPS) is a submenu of the commands under one prefix."
     (set-keymap-parent map local)
     (while groups
       (let ((item (pop groups)))
-        (setq specs (append specs
-                            (cond ((consp item) (romacs-menus-views--submenu (car item) (cdr item) local))
-                                  ((keywordp item) (list item (pop groups)))
-                                  (t (romacs-menus-views--row item (pop groups) local)))))))
-    (keymap-popup-attach map specs :description title :exit-key "C-g" :flow t)))
+        (push (cond ((consp item) (romacs-menus-views--submenu (car item) (cdr item) local))
+                    ((keywordp item) (list item (pop groups)))
+                    (t (romacs-menus-views--row item (pop groups) local)))
+              specs)))
+    (keymap-popup-attach map (apply #'append (nreverse specs)) :description title :exit-key "C-g" :flow t)))
 
 (defun romacs-menus-views-xref ()
   "Return the current cross-reference list's menu."

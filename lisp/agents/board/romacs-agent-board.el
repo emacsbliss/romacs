@@ -14,7 +14,7 @@
 (require 'romacs-agent-history)
 (require 'romacs-agent-board-mode)
 
-(declare-function romacs-mode-menu-register-default "romacs-mode-menu" (mode target))
+(declare-function romacs-mode-menu-register-default "romacs-menu-registry" (mode target))
 
 (cl-defmethod romacs-agent-board-source-new ((_source romacs-agent-log-local-source) cwd)
   (apply #'funcall-interactively #'romacs-agent-start

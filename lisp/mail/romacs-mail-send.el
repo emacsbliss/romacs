@@ -320,7 +320,7 @@ in place of text a stretch is not drawn, but its characters, with gaps."
 (put 'romacs-mail-compose-minor-mode-map-popup 'command-modes
      '(romacs-mail-compose-minor-mode))
 
-(declare-function romacs-mode-menu-register-default "romacs-mode-menu" (mode target))
+(declare-function romacs-mode-menu-register-default "romacs-menu-registry" (mode target))
 
 (with-eval-after-load 'romacs-mode-menu
   (romacs-mode-menu-register-default 'romacs-mail-compose-minor-mode

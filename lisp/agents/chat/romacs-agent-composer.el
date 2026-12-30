@@ -328,7 +328,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
 
 (autoload 'romacs-agent-log-activity-cursor-setup "romacs-agent-log-activity")
 (autoload 'romacs-mode-menu "romacs-mode-menu" nil t)
-(declare-function romacs-mode-menu-register-default "romacs-mode-menu" (mode target))
+(declare-function romacs-mode-menu-register-default "romacs-menu-registry" (mode target))
 (with-eval-after-load 'romacs-mode-menu
   (romacs-mode-menu-register-default 'romacs-agent-composer-mode 'romacs-agent-composer-menu))
 

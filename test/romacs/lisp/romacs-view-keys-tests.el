@@ -37,7 +37,8 @@
         (others '((vc-dir-mode . vc-dir-toggle-hints)             ; Its only key.
                   (romacs-browser-mode . romacs-browser-send-key) ; The page's.
                   (romacs-term-mode . self-insert-command))))     ; The program's.
-    (dolist (mode (append (mapcar #'car romacs-view-keys--defaults)
+    (dolist (mode (append (mapcar #'car romacs-view-keys--defaults) (mapcar #'car romacs-view-keys--modes)
+                          (hash-table-keys romacs-mode-menu--modes)
                           (hash-table-keys romacs-mode-menu--defaults)))
       (when (fboundp mode)              ; Markdown's modes may not be installed.
         (with-temp-buffer
@@ -48,7 +49,8 @@
             (should (memq (key-binding "?")
                           (cond ((assq mode others) (list (alist-get mode others)))
                                 ((or buffer-read-only (derived-mode-p 'special-mode))
-                                 (list (or (caar (last (alist-get mode romacs-view-keys--defaults)))
+                                 (list (or (caar (last (or (alist-get mode romacs-view-keys--modes)
+                                                           (alist-get mode romacs-view-keys--defaults))))
                                            'romacs-mode-menu)))
                                 (t '(self-insert-command org-self-insert-command)))))))))))
 
@@ -170,7 +172,7 @@
     (unwind-protect
         (progn
           (romacs-mode-menu-mode 1)
-          (dolist (entry romacs-view-keys--defaults)
+          (dolist (entry (append romacs-view-keys--modes romacs-view-keys--defaults))
             (with-temp-buffer
               (funcall (car entry))
               (dolist (spec (cdr entry))

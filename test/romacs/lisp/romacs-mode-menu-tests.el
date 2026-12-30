@@ -57,12 +57,24 @@
           (romacs-mode-menu-register (get mode 'derived-mode-parent) (define-keymap "z" #'ignore))
           (should (eq (keymap-lookup (romacs-mode-menu-test--opened) "z") 'ignore)))))))
 
-(ert-deftest romacs-mode-menu-annotation-stays-when-ours-load ()
-  (let ((map (define-keymap "x" #'ignore)))
-    (cl-progv '(romacs-mode-menu-test-map) (list map)
-      (dolist (label '("Unload cargo" "Not this one"))
-        (eval `(romacs-mode-menu-annotate-default romacs-mode-menu-test-map :group "Harbour" ignore ,label) t)))
-    (should (equal (keymap-popup-command-description map 'ignore) "Unload cargo"))))
+(defvar ibuffer-mode-map)
+
+(ert-deftest romacs-mode-menu-attached-menu-stays-when-ours-load ()
+  "Our own is written again, as after an edit of its file."
+  (require 'romacs-menus-tools)
+  (let* ((map ibuffer-mode-map)
+         (ours (keymap-popup--meta map 'description)))
+    (unwind-protect
+        (progn
+          (setf (keymap-popup--meta map 'description) "Before the edit")
+          (load "romacs-menus-tools" nil t)
+          (should (equal (keymap-popup--meta map 'description) ours))
+          (keymap-popup-attach map '(:group "Harbour" "x" ("Unload cargo" ignore)) :description "My menu")
+          (load "romacs-menus-tools" nil t)
+          (should (equal (keymap-popup--meta map 'description) "My menu")))
+      (keymap-popup-attach map nil)
+      (load "romacs-menus-tools" nil t))
+    (should (equal (keymap-popup--meta map 'description) ours))))
 
 (ert-deftest romacs-mode-menu-registered-first-stays-after-the-mode-loads ()
   (require 'romacs-agent-board)
@@ -256,11 +268,13 @@
             (keymap-local-set key (key-binding (kbd from)))
             (keymap-local-unset from t)))
         (let* ((menu (romacs-mode-menu-test--opened))
-               (entries (keymap-popup--flatten-with-groups
-                         (keymap-popup--resolve-descriptions (keymap-popup--collect-descriptions menu) menu))))
+               (entries (make-hash-table :test 'equal)))
+          (dolist (entry (keymap-popup--flatten-with-groups
+                          (keymap-popup--resolve-descriptions (keymap-popup--collect-descriptions menu) menu)))
+            (puthash (plist-get entry :key) entry entries))
           (should-not (seq-difference all (romacs-mode-menu-test--rows menu)))
           (pcase-dolist (`(,key . ,shown) rows)
-            (let ((entry (seq-find (lambda (entry) (equal (plist-get entry :key) key)) entries)))
+            (let ((entry (gethash key entries)))
               (ert-info ((format "%s after %s" key keys))
                 (should (equal shown (if (stringp shown) (plist-get entry :description)
                                        (length (romacs-mode-menu-test--rows (plist-get entry :target))))))))))))))

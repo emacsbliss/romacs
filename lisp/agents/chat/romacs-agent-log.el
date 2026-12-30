@@ -708,7 +708,7 @@ under C-c as well."
   "M-p" #'romacs-agent-log-history-previous
   "M-n" #'romacs-agent-log-history-next)
 
-(declare-function romacs-mode-menu-register-default "romacs-mode-menu" (mode target))
+(declare-function romacs-mode-menu-register-default "romacs-menu-registry" (mode target))
 
 (with-eval-after-load 'romacs-mode-menu
   (romacs-mode-menu-register-default 'romacs-agent-log-mode

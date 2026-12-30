@@ -40,15 +40,27 @@ It is as in `romacs-mode-menu-register', whose menus win over this one
 whichever comes first, as do those annotated on the mode's keymap."
   (puthash mode target romacs-mode-menu--defaults))
 
+(defvar romacs-mode-menu--own-rows (make-hash-table :test 'eq :weakness 'key)
+  "The rows that Romacs itself annotated a keymap with.")
+
+(defun romacs-mode-menu--annotated-by-other-p (keymap)
+  "Return non-nil if KEYMAP itself, not a parent, has rows not from Romacs."
+  (catch 'other
+    (map-keymap-internal
+     (lambda (event binding)
+       (when (eq event 'keymap-popup)
+         (let ((rows (plist-get (keymap-popup--metadata-properties binding) 'descriptions)))
+           (throw 'other (and rows (not (gethash rows romacs-mode-menu--own-rows)))))))
+     keymap)
+    nil))
+
 (defmacro romacs-mode-menu-annotate-default (keymap &rest body)
   "Annotate KEYMAP with BODY as `keymap-popup-annotate' does.
-Do nothing if someone has annotated KEYMAP itself."
+Do nothing if a user or package has annotated KEYMAP itself."
   (declare (indent 1))
-  `(unless (catch 'own
-             (map-keymap-internal
-              (lambda (event _) (when (eq event 'keymap-popup) (throw 'own t))) ,keymap)
-             nil)
-     (keymap-popup-annotate ,keymap ,@body)))
+  `(unless (romacs-mode-menu--annotated-by-other-p ,keymap)
+     (keymap-popup-annotate ,keymap ,@body)
+     (puthash (keymap-popup--meta ,keymap 'descriptions) t romacs-mode-menu--own-rows)))
 
 ;;;###autoload
 (defun romacs-mode-menu-register-prefix (prefix target &optional mode)
