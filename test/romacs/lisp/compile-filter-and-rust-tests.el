@@ -126,6 +126,73 @@
       (compilation--ensure-parse (point-max))
       (should (= compilation-num-warnings-found 2)))))
 
+(ert-deftest compile-comint-counts-complete-lines-before-exit ()
+  "A hidden interactive build should have only its last line left at exit."
+  (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
+         (proc (get-buffer-process buffer)))
+    (unwind-protect
+        (with-current-buffer buffer
+          (goto-char (point-max))
+          (insert " warning: unsent input\n")
+          (goto-char (point-min))
+          (funcall (process-filter proc) proc "a.c:1:2: warning: first\n")
+          (should (zerop compilation-num-warnings-found))
+          (funcall (process-filter proc) proc
+                   (concat (make-string 8192 ?Θ) "\na.c:2:2:"))
+          (should (= compilation-num-warnings-found 1))
+          (should (zerop compilation-num-errors-found))
+          (delete-region (process-mark proc) (point-max))
+          (funcall (process-filter proc) proc " warning: last")
+          (should (= compilation-num-warnings-found 1))
+          (process-send-eof proc)
+          (while (get-buffer-process buffer) (accept-process-output proc))
+          (should (= compilation-num-warnings-found 2))
+          (should (zerop compilation-num-errors-found)))
+      (when (process-live-p proc) (delete-process proc))
+      (kill-buffer buffer))))
+
+(ert-deftest compile-comint-finds-output-before-fontified-input ()
+  "Fontifying unsent input must not skip the next diagnostic or its link."
+  (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
+         (proc (get-buffer-process buffer)))
+    (unwind-protect
+        (with-current-buffer buffer
+          (goto-char (point-max))
+          (insert "typed ahead while waiting for the build")
+          (font-lock-ensure)
+          (funcall (process-filter proc) proc "a.c:1:2: warning: first\n")
+          (font-lock-ensure)
+          (should (= compilation-num-warnings-found 1))
+          (should (equal (compile-filter-and-rust-tests--first-message)
+                         '(gnu 1 "a.c" 1 2))))
+      (when (process-live-p proc) (delete-process proc))
+      (kill-buffer buffer))))
+
+(ert-deftest compile-comint-counts-truncated-output-once ()
+  "Truncating the top must not recount retained lines or lose earlier ones."
+  (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
+         (proc (get-buffer-process buffer)))
+    (unwind-protect
+        (with-current-buffer buffer
+          (setq-local comint-buffer-maximum-size 3)
+          (add-hook 'comint-output-filter-functions #'comint-truncate-buffer nil t)
+          (dotimes (n 8)
+            (funcall (process-filter proc) proc (format "a.c:%d:2: warning: x\n" (1+ n))))
+          (process-send-eof proc)
+          (while (get-buffer-process buffer) (accept-process-output proc))
+          (should (= compilation-num-warnings-found 8)))
+      (when (process-live-p proc) (delete-process proc))
+      (kill-buffer buffer))))
+
+(ert-deftest compile-comint-ignores-output-after-kill ()
+  "Output already queued for a killed build must be harmless."
+  (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
+         (proc (get-buffer-process buffer))
+         (filter (process-filter proc)))
+    (set-process-query-on-exit-flag proc nil)
+    (kill-buffer buffer)
+    (funcall filter proc "a.c:1:2: warning: late\n")))
+
 (ert-deftest compile-filter-grep-counts-unterminated-match ()
   "Grep's exit function sees the last match before it formats the result."
   (with-temp-buffer

@@ -1767,21 +1767,16 @@ reused as found, without computing markers (`compilation--known-locs')."
     ;;  (or start (point-min)) (or end (point-max))
     ;;  '(compilation-debug compilation-directory compilation-message
     ;;    font-lock-face help-echo mouse-face))
-    (let (next)
-      (unless start (setq start (point-min)))
-      (unless end (setq end (point-max)))
-      (compilation--flush-directory-cache start end)
-      (while
-          (progn
-            (setq next (or (next-single-property-change
-                            start 'compilation-message nil end)
-                           end))
-            (when (get-text-property start 'compilation-message)
-              (remove-list-of-text-properties
-               start next
-               '(compilation-debug compilation-directory compilation-message
-                 font-lock-face help-echo mouse-face)))
-            (< next end))
+    (unless start (setq start (point-min)))
+    (unless end (setq end (point-max)))
+    (compilation--flush-directory-cache start end)
+    (while (< start end)
+      (let ((next (next-single-property-change start 'compilation-message nil end)))
+        (when (get-text-property start 'compilation-message)
+          (remove-list-of-text-properties
+           start next
+           '(compilation-debug compilation-directory compilation-message
+             font-lock-face help-echo mouse-face)))
         (setq start next)))))
 
 (defun compilation--parse-region (start end)
@@ -1789,14 +1784,8 @@ reused as found, without computing markers (`compilation--known-locs')."
   ;; Filters can drain output after the process has exited.  A saved log,
   ;; on the other hand, can end with a complete diagnostic and no newline.
   (when (and (not (bolp)) (or compilation-filter-start (get-buffer-process (current-buffer))))
-    (setq end (line-beginning-position)))
+    (setq end (pos-bol)))  ; Ignore the Comint prompt field.
   (compilation--remove-properties start end)
-  ;; compilation-directory-matcher is the only part that really needs to be
-  ;; parsed sequentially.  So we could split it out, handle directories
-  ;; like syntax-propertize, and the rest as font-lock-keywords.  But since
-  ;; we want to have it work even when font-lock is off, we'd then need to
-  ;; use our own compilation-parsed text-property to keep track of the parts
-  ;; that have already been parsed.
   (goto-char start)
   (while (re-search-forward (car compilation-directory-matcher)
                             end t)
@@ -1938,20 +1927,16 @@ to `compilation-error-regexp-alist' if RULES is nil."
   "Make sure the text has been parsed up to LIMIT."
   (save-excursion
     (goto-char limit)
-    (setq limit (line-beginning-position 2))
+    (setq limit (pos-bol 2))
     (unless (markerp compilation--parsed)
       ;; We use a marker for compilation--parsed so that users (such as
       ;; grep.el) don't need to flush-parse when they modify the buffer
       ;; in a way that impacts buffer positions but does not require
       ;; re-parsing.
-      (setq compilation--parsed
-            (set-marker (make-marker)
-                        (save-excursion
-                          (goto-char (point-min))
-                          (text-property-search-forward 'compilation-annotation)
-                          ;; If we have no end marker, this will be
-                          ;; `point-min' still.
-                          (point)))))
+      (goto-char (point-min))
+      (text-property-search-forward 'compilation-annotation)
+      ;; If we have no end marker, this will be `point-min' still.
+      (setq compilation--parsed (point-marker)))
     (when (< compilation--parsed limit)
       (let ((start (max compilation--parsed (point-min))))
         (move-marker compilation--parsed limit)
@@ -2174,21 +2159,18 @@ Returns the compilation buffer created."
 	(setq outbuf
 	      (get-buffer-create
                (compilation-buffer-name name-of-mode mode name-function)))
-      (let ((comp-proc (get-buffer-process (current-buffer))))
-      (if comp-proc
-          (if (or (not (eq (process-status comp-proc) 'run))
-                  (eq (process-query-on-exit-flag comp-proc) nil)
-                  (yes-or-no-p
-                   (format "A %s process is running; kill it? "
-                           name-of-mode)))
-              (condition-case ()
-                  (progn
-                    (interrupt-process comp-proc)
-                    (sit-for 1)
-                    (delete-process comp-proc))
-                (error nil))
-            (error "Cannot have two processes in `%s' at once"
-                   (buffer-name)))))
+      (when-let* ((comp-proc (get-buffer-process (current-buffer))))
+        (if (or (not (eq (process-status comp-proc) 'run))
+                (eq (process-query-on-exit-flag comp-proc) nil)
+                (yes-or-no-p
+                 (format "A %s process is running; kill it? "
+                         name-of-mode)))
+            (ignore-errors
+              (interrupt-process comp-proc)
+              (sit-for 1)
+              (delete-process comp-proc))
+          (error "Cannot have two processes in `%s' at once"
+                 (buffer-name))))
       ;; first transfer directory from where M-x compile was called
       (setq default-directory thisdir)
       ;; Make compilation buffer read-only.  The filter can still write it.
@@ -2328,19 +2310,16 @@ Returns the compilation buffer created."
             (set-process-query-on-exit-flag proc nil))
 
           (set-process-sentinel proc #'compilation-sentinel)
-          (unless (eq mode t)
-            ;; Keep the comint filter, since it's needed for proper
-	    ;; handling of the prompts.
-	    (set-process-filter proc #'compilation-filter))
+          (if (eq mode t)
+              (add-function :around (process-filter proc) #'compilation--parse-comint-output)
+            (set-process-filter proc #'compilation-filter))
 	  ;; Use (point-max) here so that output comes in
 	  ;; after the initial text,
 	  ;; regardless of where the user sees point.
 	  (set-marker (process-mark proc) (point-max) outbuf)
 	  (when compilation-disable-input
-	    (condition-case nil
-		(process-send-eof proc)
-	      ;; The process may have exited already.
-	      (error nil)))
+            ;; The process may have exited already.
+            (ignore-errors (process-send-eof proc)))
 	  (run-hook-with-args 'compilation-start-hook proc)
           (compilation--update-in-progress-mode-line)
 	  (push proc compilation-in-progress)))
@@ -2718,7 +2697,8 @@ commands of Compilation major mode are available.  See
     (goto-char omax)
     ;; Finish an unterminated line before the exit function reads the counts.
     (unless (bolp) (compilation-insert-annotation ?\n))
-    (compilation--ensure-parse (point-max))
+    (when (or compilation-shell-minor-mode (not (eq (cadr compilation-arguments) t)))
+      (compilation--ensure-parse (point-max)))
     (setq status (if compilation-exit-message-function
                      (funcall compilation-exit-message-function process-status exit-status msg)
                    (cons msg exit-status)))
@@ -2740,7 +2720,8 @@ commands of Compilation major mode are available.  See
     (goto-char (point-max))
     ;; Annotating the separator invalidated the last line.  Skip the footer.
     (add-text-properties omax (point) '(compilation-handle-exit t))
-    (move-marker compilation--parsed (point))
+    (when (markerp compilation--parsed)
+      (move-marker compilation--parsed (point)))
     (let ((text (format "%s %s" mode-name (string-trim-right (car status)))))
       (message "%s" text)
       (setq mode-line-process
@@ -2773,6 +2754,28 @@ commands of Compilation major mode are available.  See
         ;; will stay around until M-x list-processes.
         (delete-process proc))))
 
+(defun compilation--parse-comint-output (filter proc string)
+  "Parse PROC's output after FILTER handles STRING, excluding pending input."
+  (when-let* ((buffer (process-buffer proc)) ((buffer-live-p buffer)))
+    (with-current-buffer buffer
+      (let ((parsed (and (markerp compilation--parsed) (copy-marker (min compilation--parsed (process-mark proc))))))
+        (funcall filter proc string)
+        (when (and (buffer-live-p buffer) compilation-shell-minor-mode)
+          (save-restriction
+            (widen)
+            (narrow-to-region (point-min) (process-mark proc))
+            ;; Truncation flushes the cache, but the surviving lines still count.
+            (when (and parsed (markerp compilation--parsed) (< compilation--parsed parsed))
+              (move-marker compilation--parsed (min parsed (point-max))))
+            ;; Batch hidden output unless the next chunk could discard it.
+            (when (or (memq #'comint-truncate-buffer comint-output-filter-functions)
+                      (and (memq t comint-output-filter-functions)
+                           (memq #'comint-truncate-buffer (default-value 'comint-output-filter-functions)))
+                      (>= (- (position-bytes (point-max))
+                             (position-bytes (or parsed 1))) 16384))
+              (let ((compilation-filter-start comint-last-output-start))
+                (compilation--ensure-parse (point-max))))))))))
+
 (defun compilation-filter (proc string)
   "Process filter for compilation buffers.
 Just inserts the text, handles carriage motion (see
@@ -2793,9 +2796,6 @@ and runs `compilation-filter-hook'."
             (progn
 	      (widen)
 	      (goto-char compilation-filter-start)
-              ;; We used to use `insert-before-markers', so that windows with
-              ;; point at `process-mark' scroll along with the output, but we
-              ;; now use window-point-insertion-type instead.
               (if (not compilation-max-output-line-length)
                   (insert string)
                 (dolist (line (string-lines string nil t))
