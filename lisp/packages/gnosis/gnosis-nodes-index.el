@@ -107,6 +107,12 @@ FILE, so an ordinary save cannot silently recreate the deleted file.")
             (insert (with-current-buffer buffer
                       (save-restriction (widen) (buffer-string))))
           (insert-file-contents file))
+        (when (and journal (string-suffix-p ".gpg" file)
+                   (save-excursion
+                     (goto-char (point-min))
+                     (or (looking-at-p "-----BEGIN PGP MESSAGE-----")
+                         (re-search-forward "[\0\200-\237]" nil t))))
+          (error "Journal still contains encrypted data"))
         (gnosis-org-get-buffer-info journal))
     (gnosis-org-get-file-info file)))
 
@@ -574,25 +580,36 @@ A file without IDs is in both: its old rows go."
   (list gnosis-nodes--generation (gnosis--ensure-db) gnosis-nodes-dir
         (gnosis-nodes--journal-dir) (gnosis-journal--configured-file)))
 
+(defun gnosis-nodes--journal-aliases ()
+  "Group indexed journal filenames by physical file for a rebuild."
+  (let ((aliases (make-hash-table :test #'equal)))
+    (pcase-dolist (`(,key) (gnosis-sqlite-select
+                           (gnosis--ensure-db) "SELECT DISTINCT file FROM journal"))
+      (when-let* ((id (gnosis-nodes--file-identity
+                       (expand-file-name key (gnosis-nodes--journal-dir)))))
+        (push key (gethash id aliases))))
+    aliases))
+
 (defun gnosis-nodes--read-journal ()
   "Return (KEPT ENTRIES PROBLEMS) for a forced journal rebuild.
 Keep failed files and their aliases, or missing files if the journal
-is unmounted.  Each entry is (KEY MTIME INFO)."
-  (let ((files (gnosis-journal--source-files)) kept entries problems)
+is unmounted.  Each entry is (KEY MTIME INFO FILENAMES)."
+  (let ((files (gnosis-journal--source-files))
+        (aliases (gnosis-nodes--journal-aliases)) kept entries problems)
     (unless files
       (setq kept (seq-remove
                   (lambda (key)
                     (file-exists-p (expand-file-name key (gnosis-nodes--journal-dir))))
                   (delete-dups (gnosis-nodes-select 'file 'journal nil t)))))
     (dolist (file files)
-      (let ((key (gnosis-nodes--file-key file t)))
+      (let* ((key (gnosis-nodes--file-key file t))
+             (names (cons key (gethash (gnosis-nodes--file-identity file) aliases))))
         (condition-case err
             (let* ((mtime (gnosis-nodes--mtime file))
                    (info (gnosis-nodes--file-info file (find-buffer-visiting file) t)))
-              (unless (gnosis-nodes--info-ids info) (error "No ID property"))
-              (push (list key mtime info) entries))
+              (push (list key mtime info names) entries))
           (error
-           (setq kept (append (gnosis-nodes--journal-index-files file) kept))
+           (setq kept (append names kept))
            (push (cons key (error-message-string err)) problems)))))
     (gnosis-nodes--settle-journal
      kept (nreverse entries) (nreverse problems)
@@ -602,7 +619,7 @@ is unmounted.  Each entry is (KEY MTIME INFO)."
   "Replace the journal's rows, but those of the files KEPT, with ENTRIES."
   (dolist (key (delete-dups (gnosis-nodes-select 'file 'journal nil t)))
     (unless (member key kept) (gnosis-nodes--delete 'journal `(= file ,key))))
-  (pcase-dolist (`(,key ,mtime ,info) entries)
+  (pcase-dolist (`(,key ,mtime ,info ,_) entries)
     (gnosis-nodes--insert-file-data 'journal key mtime info)))
 
 (defun gnosis-nodes--release-journal ()

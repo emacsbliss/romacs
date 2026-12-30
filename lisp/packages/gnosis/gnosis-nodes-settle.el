@@ -7,6 +7,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'seq)
 
 (defun gnosis-nodes--info-ids (info)
@@ -64,19 +65,24 @@ Return (SETTLED . PROBLEMS): PARSED without the IDs others own, and
 
 (defun gnosis-nodes--settle-journal (kept entries problems owners)
   "Keep a journal file intact when one of its IDs is taken.
-ENTRIES are (KEY MTIME INFO), OWNERS the journal's previous (ID KEY) rows.
+ENTRIES are (KEY MTIME INFO FILENAMES), OWNERS the journal's previous (ID KEY) rows.
 Return (KEPT ENTRIES PROBLEMS) with conflicting files moved to KEPT.
 Recheck survivors since a retained file gets all its old IDs back."
   (let ((keys (make-hash-table :test #'equal)) conflicts)
-    (dolist (key kept) (puthash key t keys))
-    (dolist (entry entries) (puthash (car entry) t keys))
-    (setq owners (seq-filter (lambda (row) (gethash (cadr row) keys)) owners))
+    (dolist (key kept) (puthash key key keys))
+    (dolist (entry entries)
+      (dolist (name (nth 3 entry)) (puthash name (car entry) keys)))
+    (setq owners (cl-loop for (id name) in owners
+                          for key = (gethash name keys)
+                          when key collect (list id key)))
     (while (setq conflicts
                  (cdr (gnosis-nodes--settle-ids
-                       (mapcar (pcase-lambda (`(,key ,_ ,info)) (cons key info)) entries)
+                       (mapcar (lambda (entry) (cons (car entry) (nth 2 entry))) entries)
                        owners)))
-      (setq kept (append (mapcar #'car conflicts) kept)
-            entries (seq-remove (lambda (row) (assoc (car row) conflicts)) entries)
+      (setq entries (cl-loop for entry in entries
+                             if (assoc (car entry) conflicts)
+                             do (setq kept (append (nth 3 entry) kept))
+                             else collect entry)
             problems (append conflicts problems)))
     (list kept entries problems)))
 

@@ -517,5 +517,39 @@ An ID given as (ID LINK) also links to the node LINK."
                                        :problems))))
     (should-error (gnosis-agent-notes-sync '("../outside.org")) :type 'user-error)))
 
+(ert-deftest gnosis-test-node-sync-conflict-preserves-alias ()
+  "A conflicting journal keeps the rows written under its previous alias."
+  (gnosis-test-node-sync--with-vault
+    (let ((file (expand-file-name "day.org" gnosis-journal-dir))
+          (alias (expand-file-name "old-name" gnosis-journal-dir)))
+      (let ((gnosis-nodes-dir gnosis-journal-dir))
+        (gnosis-test-node-sync--write "first.org" "one")
+        (gnosis-test-node-sync--write "day.org" "two"))
+      (make-symbolic-link file alias)
+      (gnosis-nodes-db-sync t)
+      (gnosis-sqlite-execute gnosis-db "UPDATE journal SET file=? WHERE id=?" '("old-name" "two"))
+      (should (equal "old-name" (gnosis-get 'file 'journal '(= id "two"))))
+      (let ((before (gnosis-select '* 'journal '(= id "two")))
+            (gnosis-nodes-dir gnosis-journal-dir))
+        (gnosis-test-node-sync--write "day.org" "two" "one")
+        (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir)))
+          (should (assoc "day.org" (plist-get (gnosis-nodes-db-sync t) :problems)))
+          (should (equal before (gnosis-select '* 'journal '(= id "two")))))))))
+
+(ert-deftest gnosis-test-node-sync-empty-or-unreadable-journal ()
+  "Removing all IDs clears the rows, while untranslated ciphertext preserves them."
+  (gnosis-test-node-sync--with-vault
+    (let ((file-name-handler-alist nil)
+          (file (expand-file-name "day.org.gpg" gnosis-journal-dir)))
+      (let ((gnosis-nodes-dir gnosis-journal-dir))
+        (gnosis-test-node-sync--write "day.org.gpg" "one"))
+      (gnosis-nodes-db-sync t)
+      (with-temp-file file (insert "-----BEGIN PGP MESSAGE-----\n"))
+      (should (assoc "day.org.gpg" (plist-get (gnosis-nodes-db-sync t) :problems)))
+      (should (equal '("one") (gnosis-select 'id 'journal nil t)))
+      (with-temp-file file (insert "* Just prose\n"))
+      (gnosis-nodes-db-sync t)
+      (should-not (gnosis-select 'id 'journal)))))
+
 (provide 'gnosis-test-node-sync)
 ;;; gnosis-test-node-sync.el ends here
