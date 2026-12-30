@@ -4,8 +4,10 @@
 
 ;;; Commentary:
 ;; One rule says which menu or header keys a view has, by mode and by
-;; prefix key, whatever loads first: what a user or package registers,
-;; then what they attached to the view's keymap, then Romacs's own.
+;; prefix key, whatever loads first.  From the nearest mode up: what a user
+;; or package registered for that mode, then what they attached to its own
+;; keymap, then Romacs's own.  The first found shows, so a general mode's
+;; menu never replaces one written for a nearer mode.
 ;; romacs-mode-menu.el opens the menus, romacs-view-keys.el shows the keys.
 
 ;;; Code:
@@ -21,14 +23,14 @@
   (cons (make-hash-table :test 'equal) (make-hash-table :test 'equal)))
 
 (defun romacs-menu-registry-find (registry keys &optional attached)
-  "Return what REGISTRY has for the nearest of KEYS, the nearest first.
-ATTACHED is called with the default for them, or nil, and returns what a user
-or package attached instead, if anything: that wins over every default."
-  (pcase-let* ((`(,theirs . ,ours) registry)
-               (default (seq-some (lambda (key) (gethash key ours)) keys))
-               (other (and attached (funcall attached default))))
-    (or (seq-some (lambda (key) (or (gethash key theirs) (and (not other) (gethash key ours)))) keys)
-        other)))
+  "Return what REGISTRY has for the first of KEYS that has any, the nearest first.
+ATTACHED is called with a key and Romacs's default for it, or nil, and returns
+what is attached there and wins over that default, if anything."
+  (pcase-let ((`(,theirs . ,ours) registry))
+    (seq-some (lambda (key)
+                (let ((default (gethash key ours)))
+                  (or (gethash key theirs) (and attached (funcall attached key default)) default)))
+              keys)))
 
 (defvar romacs-mode-menu--modes (romacs-menu-registry-make)
   "Registry of the menu target of each major or minor mode.")

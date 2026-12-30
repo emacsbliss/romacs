@@ -38,11 +38,14 @@ which wins whichever comes first."
   (romacs-view-keys--put (cdr romacs-view-keys--modes) mode keys menu))
 
 (defun romacs-view-keys--put (table mode keys menu)
-  "Put KEYS and MENU for MODE in TABLE, for the views that show too."
+  "Put KEYS and MENU for MODE in TABLE, for its open views too."
   (puthash mode (cons keys menu) table)
   (dolist (buffer (buffer-list))
-    (when (local-variable-p 'romacs-view-keys--generation buffer)
-      (with-current-buffer buffer (setq romacs-view-keys--generation nil)))))
+    (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer) mode)
+      (with-current-buffer buffer
+        (setq romacs-view-keys--generation nil)
+        (romacs-view-keys--setup)
+        (force-mode-line-update)))))
 
 (defun romacs-view-keys--current ()
   "Return this view's hints, the menu's last."

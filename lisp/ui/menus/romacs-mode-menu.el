@@ -295,21 +295,27 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
                (append (hash-table-keys (car romacs-mode-menu--modes))
                        (hash-table-keys (cdr romacs-mode-menu--modes))))))
 
-(defun romacs-mode-menu--annotated-over (target)
-  "Return the local map if annotated by another than the default TARGET."
-  (when-let* ((target target)
-              (local (current-local-map))
-              (rows (keymap-popup--meta local 'descriptions)))
-    (unless (and (or (atom target) (featurep (car target)))
-                 (eq rows (when-let* ((map (romacs-mode-menu--target-keymap target)))
-                            (keymap-popup--meta map 'descriptions))))
-      local)))
+(defun romacs-mode-menu--own-map (mode)
+  "Return the keymap of MODE itself, here if it is the major mode, or nil."
+  (if (eq mode major-mode) (current-local-map)
+    (let ((map (intern-soft (format "%s-map" mode))))
+      (and map (boundp map) (keymapp (symbol-value map)) (symbol-value map)))))
+
+(defun romacs-mode-menu--attached (mode default &optional prefix)
+  "Return MODE's keymap, or its map at PREFIX, if a menu of its own is there.
+One its parent mode has is not its own.  One of ours does not win over DEFAULT."
+  (let* ((at (lambda (mode)
+               (when-let* ((map (and mode (romacs-mode-menu--own-map mode)))) (if prefix (lookup-key map prefix t) map))))
+         (rows (lambda (map) (and (keymapp map) (keymap-popup--meta map 'descriptions))))
+         (map (funcall at mode)) (own (funcall rows map)))
+    (and own (not (eq own (funcall rows (funcall at (get mode 'derived-mode-parent)))))
+         (not (and default (gethash own romacs-mode-menu--own-rows)))
+         map)))
 
 (defun romacs-mode-menu--registered-major ()
-  "Return the registered menu target for `major-mode' or an ancestor, or nil.
-The local map's own annotation stands for a default it wins over."
+  "Return the menu target of `major-mode' or its nearest ancestor with one, or nil."
   (romacs-menu-registry-find romacs-mode-menu--modes (derived-mode-all-parents major-mode)
-                             #'romacs-mode-menu--annotated-over))
+                             #'romacs-mode-menu--attached))
 
 (defun romacs-mode-menu--target-keymap (target)
   "Resolve TARGET to a keymap if it names or returns one, else nil."
@@ -370,24 +376,26 @@ menu automatically from the buffer's live local bindings."
 
 ;;; Organized prefix menus (replacing which-key flat lists)
 
-(defun romacs-mode-menu--annotated-at (prefix)
-  "Return the annotated keymap that PREFIX, a vector, runs here, or nil."
-  (seq-some (lambda (active)
-              (let ((map (lookup-key active prefix t)))
-                (and (romacs-mode-menu--local-annotated-p map) map)))
-            (current-active-maps t)))
+(defun romacs-mode-menu--attached-at (key default)
+  "Return the annotated keymap that KEY, (PREFIX-VECTOR . MODE), runs, or nil.
+For a MODE it is as in `romacs-mode-menu--attached', with DEFAULT.  For none it
+is on any keymap active here."
+  (pcase-let ((`(,prefix . ,mode) key))
+    (if mode (romacs-mode-menu--attached mode default prefix)
+      (seq-find #'romacs-mode-menu--local-annotated-p
+                (mapcar (lambda (map) (lookup-key map prefix t)) (current-active-maps t))))))
 
 (defun romacs-mode-menu--prefix-keymap (prefix)
   "Return (MAP . MODE-STRIP-PREFIX) for PREFIX, or nil if uncurated.
-Checks what is registered for PREFIX, in the mode and in all, or else
-annotated on its live keymap, then the current mode's menu."
+Checks what is registered for PREFIX or annotated on its keymap, from the mode
+up and then in all, then the current mode's menu."
   (let ((vec (romacs-mode-menu--normalize-prefix prefix)))
     (or
      (when-let* ((map (romacs-mode-menu--target-keymap
                        (romacs-menu-registry-find
                         romacs-mode-menu--prefixes
                         (mapcar (lambda (mode) (cons vec mode)) (append (derived-mode-all-parents major-mode) '(nil)))
-                        (lambda (_) (romacs-mode-menu--annotated-at vec)))))
+                        #'romacs-mode-menu--attached-at)))
                  ((romacs-mode-menu--local-annotated-p map)))
        (cons map nil))
      (when-let* ((target (or (romacs-mode-menu--registered-minor)

@@ -37,7 +37,7 @@
 (define-derived-mode romacs-mode-menu-test-dired-mode dired-mode "Quay")
 
 (ert-deftest romacs-mode-menu-attached-menu-wins-over-ours ()
-  "In its mode and in derived ones, and one registered wins over both."
+  "In its mode and in derived ones, and one registered for the same mode wins."
   (require 'package)
   (require 'dired)
   (dolist (mode '(romacs-mode-menu-test-packages-mode romacs-mode-menu-test-dired-mode))
@@ -54,7 +54,7 @@
           (should (equal (keymap-popup--meta menu 'description) "My menu"))
           (should (equal (keymap-popup--meta menu 'exit-key) "C-q"))
           (should (equal (keymap-popup-command-description menu 'ignore) "Unload cargo"))
-          (romacs-mode-menu-register (get mode 'derived-mode-parent) (define-keymap "z" #'ignore))
+          (romacs-mode-menu-register attach-to (define-keymap "z" #'ignore))
           (should (eq (keymap-lookup (romacs-mode-menu-test--opened) "z") 'ignore)))))))
 
 (defun romacs-mode-menu-test--check-reload (map library)
@@ -94,6 +94,33 @@
         (insert-file-contents file)
         (ert-info (file)
           (should-not (re-search-forward "^ *(keymap-popup-\\(annotate\\|define\\|attach\\)[ \n]+[a-z-]+-map\\_>" nil t)))))))
+
+;; Red when a menu for a general mode takes the place of one for a nearer mode.
+(ert-deftest romacs-mode-menu-the-nearest-mode-has-its-menu ()
+  "Ours too, whatever is attached.  In a mode, what is registered comes first."
+  (dolist (lib '(package grep)) (require lib))
+  (pcase-dolist (`(,mode ,parent ,map ,ours) '((package-menu-mode tabulated-list-mode tabulated-list-mode-map "Packages")
+                                               (grep-mode compilation-mode compilation-mode-map "Grep")))
+    (let ((romacs-mode-menu--modes (cons (make-hash-table :test 'equal) (cdr romacs-mode-menu--modes)))
+          (attach (lambda (map title) (keymap-popup-attach map '(:group "Harbour" "x" ("Unload" ignore)) :description title)))
+          (own (symbol-value (intern (format "%s-map" mode)))))
+      (with-temp-buffer
+        (delay-mode-hooks (funcall mode))
+        (let ((title (lambda () (keymap-popup--meta (romacs-mode-menu-test--opened) 'description))) (old (cdr own)) (above (cdr (symbol-value map))))
+          (unwind-protect
+              (progn
+                (romacs-mode-menu-register parent (funcall attach (make-sparse-keymap) "General"))
+                (should (equal (funcall title) ours))
+                (funcall attach (symbol-value map) "Above")
+                (should (equal (funcall title) ours))
+                (funcall attach own "Mine")
+                (should (equal (funcall title) "Mine"))
+                (romacs-mode-menu-register mode (funcall attach (make-sparse-keymap) "Nearest"))
+                (should (equal (funcall title) "Nearest"))
+                (with-temp-buffer
+                  (delay-mode-hooks (funcall parent))
+                  (should (equal (funcall title) "General"))))
+            (setcdr own old) (setcdr (symbol-value map) above)))))))
 
 (ert-deftest romacs-mode-menu-registered-prefix-wins-over-ours ()
   "Whether it is registered before ours load or after ours were shown."
@@ -288,14 +315,15 @@
   "Each filter stays in the menu, under the key it has now."
   (require 'package)
   (pcase-dolist (`(,keys . ,rows)
-                 '((("C-c n") ("/" . 9) ("C-c n" . "Filter: Name"))
-                   (("Z") ("/" . 9) ("Z" . "Filter: Name"))
-                   (("C-c n" "C-c d") ("/" . 8) ("C-c" . 2))
-                   ;; A menu at `C-c' would hide what is at `C-c z', and none opens there.
-                   (("C-c n" "C-c d" "C-c z a" "C-c z k") ("/" . 6) ("C-c n" . "Filter: Name")
-                    ("C-c d" . "Filter: Description") ("C-c z a" . "Filter: Archive") ("C-c z k" . "Filter: Keyword"))
-                   (("C-c z n" "C-c z d") ("/" . 8) ("C-c z n" . "Filter: Name") ("C-c z d" . "Filter: Description"))
-                   (("C-c n" "C-c d" "C-c z a") ("/" . 7) ("C-c n" . "Filter: Name") ("C-c z a" . "Filter: Archive"))))
+                 '((nil ("/" . 10))
+                   (("C-c n") ("/ d" . "Filter: Description") ("C-c n" . "Filter: Name"))
+                   (("Z") ("Z" . "Filter: Name"))
+                   ;; None opens a menu at a key that others are deeper under, nor at two.
+                   (("C-c n" "C-c d" "C-c z a" "C-c z k") ("C-c n" . "Filter: Name") ("C-c z a" . "Filter: Archive"))
+                   (("C-c z n" "C-c z d") ("C-c z n" . "Filter: Name") ("/ a" . "Filter: Archive"))
+                   ;; The menu has keys of its own.
+                   (("C-c C-v" "C-c C-n") ("C-c C-v" . "Filter: Name"))
+                   (("/ C-v") ("/ C-v" . "Filter: Name"))))
     (with-temp-buffer
       (package-menu-mode)
       (use-local-map (copy-keymap (current-local-map)))

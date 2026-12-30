@@ -29,46 +29,30 @@
   (let (commands)
     (while groups
       (let ((item (pop groups)))
-        (if (consp item) (setq commands (nconc (romacs-menus-views--commands (cdr item)) commands))
+        (if (consp item) (setq commands (nconc (romacs-menus-views--commands (cddr item)) commands))
           (unless (keywordp item) (push item commands))
           (pop groups))))
     commands))
 
-(defun romacs-menus-views--prefix (commands all local)
-  "Return the key in LOCAL, a vector, that most of COMMANDS are right under.
-It opens a menu, which takes all that is under it: nothing else of ALL the
-commands is there.  Return nil if no key is so.  A menu cannot open at two."
-  (let ((counts (make-hash-table)) (taken (make-hash-table)) (most 1) best)
-    (dolist (command all)
-      (dolist (key (romacs-menus-views--keys command local))
-        (unless (or (length= key 1) (and (length= key 2) (memq command commands)))
-          (puthash (aref key 0) t taken))))
-    (dolist (command commands (and best (vector best)))
-      (dolist (first (seq-uniq (cl-loop for key in (romacs-menus-views--keys command local)
-                                        when (length= key 2) collect (aref key 0))))
-        (when (and (not (gethash first taken)) (> (cl-incf (gethash first counts 0)) most))
-          (setq most (gethash first counts) best first))))))
+(defun romacs-menus-views--letters-p (prefix commands all local)
+  "Whether LOCAL has each of COMMANDS at letters under PREFIX, a character.
+No other of ALL the menu's commands is there: a menu at PREFIX would hide it."
+  (seq-every-p
+   (lambda (command)
+     (let ((keys (romacs-menus-views--keys command local)) (one (memq command commands)))
+       (and (or keys (not one))
+            (seq-every-p (lambda (key)
+                           (if one (and (length= key 2) (eq (aref key 0) prefix) (characterp (aref key 1)) (< ?\s (aref key 1) ?\d))
+                             (not (eq (aref key 0) prefix))))
+                         keys))))
+   all))
 
-(defun romacs-menus-views--under (groups prefix local)
-  "Split GROUPS into those of the commands under PREFIX in LOCAL and the rest."
-  (cl-loop for (item label) on groups by #'cddr
-           if (or (keywordp item)
-                  (seq-some (lambda (key) (equal (seq-subseq key 0 -1) prefix))
-                            (romacs-menus-views--keys item local)))
-           nconc (list item label) into under
-           else nconc (list item label) into rest
-           finally return (cons under rest)))
-
-(defun romacs-menus-views--submenu (label groups all local)
-  "Return the rows of LABEL, whose GROUPS LOCAL binds under a prefix.
-Commands the user bound under another prefix have a menu there, where
-`romacs-menus-views--prefix' finds one.  The others have rows of their own."
-  (if-let* ((commands (romacs-menus-views--commands groups))
-            (prefix (romacs-menus-views--prefix commands all local)))
-      (pcase-let ((`(,under . ,rest) (romacs-menus-views--under groups prefix local)))
-        (append (list (key-description prefix)
-                      (list label :keymap (romacs-menus-views--map label under (lookup-key local prefix))))
-                (romacs-menus-views--submenu label rest all local)))
+(defun romacs-menus-views--submenu (label prefix groups all local)
+  "Return the rows of LABEL, whose GROUPS are under PREFIX unless rebound.
+It is a menu at PREFIX while `romacs-menus-views--letters-p' has it so of ALL
+the commands in LOCAL.  Else each command has a row of its own."
+  (if (romacs-menus-views--letters-p prefix (romacs-menus-views--commands groups) all local)
+      (list (string prefix) (list label :keymap (romacs-menus-views--map label groups (lookup-key local (vector prefix)))))
     (cl-loop for (item name) on groups by #'cddr
              unless (keywordp item)
              append (romacs-menus-views--row item (format "%s: %s" label name) local))))
@@ -76,13 +60,13 @@ Commands the user bound under another prefix have a menu there, where
 (defun romacs-menus-views--map (title groups &optional local)
   "Return the menu TITLE of GROUPS on the keymap LOCAL, by default the view's.
 GROUPS holds commands and their labels, and `:group' and a group's name.
-A list (LABEL . GROUPS) is a submenu of the commands under one prefix."
+A list (LABEL PREFIX . GROUPS) is a submenu (`romacs-menus-views--submenu')."
   (let ((map (make-sparse-keymap)) (local (or local (current-local-map)))
         (all (romacs-menus-views--commands groups)) specs)
     (set-keymap-parent map local)
     (while groups
       (let ((item (pop groups)))
-        (push (cond ((consp item) (romacs-menus-views--submenu (car item) (cdr item) all local))
+        (push (cond ((consp item) (romacs-menus-views--submenu (car item) (cadr item) (cddr item) all local))
                     ((keywordp item) (list item (pop groups)))
                     (t (romacs-menus-views--row item (pop groups) local)))
               specs)))
@@ -220,7 +204,7 @@ A list (LABEL . GROUPS) is a submenu of the commands under one prefix."
      package-menu-backup-unmark "Unmark previous"
      package-menu-execute "Install or delete"
      :group "Show"
-     ("Filter"
+     ("Filter" ?/
       :group "Text"
       package-menu-filter-by-name "Name"
       package-menu-filter-by-description "Description"

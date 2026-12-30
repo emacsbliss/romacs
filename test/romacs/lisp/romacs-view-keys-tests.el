@@ -206,6 +206,26 @@
       (romacs-view-keys--columns)
       (should (string-search "embark" romacs-view-keys-first)))))
 
+;; Red when only a view opened after shows what is registered for it or its parent.
+(ert-deftest romacs-view-keys-reach-open-views ()
+  (let ((romacs-view-keys--modes (romacs-menu-registry-make)) (map (make-sparse-keymap)))
+    (keymap-set map "o" #'next-line)
+    (dolist (mode '(special-mode help-mode))
+      (dolist (header '(nil "Mine"))
+        (with-temp-buffer
+          (setq major-mode 'help-mode)
+          (use-local-map map)
+          (when header (setq-local header-line-format header))
+          (with-temp-buffer (romacs-view-keys-register mode '((next-line . "tide"))))
+          (if header (should (equal header-line-format "Mine"))
+            (should (string-search "tide" (or (romacs-view-keys--header) "")))
+            (should (local-variable-p 'header-line-format))))
+        (remhash mode (car romacs-view-keys--modes))))
+    (with-temp-buffer
+      (setq major-mode 'text-mode)
+      (with-temp-buffer (romacs-view-keys-register 'special-mode '((next-line . "tide"))))
+      (should-not (local-variable-p 'header-line-format)))))
+
 (ert-deftest romacs-view-keys-column-menus ()
   (dolist (lib '(romacs-pane-header bookmark flymake romacs-problems-list)) (require lib))
   (dolist (mode '(proced-mode bookmark-bmenu-mode flymake-project-diagnostics-mode))
