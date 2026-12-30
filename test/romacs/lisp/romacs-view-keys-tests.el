@@ -126,9 +126,23 @@
         (let ((line (if (stringp header-line-format) header-line-format
                       (funcall (seq-find #'functionp (flatten-tree header-line-format))))))
           (ert-info ((symbol-name (car view)))
+            (while (and (> (string-width line) 42) (get-text-property 0 'romacs-header-narrower line))
+              (setq line (get-text-property 0 'romacs-header-narrower line)))
             (should (string-search (cdr view) line))
             (should (string-suffix-p "? keys" line))
             (should (<= (string-width line) 42))))))))
+
+(ert-deftest romacs-view-keys-status-follows-stage-binding ()
+  (require 'vc-status)
+  (with-temp-buffer
+    (vc-status-mode)
+    (use-local-map (copy-keymap (current-local-map)))
+    (vc-status--show-header-line)
+    (should (string-search "s stage" header-line-format))
+    (keymap-local-unset "s")
+    (keymap-local-set "v" #'vc-status-stage)
+    (run-hook-with-args 'pre-redisplay-functions nil)
+    (should (string-search "v stage" header-line-format))))
 
 (ert-deftest romacs-view-keys-compile-actions-follow-output ()
   (with-temp-buffer

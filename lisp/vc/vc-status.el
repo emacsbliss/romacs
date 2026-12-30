@@ -115,18 +115,30 @@ Recent commits exclude commits already listed in Unpushed."
       (vc-status--cache-tree-summary vc-status--data))
     (cddr vc-status--tree-summary)))
 
+(defconst vc-status--hints
+  '((vc-status-visit . "visit") (vc-status-stage . "stage")))
+
 (defun vc-status--header-line ()
   "Compute the persistent status header line, the menu's key its end."
   (vc-status-render-header-line (vc-status--root) vc-status--data
                                 (vc-status-worktrees-summary)
                                 (or vc-status--reading (vc-status-worktrees-busy-p))
                                 (vc-status--tree-summary)
-                                (romacs-view-keys-after (propertize " · " 'face 'romacs-ui-muted) nil)))
+                                (romacs-view-keys-after (propertize " · " 'face 'romacs-ui-muted) vc-status--hints)))
+
+(defvar-local vc-status--header-keys nil
+  "Key hint generation of the displayed status header.")
+
+(defun vc-status--freshen-header (&rest _)
+  "Refresh the displayed actions after a binding changes."
+  (when (and vc-status--header-keys (not (eql vc-status--header-keys (romacs-key-hint-generation))))
+    (vc-status--show-header-line)))
 
 (defun vc-status--show-header-line ()
   "Make the header line say the buffer's state: a string of its own, for
 the pane's header chooses among its forms only then."
-  (setq header-line-format (vc-status--header-line))
+  (setq vc-status--header-keys (romacs-key-hint-generation)
+        header-line-format (vc-status--header-line))
   (force-mode-line-update))
 
 (defun vc-status--header (width)
@@ -717,6 +729,7 @@ a file's line, the full review dashboard, or toggle a section."
         vc-ops-stash-function #'vc-status--stash-at-point
         vc-ops-shows-function #'vc-status--shows-p)
   (romacs-fit-watch #'vc-status--fit)
+  (add-hook 'pre-redisplay-functions #'vc-status--freshen-header nil t)
   (push (current-buffer) vc-status--buffers)
   (add-hook 'after-save-hook #'vc-status--saved)
   (vc-ops-refresh-when-shown #'vc-change-read-changed)

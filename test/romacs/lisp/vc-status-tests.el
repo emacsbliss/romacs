@@ -326,7 +326,7 @@ that holds the git whose command line has the word `hold' names, until
         (hold "status")
         (vc-status-refresh)
         (wait (lambda () (and vc-status--slow (equal (held) "status") (not (vc-status-worktrees-busy-p)))))
-        (should (string-suffix-p "... · ? keys" header-line-format))
+        (should (string-suffix-p "... · RET visit · s stage · ? keys" header-line-format))
         (rename-file (directory-file-name root) moved)
         (unwind-protect (should-error (vc-status-refresh))
           (rename-file moved (directory-file-name root)))
@@ -1448,9 +1448,9 @@ rows of the old width: the next resize fits them."
       (should (get-text-property at 'face line))
       (should (equal (get-text-property at 'face line) (get-text-property (1+ at) 'face line))))))
 
-;;;; Refactored UI: no hints, diffstat, tag, worktrees and project-vc-dir
+;;;; Header actions, diffstat, tag, worktrees and project-vc-dir
 
-(ert-deftest vc-status-has-no-hints-and-shows-rich-header-line ()
+(ert-deftest vc-status-keeps-actions-in-the-header ()
   (vc-status-tests--with-repo
     (vc-status-tests--git root "tag" "v0.1.0")
     (vc-status-tests--write root "b.txt" "bee\ntwo\n")
@@ -1464,7 +1464,7 @@ rows of the old width: the next resize fits them."
       (should (string-match-p "Working tree clean" text))
       (should (string-match-p "Tag.*v0\\.1\\.0  \\+1$" text))
       (should (string-match-p "main.*clean" hl))
-      (should-not (string-match-p "c commit\\|s stage\\|toggle hints" (concat hl "\n" text))))))
+      (should-not (string-match-p "c commit\\|s stage\\|toggle hints" text)))))
 
 (ert-deftest vc-status-worktrees-select-prioritizes-agents-and-caps ()
   (let* ((vc-review-owner-functions (list (lambda (path) (and (equal path "/wt/wt-agent") "Agent Alpha"))))
@@ -1906,7 +1906,7 @@ rows of the old width: the next resize fits them."
                                     (list :section 'unstaged :file "a.el" :added 2 :deleted 0)
                                     (list :section 'conflict :file "b.el" :added 0 :deleted 4))))
            (expected (vc-status-render-header-line "/tmp/vc-status-cache/" data nil nil nil
-                                                  (romacs-view-keys-after (propertize " · " 'face 'romacs-ui-muted) nil))))
+                                                  (romacs-view-keys-after (propertize " · " 'face 'romacs-ui-muted) vc-status--hints))))
       (cl-letf (((symbol-function 'vc-change-fingerprint) (lambda (entry _root) entry))
                 ((symbol-function 'vc-status-render-tree-summary-data)
                  (lambda (d) (setq calls (1+ calls)) (funcall orig d))))
@@ -1922,7 +1922,7 @@ rows of the old width: the next resize fits them."
         (let ((live (substring-no-properties (vc-status--header-line))))
           (should (= calls 1))
           (should (string-match-p "1 agent · 3 worktrees" live))
-          (should (string-suffix-p "... · ? keys" live)))))))
+          (should (string-suffix-p "... · RET visit · s stage · ? keys" live)))))))
 
 (ert-deftest vc-status-every-view-shows-icons-as-the-options-say ()
   "A glyph, else the role's symbol or ASCII character; nothing with them off."
