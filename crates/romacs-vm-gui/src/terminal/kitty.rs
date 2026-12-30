@@ -86,27 +86,53 @@ pub(super) struct Command<'a> {
 }
 
 fn number(bytes: &[u8]) -> Result<u32> {
-    if !bytes.iter().all(u8::is_ascii_digit) {
+    if bytes.is_empty() {
         return Err(INVALID);
     }
-    std::str::from_utf8(bytes).map_err(|_| INVALID)?.parse().map_err(|_| INVALID)
+    let digit = |b: &u8| b.is_ascii_digit().then(|| u32::from(b - b'0'));
+    let sum = bytes.iter().try_fold(0u32, |sum, b| sum.checked_mul(10)?.checked_add(digit(b)?));
+    sum.ok_or(INVALID)
 }
 
-#[derive(Default)]
+/// A set of ASCII keys, one bit each.
+const fn set(keys: &[u8]) -> u128 {
+    let (mut set, mut i) = (0, 0);
+    while i < keys.len() {
+        set |= 1 << keys[i];
+        i += 1;
+    }
+    set
+}
+
+/// yazi sends a command for every cell, so a header is read into a flat table.
 struct Fields<'a> {
-    values: std::collections::BTreeMap<u8, &'a [u8]>,
+    values: [&'a [u8]; 128],
+    given: u128,
     address: Address,
 }
 
 impl<'a> Fields<'a> {
+    fn new() -> Self {
+        Self { values: [&[]; 128], given: 0, address: Address::default() }
+    }
+
+    fn get(&self, key: u8) -> Option<&'a [u8]> {
+        (self.given & set(&[key]) != 0).then(|| self.values[usize::from(key)])
+    }
+
+    /// Keep a field. Whether it is one, and the first of its key.
+    fn keep(&mut self, field: &'a [u8]) -> bool {
+        let [key @ 0..128, b'=', value @ ..] = field else { return false };
+        let new = self.get(*key).is_none();
+        self.given |= set(&[*key]);
+        self.values[usize::from(*key)] = value;
+        new && !value.is_empty()
+    }
+
     fn read(&mut self, header: &'a [u8]) -> Result<()> {
         let mut valid = true;
         for field in header.split(|&b| b == b',') {
-            let [key, b'=', value @ ..] = field else {
-                valid = false;
-                continue;
-            };
-            valid &= !value.is_empty() && self.values.insert(*key, value).is_none();
+            valid &= self.keep(field);
         }
         self.address.quiet = self.optional(b'q', 0)?;
         self.address.id = self.optional(b'i', 0)?;
@@ -123,20 +149,20 @@ impl<'a> Fields<'a> {
     }
 
     fn optional(&self, key: u8, default: u32) -> Result<u32> {
-        self.values.get(&key).map_or(Ok(default), |v| number(v))
+        self.get(key).map_or(Ok(default), number)
     }
 
-    fn only(&self, keys: &[u8]) -> Result<()> {
-        self.values.keys().all(|key| keys.contains(key)).then_some(()).ok_or(UNSUPPORTED)
+    fn only(&self, keys: u128) -> Result<()> {
+        if self.given & !keys == 0 { Ok(()) } else { Err(UNSUPPORTED) }
     }
 
     fn action(&self, payload: &[u8], more: bool) -> Result<Action> {
         if payload.len() > CHUNK {
             return Err(LIMIT);
         }
-        let action = self.values.get(&b'a').copied();
+        let action = self.get(b'a');
         let transmits = matches!(action, None | Some(b"t" | b"T"));
-        if transmits && self.only(b"aqm").is_ok() {
+        if transmits && self.only(const { set(b"aqm") }).is_ok() {
             return Ok(Action::Continue);
         }
         let named = if self.address.id == 0 { Err(INVALID) } else { Ok(()) };
@@ -155,7 +181,7 @@ impl<'a> Fields<'a> {
             }
             Some(b"p") if payload.is_empty() => {
                 named?;
-                self.only(b"aqipIxywhcrXYzC")?;
+                self.only(const { set(b"aqipIxywhcrXYzC") })?;
                 Ok(Action::Place(self.placement()?))
             }
             _ => Err(UNSUPPORTED),
@@ -163,12 +189,12 @@ impl<'a> Fields<'a> {
     }
 
     fn encoding(&self) -> Result<Encoding> {
-        self.only(b"aqipImtfosvSxywhcrXYzC")?;
+        self.only(const { set(b"aqipImtfosvSxywhcrXYzC") })?;
         self.optional(b'S', 0)?;
-        if self.values.get(&b't').is_some_and(|&medium| medium != b"d") {
+        if self.get(b't').is_some_and(|medium| medium != b"d") {
             return Err(UNSUPPORTED);
         }
-        let zlib = match self.values.get(&b'o').copied() {
+        let zlib = match self.get(b'o') {
             None => false,
             Some(b"z") => true,
             Some(_) => return Err(UNSUPPORTED),
@@ -183,7 +209,7 @@ impl<'a> Fields<'a> {
 
     fn placement(&self) -> Result<Placement> {
         // A cell has one image, so z only needs validation.
-        if let Some(z) = self.values.get(&b'z') {
+        if let Some(z) = self.get(b'z') {
             std::str::from_utf8(z).map_err(|_| INVALID)?.parse::<i32>().map_err(|_| INVALID)?;
         }
         let given = |key| self.optional(key, 0);
@@ -197,14 +223,14 @@ impl<'a> Fields<'a> {
     }
 
     fn delete(&self) -> Result<Action> {
-        let selector = self.values.get(&b'd').copied().unwrap_or(b"a");
+        let selector = self.get(b'd').unwrap_or(b"a");
         let visible = match selector {
             b"a" | b"A" => {
-                self.only(b"aqd")?;
+                self.only(const { set(b"aqd") })?;
                 true
             }
             b"i" | b"I" if self.address.id != 0 => {
-                self.only(b"aqdip")?;
+                self.only(const { set(b"aqdip") })?;
                 false
             }
             _ => return Err(UNSUPPORTED),
@@ -230,7 +256,7 @@ pub(super) fn whole_groups(payload: &[u8]) -> bool {
 pub(super) fn parse(bytes: &[u8]) -> Command<'_> {
     let (header, payload) =
         bytes.iter().position(|&b| b == b';').map_or((bytes, &[][..]), |at| (&bytes[..at], &bytes[at + 1..]));
-    let mut fields = Fields::default();
+    let mut fields = Fields::new();
     let mut more = false;
     let action = fields.read(header).and_then(|()| {
         more = match fields.optional(b'm', 0)? {

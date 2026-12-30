@@ -6,6 +6,9 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, test::TermSize};
 use std::sync::mpsc;
 
+#[cfg(target_os = "linux")]
+#[path = "image_costs.rs"]
+mod costs;
 #[path = "image_seen.rs"]
 mod seen;
 #[path = "image_states.rs"]

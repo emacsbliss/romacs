@@ -26,6 +26,26 @@ pub(super) struct Name {
     pub name: u32,
 }
 
+/// How many cells a placement covers, and between which corners. The corners
+/// may enclose cells of other placements and some it has lost.
+#[derive(Clone, Copy, Debug, Default)]
+struct Area {
+    count: usize,
+    rows: [u64; 2],
+    columns: [usize; 2],
+}
+
+impl Area {
+    fn add(&mut self, (row, column): Location) {
+        if self.count == 0 {
+            (self.rows, self.columns) = ([row; 2], [column; 2]);
+        }
+        self.count += 1;
+        self.rows = [self.rows[0].min(row), self.rows[1].max(row)];
+        self.columns = [self.columns[0].min(column), self.columns[1].max(column)];
+    }
+}
+
 /// One showing of a raster.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Placed {
@@ -37,9 +57,7 @@ pub(super) struct Placed {
 pub(super) struct Screen {
     cells: BTreeMap<Location, Tile>,
     /// By serial, so by age.
-    placements: BTreeMap<u64, Placed>,
-    /// The cells of each placement, under its serial.
-    owned: BTreeSet<(u64, Location)>,
+    placements: BTreeMap<u64, (Placed, Area)>,
     /// (image, name, serial) of the placements of images with an id.
     names: BTreeSet<(u32, u32, u64)>,
     /// (key, serial): which placements show a raster.
@@ -78,45 +96,65 @@ impl Screen {
         if image != 0 {
             self.names.insert((image, name, serial));
         }
-        self.placements.insert(serial, placed);
+        self.placements.insert(serial, (placed, Area::default()));
     }
 
     /// Give the cell AT to the placement SERIAL, whatever showed there.
     pub(super) fn cover(&mut self, at: Location, serial: u64, source: [u32; 4], rasters: &mut Rasters) {
-        let Some(&Placed { key, .. }) = self.placements.get(&serial) else { return };
-        self.uncover(at, rasters);
-        self.cells.insert(at, Tile { serial, key, source });
-        self.owned.insert((serial, at));
+        let Some((placed, area)) = self.placements.get_mut(&serial) else { return };
+        area.add(at);
+        if let Some(old) = self.cells.insert(at, Tile { serial, key: placed.key, source }) {
+            self.disown(old.serial, rasters);
+        }
         self.mark(at.0);
     }
 
     fn uncover(&mut self, at: Location, rasters: &mut Rasters) {
         if let Some(old) = self.cells.remove(&at) {
-            self.disown(old.serial, at, rasters);
+            self.disown(old.serial, rasters);
             self.mark(at.0);
         }
     }
 
-    fn disown(&mut self, serial: u64, at: Location, rasters: &mut Rasters) {
-        self.owned.remove(&(serial, at));
+    fn disown(&mut self, serial: u64, rasters: &mut Rasters) {
+        if let Some((_, area)) = self.placements.get_mut(&serial) {
+            area.count -= 1;
+        }
         self.end_if_empty(serial, rasters);
     }
 
-    fn first_cell(&self, serial: u64) -> Option<Location> {
-        self.owned.range((serial, (0, 0))..).next().filter(|owned| owned.0 == serial).map(|owned| owned.1)
+    /// The cells of the placement SERIAL, all within AREA.
+    fn covered(&self, serial: u64, area: Area) -> impl Iterator<Item = Location> + '_ {
+        let (rows, [left, right]) = (area.rows, area.columns);
+        let mut next = (rows[0], left);
+        std::iter::from_fn(move || {
+            while let Some((&(row, column), tile)) = self.cells.range(next..=(rows[1], right)).next() {
+                next = if column < left {
+                    (row, left)
+                } else if column < right {
+                    (row, column + 1)
+                } else {
+                    (row + 1, left)
+                };
+                if tile.serial == serial && (left..=right).contains(&column) {
+                    return Some((row, column));
+                }
+            }
+            None
+        })
+        .take(area.count)
     }
 
     /// A placement that covers no cell shows nothing and cannot come back.
     pub(super) fn end_if_empty(&mut self, serial: u64, rasters: &mut Rasters) {
-        if self.first_cell(serial).is_none() {
+        if self.placements.get(&serial).is_some_and(|(_, area)| area.count == 0) {
             self.end(serial, rasters);
         }
     }
 
     pub(super) fn end(&mut self, serial: u64, rasters: &mut Rasters) {
-        let Some(Placed { key, name: Name { image, name } }) = self.placements.remove(&serial) else { return };
-        while let Some(at) = self.first_cell(serial) {
-            self.owned.remove(&(serial, at));
+        let Some((Placed { key, name: Name { image, name } }, area)) = self.placements.remove(&serial) else { return };
+        for at in self.covered(serial, area).collect::<Vec<_>>() {
             self.cells.remove(&at);
             self.mark(at.0);
         }
@@ -132,7 +170,7 @@ impl Screen {
     }
 
     pub(super) fn image_of(&self, serial: u64) -> u32 {
-        self.placements.get(&serial).map_or(0, |placed| placed.name.image)
+        self.placements.get(&serial).map_or(0, |(placed, _)| placed.name.image)
     }
 
     /// The placements with a cell in one of ROWS.
@@ -175,7 +213,7 @@ impl Screen {
             return;
         }
         let old = std::mem::take(&mut self.cells);
-        self.owned.clear();
+        self.placements.values_mut().for_each(|(_, area)| *area = Area::default());
         // Width changes already invalidate every projected row.
         for row in rows {
             for span in &row.sources {
@@ -196,8 +234,10 @@ impl Screen {
     }
 
     fn restore(&mut self, at: Location, tile: Tile) {
-        self.cells.insert(at, tile);
-        self.owned.insert((tile.serial, at));
+        if let Some((_, area)) = self.placements.get_mut(&tile.serial) {
+            area.add(at);
+            self.cells.insert(at, tile);
+        }
     }
 
     pub(super) fn take_dirty(&mut self) -> Option<HashSet<u64>> {
@@ -222,8 +262,9 @@ impl Screen {
         .filter(move |&key| {
             let serials = self.shown.range((key, 0)..=(key, u64::MAX)).map(|shown| shown.1);
             serials
-                .flat_map(|serial| self.owned.range((serial, (0, 0))..=(serial, (u64::MAX, usize::MAX))))
-                .any(|&(_, (row, column))| column < columns && visible(row))
+                .filter_map(|serial| Some((serial, self.placements.get(&serial)?.1)))
+                .flat_map(|(serial, area)| self.covered(serial, area))
+                .any(|(row, column)| column < columns && visible(row))
         })
         .map(TerminalImageKey)
     }

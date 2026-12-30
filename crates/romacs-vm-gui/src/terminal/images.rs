@@ -124,6 +124,11 @@ impl Images {
         self.rasters.used()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn cells(&self) -> usize {
+        self.screens.iter().map(Screen::len).sum()
+    }
+
     pub(super) fn newest_rows(&self) -> [u64; 2] {
         self.screens.each_ref().map(Screen::newest_row)
     }

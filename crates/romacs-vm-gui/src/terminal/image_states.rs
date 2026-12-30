@@ -11,7 +11,7 @@ fn sent(keys: &str, bytes: &[u8]) -> String {
 }
 
 /// An image of one colour shown in COLUMNS by ROWS cells, with more KEYS.
-fn block(columns: usize, rows: usize, value: u8, keys: &str) -> String {
+pub(super) fn block(columns: usize, rows: usize, value: u8, keys: &str) -> String {
     sent(&format!("q=2,a=T,f=32,s=2,v=2,c={columns},r={rows}{keys}"), &plain(2, 2, value))
 }
 

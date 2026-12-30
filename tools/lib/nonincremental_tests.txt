@@ -10,6 +10,7 @@ romacs-vm threaded::dispatch_tests::every_dispatch_is_a_jump  # disassembles thi
 romacs-vm threaded::register_tests::funcall_and_apply_tail_dispatch_has_bounded_native_stack  # compares native stack bytes at polls
 romacs-vm threaded::register_tests::named_calls_dispatch_in_constant_native_stack  # compares native stack bytes at polls
 romacs-vm threaded::register_tests::poll_depth_sees_native_nesting  # compares native frame sizes against a byte threshold
+romacs-vm-gui terminal::tap::tests::costs::many_placements_do_not_slow_the_next_one  # instruction ratio across terminal image placement counts
 romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_0  # batch editor instruction slopes and scaling exponents
 romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_1  # batch editor instruction slopes and scaling exponents
 romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_2  # batch editor instruction slopes and scaling exponents
