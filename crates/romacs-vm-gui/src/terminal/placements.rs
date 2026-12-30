@@ -103,6 +103,8 @@ pub(super) struct Screen {
     /// How many are direct, and no older row than any they cover.
     direct: usize,
     newest_direct: u64,
+    /// Counts the changes of cells and of the width.
+    revision: u64,
     dirty: HashSet<u64>,
     /// Rows to read again. They are sent only if that changes them.
     unread: HashSet<u64>,
@@ -112,6 +114,7 @@ pub(super) struct Screen {
 
 impl Screen {
     fn mark(&mut self, row: u64) {
+        self.revision += 1;
         if self.dirty.len() < MAX_CELLS {
             self.dirty.insert(row);
         }
@@ -119,6 +122,10 @@ impl Screen {
 
     pub(super) fn len(&self) -> usize {
         self.cells.len()
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -306,6 +313,7 @@ impl Screen {
     /// Follow a width change that kept KEPT columns of each row that did not
     /// wrap. Tiles past them stay with such a row, for when it is wide again.
     pub(super) fn reflow(&mut self, rows: &[ReflowedRow], kept: usize, rasters: &mut Rasters) {
+        self.revision += 1;
         if self.cells.is_empty() || rows.is_empty() {
             return;
         }

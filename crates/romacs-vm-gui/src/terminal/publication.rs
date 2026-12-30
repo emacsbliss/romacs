@@ -31,6 +31,14 @@ pub(crate) struct Wanted {
     pub placeholders: bool,
 }
 
+/// What decides which images a session needs, once it has the history: cells
+/// go with the rows it loses, and none come with a new row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Needs {
+    cells: [u64; 2],
+    screens: [bool; 2],
+}
+
 /// The rows last sent to one session; resizes between publications accumulate.
 #[derive(Default)]
 pub(crate) struct Publisher {
@@ -39,6 +47,8 @@ pub(crate) struct Publisher {
     sent: u64,
     metadata: Option<State>,
     announced: HashSet<TerminalImageKey>,
+    /// What ANNOUNCED was made for.
+    needs: Option<Needs>,
 }
 
 fn remap(source: &SourceSpan, prior: &SourceSpan) -> Option<SourceSpan> {
@@ -213,8 +223,10 @@ impl Publisher {
         compose(&mut self.alternate.reflow, lineage.alternate);
     }
 
-    fn pixels(&mut self, images: &Images, columns: usize) -> Pixels {
-        if !images.has_placements() && self.announced.is_empty() {
+    fn pixels(&mut self, images: &Images, columns: usize, history: bool) -> Pixels {
+        let screens = [self.primary.published, self.alternate.published];
+        let needs = history.then(|| Needs { cells: images.revisions(), screens });
+        if std::mem::replace(&mut self.needs, needs) == needs && history {
             return Pixels::default();
         }
         let (primary, alternate) = (&self.primary.known, &self.alternate.known);
@@ -258,7 +270,7 @@ impl Publisher {
         }
         let one_shot = state.clipboard.is_some() || !state.side.notifications.is_empty() || !state.side.completions.is_empty();
         let meta_changed = one_shot || self.metadata.as_ref() != Some(&state);
-        let pixels = self.pixels(images, columns);
+        let pixels = self.pixels(images, columns, wanted.history);
         if grids.is_empty() && !meta_changed && pixels.retired.is_empty() && pixels.uploads.is_empty() {
             return None;
         }

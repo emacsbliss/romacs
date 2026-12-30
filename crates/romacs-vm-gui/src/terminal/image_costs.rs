@@ -80,6 +80,30 @@ fn a_keystroke_does_not_pay_for_cells_a_narrow_terminal_hides() {
     }
 }
 
+/// Which pictures a session has to have changes with them and with the lines
+/// that are kept, not with a character or a new line.
+#[test]
+fn what_is_written_after_a_gallery_does_not_pay_for_it() {
+    let after = |pictures: usize| {
+        let mut h = terminal();
+        for picture in 0..pictures {
+            h.send(&(block(2, 1, u8::try_from(picture % 250).unwrap(), "") + "\r\n"));
+        }
+        h.send("$ ");
+        let typed = typed(&mut h);
+        let count = || romacs_vm::host::instruction_count().unwrap();
+        let before = count();
+        for _ in 0..STEPS {
+            h.send("one more line\r\n");
+            assert!(h.capture().is_some());
+        }
+        [typed, (count() - before) / u64::from(STEPS)]
+    };
+    let (none, many) = (after(0), after(4_000));
+    eprintln!("instructions a character and a line: {none:?} without pictures, {many:?} after 4,000");
+    assert!((0..2).all(|i| many[i] * 2 < none[i] * 3), "{none:?} without pictures, {many:?} after 4,000");
+}
+
 /// With all of the table visible, the walk for more to end finds nothing, so
 /// a pass makes it once. What could go is counted no further than it has to be.
 #[test]

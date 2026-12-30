@@ -517,8 +517,9 @@ impl Images {
         self.screens[usize::from(alternate)].prune(keep, &mut self.rasters);
     }
 
-    pub(super) fn has_placements(&self) -> bool {
-        self.screens.iter().any(|screen| !screen.is_empty())
+    /// Another one for a screen whenever its cells or its width change.
+    pub(super) fn revisions(&self) -> [u64; 2] {
+        self.screens.each_ref().map(Screen::revision)
     }
 
     /// The rasters with a visible cell on a screen COLUMNS wide.

@@ -389,6 +389,20 @@ fn a_window_split_and_closed_again_shows_whole_images() {
 }
 
 #[test]
+fn an_image_past_the_edge_comes_back_when_the_window_is_wide_again() {
+    let mut h = terminal();
+    h.send(&format!("\x1b[1;61H{}\x1b[H", block(10, 2, 1, ",C=1")));
+    let mut seen = Seen::of(&mut h);
+    h.dimensions(40, 24);
+    h.send(&block(4, 2, 2, ",C=1"));
+    seen.update(&mut h);
+    assert_eq!((seen.extent(), seen.rasters.len()), (Some([0, 0, 4, 2]), 1));
+    h.dimensions(80, 24);
+    seen.update(&mut h);
+    assert_eq!([5, 605].map(|x| seen.pixel(x, 5).map(|pixel| pixel[0])), [Some(2), Some(1)]);
+}
+
+#[test]
 fn a_line_that_wrapped_shows_its_image_once() {
     let mut h = terminal();
     h.send(&format!("\x1b[5;60H{}\x1b[5;76Hwraps\x1b[10;1H", block(4, 1, 9, "")));
