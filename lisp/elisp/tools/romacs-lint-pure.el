@@ -97,6 +97,7 @@
 (defconst romacs-lint-pure--mutators
   '((puthash 2) (remhash 1) (delq 1) (delete 1) (ntake 1) (nconc . butlast) (sort . in-place) (match-data 1)
     (romacs--timer-delete 1) (romacs--timer-insert 1 2) (romacs--theme-setting-delete 1)
+    (romacs--subst-char-in-string 2)
     (cl-delete 1) (cl-delete-if 1) (cl-delete-if-not 1) (cl-delete-duplicates 0) (cl-sort 0) (cl-stable-sort 0)
     (cl-merge 1 2) (cl-fill 0) (cl-replace 0) (cl-nsubst 2) (cl-nsubstitute 2) (cl-nunion 0 1)
     (cl-nsubst-if 2) (cl-nsubst-if-not 2) (cl-nsublis 1) (\(setf\ seq-elt\) 1)
@@ -120,6 +121,7 @@ In a list, it is changed.")
   `((sort 1) (assoc 2) (plist-get 2) (plist-member 2) (plist-put 3) (mapcar 0) (mapc 0) (mapcan 0) (mapconcat 0)
     (cl-mapcar 0) (cl--mapcar-many 0) (cl-mapcan 0) (cl-mapc 0) (cl-map 1) (cl-some 0) (cl-every 0) (cl-notany 0)
     (cl-notevery 0) (cl-coerce) (remove) (copy-tree) (cl--assertion-failed) (with-no-warnings)
+    (romacs--replace-regexp-in-string)
     ;; Their arguments are taken to be numbers, or to hold no marker, whose position
     ;; is the machine's, and no symbol that was uninterned.
     ,@(mapcar #'list '(+ - * / % mod 1+ 1- < <= > >= = /= max min logand logior logxor car-less-than-car
@@ -129,7 +131,8 @@ Of a primitive whose class says that it calls, it is the first unless this
 says so.")
 
 (defconst romacs-lint-pure--regexps
-  '((string-match 0) (string-match-p 0) (replace-regexp-in-string 0) (split-string 1 3) (string-trim 1 2)
+  '((string-match 0) (string-match-p 0) (replace-regexp-in-string 0) (romacs--replace-regexp-in-string 0)
+    (split-string 1 3) (romacs--split-string 1) (string-trim 1 2)
     (string-trim-left 1) (string-trim-right 1))
   "Which arguments of a function of text are regexps.")
 
@@ -146,7 +149,7 @@ NAME is only named, ARGUMENTS is nil: a function of two times gets both."
     ;; Of a symbol it is random data, of a buffer what gives the buffer is reported.
     ('secure-hash (and (nth 1 arguments) (not (eq (car-safe (nth 1 arguments)) 'quote))))
     ;; Unless it is to change the string, it works on a copy.
-    ('subst-char-in-string (and arguments (null (nth 3 arguments))))
+    ((or 'subst-char-in-string 'romacs--subst-char-in-string) (and arguments (null (nth 3 arguments))))
     ((or 'float-time 'time-to-seconds 'time-convert) (car arguments))
     ((or 'time-less-p 'time-equal-p 'time-add 'time-subtract) (not (memq nil arguments)))
     ('decode-time (and (car arguments) (cadr arguments)))
@@ -447,7 +450,7 @@ its arguments say, or (KIND . WORDS)."
        ((and alias (symbolp alias)) (romacs-lint-pure--verdict alias run))
        ((memq name romacs-lint-pure--signals) '(purity-signal . "signals"))
        ((memq name '(string-match match-string match-string-no-properties match-beginning match-end match-data
-                                  set-match-data match-data--translate replace-match))
+                                  set-match-data match-data--translate replace-match romacs--split-string))
         '(purity-match . "uses the match data"))
        ((eq name 'seq-random-elt) '(purity-effect . "draws a random element"))
        ((eq name 'truncate-string-to-width) '(purity-effect . "asks for the session's ellipsis"))
@@ -573,7 +576,8 @@ SCOPE is that of the call, for RUN."
 FUNCTION, of RUN, is the one that calls it."
   (cl-loop for origin in (romacs-lint-fresh-origins value scope place (romacs-lint-pure--run-code run)
                                                      ;; These change arrays alone.
-                                                     (or (memq name '(aset fillarray subst-char-in-string store-substring clear-string))
+                                                     (or (memq name '(aset fillarray subst-char-in-string romacs--subst-char-in-string
+                                                                           store-substring clear-string))
                                                          (consp (alist-get name romacs-lint-pure--objects))))
            for parameter = (car-safe origin)
            ;; Nobody changes a function's name.

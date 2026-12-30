@@ -46,12 +46,13 @@ function returns by (NAME PLACE ARRAY-WRITE), and OPEN those still being found."
 
 (defconst romacs-lint-fresh--makers
   '(concat substring-no-properties mapconcat string-join make-string string propertize number-to-string
-    char-to-string make-hash-table make-bool-vector
+    char-to-string make-hash-table make-bool-vector romacs--replace-regexp-in-string
     json-parse-string error user-error signal throw)
   "Functions whose value is new, as is all it holds, or that never return.")
 
 (defconst romacs-lint-fresh--holders
-  '((make-vector . 1) (make-list . 1) (make-sparse-keymap . 0) (split-string . 0) (number-sequence . 0))
+  '((make-vector . 1) (make-list . 1) (make-sparse-keymap . 0) (split-string . 0) (romacs--split-string . 0)
+    (number-sequence . 0))
   "Functions whose value is new and holds that argument.
 A string that nothing splits is the one part `split-string' gives.")
 
@@ -218,6 +219,8 @@ OF gives the step to an argument at a place.  CODE and ARRAY-WRITE are as in
        ((and array-write (eq head 'remove) (< place 2)) (funcall of (cadr arguments) place))
        ((assq head romacs-lint-fresh--copies) (and held (funcall of (argument romacs-lint-fresh--copies) place)))
        ((assq head romacs-lint-fresh--tails) (funcall of (argument romacs-lint-fresh--tails) (max 1 place)))
+       ((memq head '(romacs--subst-char-in-string romacs--string-replace))
+        (funcall of (nth 2 arguments) place))
        ((eq head 'plist-put) (append (funcall of (car arguments) (max 1 place)) (and held (funcall of (nth 2 arguments) held))))
        ((assq head romacs-lint-fresh--parts)
         (append (funcall of (argument romacs-lint-fresh--parts) (+ place 2))
