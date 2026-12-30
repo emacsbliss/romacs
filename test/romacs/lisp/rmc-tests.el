@@ -501,8 +501,8 @@ without, and in a wide one again the names are back."
   (should (equal (rmc--card-pages '("a" "b" "c" "d" "e") 3) '(("a" "b" "c") ("c" "d" "e"))))
   (should (equal (rmc--card-pages '("a" "" "") 2) '(("a")))))
 
-(ert-deftest rmc-disabled-command-says-what-each-answer-does ()
-  "Then what was typed and the documentation, with the keys once."
+(ert-deftest rmc-disabled-command-says-what-it-does ()
+  "Then why it is disabled, then what was typed.  The question has the answers."
   (let ((map (current-global-map)) card asked)
     (define-key map [f9] (lambda () (interactive)
                            (disabled-command-function 'narrow-to-region (kbd "C-x n n"))))
@@ -512,15 +512,10 @@ without, and in a wide one again the names are back."
         (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(80 . 30))))
           (rmc-tests--ask [f9 f10 ?n ?a] "Outer?" rmc-tests--choices))
       (define-key map [f9] nil) (define-key map [f10] nil))
-    (should (equal asked "narrow-to-region is disabled. Use it? |"))
-    (let ((lines (split-string card "\n")))
-      (should (equal (mapcar (lambda (line) (car (split-string line))) (take 5 lines)) '("n" "y" "SPC" "!" nil)))
-      (should (string-match-p "\\`n +no +Leave it disabled\\'" (car lines)))
-      (should (equal (nth 5 lines) "C-x n n runs narrow-to-region."))
-      (should (seq-some (lambda (line) (string-search "Restrict editing" line)) (nthcdr 6 lines)))))
+    (should (equal asked "narrow-to-region is disabled. Use it? |\nn no · y always · SPC once · ! all commands"))
+    (should (string-match-p "\\`Restrict editing[^\0]*\n\nIt is disabled because[^\0]*\n\nC-x n n runs narrow-to-region\\.\\'" card)))
   ;; The question named it already.
-  (should (string-prefix-p "It is disabled because"
-                           (disabled-command--help 'narrow-to-region (kbd "M-x n a r RET")))))
+  (should (string-suffix-p "confuses new users." (disabled-command--help 'narrow-to-region (kbd "M-x n a r RET")))))
 
 (ert-deftest rmc-cursor-stands-by-the-question-in-every-form ()
   "Whatever a card leaves to say, a key refused or not, and where the question is
