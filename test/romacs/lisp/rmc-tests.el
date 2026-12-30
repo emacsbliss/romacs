@@ -763,6 +763,17 @@ The card is back as its own question is read on, however the other ended."
         (should (string-suffix-p (romacs-icon 'agent-failed) said))
         (should (eq (and (text-property-any 0 (length said) 'rmc-gap t said) t) (cdr case)))))))
 
+;; Red when the redraw after a refusal, which can take a row, forgets it.
+(ert-deftest rmc-refusal-stays-when-the-room-changes ()
+  (let ((map (current-global-map)) said)
+    (define-key map [f9] (lambda () (interactive) (run-hooks 'text-scale-mode-hook)
+                           (push (and (string-search (romacs-icon 'agent-failed) (rmc-tests--shown)) t) said)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-popup-room) (lambda (_) '(28 . 30))))
+          (rmc-tests--ask [?z f9 ?? f9 ?z f9 ?n] "Which?" '((?a "all") (?n "none")) "1\n2"))
+      (define-key map [f9] nil))
+    (should (equal (reverse said) '(t nil t)))))
+
 (ert-deftest rmc-return-is-no-answer ()
   "Where nothing takes nil for an answer, Return and \\`C-j' are refused."
   (dolist (key '(?\r ?\n))
