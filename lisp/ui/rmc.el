@@ -154,36 +154,45 @@ PROMPT shows over an open minibuffer too, in a toast, where the echo area says
 nothing.  For `help-char' a string from `help-form' shows, and stays until
 another key, which is the answer: in a card by the question, whose pages
 `help-char' turns, or without layers in a window."
-  (let ((asks (and (> (minibuffer-depth) 0) (rmc--card-p))))
-    (unwind-protect
-        (let* ((key (progn (when asks (rmc--put-toast prompt)) (read-key prompt)))
-               (text (and help-form (eq key help-char) (eval help-form t))))
-          (cond ((not (stringp text)) key)
-                ((rmc--card-p) (rmc--read-key-by-card prompt text))
-                (t (save-window-excursion
-                     ;; Made once: another time it can say something else, or fail.
-                     (let ((help-form text)) (help-form-show))
-                     (unwind-protect (rmc-read-key prompt)
-                       (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*")))))))
-      (when asks (rmc--take-toast prompt)))))
+  ;; Its toast is its own by this very string: another can ask the same words.
+  (let ((asked (copy-sequence prompt)))
+    (if (not (and (> (minibuffer-depth) 0) (rmc--card-p))) (rmc--read-key-or-help asked)
+      (rmc--make-way)
+      (rmc--while-asking #'ignore (lambda (&optional _) asked)
+                         (lambda () (rmc--put-toast asked asked) (rmc--read-key-or-help asked))
+                         (lambda () (rmc--take-toast asked))))))
 
-(defun rmc--read-key-by-card (prompt text)
-  "Ask PROMPT with TEXT in a card by it, and return the key that answers."
+(defun rmc--read-key-or-help (prompt)
+  "Read a key with PROMPT, and for `help-char' show `help-form' until another."
+  (let* ((key (read-key prompt)) (text (and help-form (eq key help-char) (eval help-form t))))
+    (cond ((not (stringp text)) key)
+          ((rmc--card-p) (rmc--read-key-by-card prompt text))
+          (t (save-window-excursion
+               ;; Made once: another time it can say something else, or fail.
+               (let ((help-form text)) (help-form-show))
+               (unwind-protect (rmc-read-key prompt)
+                 (when (get-buffer " *Char Help*") (kill-buffer " *Char Help*"))))))))
+
+(defun rmc--read-key-by-card (asked text)
+  "Ask ASKED with TEXT in a card by it, and return the key that answers.
+ASKED is a string of this question alone, as `rmc--put-toast' takes it."
   (let* (gone key
          (say (lambda (how &optional refused)
-                (cond ((eq refused 'under) (when (rmc--take-toast prompt) (setq gone t)))
-                      ((or gone (not how) (equal prompt romacs-layer--question)) (setq gone nil) (rmc--put-toast prompt)))
-                ;; Cut there, the card says it whole.
-                (if (apply #'rmc--fits-p prompt (rmc--toast-room)) prompt ""))))
+                (if (eq refused 'under) (when (rmc--take-toast asked) (setq gone t) nil)
+                  (let ((back gone))
+                    (when (or gone (not how) (eq asked romacs-layer--question)) (setq gone nil) (rmc--put-toast asked asked))
+                    (unless (and back (eq how 'same))
+                      ;; Cut there, the card says it whole.
+                      (with-local-quit (if (apply #'rmc--fits-p asked (rmc--toast-room)) asked ""))))))))
     (rmc--ask-by-help
-     `(,prompt nil . ,text) " *Char Help*" help-char say
+     `(,asked nil . ,text) " *Char Help*" help-char say
      (lambda (show)
        ;; Its toast goes before one that it is over comes back.
        (unwind-protect
            (while (progn (funcall say nil)
                          (funcall show t)
-                         (eq (setq key (read-key prompt)) help-char)))
-         (rmc--take-toast prompt))
+                         (eq (setq key (read-key asked)) help-char)))
+         (rmc--take-toast asked))
        key))))
 
 (defun rmc--refit-prompt (buffer)
@@ -654,9 +663,9 @@ HOW is as in `rmc--question' and REFUSED as in `rmc--refuse'."
          (said (rmc--refuse laid refused)))
     (cons said (if room (rmc--sized said full) (copy-sequence said)))))
 
-(defun rmc--take-toast (text)
-  "Take down the toast of the question asked if that is TEXT, and return if so."
-  (when (equal text (bound-and-true-p romacs-layer--question)) (romacs-layer-question nil) t))
+(defun rmc--take-toast (asked)
+  "Take down the toast of ASKED, a question's very string, and return if it was up."
+  (when (and asked (eq asked (bound-and-true-p romacs-layer--question))) (romacs-layer-question nil) t))
 
 (defun rmc--say-in-toast (prompt choices)
   "A function that asks PROMPT and CHOICES in a toast, as in `rmc--card'.
