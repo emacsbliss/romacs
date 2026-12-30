@@ -24,10 +24,21 @@ mode inherits the nearest registration unless it sets its own header."
   (seq-some (lambda (mode) (alist-get mode romacs-view-keys--modes))
             (derived-mode-all-parents major-mode)))
 
+(defun romacs-view-keys--room (columns status-width)
+  "Columns left for hints in COLUMNS beside a status of STATUS-WIDTH."
+  ;; Match pane_header/cut.rs embedded_name_budget and render.rs PROCESS_MAX.
+  ;; Leave two columns between tab and status, and two before the hints.
+  (max 0 (- columns (max 18 (/ (* columns 48) 100)) (min 24 status-width) 4)))
+
 (defun romacs-view-keys--header ()
   ;; Wdired changes the mode and map in place.
   (when-let* ((keys (romacs-view-keys--current)))
-    (romacs-key-hint-escape-percent (romacs-key-hints keys))))
+    (let* ((room (when mode-line-process
+                   (romacs-view-keys--room (window-width)
+                                           (string-width (format-mode-line mode-line-process)))))
+           (hints (romacs-key-hints keys nil room)))
+      (unless (equal hints "")
+        (romacs-key-hint-escape-percent hints)))))
 
 (defun romacs-view-keys--setup ()
   (unless (or (local-variable-p 'header-line-format)

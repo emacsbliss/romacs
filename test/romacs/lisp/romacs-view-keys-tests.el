@@ -43,6 +43,15 @@
             (should-not (local-variable-p 'header-line-format)))
         (setq-default header-line-format saved)))))
 
+(ert-deftest romacs-view-keys-room-beside-status ()
+  ;; The 18-column tab floor, a full status, and the 24-column cap.
+  (should (= (romacs-view-keys--room 29 8) 0))
+  (should (= (romacs-view-keys--room 30 8) 0))
+  (should (= (romacs-view-keys--room 31 8) 1))
+  (should (= (romacs-view-keys--room 60 23) 5))
+  (should (= (romacs-view-keys--room 60 24) 4))
+  (should (= (romacs-view-keys--room 60 25) 4)))
+
 (ert-deftest romacs-view-keys-registered-commands-have-keys ()
   (dolist (library '(grep compile xref replace debug romacs-services-ui
                      romacs-term-attention romacs-agent-limits-view))
