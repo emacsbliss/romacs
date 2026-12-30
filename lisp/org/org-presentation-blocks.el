@@ -32,7 +32,9 @@ theme or the user gives `org-block' a background of its own."
 (org-presentation-blocks--derive-surface)
 
 (defvar-local org-presentation-blocks--editing nil
-  "Marker on the delimiter currently revealed for editing.")
+  "The overlays that show the text of the line point is on, for editing.
+Its labels are on text that indirect buffers share: only an overlay can
+be this buffer's own.")
 
 (defun org-presentation-blocks--label (type)
   (propertize (capitalize type) 'face
@@ -45,11 +47,7 @@ theme or the user gives `org-block' a background of its own."
 
 (defun org-presentation-blocks--delimiter (beg end label)
   (unless (text-property-not-all beg end 'display nil)
-    (put-text-property beg end 'org-presentation-blocks label)
-    (unless (and org-presentation-blocks--editing
-                 (eq (marker-buffer org-presentation-blocks--editing) (current-buffer))
-                 (<= (save-excursion (goto-char beg) (pos-bol)) org-presentation-blocks--editing end))
-      (put-text-property beg end 'display label))))
+    (add-text-properties beg end (list 'org-presentation-blocks label 'display label))))
 
 (defun org-presentation-blocks--info (key hash value)
   "Present KEY from HASH up to VALUE unless Org already hides it."
@@ -134,11 +132,11 @@ line's, or the left edge of its lines when one starts before that."
 
 (defun org-presentation-blocks--box-end (close)
   "Where the box of the block whose last line starts at CLOSE ends: before
-that line while it is shown as a blank separator, else after its text."
+that line where it is shown as a blank separator, else after its text."
   (save-excursion
     (goto-char close)
     (skip-chars-forward " \t")
-    (if (get-text-property (point) 'display) close (pos-eol))))
+    (if (get-text-property (point) 'org-presentation-blocks) close (pos-eol))))
 
 (defun org-presentation-blocks--box (type beg lang close)
   "Stand the block of TYPE from BEG to its last line, at CLOSE, on one box.
@@ -160,16 +158,6 @@ the line has just been given."
       (romacs-ui-box-code pos end (org-presentation-blocks--column pos end)
                           'org-presentation-blocks-surface))))
 
-(defun org-presentation-blocks--box-closer (start shown)
-  "Take the last line of a block, its text at START, into the block's box
-when SHOWN, else out of it."
-  (save-excursion
-    (goto-char start)
-    (let* ((bol (pos-bol)) (block (and (> bol (point-min)) (romacs-ui-code-at (1- bol)))))
-      (cond ((null block))
-            (shown (romacs-ui-join-code bol (pos-eol)))
-            (t (romacs-ui-unbox-code bol (pos-eol)))))))
-
 (defun org-presentation-blocks--clear (beg end)
   (let ((pos beg))
     (while (setq pos (text-property-not-all pos end 'org-presentation-blocks nil))
@@ -185,42 +173,62 @@ when SHOWN, else out of it."
         (remove-text-properties pos next '(org-presentation-blocks nil))
         (setq pos next)))))
 
-(defun org-presentation-blocks--toggle (start hide)
-  "Show the text under each label from START to its line's end, or HIDE it."
-  (let ((end (save-excursion (goto-char start) (pos-eol))))
-    (while (< start end)
-      (org-presentation-blocks--toggle-label start hide)
-      (setq start (next-single-property-change start 'org-presentation-blocks nil end)))))
+(defun org-presentation-blocks--line-to-edit ()
+  "Where the line point edits starts, if it can have a label, or nil."
+  (save-excursion
+    (beginning-of-line)
+    ;; A compact closer shares a row with the following
+    ;; blank line.  Keep it reachable with previous-line.
+    (when (and (eolp) (> (point) (point-min))
+               (stringp (get-text-property (1- (point)) 'org-presentation-blocks)))
+      (forward-line -1))
+    (skip-chars-forward " \t")
+    (and (eq (char-after) ?#) (point))))
 
-(defun org-presentation-blocks--toggle-label (start hide)
-  (let* ((label (get-text-property start 'org-presentation-blocks))
-         (display (get-text-property start 'display)))
-    (when (and (stringp label) (if hide (null display) (eq display label)))
-      (let ((end (next-single-property-change start 'org-presentation-blocks nil (point-max))))
-        (with-silent-modifications
-          (put-text-property start end 'display (and hide label))
-          (when (equal label " ") (org-presentation-blocks--box-closer start (not hide))))))))
+(defun org-presentation-blocks--as-text (start)
+  "What shows the line at START as its text, each a (BEG END . PROPERTIES).
+A block's last line, a blank after its box until then, comes into that."
+  (save-excursion
+    (goto-char start)
+    (let ((bol (pos-bol)))
+      ;; Whether it ends a block is known once it has been fontified.
+      (unless (get-text-property start 'fontified) (font-lock-ensure bol (pos-eol)))
+      ;; A raise replaces no text, and goes before the labels under it.
+      (cons (list start (pos-bol 2) 'display '(raise 0.0))
+            (when (and (> bol (point-min)) (romacs-ui-code-at (1- bol))
+                       (equal (get-text-property start 'org-presentation-blocks) " "))
+              (list (cl-list* bol (pos-eol)
+                              (cl-loop for key in '(romacs-block line-prefix wrap-prefix)
+                                       append (list key (get-text-property (1- bol) key))))))))))
+
+(defun org-presentation-blocks--cover (beg end properties)
+  "Return an overlay of ours with PROPERTIES on BEG..END."
+  (let ((ov (make-overlay beg end)))
+    (overlay-put ov 'org-presentation-blocks 'text)
+    (cl-loop for (key value) on properties by #'cddr do (overlay-put ov key value))
+    ov))
+
+(defun org-presentation-blocks--conceal ()
+  "Show the labels again of the line this buffer had revealed.
+A clone starts with its own copies of the overlays its base has."
+  (when-let* ((ours org-presentation-blocks--editing))
+    (setq org-presentation-blocks--editing nil)
+    (if (eq (overlay-buffer (car ours)) (current-buffer)) (mapc #'delete-overlay ours)
+      (remove-overlays (point-min) (point-max) 'org-presentation-blocks 'text))))
 
 (defun org-presentation-blocks--reveal ()
+  "Show the line point is on as its text, and the one it left by its labels."
   (save-restriction
     (when (buffer-narrowed-p) (widen))
-    (let* ((old org-presentation-blocks--editing)
-           (ours (and old (eq (marker-buffer old) (current-buffer))))
-           (here (save-excursion
-                   (beginning-of-line)
-                   ;; A compact closer shares a row with the following
-                   ;; blank line.  Keep it reachable with previous-line.
-                   (when (and (eolp) (> (point) (point-min))
-                              (stringp (get-text-property (1- (point)) 'org-presentation-blocks)))
-                     (forward-line -1))
-                   (skip-chars-forward " \t")
-                   (and (eq (char-after) ?#) (point)))))
-      (unless (or (and (not old) (not here)) (and ours here (= old here)))
-        (when ours
-          (org-presentation-blocks--toggle old t)
-          (set-marker old nil))
-        (setq org-presentation-blocks--editing (and here (copy-marker here)))
-        (when here (org-presentation-blocks--toggle here nil))))))
+    (let* ((start (org-presentation-blocks--line-to-edit))
+           (shown (and start (org-presentation-blocks--as-text start))))
+      (unless (equal (cl-loop for ov in org-presentation-blocks--editing
+                              collect (cons (overlay-start ov) (overlay-end ov)))
+                     (cl-loop for (beg end) in shown collect (cons beg end)))
+        (org-presentation-blocks--conceal)
+        (setq org-presentation-blocks--editing
+              (cl-loop for (beg end . properties) in shown
+                       collect (org-presentation-blocks--cover beg end properties)))))))
 
 (provide 'org-presentation-blocks)
 ;;; org-presentation-blocks.el ends here

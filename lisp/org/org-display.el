@@ -20,7 +20,6 @@ A library that has a part in it adds its function as it loads.")
 (declare-function org-item-re "org-list" ())
 (declare-function org-display-headings-mark "org-display-headings" (stars))
 (declare-function org-display-headings-arrow-p "org-display-headings" (shown))
-(defvar org-presentation-blocks--editing)
 
 (defun org-display--set (option value)
   (set-default option value)
@@ -154,10 +153,10 @@ worker shows nothing: how wide a mark is, only the session can tell."
   (remove-hook 'change-major-mode-hook #'org-display--teardown t)
   (remove-hook 'post-command-hook #'org-presentation-blocks--reveal t)
   (remove-function (local 'filter-buffer-substring-function) #'org-display--copied)
-  (setq org-display--active nil
-        org-presentation-blocks--editing nil)
+  (setq org-display--active nil)
   (save-restriction
     (widen)
+    (org-presentation-blocks--conceal)
     (org-display--wrap nil)
     (org-table-display--teardown)
     (org-display-headings--teardown)

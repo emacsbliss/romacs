@@ -87,6 +87,32 @@
         (should (equal (nth 1 (shown)) "…"))
         (should (equal (buffer-string) note))))))
 
+(ert-deftest org-presentation-edit-clone-edits-its-own-line ()
+  "The line at point is shown as its text in its own buffer and no other."
+  (org-presentation-edit-tests--with "#+filetags: :one:two:\n* Head\n"
+    (let* ((base (current-buffer)) (clone (clone-indirect-buffer nil nil)))
+      (cl-flet ((shown-in (buffer line)
+                  (switch-to-buffer buffer)
+                  (goto-char (point-min))
+                  (forward-line line)
+                  (run-hooks 'post-command-hook)
+                  (get-char-property 1 'display)))
+        (unwind-protect
+            ;; The base was on that line when it was cloned.
+            (progn
+              (should (equal (shown-in clone 1) "Tags   "))
+              (should-not (stringp (with-current-buffer base (get-char-property 1 'display))))
+              (should (equal (shown-in base 1) "Tags   "))
+              (should-not (stringp (shown-in clone 0)))
+              (should (equal (with-current-buffer base (get-char-property 1 'display)) "Tags   ")))
+          (switch-to-buffer base)
+          (kill-buffer clone))
+        (should (equal (get-char-property 1 'display) "Tags   "))
+        (should-not (stringp (shown-in base 0)))
+        (setq-local org-presentation nil)
+        (org-display-refresh)
+        (should-not (get-char-property 1 'display))))))
+
 (ert-deftest org-presentation-edit-clone-keeps-the-drawers-of-its-base ()
   "Folds are each buffer's own, and with them what a drawer shows.  A clone
 that leaves Org takes none of the base's prefixes along."
@@ -324,13 +350,13 @@ that leaves Org takes none of the base's prefixes along."
     (let ((close (point)))
       (should (equal " " (get-text-property (line-end-position) 'display)))
       (org-presentation-blocks--reveal)
-      (should-not (get-text-property close 'display))
+      (should (equal (get-char-property close 'display) '(raise 0.0)))
       (forward-line)
       (org-presentation-blocks--reveal)
-      (should-not (get-text-property close 'display))
+      (should (equal (get-char-property close 'display) '(raise 0.0)))
       (forward-line)
       (org-presentation-blocks--reveal)
-      (should (equal " " (get-text-property close 'display)))
+      (should (equal " " (get-char-property close 'display)))
       (should-not (get-text-property (1- (point)) 'display)))))
 
 (ert-deftest org-presentation-edit-tags-after-tab ()
@@ -355,7 +381,7 @@ that leaves Org takes none of the base's prefixes along."
     (forward-line)
     (should (equal (get-text-property (point) 'display) "HTML"))
     (org-presentation-blocks--reveal)
-    (should-not (get-text-property (point) 'display))
+    (should (equal (get-char-property (point) 'display) '(raise 0.0)))
     (should (looking-at-p "#[+]ATTR_HTML: :width 100%"))))
 
 (ert-deftest org-presentation-edit-arrow-follows-text ()
@@ -388,13 +414,13 @@ that leaves Org takes none of the base's prefixes along."
     (buffer-enable-undo)
     (goto-char 5)
     (org-presentation-blocks--reveal)
-    (should-not (get-text-property 3 'display))
-    (should (equal (get-text-property (line-beginning-position 2) 'display) "Author "))
+    (should (equal (get-char-property 3 'display) '(raise 0.0)))
+    (should (equal (get-char-property (line-beginning-position 2) 'display) "Author "))
     (forward-line)
     (org-presentation-blocks--reveal)
-    (should-not (get-text-property (point) 'display))
-    (should (equal (get-text-property 3 'display) ""))
-    (should-not (get-text-property 2 'display))
+    (should (equal (get-char-property (point) 'display) '(raise 0.0)))
+    (should (equal (get-char-property 3 'display) ""))
+    (should-not (get-char-property 2 'display))
     (should-not buffer-undo-list)))
 
 (ert-deftest org-presentation-edit-tags-at-the-head ()
@@ -406,7 +432,8 @@ that leaves Org takes none of the base's prefixes along."
                   (forward-line 1)
                   (cl-loop while (not (eolp))
                            for next = (next-single-char-property-change (point) 'display nil (pos-eol))
-                           concat (or (get-text-property (point) 'display) (buffer-substring-no-properties (point) next))
+                           for display = (get-char-property (point) 'display)
+                           concat (if (stringp display) display (buffer-substring-no-properties (point) next))
                            do (goto-char next))))
               (point-to (line) (goto-char (point-min)) (forward-line line) (org-presentation-blocks--reveal)))
       (should (equal (shown) "Tags   garden · raised_beds "))

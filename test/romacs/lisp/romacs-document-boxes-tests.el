@@ -19,14 +19,15 @@
   "Each box of the buffer, as it is drawn: (START END LOOK).
 Stretches side by side whose looks have one `:id' are one box."
   (let ((at (point-min)) boxes)
-    (while (setq at (text-property-not-all at (point-max) 'romacs-block nil))
-      (let ((end (next-single-property-change at 'romacs-block nil (point-max)))
-            (look (get-text-property at 'romacs-block)))
+    (while (< at (point-max))
+      (let ((end (next-single-char-property-change at 'romacs-block nil (point-max)))
+            (look (get-char-property at 'romacs-block)))
         (dolist (one (if (eq (car look) 'romacs-block) (list look) look))
           (should (plist-get (cdr one) :id)))
-        (if (and (eql at (cadar boxes)) (equal look (nth 2 (car boxes))))
-            (setf (cadar boxes) end)
-          (push (list at end look) boxes))
+        (cond ((null look))
+              ((and (eql at (cadar boxes)) (equal look (nth 2 (car boxes))))
+               (setf (cadar boxes) end))
+              (t (push (list at end look) boxes)))
         (setq at end)))
     (nreverse boxes)))
 
@@ -38,9 +39,9 @@ Stretches side by side whose looks have one `:id' are one box."
              for pad = (and box (eq (plist-get (cdr (nth 2 box)) :id) 'code)
                             (save-excursion (goto-char (car box)) (zerop (current-indentation))) '(space :width 2))
              do (ert-info ((format "at %d of %S" at (buffer-string)))
-                  (should (equal pad (get-text-property at 'line-prefix)))
+                  (should (equal pad (get-char-property at 'line-prefix)))
                   ;; Other wrapped lines stand in by `visual-wrap-prefix-mode'.
-                  (let ((wrap (get-text-property at 'wrap-prefix)))
+                  (let ((wrap (get-char-property at 'wrap-prefix)))
                     (should (equal pad (and (or pad (equal wrap '(space :width 2))) wrap))))))))
 
 (defun romacs-document-boxes-tests--texts ()
@@ -394,6 +395,14 @@ and leaves the prefixes `org-indent-mode' gave other lines."
     (org-presentation-blocks--reveal)
     (should (equal (car (romacs-document-boxes-tests--texts)) "#+begin_example\none\n\ntwo\n#+end_example"))
     (romacs-document-boxes-tests--check-pads)
+    ;; And when it is typed: its last letter makes it one.
+    (end-of-line)
+    (delete-char -1)
+    (font-lock-ensure)
+    (org-presentation-blocks--reveal)
+    (insert "e")
+    (org-presentation-blocks--reveal)
+    (should (equal (car (romacs-document-boxes-tests--texts)) "#+begin_example\none\n\ntwo\n#+end_example"))
     (goto-char (point-min))
     (org-presentation-blocks--reveal)
     (romacs-document-boxes-tests--check-pads)
