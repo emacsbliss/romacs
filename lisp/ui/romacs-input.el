@@ -528,7 +528,10 @@ the card hidden, while the input is hidden or its window has no room above it."
                                    ,@(when romacs-layer-glass
                                        (romacs-layer-rim-parameters (or rim 'romacs-input-rim)))
                                    (romacs-popup-kind . card)))))
-        (when frame (if rim (raise-frame frame) (lower-frame frame)))
+        (when frame
+          (if rim (raise-frame frame) (lower-frame frame))
+          ;; Files let go on it are for the window under the input.
+          (set-frame-parameter frame 'romacs-layer-anchor (romacs-input-session-window session)))
         frame))))
 
 (defun romacs-input-open (session &optional window initial-text)

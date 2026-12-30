@@ -159,6 +159,7 @@ absolute file name and number of characters inserted."
     (insert string)))
 
 (put 'image-file-handler 'safe-magic t)
+(put 'image-file-handler 'operations '(insert-file-contents))
 (defun image-file-handler (operation &rest args)
   "Filename handler for inserting image files.
 OPERATION is the operation to perform, on ARGS.

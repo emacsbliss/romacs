@@ -95,6 +95,26 @@ fn layers_follow_the_selected_top_level_frame() {
     });
 }
 
+/// What letting files go on a frame's window does is said over that frame,
+/// though the user is in another, and hides there: once they leave, are let
+/// go or are refused. It is over no pointer.
+#[test]
+fn the_label_of_dragged_files_is_over_the_frame_they_are_over() {
+    on_loadup(|vm| {
+        vm.eval_source("(progn (require 'romacs-popup) (setq F (selected-frame) G (make-frame '((name . \"two\"))) W (frame-root-window G))
+            ;; This display has no fonts to measure.
+            (fset 'string-pixel-width (lambda (string &rest _) (* 10 (string-width string))))
+            (defalias 'romacs-drop-tell #'ignore)
+            (setq hover (lambda (window) (romacs--drag-look (list window '(\"/a.txt\") 1 0)) (gethash (get-buffer romacs-drop--buffer) romacs-layer--frames))
+                  over (lambda (window) (let ((label (funcall hover window))) (list (eq (frame-parent label) (window-frame window)) (frame-visible-p label)
+                    (eq (selected-frame) F) (eq (frame-parameter label 'romacs-layer-anchor) window) (frame-parameter label 'romacs-layer-pointer-passthrough))))))").unwrap();
+        assert_eq!(printed(vm, "(list (funcall over W) (funcall over (frame-root-window F)))"), "((t t t t t) (t t t t t))");
+        for ends in ["(romacs--drag-look nil)", "(romacs-drop-let-go (list 1 W) t)", "(romacs-drop-let-go (list 1 W) nil)", "(romacs-drop-let-go '(1 changed) t)"] {
+            assert_eq!(printed(vm, &format!("(let ((label (funcall hover W))) {ends} (list (frame-visible-p label) (eq (selected-frame) F)))")), "(nil t)", "{ends}");
+        }
+    });
+}
+
 /// What a field says beside its input has the room of its own minibuffer's
 /// window, whichever frame changed or is selected: a toast that comes leaves
 /// the hint as long, a split of another top-level frame leaves the note where

@@ -60,6 +60,10 @@
 accent's tint."
   :group 'romacs-input)
 
+(defface romacs-input-mark-text '((t :inherit romacs-input-key))
+  "Text on the tinted box of a `romacs-input-mark'."
+  :group 'romacs-input)
+
 (defface romacs-input-mark-lit '((t :inherit romacs-input-mark))
   "The box of the `romacs-input-mark' that is selected, or at point."
   :group 'romacs-input)
@@ -122,8 +126,10 @@ accent's tint."
   (romacs-faces-derive 'romacs-input-foot (list :inherit 'romacs-input-surface :foreground hint))
   (romacs-faces-derive 'romacs-input-under
                        (list :background (romacs-color-mix page surface 0.66) :foreground fg))
-  (romacs-faces-derive 'romacs-input-mark
-                       (list :background (romacs-color-mix surface key 0.14) :foreground key))
+  (let* ((tint (romacs-color-mix surface key 0.14))
+         (ink (romacs-color-legible key tint 4.6)))
+    (romacs-faces-derive 'romacs-input-mark (list :background tint :foreground ink))
+    (romacs-faces-derive 'romacs-input-mark-text (list :weight 'semibold :foreground ink)))
   (romacs-faces-derive 'romacs-input-mark-lit
                        (list :background key :foreground key))
   (romacs-faces-derive 'romacs-input-mark-ink (list :weight 'semibold :foreground surface))
