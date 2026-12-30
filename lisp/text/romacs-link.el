@@ -3,6 +3,11 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
+;;; Commentary:
+;; Org, Markdown and cards share link types.  Each type can define how
+;; to open a link, get its title, check it and extract its target.
+;; Gnosis stores the resulting destination keys in its index.
+
 ;;; Code:
 
 (require 'subr-x)
@@ -10,7 +15,7 @@
 (autoload 'gnosis-model-follow "gnosis-model-explore")
 (autoload 'gnosis-link-title "gnosis-links")
 (autoload 'gnosis-link-check "gnosis-links")
-(autoload 'gnosis-nodes-goto-id "gnosis-nodes")
+(autoload 'gnosis-nodes-visit "gnosis-nodes")
 (autoload 'library-link-parts "library-query")
 (autoload 'library-link-id "library-query")
 (autoload 'library-follow "library")
@@ -20,8 +25,10 @@
 (autoload 'url-unhex-string "url-util")
 (defvar gnosis-db)
 (defvar gnosis-dir)
+(declare-function gnosis-journal-live-id-file "gnosis-journal" (id))
 (declare-function gnosis-nodes-path "gnosis-nodes-index" (id))
 (declare-function org-link-set-parameters "ol" (type &rest parameters))
+(declare-function org-mark-ring-push "org" (&optional pos buffer))
 (declare-function org-export-data "ox" (data info))
 
 (defvar romacs-link-types
@@ -111,13 +118,19 @@
        (or gnosis-db (file-exists-p (expand-file-name "gnosis.db" gnosis-dir)))
        (ignore-errors (gnosis-nodes-path id))))
 
-(defun romacs-link-open-id (id)
-  "Open ID in Gnosis when indexed, otherwise through Org."
+(defun romacs-link-open-id (id &optional arg)
+  "Open ID in Gnosis when indexed, otherwise pass it and ARG to Org."
   (when (string-empty-p id) (user-error "Empty id link"))
-  (if (romacs-link-note-file id) (gnosis-nodes-goto-id id) (org-id-open id nil)))
+  (if-let* ((file (or (romacs-link-note-file id)
+                      (and (featurep 'gnosis-journal) (gnosis-journal-live-id-file id)))))
+      (progn (org-mark-ring-push) (gnosis-nodes-visit id file))
+    (org-id-open id arg)))
+
+(with-eval-after-load 'org-id
+  (org-link-set-parameters "id" :follow #'romacs-link-open-id))
 
 (defun romacs-link--org ()
-  "Install built-in protocols in Org, leaving its ID links alone."
+  "Install built-in protocols in Org, except IDs registered separately."
   (dolist (entry romacs-link-types)
     (let ((type (car entry)) (open (plist-get (cdr entry) :open))
           (title (plist-get (cdr entry) :title)))

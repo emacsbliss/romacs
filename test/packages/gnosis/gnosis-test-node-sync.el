@@ -213,7 +213,7 @@ An ID given as (ID LINK) also links to the node LINK."
     (should (gnosis-get 'file 'nodes '(= id "c")))))
 
 (ert-deftest gnosis-test-node-sync-rebuild-with-journal ()
-  "A rebuild writes notes and journal together, or neither."
+  "A rebuild retries stale snapshots and sets conflicting journals aside."
   (gnosis-test-node-sync--with-vault
     (cl-flet ((day (&rest args)
                 (let ((gnosis-nodes-dir gnosis-journal-dir))
@@ -250,12 +250,12 @@ An ID given as (ID LINK) also links to the node LINK."
       (let ((gnosis-nodes-timestring nil))
         (ignore-errors (gnosis-nodes--create-file "2026/12/29" gnosis-journal-dir)))
       (should-not (file-exists-p (expand-file-name "2026" gnosis-journal-dir)))
-      ;; Two entries with one ID: the notes stay as they were too.
+      ;; A duplicate journal ID cannot stop an unrelated note deletion.
       (day "day2.org" "d")
       (gnosis-test-node-sync--remove "b.org")
-      (let ((before (gnosis-test-node-sync--index)))
-        (should-error (gnosis-nodes-db-sync t))
-        (should (equal before (gnosis-test-node-sync--index)))
+      (let ((report (gnosis-nodes-db-sync t)))
+        (should (assoc "day2.org" (plist-get report :problems)))
+        (should-not (gnosis-select 'id 'nodes '(= file "b.org")))
         (should (equal '("d" "new") (entries)))))))
 
 (ert-deftest gnosis-test-node-sync-other-turn-while-reading ()
@@ -516,6 +516,45 @@ An ID given as (ID LINK) also links to the node LINK."
                                                         :notes) 0)
                                        :problems))))
     (should-error (gnosis-agent-notes-sync '("../outside.org")) :type 'user-error)))
+
+(ert-deftest gnosis-test-node-sync-conflict-preserves-alias ()
+  "A conflicting journal keeps the rows written under its previous alias."
+  (gnosis-test-node-sync--with-vault
+    (let ((file (expand-file-name "day.org" gnosis-journal-dir))
+          (alias (expand-file-name "old-name" gnosis-journal-dir)))
+      (let ((gnosis-nodes-dir gnosis-journal-dir))
+        (gnosis-test-node-sync--write "first.org" "one")
+        (gnosis-test-node-sync--write "day.org" "two"))
+      (make-symbolic-link file alias)
+      (gnosis-nodes-db-sync t)
+      (gnosis-sqlite-execute gnosis-db "UPDATE journal SET file=? WHERE id=?" '("old-name" "two"))
+      (should (equal "old-name" (gnosis-get 'file 'journal '(= id "two"))))
+      (let ((before (gnosis-select '* 'journal '(= id "two")))
+            (gnosis-nodes-dir gnosis-journal-dir))
+        (gnosis-test-node-sync--write "day.org" "two" "one")
+        (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir)))
+          (should (assoc "day.org" (plist-get (gnosis-nodes-db-sync t) :problems)))
+          (should (equal before (gnosis-select '* 'journal '(= id "two")))))))))
+
+(ert-deftest gnosis-test-node-sync-empty-or-unreadable-journal ()
+  "Removing all IDs clears the rows, while untranslated ciphertext preserves them."
+  (gnosis-test-node-sync--with-vault
+    (let ((file-name-handler-alist nil)
+          (file (expand-file-name "day.org.gpg" gnosis-journal-dir)))
+      (let ((gnosis-nodes-dir gnosis-journal-dir))
+        (gnosis-test-node-sync--write "day.org.gpg" "one"))
+      (gnosis-nodes-db-sync t)
+      (dolist (cipher '("-----BEGIN PGP MESSAGE-----\n" "\301\014\252\273\377"))
+        (let ((coding-system-for-write 'no-conversion))
+          (with-temp-file file (insert cipher)))
+        (should (assoc "day.org.gpg" (plist-get (gnosis-nodes-db-sync t) :problems)))
+        (should (equal '("one") (gnosis-select 'id 'journal nil t))))
+      (with-temp-file file (insert "* Σήμερα\n:PROPERTIES:\n:ID: two\n:END:\n"))
+      (let ((coding-system-for-read 'utf-8)) (gnosis-nodes-db-sync t))
+      (should (equal '("two") (gnosis-select 'id 'journal nil t)))
+      (with-temp-file file (insert "* Just prose\n"))
+      (gnosis-nodes-db-sync t)
+      (should-not (gnosis-select 'id 'journal)))))
 
 (provide 'gnosis-test-node-sync)
 ;;; gnosis-test-node-sync.el ends here

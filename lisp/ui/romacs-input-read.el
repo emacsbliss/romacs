@@ -317,7 +317,7 @@ Separate command from `romacs-input-cancel' so key hints show `ESC cancel'."
   (romacs-layer-wrap-words (current-buffer))
   (display-line-numbers-mode -1))
 
-(defun romacs-input--read-fallback (prompt initial history default inherit-input-method input-method)
+(defun romacs-input--read-minibuffer (prompt initial history default inherit-input-method input-method)
   "Read via standard `read-string', activating and restoring INPUT-METHOD."
   (if (not input-method)
       (read-string prompt initial history default inherit-input-method)
@@ -330,6 +330,31 @@ Separate command from `romacs-input-cancel' so key hints show `ESC cancel'."
         (when (buffer-live-p origin)
           (with-current-buffer origin
             (activate-input-method previous)))))))
+
+(defun romacs-input--read-guard (initial on-abandon reader)
+  "Run READER with a text recorder.  Notify ON-ABANDON only on abnormal exit."
+  (if (not on-abandon)
+      (funcall reader nil)
+    (let (text returned)
+      (unwind-protect
+          (prog1 (funcall reader (lambda (value) (setq text value)))
+            (setq returned t))
+        (when (and (not returned) text (not (string-empty-p text)) (not (equal text initial)))
+          (funcall on-abandon text))))))
+
+(defun romacs-input--read-fallback (prompt initial history default inherit method on-abandon)
+  "Read in the minibuffer, preserving changed text for ON-ABANDON."
+  (romacs-input--read-guard
+   initial on-abandon
+   (lambda (record)
+     (if (not record)
+         (romacs-input--read-minibuffer prompt initial history default inherit method)
+       (minibuffer-with-setup-hook
+           (lambda ()
+             (add-hook 'minibuffer-exit-hook
+                       (lambda () (funcall record (minibuffer-contents-no-properties)))
+                       -60 t))
+         (romacs-input--read-minibuffer prompt initial history default inherit method))))))
 
 (defun romacs-input--read-hooks (on owner)
   "Install or remove read-scoped hooks for OWNER."
@@ -390,12 +415,27 @@ Separate command from `romacs-input-cancel' so key hints show `ESC cancel'."
                                    (romacs-input--read-window state)
                                    (romacs-input--read-owner state)))))
 
-(defun romacs-input--read-run (state initial method)
-  "Run STATE's graphical recursive edit and return the submitted string."
+(defun romacs-input--read-run (state initial method &optional on-abandon)
+  "Run STATE's prompt with INITIAL text and METHOD, invoking ON-ABANDON on loss."
+  (romacs-input--read-guard
+   initial on-abandon
+   (lambda (record) (romacs-input--read-edit state initial method record))))
+
+(cl-defun romacs-input--read-edit (state initial method record &aux capture)
+  "Run STATE's edit and RECORD the final input before its buffer disappears."
   (push state romacs-input--active-reads)
   (unwind-protect
       (progn
         (romacs-input--read-setup-buffer state initial method)
+        (when record
+          (with-current-buffer (romacs-input--read-buffer state)
+            ;; The prompt can die before the recursive edit unwinds.
+            (setq capture
+                  (lambda ()
+                    (save-restriction
+                      (widen)
+                      (funcall record (buffer-substring-no-properties (point-min) (point-max))))))
+            (add-hook 'kill-buffer-hook capture -60 t)))
         (romacs-input--read-hooks t (romacs-input--read-owner state))
         (let ((frame (romacs-input--read-fit state t)))
           (unless frame (user-error "Cannot show floating input"))
@@ -407,21 +447,27 @@ Separate command from `romacs-input-cancel' so key hints show `ESC cancel'."
           (unless (romacs-input--read-submitted state)
             (signal 'quit nil))
           (romacs-input--read-result state)))
-    (romacs-input--read-teardown state)))
+    (unwind-protect
+        (when (and capture (buffer-live-p (romacs-input--read-buffer state)))
+          (with-current-buffer (romacs-input--read-buffer state)
+            (remove-hook 'kill-buffer-hook capture t)
+            (funcall capture)))
+      (romacs-input--read-teardown state))))
 
 ;;;###autoload
 (cl-defun romacs-input-read-string
     (prompt &key initial history default inherit-input-method
-            input-method window placeholder title rim hints
+            input-method window placeholder title rim hints on-abandon
             (min-columns 36) (max-columns 68) (max-lines 3))
   "Read a string in a window-anchored floating glass prompt.
 Falls back to `read-string' when floating glass inputs are inactive or when
 the anchor window is too small on entry.  PROMPT is the fallback prompt and
 default TITLE (trimmed of trailing `:').  INPUT-METHOD activates a specific
 input method in the prompt buffer; INHERIT-INPUT-METHOD inherits the invoking
-buffer's method.  DEFAULT follows `read-string' (nil, string, or list)."
+buffer's method.  DEFAULT follows `read-string' (nil, string, or list).
+ON-ABANDON receives changed, nonempty text once if the read fails to return."
   (if (not (romacs-input-active-p t))
-      (romacs-input--read-fallback prompt initial history default inherit-input-method input-method)
+      (romacs-input--read-fallback prompt initial history default inherit-input-method input-method on-abandon)
     (let* ((win (or window (romacs-layer-workspace-window)))
            (owner (and (window-live-p win) (window-buffer win)))
            (root (and (window-live-p win) (romacs-chrome-root-frame (window-frame win))))
@@ -435,7 +481,7 @@ buffer's method.  DEFAULT follows `read-string' (nil, string, or list)."
                               :min-columns min-columns :max-columns max-columns :header-lines 1 :window win)
                              :too-small)))))
       (if too-small
-          (romacs-input--read-fallback prompt initial history default inherit-input-method input-method)
+          (romacs-input--read-fallback prompt initial history default inherit-input-method input-method on-abandon)
         (let* ((method (or input-method (and inherit-input-method current-input-method)))
                (heading (or title (string-trim-right (string-trim (or prompt "")) ":")))
                (state (romacs-input--read-create
@@ -446,7 +492,7 @@ buffer's method.  DEFAULT follows `read-string' (nil, string, or list)."
                        :hist-list (romacs-input--history-entries history)
                        :default default :min-columns min-columns
                        :max-columns max-columns :max-lines max-lines)))
-          (romacs-input--read-run state initial method))))))
+          (romacs-input--read-run state initial method on-abandon))))))
 
 (provide 'romacs-input-read)
 ;;; romacs-input-read.el ends here
