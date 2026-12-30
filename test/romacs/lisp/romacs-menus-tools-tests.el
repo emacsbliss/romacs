@@ -66,21 +66,21 @@
        (apply #'romacs-menus-tools-tests--check-mode spec)))
    '((dired-mode romacs-menus-dired-map dired-mode-map
       (("Navigate & Open" . 5) ("Mark & Flag" . 4) ("File Operations" . 4)
-       ("View & Sort" . 3) ("Subdirs & WDired" . 3) ("Shell & Diff" . 3)))
+       ("View & Sort" . 4) ("Subdirs & WDired" . 3) ("Shell & Diff" . 3)))
      (ibuffer-mode romacs-menus-ibuffer-map ibuffer-mode-map
       (("Mark & Filter" . 4) ("Buffer Actions" . 3) ("Sort & Group" . 3)
-       ("Navigate" . 4)))
+       ("List" . 5)))
      (diff-mode romacs-menus-diff-map diff-mode-map
       (("Hunks & Files" . 4) ("Apply & Revert" . 4) ("Edit & Refine" . 3)
        ("View" . 3)))
      (compilation-mode romacs-menus-compilation-map compilation-mode-map
-      (("Errors & Jump" . 4) ("Recompile & Stop" . 2) ("Filter & View" . 4)))
+      (("Errors & Jump" . 4) ("Recompile & Stop" . 2) ("List" . 5)))
      (grep-mode romacs-menus-grep-map grep-mode-map
-      (("Matches & Jump" . 4) ("Search & Rerun" . 2) ("View" . 4)))
+      (("Matches & Jump" . 4) ("Search & Rerun" . 2) ("List" . 5)))
      (occur-mode romacs-menus-occur-map occur-mode-map
-      (("Matches & Jump" . 4) ("Edit & Rerun" . 2)))
+      (("Matches & Jump" . 4) ("List" . 3)))
      (help-mode romacs-menus-help-mode-map help-mode-map
-      (("Navigate & History" . 4) ("Source & Links" . 4) ("View" . 3)))
+      (("Navigate & History" . 4) ("Source & Links" . 4) ("View" . 4)))
      (Info-mode romacs-menus-info-map Info-mode-map
       (("Navigate & Nodes" . 4) ("History & TOC" . 4) ("Search & Index" . 3)))
      (eshell-mode romacs-menus-eshell-map romacs-menus-eshell-map
