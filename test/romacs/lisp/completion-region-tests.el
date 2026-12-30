@@ -45,14 +45,16 @@
 
 (ert-deftest completion-region-preview-after-word-motion ()
   (require 'completion-preview)
-  (dolist (words '(1 0))
+  (dolist (words '(1 0 error))
     (romacs-capf-tests--with-source
       (setq completion-at-point-functions (list (lambda () (list 1 (point) '("alpha-beta")))))
       (insert "alph")
       (completion-preview-mode 1)
       (completion-preview--update)
-      (completion-preview-insert-word words)
-      (should (equal (buffer-string) (if (zerop words) "alph" "alpha")))
+      (if (eq words 'error)
+          (should-error (completion-preview-partial-insert #'forward-char 100) :type 'end-of-buffer)
+        (completion-preview-insert-word words))
+      (should (equal (buffer-string) (if (eq words 1) "alpha" "alph")))
       (completion-preview-insert)
       (should (equal (buffer-string) "alpha-beta")))))
 
@@ -211,9 +213,10 @@
   (romacs-capf-tests--with-source
     ;; The prefix also occupies space on the last page.  A note first seen
     ;; there must not cause another measurement and widen the card.
+    (insert "$ ")
     (setq completion-at-point-functions
           (list (lambda ()
-                  (list 1 (point) '("air" "ash" "cat" "dog" "eel" "flamingo-in-flight")
+                  (list (+ (line-beginning-position) 2) (point) '("air" "ash" "cat" "dog" "eel" "flamingo-in-flight")
                         :affixation-function
                         (lambda (names)
                           (mapcar (lambda (s) (list s "* " (if (equal s "eel") "fish" ""))) names))))))
@@ -222,6 +225,10 @@
       (execute-kbd-macro (kbd "C-p"))
       (should (= width (plist-get (cdr shown) :columns)))
       (should (string-search "* flamingo-in-flight" (with-current-buffer (car shown) (buffer-string))))
+      (save-excursion (goto-char 1) (insert "output\n"))
+      (timer-event-handler completion-region--timer)
+      (should (equal (romacs-capf--candidate) "flamingo-in-flight"))
+      (should (= width (plist-get (cdr shown) :columns)))
       (execute-kbd-macro "a")
       (timer-event-handler completion-region--timer)
       (should (< (plist-get (cdr shown) :columns) width))

@@ -116,6 +116,25 @@
                      (name (aref romacs-complete--candidates index)))
                 (should (= (string-search "note" line) (max column (+ 2 (string-width name)))))))))))))
 
+(ert-deftest romacs-complete-note-column-on-identical-refresh ()
+  (with-temp-buffer
+    (let ((romacs-complete-count 2)
+          (minibuffer-completion-table '("albatross" "ant" "ape" "asp"))
+          (completion-extra-properties
+           (list :affixation-function
+                 (lambda (names)
+                   (mapcar (lambda (s) (list s (if (equal s "asp") "long " "") "note")) names)))))
+      (cl-letf (((symbol-function 'romacs-complete--window-width) (lambda () 81)))
+        (romacs-complete--update)
+        (let ((column (string-search "note" (car (romacs-complete--panel-lines)))))
+          (romacs-complete--goto 3)
+          (should (= column (string-search "note" (cadr (romacs-complete--panel-lines)))))
+          (setq romacs-complete--input t) ; As in romacs-complete-refresh.
+          (romacs-complete--update)
+          (let ((last (cadr (romacs-complete--panel-lines))))
+            (should (string-search "long asp" last))
+            (should (= column (string-search "note" last)))))))))
+
 (ert-deftest romacs-complete-note-column-after-refresh-and-resize ()
   (with-temp-buffer
     (let ((width 41) (romacs-complete-count 2)

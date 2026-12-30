@@ -89,9 +89,14 @@ the name keeps the default face.")
 (defun romacs-complete--cached-column (width)
   (and (eql width (car romacs-complete--note-column)) (cdr romacs-complete--note-column)))
 
-(defun romacs-complete--reset-column ()
-  "Measure the names again when a new set arrives."
-  (setq romacs-complete--note-column nil))
+(defun romacs-complete--reset-column (rows)
+  "Clear the note column and return t if ROWS replace the current listing.
+A refresh with the same names keeps the first page's measurements."
+  (unless (or (eq rows romacs-complete--candidates)
+              (and (= (length rows) (length romacs-complete--candidates))
+                   (equal rows romacs-complete--candidates)))
+    (setq romacs-complete--note-column nil)
+    t))
 
 (defun romacs-complete--capacity (titles count start step)
   "How many candidates fit in COUNT lines from START walking by STEP?

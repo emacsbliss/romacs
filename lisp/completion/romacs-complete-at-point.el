@@ -229,13 +229,11 @@ Without a choice, TAB and the first forward step use the first visible row."
 (defun romacs-capf--install (answer choice)
   (setq romacs-capf--ignored (car answer))
   (with-current-buffer romacs-capf--card
-    (setq romacs-capf--width nil)
-    (romacs-complete--reset-column)
-    ;; Retain the choice by name only.  The new candidate owns its properties.
-    (when-let* (((stringp choice))
-                (rows (alist-get 'romacs-complete--candidates (cdr answer)))
-                (index (seq-position rows choice #'equal)))
-      (setf (alist-get 'romacs-complete--index (cdr answer)) index))
+    (let ((rows (alist-get 'romacs-complete--candidates (cdr answer))))
+      (when (romacs-complete--reset-column rows) (setq romacs-capf--width nil))
+      ;; Retain the choice by name only.  The new candidate owns its properties.
+      (when-let* (((stringp choice)) (index (seq-position rows choice #'equal)))
+        (setf (alist-get 'romacs-complete--index (cdr answer)) index)))
     (romacs-complete--fit-scroll)
     (dolist (pair (cdr answer)) (set (car pair) (cdr pair)))))
 
