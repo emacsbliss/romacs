@@ -547,6 +547,29 @@ that leaves Org takes none of the base's prefixes along."
           (ert-info ((symbol-name ours))
             (should-not (text-property-not-all (point-min) (point-max) ours nil))))))))
 
+(ert-deftest org-presentation-edit-copies-from-a-plain-clone ()
+  "A buffer of the note's text that is no note shows and copies it as well."
+  (org-presentation-edit-tests--with "#+filetags: :one:two:\n* Head a -> b\n"
+    (goto-char (point-max))
+    (org-presentation-blocks--reveal)
+    (let ((clone (clone-indirect-buffer nil nil)))
+      (unwind-protect
+          (progn
+            (with-current-buffer clone
+              (fundamental-mode)
+              (should (equal (get-char-property 1 'display) "Tags   "))
+              (kill-new "")
+              (copy-region-as-kill (point-min) (point-max)))
+            (dolist (whole-lines '(nil t))
+              ;; Evil pastes those with a handler that leaves all properties.
+              (when whole-lines
+                (put-text-property 0 (length (car kill-ring)) 'yank-handler '(insert nil t) (car kill-ring)))
+              (with-temp-buffer
+                (yank)
+                (dolist (ours '(display org-presentation-blocks org-display-items))
+                  (should-not (text-property-not-all (point-min) (point-max) ours nil))))))
+        (kill-buffer clone)))))
+
 (ert-deftest org-presentation-edit-release-while-narrowed ()
   (org-presentation-edit-tests--with
       "* Head\na -> b\n#+begin_example\nText\n#+end_example\n* Second\nBody\n"

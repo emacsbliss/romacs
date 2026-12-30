@@ -121,7 +121,6 @@ worker shows nothing: how wide a mark is, only the session can tell."
   (org-display-headings--setup)
   (org-table-display--setup)
   (org-display--wrap t)
-  (add-function :filter-return (local 'filter-buffer-substring-function) #'org-display--copied)
   (save-restriction (widen) (font-lock-flush)))
 
 (defun org-display--bare-text (text)
@@ -129,20 +128,24 @@ worker shows nothing: how wide a mark is, only the session can tell."
   (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix romacs-block visual-wrap--ours) text)
   text)
 
-(defun org-display--copied (string)
-  "STRING, copied from this buffer, as its text and not as we show that."
-  (let ((pos 0) (end (length string)))
-    (while (< pos end)
-      (let ((next (cl-loop for key in '(display org-presentation-blocks org-display-items)
-                           minimize (next-single-property-change pos key string end)))
-            (shown (get-text-property pos 'display string)))
-        (when (and shown (or (eq shown (get-text-property pos 'org-presentation-blocks string))
-                             (eq shown (get-text-property pos 'org-display-items string))
-                             (org-display-headings-arrow-p shown)))
-          (remove-text-properties pos next '(display nil) string))
-        (setq pos next)))
-    (remove-list-of-text-properties 0 end '(org-presentation-blocks org-display-items) string)
+(defun org-display--as-text (string)
+  "STRING as its text and not as a note shows that, itself where it is bare.
+Taken off as it is yanked: a buffer that shares a note's text has it too."
+  (let ((pos 0) (end (length string)) (keys '(display org-presentation-blocks org-display-items)))
+    (when (cl-loop for key in keys thereis (text-property-not-all 0 end key nil string))
+      (setq string (copy-sequence string))
+      (while (< pos end)
+        (let ((next (cl-loop for key in keys minimize (next-single-property-change pos key string end)))
+              (shown (get-text-property pos 'display string)))
+          (when (and shown (or (eq shown (get-text-property pos 'org-presentation-blocks string))
+                               (eq shown (get-text-property pos 'org-display-items string))
+                               (org-display-headings-arrow-p shown)))
+            (remove-text-properties pos next '(display nil) string))
+          (setq pos next)))
+      (remove-list-of-text-properties 0 end (cdr keys) string))
     string))
+
+(add-hook 'yank-transform-functions #'org-display--as-text)
 
 (defun org-display--clear (beg end)
   "Remove only our decorations between BEG and END."
@@ -154,7 +157,6 @@ worker shows nothing: how wide a mark is, only the session can tell."
   "Release this buffer's display state, including outside narrowing."
   (remove-hook 'change-major-mode-hook #'org-display--teardown t)
   (remove-hook 'post-command-hook #'org-presentation-blocks--reveal t)
-  (remove-function (local 'filter-buffer-substring-function) #'org-display--copied)
   (setq org-display--active nil)
   (save-restriction
     (widen)
