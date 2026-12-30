@@ -330,5 +330,74 @@
     (should (eq (car romacs-mail-search--slot) romacs-mail--conn))
     (romacs-mail-handover--complete 3)))
 
+(defun romacs-mail-handover--delay (query)
+  "Ask for QUERY and return (SLOT . DELIVER) after the daemon answers."
+  (let ((send (symbol-function 'romacs-mail-request)) reply)
+    (cl-letf (((symbol-function 'romacs-mail-request)
+               (lambda (method params &optional callback admit)
+                 (if (equal method "search")
+                     (funcall send method params
+                              (lambda (result err)
+                                (setq reply (cons (and result (gethash "search" result))
+                                                  (lambda () (funcall callback result err))))))
+                   (funcall send method params callback admit)))))
+      (romacs-mail-search--run query query t)
+      (should (romacs-mail-e2e--wait (lambda () reply)))
+      (should (integerp (car reply)))
+      reply)))
+
+(defmacro romacs-mail-handover--releases (numbers &rest body)
+  "Record slot NUMBERS released during BODY, still sending each request."
+  (declare (indent 1) (debug (symbolp body)))
+  `(let ((,numbers nil) (request (symbol-function 'romacs-mail-request)))
+     (cl-letf (((symbol-function 'romacs-mail-request)
+                (lambda (method params &optional callback admit)
+                  (when (equal method "release") (push (gethash "search" params) ,numbers))
+                  (funcall request method params callback admit))))
+       ,@body)))
+
+(ert-deftest romacs-mail-handover-late-donor-keeps-transferred-slot ()
+  (romacs-mail-handover--with 100
+    (let (donor old slot)
+      (romacs-mail-handover--type
+       "/ lamps <f5> <f6> RET"
+       (lambda ()
+         (setq donor (window-buffer (minibuffer-selected-window)))
+         (with-current-buffer donor
+           (setq slot romacs-mail-search--slot
+                 old (romacs-mail-handover--delay "boats"))
+           (should (eql (car old) (cdr slot)))
+           (romacs-mail-search--run "lamps" "lamps" t)
+           (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p)))))
+      (should-not (buffer-live-p donor))
+      (should (equal slot romacs-mail-search--slot))
+      (romacs-mail-handover--releases released
+        (funcall (cdr old))
+        (should-not released))
+      (should (< (length (romacs-list-shown-rows)) 90))
+      (romacs-mail-handover--complete 90))))
+
+(ert-deftest romacs-mail-handover-killed-list-releases-replaced-slot-once ()
+  (romacs-mail-handover--with 4
+    (romacs-mail-search-filter "lamps")
+    (should (romacs-mail-e2e--wait #'romacs-mail-search-field-tests--settled-p))
+    (let ((old (romacs-mail-handover--delay "boats")))
+      (should (eql (car old) (romacs-mail-search-slot-number)))
+      (romacs-mail-handover--releases released
+        (kill-buffer (current-buffer))
+        (should (equal released (list (car old))))
+        (funcall (cdr old))
+        (should (equal released (list (car old))))))))
+
+(ert-deftest romacs-mail-handover-mode-change-releases-new-orphan ()
+  (romacs-mail-handover--with 4
+    (should-not romacs-mail-search--slot)
+    (let ((old (romacs-mail-handover--delay "lamps")))
+      (romacs-mail-handover--releases released
+        (fundamental-mode)
+        (should-not released)
+        (funcall (cdr old))
+        (should (equal released (list (car old))))))))
+
 (provide 'romacs-mail-search-handover-tests)
 ;;; romacs-mail-search-handover-tests.el ends here

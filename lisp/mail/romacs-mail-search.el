@@ -258,7 +258,7 @@ list was asked."
   "Run daemon `search' for QUERY in the current search buffer.
 FILTER is the part of it that narrows this list.  LIVE, for a query being
 typed, asks only the newest threads and keeps quiet about one not yet whole."
-  (let ((slot (romacs-mail-search-slot-number)))
+  (let* ((slot (romacs-mail-search-slot-number)) (replaced (and slot romacs-mail-search--slot)))
     (romacs-mail-search--become
      (romacs-mail-search-state-asking romacs-mail-search--state (list query filter live) romacs-mail--conn))
     (romacs-mail-view-request
@@ -266,7 +266,7 @@ typed, asks only the newest threads and keeps quiet about one not yet whole."
                      "query" query "utc_offset" (romacs-mail-utc-offset)
                      (append (and slot (list "replace" slot))
                              (and live (list "limit" romacs-mail-search-live-limit))))
-     #'romacs-mail-search--handle-reply nil (apply-partially #'romacs-mail-search-slot-untaken (current-buffer)))))
+     #'romacs-mail-search--handle-reply nil (apply-partially #'romacs-mail-search-slot-untaken replaced))))
 
 (defun romacs-mail-search--on-changed (params)
   "Notify every live search buffer that thread rows in PARAMS changed.
