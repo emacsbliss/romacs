@@ -6,6 +6,7 @@
 
 ;;; Code:
 
+(require 'ert-x)
 (require 'library-ui-tests)
 (require 'romacs-agent-test-state)
 (require 'romacs-agent)
@@ -138,6 +139,78 @@
       (execute-kbd-macro (kbd "C-c C-l Sample RET test RET"))
       (should (eq origin (current-buffer)))
       (should (equal (buffer-string) "[[https://example.org][Example]] [[docs:index][manual]] [[sample:x][test]]")))))
+
+;; A stored title spelling a protocol must not start a second reader.
+(ert-deftest library-link-pick-protocol-title ()
+  (library-ui-tests--with nil
+    (switch-to-buffer (generate-new-buffer " *Letter*"))
+    (local-set-key [f6] #'org-insert-link-global)
+    (let ((org-stored-links '(("https://example.org" "file"))))
+      (execute-kbd-macro (kbd "<f6> RET"))
+      (should (equal (buffer-string) "[[https://example.org][file]]")))
+    (insert " ")
+    (org-mode)
+    (execute-kbd-macro (kbd "C-u C-c C-l atlas.pdf RET map RET"))
+    (should (string-suffix-p "[[file:atlas.pdf][map]]" (buffer-string)))))
+
+;; A paste can be a fuzzy match for a *different* link's title.
+(ert-deftest library-link-pick-paste-over-match ()
+  (library-ui-tests--with nil
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (let ((org-stored-links '(("https://wrong.test" "Guide https://a.test extra")))
+          (kill-ring '("https://a.test"))
+          (completion-styles '(flex)))
+      (minibuffer-with-setup-hook
+          (lambda ()
+            (use-local-map (make-composed-keymap (define-keymap "RET" #'romacs-complete-exit)
+                                                 (current-local-map)))
+            (add-hook 'pre-command-hook #'romacs-complete--prepare nil t))
+        (execute-kbd-macro (kbd "C-c C-l C-y RET map RET")))
+      (should (equal (buffer-string) "[[https://a.test][map]]"))
+      (insert " ")
+      (execute-kbd-macro (kbd "C-c C-l https://wrong.test RET C-a C-k guide RET"))
+      (should (string-suffix-p "[[https://wrong.test][guide]]" (buffer-string))))))
+
+;; A click on the field starts a nested read, or release chooses row one.
+(ert-deftest library-link-pick-click ()
+  (library-ui-tests--with (library-ui-tests--books 2)
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (let ((unread-command-events nil)
+          (minibuffer-setup-hook
+           (cons (lambda ()
+                   (when (eq minibuffer-completion-table #'library-ui-search--table)
+                     (with-selected-window (minibuffer-selected-window)
+                       (dolist (at (list (save-excursion (goto-char (point-min)) (search-forward "Book 002"))
+                                         (point-min)))
+                         (let ((pos (list (selected-window) at '(90 . 20) 0 nil at '(9 . 1))))
+                           (dolist (key '(mouse-1 down-mouse-1))
+                             (put key 'event-kind 'mouse-click)
+                             (push (list key pos) unread-command-events)))))))
+                 minibuffer-setup-hook)))
+      (execute-kbd-macro (kbd "C-c C-l Library RET")))
+    (should (equal (buffer-string) (format "[[library:%s][Book 002]]" (library-ui-tests--id "demo:book-002"))))))
+
+;; A sparse hit beyond the first stretch is reported as an empty result.
+(ert-deftest library-link-pick-still-looking ()
+  (library-ui-tests--with (library-ui-tests--books 60)
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (let ((library--few 0) (library--stretch 3) (library--budget 0)
+          (minibuffer-setup-hook (cdr minibuffer-setup-hook)))
+      (ert-with-message-capture answer
+        (library-ui-tests--keys "C-c C-l Library RET 055 RET C-g")
+        (should (string-match-p "Still searching" answer)))
+      (should (equal (buffer-string) "")))))
+
+;; TAB on the first word must not steal RET on a later one.
+(ert-deftest library-link-pick-leave-word ()
+  (library-ui-tests--with '(("demo:one" "The Atlas" :type book))
+    (switch-to-buffer (generate-new-buffer " *Note*"))
+    (org-mode)
+    (library-ui-tests--keys "C-c C-l Library RET t TAB h e SPC t RET")
+    (should (equal (buffer-string) (format "[[library:%s][The Atlas]]" (library-ui-tests--id "demo:one"))))))
 
 (provide 'library-link-pick-tests)
 ;;; library-link-pick-tests.el ends here

@@ -15,7 +15,7 @@
 (require 'romacs-list-rows)
 (require 'romacs-truncate)
 
-(defvar-local library-ui-pick-commands nil "Commands of a link picker, nil in an ordinary Library.")
+(defvar-local library-ui-pick-commands nil "Function of an item returning picker commands, nil outside a picker.")
 
 (defun library-ui-results-box (row)
   "The box of ROW when selected, its own: the row left glows a while.

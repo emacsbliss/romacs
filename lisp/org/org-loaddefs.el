@@ -332,8 +332,9 @@ NAME.
 
 Choose a stored link by title, a destination type, or type the target.
 An empty input defaults to the most recently stored link.
-A picker supplies the description unless a region is active.
-For other targets you can edit the description before insertion.
+A stored title or a picker's title supplies the description unless a
+region is active.  For a typed target, even a stored URL, you can
+edit the description before insertion.
 
 With a `\\[universal-argument]' prefix, prompts for a file to link to.  The file name can be
 selected using completion.  The path to the file will be relative to the

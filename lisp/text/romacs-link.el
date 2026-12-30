@@ -207,14 +207,11 @@ With EXPLAIN, let the view explain an unavailable selection."
       (progn (org-mark-ring-push) (gnosis-nodes-visit id file))
     (org-id-open id arg)))
 
-(defvar romacs-link-pick-result #'car
-  "How to return a picked citation.  Org completion wants the link alone.")
-
 (defun romacs-link--register-picker (type)
-  "Make TYPE's picker available to Org completion."
-  (when-let* ((pick (romacs-link-operation type :pick)))
-    (org-link-set-parameters type :complete
-                             (lambda (&optional _arg) (funcall romacs-link-pick-result (funcall pick))))))
+  "Install TYPE's string completion and remember it to recognize overrides."
+  (when-let* ((pick (romacs-link-operation type :pick))
+              (complete (lambda (&optional _arg) (car (funcall pick)))))
+    (org-link-set-parameters type :complete complete :romacs-picker complete)))
 
 (with-eval-after-load 'org-id
   (org-link-set-parameters "id" :follow #'romacs-link-open-id)

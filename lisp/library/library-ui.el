@@ -317,7 +317,9 @@ has the card there, and among several it is over the one whose item it tells."
     (unless (and told (equal told library-ui--told))
       (setq library-ui--told told)
       (let* ((asked (eq (library-ui--screen-preview library-ui--now) t))
-             (lines (and few (library-ui--lines item (library-ui-width))))
+             ;; Without a right fringe the truncation mark takes a text cell.
+             (inset (if (and window (display-graphic-p) (zerop (cadr (window-fringes window)))) 1 0))
+             (lines (and few (library-ui--lines item (- (library-ui-width) inset))))
              (room (and lines (library-ui--leave-room-p
                                (car held) (if alone (length lines) library-ui-preview-whole) window)))
              (under (and alone room lines))
@@ -332,7 +334,7 @@ has the card there, and among several it is over the one whose item it tells."
   "What to tell of ITEM on a card in a window WIDTH columns wide.
 WHOLE is `library-ui-preview-lines''s."
   (and item (library-ui-preview-lines item (max 20 (library-ui-inner width))
-                                      (or library-ui-pick-commands
+                                      (if library-ui-pick-commands (funcall library-ui-pick-commands item)
                                           `(,@(and (directory-name-p (plist-get item :path))
                                                    `((library-ui-episodes . ,(library-ui-parts-noun item))))
                                             (romacs-link-copy . "cite") (library-ui-done . "done")
@@ -349,7 +351,7 @@ WHOLE is `library-ui-preview-lines''s."
     (cond ((or (romacs-desktop-view-recipe) (not (equal search before)))
            (setf (library-ui--screen-text library-ui--now) text)
            (setf (library-ui--screen-results library-ui--now)
-                 (or (consp library-ui-pick-commands) (not (string-empty-p search))))
+                 (or (functionp library-ui-pick-commands) (not (string-empty-p search))))
            (unless (library-ui--results-p) (library-ui--facts t))
            (library-ui--draw 'left))
           ((library-ui--results-p)
@@ -440,7 +442,11 @@ A show, or another item of many parts, opens on the page of those."
                  library-ui-search-line-map))
         (progn (mouse-set-point event) (library-ui-open))
       (select-window window)
-      (library-ui-filter))))
+      (if library-ui-pick-commands
+          (when-let* ((read (cdr (assq window romacs-ui-field-readings)))
+                      (prompt (get-buffer-window read t)))
+            (select-window prompt))
+        (library-ui-filter)))))
 
 (defun library-ui-toggle-preview ()
   "Tell of the item selected, also over many results, or tell of it no more."
@@ -579,7 +585,7 @@ line: the name's icon, lock and box, and the gaps between them.")
 which are the search's while that is typed."
   (let ((hints (or (romacs-ui-field-keys 'library-ui-muted)
                    (romacs-key-hints-after " " (library-ui--keys) 'library-ui-muted))))
-    (if-let* ((search (library-ui--header-search hints)))
+    (if-let* ((search (and (not library-ui-pick-commands) (library-ui--header-search hints))))
         (concat " " search "  " hints)
       hints)))
 
@@ -596,7 +602,7 @@ A picker keeps the selection active while typing."
 
 (defun library-ui--none ()
   "What the list says when it has no row, and no search is typed: its keys."
-  (if (not (library-ui--results-p)) ""
+  (if (or library-ui-pick-commands (not (library-ui--results-p))) ""
     (concat "   " (library-ui--muted "No matching items.")
             (propertize (romacs-key-hint " Press \\[library-ui-filter] to edit or \\[library-ui-home] for Home."
                                          'library-ui-muted)

@@ -2687,8 +2687,9 @@ METHOD defaults to the value of `org-link-file-path-type'."
 
 Choose a stored link by title, a destination type, or type the target.
 An empty input defaults to the most recently stored link.
-A picker supplies the description unless a region is active.
-For other targets you can edit the description before insertion.
+A stored title or a picker's title supplies the description unless a
+region is active.  For a typed target, even a stored URL, you can
+edit the description before insertion.
 
 With a `\\[universal-argument]' prefix, prompts for a file to link to.  The \
 file name can be
@@ -2743,7 +2744,7 @@ non-interactively, don't allow editing the default description."
       (setq link (org-link-complete-file complete-file)))
      (t
       (pcase-let ((`(,target . ,title) (romacs-link-read)))
-        (setq link target picked title desc (or desc title))
+        (setq link target picked title desc (or desc title (cadr (assoc target org-stored-links))))
         (unless (assoc link org-stored-links) (push link org-link--insert-history)))))
 
     (let (new-link)
