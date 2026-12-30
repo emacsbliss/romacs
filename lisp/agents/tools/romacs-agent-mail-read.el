@@ -266,29 +266,38 @@ SHOW-P requests one reply beside the user."
            (trunc (> (length full) max-chars)))
       (cons (if trunc (substring full 0 max-chars) full) trunc))))
 
-(defun romacs-agent-mail--attachment-result (message att path save-to inc-text max-chars)
-  "Build `mail_attachment' JSON reply for ATT at PATH, copying to SAVE-TO if set."
+(defun romacs-agent-mail--save-attachment (name path save-to waiting-p)
+  "Copy PATH, the attachment NAME, to SAVE-TO and return the file it is now.
+Any file call here can wait and the call end in it, so WAITING-P is asked
+before each that writes.  Return nil once it says no."
+  (require 'romacs-mail-commands)
+  (let ((target (romacs-mail-attachment-file name save-to)))
+    (when (funcall waiting-p)
+      (make-directory (file-name-directory target) t)
+      (when (funcall waiting-p)
+        (condition-case nil
+            (copy-file path target)
+          (file-already-exists
+           (user-error "%s exists already: save to another file" target)))
+        target))))
+
+(defun romacs-agent-mail--attachment-result (message att path save-to inc-text max-chars &optional waiting-p)
+  "Build `mail_attachment' JSON reply for ATT at PATH, copying to SAVE-TO if set.
+Return nil, with nothing copied, once WAITING-P, if given, says no one waits."
   (let* ((att-part (gethash "part" att))
          (att-name (or (gethash "name" att) (format "part-%s" att-part)))
          (ctype (or (gethash "type" att) "application/octet-stream"))
-         (saved (when save-to
-                  (require 'romacs-mail-commands)
-                  (let ((target (romacs-mail-attachment-file att-name save-to)))
-                    (make-directory (file-name-directory target) t)
-                    (condition-case nil
-                        (copy-file path target)
-                      (file-already-exists
-                       (user-error "%s exists already: save to another file" target)))
-                    target)))
+         (saved (and save-to (romacs-agent-mail--save-attachment att-name path save-to (or waiting-p #'always))))
          (obj (romacs-mcp--object
                "message" message "part" att-part "name" att-name "type" ctype
                "size" (or (gethash "size" att) :null)
                "path" (or saved path) "temp_path" path)))
-    (when (or (eq inc-text t) (and (null inc-text) (romacs-agent-mail--text-mime-p ctype)))
-      (pcase-let ((`(,txt . ,trunc) (romacs-agent-mail--read-file-text path max-chars)))
-        (puthash "text" txt obj)
-        (puthash "text_truncated" (if trunc t :false) obj)))
-    (romacs-agent-mail--linked obj)))
+    (when (or saved (null save-to))
+      (when (or (eq inc-text t) (and (null inc-text) (romacs-agent-mail--text-mime-p ctype)))
+        (pcase-let ((`(,txt . ,trunc) (romacs-agent-mail--read-file-text path max-chars)))
+          (puthash "text" txt obj)
+          (puthash "text_truncated" (if trunc t :false) obj)))
+      (romacs-agent-mail--linked obj))))
 
 (defun romacs-agent-mail--attachment (arguments)
   "Extract an attachment from a message, optionally copying and returning text."
@@ -315,10 +324,10 @@ SHOW-P requests one reply beside the user."
              (lambda (pres)
                (let ((path (or (gethash "path" pres) (error "Daemon returned no part path"))))
                  ;; Nobody is told of a file saved for a call that is over.
-                 (when (funcall waiting-p)
-                   (funcall resolve
-                            (romacs-agent-mail--attachment-result
-                             (gethash "mail" msg) att path save-to inc-text max-chars)))))
+                 (when-let* (((funcall waiting-p))
+                             (answer (romacs-agent-mail--attachment-result
+                                      (gethash "mail" msg) att path save-to inc-text max-chars waiting-p)))
+                   (funcall resolve answer))))
              reject waiting-p)))
         reject))
      nil #'identity)))

@@ -339,6 +339,30 @@ before the part comes it writes no file."
           (should (eq (eq end 'wanted) (file-exists-p (file-name-directory saved))))
           (when (eq end 'wanted) (should (equal saved (gethash "path" (car (funcall (nth 1 call))))))))))))
 
+(ert-deftest romacs-agent-mail-lifecycle-an-attachment-given-up-meanwhile-is-not-saved ()
+  "A file call can wait, on another machine say, and the call end in it."
+  (dolist (slow '(file-directory-p make-directory))
+    (ert-info ((symbol-name slow) :prefix "Ends in: ")
+      (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
+        (let* ((part (expand-file-name "part" dir)) (saved (expand-file-name "saved/plan.txt" dir))
+               (call (romacs-agent-mail-lifecycle-tests--call "mail_attachment" "message" "a@example.org" "save_to" saved))
+               (file-name-handler-alist
+                (cons (cons "/saved\\(?:/\\|\\'\\)"
+                            (lambda (operation &rest arguments)
+                              (when (eq operation slow) (funcall (nth 4 call)))
+                              (let ((file-name-handler-alist nil)) (apply operation arguments))))
+                      file-name-handler-alist)))
+          (write-region "plan" nil part nil 'silent)
+          (romacs-agent-mail-lifecycle-tests--reply
+           "show" (romacs-mcp--object "messages" (vector (romacs-mcp--object
+                                                          "mail" "a@example.org" "digest" "d" "attachments"
+                                                          (vector (romacs-mcp--object "part" 2 "name" "plan.txt" "type" "text/plain"))))))
+          (romacs-agent-mail-lifecycle-tests--reply "part" (romacs-mcp--object "path" part))
+          (should-not (file-exists-p saved))
+          ;; Too late rather than withdrawn, it is not said to be where it was not saved.
+          (should-not (romacs-agent-mail--attachment-result "a@example.org" (romacs-mcp--object "part" 2) part saved nil 9 #'ignore))
+          (when (eq slow 'file-directory-p) (should-not (file-exists-p (file-name-directory saved)))))))))
+
 (ert-deftest romacs-agent-mail-lifecycle-an-account-has-the-folders-of-now ()
   "Mail that made a new folder since the folders were read is found by its account."
   (romacs-agent-mail-lifecycle-tests--with romacs-agent-mail-lifecycle-tests--work
