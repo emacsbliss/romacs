@@ -362,7 +362,12 @@ Its working directory disappeared or its restored tool list is stale."
   "Drain SESSION's eligible messages, deferring reentrant dispatch requests.
 Resume a stranded harness before writing any queued message."
   (cond ((romacs-agent-dispatch session) (setf (romacs-agent-dispatch session) 'again))
-        ((romacs-agent--stranded-p session) (romacs-agent--relaunch session))
+        ((romacs-agent--stranded-p session)
+         (condition-case err (romacs-agent--relaunch session)
+           (user-error
+            (if (memq romacs-agent--admitting-item (romacs-agent-queue session))
+                (signal (car err) (cdr err))
+              (romacs-agent--raise session (list :type 'error :text (error-message-string err)))))))
         (t (setf (romacs-agent-dispatch session) 'busy)
            (unwind-protect
                (when-let* ((err (catch 'queued-write-failed

@@ -551,6 +551,7 @@ Refuse a switch if either the active or return mode has no equivalent."
 it (a rollback's, a renewal's): stopped first when it runs.  BEFORE, when
 given, runs just before resume.  MESSAGE is as in `romacs-agent-resume'."
   (unless (romacs-agent-cancelled session)
+    (romacs-agent--check-worktree-cwd session)
     (let ((token (list message)))
       (puthash session token romacs-agent--relaunching)
       (let ((gone (romacs-agent--relaunch-gone-p session)))
@@ -592,7 +593,12 @@ settled one goes on, as a message to it does."
      (and token (eq token (gethash session romacs-agent--relaunching))
           (or (not (romacs-agent-cancelled session))
               (progn (remhash session romacs-agent--relaunching) nil))))
-   (lambda () (romacs-agent--resume-relaunch session token before))
+   (lambda ()
+     (condition-case err (romacs-agent--resume-relaunch session token before)
+       (user-error
+        (unless (gethash session romacs-agent--relaunching)
+          (romacs-agent--apply-driver-state session '(:relaunching nil)))
+        (romacs-agent--raise session (list :type 'error :text (error-message-string err))))))
    (lambda ()
      (when (eq token (gethash session romacs-agent--relaunching))
        (remhash session romacs-agent--relaunching)
@@ -657,9 +663,10 @@ forking; one still held was never written and the new one takes its place."
       ('turn (romacs-agent--check-session-config session))
       ('attached (unless (romacs-agent-stopped session)
                    (romacs-agent--check-message-run session t))
-                 (when (and (not (romacs-agent--turn-under-way-p session)) (romacs-agent--cwd-gone-p session))
+                 (when (and (romacs-agent--cwd-gone-p session) (not (romacs-agent--live-message-turn-p session)))
                    (romacs-agent--check-resume session)))
-      ('attach (unless (romacs-agent--listening-p (romacs-agent-host-socket session))
+      ('attach (if (romacs-agent--listening-p (romacs-agent-host-socket session))
+                   (romacs-agent--check-message-worktree session)
                  (romacs-agent--check-resume session)))
       ('resume (romacs-agent--check-resume session)))))
 
@@ -668,13 +675,11 @@ forking; one still held was never written and the new one takes its place."
 resumed, for a MESSAGE when non-nil (`romacs-agent-resume'); a per-turn
 harness goes on with its next message.  One a worker folds still goes on
 once it is folded."
+  (when message (romacs-agent--check-message-worktree session))
   (pcase (romacs-agent--continuation session)
-    ('attached
-     (when message
-       (if (romacs-agent--records-ended-p session t)
-           (progn (romacs-agent--check-resume session)
-                  (romacs-agent--relaunch session nil t))
-         (romacs-agent--check-message-worktree session))))
+    ('attached (when (and message (romacs-agent--records-ended-p session t))
+                 (romacs-agent--check-resume session)
+                 (romacs-agent--relaunch session nil t)))
     ;; A stopped supervisor leaves its socket behind.
     ('attach (unless (processp (romacs-agent--attach session 0))
                (romacs-agent-resume session message)))
