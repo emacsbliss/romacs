@@ -1956,10 +1956,15 @@ to `compilation-error-regexp-alist' if RULES is nil."
           (compilation--parse-region (point) compilation--parsed)))))
   nil)
 
-(defun compilation--flush-parse (start _end)
+(defun compilation--flush-parse (start end)
   "Mark the region between START and END for re-parsing."
-  (if (markerp compilation--parsed)
-      (move-marker compilation--parsed (min start compilation--parsed))))
+  ;; Comint may truncate whole lines before its output filters return.
+  ;; Count just what is leaving and let the marker follow the retained text.
+  (cond ((and compilation-shell-minor-mode compilation-filter-start
+              (= start 1) (> end start) (eq (char-before end) ?\n))
+         (compilation--ensure-parse (1- end)))
+        ((markerp compilation--parsed)
+         (move-marker compilation--parsed (min start compilation--parsed)))))
 
 (defun compilation-mode-font-lock-keywords ()
   "Return expressions to highlight in Compilation mode."
@@ -2759,23 +2764,17 @@ commands of Compilation major mode are available.  See
   "Parse PROC's output after FILTER handles STRING, excluding pending input."
   (when-let* ((buffer (process-buffer proc)) ((buffer-live-p buffer)))
     (with-current-buffer buffer
-      (let ((parsed (and (markerp compilation--parsed) (copy-marker (min compilation--parsed (process-mark proc))))))
+      (let ((compilation-filter-start comint-last-output-start))
         (funcall filter proc string)
         (when (and (buffer-live-p buffer) compilation-shell-minor-mode)
           (save-restriction
             (widen)
             (narrow-to-region (point-min) (process-mark proc))
-            ;; Truncation flushes the cache, but the surviving lines still count.
-            (when (and parsed (markerp compilation--parsed) (< compilation--parsed parsed))
-              (move-marker compilation--parsed (min parsed (point-max))))
-            ;; Batch hidden output unless the next chunk could discard it.
-            (when (or (memq #'comint-truncate-buffer comint-output-filter-functions)
-                      (and (memq t comint-output-filter-functions)
-                           (memq #'comint-truncate-buffer (default-value 'comint-output-filter-functions)))
-                      (>= (- (position-bytes (point-max))
-                             (position-bytes (or parsed 1))) 16384))
-              (let ((compilation-filter-start comint-last-output-start))
-                (compilation--ensure-parse (point-max))))))))))
+            ;; Batch hidden output.  Truncation and font lock parse on demand.
+            (when (>= (- (position-bytes (point-max))
+                         (position-bytes (if (markerp compilation--parsed) compilation--parsed 1)))
+                      16384)
+              (compilation--ensure-parse (point-max)))))))))
 
 (defun compilation-filter (proc string)
   "Process filter for compilation buffers.

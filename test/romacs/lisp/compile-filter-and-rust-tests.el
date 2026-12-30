@@ -175,21 +175,27 @@
       (when (process-live-p proc) (delete-process proc))
       (kill-buffer buffer))))
 
-(ert-deftest compile-comint-counts-truncated-output-once ()
-  "Truncating the top must not recount retained lines or lose earlier ones."
+(defun compile-filter-and-rust-tests--truncated-count (chunks)
+  "Count warnings in CHUNKS with a three-line comint scrollback."
   (let* ((buffer (save-window-excursion (compilation-start "cat" t)))
          (proc (get-buffer-process buffer)))
     (unwind-protect
         (with-current-buffer buffer
           (setq-local comint-buffer-maximum-size 3)
           (add-hook 'comint-output-filter-functions #'comint-truncate-buffer nil t)
-          (dotimes (n 8)
-            (funcall (process-filter proc) proc (format "a.c:%d:2: warning: x\n" (1+ n))))
+          (dolist (chunk chunks)
+            (funcall (process-filter proc) proc chunk))
           (process-send-eof proc)
           (while (get-buffer-process buffer) (accept-process-output proc))
-          (should (= compilation-num-warnings-found 8)))
+          compilation-num-warnings-found)
       (when (process-live-p proc) (delete-process proc))
       (kill-buffer buffer))))
+
+(ert-deftest compile-comint-counts-truncated-output-once ()
+  "Truncating the top must not recount retained lines or lose earlier ones."
+  (let ((lines (mapcar (lambda (n) (format "a.c:%d:2: warning: x\n" n)) (number-sequence 1 8))))
+    (should (= (compile-filter-and-rust-tests--truncated-count lines) 8))
+    (should (= (compile-filter-and-rust-tests--truncated-count (list (string-join lines))) 8))))
 
 (ert-deftest compile-comint-ignores-output-after-kill ()
   "Output already queued for a killed build must be harmless."
