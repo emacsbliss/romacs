@@ -269,9 +269,10 @@ impl Leaf<'_> {
         let table = self.markdown_face_table(faces);
         let start = positions.at(write.start)?;
         let mut grown = Vec::with_capacity(codes.len());
+        let mut run_iter = runs.iter().peekable();
         for code in &codes {
             grown.push(match line {
-                Some(line) => self.markdown_grown(code, line, &runs, &positions, &table, buffer)?,
+                Some(line) => self.markdown_grown(code, line, &mut run_iter, &positions, &table, buffer)?,
                 None => None,
             });
         }
@@ -448,7 +449,15 @@ impl Leaf<'_> {
     /// no fence opens, one that began at LINE or after, one with any face
     /// but CODE-BLOCK's own (a container's marks), or a part not faced so
     /// yet, with whatever its language's colours put in front.
-    fn markdown_grown(&mut self, code: &markdown::Code, (line, changed): (usize, bool), runs: &RunSet, positions: &Positions, table: &[Value; Kind::ALL.len()], buffer: Value) -> R<Option<usize>> {
+    fn markdown_grown<'a>(
+        &mut self,
+        code: &markdown::Code,
+        (line, changed): (usize, bool),
+        runs: &mut std::iter::Peekable<impl Iterator<Item = (usize, usize, &'a [Kind])>>,
+        positions: &Positions,
+        table: &[Value; Kind::ALL.len()],
+        buffer: Value,
+    ) -> R<Option<usize>> {
         let grown = line.min(code.body.end);
         // A closer that began on the line that grew took the end of what was
         // the body: its colours are not those of the body left.
@@ -456,14 +465,7 @@ impl Leaf<'_> {
         if !code.fenced || shrank || grown <= code.body.start || table[Kind::CodeBlock.index()] == Value::NIL {
             return Ok(None);
         }
-        let mut covered = code.body.start;
-        for (start, end, kinds) in runs.iter().filter(|r| r.1 > code.body.start && r.0 < grown) {
-            if start > covered || kinds != [Kind::CodeBlock] {
-                return Ok(None);
-            }
-            covered = end;
-        }
-        if covered < grown {
+        if !code_body_covered(runs, code.body.start, grown) {
             return Ok(None);
         }
         let face = self.intern("face");
@@ -711,8 +713,86 @@ impl Positions {
     }
 }
 
+/// Whether RUNS cover `body_start..grown` with only `Kind::CodeBlock` and no
+/// gaps, advancing the iterator monotonically across ascending code bodies.
+fn code_body_covered<'a>(
+    runs: &mut std::iter::Peekable<impl Iterator<Item = (usize, usize, &'a [Kind])>>,
+    body_start: usize,
+    grown: usize,
+) -> bool {
+    while runs.peek().is_some_and(|r| r.1 <= body_start) {
+        runs.next();
+    }
+    let mut covered = body_start;
+    while let Some(&(start, end, kinds)) = runs.peek() {
+        if start >= grown {
+            break;
+        }
+        if start > covered || kinds != [Kind::CodeBlock] {
+            return false;
+        }
+        covered = end;
+        if end > grown {
+            break;
+        }
+        runs.next();
+    }
+    covered >= grown
+}
+
 /// The position CHARS characters after BEG.
 fn at(beg: i64, chars: usize) -> R<Value> {
     let chars = i64::try_from(chars).map_err(|_| out_of_range())?;
     Value::integer(beg + chars).map_err(Fault::Error)
+}
+
+#[cfg(test)]
+mod grown_tests {
+    use super::*;
+
+    #[test]
+    fn code_body_covered_advances_and_rejects_gaps_and_mixed_kinds() {
+        let spans = vec![
+            markdown::Span { start: 0, end: 5, kind: Kind::Markup, depth: 0 },
+            markdown::Span { start: 5, end: 15, kind: Kind::CodeBlock, depth: 0 },
+            markdown::Span { start: 20, end: 25, kind: Kind::CodeBlock, depth: 0 },
+            markdown::Span { start: 26, end: 30, kind: Kind::CodeBlock, depth: 0 },
+            markdown::Span { start: 35, end: 45, kind: Kind::CodeBlock, depth: 0 },
+            markdown::Span { start: 38, end: 40, kind: Kind::Markup, depth: 1 },
+        ];
+        let runs = markdown::runs_in(&spans, 0..50);
+        let mut it = runs.iter().peekable();
+        assert!(code_body_covered(&mut it, 5, 15));
+        assert!(!code_body_covered(&mut it, 20, 30), "gap at 25..26");
+        assert!(!code_body_covered(&mut it, 35, 45), "mixed Markup kind");
+    }
+
+    #[test]
+    fn incremental_fontify_matches_full_across_multibyte_shrink_and_faces() {
+        let mut vm = crate::Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let src = r#"(let* ((faces '((code-block . code) (markup . markup) (emphasis . em)))
+            (check (lambda (doc edit-fn)
+              (let (inc full)
+                (with-temp-buffer
+                  (setq buffer-undo-list t)
+                  (insert doc)
+                  (let ((inhibit-modification-hooks t))
+                    (romacs-markdown--fontify (point-min) (point-max) faces nil nil)
+                    (let ((from (funcall edit-fn)))
+                      (romacs-markdown--fontify (point-min) (point-max) faces from nil)))
+                  (setq inc (buffer-string)))
+                (with-temp-buffer
+                  (setq buffer-undo-list t)
+                  (insert (substring-no-properties inc))
+                  (let ((inhibit-modification-hooks t))
+                    (romacs-markdown--fontify (point-min) (point-max) faces nil nil))
+                  (setq full (buffer-string)))
+                (equal-including-properties inc full)))))
+          (and (funcall check "éλ *hi*\n\n```el\n(α)\n(β)\n```\n\n```el\n(γ)\n```\n"
+                        (lambda () (goto-char (point-max)) (insert "\n```el\n(δ)\n```\n") (- (point) 15)))
+               (funcall check "é\n\n```el\n(α)\n(β)\n```\n"
+                        (lambda () (goto-char (point-min)) (search-forward "(β)") (beginning-of-line) (insert "```\n") (point)))))"#;
+        assert_eq!(vm.eval_source_raw(src).unwrap(), Value::TRUE);
+    }
 }
