@@ -643,7 +643,7 @@ live replacements for any curated entry shadowed by a different command."
          (header (romacs-mode-menu--prefix-header prefix title body-width))
          (can-page (and (> count 1) (romacs-mode-menu--prefix-can-page-p prefix)))
          (footer (when can-page
-                   (concat (propertize (format "  %d/%d · " (1+ index) count) 'face 'romacs-popup-also)
+                   (concat (propertize (format "%d/%d · " (1+ index) count) 'face 'romacs-popup-also)
                            (propertize (key-description (vector help-char)) 'face 'keymap-popup-key)
                            (propertize (if (< (1+ index) count) " next" " first")
                                        'face 'romacs-popup-also)))))
@@ -653,7 +653,7 @@ live replacements for any curated entry shadowed by a different command."
 (defun romacs-mode-menu--render-prefix-panel (prefix page)
   "Render PREFIX's grouped menu at PAGE into a floating `panel'."
   (let* ((room (romacs-popup-room 'panel))
-         (cols (max 20 (1- (car room))))
+         (cols (max 20 (- (car room) 2))) ; left margin and continuation cell
          (rows (max 6 (cdr room)))
          (result (romacs-mode-menu--prefix-pages prefix rows cols)))
     (when result
@@ -661,10 +661,10 @@ live replacements for any curated entry shadowed by a different command."
                    (idx (mod page (length pages)))
                    (text (romacs-mode-menu--format-prefix-page prefix title pages idx))
                    (lines (split-string text "\n"))
-                   (width (1+ (seq-reduce (lambda (w l) (max w (romacs-layer--toast-width l))) lines 1)))
+                   (width (+ 2 (seq-reduce (lambda (w l) (max w (romacs-layer--toast-width l))) lines 1)))
                    (height (length lines)))
         (romacs-popup-show-prefix 'panel prefix idx pages text
-                                  :columns (min width cols) :lines height)))))
+                                  :columns (min width (car room)) :lines height)))))
 
 ;;; Global minor mode
 

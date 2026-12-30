@@ -601,7 +601,8 @@ Reserve two lines for the title and one column for continuation."
         (erase-buffer) (insert text) (goto-char (point-min))))
     (setq romacs-popup--card (list (vconcat prefix) page pages)
           romacs-popup--card-place (romacs-popup--hints-place))
-    (apply #'romacs-popup-show kind buffer show-args)
+    (when-let* ((frame (apply #'romacs-popup-show kind buffer show-args)))
+      (set-window-margins (frame-root-window frame) (and (eq kind 'panel) 1)))
     (romacs-popup--card-hooks t) t))
 
 (defun romacs-popup--card-render (prefix page)

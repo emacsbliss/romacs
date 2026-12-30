@@ -1506,7 +1506,7 @@ carries no mouse properties."
                                  (and previous (concat (funcall key previous) " previous")))))
          (short (delq nil (list (and exit (funcall key exit)) (and count (concat count " ·"))
                                 (and next (funcall key next)) (and previous (funcall key previous)))))
-         (line (lambda (parts) (and parts (concat (if exit "" "  ") (string-join parts "     "))))))
+         (line (lambda (parts) (and parts (string-join parts "     ")))))
     (cond ((or (null columns) (<= (string-width (or (funcall line full) "")) columns)) (funcall line full))
           ((<= (string-width (string-join medium " ")) columns) (string-join medium " "))
           (t (romacs-grid-cut (string-join short " ") columns)))))
