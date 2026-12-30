@@ -1025,7 +1025,7 @@ It can be quoted, or be inside a quoted form."
 (defun elisp--function-completion ()
   (list nil (elisp--completion-local-symbols)
         :predicate #'elisp--shorthand-aware-fboundp
-        :annotation-function (lambda (s) (concat "  " (elisp--company-doc-string s)))
+        :annotation-function (lambda (s) (when-let* ((doc (elisp--company-doc-string s))) (concat "  " doc)))
         :company-kind #'elisp--company-kind
         :company-doc-buffer #'elisp--company-doc-buffer
         :company-docsig #'elisp--company-doc-string

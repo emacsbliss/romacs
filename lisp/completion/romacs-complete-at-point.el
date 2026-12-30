@@ -26,7 +26,7 @@
 (defvar romacs-capf--position nil)
 (defvar-local romacs-capf--titles 0)
 (defvar-local romacs-capf--width nil
-  "Width of the first page in columns, or t for notes up to the pane edge.")
+  "Width in columns for the current input, before clipping to the pane.")
 
 (defun romacs-capf--row (&optional step)
   "Row to take or move to by STEP in the card.
@@ -133,15 +133,18 @@ Without a choice, TAB and the first forward step use the first visible row."
             (romacs-capf--paint room (list nil (propertize "Searching…\n" 'face 'romacs-ui-muted)) nil)))))
 
 (defun romacs-capf--fit (rows available gutter)
-  "Fit the first visible ROWS and GUTTER within AVAILABLE columns."
-  (unless romacs-capf--width
-    (when (seq-some #'consp rows)
-      (setq romacs-capf--width
-            (if (seq-some (lambda (row) (and (consp row) (length> (nth 3 row) 0))) rows) t
-              (+ gutter (max 12 (1+ (romacs-complete--column rows))))))))
-  (min available (cond ((numberp romacs-capf--width) romacs-capf--width)
-                       (romacs-capf--width available)
-                       (t 14))))
+  "Fit all names and GUTTER, sampling notes only from visible ROWS."
+  (when (and (not romacs-capf--width) (seq-some #'consp rows))
+    (let ((name (- (romacs-complete--column rows) 2)) (note 0))
+      (mapc (lambda (item)
+              (setq name (max name (string-width (if (consp item) (car item) item)))))
+            romacs-complete--candidates)
+      (dolist (row rows)
+        (when-let* (((consp row)) (suffix (nth 3 row)))
+          (setq note (max note (string-width (string-trim (romacs-complete--display-string suffix)))))))
+      (let ((body (+ name (if (zerop note) 0 (+ 2 (min 80 note))))))
+        (setq romacs-capf--width (+ gutter (max 12 (+ 3 body)))))))
+  (min available (or romacs-capf--width 14)))
 
 (defun romacs-capf--range (rows)
   "Show which candidates are in view when some fall outside ROWS."
@@ -156,7 +159,11 @@ Without a choice, TAB and the first forward step use the first visible row."
                (gutter (if range (+ 3 (* 3 (length (number-to-string romacs-complete--total)))) 0))
                (columns (if metrics columns (romacs-capf--fit (cdr rows) columns gutter)))
                (body (or (car metrics) columns))
-               (gap (and range (>= (- body gutter) 10) (1+ (length range))))
+               (last (and range (car (last rows))))
+               (suffix (and (consp last) (nth 3 last)))
+               (gap (and range (>= (- body gutter) 10)
+                         (not (and suffix (text-property-any 0 (length suffix) 'face 'romacs-popup-key suffix)))
+                         (1+ (length range))))
                (selection (and (natnump romacs-complete--index) romacs-complete--index))
                (layout (romacs-complete--layout rows count selection (- body 2) 1 nil
                                                  (and held romacs-capf--titles) gap))
@@ -174,8 +181,7 @@ Without a choice, TAB and the first forward step use the first visible row."
       (insert (apply #'concat lines))
       (when gap
         (backward-char)
-        (unless (text-property-any (pos-bol) (point) 'face 'romacs-popup-key)
-          (insert-and-inherit (romacs-ui-at-right (propertize range 'face 'romacs-complete-note) 1 1))))
+        (insert-and-inherit (romacs-ui-at-right (propertize range 'face 'romacs-complete-note) 1 1)))
       (goto-char (point-min))
       (let ((frame (romacs-popup-show 'card (current-buffer) :columns columns :lines height :anchor (cons left top))))
         (when (and (framep frame) (not (eq (frame-parameter frame 'romacs-layer-selection) (car layout))))
