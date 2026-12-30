@@ -365,6 +365,37 @@ for a retry, or whether the user caused a failure or opened a search."
         (completion-region--callback choose row))
     (completion-region--insert data input)))
 
+(defun completion-region--edit (beg end text edit &optional finish)
+  "Run EDIT replacing BEG..END by TEXT, then FINISH, as one change.
+A file question can refuse the edit after another turn added text.
+Only roll back our own change, even if a later change hook signals."
+  (let* ((source (current-buffer))
+         (start (if (markerp beg) (marker-position beg) beg))
+         (old (- end beg))
+         (group (prepare-change-group))
+         (undo-outer-limit nil)
+         (undo-limit most-positive-fixnum)
+         (undo-strong-limit most-positive-fixnum)
+         (rollback nil)
+         (notice (lambda (from to removed)
+                   (when (and (= from start) (= removed old) (= (- to from) (length text))
+                              (equal text (buffer-substring-no-properties from to)))
+                     (setq rollback t)))))
+    (unwind-protect
+        (progn
+          (activate-change-group group)
+          (add-hook 'after-change-functions notice -100 t)
+          (funcall edit)
+          (setq rollback t)
+          (when finish
+            (funcall finish)
+            (undo-amalgamate-change-group group))
+          (setq rollback nil))
+      (when (buffer-live-p source)
+        (with-current-buffer source
+          (remove-hook 'after-change-functions notice t)
+          (if rollback (cancel-change-group group) (accept-change-group group)))))))
+
 (defun completion-region--insert (data input)
   (pcase-let* ((`(,start ,end ,table ,pred) data)
                (candidate (romacs-capf--candidate))
@@ -384,7 +415,7 @@ for a retry, or whether the user caused a failure or opened a search."
       ;; retaining the undo position for a failed package edit.
       (let ((source (current-buffer)) (undo (unless (eq buffer-undo-list t) (prepare-change-group))) done)
         (setq completion-region--opening nil completion-region--field nil)
-        (atomic-change-group (completion--replace start stop result))
+        (completion-region--edit start stop result (lambda () (completion--replace start stop result)))
         (unwind-protect
             (progn
               ;; A file question can close the card during a successful edit.
