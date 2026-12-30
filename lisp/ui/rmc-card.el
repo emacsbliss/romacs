@@ -317,7 +317,7 @@ an argument says its question again as it now stands.")
 
 (defun rmc--look-again (askers)
   "Have the first of ASKERS say its question as it now stands.
-No error of its drawing, or quit meanwhile, is one of the question over it."
+No error of its drawing is one of the question over it, and a quit waits."
   (when askers
     (let ((inhibit-quit t)) (with-demoted-errors "Question: %S" (funcall (car askers) t)))))
 

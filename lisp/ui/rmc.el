@@ -213,50 +213,70 @@ Neither waits for a new layout, which can fail."
 
 (defun rmc--say-in-minibuffer (prompt choices)
   "A function that shows PROMPT and CHOICES in a minibuffer, as in `rmc--card'.
-The first call is in it.  Its own prompt is hidden, never edited, under the
+HOW `open' is for the call in its setup: till then nothing is said, whatever
+another setup hook asks.  Its own prompt is hidden, never edited, under the
 question as it is laid out for the room and font of now: what was typed, its
 undo and every position stay.  The keys and a refusal are after the cursor.
-REFUSED `under' is for one that another is asked over: its words alone, dim."
-  (let (over end live (now 'full))
+REFUSED `under' is for one that another is asked over: its words alone, dim.
+That it is, or no more, is said first, and laid out if its room changed then."
+  (let (over end live moved (now 'full))
     (lambda (how &optional refused)
-      (unless over
+      (when (eq how 'open)
+        (setq how 'full)
         (let ((at (max (point-min) (1- (minibuffer-prompt-end)))))
           (setq over (make-overlay (point-min) at) end (make-overlay at (point-max) nil nil t)))
         (overlay-put over 'invisible t)
         (dolist (overlay (list over end)) (overlay-put overlay 'evaporate t)))
-      (when (overlay-buffer over)
+      (when (and over (overlay-buffer over))
         (with-current-buffer (overlay-buffer over)
           (unless (memq how '(nil same)) (setq now how))
-          (setq live (rmc--cover (eq refused 'under) live over end))
-          (let* ((under (and live t)) (room (rmc--prompt-room))
-                 (said (rmc--at-edge (rmc--refuse (rmc--question prompt choices room (if under 'alone now)) (and (not under) refused)
-                                                  (minibuffer-contents) (car room))))
-                 (at (rmc--cursor said)))
-            (when under (setq said (rmc--dim said)))
-            ;; Between the two are the hidden prompt's last blank and what is typed.
-            (cl-loop for (overlay side text) in `((,over before-string ,(substring said 0 (1- at))) (,end after-string ,(substring said at)))
-                     unless (equal-including-properties text (overlay-get overlay side)) do (overlay-put overlay side text))
-            (rmc--refit-prompt (current-buffer))
-            said))))))
+          (let ((was live) (under (eq refused 'under)))
+            (setq live (rmc--cover under live over end))
+            (when (and was under) (setq moved t))
+            (with-local-quit
+              (unwind-protect
+                  (unless (if under (not was) (and was (not moved)))
+                    (prog1 (rmc--lay-in-minibuffer prompt choices (if under 'under now) refused over end)
+                      (setq moved under)))
+                (rmc--refit-prompt (current-buffer))))))))))
+
+(defun rmc--lay-in-minibuffer (prompt choices how refused over end)
+  "Lay out PROMPT and CHOICES by the overlays OVER and END, and return that.
+HOW is as in `rmc--question', or `under' for its words alone, dim; REFUSED as
+in `rmc--refuse'."
+  (let* ((room (rmc--prompt-room)) (under (eq how 'under))
+         (said (rmc--at-edge (rmc--refuse (rmc--question prompt choices room (if under 'alone how)) (and (not under) refused)
+                                          (minibuffer-contents) (car room))))
+         (said (if under (rmc--dim said) said))
+         (at (rmc--cursor said)))
+    ;; Between the two are the hidden prompt's last blank and what is typed.
+    (cl-loop for (overlay side text) in `((,over before-string ,(substring said 0 (1- at))) (,end after-string ,(substring said at)))
+             unless (equal-including-properties text (overlay-get overlay side)) do (overlay-put overlay side text))
+    said))
 
 (defun rmc--read-with-help (show say at-once read)
   "Call READ, which asks in the minibuffer, with keys for the help SHOW shows.
 `?' and `help-char' show it and turn its pages, where READ takes neither.
 Once the question shows SAY lays it out, and AT-ONCE the help shows by it."
-  (minibuffer-with-setup-hook
-      (:append (lambda ()
-                 (let ((map (make-sparse-keymap)))
-                   (set-keymap-parent map (current-local-map))
-                   (dolist (key (list help-char ??))
-                     (unless (lookup-key (current-local-map) (vector key))
-                       (define-key map (vector key) (lambda () (interactive) (funcall show t)))))
-                   (use-local-map map))
-                 (when (rmc--card-p)
-                   (funcall say 'full)
-                   ;; After a command that asked, however that ended.
-                   (add-hook 'post-command-hook (lambda () (funcall show 'again)) nil t))
-                 (when at-once (funcall show))))
-    (funcall read)))
+  (let ((depth (1+ (minibuffer-depth))))
+    (minibuffer-with-setup-hook
+        ;; Another setup hook can ask first, in a minibuffer over this one.
+        (:append (lambda () (when (= (minibuffer-depth) depth) (rmc--set-up-help show say at-once))))
+      (funcall read))))
+
+(defun rmc--set-up-help (show say at-once)
+  "Set up the minibuffer of a question, as `rmc--read-with-help' has it."
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map (current-local-map))
+    (dolist (key (list help-char ??))
+      (unless (lookup-key (current-local-map) (vector key))
+        (define-key map (vector key) (lambda () (interactive) (funcall show t)))))
+    (use-local-map map))
+  (when (rmc--card-p)
+    (funcall say 'open)
+    ;; After a command that asked, however that ended.
+    (add-hook 'post-command-hook (lambda () (funcall show 'again)) nil t))
+  (when at-once (funcall show)))
 
 (defconst rmc--refusal (propertize "not a choice" 'face '(:inherit warning :weight normal))
   "What a question says to a key that answers nothing.")
@@ -600,7 +620,7 @@ Usage example:
            (save-match-data
              (save-excursion
                (message "%s" (substitute-command-keys
-                              "Recursive edit; type \\[exit-recursive-edit] to return to help screen"))
+                              "Recursive edit: \\[exit-recursive-edit] returns to the question"))
                (recursive-edit)))
            t)))
 
@@ -612,15 +632,27 @@ Usage example:
     (concat (substring text 0 at) (make-string columns ?\s) (substring text at)
             (string-join (make-list (max 0 (- (length rows) (length lines))) "\n ")))))
 
-(defun rmc--put-toast (text)
-  "Ask TEXT in the toast of the question asked."
-  (unless (equal-including-properties text (bound-and-true-p romacs-layer--question))
+(defun rmc--put-toast (text &optional asked)
+  "Ask TEXT in the toast of the question asked, and return it, or ASKED.
+That is the string this question has asked, still up if it says the same.
+Whose the toast is goes by the very string: another can say the same too."
+  (if (and asked (eq asked (bound-and-true-p romacs-layer--question)) (equal-including-properties text asked)) (setq text asked)
     (when (fboundp 'romacs-layer-question) (romacs-layer-question text)))
   (message "%s" text)
   ;; Its toast now, not at the next wait: the card goes by it.
   ;; The echo area shows nothing while a minibuffer is active.
   (cond ((and (> (minibuffer-depth) 0) (rmc--card-p)) (romacs-layer-toast text))
-        ((fboundp 'romacs--echo-sync) (romacs--echo-sync))))
+        ((fboundp 'romacs--echo-sync) (romacs--echo-sync)))
+  text)
+
+(defun rmc--lay-in-toast (prompt choices how refused)
+  "PROMPT and CHOICES, laid out for a toast: (SAID . TEXT), TEXT of its full size.
+HOW is as in `rmc--question' and REFUSED as in `rmc--refuse'."
+  (let* ((room (and (rmc--card-p) (rmc--toast-room))) (full (rmc--question prompt choices room))
+         (rows (split-string full "\n"))
+         (laid (if room (rmc--question prompt choices (list (rmc--widest rows) (length rows)) how) full))
+         (said (rmc--refuse laid refused)))
+    (cons said (if room (rmc--sized said full) (copy-sequence said)))))
 
 (defun rmc--take-toast (text)
   "Take down the toast of the question asked if that is TEXT, and return if so."
@@ -631,23 +663,25 @@ Usage example:
 A toast that shrank could move: it keeps the size of the full question.  When
 the read calls it this is the question asked, whatever was asked or searched
 in a recursive edit.  Else it is only laid out again, if it is still asked.
-REFUSED `under' takes its toast down, which is back once nothing is over it."
+REFUSED `under' takes its toast down, which is back once nothing is over it:
+as it was, and laid out if its room changed then."
   (let (asked gone (now 'full))
     (lambda (how &optional refused)
       (unless (memq how '(nil same)) (setq now how))
-      (let ((up (and asked (equal asked (bound-and-true-p romacs-layer--question)))))
+      (let ((up (and asked (eq asked (bound-and-true-p romacs-layer--question)))) (was gone))
         (cond
-         ((eq refused 'under) (when up (setq gone t) (romacs-layer-question nil)) nil)
+         ((eq refused 'under)
+          (cond (up (setq gone t) (romacs-layer-question nil))
+                (gone (setq gone 'moved)))
+          nil)
          ((or up gone (not how))
-          ;; As it was, first: a new layout can fail.
           (when gone (setq gone nil) (rmc--put-toast asked))
-          (pcase-let* ((room (and (rmc--card-p) (rmc--toast-room))) (full (rmc--question prompt choices room))
-                       (rows (split-string full "\n"))
-                       (laid (if room (rmc--question prompt choices (list (rmc--widest rows) (length rows)) now) full))
-                       (said (rmc--refuse laid refused)))
-            ;; Asked anew, a question takes down the toast of the last one.
-            (rmc--put-toast (setq asked (if room (rmc--sized said full) said)))
-            said)))))))
+          (unless (and (eq was t) (eq how 'same))
+            (with-local-quit
+              (pcase-let ((`(,said . ,text) (rmc--lay-in-toast prompt choices now refused)))
+                ;; Asked anew, a question takes down the toast of the last one.
+                (setq asked (rmc--put-toast text asked))
+                said)))))))))
 
 (defun rmc--ask-with-keys (choices say show help)
   "Ask with SAY until a key of one of CHOICES is read, and return it.
