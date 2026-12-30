@@ -81,8 +81,6 @@
   :group "View & Sort"
   dired-hide-details-mode "Toggle file details"
   dired-sort-toggle-or-edit "Change sort order"
-  revert-buffer "Refresh listing"
-  quit-window "Close"
   :group "Subdirs & WDired"
   dired-maybe-insert-subdir "Insert subdirectory"
   dired-hide-subdir "Toggle subdirectory"
@@ -90,7 +88,10 @@
   :group "Shell & Diff"
   dired-do-shell-command "Run shell command"
   dired-do-async-shell-command "Run async command"
-  dired-diff "Diff file")
+  dired-diff "Diff file"
+  :group "List"
+  revert-buffer "Refresh listing"
+  quit-window "Close")
 
 (keymap-popup-annotate ibuffer-mode-map
   :description "Ibuffer"
