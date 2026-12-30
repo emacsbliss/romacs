@@ -37,6 +37,7 @@
       (keymap-set map "n" #'next-line)
       (keymap-set map "d" #'delete-char)
       (keymap-set map "k" #'delete-char)
+      (keymap-set map "DEL" #'delete-char)
       (keymap-set map "C-c C-t" #'forward-word)
       (keymap-set map "M-a" #'backward-sentence)
       (keymap-set map "a" #'self-insert-command)
@@ -47,15 +48,45 @@
         (should (keymapp fallback))
         (should (equal (keymap-popup--meta fallback 'description) mode-name))
         (should-not (keymap-popup-command-description fallback this-command))
-        (should (member "Actions" groups))
-        (should (member "Mode (C-c)" groups))
-        (should (member "Keys" groups))
+        (should (equal groups '("Commands" "Mode (C-c)")))
         ;; self-insert-command must not pollute the menu.
         (should-not (keymap-popup-command-description fallback #'self-insert-command))
         (let ((text (keymap-popup--render rows)))
-          (should (string-search "d k  Delete char" text))
+          (should (string-search "DEL d  Delete char" text))
           (should-not (string-search "Next line" text)))
         (should (eq (keymap-lookup fallback "k") #'delete-char))))))
+
+(ert-deftest romacs-mode-menu-bookmark-aliases ()
+  "Keep the shortest aliases on screen and every binding on the map."
+  (require 'bookmark)
+  (with-temp-buffer
+    (bookmark-bmenu-mode)
+    (let* ((map (romacs-mode-menu--target-keymap (romacs-mode-menu--registered-major)))
+           (rows (keymap-popup--collect-descriptions map))
+           (text (keymap-popup--render (keymap-popup--resolve-descriptions rows map))))
+      (should (string-search "RET f  Open bookmark" text))
+      (should-not (string-search "C-c C-c" text))
+      (should (string-search "s  Save bookmarks" text))
+      (should-not (string-search "C-x C-s" text))
+      (dolist (key '("RET" "f" "j" "C-c C-c"))
+        (should (eq (keymap-lookup map key) #'bookmark-bmenu-this-window)))
+      (should (eq (keymap-lookup map "C-x C-s") #'bookmark-bmenu-save)))))
+
+(ert-deftest romacs-mode-menu-xref-commands ()
+  "Keep map order within commands and motions, then show the list controls."
+  (require 'xref)
+  (with-temp-buffer
+    (xref--xref-buffer-mode)
+    (let* ((map (romacs-mode-menu--fallback-keymap))
+           (groups (apply #'append (keymap-popup--collect-descriptions map))))
+      (should (equal (mapcar (lambda (group) (plist-get group :name)) groups)
+                     '("Commands" "List")))
+      (should (equal (mapcar (lambda (entry) (plist-get entry :description))
+                            (plist-get (car groups) :entries))
+                     '("Change to xref edit mode" "Quit and pop marker stack"
+                       "Show location at point" "Quit and goto xref" "Goto xref"
+                       "Query replace in results" "Previous line" "Next line"
+                       "Previous group" "Next group"))))))
 
 (ert-deftest romacs-mode-menu-unnamed-prefix ()
   (let ((map (make-sparse-keymap)))

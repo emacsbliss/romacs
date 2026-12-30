@@ -191,7 +191,7 @@ function returning a keymap, or a lazy `(FEATURE . SYMBOL)' pair."
          (clean (replace-regexp-in-string "\\`ctl-x-" "" clean))
          (words (romacs-mode-menu--strip-mode-prefix
                  (split-string clean "-" t) mode))
-         (joined (mapconcat #'identity words " ")))
+         (joined (mapconcat (lambda (w) (if (equal w "prev") "previous" w)) words " ")))
     (if (string-empty-p joined) name
       (concat (upcase (substring joined 0 1)) (substring joined 1)))))
 
@@ -266,12 +266,7 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
                              t 'submenus eff)
                        out))
                 ((commandp eff)
-                 (let ((bucket (cond
-                                ((and prefix (eql (aref prefix 0) ?\C-c)) 'mode)
-                                (prefix 'keys)
-                                ((and (integerp event) (>= event ?\s) (< event 127))
-                                 'actions)
-                                (t 'keys))))
+                 (let ((bucket (if (and prefix (eql (aref prefix 0) ?\C-c)) 'mode 'commands)))
                    (push (list key-str (romacs-mode-menu--binding-label binding major-mode)
                                nil bucket eff)
                          out)))))))))
@@ -286,15 +281,20 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
 
 (defun romacs-mode-menu--group-entries (entries)
   "Group aliases by command, keeping the real key for dispatch."
-  (let (out)
-    (dolist (group (seq-group-by (lambda (entry) (nth 4 entry)) entries))
+  ;; `seq-group-by' orders groups by their last occurrence.  Walk backwards
+  ;; so the first binding determines each command's position.
+  (let (out motion)
+    (dolist (group (seq-group-by (lambda (entry) (nth 4 entry)) (reverse entries)))
       (let* ((keys (mapcar #'car (cdr group)))
-             (item (cadr group))
+             (item (car (last group)))
              (label (alist-get (car group) romacs-mode-menu--list-labels)))
         (setcar item (keymap-popup-alias-key keys))
         (when label (setf (nth 1 item) label (nth 3 item) 'list))
-        (push item out)))
-    (nreverse out)))
+        (if (and (eq (nth 3 item) 'commands)
+                 (string-match-p "\\`\\(Previous\\|Next\\|Forward\\|Backward\\)\\_>" (cadr item)))
+            (push item motion)
+          (push item out))))
+    (nconc out motion)))
 
 (defun romacs-mode-menu--bucket-specs (entries bucket title)
   "Build `keymap-popup-attach' specs for BUCKET entries under TITLE."
@@ -307,9 +307,8 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
   "Build a grouped menu from MAP or the current buffer's local map."
   (let* ((local (or map (current-local-map) (current-global-map)))
          (entries (romacs-mode-menu--group-entries (romacs-mode-menu--collect-entries local)))
-         (specs (append (romacs-mode-menu--bucket-specs entries 'actions "Actions")
+         (specs (append (romacs-mode-menu--bucket-specs entries 'commands "Commands")
                         (romacs-mode-menu--bucket-specs entries 'mode "Mode (C-c)")
-                        (romacs-mode-menu--bucket-specs entries 'keys "Keys")
                         (romacs-mode-menu--bucket-specs entries 'submenus "Submenus")
                         (romacs-mode-menu--bucket-specs entries 'list "List")))
          (map (make-sparse-keymap))
