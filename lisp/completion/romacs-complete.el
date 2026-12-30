@@ -58,7 +58,7 @@
 (require 'romacs-complete-state)
 
 (require 'romacs-complete-panel)
-(require 'romacs-complete-at-point)
+(require 'completion-region)
 
 (defvar-keymap romacs-complete-map
   :doc "Minibuffer keymap of `romacs-complete-mode'.

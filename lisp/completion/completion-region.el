@@ -1,0 +1,355 @@
+;;; completion-region.el --- Drive completion beside point  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; Only post-command asks about lifetime.  An interrupted pass resumes
+;; with the checked answer unless the field itself has changed.
+
+;;; Code:
+
+(require 'romacs-complete-at-point)
+(defvar romacs-capf--map)
+
+(defun romacs-capf--here ()
+  (and (eq (current-buffer) romacs-capf--source)
+       (eq (selected-window) romacs-capf--window)
+       (eq (window-buffer) romacs-capf--source)
+       completion-in-region--data))
+
+(defun romacs-capf--input ()
+  (pcase-let ((`(,start ,end . ,_) completion-in-region--data))
+    (cons (buffer-substring-no-properties start end) (- (point) start))))
+
+(defun completion-region--current (data field)
+  (and (eq data (romacs-capf--here)) (equal field (romacs-capf--input))))
+
+(defun completion-region--draw (data field)
+  (romacs-capf--draw (lambda () (completion-region--current data field))))
+
+(defmacro romacs-capf--with-table (&rest body)
+  (declare (indent 0))
+  `(let ((minibuffer-completion-table (nth 2 completion-in-region--data))
+         (minibuffer-completion-predicate (nth 3 completion-in-region--data))
+         (completion-extra-properties romacs-capf--properties))
+     ,@body))
+
+(defun completion-region--next (phase event opening &optional active owner)
+  "Return (NEW-PHASE . ACTION) for one region event."
+  (pcase (if (eq active owner) event 'obsolete)
+    ((or 'obsolete 'occupied) (list phase))
+    ((or 'edited 'late) '(stale . retry))
+    ('invalid '(stale . close))
+    ('displayed '(shown . keep))
+    ('post (if (eq phase 'running) (list phase) '(running . check)))
+    ('timer (pcase phase
+              ('shown '(running . refit))
+              ('stale '(running . resume))
+              (_ (list phase))))
+    (0 '(stale . close))
+    (1 (if opening '(running . take) '(shown . draw)))
+    ((pred numberp) (if opening '(running . expand) '(shown . draw)))
+    ('accept (if (eq phase 'shown) '(running . take) (list phase)))
+    ('open '(running . match))))
+
+(defvar completion-region--phase nil)
+(defvar completion-region--field nil)
+(defvar completion-region--opening nil)
+(defvar completion-region--timer nil)
+(defvar completion-region--provider nil)
+(defvar completion-region--command nil
+  "The command whose source edits have yet to reach post-command.")
+
+(defun completion-region--defer ()
+  (unless completion-region--timer
+    (setq completion-region--timer
+          (run-at-time 0.05 nil #'completion-region--wake completion-in-region--data
+                       (if (eq completion-region--phase 'shown) completion-region--field (romacs-capf--input))))))
+
+(defun completion-region--wake (data field)
+  (when (eq data completion-in-region--data)
+    (setq completion-region--timer nil)
+    (with-current-buffer (window-buffer)
+      (cond (completion-region--command (completion-region-step 'occupied))
+            ((or (not (romacs-capf--here)) (equal field (romacs-capf--input)))
+             (completion-region-step 'timer))
+            ((eq completion-region--phase 'stale) (completion-region--defer))))))
+
+(defun completion-region--changed (beg end _)
+  (when (and (>= end (car completion-in-region--data)) (<= beg (cadr completion-in-region--data))
+             (not (equal (car completion-region--field) (car (romacs-capf--input)))))
+    (romacs-capf--return nil)
+    (setq completion-region--opening nil completion-region--field nil)
+    (unless (eq completion-region--phase 'running) (setq completion-region--phase 'stale)))
+  (unless (or completion-region--command (eq completion-region--phase 'running))
+    (completion-region--defer)))
+
+(defun completion-region--match (data field)
+  (romacs-capf--return nil)
+  (let* ((answer (romacs-capf--compute field))
+         (total (alist-get 'romacs-complete--total (cdr answer)))
+         (event (if (input-pending-p) 'late total))
+         (next (completion-region--next 'running event completion-region--opening)))
+    (when (completion-region--current data field)
+      (pcase (cdr next)
+        ('retry 'stale)
+        ('close (when completion-region--opening (message "No match")) nil)
+        ('expand (completion-region--expand data field answer))
+        ('take (romacs-capf--install answer) (completion-region--take data field))
+        ('draw (romacs-capf--install answer) (completion-region--draw data field))))))
+
+(defun completion-region--check (action data field phase)
+  (let* ((same (equal field completion-region--field))
+         (ask (if (eq action 'check) completion-in-region-mode--predicate
+                (and (not same) completion-region--provider)))
+         (answer (if ask (funcall ask) t)))
+    (when (and (completion-region--current data field) answer)
+      (if (and same (eq phase 'shown))
+          (or (= romacs-capf--position (car data)) (completion-region--draw data field))
+        (when (eq (car-safe answer) completion-in-region--capf)
+          (pcase-let ((`(,_ ,end ,table . ,props) (cdr answer)))
+            (set-marker (cadr data) end)
+            (setcdr (cdr data) (list table (plist-get props :predicate)))
+            (setq romacs-capf--properties props)))
+        (when (<= (point) (cadr data))
+          (setq completion-region--field (romacs-capf--input))
+          (romacs-capf--with-table (completion-region--match data completion-region--field)))))))
+
+(defun completion-region--finish (data outcome)
+  "Commit OUTCOME only to the region that began this step."
+  (let ((next (completion-region--next completion-region--phase outcome completion-region--opening
+                                       completion-in-region--data data)))
+    (pcase (cdr next)
+      ('close (romacs-capf-cancel))
+      ('retry
+       (setq completion-region--phase (car next))
+       (completion-region--defer))
+      ('keep (setq completion-region--phase (car next) completion-region--opening nil)))))
+
+(defun completion-region-step (event)
+  "Run one EVENT, including the lifetime check, under the same session guard."
+  (when (eq event 'post) (setq completion-region--command nil))
+  (let* ((data completion-in-region--data)
+         (phase completion-region--phase)
+         (next (completion-region--next phase event completion-region--opening))
+         (action (cdr next))
+         (outcome 'invalid))
+    (when action
+      (setq completion-region--phase (car next))
+      (unwind-protect
+          (when (and (romacs-capf--here) (<= (car data) (point) (cadr data)))
+            (let* ((field (romacs-capf--input))
+                   (result (romacs-capf--with-table
+                            (pcase action
+                              ('match (romacs-capf--setup data field))
+                              ('refit (completion-region--draw data field))
+                              ('take (completion-region--take data field))
+                              (_ (completion-region--check action data field phase))))))
+              (setq outcome
+                    (cond ((eq result 'stale) 'late)
+                          ((not (completion-region--current data (if result completion-region--field field))) 'edited)
+                          (result 'displayed)
+                          (t 'invalid)))))
+        (completion-region--finish data outcome)))))
+
+(defun completion-region--take (data input)
+  (pcase-let* ((`(,start ,end ,table ,pred) data)
+               (candidate (romacs-capf--candidate))
+               (base (buffer-local-value 'romacs-complete--base romacs-capf--card))
+               (result (if (string-empty-p base) candidate (concat base candidate)))
+               (suffix (buffer-substring-no-properties (point) end))
+               (field (completion-boundaries (buffer-substring-no-properties start (point)) table pred suffix))
+               (valid (completion-region--current data input))
+               (exact (and valid (= (length result) (car (completion-boundaries result table pred "")))))
+               (stop (+ (point) (cdr field))))
+    (when (and valid (completion-region--current data input)
+               (eq candidate (romacs-capf--candidate)))
+      (when (and (< stop end) (not (string-empty-p result))
+                 (= (char-after stop) (aref result (1- (length result)))))
+        (setq stop (1+ stop)))
+      ;; The callback may kill its buffer.  Finish the atomic edit first,
+      ;; retaining the undo position for a failed package edit.
+      (let ((source (current-buffer)) (undo (unless (eq buffer-undo-list t) (prepare-change-group))) done)
+        (setq completion-region--opening nil completion-region--field nil)
+        (atomic-change-group (completion--replace start stop result))
+        (unwind-protect
+            (progn
+              (when (eq data (romacs-capf--here))
+                (unless exact (romacs-capf-cancel))
+                (completion--done result (if exact 'exact 'finished)))
+              (setq done t)
+              (and exact 'stale))
+          (when (and (not done) undo (buffer-live-p source)) (cancel-change-group undo)))))))
+
+(defun completion-region--expand (data input answer)
+  (pcase-let* ((`(,start ,end ,table ,pred) data)
+               (`(,text . ,pos) input)
+               (try (completion-try-completion text table pred pos)))
+    (when (completion-region--current data input)
+      (if (input-pending-p) 'stale
+        (setq completion-region--opening nil)
+        (if (or (not (consp try)) (equal text (car try)))
+            (progn (romacs-capf--install answer) (completion-region--draw data input))
+          (completion--replace start end (car try))
+          (when (eq data (romacs-capf--here)) (goto-char (+ start (cdr try))))
+          'stale)))))
+
+(defun romacs-capf--return (command)
+  (define-key romacs-capf--map (kbd "RET") command)
+  (define-key romacs-capf--map [return] command))
+
+(defun romacs-capf--hooks (on)
+  (let ((change (if on #'add-hook #'remove-hook)))
+    (funcall change 'minibuffer-setup-hook #'romacs-capf-cancel)
+    (funcall change 'pre-command-hook #'romacs-capf--before)
+    (funcall change 'window-size-change-functions #'romacs-capf--refit)
+    (funcall change 'window-configuration-change-hook #'romacs-capf--refit)
+    (funcall change 'window-scroll-functions #'romacs-capf--refit)
+    (funcall change 'delete-frame-functions #'romacs-capf--deleted)
+    (pcase-dolist (`(,hook ,fn) '((after-change-functions completion-region--changed)
+                                  (kill-buffer-hook romacs-capf-cancel)
+                                  (change-major-mode-hook romacs-capf-cancel)
+                                  (minibuffer-exit-hook romacs-capf-cancel)
+                                  (text-scale-mode-hook completion-region--defer)
+                                  (romacs-input-after-fit-hook romacs-capf--refit)))
+      (if on (add-hook hook fn nil t) (remove-hook hook fn t)))))
+
+(defun romacs-capf-cancel ()
+  "Close the card, keeping the text as typed."
+  (interactive)
+  (when romacs-capf--source
+    (with-current-buffer (if (buffer-live-p romacs-capf--source) romacs-capf--source (current-buffer))
+      (completion-in-region-mode -1))))
+
+(defun romacs-capf--close ()
+  (with-current-buffer (if (buffer-live-p romacs-capf--source) romacs-capf--source (current-buffer))
+    (romacs-capf--hooks nil)
+    (when completion-region--timer (cancel-timer completion-region--timer))
+    (setq romacs-capf--window nil romacs-capf--source nil completion-region--field nil
+          romacs-capf--frame nil completion-region--opening nil completion-region--timer nil completion-region--phase nil
+          completion-region--command nil completion-region--provider nil
+          romacs-capf--properties nil romacs-capf--listing nil romacs-capf--ignored nil romacs-capf--side nil)
+    (internal-pop-keymap romacs-capf--map 'overriding-terminal-local-map)
+    (romacs-gesture-end romacs-capf--card)
+    (with-current-buffer romacs-capf--card
+      (erase-buffer)
+      (dolist (sym '(romacs-complete--shown romacs-complete--candidates romacs-complete--input
+                     romacs-complete--groups romacs-complete--allow-prompt romacs-complete--total
+                     romacs-complete--metadata romacs-complete--hilit romacs-complete--scroll
+                     romacs-complete--base romacs-complete--index romacs-complete--lock-candidate))
+        (kill-local-variable sym)))
+    (romacs-popup-hide romacs-capf--card)))
+
+(defun romacs-capf--deleted (frame)
+  (when (memq frame (list (window-frame romacs-capf--window) romacs-capf--frame))
+    (romacs-capf-cancel)))
+
+(defun romacs-capf--refit (&optional object &rest _)
+  (when (and (or (not (windowp object)) (eq object romacs-capf--window)) (romacs-capf--ready))
+    (completion-region-step 'timer)))
+
+(defun romacs-capf--ready ()
+  (and (eq completion-region--phase 'shown) (romacs-capf--here)
+       (equal completion-region--field (romacs-capf--input))))
+
+(defun romacs-capf--before ()
+  "Let an unchosen Return run without a card."
+  (setq completion-region--command this-command)
+  (when (or (not (eq (window-buffer) romacs-capf--source))
+            (and (memq last-command-event '(13 return)) (not (eq this-command 'romacs-capf-accept))))
+    (romacs-capf-cancel)))
+
+(defun romacs-capf-next (n)
+  "Choose the next row, moving N rows."
+  (interactive "p")
+  (when (romacs-capf--ready)
+    (with-current-buffer romacs-capf--card
+      (romacs-complete--goto
+       (mod (+ (max 0 romacs-complete--index) n) romacs-complete--total)))
+    (romacs-capf--return #'romacs-capf-accept)
+    (romacs-capf--refit)))
+
+(defun romacs-capf-previous (n)
+  "Choose the preceding row, moving N rows."
+  (interactive "p")
+  (romacs-capf-next (- n)))
+
+(defun romacs-capf-accept ()
+  "Take the chosen row or, with TAB, the offered row."
+  (interactive)
+  (when (romacs-capf--ready) (completion-region-step 'accept)))
+
+(defvar-keymap romacs-capf--map
+  "C-n" #'romacs-capf-next "<down>" #'romacs-capf-next
+  "C-p" #'romacs-capf-previous "<up>" #'romacs-capf-previous
+  "TAB" #'romacs-capf-accept "<tab>" #'romacs-capf-accept
+  "C-g" #'romacs-capf-cancel "<escape>" #'romacs-capf-cancel)
+
+(defun romacs-capf-mouse-press (event)
+  "Choose the row pressed by EVENT without leaving the source."
+  (declare (completion ignore))
+  (interactive "e")
+  (with-current-buffer romacs-capf--source
+    (when (and (romacs-capf--ready) (with-current-buffer romacs-capf--card (romacs-complete-mouse--hold event)))
+      (romacs-capf--return #'romacs-capf-accept)
+      (romacs-capf--refit))))
+
+(defun romacs-capf-mouse-choose (event)
+  "Take the row where EVENT completes a click."
+  (declare (completion ignore))
+  (interactive "e")
+  (when (with-current-buffer romacs-capf--card (romacs-complete-mouse--choose-p event))
+    (with-current-buffer romacs-capf--source (romacs-capf-accept))))
+
+(defun romacs-capf-mouse-wheel (event)
+  "Move through the choices by the wheel distance in EVENT."
+  (declare (completion ignore))
+  (interactive "e")
+  (with-current-buffer romacs-capf--source
+    (romacs-capf-next (romacs-floater-wheel-lines event))))
+
+(defvar romacs-capf--mouse-map
+  (romacs-complete-mouse--map #'romacs-capf-mouse-press #'romacs-capf-mouse-choose
+                              #'romacs-capf-mouse-wheel))
+
+(defun romacs-capf--begin (start end table pred)
+  (if romacs-capf--source (romacs-capf-cancel)
+    (when completion-in-region-mode (completion-in-region-mode -1)))
+  (when (minibuffer--completions-visible)
+    (remove-hook 'after-change-functions #'completions--after-change t)
+    (minibuffer-hide-completions))
+  (let* ((completion-in-region-mode-predicate (or completion-in-region-mode-predicate #'always))
+         (data (list (copy-marker start) (copy-marker end t) table pred)))
+    (setq romacs-capf--source (current-buffer) romacs-capf--window (selected-window)
+          romacs-capf--listing (list nil)
+          romacs-capf--card (get-buffer-create " *completion at point*")
+          romacs-capf--properties completion-extra-properties completion-in-region--data data)
+    (setq completion-region--opening t completion-region--field (romacs-capf--input)
+          completion-region--provider (and (eq completion--provider completion-in-region-mode-predicate) completion--provider))
+    (completion-region-step 'open)))
+
+(defun romacs-capf--setup (data field)
+  (romacs-capf--hooks t)
+  (with-current-buffer romacs-capf--card
+    (use-local-map romacs-capf--mouse-map)
+    (setq-local romacs-layer-choice t
+                face-remapping-alist '((shadow romacs-ui-muted)
+                                       (completions-annotations romacs-ui-muted italic)
+                                       (romacs-complete-group-title romacs-ui-muted italic)
+                                       (romacs-complete-directory romacs-ui-muted)
+                                       (romacs-complete-multiline romacs-ui-muted))
+                truncate-lines t cursor-type nil mode-line-format nil
+                header-line-format nil tab-line-format nil buffer-undo-list t))
+  (completion-in-region-mode 1)
+  (when (eq data (romacs-capf--here))
+    (internal-push-keymap romacs-capf--map 'overriding-terminal-local-map)
+    (when (completion-region--current data field) (completion-region--match data field))))
+
+(defun romacs-complete-at-point (start end table &optional pred)
+  "Complete START to END with TABLE and PRED, offering matches beside point."
+  (if (or noninteractive (not (display-graphic-p))
+          (not (eq (current-buffer) (window-buffer))))
+      (completion--in-region start end table pred)
+    (romacs-capf--begin start end table pred)))
+
+(provide 'completion-region)
+;;; completion-region.el ends here
