@@ -215,6 +215,16 @@ they were let go on none or their names never came."
     (should (string-match-p "\\` *[^ ]* ?Copy n+.*n+\\.txt to ~/p+.*/end\\'" (romacs-drop--text says 60)))
     (should (string-suffix-p "Open a.txt" (romacs-drop--text '(default "Open a.txt") 60)))))
 
+(ert-deftest romacs-drop-the-label-lets-the-pointer-through ()
+  "Files let go on the label are for the pane it is on, which it says."
+  (romacs-drop-tests--with nil
+    (let (shown)
+      (cl-letf (((symbol-function 'romacs-layer-show) (lambda (_ &rest args) (setq shown args)))
+                ((symbol-function 'string-pixel-width) (lambda (text &rest _) (string-width text))))
+        (romacs--drag-look (list there '("/a.txt") 1 0)))
+      (should (eq (cdr (assq 'romacs-layer-pointer-passthrough (plist-get shown :parameters))) t))
+      (should (eq (nth 1 (plist-get shown :position)) there)))))
+
 (ert-deftest romacs-drop-hides-the-label-as-files-are-let-go ()
   "Before the user is told why they are not taken, whichever frame is selected."
   (romacs-drop-tests--with nil
