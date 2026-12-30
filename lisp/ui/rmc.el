@@ -181,20 +181,25 @@ in `rmc--refuse'."
   "Call READ, which asks in the minibuffer, with keys for the help SHOW shows.
 `?' and `help-char' show it and turn its pages, where READ takes neither.
 Once the question shows SAY lays it out, and AT-ONCE the help shows by it."
-  (minibuffer-with-setup-hook
-      (:append (lambda ()
-                 (let ((map (make-sparse-keymap)))
-                   (set-keymap-parent map (current-local-map))
-                   (dolist (key (list help-char ??))
-                     (unless (lookup-key (current-local-map) (vector key))
-                       (define-key map (vector key) (lambda () (interactive) (funcall show t)))))
-                   (use-local-map map))
-                 (when (rmc--card-p)
-                   (funcall say 'open)
-                   ;; After a command that asked, however that ended.
-                   (add-hook 'post-command-hook (lambda () (funcall show 'again)) nil t))
-                 (when at-once (funcall show))))
-    (funcall read)))
+  (let ((depth (1+ (minibuffer-depth))))
+    (minibuffer-with-setup-hook
+        ;; Another setup hook can ask first, in a minibuffer over this one.
+        (:append (lambda () (when (= (minibuffer-depth) depth) (rmc--set-up-help show say at-once))))
+      (funcall read))))
+
+(defun rmc--set-up-help (show say at-once)
+  "Set up the minibuffer of a question, as `rmc--read-with-help' has it."
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map (current-local-map))
+    (dolist (key (list help-char ??))
+      (unless (lookup-key (current-local-map) (vector key))
+        (define-key map (vector key) (lambda () (interactive) (funcall show t)))))
+    (use-local-map map))
+  (when (rmc--card-p)
+    (funcall say 'open)
+    ;; After a command that asked, however that ended.
+    (add-hook 'post-command-hook (lambda () (funcall show 'again)) nil t))
+  (when at-once (funcall show)))
 
 (defconst rmc--refusal (propertize "not a choice" 'face '(:inherit warning :weight normal))
   "What a question says to a key that answers nothing.")
@@ -511,7 +516,7 @@ Usage example:
            (save-match-data
              (save-excursion
                (message "%s" (substitute-command-keys
-                              "Recursive edit; type \\[exit-recursive-edit] to return to help screen"))
+                              "Recursive edit: \\[exit-recursive-edit] returns to the question"))
                (recursive-edit)))
            t)))
 
